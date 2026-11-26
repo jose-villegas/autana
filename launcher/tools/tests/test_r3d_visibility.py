@@ -213,7 +213,8 @@ class ImportWiringTests(unittest.TestCase):
             traced.append((width, [list(row) for row in rows]))
             return np.array([width == 64, width != 64, False])
 
-        fit = SimpleNamespace(size=(184, 224), coverage_every_ms=20, train_every_ms=1000, held_out_every_ms=5000)
+        fit = SimpleNamespace(size=(184, 224), samples=2, denoise=False, coverage_every_ms=20,
+                              train_every_ms=1000, held_out_every_ms=5000)
         settings = SimpleNamespace(fit=SimpleNamespace(probes=SimpleNamespace(spacing=None, face=64)), alpha_keep=None)
         visibility = SimpleNamespace(source="probes", every_ms=500, size=(184, 224), samples=2, margin=1)
         source = SimpleNamespace(p=np.zeros((3, 3), np.float32), tri_v=np.array([[0, 1, 2]]))

@@ -42,6 +42,9 @@ Source visibility is the renderer's
 region source keeps the backing surfaces that simplification and fitting would
 otherwise expose.
 
+The start uses quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
+with baked colours as appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
+
 ```mermaid
 flowchart LR
     V[visibility<br/>on the source] --> S[simplify to more<br/>than the budget]

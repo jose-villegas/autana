@@ -636,16 +636,19 @@ class StageTests(unittest.TestCase):
     def test_the_reference_key_counts_every_field_its_render_reads(self):
         from r3d.fitted_variant import ReferenceInputs, reference_inputs
 
-        job, scene = fitted_job()
-        inputs = reference_inputs(job, scene)
-        fields = {field.name for field in dataclasses.fields(ReferenceInputs)}
-        unprobed = bake.reference_recipe(inputs, TOOL_KEYS, bake.Poses({}))
-        self.assertEqual(set(unprobed) - {"sources"}, fields - {"probes"}, "an import without probes changed the key")
-        inputs = dataclasses.replace(inputs, probes=types.SimpleNamespace(spacing=None, face=8))
-        recipe = bake.reference_recipe(inputs, TOOL_KEYS, bake.Poses({}))
-        self.assertEqual(set(recipe) - {"sources"}, fields)
-        brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
-        self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS, bake.Poses({}))))
+        with tempfile.TemporaryDirectory() as directory:
+            scene = load_scene(write_fitted_tree(pathlib.Path(directory)))
+            inputs = reference_inputs(scene.renderers[0], scene)
+            fields = {field.name for field in dataclasses.fields(ReferenceInputs)}
+            poses = bake.Poses({})
+            unprobed = bake.reference_recipe(inputs, TOOL_KEYS, poses)
+            self.assertEqual(set(unprobed) - {"sources"}, fields - {"probes"},
+                             "an import without probes changed the key")
+            inputs = dataclasses.replace(inputs, probes=types.SimpleNamespace(spacing=None, face=8))
+            recipe = bake.reference_recipe(inputs, TOOL_KEYS, poses)
+            self.assertEqual(set(recipe) - {"sources"}, fields)
+            brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
+            self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS, poses)))
 
     def test_a_fit_brings_its_start_as_a_mesh_bake_no_pack_holds(self):
         found = bake.bakes([build_pack.DEFAULT_SEARCH])
