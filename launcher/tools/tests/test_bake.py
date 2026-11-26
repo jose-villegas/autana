@@ -1225,7 +1225,7 @@ class PosesTests(FittedBakeCase):
         from anim_probe import write_camera_clip
 
         self.job.renderer.fit = None
-        self.job.renderer.visibility.source = "region"
+        self.job.renderer.visibility.source = "camera_region"
         before = self.keys()
         write_camera_clip(self.root, reach=2.0)
         self.assertEqual(before, self.keys())
