@@ -183,10 +183,12 @@ def load_fit(value, variant, where, probed=False):
         for key in (("budget",) if group == "prune" else ()) + keys:
             if key in value:
                 raise SettingsError(f"{where}.{key} moved to {where}.{group}.{key}")
-    check_keys(value, FIT_GROUPS, where)
+    # A probe fit prunes to no count and counts coverage on probe faces, so it needs no prune table.
+    check_keys(value, [group for group in FIT_GROUPS if not (probed and group == "prune")], where,
+               optional=("prune",) if probed else ())
     values = {}
     for group, keys in FIT_GROUPS.items():
-        table = value[group]
+        table = value.get(group, {})
         if group == "prune":
             if probed and isinstance(table, dict) and "coverage_every_ms" in table:
                 raise SettingsError(f"{where}.prune.coverage_every_ms is {PROBE_PATH_UNUSED}")

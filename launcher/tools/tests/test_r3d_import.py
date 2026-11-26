@@ -469,6 +469,10 @@ class SceneTests(unittest.TestCase):
         with self.subTest(budget="absent"):
             scene = load_scene(self.lit(extra.replace("budget = 8\n", ""), **options))
             self.assertIsNone(scene.renderers[0].renderer.fit.budget)
+        with self.subTest(prune="no table"):
+            without_table = extra.replace("budget = 8\n", "").replace("[objects.mesh_renderer.fit.prune]\n", "")
+            self.assertIsNone(load_scene(self.lit(without_table, **options)).renderers[0].renderer.fit.budget)
+            self.lit_rejects(r"fit.prune is required", without_table, **{**options, "body": SIMPLIFY + VARIANT})
 
     def test_a_fit_recipe_needs_its_reference_samples_and_denoise_and_the_bake_table_refuses_them(self):
         options = dict(body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True, region=False),
