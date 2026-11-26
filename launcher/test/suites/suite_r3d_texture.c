@@ -1201,10 +1201,10 @@ test_luvs_entry_opens_and_exposes_its_codes_and_uvs(void) {
     }
     /* Chart 1 reads the vertex's UV past its shift, in 1/16 texel; chart 0
      * reads the vertex's own. */
-    const vec2f_t on_1 = r3d_texture_uv(&s->texturing, 1, 1, READ_VERTICES - 1);
+    const vec2f_t on_1 = r3d_texture_uv(&s->texturing, 1, 1, 0, 0, READ_VERTICES - 1);
     TEST_ASSERT_EQUAL_FLOAT((float)UV_U_UNITS / (1 << R3D_TEXTURE_UV_SHIFT), on_1.x);
     TEST_ASSERT_EQUAL_FLOAT((float)UV_V_UNITS / (1 << R3D_TEXTURE_UV_SHIFT), on_1.y);
-    const vec2f_t on_0 = r3d_texture_uv(&s->texturing, 1, 0, READ_VERTICES - 1);
+    const vec2f_t on_0 = r3d_texture_uv(&s->texturing, 1, 0, 0, 0, READ_VERTICES - 1);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, on_0.x);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, on_0.y);
 }
@@ -2334,16 +2334,16 @@ rig_pixels_differing(int scale, render_texture_settings_t a, render_texture_sett
     t->cluster_material[0][1] = R3D_TEXTURE_NONE;
     t->codes[0] = RIG_CODE_BOTH;
     const r3d_lit_mesh_t* quad = &r->quad[0].mesh;
-    t->texturing = (r3d_mesh_texturing_t){t->uvs,
-                                          t->cluster_material,
-                                          t->cluster_shift,
-                                          t->codes,
-                                          texture,
-                                          1,
-                                          (uint32_t)quad->vertex_count,
-                                          (uint32_t)quad->cluster_count,
-                                          (uint32_t)quad->triangle_count,
-                                          (uint32_t)quad->vertex_count};
+    t->texturing = (r3d_mesh_texturing_t){.uvs = t->uvs,
+                                          .cluster_material = t->cluster_material,
+                                          .cluster_shift = t->cluster_shift,
+                                          .triangle_code = t->codes,
+                                          .materials = texture,
+                                          .material_count = 1,
+                                          .vertex_count = (uint32_t)quad->vertex_count,
+                                          .cluster_count = (uint32_t)quad->cluster_count,
+                                          .triangle_count = (uint32_t)quad->triangle_count,
+                                          .uv_count = (uint32_t)quad->vertex_count};
     r->quad[0].mesh.texturing = &t->texturing;
     const size_t pixels = (size_t)RIG_W * RIG_H;
     gfx_color_t* drawn[2];

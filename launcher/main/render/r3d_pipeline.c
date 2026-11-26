@@ -943,7 +943,7 @@ draw_cut_by_near(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint1
 /* A triangle wholly in front of the near plane, textured with chart
  * `chart` of its cluster. */
 static void
-draw_textured_whole(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], const uint16_t* tri,
+draw_textured_whole(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], const uint16_t* tri, int t,
                     int cluster, int chart, bool double_sided, const r3d_span_target_t* target) {
     if (misses_every_centre(v[0], v[1], v[2], target)
         || facing_away(signed_area2(v[0]->sx, v[0]->sy, v[1]->sx, v[1]->sy, v[2]->sx, v[2]->sy), double_sided)) {
@@ -955,7 +955,7 @@ draw_textured_whole(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* con
     for (int k = 0; k < 3; k++) {
         const uint8_t* rgb = mesh->colors[tri[k]];
         s[k] = span_corner(v[k], rgb);
-        uv[k] = r3d_texture_uv(mesh->texturing, cluster, chart, tri[k]);
+        uv[k] = r3d_texture_uv(mesh->texturing, cluster, chart, t, k, tri[k]);
     }
     FRAME_LAP("r3d.draw.set_up");
     r3d_span_textured_triangle(target, &s[0], &s[1], &s[2], uv, texture);
@@ -965,13 +965,13 @@ draw_textured_whole(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* con
 /* A textured triangle the near plane cuts, rebuilt and clipped as a plain
  * one is, its UVs cut with it. */
 static __attribute__((noinline, cold)) void
-draw_textured_cut(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* tri, int cluster, int chart,
+draw_textured_cut(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* tri, int t, int cluster, int chart,
                   bool double_sided, const r3d_span_target_t* target, r3d_pipeline_work_t* work) {
     const r3d_texture_t* texture = r3d_texture_chart_material(mesh->texturing, cluster, chart);
     rebuilt_corners(mesh, lens, tri, R3D_SPAN_FACE_NONE, work, 0, 0);
     clip_vertex_t* poly = work->clip.poly;
     for (int k = 0; k < 3; k++) {
-        const vec2f_t uv = r3d_texture_uv(mesh->texturing, cluster, chart, tri[k]);
+        const vec2f_t uv = r3d_texture_uv(mesh->texturing, cluster, chart, t, k, tri[k]);
         poly[k].u = uv.x;
         poly[k].v = uv.y;
     }
@@ -990,12 +990,12 @@ draw_textured_cut(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint
  * call for it. */
 static __attribute__((noinline)) void
 draw_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_pipeline_vertex_t* const v[3],
-              const uint16_t* tri, int cluster, int chart, bool double_sided, bool bounded,
+              const uint16_t* tri, int t, int cluster, int chart, bool double_sided, bool bounded,
               const r3d_span_target_t* target, r3d_pipeline_work_t* work) {
     if (bounded || (v[0]->iz > 0.0F && v[1]->iz > 0.0F && v[2]->iz > 0.0F)) {
-        draw_textured_whole(mesh, v, tri, cluster, chart, double_sided, target);
+        draw_textured_whole(mesh, v, tri, t, cluster, chart, double_sided, target);
     } else if (v[0]->iz != 0.0F || v[1]->iz != 0.0F || v[2]->iz != 0.0F) {
-        draw_textured_cut(mesh, lens, tri, cluster, chart, double_sided, target, work);
+        draw_textured_cut(mesh, lens, tri, t, cluster, chart, double_sided, target, work);
     }
 }
 
@@ -1028,7 +1028,7 @@ draw_triangles(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lit
         const r3d_pipeline_vertex_t* const v[3] = {&cs[tri[0]], &cs[tri[1]], &cs[tri[2]]};
         const unsigned code = texture_code(mesh, (int)(c - mesh->clusters), t, mode, blends);
         if (code != R3D_TEXTURE_PLAIN) {
-            draw_textured(mesh, lens, v, tri, (int)(c - mesh->clusters), (int)code - 1, c->double_sided,
+            draw_textured(mesh, lens, v, tri, t, (int)(c - mesh->clusters), (int)code - 1, c->double_sided,
                           (mode & DRAW_BOUNDED) != 0, target, work);
             continue;
         }

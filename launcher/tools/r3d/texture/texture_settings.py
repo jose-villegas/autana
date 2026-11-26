@@ -5,6 +5,7 @@
     object = "street_fitted_full"     # a scene object with a baked mesh_renderer
     materials = ["Brick_*"]           # source materials, matched as objects.meshes match them
     size = 64                         # each texture's side in texels, level 0
+    uvs = "planar"                    # or "nearest": a UV per corner from the nearest source surface
 
 The texture bake alone reads this file, so a scene's other bakes keep their keys when it changes."""
 import functools
@@ -35,10 +36,13 @@ def load(path):
     rows = {}
     for index, row in enumerate(table["renderers"]):
         where = f"{path.name}: renderers[{index}]"
-        check_keys(row, ("object", "materials", "size"), where)
+        check_keys(row, ("object", "materials", "size"), where, optional=("uvs",))
         name = text(row["object"], f"{where}.object")
         textures = SimpleNamespace(materials=strings(row["materials"], f"{where}.materials"),
-                                   size=count(row["size"], f"{where}.size"))
+                                   size=count(row["size"], f"{where}.size"),
+                                   uvs=text(row.get("uvs", "planar"), f"{where}.uvs"))
+        if textures.uvs not in ("planar", "nearest"):
+            raise SettingsError(f"{where}.uvs must be \"planar\" or \"nearest\"")
         if not textures.materials:
             raise SettingsError(f"{where}.materials must name a material")
         try:

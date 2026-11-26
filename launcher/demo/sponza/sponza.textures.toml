@@ -1,0 +1,6 @@
+# Scratch prototype (autana-bql9f): UVs per corner from the nearest source surface.
+[[renderers]]
+object = "atrium_fitted_full"
+materials = ["floor", "bricks", "column_a", "column_b", "column_c", "fabric_a", "fabric_c", "fabric_d", "fabric_e", "fabric_f", "fabric_g"]
+size = 64
+uvs = "nearest"

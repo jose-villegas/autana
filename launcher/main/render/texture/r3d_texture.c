@@ -108,9 +108,10 @@ r3d_texture_move_texels(r3d_texture_t* texture, uint8_t* to) {
 }
 
 vec2f_t
-r3d_texture_uv(const r3d_mesh_texturing_t* texturing, int cluster, int chart, int vertex) {
+r3d_texture_uv(const r3d_mesh_texturing_t* texturing, int cluster, int chart, int triangle, int corner, int vertex) {
     const float unit = 1.0F / (float)(1 << R3D_TEXTURE_UV_SHIFT);
-    const int16_t* uv = texturing->uvs[chart == 0 ? vertex : vertex + texturing->cluster_shift[cluster]];
+    const int16_t* uv = texturing->corner_uvs != NULL ? texturing->uvs[texturing->corner_uvs[triangle][corner]]
+                        : texturing->uvs[chart == 0 ? vertex : vertex + texturing->cluster_shift[cluster]];
     return (vec2f_t){(float)uv[0] * unit, (float)uv[1] * unit};
 }
 
@@ -224,10 +225,12 @@ r3d_texture_texturing_from_asset(const asset_view_t* uvs, const asset_pack_t* pa
     }
     const uint32_t pair = 2U * sizeof(int16_t);
     const uint32_t codes = (triangles + R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE - 1U) / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE;
+    const uint32_t corners_off = (triangles_off + codes + 1U) & ~1U;
+    const bool cornered = uvs->size > triangles_off + codes;
     if (!section_fits(uvs_off, uv_count, pair, sizeof(int16_t), uvs->size)
         || !section_fits(shifts_off, clusters, sizeof(int32_t), sizeof(int32_t), uvs->size)
         || !section_fits(clusters_off, clusters * R3D_TEXTURE_CHARTS, 1U, 1U, uvs->size)
-        || !section_fits(triangles_off, codes, 1U, 1U, uvs->size) || triangles_off + codes != uvs->size) {
+        || !section_fits(triangles_off, codes, 1U, 1U, uvs->size) || (cornered ? corners_off + triangles * 3U * sizeof(uint16_t) != uvs->size : triangles_off + codes != uvs->size)) {
         return ASSET_ERR_BOUNDS;
     }
     const r3d_mesh_texturing_t read = {.uvs = (const int16_t (*)[2])(const void*)(data + uvs_off),
@@ -235,6 +238,7 @@ r3d_texture_texturing_from_asset(const asset_view_t* uvs, const asset_pack_t* pa
                                            (const uint8_t (*)[R3D_TEXTURE_CHARTS])(const void*)(data + clusters_off),
                                        .cluster_shift = (const int32_t*)(const void*)(data + shifts_off),
                                        .triangle_code = data + triangles_off,
+                                       .corner_uvs = cornered ? (const uint16_t (*)[3])(const void*)(data + corners_off) : NULL,
                                        .materials = materials,
                                        .material_count = count,
                                        .vertex_count = vertices,

@@ -147,6 +147,9 @@ typedef struct r3d_mesh_texturing {
     const uint8_t (*cluster_material)[R3D_TEXTURE_CHARTS]; /* an index into `materials`, or R3D_TEXTURE_NONE */
     const int32_t* cluster_shift;                          /* where chart 1's UVs sit from the vertex index */
     const uint8_t* triangle_code;                          /* R3D_TEXTURE_UVS_CODE_BITS per triangle */
+    /* Each triangle corner's UV row, or NULL: a corner reads its vertex's
+     * chart UV. A vertex whose corners disagree has a row per UV. */
+    const uint16_t (*corner_uvs)[3];
     const r3d_texture_t* materials;
     int material_count;
     /* The counts of the mesh it was made for, and of its UVs. */
@@ -170,6 +173,8 @@ typedef struct r3d_mesh_texturing {
 #define R3D_TEXTURE_UVS_AT_SHIFTS_OFF      24U
 #define R3D_TEXTURE_UVS_AT_CLUSTERS_OFF    28U /* the cluster materials */
 #define R3D_TEXTURE_UVS_AT_TRIANGLES_OFF   32U /* the triangle codes */
+/* Prototype (bql9f): an entry longer than its codes holds each corner's UV
+ * row after them, 2-aligned, 3 uint16 a triangle. */
 #define R3D_TEXTURE_UVS_CODE_BITS          2U
 #define R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE 4U
 #define R3D_TEXTURE_UVS_NAME_SUFFIX        ".uvs"
@@ -216,6 +221,7 @@ r3d_texture_chart_material(const r3d_mesh_texturing_t* texturing, int cluster, i
     return &texturing->materials[texturing->cluster_material[cluster][chart]];
 }
 
-/* Vertex `vertex`'s UV in level-0 texels of chart `chart` of its cluster
- * `cluster`. */
-vec2f_t r3d_texture_uv(const r3d_mesh_texturing_t* texturing, int cluster, int chart, int vertex);
+/* Corner `corner` (vertex `vertex`) of triangle `triangle`'s UV in level-0
+ * texels of chart `chart` of its cluster `cluster`. */
+vec2f_t r3d_texture_uv(const r3d_mesh_texturing_t* texturing, int cluster, int chart, int triangle, int corner,
+                       int vertex);

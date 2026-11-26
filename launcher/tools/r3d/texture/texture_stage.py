@@ -14,4 +14,5 @@ def texture(bundle, job, textures):
     entries, copies = mesh_bundle.decode(bundle)
     mesh = read_bundle_mesh(entries, mesh_bundle.rest_name(entries, copies))
     source = load_source(job.settings, np.float32)
-    return build_pack(textured_entries(mesh, job.asset_name, source, textures.materials, textures.size))
+    return build_pack(textured_entries(mesh, job.asset_name, source, textures.materials, textures.size,
+                                        textures.uvs))

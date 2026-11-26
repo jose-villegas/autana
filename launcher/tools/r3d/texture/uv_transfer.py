@@ -15,7 +15,7 @@ import struct
 import numpy as np
 
 from build.c_header import read_define
-from r3d.geometry import face_normals, nearest_triangles, triangle_search
+from r3d.geometry import closest_point_on_triangles, face_normals, nearest_triangles, triangle_search
 from r3d.lcol_asset import sibling_name
 from r3d.mesh_asset import checked_struct
 from r3d.texture import texture_asset
@@ -42,6 +42,16 @@ SHIFT = np.dtype("<i4")
 # A baked triangle takes its nearest source triangle's material, and draws textured on a chart, when their normals
 # agree within this.
 NORMAL_DEGREES = 10.0
+# Nearest-surface transfer (Cignoni et al. 1998): a corner looks up the source from a point pulled this share of the
+# way to its triangle's centroid, so a corner on a UV seam finds the source triangle on its own triangle's side.
+CORNER_PULL = 0.05
+# A corner whose matched source triangle faces more than this away from its baked triangle is folded.
+FOLD_DEGREES = 60.0
+# A corner whose nearest-surface UV lies further than this share of its triangle's UV extent (plus one texel) from
+# the plane of its triangle's own source match crossed a source UV seam: ambiguous, it takes the plane's UV.
+SEAM_SHARE = 0.5
+# Corners of one vertex whose UVs lie within this many texels share one UV row.
+SAME_UV_TEXELS = 0.25
 
 
 @dataclasses.dataclass
@@ -53,6 +63,8 @@ class Luvs:
     codes: np.ndarray      # (triangles,) uint8, PLAIN or 1 + the chart it draws with
     vertex_count: int
     material_count: int    # its materials' LTEX entries are the mesh's siblings texture_name(mesh, 0..count-1)
+    corners: np.ndarray = None  # (triangles, 3) uint16 UV rows, or None: a corner reads its vertex's chart UV
+    stats: dict = None
 
 
 def matched(names, patterns):
@@ -195,11 +207,14 @@ def pack_luvs(luvs):
     shifts_off = uvs_off + len(luvs.uvs) * PAIR.size
     clusters_off = shifts_off + luvs.shifts.size * SHIFT.itemsize
     triangles_off = clusters_off + luvs.materials.size
+    codes = pack_codes(luvs.codes).tobytes()
+    # Prototype (bql9f): the corners' UV rows after the codes, 2-aligned.
+    corners = b"" if luvs.corners is None else b"\0" * (len(codes) % 2) + luvs.corners.astype("<u2").tobytes()
     return (HEADER.pack(VERSION, luvs.material_count, luvs.vertex_count, len(luvs.materials), len(luvs.codes),
                         len(luvs.uvs), uvs_off, shifts_off, clusters_off, triangles_off)
             + luvs.uvs.astype("<i2").tobytes()
             + luvs.shifts.astype(SHIFT).tobytes() + luvs.materials.astype(np.uint8).tobytes()
-            + pack_codes(luvs.codes).tobytes())
+            + codes + corners)
 
 
 def decode(entry):
@@ -212,10 +227,13 @@ def decode(entry):
     shifts = np.frombuffer(entry, SHIFT, clusters, shifts_off)
     materials = np.frombuffer(entry, np.uint8, clusters * CHARTS, clusters_off).reshape(-1, CHARTS)
     size = -(-triangles // TRIANGLES_PER_BYTE)
-    if triangles_off + size != len(entry):
+    corners_off = (triangles_off + size + 1) & ~1
+    if triangles_off + size != len(entry) and corners_off + triangles * 6 != len(entry):
         raise ValueError("LUVS sections do not match the entry size")
     codes = unpack_codes(np.frombuffer(entry, np.uint8, size, triangles_off), triangles)
-    return Luvs(uvs.copy(), shifts.astype(np.int32), materials.copy(), codes, vertices, count)
+    corners = (np.frombuffer(entry, "<u2", triangles * 3, corners_off).reshape(-1, 3).copy()
+               if len(entry) > triangles_off + size else None)
+    return Luvs(uvs.copy(), shifts.astype(np.int32), materials.copy(), codes, vertices, count, corners)
 
 
 def name_for_mesh(mesh):
@@ -228,7 +246,7 @@ def texture_name(mesh, index):
     return sibling_name(mesh, f"{TEXTURE_SUFFIX}{index}")
 
 
-def textured_entries(mesh, mesh_id, source, patterns, size):
+def textured_entries(mesh, mesh_id, source, patterns, size, uvs="planar"):
     """The pack rows (name, type, bytes) texturing `mesh_id`: one LTEX per source material matching `patterns` that
     has a texture, and the mesh's LUVS."""
     textured = [i for i, texture in enumerate(source.textures) if texture is not None]
@@ -237,7 +255,11 @@ def textured_entries(mesh, mesh_id, source, patterns, size):
         if not matched(names, [pattern]):
             raise ValueError(f"no textured source material matches {pattern!r}")
     chosen = [textured[k] for k in matched(names, patterns)]
-    luvs = cluster_uvs(mesh, source, chosen, [size] * len(chosen))
+    luvs = (corner_luvs if uvs == "nearest" else cluster_uvs)(mesh, source, chosen, [size] * len(chosen))
+    import os, pickle  # scratch (bql9f): the analysis reads the transfer
+    if os.environ.get("BQL9F_DUMP"):
+        pathlib.Path(os.environ["BQL9F_DUMP"]).write_bytes(pickle.dumps(dict(luvs=luvs, chosen=chosen,
+            names=[source.names[i] for i in chosen], size=size)))
     rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
              texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], size,
                                                                     drawn_tint(mesh, luvs, k))))
@@ -258,3 +280,139 @@ def drawn_tint(mesh, luvs, material):
     if not len(drawn):
         return None
     return np.asarray(mesh.rgb, dtype=np.float64)[np.asarray(mesh.tris)[drawn].ravel()].mean(axis=0)
+
+
+def corner_luvs(mesh, source, material_ids, sizes):
+    """The Luvs of `mesh` over `source` with a UV per triangle corner, after Cignoni et al. 1998: each corner of a
+    triangle on a textured material takes the UV of the nearest point on the source surface of that material, the
+    barycentric blend of that source triangle's corner UVs. A vertex whose corners disagree (a source UV seam, a
+    wrap, a second material) takes one UV row per distinct UV: a split vertex. A cluster's charts are its two
+    textured materials of most area; a triangle on any other draws plain."""
+    if len(material_ids) > MATERIALS_MAX:
+        raise ValueError(f"{len(material_ids)} textured materials; LUVS holds {MATERIALS_MAX}")
+    points = np.asarray(mesh.pos, dtype=np.float64) / float(mesh.position_scale)
+    tris = np.asarray(mesh.tris)
+    source_p = np.asarray(source.p, dtype=np.float64)
+    source_corners = source_p[np.asarray(source.tri_v)]
+    source_m = np.asarray(source.tri_m)
+    centre = points[tris].mean(axis=1)
+    near, _bary, _distance = nearest_triangles(centre, triangle_search(source_corners))
+    baked_normal, area = face_normals(points, tris)
+    source_normal, _ = face_normals(source_p, np.asarray(source.tri_v))
+    slot = np.full(len(source.names), NONE)
+    slot[list(material_ids)] = np.arange(len(material_ids))
+    fold = np.cos(np.radians(FOLD_DEGREES))
+    material = slot[source_m[near]]
+    material[(baked_normal * source_normal[near]).sum(axis=1) < fold] = NONE  # the centroid's own match is folded
+    corner_uv = np.zeros((len(tris), 3, 2))
+    folded = np.zeros((len(tris), 3), dtype=bool)
+    ambiguous = np.zeros((len(tris), 3), dtype=bool)
+    anchor = np.full(len(tris), -1)
+    for k, m in enumerate(material_ids):
+        mine = np.flatnonzero(material == k)
+        if not len(mine):
+            continue
+        own = np.flatnonzero(source_m == m)
+        texels = texel_uvs(source, sizes[k])[own]
+        search = triangle_search(source_corners[own])
+        hit, _b, _d = nearest_triangles(centre[mine], search)
+        anchor[mine] = own[hit]
+        query = points[tris[mine]] + CORNER_PULL * (centre[mine][:, None] - points[tris[mine]])
+        found, _bary, _d = nearest_triangles(query.reshape(-1, 3), search)
+        # The pull picks the source triangle; the UV is its closest point to the vertex itself, so the corners of
+        # one vertex on one source triangle (or across a seamless edge) agree.
+        bary, _d = closest_point_on_triangles(points[tris[mine]].reshape(-1, 3),
+                                              *(source_corners[own[found], j] for j in range(3)))
+        uv = np.einsum("nk,nkj->nj", bary, texels[found]).reshape(-1, 3, 2)
+        facing = (np.repeat(baked_normal[mine], 3, axis=0) * source_normal[own[found]]).sum(axis=1)
+        folded[mine] = (facing < fold).reshape(-1, 3)
+        # The plane of the centroid's own match: where a corner lands without crossing a seam.
+        plane = uv.copy()
+        for i, (t, h) in enumerate(zip(mine, hit)):
+            projected = plane_uv(points[tris[t]], source_corners[own[h]], texels[h])
+            if projected is not None:
+                plane[i] = projected
+        size = sizes[k]
+        uv -= np.rint((uv - plane) / size) * size  # the texture repeats: take the wrap nearest the plane
+        extent = np.ptp(plane, axis=1).max(axis=1)
+        off = np.linalg.norm(uv - plane, axis=2) > SEAM_SHARE * extent[:, None] + 1.0
+        ambiguous[mine] = off & ~folded[mine]
+        corner_uv[mine] = np.where((off | folded[mine])[..., None], plane, uv)
+    charts = np.full((len(mesh.clusters), CHARTS), NONE, dtype=np.uint8)
+    codes = np.full(len(tris), PLAIN, dtype=np.uint8)
+    for c, (_vb, _vc, tb, tc, *_box) in enumerate(mesh.clusters):
+        own = material[tb:tb + tc]
+        shares = np.bincount(own[own != NONE], area[tb:tb + tc][own != NONE], minlength=1)
+        for chart, k in enumerate(np.argsort(-shares)[:CHARTS]):
+            if shares[k] <= 0.0:
+                break
+            charts[c, chart] = k
+            codes[tb:tb + tc][own == k] = chart + 1
+        unify_wraps(tris[tb:tb + tc], corner_uv[tb:tb + tc], codes[tb:tb + tc], own, sizes)
+    rows, corners, splits = corner_rows(mesh, tris, corner_uv, codes, material, sizes)
+    stats = dict(material=material, folded=folded, ambiguous=ambiguous, splits=splits, corner_uv=corner_uv,
+                 area=area, anchor=anchor)
+    return Luvs(rows, np.zeros(len(mesh.clusters), dtype=np.int32), charts, codes, len(points), len(material_ids),
+                corners, stats)
+
+
+def unify_wraps(tris, uv, codes, material, sizes):
+    """Shift each textured triangle of one cluster by whole texture sides so it meets the triangles before it at
+    their shared vertices: a wrap jump in the source UVs splits no vertex the texture's repeat can join."""
+    seen = {}
+    for t in np.flatnonzero(codes != PLAIN):
+        size = sizes[material[t]]
+        moves = [tuple(np.rint((seen[(v, material[t])] - uv[t, i]) / size)) for i, v in enumerate(tris[t])
+                 if (v, material[t]) in seen]
+        if moves:
+            best = max(set(moves), key=moves.count)
+            uv[t] += np.array(best) * size
+        for i, v in enumerate(tris[t]):
+            seen.setdefault((v, material[t]), uv[t, i])
+
+
+def corner_rows(mesh, tris, uv, codes, material, sizes):
+    """The UV rows (stored units, whole sides under the middle of each cluster's range dropped) and each corner's row: row v is
+    vertex v's first UV, a vertex's further distinct UVs are rows past the vertex count. Also the added rows per
+    (material, "seam" | "material"): a seam row splits corners of one material, a material row is a second
+    material's UV at the vertex."""
+    rows = np.zeros((len(mesh.pos), 2), dtype=np.int64)
+    extra = []
+    corners = tris.copy()
+    splits = {}
+    same = SAME_UV_TEXELS * (1 << UV_SHIFT)
+    for c, (_vb, _vc, tb, tc, *_box) in enumerate(mesh.clusters):
+        drawn = np.flatnonzero(codes[tb:tb + tc] != PLAIN) + tb
+        if not len(drawn):
+            continue
+        side = float(max(sizes))
+        # Whole sides under the middle of the cluster's range are dropped (a tiled texture repeats them), so a
+        # cluster as wide as an int16 UV holds fits whatever its triangles' spread.
+        flat = uv[drawn].reshape(-1, 2)
+        repeats = np.floor((flat.min(axis=0) + flat.max(axis=0)) / 2 / side)
+        stored = np.rint((uv[drawn] - repeats * side) * (1 << UV_SHIFT)).astype(np.int64)
+        if stored.min() < INT16.min or stored.max() > INT16.max:
+            raise ValueError(f"cluster {c} spans more texels than an int16 UV holds")
+        taken = {}
+        for i, t in enumerate(drawn):
+            for k in range(3):
+                v = int(tris[t, k])
+                here = stored[i, k]
+                found = next((row for row, value, _owner in taken.get(v, ()) if np.abs(value - here).max() <= same),
+                             None)
+                if found is None:
+                    if v not in taken:
+                        found = v
+                        rows[v] = here
+                    else:
+                        kind = "seam" if all(owner == material[t] for _r, _v, owner in taken[v]) else "material"
+                        found = len(mesh.pos) + len(extra)
+                        extra.append(here)
+                        key = (int(material[t]), kind)
+                        splits[key] = splits.get(key, 0) + 1
+                    taken.setdefault(v, []).append((found, here, material[t]))
+                corners[t, k] = found
+    all_rows = np.concatenate([rows, np.array(extra, dtype=np.int64).reshape(-1, 2)])
+    if len(all_rows) > np.iinfo(np.uint16).max + 1:
+        raise ValueError(f"{len(all_rows)} UV rows; a corner's uint16 row holds {np.iinfo(np.uint16).max + 1}")
+    return all_rows.astype(np.int16), corners.astype(np.uint16), splits
