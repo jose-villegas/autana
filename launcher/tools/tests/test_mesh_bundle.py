@@ -328,11 +328,11 @@ class FitCommandTests(unittest.TestCase):
     def values(args, flag):
         return [args[i + 1] for i, arg in enumerate(args) if arg == flag]
 
-    def test_the_path_sets_come_before_the_probe_sets(self):
+    def test_a_probe_fit_with_a_path_trains_and_prunes_on_probes(self):
         args = self.command(probes=SimpleNamespace())
-        self.assertEqual(self.values(args, '--poses'), ['train.txt', 'train_landscape.txt', 'probes.txt'])
-        self.assertEqual(self.values(args, '--reference'), ['reference', 'reference_landscape', 'reference_probes'])
-        self.assertEqual(self.values(args, '--coverage-poses'), ['coverage.txt', 'probes.txt'])
+        self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
+        self.assertEqual(self.values(args, '--reference'), ['reference_probes'])
+        self.assertEqual(self.values(args, '--coverage-poses'), ['probes.txt'])
 
     def test_a_camera_without_a_path_fits_on_the_probe_sets_alone(self):
         args = self.command(path=False, probes=SimpleNamespace())
@@ -349,14 +349,14 @@ class FitCommandTests(unittest.TestCase):
         for name, shaping in (('none', {}), ('probes', dict(probes=SimpleNamespace()))):
             with self.subTest(shaping=name):
                 args = self.command(**shaping)
-                held_out = ['held_out.txt'] + (['probes_held_out.txt'] if name == 'probes' else [])
-                references = ['reference_held_out'] + (['reference_probes_held_out'] if name == 'probes' else [])
+                held_out = ['probes_held_out.txt'] if name == 'probes' else ['held_out.txt']
+                references = ['reference_probes_held_out'] if name == 'probes' else ['reference_held_out']
                 self.assertEqual(self.values(args, '--held-out-poses'), held_out)
                 self.assertEqual(self.values(args, '--held-out-reference'), references)
                 self.assertEqual('--closure' in args, name == 'probes')
 
-    def test_the_copy_gate_checks_the_path_held_out_set_unless_the_camera_has_no_path(self):
-        for path, probes, expected in ((True, SimpleNamespace(), 'held_out.txt'), (True, None, 'held_out.txt'),
+    def test_the_copy_gate_checks_each_fits_held_out_set(self):
+        for path, probes, expected in ((True, SimpleNamespace(), 'probes_held_out.txt'), (True, None, 'held_out.txt'),
                                        (False, SimpleNamespace(), 'probes_held_out.txt')):
             with self.subTest(path=path, probes=probes):
                 self.assertEqual(self.values(self.command(path, probes), '--copy-poses'), [expected])

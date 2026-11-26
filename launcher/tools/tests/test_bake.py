@@ -646,7 +646,7 @@ class StageTests(unittest.TestCase):
                              "an import without probes changed the key")
             inputs = dataclasses.replace(inputs, probes=types.SimpleNamespace(spacing=None, face=8))
             recipe = bake.reference_recipe(inputs, TOOL_KEYS, poses)
-            self.assertEqual(set(recipe) - {"sources"}, fields)
+            self.assertEqual(set(recipe) - {"sources"}, fields - {"size", "poses"})
             brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
             self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS, poses)))
 
@@ -1072,6 +1072,38 @@ class PosesTests(FittedBakeCase):
         trained = self.keys()
         self.assertNotEqual(spaced["reference"], trained["reference"])
         self.assertNotEqual(spaced["fit"], trained["fit"])
+
+    def test_probe_bake_keys_read_only_the_held_out_path_rows(self):
+        from r3d.reference_set import reference_inputs
+
+        self.job.settings.simplify.seal_seams = False
+        self.job.settings.fit.probes = types.SimpleNamespace(spacing=None, face=8)
+        self.job.renderer.visibility.source = "probes"
+        fit = self.job.renderer.fit
+        fit.held_out_every_ms = 2 * fit.train_every_ms
+        camera = self.scene.camera.component
+        rows = [(0.0,) * 6, (1.0,) * 6, (2.0,) * 6]
+
+        def sample(animation, node, every_ms, width, height, lens, near):
+            return width, height, lens, near, rows[:]
+
+        tools = {**TOOL_KEYS, "poses": bake.tool_digest("poses")}
+        with mock.patch("r3d.poses.sample_camera_rows", side_effect=sample):
+            inputs = reference_inputs(self.job, self.scene)
+            recipe = bake.reference_recipe(inputs, tools, bake.Poses({}))
+            self.assertEqual(set(recipe["camera"]["poses"]), {"held_out"})
+            mesh = bake.mesh_recipe(self.job, self.scene, tools, bake.Poses({}))
+            before = self.keys()
+            rows[0] = (3.0,) * 6
+            self.assertEqual(self.keys(), before)
+            rows[2] = (4.0,) * 6
+            after = self.keys()
+            self.assertNotEqual(after["reference"], before["reference"])
+            for stage in ("start", "reference_pose", "fit"):
+                self.assertEqual(after[stage], before[stage], stage)
+            self.assertEqual(bake.mesh_recipe(self.job, self.scene, tools, bake.Poses({})), mesh)
+            camera.path = None
+            self.assertEqual(self.keys()["start"], before["start"])
 
     def test_a_sealed_start_is_keyed_by_the_camera_and_by_its_seal_views_poses(self):
         self.job.renderer.visibility = None

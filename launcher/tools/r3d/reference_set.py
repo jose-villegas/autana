@@ -7,8 +7,7 @@ import tarfile
 from types import SimpleNamespace
 
 POSE_SPACING = ("train_every_ms", "held_out_every_ms", "coverage_every_ms")
-# A reference set's files, by role: each (poses, references) pair the fit trains on, the poses its prune counts
-# shown pixels over, and the held-out pair that scores a fit; the camera path's, then the probes' (r3d/views/probes.py).
+# File names by role for the camera path and probes: training pairs, prune coverage and held-out pairs.
 TRAINING = (("train.txt", "reference"), ("train_landscape.txt", "reference_landscape"))
 COVERAGE = "coverage.txt"
 HELD_OUT = ("held_out.txt", "reference_held_out")
@@ -22,11 +21,12 @@ PACKED_SUFFIXES = (".png", ".normal.npy")
 
 
 def fit_sets(path, probed):
-    """Training, coverage and held-out sets, with held-out references for probe fits' closure gate."""
-    held_out = ((HELD_OUT,) if path else ()) + ((PROBE_HELD_OUT,) if probed else ())
-    return SimpleNamespace(training=(TRAINING if path else ()) + ((PROBE_TRAINING,) if probed else ()),
-                           coverage=((COVERAGE,) if path else ()) + ((PROBE_TRAINING[0],) if probed else ()),
-                           held_out=held_out)
+    """Training, coverage and held-out fit inputs. A probe fit uses probe faces for all three."""
+    if probed:
+        return SimpleNamespace(training=(PROBE_TRAINING,), coverage=(PROBE_TRAINING[0],),
+                               held_out=(PROBE_HELD_OUT,))
+    return SimpleNamespace(training=TRAINING if path else (), coverage=(COVERAGE,) if path else (),
+                           held_out=(HELD_OUT,) if path else ())
 
 
 def poses_text(width, height, lens, near, poses):
@@ -103,64 +103,48 @@ def reference_inputs(job, scene):
                            probes=job.settings.fit.probes)
 
 
-def coverage_poses(scene, size, every_ms):
-    """The camera path's coverage poses at a fit's pose `size`, every `every_ms`, through the square view held
-    either way up: what the fit prunes over, and what its probe faces are chosen beside."""
-    from r3d.mesh_source import camera_path_poses
-
-    return camera_path_poses(scene, SimpleNamespace(size=size, every_ms=None), every_ms)
-
-
-def probe_path(coverage):
-    """The `path` probes.select takes from coverage_poses' (width, height, lens, near, poses)."""
-    width, height, lens, _, poses = coverage
-    return width, height, lens, poses
-
-
 def fit_probe_views(job, scene):
-    """The probe faces the fitted renderer `job` trains on, chosen beside its coverage poses when the scene camera
-    has a path: the start's `probes` visibility keeps what these show."""
-    fit, camera = job.renderer.fit, scene.camera.component
-    path = None if camera.path is None else probe_path(coverage_poses(scene, tuple(fit.size), fit.coverage_every_ms))
-    return probe_views(job.settings, camera, path)
+    """The probe faces the fitted renderer trains on and keeps with probes visibility."""
+    return probe_views(job.settings, scene.camera.component)
 
 
 def prepare_references(inputs, work, store=None, progress=None):
-    """The reference set of `inputs` into `work`: the training, held-out and pruning poses sampled from the
-    camera path, the probes' training and held-out faces when the import sets probes (a camera without a path
-    has only those) and the references of every training and held-out set with their normals, each pose taken
-    from or traced into the pose `store` when given, progress() after each pose traced (reference_render.render_sets).
-    Returns the training views."""
+    """Write and render the fit's training and held-out sets and write its pruning poses.
+    For a probe fit, the camera path supplies a held-out score only. Returns the training view count.
+    Each rendered pose uses the pose store when given, with progress() after each pose traced.
+    """
     from r3d.mesh_source import camera_path_poses
     from r3d.reference_render import render_sets
 
     scene, spacing = inputs.scene(), SimpleNamespace(**inputs.poses)
     camera = scene.camera.component
     work.mkdir(parents=True, exist_ok=True)
-    path, count = None, 0
+    sets = inputs.sets()
+    rendered = sets.training + sets.held_out
+    count = 0
     if camera.path is not None:
         visibility = SimpleNamespace(size=inputs.size, every_ms=None)
         w, h, lens, near, poses = camera_path_poses(scene, visibility, spacing.train_every_ms, either_way_up=False)
         training, held_out = split_poses(spacing, poses)
-        (portrait, _), (landscape, _) = TRAINING
-        (work / portrait).write_text(poses_text(w, h, lens, near, training))
-        (work / landscape).write_text(poses_text(h, w, lens, near, training))
         (work / HELD_OUT[0]).write_text(poses_text(w, h, lens, near, held_out))
-        coverage = coverage_poses(scene, inputs.size, spacing.coverage_every_ms)
-        (work / COVERAGE).write_text(poses_text(*coverage))
-        path, count = probe_path(coverage), len(training)
+        if inputs.probes is None:
+            (portrait, _), (landscape, _) = TRAINING
+            (work / portrait).write_text(poses_text(w, h, lens, near, training))
+            (work / landscape).write_text(poses_text(h, w, lens, near, training))
+            coverage = camera_path_poses(scene, visibility, spacing.coverage_every_ms)
+            (work / COVERAGE).write_text(poses_text(*coverage))
+            count = len(training)
+        else:
+            rendered += (HELD_OUT,)
     if inputs.probes is not None:
-        count += probe_poses(inputs, work, path)
-    sets = inputs.sets()
-    render_sets(inputs, [(work / poses, work / reference) for poses, reference in sets.training + sets.held_out],
+        count = probe_poses(inputs, work)
+    render_sets(inputs, [(work / poses, work / reference) for poses, reference in rendered],
                 store=store, progress=progress)
     return count
 
 
-def probe_views(settings, camera, path):
-    """The probes' training and held-out faces (r3d/views/probes.py) of the import `settings` under the scene
-    `camera`, beside the `path` views ((width, height, lens, poses), or None). An alpha-masked import keeps its
-    masked triangles and lets rays through their cut texels."""
+def probe_views(settings, camera):
+    """Choose training and held-out probe faces. Alpha-masked triangles let rays through cut texels."""
     import numpy as np
 
     from r3d.light import AlphaTest
@@ -173,7 +157,7 @@ def probe_views(settings, camera, path):
     if settings.alpha_keep is not None:
         query = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, settings.alpha_keep))
     return probes.select(source.p, source.tri_v, camera.region, camera.near_z, settings.fit.probes.spacing,
-                         PROBE_SEED, path, query=query)
+                         PROBE_SEED, query=query)
 
 
 def probe_face(settings):
@@ -184,14 +168,14 @@ def probe_face(settings):
     return probes.PROBE_FACE if face is None else face
 
 
-def probe_poses(inputs, work, path):
+def probe_poses(inputs, work):
     """Writes the probes' training and held-out faces (probe_views) and their record; returns the training
     faces."""
     import json
 
     settings, camera = inputs.job().settings, inputs.scene().camera.component
     face = probe_face(settings)
-    views = probe_views(settings, camera, path)
+    views = probe_views(settings, camera)
     for (poses, _), faces in ((PROBE_TRAINING, views.training), (PROBE_HELD_OUT, views.held_out)):
         (work / poses).write_text(poses_text(face, face, views.face_lens, camera.near_z, faces))
     (work / PROBE_RECORD).write_text(json.dumps(views.record) + "\n")
@@ -199,10 +183,7 @@ def probe_poses(inputs, work, path):
 
 
 def pack_references(work, sets):
-    """The files of the reference set in `work` that a fit with `sets` (fit_sets) reads, as one .tar.xz: the pose
-    files and the picture and normals of each training and closure reference. The other held-out references are
-    left out: they score a fit, not make it. Names are sorted and carry no time or owner, so the same files pack
-    to the same bytes."""
+    """Pack fit pose files and training and closure pictures and normals into a deterministic archive."""
     work = pathlib.Path(work)
     poses = {poses for poses, _ in sets.training + sets.held_out} | set(sets.coverage)
     references = sets.training + (sets.held_out if PROBE_TRAINING in sets.training else ())

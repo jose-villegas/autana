@@ -99,6 +99,7 @@ class PackedReferencesTests(unittest.TestCase):
         faces = [f"{folder}/face{suffix}" for folder in ("reference_probes", "reference_probes_held_out")
                  for suffix in (".normal.npy", ".png")]
         self.assertEqual(self.packed_names(False, True), probes + faces)
+        self.assertEqual(self.packed_names(True, True), probes + faces)
 
 
 def square(z=0.0, up=True):

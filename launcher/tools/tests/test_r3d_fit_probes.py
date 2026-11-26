@@ -181,7 +181,7 @@ class PrepareReferencesTests(unittest.TestCase):
         camera = SimpleNamespace(path=path, region=None, near_z=0.1)
         inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
                                  poses=dict(train_every_ms=1, held_out_every_ms=2, coverage_every_ms=1), size=(4, 4),
-                                 probes=settings, job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None)),
+                                 probes=settings, job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=settings))),
                                  sets=lambda: reference_set.fit_sets(path is not None, settings is not None),
                                  samples=1, denoise=False)
         rendered = []
@@ -205,23 +205,30 @@ class PrepareReferencesTests(unittest.TestCase):
                                      ("probes_held_out.txt", "reference_probes_held_out")]])
         self.assertEqual(count, 1)
 
-    def test_with_a_path_and_probes_the_count_adds_both_training_sets(self):
+    def test_probe_fit_sets_use_the_path_only_for_scoring(self):
+        sets = reference_set.fit_sets(True, True)
+        self.assertEqual(sets.training, (reference_set.PROBE_TRAINING,))
+        self.assertEqual(sets.coverage, (reference_set.PROBE_TRAINING[0],))
+        self.assertEqual(sets.held_out, (reference_set.PROBE_HELD_OUT,))
+
+    def test_with_a_path_and_probes_only_the_path_held_out_set_is_rendered(self):
         count, written, rendered = self.prepare(self.PROBES, path=object())
-        self.assertEqual(count, 2 + 1)
+        self.assertEqual(count, 1)
+        self.assertEqual(written, ["held_out.txt", "probes.json", "probes.txt", "probes_held_out.txt"])
         self.assertEqual([name for name, _ in rendered[0]],
-                         ["train.txt", "train_landscape.txt", "probes.txt", "held_out.txt", "probes_held_out.txt"])
+                         ["probes.txt", "probes_held_out.txt", "held_out.txt"])
 
     def test_the_probe_files_hold_the_faces_select_returns_at_its_face_lens(self):
         camera = SimpleNamespace(region=None, near_z=0.1)
         inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
                                  probes=self.PROBES,
-                                 job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None)))
+                                 job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=self.PROBES))))
         views = probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {"probes": 3}, probes.FACE_LENS / 2)
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
              mock.patch("r3d.views.probes.select", lambda *a, **k: views):
             work = pathlib.Path(directory)
-            count = reference_set.probe_poses(inputs, work, None)
+            count = reference_set.probe_poses(inputs, work)
             for (poses, _), faces in ((reference_set.PROBE_TRAINING, views.training),
                                       (reference_set.PROBE_HELD_OUT, views.held_out)):
                 self.assertEqual((work / poses).read_text(),
@@ -239,7 +246,7 @@ class PrepareReferencesTests(unittest.TestCase):
             camera = SimpleNamespace(region=None, near_z=0.1)
             inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
                                      probes=self.PROBES,
-                                     job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=keep_alpha)))
+                                     job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=keep_alpha, fit=SimpleNamespace(probes=self.PROBES))))
             selected = {}
 
             def select(*args, **kwargs):
@@ -250,7 +257,7 @@ class PrepareReferencesTests(unittest.TestCase):
                  mock.patch("r3d.mesh_source.load_source", return_value=source), \
                  mock.patch("r3d.ray_query.RayQuery", lambda *a, **k: SimpleNamespace(args=a, **k)), \
                  mock.patch("r3d.views.probes.select", select):
-                reference_set.probe_poses(inputs, pathlib.Path(directory), None)
+                reference_set.probe_poses(inputs, pathlib.Path(directory))
                 self.assertEqual(selected["args"][:2], ("positions", "triangles"), "the source was masked first")
                 query = selected["query"]
                 if keep_alpha is None:
@@ -281,9 +288,11 @@ class ProbeSourceTests(unittest.TestCase):
                                            "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
                                            "usemtl wall\nf 1/1 2/2 3/3 4/4\nusemtl leaf\nf 5/1 6/2 7/3 8/4\n")
             camera = SimpleNamespace(region=None, near_z=0.1)
-            settings = SimpleNamespace(source={"path": root / "card.obj"}, alpha_keep=0.5)
+            options = SimpleNamespace(face=8, spacing=1.0)
+            settings = SimpleNamespace(source={"path": root / "card.obj"}, alpha_keep=0.5,
+                                       fit=SimpleNamespace(probes=options))
             inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
-                                     probes=SimpleNamespace(face=8, spacing=1.0),
+                                     probes=options,
                                      job=lambda: SimpleNamespace(settings=settings))
             selected = {}
 
@@ -292,7 +301,7 @@ class ProbeSourceTests(unittest.TestCase):
                 return probes.ProbeViews([], [], {})
 
             with mock.patch("r3d.views.probes.select", select):
-                reference_set.probe_poses(inputs, root, None)
+                reference_set.probe_poses(inputs, root)
         self.assertEqual(len(selected["tris"]), 4, "the probes' source lost the masked card")
         np.testing.assert_array_equal(selected["query"].hit_filter.tested, [False, True])
 

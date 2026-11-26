@@ -166,6 +166,7 @@ def face_sample_options(value, where):
     return "auto", minimum, maximum, None if area == "median" else float(area)
 
 
+PROBE_PATH_UNUSED = "read by nothing: a probe fit takes no camera path"
 FIT_GROUPS = {
     "prune": ("coverage_every_ms",),
     "poses": ("size", "samples", "denoise", "train_every_ms", "held_out_every_ms"),
@@ -174,12 +175,8 @@ FIT_GROUPS = {
 FIT_KEYS = ("budget",) + tuple(key for keys in FIT_GROUPS.values() for key in keys)
 
 
-def load_fit(value, variant, where):
-    """The grouped recipe of a variant the appearance fit makes offline from
-    the mesh the import bakes at `triangles`: `prune` names coverage poses
-    and a path fit's budget, `poses` names training and held-out camera-path poses and
-    `optimise` holds settings. What a fit made is recorded in launcher/bakes.lock
-    (bake/bake.py), not here."""
+def load_fit(value, variant, where, probed=False):
+    """The appearance fit recipe groups pruning, reference poses and optimisation settings."""
     if "hashes" in value:
         raise SettingsError(f"{where}.hashes is gone: launcher/bakes.lock records what a fit made")
     for group, keys in FIT_GROUPS.items():
@@ -190,7 +187,12 @@ def load_fit(value, variant, where):
     values = {}
     for group, keys in FIT_GROUPS.items():
         table = value[group]
-        check_keys(table, keys, f"{where}.{group}", optional=("budget",) if group == "prune" else ())
+        if group == "prune":
+            if probed and isinstance(table, dict) and "coverage_every_ms" in table:
+                raise SettingsError(f"{where}.prune.coverage_every_ms is {PROBE_PATH_UNUSED}")
+            check_keys(table, () if probed else keys, f"{where}.{group}", optional=("budget",))
+        else:
+            check_keys(table, keys, f"{where}.{group}")
         values.update(table)
     if variant.triangles is None:
         raise SettingsError(f"{where} needs the variant's triangles, the budget its start is simplified to")
@@ -248,8 +250,7 @@ def load_visibility(table, where="visibility"):
     camera's path sees at `size` pixels, sampled every `every_ms`, with
     `samples` squared rays per pixel and the view widened by `margin`
     pixels on each side. `probes` keeps what the import's probe faces see
-    (geometry.probes), and the camera path's poses too when the scene camera
-    has a path: `every_ms` and `size` sample it, and are refused without one.
+    (geometry.probes).
     Each mesh renderer carries its own."""
     source = text(table.get("source", "camera_region"), f"{where}.source")
     if source not in VISIBILITY_SOURCES:
@@ -258,9 +259,10 @@ def load_visibility(table, where="visibility"):
         check_keys(table, ("rounds",), where, optional=("source",))
         return SimpleNamespace(source=source, rounds=count(table["rounds"], f"{where}.rounds"))
     if source == "probes":
-        check_keys(table, ("source",), where, optional=("every_ms", "size", "samples", "margin"))
-        if ("every_ms" in table) != ("size" in table):
-            raise SettingsError(f"{where}.every_ms and {where}.size sample the camera path together")
+        for key in ("every_ms", "size"):
+            if key in table:
+                raise SettingsError(f"{where}.{key} is {PROBE_PATH_UNUSED}")
+        check_keys(table, ("source",), where, optional=("samples", "margin"))
     else:
         check_keys(table, ("every_ms", "size"), where, optional=("source", "samples", "margin"))
     margin = integer(table.get("margin", 0), f"{where}.margin")
@@ -678,7 +680,10 @@ def load_renderer(component, base, where):
         else:
             raise SettingsError(f"{where}.shading must be smooth or {{ flat = ... }}")
     visibility = load_visibility(component["visibility"], f"{where}.visibility") if "visibility" in component else None
-    fit = load_fit(component["fit"], variant, f"{where}.fit") if "fit" in component else None
+    probed = settings.fit.probes is not None
+    fit = load_fit(component["fit"], variant, f"{where}.fit", probed) if "fit" in component else None
+    if fit is not None and probed and visibility is not None and visibility.source == "camera_path":
+        raise SettingsError(f"{where}.visibility source camera_path is {PROBE_PATH_UNUSED}")
     seal_views = load_seal_views(component["seal_views"], f"{where}.seal_views") if "seal_views" in component else None
     if seal_views and not (settings.simplify and settings.simplify.seal_seams):
         raise SettingsError(f"{where}.seal_views is read by no step: {component['mesh']!r} does not seal its seams")
@@ -925,10 +930,6 @@ def load_scene(path):
         if item.renderer.fit is None or item.settings.fit.probes is None:
             raise SettingsError(f"{where}.source probes keeps what its fit's probe faces show: it needs mesh_renderer.fit "
                                 "and its import's geometry.probes")
-        if (visibility.every_ms is None) != (camera_path is None):
-            raise SettingsError(f"{where}.every_ms and size are " + (
-                "required: the probes add the scene camera path's poses" if camera_path is not None else
-                "read by nothing: the scene camera has no path"))
     for item in jobs:
         if item.renderer.bake and not item.object.identity:
             raise SettingsError(f"scene.objects {item.object.name!r}: a baked renderer is traced where it "

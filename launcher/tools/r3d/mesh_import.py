@@ -114,25 +114,18 @@ def fidelity_poses(scene, object_name, frames, dt):
 
 
 def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, job=None):
-    """Which source triangles the camera can see, by visibility's source. `probes` keeps what the fitted
-    renderer `job`'s training probe faces show (reference_set.fit_probe_views, the faces its fit trains on), and
-    what the camera path shows when the scene camera has one: probes are the base, a known path adds to them."""
+    """Which source triangles the renderer's visibility views show."""
     if visibility.source == "camera_region":
         return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, *scene.region)
+    if visibility.source == "camera_path":
+        width, height, lens, near, poses = camera_path_poses(scene, visibility)
+        return visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near,
+                                 visibility.samples, visibility.margin)
     from r3d.reference_set import fit_probe_views, probe_face
 
-    camera = scene.camera.component
-    on_path = None
-    if camera.path is not None:
-        width, height, lens, near, poses = camera_path_poses(scene, visibility)
-        on_path = visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near, visibility.samples,
-                                    visibility.margin)
-    if visibility.source == "camera_path":
-        return on_path
     views, face = fit_probe_views(job, scene), probe_face(job.settings)
-    seen = visible_from_path(p, tri_v, double, intersector, views.training, face, face, views.face_lens,
-                             camera.near_z, visibility.samples, visibility.margin)
-    return seen if on_path is None else seen | on_path
+    return visible_from_path(p, tri_v, double, intersector, views.training, face, face, views.face_lens,
+                             scene.camera.component.near_z, visibility.samples, visibility.margin)
 
 
 def seal_camera(scene, renderer):

@@ -9,7 +9,7 @@ import pathlib
 from types import SimpleNamespace
 
 from r3d import mesh_bundle, mesh_asset, log
-from r3d.reference_set import fit_sets
+from r3d.reference_set import HELD_OUT, fit_sets
 from r3d.fit.copies import drawn_copies, hidden_materials
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
@@ -65,6 +65,9 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
         command += ["--held-out-poses", str(inputs / poses), "--held-out-reference", str(inputs / reference)]
     if shaping.probes is not None:
         command += ["--closure"]
+        poses, reference = (inputs / name for name in HELD_OUT)
+        if scene.camera.component.path is not None and poses.is_file() and reference.is_dir():
+            command += ["--score-held-out", str(poses), str(reference)]
     if budget is not None:
         command += ["--budget", str(budget)]
     command += ["--out", str(out),
@@ -73,7 +76,7 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
                 "--object", job.object.name, "--surface-weight", str(recipe.surface_weight),
                 "--surface-margin", str(recipe.surface_margin)]
     if drawn_copies(bundle_entries, copies):
-        # The copy gate checks the path's held-out views, or the probes' when the camera has no path.
+        # Each fit checks copies in its own held-out views.
         command += ["--copies", str(bundle), "--copy-poses", str(inputs / sets.held_out[0][0]),
                     "--front-weight", str(FRONT_WEIGHT), "--depth-weight", str(DEPTH_WEIGHT)]
     if cost_weight:

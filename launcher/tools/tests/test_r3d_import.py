@@ -395,29 +395,27 @@ class SceneTests(unittest.TestCase):
         self.lit_rejects("visibility", 'visibility = { source = "camera_path", rounds = 2 }\n')
         self.lit_rejects("margin cannot be negative", PATH.replace("margin = 2", "margin = -1"))
 
-    def test_probe_visibility_needs_import_probes_and_samples_the_path_only_when_there_is_one(self):
+    def test_probe_visibility_and_fit_refuse_camera_path_settings(self):
         probed = dict(body=SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT, output=VARIANT_OUTPUT)
-        fit = FIT.replace('budget = 8\n', '')
-        probes = 'variant = "mesh"\nvisibility = { source = "probes" }\n' + fit
-        probes_path = 'variant = "mesh"\nvisibility = { source = "probes", every_ms = 100, size = [8, 6] }\n' + fit
-        scene = load_scene(self.lit(probes_path, objects=camera(path=True, region=False), **probed))
-        seen = scene.renderers[0].renderer.visibility
-        self.assertEqual((seen.source, seen.every_ms, seen.size, seen.samples, seen.margin), ("probes", 100, (8, 6), 3, 0))
-        scene = load_scene(self.lit(probes, objects=camera(region=False), **probed))
-        self.assertIsNone(scene.renderers[0].renderer.visibility.every_ms)
-        # Probes spread through the camera region when the scene has one: it is read.
-        load_scene(self.lit(probes, objects=camera(), **probed))
+        fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100\n', '')
+        base = 'variant = "mesh"\nvisibility = { source = "probes"%s }\n'
+        reason = "read by nothing: a probe fit takes no camera path"
+        for path in (False, True):
+            with self.subTest(path=path):
+                objects = camera(path=path, region=False)
+                for extra in (', every_ms = 100', ', size = [8, 6]'):
+                    self.lit_rejects(reason, base % extra + fit, objects=objects, **probed)
+                self.lit_rejects(reason, base % '' + FIT, objects=objects, **probed)
+                scene = load_scene(self.lit(base % '' + fit, objects=objects, **probed))
+                seen = scene.renderers[0].renderer.visibility
+                self.assertEqual((seen.source, seen.every_ms, seen.size, seen.samples, seen.margin),
+                                 ("probes", None, None, 3, 0))
+        self.lit_rejects(reason, 'variant = "mesh"\n' + PATH + fit, objects=camera(path=True), **probed)
         needs = "source probes keeps what its fit's probe faces show"
-        self.lit_rejects(needs, probes.replace(fit, FIT), objects=camera(path=True, region=False),
+        self.lit_rejects(needs, base % '' + FIT, objects=camera(path=True, region=False),
                          body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT)
-        self.lit_rejects(needs, probes.replace(fit, ""), objects=camera(region=False), **probed)
-        self.lit_rejects("required: the probes add the scene camera path", probes,
-                         objects=camera(path=True, region=False), **probed)
-        self.lit_rejects("read by nothing: the scene camera has no path", probes_path, objects=camera(region=False),
-                         **probed)
-        self.lit_rejects("sample the camera path together", probes_path.replace(", size = [8, 6]", ""),
-                         objects=camera(path=True, region=False), **probed)
-        self.lit_rejects("visibility.rounds", 'variant = "mesh"\nvisibility = { source = "probes", rounds = 2 }\n',
+        self.lit_rejects(needs, base % '', objects=camera(region=False), **probed)
+        self.lit_rejects("visibility.rounds", base % ', rounds = 2' + fit,
                          objects=camera(region=False), **probed)
 
     def test_path_visibility_size_names_the_key_for_invalid_pixels(self):
@@ -465,7 +463,7 @@ class SceneTests(unittest.TestCase):
     def test_probe_fit_uses_only_the_variant_budget(self):
         options = dict(body=SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT, head=HEAD,
                        output=VARIANT_OUTPUT, objects=camera(path=True, region=False))
-        extra = 'variant = "mesh"\n' + FIT
+        extra = 'variant = "mesh"\n' + FIT.replace("coverage_every_ms = 100\n", "")
         with self.subTest(budget="explicit"):
             self.lit_rejects(r"fit.prune.budget.*geometry.probes", extra.replace("budget = 8", "budget = 10"), **options)
         with self.subTest(budget="absent"):
@@ -1205,7 +1203,8 @@ class LocalSourceTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + shaping + VARIANT)
-                objects = renderer(extra='variant = "mesh"\nbake = true\n' + PATH + (FIT.replace('budget = 8\n', '') if shaping else FIT))
+                fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100\n', '') if shaping else FIT
+                objects = renderer(extra='variant = "mesh"\nbake = true\n' + fit)
                 scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
                 job = scene.renderers[0]
                 start = bake.stage_keys(job, scene, {stage: stage for stage in bake.STAGES})["start"]
@@ -1219,25 +1218,20 @@ class LocalSourceTests(unittest.TestCase):
         self.assertNotEqual(probed[2], fit)
         self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], probed[1], "the spacing is not in the key")
 
-    def test_probe_visibility_keys_the_start_by_the_probes_and_the_path(self):
+    def test_probe_visibility_keys_the_start_by_the_probes(self):
         from bake import bake
 
-        def start(probes, visibility, coverage="100"):
+        def start(probes):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + probes + VARIANT)
-                fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100', 'coverage_every_ms = ' + coverage)
-                objects = renderer(extra='variant = "mesh"\nbake = true\n' + visibility + fit)
+                fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100\n', '')
+                objects = renderer(extra='variant = "mesh"\nbake = true\n' + 'visibility = { source = "probes" }\n' + fit)
                 scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
                 return bake.stage_keys(scene.renderers[0], scene, {stage: stage for stage in bake.STAGES})["start"]
 
-        sampled = 'visibility = { source = "probes", every_ms = 100, size = [8, 6] }\n'
-        first = start("probes = { spacing = 2.0 }\n", sampled)
-        self.assertNotEqual(start("probes = { spacing = 3.0 }\n", sampled), first, "the probes are not in the key")
-        self.assertNotEqual(start("probes = { spacing = 2.0 }\n", sampled.replace("100", "200")), first,
-                            "the path's poses are not in the key")
-        self.assertNotEqual(start("probes = { spacing = 2.0 }\n", sampled, coverage="50"), first,
-                            "the fit's coverage poses, which the probe faces are chosen beside, are not in the key")
+        first = start("probes = { spacing = 2.0 }\n")
+        self.assertNotEqual(start("probes = { spacing = 3.0 }\n"), first, "the probes are not in the key")
 
     def test_the_camera_clip_s_keys_and_nothing_else_of_its_file_stamp_recipe_and_reference(self):
         from r3d.fitted_variant import reference_digest

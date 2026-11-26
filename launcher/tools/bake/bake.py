@@ -86,6 +86,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from http import HTTPStatus
+from types import SimpleNamespace
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 REPO = TOOLS.parents[1]
@@ -582,7 +583,7 @@ class Poses:
         self.held, self.resample = held, resample
         self.used, self.missing = {}, {}
 
-    def digest(self, camera, every_ms, size, tools, unavailable=None):
+    def digest(self, camera, every_ms, size, tools, unavailable=None, *, held_out_every_ms=None):
         """The digest of parsed camera rows, or None when the sampler cannot supply a missing row."""
         from anim import tracks_asset
 
@@ -592,8 +593,11 @@ class Poses:
         if not path.animation.is_file():
             raise SettingsError(f"camera path animation is missing: {path.animation}")
         clip = hashlib.sha256(tracks_asset.bake(path.animation)).hexdigest()
-        key = digest(["poses", clip, path.node, every_ms, list(size), camera.half_fov_short_tan,
-                      camera.near_z, tools["poses"]])
+        recipe = ["poses", clip, path.node, every_ms, list(size), camera.half_fov_short_tan,
+                  camera.near_z, tools["poses"]]
+        if held_out_every_ms is not None:
+            recipe += ["held_out", held_out_every_ms]
+        key = digest(recipe)
         row = self.used.get(key) or (None if self.resample else self.held.get(key))
         if row is None and key not in self.missing:
             from anim.track_host import TrackHostError
@@ -606,6 +610,11 @@ class Poses:
                 self.missing[key] = (f"poses clip {relative(path.animation)}, node {path.node}, "
                                      f"every_ms {every_ms}, size {tuple(size)} is not available")
             else:
+                if held_out_every_ms is not None:
+                    from r3d.reference_set import split_poses
+
+                    spacing = SimpleNamespace(train_every_ms=every_ms, held_out_every_ms=held_out_every_ms)
+                    _, rows = split_poses(spacing, rows)
                 row = {"key": key, "poses": digest([width, height, lens, near, [list(map(float, r)) for r in rows]]),
                        "count": len(rows), "clip": relative(path.animation),
                        "host": f"{platform.system()} {platform.machine()}"}
@@ -656,16 +665,10 @@ def mesh_recipe(job, scene, tools, poses, unavailable=None):
         if job.renderer.visibility is not None:
             visibility = job.renderer.visibility
             camera = recipe["camera"] = camera_inputs(scene)
-            has_path = scene.camera.component.path is not None
-            if visibility.source == "camera_path" or (visibility.source == "probes" and has_path):
+            if visibility.source == "camera_path":
                 camera["poses"] = poses.digest(scene.camera.component, visibility.every_ms, visibility.size, tools, unavailable)
             if visibility.source == "probes":
-                # The faces are the fit's: chosen beside its coverage poses (reference_set.fit_probe_views).
                 camera["probes"] = canonical(job.settings.fit.probes)
-                if has_path:
-                    fit = job.renderer.fit
-                    camera["probe_path"] = poses.digest(scene.camera.component, fit.coverage_every_ms, fit.size, tools,
-                                                        unavailable)
     simplify = job.settings.simplify
     if simplify and simplify.seal_seams and scene.camera is not None:
         # The seal step's views are bake inputs, lit or not: the camera, and the flight's poses with seal_views.
@@ -676,34 +679,39 @@ def mesh_recipe(job, scene, tools, poses, unavailable=None):
     return recipe
 
 
-def fit_recipe(fit):
-    """The renderer's fit settings; probes reach the fit through the reference key."""
-    return dict(vars(fit))
+def fit_recipe(fit, probed=False):
+    """The renderer's fit settings. The packed reference supplies the fit's views."""
+    from r3d.reference_set import POSE_SPACING
+
+    recipe = dict(vars(fit))
+    if probed:
+        for name in (*POSE_SPACING, "size"):
+            del recipe[name]
+    return recipe
 
 
 def reference_recipe(inputs, tools, poses=None, unavailable=None):
-    """A fit's reference set by every field of its reference_set.ReferenceInputs: the import as a mesh counts
-    it, the camera by its lens and sampled poses (a camera without a path has none: its views are all probes),
-    probes only when set, the rest as parsed."""
+    """The reference render inputs. For probes, only the path's selected held-out rows enter the key."""
     recipe = {}
     for field in dataclasses.fields(inputs):
         value = getattr(inputs, field.name)
         if field.name == "settings":
             recipe["settings"], recipe["sources"] = import_recipe(value, tools)
         elif field.name == "camera":
-            scene = inputs.scene()
-            camera = camera_inputs(scene)
-            if scene.camera.component.path is None and inputs.probes is not None:
-                recipe["camera"] = camera
-                continue
-            camera["poses"] = {name: poses.digest(scene.camera.component, inputs.poses[field], inputs.size, tools, unavailable)
-                               for name, field in (("train", "train_every_ms"),
-                                                   ("coverage", "coverage_every_ms"))}
+            camera = camera_inputs(inputs.scene())
+            if inputs.probes is None:
+                camera["poses"] = {name: poses.digest(value, inputs.poses[field], inputs.size, tools, unavailable)
+                                   for name, field in (("train", "train_every_ms"),
+                                                       ("coverage", "coverage_every_ms"))}
+            elif value.path is not None:
+                camera["poses"] = {"held_out": poses.digest(value, inputs.poses["train_every_ms"], inputs.size,
+                                                           tools, unavailable,
+                                                           held_out_every_ms=inputs.poses["held_out_every_ms"])}
             recipe["camera"] = camera
         elif field.name == "probes":
             if value:
                 recipe[field.name] = canonical(value)
-        else:
+        elif inputs.probes is None or field.name not in ("size", "poses"):
             recipe[field.name] = canonical(value)
     return recipe
 
@@ -735,7 +743,7 @@ def stage_keys(job, scene, tools, starts=None, poses=None):
         start_sha256 = None if starts is None else starts.get(start)
         reference_sha256 = None if starts is None or reference is None else starts.get(reference)
         fit = None if start_sha256 is None or reference_sha256 is None else digest(
-            ["fit", reference_sha256, start_sha256, fit_recipe(job.renderer.fit),
+            ["fit", reference_sha256, start_sha256, fit_recipe(job.renderer.fit, job.settings.fit.probes is not None),
              tools["fit"]])
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(

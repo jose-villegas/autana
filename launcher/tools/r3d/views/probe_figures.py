@@ -8,9 +8,7 @@ probes on top, each probe in its fate's colour (FATES); a kept probe also shows 
 Per scene object: DIR/SCENE-OBJECT-probes-orbit.gif, ORBIT_FRAMES views circling the probe region uncut, and
 DIR/SCENE-OBJECT-probes-1.png .. -4.png from above its four top corners, each cut through the region's centre with
 only the probes behind the cut drawn. Then DIR/probe-fates.png, one legend for them all: each fate's count per
-scene object. probes.select picks the probes as a fit's reference set does (reference_set.probe_poses): beside
-the camera path's coverage poses, at the import's geometry.probes or, for an import that sets none, at their
-defaults.
+scene object. Face selection uses the import's probe settings or their defaults. The camera path is drawn for context.
 """
 
 import argparse
@@ -263,7 +261,7 @@ class Probed(NamedTuple):
     scene: str  # the scene's name in the legend
     record: dict  # probes.select's record
     found: list  # the training probes, as placed_training gives them
-    path: list  # the camera path's coverage poses, or None without a path
+    path: list  # the camera path's sampled poses, or None without a path
     source: object
     lens: float  # the scene camera's
 
@@ -275,23 +273,22 @@ def probed(scene_path, object_name):
     if inputs.probes is None:
         inputs = dataclasses.replace(inputs, probes=load_probes({}))
     camera = scene.camera.component
-    coverage = None
+    path = None
     if camera.path is not None:
         visibility = SimpleNamespace(size=inputs.size, every_ms=None)
-        coverage = camera_path_poses(scene, visibility, inputs.poses["coverage_every_ms"])
+        *_, path = camera_path_poses(scene, visibility, inputs.poses["train_every_ms"])
     source = load_source(job.settings, np.float32)
     keep_alpha = job.settings.alpha_keep
     source.intersector = RayQuery(source.p, source.tri_v,
                                   hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
-    path = None if coverage is None else (*coverage[:3], coverage[4])
     views = probes.select(source.p, source.tri_v, camera.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
-                          path, query=source.intersector)
+                          query=source.intersector)
     found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector)
     unknown = {probe["fate"] for probe in found} - set(FATES)
     if unknown:
         raise ValueError(f"the probes have fates FATES has no row for: {sorted(unknown)}")
     return Probed(f"{scene_id(scene_path)}-{object_name}", scene_id(scene_path).capitalize(), views.record, found,
-                  None if coverage is None else coverage[4], source, camera.half_fov_short_tan)
+                  path, source, camera.half_fov_short_tan)
 
 
 def picture(probe_set, eye, forward, cut=None, size=VIEW_SIZE):

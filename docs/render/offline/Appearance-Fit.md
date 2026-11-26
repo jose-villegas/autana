@@ -22,11 +22,11 @@ Measured results are in
 | Key | Symbol | What it does |
 |---|---|---|
 | `fit.prune.budget` | | triangles the fitted mesh keeps after pruning, at most the variant's `triangles`; with a variant `ceiling`, the least the rest keeps: it is pruned to the ceiling less the carved shapes ([variants](Mesh-Import.md#variants-triangles)) |
-| `fit.prune.coverage_every_ms` | | camera-path spacing of the dense poses pruning counts pixels over, at `size` widened |
-| `fit.poses.size` | | pose resolution for training, held-out references and coverage |
+| `fit.prune.coverage_every_ms` | | prune coverage spacing for path fits, at widened `size`. Refused for probe fits. |
+| `fit.poses.size` | | camera-path pose resolution. Probe faces use `geometry.probes.face`. |
 | `fit.poses.samples` | | reference rays per pixel side |
 | `fit.poses.denoise` | | Open Image Denoise on each reference render |
-| `fit.poses.train_every_ms` | | camera-path spacing of the training poses |
+| `fit.poses.train_every_ms` | | camera-path sample spacing |
 | `fit.poses.held_out_every_ms` | | which of those poses are held out and only scored |
 | `fit.optimise.steps` | $`K`$ | optimiser steps |
 | `fit.optimise.batch` | $`\lvert B\rvert`$ | training poses drawn each step |
@@ -85,13 +85,16 @@ out of training and used only for scoring.
 
 ## Probes and closure
 
-An import's [`geometry.probes`](Mesh-Import.md#probes) adds training cube faces
-and held-out faces from a second seed. Placement and face selection use the
-source alone, so the reference set depends only on its own inputs.
+With [`geometry.probes`](Mesh-Import.md#probes), probe faces supply all
+training and prune coverage. An independent set of probe faces supplies
+the closure and copy-coverage gates.
 
-A probe fit has no `fit.prune.budget`: its variant's `triangles` is the budget.
+A probe fit has no `fit.prune.budget`: it keeps every start triangle, and its variant's `triangles` is the budget.
 The import spends it through simplify with quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
 and appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
+
+When the scene camera has a path, its held-out views are rendered for a
+separate dE76 score only. Packed probe-fit inputs contain the probe references.
 
 It keeps every triangle: one no coverage view shows may still face a camera they miss.
 A border point within the seam tolerance that the hold rule refuses stays at its start.

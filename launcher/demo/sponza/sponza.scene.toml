@@ -79,7 +79,6 @@ visibility = { source = "camera_region", rounds = 160 }
 seal_views = { every_ms = 33, size = [184, 224] }
 
 [objects.mesh_renderer.fit.prune]
-coverage_every_ms = 20
 
 [objects.mesh_renderer.fit.poses]
 size = [184, 224]

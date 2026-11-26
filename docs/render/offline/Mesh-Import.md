@@ -119,16 +119,18 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
-| `geometry.probes` | `spacing`, `face` | Adds fit views from probes spread through the camera's region, for surface the path never shows. | Off. | Minutes / more triangles kept. | [probes](#probes) |
+| `geometry.probes` | `spacing`, `face` | Uses probe faces for training, prune coverage and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
 #### probes
 
-`geometry.probes` adds fit views from probes, for a fitted renderer whose camera
-can leave its path. One jittered probe sits in every `spacing` cell of the scene
-camera's region, or of the source's bounds without one. Probes against a wall
-are moved off it, and those still inside geometry are dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has six 90 degree
-cube faces, `face` pixels square. A face is kept while it shows source triangles
-that the path and the faces kept before it do not<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
+`geometry.probes` fits a renderer from probe faces. One jittered probe sits
+in each `spacing` cell of the camera region, or the source bounds when the
+camera has no region.
+
+Probes move away from walls. A probe still inside geometry is
+dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has
+six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
+faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
 
 | Key | What it is | Default |
 |---|---|---|
@@ -139,7 +141,7 @@ Every probe ends in one of four fates:
 
 | Fate | Why |
 |---|---|
-| kept | At least one of its faces shows triangles the path and nothing kept before it show. |
+| kept | At least one face adds coverage of source triangles. |
 | dropped by the greedy pick | Its best face adds less than `PLATEAU` of the first pick's gain. |
 | dropped: inside geometry | More than `BACKFACE` of its rays still hit back faces after the move. |
 | dropped: a surface too near | A front face is still nearer than `MIN_FRONT_NEARS` near planes. |
@@ -161,7 +163,7 @@ Sponza's scene camera has none.
 
 ![Probe fates and their counts per scene](../../images/render/probe-fates.png)
 
-A camera without a path fits on probes alone.
+The scene camera's path supplies only a held-out score when present.
 
 A probe fit has no `fit.prune.budget`: its variant's `triangles` is the budget.
 The import spends it through [simplify](#simplify) with quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
