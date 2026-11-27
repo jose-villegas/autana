@@ -251,13 +251,12 @@ VISIBILITY_SOURCES = ("camera_region", "camera_path")
 
 
 def load_visibility(table, where="visibility"):
-    """Where the camera can be, so what it can see. `camera_region` keeps
-    what free-space probes in the scene camera's region see (`rounds` random
-    tries per triangle). With no region, it keeps every triangle.
-    `camera_path` keeps what any pose of the scene
-    camera's path sees at `size` pixels, sampled every `every_ms`, with
-    `samples` squared rays per pixel and the view widened by `margin`
-    pixels on each side. Each mesh renderer carries its own."""
+    """Each renderer carries a visibility rule for where its camera can see.
+
+    `camera_region` keeps what free-space probes in the camera's region see (`rounds` random tries per triangle).
+    With no region, it keeps every triangle. `camera_path` keeps what the camera's path sees in views at `size`
+    pixels every `every_ms`, with `samples` squared rays per pixel and `margin` extra pixels on each side.
+    """
     source = text(table.get("source", "camera_region"), f"{where}.source")
     if source not in VISIBILITY_SOURCES:
         raise SettingsError(f"{where}.source must be one of {', '.join(VISIBILITY_SOURCES)}")
@@ -615,8 +614,11 @@ def load_light(component, rotation, where, position=(0.0, 0.0, 0.0), parented=Fa
 
 def load_camera(component, base, where):
     check_keys(component, ("half_fov_short_tan", "near_z"), where, optional=("region", "path", "background"))
+    near = number(component["near_z"], f"{where}.near_z")
+    if near <= 0:
+        raise SettingsError(f"{where}.near_z must be positive")
     camera = SimpleNamespace(half_fov_short_tan=number(component["half_fov_short_tan"], f"{where}.half_fov_short_tan"),
-                             near_z=number(component["near_z"], f"{where}.near_z"), region=None, path=None,
+                             near_z=near, region=None, path=None,
                              background=colour_rgb(component.get("background", 0), f"{where}.background"))
     if "region" in component:
         region = component["region"]

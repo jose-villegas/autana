@@ -135,6 +135,10 @@ that the path and the faces kept before it do not<sup>[[120]](../../Citations.md
 | `spacing` | World units between probes. | `PROBE_SPACING_NEAR_PLANES` near planes of the scene camera, widened to at most `PROBE_COUNT_MAX` probes. |
 | `face` | A kept face's square size in pixels. | `PROBE_FACE`. |
 
+[Camera-region visibility](../scene/Scene-Files.md#visibility-camera_region)
+uses the same free-space probes as eyes, at the same spacing and seed, and
+prunes nothing when the scene has no camera region.
+
 Every probe ends in one of four fates:
 
 | Fate | Why |

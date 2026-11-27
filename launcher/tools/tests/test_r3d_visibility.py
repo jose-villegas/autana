@@ -20,7 +20,8 @@ try:
     from tests import soup
     from tests.test_r3d_ray_query import all_hits
 
-    from r3d import mesh_import, mesh_source
+    from r3d import mesh_import, mesh_source, reference_set
+    from r3d.import_settings import SettingsError
     from r3d.light import coincident_faces, visible_from_path, visible_from_region
     from r3d.poses import camera_rays
     from r3d.reference_set import PROBE_SEED
@@ -183,25 +184,29 @@ class ImportWiringTests(unittest.TestCase):
         region = SimpleNamespace(source="camera_region", rounds=4)
         poses = (184, 224, 0.62, 6.0, ["pose"])
         p, tris = np.eye(3), np.array([[0, 1, 2]])
+        source = SimpleNamespace(p=p, tri_v=tris)
         eyes = np.array([[0.5, 0.5, 0.5]])
         spacing = 0.5
+        alpha_keep = 0.75
+        intersector = mock.Mock()
         with mock.patch.object(mesh_source, "sample_camera_path", return_value=poses) as sampled, \
                 mock.patch.object(mesh_import, "visible_from_path", return_value="path") as by_path, \
                 mock.patch.object(mesh_import, "visible_from_region", return_value="region") as by_region, \
-                mock.patch.object(mesh_import, "RayQuery") as query, \
-                mock.patch.object(probes, "free_space", return_value=(probes.FreeSpace(eyes, 0.5), ["kept"])) as space:
-            self.assertEqual(mesh_import.visible_triangles(path, scene_, "p", "t", "d", "i", "rng"), "path")
-            self.assertEqual(mesh_import.visible_triangles(region, scene_, p, tris, "d", "i", "rng", spacing),
-                             "region")
+                mock.patch.object(probes, "source_query") as query, \
+                mock.patch.object(probes, "free_space", return_value=(eyes, ["kept"])) as space:
+            self.assertEqual(mesh_import.visible_triangles(path, scene_, source, tris, "d", intersector, "rng",
+                                                          alpha_keep=alpha_keep), "path")
+            self.assertEqual(mesh_import.visible_triangles(region, scene_, source, tris, "d", intersector, "rng",
+                                                          spacing, alpha_keep=alpha_keep), "region")
         sampled.assert_called_once_with(pathlib.Path("out") / "fly.anim.toml", "camera", 100, 184, 224, 0.62, 6.0)
         # A square view as wide as the long side covers the panel either way up.
-        by_path.assert_called_once_with("p", "t", "d", "i", ["pose"], 224, 224, 0.62 * 224 / 184, 6.0, 3, 8)
-        query.assert_called_once_with(p, tris)
+        by_path.assert_called_once_with(p, tris, "d", intersector, ["pose"], 224, 224, 0.62 * 224 / 184, 6.0, 3, 8)
+        query.assert_called_once_with(source, alpha_keep)
         traced, normals, *placement = space.call_args.args
         self.assertIs(traced, query.return_value)
         np.testing.assert_allclose(normals, [[1 / np.sqrt(3)] * 3])
         self.assertEqual(placement, [[0, 0, 0], [1, 1, 1], 0.5, 6.0, PROBE_SEED])
-        by_region.assert_called_once_with(p, tris, "d", "i", 4, "rng", eyes)
+        by_region.assert_called_once_with(p, tris, "d", intersector, 4, "rng", eyes)
 
     @unittest.skipUnless(has_compiler(), "needs sh and a C compiler")
     def test_the_camera_path_is_the_scene_clip_sampled_at_the_step_s_size_and_lens(self):
@@ -258,6 +263,90 @@ class RegionTests(unittest.TestCase):
         room.faces, hull.faces = room.faces[:, ::-1], hull.faces[:, ::-1]
         return soup.concatenate([room, hull]), len(room.faces)
 
+    def test_region_reports_rejected_probe_counts_and_accepts_one_kept_probe(self):
+        box = soup.box((20.0,) * 3)
+        camera = SimpleNamespace(component=SimpleNamespace(near_z=1.0))
+        visibility = SimpleNamespace(source="camera_region", rounds=1)
+        cases = (
+            ("inside", box.vertices, box.faces, soup.rays(box), ([-1.0] * 3, [1.0] * 3), 1, 0),
+            ("near", *scene(card([0, 0, 0], half=10.0)), ([-1.0, -1.0, 0.1], [1.0, 1.0, 0.5]), 0, 1),
+            ("kept", *scene(card([0, 0, 0], half=10.0)), ([-1.0, -1.0, 4.0], [1.0, 1.0, 5.0]), 0, 0),
+        )
+        for name, p, tris, query, bounds, inside, near in cases:
+            with self.subTest(state=name), mock.patch.object(mesh_import, "visible_from_region") as trace:
+                path = pathlib.Path(f"{name}.scene.toml")
+                scene_ = SimpleNamespace(camera=camera, region=bounds, path=path)
+                source = SimpleNamespace(p=p, tri_v=tris)
+                args = (visibility, scene_, source, tris, np.zeros(len(tris), dtype=bool), query,
+                        np.random.default_rng(0))
+                if inside or near:
+                    with self.assertRaises(SettingsError) as error:
+                        mesh_import.visible_triangles(*args, alpha_keep=None)
+                    self.assertIn(str(path), str(error.exception))
+                    self.assertIn(f"(probes=1, inside={inside}, near={near})", str(error.exception))
+                    trace.assert_not_called()
+                else:
+                    mesh_import.visible_triangles(*args, alpha_keep=None)
+                    self.assertEqual(trace.call_args.args[-1].shape, (1, 3))
+
+    def test_region_visibility_with_no_triangles_returns_an_empty_mask(self):
+        visibility = SimpleNamespace(source="camera_region", rounds=1)
+        camera = SimpleNamespace(component=SimpleNamespace(near_z=1.0))
+        scene_ = SimpleNamespace(camera=camera, region=([-1.0] * 3, [1.0] * 3))
+        tris = np.empty((0, 3), dtype=int)
+        source = SimpleNamespace(p=np.empty((0, 3)), tri_v=tris)
+        mask = mesh_import.visible_triangles(visibility, scene_, source, tris, np.empty(0, dtype=bool), None,
+                                             np.random.default_rng(0), alpha_keep=None)
+        np.testing.assert_array_equal(mask, np.empty(0, dtype=bool))
+        self.assertEqual(mask.dtype, np.dtype(bool))
+
+    def test_masked_source_gives_visibility_the_fit_training_probe_points(self):
+        from copy import copy
+        from tests.test_r3d_alpha_cutout import CARD_Z, checker_source
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = checker_source(directory)
+            source.names, source.materials, source.colors = ["card", "plane"], {}, None
+            source.tri_o, source.object_names = source.tri_m.copy(), ["card", "plane"]
+            bounds = ([-0.65, -0.65, CARD_Z + 0.07], [0.65, 0.65, CARD_Z + 0.25])
+            camera = SimpleNamespace(region=bounds, near_z=0.2)
+            scene_ = SimpleNamespace(camera=SimpleNamespace(component=camera), region=bounds,
+                                     path=pathlib.Path("checker.scene.toml"))
+            options = SimpleNamespace(spacing=None, face=8)
+            settings = SimpleNamespace(alpha_keep=0.75, fit=SimpleNamespace(probes=options), cards=None,
+                                       seed=0, position_scale=None, thin=None, simplify=None, double_sided=set())
+            renderer = SimpleNamespace(visibility=SimpleNamespace(source="camera_region", rounds=1),
+                                       variant=SimpleNamespace(triangles=None))
+            job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
+            inputs = SimpleNamespace(job=lambda: job, scene=lambda: scene_, probes=options)
+            eye_sets, training_sets = [], []
+            free_space = probes.free_space
+
+            for spacing in (0.7, 0.45):
+                options.spacing = spacing
+                with mock.patch.object(mesh_import, "load_source", return_value=copy(source)), \
+                        mock.patch.object(mesh_import, "visible_from_region", return_value=np.ones(2, dtype=bool)) as trace:
+                    mesh_import.bake_geometry(job, scene_)
+                np.testing.assert_array_equal(trace.call_args.args[1], source.tri_v[source.tri_m == 1])
+                eye_sets.append(set(map(tuple, trace.call_args.args[-1])))
+
+                training_points = []
+
+                def place(query, normals, lo, hi, spacing, near, seed):
+                    points, state = free_space(query, normals, lo, hi, spacing, near, seed)
+                    if seed == PROBE_SEED:
+                        training_points.extend(map(tuple, points))
+                    return points, state
+
+                with mock.patch.object(mesh_source, "load_source", return_value=source), \
+                        mock.patch.object(probes, "free_space", side_effect=place):
+                    reference_set.probe_poses(inputs, pathlib.Path(directory), None)
+                training_sets.append(set(training_points))
+
+        self.assertTrue(all(training_sets))
+        self.assertEqual(eye_sets, training_sets, "visibility eyes differ from training probe points")
+        self.assertNotEqual(eye_sets[0], eye_sets[1])
+
     def test_region_eyes_keep_the_room_and_drop_the_outer_hull(self):
         mesh, room_faces = self.room_and_hull()
         query = soup.rays(mesh)
@@ -268,9 +357,10 @@ class RegionTests(unittest.TestCase):
                                  path=pathlib.Path("room.scene.toml"))
         visibility = SimpleNamespace(source="camera_region", rounds=16)
         spacing = 4.0
+        source = SimpleNamespace(p=mesh.vertices, tri_v=mesh.faces)
         for seed in range(4):
-            kept = mesh_import.visible_triangles(visibility, region, mesh.vertices, mesh.faces, double, query,
-                                                 np.random.default_rng(seed), spacing)
+            kept = mesh_import.visible_triangles(visibility, region, source, mesh.faces, double, query,
+                                                 np.random.default_rng(seed), spacing, alpha_keep=None)
             self.assertTrue(kept[:room_faces].all(), f"seed {seed}: a room triangle was dropped")
             self.assertFalse(kept[room_faces:].any(), f"seed {seed}: a hull triangle was visible")
 
@@ -279,8 +369,9 @@ class RegionTests(unittest.TestCase):
         scene_ = SimpleNamespace(camera=None, region=None)
         visibility = SimpleNamespace(source="camera_region", rounds=16)
         double = np.zeros(len(mesh.faces), dtype=bool)
-        kept = mesh_import.visible_triangles(visibility, scene_, mesh.vertices, mesh.faces, double, None,
-                                             np.random.default_rng(0))
+        source = SimpleNamespace(p=mesh.vertices, tri_v=mesh.faces)
+        kept = mesh_import.visible_triangles(visibility, scene_, source, mesh.faces, double, None,
+                                             np.random.default_rng(0), alpha_keep=None)
         np.testing.assert_array_equal(kept, np.ones(len(mesh.faces), dtype=bool))
 
     def test_a_large_face_seen_only_through_a_window_is_kept_every_time(self):

@@ -142,17 +142,13 @@ def probe_poses(inputs, work, path):
 
     import numpy as np
 
-    from r3d.light import AlphaTest
     from r3d.mesh_source import load_source
-    from r3d.ray_query import RayQuery
     from r3d.views import probes
 
     settings, camera = inputs.job().settings, inputs.scene().camera.component
     face = probes.PROBE_FACE if inputs.probes.face is None else inputs.probes.face
     source = load_source(settings, np.float32)
-    query = None
-    if settings.alpha_keep is not None:
-        query = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, settings.alpha_keep))
+    query = probes.source_query(source, settings.alpha_keep)
     views = probes.select(source.p, source.tri_v, camera.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
                           path, query=query)
     for (poses, _), faces in ((PROBE_TRAINING, views.training), (PROBE_HELD_OUT, views.held_out)):

@@ -90,7 +90,7 @@ or skinned renderer.
 
 | A scene with | Must carry | May also carry |
 |---|---|---|
-| a baked renderer (`bake = true`) | a light (a directional, point or spot object, `[sky]` or `[ambient]`), `tonemap_white` and `[bake]`; the camera `region` for region visibility, its `path` for path visibility and `seal_views` | `[indirect]`, when a renderer bakes `[bake].indirect` |
+| a baked renderer (`bake = true`) | A light (a directional, point or spot object, `[sky]` or `[ambient]`), `tonemap_white` and `[bake]`. The camera `path` is required for path visibility and `seal_views`. | `[indirect]` when a renderer bakes `[bake].indirect`. The camera `region` enables [region visibility pruning](#visibility-camera_region). |
 | skinned renderers only | nothing | directional lights, `[ambient]`, `tonemap_white` |
 
 The importer rejects a light, `tonemap_white`, a region or `[indirect]` that no
@@ -251,6 +251,10 @@ validation checks ownership, set range, encoding and element count.
 `source` defaults to `"camera_region"`. The region source casts from
 [free-space probes](../offline/Mesh-Import.md#probes) in the camera's `region`.
 With no `region`, nothing is pruned.
+
+Eye spacing comes from the import's `geometry.probes.spacing` or defaults to
+`PROBE_SPACING_NEAR_PLANES` near planes. Tuning fit probe spacing also changes
+pruning. A region with no free-space probe is an error.
 
 `rounds` is how many random tries each triangle gets. A try tests one point
 plus one for each whole multiple of the mean triangle area, so larger faces
@@ -450,7 +454,7 @@ any other camera is refused because no bake step reads it.
 
 | Key | Meaning |
 |---|---|
-| `region = { min, max }` | the box the camera may occupy; region visibility casts from points inside it, and a sealed import's probes stand in it |
+| `region = { min, max }` | the box the camera may occupy and where a sealed import places its probes. Region visibility casts from its free-space probes. With no region, region visibility prunes nothing. |
 | `path = { animation, node }` | the clip the camera flies: `animation` is its `NAME.anim.toml` ([Animation-Tracks.md](../animation/Animation-Tracks.md)), relative to the scene file, and `node` the glTF node in it that is the camera. The clip's id is `NAME` and it travels in the scene's pack; `<node>/translation` must fit a track name's 31 bytes |
 | `background` | 0xRRGGBB, default black: the colour a pixel no mesh covers shows, on the panel and in the source reference |
 

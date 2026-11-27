@@ -671,7 +671,8 @@ def blend_key(settings, tools):
 
 def import_recipe(settings, tools):
     """An import's settings without paths and its sources by content: a credit line or a moved file does not
-    rebake, and a .blend counts by its export's key. Consumers key the `fit` fields they read separately."""
+    rebake, and a .blend counts by its export's key. The fit table is left out. Fit steps and region visibility
+    add the fields they read, including probe spacing for region visibility, to their own keys."""
     recipe = {name: canonical(value) for name, value in vars(settings).items()
               if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")}
     return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_digest(settings)

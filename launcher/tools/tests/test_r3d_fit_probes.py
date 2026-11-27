@@ -185,6 +185,7 @@ class PrepareReferencesTests(unittest.TestCase):
             with mock.patch("r3d.reference_render.render_sets", autospec=True,
                             side_effect=lambda _inputs, sets, store=None, progress=None: rendered.append(sets)), \
                  mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
+                 mock.patch.object(probes, "source_query"), \
                  mock.patch("r3d.views.probes.select", lambda *a, **k: probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {})), \
                  mock.patch("r3d.mesh_source.camera_path_poses", lambda *a, **k: path_poses):
                 count = reference_set.prepare_references(inputs, work)
@@ -212,6 +213,7 @@ class PrepareReferencesTests(unittest.TestCase):
         views = probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {"probes": 3}, probes.FACE_LENS / 2)
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
+             mock.patch.object(probes, "source_query"), \
              mock.patch("r3d.views.probes.select", lambda *a, **k: views):
             work = pathlib.Path(directory)
             count = reference_set.probe_poses(inputs, work, None)
@@ -241,15 +243,15 @@ class PrepareReferencesTests(unittest.TestCase):
 
             with self.subTest(keep_alpha=keep_alpha), tempfile.TemporaryDirectory() as directory, \
                  mock.patch("r3d.mesh_source.load_source", return_value=source), \
-                 mock.patch("r3d.ray_query.RayQuery", lambda *a, **k: SimpleNamespace(args=a, **k)), \
+                 mock.patch.object(probes, "RayQuery", lambda *a, **k: SimpleNamespace(args=a, **k)), \
                  mock.patch("r3d.views.probes.select", select):
                 reference_set.probe_poses(inputs, pathlib.Path(directory), None)
                 self.assertEqual(selected["args"][:2], ("positions", "triangles"), "the source was masked first")
                 query = selected["query"]
-                if keep_alpha is None:
-                    self.assertIsNone(query, "an import without alpha_mask got a cut-out query")
-                    continue
                 self.assertEqual(query.args, ("positions", "triangles"))
+                if keep_alpha is None:
+                    self.assertIsNone(query.hit_filter)
+                    continue
                 self.assertIsInstance(query.hit_filter, AlphaTest)
                 self.assertEqual(query.hit_filter.keep_alpha, keep_alpha)
 

@@ -19,6 +19,7 @@ from typing import NamedTuple
 import numpy as np
 
 from r3d.geometry import face_normals
+from r3d.light import AlphaTest
 from r3d.poses import camera_rays
 from r3d.ray_query import RayQuery
 
@@ -116,22 +117,24 @@ def classify(query, normals, points, cell, near):
     return moved, state
 
 
-class FreeSpace(NamedTuple):
-    points: np.ndarray
-    cell: float
+def source_query(source, alpha_keep):
+    """Query the full source for probe placement, testing texture alpha at each hit when enabled."""
+    hit_filter = None if alpha_keep is None else AlphaTest(source, alpha_keep)
+    return RayQuery(source.p, source.tri_v, hit_filter=hit_filter)
 
 
-def free_space(query, normals, lo, hi, spacing, near, seed) -> tuple[FreeSpace, np.ndarray]:
-    """Kept probe points and the classification state of every probe in lo..hi."""
+def free_space(query, normals, lo, hi, spacing, near, seed) -> tuple[np.ndarray, np.ndarray]:
+    """Kept points and all probe states in lo..hi, using the requested spacing or its default."""
+    spacing = spacing_for(lo, hi, spacing, near)
     points, cell = probe_points(lo, hi, spacing, seed)
     moved, state = classify(query, normals, points, cell, near)
-    return FreeSpace(moved[state == "kept"], cell), state
+    return moved[state == "kept"], state
 
 
 def region_poses(query, normals, lo, hi, spacing, near, seed):
     """Cube-face poses of the kept probes in lo..hi and the classification state of every probe."""
-    space, state = free_space(query, normals, lo, hi, spacing, near, seed)
-    return cube_poses(space.points), state
+    points, state = free_space(query, normals, lo, hi, spacing, near, seed)
+    return cube_poses(points), state
 
 
 def cube_poses(points):

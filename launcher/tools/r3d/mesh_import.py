@@ -116,28 +116,28 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, probe_spacing=None):
-    """Which source triangles the camera can see, by visibility's source."""
+def visible_triangles(visibility, scene, source, tri_v, double, intersector, rng, probe_spacing=None, *, alpha_keep):
+    """Which drawn triangles the camera can see. Region visibility keeps every triangle without a region.
+
+    `probe_spacing` is the import's requested probe spacing, or None for the default near-plane multiple.
+    """
     if visibility.source == "camera_path":
         width, height, lens, near, poses = camera_path_poses(scene, visibility)
-        return visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near, visibility.samples,
-                                 visibility.margin)
+        return visible_from_path(source.p, tri_v, double, intersector, poses, width, height, lens, near,
+                                 visibility.samples, visibility.margin)
     if scene.region is None or not len(tri_v):
         return np.ones(len(tri_v), dtype=bool)
     lo, hi = scene.region
     near = scene.camera.component.near_z
-    if near <= 0:
-        raise SettingsError(f"{scene.path}: camera_region needs a positive camera near_z")
-    spacing = probes.spacing_for(lo, hi, probe_spacing, near)
-    query = intersector if hasattr(intersector, "first_hits") else RayQuery(p, tri_v)
-    normals = face_normals(p, tri_v)[0]
-    space, state = probes.free_space(query, normals, lo, hi, spacing, near, PROBE_SEED)
-    if not len(space.points):
+    query = probes.source_query(source, alpha_keep)
+    normals = face_normals(source.p, source.tri_v)[0]
+    points, state = probes.free_space(query, normals, lo, hi, probe_spacing, near, PROBE_SEED)
+    if not len(points):
         inside = np.count_nonzero(state == "inside")
         near_count = np.count_nonzero(state == "near")
         raise SettingsError(f"{scene.path}: camera_region {lo} .. {hi} has no free-space probes "
                             f"(probes={len(state)}, inside={inside}, near={near_count})")
-    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, space.points)
+    return visible_from_region(source.p, tri_v, double, intersector, visibility.rounds, rng, points)
 
 
 def seal_camera(scene, renderer):
@@ -197,8 +197,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     rng = np.random.default_rng(settings.seed)
     recorder = NULL_RECORDER if recorder is None else recorder
     with recorder.step("source load", 0) as step:
-        src = load_source(settings)
-        step["triangles_out"] = len(src.tri_v)
+        source = load_source(settings)
+        step["triangles_out"] = len(source.tri_v)
+    src = source
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     tri_v, tri_t, tri_m = src.tri_v, src.tri_t, src.tri_m
     accepted_cards, card_report = [], None
@@ -218,15 +219,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
-            src.tri_o = src.tri_o[~selected_cards]
-            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
+            src = with_triangles(src, tri_v, tri_t, tri_m, tri_o=src.tri_o[~selected_cards])
     with recorder.step("alpha mask", len(tri_v)) as step:
         if settings.alpha_keep is not None:
             tri_v, tri_t, tri_m, keep = drop_masked(src.p, src.uv, tri_v, tri_t, tri_m, src.textures, settings.alpha_keep)
             if light_only is not None:
                 light_only = drop_masked(src.p, src.uv, *light_only, src.textures, settings.alpha_keep)[:3]
-            src.tri_o = src.tri_o[keep]
-            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
+            src = with_triangles(src, tri_v, tri_t, tri_m, tri_o=src.tri_o[keep])
         step["triangles_out"] = len(tri_v)
     meshes = settings.meshes if carve and settings.simplify else ()
     selected = match_meshes(src.tri_o, tri_m, src.object_names, src.names, meshes) if meshes else {}
@@ -248,8 +247,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility:
             double = np.array([src.names[material] in double_names for material in tri_m])
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng,
-                                     visibility_probe_spacing(settings))
+            seen = visible_triangles(visibility, scene, source, tri_v, double, intersector, rng,
+                                     visibility_probe_spacing(settings), alpha_keep=settings.alpha_keep)
         step["triangles_out"] = int(seen.sum())
     # The rest is counted before visibility culls faces, with held faces paid separately.
     budget_source = src.p, tri_v, tri_m, src.tri_o

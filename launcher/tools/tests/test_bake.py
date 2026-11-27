@@ -1268,6 +1268,23 @@ class PosesTests(FittedBakeCase):
         options.face = 64
         self.assertEqual(self.keys()["start"], region_start)
 
+    def test_start_uses_the_same_default_probe_spacing_without_a_fit_or_probes(self):
+        from r3d.import_settings import load_probes
+
+        self.job.renderer.visibility = types.SimpleNamespace(source="camera_region", rounds=2)
+        self.scene.region = self.scene.camera.component.region = ([-1.0] * 3, [1.0] * 3)
+        fit = self.job.settings.fit
+        renderer_fit = self.job.renderer.fit
+        self.job.settings.fit = None
+        self.job.renderer.fit = None
+        default = self.keys()["mesh"]
+        self.job.settings.fit = fit
+        self.job.renderer.fit = renderer_fit
+        fit.probes = None
+        self.assertEqual(self.keys()["start"], default)
+        fit.probes = load_probes({"spacing": 2.0})
+        self.assertNotEqual(self.keys()["start"], default)
+
     def test_region_visibility_ignores_clip_changes(self):
         from anim_probe import write_camera_clip
 

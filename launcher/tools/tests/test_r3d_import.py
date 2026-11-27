@@ -403,6 +403,12 @@ class SceneTests(unittest.TestCase):
                 keys = bake.stage_keys(scene.renderers[0], scene, {"mesh": "mesh"})
                 self.assertIsNotNone(keys["mesh"])
 
+    def test_camera_near_plane_must_be_positive_without_visibility(self):
+        for near in (0, -1):
+            with self.subTest(near=near):
+                self.lit_rejects(r"near_z must be positive", objects=camera(region=False).replace(
+                    "near_z = 1.0", f"near_z = {near}"))
+
     def test_scene_settings_no_placed_mesh_reads_are_rejected(self):
         self.rejects("lights is read by no placed mesh", self.two_imports, renderer("a.import.toml"), AMBIENT)
         self.rejects("lights is read by no placed mesh", self.two_imports, renderer("a.import.toml") + sun_object())
@@ -966,7 +972,7 @@ class BakeStepTests(unittest.TestCase):
         source = triangle_source(np.zeros((3, 3)))
         seen = []
 
-        def visible(visibility, *args):
+        def visible(visibility, *args, alpha_keep):
             seen.append((visibility, args[-1]))
             return np.array([True])
 
@@ -978,7 +984,37 @@ class BakeStepTests(unittest.TestCase):
             for visibility in (path, region, None):
                 renderer_ = SimpleNamespace(visibility=visibility, variant=SimpleNamespace(triangles=None))
                 mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
-        self.assertEqual(seen, [(path, None), (region, None)])
+            spacing = 2.0
+            settings.fit = SimpleNamespace(probes=SimpleNamespace(spacing=spacing))
+            renderer_.visibility = region
+            mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
+        self.assertEqual(seen, [(path, None), (region, None), (region, spacing)])
+
+    @needs_llvm
+    def test_bake_probe_placement_defaults_with_or_without_a_fit_table(self):
+        from r3d.views import probes
+        from r3d.reference_set import PROBE_SEED
+
+        p = np.array([[0., 0., 10.], [1., 0., 10.], [0., 1., 10.]])
+        source = triangle_source(p)
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None,
+                                   simplify=None, double_sided=set())
+        visibility = SimpleNamespace(source="camera_region", rounds=1)
+        renderer_ = SimpleNamespace(visibility=visibility, variant=SimpleNamespace(triangles=None))
+        job = SimpleNamespace(settings=settings, renderer=renderer_, bake=None)
+        lo, hi, near = [0.] * 3, [2.] * 3, 0.1
+        scene = SimpleNamespace(region=(lo, hi), camera=SimpleNamespace(component=SimpleNamespace(near_z=near)))
+        explicit = 1.0
+        default = probes.PROBE_SPACING_NEAR_PLANES * near
+        for fit, expected in ((None, default), (SimpleNamespace(probes=None), default),
+                              (SimpleNamespace(probes=SimpleNamespace(spacing=explicit)), explicit)):
+            with self.subTest(fit=fit), mock.patch.object(
+                    mesh_import, "visible_from_region", return_value=np.array([True])) as trace, \
+                    mock.patch.object(mesh_import, "load_source", return_value=source):
+                settings.fit = fit
+                mesh_import.bake_geometry(job, scene)
+                points, _ = probes.probe_points(lo, hi, expected, PROBE_SEED)
+                np.testing.assert_array_equal(trace.call_args.args[-1], points)
 
     def test_the_simplifier_gets_the_imports_colour_deviation(self):
         steps = SimpleNamespace(dense_edge=10.0, seal_seams=True, colour_deviation=2.5)
