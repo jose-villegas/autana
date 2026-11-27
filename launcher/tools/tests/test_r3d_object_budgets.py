@@ -60,7 +60,7 @@ class ObjectBudgetTests(unittest.TestCase):
             self.assertEqual(len(result[0]), np.count_nonzero(result[3]))
             stages.append('alpha')
             return result
-        def visible(v, scene, p, triangles, *args):
+        def visible(v, scene, source, triangles, *args, alpha_keep):
             self.assertEqual(len(src.tri_o), len(triangles))
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
