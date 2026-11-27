@@ -54,14 +54,16 @@ class ObjectBudgetTests(unittest.TestCase):
                       meshes=[{'match': {'object': 'far'}}])
         job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region'),
                                                 variant=NS(name='full', triangles=2000)), bake=None)
-        stages = []
+        stages, masked = [], []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
             self.assertEqual(len(result[0]), np.count_nonzero(result[3]))
+            masked.append(len(result[0]))
             stages.append('alpha')
             return result
         def visible(v, scene, source, triangles, *args, alpha_keep):
-            self.assertEqual(len(src.tri_o), len(triangles))
+            self.assertIs(source, src)
+            self.assertEqual(masked[-1], len(triangles))
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
             stages.append('visibility')
