@@ -251,11 +251,15 @@ class RegionTests(unittest.TestCase):
         return visible_from_region(positions, tris, double, intersector, rounds, np.random.default_rng(seed),
                                    np.array(self.EYES))
 
-    def test_region_eyes_keep_the_room_and_drop_the_outer_hull(self):
+    @staticmethod
+    def room_and_hull():
         room = soup.box((20.0,) * 3)
         hull = soup.box((22.0,) * 3)
         room.faces, hull.faces = room.faces[:, ::-1], hull.faces[:, ::-1]
-        mesh = soup.concatenate([room, hull])
+        return soup.concatenate([room, hull]), len(room.faces)
+
+    def test_region_eyes_keep_the_room_and_drop_the_outer_hull(self):
+        mesh, room_faces = self.room_and_hull()
         query = soup.rays(mesh)
         double = np.zeros(len(mesh.faces), dtype=bool)
         bounds = ([-10.75] * 3, [10.75] * 3)
@@ -267,8 +271,17 @@ class RegionTests(unittest.TestCase):
         for seed in range(4):
             kept = mesh_import.visible_triangles(visibility, region, mesh.vertices, mesh.faces, double, query,
                                                  np.random.default_rng(seed), probe_settings)
-            self.assertTrue(kept[:len(room.faces)].all(), f"seed {seed}: a room triangle was dropped")
-            self.assertFalse(kept[len(room.faces):].any(), f"seed {seed}: a hull triangle was visible")
+            self.assertTrue(kept[:room_faces].all(), f"seed {seed}: a room triangle was dropped")
+            self.assertFalse(kept[room_faces:].any(), f"seed {seed}: a hull triangle was visible")
+
+    def test_region_visibility_without_a_region_keeps_the_room_and_hull(self):
+        mesh, _ = self.room_and_hull()
+        scene_ = SimpleNamespace(camera=None, region=None)
+        visibility = SimpleNamespace(source="camera_region", rounds=16)
+        double = np.zeros(len(mesh.faces), dtype=bool)
+        kept = mesh_import.visible_triangles(visibility, scene_, mesh.vertices, mesh.faces, double, None,
+                                             np.random.default_rng(0))
+        np.testing.assert_array_equal(kept, np.ones(len(mesh.faces), dtype=bool))
 
     def test_a_large_face_seen_only_through_a_window_is_kept_every_time(self):
         # A wall of small cards with one missing in the middle, and a backdrop card behind it as large as the wall:

@@ -122,8 +122,8 @@ def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, pro
         width, height, lens, near, poses = camera_path_poses(scene, visibility)
         return visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near, visibility.samples,
                                  visibility.margin)
-    if not len(tri_v):
-        return np.zeros(0, dtype=bool)
+    if scene.region is None or not len(tri_v):
+        return np.ones(len(tri_v), dtype=bool)
     lo, hi = scene.region
     near = scene.camera.component.near_z
     if near <= 0:

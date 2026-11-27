@@ -392,7 +392,16 @@ class SceneTests(unittest.TestCase):
 
     def test_a_baked_renderer_needs_what_it_reads_from_the_scene(self):
         self.lit_rejects("tonemap_white is required", head=AMBIENT + BAKE)
-        self.lit_rejects("camera region is required", REGION, objects=camera(region=False))
+
+    def test_camera_region_visibility_accepts_a_scene_without_a_region(self):
+        from bake import bake
+
+        for objects in ("", camera(region=False)):
+            with self.subTest(has_camera=bool(objects)):
+                scene = load_scene(self.lit(REGION, objects=objects))
+                self.assertIsNone(scene.region)
+                keys = bake.stage_keys(scene.renderers[0], scene, {"mesh": "mesh"})
+                self.assertIsNotNone(keys["mesh"])
 
     def test_scene_settings_no_placed_mesh_reads_are_rejected(self):
         self.rejects("lights is read by no placed mesh", self.two_imports, renderer("a.import.toml"), AMBIENT)
@@ -452,6 +461,9 @@ class SceneTests(unittest.TestCase):
             with self.subTest(objects=objects):
                 self.lit_rejects(r"mesh.*fit.*camera path", 'variant = "mesh"\n' + REGION + FIT, head=HEAD,
                                  body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT, objects=objects)
+
+        self.lit_rejects(r"mesh.*fit.*scene camera", 'variant = "mesh"\n' + REGION + FIT, head=HEAD,
+                         body=SIMPLIFY + "probes = {}\n" + VARIANT, output=VARIANT_OUTPUT)
 
 
     def test_removed_fit_prune_budget(self):

@@ -253,7 +253,8 @@ VISIBILITY_SOURCES = ("camera_region", "camera_path")
 def load_visibility(table, where="visibility"):
     """Where the camera can be, so what it can see. `camera_region` keeps
     what free-space probes in the scene camera's region see (`rounds` random
-    tries per triangle); `camera_path` keeps what any pose of the scene
+    tries per triangle). With no region, it keeps every triangle.
+    `camera_path` keeps what any pose of the scene
     camera's path sees at `size` pixels, sampled every `every_ms`, with
     `samples` squared rays per pixel and the view widened by `margin`
     pixels on each side. Each mesh renderer carries its own."""
@@ -875,9 +876,9 @@ def load_scene(path):
     sources = {item.renderer.visibility.source for item in jobs if item.renderer.visibility}
     camera_path = cameras[0].component.path if cameras else None
     for item in jobs:
-        if item.renderer.fit and camera_path is None and item.settings.fit.probes is None:
+        if item.renderer.fit and camera_path is None and (not cameras or item.settings.fit.probes is None):
             raise SettingsError(f"scene.objects {item.object.name!r} mesh_renderer.fit needs the scene camera path "
-                                "or its import's geometry.probes")
+                                "or a scene camera and the import's geometry.probes")
     bounced = bool(bake and bake.indirect and any(item.renderer.indirect for item in jobs if item.renderer.bake))
     if bake and bake.ao:
         scaled = any(light["type"] == "ambient" for light in lights) or (bake.ao.indirect and bounced)
@@ -889,12 +890,13 @@ def load_scene(path):
     if "indirect" in values and not bounced:
         raise SettingsError("scene indirect settings is read by no placed mesh")
     for name, present, needed in (("lights", bool(lights), lit or (runtime_lit and bool(lights))),
-                                  ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None)),
-                                  ("camera region", region is not None, "camera_region" in sources)):
+                                  ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None))):
         if needed and not present:
             raise SettingsError(f"scene {name} is required: a placed mesh has a step that reads it")
         if present and not needed:
             raise SettingsError(f"scene {name} is read by no placed mesh")
+    if region is not None and "camera_region" not in sources:
+        raise SettingsError("scene camera region is read by no placed mesh")
     if "camera_path" in sources and camera_path is None:
         raise SettingsError("scene camera path is required: a placed mesh keeps what the camera path sees")
     if any(item.renderer.seal_views for item in jobs) and not any(camera.component.path for camera in cameras):

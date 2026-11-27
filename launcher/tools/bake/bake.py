@@ -686,9 +686,11 @@ def mesh_recipe(job, scene, tools, poses, unavailable=None):
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
         if job.renderer.visibility is not None:
             visibility = job.renderer.visibility
-            camera = recipe["camera"] = camera_inputs(scene)
             if visibility.source == "camera_path":
+                camera = recipe["camera"] = camera_inputs(scene)
                 camera["poses"] = poses.digest(scene.camera.component, visibility.every_ms, visibility.size, tools, unavailable)
+            elif visibility.source == "camera_region" and scene.region is not None:
+                recipe["camera"] = camera_inputs(scene)
     simplify = job.settings.simplify
     if simplify and simplify.seal_seams and scene.camera is not None:
         # The seal step's views are bake inputs, lit or not: the camera, and the flight's poses with seal_views.
