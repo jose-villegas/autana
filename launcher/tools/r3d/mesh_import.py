@@ -113,19 +113,13 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, job=None):
-    """Which source triangles the renderer's visibility views show."""
-    if visibility.source == "camera_region":
-        return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, *scene.region)
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng):
+    """Which source triangles the camera can see, by visibility's source."""
     if visibility.source == "camera_path":
         width, height, lens, near, poses = camera_path_poses(scene, visibility)
         return visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near,
                                  visibility.samples, visibility.margin)
-    from r3d.reference_set import fit_probe_views, probe_face
-
-    views, face = fit_probe_views(job, scene), probe_face(job.settings)
-    return visible_from_path(p, tri_v, double, intersector, views.training, face, face, views.face_lens,
-                             scene.camera.component.near_z, visibility.samples, visibility.margin)
+    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, *scene.region)
 
 
 def seal_camera(scene, renderer):
@@ -255,7 +249,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility:
             double = np.array([src.names[material] in double_names for material in tri_m])
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng, job)
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng)
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum())) as step:
         points, held = src.p, np.zeros(len(tri_v), dtype=bool)

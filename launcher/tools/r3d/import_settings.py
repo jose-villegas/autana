@@ -242,7 +242,7 @@ def load_variant(value, steps, where):
     return variant
 
 
-VISIBILITY_SOURCES = ("camera_region", "camera_path", "probes")
+VISIBILITY_SOURCES = ("camera_region", "camera_path")
 
 
 def load_visibility(table, where="visibility"):
@@ -251,29 +251,20 @@ def load_visibility(table, where="visibility"):
     tries per triangle); `camera_path` keeps what any pose of the scene
     camera's path sees at `size` pixels, sampled every `every_ms`, with
     `samples` squared rays per pixel and the view widened by `margin`
-    pixels on each side. `probes` keeps what the import's probe faces see
-    (geometry.probes).
-    Each mesh renderer carries its own."""
+    pixels on each side. Each mesh renderer carries its own."""
     source = text(table.get("source", "camera_region"), f"{where}.source")
     if source not in VISIBILITY_SOURCES:
         raise SettingsError(f"{where}.source must be one of {', '.join(VISIBILITY_SOURCES)}")
     if source == "camera_region":
         check_keys(table, ("rounds",), where, optional=("source",))
         return SimpleNamespace(source=source, rounds=count(table["rounds"], f"{where}.rounds"))
-    if source == "probes":
-        for key in ("every_ms", "size"):
-            if key in table:
-                raise SettingsError(f"{where}.{key} is {PROBE_PATH_UNUSED}")
-        check_keys(table, ("source",), where, optional=("samples", "margin"))
-    else:
-        check_keys(table, ("every_ms", "size"), where, optional=("source", "samples", "margin"))
+    check_keys(table, ("every_ms", "size"), where, optional=("source", "samples", "margin"))
+    size = pixel_size(table["size"], f"{where}.size")
     margin = integer(table.get("margin", 0), f"{where}.margin")
     if margin < 0:
         raise SettingsError(f"{where}.margin cannot be negative")
-    sampled = "every_ms" in table
-    return SimpleNamespace(source=source,
-                           every_ms=count(table["every_ms"], f"{where}.every_ms") if sampled else None,
-                           size=pixel_size(table["size"], f"{where}.size") if sampled else None,
+    return SimpleNamespace(source=source, every_ms=count(table["every_ms"], f"{where}.every_ms"),
+                           size=size,
                            samples=count(table.get("samples", 3), f"{where}.samples"), margin=margin)
 
 
@@ -924,14 +915,6 @@ def load_scene(path):
         raise SettingsError("scene camera path is required: a placed mesh keeps what the camera path sees")
     if any(item.renderer.seal_views for item in jobs) and not any(camera.component.path for camera in cameras):
         raise SettingsError("a camera path is required: a placed mesh seals what the camera path sees")
-    for item in jobs:
-        visibility = item.renderer.visibility
-        if visibility is None or visibility.source != "probes":
-            continue
-        where = f"scene.objects {item.object.name!r} mesh_renderer.visibility"
-        if item.renderer.fit is None or item.settings.fit.probes is None:
-            raise SettingsError(f"{where}.source probes keeps what its fit's probe faces show: it needs mesh_renderer.fit "
-                                "and its import's geometry.probes")
     for item in jobs:
         if item.renderer.bake and not item.object.identity:
             raise SettingsError(f"scene.objects {item.object.name!r}: a baked renderer is traced where it "

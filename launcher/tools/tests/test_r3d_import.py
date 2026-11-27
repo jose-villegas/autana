@@ -391,32 +391,18 @@ class SceneTests(unittest.TestCase):
         scene = load_scene(self.lit(PATH, head=HEAD, objects=camera(path=True, region=False)))
         path = scene.renderers[0].renderer.visibility
         self.assertEqual((path.source, path.every_ms, path.size, path.samples, path.margin), ("camera_path", 100, (8, 6), 3, 2))
-        self.lit_rejects("visibility.source", 'visibility = { source = "navmesh", rounds = 2 }\n')
+        self.lit_rejects("visibility.source must be one of camera_region, camera_path",
+                         'visibility = { source = "probes" }\n')
         self.lit_rejects("visibility", 'visibility = { source = "camera_path", rounds = 2 }\n')
         self.lit_rejects("margin cannot be negative", PATH.replace("margin = 2", "margin = -1"))
 
-    def test_probe_visibility_and_fit_refuse_camera_path_settings(self):
+    def test_probe_fit_refuses_camera_path_settings(self):
         probed = dict(body=SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT, output=VARIANT_OUTPUT)
+        variant = 'variant = "mesh"\n'
         fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100\n', '')
-        base = 'variant = "mesh"\nvisibility = { source = "probes"%s }\n'
         reason = "read by nothing: a probe fit takes no camera path"
-        for path in (False, True):
-            with self.subTest(path=path):
-                objects = camera(path=path, region=False)
-                for extra in (', every_ms = 100', ', size = [8, 6]'):
-                    self.lit_rejects(reason, base % extra + fit, objects=objects, **probed)
-                self.lit_rejects(reason, base % '' + FIT, objects=objects, **probed)
-                scene = load_scene(self.lit(base % '' + fit, objects=objects, **probed))
-                seen = scene.renderers[0].renderer.visibility
-                self.assertEqual((seen.source, seen.every_ms, seen.size, seen.samples, seen.margin),
-                                 ("probes", None, None, 3, 0))
-        self.lit_rejects(reason, 'variant = "mesh"\n' + PATH + fit, objects=camera(path=True), **probed)
-        needs = "source probes keeps what its fit's probe faces show"
-        self.lit_rejects(needs, base % '' + FIT, objects=camera(path=True, region=False),
-                         body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT)
-        self.lit_rejects(needs, base % '', objects=camera(region=False), **probed)
-        self.lit_rejects("visibility.rounds", base % ', rounds = 2' + fit,
-                         objects=camera(region=False), **probed)
+        self.lit_rejects(reason, variant + PATH + fit, objects=camera(path=True, region=False), **probed)
+        self.lit_rejects(reason, variant + REGION + FIT, objects=camera(path=True), **probed)
 
     def test_path_visibility_size_names_the_key_for_invalid_pixels(self):
         for size in ("[0, 6]", "[8, -1]", "[true, 6]", "[8.0, 6]", "[8]", '"8,6"'):
@@ -1221,21 +1207,6 @@ class LocalSourceTests(unittest.TestCase):
         self.assertNotEqual(probed[1], reference, "probes left the reference key alone")
         self.assertNotEqual(probed[2], fit)
         self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], probed[1], "the spacing is not in the key")
-
-    def test_probe_visibility_keys_the_start_by_the_probes(self):
-        from bake import bake
-
-        def start(probes):
-            with tempfile.TemporaryDirectory() as directory:
-                root = pathlib.Path(directory)
-                write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + probes + VARIANT)
-                fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100\n', '')
-                objects = renderer(extra='variant = "mesh"\nbake = true\n' + 'visibility = { source = "probes" }\n' + fit)
-                scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
-                return bake.stage_keys(scene.renderers[0], scene, {stage: stage for stage in bake.STAGES})["start"]
-
-        first = start("probes = { spacing = 2.0 }\n")
-        self.assertNotEqual(start("probes = { spacing = 3.0 }\n"), first, "the probes are not in the key")
 
     def test_the_camera_clip_s_keys_and_nothing_else_of_its_file_stamp_recipe_and_reference(self):
         from r3d.fitted_variant import reference_digest

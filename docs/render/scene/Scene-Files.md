@@ -219,7 +219,6 @@ normal_weight = 1.0
 | `colour_set` | nonnegative integer | Selects an external LCOL set on a colourless mesh. | Mesh-owned colours. | [colour_set](#colour_set) |
 | `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from any point in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
 | `visibility: camera_path` | `source = "camera_path"`, `every_ms`, `size`; `samples`, `margin` | Keeps triangles first seen from sampled camera-path views. | Off. | [visibility: camera_path](#visibility-camera_path) |
-| `visibility: probes` | `source = "probes"`; `samples`, `margin` | Keeps triangles seen from the fit's training probe faces. | Off. | [visibility: probes](#visibility-probes) |
 | `seal_views` | `every_ms`, `size` | Adds the camera path's frames to the views a sealed import is checked from. | Off: probes in the camera's region alone. | [seal_views](#seal_views) |
 | `shading: smooth` | `"smooth"` | Stores baked colour at vertices. | `"smooth"`. | [shading: smooth](#shading-smooth) |
 | `shading: flat` | `flat = { fixed = N }` / `flat = { auto = { min, max, area } }` | Stores one averaged RGB565 colour per face. | Off. | [shading: flat](#shading-flat) |
@@ -251,8 +250,9 @@ validation checks ownership, set range, encoding and element count.
 #### visibility: camera_region
 
 `source` defaults to `"camera_region"`. The region source casts from points in
-the camera's `region`; use it when the camera may occupy the box without a
-defined path. `rounds` is how many random tries each triangle gets. A try tests
+the camera's `region`. It is the visibility source for probe-fit starts.
+
+`rounds` is how many random tries each triangle gets. A try tests
 one point of the triangle plus one for each whole multiple of the mean triangle area,
 so a large face is kept by how much of it shows, not by where a single point
 lands.
@@ -285,12 +285,6 @@ drawn face are kept too, since the depth test picks among coincident faces.
 The views are square, as wide as the longer side of `size`, so the panel held
 either way up is covered; `margin` and the pose spacing cover geometry that
 enters between samples.
-
-#### visibility: probes
-
-Probe visibility keeps triangles seen from the fit's training
-[probe faces](../offline/Mesh-Import.md#probes). It requires `fit` and
-`geometry.probes`. The camera path supplies only a held-out score.
 
 #### shading: smooth
 

@@ -37,10 +37,10 @@ Measured results are in
 
 ## Stages
 
-Source visibility is the renderer's
-[`visibility`](../scene/Scene-Files.md#visibility-camera_region) (region by default). A
-region source keeps the backing surfaces that simplification and fitting would
-otherwise expose.
+The renderer's [`visibility`](../scene/Scene-Files.md#visibility-camera_region)
+selects source triangles. When enabled for a probe fit, it uses the scene's
+`camera_region`. The region source keeps backing surfaces that simplification
+and fitting would expose.
 
 The start uses quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
 with baked colours as appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.

@@ -127,6 +127,9 @@ card selection, with `geometry.cards` tuning its decisions.
 in each `spacing` cell of the camera region, or the source bounds when the
 camera has no region.
 
+When enabled, a probe fit's start visibility uses the scene's
+[`camera_region`](../scene/Scene-Files.md#visibility-camera_region).
+
 Probes move away from walls. A probe still inside geometry is
 dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has
 six 90-degree cube faces, each `face` pixels square. The greedy pick keeps

@@ -1078,10 +1078,11 @@ class PosesTests(FittedBakeCase):
 
         self.job.settings.simplify.seal_seams = False
         self.job.settings.fit.probes = types.SimpleNamespace(spacing=None, face=8)
-        self.job.renderer.visibility.source = "probes"
+        self.job.renderer.visibility = types.SimpleNamespace(source="camera_region", rounds=2)
         fit = self.job.renderer.fit
         fit.held_out_every_ms = 2 * fit.train_every_ms
         camera = self.scene.camera.component
+        camera.region = self.scene.region = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
         rows = [(0.0,) * 6, (1.0,) * 6, (2.0,) * 6]
 
         def sample(animation, node, every_ms, width, height, lens, near):

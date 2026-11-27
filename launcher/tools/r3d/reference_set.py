@@ -103,11 +103,6 @@ def reference_inputs(job, scene):
                            probes=job.settings.fit.probes)
 
 
-def fit_probe_views(job, scene):
-    """The probe faces the fitted renderer trains on and keeps with probes visibility."""
-    return probe_views(job.settings, scene.camera.component)
-
-
 def prepare_references(inputs, work, store=None, progress=None):
     """Write and render the fit's training and held-out sets and write its pruning poses.
     For a probe fit, the camera path supplies a held-out score only. Returns the training view count.
