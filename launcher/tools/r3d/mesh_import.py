@@ -248,8 +248,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility:
             double = np.array([src.names[material] in double_names for material in tri_m])
-            spacing = visibility_probe_spacing(settings) if visibility.source == "camera_region" else None
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng, spacing)
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng,
+                                     visibility_probe_spacing(settings))
         step["triangles_out"] = int(seen.sum())
     # The rest is counted before visibility culls faces, with held faces paid separately.
     budget_source = src.p, tri_v, tri_m, src.tri_o
