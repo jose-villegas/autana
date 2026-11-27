@@ -1247,6 +1247,27 @@ class PosesTests(FittedBakeCase):
         with self.assertRaises((FileNotFoundError, bake.SettingsError)):
             self.keys()
 
+    def test_probe_spacing_rekeys_only_a_start_with_active_region_visibility(self):
+        from r3d.import_settings import load_probes
+
+        options = self.job.settings.fit.probes = load_probes({"spacing": 2.0})
+        path_start = self.keys()["start"]
+        options.spacing = 3.0
+        self.assertEqual(self.keys()["start"], path_start)
+
+        self.job.renderer.visibility = types.SimpleNamespace(source="camera_region", rounds=2)
+        no_region_start = self.keys()["start"]
+        options.spacing = 2.0
+        self.assertEqual(self.keys()["start"], no_region_start)
+
+        self.scene.region = self.scene.camera.component.region = ([-1.0] * 3, [1.0] * 3)
+        region_start = self.keys()["start"]
+        options.spacing = 3.0
+        self.assertNotEqual(self.keys()["start"], region_start)
+        region_start = self.keys()["start"]
+        options.face = 64
+        self.assertEqual(self.keys()["start"], region_start)
+
     def test_region_visibility_ignores_clip_changes(self):
         from anim_probe import write_camera_clip
 

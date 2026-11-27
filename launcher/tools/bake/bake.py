@@ -102,7 +102,9 @@ from build.c_header import read_define  # noqa: E402
 from bake import code_units  # noqa: E402
 from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
-from r3d.import_settings import BLEND_SUFFIX, SettingsError, content_checksum, flight_camera, source_digest  # noqa: E402
+from r3d.import_settings import (  # noqa: E402
+    BLEND_SUFFIX, SettingsError, content_checksum, flight_camera, source_digest, visibility_probe_spacing,
+)
 
 LOCK = REPO / "launcher" / "bakes.lock"
 RELEASE_TAG = "bakes"
@@ -669,7 +671,7 @@ def blend_key(settings, tools):
 
 def import_recipe(settings, tools):
     """An import's settings without paths and its sources by content: a credit line or a moved file does not
-    rebake, and a .blend counts by its export's key. Its `fit` shapes only fits, so only fit keys count it."""
+    rebake, and a .blend counts by its export's key. Consumers key the `fit` fields they read separately."""
     recipe = {name: canonical(value) for name, value in vars(settings).items()
               if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")}
     return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_digest(settings)
@@ -690,7 +692,8 @@ def mesh_recipe(job, scene, tools, poses, unavailable=None):
                 camera = recipe["camera"] = camera_inputs(scene)
                 camera["poses"] = poses.digest(scene.camera.component, visibility.every_ms, visibility.size, tools, unavailable)
             elif visibility.source == "camera_region" and scene.region is not None:
-                recipe["camera"] = camera_inputs(scene)
+                camera = recipe["camera"] = camera_inputs(scene)
+                camera["probe_spacing"] = visibility_probe_spacing(job.settings)
     simplify = job.settings.simplify
     if simplify and simplify.seal_seams and scene.camera is not None:
         # The seal step's views are bake inputs, lit or not: the camera, and the flight's poses with seal_views.
