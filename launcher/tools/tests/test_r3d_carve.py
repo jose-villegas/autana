@@ -182,7 +182,7 @@ class ViewsTest(unittest.TestCase):
 class CeilingSplitTest(unittest.TestCase):
     """The variant ceiling is one budget: without a fit it caps the baked mesh; with one, the fitted bundle, and
     the fit's budget is the least its rest keeps."""
-    CEILING, TRIANGLES, FLOOR = 34500, 33178, 18678
+    CEILING, TRIANGLES, FLOOR = 54500, 53178, 18678
 
     def renderer(self, fit):
         variant = SimpleNamespace(ceiling=self.CEILING, triangles=self.TRIANGLES)
