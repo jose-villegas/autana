@@ -22,5 +22,5 @@ probes = {}
 # rest plus every stored copy prototype.
 [[variants]]
 name = "bistro_fitted_full"
-triangles = 28450
+triangles = 33178
 ceiling = 34500
