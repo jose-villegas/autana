@@ -184,14 +184,14 @@ class ImportWiringTests(unittest.TestCase):
         poses = (184, 224, 0.62, 6.0, ["pose"])
         p, tris = np.eye(3), np.array([[0, 1, 2]])
         eyes = np.array([[0.5, 0.5, 0.5]])
-        probe_settings = SimpleNamespace(spacing=0.5)
+        spacing = 0.5
         with mock.patch.object(mesh_source, "sample_camera_path", return_value=poses) as sampled, \
                 mock.patch.object(mesh_import, "visible_from_path", return_value="path") as by_path, \
                 mock.patch.object(mesh_import, "visible_from_region", return_value="region") as by_region, \
                 mock.patch.object(mesh_import, "RayQuery") as query, \
                 mock.patch.object(probes, "free_space", return_value=(probes.FreeSpace(eyes, 0.5), ["kept"])) as space:
             self.assertEqual(mesh_import.visible_triangles(path, scene_, "p", "t", "d", "i", "rng"), "path")
-            self.assertEqual(mesh_import.visible_triangles(region, scene_, p, tris, "d", "i", "rng", probe_settings),
+            self.assertEqual(mesh_import.visible_triangles(region, scene_, p, tris, "d", "i", "rng", spacing),
                              "region")
         sampled.assert_called_once_with(pathlib.Path("out") / "fly.anim.toml", "camera", 100, 184, 224, 0.62, 6.0)
         # A square view as wide as the long side covers the panel either way up.
@@ -267,10 +267,10 @@ class RegionTests(unittest.TestCase):
         region = SimpleNamespace(camera=SimpleNamespace(component=camera), region=bounds,
                                  path=pathlib.Path("room.scene.toml"))
         visibility = SimpleNamespace(source="camera_region", rounds=16)
-        probe_settings = SimpleNamespace(spacing=4.0)
+        spacing = 4.0
         for seed in range(4):
             kept = mesh_import.visible_triangles(visibility, region, mesh.vertices, mesh.faces, double, query,
-                                                 np.random.default_rng(seed), probe_settings)
+                                                 np.random.default_rng(seed), spacing)
             self.assertTrue(kept[:room_faces].all(), f"seed {seed}: a room triangle was dropped")
             self.assertFalse(kept[room_faces:].any(), f"seed {seed}: a hull triangle was visible")
 

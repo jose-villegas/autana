@@ -28,7 +28,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
 from r3d.geometry import compact, corner_normals, face_normals, weld_keeping  # noqa: E402
 from r3d.import_settings import (  # noqa: E402
-    SettingsError, albedo_jobs, match_meshes, load_import_settings, load_scene,
+    SettingsError, albedo_jobs, match_meshes, load_import_settings, load_scene, visibility_probe_spacing,
 )
 from r3d.light import (  # noqa: E402
     drop_masked,
@@ -116,7 +116,7 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, probe_settings=None):
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, probe_spacing=None):
     """Which source triangles the camera can see, by visibility's source."""
     if visibility.source == "camera_path":
         width, height, lens, near, poses = camera_path_poses(scene, visibility)
@@ -128,7 +128,7 @@ def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, pro
     near = scene.camera.component.near_z
     if near <= 0:
         raise SettingsError(f"{scene.path}: camera_region needs a positive camera near_z")
-    spacing = probes.spacing_for(lo, hi, None if probe_settings is None else probe_settings.spacing, near)
+    spacing = probes.spacing_for(lo, hi, probe_spacing, near)
     query = intersector if hasattr(intersector, "first_hits") else RayQuery(p, tri_v)
     normals = face_normals(p, tri_v)[0]
     space, state = probes.free_space(query, normals, lo, hi, spacing, near, PROBE_SEED)
@@ -248,8 +248,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility:
             double = np.array([src.names[material] in double_names for material in tri_m])
-            probe_settings = settings.fit.probes if visibility.source == "camera_region" else None
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng, probe_settings)
+            spacing = visibility_probe_spacing(settings) if visibility.source == "camera_region" else None
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng, spacing)
         step["triangles_out"] = int(seen.sum())
     # The rest is counted before visibility culls faces, with held faces paid separately.
     budget_source = src.p, tri_v, tri_m, src.tri_o

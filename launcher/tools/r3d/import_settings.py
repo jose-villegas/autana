@@ -358,6 +358,12 @@ def load_probes(table, where="geometry.probes"):
     return probes
 
 
+def visibility_probe_spacing(settings):
+    """The import's probe spacing, or None for default free-space placement."""
+    fit = getattr(settings, "fit", None)
+    return None if fit is None or fit.probes is None else fit.probes.spacing
+
+
 SEAM_POLICIES = ("weld", "lock", "free")
 # How a rule's objects are matched into shapes: by vertices and triangles, or also by surface
 # (objects/surface_match.py), so copies whose triangles or materials differ share one shape.

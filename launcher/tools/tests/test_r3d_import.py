@@ -960,19 +960,25 @@ def triangle_source(p):
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class BakeStepTests(unittest.TestCase):
     def test_the_bake_culls_with_the_renderers_visibility_only(self):
-        own = SimpleNamespace(source="camera_path")
+        path = SimpleNamespace(source="camera_path")
+        region = SimpleNamespace(source="camera_region")
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, simplify=None, double_sided=set(), meshes=[])
         source = triangle_source(np.zeros((3, 3)))
         seen = []
+
+        def visible(visibility, *args):
+            seen.append((visibility, args[-1]))
+            return np.array([True])
+
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "RayQuery"), \
-                mock.patch.object(mesh_import, "visible_triangles", side_effect=lambda v, *rest: seen.append(v) or np.array([True])), \
+                mock.patch.object(mesh_import, "visible_triangles", side_effect=visible), \
                 mock.patch.object(mesh_import, "shade_unlit",
                                   return_value=(np.zeros((3, 3)), np.zeros((3, 3)), np.array([[0, 1, 2]]))):
-            for visibility in (own, None):
+            for visibility in (path, region, None):
                 renderer_ = SimpleNamespace(visibility=visibility, variant=SimpleNamespace(triangles=None))
                 mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
-        self.assertEqual(seen, [own])
+        self.assertEqual(seen, [(path, None), (region, None)])
 
     def test_the_simplifier_gets_the_imports_colour_deviation(self):
         steps = SimpleNamespace(dense_edge=10.0, seal_seams=True, colour_deviation=2.5)
