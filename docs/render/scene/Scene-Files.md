@@ -250,6 +250,7 @@ validation checks ownership, set range, encoding and element count.
 
 `source` defaults to `"camera_region"`. The region source casts from
 [free-space probes](../offline/Mesh-Import.md#probes) in the camera's `region`.
+With no `region`, nothing is pruned.
 
 `rounds` is how many random tries each triangle gets. A try tests one point
 plus one for each whole multiple of the mean triangle area, so larger faces
