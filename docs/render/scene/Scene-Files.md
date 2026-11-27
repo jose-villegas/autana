@@ -216,7 +216,7 @@ normal_weight = 1.0
 | `bake: renderer` | `true` | Traces this renderer against its own source. | `false`. | [bake renderer](#bake-renderer) |
 | `variant` | name | Chooses a named geometry variant. | Required when the import has variants. | [variant](#variant) |
 | `colour_set` | nonnegative integer | Selects an external LCOL set on a colourless mesh. | Mesh-owned colours. | [colour_set](#colour_set) |
-| `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from any point in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
+| `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from free-space probes in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
 | `visibility: camera_path` | `source = "camera_path"`, `every_ms`, `size`; `samples`, `margin` | Keeps triangles first seen from sampled camera-path views. | Off. | [visibility: camera_path](#visibility-camera_path) |
 | `seal_views` | `every_ms`, `size` | Adds the camera path's frames to the views a sealed import is checked from. | Off: probes in the camera's region alone. | [seal_views](#seal_views) |
 | `shading: smooth` | `"smooth"` | Stores baked colour at vertices. | `"smooth"`. | [shading: smooth](#shading-smooth) |
@@ -248,12 +248,12 @@ validation checks ownership, set range, encoding and element count.
 
 #### visibility: camera_region
 
-`source` defaults to `"camera_region"`. The region source casts from points in
-the camera's `region`; use it when the camera may occupy the box without a
-defined path. `rounds` is how many random tries each triangle gets. A try tests
-one point of the triangle plus one for each whole multiple of the mean triangle area,
-so a large face is kept by how much of it shows, not by where a single point
-lands.
+`source` defaults to `"camera_region"`. The region source casts from
+[free-space probes](../offline/Mesh-Import.md#probes) in the camera's `region`.
+
+`rounds` is how many random tries each triangle gets. A try tests one point
+plus one for each whole multiple of the mean triangle area, so larger faces
+get more samples.
 
 The image is the same import with the cull off above and on below, cropped
 where they differ most: without the cull the budget goes to hidden surfaces.

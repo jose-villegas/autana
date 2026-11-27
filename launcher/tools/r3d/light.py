@@ -219,9 +219,9 @@ class AlphaTest:
         return solid
 
 
-def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
+def visible_from_region(p, tri_v, double, intersector, rounds, rng, eyes):
     """A triangle is kept if, in any of `rounds` tries, a random point on it
-    sees a random point of the box lo..hi from its front side. A try tests
+    sees a randomly chosen free-space eye from its front side. A try tests
     one point plus one for each whole multiple of the mean triangle area, so a
     large face is kept by how much of it shows, not by where a single point
     lands; with the mean as the unit a round never casts more than twice as
@@ -231,7 +231,6 @@ def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
     area = 0.5 * np.linalg.norm(normal, axis=1)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
     points = 1 + (area / max(area.mean(), 1e-12)).astype(np.int64)
-    lo, hi = np.array(lo), np.array(hi)
     packed = np.stack([a, b, c, normal], axis=1)
     seen = np.zeros(len(tri_v), dtype=bool)
     todo = np.repeat(np.arange(len(tri_v)), points)
@@ -245,7 +244,7 @@ def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
         on = (1 - r1) * gathered_a
         on += r1 * (1 - r2) * gathered_b
         on += r1 * r2 * gathered_c
-        eye = lo + rng.random((len(todo), 3)) * (hi - lo)
+        eye = eyes[rng.integers(len(eyes), size=len(todo))]
         d = eye - on
         dist = np.linalg.norm(d, axis=1)
         d /= dist[:, None]

@@ -252,7 +252,7 @@ VISIBILITY_SOURCES = ("camera_region", "camera_path")
 
 def load_visibility(table, where="visibility"):
     """Where the camera can be, so what it can see. `camera_region` keeps
-    what any point of the scene camera's region box sees (`rounds` random
+    what free-space probes in the scene camera's region see (`rounds` random
     tries per triangle); `camera_path` keeps what any pose of the scene
     camera's path sees at `size` pixels, sampled every `every_ms`, with
     `samples` squared rays per pixel and the view widened by `margin`

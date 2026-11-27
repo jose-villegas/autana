@@ -26,7 +26,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
-from r3d.geometry import compact, corner_normals, weld_keeping  # noqa: E402
+from r3d.geometry import compact, corner_normals, face_normals, weld_keeping  # noqa: E402
 from r3d.import_settings import (  # noqa: E402
     SettingsError, albedo_jobs, match_meshes, load_import_settings, load_scene,
 )
@@ -53,10 +53,12 @@ from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.ray_query import RayQuery  # noqa: E402
+from r3d.reference_set import PROBE_SEED
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.objects import allocate  # noqa: E402
 from r3d.simplify import Allocation, densify, simplify  # noqa: E402
 from r3d.thin import pieces, thin, thin_keep
+from r3d.views import probes
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 
@@ -114,13 +116,28 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng):
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng, probe_settings=None):
     """Which source triangles the camera can see, by visibility's source."""
     if visibility.source == "camera_path":
         width, height, lens, near, poses = camera_path_poses(scene, visibility)
         return visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near, visibility.samples,
                                  visibility.margin)
-    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, *scene.region)
+    if not len(tri_v):
+        return np.zeros(0, dtype=bool)
+    lo, hi = scene.region
+    near = scene.camera.component.near_z
+    if near <= 0:
+        raise SettingsError(f"{scene.path}: camera_region needs a positive camera near_z")
+    spacing = probes.spacing_for(lo, hi, None if probe_settings is None else probe_settings.spacing, near)
+    query = intersector if hasattr(intersector, "first_hits") else RayQuery(p, tri_v)
+    normals = face_normals(p, tri_v)[0]
+    space, state = probes.free_space(query, normals, lo, hi, spacing, near, PROBE_SEED)
+    if not len(space.points):
+        inside = np.count_nonzero(state == "inside")
+        near_count = np.count_nonzero(state == "near")
+        raise SettingsError(f"{scene.path}: camera_region {lo} .. {hi} has no free-space probes "
+                            f"(probes={len(state)}, inside={inside}, near={near_count})")
+    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, space.points)
 
 
 def seal_camera(scene, renderer):
@@ -231,7 +248,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility:
             double = np.array([src.names[material] in double_names for material in tri_m])
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng)
+            probe_settings = settings.fit.probes if visibility.source == "camera_region" else None
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng, probe_settings)
         step["triangles_out"] = int(seen.sum())
     # The rest is counted before visibility culls faces, with held faces paid separately.
     budget_source = src.p, tri_v, tri_m, src.tri_o

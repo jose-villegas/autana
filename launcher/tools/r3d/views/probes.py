@@ -116,12 +116,22 @@ def classify(query, normals, points, cell, near):
     return moved, state
 
 
-def region_poses(query, normals, lo, hi, spacing, near, seed):
-    """(cube-face poses of the probes kept in the box lo..hi, each probe's state): one jittered probe per
-    `spacing` cell, moved out of geometry, those still inside or too near a face dropped."""
+class FreeSpace(NamedTuple):
+    points: np.ndarray
+    cell: float
+
+
+def free_space(query, normals, lo, hi, spacing, near, seed) -> tuple[FreeSpace, np.ndarray]:
+    """Kept probe points and the classification state of every probe in lo..hi."""
     points, cell = probe_points(lo, hi, spacing, seed)
     moved, state = classify(query, normals, points, cell, near)
-    return cube_poses(moved[state == "kept"]), state
+    return FreeSpace(moved[state == "kept"], cell), state
+
+
+def region_poses(query, normals, lo, hi, spacing, near, seed):
+    """Cube-face poses of the kept probes in lo..hi and the classification state of every probe."""
+    space, state = free_space(query, normals, lo, hi, spacing, near, seed)
+    return cube_poses(space.points), state
 
 
 def cube_poses(points):
