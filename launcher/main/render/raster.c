@@ -11,6 +11,7 @@
 #include "render/batch/r3d_batch.h"
 #include "render/code_layout.h"
 #include "render/lod/r3d_lod.h"
+#include "render/r3d_span_internal.h"
 #include "render/r3d_stages.h"
 #include "render/raster_internal.h"
 #include "render/upscale.h"
@@ -480,6 +481,7 @@ curve_slice(const slice_t* s) {
     assert(r3d_pipeline_work_bytes() >= sizeof(r3d_lens_t));
     r3d_lens_t* lens = (r3d_lens_t*)(void*)s->buffers->work[s->work_index];
     r3d_span_target_t* target = s->target;
+    CURVE_BENCH_SCOPE(s->work_index);
     FRAME_LAP("r3d.curve.walk");
     target->skip_hidden = false;
     target->writer_count = 0;
@@ -503,6 +505,7 @@ curve_slice(const slice_t* s) {
             }
         }
     }
+    CURVE_BENCH_END();
     FRAME_LAP_END();
 }
 
@@ -755,7 +758,9 @@ cull_slice(void* ctx, int from, int to) {
                                                 job->settings.lod.blend, culled + 1, &mine->stats, block, fit);
             if (fit != NULL && job->view->curves && copy == NULL && instance->mesh->curve_count > 0) {
                 FRAME_LAP("r3d.cull.curve_fit");
+                CURVE_BENCH_SCOPE(CURVE_BENCH_FRAME);
                 r3d_pipeline_fit_curves(r3d_lit_mesh_curves(instance->mesh), &lens, block, fit);
+                CURVE_BENCH_END();
                 FRAME_LAP("r3d.cull.walk");
             }
         }

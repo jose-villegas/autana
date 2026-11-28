@@ -26,6 +26,7 @@ typedef struct {
 } r3d_curve_set_t;
 
 /* Narrower ribbons fade by their true width divided by this drawn width. */
+#define R3D_CURVE_SEGMENT_CAP     1024
 #define R3D_CURVE_MIN_WIDTH_PX    1.0F
 #define R3D_CURVE_ASSET           ASSET_TYPE('L', 'C', 'R', 'V')
 #define R3D_CURVE_NAME_SUFFIX     ".crv"

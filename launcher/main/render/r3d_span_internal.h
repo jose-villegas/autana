@@ -17,8 +17,12 @@
 #include "math/scalar/mathf.h"
 #include "render/r3d_span.h"
 
-#ifndef CURVE_BENCH_COUNT
+#ifdef R3D_CURVE_BENCH_COUNTS
+#include "curve_draw_bench_counts.h"
+#else
 #define CURVE_BENCH_COUNT(field, amount) ((void)0)
+#define CURVE_BENCH_SCOPE(scope)         ((void)0)
+#define CURVE_BENCH_END()                ((void)0)
 #endif
 
 #define R3D_CURVE_FILL_LAP       "r3d.curve.fill"

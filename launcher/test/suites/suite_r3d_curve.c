@@ -1,3 +1,5 @@
+#include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -208,6 +210,101 @@ test_curve_cover_solid_parity(void) {
     free(expected_depth);
 }
 
+#ifdef R3D_CURVE_BENCH_COUNTS
+#include "curve_draw_bench_counts.h"
+#endif
+
+#ifdef R3D_CURVE_BENCH_COUNTS
+enum { RIBBON_CORNERS = 4 };
+
+typedef struct {
+    r3d_curve_knot_t knots[2];
+    float x[RIBBON_CORNERS], y[RIBBON_CORNERS];
+    unsigned share;
+} ribbon_case_t;
+
+static __attribute__((noinline)) void
+expect_ribbon_quad(const ribbon_case_t* example, curve_bench_counts_t* counts) {
+    const r3d_span_target_t target = fixture();
+    r3d_span_vertex_t corners[RIBBON_CORNERS];
+    for (int j = 0; j < RIBBON_CORNERS; j++) {
+        corners[j] = (r3d_span_vertex_t){.x = (int32_t)lroundf(example->x[j] * R3D_SUBPIXEL),
+                                         .y = (int32_t)lroundf(example->y[j] * R3D_SUBPIXEL),
+                                         .z = 1.0F};
+    }
+    for (int j = 2; j < RIBBON_CORNERS; j++) {
+        r3d_span_triangle_cover(&target, &corners[0], &corners[j - 1], &corners[j], RED, example->share);
+    }
+    uint32_t expected[SIZE] = {0};
+    _Static_assert(SIZE == sizeof(expected[0]) * CHAR_BIT, "one mask per row");
+    for (int j = 0; j < PIXELS; j++) {
+        if (depth[j] != R3D_DEPTH_EMPTY) {
+            expected[j / SIZE] |= UINT32_C(1) << (j % SIZE);
+        }
+    }
+    (void)fixture();
+    r3d_lens_t camera = lens();
+
+    enum { NEAR = 100 };
+
+    camera.project.near_z = NEAR;
+    const r3d_curve_t row = {
+        .count = 2, .lo = {INT16_MIN, INT16_MIN, INT16_MIN}, .hi = {INT16_MAX, INT16_MAX, INT16_MAX}};
+    curve_bench_counts = counts;
+    draw_set((r3d_curve_set_t){&row, example->knots, 1}, &camera, &target);
+    curve_bench_counts = NULL;
+    TEST_ASSERT_GREATER_THAN_INT(0, changed());
+    for (int j = 0; j < PIXELS; j++) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE((expected[j / SIZE] >> (j % SIZE)) & 1U, depth[j] != R3D_DEPTH_EMPTY,
+                                      "ribbon coverage differs from its fan");
+    }
+}
+
+static void
+test_ribbon_quads_match_triangle_coverage(void) {
+    enum { THICK = 3, REACH = SEGMENT_HALF_LENGTH * SCALE / FAR_Z };
+
+    const float cy = MID + 0.5F;
+    const float diagonal = sqrtf(2.0F) * THICK;
+    const unsigned near_share = 4 * R3D_SPAN_COVERAGE_FULL / 5;
+
+    const ribbon_case_t cases[] = {
+        {{{-SEGMENT_HALF_LENGTH, 0, FAR_Z, WIDE_RADIUS, RED}, {SEGMENT_HALF_LENGTH, 0, FAR_Z, WIDE_RADIUS, RED}},
+         {MID - REACH - THICK, MID - REACH - THICK, MID + REACH + THICK, MID + REACH + THICK},
+         {cy + THICK, cy - THICK, cy - THICK, cy + THICK},
+         R3D_SPAN_COVERAGE_FULL},
+        {{{0, -SEGMENT_HALF_LENGTH, FAR_Z, WIDE_RADIUS, RED}, {0, SEGMENT_HALF_LENGTH, FAR_Z, WIDE_RADIUS, RED}},
+         {MID - THICK, MID + THICK, MID + THICK, MID - THICK},
+         {cy - REACH - THICK, cy - REACH - THICK, cy + REACH + THICK, cy + REACH + THICK},
+         R3D_SPAN_COVERAGE_FULL},
+        {{{-SEGMENT_HALF_LENGTH, -SEGMENT_HALF_LENGTH, FAR_Z, WIDE_RADIUS, RED},
+          {SEGMENT_HALF_LENGTH, SEGMENT_HALF_LENGTH, FAR_Z, WIDE_RADIUS, RED}},
+         {MID - REACH - diagonal, MID - REACH, MID + REACH + diagonal, MID + REACH},
+         {cy - REACH, cy - REACH - diagonal, cy + REACH, cy + REACH + diagonal},
+         R3D_SPAN_COVERAGE_FULL},
+        {{{0, 0, FAR_Z, WIDE_RADIUS, RED}, {0, 0, 2 * FAR_Z, WIDE_RADIUS, RED}},
+         {MID - THICK, MID - THICK, MID + THICK, MID + THICK},
+         {cy + THICK, cy - THICK, cy - THICK, cy + THICK},
+         R3D_SPAN_COVERAGE_FULL},
+        {{{-SEGMENT_HALF_LENGTH, 0, FAR_Z, FADE_RADIUS, RED}, {SEGMENT_HALF_LENGTH, 0, FAR_Z, FADE_RADIUS, RED}},
+         {MID - REACH - 0.5F, MID - REACH - 0.5F, MID + REACH + 0.5F, MID + REACH + 0.5F},
+         {cy + 0.5F, cy - 0.5F, cy - 0.5F, cy + 0.5F},
+         FADE_SHARE},
+        {{{-20, 0, 0, FADE_RADIUS, RED}, {20, 0, FAR_Z, FADE_RADIUS, RED}},
+         {MID - 13, MID - 13, MID + 4.5F, MID + 4.5F},
+         {cy + 1, cy - 1, cy - 0.5F, cy + 0.5F},
+         near_share},
+    };
+
+    const unsigned count = sizeof(cases) / sizeof(cases[0]);
+    curve_bench_counts_t counts = {0};
+    for (unsigned i = 0; i < count; i++) {
+        expect_ribbon_quad(&cases[i], &counts);
+    }
+    TEST_ASSERT_EQUAL_UINT(count, counts.ribbon_quads);
+}
+#endif
+
 static void
 test_curve_joint(void) {
     const r3d_span_target_t target = fixture();
@@ -323,6 +420,9 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_curve_end_on_taper_draws_the_near_square);
     RUN_TEST(test_curve_near_crossing);
     RUN_TEST(test_curve_cover_solid_parity);
+#ifdef R3D_CURVE_BENCH_COUNTS
+    RUN_TEST(test_ribbon_quads_match_triangle_coverage);
+#endif
     RUN_TEST(test_curve_joint);
     RUN_TEST(test_curve_skip_knots);
     RUN_TEST(test_curve_above_the_axis_draws_above_the_middle);

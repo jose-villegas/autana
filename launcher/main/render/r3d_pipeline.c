@@ -262,6 +262,7 @@ r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipelin
     r3d_lens_frustum(lens, planes);
     const planef_t depth = lens_depth_plane(lens);
     for (int i = 0; i < set.curve_count; i++) {
+        CURVE_BENCH_COUNT(boxes, 1);
         const box3f_t box = box3f_from_box3s(r3d_curve_box(&set.curves[i]), 1.0F);
         unsigned mask = PLANE_FRUSTUM_ALL;
         if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_COUNT, &mask)) {

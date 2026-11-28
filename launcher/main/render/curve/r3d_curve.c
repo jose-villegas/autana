@@ -175,6 +175,7 @@ segment(const knot_t* from, const knot_t* to, float radius_scale, const r3d_lens
         return;
     }
     FRAME_LAP("r3d.curve.clip");
+    CURVE_BENCH_COUNT(screen_clips, 1);
     const int count = clip_ribbon(corners, lens);
     FRAME_LAP("r3d.curve.setup");
     if (count < TRIANGLE_CORNERS) {
@@ -182,6 +183,7 @@ segment(const knot_t* from, const knot_t* to, float radius_scale, const r3d_lens
         return;
     }
     const uint16_t color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
+    CURVE_BENCH_COUNT(ribbons, 1);
     FRAME_LAP(R3D_CURVE_FILL_LAP);
     /* A fan from the first corner, three vertices at a time: no array of them on the stack. */
     const r3d_span_vertex_t first = span_vertex(corners[0]);
