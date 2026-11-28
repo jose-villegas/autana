@@ -130,7 +130,7 @@ class MeshPolicyTests(unittest.TestCase):
                 q, _, out, labels = simplify(p, np.full_like(p, 100), t, owners, len(t),
                                              colour_deviation=1, allocation=allocation)
                 sides = [q[np.unique(out[labels == i])] for i in range(2)]
-                kept = [all(np.any(np.all(side == v.astype(np.float32), axis=1)) for v in p[border]) for side in sides]
+                kept = [all(np.any(np.all(side == v, axis=1)) for v in p[border]) for side in sides]
                 results[seam] = kept
                 if seam == 'lock':
                     _, inverse = np.unique(q, axis=0, return_inverse=True)

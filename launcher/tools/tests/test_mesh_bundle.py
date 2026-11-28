@@ -195,6 +195,42 @@ class MeshBundleTests(unittest.TestCase):
             named = mesh_bundle.decode(bundle_fixture(directory, name="a_fitted_variant_name")[0])[1]
         self.assertEqual([row['mesh'] for row in named], [row['mesh'] for row in baked])
 
+    def test_rest_spills_whole_objects_only_when_the_baked_vertex_limit_is_exceeded(self):
+        from r3d import lit_mesh
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            _, _, geometry, job, scene = bundle_fixture(root, shapes=0)
+            geometry.positions = np.concatenate([geometry.positions, geometry.positions + [8, 0, 0]])
+            geometry.rgb = np.tile(geometry.rgb, (2, 1))
+            first = geometry.tris
+            second = first + len(first.ravel())
+            # The second object's coincident face welds to the first object's face before the split.
+            geometry.tris = np.concatenate([first, second, first])
+            geometry.tri_double = geometry.tri_mat = np.zeros(len(geometry.tris), dtype=int)
+            geometry.tri_o = np.array([0, 1, 1])
+            path = root / ("rest" + mesh_bundle.SUFFIX)
+            baseline = mesh_import.write_baked(job, scene, root, "rest", geometry)
+            unsplit = path.read_bytes()
+            self.assertEqual(mesh_bundle.decode(unsplit)[1], [])
+            with mock.patch.object(lit_mesh, "MAX_VERTICES", len(baseline.pos)):
+                mesh_import.write_baked(job, scene, root, "rest", geometry)
+            self.assertEqual(path.read_bytes(), unsplit)
+            with mock.patch.object(lit_mesh, "MAX_VERTICES", len(baseline.pos) - 1):
+                rest = mesh_import.write_baked(job, scene, root, "rest", geometry)
+            entries, copies = mesh_bundle.decode(path.read_bytes())
+            (copy,) = copies
+            self.assertEqual(copy["source"], "a")
+            np.testing.assert_array_equal(copy["matrix"], np.eye(3))
+            np.testing.assert_array_equal(copy["position"], np.zeros(3))
+            self.assertLess(len(rest.pos), len(baseline.pos))
+            expected = lit_mesh.finest_count(baseline)
+            stored = sum(lit_mesh.finest_count(read_bundle_mesh(entries, name))
+                         for name, kind, _ in entries if kind == mesh_asset.TYPE)
+            drawn = lit_mesh.finest_count(rest) + sum(
+                lit_mesh.finest_count(read_bundle_mesh(entries, row["mesh"])) for row in copies)
+            self.assertEqual((drawn, stored), (expected, expected))
+
     def test_repeated_bakes_are_byte_identical(self):
         with tempfile.TemporaryDirectory() as directory:
             first = bundle_fixture(directory)[0]

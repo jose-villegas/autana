@@ -29,7 +29,7 @@ page's figure and generated block from.
 carved.md, one row per carved shape: copies, triangles of one source copy and
 of its baked finest level, triangles drawn by all copies, the share of its
 source triangles with an alpha-tested material, the measured surface error
-and the error floor. The sheet draws source beside baked from two sides.
+and the finest error floor. The sheet draws source beside baked from two sides.
 """
 
 import argparse
@@ -239,7 +239,7 @@ def write_carved(job, src, bundle, out):
     entries, copies = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
     shapes, rest = carved_shapes(src, entries, copies)
     lines = [f'# {job.object.name}: carved shapes', '',
-             '| Shape | Copies | Source tris | Baked tris | Drawn tris | Alpha-tested | Surface error | Error floor |',
+             '| Shape | Copies | Source tris | Baked tris | Drawn tris | Alpha-tested | Surface error | Finest floor |',
              '|---|---:|---:|---:|---:|---:|---:|---:|']
     lines += [f"| {s['shape']} | {s['copies']} | {s['source']} | {s['baked']} | {s['drawn']} | "
               f"{s['alpha_tested']:.0%} | {s['error']:.3g} | {s['floor']:.3g} |" for s in shapes]
@@ -274,7 +274,7 @@ def carved_shapes(src, entries, copies):
         points = [local @ np.asarray(row['matrix'], dtype=np.float64).T + np.asarray(row['position']) for row in rows]
         mine = src.tri_o == index[rows[0]['first']]
         source_positions, source = compact(src.p, src.tri_v[mine])
-        piece = Piece(rows[0]['first'], source_positions, source, len(rows), True)
+        piece = Piece(rows[0]['first'], source_positions, source, len(rows))
         shapes.append(dict(shape=piece.name, copies=len(rows), source=int(mine.sum()), baked=len(triangles),
                            drawn=len(triangles) * len(rows), alpha_tested=float(tested[src.tri_m[mine]].mean()),
                            error=surface_error(source_positions, source, points[0], triangles),

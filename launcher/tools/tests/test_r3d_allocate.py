@@ -32,10 +32,69 @@ FRACTIONAL_PLACEMENT = 128.00025
 class SharedErrorTests(unittest.TestCase):
     def setUp(self):
         self.positions, self.tris = sphere(rings=SPHERE_RINGS)
-        self.large = owner.Piece("large", self.positions, self.tris, 3, False)
-        self.small = owner.Piece("small", self.positions * SMALL_SCALE, self.tris, 1, True)
+        self.large = owner.Piece("large", self.positions, self.tris, 3)
+        self.small = owner.Piece("small", self.positions * SMALL_SCALE, self.tris, 1)
         self.maximum = owner.piece_error(self.large, np.inf)
         self.coarse = [owner.piece_count(piece, self.maximum) for piece in (self.large, self.small)]
+
+    def test_thin_table_is_counted_and_emitted(self):
+        top = np.array([[0, 0, .02], [.02, 0, .02], [0, .02, .02], [.02, .02, .02]])
+        leg = np.array([[0, 0, 0], [.01, 0, .02], [0, 0, .02]])
+        tiles = [(top + [x, y, 0], [[0, 1, 2], [1, 3, 2]]) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))]
+        legs = [(leg + [x + .005, y, 0], [[0, 1, 2]]) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))]
+        points = np.concatenate([p for p, _ in tiles + legs])
+        faces = np.concatenate([np.array(t) + sum(len(p) for p, _ in (tiles + legs)[:i])
+                                for i, (_, t) in enumerate(tiles + legs)])
+        piece = owner.Piece("table", points, faces, 1)
+        cap = owner.FLOOR_SHARE * piece.diagonal
+        count = owner.piece_count(piece, cap)
+        self.assertGreater(count, 0)
+        nominal = owner.SharedError(2 * cap, {"0": count})
+        with patch.object(owner, "allocate", return_value=nominal):
+            (_, _, emitted, _), _ = self.emit_scene(points, faces, np.zeros(len(faces), int), ("table",), len(faces))
+        self.assertEqual(len(emitted), count)
+
+    def test_floor_share_solves_both_budgets_and_names_impossible_sums(self):
+        piece = owner.Piece("floor", self.positions, self.tris, 2)
+        diagonal = piece.diagonal
+        piece.__dict__["_measured_curve"] = ([0, .05 * diagonal, .1 * diagonal, .2 * diagonal], [112, 30, 20, 12])
+        for drawn, stored, share in ((224, 40, .05), (224, 32, .1), (64, 112, .1)):
+            with self.subTest(drawn=drawn, stored=stored):
+                result = owner.allocate([piece], drawn, stored)
+                self.assertEqual(result.floor_share, share)
+        with self.assertRaisesRegex(SettingsError, r"24 drawn.*12 stored.*0.2.*20.*10"):
+            owner.allocate([piece], 20, 10)
+
+    def test_refines_only_the_piece_that_straddles_the_budget(self):
+        large = owner.Piece("straddle", self.positions, self.tris, 1)
+        other = owner.Piece("constant", self.positions[:3], self.tris[:1], 1)
+        threshold = .006 * large.diagonal
+        large.__dict__["_measured_curve"] = ([0, threshold / 2, threshold * 2, .05 * large.diagonal], [112, 100, 60, 40])
+        other.__dict__["_measured_curve"] = ([0], [1])
+
+        def measure(positions, triangles, error):
+            self.assertEqual(len(triangles), len(self.tris))
+            return triangles[:80 if error >= np.nextafter(threshold, 0) else 100]
+
+        with patch.object(owner, "level", side_effect=measure) as level:
+            result = owner.allocate([large, other], 81, None)
+        self.assertLessEqual(sum(result.counts.values()), 81)
+        self.assertLessEqual(81 - sum(result.counts.values()), 81 * owner.REFINE_SLACK)
+        self.assertEqual(level.call_count, 1)
+        self.assertEqual(other._measured_curve, ([0], [1]))
+
+    def test_locked_prune_result_is_measured_against_its_cap(self):
+        points = np.array([[0., 0, 0], [1, 0, 0], [0, .02, 0], [1, .02, 0]])
+        faces = np.array([[0, 1, 2], [1, 3, 2]])
+        locks = np.array([True, False, False, False])
+        cap = .75 * bounds_diagonal(points)
+        options = ERROR_ABSOLUTE | PRUNE
+        raw = simplify.simplify_with_update(points, points, faces, 0, 1, options, locks, target_error=cap)
+        self.assertEqual(len(raw[2]), 0)
+        p, _, t, _ = simplify._run_pass(points, points, faces, np.zeros(len(faces), int), 0, 1,
+                                         options, locks, target_error=cap)
+        self.assertGreater(len(t), 0)
+        self.assertLessEqual(detail.surface_error(points, faces, p, t), cap)
 
     def test_drawn_and_stored_each_bind(self):
         large, small = self.coarse
@@ -59,35 +118,26 @@ class SharedErrorTests(unittest.TestCase):
             self.assertLessEqual(count, loose.counts[name])
 
     def test_identical_pieces_keep_equal_counts_after_translation(self):
-        for measured in (False, True):
-            with self.subTest(measured=measured):
-                pieces = [owner.Piece(name, self.small.positions + shift, self.tris, 1, measured)
-                          for name, shift in (("local", 0), ("distant", COPY_SHIFT))]
-                budget = 2 * owner.piece_count(pieces[0], self.maximum)
-                self.assertLess(budget, 2 * len(self.tris))
-                result = owner.allocate(pieces, budget, None)
-                self.assertEqual(result.counts["local"], result.counts["distant"])
+        pieces = [owner.Piece(name, self.small.positions + shift, self.tris, 1)
+                  for name, shift in (("local", 0), ("distant", COPY_SHIFT))]
+        budget = 2 * owner.piece_count(pieces[0], self.maximum)
+        self.assertLess(budget, 2 * len(self.tris))
+        result = owner.allocate(pieces, budget, None)
+        self.assertEqual(result.counts["local"], result.counts["distant"])
 
     def test_measured_small_piece_stays_at_its_floor(self):
-        small = owner.Piece("small", self.small.positions, self.tris, 1, True)
-        candidates = []
-
-        def measure(positions, triangles, error):
-            kept = detail.level(positions, triangles, error)
-            candidates.append((positions, kept))
-            return kept
-
-        with patch.object(owner, "level", side_effect=measure):
-            result = owner.allocate([self.large, small], 3 * self.coarse[0] + self.coarse[1], None)
-        floor = owner.FLOOR_SHARE * bounds_diagonal(small.positions)
+        small = owner.Piece("small", self.small.positions, self.tris, 1)
+        result = owner.allocate([self.large, small], 3 * self.coarse[0] + self.coarse[1], None)
+        floor = owner.cap(small, result.floor_share)
         self.assertGreater(result.error, floor)
-        self.assertEqual(owner.piece_error(small, result.error), floor)
-        positions, kept = min(candidates, key=lambda candidate: len(candidate[1]))
+        self.assertEqual(owner.piece_error(small, result.error, result.floor_share), floor)
+        positions = small.positions - small.positions[0]
+        kept = detail.level(positions, self.tris, owner.sample_error(small, floor))
         self.assertEqual(result.counts["small"], len(kept))
         self.assertLessEqual(detail.surface_error(positions, self.tris, positions, kept), floor)
 
     def test_the_floor_does_not_discard_a_finer_feasible_measured_level(self):
-        piece = owner.Piece("prototype", self.positions, self.tris, 1, True)
+        piece = owner.Piece("prototype", self.positions, self.tris, 1)
         floor = owner.piece_error(piece, np.inf)
         finer_error = floor * 2 / 3
         errors = np.linspace(finer_error, floor, ERROR_SAMPLES)
@@ -97,19 +147,17 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLessEqual(owner.piece_count(piece, floor), limit)
         self.assertLessEqual(owner.allocate([piece], limit, limit).error, finer_error)
 
-    def test_rest_uses_one_floor_and_prunes_a_tiny_disconnected_part(self):
+    def test_rest_uses_one_floor_and_keeps_a_distant_disconnected_part(self):
         tiny = np.array([[0., 0., 0.], [SMALL_SCALE, 0., 0.], [0., SMALL_SCALE, 0.]]) + [0, 0, 2]
         face = np.array([[0, 1, 2]])
         whole = owner.Piece("whole", np.concatenate([self.positions, tiny]),
-                            np.concatenate([self.tris, face + len(self.positions)]), 1, False)
+                            np.concatenate([self.tris, face + len(self.positions)]), 1)
         floor = owner.piece_error(whole, np.inf)
         self.assertAlmostEqual(floor, owner.FLOOR_SHARE * bounds_diagonal(whole.positions))
-        self.assertGreater(floor, owner.piece_error(owner.Piece("part", tiny, face, 1, False), np.inf))
+        self.assertGreater(floor, owner.piece_error(owner.Piece("part", tiny, face, 1), np.inf))
         expected = simplify_to_error(whole.positions, whole.triangles, floor, ERROR_ABSOLUTE | PRUNE)
         self.assertTrue(np.all(expected < len(self.positions)))
-        with patch.object(owner, "simplify_to_error", wraps=simplify_to_error) as simplify:
-            self.assertEqual(owner.piece_count(whole, floor), len(expected))
-        self.assertEqual(simplify.call_args.args[3], ERROR_ABSOLUTE | PRUNE)
+        self.assertGreater(owner.piece_count(whole, floor), len(expected))
 
     def test_impossible_floors_name_both_totals(self):
         with self.assertRaisesRegex(SettingsError, r"7 drawn triangles.*7 stored triangles"):
@@ -158,14 +206,14 @@ class SharedErrorTests(unittest.TestCase):
 
     def test_emitted_rest_objects_keep_their_own_caps(self):
         p, t, owners = self.two_objects()
-        large = owner.Piece("large", self.positions, self.tris, 1, False)
-        small = owner.Piece("small", self.small.positions, self.tris, 1, False)
+        large = owner.Piece("large", self.positions, self.tris, 1)
+        small = owner.Piece("small", self.small.positions, self.tris, 1)
         limit = sum(owner.piece_count(piece, self.maximum) for piece in (large, small)) + 16
         (q, _, faces, labels), report = self.emit_scene(p, t, owners, ("large", "small"), limit)
         self.assertGreater(report["error"], owner.piece_error(small, np.inf))
         for index, piece in enumerate((large, small)):
             moved = detail.surface_error(p, t[owners == index], q, faces[labels == index])
-            self.assertLessEqual(moved, owner.piece_error(piece, report["error"]), piece.name)
+            self.assertLessEqual(moved, owner.piece_error(piece, report["error"], report["floor_share"]), piece.name)
 
     def test_pooled_rest_error_limits_each_object_before_its_count_target(self):
         p, t, owners = self.two_objects(radius=1)
@@ -204,7 +252,7 @@ class SharedErrorTests(unittest.TestCase):
         for index, vertices in ((edge.a, edge.vertices_a), (edge.b, edge.vertices_b)):
             self.assertGreater(len(vertices), 0)
             emitted = {tuple(point) for point in q[np.unique(faces[labels == index])]}
-            source = {tuple(point) for point in p[vertices].astype(np.float32)}
+            source = {tuple(point) for point in p[vertices]}
             self.assertTrue(source <= emitted, f"{report['passes'][index]['objects']}: {len(source - emitted)} contact vertices lost")
         self.assert_capped_rest_within_floor(p, t[owners == 1], q, faces[labels == 1], report["error"])
         self.assertEqual(report["passes"][1]["budget"], target + 1)
@@ -251,10 +299,10 @@ class SharedErrorTests(unittest.TestCase):
 
     def test_retry_emits_at_the_floor_when_the_learned_excess_cannot_fit(self):
         attempts = []
-        limit, floor_count, excess = 90, 85, 10
+        limit, floor_count, excess = 90, 65, 26
 
-        def count(piece, error):
-            return floor_count if error >= owner.piece_error(piece, np.inf) else limit
+        def count(piece, error, share):
+            return floor_count if error >= owner.cap(piece, share) else limit
 
         def emit(p, c, t, m, budget, *args, **kwargs):
             attempts.append(budget)
@@ -302,8 +350,8 @@ class SharedErrorTests(unittest.TestCase):
         self.assertEqual(emit.call_count, simplify.ALLOCATION_TRIALS)
 
     def test_a_stored_only_overrun_retries_at_the_finest_feasible_error(self):
-        piece = owner.Piece("0", self.positions, self.tris, 1, False)
-        ceiling = owner.piece_count(piece, piece.floor / 2)
+        piece = owner.Piece("0", self.positions, self.tris, 1)
+        ceiling = owner.piece_count(piece, owner.cap(piece, owner.FLOOR_SHARE) / 2)
         excess = 2
         expected = owner.allocate([piece], len(self.tris), ceiling, fixed=excess)
         owners = np.zeros(len(self.tris), dtype=int)
@@ -323,20 +371,22 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLessEqual(report["stored_total"], ceiling)
 
     def test_infeasible_floors_fail_before_emitting(self):
-        piece = owner.Piece("0", self.positions, self.tris, 1, False)
+        piece = owner.Piece("0", self.positions, self.tris, 1)
         owners = np.zeros(len(self.tris), dtype=int)
-        limit = piece.floor_count - 1
+        limit = owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE) - 1
         with patch.object(simplify, "_run_pass", wraps=simplify._run_pass) as emit:
-            with self.assertRaisesRegex(SettingsError, rf"drawn triangles \(budget {limit}\)"):
+            with self.assertRaisesRegex(SettingsError, rf"drawn triangles.*budget {limit}"):
                 self.emit_scene(self.positions, self.tris, owners, ("rest",), limit)
         self.assertEqual(emit.call_count, 0)
 
     def test_bisection_reaches_the_finest_feasible_error_to_tolerance(self):
-        piece = owner.Piece("rest", self.positions, self.tris, 1, False)
-        threshold = 0.51 * piece.floor
+        piece = owner.Piece("rest", self.positions, self.tris, 1)
+        threshold = 0.51 * owner.cap(piece, owner.FLOOR_SHARE)
         limit = len(self.tris) - 2
 
-        def count(piece, error):
+        def count(piece, error, share):
+            if error >= owner.cap(piece, share):
+                return int(owner.FLOOR_BUDGET_SHARE * limit)
             return limit if error >= threshold else len(piece.triangles)
 
         with patch.object(owner, "piece_count", side_effect=count):
@@ -365,7 +415,7 @@ class SharedErrorTests(unittest.TestCase):
     def test_carved_overrun_lowers_the_nominal_count_before_shading(self):
         p = self.positions
         owners = np.zeros(len(self.tris), dtype=int)
-        piece = owner.Piece("0", p, self.tris, 1, True)
+        piece = owner.Piece("0", p, self.tris, 1)
         limit = owner.piece_count(piece, self.maximum / 2)
         growth = 2
         attempts, shapes = [], []
@@ -413,8 +463,8 @@ class SharedErrorTests(unittest.TestCase):
 
     def test_a_carved_prototype_is_emitted_within_its_measured_floor(self):
         p, t, owners = self.two_objects()
-        large = owner.Piece("large", self.positions, self.tris, 1, False)
-        limit = large.floor_count + len(self.tris) + 8
+        large = owner.Piece("large", self.positions, self.tris, 1)
+        limit = owner.piece_count(large, np.inf) + len(self.tris) + 8
         # A hard albedo boundary competes with surface error in the stand-in.
         colours = np.broadcast_to(np.where(p[:, :1] > 3, 255., 0.), p.shape).copy()
         colours[:len(self.positions)] = 0
@@ -422,16 +472,16 @@ class SharedErrorTests(unittest.TestCase):
         _, report = self.emit_scene(p, t, owners, ("large", "small"), limit, colours=colours,
                                     selection={1: {"match": {"object": "small"}}}, shapes=shapes)
         (shape,) = shapes
-        self.assertGreater(report["error"], self.small.floor)
+        self.assertGreater(report["error"], owner.cap(self.small, report["floor_share"]))
         _, (placed, _, faces, _) = shape["copies"][0]
         moved = detail.surface_error(p, t[owners == 1], placed, faces)
-        self.assertLessEqual(moved, owner.FLOOR_SHARE * bounds_diagonal(self.small.positions))
+        self.assertLessEqual(moved, owner.cap(self.small, report["floor_share"]))
 
     def test_full_detail_keeps_the_original_counts_at_zero_error(self):
         positions = np.array([[x, y, 0.] for y in range(3) for x in range(3)])
         tris = np.array([[a, a + 1, a + 4] if side == 0 else [a, a + 4, a + 3]
                          for a in (0, 1, 3, 4) for side in (0, 1)])
-        pieces = [owner.Piece(str(measured), positions, tris, 1, measured) for measured in (False, True)]
+        pieces = [owner.Piece(name, positions, tris, 1) for name in ("left", "right")]
         result = owner.allocate(pieces, 2 * len(tris), 2 * len(tris))
         self.assertEqual(result.error, 0)
         self.assertEqual(list(result.counts.values()), [len(tris)] * len(pieces))

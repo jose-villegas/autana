@@ -83,6 +83,11 @@ class PinTests(unittest.TestCase):
         np.testing.assert_array_equal(leaks.pins(self.pos, self.tris, [np.array([1]), np.array([2])], *self.result, free),
                                       [4, 3])
 
+    def test_an_empty_result_has_no_pins(self):
+        free = np.ones(len(self.pos), dtype=bool)
+        picked = leaks.pins(self.pos, self.tris, [np.array([1])], self.pos[:0], self.tris[:0], free)
+        self.assertEqual(len(picked), 0)
+
     def test_holes_that_choose_one_vertex_lock_it_once(self):
         free = np.ones(len(self.pos), dtype=bool)
         picked = leaks.pins(self.pos, self.tris, [np.array([1]), np.array([1]), np.array([2])], *self.result, free)
@@ -145,14 +150,21 @@ class LeakProbeTests(unittest.TestCase):
         self.assertTrue(all(set(seen) == {inside} for seen in holes))
 
     def test_rest_simplification_uses_probes_to_close_holes_within_the_budget(self):
-        p, t = self.simplified(Allocation())
-        self.assertGreater(len(self.probes.holes(p, t)), 0, "the fixture does not leak without the probes")
-        unsealed = len(self.probes.holes(p, t))
+        from r3d.geometry import bounds_diagonal
+
+        owner = simplify_module.allocate
+        cap = owner.FLOOR_SHARE * bounds_diagonal(self.pos)
+        allocation = owner.SharedError(cap, {"0": BUDGET})
         report = {}
-        p, t = self.simplified(Allocation(camera=CAMERA, report=report))
+        with mock.patch.object(owner, "allocate", return_value=allocation):
+            plain = self.simplified(Allocation())
+            p, t = self.simplified(Allocation(camera=CAMERA, report=report))
+        unsealed = len(self.probes.holes(*plain))
+        self.assertGreater(unsealed, 0, "the fixture does not leak without the probes")
         self.assertLess(len(self.probes.holes(p, t)), unsealed)
         self.assertGreater(report["passes"][0]["leak_locks"], 0)
         self.assertLessEqual(len(t), BUDGET)
+        self.assertLessEqual(simplify_module.detail.surface_error(self.pos, self.tris, p, t), cap)
 
     def one_pass(self, budget, rows=None):
         """(result triangles, the pass's leak record) of the fixture's triangles `rows`, all of them without any,

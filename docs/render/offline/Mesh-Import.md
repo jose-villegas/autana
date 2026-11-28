@@ -288,31 +288,48 @@ Overlapping rules are rejected. A carved bake also carves rigid repeats whose co
 
 ### Shared shape error
 
-Every carved prototype and every remaining source object contributes one piece. A rest object
-counts all its connected parts together. The error allowed for a piece is the smaller of the
-shared world-space error ε and its floor, 5% of its bounds diagonal in source units.
+Each carved prototype and each rest object contributes one piece. A piece's
+error cap is the smaller of the shared world-space error ε and its floor,
+a share of its bounds diagonal in source units.
 
 ```mermaid
 flowchart LR
-    Fixed[Charge cards and held triangles] --> Count[Count pieces at capped error]
-    Count --> Bisect[Bisect shared error]
-    Bisect --> Emit[Emit and check both limits]
-    Emit -->|Measured excess| Count
+    Fixed[Charge cards<br/>and held faces] --> Measure[Measure<br/>piece curves]
+    Measure --> Floor[Solve<br/>floor share]
+    Floor --> Bisect[Bisect<br/>shared error]
+    Bisect --> Emit[Measure<br/>emission]
+    Bisect -->|Budget slack| Refine[Refine<br/>straddled steps]
+    Refine --> Bisect
+    Emit -->|Measured excess| Floor
 ```
 
-Prototype counts come from measured levels on a bounds-scaled error grid.
-Rest counts use meshoptimizer with absolute error and pruning. Each drawn copy pays in full.
-The stored total charges each distinct prototype mesh once, including mirrored and sidedness variants.
+All piece counts come from measured two-sided levels on a bounds-scaled √2
+error grid. Each drawn copy pays in full. The stored total charges each distinct
+prototype mesh once, including mirrored and sidedness variants.
 
-Rest objects share a colour-aware pass at ε. Each object capped below ε has its own
-pass at its cap, with contact vertices locked across the split. An overrun feeds
-measured costs back into allocation. If the costs predict no fit, emission tries
-the loosest error before the drawn and stored totals decide.
+| Constant in `objects/allocate.py` | Role |
+|---|---|
+| `FLOOR_SHARE` | Finest floor, 5% of the piece's diagonal. |
+| `MAX_FLOOR_SHARE` | Coarsest floor, 20% of the diagonal. |
+| `FLOOR_BUDGET_SHARE` | Floors may take up to 75% of each budget. |
+| `REFINE_SLACK` | Refinement stops within 1% of a budget. |
+| `REFINE_STEPS` | At most eight rounds of extra measurements. |
 
-A small rest component can disappear within its object's error allowance.
-Camera views do not enter the allocation. The carved copies of a prototype all share its count.
-`objects_report.py SCENE --object NAME --out DIR --carved BUNDLE` shows each shape's counts,
-measured surface error and floor, with a source and baked comparison sheet.
+The importer chooses the smallest grid share whose floors fit both floor budgets.
+It adds geometric midpoints only for pieces whose count changes across the
+bisection bracket, then bisects again.
+
+The rest shares a colour-aware pass at ε. Objects with a lower cap or excessive
+measured error get their own pass with contact vertices locked across the split.
+Each pass measures error in both directions, including after leak locks.
+
+An overrun feeds measured costs back into allocation. If those estimates predict
+no fit, emission tries the loosest floor before the drawn and stored totals decide.
+An empty result measures the source piece's diagonal.
+
+Camera views do not enter the allocation. `objects_report.py SCENE --object
+NAME --out DIR --carved BUNDLE` shows counts, surface error and the finest floor with
+a source and baked comparison sheet.
 
 Objects touch when a vertex lies within `repair.seal_tolerance` of the other's
 surface. `objects/contact.py` owns the graph and both sides' border vertices.
@@ -343,6 +360,14 @@ shape with reversed winding and a positive-determinant placement.
 A carved renderer's cache `.bundle` holds the coloured rest, shapes, LCOL
 entries and a versioned copy manifest. Pack building unpacks assets and
 discards the manifest; SCNE holds the rest renderer and placed copies.
+
+If the baked rest exceeds `MAX_VERTICES` or `MAX_TRIANGLES`, the importer
+tries source-order suffixes and uses the baked counts to select a fitting rest.
+Source order keeps the split deterministic.
+
+Each displaced object becomes a single copy at the identity transform.
+The split preserves the finest drawn and stored triangle totals, including
+faces already deduplicated by the rest's weld.
 
 Shape ids use the scene name and a stable name hash; the manifest retains
 the rule, source object and copy names.

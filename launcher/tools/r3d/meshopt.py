@@ -28,7 +28,8 @@ REGULARIZE_LIGHT = 1 << 6
 _lib = None
 
 
-def _library():
+def load_library():
+    """Load the pinned meshoptimizer library, building the shared cache if necessary."""
     global _lib
     if _lib is not None:
         return _lib
@@ -48,7 +49,7 @@ def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, option
     Returns (pos, rgb, tris, kept): kept[i] is the input vertex output
     vertex i came from."""
     target_triangles = min(target_triangles, len(tris))
-    lib = _library()
+    lib = load_library()
     fn = lib.meshopt_simplifyWithUpdate
     fn.restype = ctypes.c_size_t
     p = np.ascontiguousarray(pos, dtype=np.float32).copy()
@@ -71,7 +72,7 @@ def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, option
 def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE):
     """The triangles that remain once no vertex can go without moving the surface more than `error` model units:
     just enough triangles for that error, with no triangle target."""
-    fn = _library().meshopt_simplify
+    fn = load_library().meshopt_simplify
     fn.restype = ctypes.c_size_t
     p = np.ascontiguousarray(positions, dtype=np.float32)
     i = np.ascontiguousarray(np.asarray(triangles).reshape(-1), dtype=np.uint32)
@@ -93,7 +94,7 @@ def build_meshlets(pos, tris, max_triangles):
     triangles and as many vertices, none under a third of that but the last
     few, and orders each meshlet's triangles for locality. Returns a list
     with one (n, 3) array of indices into pos per meshlet."""
-    lib = _library()
+    lib = load_library()
     flex = lib.meshopt_buildMeshletsFlex
     flex.restype = ctypes.c_size_t
     bound = lib.meshopt_buildMeshletsBound

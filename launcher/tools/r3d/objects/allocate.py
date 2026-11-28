@@ -1,25 +1,38 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
+import os
 from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
+from time import perf_counter
 
 import numpy as np
 
+from r3d import log
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
-from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
+from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, load_library
 from r3d.objects.detail import level
 
-# A global budget cannot spend more than this share of an individual piece's size.
+# The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
+# Bistro's cafe chair held its shape at 0.2 of its diagonal and broke into eight shards at 0.4.
+MAX_FLOOR_SHARE = 0.2
+# Reserve part of each budget for the shared error to spend.
+FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
-ERROR_RESOLUTION = np.finfo(np.float32).eps
+ERROR_RESOLUTION = float(np.finfo(np.float32).eps)
 BISECTION_TOLERANCE = 1e-3
 REST_OPTIONS = ERROR_ABSOLUTE | PRUNE
-MEASURED_GRID_STEP = math.sqrt(2)
-MEASURED_GRID_SIZE = 1 + math.ceil(math.log(FLOOR_SHARE / ERROR_RESOLUTION, MEASURED_GRID_STEP))
+GRID_STEP = math.sqrt(2)
+GRID_FINE_STEPS = math.ceil(math.log(FLOOR_SHARE / ERROR_RESOLUTION, GRID_STEP))
+GRID_COARSE_STEPS = math.floor(2 * math.log2(MAX_FLOOR_SHARE / FLOOR_SHARE))
+# Powers of two give exact floor shares on the even steps of the sqrt(2) grid.
+FLOOR_SHARES = tuple(FLOOR_SHARE * 2 ** (k / 2) for k in range(GRID_COARSE_STEPS + 1))
+REFINE_SLACK = 0.01
+REFINE_STEPS = 8
 
 
 @dataclass(frozen=True)
@@ -30,53 +43,69 @@ class Piece:
     positions: np.ndarray
     triangles: np.ndarray
     copies: int
-    measured: bool
 
     @cached_property
     def diagonal(self):
         return bounds_diagonal(self.positions)
 
     @cached_property
-    def floor(self):
-        return FLOOR_SHARE * self.diagonal
-
-    @cached_property
-    def floor_count(self):
-        return piece_count(self, self.floor)
-
-    @cached_property
     def _measured_curve(self):
-        """The best measured count available at each error in the piece's grid."""
-        local = self.positions - self.positions[0]
-        diagonal = self.diagonal
-        errors = [0.0]
-        if diagonal > 0:
-            errors.extend(diagonal * np.geomspace(ERROR_RESOLUTION, FLOOR_SHARE, MEASURED_GRID_SIZE))
-        counts = [len(level(local, self.triangles, error)) for error in errors]
-        return errors, np.minimum.accumulate(counts)
+        return _curve(self.positions, self.triangles, self.diagonal)
 
 
 @dataclass(frozen=True)
 class SharedError:
-    """The selected error and each piece's nominal triangle count."""
+    """The selected error, each piece's nominal count and the floor share."""
 
     error: float
     counts: dict[str, int]
+    floor_share: float = FLOOR_SHARE
 
 
-def piece_error(piece, error) -> float:
+def _curve(positions, triangles, diagonal):
+    local = positions - positions[0]
+    errors = [0.0]
+    if diagonal > 0:
+        errors.extend(diagonal * FLOOR_SHARE * GRID_STEP ** k for k in range(-GRID_FINE_STEPS, 0))
+        errors.extend(diagonal * share for share in FLOOR_SHARES)
+    counts = [len(level(local, triangles, error)) for error in errors]
+    return errors, np.minimum.accumulate(counts).tolist()
+
+
+def _measure(pieces):
+    pending = sorted((piece for piece in pieces if "_measured_curve" not in vars(piece)),
+                     key=lambda piece: -len(piece.triangles))
+    if len(pending) == 1:
+        pending[0]._measured_curve
+    elif pending:
+        load_library()
+        with ProcessPoolExecutor(max_workers=min(len(pending), os.cpu_count() or 1)) as pool:
+            curves = pool.map(_curve, (p.positions for p in pending), (p.triangles for p in pending),
+                              (p.diagonal for p in pending))
+            for piece, curve in zip(pending, curves):
+                vars(piece)["_measured_curve"] = curve
+
+
+def cap(piece, share) -> float:
+    return share * piece.diagonal
+
+
+def piece_error(piece, error, share=FLOOR_SHARE) -> float:
     """Maximum surface error in source units, capped by the piece's own bounds."""
-    return min(error, piece.floor)
+    return min(error, cap(piece, share))
 
 
-def piece_count(piece, error) -> int:
+def piece_count(piece, error, share=FLOOR_SHARE) -> int:
     """Count a prototype or an entire source object at its capped error."""
-    error = piece_error(piece, error)
-    if piece.measured:
-        errors, counts = piece._measured_curve
-        return int(counts[bisect_right(errors, error) - 1])
-    local = piece.positions - piece.positions[0]
-    return len(simplify_to_error(local, piece.triangles, error, REST_OPTIONS))
+    errors, counts = piece._measured_curve
+    return counts[bisect_right(errors, piece_error(piece, error, share)) - 1]
+
+
+def sample_error(piece, error) -> float:
+    """Finest measured error that reaches the count available at an already capped error."""
+    errors, counts = piece._measured_curve
+    count = counts[bisect_right(errors, error) - 1]
+    return errors[counts.index(count)]
 
 
 def within(drawn, stored, triangles, ceiling) -> bool:
@@ -91,59 +120,103 @@ def check(drawn, stored, triangles, ceiling):
                             f"{stored} stored triangles (ceiling {ceiling})")
 
 
+def _refine(pieces, below, best):
+    calls = 0
+    for piece in pieces:
+        if below.counts[piece.name] == best.counts[piece.name]:
+            continue
+        errors, counts = piece._measured_curve
+        high = bisect_right(errors, piece_error(piece, best.error, best.floor_share)) - 1
+        if high <= 0:
+            continue
+        a, b = errors[high - 1:high + 1]
+        middle = math.sqrt(a * b) if a else b / 2
+        if not a < middle < b:
+            continue
+        local = piece.positions - piece.positions[0]
+        count = min(counts[high - 1], len(level(local, piece.triangles, middle)))
+        errors.insert(high, middle)
+        counts.insert(high, count)
+        counts[high + 1:] = np.minimum.accumulate([count, *counts[high + 1:]])[1:].tolist()
+        calls += 1
+    return calls
+
+
 def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
-    """Find the finest shared error that fits, or the loosest if estimated costs overrun."""
+    """Solve the floor and shared error, allowing estimated costs to overrun."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
 
-    def trial(error, full=False):
+    def trial(error, share, full=False):
         counts = {}
         actual_drawn = actual_stored = fixed
         for piece in pieces:
-            if full:
-                count = len(piece.triangles)
-            elif error >= piece.floor:
-                count = piece.floor_count
-            else:
-                count = piece_count(piece, error)
+            count = len(piece.triangles) if full else piece_count(piece, error, share)
             counts[piece.name] = count
             extra, stored_meshes = costs.get(piece.name, (0, 1))
             actual_drawn += piece.copies * (count + extra)
             actual_stored += stored_meshes * (count + extra)
-        return SharedError(error, counts), actual_drawn, actual_stored
+        return SharedError(error, counts, share), actual_drawn, actual_stored
 
     def fits(result):
         return within(result[1], result[2], drawn, stored)
 
-    below = trial(0.0, full=True)
-    if fits(below):
-        return below[0]
-    high = max((piece.floor for piece in pieces), default=0.0)
-    best = trial(high)
-    if not fits(best):
-        if not estimated:
-            check(best[1], best[2], drawn, stored)
-        return best[0]
+    full = trial(0.0, FLOOR_SHARE, full=True)
+    if fits(full):
+        return full[0]
 
-    # At zero a log bracket has no lower end.
-    minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
-    low = high / 2
-    while low > minimum:
-        result = trial(low)
-        if not fits(result):
-            below = result
+    _measure(pieces)
+    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * drawn
+    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * stored
+    for share in FLOOR_SHARES:
+        high = max((cap(piece, share) for piece in pieces), default=0.0)
+        floors = trial(high, share)
+        if within(floors[1], floors[2], floor_drawn, floor_stored):
             break
-        high, best = low, result
-        low /= 2
     else:
-        low = 0.0
-    while (high - low > max(high * BISECTION_TOLERANCE, minimum)
-           and below[0].counts != best[0].counts):
-        middle = math.sqrt(low * high) if low > 0 else high / 2
-        result = trial(middle)
-        if fits(result):
-            high, best = middle, result
+        if not estimated:
+            raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
+                                f"at share {share:g}, over {FLOOR_BUDGET_SHARE:g} of budget {drawn} "
+                                f"and ceiling {stored}")
+        return floors[0]
+
+    minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
+
+    def bisect(best):
+        below = full
+        high = best[0].error
+        low = high / 2
+        while low > minimum:
+            result = trial(low, share)
+            if not fits(result):
+                below = result
+                break
+            high, best = low, result
+            low /= 2
         else:
-            low, below = middle, result
+            low = 0.0
+        while (high - low > max(high * BISECTION_TOLERANCE, minimum)
+               and below[0].counts != best[0].counts):
+            middle = math.sqrt(low * high) if low > 0 else high / 2
+            result = trial(middle, share)
+            if fits(result):
+                high, best = middle, result
+            else:
+                low, below = middle, result
+        return below[0], best
+
+    below, best = bisect(floors)
+    started = perf_counter()
+    rounds = calls = 0
+    while rounds < REFINE_STEPS and all(
+            limit is None or limit - total > REFINE_SLACK * limit
+            for limit, total in zip((drawn, stored), best[1:])):
+        added = _refine(pieces, below, best[0])
+        if not added:
+            break
+        calls += added
+        rounds += 1
+        below, best = bisect(best)
+    log(f"  refine: {rounds} rounds, {calls} extra level calls, {perf_counter() - started:.3f}s")
     return best[0]

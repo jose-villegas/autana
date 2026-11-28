@@ -46,6 +46,15 @@ POSITION_SCALE = 8
 WELD_PER_TICK = 2
 
 
+class MeshIndexLimit(AssertionError):
+    """A baked mesh exceeds its vertex or triangle index fields."""
+
+
+def quantised_colours(rgb):
+    """Integer colour keys used to weld a lit mesh."""
+    return None if rgb is None else np.clip(np.rint(rgb), 0, 255).astype(np.int64)
+
+
 def weld_quantised(q, rgb, tris, double, face=None):
     """(q, rgb, tris, double, face): one vertex per position and colour, in
     order of position then colour, the triangles that collapsed dropped and the
@@ -115,7 +124,7 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, l
     array, the mesh is colourless."""
     q = np.round(np.asarray(positions) * position_scale).astype(np.int64)
     flat = face_rgb is not None
-    col = None if flat or rgb is None else np.clip(np.rint(rgb), 0, 255).astype(np.int64)
+    col = None if flat else quantised_colours(rgb)
     face = np.clip(np.rint(face_rgb), 0, 255).astype(np.int64) if flat else None
     assert not flat or len(face) == len(tris), "a flat bake needs one face colour per triangle"
     channels = 0 if col is None else col.shape[1]
@@ -282,8 +291,9 @@ def lay_out(q, col, entries):
 
 
 def validate(pos, rgb, tris, clusters, nodes, face_colors=None):
-    assert len(pos) <= MAX_VERTICES, f"{len(pos)} vertices exceed uint16 indices"
-    assert len(tris) <= MAX_TRIANGLES, f"{len(tris)} triangles exceed uint16 offsets"
+    if len(pos) > MAX_VERTICES or len(tris) > MAX_TRIANGLES:
+        raise MeshIndexLimit(f"{len(pos)} vertices (limit {MAX_VERTICES}), "
+                             f"{len(tris)} triangles (limit {MAX_TRIANGLES}) exceed uint16 mesh fields")
     assert len(clusters) <= MAX_CLUSTERS, f"{len(clusters)} clusters exceed uint16 offsets"
     assert np.abs(pos).max() <= INT16_MAX, "a position does not fit int16"
     assert face_colors is None or rgb is None, "vertex colours or face colours, never both"

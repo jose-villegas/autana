@@ -114,6 +114,8 @@ def pins(positions, tris, holes, result_positions, result_tris, free):
     """One vertex per hole, the farthest first: of the vertices of its triangles (rows of `tris`) that `free`
     allows, the one farthest from the result's surface. A hole with no free vertex gets none, and holes that choose
     one vertex share it."""
+    if not len(result_tris):
+        return np.empty(0, dtype=np.int64)
     search = triangle_search(result_positions[result_tris])
     picked = {}
     for seen in holes:
