@@ -1,16 +1,19 @@
 /* Render real firmware drawing code on a host, to a BMP, with synthetic time
  * and input (no live board data); options are in docs/tools/Render-Harness.md.
- * Provider adapters supply shell stubs such as display_quarter_now and
- * shell_home_edge when linking hardware-facing screen entry code. */
+ * Provider adapters supply shell stubs such as shell_home_edge when linking
+ * hardware-facing screen entry code; render_host answers display_quarter_now
+ * with the run's quarter (render_host_quarter.c). */
 #ifndef RENDER_HOST_H
 #define RENDER_HOST_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "../anim/camera_poses.h"
 #include "app/app.h"
 #include "build/build_variant.h"
 #include "math/geometry/recti.h"
+#include "math/linear/affine2x.h"
 #include "render/context/render_context.h"
 
 /* What one frame of a provider is handed. `input` is synthesised from the
@@ -56,6 +59,8 @@ typedef struct {
     /* The provider's own options, given every argument render_host.c did not
      * recognise. Return false to reject the command line. */
     bool (*options)(int argc, char** argv);
+    /* Optional default count, asked after options when --frames is absent. */
+    int (*frame_count)(void);
 
     /* Called once after gfx_init(), before the first frame. */
     bool (*setup)(int quarter);
@@ -106,6 +111,28 @@ bool render_host_set_tunable_text(const char* assignment);
  * provider's setup; false when the provider links no renderer. */
 bool render_host_apply_settings(const render_settings_t* settings);
 
+/* The active scene camera's world position and rotation quaternion (x, y, z,
+ * w), as --poses logs them; false when there is no active camera or the
+ * provider links no scene. */
+bool render_host_camera_pose(float position[3], float rotation[4]);
+
+/* Places the active camera from an engine-frame reference pose. */
+bool render_host_camera_input(const camera_pose_t* pose, float lens, float near_z);
+
+/* Writes the active id attachment and entry metadata; false without an id view. */
+#define RENDER_HOST_BAKE_PROVENANCE_NAME "bake-provenance"
+#define RENDER_HOST_BAKE_PROVENANCE_TYPE "BSHA"
+#define RENDER_HOST_BAKE_DIGEST_BYTES    32
+
+bool render_host_write_ids(const char* directory, FILE* entries, int frame, int quarter);
+
+/* The panel-to-picture transform and upright size shared by colour and id captures. */
+affine2x_t render_host_picture_transform(int quarter, bool panel, int width, int height, int* out_w, int* out_h);
+
+/* Opens `path` and writes `header` as its first line; NULL, saying why
+ * under `tool`'s name, when it cannot. Any per-frame CSV a harness writes. */
+FILE* render_rows_open(const char* path, const char* header, const char* tool);
+
 /* Parse options and prepare the provider, graphics and outputs for a run.
  * False means no run opened; exit_code is 0 for a successful query, nonzero
  * for an error. */
@@ -118,5 +145,7 @@ void render_host_step(uint32_t dt_ms, const input_t* input);
 /* Draw warm-up frames for the frame watch, write the saved image and close
  * outputs. False means the run failed, including a frame-watch violation. */
 bool render_host_close(void);
+/* A provider marks its run failed; render_host_close() then returns false. */
+void render_host_fail(void);
 
 #endif

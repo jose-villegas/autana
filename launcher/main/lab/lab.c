@@ -60,17 +60,26 @@ lab_current(const lab_t* lab) {
     return lab->scenes[lab->state.scene];
 }
 
-/* Unknown or unset resolves to the first scene, never a hard error. */
-static int
-scene_index_for_key(const lab_t* lab, const char* key) {
-    if (key != NULL) {
-        for (int i = 0; i < lab->scene_count; i++) {
-            if (strcmp(lab->scenes[i]->key, key) == 0) {
-                return i;
-            }
+int
+lab_scene_index(const lab_t* lab, const char* key) {
+    for (int i = 0; i < lab->scene_count; i++) {
+        if (strcmp(lab->scenes[i]->key, key) == 0) {
+            return i;
         }
     }
-    return 0;
+    return -1;
+}
+
+/* NULL is the first scene. A key no scene has is the caller's mistake, never
+ * a quiet swap: it asserts, and a build without asserts shows the first. */
+static int
+start_scene(const lab_t* lab) {
+    if (lab->start_key == NULL) {
+        return 0;
+    }
+    int index = lab_scene_index(lab, lab->start_key);
+    assert(index >= 0 && "start_key names no scene");
+    return index < 0 ? 0 : index;
 }
 
 static uint8_t
@@ -133,7 +142,7 @@ enter_layout(const lab_t* lab) {
 void
 lab_enter(lab_t* lab) {
     assert(lab->scene_count <= LAB_SCENES_MAX);
-    lab->state = (lab_state_t){.scene = scene_index_for_key(lab, lab->start_key), .requested = -1};
+    lab->state = (lab_state_t){.scene = start_scene(lab), .requested = -1};
     enter_layout(lab);
     enter_scene(lab);
     lab->state.layout_gen = ui_layout_generation();
@@ -244,8 +253,8 @@ draw_menu(lab_t* lab, const input_t* input) {
         .variants = variants,
         .variant_count = variant_count,
         .variant = variant,
-        .controls = lab_current(lab)->controls,
         .settings = lab->hooks.settings,
+        .showing = lab_current(lab),
     };
     const lab_menu_screen_result_t result = lab_menu_screen_draw(&state);
     if (result.family_picked >= 0 && result.family_picked != family) {
@@ -358,7 +367,7 @@ lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
 static lab_path_t
 shown_path(const lab_t* lab) {
     const lab_scene_t* scene = lab_current(lab);
-    return scene->path == NULL ? (lab_path_t){ENTITY_NONE, ENTITY_NONE, NULL} : scene->path();
+    return scene->path == NULL ? (lab_path_t){.scene = ENTITY_NONE, .entity = ENTITY_NONE} : scene->path();
 }
 
 /* The path's clip, -1 when the scene has none or lacks the clip it names. */
@@ -378,6 +387,9 @@ path_clip(const lab_path_t* path) {
 uint32_t
 lab_path_duration_ms(const lab_t* lab) {
     const lab_path_t path = shown_path(lab);
+    if (path.seek != NULL) {
+        return path.duration_ms;
+    }
     const int clip = path_clip(&path);
     return clip < 0 ? 0 : animator_clip_duration_ms(path.entity, clip);
 }
@@ -385,29 +397,43 @@ lab_path_duration_ms(const lab_t* lab) {
 bool
 lab_seek_path(const lab_t* lab, uint32_t t_ms) {
     const lab_path_t path = shown_path(lab);
-    const int clip = path_clip(&path);
     const uint32_t duration_ms = lab_path_duration_ms(lab);
+    if (path.seek != NULL) {
+        assert(path.play != NULL);
+        return duration_ms > 0 && path.seek(t_ms % duration_ms);
+    }
+    const int clip = path_clip(&path);
     if (duration_ms == 0 || (clip != animator_current_clip(path.entity) && !animator_play(path.entity, clip, 0))) {
         return false;
     }
-    return animator_seek(path.entity, ANIMATOR_CURRENT, t_ms % duration_ms);
+    return animator_seek(path.entity, ANIMATOR_CURRENT, t_ms % duration_ms)
+           && animator_set_paused(path.entity, ANIMATOR_CURRENT, true);
+}
+
+void
+lab_play_path(const lab_t* lab) {
+    const lab_path_t path = shown_path(lab);
+    if (path.seek != NULL) {
+        path.play();
+    } else {
+        (void)animator_set_paused(path.entity, ANIMATOR_CURRENT, false);
+    }
 }
 
 /* "pose <ms> | play": the reply to the words after "pose ". */
 static void
 pose_console(const lab_t* lab, const char* rest) {
     const char* tag = lab->reply_tag;
-    const lab_path_t path = shown_path(lab);
     const bool play = strcmp(rest, "play") == 0;
     char* end;
     const unsigned long t_ms = strtoul(rest, &end, 10);
     if (lab_path_duration_ms(lab) == 0) {
         (void)printf("%s_ERR scene %s has no path\n", tag, lab_current(lab)->key);
     } else if (play) {
-        (void)animator_set_paused(path.entity, ANIMATOR_CURRENT, false);
+        lab_play_path(lab);
         (void)printf("%s pose=play\n%s_END\n", tag, tag);
     } else if (!isdigit((unsigned char)rest[0]) || *end != '\0' || t_ms > UINT32_MAX
-               || !lab_seek_path(lab, (uint32_t)t_ms) || !animator_set_paused(path.entity, ANIMATOR_CURRENT, true)) {
+               || !lab_seek_path(lab, (uint32_t)t_ms)) {
         (void)printf("%s_ERR usage: %s pose <ms> | %s pose play\n", tag, lab->console_word, lab->console_word);
     } else {
         (void)printf("%s pose=%lu\n%s_END\n", tag, t_ms, tag);
@@ -427,15 +453,13 @@ list_scenes(const lab_t* lab) {
 
 static void
 request_scene(lab_t* lab, const char* key) {
-    for (int i = 0; i < lab->scene_count; i++) {
-        if (strcmp(lab->scenes[i]->key, key) == 0) {
-            lab->state.requested = i;
-            (void)printf("%s scene=%s\n%s_END\n", lab->reply_tag, lab->scenes[i]->key, lab->reply_tag);
-            (void)fflush(stdout);
-            return;
-        }
+    const int index = lab_scene_index(lab, key);
+    if (index < 0) {
+        (void)printf("%s_ERR unknown scene '%s'; `%s scenes` lists them\n", lab->reply_tag, key, lab->console_word);
+    } else {
+        lab->state.requested = index;
+        (void)printf("%s scene=%s\n%s_END\n", lab->reply_tag, lab->scenes[index]->key, lab->reply_tag);
     }
-    (void)printf("%s_ERR unknown scene '%s'; `%s scenes` lists them\n", lab->reply_tag, key, lab->console_word);
     (void)fflush(stdout);
 }
 

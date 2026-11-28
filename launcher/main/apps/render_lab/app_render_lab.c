@@ -3,6 +3,7 @@
 
 #include "app/app.h"
 #include "apps/render_lab/ui/render_lab_settings.h"
+#include "capybara_sponza/scene_capybara_sponza.h"
 #include "console/render_lab_fly.h"
 #include "herd/scene_herd.h"
 #include "render/context/render_context.h"
@@ -22,21 +23,9 @@
 #define HERD_SCENE_ENTRY(id_, ...)   &scene_herd[HERD_##id_],
 
 /* Index 0 is the scene a start with no key shows; a family's scenes keep this order in its dropdown. */
-static const lab_scene_t* const scenes[] = {&scene_sponza[SCENE_BAKED_FITTED_FULL],
-                                            &scene_sponza[SCENE_BAKED_FITTED],
-                                            &scene_sponza[SCENE_BAKED_FULL],
-                                            &scene_sponza[SCENE_BAKED_LITE],
-                                            &scene_sponza[SCENE_BAKED_FLAT],
-                                            &scene_sponza[SCENE_BAKED_FLAT_FITTED],
-                                            &scene_capybara,
-                                            &scene_water,
-                                            &scene_bistro[SCENE_BAKED_FITTED_FULL],
-                                            &scene_bistro[SCENE_BAKED_FITTED],
-                                            &scene_bistro[SCENE_BAKED_FULL],
-                                            &scene_bistro[SCENE_BAKED_LITE],
-                                            &scene_bistro[SCENE_BAKED_FLAT],
-                                            &scene_bistro[SCENE_BAKED_FLAT_FITTED],
-                                            STRESS_PRESETS(STRESS_SCENE_ENTRY) HERD_SIZES(HERD_SCENE_ENTRY)};
+static const lab_scene_t* const scenes[] = {
+    &scene_sponza, &scene_capybara, &scene_capybara_sponza,
+    &scene_water,  &scene_bistro,   STRESS_PRESETS(STRESS_SCENE_ENTRY) HERD_SIZES(HERD_SCENE_ENTRY)};
 #define SCENE_COUNT ((int)(sizeof(scenes) / sizeof(scenes[0])))
 
 static void
@@ -45,7 +34,7 @@ leave_scene(void) {
     render_lab_fly_stop();
 }
 
-/* Frame generation for a scene where nothing moves on its own, when render_lab.framegen asks. */
+/* Frame generation for a scene that suits it (lab_scene_t.generates_frames), when render_lab.framegen asks. */
 static void
 frame_begin(const lab_scene_t* scene) {
     render_context_set_frame_generation(render_context_main(), scene->generates_frames && render_lab_framegen_on());

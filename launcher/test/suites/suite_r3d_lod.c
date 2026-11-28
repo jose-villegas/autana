@@ -231,6 +231,41 @@ levels_drawn(const r3d_lit_mesh_t* mesh, int f, const uint32_t* coarse) {
 }
 
 /* One pose's check on the groups picked there. */
+/* A world box uses the same projection measure as groups without changing the group path. */
+static void
+test_bounds_pixels_frustum_distance_focal_and_near_clamp(void) {
+    const r3d_lit_mesh_t* mesh = levelled_mesh();
+    r3d_lens_t lens = lens_at(WHOLE_IN_VIEW, NULL);
+    const float group_before = r3d_lod_group_pixels(mesh, &lens, 0);
+    r3d_lod_measure_t measure = r3d_lod_measure(&lens);
+    const float half = (float)FINEST_RADIUS;
+    const box3f_t box = {{-half, -half, -half}, {half, half, half}};
+    const float pixels = r3d_lod_bounds_pixels(box, &measure);
+    TEST_ASSERT_GREATER_THAN_FLOAT(0, pixels);
+    const box3f_t outside = {{FAR_EYE, -half, -half}, {FAR_EYE + half, half, half}};
+    TEST_ASSERT_EQUAL_FLOAT(0, r3d_lod_bounds_pixels(outside, &measure));
+    const box3f_t straddle = {{-FAR_EYE, -half, -half}, {half, half, half}};
+    TEST_ASSERT_GREATER_THAN_FLOAT(0, r3d_lod_bounds_pixels(straddle, &measure));
+    TEST_ASSERT_EQUAL_FLOAT(group_before, r3d_lod_group_pixels(mesh, &lens, 0));
+    lens = lens_at(WHOLE_IN_VIEW * 2, NULL);
+    measure = r3d_lod_measure(&lens);
+    TEST_ASSERT_LESS_THAN_FLOAT(pixels, r3d_lod_bounds_pixels(box, &measure));
+    lens = lens_at(WHOLE_IN_VIEW, NULL);
+    lens.focal_x *= 2;
+    lens.focal_y *= 2;
+    for (int row = 0; row < 2; row++) {
+        for (int col = 0; col < 4; col++) {
+            lens.m.m[row][col] *= 2;
+        }
+    }
+    measure = r3d_lod_measure(&lens);
+    TEST_ASSERT_FLOAT_WITHIN(0.0001F, pixels * 2, r3d_lod_bounds_pixels(box, &measure));
+    lens = lens_at(0, NULL);
+    measure = r3d_lod_measure(&lens);
+    TEST_ASSERT_FLOAT_WITHIN(0.0001F, sqrtf(3 * half * half) * measure.view.focal / NEAR_Z,
+                             r3d_lod_bounds_pixels(box, &measure));
+}
+
 typedef void (*pose_check_t)(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* coarse);
 
 /* Picks the groups at every pose along the path, there and back, runs the
@@ -734,6 +769,82 @@ test_the_pick_keeps_the_bits_of_an_instance_culled_whole(void) {
     free(p);
     TEST_ASSERT_EQUAL_HEX(1U << IN_VIEW, coarse);
     TEST_ASSERT_EQUAL_HEX32(0, behind);
+}
+
+/* Moves `p`'s instance 0 to `depth` down the axis, its coarse bits kept. */
+static void
+move_placed(placed_t* p, const r3d_lit_mesh_t* mesh, float depth) {
+    transformf_t pose = transformf_identity();
+    transformf_set_position(&pose, (vec3f_t){0.0F, 0.0F, depth});
+    p->models[0] = transformf_compute_matrix(&pose);
+    p->boxes[0] = r3d_lit_mesh_world_bounds(mesh, &p->models[0]);
+}
+
+/* A raster of `p`'s first instance drawn at `width` by `height`, upscaled
+ * to the view's W by H: scaled more in one axis than the other when the two
+ * shares differ, as a picture presented in half its rows is. */
+static raster_t
+uneven_raster(const placed_t* p, int width, int height) {
+    return (raster_t){.instances = p->instances,
+                      .instance_count = 1,
+                      .width = width,
+                      .height = height,
+                      .picks_levels = true,
+                      .upscaled = true,
+                      .destination_width = W,
+                      .destination_height = H};
+}
+
+/* The first pose of the fly path where raster_draw() on one raster and
+ * raster_census() on another, both of `mesh` at `width` by `height`, keep
+ * or pick differently; -1 when none does. Each raster draws its own
+ * instance, so each keeps its own level bits. The pictures are
+ * suite_r3d_lit's. */
+static int
+first_pose_census_and_draw_differ(const r3d_lit_mesh_t* mesh, int width, int height) {
+    enum { DRAWN, COUNTED, PATHS };
+
+    const float depth[PLACED_MAX] = {FAR_EYE};
+    placed_t* p[PATHS];
+    raster_t raster[PATHS];
+    for (int i = 0; i < PATHS; i++) {
+        p[i] = malloc(sizeof *p[i]);
+        TEST_ASSERT_NOT_NULL(p[i]);
+        place(p[i], mesh, 1, depth);
+        raster[i] = uneven_raster(p[i], width, height);
+        raster[i].scratch = malloc(raster_scratch_bytes(&raster[i]));
+        TEST_ASSERT_NOT_NULL(raster[i].scratch);
+    }
+    const render_view_t view = axis_view();
+    const int steps = steps_in();
+    int differing = -1;
+    for (int pose = 0; pose < 2 * steps && differing < 0; pose++) {
+        move_placed(p[DRAWN], mesh, eye_at(pose, steps));
+        move_placed(p[COUNTED], mesh, eye_at(pose, steps));
+        const raster_stats_t drawn = raster_draw(&raster[DRAWN], &view);
+        const raster_stats_t counted = raster_census(&raster[COUNTED], &view);
+        if (drawn.clusters != counted.clusters || drawn.triangles != counted.triangles
+            || memcmp(p[DRAWN]->coarse[0], p[COUNTED]->coarse[0], sizeof p[DRAWN]->coarse[0]) != 0) {
+            differing = pose;
+        }
+    }
+    for (int i = 0; i < PATHS; i++) {
+        free(raster[i].scratch);
+        free(p[i]);
+    }
+    return differing;
+}
+
+/* raster_draw() is the census and a draw from its list: along the fly path,
+ * on a raster scaled more in either axis, it keeps and picks what a census
+ * does. */
+static void
+test_raster_draw_keeps_what_a_census_keeps_on_an_unevenly_scaled_raster(void) {
+    const r3d_lit_mesh_t* mesh = levelled_mesh();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, first_pose_census_and_draw_differ(mesh, W, H / 2),
+                                  "half height: first pose differing");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, first_pose_census_and_draw_differ(mesh, W / 2, H),
+                                  "half width: first pose differing");
 }
 
 /* The scratch picked_in_round() draws in. */
@@ -2392,6 +2503,7 @@ test_a_steer_that_moved_owes_picks_while_the_camera_holds_still(void) {
     open_spread(EVERY, true);
     render_settings_t settings = spread_over(EVERY);
     settings.partial_redraw = true;
+    settings.settle.frame_us = 0; /* Only LOD censuses should advance pick_round. */
     settings.lod.triangle_budget = 1000;
     render_context_set_settings(spread_context, &settings);
     const render_view_t view = axis_view();
@@ -2420,6 +2532,7 @@ test_a_steer_that_moved_owes_picks_while_the_camera_holds_still(void) {
 
 void
 suite_r3d_lod(void) {
+    RUN_TEST(test_bounds_pixels_frustum_distance_focal_and_near_clamp);
     RUN_TEST(test_a_coarse_group_keeps_every_group_simplified_into_it_coarse);
     RUN_TEST(test_every_finest_cluster_is_drawn_at_exactly_one_level_along_the_path);
     RUN_TEST(test_the_drawn_list_holds_what_each_cluster_s_test_draws);
@@ -2439,6 +2552,7 @@ suite_r3d_lod(void) {
     RUN_TEST(test_coarse_clusters_out_of_group_order_keep_the_walk_at_the_root);
     RUN_TEST(test_the_finest_tree_walk_and_the_cut_keep_what_the_whole_walk_keeps);
     RUN_TEST(test_the_pick_keeps_the_bits_of_an_instance_culled_whole);
+    RUN_TEST(test_raster_draw_keeps_what_a_census_keeps_on_an_unevenly_scaled_raster);
     RUN_TEST(test_a_cull_that_does_not_pick_levels_leaves_every_bit);
     RUN_TEST(test_a_pick_spread_over_frames_picks_each_instance_in_its_own_frame);
     RUN_TEST(test_a_context_s_first_frame_picks_every_instance_of_a_spread_pick);

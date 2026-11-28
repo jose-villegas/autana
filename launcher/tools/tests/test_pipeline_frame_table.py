@@ -265,13 +265,13 @@ class PipelineFrameTableTests(unittest.TestCase):
         body = frame_stages.table(["stage.a"], base, {"depth": {"stage.a": 1.0}}, ["depth"], [1, 1], "frame.png",
                                   inside)
         views = body.index("<summary>Debug views")
-        self.assertLess(body.index("![Frame stages as shipped]"), body.index("![Inside transform and draw]"))
-        self.assertLess(body.index("![Inside transform and draw]"), views)
+        self.assertLess(body.index("![Frame stages as shipped]"), body.index("![Inside outer and inner]"))
+        self.assertLess(body.index("![Inside outer and inner]"), views)
         self.assertGreater(body.index("![Frame stages with the depth view]"), views)
 
     def test_view_names_come_from_the_view_table(self):
         names = frame_stages.view_names()
-        self.assertEqual(names, ["depth", "tiles", "meshlets", "cull", "boxes", "overdraw", "copies"])
+        self.assertEqual(names, ["depth", "tiles", "meshlets", "cull", "boxes", "probes", "overdraw", "copies", "triangles"])
         with tempfile.TemporaryDirectory() as directory:
             source = pathlib.Path(directory) / "context.c"
             source.write_text('static const render_debug_view_t views[] = {\n'

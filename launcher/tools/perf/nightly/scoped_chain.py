@@ -27,13 +27,14 @@ import autana_config
 from capture import require_same_board
 from device_lock import normalise_board, short_id, write_json
 from layout_measure import autana_command, capture_for, run_flash, run_stamped, REPORT_LINE, latest_build
-from device_report import parse_suite_results, read_capture_text
+from device_report import parse_suite_results, read_capture_text, registration_re
 from device_capture import board_steps_completed
 from ci_step import output, summarize
 from process_tree import (launch_process_tree, stop_process_tree, close_process_tree, install_console_interrupt_handler,
                           terminate_unwinds)
 from local_schedule import (Clock, wait_idle, gpu_pending, gpu_on_host, GPU_NOT_ON_HOST, QUIET_HOST_WORKFLOWS,
-                            NIGHT_STEP_HANG_SECONDS, MARKER_KEY_FORMAT, heavy_root, night_cutoff, night_end)
+                            NIGHT_STEP_HANG_SECONDS, MARKER_KEY_FORMAT, QUEUE_POLL_SECONDS, heavy_root, night_cutoff,
+                            night_end)
 from nightly.lnt import (lnt_report, night_manifest, night_ran, read_night, read_last_night,
                          manifests_since, night_record_path, read_last_night_record, VARIANT, BUILD_FLAGS,
                          LAYOUT_SEED)
@@ -59,6 +60,9 @@ FAILED_SELFTEST = ("failed", "incomplete")
 # How many of a self-test's failed tests a lane's failure names; its capture holds them all.
 LISTED_FAILURES = 10
 SELFTEST_ALLOWANCE_SECONDS = 120 * 60
+# The plan waits for quiet-host GPU work at most as long as such a stage may run, then plans without it: a
+# stuck run must not hold the board night (its builds still wait for the heavy lock the GPU stage holds).
+GPU_STILL_PENDING = "GPU work still pending at the night's BOARD_LAST_START; the night plans without waiting"
 CAPTURE_TIMEOUT_SECONDS = 1800
 BUILD_TIMEOUT_SECONDS = 3600
 LANE_HANG_FACTOR = 2
@@ -143,6 +147,29 @@ def image_hash(build_dir):
 
 def git(repo, *words):
     return subprocess.check_output(["git", "-C", str(repo), "-c", "core.longpaths=true", *words], text=True, stderr=subprocess.STDOUT).strip()
+
+
+def registered_suites(repo, suites, commit=None):
+    """The suites `commit` registers (device_report.registration_re), the checked-out one by default."""
+    try:
+        found = git(repo, "grep", "-h", "-F", "SUITE_REGISTER", *([commit] if commit else []), "--", "launcher/*.c")
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:  # 1: no line matched
+            raise RuntimeError(f"git grep for suite registrations failed: {error.output.strip()}") from error
+        found = ""
+    return [suite for suite in suites if registration_re(suite[0]).search(found)]
+
+
+def step_suites(worktree, suites):
+    """The night's suites this step can run: a step measures without the ones it predates (the night checks that
+    its tip registers them all), and one that registers none is a capture failure."""
+    registered = registered_suites(worktree, suites)
+    dropped = [suite[0] for suite in suites if suite not in registered]
+    if not registered:
+        raise ValueError(f"commit does not register suite(s) {', '.join(dropped)}")
+    if dropped:
+        print(f"scoped_chain: step predates suite(s) {', '.join(dropped)}; measured without them", file=sys.stderr)
+    return registered
 
 
 def history_steps(repo, tip):
@@ -262,7 +289,7 @@ def run_chain(steps, args, runner=None, clock=None):
     previous_hash = previous.get("last_image_hash")
     deadline = getattr(args, "deadline", None)
     deadline = deadline and datetime.fromisoformat(deadline)
-    positions = {step.commit: step.position for step in history_steps(args.repo, "HEAD")}
+    positions = {step.commit: step.position for step in history_steps(args.repo, args.tip)}
     results, failures, stop_reason, current = [], 0, None, None
     ended = None
     selftest = dict(board=board, outcome="not_run", report=None, started=None, seconds=0)
@@ -364,7 +391,9 @@ def run_chain(steps, args, runner=None, clock=None):
                     result.outcome = "capture_failed"
                     try:
                         capture_args = SimpleNamespace(project=worktree, out=output / f"{index:0{STEP_INDEX_DIGITS}}-capture",
-                                                       suite=args.suite, runs=1, timeout=CAPTURE_TIMEOUT_SECONDS,
+                                                       suite=step_suites(worktree, args.suite),
+                                                       runs=1,
+                                                       timeout=CAPTURE_TIMEOUT_SECONDS,
                                                        wait=NIGHT_STEP_HANG_SECONDS)
                         record = run_flash(capture_args, seed=LAYOUT_SEED, runner=run_step)
                         actual = require_same_board({"previous": machine, "capture": record["board"]}
@@ -554,6 +583,14 @@ def run_night(args, clock=None, launch=None):
     # Lanes stopped by a guard: hung ones past LANE_HANG_FACTOR, late ones still running at the deadline.
     hung, late = set(), set()
     unreachable, seen = [], bool(planned["listed"])
+    # Every step measures without the suites it predates, so a suite the tip lacks (renamed, dropped, mistyped)
+    # would go unmeasured without a word: the night fails for it here, once, and its lanes still run.
+    registered = registered_suites(args.repo, args.suite, planned["tip"])
+    missing = [suite[0] for suite in args.suite if suite not in registered]
+    if missing:
+        print(f"::error::night: the tip {planned['tip'][:12]} does not register suite(s) {', '.join(missing)}",
+              file=sys.stderr)
+        failed = True
 
     def start(board, lane, lane_plan, wait=NIGHT_STEP_HANG_SECONDS):
         if lane.get("host"):
@@ -737,7 +774,11 @@ def plan(args, clock=None, request=None):
     clock = clock or Clock()
     marker = datetime.fromisoformat(args.marker)
     if gpu_on_host(clock):
-        wait_idle(lambda: gpu_pending(QUIET_HOST_WORKFLOWS, request=request), clock, idle_polls=2)
+        if not wait_idle(lambda: gpu_pending(QUIET_HOST_WORKFLOWS, request=request), clock, idle_polls=2,
+                         # Past the cutoff (a daytime override) one more poll still tells idle from pending.
+                         until=max(night_cutoff(marker), clock.now() + timedelta(seconds=QUEUE_POLL_SECONDS))):
+            print(f"::warning::{GPU_STILL_PENDING}", file=sys.stderr)
+            summarize(GPU_STILL_PENDING)
     else:
         print(GPU_NOT_ON_HOST, file=sys.stderr)
         summarize(GPU_NOT_ON_HOST)
@@ -900,7 +941,7 @@ def main():
     if lane["lane"] != args.lane:
         parser.error("lane differs from the shared plan")
     args.previous = lane["previous"]
-    args.night, args.started = (planned[key] for key in ("night", "started"))
+    args.night, args.started, args.tip = (planned[key] for key in ("night", "started", "tip"))
     args.deadline = planned.get("deadline")
     steps = [Step(**step) for step in lane["steps"]]
     if args.from_sha is not None or args.max_steps is not None:

@@ -1,8 +1,9 @@
 /* Plain-value UI verbs share the microui control and command builders. */
 #include "core/memory.h"
 #include "draw/draw.h"
+#include "haptics/haptics.h"
+#include "ui/controls/ui_widgets.h"
 #include "ui/ui.h"
-#include "ui/ui_internal.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -17,6 +18,8 @@
 #define UI_FACE_DROPDOWN_NAME_FORMAT "ui.dropdown.%u"
 
 static ui_mu_theme_t theme;
+/* ui_skin()'s copy, which theme.skin points at while a skin is set. */
+static ui_skin_t face_skin;
 static unsigned window_ordinal;
 static bool window_open;
 /* ui_row_centre()'s width for the current row; 0 for the window's width. */
@@ -124,18 +127,19 @@ ui_face_end(void) {
 void
 ui_theme(const ui_theme_t* t) {
     UI_FACE_COST_BEGIN(face_from);
-    if (!t) {
-        theme = ui_theme_from_style(ui_context()->style);
-        UI_FACE_COST_END(face_from, "ui.face");
-        return;
-    }
-    theme = UI_THEME_FROM_FACE(t);
+    const ui_skin_t* const skin = theme.skin;
+    theme = t != NULL ? UI_THEME_FROM_FACE(t) : ui_theme_from_style(ui_context()->style);
+    theme.skin = skin;
     UI_FACE_COST_END(face_from, "ui.face");
 }
 
 void
-ui_corner_radius(int radius) {
-    theme.corner_radius = radius > 0 ? radius : 0;
+ui_skin(const ui_skin_t* skin) {
+    assert(skin == NULL || (skin->normal != NULL && skin->pressed != NULL));
+    if (skin != NULL) {
+        face_skin = *skin;
+    }
+    theme.skin = skin != NULL ? &face_skin : NULL;
 }
 
 /* The innermost recorded slot of a scope `depth` deep, or -1 with none open;
@@ -388,7 +392,11 @@ button(recti_t r, const char* label, const image_t* icon, bool selected, bool ti
         tile ? ui_tile_button_id(ui_context(), id, ui_mu_from_recti(r), &b, visible_label_length(label), &theme)
              : ui_icon_button_id(ui_context(), id, ui_mu_from_recti(r), &b, visible_label_length(label), &theme);
     UI_FACE_COST_END(backend_from, "ui.backend");
-    return tap_hit(id, r, hit, b.enabled);
+    const bool pressed = tap_hit(id, r, hit, b.enabled);
+    if (pressed) {
+        haptic_pulse(HAPTIC_FIRM);
+    }
+    return pressed;
 }
 
 bool

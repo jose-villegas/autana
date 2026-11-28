@@ -138,9 +138,13 @@ with `CMAKE_CURRENT_LIST_DIR` paths.
   from a manifest fails at link.
 - **Release is untouched.** Both scope symbols sit under `LAUNCHER_SELFTEST`,
   itself under `LAUNCHER_DEVELOPMENT`.
+- **Its stack chain is checked on its own.** The scoped image links a different
+  call graph, so CI's perf-scope build job runs
+  `launcher/tools/quality/stack_chain_gate.py` on it, with and without frame
+  laps, on every pull request that changes one of its inputs.
 
 > [!WARNING]
-> A perf-scoped build is not a gate: it drops behaviour coverage on purpose.
+> A perf-scoped build is not a behaviour gate: it drops behaviour coverage on purpose.
 > Never take a merge decision from one, and never compare its numbers with an
 > unscoped capture's: different scope, different instruction-cache layout.
 
@@ -175,6 +179,21 @@ ten times a float's cost.
   `double` on purpose.
 - The firmware keeps fused operations, which are faster. So a host pixel and
   a device pixel can differ by one at a truncation boundary.
+
+## Hot-call link gate
+
+| Build | Check | Effect |
+|---|---|---|
+| Release ELF | [`check_hot_calls.py`](../../launcher/tools/build/check_hot_calls.py) | requires a reason for C-runtime calls in code-layout pins and active first-party IRAM functions, including inline instances |
+
+For a deliberate runtime call, put `Library call: <reason>` on the source line
+or in the comment directly above its statement or signature. The gate uses
+the innermost inline frame in the containing function's source file.
+
+The gate rejects empty or stale notes and calls without a source line.
+
+The hot-call gate cannot see indirect calls whose targets it cannot resolve.
+It only inspects callees that are themselves hot.
 
 ## Development-only instrumentation is its own flag, not SELFTEST
 

@@ -47,8 +47,8 @@ startup keeps short tones at the same level as long tones.
 
 ## Development check
 
-Run `autana tone <hz> <ms> [volume] [--internal] [--json]`, or the console verb
-`tone <hz> <ms> [volume] [internal]`.
+Run `autana tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]`, or the console verb
+`tone <hz> <ms> [volume] [pulse <ms>] [internal]`.
 
 `console_tone_check()` opens capture, measures its DMA-capable heap cost,
 runs the check, and closes capture. `melody check` uses the same function
@@ -57,6 +57,48 @@ runs the check, and closes capture. `melody check` uses the same function
 The console uses `audio_loopback_measure()` for a baseline, starts a SYSTEM-bus
 tone through the mixer, measures again, then stops the voice. It waits for
 amplifier warm-up before measuring. A Goertzel filter measures the requested frequency.<sup>[[72]](../Citations.md#goertzel-1958)</sup>
+
+With `--pulse`, capture selects samples by the IMU task's push clock,
+not the observer's take clock. A pulse window must hold a full IMU queue
+and fit `CONSOLE_TONE_PULSE_WINDOW_MAX_MS`.
+
+Capture collects delayed batches for up to `IMU_BUZZ_WINDOW_MS` after the
+pulse span. Only samples placed inside that span contribute to shake.
+Buzz-rate polling and draining are bounded by `IMU_BUZZ_DRAIN_MAX_MS`; saved tunes stay unchanged.
+
+The rate switch waits, bounded by `imu_set_odr()`, for a nonempty FIFO batch
+before capture opens its silence window. The priming batch is discarded.
+An empty baseline remains unavailable, never a valid silence measurement.
+
+The [QMI8658A datasheet](https://files.waveshare.com/upload/5/5f/QMI8658A_Datasheet_Rev_A.pdf)
+(Rev A, section 7.3 and Table 8) specifies a typical gyro wake-up of 150 ms
+plus filter settling of 3/ODR seconds. Rate configuration disables and re-enables both sensors.
+
+Section 8.7 specifies that FIFO read mode discards arrivals even when space
+remains. The chip driver counts whole configured-rate periods inside each confirmed
+read interval; fractions from separate drains cannot establish a lost sample.
+
+Pulse shake needs `IMU_VIBRATION_MIN_SAMPLES` samples in the pulse span.
+Take gaps inside that span invalidate shake; read-mode loss is counted while
+RMS uses the samples that arrived. `imu_gaps` counts queue gap reports across both windows.
+
+Unavailable shake carries `shake_reason`, the warning text, in the reply and JSON.
+Old replies without these fields parse with null values.
+
+Pulse replies add `silence_pulse` and `tone_pulse` results. JSON groups each
+window's status, take flags and lost samples under those keys.
+
+`take_gaps` counts all take flags; `take_ms` places the first at the batch's
+first retained sample, or the take clock for an empty batch. This is an
+observation boundary, not the producer's gap timestamp.
+
+`pulse_gaps` counts take flags that invalidate the pulse; `pulse_gap_ms`
+places the first at the same boundary. `lost_samples` counts losses whose
+interval overlaps the pulse; `lost_ms` places the first missing sample.
+
+Times are milliseconds from that window's start. JSON times are null when
+their count is zero. Status is `clean`, `gap`, `short`, `read_failed` or
+`unavailable`; clean means the pulse supplied a valid shake reading.
 
 `--internal` routes DAC data to both ADCDAT slots inside the ES8311. It holds
 the speaker amplifier off for the whole check. The verb restores the exact register
@@ -505,7 +547,7 @@ Noise floor is broadband RMS after settling; SNR is the median paired 1 kHz tone
 
 Each ES8311 EQ word stores six signed power-of-two (CSD) terms.
 The sum is the coefficient; feedback is added:
-`y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] + a1*y[n-1] + a2*y[n-2]`.
+$`y[n] = b_0 x[n] + b_1 x[n-1] + b_2 x[n-2] + a_1 y[n-1] + a_2 y[n-2]`$.
 
 ```mermaid
 ---
@@ -533,9 +575,9 @@ title EQ word, high byte first, diagram starts at bit 31
 
 | Rule | Detail |
 |---|---|
-| Field | Bit 4 is sign (1 = negative); bits 3:0 give shift `k`, term value `±2^-k` |
+| Field | Bit 4 is sign (1 = negative); bits 3:0 give shift `k`, term value $`\pm 2^{-k}`$ |
 | Value | Sum the terms; range -6 to +6, with resolution limited by the term budget |
-| Zero | Cancelling `+2^-15` and `-2^-15` pairs (fields 15 and 31); an all-zero word means +6 |
+| Zero | Cancelling $`+2^{-15}`$ and $`-2^{-15}`$ pairs (fields 15 and 31); an all-zero word means +6 |
 | Feedback | Stored `a` is minus the textbook denominator coefficient |
 | Design | `eq_encode()` selects the nearest representable six-term sum; nonfinite and out-of-range inputs raise |
 | Registers | `audio_codec_eq.h` owns coefficient locations and term constants |
@@ -545,7 +587,7 @@ Firia Labs CodeX publishes Everest's DAC bass words at B0/B1/A1 registers
 They cross-check the layout and feedback sign.<sup>[[109]](../Citations.md#firia-codex-codec)</sup>
 
 Decoded A1 falls monotonically from 0.906 to -0.869 and DC gain steps 1.0 dB
-per row. At G=0, A1 matches `exp(-2*pi*250/16000)`.
+per row. At G=0, A1 matches $`e^{-2\pi \cdot 250/16000}`$.
 
 The Q2.28 reading was wrong: the captured high-pass words decode to +0.8 dB
 at 50–150 Hz, +0.9 dB at 1 kHz and +2.2 dB at 4 kHz, matching measured
@@ -571,7 +613,7 @@ its Q2.28 captures are mis-encoded. The HPF code map is independent of EQ.
 flashes and captures under one held lock, recording build ids before and after.
 The capture tools require only the Python standard library.
 
-<!-- generated: mic-eq-probe sha256=ca6f0325ecff9f414f91da92233ebd820fc1c738f10301afa0eb92bd8ebe821d -->
+<!-- generated: mic-eq-probe sha256=6fb92ad0dbfed0cdff1bec398d84539cbc27e4e380acca71599dbcb8e0e4a6ee -->
 > Generated by: `python launcher/tools/audio/audio_doc_tables.py --write`
 
 [raw replies](data/mic_eq_probe_capture.txt).
@@ -776,7 +818,7 @@ Numerators match 20 log10(v) within 1.5 dB at every probe tone and value; feedba
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/audio/mic-eq-scale-adc-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/audio/mic-eq-scale-adc.png">
-  <img alt="ADC coefficient scale" src="../images/audio/mic-eq-scale-adc.png">
+  <img alt="ADC coefficient checks" src="../images/audio/mic-eq-scale-adc.png">
 </picture>
 
 <details>
@@ -838,7 +880,7 @@ ADC delay order/sign unresolved; design rerun skipped.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/audio/mic-eq-scale-dac-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/audio/mic-eq-scale-dac.png">
-  <img alt="DAC coefficient scale" src="../images/audio/mic-eq-scale-dac.png">
+  <img alt="DAC coefficient checks" src="../images/audio/mic-eq-scale-dac.png">
 </picture>
 
 <details>
@@ -1209,5 +1251,5 @@ matched rates. Synthetic material comes from `generate_noise.py` (`pink` or
 `babble`, `--seconds`, `--seed`).
 
 `eq_design_biquad()` returns RBJ `[b0,b1,b2,a1,a2]` with normalized denominator
-`1 - a1*z^-1 - a2*z^-2`. `eq_encode()` packs signed power-of-two terms.
+$`1 - a_1 z^{-1} - a_2 z^{-2}`$. `eq_encode()` packs signed power-of-two terms.
 Synthetic material and speech-reference requirements are in [data](data/README.md).

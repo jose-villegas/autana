@@ -32,7 +32,7 @@ SUM_US = 3000
 
 def names(row):
     sum_name = goals.row_name(row)
-    return [sum_name] + [f"{sum_name} {stage}" for stage in goals.STAGES]
+    return [sum_name] + [f"{sum_name} {stage}" for stage in goals.stages_for(row)]
 
 
 def capture_text(sums=None, stages=None, omit=(), pegged=False):
@@ -43,7 +43,7 @@ def capture_text(sums=None, stages=None, omit=(), pegged=False):
         sum_name, *stage_names = names(row)
         if sum_name not in omit:
             lines.append(form % (sum_name, (sums or {}).get(row, SUM_US)))
-        for stage, name in zip(goals.STAGES, stage_names):
+        for stage, name in zip(goals.stages_for(row), stage_names):
             if name not in omit:
                 lines.append(form % (name, (stages or {}).get((row, stage), STAGE_US)))
     return "\n".join(lines) + "\n"
@@ -65,18 +65,28 @@ class StressGoalsTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
+    def test_the_stages_are_the_suite_s_list_r3d_s_then_the_recorder_s(self):
+        self.assertEqual(goals.stages_for(self.first), ("r3d.cull", "r3d.transform", "r3d.draw", "r3d.upscale", "frame.record"))
+
+    def test_skin_rows_include_animation_stages_and_static_rows_keep_their_shape(self):
+        rows = goals.table_rows()
+        skins = [row for row in rows if row[0] == "stress-skinned-sh-blobs"]
+        self.assertTrue(skins)
+        self.assertEqual(goals.stages_for(skins[0])[-3:], ("anim.pose", "anim.light", "anim.skin"))
+        self.assertEqual(len(goals.stages_for(self.first)), 5)
+
     def test_margin_rounds_up_to_the_quantum_and_a_zero_still_pegs(self):
         stages = {(self.first, goals.STAGES[0]): 0, (self.first, goals.STAGES[1]): 1000,
                   (self.first, goals.STAGES[2]): 991}
         path = self.write("rounding", capture_text(sums={self.first: 2000}, stages=stages))
         # 0 -> the quantum; 1000 x 1.01 = 1010 exactly; 991 x 1.01 = 1000.91 -> 1010.
-        self.assertIn("{10, 1010, 1010, 1010}, {2020, 2330}},", line_of(goals.generate([path]), self.first))
+        self.assertIn("{10, 1010, 1010, 1010, 1010}, {2020, 2330}},", line_of(goals.generate([path]), self.first))
 
     def test_worst_per_stage_and_worst_sum_come_from_different_captures(self):
         a = self.write("a", capture_text(sums={self.first: 5000}, stages={(self.first, goals.STAGES[0]): 2000}))
         b = self.write("b", capture_text(sums={self.first: 2000}, stages={(self.first, goals.STAGES[1]): 3000}))
         line = line_of(goals.generate([a, b]), self.first)
-        self.assertIn("{2020, 3030, 1010, 1010}, {5050, 5810}},", line)
+        self.assertIn("{2020, 3030, 1010, 1010, 1010}, {5050, 5810}},", line)
 
     def test_a_rerun_case_keeps_its_worst_measure(self):
         sum_name = goals.row_name(self.first)
@@ -88,18 +98,39 @@ class StressGoalsTest(unittest.TestCase):
         b = goals.generate([self.write("pegged", capture_text(pegged=True))])
         self.assertEqual(a, b)
 
+    def test_flap_information_keeps_the_goal_columns_unchanged(self):
+        row = next(row for row in goals.table_rows() if row[0] == "stress-butterflies")
+        stage = read_define(PRESETS.with_name("scene_stress.h"), "STRESS_FLAP_STAGE_NAME")
+        ordinary = capture_text()
+        with_flap = ordinary + UNPEGGED_LINE % (goals.row_name(row) + " " + stage, STAGE_US) + "\n"
+        self.assertEqual(goals.generate([self.write("ordinary", ordinary)]),
+                         goals.generate([self.write("flap", with_flap)]))
+
     def test_unpegged_preset_prints_zeros_and_others_do_not(self):
         output = goals.generate([self.write("c", capture_text())], [UNPEGGED])
         rows = goals.table_rows()
         self.assertEqual(len(rows), len(output.splitlines()))
-        zeros = "{%s}, {0, 0}}," % ", ".join(["0"] * len(goals.STAGES))
         for row, line in zip(rows, output.splitlines()):
+            zeros = "{%s}, {0, 0}}," % ", ".join(["0"] * len(goals.stages_for(row)))
             self.assertTrue(line.startswith('    {"%s", "%s", "%s",' % row), line)
             self.assertEqual(row[0] == UNPEGGED, line.endswith(zeros), line)
 
     def test_unknown_unpegged_preset_is_refused(self):
         with self.assertRaisesRegex(ValueError, "--unpegged stress-nope: no such preset"):
             goals.generate([self.write("c", capture_text())], ["stress-nope"])
+
+    def test_a_preset_s_rows_come_from_captures_of_it_alone(self):
+        key = self.first[0]
+        whole = capture_text()
+        alone = "".join(line + "\n" for line in whole.splitlines() if f"PERF TARGET {key} " in line)
+        output = goals.generate([self.write("alone", alone)], presets=[key])
+        expected = [line for line in goals.generate([self.write("whole", whole)]).splitlines()
+                    if line.startswith('    {"%s",' % key)]
+        self.assertEqual(expected, output.splitlines())
+
+    def test_unknown_preset_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "--preset stress-nope: no such preset"):
+            goals.generate([self.write("c", capture_text())], presets=["stress-nope"])
 
     def test_missing_target_names_the_capture_and_the_target(self):
         missing = names(goals.table_rows()[-1])[2]

@@ -30,6 +30,10 @@ typedef struct {
 /* Whether a camera needs a frame pass, including a paused expanded picture. */
 bool scene_has_active_camera(void);
 void scene_render(uint32_t dt_ms, int quarter, int width, int height);
+#ifndef ESP_PLATFORM
+/* Calls setup after animation and before drawing. False skips the draw. */
+bool scene_render_with_setup(uint32_t dt_ms, int quarter, int width, int height, bool (*before_draw)(void));
+#endif
 bool scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target);
 
 /* The two above on the panel's pictures and orientation. Compose marks an
@@ -37,6 +41,8 @@ bool scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target);
  * it does nothing without an active camera. */
 void scene_shell_render(uint32_t dt_ms);
 void scene_shell_compose(uint32_t dt_ms);
+/* Composes a frame already drawn through the main context; true for the half picture. */
+bool scene_shell_compose_drawn(void);
 
 /* Allocates the world's entity table, kept for the run; does nothing once it
  * exists. Boot calls it before any app, so no visit's memory holds it; a host
@@ -50,6 +56,9 @@ void scene_step(uint32_t dt_ms);
 /* An app has exited: releases every scene, blocking and async, releases the
  * render context and lifts a pause. */
 void scene_unload_all(void);
+
+/* The id of a scene still held, in any state, or NULL when none is. */
+const char* scene_held_id(void);
 
 /* Where the memory a loaded scene keeps in PSRAM comes from, the render
  * context's scratch included; NULL, the default, is the heap. Set while no

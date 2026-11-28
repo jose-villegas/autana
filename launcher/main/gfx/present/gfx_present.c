@@ -2,9 +2,11 @@
 #include "build/build_variant.h"
 #include "core/memory.h"
 #include "core/timing.h"
+#include "gfx/present/capture/gfx_panel_capture.h"
 #include "gfx/present/expand/gfx_quarter_select.h"
 #include "gfx/present/gfx_debug.h"
 #include "gfx/present/gfx_internal.h"
+#include "gfx/present/gfx_panel.h"
 #include "gfx/present/gfx_present_guard.h"
 #include "gfx/present/send/gfx_full_redraw.h"
 #include "gfx/target/gfx_color.h"
@@ -36,7 +38,7 @@ _Static_assert(GFX_WIDTH == BOARD_PANEL_WIDTH && GFX_HEIGHT == BOARD_PANEL_HEIGH
  * places it: clones inherit the attribute; a mapping names only the original.
  * run_present is noinline so flash callers cannot inline its body out of IRAM.
  * Development overlays and send auditing make dev and diag larger.
- * IRAM budget: release 2418 B, dev 3242 B, diag 3242 B */
+ * IRAM budget: release 2345 B, dev 2722 B, diag 2722 B */
 #define GFX_PRESENT_IRAM_ATTR IRAM_ATTR
 static const char* TAG = "gfx";
 #else
@@ -46,6 +48,7 @@ static const char* TAG = "gfx";
 /* The one instance of the state gfx_dirty.h, gfx_full_redraw.h and
  * gfx_present_guard.h declare. */
 uint32_t cell_dirty;
+uint32_t cell_banded;
 bool all_dirty;
 int cell_x0[CELL_COUNT];
 int cell_x1[CELL_COUNT];
@@ -422,6 +425,22 @@ gfx_region_dirty(int x, int y, int w, int h) {
     return dirty_region_dirty(x, y, w, h);
 }
 
+void
+gfx_dirty_leaves(gfx_dirty_leaves_t* out) {
+    GFX_PRESENT_GUARD();
+    dirty_leaves(out);
+}
+
+void
+gfx_dirty_leaves_add(gfx_dirty_leaves_t* to, const gfx_dirty_leaves_t* from, recti_t area) {
+    dirty_leaves_add(to, from, area);
+}
+
+bool
+gfx_dirty_leaves_take(gfx_dirty_leaves_t* left, recti_t area, recti_t* out) {
+    return dirty_leaves_take(left, area, out);
+}
+
 /* Device-only path for QSPI panel send. Host build is no-op. */
 #ifdef ESP_PLATFORM
 
@@ -457,7 +476,7 @@ note_send_failure(esp_err_t err) {
 /* Packs the box into the next strip_bounce slot and queues it, the same
  * ring send_fb_rows() uses, so copying one run overlaps sending the last. */
 static void GFX_PRESENT_IRAM_ATTR
-gather_and_send(int x0, int y0, int x1, int y1, int row, int run_start, int run_end, bool refined, int* queued,
+gather_and_send(int x0, int y0, int x1, int y1, int run_start, int run_end, bool refined, int* queued,
                 gfx_color_t border) {
     x0 = mathi_even_floor(x0);
     y0 = mathi_even_floor(y0);
@@ -469,41 +488,22 @@ gather_and_send(int x0, int y0, int x1, int y1, int row, int run_start, int run_
     gfx_color_t* const slot = strip_bounce[strip_bounce_next];
     strip_bounce_next = (strip_bounce_next + 1) % STRIP_BOUNCE_SLOTS;
     for (int r = 0; r < h; r++) {
+        /* Library call: one bulk copy per gathered row, a row of the box rather than a pixel. */
         memcpy(slot + ((size_t)r * w), present_fb + ((size_t)(y0 + r) * GFX_WIDTH) + x0,
                (size_t)w * sizeof(gfx_color_t));
     }
 #if CONFIG_LAUNCHER_DEVELOPMENT
     send_audit_capture(x0, y0, w, h, slot);
-    if (debug_overlay_on && refined) {
-        /* One border around the whole packed box. */
-        mark_rect_border(slot, w, w, h, border);
-    } else if (debug_overlay_on) {
-        for (int col = run_start; col < run_end; col++) {
-            const int idx = (row * GRID_COLS) + col;
-            gfx_color_t* at = slot + ((size_t)(cell_y0[idx] - y0) * w) + (cell_x0[idx] - x0);
-            mark_rect_border(at, w, cell_x1[idx] - cell_x0[idx], cell_y1[idx] - cell_y0[idx], border);
-        }
-    }
-    if (leaf_overlay_on) {
-        const int n =
-            dirty_leaf_rects(row, recti_from_edges(x0, y0, x1, y1), leaf_rect_scratch, LEAF_RECTS_PER_ROW_MAX);
-        for (int i = 0; i < n; i++) {
-            const recti_t* r = &leaf_rect_scratch[i];
-            gfx_color_t* at = slot + ((size_t)(r->y - y0) * w) + (r->x - x0);
-            mark_rect_border(at, w, r->w, r->h, RGB565BE(0x00FF00));
-        }
+    if (overlay_any_on()) {
+        overlay_border_gathered(slot, recti_from_edges(x0, y0, x1, y1), run_start, run_end, refined, border);
     }
 #else
-    (void)row;
     (void)run_start;
     (void)run_end;
     (void)refined;
     (void)border;
 #endif
-#if CONFIG_LAUNCHER_DEVELOPMENT
-    dev_bytes_sent += (int64_t)w * h * sizeof(gfx_color_t);
-#endif
-    const esp_err_t err = esp_lcd_panel_draw_bitmap(panel, x0, y0, x1, y1, slot);
+    const esp_err_t err = gfx_panel_send(x0, y0, x1, y1, slot);
     if (err != ESP_OK) {
         note_send_failure(err);
         return;
@@ -518,12 +518,12 @@ bool GFX_PRESENT_IRAM_ATTR
 send_fb_rows(int y0, int y1) {
     gfx_color_t* const slot = strip_bounce[strip_bounce_next];
     strip_bounce_next = (strip_bounce_next + 1) % STRIP_BOUNCE_SLOTS;
+    /* Library call: one bulk copy per strip of up to STRIP_HEIGHT rows. */
     memcpy(slot, present_fb + ((size_t)y0 * GFX_WIDTH), (size_t)(y1 - y0) * GFX_WIDTH * sizeof(gfx_color_t));
 #if CONFIG_LAUNCHER_DEVELOPMENT
     send_audit_capture(0, y0, GFX_WIDTH, y1 - y0, slot);
-    dev_bytes_sent += (int64_t)(y1 - y0) * GFX_WIDTH * sizeof(gfx_color_t);
 #endif
-    const esp_err_t err = esp_lcd_panel_draw_bitmap(panel, 0, y0, GFX_WIDTH, y1, slot);
+    const esp_err_t err = gfx_panel_send(0, y0, GFX_WIDTH, y1, slot);
     if (err == ESP_OK) {
         return true;
     }
@@ -557,9 +557,8 @@ send_picture_rows(int y0, int y1) {
     if (strip_overlay_row >= 0) {
         mark_strip_overlay(slot, strip_overlay_row);
     }
-    dev_bytes_sent += (int64_t)(y1 - y0) * GFX_WIDTH * sizeof(gfx_color_t);
 #endif
-    const esp_err_t err = esp_lcd_panel_draw_bitmap(panel, 0, y0, GFX_WIDTH, y1, slot);
+    const esp_err_t err = gfx_panel_send(0, y0, GFX_WIDTH, y1, slot);
     if (err == ESP_OK) {
         return true;
     }
@@ -608,16 +607,15 @@ send_partial_band(int y0, int y1, int* queued) {
 
 /* Yellow; see gather_and_send()'s comment */
 static void
-send_run(int row, int run_start, int run_end, int box_x0, int box_x1, int box_y0, int box_y1, int split_n,
-         const int* split_x0, const int* split_x1, int* queued) {
+send_run(int run_start, int run_end, int box_x0, int box_x1, int box_y0, int box_y1, int split_n, const int* split_x0,
+         const int* split_x1, int* queued) {
     if (split_n == 0) {
-        gather_and_send(box_x0, box_y0, box_x1, box_y1, row, run_start, run_end, false, queued, RGB565BE(0xFFFF00));
+        gather_and_send(box_x0, box_y0, box_x1, box_y1, run_start, run_end, false, queued, RGB565BE(0xFFFF00));
         return;
     }
 
     for (int i = 0; i < split_n; i++) {
-        gather_and_send(split_x0[i], box_y0, split_x1[i], box_y1, row, run_start, run_end, true, queued,
-                        RGB565BE(0xFFFF00));
+        gather_and_send(split_x0[i], box_y0, split_x1[i], box_y1, run_start, run_end, true, queued, RGB565BE(0xFFFF00));
     }
 }
 
@@ -689,7 +687,7 @@ send_one_row(int row, int* queued) {
     }
 #endif
     for (int r = 0; r < n; r++) {
-        send_run(row, run_start[r], run_end[r], box_x0[r], box_x1[r], box_y0[r], box_y1[r], split_n[r], split_x0[r],
+        send_run(run_start[r], run_end[r], box_x0[r], box_x1[r], box_y0[r], box_y1[r], split_n[r], split_x0[r],
                  split_x1[r], queued);
     }
 }
@@ -701,14 +699,7 @@ static __attribute__((noinline)) void
 run_present_strips(bool (*send_rows)(int y0, int y1)) {
     int queued = 0;
 #if CONFIG_LAUNCHER_DEVELOPMENT
-    /* A dirty row is about to be sent whole anyway, so only rows that went
-     * quiet need the clean resend. */
-    for (int row = 0; row < STRIP_COUNT; row++) {
-        if (dirty_row_is_dirty(row)) {
-            overlay_bordered_rows &= ~(1U << row);
-        }
-    }
-    send_overlay_bordered_rows_clean(send_rows, &queued);
+    overlay_take_off_last_borders(send_rows, &queued);
 #endif
     for (int row = 0; row < STRIP_COUNT; row++) {
         if (!dirty_row_is_dirty(row)) {
@@ -716,7 +707,6 @@ run_present_strips(bool (*send_rows)(int y0, int y1)) {
         }
 #if CONFIG_LAUNCHER_DEVELOPMENT
         if (overlay_any_on()) {
-            overlay_bordered_rows |= 1U << row;
             strip_overlay_row = row;
         }
 #endif
@@ -753,11 +743,6 @@ send_dirty_rows(int* queued) {
             continue;
         }
 
-#if CONFIG_LAUNCHER_DEVELOPMENT
-        if (overlay_any_on()) {
-            overlay_bordered_rows |= 1U << row;
-        }
-#endif
         send_one_row(row, queued);
         dirty_row_sent(row);
     }
@@ -781,7 +766,7 @@ run_present_normal(void) {
     }
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
-    send_overlay_bordered_rows_clean(send_fb_rows, &queued);
+    overlay_take_off_last_borders(send_fb_rows, &queued);
 #endif
 
     const uint32_t remaining_cell_dirty = send_dirty_rows(&queued);
@@ -827,11 +812,13 @@ run_present_raw_full(void) {
 
 static void GFX_PRESENT_IRAM_ATTR __attribute__((noinline))
 run_present(void) {
+    gfx_panel_capture_begin();
     if (present_task_mode == PRESENT_TASK_RAW_FULL) {
         run_present_raw_full();
     } else {
         run_present_normal();
     }
+    gfx_panel_capture_commit();
 #if CONFIG_LAUNCHER_DEVELOPMENT
     present_completed_send_us = (int32_t)(timing_now_us() - present_dispatched_us);
     if (!present_async_on) {
@@ -861,11 +848,17 @@ dispatch_present(void) {
 
 #endif /* ESP_PLATFORM: the presentation pipeline */
 
+/* gfx_present_waited_us(): every drain's wait, summed. */
+static int64_t waited_us;
+
+int64_t
+gfx_present_waited_us(void) {
+    return waited_us;
+}
+
 int32_t
 gfx_present_drain(void) {
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     const int64_t wait_start = timing_now_us();
-#endif
 #ifdef ESP_PLATFORM
     if (present_pending) {
         xSemaphoreTake(present_done_sem, portMAX_DELAY);
@@ -875,11 +868,9 @@ gfx_present_drain(void) {
 #endif
     }
 #endif
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    return (int32_t)(timing_now_us() - wait_start);
-#else
-    return 0;
-#endif
+    const int32_t waited = (int32_t)(timing_now_us() - wait_start);
+    waited_us += waited;
+    return waited;
 }
 
 static void
@@ -942,7 +933,7 @@ gfx_present_wait(void) {
     drain_present();
 #ifndef ESP_PLATFORM
     if (!band_is_transient()) {
-        dirty_frame_sent();
+        dirty_all_rows_sent();
     }
 #endif
     gfx_present_guard_end();
@@ -1031,6 +1022,7 @@ gfx_checkpoint_capture(checkpoint_t* saved) {
     CHECKPOINT_CAPTURE(saved, panel_clock_requested_hz);
     const checkpoint_field_t fields[] = {
         {(void*)&cell_dirty, sizeof cell_dirty},
+        {(void*)&cell_banded, sizeof cell_banded},
         {(void*)&all_dirty, sizeof all_dirty},
         {(void*)&cell_x0, sizeof cell_x0},
         {(void*)&cell_x1, sizeof cell_x1},
@@ -1048,7 +1040,7 @@ gfx_checkpoint_capture(checkpoint_t* saved) {
 #ifdef ESP_PLATFORM
         {(void*)&frame_parity, sizeof frame_parity},
 #if CONFIG_LAUNCHER_DEVELOPMENT
-        {(void*)&overlay_bordered_rows, sizeof overlay_bordered_rows},
+        {(void*)overlay_bordered, sizeof overlay_bordered},
 #endif
 #endif
         {(void*)&dev_present_send_us, sizeof dev_present_send_us},

@@ -22,7 +22,7 @@ there the head and tail cost more than the vector body saves.
 | Call | Does | Minimum |
 |---|---|---|
 | `simd_fill_u16(dst, value, count)` | `dst[i] = value` | `SIMD_FILL_U16_MIN` elements |
-| `simd_repeat2_u16(dst, src, count)` | `dst[2i] = dst[2i + 1] = src[i]` | `SIMD_REPEAT2_U16_MIN` source elements |
+| `simd_repeat2_u16(dst, src, count)` | `dst[2 * i] = dst[2 * i + 1] = src[i]` | `SIMD_REPEAT2_U16_MIN` source elements |
 | `simd_copy(dst, src, bytes)` | `memcpy` | `SIMD_COPY_MIN` bytes |
 
 `simd_repeat2_u16` vectorises when `dst` is 4-byte aligned. A source of any
@@ -59,7 +59,7 @@ of the reference and of the call at each length.
 |---|---|
 | [include/simd/copy.h](include/simd/copy.h) | copy: bytes from one array to another, memcpy's contract. |
 | [include/simd/fill.h](include/simd/fill.h) | fill: one value written over an array. |
-| [include/simd/pie_asm.h](include/simd/pie_asm.h) | pie_asm: the frame every PIE kernel (a .S file under src/pie/) opens and closes, so no kernel picks its own stack offsets. |
+| [include/simd/pie_asm.h](include/simd/pie_asm.h) | pie_asm: the frame every PIE kernel (a .S file) opens and closes, so no kernel picks its own stack offsets, and the macros kernels share. |
 | [include/simd/repeat.h](include/simd/repeat.h) | repeat: every element of an array written more than once, side by side. |
 | [include/simd/simd.h](include/simd/simd.h) | simd: what every call and kernel shares, the vector width and whether the PIE kernels are built. |
 <!-- /generated: package-simd-headers -->

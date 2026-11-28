@@ -12,9 +12,9 @@
 #include "suites.h"
 #include "testkit/cleanup.h"
 #include "timing.h"
+#include "ui/controls/ui_widgets.h"
 #include "ui/layout/ui_transform.h"
 #include "ui/ui.h"
-#include "ui/ui_internal.h"
 #include "ui_probe.h"
 #include "unity.h"
 
@@ -1447,7 +1447,9 @@ test_frame_state_reset(void) {
 }
 
 static void
-backdrop(void) {}
+backdrop(recti_t area) {
+    (void)area;
+}
 
 static void
 test_all_end_paths(void) {
@@ -1461,7 +1463,7 @@ test_all_end_paths(void) {
                 ui_color_end();
             }
             if (over) {
-                (void)ui_end_over(backdrop);
+                (void)ui_end_over(backdrop, NULL);
             } else {
                 ui_end_for_bands(UI_NO_BACKGROUND);
             }

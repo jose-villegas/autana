@@ -1,48 +1,48 @@
-BUILD_ID=c497458ab2b5-diag
-I (44993) console: RUNSUITE run_framegen_perf_suite
-I (45125) asset: pack bistro: 9 entries, 1830044 bytes
-I (47140) framegen: framegen: bistro-fitted-full 184x224 poses=24 frame_us=43707 present_us=2520 warp_us=10517/11165 fill_us=3753 holes_pct=2.89
-I (47141) framegen: framegen_profile: bistro-fitted-full 184x224 clear_us=768 offscreen_us=10805 same_view_us=10494 warp_us=10517
-I (47361) asset: pack bistro: 9 entries, 1830044 bytes
-I (49375) framegen: framegen: bistro-fitted-full 184x224 poses=24 frame_us=43699 present_us=2545 warp_us=10475/10748 fill_us=3762 holes_pct=2.89
-I (49376) framegen: framegen_profile: bistro-fitted-full 184x224 clear_us=787 offscreen_us=10823 same_view_us=10461 warp_us=10475
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=4370 stack_free_bytes=1248
-I (49496) asset: pack bistro: 9 entries, 1830044 bytes
-I (51213) framegen: framegen: bistro-fitted-full 184x179 poses=24 frame_us=40217 present_us=2212 warp_us=8116/8274 fill_us=2867 holes_pct=2.89
-I (51214) framegen: framegen_profile: bistro-fitted-full 184x179 clear_us=568 offscreen_us=7729 same_view_us=8260 warp_us=8116
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1836 stack_free_bytes=1248
-I (51334) asset: pack bistro: 9 entries, 1830044 bytes
-I (52881) framegen: framegen: bistro-fitted-full 184x149 poses=24 frame_us=37691 present_us=1997 warp_us=6847/7303 fill_us=2473 holes_pct=2.67
-I (52883) framegen: framegen_profile: bistro-fitted-full 184x149 clear_us=456 offscreen_us=6452 same_view_us=6925 warp_us=6847
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1668 stack_free_bytes=1248
-I (53003) asset: pack bistro: 9 entries, 1830044 bytes
-I (54339) framegen: framegen: bistro-fitted-full 184x112 poses=24 frame_us=34793 present_us=1707 warp_us=5084/5509 fill_us=1933 holes_pct=2.87
-I (54340) framegen: framegen_profile: bistro-fitted-full 184x112 clear_us=335 offscreen_us=4884 same_view_us=5114 warp_us=5084
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1456 stack_free_bytes=1248
-I (54429) asset: pack sponza: 9 entries, 1312552 bytes
-I (56611) framegen: framegen: sponza-fitted-full 184x224 poses=24 frame_us=50454 present_us=2660 warp_us=10557/10939 fill_us=3827 holes_pct=2.09
-I (56612) framegen: framegen_profile: sponza-fitted-full 184x224 clear_us=783 offscreen_us=10870 same_view_us=10461 warp_us=10557
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=2271 stack_free_bytes=1248
-I (56701) asset: pack sponza: 9 entries, 1312552 bytes
-I (58568) framegen: framegen: sponza-fitted-full 184x179 poses=24 frame_us=46050 present_us=2296 warp_us=8299/8868 fill_us=3025 holes_pct=2.03
-I (58570) framegen: framegen_profile: sponza-fitted-full 184x179 clear_us=560 offscreen_us=7807 same_view_us=8340 warp_us=8299
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1957 stack_free_bytes=1248
-I (58659) asset: pack sponza: 9 entries, 1312552 bytes
-I (60333) framegen: framegen: sponza-fitted-full 184x149 poses=24 frame_us=42958 present_us=2069 warp_us=6897/7289 fill_us=2518 holes_pct=2.07
-I (60335) framegen: framegen_profile: sponza-fitted-full 184x149 clear_us=454 offscreen_us=6497 same_view_us=6892 warp_us=6897
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1764 stack_free_bytes=1248
-I (60423) asset: pack sponza: 9 entries, 1312552 bytes
-I (61858) framegen: framegen: sponza-fitted-full 184x112 poses=24 frame_us=39050 present_us=1782 warp_us=5119/5483 fill_us=1863 holes_pct=2.05
-I (61859) framegen: framegen_profile: sponza-fitted-full 184x112 clear_us=345 offscreen_us=4902 same_view_us=5105 warp_us=5119
-./main/shell/shell.c:249:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1523 stack_free_bytes=1248
+BUILD_ID=6f04e71b63a6-diag
+I (7209) console: RUNSUITE run_framegen_perf_suite
+I (7288) asset: pack bistro: 87 entries, 1455436 bytes
+I (9443) framegen: framegen: bistro 184x224 poses=24 frame_us=47996 present_us=2565 warp_us=10015/10249 fill_us=2141 compose_us=2763 holes_pct=2.90
+I (9444) framegen: framegen_profile: bistro 184x224 clear_us=783 offscreen_us=10401 same_view_us=9988 warp_us=10015
+I (9622) asset: pack bistro: 87 entries, 1455436 bytes
+I (11776) framegen: framegen: bistro 184x224 poses=24 frame_us=47975 present_us=2573 warp_us=10019/10304 fill_us=2144 compose_us=2758 holes_pct=2.90
+I (11777) framegen: framegen_profile: bistro 184x224 clear_us=775 offscreen_us=10417 same_view_us=9978 warp_us=10019
+./main/shell/shell.c:488:test_generated_frame_cost/bistro/184x224:PASS
+TEST_TIME name=test_generated_frame_cost/bistro/184x224 elapsed_ms=4565 stack_free_bytes=1264
+I (11855) asset: pack bistro: 87 entries, 1455436 bytes
+I (13727) framegen: framegen: bistro 184x179 poses=24 frame_us=44067 present_us=2263 warp_us=8048/8258 fill_us=1804 compose_us=2430 holes_pct=2.92
+I (13729) framegen: framegen_profile: bistro 184x179 clear_us=563 offscreen_us=7442 same_view_us=8126 warp_us=8048
+./main/shell/shell.c:488:test_generated_frame_cost/bistro/184x179:PASS
+TEST_TIME name=test_generated_frame_cost/bistro/184x179 elapsed_ms=1951 stack_free_bytes=1264
+I (13807) asset: pack bistro: 87 entries, 1455436 bytes
+I (15492) framegen: framegen: bistro 184x149 poses=24 frame_us=41410 present_us=2048 warp_us=6571/6766 fill_us=1450 compose_us=2162 holes_pct=2.71
+I (15494) framegen: framegen_profile: bistro 184x149 clear_us=446 offscreen_us=6177 same_view_us=6582 warp_us=6571
+./main/shell/shell.c:488:test_generated_frame_cost/bistro/184x149:PASS
+TEST_TIME name=test_generated_frame_cost/bistro/184x149 elapsed_ms=1763 stack_free_bytes=1264
+I (15572) asset: pack bistro: 87 entries, 1455436 bytes
+I (17039) framegen: framegen: bistro 184x112 poses=24 frame_us=38175 present_us=1787 warp_us=4842/5067 fill_us=1080 compose_us=1884 holes_pct=2.91
+I (17041) framegen: framegen_profile: bistro 184x112 clear_us=346 offscreen_us=4662 same_view_us=4859 warp_us=4842
+./main/shell/shell.c:488:test_generated_frame_cost/bistro/184x112:PASS
+TEST_TIME name=test_generated_frame_cost/bistro/184x112 elapsed_ms=1546 stack_free_bytes=1264
+I (17087) asset: pack sponza: 90 entries, 780312 bytes
+I (19442) framegen: framegen: sponza 184x224 poses=24 frame_us=56473 present_us=2726 warp_us=10175/10458 fill_us=1891 compose_us=2724 holes_pct=2.09
+I (19444) framegen: framegen_profile: sponza 184x224 clear_us=780 offscreen_us=10524 same_view_us=9989 warp_us=10175
+./main/shell/shell.c:488:test_generated_frame_cost/sponza/184x224:PASS
+TEST_TIME name=test_generated_frame_cost/sponza/184x224 elapsed_ms=2402 stack_free_bytes=1264
+I (19490) asset: pack sponza: 90 entries, 780312 bytes
+I (21498) framegen: framegen: sponza 184x179 poses=24 frame_us=51106 present_us=2349 warp_us=7755/8003 fill_us=1434 compose_us=2367 holes_pct=2.04
+I (21500) framegen: framegen_profile: sponza 184x179 clear_us=540 offscreen_us=7423 same_view_us=7754 warp_us=7755
+./main/shell/shell.c:488:test_generated_frame_cost/sponza/184x179:PASS
+TEST_TIME name=test_generated_frame_cost/sponza/184x179 elapsed_ms=2055 stack_free_bytes=1264
+I (21546) asset: pack sponza: 90 entries, 780312 bytes
+I (23378) framegen: framegen: sponza 184x149 poses=24 frame_us=47562 present_us=2108 warp_us=6721/6848 fill_us=1294 compose_us=2129 holes_pct=2.08
+I (23379) framegen: framegen_profile: sponza 184x149 clear_us=444 offscreen_us=6274 same_view_us=6753 warp_us=6721
+./main/shell/shell.c:488:test_generated_frame_cost/sponza/184x149:PASS
+TEST_TIME name=test_generated_frame_cost/sponza/184x149 elapsed_ms=1878 stack_free_bytes=1264
+I (23425) asset: pack sponza: 90 entries, 780312 bytes
+I (25004) framegen: framegen: sponza 184x112 poses=24 frame_us=43179 present_us=1846 warp_us=4890/5114 fill_us=948 compose_us=1831 holes_pct=2.06
+I (25005) framegen: framegen_profile: sponza 184x112 clear_us=340 offscreen_us=4758 same_view_us=4912 warp_us=4890
+./main/shell/shell.c:488:test_generated_frame_cost/sponza/184x112:PASS
+TEST_TIME name=test_generated_frame_cost/sponza/184x112 elapsed_ms=1625 stack_free_bytes=1264
 FRAME_WATCH judged 8 of 8 tests
 
 -----------------------
@@ -50,207 +50,159 @@ FRAME_WATCH judged 8 of 8 tests
 OK
 
 RUNSUITE_COMPLETE name=run_framegen_perf_suite found=1 selected=8 unmatched=0
-I (61870) ui: command list high water: 920 / 8192 bytes
-I (61938) shell: 4.1 fps, 4.1 drawn/s, touch 0.0 points/s 0.0 moved/s
-I (61939) shell: ms/frame avg/worst: ui.build 0.32/0.3  ridge.layers 2.27/2.4  ridge.paint 2.36/12.7  ui.paint 3.65/4.8  present 9.84/10.1  frame.rest 127.93/9513.4  r3d.cull 1.71/0.9  r3d.transform 12.97/13.6  r3d.draw 76.71/44.7  r3d.upscale 6.53/2.8 | total 244.34 || sound_mix 0.002/0.024 ms/block n=3166
-I (66521) console: RUNSUITE run_framegen_modes_suite
-I (66653) asset: pack bistro: 9 entries, 1830044 bytes
-I (198938) framegen: framegen_modes: bistro-fitted-full framegen=0 budget_ms=0 frames=3483 drawn=3484 mean_us=37925 p95_us=58044 mean_height=224
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132403 stack_free_bytes=1040
-I (199057) asset: pack bistro: 9 entries, 1830044 bytes
-I (331303) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=0 frames=3980 drawn=1990 mean_us=33189 p95_us=55856 mean_height=224
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132364 stack_free_bytes=1040
-I (331423) asset: pack bistro: 9 entries, 1830044 bytes
-I (463719) framegen: framegen_modes: bistro-fitted-full framegen=0 budget_ms=23 frames=4000 drawn=4001 mean_us=33028 p95_us=47265 mean_height=152
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132415 stack_free_bytes=1040
-I (463839) asset: pack bistro: 9 entries, 1830044 bytes
-I (596106) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=23 frames=4394 drawn=2197 mean_us=30066 p95_us=46596 mean_height=180
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132386 stack_free_bytes=1040
-I (596226) asset: pack bistro: 9 entries, 1830044 bytes
-I (728513) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=17 frames=4864 drawn=2432 mean_us=27164 p95_us=46180 mean_height=139
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132406 stack_free_bytes=1040
-I (728633) asset: pack bistro: 9 entries, 1830044 bytes
-I (860897) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=11 frames=5192 drawn=2596 mean_us=25443 p95_us=45864 mean_height=115
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132383 stack_free_bytes=1040
-I (860985) asset: pack sponza: 9 entries, 1312552 bytes
-I (897467) framegen: framegen_modes: sponza-fitted-full framegen=0 budget_ms=0 frames=757 drawn=758 mean_us=47979 p95_us=60017 mean_height=224
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36569 stack_free_bytes=1040
-I (897555) asset: pack sponza: 9 entries, 1312552 bytes
-I (934009) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=0 frames=962 drawn=481 mean_us=37762 p95_us=59320 mean_height=224
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36541 stack_free_bytes=1040
-I (934097) asset: pack sponza: 9 entries, 1312552 bytes
-I (970578) framegen: framegen_modes: sponza-fitted-full framegen=0 budget_ms=23 frames=963 drawn=964 mean_us=37729 p95_us=46472 mean_height=116
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36569 stack_free_bytes=1040
-I (970667) asset: pack sponza: 9 entries, 1312552 bytes
-I (1007125) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=23 frames=1162 drawn=581 mean_us=31265 p95_us=46019 mean_height=146
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36545 stack_free_bytes=1040
-I (1007213) asset: pack sponza: 9 entries, 1312552 bytes
-I (1043670) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=17 frames=1269 drawn=635 mean_us=28627 p95_us=45917 mean_height=115
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36544 stack_free_bytes=1040
-I (1043759) asset: pack sponza: 9 entries, 1312552 bytes
-I (1080200) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=11 frames=1282 drawn=641 mean_us=28324 p95_us=45767 mean_height=112
-./main/shell/shell.c:266:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36528 stack_free_bytes=1040
-FRAME_WATCH judged 12 of 12 tests
+I (25060) shell: 2.4 fps, 0.1 drawn/s, touch 0.0 points/s 0.0 moved/s, reads 0 failed 0 read_p95_us 0 read_max_us 0
+I (25062) shell: ms/frame avg/worst: ui.build 0.41/0.5  ridge.layers 2.91/2.3  ridge.paint 5.88/14.2  ui.paint 7.52/20.8  present 0.50/10.0  frame.rest 208.20/9147.7  anim.pose 0.54/0.1  anim.light 0.31/0.0  r3d.cull 10.42/3.9  r3d.transform 19.20/7.9  r3d.draw 143.40/45.9  r3d.upscale 22.71/2.9 | total 422.05 || sound_mix 0.002/0.045 ms/block n=4091
+I (25844) console: RUNSUITE run_framegen_modes_suite
+I (25920) asset: pack bistro: 87 entries, 1455436 bytes
+I (158366) framegen: framegen_modes: bistro framegen=0 budget_ms=0 partial_redraw=0 frames=3157 drawn=3157 mean_us=41844 p95_us=63463 mean_height=224 unscaled_us=0
+I (158369) framegen: framegen_worst: bistro framegen=0 budget_ms=0 share=all frames=3157 generated=0 frame_us=41844 height=224 warp=0 fill=0 cull=1666 transform=3663 draw=23319 upscale=2436 anim=92 other=10668
+I (158379) framegen: framegen_worst: bistro framegen=0 budget_ms=0 share=worst5 frames=158 generated=0 frame_us=65166 height=224 warp=0 fill=0 cull=2812 transform=7538 draw=41095 upscale=2491 anim=94 other=11136
+I (158380) device_tests: PERF TARGET framegen bistro plain: measured 41844 us, goal not yet pegged
+I (158381) device_tests: framegen bistro plain: ceiling not yet pegged (measured_us=63463)
+./main/shell/shell.c:505:test_mode/bistro/plain:PASS
+TEST_TIME name=test_mode/bistro/plain elapsed_ms=132537 stack_free_bytes=1072
+I (158459) asset: pack bistro: 87 entries, 1455436 bytes
+I (290909) framegen: framegen_modes: bistro framegen=1 budget_ms=0 partial_redraw=0 frames=3874 drawn=2026 mean_us=34106 p95_us=58666 mean_height=224 unscaled_us=0
+I (290914) framegen: framegen_worst: bistro framegen=1 budget_ms=0 share=all frames=3874 generated=1848 frame_us=34106 height=224 warp=4821 fill=1149 cull=884 transform=1964 draw=12357 upscale=2531 anim=83 other=10317
+I (290925) framegen: framegen_worst: bistro framegen=1 budget_ms=0 share=worst5 frames=194 generated=0 frame_us=63398 height=224 warp=0 fill=0 cull=2733 transform=7245 draw=39794 upscale=2499 anim=71 other=11056
+I (290926) device_tests: PERF TARGET framegen bistro framegen: measured 34106 us, goal not yet pegged
+I (290927) device_tests: framegen bistro framegen: ceiling not yet pegged (measured_us=58666)
+./main/shell/shell.c:505:test_mode/bistro/framegen:PASS
+TEST_TIME name=test_mode/bistro/framegen elapsed_ms=132545 stack_free_bytes=1072
+I (291005) asset: pack bistro: 87 entries, 1455436 bytes
+I (423489) framegen: framegen_modes: bistro framegen=0 budget_ms=33 partial_redraw=0 frames=3506 drawn=3506 mean_us=37687 p95_us=50765 mean_height=166 unscaled_us=768
+I (423493) framegen: framegen_worst: bistro framegen=0 budget_ms=33 share=all frames=3506 generated=0 frame_us=37687 height=166 warp=0 fill=0 cull=1734 transform=3864 draw=19149 upscale=2104 anim=97 other=10739
+I (423503) framegen: framegen_worst: bistro framegen=0 budget_ms=33 share=worst5 frames=176 generated=0 frame_us=51846 height=112 warp=0 fill=0 cull=2829 transform=7566 draw=28367 upscale=1798 anim=103 other=11183
+I (423505) device_tests: PERF TARGET framegen bistro dynres: measured 37687 us, goal not yet pegged
+I (423506) device_tests: framegen bistro dynres: ceiling not yet pegged (measured_us=50765)
+./main/shell/shell.c:505:test_mode/bistro/dynres:PASS
+TEST_TIME name=test_mode/bistro/dynres elapsed_ms=132577 stack_free_bytes=1072
+I (423584) asset: pack bistro: 87 entries, 1455436 bytes
+I (556037) framegen: framegen_modes: bistro framegen=1 budget_ms=33 partial_redraw=0 frames=4423 drawn=2295 mean_us=29867 p95_us=47888 mean_height=163 unscaled_us=765
+I (556042) framegen: framegen_worst: bistro framegen=1 budget_ms=33 share=all frames=4423 generated=2128 frame_us=29867 height=161 warp=3466 fill=789 cull=919 transform=2075 draw=10025 upscale=2153 anim=87 other=10353
+I (556054) framegen: framegen_worst: bistro framegen=1 budget_ms=33 share=worst5 frames=222 generated=0 frame_us=50793 height=112 warp=0 fill=0 cull=2769 transform=7286 draw=27784 upscale=1805 anim=75 other=11074
+I (556056) device_tests: PERF TARGET framegen bistro framegen-dynres: measured 29867 us, goal not yet pegged
+I (556057) device_tests: framegen bistro framegen-dynres: ceiling not yet pegged (measured_us=47888)
+./main/shell/shell.c:505:test_mode/bistro/framegen-dynres:PASS
+TEST_TIME name=test_mode/bistro/framegen-dynres elapsed_ms=132550 stack_free_bytes=1072
+I (556135) asset: pack bistro: 87 entries, 1455436 bytes
+I (688619) framegen: framegen_modes: bistro framegen=1 budget_ms=24 partial_redraw=0 frames=4690 drawn=2431 mean_us=28171 p95_us=47433 mean_height=140 unscaled_us=755
+I (688624) framegen: framegen_worst: bistro framegen=1 budget_ms=24 share=all frames=4690 generated=2259 frame_us=28171 height=137 warp=2946 fill=654 cull=908 transform=2046 draw=9187 upscale=1991 anim=88 other=10351
+I (688637) framegen: framegen_worst: bistro framegen=1 budget_ms=24 share=worst5 frames=235 generated=0 frame_us=50605 height=112 warp=0 fill=0 cull=2750 transform=7268 draw=27625 upscale=1804 anim=75 other=11083
+I (688639) device_tests: PERF TARGET framegen bistro framegen-dynres-3q: measured 28171 us, goal not yet pegged
+I (688640) device_tests: framegen bistro framegen-dynres-3q: ceiling not yet pegged (measured_us=47433)
+./main/shell/shell.c:505:test_mode/bistro/framegen-dynres-3q:PASS
+TEST_TIME name=test_mode/bistro/framegen-dynres-3q elapsed_ms=132582 stack_free_bytes=1072
+I (688718) asset: pack bistro: 87 entries, 1455436 bytes
+I (821197) framegen: framegen_modes: bistro framegen=1 budget_ms=16 partial_redraw=0 frames=4945 drawn=2478 mean_us=26715 p95_us=47174 mean_height=118 unscaled_us=767
+I (821202) framegen: framegen_worst: bistro framegen=1 budget_ms=16 share=all frames=4945 generated=2467 frame_us=26715 height=117 warp=2674 fill=575 cull=871 transform=1958 draw=8352 upscale=1858 anim=88 other=10339
+I (821215) framegen: framegen_worst: bistro framegen=1 budget_ms=16 share=worst5 frames=248 generated=0 frame_us=50450 height=112 warp=0 fill=0 cull=2740 transform=7237 draw=27512 upscale=1804 anim=76 other=11081
+I (821217) device_tests: PERF TARGET framegen bistro framegen-dynres-half: measured 26715 us, goal not yet pegged
+I (821218) device_tests: framegen bistro framegen-dynres-half: ceiling not yet pegged (measured_us=47174)
+./main/shell/shell.c:505:test_mode/bistro/framegen-dynres-half:PASS
+TEST_TIME name=test_mode/bistro/framegen-dynres-half elapsed_ms=132577 stack_free_bytes=1072
+I (821264) asset: pack sponza: 90 entries, 780312 bytes
+I (857854) framegen: framegen_modes: sponza framegen=0 budget_ms=0 partial_redraw=0 frames=673 drawn=673 mean_us=54032 p95_us=65263 mean_height=224 unscaled_us=0
+I (857856) framegen: framegen_worst: sponza framegen=0 budget_ms=0 share=all frames=673 generated=0 frame_us=54032 height=224 warp=0 fill=0 cull=1377 transform=2414 draw=36640 upscale=2821 anim=124 other=10656
+I (857859) framegen: framegen_worst: sponza framegen=0 budget_ms=0 share=worst5 frames=34 generated=0 frame_us=65481 height=224 warp=0 fill=0 cull=1773 transform=3664 draw=46216 upscale=2842 anim=117 other=10869
+I (857861) device_tests: PERF TARGET framegen sponza plain: measured 54032 us, goal not yet pegged
+I (857861) device_tests: framegen sponza plain: ceiling not yet pegged (measured_us=65263)
+./main/shell/shell.c:505:test_mode/sponza/plain:PASS
+TEST_TIME name=test_mode/sponza/plain elapsed_ms=36642 stack_free_bytes=1040
+I (857907) asset: pack sponza: 90 entries, 780312 bytes
+I (894451) framegen: framegen_modes: sponza framegen=1 budget_ms=0 partial_redraw=0 frames=913 drawn=457 mean_us=39818 p95_us=64763 mean_height=224 unscaled_us=0
+I (894454) framegen: framegen_worst: sponza framegen=1 budget_ms=0 share=all frames=913 generated=456 frame_us=39818 height=224 warp=5105 fill=1139 cull=692 transform=1223 draw=18519 upscale=2734 anim=113 other=10293
+I (894457) framegen: framegen_worst: sponza framegen=1 budget_ms=0 share=worst5 frames=46 generated=0 frame_us=65310 height=224 warp=0 fill=0 cull=1760 transform=3669 draw=46116 upscale=2850 anim=95 other=10820
+I (894459) device_tests: PERF TARGET framegen sponza framegen: measured 39818 us, goal not yet pegged
+I (894460) device_tests: framegen sponza framegen: ceiling not yet pegged (measured_us=64763)
+./main/shell/shell.c:505:test_mode/sponza/framegen:PASS
+TEST_TIME name=test_mode/sponza/framegen elapsed_ms=36597 stack_free_bytes=1040
+I (894505) asset: pack sponza: 90 entries, 780312 bytes
+I (931041) framegen: framegen_modes: sponza framegen=0 budget_ms=33 partial_redraw=0 frames=849 drawn=849 mean_us=42775 p95_us=50317 mean_height=123 unscaled_us=791
+I (931043) framegen: framegen_worst: sponza framegen=0 budget_ms=33 share=all frames=849 generated=0 frame_us=42775 height=123 warp=0 fill=0 cull=1386 transform=2426 draw=26197 upscale=1906 anim=133 other=10727
+I (931046) framegen: framegen_worst: sponza framegen=0 budget_ms=33 share=worst5 frames=43 generated=0 frame_us=50631 height=112 warp=0 fill=0 cull=1729 transform=3577 draw=32443 upscale=1828 anim=129 other=10925
+I (931048) device_tests: PERF TARGET framegen sponza dynres: measured 42775 us, goal not yet pegged
+I (931049) device_tests: framegen sponza dynres: ceiling not yet pegged (measured_us=50317)
+./main/shell/shell.c:505:test_mode/sponza/dynres:PASS
+TEST_TIME name=test_mode/sponza/dynres elapsed_ms=36588 stack_free_bytes=1040
+I (931094) asset: pack sponza: 90 entries, 780312 bytes
+I (967617) framegen: framegen_modes: sponza framegen=1 budget_ms=33 partial_redraw=0 frames=1176 drawn=588 mean_us=30885 p95_us=49913 mean_height=123 unscaled_us=778
+I (967620) framegen: framegen_worst: sponza framegen=1 budget_ms=33 share=all frames=1176 generated=588 frame_us=30885 height=123 warp=2792 fill=590 cull=694 transform=1221 draw=13223 upscale=1915 anim=118 other=10332
+I (967623) framegen: framegen_worst: sponza framegen=1 budget_ms=33 share=worst5 frames=59 generated=0 frame_us=50358 height=112 warp=0 fill=0 cull=1750 transform=3614 draw=32172 upscale=1829 anim=98 other=10895
+I (967625) device_tests: PERF TARGET framegen sponza framegen-dynres: measured 30885 us, goal not yet pegged
+I (967626) device_tests: framegen sponza framegen-dynres: ceiling not yet pegged (measured_us=49913)
+./main/shell/shell.c:505:test_mode/sponza/framegen-dynres:PASS
+TEST_TIME name=test_mode/sponza/framegen-dynres elapsed_ms=36577 stack_free_bytes=1040
+I (967672) asset: pack sponza: 90 entries, 780312 bytes
+I (1004211) framegen: framegen_modes: sponza framegen=1 budget_ms=24 partial_redraw=0 frames=1216 drawn=608 mean_us=29881 p95_us=49895 mean_height=112 unscaled_us=801
+I (1004214) framegen: framegen_worst: sponza framegen=1 budget_ms=24 share=all frames=1216 generated=608 frame_us=29881 height=112 warp=2544 fill=531 cull=689 transform=1209 draw=12622 upscale=1833 anim=118 other=10335
+I (1004217) framegen: framegen_worst: sponza framegen=1 budget_ms=24 share=worst5 frames=61 generated=0 frame_us=50354 height=112 warp=0 fill=0 cull=1743 transform=3623 draw=32160 upscale=1824 anim=99 other=10905
+I (1004219) device_tests: PERF TARGET framegen sponza framegen-dynres-3q: measured 29881 us, goal not yet pegged
+I (1004220) device_tests: framegen sponza framegen-dynres-3q: ceiling not yet pegged (measured_us=49895)
+./main/shell/shell.c:505:test_mode/sponza/framegen-dynres-3q:PASS
+TEST_TIME name=test_mode/sponza/framegen-dynres-3q elapsed_ms=36593 stack_free_bytes=1040
+I (1004266) asset: pack sponza: 90 entries, 780312 bytes
+I (1040768) framegen: framegen_modes: sponza framegen=1 budget_ms=16 partial_redraw=0 frames=1216 drawn=608 mean_us=29850 p95_us=49900 mean_height=112 unscaled_us=781
+I (1040771) framegen: framegen_worst: sponza framegen=1 budget_ms=16 share=all frames=1216 generated=608 frame_us=29850 height=112 warp=2538 fill=531 cull=689 transform=1207 draw=12599 upscale=1830 anim=119 other=10337
+I (1040775) framegen: framegen_worst: sponza framegen=1 budget_ms=16 share=worst5 frames=61 generated=0 frame_us=50343 height=112 warp=0 fill=0 cull=1746 transform=3605 draw=32174 upscale=1827 anim=100 other=10891
+I (1040776) device_tests: PERF TARGET framegen sponza framegen-dynres-half: measured 29850 us, goal not yet pegged
+I (1040777) device_tests: framegen sponza framegen-dynres-half: ceiling not yet pegged (measured_us=49900)
+./main/shell/shell.c:505:test_mode/sponza/framegen-dynres-half:PASS
+TEST_TIME name=test_mode/sponza/framegen-dynres-half elapsed_ms=36556 stack_free_bytes=1040
+I (1040823) asset: pack sponza: 90 entries, 780312 bytes
+I (1040868) asset: pack capybara: 14 entries, 341164 bytes
+I (1059364) framegen: framegen_modes: capybara-sponza framegen=0 budget_ms=0 partial_redraw=0 frames=468 drawn=468 mean_us=39194 p95_us=49673 mean_height=224 unscaled_us=0
+I (1059366) framegen: framegen_worst: capybara-sponza framegen=0 budget_ms=0 share=all frames=468 generated=0 frame_us=39194 height=224 warp=0 fill=0 cull=1009 transform=1218 draw=21481 upscale=2654 anim=2023 other=10809
+I (1059369) framegen: framegen_worst: capybara-sponza framegen=0 budget_ms=0 share=worst5 frames=24 generated=0 frame_us=49840 height=224 warp=0 fill=0 cull=1390 transform=2105 draw=30337 upscale=2655 anim=2291 other=11062
+I (1059370) device_tests: PERF TARGET framegen capybara-sponza plain: measured 39194 us, goal 36610 us, distance +7%
+./main/shell/shell.c:505:test_mode/capybara-sponza/plain:PASS
+TEST_TIME name=test_mode/capybara-sponza/plain elapsed_ms=18592 stack_free_bytes=1040
+I (1059416) asset: pack sponza: 90 entries, 780312 bytes
+I (1059461) asset: pack capybara: 14 entries, 341164 bytes
+I (1077956) framegen: framegen_modes: capybara-sponza framegen=1 budget_ms=0 partial_redraw=0 frames=551 drawn=276 mean_us=33300 p95_us=49372 mean_height=224 unscaled_us=0
+I (1077958) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=0 share=all frames=551 generated=275 frame_us=33300 height=224 warp=5096 fill=925 cull=508 transform=628 draw=10913 upscale=2638 anim=2017 other=10575
+I (1077960) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=0 share=worst5 frames=28 generated=0 frame_us=49613 height=224 warp=0 fill=0 cull=1371 transform=2140 draw=30199 upscale=2653 anim=2211 other=11039
+I (1077962) device_tests: PERF TARGET framegen capybara-sponza framegen: measured 33300 us, goal 32240 us, distance +3%
+./main/shell/shell.c:505:test_mode/capybara-sponza/framegen:PASS
+TEST_TIME name=test_mode/capybara-sponza/framegen elapsed_ms=18591 stack_free_bytes=1040
+I (1078008) asset: pack sponza: 90 entries, 780312 bytes
+I (1078053) asset: pack capybara: 14 entries, 341164 bytes
+I (1096535) framegen: framegen_modes: capybara-sponza framegen=0 budget_ms=33 partial_redraw=0 frames=492 drawn=492 mean_us=37248 p95_us=40815 mean_height=195 unscaled_us=3059
+I (1096536) framegen: framegen_worst: capybara-sponza framegen=0 budget_ms=33 share=all frames=492 generated=0 frame_us=37248 height=195 warp=0 fill=0 cull=1028 transform=1288 draw=19594 upscale=2433 anim=2031 other=10874
+I (1096539) framegen: framegen_worst: capybara-sponza framegen=0 budget_ms=33 share=worst5 frames=25 generated=0 frame_us=41668 height=174 warp=0 fill=0 cull=1290 transform=1826 draw=23232 upscale=2280 anim=2033 other=11007
+I (1096541) device_tests: PERF TARGET framegen capybara-sponza dynres: measured 37248 us, goal 37670 us, distance -1%
+./main/shell/shell.c:505:test_mode/capybara-sponza/dynres:PASS
+TEST_TIME name=test_mode/capybara-sponza/dynres elapsed_ms=18577 stack_free_bytes=1040
+I (1096587) asset: pack sponza: 90 entries, 780312 bytes
+I (1096631) asset: pack capybara: 14 entries, 341164 bytes
+I (1115118) framegen: framegen_modes: capybara-sponza framegen=1 budget_ms=33 partial_redraw=0 frames=583 drawn=292 mean_us=31454 p95_us=40156 mean_height=193 unscaled_us=3058
+I (1115120) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=33 share=all frames=583 generated=291 frame_us=31454 height=194 warp=4550 fill=823 cull=519 transform=657 draw=9877 upscale=2382 anim=2028 other=10618
+I (1115123) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=33 share=worst5 frames=30 generated=0 frame_us=41676 height=170 warp=0 fill=0 cull=1287 transform=1838 draw=23228 upscale=2236 anim=2095 other=10992
+I (1115125) device_tests: PERF TARGET framegen capybara-sponza framegen-dynres: measured 31454 us, goal 31760 us, distance +0%
+./main/shell/shell.c:505:test_mode/capybara-sponza/framegen-dynres:PASS
+TEST_TIME name=test_mode/capybara-sponza/framegen-dynres elapsed_ms=18583 stack_free_bytes=1040
+I (1115171) asset: pack sponza: 90 entries, 780312 bytes
+I (1115216) asset: pack capybara: 14 entries, 341164 bytes
+I (1133692) framegen: framegen_modes: capybara-sponza framegen=1 budget_ms=24 partial_redraw=0 frames=664 drawn=332 mean_us=27596 p95_us=39146 mean_height=141 unscaled_us=3062
+I (1133695) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=24 share=all frames=664 generated=332 frame_us=27596 height=141 warp=3228 fill=581 cull=515 transform=642 draw=7960 upscale=2024 anim=2032 other=10614
+I (1133697) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=24 share=worst5 frames=34 generated=0 frame_us=39416 height=112 warp=0 fill=0 cull=1393 transform=2150 draw=20753 upscale=1813 anim=2228 other=11079
+I (1133699) device_tests: PERF TARGET framegen capybara-sponza framegen-dynres-3q: measured 27596 us, goal 28320 us, distance -2%
+./main/shell/shell.c:505:test_mode/capybara-sponza/framegen-dynres-3q:PASS
+TEST_TIME name=test_mode/capybara-sponza/framegen-dynres-3q elapsed_ms=18573 stack_free_bytes=1040
+I (1133746) asset: pack sponza: 90 entries, 780312 bytes
+I (1133790) asset: pack capybara: 14 entries, 341164 bytes
+I (1152291) framegen: framegen_modes: capybara-sponza framegen=1 budget_ms=16 partial_redraw=0 frames=715 drawn=358 mean_us=25657 p95_us=39116 mean_height=112 unscaled_us=3085
+I (1152293) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=16 share=all frames=715 generated=357 frame_us=25657 height=112 warp=2600 fill=454 cull=509 transform=632 draw=7016 upscale=1801 anim=2031 other=10614
+I (1152296) framegen: framegen_worst: capybara-sponza framegen=1 budget_ms=16 share=worst5 frames=36 generated=0 frame_us=39314 height=112 warp=0 fill=0 cull=1408 transform=2163 draw=20641 upscale=1812 anim=2213 other=11077
+I (1152298) device_tests: PERF TARGET framegen capybara-sponza framegen-dynres-half: measured 25657 us, goal 25980 us, distance -1%
+./main/shell/shell.c:505:test_mode/capybara-sponza/framegen-dynres-half:PASS
+TEST_TIME name=test_mode/capybara-sponza/framegen-dynres-half elapsed_ms=18597 stack_free_bytes=1040
+FRAME_WATCH judged 18 of 18 tests
 
 -----------------------
-12 Tests 0 Failures 0 Ignored 
+18 Tests 0 Failures 0 Ignored 
 OK
 
-RUNSUITE_COMPLETE name=run_framegen_modes_suite found=1 selected=12 unmatched=0
-I (1080278) shell: 0.0 fps, 0.0 drawn/s, touch 0.0 points/s 0.0 moved/s
-I (1080279) shell: ms/frame avg/worst: ui.build 0.31/0.3  ridge.layers 2.24/2.2  ridge.paint 11.86/12.6  ui.paint 3.59/3.7  present 9.97/10.0  frame.rest 110456.45/441823.9  r3d.cull 834.80/0.9  r3d.transform 18896.44/14.0  r3d.draw 103862.53/43.3  r3d.upscale 17493.54/3.0  r3d.census 1874.03/1.0 | total 253445.81 || sound_mix 0.002/0.027 ms/block n=174649
-BUILD_ID=9470a51ac3c3-diag
-I (15047) console: RUNSUITE run_framegen_perf_suite
-I (15168) asset: pack bistro: 9 entries, 1830044 bytes
-I (17133) framegen: framegen: bistro-fitted-full 184x224 poses=24 frame_us=43593 present_us=2500 warp_us=9874/10145 fill_us=3708 holes_pct=2.89
-I (17135) framegen: framegen_profile: bistro-fitted-full 184x224 clear_us=775 offscreen_us=10238 same_view_us=9822 warp_us=9874
-I (17354) asset: pack bistro: 9 entries, 1830044 bytes
-I (19318) framegen: framegen: bistro-fitted-full 184x224 poses=24 frame_us=43528 present_us=2491 warp_us=9872/10145 fill_us=3710 holes_pct=2.89
-I (19319) framegen: framegen_profile: bistro-fitted-full 184x224 clear_us=776 offscreen_us=10208 same_view_us=9823 warp_us=9872
-I (19439) asset: pack bistro: 9 entries, 1830044 bytes
-I (21116) framegen: framegen: bistro-fitted-full 184x179 poses=24 frame_us=40087 present_us=2182 warp_us=7633/7777 fill_us=2858 holes_pct=2.89
-I (21117) framegen: framegen_profile: bistro-fitted-full 184x179 clear_us=558 offscreen_us=7267 same_view_us=7708 warp_us=7633
-I (21237) asset: pack bistro: 9 entries, 1830044 bytes
-I (22751) framegen: framegen: bistro-fitted-full 184x149 poses=24 frame_us=37602 present_us=1988 warp_us=6419/6579 fill_us=2468 holes_pct=2.67
-I (22753) framegen: framegen_profile: bistro-fitted-full 184x149 clear_us=460 offscreen_us=6051 same_view_us=6439 warp_us=6419
-I (22873) asset: pack bistro: 9 entries, 1830044 bytes
-I (24182) framegen: framegen: bistro-fitted-full 184x112 poses=24 frame_us=34671 present_us=1706 warp_us=4769/4882 fill_us=1868 holes_pct=2.87
-I (24183) framegen: framegen_profile: bistro-fitted-full 184x112 clear_us=336 offscreen_us=4597 same_view_us=4805 warp_us=4769
-I (24272) asset: pack sponza: 9 entries, 1312552 bytes
-I (26406) framegen: framegen: sponza-fitted-full 184x224 poses=24 frame_us=50326 present_us=2608 warp_us=9958/10383 fill_us=3878 holes_pct=2.09
-I (26408) framegen: framegen_profile: sponza-fitted-full 184x224 clear_us=771 offscreen_us=10269 same_view_us=9770 warp_us=9958
-I (26496) asset: pack sponza: 9 entries, 1312552 bytes
-I (28322) framegen: framegen: sponza-fitted-full 184x179 poses=24 frame_us=45897 present_us=2285 warp_us=7783/8065 fill_us=3017 holes_pct=2.03
-I (28323) framegen: framegen_profile: sponza-fitted-full 184x179 clear_us=554 offscreen_us=7303 same_view_us=7761 warp_us=7783
-I (28412) asset: pack sponza: 9 entries, 1312552 bytes
-I (30052) framegen: framegen: sponza-fitted-full 184x149 poses=24 frame_us=42870 present_us=2050 warp_us=6457/6593 fill_us=2487 holes_pct=2.07
-I (30053) framegen: framegen_profile: sponza-fitted-full 184x149 clear_us=453 offscreen_us=6056 same_view_us=6434 warp_us=6457
-I (30141) asset: pack sponza: 9 entries, 1312552 bytes
-I (31551) framegen: framegen: sponza-fitted-full 184x112 poses=24 frame_us=38946 present_us=1762 warp_us=4798/4912 fill_us=1850 holes_pct=2.05
-I (31553) framegen: framegen_profile: sponza-fitted-full 184x112 clear_us=352 offscreen_us=4600 same_view_us=4813 warp_us=4798
-RUNSUITE_COMPLETE name=run_framegen_perf_suite found=1 selected=8 unmatched=0
-BUILD_ID=9b526955b874-diag
-I (15080) console: RUNSUITE run_framegen_perf_suite
-I (15200) asset: pack bistro: 9 entries, 1830044 bytes
-I (17195) framegen: framegen: bistro-fitted-full 184x224 poses=24 frame_us=43742 present_us=2507 warp_us=9838/10069 fill_us=2106 compose_us=2793 holes_pct=2.89
-I (17197) framegen: framegen_profile: bistro-fitted-full 184x224 clear_us=774 offscreen_us=10192 same_view_us=9762 warp_us=9838
-I (17416) asset: pack bistro: 9 entries, 1830044 bytes
-I (19410) framegen: framegen: bistro-fitted-full 184x224 poses=24 frame_us=43743 present_us=2502 warp_us=9832/10068 fill_us=2099 compose_us=2801 holes_pct=2.89
-I (19412) framegen: framegen_profile: bistro-fitted-full 184x224 clear_us=777 offscreen_us=10173 same_view_us=9764 warp_us=9832
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=4330 stack_free_bytes=1264
-I (19532) asset: pack bistro: 9 entries, 1830044 bytes
-I (21234) framegen: framegen: bistro-fitted-full 184x179 poses=24 frame_us=40150 present_us=2184 warp_us=7595/7767 fill_us=1604 compose_us=2369 holes_pct=2.89
-I (21235) framegen: framegen_profile: bistro-fitted-full 184x179 clear_us=557 offscreen_us=7213 same_view_us=7682 warp_us=7595
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1822 stack_free_bytes=1264
-I (21355) asset: pack bistro: 9 entries, 1830044 bytes
-I (22896) framegen: framegen: bistro-fitted-full 184x149 poses=24 frame_us=37804 present_us=2006 warp_us=6373/6544 fill_us=1384 compose_us=2108 holes_pct=2.67
-I (22897) framegen: framegen_profile: bistro-fitted-full 184x149 clear_us=459 offscreen_us=5997 same_view_us=6422 warp_us=6373
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1661 stack_free_bytes=1264
-I (23017) asset: pack bistro: 9 entries, 1830044 bytes
-I (24353) framegen: framegen: bistro-fitted-full 184x112 poses=24 frame_us=34848 present_us=1698 warp_us=4749/4968 fill_us=1015 compose_us=1854 holes_pct=2.86
-I (24355) framegen: framegen_profile: bistro-fitted-full 184x112 clear_us=334 offscreen_us=4556 same_view_us=4774 warp_us=4749
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1456 stack_free_bytes=1264
-I (24443) asset: pack sponza: 9 entries, 1312552 bytes
-I (26596) framegen: framegen: sponza-fitted-full 184x224 poses=24 frame_us=50464 present_us=2614 warp_us=9929/10196 fill_us=1823 compose_us=2807 holes_pct=2.09
-I (26597) framegen: framegen_profile: sponza-fitted-full 184x224 clear_us=772 offscreen_us=10233 same_view_us=9720 warp_us=9929
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=2242 stack_free_bytes=1264
-I (26686) asset: pack sponza: 9 entries, 1312552 bytes
-I (28533) framegen: framegen: sponza-fitted-full 184x179 poses=24 frame_us=46081 present_us=2277 warp_us=7739/7941 fill_us=1461 compose_us=2378 holes_pct=2.03
-I (28534) framegen: framegen_profile: sponza-fitted-full 184x179 clear_us=559 offscreen_us=7260 same_view_us=7712 warp_us=7739
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1935 stack_free_bytes=1264
-I (28622) asset: pack sponza: 9 entries, 1312552 bytes
-I (30284) framegen: framegen: sponza-fitted-full 184x149 poses=24 frame_us=43049 present_us=2057 warp_us=6422/6566 fill_us=1217 compose_us=2092 holes_pct=2.07
-I (30286) framegen: framegen_profile: sponza-fitted-full 184x149 clear_us=456 offscreen_us=6018 same_view_us=6411 warp_us=6422
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1750 stack_free_bytes=1264
-I (30374) asset: pack sponza: 9 entries, 1312552 bytes
-I (31807) framegen: framegen: sponza-fitted-full 184x112 poses=24 frame_us=39124 present_us=1762 warp_us=4776/4960 fill_us=915 compose_us=1821 holes_pct=2.05
-I (31809) framegen: framegen_profile: sponza-fitted-full 184x112 clear_us=343 offscreen_us=4570 same_view_us=4781 warp_us=4776
-./main/shell/shell.c:260:test_generated_frame_cost:PASS
-TEST_TIME name=test_generated_frame_cost elapsed_ms=1522 stack_free_bytes=1264
-FRAME_WATCH judged 8 of 8 tests
-
------------------------
-8 Tests 0 Failures 0 Ignored 
-OK
-
-RUNSUITE_COMPLETE name=run_framegen_perf_suite found=1 selected=8 unmatched=0
-I (31817) ui: command list high water: 920 / 8192 bytes
-I (31874) shell: 3.6 fps, 0.2 drawn/s, touch 0.0 points/s 0.0 moved/s
-I (31875) shell: ms/frame avg/worst: ui.build 0.33/0.4  ridge.layers 3.04/3.2  ridge.paint 6.18/14.2  ui.paint 1.53/3.6  present 0.54/10.0  frame.rest 145.67/8872.8  r3d.cull 2.52/1.3  r3d.transform 15.86/13.4  r3d.draw 94.32/44.6  r3d.upscale 16.13/2.8 | total 286.15 || sound_mix 0.002/0.040 ms/block n=5292
-I (33713) console: RUNSUITE run_framegen_modes_suite
-I (33842) asset: pack bistro: 9 entries, 1830044 bytes
-I (166106) framegen: framegen_modes: bistro-fitted-full framegen=0 budget_ms=0 frames=3481 drawn=3482 mean_us=37946 p95_us=57929 mean_height=224
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132382 stack_free_bytes=1184
-I (166226) asset: pack bistro: 9 entries, 1830044 bytes
-I (298493) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=0 frames=4151 drawn=2323 mean_us=31830 p95_us=55753 mean_height=224
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132386 stack_free_bytes=1184
-I (298613) asset: pack bistro: 9 entries, 1830044 bytes
-I (430870) framegen: framegen_modes: bistro-fitted-full framegen=0 budget_ms=23 frames=3997 drawn=3998 mean_us=33047 p95_us=47288 mean_height=152
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132376 stack_free_bytes=1184
-I (430990) asset: pack bistro: 9 entries, 1830044 bytes
-I (563221) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=23 frames=4494 drawn=2498 mean_us=29391 p95_us=46595 mean_height=190
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132350 stack_free_bytes=1184
-I (563341) asset: pack bistro: 9 entries, 1830044 bytes
-I (695588) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=17 frames=4926 drawn=2723 mean_us=26816 p95_us=46292 mean_height=154
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132366 stack_free_bytes=1184
-I (695707) asset: pack bistro: 9 entries, 1830044 bytes
-I (827945) framegen: framegen_modes: bistro-fitted-full framegen=1 budget_ms=11 frames=5325 drawn=2849 mean_us=24805 p95_us=45975 mean_height=119
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=132356 stack_free_bytes=1184
-I (828033) asset: pack sponza: 9 entries, 1312552 bytes
-I (864552) framegen: framegen_modes: sponza-fitted-full framegen=0 budget_ms=0 frames=757 drawn=758 mean_us=48034 p95_us=60025 mean_height=224
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36605 stack_free_bytes=1184
-I (864639) asset: pack sponza: 9 entries, 1312552 bytes
-I (901112) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=0 frames=995 drawn=498 mean_us=36535 p95_us=59413 mean_height=224
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36560 stack_free_bytes=1184
-I (901200) asset: pack sponza: 9 entries, 1312552 bytes
-I (937654) framegen: framegen_modes: sponza-fitted-full framegen=0 budget_ms=23 frames=961 drawn=962 mean_us=37781 p95_us=46465 mean_height=116
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36540 stack_free_bytes=1184
-I (937742) asset: pack sponza: 9 entries, 1312552 bytes
-I (974202) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=23 frames=1161 drawn=581 mean_us=31299 p95_us=46067 mean_height=157
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36547 stack_free_bytes=1184
-I (974290) asset: pack sponza: 9 entries, 1312552 bytes
-I (1010712) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=17 frames=1292 drawn=646 mean_us=28095 p95_us=45856 mean_height=117
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36509 stack_free_bytes=1184
-I (1010800) asset: pack sponza: 9 entries, 1312552 bytes
-I (1047242) framegen: framegen_modes: sponza-fitted-full framegen=1 budget_ms=11 frames=1314 drawn=657 mean_us=27639 p95_us=45884 mean_height=112
-./main/shell/shell.c:277:test_mode:PASS
-TEST_TIME name=test_mode elapsed_ms=36529 stack_free_bytes=1184
-FRAME_WATCH judged 12 of 12 tests
-
------------------------
-12 Tests 0 Failures 0 Ignored 
-OK
-
-RUNSUITE_COMPLETE name=run_framegen_modes_suite found=1 selected=12 unmatched=0
-I (1047316) shell: 0.0 fps, 0.0 drawn/s, touch 0.0 points/s 0.0 moved/s
-I (1047317) shell: ms/frame avg/worst: ui.build 0.32/0.3  ridge.layers 2.25/2.4  ridge.paint 2.33/12.6  ui.paint 3.66/4.8  present 9.17/10.0  frame.rest 19244.08/423353.0  r3d.cull 188.28/1.3  r3d.transform 3495.88/13.5  r3d.draw 19533.55/43.2  r3d.upscale 3198.56/2.9  r3d.census 409.59/1.3 | total 46087.70 || sound_mix 0.002/0.026 ms/block n=174677
+RUNSUITE_COMPLETE name=run_framegen_modes_suite found=1 selected=18 unmatched=0
+I (1152370) shell: 0.2 fps, 0.0 drawn/s, touch 0.0 points/s 0.0 moved/s, reads 0 failed 0 read_p95_us 0 read_max_us 0
+I (1152371) shell: ms/frame avg/worst: ui.build 0.00/0.3  ridge.layers 0.02/2.3  ridge.paint 0.09/12.7  ui.paint 0.11/18.4  present 0.10/9.9 | total 0.33 || sound_mix 0.002/0.008 ms/block n=14

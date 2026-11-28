@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdalign.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,13 +27,6 @@ int scene_fail_allocation_after = -1;
 static uint64_t requests; /* scene_root_t.order of the latest request */
 static memory_take_fn kept_take;
 
-size_t
-scene_storage_carve(size_t* end, size_t bytes, size_t align) {
-    const size_t at = mathi_size_ceil(*end, align);
-    *end = at + bytes;
-    return at;
-}
-
 /* What one of the scene's arrays is counted in. */
 enum { PER_RENDERER, PER_CAMERA, PER_ENTITY, PER_BATCH, PER_COUNT };
 
@@ -48,14 +42,12 @@ static const struct {
              PART(flags, PER_ENTITY),
              PART(locals, PER_ENTITY),
              PART(world_slots, PER_ENTITY),
-             PART(instances, PER_RENDERER),
              PART(animators, PER_ENTITY),
              PART(skinned_renderers, PER_ENTITY),
              PART(lights, PER_ENTITY),
              PART(staged, PER_ENTITY),
              PART(active_renderers, PER_RENDERER),
-             PART(batches, PER_BATCH),
-             PART(batch_draws, PER_BATCH)};
+             PART(batches, PER_BATCH)};
 
 /* Carves the scene's arrays after its header, each on its own alignment, and
  * points them into `scene`'s block; a NULL scene only measures. Returns the
@@ -68,7 +60,7 @@ place(const scene_asset_t* asset, scene_t* scene) {
                                       [PER_BATCH] = asset->batch_count};
     size_t end = sizeof(scene_t);
     for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; i++) {
-        const size_t at = scene_storage_carve(&end, PARTS[i].size * counts[PARTS[i].per], PARTS[i].align);
+        const size_t at = mem_carve(&end, PARTS[i].size * counts[PARTS[i].per], PARTS[i].align);
         if (scene != NULL) {
             void* array = (uint8_t*)scene + at;
             memcpy((uint8_t*)scene + PARTS[i].member, &array, sizeof array);
@@ -98,11 +90,13 @@ scene_allocate(size_t bytes, memory_kind_t kind) {
 }
 
 void*
-scene_allocate_kept(size_t bytes) {
-    if (injected_failure()) {
-        return NULL;
-    }
+scene_allocate_kept_optional(size_t bytes) {
     return kept_take != NULL ? kept_take(bytes, _Alignof(max_align_t)) : memory_alloc(bytes, MEMORY_APP);
+}
+
+void*
+scene_allocate_kept(size_t bytes) {
+    return injected_failure() ? NULL : scene_allocate_kept_optional(bytes);
 }
 
 void
@@ -142,16 +136,16 @@ instantiate(const scene_asset_t* asset) {
     memset(scene->flags, SCENE_FLAG_ENABLED | SCENE_FLAG_ACTIVE | SCENE_FLAG_CHANGED, asset->entity_count);
     for (int i = 0; i < asset->camera_count; i++) {
         const scene_asset_camera_t* c = &asset->cameras[i];
-        scene->cameras[i] = (scene_camera_t){
-            .lens = {.half_fov_short_tan = c->half_fov_short_tan, .near_z = c->near_z, .small_fill = SMALL_FILL_SMOOTH},
-            .entity = c->entity,
-            .clear = RGB565BE(c->clear_rgb)};
+        scene->cameras[i] = (scene_camera_t){.lens = {.half_fov_short_tan = c->half_fov_short_tan, .near_z = c->near_z},
+                                             .entity = c->entity,
+                                             .clear = RGB565BE(c->clear_rgb)};
     }
     for (int i = 0; i < asset->renderer_count; i++) {
         scene->renderers[i].entity = asset->renderers[i].entity;
     }
     for (int i = 0; i < asset->skinned_renderer_count; i++) {
         scene->renderers[asset->renderer_count + i].entity = asset->skinned_renderers[i].entity;
+        scene->renderers[asset->renderer_count + i].resident_arrays = SCENE_RESIDENT_ALL; /* skins read the pack */
     }
     return scene;
 }
@@ -223,6 +217,7 @@ open_lod_bits(scene_t* scene) {
     if (scene->lod_bits == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
+    scene->lod_bit_words = words;
     memset(scene->lod_bits, 0, words * sizeof(uint32_t));
     uint32_t* next = scene->lod_bits;
     for (int i = 0; i < scene->renderer_count; i++) {
@@ -274,42 +269,42 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
             return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
         }
         r3d_batch_t* batch = &scene->batches[i];
-        *batch = (r3d_batch_t){.chunks = scene->chunks + row->first_chunk,
-                               .places = asset->places + row->first_copy,
-                               .turns = asset->turns + row->first_copy,
-                               .colour_stride =
-                                   (uint32_t)(r->mesh.colors != NULL ? r->mesh.vertex_count : r->mesh.triangle_count),
-                               .copy_radius = r3d_batch_copy_radius(&r->mesh),
-                               .copy_count = row->copy_count,
-                               .chunk_count = (uint16_t)r3d_batch_chunks(row->copy_count)};
+        *batch = scene_asset_batch(asset, i, &r->mesh, scene->chunks);
         r->batch = batch;
         r->colour_sets = sets;
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
+/* Opens renderer `i`'s mesh and its colours. */
+static scene_failure_t
+open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
+    const bool lit = i < scene->asset.renderer_count;
+    const char* mesh =
+        lit ? scene->asset.renderers[i].mesh : scene->asset.skinned_renderers[i - scene->asset.renderer_count].mesh;
+    r3d_lit_mesh_t* view = &scene->renderers[i].mesh;
+    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view);
+    if (status == ASSET_OK && lit && scene->asset.renderers[i].colour_set != SCENE_ASSET_COLOUR_SET_OWN) {
+        status = r3d_lit_mesh_open_colours(pack, mesh, scene->asset.renderers[i].colour_set, view);
+    }
+    if (status == ASSET_OK && view->colors == NULL && view->face_colors == NULL) {
+        status = ASSET_ERR_FORMAT;
+    }
+    if (status != ASSET_OK) {
+        return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
+    }
+    scene->renderers[i].colour_sets = 1;
+    return scene_failure_make(SCENE_OK, ASSET_OK, mesh);
+}
+
 /* Opens every renderer's mesh, then their coarse bits; stops at the first that fails. */
 static scene_failure_t
 open_meshes(scene_t* scene, const asset_pack_t* pack) {
     for (int i = 0; i < scene->renderer_count; i++) {
-        const char* mesh = i < scene->asset.renderer_count
-                               ? scene->asset.renderers[i].mesh
-                               : scene->asset.skinned_renderers[i - scene->asset.renderer_count].mesh;
-        r3d_lit_mesh_t* view = &scene->renderers[i].mesh;
-        asset_status_t status = r3d_lit_mesh_open(pack, mesh, view);
-        if (status == ASSET_OK && i < scene->asset.renderer_count) {
-            const uint16_t set = scene->asset.renderers[i].colour_set;
-            if (set != SCENE_ASSET_COLOUR_SET_OWN) {
-                status = r3d_lit_mesh_open_colours(pack, mesh, set, view);
-            }
+        const scene_failure_t opened = open_mesh(scene, pack, i);
+        if (opened.status != SCENE_OK) {
+            return opened;
         }
-        if (status == ASSET_OK && view->colors == NULL && view->face_colors == NULL) {
-            status = ASSET_ERR_FORMAT;
-        }
-        if (status != ASSET_OK) {
-            return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
-        }
-        scene->renderers[i].colour_sets = 1;
     }
     const scene_failure_t batches = open_batches(scene, pack);
     return batches.status != SCENE_OK ? batches : open_lod_bits(scene);
@@ -386,11 +381,31 @@ open_skins(scene_t* scene) {
 }
 
 static scene_failure_t
+open_probes(scene_t* scene, const asset_pack_t* pack) {
+    if (strlen(scene->root->id) + sizeof SH_PROBES_NAME_SUFFIX > ASSET_NAME_MAX) {
+        return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+    }
+    asset_view_t entry;
+    asset_status_t status =
+        r3d_lit_mesh_open_sibling(pack, scene->root->id, SH_PROBES_NAME_SUFFIX, SH_PROBES_ASSET, false, &entry);
+    if (status != ASSET_OK || entry.data == NULL) {
+        return scene_failure_make(status == ASSET_OK ? SCENE_OK : SCENE_ERR_ASSET, status, scene->root->id);
+    }
+    status = sh_probes_read(entry, &scene->owned_probes);
+    if (status != ASSET_OK) {
+        return scene_failure_make(SCENE_ERR_ASSET, status, scene->root->id);
+    }
+    scene_set_probes(scene->root->root, &scene->owned_probes);
+    return scene_failure_make(scene->probes != NULL ? SCENE_OK : SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
+}
+
+static scene_failure_t
 open_lights(scene_t* scene) {
     for (int i = 0; i < scene->asset.light_count; i++) {
         const scene_asset_light_t* row = &scene->asset.lights[i];
         if (!light_set_color(scene_row_entity(scene, row->entity), row->color)
-            || !light_set_intensity(scene_row_entity(scene, row->entity), row->intensity)) {
+            || !light_set_intensity(scene_row_entity(scene, row->entity), row->intensity)
+            || !light_set_mode(scene_row_entity(scene, row->entity), (light_mode_t)row->mode)) {
             return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->asset.names[row->entity].name);
         }
     }
@@ -446,8 +461,11 @@ free_columns(scene_t* scene) {
     memory_free(scene->light_transfer);
     memory_free(scene->lod_bits);
     memory_free(scene->chunks);
+    for (int i = 0; i < scene->renderer_count; i++) {
+        scene_renderer_texturing_free(&scene->renderers[i]);
+        scene_mesh_release(&scene->renderers[i]);
+    }
     scene_hierarchy_release(scene);
-    scene_free_kept(scene->resident);
     scene_free_kept(scene);
 }
 
@@ -482,7 +500,7 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     done = scene_hierarchy_open(scene) ? open_meshes(scene, pack)
                                        : scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, record->id);
     if (done.status == SCENE_OK) {
-        done = scene_mesh_make_resident(scene);
+        done = scene_renderer_open_cuts(scene);
     }
     if (done.status == SCENE_OK) {
         done = open_transforms(scene);
@@ -492,6 +510,9 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     }
     if (done.status == SCENE_OK) {
         done = open_animators(scene);
+    }
+    if (done.status == SCENE_OK) {
+        done = open_probes(scene, pack);
     }
     if (done.status == SCENE_OK) {
         done = open_skins(scene);
@@ -644,6 +665,34 @@ scene_state(entity_t root) {
     return record == NULL || row != SCENE_ROW_ROOT ? PENDING_NONE : record->state;
 }
 
+void
+scene_starve(scene_t* scene, scene_row_t entity, bool* starved, const char* doing) {
+    const char* name = scene->asset.names[entity].name;
+    *starved = true;
+    scene->starved_count++;
+    scene->active_renderers_stale = true;
+    (void)fprintf(stderr, "scene: no memory to %s %s; it is not drawn\n", doing, name);
+}
+
+void
+scene_unstarve(scene_t* scene, bool* starved) {
+    scene->starved_count -= *starved;
+    *starved = false;
+}
+
+/* The first entity starved now: a skin without its buffers or a renderer
+ * without its copies. */
+static const char*
+starved_name(const scene_t* scene) {
+    for (int i = 0; i < scene->renderer_count; i++) {
+        const scene_row_t e = scene->renderers[i].entity;
+        if (scene->renderers[i].starved || scene->skinned_renderers[e].starved) {
+            return scene->asset.names[e].name;
+        }
+    }
+    return scene->root->id;
+}
+
 bool
 scene_failure(entity_t root, scene_failure_t* why) {
     const scene_root_t* record = record_of(root);
@@ -652,7 +701,7 @@ scene_failure(entity_t root, scene_failure_t* why) {
     if (record == NULL || (record->state != PENDING_FAILED && !starved)) {
         return false;
     }
-    *why = record->failure;
+    *why = starved ? scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, starved_name(record->scene)) : record->failure;
     return true;
 }
 
@@ -721,6 +770,16 @@ scene_unload_all(void) {
     scene_draw_release();
 }
 
+const char*
+scene_held_id(void) {
+    for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
+        if (!handle_is_none(scene_roots[i].root)) {
+            return scene_roots[i].id;
+        }
+    }
+    return NULL;
+}
+
 /* The index of the entity's renderer, or -1 when it draws nothing. */
 int
 scene_renderer_index(const scene_t* scene, scene_row_t entity) {
@@ -746,6 +805,9 @@ scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene) {
     checkpoint_capture_at(saved, &scene->worlds, (size_t)scene->world_count * sizeof(*scene->worlds));
     checkpoint_capture_at(saved, &scene->light_transfer, sizeof(*scene->light_transfer));
     checkpoint_capture_at(saved, &scene->light_table, sizeof(*scene->light_table));
+    /* Each copy's level carries from frame to frame. Sized as allocated: a
+     * renderer given a mesh with fewer levels keeps its words. */
+    checkpoint_capture_at(saved, &scene->lod_bits, scene->lod_bit_words * sizeof(*scene->lod_bits));
     scene_animation_checkpoint_capture(saved, scene);
 }
 #endif

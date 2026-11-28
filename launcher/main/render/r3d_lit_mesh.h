@@ -30,8 +30,8 @@ typedef struct {
     bool double_sided;
 } r3d_lit_cluster_t;
 
-/* The tree lit_mesh.py writes: an octree, so a node has at most eight
- * children, at most its MAX_DEPTH levels below the root. */
+/* The tree lit_mesh.py writes: a node has at most eight children, and no
+ * leaf lies more than R3D_LIT_TREE_DEPTH_MAX edges below the root. */
 #define R3D_LIT_NODE_CHILDREN_MAX 8
 #define R3D_LIT_TREE_DEPTH_MAX    10
 /* What a depth-first walk of a tree within R3D_LIT_TREE_DEPTH_MAX holds
@@ -96,6 +96,7 @@ typedef struct {
      * (r3d_lit_mesh_find_levels()). */
     uint16_t lod_finest_root;
     uint16_t lod_coarse_first; /* the first coarse cluster, with lod_finest_root set */
+    uint16_t curve_count;      /* 0 when it has no LCRV sibling */
     /* Geomorph targets (render/lmor_format.h), or NULL: where each vertex
      * lands on the coarse surface of its cluster's parent group, as
      * delta << shift ticks; morph_landing, the coarse triangle and corner
@@ -104,8 +105,12 @@ typedef struct {
     const int8_t (*morph_delta)[3];              /* one per vertex */
     const struct r3d_lit_landing* morph_landing; /* one per vertex, or NULL */
     int lod_finest_triangles;                    /* the finest level's, with cluster_lod set */
+    /* Textures over some clusters (render/texture/r3d_texture.h), or NULL:
+     * every cluster draws its vertex colours alone. Lit by vertex colours,
+     * so set only on a mesh without face colours. */
+    const struct r3d_mesh_texturing* texturing;
+
     /* Its LCRV sibling's rows, their knots after them in the entry (r3d_lit_mesh_curves()); none: 0, NULL. */
-    uint16_t curve_count;
     const r3d_curve_t* curves;
 } r3d_lit_mesh_t;
 
@@ -148,6 +153,11 @@ asset_status_t r3d_lit_mesh_morph_from_asset(const asset_view_t* morph, r3d_lit_
 
 /* The same for the lit mesh entry named `id` in `pack`. */
 asset_status_t r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh);
+
+/* The mesh's sibling entry: its id with `suffix`, of `type`. One that is not
+ * `required` and is absent leaves `entry` empty. */
+asset_status_t r3d_lit_mesh_open_sibling(const asset_pack_t* pack, const char* id, const char* suffix, uint32_t type,
+                                         bool required, asset_view_t* entry);
 
 /* Colour ownership: docs/assets/formats/LCOL.md. */
 asset_status_t r3d_lit_mesh_open_colours(const asset_pack_t* pack, const char* mesh_id, uint16_t set,

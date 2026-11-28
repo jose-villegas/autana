@@ -4,7 +4,6 @@ USB serial number."""
 import argparse
 import collections
 import contextlib
-import errno
 import gzip
 from functools import partial
 import json
@@ -30,21 +29,23 @@ import lock_scope
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import autana_config  # noqa: E402
+from native_path import git_bash  # noqa: E402,F401  (callers and tests reach it as device.git_bash)
 import board_serial
-from console_protocol import FRAMED_ENDINGS, replies_to, require_development, reply_prefix
-from device_capture import (BOOTS_FROM_RESET, BOOTS_ON_RUNNING, BUILD_ID_BYTES_RE as BUILD_ID, BUILD_ID_REQUEST,
+from console_protocol import (ERR_SUFFIX, FRAMED_ENDINGS, TUNE_LIST, TUNE_OK, TUNE_REPLY_ENDS, TUNE_SET,
+                              parse_assignment, replies_to, reply_endings, reply_prefix,
+                              require_development, require_setup_line)
+from device_capture import (BOOTS_FROM_RESET, BOOTS_ON_RUNNING, BUILD_ID_BYTES_RE as BUILD_ID,
                             CAPTURE_COMPLETE, ERROR_LINE_RE, TEST_NAME, capture_ended_line, crash_signs,
                             suite_failure_signs, test_matches)
 
-from process_tree import (stop_process_tree, launch_process_tree, close_process_tree,
-                          install_console_interrupt_handler)
+from process_tree import run_process_tree, install_console_interrupt_handler
 SUITE_RESULT = re.compile(rb":\d+:.*:(PASS|FAIL)(?:\r?$|:)", re.MULTILINE)
 BOARD_ENV = autana_config.BOARD_ENV
 TOKEN_ENV = autana_config.TOKEN_ENV
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "launcher" / "tools" / "build"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "launcher" / "tools" / "device"))
 from espressif import espressif_tools_root, idf_path, idf_python  # noqa: E402  (path must be set up first)
-from build_paths import BUILD_LOCK  # noqa: E402
+import build_lock  # noqa: E402
 
 
 COMMAND_ENV = autana_config.COMMAND_ENV
@@ -74,11 +75,24 @@ def python_with_pyserial():
     return idf_python()
 
 
+# The oldest Python the engine's scripts parse; an older ESP-IDF Python cannot run them.
+PYTHON_MINIMUM_TEXT = (Path(__file__).resolve().parents[1] / "lib" / "python-min-version").read_text().strip()
+PYTHON_MINIMUM = tuple(map(int, PYTHON_MINIMUM_TEXT.split(".")))
+
+
+def python_version(python):
+    """(major, minor) of the interpreter at `python`."""
+    done = subprocess.run([python, "-c", "import sys; print(*sys.version_info[:2])"], capture_output=True,
+                          text=True, check=True, stdin=subprocess.DEVNULL)
+    return tuple(map(int, done.stdout.split()))
+
+
 def rerun_under_idf_python(argv, script=__file__):
     """The exit status of script (this file unless given) run again with argv
     under ESP-IDF's Python, or None when this interpreter can already reach the
     board. pyserial lives in that environment, not in whichever `python` a
-    caller found first, so no caller has to know which one to pick."""
+    caller found first, so no caller has to know which one to pick. An ESP-IDF
+    Python older than PYTHON_MINIMUM cannot parse these scripts: refused."""
     try:
         import serial  # noqa: F401
         return None
@@ -87,26 +101,18 @@ def rerun_under_idf_python(argv, script=__file__):
     python = idf_python()
     if os.path.normcase(os.path.abspath(python)) == os.path.normcase(os.path.abspath(sys.executable)):
         return None
-    return subprocess.call([python, str(Path(script).resolve()), *argv])
-
-
-def git_bash():
-    """From a native Windows shell, `bash` on PATH is WSL's launcher, which
-    hands the script path to Linux bash to unescape and cannot run ESP-IDF."""
-    if os.name != "nt":
-        return "bash"
-    candidates = []
-    git = shutil.which("git")
-    if git:
-        git_root = Path(git).resolve().parent.parent
-        candidates += [git_root / "bin" / "bash.exe", git_root / "usr" / "bin" / "bash.exe"]
-    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
-        if base:
-            candidates.append(Path(base) / "Git" / "bin" / "bash.exe")
-    for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate)
-    raise RuntimeError("Git Bash not found; install Git for Windows")
+    version = python_version(python)
+    if version < PYTHON_MINIMUM:
+        raise SystemExit(f"pyserial is not installed for {sys.executable}, and ESP-IDF's Python {python} is "
+                         f"{'.'.join(map(str, version))}, older than {PYTHON_MINIMUM_TEXT}: install pyserial "
+                         f"(scripts/gates/requirements.txt) for {sys.executable}")
+    child = subprocess.Popen([python, str(Path(script).resolve()), *argv])
+    try:
+        return child.wait()
+    except KeyboardInterrupt:
+        # The console's interrupt reached the child too: it unwinds, releasing
+        # its lock and saving its capture, where subprocess.call would kill it.
+        return child.wait()
 
 
 class NoBoard(RuntimeError):
@@ -256,6 +262,19 @@ def board_for_lock(store, named=None, remembered=False, auto_pick=False, token=N
 RESET_LEAVE_SECONDS = 2
 USB_POLL_SECONDS = 0.05
 PORT_REAPPEAR_SECONDS = 20
+# A reconnect slower than this share of its window is logged by phase (left the port list, listed again, opened),
+# so a window too short for a board, or a host holding the port, shows before it fails.
+RECONNECT_REPORT_SHARE = 0.25
+# The phases a reconnect passes through, in order; a slow or failed one is reported by phase.
+RECONNECT_PHASES = ("left", "listed", "opened")
+
+
+def reconnect_line(marks, ended, limit):
+    """`marks` are the start and each finished phase's end; a phase still open at `ended` is the one that failed."""
+    phases = [f"{name}={end - begin:.2f}" for name, begin, end in zip(RECONNECT_PHASES, marks, marks[1:])]
+    if len(marks) <= len(RECONNECT_PHASES):
+        phases.append(f"{RECONNECT_PHASES[len(marks) - 1]}={ended - marks[-1]:.2f} failed=1")
+    return f"reset_reconnect_seconds={ended - marks[0]:.2f} {' '.join(phases)} limit={limit:g}"
 
 
 def reconnect_after_reset(seconds=PORT_REAPPEAR_SECONDS, sleep=time.sleep, now=time.monotonic):
@@ -266,22 +285,32 @@ def reconnect_after_reset(seconds=PORT_REAPPEAR_SECONDS, sleep=time.sleep, now=t
     capture that follows loses as little of the boot as it can. Raises
     PortUnavailable at `seconds`."""
     board = ACTIVE_LOCK.held.board
-    deadline = now() + seconds
-    leave_by = min(now() + RESET_LEAVE_SECONDS, deadline)
+    marks = [now()]
+    deadline = marks[0] + seconds
+    leave_by = min(marks[0] + RESET_LEAVE_SECONDS, deadline)
 
     def listed():
         require_live_lock()
         return any(found.serial == board for found in plugged_boards())
 
-    while now() < leave_by and listed():
-        sleep(min(USB_POLL_SECONDS, max(0, leave_by - now())))
-    while not listed():
-        if now() >= deadline:
-            raise PortUnavailable(f"board {board} did not come back on USB within "
-                                  f"{seconds:g}s of its reset")
-        sleep(min(USB_POLL_SECONDS, max(0, deadline - now())))
-    return open_when_free(max(0, deadline - now()), reason="re-enumerating after reset",
-                          sleep=sleep, now=now)
+    try:
+        while now() < leave_by and listed():
+            sleep(min(USB_POLL_SECONDS, max(0, leave_by - now())))
+        marks.append(now())
+        while not listed():
+            if now() >= deadline:
+                raise PortUnavailable(f"board {board} did not come back on USB within "
+                                      f"{seconds:g}s of its reset")
+            sleep(min(USB_POLL_SECONDS, max(0, deadline - now())))
+        marks.append(now())
+        connection = open_when_free(max(0, deadline - now()), reason="re-enumerating after reset",
+                                    sleep=sleep, now=now)
+        marks.append(now())
+    finally:
+        ended = now()
+        if len(marks) <= len(RECONNECT_PHASES) or ended - marks[0] > RECONNECT_REPORT_SHARE * seconds:
+            print(reconnect_line(marks, ended, seconds), file=sys.stderr)
+    return connection
 
 
 FLUSH_POLL_SECONDS = 0.05
@@ -799,7 +828,7 @@ def capture(connection, output, max_seconds, idle_seconds, expected_build_id=Non
         while deadline is None or time.monotonic() < deadline:
             require_unlost()
             try:
-                chunk = connection.read(4096)
+                chunk = board_serial.read_ready(connection)
             except OSError:
                 require_live_lock()
                 # The USB serial port re-enumerates under the reader now and
@@ -1146,32 +1175,14 @@ def holding(store, board, args, held_lock, kind):
                                     error or nested.error, store.root, board=board)
 
 
-FLASH_POLL_SECONDS = 0.5
-
-
 def run_to_end(command, lost=None, timeout=None, **options):
     """Runs `command` to its end, stopping its whole process tree on any
     error, on Ctrl+C, or the moment `lost`, a held lock's event, None for a
     command that holds none, is set."""
-    deadline = None if timeout is None else time.monotonic() + timeout
-    process = launch_process_tree(command, **options)
-    try:
-        while True:
-            try:
-                code = process.wait(timeout=FLASH_POLL_SECONDS)
-                break
-            except subprocess.TimeoutExpired:
-                if lost is not None and lost.is_set():
-                    raise LockLost("device lock was lost during the command; the command was stopped")
-                if deadline is not None and time.monotonic() >= deadline:
-                    raise subprocess.TimeoutExpired(command, timeout)
-    except BaseException:
-        stop_process_tree(process)
-        raise
-    finally:
-        close_process_tree(process)
-    if code:
-        raise subprocess.CalledProcessError(code, command)
+    def still_held():
+        if lost.is_set():
+            raise LockLost("device lock was lost during the command; the command was stopped")
+    run_process_tree(command, timeout, watch=None if lost is None else still_held, **options).check_returncode()
 
 
 BUILD_SCRIPT = Path("launcher") / "tools" / "build" / "build.sh"
@@ -1179,7 +1190,6 @@ FLASH_SCRIPT = Path("scripts") / "device" / "flash_image.sh"
 VARIANT_FLAGS = {"release": [], "dev": ["--dev"], "diag": ["--diag"]}
 VARIANT_CONSOLE = {"release": False, "dev": True, "diag": True}
 BUILD_DIRS = {"release": "build", "dev": "build.dev", "diag": "build.diag"}
-BUILD_LOCK_POLL_SECONDS = 0.2
 FLASH_ARGS_FILE = re.compile(r"^0x[0-9a-fA-F]+\s+(\S+)\s*$")
 
 
@@ -1208,20 +1218,6 @@ def build_directory(worktree, variant):
     return Path(worktree) / "launcher" / BUILD_DIRS[variant]
 
 
-def try_lock_file(handle):
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return True
-    except OSError:
-        return False
-
-
 @contextlib.contextmanager
 def build_directory_lock(build_dir):
     """Lock one build directory through its snapshot; yield its prepared path,
@@ -1231,12 +1227,7 @@ def build_directory_lock(build_dir):
     if (build_dir.parent / "tools/build/build_paths.py").is_file():
         from build_paths import prepare
         build_dir = prepared = prepare(build_dir.parent, build_dir.name)
-    build_dir.mkdir(parents=True, exist_ok=True)
-    with open(build_dir / BUILD_LOCK, "a+b") as handle:
-        if not try_lock_file(handle):
-            print("waiting for another build in " + str(build_dir), file=sys.stderr)
-            while not try_lock_file(handle):
-                time.sleep(BUILD_LOCK_POLL_SECONDS)
+    with build_lock.hold(build_dir):
         yield prepared
 
 
@@ -1271,7 +1262,7 @@ def on_windows():
 def script_environment(environment=None):
     """Git Bash on Windows needs MSYSTEM; elsewhere it would send idf.sh
     looking for cmd."""
-    environment = dict(environment or os.environ)
+    environment = dict(os.environ if environment is None else environment)
     if on_windows():
         environment.setdefault("MSYSTEM", "MINGW64")
     return environment
@@ -1798,7 +1789,6 @@ def decode_coredump(core, elf=None):
 
 
 EXCHANGE_MAX_SECONDS = 600.0
-EXCHANGE_READ_BYTES = 4096
 
 
 def exchange(connection, line, reply, until, seconds):
@@ -1816,7 +1806,7 @@ def exchange(connection, line, reply, until, seconds):
     deadline = min(started + seconds, overall_deadline)
     while time.monotonic() < deadline:
         require_unlost()
-        chunk = connection.read(EXCHANGE_READ_BYTES)
+        chunk = board_serial.read_ready(connection)
         if not chunk:
             continue
         pending.extend(chunk)
@@ -1836,7 +1826,6 @@ def exchange(connection, line, reply, until, seconds):
     return found, False, bool(found or partial)
 
 
-TUNE_REPLY_ENDS = ("TUNE_OK", "TUNE_ERR", "TUNE_END")
 EXCHANGE_SECONDS = 3.0
 EXCHANGE_ATTEMPTS = 3
 
@@ -1868,13 +1857,18 @@ def apply_tunables(connection, settings):
     those values whoever held the board before it; refused unless the board
     echoes each value back."""
     for setting in settings:
-        name, _, value = setting.partition("=")
-        _, found, complete = exchange_retrying(
-            connection, [(f"SET {name} {value}", "TUNE", TUNE_REPLY_ENDS)])
-        if not complete or not found or not found[-1].startswith("TUNE_OK " + name + "="):
-            raise TuneRefused(f"SET {name} {value}: {found[-1] if found else 'no reply'}")
-        if found[-1].split("=", 1)[1] != str(int(value, 0)):
-            raise TuneRefused(f"SET {name} {value}: board holds {found[-1]}")
+        name, value = parse_assignment(setting)
+        line = f"{TUNE_SET} {setting.replace('=', ' ', 1)}"
+        _, found, complete = exchange_retrying(connection, [(line, TUNE_LIST, TUNE_REPLY_ENDS)])
+        if not complete or not found or not found[-1].startswith(f"{TUNE_OK} {name}="):
+            raise TuneRefused(f"{line}: {found[-1] if found else 'no reply'}")
+        echo = found[-1].split("=", 1)[1]
+        try:
+            mismatch = int(echo) != value
+        except ValueError as error:
+            raise TuneRefused(f"{line}: invalid echo {found[-1]}") from error
+        if mismatch:
+            raise TuneRefused(f"{line}: board holds {found[-1]}")
         print(found[-1], flush=True)
 
 
@@ -1913,7 +1907,7 @@ def send(args, store, board):
             found, complete, cut_off = exchange(connection, args.line, args.reply, args.until, args.seconds)
             if complete:
                 print("\n".join(found))
-                if found[-1].startswith(args.reply + "_ERR"):
+                if found[-1].startswith(args.reply + ERR_SUFFIX):
                     held.error = found[-1]
                     return 1
                 return 0
@@ -1927,7 +1921,6 @@ def send(args, store, board):
                        " s - is a development build running?")
 
 
-STREAM_READ_BYTES = 4096
 # How often a stream waiting on its next line looks for a lost lock or a
 # reader that failed, so neither leaves it holding the board.
 STREAM_CHECK_SECONDS = 0.25
@@ -1940,7 +1933,7 @@ def echo_board(connection, stop, out, failed):
     pending = bytearray()
     try:
         while not stop.is_set():
-            pending.extend(connection.read(STREAM_READ_BYTES))
+            pending.extend(board_serial.read_ready(connection))
             end = pending.rfind(b"\n") + 1
             if end:
                 out.write(bytes(pending[:end]).decode("utf-8", errors="replace"))
@@ -1960,43 +1953,192 @@ def feed_lines(lines, inbox):
     inbox.put(None)
 
 
+def steer(read, lines, opening=(), closing=None, done=None, interrupt_ends=False):
+    """Console lines from `lines` to the board as each arrives, under the caller's lock
+    and one open port, while `read(connection, stop, failed)` takes what the
+    board writes on its own thread. `opening` lines go first; `closing(connection,
+    failed)` runs after `lines` end, before the port closes; a set `done` ends
+    the lines early, and so does Ctrl+C with `interrupt_ends`. A lost lock or a failed read ends it with an error, even
+    while `lines` is quiet."""
+    with open_when_free() as connection:
+        stop = threading.Event()
+        failed = []
+        reader = threading.Thread(target=read, args=(connection, stop, failed), daemon=True)
+        reader.start()
+        # The lines are read on their own thread, so a quiet stdin never stops the checks below.
+        inbox = queue.Queue()
+        threading.Thread(target=feed_lines, args=(lines, inbox), daemon=True).start()
+        try:
+            for line in opening:
+                connection.write(line.encode("ascii") + b"\n")
+            while done is None or not done.is_set():
+                if failed:
+                    raise RuntimeError(f"reading the board failed: {failed[0]}") from failed[0]
+                require_unlost()
+                try:
+                    line = inbox.get(timeout=STREAM_CHECK_SECONDS)
+                except queue.Empty:
+                    continue
+                except KeyboardInterrupt:
+                    if not interrupt_ends:
+                        raise
+                    break
+                if line is None:
+                    break
+                try:
+                    data = (line.rstrip("\r\n") + "\n").encode("ascii")
+                except UnicodeEncodeError as error:
+                    raise RuntimeError(f"console lines are ASCII: {line.rstrip()!r}") from error
+                connection.write(data)
+            if closing is not None:
+                closing(connection, failed)
+        finally:
+            stop.set()
+            reader.join()
+
+
 def stream(args, store, board, lines=None, out=None):
     """Console lines from stdin to the board as each arrives, and every line
     the board writes to stdout, under one lock and one open port until stdin
     ends: for a desktop tool steering the board live, where a `send` per line
-    (a process, a lock and an open each) is far too slow. A lost lock or a
-    failed read ends it with an error, even while stdin is quiet."""
+    (a process, a lock and an open each) is far too slow."""
     lines = sys.stdin if lines is None else lines
     out = sys.stdout if out is None else out
     with HeldLock(store, board, args.owner, "stream", args.wait):
-        with open_when_free() as connection:
-            stop = threading.Event()
-            failed = []
-            reader = threading.Thread(target=echo_board, args=(connection, stop, out, failed), daemon=True)
-            reader.start()
-            # stdin is read on its own thread, so a quiet stdin never stops the checks below.
-            inbox = queue.Queue()
-            threading.Thread(target=feed_lines, args=(lines, inbox), daemon=True).start()
-            try:
-                while True:
-                    if failed:
-                        raise RuntimeError(f"reading the board failed: {failed[0]}") from failed[0]
-                    require_unlost()
-                    try:
-                        line = inbox.get(timeout=STREAM_CHECK_SECONDS)
-                    except queue.Empty:
-                        continue
-                    if line is None:
-                        break
-                    try:
-                        data = (line.rstrip("\r\n") + "\n").encode("ascii")
-                    except UnicodeEncodeError as error:
-                        raise RuntimeError(f"console lines are ASCII: {line.rstrip()!r}") from error
-                    connection.write(data)
-            finally:
-                stop.set()
-                reader.join()
+        steer(lambda connection, stop, failed: echo_board(connection, stop, out, failed), lines)
     return 0
+
+
+# How long a capture STOP may take to drain the board and answer.
+RECORD_END_SECONDS = 30
+VIDEO_RX_BUFFER_BYTES = 256 * 1024
+
+
+def record_frames(args, store, board, lines=None, out=None, log=None):
+    """FRAMEREC START, then the record stream the board's FRAMEREC_BIN packets
+    carry (launcher/tools/device/framerec.py) to `out` (args.out, else
+    stdout) and its other lines to `log` (stderr), as stream() steers it:
+    console lines from stdin go to the board as they arrive (FREEZE, STEP,
+    RESUME). When stdin ends, or after args.seconds, FRAMEREC STOP and the
+    board's FRAMEREC_END. Exits 1 when the board refused or a packet arrived
+    damaged."""
+    import framerec
+
+    with contextlib.ExitStack() as files:
+        sink = files.enter_context(open(args.out, "wb")) if args.out else (out or sys.stdout.buffer)
+
+        def consume(data):
+            sink.write(data)
+            sink.flush()
+
+        answer = capture_stream(args, store, board, framerec.TAG, consume, lines, log)
+    return int(answer.startswith(f"{framerec.TAG}_REFUSED"))
+
+
+def capture_stream(args, store, board, tag, on_data, lines=None, log=None, opening=None, packet_tag=None,
+                   on_packet_error=None, error_prefix=None, rx_bytes=None):
+    """Steer a console capture, forwarding stdin and draining through its END reply."""
+    log = sys.stderr if log is None else log
+    timed = args.seconds is not None
+    if lines is None:
+        lines = [] if timed else sys.stdin
+    if timed:
+        lines = until_seconds(lines, args.seconds)
+    import console_packets
+    packets = console_packets.Packets(packet_tag or tag, recovery_end=f"{tag}_END " if on_packet_error else None)
+    ended = threading.Event()
+    done = threading.Event()
+    answer = []
+    began = threading.Event()
+    consumer_failed = []
+
+    refusals = (f"{tag}_REFUSED",) if error_prefix is None else (f"{tag}_REFUSED", error_prefix)
+
+    def consume(handler, data):
+        if not consumer_failed:
+            try:
+                handler(data)
+            except Exception as error:
+                consumer_failed.append(error)
+                done.set()
+
+    def deliver(events):
+        for kind, data in events:
+            if kind == "data":
+                consume(on_data, data)
+                continue
+            text = data.decode("utf-8", errors="replace")
+            print(text, file=log, flush=True)
+            if text.startswith(f"{tag}_BEGIN"):
+                began.set()
+            # A refusal ends the record only as START's answer: after BEGIN it answers a typed line.
+            if text.startswith(f"{tag}_END") or (text.startswith(refusals) and not began.is_set()):
+                answer.append(text)
+                ended.set()
+                done.set()
+
+    def read(connection, stop, failed):
+        try:
+            if rx_bytes is not None and hasattr(connection, "set_buffer_size"):
+                connection.set_buffer_size(rx_size=rx_bytes)
+            while not stop.is_set() and not ended.is_set():
+                chunk = board_serial.read_ready(connection)
+                while True:
+                    try:
+                        deliver(packets.feed(chunk))
+                        break
+                    except console_packets.PacketError as error:
+                        deliver(error.events)
+                        if on_packet_error is None:
+                            raise
+                        consume(on_packet_error, getattr(error, "packet", None))
+                        chunk = b""
+        except Exception as error:  # noqa: BLE001  (any read failure ends the record, raised by its owner)
+            failed.append(error)
+            ended.set()
+            done.set()
+
+    def closing(connection, failed):
+        if not answer:
+            connection.write(f"{tag} STOP\n".encode("ascii"))
+        deadline = time.monotonic() + RECORD_END_SECONDS
+        while not ended.wait(STREAM_CHECK_SECONDS):
+            require_unlost()
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"no {tag}_END within {RECORD_END_SECONDS} s of {tag} STOP")
+        if failed:
+            raise RuntimeError(f"reading the board failed: {failed[0]}") from failed[0]
+        if consumer_failed:
+            raise consumer_failed[0]
+
+    with HeldLock(store, board, args.owner, tag.lower(), args.wait):
+        steer(read, lines, opening=[opening or f"{tag} START"], closing=closing, done=done, interrupt_ends=True)
+    return answer[0] if answer else ""
+
+
+def video(args, store, board, lines=None, log=None):
+    """Record the panel stream with the same stdin and port lifecycle as record."""
+    import panel_video
+    from build.c_header import read_defines
+
+    default, maximum = read_defines(panel_video.HEADER, "PANELCAP_FPS_", ("DEFAULT", "MAX"))
+    fps = default if args.fps is None else args.fps
+    if not 1 <= fps <= maximum:
+        raise RuntimeError(f"--fps must be between 1 and {maximum}")
+    with panel_video.Recording(args.out, log=log) as recording:
+        answer = capture_stream(args, store, board, "PANELCAP", recording.stage, lines, log,
+                                opening=f"PANELCAP START {fps}", packet_tag=panel_video.PACKET_TAG,
+                                on_packet_error=partial(recording.stage, damaged=True),
+                                error_prefix=panel_video.ERROR_PREFIX, rx_bytes=VIDEO_RX_BUFFER_BYTES)
+        recording.finish(answer)
+    return int(not answer.startswith("PANELCAP_END"))
+
+
+def until_seconds(lines, seconds):
+    """`lines`, then nothing more once `seconds` have passed since the first was asked for."""
+    deadline = time.monotonic() + seconds
+    yield from lines
+    time.sleep(max(0.0, deadline - time.monotonic()))
 
 
 def screenshot(args, store, board):
@@ -2200,18 +2342,18 @@ def wait_for_human_release(store, board, reservation_id, seconds):
             if human is None:
                 expired = status.get("expired_human")
                 print("human reservation expired" if expired and expired.get("id") == reservation_id
-                      else "human reservation released")
+                      else "human reservation released", file=sys.stderr)
                 return 0
             if human.get("id") != reservation_id:
-                print("human reservation replaced")
+                print("human reservation replaced", file=sys.stderr)
                 return device_lock.EXIT_BUSY
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                print("human reservation wait timed out; the reservation stands")
+                print("human reservation wait timed out; the reservation stands", file=sys.stderr)
                 return device_lock.EXIT_BUSY
             time.sleep(min(1.0, remaining))
     except KeyboardInterrupt:
-        print("human reservation wait interrupted")
+        print("human reservation wait interrupted", file=sys.stderr)
         return EXIT_INTERRUPTED
 
 
@@ -2266,6 +2408,12 @@ def print_statuses(entries, now):
         print(board_heading(entry))
         for line in device_lock.status_lines(entry, now):
             print("  " + line)
+
+
+# The verbs that only read or write the lock store and list the ports, take
+# no lock tied to a pid and start nothing: autana runs these in its own
+# process when it has pyserial, rather than starting this file.
+IN_PROCESS_VERBS = frozenset({"status", "devices", "release", "wait-free"})
 
 
 def main(argv=None):
@@ -2338,7 +2486,7 @@ def main(argv=None):
     suite.add_argument("--idle-seconds", type=float, default=300)
     suite.add_argument("--expect-build-id")
     suite.add_argument("--verbose", action="store_true")
-    suite.add_argument("--send", dest="console_send", action="append", metavar="LINE",
+    suite.add_argument("--send", dest="console_send", action="append", type=require_setup_line, metavar="LINE",
                        help="send before every capture; repeatable, sequence should be idempotent")
     suite.add_argument("--set", dest="tune_set", action="append", metavar="NAME=VALUE",
                        help="SET a tunable under the capture's lock first; repeatable")
@@ -2381,11 +2529,11 @@ def main(argv=None):
     send_parser = subparsers.add_parser(
         "send", help="write one console line and print the device's replies to it")
     send_parser.add_argument("line")
-    send_parser.add_argument("--reply", default="TUNE",
-                             help="what a reply line contains (default: TUNE)")
+    send_parser.add_argument("--reply", default=TUNE_LIST,
+                             help=f"what a reply line contains (default: {TUNE_LIST})")
     send_parser.add_argument("--until", action="append",
                              help="a reply prefix that ends the answer; repeatable "
-                                  "(default: TUNE_OK, TUNE_ERR, TUNE_END)")
+                                  f"(default: {', '.join(TUNE_REPLY_ENDS)})")
     send_parser.add_argument("--seconds", type=float, default=EXCHANGE_SECONDS,
                              help=f"reply idle limit in seconds (overall cap: {EXCHANGE_MAX_SECONDS:g} s)")
     send_parser.add_argument("--optional", action="store_true",
@@ -2394,6 +2542,16 @@ def main(argv=None):
     subparsers.add_parser(
         "stream", help="write console lines from stdin as they come and print every line the "
                        "board writes, under one lock until stdin ends")
+    record_parser = subparsers.add_parser(
+        "record", help="FRAMEREC START, the frame record stream to stdout or --out, console lines from stdin "
+                       "to the board, and FRAMEREC STOP when stdin ends or after --seconds")
+    record_parser.add_argument("--out", help="write the stream here instead of stdout")
+    record_parser.add_argument("--seconds", type=float,
+                               help="stop after this long; stdin is then not read")
+    video_parser = subparsers.add_parser("video", help="record panel windows to H.264 MP4")
+    video_parser.add_argument("-o", "--out", required=True)
+    video_parser.add_argument("--fps", type=int, metavar="N")
+    video_parser.add_argument("--seconds", type=float)
     screenshot_parser = subparsers.add_parser(
         "screenshot", help="capture what the panel shows right now, as a .png plus a .json state snapshot")
     screenshot_parser.add_argument("--out",
@@ -2430,9 +2588,10 @@ def main(argv=None):
     batch_parser.add_argument("--layout-seed", type=int, default=0,
                               help="pad the layout by this seed; needs --perf-scope and --flash, the default")
     batch_parser.add_argument("--max-seconds", type=float, default=1800)
-    batch_parser.add_argument("--send", dest="console_send", action="append", metavar="LINE",
+    batch_parser.add_argument("--send", dest="console_send", action="append", type=require_setup_line, metavar="LINE",
                               help="send before every capture; repeatable, sequence should be idempotent")
-    batch_parser.add_argument("--set", dest="tune_set", action="append", metavar="NAME=VALUE",
+    batch_parser.add_argument("--set", dest="tune_set", action="append",
+                              metavar="NAME=VALUE",
                               help="SET a tunable under each capture's lock first; repeatable")
     batch_parser.add_argument("--test", dest="test_filter", action="append", metavar="PATTERN",
                               help="run only the tests whose name contains PATTERN; repeat or "
@@ -2448,6 +2607,11 @@ def main(argv=None):
     report_parser.add_argument("capture", help="an existing capture file (.log or .log.gz)")
     report_parser.add_argument("--index", help="override index.jsonl (default: records/device)")
     args = parser.parse_args(argv)
+    for setting in getattr(args, "tune_set", None) or []:
+        try:
+            parse_assignment(setting)
+        except ValueError as error:
+            parser.error(f"argument --set: {error}")
     args.purpose = command_label(args.command)
     os.environ[autana_config.WAIT_ENV] = str(args.wait)
 
@@ -2544,6 +2708,12 @@ def main(argv=None):
                 time.sleep(device_lock.WAIT_POLL_SECONDS if deadline is None else
                            min(device_lock.WAIT_POLL_SECONDS, max(0, deadline - time.monotonic())))
         if args.command == "release":
+            held = store.live_lock(board, args.token)
+            if held and held.get("kind") == "human":
+                # Its own end, so the human-cleared event fires.
+                print("this token is a person's reservation: end it with `autana lock take-back`", file=sys.stderr)
+                result = 1
+                return result
             result = 0 if store.release(board, args.token) else 1
             return result
         if args.command == "check-token":
@@ -2555,10 +2725,13 @@ def main(argv=None):
                                                           wait=args.wait, on_wait=lambda ticket: wait_notice(store, board, notice_state, ticket))
             if reservation_id is None:
                 raise LockBusy("device lock was not acquired: " + device_lock.busy_text(store.status(board), store.resource_now(board)))
+            # As `take` does: the token on stdout, so the person's own
+            # commands can run inside the reservation with --lock-token.
+            print(reservation_id)
             if args.until_back is None:
                 lasts = device_lock.duration_text(device_lock.HUMAN_RESERVATION_SECONDS)
                 print(f"human reservation {'renewed' if renewed else 'recorded'}; it expires "
-                      f"in {lasts} unless renewed with `autana lock hand`")
+                      f"in {lasts} unless renewed with `autana lock hand`", file=sys.stderr)
                 result = 0
                 return result
             result = wait_for_human_release(store, board, reservation_id, args.until_back)
@@ -2597,14 +2770,14 @@ def main(argv=None):
                     connection.close()
         elif args.command == "send":
             if not args.until:
-                args.until = [args.reply + "_OK", args.reply + "_ERR", args.reply + "_END"]
+                args.until = reply_endings(args.reply)
             result = send(args, store, board)
             return result
         else:
             # Looked up per call, so a test's patch of one of them is the one run.
             board_commands = {"run-suite": run_suite, "selftest": selftest, "coredump": coredump,
                               "reset": reset_device, "batch": batch, "screenshot": screenshot, "mic-record": mic_record,
-                              "stream": stream}
+                              "stream": stream, "record": record_frames, "video": video}
             result = board_commands.get(args.command, listen)(args, store, board)
             return result
         result = 0

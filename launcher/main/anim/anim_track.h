@@ -13,9 +13,10 @@
 
 #include <stdint.h>
 
-#define ANIM_WIDTH_MAX 4
+#define ANIM_WIDTH_MAX    4
+#define ANIM_VALUE_WIDTHS {1, 2, 3, 4, 3}
 
-/* The entry's type byte; tracks_asset.py mirrors this order. */
+/* The TRCK type byte indexes ANIM_VALUE_WIDTHS. */
 typedef enum {
     ANIM_VALUE_FLOAT,
     ANIM_VALUE_VEC2,
@@ -60,6 +61,7 @@ typedef struct {
  * in step. */
 typedef struct {
     uint32_t duration_ms; /* the last key of any track */
+    uint16_t ground_mm_s; /* how fast a skeleton clip's planted foot slides back under it at playback 1; 0 for none */
 } anim_clip_t;
 
 /* Writes `width` floats. Before the first key and after the last, the end

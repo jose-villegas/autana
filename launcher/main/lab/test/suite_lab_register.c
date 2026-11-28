@@ -2,7 +2,10 @@
  * Portable suite: what LAB_REGISTER() and LAB_APP_CALLBACKS() give an app.
  * Each app_t callback reaches its own lab step, so a scene sees enter, frame,
  * update and exit in the slot it was called through, and the console word
- * comes back in capitals as the reply tag.
+ * comes back in capitals as the reply tag. A path with its own seek
+ * (lab_path_t.seek) gives the lab its length, takes a seek wrapped to it, and
+ * gets "pose <ms>" and "pose play" instead of an animator. The BOOT menu
+ * hands the lab's settings rows the scene showing.
  */
 
 #include "suites.h"
@@ -14,6 +17,8 @@
 
 #define FRAME_DT_MS  16
 #define UPDATE_DT_MS 33
+#define PATH_MS      18000U
+#define LATER_MS     5000U
 
 typedef struct {
     int enters;
@@ -22,6 +27,11 @@ typedef struct {
     int exits;
     uint32_t frame_dt_ms;
     uint32_t update_dt_ms;
+    int seeks;
+    uint32_t seek_ms;
+    int plays;
+    int settings;
+    const lab_scene_t* settings_showing;
 } calls_t;
 
 static calls_t calls;
@@ -49,16 +59,43 @@ probe_exit(void) {
     calls.exits++;
 }
 
+static bool
+probe_seek(uint32_t t_ms) {
+    calls.seeks++;
+    calls.seek_ms = t_ms;
+    return true;
+}
+
+static void
+probe_play(void) {
+    calls.plays++;
+}
+
+static lab_path_t
+probe_path(void) {
+    return (lab_path_t){
+        .scene = ENTITY_NONE, .entity = ENTITY_NONE, .seek = probe_seek, .play = probe_play, .duration_ms = PATH_MS};
+}
+
 static const lab_scene_t probe_scene = {
     .key = "probe",
+    .family = "Probe",
     .name = "Probe",
     .enter = probe_enter,
     .frame = probe_frame,
     .update = probe_update,
     .exit = probe_exit,
+    .path = probe_path,
 };
 
 static const lab_scene_t* const probe_scenes[] = {&probe_scene};
+
+static void
+probe_settings(const lab_scene_t* showing, int width) {
+    (void)width;
+    calls.settings++;
+    calls.settings_showing = showing;
+}
 
 LAB_VIEW(probe_view, "lab_register_probe");
 static lab_t probe_lab = {
@@ -66,6 +103,7 @@ static lab_t probe_lab = {
     .console_word = "probe",
     .scenes = probe_scenes,
     .scene_count = 1,
+    .hooks = {.settings = probe_settings},
 };
 LAB_REGISTER(probe_lab);
 static const app_t probe_app = {.name = "Probe Lab", LAB_APP_CALLBACKS(probe_lab)};
@@ -101,10 +139,63 @@ test_registration_sets_the_reply_tag(void) {
     TEST_ASSERT_EQUAL_STRING("PROBE", lab_reply_tag(&probe_lab));
 }
 
+static void
+test_a_seek_path_has_its_own_length(void) {
+    TEST_ASSERT_EQUAL_UINT32(PATH_MS, lab_path_duration_ms(&probe_lab));
+}
+
+static void
+test_a_seek_wraps_to_the_path_and_reaches_the_scene(void) {
+    calls = (calls_t){0};
+    TEST_ASSERT_TRUE(lab_seek_path(&probe_lab, PATH_MS + LATER_MS));
+    TEST_ASSERT_EQUAL_INT(1, calls.seeks);
+    TEST_ASSERT_EQUAL_UINT32(LATER_MS, calls.seek_ms);
+}
+
+static void
+test_pose_and_play_reach_the_scene(void) {
+    calls = (calls_t){0};
+    TEST_ASSERT_TRUE(lab_console(&probe_lab, "pose 5000"));
+    TEST_ASSERT_EQUAL_INT(1, calls.seeks);
+    TEST_ASSERT_EQUAL_UINT32(LATER_MS, calls.seek_ms);
+    TEST_ASSERT_TRUE(lab_console(&probe_lab, "pose play"));
+    TEST_ASSERT_EQUAL_INT(1, calls.plays);
+}
+
+/* A key finds its scene's index; a key no scene has finds none. */
+static void
+test_a_scene_key_finds_its_index_and_an_unknown_one_none(void) {
+    TEST_ASSERT_EQUAL_INT(0, lab_scene_index(&probe_lab, "probe"));
+    TEST_ASSERT_EQUAL_INT(-1, lab_scene_index(&probe_lab, "no-such-scene"));
+}
+
+/* The open menu draws the lab's settings rows for the scene showing; a
+ * closed one draws none. */
+static void
+test_menu_hands_settings_the_showing_scene(void) {
+    const input_t idle = {0};
+    const input_t boot = {.boot = {.pressed = true}};
+    probe_app.enter();
+    calls = (calls_t){0};
+    probe_app.frame(FRAME_DT_MS, &idle);
+    TEST_ASSERT_EQUAL_INT(0, calls.settings);
+    probe_app.frame(FRAME_DT_MS, &boot);
+    TEST_ASSERT_EQUAL_INT(1, calls.settings);
+    TEST_ASSERT_EQUAL_PTR(&probe_scene, calls.settings_showing);
+    probe_app.frame(FRAME_DT_MS, &boot);
+    TEST_ASSERT_EQUAL_INT(1, calls.settings);
+    probe_app.exit();
+}
+
 void
 run_lab_register_suite(void) {
     RUN_TEST(test_registration_sets_the_reply_tag);
     RUN_TEST(test_each_callback_reaches_its_own_step);
+    RUN_TEST(test_a_seek_path_has_its_own_length);
+    RUN_TEST(test_a_seek_wraps_to_the_path_and_reaches_the_scene);
+    RUN_TEST(test_pose_and_play_reach_the_scene);
+    RUN_TEST(test_a_scene_key_finds_its_index_and_an_unknown_one_none);
+    RUN_TEST(test_menu_hands_settings_the_showing_scene);
 }
 
 SUITE_REGISTER(run_lab_register_suite);

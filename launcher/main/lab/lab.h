@@ -44,8 +44,8 @@ typedef struct {
     /* Suites only: just before a test frame renders, so a setting a test
      * changed reaches that frame (lab_test.h). */
     void (*test_render)(void);
-    /* The lab's own menu rows, under the scene's. */
-    lab_controls_fn settings;
+    /* The lab's own menu rows, under the scene's, for the scene showing. */
+    lab_settings_fn settings;
 } lab_hooks_t;
 
 /* The lab's running state: its own, never set by the app. */
@@ -72,8 +72,8 @@ typedef struct {
     const lab_scene_t* const* scenes;
     int scene_count;
     lab_hooks_t hooks;
-    /* The scene lab_enter() shows; NULL or unknown is scenes[0]. A switch
-     * writes it, so a later entry shows the same scene. */
+    /* The scene lab_enter() shows, NULL for scenes[0]; a key no scene has
+     * asserts. A switch writes it, so a later entry shows the same scene. */
     const char* start_key;
     /* The camera a scene activates on entry; NULL is its first. */
     const char* start_camera;
@@ -109,6 +109,9 @@ void lab_exit(lab_t* lab);
 
 const lab_scene_t* lab_current(const lab_t* lab);
 
+/* The index of the scene whose key is `key`, -1 when no scene has it. */
+int lab_scene_index(const lab_t* lab, const char* key);
+
 /* Whether the BOOT menu shows in place of the scene. */
 bool lab_menu_open(const lab_t* lab);
 
@@ -118,17 +121,20 @@ const char* lab_reply_tag(const lab_t* lab);
 
 /* "scenes" lists each scene's key and name and which one shows; "scene <key>"
  * switches to that exact key at the next frame. "pose <ms>" holds the showing
- * scene's path there (lab_seek_path(), then paused), so a view can be
- * compared at one pose; "pose play" lets it move again. Replies are
+ * scene's path there (lab_seek_path()), so a view can be compared at one
+ * pose; "pose play" lets it move again (lab_play_path()). Replies are
  * "<TAG> ..." lines then "<TAG>_END", or "<TAG>_ERR <why>". Other words go to
  * hooks.console, then to the showing scene's console. */
 bool lab_console(lab_t* lab, const char* args);
 
-/* The showing scene's path clip, as its `path` hook names it: its length in
- * ms, 0 when the scene has none, has not loaded or lacks that clip. */
+/* The showing scene's path length in ms: its own duration_ms when the path
+ * seeks itself, else its clip's as its `path` hook names it; 0 when the scene
+ * has none, has not loaded or lacks that clip. */
 uint32_t lab_path_duration_ms(const lab_t* lab);
 
-/* Places the showing scene's path at `t_ms`, wrapped to its length, cutting to
- * its clip first; a frame at dt 0 then draws that pose. False when the scene
- * has no path. */
+/* Places the showing scene's path at `t_ms`, wrapped to its length, and holds
+ * it there: through the path's own seek, or else cutting to its clip and
+ * pausing it. False when the scene has no path. */
 bool lab_seek_path(const lab_t* lab, uint32_t t_ms);
+/* Lets a held path move again. */
+void lab_play_path(const lab_t* lab);

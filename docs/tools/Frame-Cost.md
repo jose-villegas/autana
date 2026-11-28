@@ -44,13 +44,17 @@ report flags a further one with ` +N dropped`, and a charge from any task but
 the frame loop's own with ` +N foreign`. On a host and in release the
 brackets compile to nothing.
 
-The raster brackets are `r3d.census`, `r3d.cull`, `r3d.transform`,
+The animation step brackets are `anim.pose` (clips and poses),
+`anim.light` (normal palettes and world lights), `anim.skin` and
+`anim.refit` (skinned bounds).
+
+The raster brackets are `r3d.cull`, `r3d.transform`,
 `r3d.draw`, `r3d.show` and `r3d.upscale`. Clip and span fill are inside
-`r3d.draw`. Laps split the cull, under `r3d.cull` or `r3d.census`:
+`r3d.draw`. Laps split the cull, under `r3d.cull`:
 
 | Lap | What it times |
 |---|---|
-| `split` | the frame core alone: expanding batches into their kept copies and setting up the cull, then joining both cores' counts |
+| `split` | the frame core alone: expanding batches into their kept copies, setting up the cull and handing the other core its share, then joining both cores' counts |
 | `pick` | each instance's level pick |
 | `walk` | each instance's world-box test, lens and cluster cull |
 | `wait` | the frame core waiting for the other core's share |
@@ -74,14 +78,26 @@ FRAME_LAP_SINCE("r3d.draw.wait"); /* charge everything since the last boundary *
 
 Starting a lap closes the one running on that core, so laps tile the time
 between a core's first and last lap. A lap named `<bracket>.<phase>` splits
-that bracket. Laps compile only into a lapped perf-scope image
-(`autana flash diag --perf-scope --frame-laps`); elsewhere they are nothing. There the
+that bracket. A fork across the cores leaves the split lap running: the
+hand-off is the split's, and the caller's share opens its own first lap.
+Laps compile only into a lapped perf-scope image (`autana flash diag
+--perf-scope --frame-laps`); elsewhere they are nothing. There the
 shell prints them under the time line: one lap's own cost, measured on the
 board once, then per core each lap's ms and starts per frame (the numbers
 below show the line's shape and are not measurements):
 
 ```
 ms/frame laps: lap 90 ns | cpu0 r3d.draw.set_up 15.000/9000 r3d.draw.fill 24.700/8000 | cpu1 r3d.draw.set_up 15.500/9100
+```
+
+A frame-profile take (`frame_profile_play()`) forgets the laps after its
+warm-up frame, and `frame_profile_log_laps()` logs its sampled frames' laps
+once after the take, the same line behind its row and before its quarter.
+`frame_cost.py`'s `frame_laps_takes()` averages those per row and quarter,
+apart from the shell's windows:
+
+```
+frame_laps: capybara-close ms/frame laps: lap 90 ns | cpu0 r3d.draw.fill 24.700/8000 quarter=landscape
 ```
 
 A lap around a vertex or a triangle is not free next to the work it times.

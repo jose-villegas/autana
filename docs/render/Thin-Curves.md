@@ -35,11 +35,11 @@ stays in the mesh, and so does the material that
 | Coverage | Subpixel ribbons fade by true width / drawn width, depth-tested, mixing over what is behind; they write depth only over empty depth, mixed with the clear colour, so upscaling shows them. Solid ribbons write depth |
 
 The minimum width and coverage fade follow Persson's wire antialiasing
-[[121]](../Citations.md#persson-2012). Curve positions and radii share the
+[[150]](../Citations.md#persson-2012). Curve positions and radii share the
 mesh's position units and placed lens. Where the draw sits in the frame is in
 [Mesh-Rendering.md](Mesh-Rendering.md#one-frame).
 
 The figures are made by
-[`thin_figures.py`](../../launcher/tools/r3d/thin/thin_figures.py): the
+[`thin_figures.py`](../../launcher/tools/r3d/curves/thin_figures.py): the
 pictures by the curve draw itself through a probe, the scene's colours by the
 detector.

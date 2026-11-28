@@ -7,7 +7,7 @@
 #
 #   ./launcher/tools/r3d/framegen/framegen_docs.sh [-j JOBS] [--out IMAGES TABLES]
 #
-# The board's tables and the pricing figure come from the render lab's
+# The board's tables come from the render lab's
 # framegen_perf and framegen_modes captures beside the page,
 # docs/render/data/framegen-board.log.
 #
@@ -27,7 +27,7 @@ TABLES=
 [ "${1:-}" = --out ] && { IMAGES=$2; TABLES=$3; shift 3; }
 
 # Each scene key with the scene file and camera whose path it flies.
-SCENES="bistro-fitted-full sponza-fitted-full sponza sponza-flat sponza-lite sponza-fitted sponza-flat-fitted"
+SCENES="bistro sponza"
 CAMERA=camera
 scene_file() {
     case $1 in
@@ -39,8 +39,8 @@ SIZES="184x224 184x149 184x112"
 # The doc's pictures, at the ladder's top half-picture step: for the target
 # scene and the reference one, the frame whose warp opens the most holes, and
 # a clip around the target scene's.
-LEAD=bistro-fitted-full
-SECOND=sponza-fitted-full
+LEAD=bistro
+SECOND=sponza
 SHOWN_SIZE=184x224
 
 WORK=$(mktemp -d)
@@ -73,6 +73,6 @@ for scene in $SCENES; do
 done
 # shellcheck disable=SC2086
 "$PYTHON" launcher/tools/r3d/framegen/framegen_report.py --tables "${TABLES:-$WORK/tables}" \
-    --path-plot "$IMAGES/framegen-bistro-path.png" --pricing-plot "$IMAGES/framegen-pricing.png" \
+    --path-plot "$IMAGES/framegen-bistro-path.png" \
     --plot-scene "$LEAD" --plot-size "$SHOWN_SIZE" --board docs/render/data/framegen-board.log $csvs
 [ -n "$TABLES" ] || "$PYTHON" launcher/tools/render/generated_blocks.py --tables "$WORK/tables"

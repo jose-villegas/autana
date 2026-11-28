@@ -1,6 +1,7 @@
 # The shell and the board drivers. Apps are NOT listed here; see below.
 set(app_srcs
     "main.c"
+    "haptics/haptics.c"
     "sound/sound_mixer.c"
     "sound/sound_mixer_device.c"
     "audio/audio_codec.c"
@@ -20,19 +21,25 @@ set(app_srcs
     "display/display_device.c"
     "display/panel_clock.c"
     "draw/draw.c"
+    "draw/draw_blend.c"
+    "draw/draw_blend_pie.S"
     "draw/draw_image.c"
+    "draw/draw_sprite.c"
     "draw/icon.c"
     "gfx/present/gfx_debug.c"
     "gfx/present/expand/gfx_expand.c"
     "gfx/present/expand/gfx_quarter_select.c"
+    "gfx/present/expand/gfx_quarter_select_pie.S"
     "gfx/present/gfx_mode.c"
     "gfx/present/modes/indexed/gfx_indexed.c"
+    "gfx/present/gfx_panel.c"
     "gfx/present/gfx_present.c"
     "input/touch/touch.c"
     "input/motion/imu_rest.c"
     "input/motion/imu_calib.c"
     "input/touch/touch_calib.c"
     "input/touch/touch_fsm.c"
+    "input/touch/touch_report.c"
     "input/buttons/button_fsm.c"
     "input/buttons/buttons.c"
     "input/touch/gesture.c"
@@ -117,6 +124,7 @@ if(CONFIG_LAUNCHER_DEVELOPMENT)
     launcher_glob(console_srcs
         "${CMAKE_CURRENT_LIST_DIR}/console/*.c"
         "${CMAKE_CURRENT_LIST_DIR}/*/console/*.c")
+    list(APPEND app_srcs "gfx/present/capture/panelcap.c")
     list(APPEND app_srcs ${console_srcs} "input/touch/touch_inject_fsm.c")
     # Acoustic detection belongs to the development console.
     list(APPEND app_srcs
@@ -220,7 +228,7 @@ endif()
 set(app_reqs esp_codec_dev esp_driver_i2s math simd kinematics physics image hash collections microui esp32_s3_touch_amoled_1_8 esp_lcd heap esp_timer
              esp_driver_i2c esp_driver_tsens esp_hw_support esp_psram spi_flash esp_partition
              fatfs esp_driver_sdmmc sdmmc
-             esp_driver_usb_serial_jtag esp_driver_uart vfs nvs_flash esp_app_format espcoredump
+             esp_driver_usb_serial_jtag esp_driver_uart esp_ringbuf vfs nvs_flash esp_app_format espcoredump
              waveshare__esp_lcd_sh8601 espressif__esp_lcd_touch espressif__esp_lcd_co5300
              # perfmon, unity, testkit and esp_mm (a perf suite's cache control) are
              # listed unconditionally, NOT inside the block below: ESP-IDF

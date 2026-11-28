@@ -35,6 +35,7 @@
 #include "ui/ui.h"
 #endif
 #include "core/memory.h"
+#include "core/tune.h"
 #ifdef HOST_HEAP_ARENA
 #include "job_calls.h"
 #endif
@@ -46,6 +47,7 @@
 #include "render/lcol_format.h"
 #include "render/llod_format.h"
 #include "render/lmor_format.h"
+#include "render/texture/r3d_texture.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/light/light.h"
@@ -67,7 +69,6 @@
 #include "../scene_examples/hall.c"
 #include "../scene_examples/load_scene_async.c"
 #include "../scene_examples/present.c"
-#include "../scene_examples/small_fill.c"
 #include "anim/anim_skeleton_format.h"
 #include "asset/asset_file.h"
 #include "image/pixel/rgb565.h"
@@ -84,8 +85,11 @@
 #define PIXELS_PER_UNIT    ((float)CENTER / CAMERA_DISTANCE)
 #define CLEAR_RGB          0x336699
 #define QUAD_BYTES         (R3D_LIT_MESH_HEADER_BYTES + 88)
-#define PACK_MAX           16384
+#define PACK_MAX           32768
 #define SENTINEL           0x5A5A
+
+/* Takes of a test's lender whose place and size are kept. */
+#define LENT_TAKES_MAX     32
 
 /* Copies of one mesh a test draws, to make a culled list worth measuring. */
 #define INSTANCES_MAX      64
@@ -98,11 +102,14 @@ enum {
     MESH_HEADER = R3D_LIT_MESH_HEADER_BYTES,
     MESH_SCALE_AT = 4 * sizeof(uint32_t),
     RIG_JOINTS = 4,
-    RIG_ENTRIES = 10,
+    RIG_ENTRIES = 11,
     RIG_MESH_BYTES = R3D_LIT_MESH_HEADER_BYTES + 156,
     RIG_VERTICES = 2 * QUAD_VERTICES,
     RIG_DURATION_MS = 1000,
-    RIG_TRAVEL = 4
+    RIG_GROUND_MM_S = 300,
+    RIG_TRAVEL = 4,
+    RIG_AXIS_X = 0, /* a clip's travel axis */
+    RIG_AXIS_Y = 1
 };
 
 static void
@@ -201,11 +208,16 @@ make_clip_entry(uint8_t* entry, anim_value_t position_type, int track_count) {
     {                                                                                                                  \
         {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, { x, y, z }                                                               \
     }
-#define CAMERA_AT(x) AT(x, 0, -CAMERA_DISTANCE) /* a camera's pose, x across */
-#define MIRRORED     {{{{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, {0, 0, 0}}
+#define CAMERA_AT(x)   AT(x, 0, -CAMERA_DISTANCE) /* a camera's pose, x across */
+#define MIRRORED       {{{{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, {0, 0, 0}}
 
 /* The herd's pool: skinned copies of one mesh, all but the first hidden. */
-#define HERD_POOL    8
+#define HERD_POOL      8
+
+/* The crowd: a camera and CROWD_QUADS red quads in a row, more renderers than
+ * one partial redraw's changed boxes hold when two crowds move together. */
+#define CROWD_QUADS    9
+#define CROWD_ENTITIES (CROWD_QUADS + 1)
 
 /* What a scene entry holds, written out as tools/r3d/scene_asset.py would.
  * Every camera has a half field of view and a near plane of 1. */
@@ -216,12 +228,12 @@ typedef struct {
     struct {
         const char* name;
         scene_asset_transform_t at;
-    } entities[HERD_POOL];
+    } entities[CROWD_ENTITIES];
 
     struct {
         int entity;
         const char* mesh;
-    } renderers[2];
+    } renderers[CROWD_QUADS];
 
     struct {
         int entity;
@@ -294,6 +306,16 @@ static const scene_spec_t SCENES[] = {
      {{"left", CAMERA_AT(0)}, {"right", CAMERA_AT(4)}, {"red", IDENTITY}},
      {{2, "red"}},
      {{0, CLEAR_RGB, ""}, {1, CLEAR_RGB, ""}},
+     false,
+     false},
+    /* a still camera first, then one flying the clip "flight", and a red quad */
+    {"test_still_then_flight",
+     3,
+     1,
+     2,
+     {{"visitor", CAMERA_AT(0)}, {"camera", IDENTITY}, {"red", IDENTITY}},
+     {{2, "red"}},
+     {{0, CLEAR_RGB, ""}, {1, CLEAR_RGB, "flight"}},
      false,
      false},
     {.id = "test_aliases",
@@ -394,6 +416,24 @@ static const scene_spec_t SCENES[] = {
      .renderer_count = 1,
      .entities = {{"mirror", MIRRORED}},
      .renderers = {{0, "red"}}},
+    /* its own camera and nine red quads side by side, a unit apart, centred */
+    {.id = "test_crowd",
+     .entity_count = CROWD_ENTITIES,
+     .renderer_count = CROWD_QUADS,
+     .camera_count = 1,
+     .entities = {{"camera", CAMERA_AT(0)},
+                  {"q0", AT(-4, 0, 0)},
+                  {"q1", AT(-3, 0, 0)},
+                  {"q2", AT(-2, 0, 0)},
+                  {"q3", AT(-1, 0, 0)},
+                  {"q4", AT(0, 0, 0)},
+                  {"q5", AT(1, 0, 0)},
+                  {"q6", AT(2, 0, 0)},
+                  {"q7", AT(3, 0, 0)},
+                  {"q8", AT(4, 0, 0)}},
+     .renderers =
+         {{1, "red"}, {2, "red"}, {3, "red"}, {4, "red"}, {5, "red"}, {6, "red"}, {7, "red"}, {8, "red"}, {9, "red"}},
+     .cameras = {{0, CLEAR_RGB, ""}}},
     {"hall",
      2,
      1,
@@ -633,7 +673,7 @@ make_rig_skin(test_pack_t* pack, const char* id, int influences, int joints, int
 }
 
 static void
-make_rig_clip(test_pack_t* pack, const char* id, const char* target, uint8_t root, int travel) {
+make_rig_clip(test_pack_t* pack, const char* id, const char* target, uint8_t root, int axis, int travel) {
     enum {
         KEYS = 2,
         WIDTH = 3,
@@ -644,12 +684,14 @@ make_rig_clip(test_pack_t* pack, const char* id, const char* target, uint8_t roo
 
     uint8_t* entry = test_pack_add(pack, id, ANIM_TRACKS_ASSET, BYTES);
     test_tracks_header(entry, 1, RIG_DURATION_MS);
+    test_pack_put16(entry + ANIM_TRACKS_AT_GROUND, RIG_GROUND_MM_S);
     entry[ANIM_TRACKS_AT_ROOT] = root;
     const test_track_t track = {target, "position", ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES, VALUES,
                                 KEYS,   ANIM_LINEAR};
     test_track_row(entry, 0, &track);
     static const float times[] = {0, 1};
-    const float values[] = {0, 0, 0, (float)travel, 0, 0};
+    float values[KEYS * WIDTH] = {0};
+    values[WIDTH + axis] = (float)travel;
     test_pack_put_floats(entry + TIMES, times, KEYS);
     test_pack_put_floats(entry + VALUES, values, KEYS * WIDTH);
 }
@@ -663,16 +705,20 @@ make_rig_entries(test_pack_t* pack, const skin_fixture_options_t* options) {
     make_rig_skin(pack, "rig.quad", R3D_SKIN_INFLUENCES_MIN, RIG_JOINTS, QUAD_VERTICES, options->mode);
     make_rig_skin(pack, "rig.shortj", R3D_SKIN_INFLUENCES_MIN, R3D_SKIN_INFLUENCES_MIN, RIG_VERTICES,
                   R3D_SKIN_LIGHT_DIRECT);
-    make_rig_clip(pack, "rig.move", "root", ANIM_ROOT_SKELETON, RIG_TRAVEL);
-    make_rig_clip(pack, "rig.back", "root", ANIM_ROOT_SKELETON, -RIG_TRAVEL);
-    make_rig_clip(pack, "property.move", "red", ANIM_ROOT_SCENE, RIG_TRAVEL);
+    make_rig_clip(pack, "rig.move", "root", ANIM_ROOT_SKELETON, RIG_AXIS_X, RIG_TRAVEL);
+    make_rig_clip(pack, "rig.up", "root", ANIM_ROOT_SKELETON, RIG_AXIS_Y, RIG_TRAVEL);
+    make_rig_clip(pack, "rig.back", "root", ANIM_ROOT_SKELETON, RIG_AXIS_X, -RIG_TRAVEL);
+    make_rig_clip(pack, "property.move", "red", ANIM_ROOT_SCENE, RIG_AXIS_X, RIG_TRAVEL);
     make_quad_entry(test_pack_add(pack, "rig.mesh", R3D_LIT_MESH_ASSET, RIG_MESH_BYTES), 255, 0, 0, 2);
 }
 
 /* The pack of every quad, scene and the clip, with the CRC set. */
 static uint32_t
-make_pack(uint8_t* bytes, const skin_fixture_options_t* options) {
-    test_pack_t pack = test_pack_begin(bytes, PACK_MAX, QUAD_COUNT + SCENE_COUNT + 1 + CLIP_COUNT + RIG_ENTRIES);
+make_pack(uint8_t* bytes, const skin_fixture_options_t* options, bool probes) {
+    static const char* const probe_names[] = {"test_pair" SH_PROBES_NAME_SUFFIX, "test_skin" SH_PROBES_NAME_SUFFIX};
+    const int probe_count = sizeof probe_names / sizeof *probe_names;
+    test_pack_t pack = test_pack_begin(
+        bytes, PACK_MAX, QUAD_COUNT + SCENE_COUNT + 1 + CLIP_COUNT + RIG_ENTRIES + (probes ? probe_count : 0));
     for (int i = 0; i < QUAD_COUNT; i++) {
         uint8_t* entry = test_pack_add(&pack, QUADS[i].name, R3D_LIT_MESH_ASSET, QUAD_BYTES);
         make_quad_entry(entry, QUADS[i].red, QUADS[i].green, QUADS[i].blue, 1);
@@ -691,6 +737,18 @@ make_pack(uint8_t* bytes, const skin_fixture_options_t* options) {
                         CLIPS[i].track_count);
     }
     make_rig_entries(&pack, options);
+    for (int grid = 0; probes && grid < probe_count; grid++) {
+        uint8_t* entry =
+            test_pack_add(&pack, probe_names[grid], SH_PROBES_ASSET, SH_PROBES_HEADER_SIZE + SH_PROBES_RECORD_SIZE);
+        test_pack_put16(entry + SH_PROBES_AT_VERSION, SH_PROBES_VERSION);
+        const float spacing[] = {1, 1, 1};
+        test_pack_put_floats(entry + SH_PROBES_AT_SPACING, spacing, MAT3F_AXES);
+        test_pack_put_floats(entry + SH_PROBES_AT_SCALE, spacing, 1);
+        for (int axis = 0; axis < MAT3F_AXES; axis++) {
+            test_pack_put16(entry + SH_PROBES_AT_DIMS + axis * sizeof(uint16_t), 1);
+        }
+        test_pack_put16(entry + SH_PROBES_HEADER_SIZE, grid + 1);
+    }
     return test_pack_finish(&pack);
 }
 
@@ -708,6 +766,12 @@ typedef struct {
     void* lent_last;
     size_t lent_last_size;
     size_t lent_calls;
+
+    /* Where the first LENT_TAKES_MAX takes lie and how big they are. */
+    struct {
+        const uint8_t* at;
+        size_t size;
+    } lent_takes[LENT_TAKES_MAX];
 } fixture_t;
 
 static fixture_t fx;
@@ -726,12 +790,14 @@ release_fixture(void) {
     free(fx.instances);
     free(fx.saved_skin[0]);
     free(fx.saved_skin[1]);
+    render_context_set_settings(render_context_main(), &RENDER_SETTINGS_DEFAULT);
     fx = (fixture_t){0};
 }
 
 /* Every test starts from an empty engine, so the order of tests is no one's
  * business. */
-static void
+/* Not inlined: the pack it builds stays off every test's frame chain. */
+static __attribute__((noinline)) void
 fixture_with_skin(const skin_fixture_options_t* options) {
     scene_unload_all();
 #ifndef DEVICE_BUILD
@@ -749,7 +815,7 @@ fixture_with_skin(const skin_fixture_options_t* options) {
     TEST_ASSERT_NOT_NULL(fx.pixels);
     TEST_ASSERT_NOT_NULL(fx.held);
     TEST_ASSERT_NOT_NULL(fx.instances);
-    const uint32_t total = make_pack(fx.bytes, options);
+    const uint32_t total = make_pack(fx.bytes, options, false);
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, total));
     fx.target = (scene_target_t){fx.pixels, SIZE, SIZE, NULL, NULL};
 }
@@ -904,7 +970,7 @@ test_a_scaled_context_preserves_the_non_square_views_destination(void) {
     render_context_t* c = render_context_main();
     for (int scale = 100; scale >= 50; scale -= 50) {
         render_context_set_scale(c, scale);
-        TEST_ASSERT_TRUE(render_context_draw(c, columns(scene)->instances, 2, &view, RGB565BE(CLEAR_RGB)));
+        TEST_ASSERT_TRUE(render_context_draw(c, scene_drawn_instances(), 2, &view, RGB565BE(CLEAR_RGB)));
         TEST_ASSERT_EQUAL_INT(SIZE, c->raster.destination_width);
         TEST_ASSERT_EQUAL_INT(SIZE / 2, c->raster.destination_height);
         TEST_ASSERT_EQUAL_INT(SIZE * scale / 100, c->raster.width);
@@ -940,6 +1006,9 @@ lend(size_t size, size_t align) {
         return NULL;
     }
     fx.lent_used = at + size;
+    if (fx.lent_calls < LENT_TAKES_MAX) {
+        fx.lent_takes[fx.lent_calls] = (__typeof__(fx.lent_takes[0])){fx.lent + at, size};
+    }
     fx.lent_calls++;
     fx.lent_last = fx.lent + at;
     fx.lent_last_size = size;
@@ -962,14 +1031,77 @@ resident_mesh_bytes(const r3d_lit_mesh_t* mesh) {
     return bytes;
 }
 
+/* The scene told the asset store `copy` holds `size` bytes of `source`, so
+ * a frame record names the copy by the pack entry it copies. */
+static void
+assert_told(const scene_t* scene, const void* copy, const void* source, size_t size) {
+    for (int r = 0; r < scene->asset.renderer_count; r++) {
+        const asset_copies_t* copies = scene->renderers[r].copies;
+        for (int i = 0; copies != NULL && i < copies->count; i++) {
+            const asset_copy_t* told = &copies->copies[i];
+            if (told->copy == copy) {
+                TEST_ASSERT_EQUAL_PTR(source, told->source);
+                TEST_ASSERT_EQUAL_size_t(size, told->bytes);
+                return;
+            }
+        }
+    }
+    TEST_FAIL_MESSAGE("a resident copy the scene did not tell");
+}
+
+/* The size of the lender's latest take that starts at `at`. */
+static size_t
+lent_size(const void* at) {
+    for (size_t i = fx.lent_calls < LENT_TAKES_MAX ? fx.lent_calls : LENT_TAKES_MAX; i-- > 0;) {
+        if (fx.lent_takes[i].at == at) {
+            return fx.lent_takes[i].size;
+        }
+    }
+    TEST_FAIL_MESSAGE("not a take of the lender");
+    return 0;
+}
+
+/* Whether `size` bytes at `at` lie in a renderer's resident take: one the
+ * lender sized, else a copy the scene told the asset store. */
+static bool
+in_a_take(const scene_t* scene, uintptr_t at, size_t size) {
+    for (int i = 0; i < scene->asset.renderer_count; i++) {
+        const scene_renderer_t* r = &scene->renderers[i];
+        const uintptr_t begin = (uintptr_t)r->resident;
+        if (fx.lent != NULL && begin != 0 && at >= begin && at + size <= begin + lent_size(r->resident)) {
+            return true;
+        }
+        for (int c = 0; fx.lent == NULL && r->copies != NULL && c < r->copies->count; c++) {
+            const uintptr_t copy = (uintptr_t)r->copies->copies[c].copy;
+            if (at >= copy && at + size <= copy + r->copies->copies[c].bytes) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* The columns of `root`'s scene, resolved as its first frame does, which
+ * takes its ACTIVE renderers' resident copies. */
+static scene_t*
+resolved(entity_t root) {
+    scene_t* scene = columns(root);
+    scene_resolve(scene);
+    return scene;
+}
+
+/* Every static renderer draws pack-equal copies from the scene's takes, which
+ * a lender sees sum to `bytes`. */
 static void
 assert_resident_mesh_arrays(const scene_t* scene, size_t bytes) {
-    TEST_ASSERT_NOT_NULL(scene->resident);
-    if (fx.lent != NULL) {
-        TEST_ASSERT_EQUAL_PTR(scene->resident, fx.lent_last);
-        TEST_ASSERT_EQUAL_size_t(bytes, fx.lent_last_size);
+    size_t taken = 0;
+    for (int i = 0; i < scene->asset.renderer_count; i++) {
+        const void* take = scene->renderers[i].resident;
+        taken += take != NULL && fx.lent != NULL ? lent_size(take) : 0U;
     }
-    const uintptr_t begin = (uintptr_t)scene->resident;
+    if (fx.lent != NULL) {
+        TEST_ASSERT_EQUAL_size_t(bytes, taken);
+    }
     for (int i = 0; i < scene->asset.renderer_count; i++) {
         const r3d_lit_mesh_t* mesh = &scene->renderers[i].mesh;
         r3d_lit_mesh_t source;
@@ -999,10 +1131,10 @@ assert_resident_mesh_arrays(const scene_t* scene, size_t bytes) {
                 continue;
             }
             const uintptr_t at = (uintptr_t)arrays[j].copy;
-            TEST_ASSERT_TRUE(at >= begin);
-            TEST_ASSERT_TRUE(at + arrays[j].size <= begin + bytes);
+            TEST_ASSERT_TRUE(in_a_take(scene, at, arrays[j].size));
             TEST_ASSERT_EQUAL_size_t(0, at % arrays[j].alignment);
             TEST_ASSERT_EQUAL_MEMORY(arrays[j].source, arrays[j].copy, arrays[j].size);
+            assert_told(scene, arrays[j].copy, arrays[j].source, arrays[j].size);
         }
     }
 }
@@ -1013,7 +1145,7 @@ test_static_mesh_arrays_are_resident_and_equal_the_pack(void) {
     fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
     TEST_ASSERT_NOT_NULL(fx.lent);
     (void)scene_set_take(lend);
-    const scene_t* scene = columns(load("test_pair"));
+    const scene_t* scene = resolved(load("test_pair"));
     const r3d_lit_mesh_t* mesh = &scene->renderers[0].mesh;
     assert_resident_mesh_arrays(scene, scene->asset.renderer_count * resident_mesh_bytes(mesh));
     TEST_ASSERT_NOT_EQUAL(scene->renderers[0].mesh.positions, scene->renderers[1].mesh.positions);
@@ -1023,7 +1155,7 @@ static void
 test_only_static_mesh_arrays_are_made_resident(void) {
     fixture();
     const entity_t root = load("test_mixed");
-    const scene_t* scene = columns(root);
+    const scene_t* scene = resolved(root);
     const r3d_lit_mesh_t* mesh = &scene->renderers[0].mesh;
     const size_t bytes = resident_mesh_bytes(mesh);
     assert_resident_mesh_arrays(scene, bytes);
@@ -1041,11 +1173,10 @@ test_only_static_mesh_arrays_are_made_resident(void) {
     TEST_ASSERT_EQUAL_PTR(skin->output.mesh.colors, posed_mesh->colors);
     TEST_ASSERT_EQUAL_PTR(skin->bind.face_colors, posed_mesh->face_colors);
     const void* arrays[] = {posed_mesh->positions, posed_mesh->triangles, posed_mesh->colors, posed_mesh->face_colors};
-    const uintptr_t begin = (uintptr_t)scene->resident;
+    TEST_ASSERT_NULL(scene->renderers[scene->asset.renderer_count].resident);
     for (size_t i = 0; i < sizeof arrays / sizeof arrays[0]; i++) {
         if (arrays[i] != NULL) {
-            const uintptr_t at = (uintptr_t)arrays[i];
-            TEST_ASSERT_TRUE(at < begin || at >= begin + bytes);
+            TEST_ASSERT_FALSE(in_a_take(scene, (uintptr_t)arrays[i], 1));
         }
     }
     scene_release(root);
@@ -1053,43 +1184,128 @@ test_only_static_mesh_arrays_are_made_resident(void) {
     TEST_ASSERT_NOT_NULL(fx.lent);
     (void)scene_set_take(lend);
     entity_t skin_scene = load("test_skin");
-    TEST_ASSERT_NULL(columns(skin_scene)->resident);
+    TEST_ASSERT_NULL(resolved(skin_scene)->renderers[0].resident);
 
     enum { SCENE_AND_ANIMATOR_TAKES = 2 };
 
     TEST_ASSERT_EQUAL_size_t(SCENE_AND_ANIMATOR_TAKES, fx.lent_calls);
     scene_release(skin_scene);
-    TEST_ASSERT_NULL(columns(load("test_aliases"))->resident);
+    const scene_t* aliases = resolved(load("test_aliases"));
+    for (int i = 0; i < aliases->renderer_count; i++) {
+        TEST_ASSERT_NULL(aliases->renderers[i].resident);
+    }
 }
 
+/* Across, in units from the centre: the pair's red at 0 and green at 4; nothing else drawn. */
 static void
-test_resident_allocation_failure_rolls_back_the_load(void) {
+assert_the_pair_alone(void) {
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(4.0F));
+    TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(-2.0F));
+    TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(2.0F));
+}
+
+/* Whether every static array renderer `index` draws is the pack's own. */
+static bool
+reads_the_pack(const scene_t* scene, int index) {
+    const r3d_lit_mesh_t* mesh = &scene->renderers[index].mesh;
+    r3d_lit_mesh_t source;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, scene->asset.renderers[index].mesh, &source));
+    return mesh->positions == source.positions && mesh->triangles == source.triangles && mesh->colors == source.colors
+           && mesh->face_colors == source.face_colors && scene->renderers[index].resident == NULL;
+}
+
+/* Loading takes no copies; the first resolve copies only the renderers
+ * shown, a renderer's first enable takes its own, and a later disable and
+ * enable takes nothing more. */
+static void
+test_only_shown_renderers_take_resident_copies(void) {
     fixture();
-    const size_t psram = memory_free_bytes(MEMORY_APP);
-    const size_t internal = memory_free_bytes(MEMORY_INTERNAL);
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const entity_t root = load("test_pair");
+    scene_t* scene = columns(root);
+    TEST_ASSERT_TRUE(reads_the_pack(scene, 0));
+    TEST_ASSERT_TRUE(reads_the_pack(scene, 1));
+    const entity_t green = entity_find(root, name_hash("green"));
+    entity_set_enabled(green, false);
+    scene_resolve(scene);
+    const size_t red_bytes = resident_mesh_bytes(&scene->renderers[0].mesh);
+    TEST_ASSERT_NOT_NULL(scene->renderers[0].resident);
+    TEST_ASSERT_EQUAL_size_t(red_bytes, lent_size(scene->renderers[0].resident));
+    TEST_ASSERT_TRUE(reads_the_pack(scene, 1));
 
-    enum { SCENE_BLOCK_ALLOCATION_COUNT = 1 };
+    entity_set_enabled(green, true);
+    scene_resolve(scene);
+    assert_resident_mesh_arrays(scene, red_bytes + resident_mesh_bytes(&scene->renderers[1].mesh));
+    const size_t both = fx.lent_used;
+    entity_set_enabled(green, false);
+    scene_resolve(scene);
+    entity_set_enabled(green, true);
+    scene_resolve(scene);
+    TEST_ASSERT_EQUAL_size_t(both, fx.lent_used);
+    TEST_ASSERT_TRUE(camera_activate(camera_first(root)));
+    render_context_set_scale(render_context_main(), 100);
+    frame(16);
+    assert_the_pair_alone();
+}
 
-    const struct {
-        const char* id;
-        int allocation;
-    } cases[] = {{"test_pair", SCENE_BLOCK_ALLOCATION_COUNT}, {"test_flight", SCENE_BLOCK_ALLOCATION_COUNT + 1}};
+/* A mesh an app sets before the renderer is first shown is drawn where it
+ * is: the renderer takes no copies, nor is it pointed at another's. */
+static void
+test_a_mesh_set_before_the_first_show_takes_no_copies(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const entity_t root = load("test_pair");
+    r3d_lit_mesh_t given;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &given));
+    TEST_ASSERT_TRUE(renderer_set_mesh(entity_find(root, name_hash("green")), &given));
+    const scene_t* scene = resolved(root);
+    TEST_ASSERT_NOT_NULL(scene->renderers[0].resident);
+    TEST_ASSERT_NULL(scene->renderers[1].resident);
+    TEST_ASSERT_EQUAL_PTR(given.positions, scene->renderers[1].mesh.positions);
+    TEST_ASSERT_EQUAL_PTR(given.colors, scene->renderers[1].mesh.colors);
+    TEST_ASSERT_NOT_EQUAL(given.positions, scene->renderers[0].mesh.positions);
+}
 
-    const size_t lent = fx.lent_used;
-    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        scene_fail_allocation_after = cases[i].allocation;
-        scene_failure_t why;
-        const bool failed = fails(scene_load_from(&fx.pack, cases[i].id), &why);
-        scene_fail_allocation_after = -1;
-        TEST_ASSERT_TRUE(failed);
-        TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
-        TEST_ASSERT_EQUAL_INT(ASSET_OK, why.asset);
-        TEST_ASSERT_EQUAL_STRING(cases[i].id, why.what);
-        TEST_ASSERT_EQUAL_INT(0, loaded_count());
-        TEST_ASSERT_EQUAL_size_t(psram, memory_free_bytes(MEMORY_APP));
-        TEST_ASSERT_EQUAL_size_t(internal, memory_free_bytes(MEMORY_INTERNAL));
-        TEST_ASSERT_EQUAL_size_t(lent, fx.lent_used);
-    }
+/* A shown renderer whose copies do not fit is not drawn and is reported
+ * through scene_failure(); the rest draw, and it takes them again when it is
+ * next enabled. */
+static void
+test_a_refused_resident_take_hides_only_its_renderer_until_enabled_again(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const entity_t root = show("test_pair");
+    const entity_t green = entity_find(root, name_hash("green"));
+    entity_set_enabled(green, false);
+    scene_resolve(columns(root));
+    const size_t used = fx.lent_used;
+    fx.lent_used = LENT_BYTES;
+    entity_set_enabled(green, true);
+    scene_resolve(columns(root));
+    TEST_ASSERT_NULL(columns(root)->renderers[1].resident);
+    TEST_ASSERT_NULL(columns(root)->renderers[1].copies);
+    fx.lent_used = used;
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+    TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(4.0F));
+    scene_failure_t why;
+    TEST_ASSERT_TRUE(scene_failure(root, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    TEST_ASSERT_EQUAL_STRING("green", why.what);
+    TEST_ASSERT_TRUE(reads_the_pack(columns(root), 1));
+
+    entity_set_enabled(green, false);
+    TEST_ASSERT_FALSE(scene_failure(root, &why));
+    entity_set_enabled(green, true); /* no resolve between: the retry still comes */
+    frame(16);
+    assert_the_pair_alone();
+    TEST_ASSERT_FALSE(scene_failure(root, &why));
 }
 
 static void
@@ -1097,9 +1313,21 @@ test_a_scene_loads_by_name_and_unloading_gives_back_everything_it_took(void) {
     fixture();
     const size_t before = memory_free_bytes(MEMORY_APP);
     entity_t scene = load("test_pair");
+    TEST_ASSERT_NOT_NULL(resolved(scene)->renderers[1].resident); /* both renderers took copies */
     TEST_ASSERT_TRUE(memory_free_bytes(MEMORY_APP) < before);
     scene_release(scene);
     TEST_ASSERT_TRUE(memory_free_bytes(MEMORY_APP) == before);
+}
+
+/* The shell fails a suite that ends with a scene held (shell.c), by this id. */
+static void
+test_a_held_scene_is_named_until_it_is_released(void) {
+    fixture();
+    TEST_ASSERT_NULL(scene_held_id());
+    entity_t scene = load("test_pair");
+    TEST_ASSERT_EQUAL_STRING("test_pair", scene_held_id());
+    scene_release(scene);
+    TEST_ASSERT_NULL(scene_held_id());
 }
 
 static bool
@@ -1121,7 +1349,7 @@ test_a_lent_scene_takes_from_its_lender_and_unloading_returns_it_to_the_lender(v
     frame(16);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
     TEST_ASSERT_TRUE(lent_from(columns(scene)));
-    TEST_ASSERT_TRUE(lent_from(columns(scene)->resident));
+    TEST_ASSERT_TRUE(lent_from(columns(scene)->renderers[0].resident));
     TEST_ASSERT_TRUE(lent_from(render_context_main()->scratch));
     TEST_ASSERT_EQUAL_size_t(before, memory_free_bytes(MEMORY_APP));
     const size_t taken = fx.lent_used;
@@ -1153,6 +1381,47 @@ test_a_refused_take_loads_nothing_and_a_refused_scratch_draws_nothing(void) {
     scene_release(scene);
 }
 
+/* Showing a debug view after a lent scene's first frame, then a view with
+ * larger pixels, takes nothing more: the scratch already holds the widest
+ * view's pixels. A larger scratch the lender
+ * refuses draws nothing and keeps the block, which draws again at the size
+ * it fits. */
+static void
+test_a_debug_view_takes_no_second_scratch_and_a_refused_larger_one_keeps_the_first(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    render_context_t* context = render_context_main();
+    entity_t scene = show("test_pair");
+    render_context_set_scale(context, 50);
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+    const void* scratch = context->scratch;
+    const size_t taken = fx.lent_used;
+
+    render_context_set_debug_view(context, render_context_debug_view_named("overdraw"));
+    frame(16);
+    TEST_ASSERT_EQUAL_PTR(scratch, context->scratch);
+    render_context_set_debug_view(context, render_context_debug_view_named("cull"));
+    frame(16);
+    TEST_ASSERT_NOT_NULL(render_context_debug_view_state(context));
+    TEST_ASSERT_NOT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
+    TEST_ASSERT_EQUAL_PTR(scratch, context->scratch);
+    TEST_ASSERT_EQUAL_size_t(taken, fx.lent_used);
+    render_context_set_debug_view(context, RENDER_DEBUG_VIEW_SHADED);
+
+    fx.lent_used = LENT_BYTES;
+    render_context_set_scale(context, 100);
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
+    TEST_ASSERT_EQUAL_PTR(scratch, context->scratch);
+    render_context_set_scale(context, 50);
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+    scene_release(scene);
+}
+
 static void
 test_a_camera_clears_to_the_colour_its_scene_gives(void) {
     fixture();
@@ -1171,28 +1440,28 @@ test_a_camera_keeps_its_fixed_scale_unless_dynamic_resolution_is_asked_for(void)
     entity_t scene = show("test_sky");
     render_context_set_scale(render_context_main(), 50);
     frame(0);
-    TEST_ASSERT_EQUAL_INT(-1, render_context_frame(render_context_main()).step);
-    TEST_ASSERT_EQUAL_INT(SIZE / 2, render_context_frame(render_context_main()).width);
+    TEST_ASSERT_EQUAL_INT(-1, render_context_main()->frame.step);
+    TEST_ASSERT_EQUAL_INT(SIZE / 2, render_context_main()->frame.width);
 
     const resolution_step_t quarter = {SIZE / 4, SIZE / 4};
     const resolution_config_t one = resolution_config(&quarter, 1, 1, INT32_MAX);
     render_context_set_dynamic_resolution(render_context_main(), &one, NULL, 0);
     frame(0);
-    TEST_ASSERT_EQUAL_INT(0, render_context_frame(render_context_main()).step);
-    TEST_ASSERT_EQUAL_INT(SIZE / 4, render_context_frame(render_context_main()).width);
+    TEST_ASSERT_EQUAL_INT(0, render_context_main()->frame.step);
+    TEST_ASSERT_EQUAL_INT(SIZE / 4, render_context_main()->frame.width);
 
     render_context_set_dynamic_resolution(render_context_main(), NULL, NULL, 0);
     frame(0);
-    TEST_ASSERT_EQUAL_INT(-1, render_context_frame(render_context_main()).step);
-    TEST_ASSERT_EQUAL_INT(SIZE / 2, render_context_frame(render_context_main()).width);
+    TEST_ASSERT_EQUAL_INT(-1, render_context_main()->frame.step);
+    TEST_ASSERT_EQUAL_INT(SIZE / 2, render_context_main()->frame.width);
 
     render_context_set_dynamic_resolution(render_context_main(), &one, NULL, 0);
     (void)scene;
     scene_unload_all();
     scene = show("test_sky");
     frame(0);
-    TEST_ASSERT_EQUAL_INT(-1, render_context_frame(render_context_main()).step);
-    TEST_ASSERT_EQUAL_INT(SIZE, render_context_frame(render_context_main()).width);
+    TEST_ASSERT_EQUAL_INT(-1, render_context_main()->frame.step);
+    TEST_ASSERT_EQUAL_INT(SIZE, render_context_main()->frame.width);
 }
 
 static void
@@ -1557,8 +1826,9 @@ model_of(entity_t root, const char* name) {
 }
 
 /* Two placements agree in their top three rows: with positive scales, the
- * same position, rotation and scale. */
-static void
+ * same position, rotation and scale. Its own frame, so the two matrices stay
+ * off the stack of the test that calls it. */
+static __attribute__((noinline)) void
 assert_same_placement(mat4f_t want, mat4f_t got, float tolerance) {
     for (int r = 0; r < 3; r++) {
         for (int c = 0; c < 4; c++) {
@@ -1664,27 +1934,44 @@ test_enabling_carries_down_every_level_and_stops_at_a_disabled_middle(void) {
     TEST_ASSERT_FALSE(entity_is_within(cup, root));
 }
 
-/* The instances `scene` drew last, as renderer indices, so two scenes compare. */
+/* Instance `instance` of the last draw, as `scene`'s renderer index. */
 static int
 drawn_renderer(const scene_t* scene, int instance) {
-    const scene_renderer_t* r = (const scene_renderer_t*)(const void*)((const uint8_t*)scene->instances[instance].mesh
-                                                                       - offsetof(scene_renderer_t, mesh));
+    const r3d_instance_t* drawn = &scene_drawn_instances()[instance];
+    const scene_renderer_t* r =
+        (const scene_renderer_t*)(const void*)((const uint8_t*)drawn->mesh - offsetof(scene_renderer_t, mesh));
     return (int)(r - scene->renderers);
 }
 
-/* `scene`'s last frame and instances equal a fresh load put in the same state:
- * every renderer CHANGED, so the reference walks them all. */
-static void
-assert_draws_as_fresh(entity_t root, int drawn) {
-    memcpy(fx.held, fx.pixels, sizeof(*fx.pixels) * SIZE * SIZE);
-    const entity_t fresh_root = show("test_family");
-    const scene_t* scene = columns(root);
-    const scene_t* fresh = columns(fresh_root);
-    for (int e = 0; e < scene->asset.entity_count; e++) {
+/* Renderers of test_family. */
+#define FAMILY_RENDERERS_MAX 4
+
+static __attribute__((noinline)) void
+copy_poses(entity_t root, entity_t fresh_root, int count) {
+    for (int e = 0; e < count; e++) {
         const entity_t from = entity_at(root, e), to = entity_at(fresh_root, e);
         transform_set_local(to, transform_local(from));
         entity_set_enabled(to, entity_enabled(from));
     }
+}
+
+/* `scene`'s last frame and instances equal a fresh load put in the same state,
+ * drawn with `root` hidden: every renderer CHANGED, so the reference walks
+ * them all. */
+static void
+assert_draws_as_fresh(entity_t root, int drawn) {
+    memcpy(fx.held, fx.pixels, sizeof(*fx.pixels) * SIZE * SIZE);
+    const scene_t* scene = columns(root);
+    TEST_ASSERT_TRUE(drawn <= FAMILY_RENDERERS_MAX);
+    int* const held = malloc(FAMILY_RENDERERS_MAX * sizeof *held);
+    TEST_ASSERT_NOT_NULL(held);
+    for (int i = 0; i < drawn; i++) {
+        held[i] = drawn_renderer(scene, i);
+    }
+    const entity_t fresh_root = show("test_family");
+    const scene_t* fresh = columns(fresh_root);
+    copy_poses(root, fresh_root, scene->asset.entity_count);
+    entity_set_enabled(root, false);
     frame(0);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(fx.pixels, fx.held, SIZE * SIZE);
     int count = 0;
@@ -1693,13 +1980,15 @@ assert_draws_as_fresh(entity_t root, int drawn) {
     }
     TEST_ASSERT_EQUAL_INT(drawn, count);
     for (int i = 0; i < count; i++) {
-        const int r = drawn_renderer(scene, i);
+        const int r = held[i];
         TEST_ASSERT_EQUAL_INT(drawn_renderer(fresh, i), r);
         TEST_ASSERT_EQUAL_MEMORY(&fresh->renderers[r].model, &scene->renderers[r].model, sizeof(mat4f_t));
         TEST_ASSERT_EQUAL_MEMORY(&fresh->renderers[r].world_bounds, &scene->renderers[r].world_bounds, sizeof(box3f_t));
     }
     scene_release(fresh_root);
+    entity_set_enabled(root, true);
     TEST_ASSERT_TRUE(camera_activate(camera_first(root)));
+    free(held);
 }
 
 /* Disabling, moving and re-enabling a parent with a drawn child, and an
@@ -1966,7 +2255,8 @@ test_authored_rows_and_refusals(void) {
          ASSET_ERR_FORMAT},
         {"overflow clips", animator + offsetof(scene_asset_animator_t, first_clip), 4, UINT32_MAX, false,
          ASSET_ERR_FORMAT},
-        {"light pad", light + offsetof(scene_asset_light_t, pad), 1, 1, false, ASSET_ERR_FORMAT},
+        {"light mode", light + offsetof(scene_asset_light_t, mode), 1, LIGHT_MODE_BAKED + 1, false, ASSET_ERR_FORMAT},
+        {"light baked", light + offsetof(scene_asset_light_t, mode), 1, LIGHT_MODE_BAKED, false, ASSET_OK},
         {"two lights", light + sizeof(scene_asset_light_t), 2, asset->lights[0].entity, false, ASSET_ERR_FORMAT},
         {"skin pad", skin + offsetof(scene_asset_skinned_renderer_t, pad), 2, 1, false, ASSET_ERR_FORMAT},
         {"two skins", skin + sizeof(scene_asset_skinned_renderer_t), 2, asset->skinned_renderers[0].entity, false,
@@ -2203,22 +2493,6 @@ test_doc_present_modes_reach_camera(void) {
     TEST_ASSERT_TRUE(present_example(camera));
     TEST_ASSERT_EQUAL_INT(CAMERA_PRESENT_SCANLINE, camera_lens(camera_first(loaded))->present);
     TEST_ASSERT_FALSE(present_example(entity_find(loaded, name_hash("red"))));
-}
-
-static void
-test_doc_small_fill_reaches_camera(void) {
-    fixture();
-    entity_t loaded = show("test_pair");
-    const small_fill_t before = camera_lens(camera_first(loaded))->small_fill;
-    const small_fill_t expected = SMALL_FILL_FAST;
-    TEST_ASSERT_TRUE(before.ceiling != expected.ceiling || before.gate != expected.gate
-                     || before.style != expected.style);
-    TEST_ASSERT_TRUE(small_fill_example(entity_find(loaded, name_hash("camera"))));
-    const small_fill_t actual = camera_lens(camera_first(loaded))->small_fill;
-    TEST_ASSERT_EQUAL_INT(expected.ceiling, actual.ceiling);
-    TEST_ASSERT_EQUAL_INT(expected.gate, actual.gate);
-    TEST_ASSERT_EQUAL_INT(expected.style, actual.style);
-    TEST_ASSERT_FALSE(small_fill_example(entity_find(loaded, name_hash("red"))));
 }
 
 /* scene_load() reads the pack named after the scene once and holds it while
@@ -2474,7 +2748,7 @@ test_static_face_colours_are_resident_and_equal_the_pack(void) {
     (void)scene_set_take(lend);
     const lcol_case_t spec = {.second_set = LCOL_TEST_SETS - 1};
     make_lcol_pack(&spec, LCOL_ENCODING_RGB565, "static face colours");
-    const scene_t* scene = columns(load("test_pair"));
+    const scene_t* scene = resolved(load("test_pair"));
     const r3d_lit_mesh_t* first = &scene->renderers[0].mesh;
     const r3d_lit_mesh_t* second = &scene->renderers[1].mesh;
     TEST_ASSERT_NULL(first->colors);
@@ -2496,7 +2770,7 @@ assert_lcol_scene(const lcol_case_t* spec, const char* message) {
         return;
     }
     TEST_ASSERT_EQUAL_INT_MESSAGE(PENDING_READY, scene_state(root), message);
-    const scene_t* scene = columns(root);
+    const scene_t* scene = resolved(root);
     size_t bytes = resident_mesh_bytes(&scene->renderers[0].mesh);
     if (spec->first_set != spec->second_set) {
         const r3d_lit_mesh_t* mesh = &scene->renderers[1].mesh;
@@ -2531,6 +2805,62 @@ assert_lcol_scene(const lcol_case_t* spec, const char* message) {
     }
 }
 
+/* With two renderers starved, scene_failure() names one still starved as
+ * the other recovers, and nothing once both have. */
+static void
+test_scene_failure_names_a_renderer_still_starved(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const entity_t root = load("test_pair");
+    fx.lent_used = LENT_BYTES;
+    scene_resolve(columns(root));
+    scene_failure_t why;
+    TEST_ASSERT_TRUE(scene_failure(root, &why));
+    TEST_ASSERT_EQUAL_STRING("red", why.what);
+    entity_set_enabled(entity_find(root, name_hash("red")), false);
+    TEST_ASSERT_TRUE(scene_failure(root, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    TEST_ASSERT_EQUAL_STRING("green", why.what);
+    entity_set_enabled(entity_find(root, name_hash("green")), false);
+    TEST_ASSERT_FALSE(scene_failure(root, &why));
+    fx.lent_used = 0;
+}
+
+/* An array two renderers share is copied by the first shown and only
+ * pointed at by the other, which takes just its own arrays when it is shown
+ * later: here the pair's quad, each renderer with its own colour set. */
+static void
+test_a_shared_array_is_copied_once_whichever_renderer_is_shown_first(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const lcol_case_t spec = {.second_set = LCOL_TEST_SETS - 1};
+    make_lcol_pack(&spec, LCOL_ENCODING_RGB888, "shared quad");
+    const entity_t root = load("test_pair");
+    scene_t* scene = columns(root);
+    const r3d_lit_mesh_t* red = &scene->renderers[0].mesh;
+    const r3d_lit_mesh_t* green = &scene->renderers[1].mesh;
+    TEST_ASSERT_EQUAL_PTR(red->positions, green->positions);
+    const void* red_colours = red->colors;
+    const entity_t first = entity_find(root, name_hash("red"));
+    entity_set_enabled(first, false);
+    scene_resolve(scene);
+    TEST_ASSERT_EQUAL_size_t(resident_mesh_bytes(green), lent_size(scene->renderers[1].resident));
+    TEST_ASSERT_NULL(scene->renderers[0].resident);
+    TEST_ASSERT_EQUAL_PTR(green->positions, red->positions);
+    TEST_ASSERT_EQUAL_PTR(green->triangles, red->triangles);
+    TEST_ASSERT_EQUAL_PTR(red_colours, red->colors);
+
+    entity_set_enabled(first, true);
+    scene_resolve(scene);
+    const size_t colours = (size_t)red->vertex_count * sizeof *red->colors;
+    TEST_ASSERT_EQUAL_size_t(colours, lent_size(scene->renderers[0].resident));
+    assert_resident_mesh_arrays(scene, resident_mesh_bytes(green) + colours);
+}
+
 static void
 test_lcol_instances_and_refusals(void) {
     static const lcol_case_t cases[] = {
@@ -2562,6 +2892,7 @@ test_lcol_instances_and_refusals(void) {
             snprintf(message, sizeof message, "LCOL case %s encoding %u", cases[i].id, encoding);
             scene_unload_all();
             fx.lent_used = 0;
+            fx.lent_calls = 0;
             make_lcol_pack(&cases[i], encoding, message);
             assert_lcol_scene(&cases[i], message);
         }
@@ -2665,15 +2996,15 @@ test_a_batch_draws_its_copies_from_one_renderer(void) {
     const batch_case_t spec = {.id = "valid", .at = SIZE_MAX, .turns = BATCH_COPIES};
     make_batch_pack(&spec);
     const entity_t root = load("test_batch");
-    const scene_t* scene = columns(root);
+    const scene_t* scene = resolved(root);
     TEST_ASSERT_EQUAL_INT(1, scene->renderer_count);
     const scene_renderer_t* r = &scene->renderers[0];
     TEST_ASSERT_NOT_NULL(r->batch);
     TEST_ASSERT_EQUAL_INT(BATCH_COPIES, r->batch->copy_count);
     TEST_ASSERT_EQUAL_INT(LCOL_TEST_SETS, r->colour_sets);
     /* Both colour sets resident in one span, set 1 a mesh's colours after set 0; the places too. */
-    const uintptr_t begin = (uintptr_t)scene->resident;
-    const uintptr_t end = begin + fx.lent_last_size;
+    const uintptr_t begin = (uintptr_t)r->resident;
+    const uintptr_t end = begin + lent_size(r->resident);
     TEST_ASSERT_TRUE((uintptr_t)r->mesh.colors >= begin
                      && (uintptr_t)(r->mesh.colors + (LCOL_TEST_SETS * r->mesh.vertex_count)) <= end);
     TEST_ASSERT_TRUE((uintptr_t)r->batch->places >= begin && (uintptr_t)(r->batch->places + BATCH_COPIES) <= end);
@@ -2936,8 +3267,10 @@ test_with_nothing_enabled_the_picture_is_left_alone(void) {
     TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
 }
 
+/* Every ready scene draws through the active camera: switching cameras changes
+ * the view, not which scenes are drawn, and a disabled root hides its scene. */
 static void
-test_two_scenes_are_held_at_once_and_the_active_camera_decides_which_is_seen(void) {
+test_two_scenes_are_held_at_once_and_both_draw_through_the_active_camera(void) {
     fixture();
     entity_t pair = show("test_pair");
     entity_t solo = load("test_solo");
@@ -2949,12 +3282,322 @@ test_two_scenes_are_held_at_once_and_the_active_camera_decides_which_is_seen(voi
     render_context_set_scale(render_context_main(), 100);
     frame(16);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), pixel(0.0F));
-    TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(4.0F)); /* the other scene's quads are not drawn */
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(4.0F)); /* the other scene's quad */
+    entity_set_enabled(pair, false);
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), pixel(0.0F));
+    TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(4.0F)); /* its root disabled, the scene is hidden */
+    entity_set_enabled(pair, true);
     entity_set_enabled(entity_find(pair, name_hash("red")), false);
     TEST_ASSERT_TRUE(camera_activate(camera_first(pair)));
     render_context_set_scale(render_context_main(), 100);
     frame(16);
-    TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(0.0F)); /* each scene kept its own state */
+    /* Each scene kept its own state: red stays disabled, and the other
+     * scene's quad behind it shows. */
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), pixel(0.0F));
+}
+
+/* Copies draw from every drawn scene, not the active camera's alone. */
+static void
+test_a_scene_without_the_active_camera_draws_its_copies(void) {
+    fixture();
+    const batch_case_t spec = {.id = "valid", .at = SIZE_MAX, .turns = BATCH_COPIES};
+    make_batch_pack(&spec);
+    const entity_t seen = load("test_batch");
+    const entity_t other = load("test_batch");
+    TEST_ASSERT_TRUE(camera_activate(camera_first(seen)));
+    render_context_set_scale(render_context_main(), 100);
+    frame(16);
+    TEST_ASSERT_EQUAL_INT(2, render_context_main()->raster.batch_count);
+    entity_set_enabled(other, false);
+    frame(16);
+    TEST_ASSERT_EQUAL_INT(1, render_context_main()->raster.batch_count);
+}
+
+/* Moved down past a quad's height, so the twins share no rows: a partial
+ * redraw of one leaves the other's rows alone. */
+#define SWAPPED_SCENE_DROP 3.0F
+
+/* Frames shown until a scene's first frames have drawn every renderer where it is. */
+#define FRAMES_TO_SETTLE   3
+
+/* A renderer that leaves one scene as its twin, with the same index, joins
+ * another is a changed drawn set: the frame is drawn whole, as a forgotten
+ * context draws it. */
+static void
+test_a_renderer_swapped_for_its_twin_in_another_scene_redraws_the_frame(void) {
+    fixture();
+    const entity_t pair = show("test_pair"); /* its camera; its quads hidden, so the twins show */
+    entity_set_enabled(entity_find(pair, name_hash("red")), false);
+    entity_set_enabled(entity_find(pair, name_hash("green")), false);
+    const entity_t first = load("test_solo");
+    const entity_t second = load("test_solo");
+    transformf_t dropped = transform_local(second);
+    transformf_set_position(&dropped, vec3f_add(dropped.position, (vec3f_t){0, -SWAPPED_SCENE_DROP, 0}));
+    transform_set_local(second, dropped);
+    /* Each drawn alone first, so each was last drawn where it is. */
+    for (int shown = 0; shown < 2; shown++) {
+        entity_set_enabled(first, shown == 1);
+        entity_set_enabled(second, shown == 0);
+        for (int i = 0; i < FRAMES_TO_SETTLE; i++) {
+            frame(0);
+        }
+    }
+    entity_set_enabled(first, false);
+    entity_set_enabled(second, true);
+    frame(0);
+    memcpy(fx.held, fx.pixels, sizeof(*fx.pixels) * SIZE * SIZE);
+    render_context_forget(render_context_main());
+    frame(0);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(fx.pixels, fx.held, SIZE * SIZE);
+}
+
+/* A frame drawn over the picture the last left, as a screen is: nothing is
+ * cleared first, so rows a partial redraw leaves alone keep what they held. */
+static void
+frame_over_the_last(void) {
+    scene_compose(0, 0, &fx.target);
+}
+
+/* Draws every renderer where it is, for the frames after to be partial ones. */
+static void
+settle_the_picture(void) {
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        fx.pixels[i] = SENTINEL;
+    }
+    for (int i = 0; i < FRAMES_TO_SETTLE; i++) {
+        frame_over_the_last();
+    }
+}
+
+/* Whether the picture a partial redraw left is the one a whole draw makes. */
+static void
+assert_the_picture_is_the_whole_draw(void) {
+    memcpy(fx.held, fx.pixels, sizeof(*fx.pixels) * SIZE * SIZE);
+    render_context_forget(render_context_main());
+    frame_over_the_last();
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(fx.held, fx.pixels, SIZE * SIZE);
+}
+
+static int
+rows_the_last_frame_drew(void) {
+    const render_context_frame_t drawn = render_context_frame(render_context_main());
+    return drawn.unchanged ? 0 : drawn.rows_end - drawn.rows_first;
+}
+
+static void
+put_at(entity_t entity, float x, float y) {
+    transformf_t at = transform_local(entity);
+    transformf_set_position(&at, (vec3f_t){x, y, at.position.z});
+    transform_set_local(entity, at);
+}
+
+/* How far up a mover goes, a unit a frame. */
+#define MOVER_STEPS 4
+
+/* The pair shown, and scene `id` loaded and moved back so the two never tie
+ * in depth: its quads share the pair's rows. Returns `id`'s root, the pair's in `pair`. */
+static entity_t
+behind_the_pair(const char* id, entity_t* pair) {
+    *pair = show("test_pair");
+    const entity_t second = load(id);
+    transformf_t behind = transform_local(second);
+    transformf_set_position(&behind, vec3f_add(behind.position, vec3f_unit_z()));
+    transform_set_local(second, behind);
+    return second;
+}
+
+/* Each of the next frames of `dt_ms` redraws some rows but not all, and is the whole draw's picture. */
+static void
+assert_partial_frame_is_the_whole_draw(uint32_t dt_ms) {
+    (void)scene_compose(dt_ms, 0, &fx.target);
+    const int rows = rows_the_last_frame_drew();
+    TEST_ASSERT_GREATER_THAN_INT(0, rows);
+    TEST_ASSERT_LESS_THAN_INT(SIZE, rows);
+    assert_the_picture_is_the_whole_draw();
+}
+
+/* From a settled picture, `mover` goes up a unit a frame, each frame partial and the whole draw's. */
+static void
+assert_partial_frames_of_a_mover_match_the_whole_draw(entity_t mover) {
+    settle_the_picture();
+    for (int step = 1; step <= MOVER_STEPS; step++) {
+        put_at(mover, 0.0F, (float)step);
+        assert_partial_frame_is_the_whole_draw(0);
+    }
+}
+
+/* A renderer of a scene that is not the active camera's moves over frames,
+ * over rows the first scene's renderer also covers: the rows it changes are
+ * redrawn, and the picture is a whole draw's. */
+static void
+test_a_renderer_moving_in_a_second_scene_redraws_its_rows_as_a_whole_draw_does(void) {
+    fixture();
+    entity_t pair;
+    const entity_t second = behind_the_pair("test_solo", &pair);
+    assert_partial_frames_of_a_mover_match_the_whole_draw(entity_find(second, name_hash("blue")));
+}
+
+static void
+test_a_renderer_moving_in_the_cameras_scene_redraws_its_rows_as_a_whole_draw_does(void) {
+    fixture();
+    entity_t pair;
+    (void)behind_the_pair("test_solo", &pair);
+    assert_partial_frames_of_a_mover_match_the_whole_draw(entity_find(pair, name_hash("red")));
+}
+
+/* A held frame's step: the clip cut into one more step than the held frames, so
+ * each carries the pose a row or more on and the last ends inside the clip. */
+#define SKINNED_HELD_DT_MS ((uint32_t)RIG_DURATION_MS / (MOVER_STEPS + 1U))
+
+/* A skinned renderer of a second scene, held where it is, plays a clip whose
+ * root travels up over the still pair, so only its pose moves it across rows:
+ * each frame redraws its rows only and is the whole draw's picture. Settle
+ * off: its refined rows are meant to differ from a live draw. */
+static void
+test_a_skinned_renderer_moving_redraws_its_rows_as_a_whole_draw_does(void) {
+    fixture();
+    /* Static: keeps the settings off the test's frame. */
+    static render_settings_t settings;
+    settings = RENDER_SETTINGS_DEFAULT;
+    settings.settle.frame_us = 0;
+    settings.anim.mid_every = settings.anim.far_every = RENDER_ANIM_EVERY_MIN; /* a pose every frame */
+    render_context_set_settings(render_context_main(), &settings);
+    entity_t pair;
+    const entity_t mover = entity_find(behind_the_pair("test_skin", &pair), name_hash("red"));
+    static const char* const clips[] = {"rig.up"};
+    TEST_ASSERT_TRUE(animator_set_clips(mover, "rig", clips, 1, NULL));
+    TEST_ASSERT_TRUE(animator_play(mover, 0, 0));
+    settle_the_picture();
+    for (int frame = 0; frame < MOVER_STEPS; frame++) {
+        assert_partial_frame_is_the_whole_draw(SKINNED_HELD_DT_MS);
+    }
+}
+
+/* Two crowds, the second drawn through the first's camera, settled, then
+ * `in_first` quads of the first and `in_second` of the second moved up. */
+static void
+move_crowds_up(int in_first, int in_second) {
+    fixture();
+    const entity_t first = show("test_crowd");
+    const entity_t second = load("test_crowd");
+    settle_the_picture();
+    const entity_t crowds[] = {first, second};
+    const int moved[] = {in_first, in_second};
+    for (int c = 0; c < 2; c++) {
+        for (int q = 0; q < moved[c]; q++) {
+            put_at(entity_at(crowds[c], 1 + q), (float)(q - (CROWD_QUADS / 2)), 1.0F);
+        }
+    }
+    frame_over_the_last();
+}
+
+/* The changed renderers of every drawn scene count together against the
+ * cap, though neither scene's alone is over it: the frame is drawn whole. */
+static void
+test_more_changed_renderers_than_the_cap_over_two_scenes_draws_every_row(void) {
+    TEST_ASSERT_TRUE(CROWD_QUADS <= RENDER_PARTIAL_CHANGES_MAX);
+    move_crowds_up(CROWD_QUADS, RENDER_PARTIAL_CHANGES_MAX - CROWD_QUADS + 1);
+    TEST_ASSERT_EQUAL_INT(SIZE, rows_the_last_frame_drew());
+    assert_the_picture_is_the_whole_draw();
+}
+
+/* Exactly the cap changed, over two scenes: still a partial redraw. */
+static void
+test_as_many_changed_renderers_as_the_cap_over_two_scenes_redraws_only_their_rows(void) {
+    move_crowds_up(CROWD_QUADS, RENDER_PARTIAL_CHANGES_MAX - CROWD_QUADS);
+    const int rows = rows_the_last_frame_drew();
+    TEST_ASSERT_GREATER_THAN_INT(0, rows);
+    TEST_ASSERT_LESS_THAN_INT(SIZE, rows);
+    assert_the_picture_is_the_whole_draw();
+}
+
+/* Across, in units from the centre: the pair's red at 0 and green at 4, and
+ * the family's red at -2 and green at 2. */
+static void
+assert_the_pair_and_the_family(void) {
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(4.0F));
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(-2.0F));
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(2.0F));
+}
+
+/* Bytes from the drawn list to the end of the lender's take it lies in. */
+static size_t
+drawn_list_room(void) {
+    const uint8_t* list = (const uint8_t*)scene_drawn_instances();
+    for (size_t i = 0; i < fx.lent_calls && i < LENT_TAKES_MAX; i++) {
+        const uint8_t* end = fx.lent_takes[i].at + fx.lent_takes[i].size;
+        if (list >= fx.lent_takes[i].at && list < end) {
+            return (size_t)(end - list);
+        }
+    }
+    return 0;
+}
+
+/* The one list the raster draws holds every drawn scene's renderers: it grows
+ * when a scene joins after a frame, drops when one goes while the other
+ * draws, and is made again for the next frame. A lender hands it out, so the
+ * take the list lies in is room for every instance drawn. */
+static void
+test_the_drawn_list_follows_the_scenes_that_join_and_leave(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    show("test_pair");
+    frame(16);
+    assert_the_pair_alone();
+    TEST_ASSERT_EQUAL_INT(2, render_context_main()->raster.instance_count);
+    TEST_ASSERT_TRUE(drawn_list_room() >= 2 * sizeof(r3d_instance_t));
+    for (int round = 0; round < 2; round++) {
+        const entity_t family = load("test_family");
+        frame(16);
+        assert_the_pair_and_the_family();
+        TEST_ASSERT_EQUAL_INT(4, render_context_main()->raster.instance_count);
+        TEST_ASSERT_TRUE(drawn_list_room() >= 4 * sizeof(r3d_instance_t));
+        scene_release(family);
+        frame(16);
+        assert_the_pair_alone();
+        TEST_ASSERT_EQUAL_INT(2, render_context_main()->raster.instance_count);
+        TEST_ASSERT_TRUE(drawn_list_room() >= 2 * sizeof(r3d_instance_t));
+    }
+}
+
+/* No memory for the list: the frame is left blank and logged, nothing is
+ * drawn into the picture, and the next frame that finds memory draws. */
+static void
+test_a_drawn_list_with_no_memory_leaves_the_frame_blank_and_the_next_draws(void) {
+    fixture();
+    (void)resolved(show("test_pair"));
+    scene_fail_allocation_after = 0;
+    frame(16);
+    scene_fail_allocation_after = -1;
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(4.0F));
+    frame(16);
+    assert_the_pair_alone();
+}
+
+/* The same when a second scene's renderers outgrow a list already drawn. */
+static void
+test_a_drawn_list_that_cannot_grow_leaves_the_frame_blank_and_the_next_draws(void) {
+    fixture();
+    show("test_pair");
+    frame(16);
+    assert_the_pair_alone();
+    const entity_t family = load("test_family");
+    (void)resolved(family);
+    scene_fail_allocation_after = 0;
+    frame(16);
+    scene_fail_allocation_after = -1;
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(-2.0F));
+    frame(16);
+    assert_the_pair_and_the_family();
+    scene_release(family);
+    frame(16);
+    assert_the_pair_alone();
 }
 
 static void
@@ -3124,6 +3767,18 @@ test_a_scene_with_two_cameras_is_seen_from_the_one_activated_by_name(void) {
 }
 
 static void
+test_the_flight_camera_is_the_first_on_a_path_else_the_first(void) {
+    fixture();
+    entity_t still_then_flight = load("test_still_then_flight");
+    TEST_ASSERT_EQUAL_UINT32(entity_find(still_then_flight, name_hash("visitor")).id,
+                             camera_first(still_then_flight).id);
+    TEST_ASSERT_EQUAL_UINT32(entity_find(still_then_flight, name_hash("camera")).id,
+                             camera_flight(still_then_flight).id);
+    entity_t twin = load("test_twin");
+    TEST_ASSERT_EQUAL_UINT32(camera_first(twin).id, camera_flight(twin).id);
+}
+
+static void
 test_a_camera_without_a_path_follows_its_entitys_transform(void) {
     fixture();
     entity_t pair = show("test_pair");
@@ -3204,8 +3859,7 @@ test_a_predicted_draw_is_the_fixed_draw_at_the_step_it_chose(void) {
     }
 }
 
-/* The scratch block is taken once for the finest step, wherever the
- * predictor stands when it is taken. */
+/* The finest step and debug pixels must fit without reallocating when the step changes. */
 static void
 test_the_scratch_is_the_finest_steps_raster_block(void) {
     fixture();
@@ -3226,9 +3880,13 @@ test_the_scratch_is_the_finest_steps_raster_block(void) {
     raster_t finest = c->raster;
     finest.width = LADDER[0].width;
     finest.height = LADDER[0].height;
+    const raster_attachment_t view_pixels = {.format = render_context_debug_view_widest()};
+    const raster_attachment_t* const attached[] = {&view_pixels};
+    finest.attachments = attached;
+    finest.attachment_count = 1;
     const size_t needed = raster_scratch_bytes(&finest);
-    TEST_ASSERT_TRUE(taken >= needed);
-    TEST_ASSERT_TRUE(c->scratch_bytes == needed);
+    TEST_ASSERT_EQUAL_UINT(needed, c->scratch_bytes);
+    TEST_ASSERT_TRUE(taken >= c->scratch_bytes);
 }
 
 static void
@@ -3268,6 +3926,10 @@ expanded_fixture(void) {
     fixture();
     TEST_ASSERT_TRUE(gfx_init());
     show("test_pair");
+    render_context_t* context = render_context_main();
+    render_settings_t settings = *render_context_settings(context);
+    settings.settle.frame_us = 0; /* The two compose paths must start from identical scene pixels. */
+    render_context_set_settings(context, &settings);
     memory_free(fx.pixels);
     memory_free(fx.held);
     fx.pixels = memory_alloc(GFX_FRAMEBUFFER_BYTES, MEMORY_APP);
@@ -3535,11 +4197,12 @@ test_camera_present_default_setter_and_dynamic_size(void) {
     assert_composed_scanlines(render_context_main(), 0, CAMERA_PRESENT_SCANLINE);
 }
 
+/* The main context's small fill reaches a scene's draw: the smooth default
+ * keeps the picture, and each fast style draws its own. */
 static void
-test_camera_small_fill_changes_scene_pixels(void) {
+test_render_settings_small_fill_changes_scene_pixels(void) {
     expanded_fixture();
     entity_t scene = loaded_root(0);
-    const entity_t camera = entity_find(scene, name_hash("camera"));
     static const uint8_t colors[QUAD_VERTICES][3] = {{32, 80, 96}, {128, 112, 48}, {224, 160, 144}, {48, 96, 80}};
     for (int i = 0; i < columns(scene)->renderer_count; i++) {
         columns(scene)->renderers[i].mesh.colors = colors;
@@ -3547,15 +4210,18 @@ test_camera_small_fill_changes_scene_pixels(void) {
     render_context_t* context = render_context_main();
     scene_render(0, 0, SIZE, SIZE);
     memcpy(fx.held, raster_color(&context->raster), SIZE * SIZE * sizeof(*fx.held));
-    TEST_ASSERT_TRUE(camera_set_small_fill(camera, SMALL_FILL_SMOOTH));
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.small_fill = SMALL_FILL_SMOOTH;
+    render_context_set_settings(context, &settings);
     scene_render(0, 0, SIZE, SIZE);
     TEST_ASSERT_EQUAL_MEMORY(fx.held, raster_color(&context->raster), SIZE * SIZE * sizeof(*fx.held));
     uint32_t checksums[SMALL_FILL_STYLE_COUNT];
-    for (small_fill_style_t style = SMALL_FILL_FLAT; style < SMALL_FILL_STYLE_COUNT; style++) {
-        TEST_ASSERT_TRUE(camera_set_small_fill(camera, (small_fill_t){SMALL_FILL_CEILING_FAST, 0, style}));
+    for (int style = SMALL_FILL_FLAT; style < SMALL_FILL_STYLE_COUNT; style++) {
+        settings.small_fill = (render_small_fill_settings_t){SMALL_FILL_CEILING_FAST, 0, style};
+        render_context_set_settings(context, &settings);
         scene_render(0, 0, SIZE, SIZE);
         checksums[style] = crc32_update(0, raster_color(&context->raster), SIZE * SIZE * sizeof(uint16_t));
-        for (int previous = SMALL_FILL_FLAT; previous < (int)style; previous++) {
+        for (int previous = SMALL_FILL_FLAT; previous < style; previous++) {
             TEST_ASSERT_NOT_EQUAL(checksums[previous], checksums[style]);
         }
     }
@@ -3599,36 +4265,6 @@ test_camera_curves_setter(void) {
     TEST_ASSERT_TRUE(lens_view(lens, &pose, (viewport_t){SIZE, SIZE, 0}).curves);
     TEST_ASSERT_TRUE(camera_set_curves(camera, false));
     TEST_ASSERT_FALSE(lens_view(lens, &pose, (viewport_t){SIZE, SIZE, 0}).curves);
-}
-
-static void
-test_camera_small_fill_default_setter_and_view(void) {
-    expanded_fixture();
-    entity_t scene = loaded_root(0);
-    const entity_t camera = entity_find(scene, name_hash("camera"));
-    const lens_t* lens = camera_lens(camera_first(scene));
-    TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.ceiling, lens->small_fill.ceiling);
-    TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.gate, lens->small_fill.gate);
-    TEST_ASSERT_EQUAL_INT(SMALL_FILL_FLAT, lens->small_fill.style);
-    const small_fill_t limit = {SMALL_FILL_CEILING_MAX, 0, SMALL_FILL_DITHER};
-    TEST_ASSERT_TRUE(camera_set_small_fill(camera, limit));
-    TEST_ASSERT_FALSE(camera_set_small_fill(camera, (small_fill_t){SMALL_FILL_CEILING_MAX + 1, 0, SMALL_FILL_DITHER}));
-    TEST_ASSERT_FALSE(camera_set_small_fill(camera, (small_fill_t){UINT8_MAX, 0, SMALL_FILL_DITHER}));
-    TEST_ASSERT_EQUAL_INT(SMALL_FILL_CEILING_MAX, lens->small_fill.ceiling);
-    TEST_ASSERT_TRUE(camera_set_small_fill(camera, (small_fill_t){0, 0, SMALL_FILL_FLAT}));
-    const small_fill_t fill = SMALL_FILL_FAST;
-    TEST_ASSERT_FALSE(camera_set_small_fill(entity_find(scene, name_hash("red")), fill));
-    TEST_ASSERT_FALSE(camera_set_small_fill(ENTITY_NONE, fill));
-    TEST_ASSERT_FALSE(camera_set_small_fill(camera, (small_fill_t){4, 0, SMALL_FILL_STYLE_COUNT}));
-    TEST_ASSERT_TRUE(camera_set_small_fill(camera, fill));
-    const transformf_t pose = transformf_identity();
-    const render_view_t view = lens_view(lens, &pose, (viewport_t){64, 48, 0});
-    TEST_ASSERT_EQUAL_INT(fill.ceiling, view.small_fill.ceiling);
-    TEST_ASSERT_EQUAL_INT(fill.gate, view.small_fill.gate);
-    TEST_ASSERT_EQUAL_INT(fill.style, view.small_fill.style);
-    TEST_ASSERT_EQUAL_INT(fill.ceiling, lens->small_fill.ceiling);
-    TEST_ASSERT_EQUAL_INT(fill.gate, lens->small_fill.gate);
-    TEST_ASSERT_EQUAL_INT(fill.style, lens->small_fill.style);
 }
 
 static void
@@ -3829,6 +4465,9 @@ static entity_t
 rig_fixture(const char* skin_id, const char* paired_skin) {
     fixture();
     entity_t scene = show("test_pair");
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.anim.mid_every = settings.anim.far_every = RENDER_ANIM_EVERY_MIN;
+    render_context_set_settings(render_context_main(), &settings);
     const entity_t entity = entity_find(scene, name_hash("red"));
     const int renderer = scene_renderer_index(columns(scene), row_of(entity));
     TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "rig.mesh", &columns(scene)->renderers[renderer].mesh));
@@ -4231,6 +4870,53 @@ test_mesh_open_resolves_optional_levels(void) {
     }
 }
 
+/* Each copy's level is kept from frame to frame, so a checkpoint holds it: a
+ * restore puts back the bits changed after it. The bits are held as
+ * allocated, even after the renderer is given a mesh with fewer levels. */
+static void
+test_a_checkpoint_holds_each_copys_level(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const asset_view_t levels = levelled_quads();
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, 4);
+    uint8_t* mesh = test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, RIG_MESH_BYTES);
+    memcpy(mesh, levelled_mesh, RIG_MESH_BYTES);
+    test_pack_put32(mesh + MESH_COLOURS_WORD * sizeof(uint32_t), 0);
+    memcpy(test_pack_add(&pack, "red" LLOD_NAME_SUFFIX, LLOD_ASSET, levels.size), levels.data, levels.size);
+    /* A batch's copies take their colours from the sets, one set a copy. */
+    uint8_t* colours = test_pack_add(&pack, "red.colors", LCOL_ASSET,
+                                     LCOL_HEADER_SIZE + (LCOL_TEST_SETS * RIG_VERTICES * LCOL_RGB888_BYTES));
+    test_pack_put16(colours + LCOL_AT_VERSION, LCOL_VERSION);
+    test_pack_put16(colours + LCOL_AT_ENCODING, LCOL_ENCODING_RGB888);
+    test_pack_put32(colours + LCOL_AT_SET_COUNT, LCOL_TEST_SETS);
+    test_pack_put32(colours + LCOL_AT_COUNT, RIG_VERTICES);
+    const batch_case_t spec = {.id = "levelled", .at = SIZE_MAX, .turns = BATCH_COPIES};
+    make_batch_entry(&pack, &spec);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+    scene_t* scene = (scene_t*)resolved(load("test_batch"));
+    const scene_renderer_t* r = &scene->renderers[0];
+    TEST_ASSERT_NOT_NULL(r->batch);
+    TEST_ASSERT_EQUAL_INT(LEVEL_GROUPS, r->mesh.lod_group_count);
+    TEST_ASSERT_NOT_NULL(scene->lod_bits);
+    const size_t bytes = r->lod_words * sizeof(uint32_t);
+    uint32_t kept[R3D_LOD_STATE_WORDS(LEVEL_GROUPS) * BATCH_COPIES];
+    TEST_ASSERT_EQUAL_size_t(sizeof kept, bytes);
+    for (size_t w = 0; w < bytes / sizeof(uint32_t); w++) {
+        scene->lod_bits[w] = (uint32_t)w + 1U;
+    }
+    memcpy(kept, scene->lod_bits, sizeof kept);
+    ((scene_renderer_t*)r)->mesh.lod_group_count = 0;
+    checkpoint_t saved = {0};
+    scene_checkpoint_capture(&saved, scene);
+    TEST_ASSERT_FALSE(saved.failed);
+    memset(scene->lod_bits, 0, sizeof kept);
+    TEST_ASSERT_TRUE(checkpoint_restore(&saved));
+    TEST_ASSERT_EQUAL_MEMORY(kept, scene->lod_bits, sizeof kept);
+    checkpoint_clear(&saved);
+}
+
 static void
 test_clip_bind_failure_names_the_first_rejected_clip(void) {
     fixture();
@@ -4280,7 +4966,7 @@ test_skinned_scene_draws_clip_output_and_reskins_from_bind(void) {
             TEST_ASSERT_EQUAL_INT16(step - 1, drawn->nodes[0].bounds.lo.x);
             TEST_ASSERT_EQUAL_INT16(step + 1, drawn->nodes[0].bounds.hi.x);
             frame(0);
-            TEST_ASSERT_EQUAL_PTR(drawn, columns(scene)->instances[0].mesh);
+            TEST_ASSERT_EQUAL_PTR(drawn, scene_drawn_instances()[0].mesh);
             const int shifted = CENTER + step * SIZE / 20;
             TEST_ASSERT_EQUAL_HEX16(red, fx.pixels[CENTER * SIZE + shifted]);
         }
@@ -4304,7 +4990,7 @@ test_a_skinned_renderer_s_world_box_follows_its_refit(void) {
         TEST_ASSERT_FLOAT_WITHIN(1e-5F, (float)(step - 1), row->world_bounds.lo.x);
         TEST_ASSERT_FLOAT_WITHIN(1e-5F, (float)(step + 1), row->world_bounds.hi.x);
         frame(0);
-        TEST_ASSERT_EQUAL_PTR(&row->world_bounds, columns(scene)->instances[0].world_bounds);
+        TEST_ASSERT_EQUAL_PTR(&row->world_bounds, scene_drawn_instances()[0].world_bounds);
     }
 }
 
@@ -4312,7 +4998,8 @@ static void
 test_skin_split_inside_an_entity_matches_full_range(void) {
     entity_t scene = rig_fixture("rig.skin4", "rig.quad");
     const entity_t red = entity_find(scene, name_hash("red")), green = entity_find(scene, name_hash("green"));
-    scene_animate_range(columns(scene), 0, columns(scene)->staged_count, RIG_DURATION_MS / 2);
+    scene_animate_range(columns(scene), 0, columns(scene)->staged_count, RIG_DURATION_MS / 2,
+                        &RENDER_SETTINGS_DEFAULT.anim);
     scene_skin_range(columns(scene), 0, 3);
     const entity_t entities[] = {red, green};
     for (size_t e = 0; e < sizeof entities / sizeof entities[0]; e++) {
@@ -4401,7 +5088,7 @@ test_property_animation_moves_a_drawn_entity(void) {
     TEST_ASSERT_EQUAL_FLOAT(RIG_TRAVEL / 2, transform_local(entity).position.x);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(CLEAR_RGB), fx.pixels[CENTER * SIZE + CENTER]);
     TEST_ASSERT_EQUAL_HEX16(red, fx.pixels[CENTER * SIZE + CENTER + GREEN_PIXEL_OFFSET]);
-    TEST_ASSERT_EQUAL_FLOAT(RIG_TRAVEL / 2, columns(scene)->instances[0].model->m[0][3]);
+    TEST_ASSERT_EQUAL_FLOAT(RIG_TRAVEL / 2, scene_drawn_instances()[0].model->m[0][3]);
 }
 
 static void
@@ -4494,9 +5181,12 @@ test_animator_queries_and_controls_refuse_missing_or_out_of_range(void) {
     TEST_ASSERT_EQUAL_INT(2, animator_clip_count(entity));
     TEST_ASSERT_EQUAL_STRING("rig.move", animator_clip_name(entity, 0));
     TEST_ASSERT_EQUAL_UINT32(RIG_DURATION_MS, animator_clip_duration_ms(entity, 0));
+    TEST_ASSERT_EQUAL_FLOAT((float)RIG_GROUND_MM_S / (float)ANIM_TRACKS_GROUND_PER_M,
+                            animator_clip_ground_mps(entity, 0));
     TEST_ASSERT_EQUAL_INT(0, animator_clip_count(empty));
     TEST_ASSERT_NULL(animator_clip_name(empty, 0));
     TEST_ASSERT_EQUAL_UINT32(0, animator_clip_duration_ms(empty, 0));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, animator_clip_ground_mps(empty, 0));
     TEST_ASSERT_FALSE(animator_play(empty, 0, 0));
     TEST_ASSERT_FALSE(animator_seek(empty, ANIMATOR_CURRENT, 0));
     TEST_ASSERT_FALSE(animator_set_paused(empty, ANIMATOR_CURRENT, true));
@@ -4504,6 +5194,7 @@ test_animator_queries_and_controls_refuse_missing_or_out_of_range(void) {
     for (int clip = -1; clip <= 2; clip += 3) {
         TEST_ASSERT_NULL(animator_clip_name(entity, clip));
         TEST_ASSERT_EQUAL_UINT32(0, animator_clip_duration_ms(entity, clip));
+        TEST_ASSERT_EQUAL_FLOAT(0.0F, animator_clip_ground_mps(entity, clip));
         TEST_ASSERT_FALSE(animator_play(entity, clip, 0));
     }
 }
@@ -4523,8 +5214,704 @@ test_set_transform_reads_back_exactly_and_drives_placement(void) {
     TEST_ASSERT_EQUAL_MEMORY(&pose, &stored, sizeof pose);
     const mat4f_t want = transformf_compute_matrix(&pose);
     frame(0);
-    const mat4f_t* model = columns(scene)->instances[0].model;
+    const mat4f_t* model = scene_drawn_instances()[0].model;
     TEST_ASSERT_EQUAL_MEMORY(&want, model, sizeof want);
+}
+
+static void
+test_scene_adopts_its_pack_probe_grid(void) {
+    fixture();
+    entity_t root = load("test_skin");
+    TEST_ASSERT_NULL(scene_probes(root));
+    scene_release(root);
+    const uint32_t total = make_pack(fx.bytes, &SKIN_OPTIONS, true);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, total));
+    root = load("test_skin");
+    const sh_probes_t* probes = scene_probes(root);
+    TEST_ASSERT_NOT_NULL(probes);
+    TEST_ASSERT_EQUAL_FLOAT(2, sh_probes_sample(probes, vec3f_zero()).c[0].x);
+    entity_t other = load("test_pair");
+    TEST_ASSERT_NOT_NULL(scene_probes(other));
+    TEST_ASSERT_EQUAL_FLOAT(1, sh_probes_sample(scene_probes(other), vec3f_zero()).c[0].x);
+    entity_t missing = load("test_solo");
+    TEST_ASSERT_NULL(scene_probes(missing));
+    scene_release(root);
+    TEST_ASSERT_NULL(scene_probes(ENTITY_NONE));
+    scene_unload_all();
+    char longest[ASSET_NAME_MAX];
+    memset(longest, 's', sizeof longest - 1);
+    longest[sizeof longest - 1] = '\0';
+    scene_spec_t* spec = malloc(sizeof *spec);
+    TEST_ASSERT_NOT_NULL(spec);
+    *spec = (scene_spec_t){.id = longest, .entity_count = 1, .entities = {{"root", IDENTITY}}};
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, 1);
+    make_scene_entry(test_pack_add(&pack, longest, SCENE_ASSET, scene_entry_size(spec)), spec);
+    free(spec);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+    root = load(longest);
+    TEST_ASSERT_NULL(scene_probes(root));
+}
+
+static void
+test_probes_sample_last_resolved_bounds_without_allocating(void) {
+    static const int16_t coefficients[1][SH_PROBES_COMPONENTS] = {{1}};
+    static const sh_probes_t probes = {.dims = {1, 1, 1}, .scale = 1, .coefficients = coefficients};
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    (void)scene_bounds(root);
+    scene_renderer_t* renderer = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
+    const box3f_t bounds = renderer->world_bounds;
+    const size_t fast = memory_free_bytes(MEMORY_INTERNAL), slow = memory_free_bytes(MEMORY_PSRAM);
+    scene_set_probes(root, &probes);
+    transformf_t pose = transform_local(entity);
+    transformf_set_position(&pose, (vec3f_t){RIG_TRAVEL, 0, 0});
+    transform_set_local(entity, pose);
+    scene_animation_step(scene, 0);
+    TEST_ASSERT_EQUAL_MEMORY(&bounds, &renderer->world_bounds, sizeof bounds);
+    TEST_ASSERT_EQUAL_UINT(fast, memory_free_bytes(MEMORY_INTERNAL));
+    TEST_ASSERT_EQUAL_UINT(slow, memory_free_bytes(MEMORY_PSRAM));
+    (void)scene_bounds(root);
+    TEST_ASSERT_GREATER_THAN_FLOAT(bounds.lo.x, renderer->world_bounds.lo.x);
+}
+
+static void
+test_probes_sample_the_half_scale_skin_centre(void) {
+    enum { ORIGIN_LIGHT = 1, CENTRE_LIGHT = 4, UNSCALED_LIGHT = 8 };
+
+    static const int16_t coefficients[][SH_PROBES_COMPONENTS] = {{ORIGIN_LIGHT}, {CENTRE_LIGHT}, {UNSCALED_LIGHT}};
+    static const sh_probes_t grid = {
+        .dims = {3, 1, 1}, .spacing = {RIG_TRAVEL / 4.0F, 1, 1}, .scale = 0.125F, .coefficients = coefficients};
+    const entity_t root = rig_fixture("rig.skin2", NULL);
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    const scene_skinned_renderer_t* skin = skin_of(entity);
+    const float scale = 0.5F;
+    transformf_t pose = transform_local(root);
+    transformf_set_scale(&pose, vec3f_scale(vec3f_one(), scale));
+    transform_set_local(root, pose);
+    TEST_ASSERT_TRUE(animator_seek(entity, ANIMATOR_CURRENT, RIG_DURATION_MS / 2));
+    TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, true));
+    frame(0);
+    const scene_renderer_t* renderer = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
+    TEST_ASSERT_EQUAL_FLOAT(RIG_TRAVEL * scale / 2, box3f_centre(renderer->world_bounds).x);
+
+    scene_set_probes(root, &grid);
+    scene_animation_step(scene, 0);
+    uint8_t sampled[RIG_VERTICES][R3D_SKIN_LIGHT_CHANNELS];
+    memcpy(sampled, skin->colors, sizeof sampled);
+    sh_probes_t uniform = {.dims = {1, 1, 1}, .scale = grid.scale};
+    for (size_t i = 0; i < sizeof coefficients / sizeof coefficients[0]; i++) {
+        uniform.coefficients = &coefficients[i];
+        scene_set_probes(root, &uniform);
+        scene_animation_step(scene, 0);
+        if (i == 1) {
+            TEST_ASSERT_EQUAL_MEMORY(sampled, skin->colors, sizeof sampled);
+        } else {
+            TEST_ASSERT_NOT_EQUAL(0, memcmp(sampled, skin->colors, sizeof sampled));
+        }
+    }
+    scene_set_probes(root, NULL);
+}
+
+static void
+test_light_modes_with_and_without_probes(void) {
+    static const int16_t coefficients[1][SH_PROBES_COMPONENTS] = {{1}};
+    static const sh_probes_t probes = {.dims = {1, 1, 1}, .scale = 1, .coefficients = coefficients};
+    static const skin_light_mode_t modes[] = {SKIN_LIGHT_DIRECT, SKIN_LIGHT_RENORMALISED, SKIN_LIGHT_TABLE};
+    for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; mode++) {
+        const entity_t root = rig_fixture("rig.skin2", NULL);
+        const entity_t entity = entity_find(root, name_hash("red"));
+        const entity_t sun = entity_find(root, name_hash("camera"));
+        scene_t* scene = columns(root);
+        scene_skinned_renderer_t* skin = skin_of(entity);
+        TEST_ASSERT_EQUAL_INT(LIGHT_MODE_REALTIME, light_mode(entity));
+        TEST_ASSERT_TRUE(light_set_mode(sun, LIGHT_MODE_BAKED));
+        TEST_ASSERT_EQUAL_FLOAT(SCENE_LIGHT_INTENSITY_DEFAULT, light_intensity(sun));
+        TEST_ASSERT_FALSE(light_set_mode(sun, (light_mode_t)-1));
+        TEST_ASSERT_FALSE(light_set_mode(sun, (light_mode_t)(LIGHT_MODE_BAKED + 1)));
+        TEST_ASSERT_EQUAL_INT(LIGHT_MODE_BAKED, light_mode(sun));
+        TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
+        transformf_t pose = transform_local(sun);
+        pose.rotation = quatf_from_euler((vec3f_t){MATH_PI / 2, 0, 0});
+        transform_set_local(sun, pose);
+        TEST_ASSERT_TRUE(skin_set_light_mode(entity, modes[mode]));
+        scene_animation_step(scene, 0);
+        uint8_t direct[RIG_VERTICES][R3D_SKIN_LIGHT_CHANNELS];
+        memcpy(direct, skin->colors, sizeof direct);
+        TEST_ASSERT_GREATER_THAN_UINT8(0, direct[0][0]);
+        TEST_ASSERT_EQUAL_INT(1, scene->world_lights.count);
+        scene_set_probes(root, &probes);
+        scene_animation_step(scene, 0);
+        uint8_t probe_only[RIG_VERTICES][R3D_SKIN_LIGHT_CHANNELS];
+        memcpy(probe_only, skin->colors, sizeof probe_only);
+        TEST_ASSERT_EQUAL_INT(0, scene->world_lights.count);
+        TEST_ASSERT_TRUE(light_set_intensity(sun, 0));
+        scene_animation_step(scene, 0);
+        TEST_ASSERT_EQUAL_MEMORY(probe_only, skin->colors, sizeof probe_only);
+        TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
+        TEST_ASSERT_TRUE(light_set_mode(sun, LIGHT_MODE_REALTIME));
+        scene_animation_step(scene, 0);
+        TEST_ASSERT_EQUAL_INT(1, scene->world_lights.count);
+        TEST_ASSERT_GREATER_THAN_UINT8(probe_only[0][0], skin->colors[0][0]);
+        TEST_ASSERT_TRUE(light_set_mode(sun, LIGHT_MODE_BAKED));
+        scene_animation_step(scene, 0);
+        TEST_ASSERT_EQUAL_MEMORY(probe_only, skin->colors, sizeof probe_only);
+        scene_set_probes(root, NULL);
+        scene_animation_step(scene, 0);
+        TEST_ASSERT_EQUAL_INT(1, scene->world_lights.count);
+        TEST_ASSERT_EQUAL_MEMORY(direct, skin->colors, sizeof direct);
+        release_fixture();
+    }
+}
+
+static void
+test_old_light_pack_defaults_to_realtime(void) {
+    fixture();
+    const entity_t root = load("test_lit");
+    const entity_t sun = entity_find(root, name_hash("sun"));
+    TEST_ASSERT_EQUAL_INT(LIGHT_MODE_REALTIME, light_mode(sun));
+    TEST_ASSERT_EQUAL_INT(LIGHT_MODE_REALTIME, light_mode(ENTITY_NONE));
+}
+
+static void
+test_contact_light_choice_and_shadow_invalidation(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    vec3f_t light = scene_contact_light(scene, vec3f_zero(), &scene, 1);
+    TEST_ASSERT_EQUAL_FLOAT(1, light.y);
+    static const int16_t coefficients[1][SH_PROBES_COMPONENTS] = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1}};
+    static const sh_probes_t probes = {.dims = {1, 1, 1}, .scale = 1, .coefficients = coefficients};
+    scene_set_probes(root, &probes);
+    light = scene_contact_light(scene, vec3f_zero(), &scene, 1);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, 1, light.x);
+    const entity_t other = entity_find(root, name_hash("lamp"));
+    TEST_ASSERT_TRUE(light_set_color(entity, vec3f_unit_x()));
+    TEST_ASSERT_TRUE(light_set_intensity(entity, 1));
+    TEST_ASSERT_TRUE(light_set_color(other, vec3f_unit_y()));
+    TEST_ASSERT_TRUE(light_set_intensity(other, 1));
+    transformf_t other_pose = transform_local(other);
+    transformf_set_rotation(&other_pose, quatf_from_axis_angle(vec3f_unit_x(), MATH_PI / 2));
+    transform_set_local(other, other_pose);
+    light = scene_contact_light(scene, vec3f_zero(), &scene, 1);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, 1, light.z);
+    (void)scene_bounds(root);
+    TEST_ASSERT_TRUE(light_set_intensity(entity, 1));
+    scene_lights_prepare(scene);
+    render_context_main()->partial.kept = true;
+    transformf_t pose = transform_local(entity);
+    transformf_set_rotation(&pose, quatf_from_axis_angle(vec3f_unit_x(), MATH_PI / 4));
+    transform_set_local(entity, pose);
+    scene_lights_prepare(scene);
+    TEST_ASSERT_TRUE(render_context_main()->partial.kept);
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(entity, &contact);
+    contact.warp = true;
+    scene_set_contact(entity, &contact);
+    render_context_main()->partial.kept = true;
+    scene_lights_prepare(scene);
+    TEST_ASSERT_TRUE(render_context_main()->partial.kept);
+    transformf_set_rotation(&pose, quatf_from_axis_angle(vec3f_unit_x(), MATH_PI / 3));
+    transform_set_local(entity, pose);
+    scene_lights_prepare(scene);
+    TEST_ASSERT_TRUE(render_context_main()->partial.kept);
+    render_context_main()->partial.kept = true;
+    TEST_ASSERT_TRUE(light_set_intensity(entity, 2));
+    scene_lights_prepare(scene);
+    TEST_ASSERT_TRUE(render_context_main()->partial.kept);
+    contact = (scene_contact_t){0, 0, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(entity, &contact);
+    render_context_main()->partial.kept = true;
+    transformf_set_rotation(&pose, quatf_identity());
+    transform_set_local(entity, pose);
+    scene_lights_prepare(scene);
+    TEST_ASSERT_TRUE(render_context_main()->partial.kept);
+}
+
+static void
+test_disabled_contact_skips_silhouette_and_warp_work(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_resolve(scene);
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    scene_contact_t contact = {0};
+    contact.warp = true;
+    scene_set_contact(entity, &contact);
+    contact = (scene_contact_t){0, 0, SCENE_CONTACT_SILHOUETTE, contact.warp};
+    scene_set_contact(entity, &contact);
+    scene_animation_repose(scene, 0);
+    TEST_ASSERT_NULL(skin->contact_joints);
+    TEST_ASSERT_NULL(skin->contact_mask.coverage);
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(entity, &contact);
+    contact = (scene_contact_t){0, 0, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(entity, &contact);
+    contact.warp = false;
+    scene_set_contact(entity, &contact);
+}
+
+static void
+test_contact_joints_allocate_only_for_silhouette(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    show("test_pair");
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_resolve(columns(root));
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    TEST_ASSERT_NULL(skin->contact_joints);
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(entity, &contact);
+    TEST_ASSERT_NULL(skin->contact_joints);
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
+    scene_set_contact(entity, &contact);
+    TEST_ASSERT_NULL(skin->contact_joints);
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_SILHOUETTE, contact.warp};
+    scene_set_contact(entity, &contact);
+    frame(0);
+    TEST_ASSERT_NOT_NULL(skin->contact_joints);
+    TEST_ASSERT_NOT_NULL(skin->contact_mask.coverage);
+    entity_set_enabled(entity, false);
+    TEST_ASSERT_NULL(skin->contact_joints);
+    TEST_ASSERT_NULL(skin->contact_mask.coverage);
+}
+
+/* Not inlined, like the helpers below it: their temporaries stay off the frame chain of the test that draws. */
+static __attribute__((noinline)) void
+turn_entity(entity_t entity, vec3f_t axis, float angle) {
+    transformf_t pose = transform_local(entity);
+    transformf_set_rotation(&pose, quatf_from_axis_angle(axis, angle));
+    transform_set_local(entity, pose);
+}
+
+static __attribute__((noinline)) void
+set_contact_shape(entity_t entity, float strength, scene_contact_shape_t shape, bool warp) {
+    const scene_contact_t contact = {0, strength, shape, warp};
+    scene_set_contact(entity, &contact);
+}
+
+/* `saved` is the mask of `entity` at rest: its contact bounds sit inside the renderer's, and after a move
+ * the blob follows while the mask stays as it was. */
+static __attribute__((noinline)) void
+assert_contact_follows_a_move(scene_t* scene, entity_t entity, const uint8_t* saved) {
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
+    const box3f_t bounds = scene_contact_bounds(scene, r, vec3f_unit_y());
+    TEST_ASSERT_GREATER_OR_EQUAL_FLOAT(bounds.lo.x, r->world_bounds.lo.x);
+    TEST_ASSERT_GREATER_OR_EQUAL_FLOAT(bounds.lo.z, r->world_bounds.lo.z);
+    TEST_ASSERT_LESS_OR_EQUAL_FLOAT(bounds.hi.x, r->world_bounds.hi.x);
+    TEST_ASSERT_LESS_OR_EQUAL_FLOAT(bounds.hi.z, r->world_bounds.hi.z);
+    contact_blob_t before, after;
+    TEST_ASSERT_TRUE(scene_contact_blob(scene, r, vec3f_unit_y(), &before));
+    transformf_t moved = transform_local(entity);
+    moved.position.x += RIG_TRAVEL;
+    transform_set_local(entity, moved);
+    scene_resolve(scene);
+    TEST_ASSERT_TRUE(scene_contact_blob(scene, r, vec3f_unit_y(), &after));
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, before.centre.x + RIG_TRAVEL, after.centre.x);
+    TEST_ASSERT_EQUAL_MEMORY(saved, skin->contact_mask.coverage, CONTACT_MASK_BYTES);
+    const box3f_t moved_bounds = scene_contact_bounds(scene, r, vec3f_unit_y());
+    TEST_ASSERT_GREATER_OR_EQUAL_FLOAT(moved_bounds.lo.x, after.centre.x - after.u.x);
+    TEST_ASSERT_LESS_OR_EQUAL_FLOAT(moved_bounds.hi.x, after.centre.x + after.u.x);
+}
+
+static void
+test_silhouette_mask_repose_and_lifetime(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    show("test_pair");
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    turn_entity(entity, vec3f_unit_x(), MATH_PI / 4);
+    scene_resolve(scene);
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    TEST_ASSERT_NULL(skin->contact_mask.coverage);
+    set_contact_shape(entity, 1, SCENE_CONTACT_SILHOUETTE, false);
+    frame(0);
+    TEST_ASSERT_NOT_NULL(skin->contact_mask.coverage);
+    uint8_t* saved = malloc(CONTACT_MASK_BYTES);
+    TEST_ASSERT_NOT_NULL(saved);
+    memcpy(saved, skin->contact_mask.coverage, CONTACT_MASK_BYTES);
+    memset(skin->contact_mask.coverage, UINT8_MAX, CONTACT_MASK_BYTES);
+    frame(0);
+    TEST_ASSERT_EQUAL_UINT8(UINT8_MAX, skin->contact_mask.coverage[0]);
+    scene->animators[row_of(entity)].dirty = true;
+    frame(0);
+    TEST_ASSERT_EQUAL_MEMORY(saved, skin->contact_mask.coverage, CONTACT_MASK_BYTES);
+    assert_contact_follows_a_move(scene, entity, saved);
+    free(saved);
+    entity_set_enabled(entity, false);
+    TEST_ASSERT_NULL(skin->contact_mask.coverage);
+}
+
+static void
+test_silhouette_mask_refreshes_when_paused_mover_rotates(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    show("test_pair");
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_resolve(scene);
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, 1, SCENE_CONTACT_SILHOUETTE, contact.warp};
+    scene_set_contact(entity, &contact);
+    TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, true));
+    frame(0);
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    memset(skin->contact_mask.coverage, UINT8_MAX, CONTACT_MASK_BYTES);
+    transformf_t pose = transform_local(entity);
+    transformf_set_rotation(&pose, quatf_from_axis_angle(vec3f_unit_y(), MATH_PI / 4));
+    transform_set_local(entity, pose);
+    frame(0);
+    TEST_ASSERT_NOT_EQUAL(UINT8_MAX, skin->contact_mask.coverage[0]);
+}
+
+static void
+test_silhouette_allocation_failure_uses_blob(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    show("test_pair");
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_skins_settle(scene);
+    frame(0);
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    scene_fail_allocation_after = 0;
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, 1, SCENE_CONTACT_SILHOUETTE, contact.warp};
+    scene_set_contact(entity, &contact);
+    frame(0);
+    scene_fail_allocation_after = -1;
+    TEST_ASSERT_NULL(skin->contact_mask.coverage);
+    TEST_ASSERT_TRUE(skin->contact_mask_failed);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
+    r->world_bounds = (box3f_t){{-1, 0, -1}, {1, 2, 1}};
+    contact_blob_t silhouette, blob;
+    TEST_ASSERT_TRUE(scene_contact_blob(scene, r, vec3f_unit_y(), &silhouette));
+    TEST_ASSERT_NULL(silhouette.mask);
+    contact = (scene_contact_t){0, 1, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(entity, &contact);
+    TEST_ASSERT_TRUE(scene_contact_blob(scene, r, vec3f_unit_y(), &blob));
+    TEST_ASSERT_EQUAL_MEMORY(&silhouette, &blob, sizeof blob);
+    contact = (scene_contact_t){0, 1, SCENE_CONTACT_SILHOUETTE, contact.warp};
+    scene_set_contact(entity, &contact);
+    entity_set_enabled(entity, false);
+    TEST_ASSERT_FALSE(skin->contact_mask_failed);
+    entity_set_enabled(entity, true);
+    frame(0);
+    TEST_ASSERT_NOT_NULL(skin->contact_mask.coverage);
+}
+
+static void
+test_contact_default_is_unwarped(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
+    scene_skins_settle(scene);
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, 1, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(entity, &contact);
+    r->world_bounds = (box3f_t){{-1, 0, -2}, {1, 2, 2}};
+    contact_blob_t blob;
+    TEST_ASSERT_TRUE(scene_contact_blob(scene, r, vec3f_unit_x(), &blob));
+    TEST_ASSERT_EQUAL_FLOAT(0, blob.centre.x);
+    TEST_ASSERT_EQUAL_FLOAT(1, blob.u.x);
+    TEST_ASSERT_EQUAL_FLOAT(1, blob.v.z);
+    const box3f_t unwarped = scene_contact_bounds(scene, r, vec3f_unit_x());
+    TEST_ASSERT_EQUAL_FLOAT(-1, unwarped.lo.x);
+    TEST_ASSERT_EQUAL_FLOAT(1, unwarped.hi.x);
+    TEST_ASSERT_EQUAL_FLOAT(0, unwarped.lo.y);
+    TEST_ASSERT_EQUAL_FLOAT(0, unwarped.hi.y);
+    render_context_main()->partial.kept = true;
+    contact.warp = true;
+    scene_set_contact(entity, &contact);
+    TEST_ASSERT_FALSE(render_context_main()->partial.kept);
+    TEST_ASSERT_TRUE(r->changed);
+    const box3f_t warped = scene_contact_bounds(scene, r, vec3f_unit_x());
+    TEST_ASSERT_TRUE(warped.lo.x < unwarped.lo.x);
+    contact.warp = false;
+    scene_set_contact(entity, &contact);
+    const box3f_t again = scene_contact_bounds(scene, r, vec3f_unit_x());
+    TEST_ASSERT_EQUAL_MEMORY(&unwarped, &again, sizeof again);
+}
+
+static void
+test_feet_follow_pose_without_height_fade(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_skins_settle(scene);
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
+    scene_set_contact(entity, &contact);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    skin->contacts = (skin_contacts_t){.count = 2, .joints = {0, 1}, .radius = SKIN_CONTACT_RADIUS_FRACTION};
+    contact_blob_t* blobs = calloc(SKIN_CONTACTS_MAX, sizeof *blobs);
+    TEST_ASSERT_NOT_NULL(blobs);
+    const float radius = skin->contacts.radius;
+
+    enum { POSES = 3 };
+
+    for (int pose = 0; pose < POSES; pose++) {
+        for (int i = 0; i < skin->contacts.count; i++) {
+            mat4f_t* model = &skin->model[skin->contacts.joints[i]];
+            model->m[0][3] += pose;
+            model->m[1][3] += pose;
+        }
+        TEST_ASSERT_EQUAL_INT(skin->contacts.count, scene_contact_blobs(scene, r, vec3f_unit_x(), blobs));
+        const box3f_t bounds = scene_contact_bounds(scene, r, vec3f_unit_x());
+        for (int i = 0; i < skin->contacts.count; i++) {
+            const vec3f_t joint = mat4f_apply(&skin->model[skin->contacts.joints[i]], vec3f_zero());
+            TEST_ASSERT_EQUAL_FLOAT(joint.x, blobs[i].centre.x);
+            TEST_ASSERT_EQUAL_FLOAT(joint.z, blobs[i].centre.z);
+            TEST_ASSERT_EQUAL_FLOAT(0, blobs[i].centre.y);
+            TEST_ASSERT_EQUAL_FLOAT(radius, blobs[i].u.x);
+            TEST_ASSERT_EQUAL_FLOAT(radius, blobs[i].v.z);
+            TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, blobs[i].strength);
+            TEST_ASSERT_TRUE(bounds.lo.x <= joint.x - radius && bounds.hi.x >= joint.x + radius);
+            TEST_ASSERT_TRUE(bounds.lo.z <= joint.z - radius && bounds.hi.z >= joint.z + radius);
+        }
+    }
+    contact.warp = true;
+    scene_set_contact(entity, &contact);
+    const vec3f_t light = vec3f_normalize(vec3f_one());
+    TEST_ASSERT_EQUAL_INT(skin->contacts.count, scene_contact_blobs(scene, r, light, blobs));
+    const box3f_t bounds = scene_contact_bounds(scene, r, light);
+    for (int i = 0; i < skin->contacts.count; i++) {
+        const vec3f_t joint = mat4f_apply(&skin->model[skin->contacts.joints[i]], vec3f_zero());
+        r->world_bounds = (box3f_t){{joint.x - radius, 0, joint.z - radius}, {joint.x + radius, 0, joint.z + radius}};
+        contact_blob_t blob;
+        contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+        scene_set_contact(entity, &contact);
+        TEST_ASSERT_TRUE(scene_contact_blob(scene, r, light, &blob));
+        TEST_ASSERT_EQUAL_MEMORY(&blob, &blobs[i], sizeof blob);
+        const float x = fabsf(blob.u.x) + fabsf(blob.v.x), z = fabsf(blob.u.z) + fabsf(blob.v.z);
+        TEST_ASSERT_TRUE(bounds.lo.x <= blob.centre.x - x && bounds.hi.x >= blob.centre.x + x);
+        TEST_ASSERT_TRUE(bounds.lo.z <= blob.centre.z - z && bounds.hi.z >= blob.centre.z + z);
+    }
+    free(blobs);
+}
+
+/* A corner on the bounds' own edge may land a rounding step outside it: the device
+ * rounds the corner and the bounds through different operation orders. */
+#define CONTACT_CORNER_SLACK 1e-5F
+
+static void
+assert_contact_warp(scene_t* scene, scene_renderer_t* r, vec3f_t light, bool warp) {
+    contact_blob_t blob;
+    TEST_ASSERT_TRUE(scene_contact_blob(scene, r, light, &blob));
+    const box3f_t bounds = scene_contact_bounds(scene, r, light);
+    const float elevation = warp ? fmaxf(light.y, CONTACT_LIGHT_ELEVATION_MIN) : 1;
+    const float area = vec3f_length(vec3f_cross(blob.u, blob.v));
+    const vec2f_t reach = scene_contact_reach(scene, r);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, reach.x * reach.y / elevation, area);
+    TEST_ASSERT_TRUE(blob.centre.x * light.x + blob.centre.z * light.z <= 0);
+    static const int8_t signs[][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    for (size_t i = 0; i < sizeof signs / sizeof signs[0]; i++) {
+        const vec3f_t p =
+            vec3f_add(blob.centre, vec3f_add(vec3f_scale(blob.u, signs[i][0]), vec3f_scale(blob.v, signs[i][1])));
+        TEST_ASSERT_TRUE(p.x >= bounds.lo.x - CONTACT_CORNER_SLACK && p.x <= bounds.hi.x + CONTACT_CORNER_SLACK);
+        TEST_ASSERT_TRUE(p.z >= bounds.lo.z - CONTACT_CORNER_SLACK && p.z <= bounds.hi.z + CONTACT_CORNER_SLACK);
+    }
+}
+
+static void
+test_contact_warp_and_bounds_sweep(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t root = load("test_skin");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
+    scene_skins_settle(scene);
+    static const scene_contact_shape_t shapes[] = {SCENE_CONTACT_BLOB, SCENE_CONTACT_SILHOUETTE};
+    for (int warp = 0; warp <= 1; warp++) {
+        for (size_t shape = 0; shape < sizeof shapes / sizeof shapes[0]; shape++) {
+            scene_contact_t contact = {0};
+            contact = (scene_contact_t){0, 1, shapes[shape], contact.warp};
+            scene_set_contact(entity, &contact);
+            contact.warp = warp != 0;
+            scene_set_contact(entity, &contact);
+            r->world_bounds = (box3f_t){{-1, 0, -2}, {1, 2, 2}};
+
+            enum { ELEVATIONS = 10, DIRECTIONS = 8 };
+
+            for (int az = 0; az < DIRECTIONS; az++) {
+                for (int el = 0; el <= ELEVATIONS; el++) {
+                    const float e = (float)el / ELEVATIONS;
+                    const float angle = 2 * MATH_PI * az / DIRECTIONS;
+                    const vec3f_t light = {sqrtf(1 - e * e) * cosf(angle), e, sqrtf(1 - e * e) * sinf(angle)};
+                    assert_contact_warp(scene, r, light, warp != 0);
+                }
+            }
+        }
+    }
+}
+
+/* The drawn bounds of the mover's renderer `r` take in its contact under `light`, to 0.001. */
+static __attribute__((noinline)) void
+assert_drawn_bounds_take_in_the_contact(scene_t* scene, scene_renderer_t* r, vec3f_t light) {
+    const box3f_t bounds = box3f_union(r->world_bounds, scene_contact_bounds(scene, r, light));
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, bounds.hi.x, r->drawn_bounds.hi.x);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, bounds.lo.x, r->drawn_bounds.lo.x);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, bounds.lo.z, r->drawn_bounds.lo.z);
+}
+
+/* The blob cast along `light` lies on the far side of the mover from `towards`. */
+static __attribute__((noinline)) void
+assert_blob_faces_away(scene_t* scene, scene_renderer_t* r, vec3f_t light, vec3f_t towards) {
+    contact_blob_t blob;
+    TEST_ASSERT_TRUE(scene_contact_blob(scene, r, light, &blob));
+    TEST_ASSERT_TRUE(blob.centre.x * towards.x + blob.centre.z * towards.z <= 0);
+}
+
+/* The contact light `scene` picks at `at` among `drawn` is `want`, exactly. */
+static __attribute__((noinline)) void
+assert_contact_light_is(vec3f_t want, scene_t* scene, vec3f_t at, scene_t* const* drawn) {
+    const vec3f_t got = scene_contact_light(scene, at, drawn, 2);
+    TEST_ASSERT_EQUAL_MEMORY(&want, &got, sizeof got);
+}
+
+static void
+test_contact_receiver_light_and_bounds(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t receiver_root = show("test_pair");
+    const entity_t mover_root = load("test_skin");
+    const entity_t sun = entity_find(receiver_root, name_hash("red"));
+    const entity_t mover = entity_find(mover_root, name_hash("red"));
+    scene_t* receiver = columns(receiver_root);
+    scene_t* scene = columns(mover_root);
+    TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
+    TEST_ASSERT_TRUE(light_set_intensity(mover, 2));
+    turn_entity(sun, vec3f_unit_z(), MATH_PI / 3);
+    set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, false);
+    set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, true);
+    frame(0);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(mover))];
+    const vec3f_t want = scene_light_brightest_direction(receiver);
+    assert_drawn_bounds_take_in_the_contact(scene, r, want);
+    scene_t* const drawn[] = {receiver, scene};
+    assert_contact_light_is(want, scene, box3f_centre(r->world_bounds), drawn);
+    r->world_bounds = (box3f_t){{-1, 0, -1}, {1, 2, 1}};
+    static const scene_contact_shape_t shapes[] = {SCENE_CONTACT_BLOB, SCENE_CONTACT_SILHOUETTE};
+    for (size_t shape = 0; shape < sizeof shapes / sizeof shapes[0]; shape++) {
+        set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, shapes[shape], true);
+        frame(0);
+        assert_blob_faces_away(scene, r, want, want);
+    }
+    entity_set_enabled(sun, false);
+    frame(0);
+    assert_drawn_bounds_take_in_the_contact(scene, r, scene_light_brightest_direction(scene));
+    assert_contact_light_is(scene_light_brightest_direction(scene), scene, vec3f_zero(), drawn);
+    entity_set_enabled(mover, false);
+    scene_lights_prepare(scene);
+    frame(0);
+    static const int16_t coefficients[1][SH_PROBES_COMPONENTS] = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1}};
+    static const sh_probes_t probes = {.dims = {1, 1, 1}, .scale = 1, .coefficients = coefficients};
+    scene_set_probes(mover_root, &probes);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, 1, scene_contact_light(scene, vec3f_zero(), drawn, 2).x);
+    entity_set_enabled(mover, true);
+    TEST_ASSERT_TRUE(light_set_intensity(mover, 0));
+    frame(0);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, 1, scene_contact_light(scene, vec3f_zero(), drawn, 2).x);
+    TEST_ASSERT_TRUE(light_set_intensity(mover, 1));
+    TEST_ASSERT_TRUE(light_set_color(mover, vec3f_zero()));
+    frame(0);
+    TEST_ASSERT_FLOAT_WITHIN(0.001F, 1, scene_contact_light(scene, vec3f_zero(), drawn, 2).x);
+    scene_set_probes(mover_root, NULL);
+    TEST_ASSERT_EQUAL_FLOAT(1, scene_contact_light(scene, vec3f_zero(), drawn, 2).y);
+}
+
+static void
+test_contact_receiver_direction_invalidates_mover_shadow(void) {
+    fixture_with_skin(&SKIN_OPTIONS);
+    const entity_t receiver_root = show("test_pair");
+    const entity_t mover_root = load("test_skin");
+    const entity_t sun = entity_find(receiver_root, name_hash("red"));
+    const entity_t mover = entity_find(mover_root, name_hash("red"));
+    scene_t* receiver = columns(receiver_root);
+    TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(mover, &contact);
+    contact.warp = true;
+    scene_set_contact(mover, &contact);
+    settle_the_picture();
+    scene_t* scene = columns(mover_root);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(mover))];
+    const box3f_t before = r->drawn_bounds;
+    transformf_t pose = transform_local(sun);
+    render_context_main()->partial.kept = true;
+    transformf_set_rotation(&pose, quatf_from_axis_angle(vec3f_unit_x(), MATH_PI / 3));
+    transform_set_local(sun, pose);
+    scene_lights_prepare(receiver);
+    TEST_ASSERT_TRUE(render_context_main()->partial.kept);
+    memset(render_context_main()->partial.changed, 0, sizeof render_context_main()->partial.changed);
+    frame_over_the_last();
+    const box3f_t both = box3f_union(before, r->drawn_bounds);
+    const render_partial_t* partial = &render_context_main()->partial;
+    bool found = false;
+    for (int i = 0; i < RENDER_PARTIAL_CHANGES_MAX; i++) {
+        const box3f_t box = partial->changed[i];
+        found |= box.lo.x <= both.lo.x && box.lo.z <= both.lo.z && box.hi.x >= both.hi.x && box.hi.z >= both.hi.z;
+    }
+    TEST_ASSERT_TRUE(found);
+    assert_the_picture_is_the_whole_draw();
+}
+
+static void
+test_contact_footprint_and_partial_redraw(void) {
+    enum { BLOB_HALF_X = 4, BLOB_HALF_Z = 1, GROUND_Y = -2 };
+
+    fixture();
+    const entity_t root = show("test_solo");
+    const entity_t mover = entity_find(root, name_hash("blue"));
+    r3d_lit_mesh_t mesh = *renderer_mesh(mover);
+    r3d_lit_node_t node = mesh.nodes[0];
+    node.bounds = (box3s_t){{-BLOB_HALF_X, -1, -BLOB_HALF_Z}, {BLOB_HALF_X, 1, BLOB_HALF_Z}};
+    mesh.nodes = &node;
+    TEST_ASSERT_TRUE(renderer_set_mesh(mover, &mesh));
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){GROUND_Y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(mover, &contact);
+    settle_the_picture();
+    for (int step = 1; step <= MOVER_STEPS; step++) {
+        put_at(mover, (float)step * 0.25F, (float)step * 0.5F);
+        frame_over_the_last();
+        TEST_ASSERT_GREATER_THAN_INT(0, rows_the_last_frame_drew());
+        TEST_ASSERT_LESS_THAN_INT(SIZE, rows_the_last_frame_drew());
+        const render_partial_t* partial = &render_context_main()->partial;
+        TEST_ASSERT_EQUAL_FLOAT(GROUND_Y, partial->changed[0].lo.y);
+        assert_the_picture_is_the_whole_draw();
+    }
+}
+
+static void
+test_forgetting_another_scene_keeps_the_contact_draw_hook(void) {
+    fixture();
+    const entity_t root = show("test_pair");
+    const entity_t renderer = entity_find(root, name_hash("red"));
+    scene_contact_t contact = {0};
+    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    scene_set_contact(renderer, &contact);
+    frame(0);
+    const struct raster_post* post = render_context_main()->raster.post;
+    TEST_ASSERT_NOT_NULL(post);
+    const entity_t other = load("test_pair");
+    scene_draw_forget(columns(other));
+    TEST_ASSERT_EQUAL_PTR(post, render_context_main()->raster.post);
+    const scene_t* scene = columns(root);
+    const int index = scene_renderer_index(scene, row_of(renderer));
+    TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, scene->renderers[index].contact.strength);
 }
 
 static void
@@ -4668,6 +6055,7 @@ test_authored_light_preserves_static_mesh_colors(void) {
     uint8_t expected[QUAD_VERTICES][R3D_SKIN_LIGHT_CHANNELS];
     memcpy(expected, packed.colors, sizeof expected);
     entity_t scene = load("test_lit");
+    scene_resolve(columns(scene));
     const entity_t entity = entity_find(scene, name_hash("red"));
     TEST_ASSERT_EQUAL_INT(1, columns(scene)->light_count);
     TEST_ASSERT_NULL(columns(scene)->light_transfer);
@@ -4678,11 +6066,7 @@ test_authored_light_preserves_static_mesh_colors(void) {
     TEST_ASSERT_EQUAL_MEMORY(packed.colors, renderer_mesh(entity)->colors,
                              (size_t)packed.vertex_count * sizeof *packed.colors);
     TEST_ASSERT_EQUAL_MEMORY(expected, renderer_mesh(entity)->colors, sizeof expected);
-    TEST_ASSERT_EQUAL_PTR(columns(scene)->resident, fx.lent_last);
-    const uintptr_t begin = (uintptr_t)columns(scene)->resident;
-    const uintptr_t colors = (uintptr_t)renderer_mesh(entity)->colors;
-    TEST_ASSERT_TRUE(colors >= begin);
-    TEST_ASSERT_TRUE(colors + sizeof expected <= begin + fx.lent_last_size);
+    TEST_ASSERT_TRUE(in_a_take(columns(scene), (uintptr_t)renderer_mesh(entity)->colors, sizeof expected));
 }
 
 static void
@@ -4715,6 +6099,642 @@ test_translation_only_camera_clip_retains_rotation(void) {
     const vec3f_t wanted = quatf_rotate(pose.rotation, vec3f_unit_z());
     const vec3f_t forward = quatf_rotate(camera.rotation, vec3f_unit_z());
     TEST_ASSERT_EQUAL_MEMORY(&wanted, &forward, sizeof wanted);
+}
+
+#define ANIM_RATE_DT_MS (RIG_DURATION_MS / ((RENDER_SETTINGS_DEFAULT.anim.far_every) + 1))
+/* A drawn radius past the mid band: the near tier, which poses every frame. */
+#define NEAR_DRAWN_PX   ((RENDER_SETTINGS_DEFAULT.anim.mid_px) + (RENDER_SETTINGS_DEFAULT.anim.hysteresis_px) + 1.0F)
+
+/* `entity` turned about x to frame `i`'s angle, one radian a frame; its new local. */
+static transformf_t
+turned(entity_t entity, int i) {
+    transformf_t local = transform_local(entity);
+    local.rotation = quatf_from_euler((vec3f_t){(float)(i + 1), 0, 0});
+    transform_set_local(entity, local);
+    return local;
+}
+
+#define ANIM_RATE_ROUNDS 3
+
+/* Steps `scene` until `a` is due: a copy picks its tier only on its due frames. */
+static void
+until_due(scene_t* scene, const scene_animator_t* a) {
+    while (!scene_animator_due(scene, a)) {
+        scene_animation_step(scene, ANIM_RATE_DT_MS);
+    }
+}
+
+/* One step of a due `a` drawn `px` pixels wide: the step that picks its tier from it. */
+static void
+step_due_at(scene_t* scene, scene_animator_t* a, float px) {
+    until_due(scene, a);
+    a->drawn_radius_px = px;
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+}
+
+static scene_t*
+rate_fixture(void) {
+    fixture();
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    render_context_set_settings(render_context_main(), &settings);
+    scene_t* scene = columns(load("test_herd"));
+    scene_animation_step(scene, 0);
+    for (int e = 0; e < HERD_POOL; e++) {
+        scene->animators[e].wrap = ANIM_LOOP;
+        scene->animators[e].layer.current.playhead.wrap = ANIM_LOOP;
+    }
+    scene->animation_frame = 1;
+    return scene;
+}
+
+static void
+test_animation_rate_debt_matches_every_frame_across_loops_and_blends(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const entity_t entity = scene_row_entity(scene, 0);
+    TEST_ASSERT_TRUE(animator_play(entity, 1, RIG_DURATION_MS));
+    scene_animation_step(scene, 0);
+    scene->animation_frame = 1;
+    anim_layer_t reference = a->layer;
+    for (int i = 0; i < (RENDER_SETTINGS_DEFAULT.anim.far_every) * ANIM_RATE_ROUNDS; i++) {
+        anim_layer_advance(&reference, ANIM_RATE_DT_MS);
+        scene_animation_step(scene, ANIM_RATE_DT_MS);
+        if (a->posed) {
+            TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+            if (reference.previous.clip != ANIM_LAYER_CLIP_NONE) {
+                TEST_ASSERT_EQUAL_UINT32(reference.previous.playhead.t_ms, a->layer.previous.playhead.t_ms);
+            }
+            TEST_ASSERT_EQUAL_UINT32(reference.blended_ms, a->layer.blended_ms);
+            TEST_ASSERT_EQUAL_UINT32(0, a->owed_ms);
+        }
+    }
+    TEST_ASSERT_TRUE(a->posed);
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+}
+
+static void
+test_animation_rate_speed_and_pause_settle_previous_time(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const entity_t entity = scene_row_entity(scene, 0);
+    anim_layer_t reference = a->layer;
+    anim_layer_advance(&reference, ANIM_RATE_DT_MS);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_FALSE(a->posed);
+    TEST_ASSERT_TRUE(animator_set_speed(entity, ANIMATOR_CURRENT, 2.0F));
+    TEST_ASSERT_TRUE(anim_playhead_set_speed(&reference.current.playhead, 2.0F));
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    anim_layer_advance(&reference, ANIM_RATE_DT_MS);
+    TEST_ASSERT_TRUE(a->posed);
+    TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, true));
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, false));
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    anim_layer_advance(&reference, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+}
+
+static void
+test_animation_rate_staggers_eight_copies(void) {
+    scene_t* scene = rate_fixture();
+    int poses[HERD_POOL] = {0};
+    for (int step = 0; step < (RENDER_SETTINGS_DEFAULT.anim.far_every); step++) {
+        scene_animation_step(scene, ANIM_RATE_DT_MS);
+        int posed = 0;
+        for (int e = 0; e < HERD_POOL; e++) {
+            posed += scene->animators[e].posed;
+            poses[e] += scene->animators[e].posed;
+        }
+        TEST_ASSERT_EQUAL_INT(HERD_POOL / (RENDER_SETTINGS_DEFAULT.anim.far_every), posed);
+    }
+    for (int e = 0; e < HERD_POOL; e++) {
+        TEST_ASSERT_EQUAL_INT(1, poses[e]);
+    }
+}
+
+static void
+test_animation_rate_controls_and_zero_dt_preserve_debt(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    entity_t entity = scene_row_entity(scene, 0);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_FALSE(a->posed);
+    TEST_ASSERT_TRUE(animator_seek(entity, ANIMATOR_CURRENT, ANIM_RATE_DT_MS));
+    TEST_ASSERT_TRUE(a->posed);
+    TEST_ASSERT_EQUAL_UINT32(ANIM_RATE_DT_MS, a->layer.current.playhead.t_ms);
+    TEST_ASSERT_EQUAL_UINT32(0, a->owed_ms);
+    scene->animation_frame = 1;
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_FALSE(a->posed);
+    TEST_ASSERT_TRUE(animator_play(entity, 0, 0));
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_TRUE(a->posed);
+    TEST_ASSERT_EQUAL_UINT32(ANIM_RATE_DT_MS, a->layer.current.playhead.t_ms);
+    scene->animation_frame = 1;
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_FALSE(a->posed);
+    const uint32_t owed = a->owed_ms;
+    scene_animation_step(scene, 0);
+    TEST_ASSERT_FALSE(a->posed);
+    TEST_ASSERT_EQUAL_UINT32(owed, a->owed_ms);
+}
+
+/* The two-column rig lit by its camera light, posed once at frame 1's slot;
+ * its scene, its "red" copy and the light. */
+typedef struct {
+    scene_t* scene;
+    entity_t red;
+    entity_t lamp;
+} lit_rig_t;
+
+static lit_rig_t
+lit_rig(void) {
+    const entity_t root = rig_fixture("rig.skin2", NULL);
+    const lit_rig_t rig = {columns(root), entity_find(root, name_hash("red")), entity_find(root, name_hash("camera"))};
+    render_context_set_settings(render_context_main(), &RENDER_SETTINGS_DEFAULT);
+    TEST_ASSERT_TRUE(light_set_intensity(rig.lamp, 1.0F));
+    scene_animation_step(rig.scene, 0);
+    rig.scene->animation_frame = 1;
+    return rig;
+}
+
+/* `red`'s lit normal for the light axis, as its skin holds it. */
+static float
+lit_normal(entity_t red) {
+    return skin_of(red)->normal_palette[0].m[2][1];
+}
+
+/* `red` turned to frame `i`'s angle and stepped; whether it was relit. Its lit
+ * normal follows the turn when relit and keeps its old value otherwise. */
+static bool
+step_turned(lit_rig_t rig, int i) {
+    const float before = lit_normal(rig.red);
+    const transformf_t local = turned(rig.red, i);
+    scene_animation_step(rig.scene, ANIM_RATE_DT_MS);
+    const bool relit = rig.scene->animators[row_of(rig.red)].posed;
+    TEST_ASSERT_FLOAT_WITHIN(0.0001F, relit ? quatf_rotate(local.rotation, SCENE_LIGHT_AXIS).z : before,
+                             lit_normal(rig.red));
+    return relit;
+}
+
+/* A lit far copy turned every frame, its light still: the copy and its lit
+ * normals turn on its pose slots only, so a move costs no extra skinning. */
+static void
+test_a_moving_copy_relights_on_its_pose_slot(void) {
+    const lit_rig_t rig = lit_rig();
+    const scene_animator_t* a = &rig.scene->animators[row_of(rig.red)];
+    int poses = 0;
+    for (int i = 0; i < RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        const bool relit = step_turned(rig, i);
+        TEST_ASSERT_EQUAL(a->owed_ms == 0, relit); /* relit on its slot, and only there */
+        poses += relit;
+    }
+    TEST_ASSERT_EQUAL_INT(1, poses);
+}
+
+/* A light change relights every lit copy at once, whatever its tier. */
+static void
+test_a_light_change_relights_at_once(void) {
+    const lit_rig_t rig = lit_rig();
+    for (int i = 0; i < RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        TEST_ASSERT_TRUE(light_set_intensity(rig.lamp, (float)(i + 2)));
+        scene_animation_step(rig.scene, ANIM_RATE_DT_MS);
+        TEST_ASSERT_TRUE(rig.scene->animators[row_of(rig.red)].posed);
+    }
+}
+
+/* A near copy poses every frame, so moving it relights it every frame: nothing
+ * close to the camera lags its move. */
+static void
+test_a_moving_near_copy_relights_every_frame(void) {
+    const lit_rig_t rig = lit_rig();
+    scene_animator_t* a = &rig.scene->animators[row_of(rig.red)];
+    step_due_at(rig.scene, a, NEAR_DRAWN_PX);
+    for (int i = 0; i < RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        a->drawn_radius_px = NEAR_DRAWN_PX;
+        TEST_ASSERT_TRUE(step_turned(rig, i));
+        TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_NEAR, a->tier);
+    }
+}
+
+/* A copy with no clip has no pose slot to wait for: a move relights it at once. */
+static void
+test_a_moving_copy_with_no_clip_relights_at_once(void) {
+    const lit_rig_t rig = lit_rig();
+    rig.scene->animators[row_of(rig.red)].layer.current.clip = ANIM_LAYER_CLIP_NONE;
+    for (int i = 0; i < RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        TEST_ASSERT_TRUE(step_turned(rig, i));
+    }
+}
+
+/* A copy between its due frames keeps its tier however large it is drawn:
+ * the draw measures it, and the step re-picks its tier, only when it is due. */
+static void
+test_a_copy_holds_its_tier_between_its_due_frames(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const render_anim_settings_t s = RENDER_SETTINGS_DEFAULT.anim;
+    step_due_at(scene, a, 0.0F);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_FAR, a->tier);
+    for (int i = 1; i < s.far_every; i++) {
+        TEST_ASSERT_FALSE(scene_animator_due(scene, a));
+        a->drawn_radius_px = s.mid_px + s.hysteresis_px * 2;
+        scene_animation_step(scene, ANIM_RATE_DT_MS);
+        TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_FAR, a->tier);
+    }
+    step_due_at(scene, a, s.mid_px + s.hysteresis_px * 2);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_NEAR, a->tier);
+}
+
+static void
+test_animation_rate_tier_hysteresis(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const float band = (float)(RENDER_SETTINGS_DEFAULT.anim.hysteresis_px);
+    const float thresholds[] = {(RENDER_SETTINGS_DEFAULT.anim.far_px), (RENDER_SETTINGS_DEFAULT.anim.mid_px)};
+    const int tiers[] = {SCENE_ANIM_TIER_FAR, SCENE_ANIM_TIER_MID, SCENE_ANIM_TIER_NEAR};
+    const int intervals[] = {(RENDER_SETTINGS_DEFAULT.anim.far_every), (RENDER_SETTINGS_DEFAULT.anim.mid_every),
+                             RENDER_ANIM_EVERY_MIN};
+    for (int t = 0; t < (int)(sizeof thresholds / sizeof thresholds[0]); t++) {
+        for (int i = 0; i < ANIM_RATE_ROUNDS; i++) {
+            step_due_at(scene, a, thresholds[t] + band / 2);
+            TEST_ASSERT_EQUAL_INT(intervals[t], a->interval);
+            TEST_ASSERT_EQUAL_INT(tiers[t], a->tier);
+            step_due_at(scene, a, thresholds[t] - band / 2);
+            TEST_ASSERT_EQUAL_INT(intervals[t], a->interval);
+            TEST_ASSERT_EQUAL_INT(tiers[t], a->tier);
+        }
+        step_due_at(scene, a, thresholds[t] + band * 2);
+        TEST_ASSERT_EQUAL_INT(intervals[t + 1], a->interval);
+        TEST_ASSERT_EQUAL_INT(tiers[t + 1], a->tier);
+    }
+    for (int t = (int)(sizeof thresholds / sizeof thresholds[0]) - 1; t >= 0; t--) {
+        step_due_at(scene, a, thresholds[t] - band / 2);
+        TEST_ASSERT_EQUAL_INT(intervals[t + 1], a->interval);
+        TEST_ASSERT_EQUAL_INT(tiers[t + 1], a->tier);
+        step_due_at(scene, a, thresholds[t] - band * 2);
+        TEST_ASSERT_EQUAL_INT(intervals[t], a->interval);
+        TEST_ASSERT_EQUAL_INT(tiers[t], a->tier);
+    }
+}
+
+/* One step can cross both boundaries either way, and a copy never tiered has no
+ * band to hold it, so inside the mid band it takes the plain threshold. */
+static void
+test_animation_rate_tier_jumps_and_first_read(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const render_anim_settings_t s = RENDER_SETTINGS_DEFAULT.anim;
+    const float near = s.mid_px + s.hysteresis_px * 2, far = s.far_px - s.hysteresis_px * 2;
+    step_due_at(scene, a, near);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_NEAR, a->tier);
+    step_due_at(scene, a, far);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_FAR, a->tier);
+    step_due_at(scene, a, near);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_NEAR, a->tier);
+    step_due_at(scene, a, s.mid_px - s.hysteresis_px / 2);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_NEAR, a->tier);
+    a->interval = 0;
+    step_due_at(scene, a, s.mid_px - s.hysteresis_px / 2);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_MID, a->tier);
+    TEST_ASSERT_EQUAL_INT(s.mid_every, a->interval);
+}
+
+/* Composes frames until one draws `a` on its due frame: the draw measures a
+ * copy only then, after the step that makes it due. */
+static void
+frame_due(scene_t* scene, const scene_animator_t* a) {
+    do {
+        frame(0);
+    } while (!scene_animator_due(scene, a));
+}
+
+static void
+test_animation_rate_reads_last_drawn_bounds_and_rejects_offscreen(void) {
+    entity_t root = rig_fixture("rig.skin2", NULL);
+    scene_t* scene = columns(root);
+    entity_t red = entity_find(root, name_hash("red"));
+    scene_animator_t* a = &scene->animators[row_of(red)];
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    render_context_set_settings(render_context_main(), &settings);
+    frame_due(scene, a);
+    TEST_ASSERT_EQUAL_INT((RENDER_SETTINGS_DEFAULT.anim.far_every), a->interval);
+    TEST_ASSERT_GREATER_THAN_FLOAT(0.0F, a->drawn_radius_px);
+    entity_t camera = camera_first(root);
+    transformf_t eye = transform_local(camera);
+    eye.position.z = -camera_lens(camera)->near_z;
+    transform_set_local(camera, eye);
+    scene->cameras[0].lens.half_fov_short_tan =
+        (float)SIZE / ((RENDER_SETTINGS_DEFAULT.anim.mid_px) * (RENDER_SETTINGS_DEFAULT.anim.far_every));
+    frame_due(scene, a);
+    TEST_ASSERT_EQUAL_INT((RENDER_SETTINGS_DEFAULT.anim.far_every), a->interval);
+    TEST_ASSERT_GREATER_THAN_FLOAT((RENDER_SETTINGS_DEFAULT.anim.mid_px) + (RENDER_SETTINGS_DEFAULT.anim.hysteresis_px),
+                                   a->drawn_radius_px);
+    scene_animation_step(scene, 0);
+    TEST_ASSERT_EQUAL_INT(RENDER_ANIM_EVERY_MIN, a->interval);
+    transformf_t pose = transform_local(red);
+    pose.position.x = CAMERA_DISTANCE * SIZE;
+    transform_set_local(red, pose);
+    frame_due(scene, a);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, a->drawn_radius_px);
+    scene_animation_step(scene, 0);
+    TEST_ASSERT_EQUAL_INT((RENDER_SETTINGS_DEFAULT.anim.far_every), a->interval);
+}
+
+/* Defaults, overrides and reset must select the same tiers in both worker slices. */
+/* `a` tiered at `px` with every tier at `base` frames, then its tier's interval
+ * set to `wanted` in the settings: the next step, not due, takes it at once and
+ * keeps the tier. */
+static void
+interval_follows_settings(float px, int tier, int base, int wanted) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.anim.mid_every = settings.anim.far_every = base;
+    render_context_set_settings(render_context_main(), &settings);
+    step_due_at(scene, a, px);
+    TEST_ASSERT_EQUAL_INT(tier, a->tier);
+    TEST_ASSERT_EQUAL_INT(base, a->interval);
+    TEST_ASSERT_FALSE(scene_animator_due(scene, a));
+    if (tier == SCENE_ANIM_TIER_MID) {
+        settings.anim.mid_every = wanted;
+    } else {
+        settings.anim.far_every = wanted;
+    }
+    render_context_set_settings(render_context_main(), &settings);
+    a->drawn_radius_px = px;
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_INT(wanted, a->interval);
+    TEST_ASSERT_EQUAL_INT(tier, a->tier);
+}
+
+#define ANIM_MID_PX ((RENDER_SETTINGS_DEFAULT.anim.mid_px + RENDER_SETTINGS_DEFAULT.anim.far_px) / 2)
+
+static void
+test_animation_interval_follows_a_smaller_mid_every_on_a_non_due_step(void) {
+    interval_follows_settings(ANIM_MID_PX, SCENE_ANIM_TIER_MID, 3, 2);
+}
+
+static void
+test_animation_interval_follows_a_larger_mid_every_on_a_non_due_step(void) {
+    interval_follows_settings(ANIM_MID_PX, SCENE_ANIM_TIER_MID, 2, RENDER_ANIM_EVERY_MAX);
+}
+
+static void
+test_animation_interval_follows_a_smaller_far_every_on_a_non_due_step(void) {
+    interval_follows_settings(0.0F, SCENE_ANIM_TIER_FAR, 3, 2);
+}
+
+static void
+test_animation_interval_follows_a_larger_far_every_on_a_non_due_step(void) {
+    interval_follows_settings(0.0F, SCENE_ANIM_TIER_FAR, 2, RENDER_ANIM_EVERY_MAX);
+}
+
+/* The frames after which `a` is not due keep the radius the step cleared; the
+ * due ones carry the draw's measure. */
+static void
+assert_measured_only_when_due(scene_t* scene, const scene_animator_t* a) {
+    for (int i = 0; i < 2 * RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        frame(0);
+        if (scene_animator_due(scene, a)) {
+            TEST_ASSERT_GREATER_THAN_FLOAT(0.0F, a->drawn_radius_px);
+        } else {
+            TEST_ASSERT_EQUAL_FLOAT(0.0F, a->drawn_radius_px);
+        }
+    }
+}
+
+static void
+test_the_draw_measures_a_bound_copy_only_on_its_due_frames(void) {
+    entity_t root = rig_fixture("rig.skin2", NULL);
+    scene_t* scene = columns(root);
+    scene_animator_t* a = &scene->animators[row_of(entity_find(root, name_hash("red")))];
+    render_context_set_settings(render_context_main(), &RENDER_SETTINGS_DEFAULT);
+    frame_due(scene, a);
+    TEST_ASSERT_EQUAL_INT(RENDER_SETTINGS_DEFAULT.anim.far_every, a->interval);
+    assert_measured_only_when_due(scene, a);
+    release_fixture();
+}
+
+static void
+test_the_draw_never_measures_an_unbound_animated_copy(void) {
+    entity_t root = rig_fixture("rig.skin2", NULL);
+    scene_t* scene = columns(root);
+    const entity_t green = entity_find(root, name_hash("green"));
+    static const char* const clips[] = {"rig.move", "rig.move"};
+    entity_set_enabled(green, true);
+    TEST_ASSERT_TRUE(animator_set_clips(green, "rig", clips, 2, NULL));
+    TEST_ASSERT_TRUE(animator_play(green, 0, 0));
+    const scene_animator_t* unbound = &scene->animators[row_of(green)];
+    TEST_ASSERT_FALSE(scene->skinned_renderers[row_of(green)].bound);
+    TEST_ASSERT_EQUAL_UINT32(0, unbound->interval);
+    render_context_set_settings(render_context_main(), &RENDER_SETTINGS_DEFAULT);
+    for (int i = 0; i < 2 * RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        frame(0);
+        TEST_ASSERT_EQUAL_FLOAT(0.0F, unbound->drawn_radius_px);
+    }
+    release_fixture();
+}
+
+static void
+test_the_draw_measures_two_copies_each_on_its_own_due_frames(void) {
+    entity_t root = rig_fixture("rig.skin2", "rig.quad");
+    scene_t* scene = columns(root);
+    const scene_animator_t* red = &scene->animators[row_of(entity_find(root, name_hash("red")))];
+    const scene_animator_t* green = &scene->animators[row_of(entity_find(root, name_hash("green")))];
+    render_context_set_settings(render_context_main(), &RENDER_SETTINGS_DEFAULT);
+    frame_due(scene, red);
+    frame_due(scene, green);
+    TEST_ASSERT_NOT_EQUAL(red->phase, green->phase);
+    TEST_ASSERT_EQUAL_INT(RENDER_SETTINGS_DEFAULT.anim.far_every, red->interval);
+    TEST_ASSERT_EQUAL_INT(RENDER_SETTINGS_DEFAULT.anim.far_every, green->interval);
+    int red_only = 0, green_only = 0;
+    for (int i = 0; i < 2 * RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        frame(0);
+        const bool red_due = scene_animator_due(scene, red), green_due = scene_animator_due(scene, green);
+        TEST_ASSERT_EQUAL(red_due, red->drawn_radius_px > 0.0F);
+        TEST_ASSERT_EQUAL(green_due, green->drawn_radius_px > 0.0F);
+        red_only += red_due && !green_due;
+        green_only += green_due && !red_due;
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, red_only);
+    TEST_ASSERT_GREATER_THAN_INT(0, green_only);
+    release_fixture();
+}
+
+static void
+test_animation_rate_overrides_and_reset(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.anim.far_every = RENDER_ANIM_EVERY_MIN;
+    render_context_set_settings(render_context_main(), &settings);
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(anim, far_every), RENDER_ANIM_EVERY_MAX));
+    until_due(scene, a);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_INT(RENDER_ANIM_EVERY_MAX, a->interval);
+    TEST_ASSERT_FALSE(tune_set(tune_shared(), TUNE_NAME(anim, far_every), RENDER_ANIM_EVERY_MAX + 1));
+    until_due(scene, a);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_INT(RENDER_ANIM_EVERY_MAX, a->interval);
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(anim, far_every), 0));
+    until_due(scene, a);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_INT(RENDER_ANIM_EVERY_MIN, a->interval);
+    TEST_ASSERT_TRUE(tune_reset(tune_shared(), TUNE_NAME(anim, far_every)));
+    until_due(scene, a);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_INT(RENDER_ANIM_EVERY_MIN, a->interval);
+}
+
+static void
+test_animation_rate_undrawn_and_fractional_speed(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const uint32_t dt_ms = ANIM_RATE_DT_MS + 1;
+    TEST_ASSERT_TRUE(animator_set_speed(scene_row_entity(scene, 0), ANIMATOR_CURRENT, 1.5F));
+    anim_layer_t reference = a->layer;
+    for (int i = 0; i < ANIM_RATE_ROUNDS * RENDER_SETTINGS_DEFAULT.anim.far_every; i++) {
+        anim_layer_advance(&reference, dt_ms);
+        scene_animation_step(scene, dt_ms);
+        TEST_ASSERT_EQUAL_INT(RENDER_SETTINGS_DEFAULT.anim.far_every, a->interval);
+        TEST_ASSERT_LESS_THAN_UINT32(dt_ms * (uint32_t)a->interval, a->owed_ms);
+        if (a->posed) {
+            TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+            TEST_ASSERT_EQUAL_UINT16(reference.current.playhead.fraction, a->layer.current.playhead.fraction);
+        }
+    }
+    until_due(scene, a);
+    a->drawn_radius_px = RENDER_SETTINGS_DEFAULT.anim.mid_px * 2;
+    scene_animation_step(scene, dt_ms);
+    TEST_ASSERT_EQUAL_INT(RENDER_ANIM_EVERY_MIN, a->interval);
+    scene_animation_step(scene, dt_ms);
+    TEST_ASSERT_EQUAL_INT(RENDER_SETTINGS_DEFAULT.anim.far_every, a->interval);
+}
+
+static void
+test_animation_rate_blend_debt_and_phase_rebind(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const entity_t entity = scene_row_entity(scene, 0);
+    const uint32_t phase = a->phase;
+    TEST_ASSERT_NOT_EQUAL(a->phase, scene->animators[1].phase);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    anim_layer_t reference = a->layer;
+    anim_layer_advance(&reference, a->owed_ms);
+    TEST_ASSERT_TRUE(animator_play(entity, 1, RIG_DURATION_MS));
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.previous.playhead.t_ms);
+    TEST_ASSERT_EQUAL_UINT32(0, a->owed_ms);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_TRUE(a->posed);
+    TEST_ASSERT_EQUAL_UINT32(ANIM_RATE_DT_MS, a->layer.blended_ms);
+    const char* ids[] = {a->clips[0].id, a->clips[1].id};
+    TEST_ASSERT_TRUE(animator_set_clips(entity, "rig", ids, 2, NULL));
+    TEST_ASSERT_EQUAL_UINT32(phase, a->phase);
+}
+
+static void
+test_animation_rate_first_placement_jump_and_debt(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* a = &scene->animators[0];
+    const render_anim_settings_t settings = RENDER_SETTINGS_DEFAULT.anim;
+    const float pixels[] = {settings.mid_px, settings.far_px, settings.mid_px - settings.hysteresis_px / 2,
+                            settings.far_px - settings.hysteresis_px / 2};
+    const int tiers[] = {SCENE_ANIM_TIER_NEAR, SCENE_ANIM_TIER_MID, SCENE_ANIM_TIER_MID, SCENE_ANIM_TIER_FAR};
+    for (size_t i = 0; i < sizeof pixels / sizeof pixels[0]; i++) {
+        a->interval = 0;
+        a->drawn_radius_px = pixels[i];
+        scene->animation_frame = 1;
+        scene_animation_step(scene, ANIM_RATE_DT_MS);
+        TEST_ASSERT_EQUAL_INT(tiers[i], a->tier);
+        TEST_ASSERT_EQUAL_INT(a->interval == RENDER_ANIM_EVERY_MIN, a->posed);
+    }
+    until_due(scene, a);
+    TEST_ASSERT_GREATER_THAN_UINT32(0, a->owed_ms);
+    anim_layer_t reference = a->layer;
+    anim_layer_advance(&reference, a->owed_ms + ANIM_RATE_DT_MS);
+    a->drawn_radius_px = settings.mid_px + settings.hysteresis_px * 2;
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_NEAR, a->tier);
+    TEST_ASSERT_TRUE(a->posed);
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+    TEST_ASSERT_EQUAL_UINT32(0, a->owed_ms);
+    a->drawn_radius_px = settings.mid_px + settings.hysteresis_px * 2;
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    anim_layer_advance(&reference, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+    a->drawn_radius_px = 0;
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_FAR, a->tier);
+}
+
+static void
+test_animation_rate_property_setters_settle_once_and_show_pays_debt(void) {
+    scene_t* scene = rate_fixture();
+    scene_animator_t* skin = &scene->animators[0];
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_GREATER_THAN_UINT32(0, skin->owed_ms);
+    scene_skin_show(scene, 0);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_UINT32(0, skin->owed_ms);
+    TEST_ASSERT_TRUE(skin->posed);
+    release_fixture();
+    fixture();
+    const entity_t root = load("test_pair");
+    const entity_t entity = entity_find(root, name_hash("red"));
+    static const char* const clips[] = {"property.move"};
+    TEST_ASSERT_TRUE(animator_set_clips(entity, NULL, clips, 1, NULL));
+    TEST_ASSERT_TRUE(animator_play(entity, 0, 0));
+    scene = columns(root);
+    scene_animator_t* a = &scene->animators[row_of(entity)];
+    a->owed_ms = ANIM_RATE_DT_MS;
+    TEST_ASSERT_TRUE(animator_set_speed(entity, ANIMATOR_CURRENT, 1.5F));
+    TEST_ASSERT_EQUAL_UINT32(ANIM_RATE_DT_MS, a->layer.current.playhead.t_ms);
+    TEST_ASSERT_EQUAL_UINT32(0, a->owed_ms);
+    scene_animation_step(scene, 0);
+    TEST_ASSERT_EQUAL_UINT32(ANIM_RATE_DT_MS, a->layer.current.playhead.t_ms);
+    a->owed_ms = ANIM_RATE_DT_MS;
+    anim_layer_t reference = a->layer;
+    anim_layer_advance(&reference, ANIM_RATE_DT_MS);
+    TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, true));
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+    TEST_ASSERT_EQUAL_UINT32(0, a->owed_ms);
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    TEST_ASSERT_EQUAL_UINT32(reference.current.playhead.t_ms, a->layer.current.playhead.t_ms);
+}
+
+static void
+test_animation_rate_seek_preserves_other_copies_debt(void) {
+    scene_t* scene = rate_fixture();
+    scene_animation_step(scene, ANIM_RATE_DT_MS);
+    uint32_t owed[HERD_POOL];
+    for (int e = 0; e < HERD_POOL; e++) {
+        owed[e] = scene->animators[e].owed_ms;
+    }
+    TEST_ASSERT_TRUE(animator_seek(scene_row_entity(scene, 0), ANIMATOR_CURRENT, ANIM_RATE_DT_MS));
+    TEST_ASSERT_TRUE(scene->animators[0].posed);
+    for (int e = 1; e < HERD_POOL; e++) {
+        TEST_ASSERT_FALSE(scene->animators[e].posed);
+        TEST_ASSERT_EQUAL_UINT32(owed[e], scene->animators[e].owed_ms);
+    }
+}
+
+static void
+test_animation_rate_one_one_disables_skips(void) {
+    scene_t* scene = rate_fixture();
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.anim.mid_every = settings.anim.far_every = RENDER_ANIM_EVERY_MIN;
+    render_context_set_settings(render_context_main(), &settings);
+    for (int step = 0; step < (RENDER_SETTINGS_DEFAULT.anim.far_every); step++) {
+        scene_animation_step(scene, ANIM_RATE_DT_MS);
+        for (int e = 0; e < HERD_POOL; e++) {
+            TEST_ASSERT_TRUE(scene->animators[e].posed);
+            TEST_ASSERT_EQUAL_UINT32((step + 1) * ANIM_RATE_DT_MS, scene->animators[e].layer.current.playhead.t_ms);
+        }
+    }
 }
 
 static void
@@ -4938,6 +6958,26 @@ test_light_transfer_allocation_refuses_without_changes(void) {
     scene_fail_allocation_after = -1;
 }
 
+/* A scene whose root is disabled costs nothing: while another scene's camera
+ * draws, it is neither resolved (its changes stay DIRTY) nor posed. */
+static void
+test_a_disabled_scene_is_not_resolved_or_posed(void) {
+    scene_fail_allocation_after = -1;
+    entity_t scene = rig_fixture("rig.skin2", NULL);
+    const entity_t entity = entity_find(scene, name_hash("red"));
+    entity_set_enabled(scene, false);
+    (void)show("test_sky");
+    transformf_t pose = transform_local(entity);
+    pose.rotation = quatf_from_euler((vec3f_t){MATH_PI, 0, 0});
+    transform_set_local(entity, pose);
+    for (int frame = 0; frame < FRAMES_TO_SETTLE; frame++) {
+        scene_render(0, 0, SIZE, SIZE);
+        TEST_ASSERT_FALSE(columns(scene)->animators[row_of(entity)].posed);
+    }
+    TEST_ASSERT_TRUE((columns(scene)->flags[row_of(entity)] & SCENE_FLAG_DIRTY) != 0);
+    release_fixture();
+}
+
 static void
 test_idle_lit_skin_skips_and_transform_changes_run(void) {
     scene_fail_allocation_after = -1;
@@ -4953,7 +6993,8 @@ test_idle_lit_skin_skips_and_transform_changes_run(void) {
         scene_render(0, 0, SIZE, SIZE);
         TEST_ASSERT_FALSE(columns(scene)->animators[row_of(entity)].posed);
     }
-    TEST_ASSERT_TRUE((columns(scene)->flags[row_of(entity)] & SCENE_FLAG_DIRTY) != 0);
+    /* Drawn through the other scene's camera, the rig is resolved: nothing is left DIRTY. */
+    TEST_ASSERT_TRUE((columns(scene)->flags[row_of(entity)] & SCENE_FLAG_DIRTY) == 0);
     transformf_t pose = transform_local(light);
     pose.rotation = quatf_from_euler((vec3f_t){MATH_PI, 0, 0});
     transform_set_local(light, pose);
@@ -5094,6 +7135,10 @@ test_paused_skin_setters_replacement_and_reenable(void) {
     TEST_ASSERT_UINT8_WITHIN(1, skin->bind.colors[0][0], skin->colors[0][0]);
 }
 
+/* A skin's buffers are two heap blocks, and the device heap rounds each block
+ * by where it lands, so the same buffers taken again match to within that. */
+enum { SKIN_BLOCKS = 2, HEAP_BLOCK_ROUNDING = 8 };
+
 /* A skin holds its buffers only while its entity is active, so memory follows
  * the copies shown, not the pool: the herd loads its pool holding none, one
  * copy shown takes one copy's buffers, and a disabled copy gives its back at once. */
@@ -5106,12 +7151,13 @@ test_a_skin_holds_its_buffers_only_while_its_entity_is_active(void) {
         copies[i] = entity_at(herd, i);
         TEST_ASSERT_NULL(skin_of(copies[i])->storage);
     }
-    const size_t loaded = memory_free_bytes(MEMORY_INTERNAL);
+    /* Counted across both RAMs: MEMORY_FAST puts a copy's buffers off chip once the on-chip reserve is reached. */
+    const size_t loaded = memory_free_bytes(MEMORY_FAST);
     for (int i = 1; i < HERD_POOL; i++) {
         entity_set_enabled(copies[i], false);
     }
     scene_animation_step(columns(herd), 0);
-    const size_t one = loaded - memory_free_bytes(MEMORY_INTERNAL);
+    const size_t one = loaded - memory_free_bytes(MEMORY_FAST);
     TEST_ASSERT_GREATER_THAN_UINT(0, one);
     TEST_ASSERT_EQUAL_PTR(skin_of(copies[0])->output.positions, renderer_mesh(copies[0])->positions);
     for (int i = 1; i < HERD_POOL; i++) {
@@ -5124,17 +7170,14 @@ test_a_skin_holds_its_buffers_only_while_its_entity_is_active(void) {
     }
     scene_animation_step(columns(herd), 0);
 
-    /* The device heap rounds each block by where it lands, so copies match to within that. */
-    enum { SKIN_BLOCKS = 2, HEAP_BLOCK_ROUNDING = 8 };
-
     TEST_ASSERT_UINT_WITHIN(HERD_POOL * SKIN_BLOCKS * HEAP_BLOCK_ROUNDING, loaded - one * HERD_POOL,
-                            memory_free_bytes(MEMORY_INTERNAL));
+                            memory_free_bytes(MEMORY_FAST));
     for (int i = 1; i < HERD_POOL; i++) {
         entity_set_enabled(copies[i], false);
     }
-    TEST_ASSERT_EQUAL_UINT(loaded - one, memory_free_bytes(MEMORY_INTERNAL));
+    TEST_ASSERT_EQUAL_UINT(loaded - one, memory_free_bytes(MEMORY_FAST));
     entity_set_enabled(copies[0], false);
-    TEST_ASSERT_EQUAL_UINT(loaded, memory_free_bytes(MEMORY_INTERNAL));
+    TEST_ASSERT_EQUAL_UINT(loaded, memory_free_bytes(MEMORY_FAST));
 }
 
 /* A skin disabled and enabled again draws the frame it drew before: its first
@@ -5148,14 +7191,15 @@ test_a_skin_disabled_and_enabled_again_draws_the_same_frame(void) {
     scene_animation_step(columns(scene), RIG_DURATION_MS / RIG_TRAVEL);
     frame(0);
     memcpy(fx.held, fx.pixels, picture);
-    const size_t shown = memory_free_bytes(MEMORY_INTERNAL);
+    /* Counted across both RAMs: MEMORY_FAST puts the buffers off chip once the on-chip reserve is reached. */
+    const size_t shown = memory_free_bytes(MEMORY_FAST);
     entity_set_enabled(green, false);
-    TEST_ASSERT_GREATER_THAN_UINT(shown, memory_free_bytes(MEMORY_INTERNAL));
+    TEST_ASSERT_GREATER_THAN_UINT(shown, memory_free_bytes(MEMORY_FAST));
     frame(0);
     TEST_ASSERT_NOT_EQUAL_INT(0, memcmp(fx.held, fx.pixels, picture));
     entity_set_enabled(green, true);
     frame(0);
-    TEST_ASSERT_EQUAL_UINT(shown, memory_free_bytes(MEMORY_INTERNAL));
+    TEST_ASSERT_UINT_WITHIN(SKIN_BLOCKS * HEAP_BLOCK_ROUNDING, shown, memory_free_bytes(MEMORY_FAST));
     TEST_ASSERT_EQUAL_MEMORY(fx.held, fx.pixels, picture);
 }
 
@@ -5325,6 +7369,62 @@ test_light_attachment_defaults_refusals_and_capacity(void) {
     test_free_aligned(raw);
 }
 
+static __attribute__((noinline)) void
+check_scene_light_rotation(entity_t scene, vec3f_t sun_angles) {
+    const entity_t entity = entity_find(scene, name_hash("red"));
+    const entity_t light = entity_find(scene, name_hash("camera"));
+    const entity_t baked = entity_find(scene, name_hash("green"));
+    scene_skinned_renderer_t* skin = skin_of(entity);
+    const r3d_lit_mesh_t* mesh = renderer_mesh(entity);
+    const r3d_lit_mesh_t* static_mesh = renderer_mesh(baked);
+    uint8_t baked_colors[QUAD_VERTICES][3];
+    memcpy(baked_colors, static_mesh->colors, sizeof baked_colors);
+    TEST_ASSERT_EQUAL_PTR(skin->bind.colors, mesh->colors);
+    TEST_ASSERT_EQUAL_FLOAT(SCENE_TONEMAP_WHITE_NONE, columns(scene)->tonemap_white);
+    TEST_ASSERT_TRUE(light_set_intensity(light, 1));
+    transformf_t pose = transform_local(light);
+    pose.rotation = quatf_from_euler(sun_angles);
+    transform_set_local(light, pose);
+    scene_animation_step(columns(scene), 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.01F, quatf_rotate(pose.rotation, SCENE_LIGHT_AXIS).x,
+                             columns(scene)->world_lights.direction[0].x);
+    TEST_ASSERT_FLOAT_WITHIN(0.01F, quatf_rotate(pose.rotation, SCENE_LIGHT_AXIS).y,
+                             columns(scene)->world_lights.direction[0].y);
+    TEST_ASSERT_FLOAT_WITHIN(0.01F, quatf_rotate(pose.rotation, SCENE_LIGHT_AXIS).z,
+                             columns(scene)->world_lights.direction[0].z);
+    TEST_ASSERT_EQUAL_PTR(skin->colors, mesh->colors);
+    TEST_ASSERT_EQUAL_MEMORY(baked_colors, static_mesh->colors, sizeof baked_colors);
+    uint8_t lit_colors[RIG_VERTICES][3];
+    memcpy(lit_colors, mesh->colors, sizeof lit_colors);
+    const size_t bytes = r3d_skin_output_bytes(&skin->bind);
+    void* block = malloc(bytes);
+    TEST_ASSERT_NOT_NULL(block);
+    r3d_skin_output_t output;
+    TEST_ASSERT_TRUE(r3d_skin_output_init(&skin->bind, block, bytes, &output));
+    uint8_t expected[RIG_VERTICES][3];
+    r3d_skin_clusters_lit(&skin->skin, &skin->bind, skin->palette, 0, skin->bind.cluster_count, &output,
+                          skin->normal_palette, &columns(scene)->world_lights, expected);
+    TEST_ASSERT_EQUAL_MEMORY(expected, mesh->colors, sizeof expected);
+    free(block);
+    TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, true));
+    pose.rotation = quatf_from_euler((vec3f_t){MATH_PI, 0, 0});
+    transform_set_local(light, pose);
+    scene_animation_step(columns(scene), 0);
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(lit_colors, mesh->colors, sizeof lit_colors));
+    pose.rotation = quatf_identity();
+    transform_set_local(light, pose);
+    scene_animation_step(columns(scene), 0);
+    memcpy(lit_colors, mesh->colors, sizeof lit_colors);
+    const quatf_t turn = quatf_from_euler(sun_angles);
+    pose.rotation = turn;
+    transform_set_local(light, pose);
+    transformf_t renderer = transform_local(entity);
+    renderer.rotation = turn;
+    transform_set_local(entity, renderer);
+    scene_animation_step(columns(scene), 0);
+    TEST_ASSERT_EQUAL_MEMORY(lit_colors, mesh->colors, sizeof lit_colors);
+}
+
 static void
 test_scene_light_rotation_shades_only_skin_and_matches_kernel(void) {
     static const char* const skins[] = {"rig.skin2", "rig.skin4"};
@@ -5334,58 +7434,7 @@ test_scene_light_rotation_shades_only_skin_and_matches_kernel(void) {
     const vec3f_t sun_angles = {40.0F * MATH_PI / DEGREES_HALF_TURN, 30.0F * MATH_PI / DEGREES_HALF_TURN, 0};
     for (size_t i = 0; i < sizeof skins / sizeof skins[0]; i++) {
         entity_t scene = rig_fixture(skins[i], NULL);
-        const entity_t entity = entity_find(scene, name_hash("red"));
-        const entity_t light = entity_find(scene, name_hash("camera"));
-        const entity_t baked = entity_find(scene, name_hash("green"));
-        scene_skinned_renderer_t* skin = skin_of(entity);
-        const r3d_lit_mesh_t* mesh = renderer_mesh(entity);
-        const r3d_lit_mesh_t* static_mesh = renderer_mesh(baked);
-        uint8_t baked_colors[QUAD_VERTICES][3];
-        memcpy(baked_colors, static_mesh->colors, sizeof baked_colors);
-        TEST_ASSERT_EQUAL_PTR(skin->bind.colors, mesh->colors);
-        TEST_ASSERT_EQUAL_FLOAT(SCENE_TONEMAP_WHITE_NONE, columns(scene)->tonemap_white);
-        TEST_ASSERT_TRUE(light_set_intensity(light, 1));
-        transformf_t pose = transform_local(light);
-        pose.rotation = quatf_from_euler(sun_angles);
-        transform_set_local(light, pose);
-        scene_animation_step(columns(scene), 0);
-        TEST_ASSERT_FLOAT_WITHIN(0.01F, quatf_rotate(pose.rotation, SCENE_LIGHT_AXIS).x,
-                                 columns(scene)->world_lights.direction[0].x);
-        TEST_ASSERT_FLOAT_WITHIN(0.01F, quatf_rotate(pose.rotation, SCENE_LIGHT_AXIS).y,
-                                 columns(scene)->world_lights.direction[0].y);
-        TEST_ASSERT_FLOAT_WITHIN(0.01F, quatf_rotate(pose.rotation, SCENE_LIGHT_AXIS).z,
-                                 columns(scene)->world_lights.direction[0].z);
-        TEST_ASSERT_EQUAL_PTR(skin->colors, mesh->colors);
-        TEST_ASSERT_EQUAL_MEMORY(baked_colors, static_mesh->colors, sizeof baked_colors);
-        uint8_t lit_colors[RIG_VERTICES][3];
-        memcpy(lit_colors, mesh->colors, sizeof lit_colors);
-        const size_t bytes = r3d_skin_output_bytes(&skin->bind);
-        void* block = malloc(bytes);
-        TEST_ASSERT_NOT_NULL(block);
-        r3d_skin_output_t output;
-        TEST_ASSERT_TRUE(r3d_skin_output_init(&skin->bind, block, bytes, &output));
-        uint8_t expected[RIG_VERTICES][3];
-        r3d_skin_clusters_lit(&skin->skin, &skin->bind, skin->palette, 0, skin->bind.cluster_count, &output,
-                              skin->normal_palette, &columns(scene)->world_lights, expected);
-        TEST_ASSERT_EQUAL_MEMORY(expected, mesh->colors, sizeof expected);
-        free(block);
-        TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, true));
-        pose.rotation = quatf_from_euler((vec3f_t){MATH_PI, 0, 0});
-        transform_set_local(light, pose);
-        scene_animation_step(columns(scene), 0);
-        TEST_ASSERT_NOT_EQUAL(0, memcmp(lit_colors, mesh->colors, sizeof lit_colors));
-        pose.rotation = quatf_identity();
-        transform_set_local(light, pose);
-        scene_animation_step(columns(scene), 0);
-        memcpy(lit_colors, mesh->colors, sizeof lit_colors);
-        const quatf_t turn = quatf_from_euler(sun_angles);
-        pose.rotation = turn;
-        transform_set_local(light, pose);
-        transformf_t renderer = transform_local(entity);
-        renderer.rotation = turn;
-        transform_set_local(entity, renderer);
-        scene_animation_step(columns(scene), 0);
-        TEST_ASSERT_EQUAL_MEMORY(lit_colors, mesh->colors, sizeof lit_colors);
+        check_scene_light_rotation(scene, sun_angles);
         release_fixture();
     }
 }
@@ -6547,16 +8596,488 @@ test_a_request_made_in_a_callback_into_a_lower_record_waits_for_the_next_pass(vo
 }
 #endif
 
+/* A textured red quad: its LUVS and the one LTEX it names beside it, in a pack
+ * of the pair of quads and their scene. The texture is index (x + y) & 15 in
+ * grey, so it never draws the quad's flat red. */
+enum {
+    TEXTURED_TEX_LOG2 = 3,
+    TEXTURED_TEX_LEVELS = 3,
+    TEXTURED_PALETTE_AT = R3D_TEXTURE_HEADER_SIZE,
+    TEXTURED_TEXELS_AT = TEXTURED_PALETTE_AT + (R3D_TEXTURE_COLOURS * R3D_TEXTURE_PALETTE_STRIDE),
+    TEXTURED_TEXEL_BYTES = 32 + 8 + 2, /* an 8, a 4 and a 2 texel side at two texels a byte */
+    TEXTURED_LTEX_BYTES = TEXTURED_TEXELS_AT + TEXTURED_TEXEL_BYTES,
+    TEXTURED_UV_SPAN = (1 << TEXTURED_TEX_LOG2) << R3D_TEXTURE_UV_SHIFT,
+    TEXTURED_LUVS_BYTES =
+        R3D_TEXTURE_UVS_HEADER_SIZE + QUAD_VERTICES * sizeof(int16_t[2]) + sizeof(int32_t) + R3D_TEXTURE_CHARTS + 1,
+    TEXTURED_TRIANGLES_ON_CHART_0 = 1 | (1 << R3D_TEXTURE_UVS_CODE_BITS),
+    TEXTURED_PACK_ENTRIES = 5,
+    /* The cut variant's MASK1 material: 8 and 4 texel sides, MASK1's smallest. */
+    CUT_LEVELS = TEXTURED_TEX_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1,
+    CUT_TEXELS_AT = TEXTURED_PALETTE_AT + (R3D_TEXTURE_MASK1_COLOURS * R3D_TEXTURE_PALETTE_STRIDE),
+    CUT_LTEX_BYTES =
+        CUT_TEXELS_AT
+        + (((1 << (2 * TEXTURED_TEX_LOG2)) + (1 << (2 * (TEXTURED_TEX_LOG2 - 1)))) / R3D_TEXTURE_MASK1_PER_BYTE)
+};
+
+/* Whether the red quad's material is the INDEX4 pattern or the MASK1 cut. */
+typedef enum { TEXTURE_PATTERN, TEXTURE_CUT } texture_kind_t;
+
+static void
+make_textured_ltex(uint8_t* b) {
+    test_pack_put16(b + R3D_TEXTURE_AT_VERSION, R3D_TEXTURE_VERSION);
+    test_pack_put16(b + R3D_TEXTURE_AT_FORMAT, R3D_TEXTURE_INDEX4);
+    b[R3D_TEXTURE_AT_SIZE_LOG2] = TEXTURED_TEX_LOG2;
+    b[R3D_TEXTURE_AT_LEVELS] = TEXTURED_TEX_LEVELS;
+    memset(b + R3D_TEXTURE_AT_TINT, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
+    test_pack_put32(b + R3D_TEXTURE_AT_PALETTE_OFF, TEXTURED_PALETTE_AT);
+    test_pack_put32(b + R3D_TEXTURE_AT_TEXELS_OFF, TEXTURED_TEXELS_AT);
+    for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
+        memset(b + TEXTURED_PALETTE_AT + (i * R3D_TEXTURE_PALETTE_STRIDE), i * R3D_TEXTURE_COLOURS,
+               R3D_TEXTURE_TINT_RGB);
+    }
+    uint8_t* at = b + TEXTURED_TEXELS_AT;
+    for (int level = 0; level < TEXTURED_TEX_LEVELS; level++) {
+        const int side = (1 << TEXTURED_TEX_LOG2) >> level;
+        for (int o = 0; o < side * side; o++) {
+            const int index = level == 0 ? ((o % side) + (o / side)) % R3D_TEXTURE_COLOURS : level;
+            at[o / 2] |= (uint8_t)(index << ((o % 2) * 4));
+        }
+        at += side * side / 2;
+    }
+}
+
+/* A MASK1 material kept in a 2-texel checker on level 0 and its 1-texel mip,
+ * so the quad shows holes at both levels, drawn in grey palette colour 1. */
+static void
+make_cut_ltex(uint8_t* b) {
+    test_pack_put16(b + R3D_TEXTURE_AT_VERSION, R3D_TEXTURE_VERSION);
+    test_pack_put16(b + R3D_TEXTURE_AT_FORMAT, R3D_TEXTURE_MASK1);
+    b[R3D_TEXTURE_AT_SIZE_LOG2] = TEXTURED_TEX_LOG2;
+    b[R3D_TEXTURE_AT_LEVELS] = CUT_LEVELS;
+    memset(b + R3D_TEXTURE_AT_TINT, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
+    test_pack_put32(b + R3D_TEXTURE_AT_PALETTE_OFF, TEXTURED_PALETTE_AT);
+    test_pack_put32(b + R3D_TEXTURE_AT_TEXELS_OFF, CUT_TEXELS_AT);
+    memset(b + TEXTURED_PALETTE_AT + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
+    uint8_t* at = b + CUT_TEXELS_AT;
+    for (int level = 0; level < CUT_LEVELS; level++) {
+        const int side = (1 << TEXTURED_TEX_LOG2) >> level;
+        const int cell = 2 >> level;
+        for (int o = 0; o < side * side; o++) {
+            const int kept = (((o % side) / cell) + ((o / side) / cell)) % 2 == 0;
+            at[o / (int)R3D_TEXTURE_MASK1_PER_BYTE] |= (uint8_t)(kept << (o % (int)R3D_TEXTURE_MASK1_PER_BYTE));
+        }
+        at += side * side / (int)R3D_TEXTURE_MASK1_PER_BYTE;
+    }
+}
+
+/* Adds red's material of `kind` to `pack`. */
+static void
+add_red_material(test_pack_t* pack, texture_kind_t kind) {
+    const uint32_t bytes = kind == TEXTURE_CUT ? CUT_LTEX_BYTES : TEXTURED_LTEX_BYTES;
+    uint8_t* entry = test_pack_add(pack, "red" R3D_TEXTURE_MATERIAL_SUFFIX "0", R3D_TEXTURE_ASSET, bytes);
+    if (kind == TEXTURE_CUT) {
+        make_cut_ltex(entry);
+    } else {
+        make_textured_ltex(entry);
+    }
+}
+
+static void
+make_textured_luvs(uint8_t* b) {
+    const uint32_t uvs_at = R3D_TEXTURE_UVS_HEADER_SIZE;
+    const uint32_t shifts_at = uvs_at + (QUAD_VERTICES * sizeof(int16_t[2]));
+    const uint32_t clusters_at = shifts_at + sizeof(int32_t);
+    const uint32_t codes_at = clusters_at + R3D_TEXTURE_CHARTS;
+    const uint32_t words[][2] = {{R3D_TEXTURE_UVS_AT_VERTEX_COUNT, QUAD_VERTICES},
+                                 {R3D_TEXTURE_UVS_AT_CLUSTER_COUNT, 1},
+                                 {R3D_TEXTURE_UVS_AT_TRIANGLE_COUNT, QUAD_TRIANGLES},
+                                 {R3D_TEXTURE_UVS_AT_UV_COUNT, QUAD_VERTICES},
+                                 {R3D_TEXTURE_UVS_AT_UVS_OFF, uvs_at},
+                                 {R3D_TEXTURE_UVS_AT_SHIFTS_OFF, shifts_at},
+                                 {R3D_TEXTURE_UVS_AT_CLUSTERS_OFF, clusters_at},
+                                 {R3D_TEXTURE_UVS_AT_TRIANGLES_OFF, codes_at}};
+    test_pack_put16(b + R3D_TEXTURE_UVS_AT_VERSION, R3D_TEXTURE_UVS_VERSION);
+    test_pack_put16(b + R3D_TEXTURE_UVS_AT_MATERIAL_COUNT, 1);
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+        test_pack_put32(b + words[i][0], words[i][1]);
+    }
+    const int16_t corners[QUAD_VERTICES][2] = {
+        {0, 0}, {TEXTURED_UV_SPAN, 0}, {TEXTURED_UV_SPAN, TEXTURED_UV_SPAN}, {0, TEXTURED_UV_SPAN}};
+    memcpy(b + uvs_at, corners, sizeof corners);
+    b[clusters_at + 1] = R3D_TEXTURE_NONE;
+    b[codes_at] = TEXTURED_TRIANGLES_ON_CHART_0;
+}
+
+/* The pair scene's pack with "red" textured by `kind`, in place of the fixture's. */
+static void
+make_textured_pack(texture_kind_t kind) {
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, TEXTURED_PACK_ENTRIES);
+    make_quad_entry(test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES), UINT8_MAX, 0, 0, 1);
+    make_quad_entry(test_pack_add(&pack, "green", R3D_LIT_MESH_ASSET, QUAD_BYTES), 0, UINT8_MAX, 0, 1);
+    make_scene_entry(test_pack_add(&pack, "test_pair", SCENE_ASSET, scene_entry_size(&SCENES[0])), &SCENES[0]);
+    make_textured_luvs(
+        test_pack_add(&pack, "red" R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, TEXTURED_LUVS_BYTES));
+    add_red_material(&pack, kind);
+    const uint32_t total = test_pack_finish(&pack);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, total));
+}
+
+/* The raster the scene last rendered into, which keeps what a frame leaves unchanged. */
+static const uint16_t*
+rendered_picture(void) {
+    return raster_color(&render_context_main()->raster);
+}
+
+/* Two renders: the first after a change draws only what changed. */
+static void
+render_textured_pair(void) {
+    scene_render(0, 0, SIZE, SIZE);
+    scene_render(0, 0, SIZE, SIZE);
+}
+
+/* Pixels of the last render that differ from the picture `than`. */
+static int
+pixels_differing_from(const uint16_t* than) {
+    int n = 0;
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        n += rendered_picture()[i] != than[i];
+    }
+    return n;
+}
+
+/* Shows the pair scene with its red quad `red` textured-capable, and keeps
+ * the picture of it drawn plain in fx.held. */
+static void
+show_textured_pair(entity_t* red) {
+    fixture();
+    make_textured_pack(TEXTURE_PATTERN);
+    const entity_t scene = show("test_pair");
+    *red = entity_find(scene, name_hash("red"));
+    render_textured_pair();
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+}
+
+static void
+test_textures_draw_the_quad_other_than_plain(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, false, NULL));
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+}
+
+/* A renderer whose pack mesh has an LUVS sibling has textures before any is
+ * opened and after; one without, and an entity with no renderer, have none. */
+static void
+test_has_textures_reads_the_pack_mesh(void) {
+    fixture();
+    make_textured_pack(TEXTURE_PATTERN);
+    const entity_t scene = show("test_pair");
+    const entity_t red = entity_find(scene, name_hash("red"));
+    const entity_t green = entity_find(scene, name_hash("green"));
+    TEST_ASSERT_TRUE(renderer_has_textures(red));
+    TEST_ASSERT_FALSE(renderer_has_textures(green));
+    TEST_ASSERT_FALSE(renderer_has_textures(ENTITY_NONE));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_TRUE(renderer_has_textures(red));
+}
+
+/* Another mesh does not draw or keep the textures opened for the one it
+ * replaced: with other counts the LUVS no longer fits and asking again is
+ * refused, still drawing plain. */
+static void
+test_a_mesh_of_other_counts_is_not_drawn_with_the_old_meshs_textures(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    r3d_lit_mesh_t other = *renderer_mesh(red);
+    other.triangle_count = QUAD_TRIANGLES - 1;
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &other));
+    TEST_ASSERT_NULL(renderer_mesh(red)->texturing);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    scene_failure_t why = {0};
+    TEST_ASSERT_FALSE(renderer_set_textured(red, true, &why));
+    TEST_ASSERT_NULL(renderer_mesh(red)->texturing);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+}
+
+static void
+test_a_mesh_of_the_same_counts_opens_its_textures_again_after_the_swap(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    r3d_lit_mesh_t other = *renderer_mesh(red);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+    uint16_t* textured = malloc(sizeof(uint16_t) * SIZE * SIZE);
+    TEST_ASSERT_NOT_NULL(textured);
+    memcpy(textured, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &other));
+    TEST_ASSERT_NULL(renderer_mesh(red)->texturing);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    const int differing = pixels_differing_from(textured);
+    free(textured);
+    TEST_ASSERT_EQUAL_INT(0, differing);
+}
+
+static void
+test_a_mesh_with_face_colours_draws_textured_triangles_plain(void) {
+    const uint16_t faces[QUAD_TRIANGLES] = {RGB565BE(0x00FF00), RGB565BE(0x0000FF)};
+    entity_t red;
+    show_textured_pair(&red);
+    r3d_lit_mesh_t flat = *renderer_mesh(red);
+    flat.face_colors = faces;
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &flat));
+    render_textured_pair();
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+}
+
+/* Shows the pair scene with its red quad cut by a MASK1 material, keeping
+ * the picture of the plain pair in fx.held. */
+static void
+show_cut_pair(entity_t* red) {
+    show_textured_pair(red);
+    scene_unload_all();
+    make_textured_pack(TEXTURE_CUT);
+    *red = entity_find(show("test_pair"), name_hash("red"));
+    render_textured_pair();
+}
+
+/* A cut is coverage: drawn plain it would fill the whole quad. */
+static void
+test_a_mesh_whose_textures_cut_draws_them_as_it_loads(void) {
+    entity_t red;
+    show_cut_pair(&red);
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->texturing);
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+}
+
+static void
+test_textures_that_cut_never_turn_off(void) {
+    entity_t red;
+    show_cut_pair(&red);
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    scene_failure_t why = {0};
+    TEST_ASSERT_FALSE(renderer_set_textured(red, false, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, why.asset);
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->texturing);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+}
+
+/* Face colours leave no vertex colour to light a cut, and a mesh of other
+ * counts does not fit it: either swap is refused, the loaded mesh still drawn
+ * cut. A mesh it fits takes it at once. */
+static void
+test_a_mesh_that_cannot_take_the_cut_is_refused_and_one_that_can_takes_it(void) {
+    const uint16_t faces[QUAD_TRIANGLES] = {RGB565BE(0x00FF00), RGB565BE(0x0000FF)};
+    entity_t red;
+    show_cut_pair(&red);
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    r3d_lit_mesh_t flat = *renderer_mesh(red);
+    flat.face_colors = faces;
+    TEST_ASSERT_FALSE(renderer_set_mesh(red, &flat));
+    r3d_lit_mesh_t fewer = *renderer_mesh(red);
+    fewer.triangle_count = QUAD_TRIANGLES - 1;
+    TEST_ASSERT_FALSE(renderer_set_mesh(red, &fewer));
+    TEST_ASSERT_NULL(renderer_mesh(red)->face_colors);
+    TEST_ASSERT_EQUAL_INT(QUAD_TRIANGLES, renderer_mesh(red)->triangle_count);
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->texturing);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    const r3d_lit_mesh_t same = *renderer_mesh(red);
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &same));
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->texturing);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+}
+
+/* A copy of a textured renderer's mesh set back draws plain until textures
+ * are asked for again. */
+static void
+test_a_textured_mesh_set_back_draws_plain_until_asked_again(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    const r3d_lit_mesh_t copy = *renderer_mesh(red);
+    TEST_ASSERT_NOT_NULL(copy.texturing);
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &copy));
+    TEST_ASSERT_NULL(renderer_mesh(red)->texturing);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+}
+
+/* Textures a run-time mesh brings, the caller's, are the ones it draws with;
+ * only a pointer to the renderer's own closes. */
+static void
+test_a_mesh_drawn_with_its_own_textures_keeps_them(void) {
+    static const r3d_mesh_texturing_t callers = {0};
+    entity_t red;
+    show_textured_pair(&red);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    r3d_lit_mesh_t own = *renderer_mesh(red);
+    own.texturing = &callers;
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &own));
+    TEST_ASSERT_EQUAL_PTR(&callers, renderer_mesh(red)->texturing);
+}
+
+/* The pair scene with both quads the cut "red", in place of the fixture's pack. */
+static void
+make_twin_cut_pack(void) {
+    scene_spec_t* twins = malloc(sizeof *twins);
+    TEST_ASSERT_NOT_NULL(twins);
+    *twins = SCENES[0];
+    twins->renderers[1].mesh = "red";
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, TEXTURED_PACK_ENTRIES - 1);
+    make_quad_entry(test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES), UINT8_MAX, 0, 0, 1);
+    make_scene_entry(test_pack_add(&pack, "test_pair", SCENE_ASSET, scene_entry_size(twins)), twins);
+    free(twins);
+    make_textured_luvs(
+        test_pack_add(&pack, "red" R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, TEXTURED_LUVS_BYTES));
+    add_red_material(&pack, TEXTURE_CUT);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+}
+
+/* Renderers of one cut mesh share its textures, opened once and open for
+ * the scene's life: a copy of one's mesh set on the other still draws them
+ * after the first swaps its own mesh. */
+static void
+test_renderers_of_one_cut_mesh_share_its_textures_for_the_scenes_life(void) {
+    fixture();
+    make_twin_cut_pack();
+    const entity_t scene = show("test_pair");
+    const entity_t first = entity_find(scene, name_hash("red"));
+    const entity_t second = entity_find(scene, name_hash("green"));
+    const r3d_mesh_texturing_t* shared = renderer_mesh(first)->texturing;
+    TEST_ASSERT_NOT_NULL(shared);
+    TEST_ASSERT_EQUAL_PTR(shared, renderer_mesh(second)->texturing);
+    TEST_ASSERT_TRUE(renderer_set_mesh(second, renderer_mesh(first)));
+    r3d_lit_mesh_t* bare = malloc(sizeof *bare);
+    TEST_ASSERT_NOT_NULL(bare);
+    *bare = *renderer_mesh(first);
+    bare->texturing = NULL;
+    const bool swapped = renderer_set_mesh(first, bare);
+    free(bare);
+    TEST_ASSERT_TRUE(swapped);
+    TEST_ASSERT_EQUAL_PTR(shared, renderer_mesh(first)->texturing);
+    TEST_ASSERT_EQUAL_PTR(shared, renderer_mesh(second)->texturing);
+}
+
+/* The batch scene drawn, its red quad plain or cut by `kind`. */
+static void
+draw_batch(texture_kind_t kind) {
+    scene_unload_all();
+    const batch_case_t spec = {.id = "valid", .at = SIZE_MAX, .turns = BATCH_COPIES};
+
+    enum { PLAIN_ENTRIES = 3, CUT_ENTRIES = PLAIN_ENTRIES + 2 }; /* + the LUVS and the material */
+
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, kind == TEXTURE_CUT ? CUT_ENTRIES : PLAIN_ENTRIES);
+    uint8_t* mesh = test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES);
+    make_quad_entry(mesh, UINT8_MAX, 0, 0, 1);
+    test_pack_put32(mesh + MESH_COLOURS_WORD * sizeof(uint32_t), 0);
+    make_batch_entry(&pack, &spec);
+    const lcol_case_t colours = {0};
+    make_lcol_entry(&pack, &colours, LCOL_ENCODING_RGB888);
+    if (kind == TEXTURE_CUT) {
+        make_textured_luvs(
+            test_pack_add(&pack, "red" R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, TEXTURED_LUVS_BYTES));
+        add_red_material(&pack, kind);
+    }
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+    const entity_t root = load("test_batch");
+    TEST_ASSERT_EQUAL(kind == TEXTURE_CUT, columns(root)->renderers[0].mesh.texturing != NULL);
+    TEST_ASSERT_TRUE(camera_activate(camera_first(root)));
+    render_context_set_scale(render_context_main(), 100);
+    frame(16);
+}
+
+/* Pixels of fx.pixels in columns [from, to) that differ from fx.held. */
+static int
+columns_differing(int from, int to) {
+    int n = 0;
+    for (int y = 0; y < SIZE; y++) {
+        for (int x = from; x < to; x++) {
+            n += fx.pixels[(y * SIZE) + x] != fx.held[(y * SIZE) + x];
+        }
+    }
+    return n;
+}
+
+/* A batch's copies share their renderer's mesh, its cut included: each copy
+ * shows holes where the plain batch drew its whole quad. */
+static void
+test_every_copy_of_a_batch_draws_its_renderers_cut(void) {
+    fixture();
+    draw_batch(TEXTURE_PATTERN);
+    memcpy(fx.held, fx.pixels, sizeof(uint16_t) * SIZE * SIZE);
+    draw_batch(TEXTURE_CUT);
+    const int between = CENTER + (int)(BATCH_REACH * PIXELS_PER_UNIT);
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, columns_differing(0, between), "the first copy is not cut");
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, columns_differing(between, SIZE), "the second copy is not cut");
+}
+
+/* A packed flat-shaded mesh whose textures cut fails its scene's load. */
+static void
+test_a_scene_with_a_flat_shaded_mesh_whose_textures_cut_fails_to_load(void) {
+    fixture();
+    const lcol_case_t spec = {.second_set = LCOL_TEST_SETS - 1};
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, TEXTURED_PACK_ENTRIES);
+    uint8_t* mesh = test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES);
+    make_quad_entry(mesh, UINT8_MAX, 0, 0, 1);
+    test_pack_put32(mesh + MESH_COLOURS_WORD * sizeof(uint32_t), 0);
+    make_lcol_scene(&pack, &spec, "flat cut");
+    make_lcol_entry(&pack, &spec, LCOL_ENCODING_RGB565);
+    make_textured_luvs(
+        test_pack_add(&pack, "red" R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, TEXTURED_LUVS_BYTES));
+    add_red_material(&pack, TEXTURE_CUT);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+    scene_failure_t why = {0};
+    TEST_ASSERT_TRUE(fails(scene_load_from(&fx.pack, "test_pair"), &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, why.asset);
+}
+
 void
 run_scene_suite(void) {
     /* The tests count the heap, so they run on it; the board lends the app
      * arena, put back once they are done. */
     scene_unload_all();
     const memory_take_fn lender = scene_set_take(NULL);
+    RUN_TEST(test_textures_draw_the_quad_other_than_plain);
+    RUN_TEST(test_has_textures_reads_the_pack_mesh);
+    RUN_TEST(test_a_mesh_of_other_counts_is_not_drawn_with_the_old_meshs_textures);
+    RUN_TEST(test_a_mesh_of_the_same_counts_opens_its_textures_again_after_the_swap);
+    RUN_TEST(test_a_mesh_with_face_colours_draws_textured_triangles_plain);
+    RUN_TEST(test_a_mesh_whose_textures_cut_draws_them_as_it_loads);
+    RUN_TEST(test_textures_that_cut_never_turn_off);
+    RUN_TEST(test_a_mesh_that_cannot_take_the_cut_is_refused_and_one_that_can_takes_it);
+    RUN_TEST(test_a_textured_mesh_set_back_draws_plain_until_asked_again);
+    RUN_TEST(test_a_mesh_drawn_with_its_own_textures_keeps_them);
+    RUN_TEST(test_renderers_of_one_cut_mesh_share_its_textures_for_the_scenes_life);
+    RUN_TEST(test_every_copy_of_a_batch_draws_its_renderers_cut);
+    RUN_TEST(test_a_scene_with_a_flat_shaded_mesh_whose_textures_cut_fails_to_load);
     RUN_TEST(test_static_mesh_arrays_are_resident_and_equal_the_pack);
     RUN_TEST(test_static_face_colours_are_resident_and_equal_the_pack);
     RUN_TEST(test_only_static_mesh_arrays_are_made_resident);
-    RUN_TEST(test_resident_allocation_failure_rolls_back_the_load);
+    RUN_TEST(test_only_shown_renderers_take_resident_copies);
+    RUN_TEST(test_scene_failure_names_a_renderer_still_starved);
+    RUN_TEST(test_a_shared_array_is_copied_once_whichever_renderer_is_shown_first);
+    RUN_TEST(test_a_mesh_set_before_the_first_show_takes_no_copies);
+    RUN_TEST(test_a_refused_resident_take_hides_only_its_renderer_until_enabled_again);
     RUN_TEST(test_table_later_frames_mode_changes_and_light_enable);
     RUN_TEST(test_skin_modes_share_table_transactionally_and_rebuild_only_for_lights);
     RUN_TEST(test_invalid_normal_transform_skips_lighting_and_recovers);
@@ -6571,9 +9092,28 @@ run_scene_suite(void) {
     RUN_TEST(test_property_transform_relights_paused_skin);
     RUN_TEST(test_disabled_light_skin_and_two_object_rotations);
     RUN_TEST(test_light_transfer_allocation_refuses_without_changes);
+    RUN_TEST(test_a_disabled_scene_is_not_resolved_or_posed);
     RUN_TEST(test_idle_lit_skin_skips_and_transform_changes_run);
     RUN_TEST(test_light_attachment_defaults_refusals_and_capacity);
     RUN_TEST(test_scene_light_rotation_shades_only_skin_and_matches_kernel);
+    RUN_TEST(test_scene_adopts_its_pack_probe_grid);
+    RUN_TEST(test_probes_sample_last_resolved_bounds_without_allocating);
+    RUN_TEST(test_probes_sample_the_half_scale_skin_centre);
+    RUN_TEST(test_light_modes_with_and_without_probes);
+    RUN_TEST(test_old_light_pack_defaults_to_realtime);
+    RUN_TEST(test_forgetting_another_scene_keeps_the_contact_draw_hook);
+    RUN_TEST(test_contact_light_choice_and_shadow_invalidation);
+    RUN_TEST(test_disabled_contact_skips_silhouette_and_warp_work);
+    RUN_TEST(test_contact_joints_allocate_only_for_silhouette);
+    RUN_TEST(test_silhouette_mask_repose_and_lifetime);
+    RUN_TEST(test_silhouette_mask_refreshes_when_paused_mover_rotates);
+    RUN_TEST(test_silhouette_allocation_failure_uses_blob);
+    RUN_TEST(test_feet_follow_pose_without_height_fade);
+    RUN_TEST(test_contact_default_is_unwarped);
+    RUN_TEST(test_contact_warp_and_bounds_sweep);
+    RUN_TEST(test_contact_receiver_light_and_bounds);
+    RUN_TEST(test_contact_receiver_direction_invalidates_mover_shadow);
+    RUN_TEST(test_contact_footprint_and_partial_redraw);
     RUN_TEST(test_authored_skin_modes_animation_and_ambient);
     RUN_TEST(test_authored_light_preserves_static_mesh_colors);
     RUN_TEST(test_authored_tonemap_changes_skin_colors_in_both_attachment_orders);
@@ -6581,6 +9121,32 @@ run_scene_suite(void) {
     RUN_TEST(test_authored_skin_load_allocation_failures_release_lighting);
     RUN_TEST(test_translation_only_camera_clip_retains_rotation);
     RUN_TEST(test_a_camera_view_stands_at_its_pose_looking_down_the_rotated_plus_z);
+    RUN_TEST(test_animation_rate_debt_matches_every_frame_across_loops_and_blends);
+    RUN_TEST(test_animation_rate_staggers_eight_copies);
+    RUN_TEST(test_animation_rate_speed_and_pause_settle_previous_time);
+    RUN_TEST(test_animation_rate_controls_and_zero_dt_preserve_debt);
+    RUN_TEST(test_a_moving_copy_relights_on_its_pose_slot);
+    RUN_TEST(test_a_light_change_relights_at_once);
+    RUN_TEST(test_a_moving_near_copy_relights_every_frame);
+    RUN_TEST(test_a_moving_copy_with_no_clip_relights_at_once);
+    RUN_TEST(test_a_copy_holds_its_tier_between_its_due_frames);
+    RUN_TEST(test_animation_rate_tier_hysteresis);
+    RUN_TEST(test_animation_rate_tier_jumps_and_first_read);
+    RUN_TEST(test_animation_rate_first_placement_jump_and_debt);
+    RUN_TEST(test_animation_rate_property_setters_settle_once_and_show_pays_debt);
+    RUN_TEST(test_animation_rate_seek_preserves_other_copies_debt);
+    RUN_TEST(test_animation_rate_overrides_and_reset);
+    RUN_TEST(test_animation_rate_undrawn_and_fractional_speed);
+    RUN_TEST(test_animation_rate_blend_debt_and_phase_rebind);
+    RUN_TEST(test_animation_rate_one_one_disables_skips);
+    RUN_TEST(test_animation_rate_reads_last_drawn_bounds_and_rejects_offscreen);
+    RUN_TEST(test_animation_interval_follows_a_smaller_mid_every_on_a_non_due_step);
+    RUN_TEST(test_animation_interval_follows_a_larger_mid_every_on_a_non_due_step);
+    RUN_TEST(test_animation_interval_follows_a_smaller_far_every_on_a_non_due_step);
+    RUN_TEST(test_animation_interval_follows_a_larger_far_every_on_a_non_due_step);
+    RUN_TEST(test_the_draw_measures_a_bound_copy_only_on_its_due_frames);
+    RUN_TEST(test_the_draw_never_measures_an_unbound_animated_copy);
+    RUN_TEST(test_the_draw_measures_two_copies_each_on_its_own_due_frames);
     RUN_TEST(test_skin_step_skips_unposed_entities_before_posed_clusters);
     RUN_TEST(test_failed_second_camera_releases_the_first_animator);
     RUN_TEST(test_replacing_skin_clips_drives_the_new_clip_after_one_step);
@@ -6597,6 +9163,7 @@ run_scene_suite(void) {
     RUN_TEST(test_mesh_reader_accepts_only_positive_int_scales);
     RUN_TEST(test_mesh_reader_refuses_levels_out_of_order);
     RUN_TEST(test_mesh_open_resolves_optional_levels);
+    RUN_TEST(test_a_checkpoint_holds_each_copys_level);
     RUN_TEST(test_morph_reader_attaches_a_well_formed_entry);
     RUN_TEST(test_morph_reader_refuses_malformed_entries_and_leaves_no_pointers);
     RUN_TEST(test_morph_reader_exposes_each_vertexs_landing_triangle_and_weights);
@@ -6629,17 +9196,18 @@ run_scene_suite(void) {
     RUN_TEST(test_camera_present_composes_half_picture_at_any_height);
     RUN_TEST(test_camera_present_scanline_and_double_compose_both_quarters);
     RUN_TEST(test_camera_present_default_setter_and_dynamic_size);
-    RUN_TEST(test_camera_small_fill_default_setter_and_view);
     RUN_TEST(test_camera_skip_hidden_setter_changes_no_pixel);
+    RUN_TEST(test_render_settings_small_fill_changes_scene_pixels);
     RUN_TEST(test_camera_curves_setter);
-    RUN_TEST(test_camera_small_fill_changes_scene_pixels);
     RUN_TEST(test_non_half_compose_upscales_to_the_full_destination);
     RUN_TEST(test_failed_half_allocation_keeps_full_upscale_unexpanded);
     RUN_TEST(test_expanded_frame_without_ui_does_not_replay_the_previous_hud);
 #endif
     RUN_TEST(test_a_scene_loads_by_name_and_unloading_gives_back_everything_it_took);
+    RUN_TEST(test_a_held_scene_is_named_until_it_is_released);
     RUN_TEST(test_a_lent_scene_takes_from_its_lender_and_unloading_returns_it_to_the_lender);
     RUN_TEST(test_a_refused_take_loads_nothing_and_a_refused_scratch_draws_nothing);
+    RUN_TEST(test_a_debug_view_takes_no_second_scratch_and_a_refused_larger_one_keeps_the_first);
     RUN_TEST(test_a_camera_clears_to_the_colour_its_scene_gives);
     RUN_TEST(test_a_load_that_fails_says_what_it_was_about);
     RUN_TEST(test_each_failed_root_keeps_its_own_reason);
@@ -6661,7 +9229,6 @@ run_scene_suite(void) {
     RUN_TEST(test_doc_scene_missing_leaves_entities_and_camera_alone);
     RUN_TEST(test_doc_animator_blends_to_selected_clip);
     RUN_TEST(test_doc_present_modes_reach_camera);
-    RUN_TEST(test_doc_small_fill_reaches_camera);
     RUN_TEST(test_scene_load_holds_its_pack_until_the_last_scene_from_it_unloads);
     RUN_TEST(test_a_scene_that_fails_to_load_does_not_hold_its_pack);
     RUN_TEST(test_scene_load_reads_a_scene_from_the_pack_its_id_names);
@@ -6688,7 +9255,17 @@ run_scene_suite(void) {
     RUN_TEST(test_a_parent_move_updates_its_child_s_world_box);
     RUN_TEST(test_a_camera_rolled_about_its_view_axis_draws_the_picture_turned);
     RUN_TEST(test_with_nothing_enabled_the_picture_is_left_alone);
-    RUN_TEST(test_two_scenes_are_held_at_once_and_the_active_camera_decides_which_is_seen);
+    RUN_TEST(test_two_scenes_are_held_at_once_and_both_draw_through_the_active_camera);
+    RUN_TEST(test_a_scene_without_the_active_camera_draws_its_copies);
+    RUN_TEST(test_a_renderer_swapped_for_its_twin_in_another_scene_redraws_the_frame);
+    RUN_TEST(test_a_renderer_moving_in_a_second_scene_redraws_its_rows_as_a_whole_draw_does);
+    RUN_TEST(test_a_renderer_moving_in_the_cameras_scene_redraws_its_rows_as_a_whole_draw_does);
+    RUN_TEST(test_a_skinned_renderer_moving_redraws_its_rows_as_a_whole_draw_does);
+    RUN_TEST(test_more_changed_renderers_than_the_cap_over_two_scenes_draws_every_row);
+    RUN_TEST(test_as_many_changed_renderers_as_the_cap_over_two_scenes_redraws_only_their_rows);
+    RUN_TEST(test_the_drawn_list_follows_the_scenes_that_join_and_leave);
+    RUN_TEST(test_a_drawn_list_with_no_memory_leaves_the_frame_blank_and_the_next_draws);
+    RUN_TEST(test_a_drawn_list_that_cannot_grow_leaves_the_frame_blank_and_the_next_draws);
     RUN_TEST(test_unloading_the_active_scene_stops_drawing_and_leaves_the_other_alone);
     RUN_TEST(test_activating_a_camera_the_scene_does_not_have_changes_nothing);
     RUN_TEST(test_the_active_camera_flies_its_path_by_the_time_the_shell_gives_it);
@@ -6705,6 +9282,7 @@ run_scene_suite(void) {
     RUN_TEST(test_a_compose_with_no_framebuffer_writes_nothing);
     RUN_TEST(test_leaving_an_app_while_paused_lifts_the_pause);
     RUN_TEST(test_a_scene_with_two_cameras_is_seen_from_the_one_activated_by_name);
+    RUN_TEST(test_the_flight_camera_is_the_first_on_a_path_else_the_first);
     RUN_TEST(test_a_camera_without_a_path_follows_its_entitys_transform);
     RUN_TEST(test_the_render_scale_changes_the_picture_and_a_larger_one_grows_the_scratch);
     RUN_TEST(test_unloading_the_first_of_two_scenes_leaves_the_second_with_its_own_time);

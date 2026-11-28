@@ -8,11 +8,15 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import unittest
 from unittest.mock import Mock, patch
 
 from scripts.lib import local_schedule as schedule
+
+# A grandchild that outlives its stopped stage touches its marker this long after it starts running.
+GRANDCHILD_SECONDS = 4
 
 
 class Clock:
@@ -165,21 +169,40 @@ class LocalScheduleTests(unittest.TestCase):
                 self.assertEqual(schedule.main(), 0)
             self.assertEqual(sum(clock.sleeps), max(0, min(remaining, schedule.HOSTED_WAIT_SECONDS)))
 
-    def test_bakes_without_marker_records_stage_start(self):
+    def test_a_stage_outside_a_night_leaves_nothing_behind(self):
+        def run(*args, **kwargs):
+            self.assertTrue(Path(os.environ[schedule.STAGE_PROGRESS_ENV]).exists())
+            return Mock(returncode=0)
+
+        for workflow in (schedule.BAKES_WORKFLOW, schedule.CPU_BAKES_WORKFLOW):
+            with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as root, \
+                    tempfile.TemporaryDirectory() as temporary:
+                with patch.dict(os.environ, GPU_WORKFLOW=workflow, MARKER='',
+                                GITHUB_OUTPUT='', _AUTANA_HEAVY_LOCK_ROOT=root), \
+                        patch.object(schedule.tempfile, 'tempdir', temporary), \
+                        patch.object(schedule, 'Clock', return_value=Clock(3, tzinfo=timezone.utc)), \
+                        patch.object(sys, 'argv', ['schedule', 'start', '--', 'bake']), \
+                        patch.object(schedule, 'run_process_tree', side_effect=run):
+                    self.assertEqual(schedule.main(), 0)
+                self.assertEqual(list(Path(root).rglob('*')), [])
+                self.assertEqual(list(Path(temporary).iterdir()), [])
+
+    def test_a_stage_runs_where_os_has_no_idle_priority(self):
+        class WindowsOs:
+            """os as Windows has it: no scheduler policy and no nice."""
+            def __getattr__(self, name):
+                if name.startswith(('sched_', 'SCHED_')) or name == 'nice':
+                    raise AttributeError(name)
+                return getattr(os, name)
         with tempfile.TemporaryDirectory() as root:
-            clock = Clock(3, tzinfo=timezone.utc)
-            process = Mock()
-            process.wait.return_value = 0
-            with patch.dict(os.environ, GPU_WORKFLOW=schedule.BAKES_WORKFLOW, MARKER='',
+            with patch.dict(os.environ, GPU_WORKFLOW=schedule.CPU_BAKES_WORKFLOW, MARKER='',
                             GITHUB_OUTPUT='', _AUTANA_HEAVY_LOCK_ROOT=root), \
-                    patch.object(schedule, 'Clock', return_value=clock), \
+                    patch.object(schedule, 'os', WindowsOs()), \
+                    patch.object(schedule, 'quiet_host', return_value=False), \
+                    patch.object(schedule, 'Clock', return_value=Clock(3, tzinfo=timezone.utc)), \
                     patch.object(sys, 'argv', ['schedule', 'start', '--', 'bake']), \
-                    patch.object(schedule, 'launch_process_tree', return_value=process), \
-                    patch.object(schedule, 'close_process_tree'):
+                    patch.object(schedule, 'run_process_tree', return_value=Mock(returncode=0)):
                 self.assertEqual(schedule.main(), 0)
-            key = clock.now().strftime(schedule.MARKER_KEY_FORMAT)
-            record = json.loads((Path(root) / 'night-steps' / key / (schedule.BAKES_WORKFLOW + '.json')).read_text())
-            self.assertEqual(record['marker'], clock.now().isoformat())
 
     def test_gpu_shell_only_deferral_ends_green(self):
         root = Path(__file__).resolve().parents[3]
@@ -215,27 +238,106 @@ class LocalScheduleTests(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (0, 'scripts/lib/local_schedule.py start -- fit\n'),
                              result.stderr)
 
-    def test_start_records_result_and_stops_tree_on_guard(self):
-        for expired in (False, True):
-            with tempfile.TemporaryDirectory() as root:
-                marker = Clock(1, tzinfo=timezone.utc).now().isoformat()
-                process = Mock()
-                process.wait.side_effect = subprocess.TimeoutExpired('render', 1) if expired else None
-                process.wait.return_value = 7
-                with patch.dict(os.environ, GPU_WORKFLOW=schedule.DOC_IMAGES_WORKFLOW,
-                                GITHUB_RUN_ID='42', MARKER=marker, _AUTANA_HEAVY_LOCK_ROOT=root), \
-                        patch.object(sys, 'argv', ['schedule', 'start', '--', 'render']), \
-                        patch.object(schedule, 'launch_process_tree', return_value=process), \
-                        patch.object(schedule, 'stop_process_tree') as stop, \
-                        patch.object(schedule, 'close_process_tree'), \
-                        contextlib.redirect_stdout(io.StringIO()) as output:
-                    self.assertNotEqual(schedule.main(), 0)
-                process.wait.assert_called_once_with(timeout=schedule.GPU_STAGE_HANG_SECONDS[schedule.DOC_IMAGES_WORKFLOW])
-                self.assertEqual(stop.called, expired)
-                if expired:
-                    self.assertIn('GPU_STAGE_HANG_SECONDS', output.getvalue())
-                record = json.loads(next((Path(root) / 'night-steps').glob('*/*.json')).read_text())
-                self.assertEqual((record['marker'], record['run'], record['workflow']),
-                                 (marker, '42', schedule.DOC_IMAGES_WORKFLOW))
-                self.assertTrue(record['started'] <= record['ended'])
-                self.assertNotEqual(record['exit'], 0)
+    def stalled(self, root, clock, workflow=schedule.DOC_IMAGES_WORKFLOW):
+        """The stage's watch over a progress file in `root`, started at `clock`'s now; touch() stamps the file."""
+        progress = Path(root) / 'stage.progress'
+        started = clock.now()
+
+        def touch():
+            progress.touch()
+            stamp = clock.now().timestamp()
+            os.utime(progress, (stamp, stamp))
+        touch()
+        return schedule.guard_stage(progress, started, clock, workflow), touch, progress
+
+    def test_a_stage_that_stops_progressing_is_hung_at_the_progress_limit(self):
+        with tempfile.TemporaryDirectory() as root:
+            clock = Clock(1, tzinfo=timezone.utc)
+            stalled, _, _ = self.stalled(root, clock)
+            clock.sleep(schedule.GPU_STAGE_PROGRESS_SECONDS - 1)
+            stalled()
+            clock.sleep(1)
+            with self.assertRaisesRegex(schedule.StageHung, 'GPU_STAGE_PROGRESS_SECONDS expired .* 240 min ago'):
+                stalled()
+
+    def test_a_lost_progress_file_counts_from_the_start(self):
+        with tempfile.TemporaryDirectory() as root:
+            clock = Clock(1, tzinfo=timezone.utc)
+            stalled, touch, progress = self.stalled(root, clock)
+            clock.sleep(schedule.GPU_STAGE_PROGRESS_SECONDS - 1)
+            touch()
+            progress.unlink()
+            clock.sleep(1)
+            with self.assertRaisesRegex(schedule.StageHung, 'GPU_STAGE_PROGRESS_SECONDS'):
+                stalled()
+
+    def test_a_stage_that_keeps_progressing_outlives_progress_limits_until_its_backstop(self):
+        # A Bakes refit finishes a fit every hour or two for many hours; only a stage that never ends meets the
+        # backstop.
+        for workflow in schedule.GPU_STAGE_HANG_SECONDS:
+            with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as root:
+                clock = Clock(1, tzinfo=timezone.utc)
+                stalled, touch, _ = self.stalled(root, clock, workflow)
+                backstop = schedule.GPU_STAGE_HANG_SECONDS[workflow]
+                self.assertGreater(backstop, 2 * schedule.GPU_STAGE_PROGRESS_SECONDS)
+                stride = schedule.GPU_STAGE_PROGRESS_SECONDS // 4  # any step under the progress limit
+                for _ in range(backstop // stride - 1):
+                    clock.sleep(stride)
+                    touch()
+                    stalled()
+                clock.sleep(stride)
+                touch()
+                with self.assertRaisesRegex(schedule.StageHung, f'GPU_STAGE_HANG_SECONDS expired for {workflow}'):
+                    stalled()
+
+    def start(self, root, command, clock):
+        """Run `start -- command` for real; returns the exit code and what it printed."""
+        marker = Clock(1, tzinfo=timezone.utc).now().isoformat()
+        with patch.dict(os.environ, GPU_WORKFLOW=schedule.DOC_IMAGES_WORKFLOW,
+                        GITHUB_RUN_ID='42', MARKER=marker, _AUTANA_HEAVY_LOCK_ROOT=root), \
+                 patch.object(sys, 'argv', ['schedule', 'start', '--', *command]), \
+                 patch.object(schedule, 'Clock', return_value=clock), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+            code = schedule.main()
+            progress = os.environ[schedule.STAGE_PROGRESS_ENV]
+        record = json.loads(next((Path(root) / 'night-steps').glob('*/*.json')).read_text())
+        self.assertEqual((record['marker'], record['run'], record['workflow'], record['exit']),
+                         (marker, '42', schedule.DOC_IMAGES_WORKFLOW, code))
+        self.assertTrue(record['started'] <= record['ended'])
+        self.assertFalse(Path(progress).exists())
+        return code, output.getvalue()
+
+    def test_start_returns_the_stage_exit_and_names_a_progress_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            seen = Path(root) / 'seen'
+            command = [sys.executable, '-c', 'import os, shutil, sys; '
+                       f'shutil.copy(os.environ[{schedule.STAGE_PROGRESS_ENV!r}], {str(seen)!r}); sys.exit(7)']
+            self.assertEqual(self.start(root, command, Clock(1, tzinfo=timezone.utc))[0], 7)
+            self.assertTrue(seen.exists())
+
+    def test_start_stops_a_hung_stage_with_its_grandchild(self):
+        # The child starts a grandchild and hangs; the grandchild says it runs, then touches its marker only if it
+        # outlives the stopped tree. The clock jumps past the progress limit once the grandchild runs.
+        with tempfile.TemporaryDirectory() as root:
+            running, outlived = Path(root) / 'grandchild-running', Path(root) / 'grandchild-outlived-the-tree'
+            grandchild = (f"import time; from pathlib import Path; Path({str(running)!r}).touch(); "
+                          f"time.sleep({GRANDCHILD_SECONDS}); Path({str(outlived)!r}).touch()")
+            command = [sys.executable, '-c', "import subprocess, sys, time; "
+                       f"subprocess.Popen([sys.executable, '-c', {grandchild!r}]); time.sleep(60)"]
+
+            class Hangs(schedule.Clock):
+                def now(self):
+                    late = timedelta(seconds=schedule.GPU_STAGE_PROGRESS_SECONDS) if running.exists() else timedelta()
+                    return super().now() + late
+            code, said = self.start(root, command, Hangs())
+            self.assertEqual(code, schedule.EXIT_HUNG)
+            self.assertIn('GPU_STAGE_PROGRESS_SECONDS expired', said)
+            time.sleep(GRANDCHILD_SECONDS + 1)
+            self.assertFalse(outlived.exists(), 'the grandchild outlived the stopped tree')
+
+    def test_wait_idle_gives_up_at_its_deadline(self):
+        clock = Clock(1)
+        until = clock.now() + timedelta(seconds=3 * schedule.QUEUE_POLL_SECONDS)
+        self.assertFalse(schedule.wait_idle(lambda: True, clock, until=until))
+        self.assertEqual(clock.now(), until)
+        self.assertTrue(schedule.wait_idle(lambda: False, Clock(1), until=until))

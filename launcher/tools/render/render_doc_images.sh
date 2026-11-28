@@ -54,12 +54,14 @@ for app_dir in $(app_directories launcher); do
 done
 
 DEMO_SCENE=launcher/demo/sponza/sponza.scene.toml
-DEMO_OBJECT=atrium
+DEMO_OBJECT=atrium_fitted_full
 # The skinned mesh the skeleton and skin figures draw, a cached bake, and its clip.
 SKIN_BAKE=capybara.glb
 SKIN_CLIP=gallop
 # Three of its clips the playback figures blend: first to second to third, then back to the first.
 PLAYBACK_CLIPS="walk gallop idle"
+# The clips the update-rate figure measures, slowest to fastest.
+RATE_CLIPS="idle walk gallop"
 # The tree depth whose node boxes the cull figures draw.
 CULL_LEVEL=2
 # The cull chase GIFs play one path sample per frame at this rate.
@@ -128,19 +130,13 @@ case "${1:-}" in
         # when its name up to the first dot appears in the script that makes the
         # launcher images, the scene scripts, or an app's doc_images.sh; when the
         # demo script spells it ${ID}-... or ends it with a loop variable, which
-        # claims any name under that prefix (${ID}-view-$view); or when it is a
-        # pair sheet doc_tables.py lists for the demo scene; or when a producer
+        # claims any name under that prefix (${ID}-view-$view); or when a producer
         # declares it (figures_runner.py list --outputs).
         comparing=1
         status=0
-        pairs=
         . "$ROOT/scripts/lib/python.sh"
         PYTHON=$(find_python) || exit 2
         declared=$("$PYTHON" launcher/tools/docs/figures_runner.py list --outputs) || exit 2
-        if [ -f "$DEMO_SCENE" ]; then
-            pairs=$("$PYTHON" "$TOOLS_DIR/doc_tables.py" --pairs "$DEMO_SCENE" "$DEMO_OBJECT") || exit 2
-            pairs=$(printf '%s\n' "$pairs" | awk '{print "compare-" $3 "-" $4}')
-        fi
         for image in $(cd "$IMAGES" && find . -type f | sed 's|^\./||' | LC_ALL=C sort); do
             case "$image" in render/gpu/*|render/meshlets/*) continue ;; esac
             if printf '%s\n' "$declared" | grep -qxF -- "$image"; then
@@ -156,9 +152,6 @@ case "${1:-}" in
                         continue
                     fi ;;
             esac
-            if printf '%s\n' "$pairs" | grep -qxF -- "$stem"; then
-                continue
-            fi
             if ! grep -qF -- "$stem" "$TOOLS_DIR/render_doc_images.sh" "$TOOLS_DIR"/scenes/*.sh "$TOOLS_DIR/doc_images_demo.sh" "$TOOLS_DIR/doc_import_examples.py" \
                 $app_image_scripts; then
                 claimed=0
@@ -200,10 +193,6 @@ esac
 . "$(dirname "$0")/../../../scripts/lib/python.sh"
 PYTHON=$(find_python PIL numpy matplotlib) || exit 2
 export PYTHON
-if [ "$AUDIO_ONLY" = 0 ] && ! command -v ffmpeg > /dev/null 2>&1; then
-    echo "ffmpeg not found." >&2
-    exit 2
-fi
 
 run rm -rf "$WORK" "$OUT"
 run mkdir -p "$WORK" "$OUT/overview" "$OUT/ui"
@@ -211,16 +200,9 @@ run mkdir -p "$WORK" "$OUT/overview" "$OUT/ui"
 if [ "$AUDIO_ONLY" = 0 ]; then
 # The cached bakes the figures draw, fetched first so a renamed output fails here, not after the renders.
 skin_asset=$("$PYTHON" launcher/tools/bake/bake.py path "$SKIN_BAKE") || exit 2
-# The demo object's lite mesh bundle.
-lite_stem="$(basename "$DEMO_SCENE" .scene.toml).${DEMO_OBJECT}_lite"
-scene_bakes=$("$PYTHON" launcher/tools/bake/bake.py list "$DEMO_SCENE" --kind mesh) || exit 2
-lite_output=$(echo "$scene_bakes" |
-    awk -F '\t' -v stem="$lite_stem" '{ name = $1; sub(/\.[^.]*$/, "", name) } name == stem { print $1 }')
-if [ -z "$lite_output" ] || [ "$(echo "$lite_output" | wc -l)" -ne 1 ]; then
-    echo "$DEMO_SCENE bakes no single $lite_stem output: '$lite_output'" >&2
-    exit 2
-fi
-tree_mesh=$("$PYTHON" launcher/tools/bake/bake.py path "$lite_output") || exit 2
+# The demo object's delivered mesh bundle.
+tree_stem="$(basename "$DEMO_SCENE" .scene.toml).$DEMO_OBJECT"
+tree_mesh=$("$PYTHON" launcher/tools/bake/bake.py path "$tree_stem.bundle") || exit 2
 
 # The launcher lists the release build's apps, read from the tree.
 L=$WORK/launcher_home
@@ -276,6 +258,8 @@ run bash "$TOOLS_DIR/doc_images_demo.sh" "$OUT" "$WORK/demo" "$DEMO_SCENE" "$DEM
 # shellcheck source=../build/find_cc.sh
 . launcher/tools/build/find_cc.sh
 cc=$(find_cc) || exit 2
+run "$PYTHON" launcher/tools/input/contact_figures.py --cc "$cc" --button "$OUT/input/button-timeline.png" \
+    > "$WORK/button_timeline.log"
 run "$PYTHON" launcher/tools/input/shake_figures.py --cc "$cc" --out "$OUT/input/shake-level.png" \
     > "$WORK/shake_figures.log"
 run "$PYTHON" launcher/tools/input/gravity_figures.py --cc "$cc" --out "$OUT/input" \
@@ -284,9 +268,18 @@ run "$PYTHON" launcher/tools/input/gravity_figures.py --cc "$cc" --out "$OUT/inp
 run "$PYTHON" launcher/tools/input/motion_axes_figures.py --cc "$cc" --out "$OUT/input" \
     > "$WORK/motion_axes_figures.log"
 # --orphans scans this runner: motion-axes.png, motion-rotation.gif
+run "$PYTHON" launcher/tools/input/motion_calibration_figures.py --cc "$cc" --out "$OUT/input" \
+    > "$WORK/motion_calibration_figures.log"
+# --orphans scans this runner: motion-calibration-round.gif, motion-calibration-fit.png
 # The producers that declare their images (launcher/tools/docs/producer.py) and need only this machine and the
-# bake cache, in parallel.
-run "$PYTHON" launcher/tools/docs/figures_runner.py build --needs host,bakes --into "$OUT" > "$WORK/figures.log"
+# bake cache, in parallel. A run whose inputs match its record is skipped and leaves the committed images in
+# $OUT; deleting launcher/tools/results/doc_images/fingerprints.json runs them all.
+figures_start=$(date +%s)
+run "$PYTHON" launcher/tools/docs/figures_runner.py build --needs host,bakes --changed --into "$OUT" \
+    > "$WORK/figures.log"
+# The job log shows what the record saved: the producers skipped and the time the runner took.
+grep '^unchanged ' "$WORK/figures.log" >&2 || true
+echo "figures_runner.py took $(($(date +%s) - figures_start)) s" >&2
 run "$PYTHON" launcher/tools/physics/spring_figures.py --cc "$cc" --out "$OUT/physics" > "$WORK/spring_figures.log"
 # --orphans scans this runner: spring-line-wave.gif, spring-line-spacetime.png
 run "$PYTHON" launcher/tools/kinematics/orbit_figures.py --cc "$cc" --out "$OUT/kinematics" > "$WORK/orbit_figures.log"
@@ -299,6 +292,13 @@ if [ -f docs/audio/data/mic_eq_probe_capture.txt ]; then
 fi
 # --orphans scans this runner: mic-eq-probe-adc.png, mic-eq-probe-adc-dark.png,
 # mic-eq-probe-dac.png, mic-eq-probe-dac-dark.png, mic-eq-probe-hpf.png, mic-eq-probe-hpf-dark.png
+if [ -f docs/audio/data/mic_eq_slots_capture.txt ]; then
+    run "$PYTHON" launcher/tools/audio/mic/mic_eq_probe_figures.py --capture docs/audio/data/mic_eq_slots_capture.txt \
+        --out "$OUT/audio" > "$WORK/mic_eq_slots_figures.log"
+fi
+# --orphans scans this runner: mic-eq-slots-adc.png, mic-eq-slots-adc-dark.png, mic-eq-slots-dac.png,
+# mic-eq-slots-dac-dark.png, mic-eq-scale-adc.png, mic-eq-scale-adc-dark.png, mic-eq-scale-dac.png,
+# mic-eq-scale-dac-dark.png
 if [ -f docs/audio/data/audio_mic_dsp_capture.txt ]; then
     run "$PYTHON" launcher/tools/audio/audio_mic_dsp_figures.py --out "$OUT/audio" > "$WORK/audio_mic_dsp_figures.log"
 fi
@@ -335,6 +335,9 @@ run mkdir -p "$OUT/anim"
 run "$PYTHON" launcher/tools/anim/playback/playback_figures.py "$skin_asset" $PLAYBACK_CLIPS --cc "$cc" \
     --out "$OUT/anim" > "$WORK/playback_figures.log"
 # --orphans scans this runner: anim-playhead.png, anim-blend.png, anim-nlerp.png, anim-blend.gif
+# shellcheck disable=SC2086 # RATE_CLIPS is three words
+run "$PYTHON" launcher/tools/anim/playback/rate_figures.py "$skin_asset" $RATE_CLIPS --out "$OUT/anim/anim-rate-lag.png" > "$WORK/rate_figures.log"
+# --orphans scans this runner: anim-rate-lag.png
 
 # The bake method's figures: local occlusion and bounced light on a floor beside a wall, and the scores.
 R3D_PYTHON=$(run find_r3d_python "$PWD")
@@ -343,9 +346,12 @@ run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/bake_figures.py --out "$OUT/re
 # The import's seam policies: a pillar on a floor through the importer's contact graph and simplify pass.
 run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/contact_figures.py --out "$OUT/render" > "$WORK/contact_figures.log" 2>&1
 # --orphans scans this runner: import-mesh-contact.png
+# A point and a spot light baked into a floor, a box and a pillar, drawn by the host renderer.
+run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/light_figures.py --out "$OUT/render" > "$WORK/light_figures.log" 2>&1
+# --orphans scans this runner: light-point-spot.png
 
-# The baked mesh's figures: the demo scene's lite mesh, its clusters and tree, and the clusterizer's build.
-run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/mesh_figures.py --mesh "$tree_mesh" --rest "$lite_stem" --out "$OUT/render" \
+# The baked mesh's figures: the demo scene's delivered mesh, its clusters and tree, and the clusterizer's build.
+run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/mesh_figures.py --mesh "$tree_mesh" --rest "$tree_stem" --out "$OUT/render" \
     > "$WORK/mesh_figures.log" 2>&1
 # --orphans scans this runner: baked-mesh-tree.gif, baked-mesh-ranges.png, meshlet-build.gif
 
@@ -380,9 +386,9 @@ run "$PYTHON" launcher/tools/r3d/dynres_replay.py docs/render/data/dynamic-resol
 
 # Frame generation: every mesh scene's warped frames scored on the host.
 run sh launcher/tools/r3d/framegen/framegen_docs.sh --out "$OUT/render" "$OUT/tables" > "$WORK/framegen.log" 2>&1
-# --orphans scans this runner: framegen-bistro-holes.png, framegen-bistro-path.png, framegen-bistro-path-dark.png, framegen-bistro.gif, framegen-sponza-holes.png, framegen-pricing.png, framegen-pricing-dark.png, framegen-bistro-sheet.png, framegen-bistro-sheet.crops.png
+# --orphans scans this runner: framegen-bistro-holes.png, framegen-bistro-path.png, framegen-bistro-path-dark.png, framegen-bistro.gif, framegen-sponza-holes.png, framegen-bistro-sheet.png, framegen-bistro-sheet.crops.png
 
-# The frame stages as shipped, what is inside transform and draw, and what
+# The frame stages as shipped, what is inside the lapped stages, and what
 # each debug view adds, from the pipeline captures beside the page.
 run "$PYTHON" launcher/tools/render/frame_stages.py --present docs/render/data/pipeline-present-board.log \
     --laps docs/render/data/pipeline-laps-board.log \
@@ -430,6 +436,15 @@ for data in docs/render/data/*-object-error.csv; do
         --table "$OUT/tables/$stem.md" > "$WORK/$stem.log"
 done
 # --orphans scans this runner: bistro-street-fitted-full-object-error.png, sponza-atrium-fitted-full-object-error.png
+
+# Each fitted scene's card candidates against its triangle ceiling, from the rows
+# cards_report.py --docs keeps beside the page.
+for data in docs/render/offline/data/*-cards.csv; do
+    [ -f "$data" ] || continue
+    stem=$(basename "$data" .csv)
+    run "$PYTHON" launcher/tools/r3d/cards/cards_report.py "$data" \
+        --table "$OUT/tables/$stem.md" > "$WORK/$stem.log"
+done
 
 # Each picture's frame cost in each framebuffer layout, from the scene and
 # boot animation captures beside the render pages.

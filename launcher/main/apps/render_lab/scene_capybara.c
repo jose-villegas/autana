@@ -102,8 +102,8 @@ frame_subject(void) {
     const entity_t subject = entity_find(capybara, name_hash(CAPYBARA_SUBJECT));
     camera_entity = entity_find(capybara, camera);
     if (handle_is_none(subject) || handle_is_none(camera_entity) || renderer_mesh(subject) == NULL
-        || !lab_orbit_fit(&orbit, camera_entity, r3d_lit_mesh_bounding_sphere(renderer_mesh(subject)),
-                          &CAPYBARA_FRAME)) {
+        || !lab_orbit_fit(&orbit, camera_entity, r3d_lit_mesh_bounding_sphere(renderer_mesh(subject)), &CAPYBARA_FRAME,
+                          lab_view_orbit_zoom(&render_lab_view_tunables))) {
         fail("no capybara or camera");
         return false;
     }
@@ -219,7 +219,7 @@ scene_capybara_controls(int width) {
 /* The subject, galloping. */
 static lab_path_t
 capybara_path(void) {
-    return (lab_path_t){capybara, subject_entity, CAPYBARA_GALLOP};
+    return (lab_path_t){.scene = capybara, .entity = subject_entity, .clip = CAPYBARA_GALLOP};
 }
 
 const lab_scene_t scene_capybara = {.name = "Capybara",

@@ -11,23 +11,20 @@
 #include "scene/camera/camera.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
-#include "scene/transform/transform.h"
 #include "scene_viewer.h"
 
 static const char* scene_id;
 static const char* camera_name;
 static char** object_names;
 static int object_count;
-static int shell_quarter;
+static const char* textured_name; /* the renderer drawn with its textures, or NULL */
+static bool generating;
 static recti_t size_rect;
 static camera_present_t present;
-static small_fill_t small_fill = SMALL_FILL_SMOOTH;
 static bool curves;
 static int view = RENDER_DEBUG_VIEW_SHADED;
 static const char* counts_path;
 static FILE* counts;
-static const char* poses_path;
-static FILE* poses;
 static entity_t shown;
 static entity_t camera;
 
@@ -35,16 +32,16 @@ static entity_t camera;
 static void
 reset_options(void) {
     scene_id = NULL;
+    generating = false;
     camera_name = NULL;
     object_names = NULL;
     object_count = 0;
+    textured_name = NULL;
     size_rect = recti_empty();
     present = CAMERA_PRESENT_NEAREST;
-    small_fill = SMALL_FILL_SMOOTH;
     curves = false;
     view = RENDER_DEBUG_VIEW_SHADED;
     counts_path = NULL;
-    poses_path = NULL;
 }
 
 static bool
@@ -64,22 +61,14 @@ options(int argc, char** argv) {
             camera_name = value;
         } else if (strcmp(flag, "--object") == 0) {
             object_names[object_count++] = argv[i + 1];
+        } else if (strcmp(flag, "--textured") == 0) {
+            textured_name = value;
         } else if (strcmp(flag, "--size") == 0) {
             if (!recti_parse(value, NULL, &size_rect) || size_rect.x != 0 || size_rect.y != 0 || size_rect.w <= 0
                 || size_rect.h <= 0 || size_rect.w > GFX_WIDTH || size_rect.h > GFX_HEIGHT) {
                 fprintf(stderr, "scene_viewer: --size is WxH within %dx%d, not %s\n", GFX_WIDTH, GFX_HEIGHT, value);
                 return false;
             }
-        } else if (strcmp(flag, "--small-fill") == 0) {
-            unsigned ceiling, gate, style;
-            char trailing;
-            if (sscanf(value, "%u,%u,%u%c", &ceiling, &gate, &style, &trailing) != 3 || ceiling > SMALL_FILL_CEILING_MAX
-                || gate > UINT8_MAX || style >= SMALL_FILL_STYLE_COUNT) {
-                fprintf(stderr, "scene_viewer: --small-fill is CEILING,GATE,STYLE within 0..%u,0..%u,0..%u\n",
-                        SMALL_FILL_CEILING_MAX, UINT8_MAX, SMALL_FILL_STYLE_COUNT - 1);
-                return false;
-            }
-            small_fill = (small_fill_t){(uint8_t)ceiling, (uint8_t)gate, (small_fill_style_t)style};
         } else if (strcmp(flag, "--curves") == 0) {
             if (strcmp(value, "on") != 0 && strcmp(value, "off") != 0) {
                 fprintf(stderr, "scene_viewer: --curves is on or off\n");
@@ -97,10 +86,14 @@ options(int argc, char** argv) {
                 fprintf(stderr, "scene_viewer: --present is nearest, scanline or double\n");
                 return false;
             }
+        } else if (strcmp(flag, "--framegen") == 0) {
+            if (strcmp(value, "0") != 0 && strcmp(value, "1") != 0) {
+                fprintf(stderr, "scene_viewer: --framegen is 0 or 1, not %s\n", value);
+                return false;
+            }
+            generating = strcmp(value, "1") == 0;
         } else if (strcmp(flag, "--counts") == 0) {
             counts_path = value;
-        } else if (strcmp(flag, "--poses") == 0) {
-            poses_path = value;
         } else if (strcmp(flag, "--view") == 0) {
             view = render_context_debug_view_named(value);
             if (view == RENDER_DEBUG_VIEW_UNKNOWN) {
@@ -160,20 +153,30 @@ select_objects(entity_t scene) {
     return true;
 }
 
-/* The camera entity to activate: the named one, or the scene's first. */
-static entity_t
-chosen_camera(entity_t scene) {
-    return camera_name != NULL ? entity_find(scene, name_hash(camera_name)) : camera_first(scene);
+/* Draws the renderer --textured names with its textures. */
+static bool
+texture_object(entity_t scene) {
+    if (textured_name == NULL) {
+        return true;
+    }
+    scene_failure_t why;
+    if (renderer_set_textured(entity_find(scene, name_hash(textured_name)), true, &why)) {
+        return true;
+    }
+    fprintf(stderr, "scene_viewer: renderer '%s' has no textures to draw (status %d, asset %s)\n", textured_name,
+            (int)why.status, asset_status_text(why.asset));
+    return false;
 }
 
-int
-display_quarter_now(void) {
-    return shell_quarter;
+/* The camera entity to activate: the named one, else the scene's flight. */
+static entity_t
+chosen_camera(entity_t scene) {
+    return camera_name != NULL ? entity_find(scene, name_hash(camera_name)) : camera_flight(scene);
 }
 
 static bool
 setup(int quarter) {
-    shell_quarter = quarter;
+    (void)quarter;
     scene_failure_t why;
     entity_t scene = scene_load(scene_id);
     if (scene_state(scene) != PENDING_READY) {
@@ -183,7 +186,7 @@ setup(int quarter) {
         scene_release(scene);
         return false;
     }
-    const bool selected = select_objects(scene);
+    const bool selected = select_objects(scene) && texture_object(scene);
     object_names = NULL;
     if (!selected || !camera_activate(chosen_camera(scene))) {
         if (selected) {
@@ -203,28 +206,21 @@ setup(int quarter) {
             scene_release(scene);
             return false;
         }
+        if (render_context_debug_view(view)->needs_probes && scene_probes(scene) == NULL) {
+            fprintf(stderr, "scene_viewer: scene '%s' has no probe grid: --view %s draws the shaded picture\n",
+                    scene_id, render_context_debug_view(view)->name);
+        }
     }
     for (entity_t e = entity_next(scene, ENTITY_NONE); !handle_is_none(e); e = entity_next(scene, e)) {
         (void)camera_set_present(e, present);
-        (void)camera_set_small_fill(e, small_fill);
         (void)camera_set_curves(e, curves);
     }
     shown = scene;
-    camera = chosen_camera(scene);
-    /* What a caller sampling the path along its length reads. */
-    fprintf(stderr, "scene_viewer: camera path %u ms\n", (unsigned)animator_clip_duration_ms(camera, 0));
+    camera = camera_active(); /* the one chosen_camera() found above */
     render_context_t* context = render_context_main();
     render_context_set_debug_view(context, view);
+    render_context_set_frame_generation(context, generating);
     if (counts_path != NULL && (counts = render_counts_open(counts_path, "scene_viewer")) == NULL) {
-        scene_release(scene);
-        return false;
-    }
-    if (poses_path != NULL
-        && (poses = render_rows_open(poses_path, "frame,ms,px,py,pz,qx,qy,qz,qw", "scene_viewer")) == NULL) {
-        if (counts != NULL) {
-            fclose(counts);
-            counts = NULL;
-        }
         scene_release(scene);
         return false;
     }
@@ -236,22 +232,11 @@ setup(int quarter) {
     return true;
 }
 
-/* One row per frame of what the cull view counted from the camera, and of where the camera stood. */
+/* One row per frame of what the cull view counted from the camera. */
 static void
 draw(const provider_frame_t* frame) {
-    const bool last = frame->index + 1 == frame->count;
     if (counts != NULL) {
         render_counts_row(&counts, frame);
-    }
-    if (poses != NULL) {
-        const transformf_t world = transform_world(camera);
-        fprintf(poses, "%d,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n", frame->index, (unsigned)frame->elapsed_ms,
-                (double)world.position.x, (double)world.position.y, (double)world.position.z, (double)world.rotation.x,
-                (double)world.rotation.y, (double)world.rotation.z, (double)world.rotation.w);
-        if (last) {
-            fclose(poses);
-            poses = NULL;
-        }
     }
 }
 
@@ -261,10 +246,6 @@ teardown(void) {
     if (counts != NULL) {
         fclose(counts);
         counts = NULL;
-    }
-    if (poses != NULL) {
-        fclose(poses);
-        poses = NULL;
     }
     shown = ENTITY_NONE;
     camera = ENTITY_NONE;

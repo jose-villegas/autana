@@ -24,6 +24,14 @@
 // limits here. noundefined is dropped on top, so an undefined macro, which GitHub
 // paints red, fails here.
 //
+// A code fence that never closes is refused too: GitHub shows the rest of the page as
+// code, formulas included.
+//
+// A formula in a code span is refused: GitHub shows it as code. A span is read as maths
+// when it spells what no programming language does (codeSpanFormula): a maths glyph,
+// `^` as a power, a bare `pi`, `sum` before an operand, or an equation whose left side is
+// not assignable. Code spans in footnotes go unchecked, as their formulas do.
+//
 // Dependencies are pinned in package.json beside this script: npm ci --prefix scripts/gates.
 // See docs/tools/Math-Formulas.md.
 
@@ -55,7 +63,23 @@ const GITHUB_RULES = { opener: OPENER_PRECEDER, closerForbidden: /[A-Za-z0-9_`]/
 // Reading the source, Markdown's own `*`, `_`, `~`, `[` and `>` may sit against a `$`
 // that GitHub, after removing them, accepts.
 const WRITTEN_RULES = { opener: /[\s(*_~[>]/, closerForbidden: /[A-Za-z0-9`]/ };
+// Columns past the opener at which a fence line becomes indented code (CommonMark 4.5).
+const FENCE_INDENT_LIMIT = 4;
+// Markdown's line ends, as markdown-it counts lines.
+const LINE_BREAK = /\r\n?|\n/;
 const FOOTNOTE_DEFINITION = /^\s{0,3}\[\^[^\]]+\]:/;
+
+// What code never spells, so a code span holding one is maths. The symbols: × · ÷ − ±
+// ≤ ≥ ≠ ≈ √ ∑ ∏ ∫ ∞ ∂ ∇, superscript digits and minus, and Greek letters.
+const MATHS_SIGNS = [
+  ['a maths symbol', /[×÷·−±≤≥≠≈√∑∏∫∞∂∇²³¹⁰⁴-⁹⁻α-ωΓ-Ω]/u],
+  ['`^` as a power', /[\w)\]]\^(?:[-+(]|\d(?!x)|[A-Za-z]\b)/],
+  ['a bare `pi`', /(?<![\w.$])pi(?![\w(.])/],
+  ['`sum` or `prod` before an operand', /(?<![\w.$])(?:sum|prod)\s+[\w(]/],
+];
+// An equation's left side that no language assigns to: a call, or an operator between
+// operands once bracketed parts are emptied.
+const NOT_ASSIGNABLE = /\)$|[\w\])]\s*[-+*/]\s*[\w(]/;
 
 export const INSTALL_HINT = 'npm ci --prefix scripts/gates';
 
@@ -156,7 +180,37 @@ export function displayLines(text) {
   return text.replace(/\\$/gm, '\\\\');
 }
 
-function inlineFormulas(children, baseLine) {
+// The left side of a code span's ` = `, at bracket depth 0, with brackets emptied; null
+// when it has none. `==`, `<=`, `+=` and the rest are not ` = `.
+function equationLeft(code) {
+  let depth = 0;
+  let left = '';
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (c === '=' && depth === 0 && code[i - 1] === ' ' && code[i + 1] === ' ') {
+      return left.trim();
+    }
+    depth += '([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0;
+    depth = Math.max(0, depth);
+    if (depth === 0 || '([{'.includes(c)) {
+      left += c;
+    }
+  }
+  return null;
+}
+
+// Why a code span's text is a formula, or null when it reads as code.
+export function codeSpanFormula(code) {
+  for (const [sign, pattern] of MATHS_SIGNS) {
+    if (pattern.test(code)) {
+      return sign;
+    }
+  }
+  const left = equationLeft(code);
+  return left && NOT_ASSIGNABLE.test(left) ? 'an equation whose left side is not assignable' : null;
+}
+
+function inlineFormulas(children, baseLine, codeSpans) {
   const formulas = [];
   const runs = [];
   let run = null;
@@ -173,12 +227,12 @@ function inlineFormulas(children, baseLine) {
   // $`...`$: a run ending in `$`, the code span, and a text starting with `$`.
   const codeForm = (token, next) => {
     if (!run || !run.text.endsWith('$') || !next || next.type !== 'text' || !next.content.startsWith('$')) {
-      return;
+      return false;
     }
     const at = run.text.length - 1;
     const before = at > 0 ? run.text[at - 1] : '';
     if (before && !OPENER_PRECEDER.test(before)) {
-      return;
+      return false;
     }
     formulas.push({
       line: baseLine + run.line + lineOf(run.text, at),
@@ -188,9 +242,10 @@ function inlineFormulas(children, baseLine) {
     });
     run.text = run.text.slice(0, at);
     next.content = next.content.slice(1);
+    return true;
   };
 
-  const visit = (token, next) => {
+  const visit = (token, prev, next) => {
     if (['em_open', 'em_close', 'link_open', 'link_close'].includes(token.type)) {
       skipDepth = Math.max(0, skipDepth + token.nesting);
     } else if (token.type === 'html_inline') {
@@ -202,15 +257,20 @@ function inlineFormulas(children, baseLine) {
       run = run || { text: '', line: lineInBlock };
       run.text += token.type === 'text' ? token.content : '\n';
       return;
-    } else if (skipDepth === 0 && token.type === 'code_inline') {
-      codeForm(token, next);
+    } else if (token.type === 'code_inline') {
+      // A $`...`$ GitHub leaves as text is reported as such, not as a code span.
+      const dollar = (t, at) => t?.type === 'text' && t.content.at(at) === '$';
+      const wrapped = dollar(prev, -1) && dollar(next, 0);
+      if (!(skipDepth === 0 && codeForm(token, next)) && !wrapped) {
+        codeSpans.push({ line: baseLine + lineInBlock, content: token.content });
+      }
     }
     endRun();
   };
 
   for (let k = 0; k < children.length; k++) {
     const token = children[k];
-    visit(token, children[k + 1]);
+    visit(token, children[k - 1], children[k + 1]);
     const content = token.content || '';
     lineInBlock += token.type === 'softbreak' || token.type === 'hardbreak' ? 1 : lineOf(content, content.length);
   }
@@ -286,23 +346,46 @@ function markdownParser() {
   return markdown;
 }
 
+// markdown-it marks no unclosed fence, so the last line a fence spans is read. Past the
+// markers of the blockquotes the fence sits in, it closes the fence when it is the fence's
+// own character, at least as long as the opener, indented under 4 columns past the opener.
+function closes(fence, lines, quoteDepth) {
+  const [first, end] = fence.map;
+  if (end - 1 <= first) {
+    return false;
+  }
+  const quotes = new RegExp(`^(?:[ \\t]*> ?){${quoteDepth}}`);
+  const opener = lines[first].replace(quotes, '').indexOf(fence.markup);
+  const closer = new RegExp(`^([ \\t]*)${fence.markup[0]}{${fence.markup.length},}[ \\t]*$`);
+  const found = lines[end - 1].replace(quotes, '').match(closer);
+  return found !== null && found[1].length < opener + FENCE_INDENT_LIMIT;
+}
+
 // Every formula GitHub hands to MathJax, in document order: [{ line, delimiter, source,
 // display }], `source` being what <math-renderer> receives. `blocks` are the paragraphs,
 // headings and table rows Markdown parses, as 1-based inclusive line ranges; `opaque` are
-// the lines of code and HTML blocks.
+// the lines of code and HTML blocks. `unclosedFences` are the code fences with no closing
+// fence, [{ line, markup }], which run to the end of their container and, at the top level,
+// swallow the rest of the page. `codeSpans` are the inline code spans, [{ line, content }].
 export function extractFormulas(text) {
   const tokens = markdownParser().parse(text, {});
+  const lines = text.split(LINE_BREAK);
   const formulas = [];
   const blocks = new Map();
   const opaque = [];
   const nestedFences = [];
+  const unclosedFences = [];
+  const codeSpans = [];
   let line = 0;
   let footnote = false;
   let listDepth = 0;
+  let quoteDepth = 0;
 
   for (const token of tokens) {
     if (token.type === 'list_item_open' || token.type === 'list_item_close') {
       listDepth += token.nesting;
+    } else if (token.type === 'blockquote_open' || token.type === 'blockquote_close') {
+      quoteDepth += token.nesting;
     }
     if (token.map) {
       line = token.map[0] + 1;
@@ -312,10 +395,13 @@ export function extractFormulas(text) {
         opaque.push({ first: token.map[0] + 1, last: token.map[1] });
       }
     }
+    if (token.type === 'fence' && !closes(token, lines, quoteDepth)) {
+      unclosedFences.push({ line: token.map[0] + 1, markup: token.markup });
+    }
     if (token.type === 'fence' && token.info.trim().split(/\s+/)[0] === 'math') {
       const source = `$$${displayLines(token.content).trim()}$$`;
       formulas.push({ line: line + 1, delimiter: '```math', source, display: true });
-      if (listDepth > 0 || /^\s/.test(text.split(/\r?\n/, line)[line - 1])) {
+      if (listDepth > 0 || /^\s/.test(lines[line - 1])) {
         nestedFences.push(line);
       }
     } else if (token.type === 'html_block') {
@@ -326,12 +412,12 @@ export function extractFormulas(text) {
       // GitHub renders footnote text after it has looked for maths.
       footnote = footnote || FOOTNOTE_DEFINITION.test(token.content);
       if (!footnote) {
-        formulas.push(...inlineFormulas(token.children || [], line));
+        formulas.push(...inlineFormulas(token.children || [], line, codeSpans));
       }
     }
   }
   formulas.sort((a, b) => a.line - b.line);
-  return { formulas, blocks: [...blocks.values()], opaque, nestedFences };
+  return { formulas, blocks: [...blocks.values()], opaque, nestedFences, unclosedFences, codeSpans };
 }
 
 // The formulas as written in some Markdown source, before Markdown touches it, by
@@ -368,6 +454,11 @@ const USE_CODE_FORM = 'Write it as $`...`$, which Markdown leaves alone.';
 const USE_FENCE = 'Write display maths as a ```math fence and inline maths as $`...`$.';
 const NESTED_FENCE =
   'GitHub shows a ```math fence that is indented or in a list item as code. Move it to column 0, outside the list.';
+const CODE_SPAN_FORMULA =
+  'GitHub shows a code span as code, not maths. Write the formula in TeX as $`...`$ ' +
+  '(\\pi, \\times, x^{2}, \\sum); see docs/tools/Math-Formulas.md.';
+const UNCLOSED_FENCE =
+  'This code fence never closes, so GitHub shows everything after it as code, formulas included. Close it.';
 
 // The forms Markdown can rewrite, refused as written, and formulas GitHub never hands to
 // MathJax because they sit in emphasis, a link, <b> or a footnote.
@@ -514,13 +605,19 @@ export function renderError(formula, pageBraces = 0) {
 
 // Every problem in one Markdown document: [{ line, delimiter, source, message }].
 export function checkDocument(text) {
-  const { formulas, blocks, opaque, nestedFences } = extractFormulas(text);
-  const problems = nestedFences.map((line) => ({
-    line,
-    delimiter: '```math',
-    source: text.split(/\r?\n/)[line - 1].trim(),
-    message: NESTED_FENCE,
-  }));
+  const { formulas, blocks, opaque, nestedFences, unclosedFences, codeSpans } = extractFormulas(text);
+  const lines = text.split(LINE_BREAK);
+  const problems = [
+    ...nestedFences.map((line) => ({ line, delimiter: '```math', message: NESTED_FENCE })),
+    ...unclosedFences.map(({ line, markup }) => ({ line, delimiter: markup, message: UNCLOSED_FENCE })),
+  ].map((problem) => ({ ...problem, source: lines[problem.line - 1].trim() }));
+  for (const span of codeSpans) {
+    const sign = codeSpanFormula(span.content);
+    if (sign) {
+      const message = `${sign} in code. ${CODE_SPAN_FORMULA}`;
+      problems.push({ line: span.line, delimiter: '`', source: `\`${span.content}\``, message });
+    }
+  }
   let pageBraces = 0;
   for (const formula of formulas) {
     const message = renderError(formula, pageBraces);

@@ -11,12 +11,12 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import NAME_BYTES, PackError
-from r3d.thin.curve_format import CURVE, HEADER, KNOT, NAME_SUFFIX, VERSION
-from r3d.thin.thin_parts import (THIN_LENGTH_PER_SIDE, THIN_SLENDERNESS_MIN, WELD_CELLS_PER_SIDE, ThinPart, budget_side,
+from r3d.curves.curve_format import CURVE, HEADER, KNOT, NAME_SUFFIX, VERSION
+from r3d.curves.thin_parts import (THIN_LENGTH_PER_SIDE, THIN_SLENDERNESS_MIN, WELD_CELLS_PER_SIDE, ThinPart, budget_side,
                                  find_thin_parts, thin_parts_at)
-from r3d.thin.curve_fit import CURVE_LIGHT_RING, CURVE_LIGHT_SPAN, TUBE_SIDES, Curve, fit_curve, light_curve
+from r3d.curves.curve_fit import CURVE_LIGHT_RING, CURVE_LIGHT_SPAN, TUBE_SIDES, Curve, fit_curve, light_curve
 from r3d.lcol_asset import sibling_name
-from r3d.thin.curve_asset import I16_MAX, read_curves, write_curves
+from r3d.curves.curve_asset import I16_MAX, read_curves, write_curves
 from r3d.import_settings import SettingsError, load_geometry
 from r3d.light import LIGHT_GAMMA
 from tests import soup
@@ -216,7 +216,7 @@ class ThinCurvesTests(unittest.TestCase):
     def test_cylinder_fit(self):
         p, t = cylinder()
         for seed in (0, 1, 19):
-            with self.subTest(seed=seed), mock.patch('r3d.thin.curve_fit.SAMPLE_SEED', seed):
+            with self.subTest(seed=seed), mock.patch('r3d.curves.curve_fit.SAMPLE_SEED', seed):
                 curve = fit_curve(p, t, find_thin_parts(p, t, SIDE)[0])
                 self.assertEqual(len(curve.knots), 2)
                 np.testing.assert_allclose(curve.radius, 2, rtol=0.05)
@@ -243,10 +243,13 @@ class ThinCurvesTests(unittest.TestCase):
 
     def test_ring_lighting(self):
         part, curve, source = grey_cylinder()
+        from r3d.import_settings import LIGHT_MODE_BAKED
         from r3d.light import light
+        from r3d.ray_query import RayQuery
+
         with mock.patch('r3d.light.light', wraps=light) as shade:
-            lit = light_curve(curve, source, part, Open(),
-                              [{'type': 'ambient', 'color': [1, 1, 1], 'intensity': 2}], 0.5)
+            lit = light_curve(curve, source, part, RayQuery(source.p, source.tri_v),
+                              [{'type': 'ambient', 'mode': LIGHT_MODE_BAKED, 'color': [1, 1, 1], 'intensity': 2}], 0.5)
         points, normals = shade.call_args.args[:2]
         self.assertEqual(len(points), len(curve.knots) * (1 + 2 * len(CURVE_LIGHT_SPAN)) * CURVE_LIGHT_RING)
         np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1)
@@ -297,7 +300,7 @@ class ThinCurvesTests(unittest.TestCase):
 
     def test_start_excludes_curve_triangles(self):
         from r3d import mesh_import
-        from r3d.thin import curve_asset
+        from r3d.curves import curve_asset
         from r3d import mesh_bundle, mesh_asset
 
         thin = soup.box((4.5, 4.5, 310))
@@ -334,7 +337,7 @@ class ThinCurvesTests(unittest.TestCase):
     def test_a_thinned_material_is_never_searched_for_curves(self):
         from r3d import mesh_import
         from r3d.import_settings import thinned_triangles
-        from r3d.thin.thin_parts import thin_triangles
+        from r3d.curves.thin_parts import thin_triangles
 
         wire, body = soup.box((4.5, 4.5, 310)), soup.box((50, 50, 50))
         p, t = wire.vertices, wire.faces
@@ -432,7 +435,7 @@ class ThinCurvesTests(unittest.TestCase):
         np.testing.assert_array_equal(wide[0].triangles, narrow[0].triangles)
 
     def test_settings_default(self):
-        steps = SimpleNamespace()
+        steps = SimpleNamespace(alpha_keep=None)
         load_geometry({}, steps)
         self.assertFalse(steps.curves)
 

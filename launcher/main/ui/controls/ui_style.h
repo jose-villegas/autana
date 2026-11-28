@@ -7,7 +7,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "math/scalar/mathi.h"
 #include "microui.h"
 #include "ui/ui.h"
 
@@ -126,21 +125,6 @@ ui_bezel_spans(mu_Rect r, mu_Color face, bool sunken, ui_span_t* out, int max) {
     return ui_frame_spans(r, face, UI_BEZEL_THICKNESS, sunken ? shadow : lit, sunken ? lit : shadow, out, max);
 }
 
-/* How far row `row` of a face `h` tall sits in from each side when its
- * corners are rounded by `radius`: a quarter circle sampled at pixel
- * centres in the first and last `radius` rows, 0 between. Symmetric, so it
- * holds after any quarter turn. */
-static inline int
-ui_round_inset(int radius, int h, int row) {
-    const int from_edge = mu_min(row, h - 1 - row);
-    if (from_edge >= radius) {
-        return 0;
-    }
-    /* The row's centre sits d/2 above the circle's centre. */
-    const int d = (2 * (radius - from_edge)) - 1;
-    return radius - ((mathi_half_chord(2 * radius, d) + 1) / 2);
-}
-
 /*
  * Text
  *
@@ -159,7 +143,8 @@ typedef struct {
 
 /* PLAIN is 1, SHADOWED is 2, OUTLINED is 9 (8 halo offsets + the ink); the
  * largest of the three sizes the buffer for all of them. */
-#define UI_TEXT_MAX_PASSES 9
+#define UI_TEXT_SHADOW_PASSES 2
+#define UI_TEXT_MAX_PASSES    9
 
 /* The passes making up one styled string, back to front. Returns how
  * many were written, or 0 if `max` cannot hold them all, the same
@@ -179,12 +164,12 @@ ui_text_passes(ui_text_style_t style, ui_text_pass_t* out, int max) {
             return 1;
 
         case UI_TEXT_SHADOWED:
-            if (max < 2) {
+            if (max < UI_TEXT_SHADOW_PASSES) {
                 return 0;
             }
             out[0] = (ui_text_pass_t){1, 1, false};
             out[1] = (ui_text_pass_t){0, 0, true};
-            return 2;
+            return UI_TEXT_SHADOW_PASSES;
 
         case UI_TEXT_OUTLINED: {
             if (max < UI_TEXT_MAX_PASSES) {

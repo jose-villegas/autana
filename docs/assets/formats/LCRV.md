@@ -58,7 +58,7 @@ title Knot row, 10 bytes, one cell a byte
 
 | Rule | Detail |
 |---|---|
-| Owners | [r3d/thin/curve_asset.py](../../../launcher/tools/r3d/thin/curve_asset.py); [render/curve/r3d_curve.h](../../../launcher/main/render/curve/r3d_curve.h), which [render/r3d_lit_mesh.c](../../../launcher/main/render/r3d_lit_mesh.c) calls for its sibling |
+| Owners | [r3d/curves/curve_asset.py](../../../launcher/tools/r3d/curves/curve_asset.py); [render/curve/r3d_curve.h](../../../launcher/main/render/curve/r3d_curve.h), which [render/r3d_lit_mesh.c](../../../launcher/main/render/r3d_lit_mesh.c) calls for its sibling |
 | Version | `R3D_CURVE_VERSION` in `r3d_curve.h`; a reader refuses any other |
 | Sibling | Entry type `LCRV`, named LMSH id plus `.crv`; optional |
 | Byte order | Little-endian integers; colour stores panel byte-swapped RGB565 |

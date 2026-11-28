@@ -37,6 +37,10 @@ class EmbeddedTests(unittest.TestCase):
         self.assertEqual(figure_index.embedded("docs/render/frame/Page.md", '<img src="../images/render/a.gif">'),
                          [("docs/render/images/render/a.gif", "")])
 
+    def test_a_picture_inside_a_tilde_fence_is_not_shown(self):
+        text = "~~~markdown\n![A](../images/math/a.png)\n~~~\n![B](../images/math/b.png)\n"
+        self.assertEqual(figure_index.embedded("docs/math/Page.md", text), [("docs/images/math/b.png", "B")])
+
 
 class OpenedTests(unittest.TestCase):
     def test_an_image_not_on_disk_is_read_from_git_s_index(self):
@@ -74,7 +78,7 @@ class IndexTests(Tree):
     def setUp(self):
         super().setUp()
         write(self.root / "docs/math/One.md", "![](../images/math/wide.png)\n![Spinning](../images/anim/spin.gif)\n")
-        write(self.root / "docs/math/Two.md", "![Wide | white](../images/math/wide.png)\n![x](../images/math/gone.png)\n")
+        write(self.root / "docs/math/Two.md", "![Wide | white](../images/math/wide.png)\n")
 
     def index(self, check=False):
         owner = {"docs/images/math/wide.png": "launcher/tools/math/plots.py"}.get

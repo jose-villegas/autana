@@ -19,13 +19,18 @@ import os
 import copy
 import shutil
 
+RUNTIME_HEAP_FIXTURE = Path(__file__).parent / 'fixtures/runtime-heap.txt'
+
+
+def patch_runtime_heap(test):
+    """read_runtime_heap answers the fixture capture for the rest of `test`."""
+    test.enterContext(patch.object(memory, 'read_runtime_heap',
+                                   return_value=memory.parse_runtime_heap(RUNTIME_HEAP_FIXTURE.read_text())))
+
 
 class MemoryMapTests(unittest.TestCase):
     def setUp(self):
-        capture = Path(__file__).parent / 'fixtures/runtime-heap.txt'
-        patcher = patch.object(memory, 'read_runtime_heap', return_value=memory.parse_runtime_heap(capture.read_text()))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        patch_runtime_heap(self)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -176,7 +181,8 @@ class MemoryMapTests(unittest.TestCase):
         ld.mkdir(parents=True)
         (ld / "sections.ld").write_text(".iram0.text_end : { . = ALIGN(256); }")
         (ld / "memory.ld").write_text("")
-        for name, value in (("symbols", {}), ("find_tool", "nm"), ("run", json.dumps({"layout": []})),
+        (build / "build.ninja").touch()
+        for name, value in (("symbols", []), ("find_tool", "nm"), ("run", json.dumps({"layout": []})),
                             ("idf_commit", "pin"), ("iram_entries", [])):
             self.enterContext(patch.object(memory, name, return_value=value))
         return header, elf, build
@@ -278,7 +284,7 @@ class MemoryMapTests(unittest.TestCase):
         inputs, _, _ = memory.map_inputs(text, {0x40380004: ("foo", 2), 0x40380006: ("foo$part$0", 2)})
         self.assertEqual(self.check(sites, inputs)[0][1], 8)
 
-    def fragment_build(self, mappings, batch=False):
+    def fragment_build(self, mappings, batch=False, listed=False):
         fragment = self.root / "linker fragment.lf"
         fragment.write_text(json.dumps(mappings), encoding="utf-8")
         package = self.root / "tools/ldgen/ldgen"
@@ -289,7 +295,11 @@ class MemoryMapTests(unittest.TestCase):
         (self.root / "Kconfig").write_text("fixture kconfig")
         (self.root / "sdkconfig").write_text("fixture config")
         (self.root / "config.env").write_text(json.dumps({"LDGEN_FIXTURE": "loaded"}))
-        command = (f'python "{package.parent / "ldgen.py"}" --fragments-list "{fragment}" '
+        fragments = f'--fragments-list "{fragment}"'
+        if listed:
+            (self.root / "ldgen_fragments").write_text(f"{fragment}\n", encoding="utf-8")
+            fragments = f'--fragments-list-file "{self.root / "ldgen_fragments"}"'
+        command = (f'python "{package.parent / "ldgen.py"}" {fragments} '
                    f'--config "{self.root / "sdkconfig"}" --kconfig "{self.root / "Kconfig"}" --env-file "{self.root / "config.env"}"')
         if batch:
             (self.root / "ldgen.bat").write_text(command)
@@ -301,18 +311,22 @@ class MemoryMapTests(unittest.TestCase):
     def test_ldgen_fragment_entries(self):
         mappings = [["libidf.a", [["foo", "foo", "noflash"], ["foo", "foo", "noflash_text"],
                                  ["all", None, "noflash"], ["ignored", "ignored", "default"], ["bar", "bar", "iram"]]]]
-        for batch in (False, True):
-            with self.subTest(batch=batch), patch.object(memory, "idf_python", return_value=sys.executable):
-                entries = memory.iram_entries(self.fragment_build(mappings, batch))
+        for batch, listed in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(batch=batch, listed=listed), patch.object(memory, "idf_python", return_value=sys.executable):
+                entries = memory.iram_entries(self.fragment_build(mappings, batch, listed))
                 self.assertEqual(entries, [["libidf.a", "bar.*", "bar"], ["libidf.a", "foo.*", "foo"]])
                 inputs = [memory.Input("libidf.a", "foo.c.obj", "foo$part$12", 4, output=".flash.text")]
                 with self.assertRaisesRegex(ValueError, r"ldgen: libidf.a:foo.\*:foo:.*map the whole object.*cannot name clones"):
                     memory.check([], inputs, "release", {}, lambda site: True, linker_entries=entries)
 
     def test_ldgen_requires_fragment_inputs(self):
-        for text in ("", "build esp-idf/esp_system/ld/sections.ld : CUSTOM_COMMAND\n  COMMAND = python ldgen.py\n"):
+        cases = (
+            ("", r"has no rule for esp-idf/esp_system/ld/sections\.ld"),
+            ("build esp-idf/esp_system/ld/sections.ld : CUSTOM_COMMAND\n  COMMAND = python ldgen.py\n", "ldgen"),
+        )
+        for text, message in cases:
             (self.root / "build.ninja").write_text(text)
-            with self.assertRaisesRegex(ValueError, "ldgen"):
+            with self.assertRaisesRegex(ValueError, message):
                 memory.iram_entries(self.root)
 
     def test_missing_base_clone_in_flash(self):
@@ -536,7 +550,9 @@ for b in builds:
  b['report']=[(m.Site(**s),size,names) for s,size,names in b['report']]
 print(m.render(builds))
 """
-        outputs = [subprocess.check_output([sys.executable, "-c", program, str(memory.ROOT / "launcher/tools/build"), str(fixture)], env=dict(os.environ, PYTHONHASHSEED=seed)) for seed in ("1", "53")]
+        outputs = [subprocess.check_output([sys.executable, "-c", program, str(memory.ROOT / "launcher/tools/build"), str(fixture)],
+                                           stdin=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                           env=dict(os.environ, PYTHONHASHSEED=seed)) for seed in ("1", "53")]
         self.assertEqual(outputs[0], outputs[1])
 
     def test_documentation_needs_release_build(self):
@@ -560,11 +576,13 @@ print(m.render(builds))
         (source / "file.c").write_text("first")
         for args in (["init", "-q"], ["add", "file.c"],
                      ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-verify", "-m", "first"]):
-            subprocess.run(["git", "-C", str(source), *args], check=True)
+            subprocess.run(["git", "-C", str(source), *args], stdin=subprocess.DEVNULL,
+                           capture_output=True, check=True)
         work = self.root / "work"
         with patch.object(scratch, "tracked_files", return_value=["file.c"]):
             tree = scratch.scratch_tree(work, source)
-            listed = subprocess.run(["git", "-C", str(tree), "ls-files", "-s"], capture_output=True, text=True, check=True)
+            listed = subprocess.run(["git", "-C", str(tree), "ls-files", "-s"], stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, check=True)
             self.assertIn("	file.c", listed.stdout)
             (tree / "obsolete").write_text("old")
             (source / "file.c").write_text("current")
@@ -684,6 +702,21 @@ print(m.render(builds))
             active=lambda site:(source,site.line) in alive
             inputs=[memory.Input("libmain.a","foo.c.obj",expected,4)]
             self.assertEqual([size for _,size,_ in self.check(sites,inputs,active=active)].count(4),1)
+
+    def test_a_silent_preprocessor_failure_names_its_file_and_exit_code(self):
+        source = self.root / "launcher/main/foo.c"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("int foo;\n")
+        silent = self.root / "silent_compiler.py"
+        silent.write_text("import sys\nsys.exit(3)\n")
+        command = {"file": str(source), "directory": str(self.root), "arguments": [sys.executable, str(silent), "-c", str(source)]}
+        (self.root / "compile_commands.json").write_text(json.dumps([command]))
+        with self.assertRaises(subprocess.CalledProcessError) as failed:
+            memory.preprocessed_lines(self.root, self.root)
+        said = failed.exception.stderr.strip().splitlines()[-1]
+        self.assertIn(str(source), said)
+        self.assertIn("exit 0x3", said)
+        self.assertIn("no stderr", said)
 
     def test_fragment_conditionals(self):
         sites=self.source("# Cache latency. IRAM budget: 4 B\n[mapping:hot]\narchive: libmain.a\nentries:\n    if FEATURE = y:\n        foo:foo (noflash)\n    if FEATURE = n:\n        bar:bar (noflash)\n", "launcher/main/linker.lf")
@@ -886,7 +919,7 @@ print(m.render(builds))
         fragment = build / "linker.lf"
         fragment.write_text("[mapping:hot]\narchive: libchosen.a\nentries:\n    foo:foo (noflash)\n")
         (build / "build.ninja").write_text("build esp-idf/esp_system/ld/sections.ld : CUSTOM_COMMAND linker.lf\n  COMMAND = python idf/tools/ldgen/ldgen.py --config sdkconfig --kconfig Kconfig --env-file config.env --fragments-list linker.lf\n")
-        with patch.object(memory, "inline_instances", return_value=[]), patch.object(memory, "symbols", return_value={}), patch.object(memory, "find_tool", return_value="nm"), patch.object(memory, "run", side_effect=[json.dumps({"layout": []}), json.dumps([["libchosen.a", "foo.*", "foo"]])]), patch.object(memory, "idf_commit", return_value="idf-commit"):
+        with patch.object(memory, "inline_instances", return_value=[]), patch.object(memory, "symbols", return_value=[]), patch.object(memory, "find_tool", return_value="nm"), patch.object(memory, "run", side_effect=[json.dumps([["libchosen.a", "foo.*", "foo"]]), json.dumps({"layout": []})]), patch.object(memory, "idf_commit", return_value="idf-commit"):
             measured = memory.read_build(build, self.root)
         self.assertEqual(measured["owned"], {"libchosen.a": self.root / "launcher/components/chosen"})
         self.assertEqual(measured["build_id"], "123456abcdef-diag")
@@ -1038,17 +1071,15 @@ print(m.render(builds))
             path=self.root / "launcher/main/foo.c"
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_text(content)
-            done=subprocess.run([sys.executable,script,"--source-only","--root",str(self.root)],capture_output=True,text=True)
+            done=subprocess.run([sys.executable,script,"--source-only","--root",str(self.root)], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True)
             self.assertEqual(done.returncode,expected,done.stderr)
 
 
 
 class GateRegressions(unittest.TestCase):
     def setUp(self):
-        capture = Path(__file__).parent / 'fixtures/runtime-heap.txt'
-        patcher = patch.object(memory, 'read_runtime_heap', return_value=memory.parse_runtime_heap(capture.read_text()))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        patch_runtime_heap(self)
 
     def test_compile_source_spellings(self):
         for source in ("arbitrary.c", "C:/w/dir/arbitrary.c", r"C:\w\dir\arbitrary.c", "c:/w/dir/arbitrary.c"):

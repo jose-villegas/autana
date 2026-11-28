@@ -9,7 +9,6 @@
 typedef struct {
     float half_fov_short_tan, near_z;
     camera_present_t present;
-    small_fill_t small_fill;
     bool skip_hidden; /* render_view_t.skip_hidden */
     bool curves;      /* render_view_t.curves */
     vec2f_t shift;    /* render_view_t.shift */

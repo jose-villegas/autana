@@ -6,73 +6,14 @@
 #include <string.h>
 
 #include "core/job.h"
-#include "core/tune.h"
 #include "profile/frame_cost.h"
 #include "profile/frame_laps.h"
 #include "render/batch/r3d_batch.h"
+#include "render/code_layout.h"
 #include "render/lod/r3d_lod.h"
 #include "render/r3d_stages.h"
 #include "render/raster_internal.h"
 #include "render/upscale.h"
-
-TUNE_OWNER(render);
-/* Development overrides of the raster's settings (TUNE_OVERRIDE). */
-/* The generated meshlet-size table measures both culling settings. */
-TUNE_OVERRIDE(render, cull, 1);
-/* 0 encodes depth with the clip plane's near_z: the depth-precision figures
- * render both. */
-TUNE_OVERRIDE(render, depth_fit, 1);
-/* Off draws one instance a batch. */
-TUNE_OVERRIDE(render, batched, 1);
-/* Set, overrides the app's partial redraw setting either way: the board compares both. */
-TUNE_OVERRIDE(render, partial_redraw, 1);
-/* Overrides lod.coverage_permille (INT32_MAX lifts the cap); coverage_table.py
- * sets it once per cap. */
-TUNE_OVERRIDE(render, lod_coverage_permille, INT32_MAX);
-/* Overrides lod.blend; morph_table.py sets it once per arm. */
-TUNE_OVERRIDE(render, lod_blend, RENDER_LOD_BLEND_COUNT - 1);
-/* Overrides lod.blend_px in hundredths of a pixel; morph_table.py sweeps it. */
-#define LOD_BLEND_CENTI 100
-TUNE_OVERRIDE(render, lod_blend_centipixels, (int32_t)(RENDER_LOD_BLEND_PX_MAX * LOD_BLEND_CENTI));
-/* Overrides lod.pick_every; 1 picks every instance every frame. */
-TUNE_OVERRIDE(render, lod_pick_every, R3D_LOD_PICK_EVERY_MAX);
-/* Overrides lod.triangle_budget. */
-TUNE_OVERRIDE(render, lod_triangle_budget, INT32_MAX);
-
-render_settings_t
-raster_settings(const raster_t* raster) {
-    const render_settings_t s = raster->settings != NULL ? *raster->settings : RENDER_SETTINGS_DEFAULT;
-    return (render_settings_t){
-        tune_override(cull, s.cull) != 0,
-        tune_override(depth_fit, s.depth_fit) != 0,
-        tune_override(batched, s.batched) != 0,
-        tune_override(partial_redraw, s.partial_redraw) != 0,
-        {s.lod.tolerance_px, s.lod.hysteresis_px, tune_override(lod_coverage_permille, s.lod.coverage_permille),
-         tune_override(lod_pick_every, s.lod.pick_every), tune_override(lod_triangle_budget, s.lod.triangle_budget),
-         tune_override(lod_blend, s.lod.blend),
-         lod_blend_centipixels == TUNE_UNSET ? s.lod.blend_px : (float)lod_blend_centipixels / LOD_BLEND_CENTI}};
-}
-
-bool
-raster_partial_redraw(const raster_t* raster) {
-    const bool set =
-        raster->settings != NULL ? raster->settings->partial_redraw : RENDER_SETTINGS_DEFAULT.partial_redraw;
-    return tune_override(partial_redraw, set) != 0;
-}
-
-int
-raster_pick_every(const raster_t* raster) {
-    const int set =
-        raster->settings != NULL ? raster->settings->lod.pick_every : RENDER_SETTINGS_DEFAULT.lod.pick_every;
-    return tune_override(lod_pick_every, set);
-}
-
-int
-raster_triangle_budget(const raster_t* raster) {
-    const int set =
-        raster->settings != NULL ? raster->settings->lod.triangle_budget : RENDER_SETTINGS_DEFAULT.lod.triangle_budget;
-    return tune_override(lod_triangle_budget, set);
-}
 
 /* One instance of a batch: its lens, the clusters culling kept, where its
  * vertices and cluster rows start in the shared buffers, and its writers. */
@@ -146,8 +87,8 @@ typedef struct {
 } slice_t;
 
 /* The picture's lens at one position scale, so instances that share it pay
- * only their placement: raster_lens(), or the picture's unfitted when `fitted`
- * is false. */
+ * only their placement: the draw's raster_lens() when `fitted`, else the
+ * cull's, the view's own at the view's size. */
 typedef struct {
     const raster_t* raster;
     const render_view_t* view;
@@ -186,7 +127,6 @@ typedef struct {
 typedef struct {
     const raster_t* raster;
     const render_view_t* view;
-    bool fitted;
     render_settings_t settings;
     world_cull_t world;
     level_pick_t pick;
@@ -206,10 +146,13 @@ typedef struct {
     slice_t mine, other;
     r3d_span_target_t targets[2];
     r3d_span_small_fill_t small_fill;
-    bool skip_hidden;         /* the view's */
-    bool curves;              /* the view's: draw the meshes' curves after their clusters */
-    int first_row, end_row;   /* the rows this draw redraws */
-    bool levels_changed;      /* a level pick this draw changed an instance's cut */
+    bool skip_hidden; /* the view's */
+    bool curves;
+    render_texture_settings_t texture;
+    int first_row, end_row; /* the rows this draw redraws */
+    /* A census since the last draw changed a cut or the depth scale. Not a
+     * bool: a new scratch holds any byte, and a nonzero one only redraws. */
+    uint8_t census_changed;
     bool blends;              /* lod.blend is on: each instance's blend is set up */
     raster_buffers_t buffers; /* last: its picture storage's size varies */
 } draw_work_t;
@@ -277,27 +220,13 @@ clear_color(const raster_attachment_t* self, const raster_t* raster, void* pixel
 }
 
 void
-raster_attachment_clear_u16(const raster_attachment_t* self, const raster_t* raster, void* pixels, size_t count) {
-    (void)self;
+raster_attachment_clear_zero(const raster_attachment_t* self, const raster_t* raster, void* pixels, size_t count) {
     (void)raster;
-    memset(pixels, 0, count * sizeof(uint16_t));
-}
-
-raster_attachment_t
-raster_attachment_ids(void (*begin)(const raster_attachment_t*, const raster_t*, const render_view_t*),
-                      bool (*writer)(const raster_attachment_t*, int, r3d_span_writer_t*),
-                      void (*show)(const raster_attachment_t*, const raster_t*, const gfx_target_t*, int),
-                      void* state) {
-    return (raster_attachment_t){.format = IMAGE_U16,
-                                 .clear = raster_attachment_clear_u16,
-                                 .begin = begin,
-                                 .writer = writer,
-                                 .show = show,
-                                 .state = state};
+    memset(pixels, 0, count * IMAGE_PITCH(self->format, 1));
 }
 
 static const raster_attachment_t color_attachment = {.format = GFX_PIXEL_FORMAT, .clear = clear_color};
-static const raster_attachment_t depth_attachment = {.format = IMAGE_U16, .clear = raster_attachment_clear_u16};
+static const raster_attachment_t depth_attachment = {.format = IMAGE_U16, .clear = raster_attachment_clear_zero};
 _Static_assert(R3D_DEPTH_EMPTY == 0, "depth is cleared with memset");
 
 /* Colour, depth, then the caller's, in the order raster_picture() lays them. */
@@ -357,9 +286,9 @@ raster_depth(const raster_t* raster) {
 }
 
 bool
-raster_levels_changed(const raster_t* raster) {
+raster_census_changed(const raster_t* raster) {
     const draw_work_t* work = raster_carve(raster).draw;
-    return work->levels_changed;
+    return work->census_changed != 0;
 }
 
 float
@@ -379,6 +308,7 @@ draw_slice(void* ctx) {
     gfx_target_window(&target->rows, &b->picture, s->first, s->first + s->count);
     target->small_fill = &((const draw_work_t*)b->draw)->small_fill;
     target->skip_hidden = ((const draw_work_t*)b->draw)->skip_hidden;
+    r3d_span_set_texture(target, &((const draw_work_t*)b->draw)->texture);
 
     if (s->clear) {
         const size_t pixels = (size_t)s->count * (size_t)r->width;
@@ -452,16 +382,24 @@ raster_capacity(const raster_t* raster) {
     return most;
 }
 
+static uintptr_t
+raster_geometry_end(const void* draw) {
+    return (uintptr_t)draw + sizeof(draw_work_t) + (sizeof(r3d_lit_mesh_t) * RASTER_BATCH_INSTANCES)
+           + (sizeof(r3d_lod_morph_t) * RASTER_BATCH_INSTANCES);
+}
+
 size_t
 raster_scratch_bytes(const raster_t* raster) {
     assert(raster->instance_count + raster->batch_count > 0); /* with nothing to draw it would clear nothing */
-    return (size_t)((uintptr_t)raster_carve(raster).draw - (uintptr_t)raster->scratch) + sizeof(draw_work_t)
-           + (sizeof(r3d_lit_mesh_t) * RASTER_BATCH_INSTANCES) + (sizeof(r3d_lod_morph_t) * RASTER_BATCH_INSTANCES);
+    const size_t geometry = raster_geometry_end(raster_carve(raster).draw) - (uintptr_t)raster->scratch;
+    const size_t post = raster->post != NULL ? raster->post->scratch_bytes : 0;
+    /* Size is queried before the allocator supplies the base address. */
+    return post == 0 ? geometry : geometry + (_Alignof(max_align_t) - 1) + post;
 }
 
 /* The view's lens fitted to the size drawn at, so a render scaled more
  * in one axis than the other still shows the same view. */
-void
+RENDER_IRAM_ATTR __attribute__((noinline)) void
 raster_lens(const raster_t* raster, const render_view_t* view, int position_scale, r3d_lens_t* lens) {
     r3d_lens_init(lens, view, position_scale);
     r3d_lens_fit(lens, raster->width, raster->height);
@@ -506,12 +444,12 @@ place(const r3d_instance_t* instance, const r3d_batch_draw_t* copy, r3d_lens_t* 
 }
 
 static const uint32_t*
-dither_blending(const r3d_instance_t* instance, int blend) {
-    if (blend != RENDER_LOD_BLEND_ON || instance->lod_coarse == NULL || !r3d_lod_dithers(instance->mesh, blend)) {
+dither_blending(const r3d_lit_mesh_t* mesh, uint32_t* coarse, int blend) {
+    if (blend != RENDER_LOD_BLEND_ON || coarse == NULL || !r3d_lod_dithers(mesh, blend)) {
         return NULL;
     }
-    const int groups = instance->mesh->lod_group_count;
-    const uint32_t* blending = r3d_lod_blending(r3d_lod_arrived(instance->lod_coarse, groups), groups);
+    const int groups = mesh->lod_group_count;
+    const uint32_t* blending = r3d_lod_blending(r3d_lod_arrived(coarse, groups), groups);
     /* No group blending this frame: the plain cull, as with lod.blend off. */
     return r3d_lod_any(blending, groups) ? blending : NULL;
 }
@@ -567,17 +505,16 @@ curve_slice(const slice_t* s) {
  * batches call some of them too, and out of line they would cost the
  * instances' loop a call each. */
 static inline __attribute__((always_inline)) int
-cull_instance(const r3d_instance_t* instance, bool culls, const r3d_lens_t* lens, int blend, uint16_t* out,
-              raster_stats_t* stats, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit) {
-    const r3d_lit_mesh_t* mesh = instance->mesh;
-    const uint32_t* blending = dither_blending(instance, blend);
+cull_instance(const r3d_lit_mesh_t* mesh, uint32_t* coarse, bool culls, const r3d_lens_t* lens, int blend,
+              uint16_t* out, raster_stats_t* stats, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit) {
+    const uint32_t* blending = dither_blending(mesh, coarse, blend);
     int visible = 0;
     if (culls && blending == NULL) {
-        visible = r3d_pipeline_cull(mesh, lens, instance->lod_coarse, out, work, fit);
+        visible = r3d_pipeline_cull(mesh, lens, coarse, out, work, fit);
     } else if (culls) {
-        visible = r3d_pipeline_cull_blending(mesh, lens, instance->lod_coarse, blending, out, work, fit);
+        visible = r3d_pipeline_cull_blending(mesh, lens, coarse, blending, out, work, fit);
     } else {
-        visible = r3d_lod_list_drawn(mesh, instance->lod_coarse, blending, out, mesh->cluster_count);
+        visible = r3d_lod_list_drawn(mesh, coarse, blending, out, mesh->cluster_count);
     }
     stats->clusters += visible;
     for (int i = 0; i < visible; i++) {
@@ -609,7 +546,7 @@ world_bounds_outside(box3f_t box, const planef_t planes[PLANE_FRUSTUM_COUNT], fl
     return box3f_outside_planes(grown, planes, PLANE_FRUSTUM_COUNT, &mask);
 }
 
-static void
+static RENDER_IRAM_ATTR void
 world_cull_init(world_cull_t* world, picture_lens_t* picture, const render_view_t* view, bool cull) {
     world->cull = cull;
     r3d_lens_frustum(picture_lens_at(picture, 1), world->planes);
@@ -626,20 +563,22 @@ world_cull_skips(const world_cull_t* world, const r3d_instance_t* instance) {
 
 const uint32_t*
 raster_lod_dithering(const raster_t* raster, const r3d_instance_t* instance) {
-    return dither_blending(instance, raster_settings(raster).lod.blend);
+    return dither_blending(instance->mesh, instance->lod_coarse, raster_settings(raster).lod.blend);
 }
 
 /* The settings measure in output pixels; `lens` draws at its fitted size:
  * its pixels per output pixel. */
 static float
 drawn_scale(const r3d_lens_t* lens, const render_view_t* view) {
+    /* Library call: one divide, once per frame in the cull setup. */
     return mathf_max(lens->focal_x, lens->focal_y) / mathf_max(view->lens.fx, view->lens.fy);
 }
 
 /* The picture uses the current pick's limits even when its completed round
  * has already steered the next pick. */
-static render_lod_settings_t
+static RENDER_IRAM_ATTR __attribute__((noinline)) render_lod_settings_t
 picture_lod_settings(const raster_t* raster, const render_lod_settings_t* configured, float drawn, bool picking) {
+    /* Library call: one LOD settings copy, once per frame in the cull setup. */
     render_lod_settings_t lod = *configured;
     if (raster->steer != NULL && lod.triangle_budget > 0) {
         r3d_lod_steer_t* steer = raster->steer;
@@ -714,14 +653,11 @@ expand_batch(const world_cull_t* world, const r3d_batch_draw_t* draw, r3d_batch_
 }
 
 /* Keeps, after the instances in the drawn list, each batch's copies its
- * spheres keep, none when its world box is outside. Not inlined: the
- * batches' locals stay off the cull's frame. */
+ * spheres keep, none when its world box is outside; the caller has checked
+ * there are batches. Not inlined: the batches' locals stay off the cull's
+ * frame, and its code in flash, as a frame without batches never calls it. */
 static __attribute__((noinline)) void
 expand_batches(const raster_t* raster, const world_cull_t* world, const raster_buffers_t* buffers) {
-    raster_census_head(raster)->copy_count = 0;
-    if (raster->batch_count == 0) {
-        return; /* placing the copies walks every instance */
-    }
     r3d_batch_draw_t* copies = raster_census_place(raster);
     int count = 0;
     for (int i = 0; i < raster->batch_count; i++) {
@@ -732,7 +668,7 @@ expand_batches(const raster_t* raster, const world_cull_t* world, const raster_b
     raster_census_head(raster)->copy_count = count;
 }
 
-static level_pick_t
+static RENDER_IRAM_ATTR level_pick_t
 level_pick_init(const raster_t* raster, picture_lens_t* picture, const render_view_t* view,
                 const render_lod_settings_t* lod) {
     const float drawn = drawn_scale(picture_lens_at(picture, 1), view);
@@ -746,10 +682,12 @@ level_pick_init(const raster_t* raster, picture_lens_t* picture, const render_vi
         if (pick.round == 0 || pick.steer->tolerance_px < pick.floor_px) {
             r3d_lod_steer_reset(pick.steer, pick.floor_px);
         }
+        /* Library call: one steering unit divide, once per frame in the cull setup. */
         pick.steer->halves[0].unit = 1.0F / drawn;
         pick.steer->halves[1].unit = pick.steer->halves[0].unit;
     }
     pick.lod = picture_lod_settings(raster, lod, drawn, pick.steer != NULL);
+    /* Library call: one pick result copy, once per frame in the cull setup. */
     return pick;
 }
 
@@ -775,49 +713,18 @@ level_pick(const level_pick_t* pick, int index, const r3d_instance_t* instance, 
     return false;
 }
 
-/* Lap `lap` (FRAME_LAP or FRAME_LAP_SINCE) of the cull's `phase`, named
- * under the bracket timing it: r3d.cull when the cull feeds a draw (its lens
- * fitted to the size drawn), r3d.census when it only prices the frame. */
-#define CULL_LAP(lap, fitted, phase)                                                                                   \
-    do {                                                                                                               \
-        if (fitted) {                                                                                                  \
-            lap("r3d.cull." phase);                                                                                    \
-        } else {                                                                                                       \
-            lap("r3d.census." phase);                                                                                  \
-        }                                                                                                              \
-    } while (0)
-
-/* Picks drawn entry `i`'s level, `instance`, kept copy `copy` when not
- * NULL, and culls it, seen through `picture`, into `kept` and core `half`'s
- * counts and depth fit; returns how many it kept. */
-static inline __attribute__((always_inline)) uint16_t
-cull_seen(cull_job_t* job, picture_lens_t* picture, int half, int i, const r3d_instance_t* instance,
-          const r3d_batch_draw_t* copy, uint16_t* kept) {
-    cull_half_t* mine = &job->halves[half];
-    r3d_pipeline_work_t* block = job->buffers->work[half];
-    r3d_lens_t lens;
-    instance_lens(picture, instance, copy, &lens);
-    CULL_LAP(FRAME_LAP, job->fitted, "pick");
-    mine->levels_changed |=
-        level_pick(&job->pick, i, instance, &lens, job->pick.steer != NULL ? &job->pick.steer->halves[half] : NULL);
-    CULL_LAP(FRAME_LAP, job->fitted, "walk");
-    const uint16_t count = (uint16_t)cull_instance(instance, job->settings.cull, &lens, job->settings.lod.blend, kept,
-                                                   &mine->stats, block, job->settings.depth_fit ? &mine->fit : NULL);
-    /* Curves are drawn for instances only (curve_slice), so only theirs widen the fit. */
-    if (job->settings.depth_fit && job->view->curves && copy == NULL && instance->mesh->curve_count > 0) {
-        r3d_pipeline_fit_curves(r3d_lit_mesh_curves(instance->mesh), &lens, block, &mine->fit);
-    }
-    return count;
-}
-
 /* Culls instances [from, to) into their places in the census list: an
  * instance's list starts after every earlier one's count and clusters. */
 static void
 cull_slice(void* ctx, int from, int to) {
     cull_job_t* job = ctx;
-    CULL_LAP(FRAME_LAP, job->fitted, "walk");
+    FRAME_LAP("r3d.cull.walk");
     const raster_t* raster = job->raster;
     const int half = from == 0 ? 0 : 1;
+    cull_half_t* mine = &job->halves[half];
+    r3d_pipeline_work_t* block = job->buffers->work[half];
+    r3d_depth_fit_t* fit = job->settings.depth_fit && !raster->finest_levels ? &mine->fit : NULL;
+    r3d_lod_histogram_t* histogram = job->pick.steer != NULL ? &job->pick.steer->halves[half] : NULL;
     uint16_t* culled = job->buffers->culled;
     for (int i = 0; i < mathi_min(from, raster->instance_count); i++) {
         culled += 1 + (size_t)raster->instances[i].mesh->cluster_count;
@@ -826,14 +733,24 @@ cull_slice(void* ctx, int from, int to) {
         culled += 1 + (size_t)raster_census_copy(raster, i)->instance.mesh->cluster_count;
     }
     picture_lens_t picture;
-    picture_lens_init(&picture, raster, job->view, job->fitted);
+    picture_lens_init(&picture, raster, job->view, false);
     for (int i = from; i < to; i++) {
         const r3d_batch_draw_t* copy = raster_census_copy(raster, i);
         const r3d_instance_t* instance = copy == NULL ? &raster->instances[i] : &copy->instance;
         if (world_cull_skips(&job->world, instance)) {
             culled[0] = 0;
         } else {
-            culled[0] = cull_seen(job, &picture, half, i, instance, copy, culled + 1);
+            r3d_lens_t lens;
+            instance_lens(&picture, instance, copy, &lens);
+            FRAME_LAP("r3d.cull.pick");
+            mine->levels_changed |= level_pick(&job->pick, i, instance, &lens, histogram);
+            FRAME_LAP("r3d.cull.walk");
+            uint32_t* coarse = raster->finest_levels ? NULL : instance->lod_coarse;
+            culled[0] = (uint16_t)cull_instance(instance->mesh, coarse, job->settings.cull, &lens,
+                                                job->settings.lod.blend, culled + 1, &mine->stats, block, fit);
+            if (fit != NULL && job->view->curves && copy == NULL && instance->mesh->curve_count > 0) {
+                r3d_pipeline_fit_curves(r3d_lit_mesh_curves(instance->mesh), &lens, block, fit);
+            }
         }
         culled += 1 + (size_t)instance->mesh->cluster_count;
     }
@@ -843,19 +760,23 @@ cull_slice(void* ctx, int from, int to) {
 /* Sets up the cull's job in the draw's scratch: what both cores read, and
  * each one's empty counts and depth fit. Out of line, so none of it is on
  * the stack the steered cull runs from. */
-static __attribute__((noinline)) void
-cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view, bool fitted) {
+static RENDER_IRAM_ATTR __attribute__((noinline)) void
+cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view) {
     cull_job_t* job = &work->cull;
     job->raster = raster;
     job->view = view;
-    job->fitted = fitted;
+    /* Library call: one raster settings copy, once per frame in the cull setup. */
     job->settings = raster_settings(raster);
     job->buffers = &work->buffers;
     picture_lens_t* picture = &work->picture;
-    picture_lens_init(picture, raster, view, fitted);
+    picture_lens_init(picture, raster, view, false);
     world_cull_init(&job->world, picture, view, job->settings.cull);
-    expand_batches(raster, &job->world, &work->buffers);
+    raster_census_head(raster)->copy_count = 0;
+    if (raster->batch_count != 0) { /* placing the copies walks every instance */
+        expand_batches(raster, &job->world, &work->buffers);
+    }
     job->drawn_count = raster_census_count(raster);
+    /* Library call: one level pick copy, once per frame in the cull setup. */
     job->pick = level_pick_init(raster, picture, view, &job->settings.lod);
     for (int h = 0; h < 2; h++) {
         job->halves[h] = (cull_half_t){{0}, {view->lens.near_z, INFINITY}, false};
@@ -893,17 +814,18 @@ steer_end(const level_pick_t* pick, int drawn) {
  * do not flip from frame to frame, and the same at every size. Inlined with
  * its job in the draw's scratch, it adds nothing to the draw's frame. */
 static inline __attribute__((always_inline)) float
-cull_instances(const raster_t* raster, const render_view_t* view, bool fitted, raster_stats_t* stats,
-               draw_work_t* work) {
-    CULL_LAP(FRAME_LAP, fitted, "split");
-    cull_begin(work, raster, view, fitted);
+cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t* stats, draw_work_t* work) {
+    FRAME_LAP("r3d.cull.split");
+    cull_begin(work, raster, view);
     int16_t* share = raster->split != NULL ? &raster->split->cull_offset : NULL;
-    FRAME_LAP_END();
     (void)job_run_range_in(share, cull_slice, &work->cull, work->cull.drawn_count, work->cull.ranges);
-    CULL_LAP(FRAME_LAP_SINCE, fitted, "wait");
-    CULL_LAP(FRAME_LAP, fitted, "split");
-    work->levels_changed = false; /* a draw on this census reads it */
-    const float depth_near = cull_end(&work->cull, stats, &work->levels_changed, view->lens.near_z);
+    FRAME_LAP_SINCE("r3d.cull.wait");
+    FRAME_LAP("r3d.cull.split");
+    bool levels_changed = false;
+    const float depth_near = cull_end(&work->cull, stats, &levels_changed, view->lens.near_z);
+    if (!raster->finest_levels) {
+        work->census_changed |= levels_changed;
+    }
     if (work->cull.pick.steer != NULL) {
         steer_end(&work->cull.pick, stats->triangles);
     }
@@ -993,7 +915,6 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     *other = *mine;
     other->first = half;
     other->count = count - half;
-    FRAME_LAP_END();
     job_run_steered(transform_share, transform_slice, mine, other, sizeof *mine);
     FRAME_LAP_SINCE("r3d.transform.wait");
     FRAME_COST_END(transformed_from, R3D_STAGE_TRANSFORM_NAME);
@@ -1001,7 +922,6 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     FRAME_COST_BEGIN(drawn_from);
     FRAME_LAP("r3d.draw.split");
     draw_share = plan_draw_rows(raster, work, draw_share);
-    FRAME_LAP_END();
     job_run_steered(draw_share, draw_slice, mine, other, sizeof *mine);
     FRAME_LAP_SINCE("r3d.draw.wait");
     FRAME_COST_END(drawn_from, R3D_STAGE_DRAW_NAME);
@@ -1094,24 +1014,53 @@ batch_fill(const raster_t* raster, draw_work_t* work, int first, int end, uint16
     return culled;
 }
 
-/* A NULL stats pointer uses the census list; otherwise each instance is
- * culled. Inlining keeps the draw chain to one entry's stack frame. */
+/* Geometry has joined both slices, so its lens and row target can be reused. */
+static __attribute__((noinline)) void
+draw_post(const raster_t* raster, const render_view_t* view, draw_work_t* work) {
+    if (raster->post != NULL) {
+        FRAME_COST_BEGIN(post_from);
+        r3d_lens_t* lens = &work->picture.lens;
+        raster_lens(raster, view, 1, lens);
+        r3d_lens_set_depth_near(lens, *work->buffers.depth_near);
+        r3d_span_target_t* target = &work->targets[0];
+        memset(target, 0, sizeof *target);
+        gfx_target_window(&target->rows, &work->buffers.picture, work->first_row, work->end_row);
+        void* scratch = NULL;
+        if (raster->post->scratch_bytes != 0) {
+            scratch = (void*)mathi_size_ceil(raster_geometry_end(work), _Alignof(max_align_t));
+        }
+        raster->post->draw(target, lens, scratch, raster->post->user);
+        FRAME_COST_END(post_from, R3D_STAGE_DRAW_NAME);
+    }
+}
+
+/* Culls every instance into the census list before any is drawn, so they
+ * share one depth scale; notes whether the scale or a cut changed. `work`
+ * is the raster's scratch_draw(), carved once by each entry. */
 static inline __attribute__((always_inline)) void
-draw_instances(const raster_t* raster, const render_view_t* view, raster_stats_t* stats) {
+census(const raster_t* raster, const render_view_t* view, raster_stats_t* stats, draw_work_t* work) {
     assert(raster->instance_count + raster->batch_count > 0);
     assert_view_size(raster, view);
-    draw_work_t* work = scratch_draw(raster);
-    /* Every instance is culled before any is drawn: they share one depth scale. */
-    const float kept_near = *work->buffers.depth_near;
-    if (stats != NULL) {
-        FRAME_COST_BEGIN(culled_from);
-        *work->buffers.depth_near = cull_instances(raster, view, true, stats, work);
-        FRAME_COST_END(culled_from, R3D_STAGE_CULL_NAME);
+    FRAME_COST_BEGIN(culled_from);
+    const float depth_near = cull_instances(raster, view, stats, work);
+    /* Kept rows and the band share the live depth encoding. */
+    if (!raster->finest_levels) {
+        work->census_changed |= *work->buffers.depth_near != depth_near;
+        *work->buffers.depth_near = depth_near;
     }
+    FRAME_COST_END(culled_from, R3D_STAGE_CULL_NAME);
+}
+
+/* Draws the census list from `work`, as census() takes it. Inlining keeps
+ * the draw chain to one entry's stack frame. */
+static inline __attribute__((always_inline)) void
+draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* work) {
+    assert(raster->instance_count + raster->batch_count > 0);
+    assert_view_size(raster, view);
     /* Kept rows hold depth at the last draw's scale and the cuts it drew: a
-     * new scale, or a level pick that changed a cut, redraws them all. */
-    const bool some_rows =
-        raster->first_row < raster->end_row && *work->buffers.depth_near == kept_near && !work->levels_changed;
+     * census that changed either redraws them all. */
+    const bool some_rows = raster->first_row < raster->end_row && !work->census_changed;
+    work->census_changed = false; /* this draw brings every kept row up to date */
     work->first_row = some_rows ? mathi_max(raster->first_row, 0) : 0;
     work->end_row = some_rows ? mathi_min(raster->end_row, raster->height) : raster->height;
     for (int i = 0; i < raster->attachment_count; i++) {
@@ -1120,8 +1069,10 @@ draw_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
             a->begin(a, raster, view);
         }
     }
-    r3d_span_small_fill_resolve(&work->small_fill, view->small_fill);
+    const render_settings_t settings = raster_settings(raster);
+    r3d_span_small_fill_resolve(&work->small_fill, settings.small_fill);
     work->skip_hidden = view->skip_hidden;
+    work->texture = settings.texture;
     work->curves = view->curves;
     /* A list drawn with no census, or rewritten without its scale, fails here. */
     assert(*work->buffers.depth_near >= view->lens.near_z);
@@ -1143,12 +1094,15 @@ draw_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
         draw_batch(raster, index, first >= raster_census_count(raster), work);
         index++;
     } while (first < raster_census_count(raster));
+    draw_post(raster, view, work);
 }
 
 raster_stats_t
 raster_draw(const raster_t* raster, const render_view_t* view) {
     raster_stats_t stats = {0};
-    draw_instances(raster, view, &stats);
+    draw_work_t* work = scratch_draw(raster);
+    census(raster, view, &stats, work);
+    draw_instances(raster, view, work);
     return stats;
 }
 
@@ -1198,19 +1152,14 @@ raster_drawn_place(const raster_t* raster, int i, r3d_lens_t* lens) {
 
 raster_stats_t
 raster_census(const raster_t* raster, const render_view_t* view) {
-    assert(raster->instance_count + raster->batch_count > 0);
-    assert_view_size(raster, view);
     raster_stats_t stats = {0};
-    FRAME_COST_BEGIN(counted_from);
-    draw_work_t* work = scratch_draw(raster);
-    *work->buffers.depth_near = cull_instances(raster, view, false, &stats, work);
-    FRAME_COST_END(counted_from, "r3d.census");
+    census(raster, view, &stats, scratch_draw(raster));
     return stats;
 }
 
 void
 raster_draw_culled(const raster_t* raster, const render_view_t* view) {
-    draw_instances(raster, view, NULL);
+    draw_instances(raster, view, scratch_draw(raster));
 }
 
 resolution_step_t
