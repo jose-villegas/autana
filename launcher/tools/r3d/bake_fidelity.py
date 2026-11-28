@@ -32,6 +32,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from render.host_build import build_host as build_renderer
 from r3d import log  # noqa: E402
 from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.light import triangle_areas  # noqa: E402
@@ -81,10 +82,7 @@ def declared_samples(renderer, median):
 
 def build_host(script, out_dir, scene):
     """The scene's host renderer; returns its path."""
-    inputs = [scene.as_posix()]
-    done = subprocess.run(["sh", script.as_posix(), *inputs, "--build-only", "-o", out_dir.as_posix()], capture_output=True, text=True,
-                          check=True)
-    return pathlib.Path(done.stdout.split("built ", 1)[1].strip())
+    return build_renderer(script, out_dir, scene.as_posix())
 
 
 def write_assets(name, mesh_file, out, scene):

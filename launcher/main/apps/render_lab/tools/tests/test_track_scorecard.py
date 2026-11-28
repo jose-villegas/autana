@@ -13,19 +13,41 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-TOOLS = pathlib.Path(__file__).resolve().parents[1]
+TOOLS = pathlib.Path(__file__).resolve().parents[5] / "tools"
 REPO = TOOLS.parents[1]
-sys.path.insert(0, str(TOOLS / "render" / "scorecard"))
+sys.path[:0] = [str(TOOLS), str(pathlib.Path(__file__).resolve().parents[1] / "scorecard")]
 
 import captures
-import frame_profile
+from perf import frame_profile
 import report
 import scorecard
 from build.c_header import read_define
-from capture import QUARTERS
-from r3d.objects.part_shape import measure_parts, shape_measure
+from perf.capture import QUARTERS
+from r3d.geometry import directed_distance, nearest_triangles, triangle_search
+from r3d.objects.part_shape import (HAUSDORFF_PERCENTILE, SAMPLE_SEED, front_iou, measure_parts,
+                                    part_samples, relative_distance)
 
 PORTRAIT, LANDSCAPE = QUARTERS
+
+
+def directed_p99(corners, target, rng):
+    """Distances from area samples to the target's nearest triangles, at p99."""
+    if not len(corners):
+        return 0.0
+    points = part_samples(corners, rng)
+    return directed_distance(nearest_triangles(points, target)[2], percentile=HAUSDORFF_PERCENTILE)
+
+
+def shape_measure(source, drawn, source_search=None, drawn_search=None, rng=None):
+    """Front IoU and relative Hausdorff for an isolated part or a part of two searched meshes."""
+    if drawn_search is None and not len(drawn):
+        return 0.0, None
+    source_search = source_search or triangle_search(source)
+    drawn_search = drawn_search or triangle_search(drawn)
+    rng = np.random.default_rng(SAMPLE_SEED) if rng is None else rng
+    there = directed_p99(source, drawn_search, rng)
+    back = directed_p99(drawn, source_search, rng)
+    return front_iou(source, drawn), relative_distance(source, there, back)
 
 
 def profile(row="sponza", quarter=PORTRAIT):
@@ -267,13 +289,11 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(shape_measure(np.zeros((1, 3, 3)), np.zeros((1, 3, 3))), (1.0, 0.0))
 
     def test_p99_ignores_one_outlier_among_many_points(self):
-        from r3d.geometry import directed_distance, triangle_search
-
         samples = np.repeat([[1., 1., 0.]], 256, axis=0)
         samples[-1, 2] = 100
-        search = triangle_search(self.WALL)
-        self.assertAlmostEqual(directed_distance(samples, search, percentile=99), 0)
-        self.assertAlmostEqual(directed_distance(samples, search), 100)
+        distances = nearest_triangles(samples, triangle_search(self.WALL))[2]
+        self.assertAlmostEqual(directed_distance(distances, percentile=HAUSDORFF_PERCENTILE), 0)
+        self.assertAlmostEqual(directed_distance(distances), 100)
         with patch("r3d.objects.part_shape.area_samples", return_value=(samples, None)):
             self.assertAlmostEqual(shape_measure(self.WALL, self.WALL)[1], 0)
 
@@ -431,8 +451,7 @@ class SourceSampleCacheTests(unittest.TestCase):
 
 class SurfaceSearchTests(unittest.TestCase):
     def test_library_surface_search_has_the_same_distances(self):
-        from r3d.geometry import nearest_triangles, triangle_search
-        from r3d.objects.part_surface import PartSurface
+        from r3d.closest_point import ClosestPointQuery
 
         rng = np.random.default_rng(2)
         centres = rng.normal(size=(64, 1, 3)) * 16
@@ -442,7 +461,7 @@ class SurfaceSearchTests(unittest.TestCase):
         samples = np.concatenate([triangles[:, 0], triangles.mean(axis=1), rng.normal(size=(64, 3)) * 200])
         expected = nearest_triangles(samples, triangle_search(triangles))[2]
         positions = triangles.reshape(-1, 3)
-        bounded = PartSurface(positions, np.arange(len(positions)).reshape(-1, 3))
+        bounded = ClosestPointQuery(positions, np.arange(len(positions)).reshape(-1, 3))
         roundoff = 8 * np.finfo(np.float64).eps
         np.testing.assert_allclose(bounded.distances(samples), expected,
                                    rtol=roundoff, atol=roundoff * np.abs(positions).max())

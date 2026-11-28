@@ -1,16 +1,15 @@
-"""Query the closest point on a mesh for the part shape measure."""
+"""Query the closest point on a mesh."""
 import numpy as np
 
 
-class PartSurface:
+class ClosestPointQuery:
     """A libigl triangle AABB queried in float64."""
 
     def __init__(self, positions, triangles):
         try:
             from igl import AABB
         except ImportError as error:
-            raise RuntimeError("install the scorecard dependencies with python -m pip install "
-                               "-r launcher/tools/render/scorecard/requirements.txt") from error
+            raise RuntimeError("closest-point queries require libigl") from error
 
         self.positions = np.ascontiguousarray(positions, dtype=np.float64)
         self.triangles = np.ascontiguousarray(triangles, dtype=np.int64)

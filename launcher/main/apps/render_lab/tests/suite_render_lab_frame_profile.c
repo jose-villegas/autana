@@ -96,7 +96,6 @@ static frame_profile_trace_t played; /* the row playing now, freed with the fixt
  * ceiling does not stop the rows after it. */
 static const profile_scenario_t* scenario;
 static size_t quarter_index;
-static bool heap_reported;
 
 /* One console line, formatted, for the showing scene. */
 static void
@@ -152,8 +151,6 @@ typedef struct {
     frame_profile_scenario_t playback;
     frame_profile_t profile;
     int64_t remainder_us;
-    size_t heap_free;
-    size_t heap_largest;
 } profile_run_t;
 
 /* report_path()'s heap, freed after a failed assertion too. */
@@ -177,10 +174,6 @@ report_path(const profile_run_t* state) {
     frame_profile_log(TAG, row, p, quarter);
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, p->frames, "frame profile failed");
     /* The harness can repeat a case to check for leaks. */
-    if (!heap_reported) {
-        ESP_LOGI(TAG, FRAME_PROFILE_HEAP LAB_PERF_QUARTER_FORMAT, row, state->heap_free, state->heap_largest, quarter);
-        heap_reported = true;
-    }
     const int count = frame_profile_peaks(&played, NULL, 0);
     suite_add_test_cleanup(release_report);
     peaks = memory_alloc((size_t)count * sizeof *peaks, MEMORY_APP);
@@ -242,17 +235,6 @@ release_run(void) {
     run = NULL;
 }
 
-static int64_t
-profile_frame(void* ctx, int64_t dt_us) {
-    profile_run_t* state = ctx;
-    const int64_t elapsed = lab_test_profile_frame(&state->remainder_us, dt_us);
-    if (dt_us == 0 && !heap_reported) {
-        state->heap_free = memory_free_bytes(MEMORY_APP);
-        state->heap_largest = memory_largest_block(MEMORY_APP);
-    }
-    return elapsed;
-}
-
 static void
 test_real_time_frame_profile(void) {
     {
@@ -262,7 +244,7 @@ test_real_time_frame_profile(void) {
         TEST_ASSERT_NOT_NULL(run);
         *run = (profile_run_t){.path = path, .playback = {scenario_row(), (int64_t)path.duration_ms * MATH_US_PER_MS}};
     }
-    run->profile = frame_profile_play(&run->playback, profile_frame, run, &played);
+    run->profile = frame_profile_play(&run->playback, lab_test_profile_frame, &run->remainder_us, &played);
     frame_profile_log_laps(TAG, scenario_row(), &run->profile, lab_perf_quarters[quarter_index].name);
     /* The peaks first: a row over its budget is the one they explain. */
     report_path(run);
@@ -342,7 +324,6 @@ run_render_lab_frame_profile_suite(void) {
     for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
         for (quarter_index = 0; quarter_index < LAB_PERF_QUARTER_COUNT; quarter_index++) {
             scenario = &profile_scenarios[i];
-            heap_reported = false;
             RUN_TEST_CASE(test_real_time_frame_profile, scenario->scene->key, scenario_take(),
                           lab_perf_quarters[quarter_index].name);
         }

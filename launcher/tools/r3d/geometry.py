@@ -169,10 +169,8 @@ def nearest_triangles(points, search):
     return tuple(np.concatenate(part) for part in zip(*parts))
 
 
-def directed_distance(points, search, percentile=None, *, groups=None):
-    """Maximum or percentile distance to the nearest triangles, optionally per group of point counts."""
-    lookup = getattr(search, "distances", None)
-    distances = nearest_triangles(points, search)[2] if lookup is None else lookup(points)
+def directed_distance(distances, percentile=None, *, groups=None):
+    """Maximum or percentile of the distances, optionally per group of sample counts."""
 
     def summarize(values):
         if percentile is None or not len(values):

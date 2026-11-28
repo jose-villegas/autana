@@ -13,21 +13,24 @@ import sys
 import tempfile
 import time
 
+SCRIPT = pathlib.Path(__file__).resolve()
+LAB_TOOLS = SCRIPT.parents[1]
+LAUNCHER = SCRIPT.parents[5]
+REPO = LAUNCHER.parent
+TOOLS = LAUNCHER / "tools"
+sys.path[:0] = [str(TOOLS), str(LAB_TOOLS)]
+
 from captures import labeled_capture, scene_captures
 from report import overlay_callable, write_report
 from r3d.host_memory import windows_memory
 from r3d.process_budget import FLOORS, GIB, MEASURE_BYTES, available_bytes, cores_available, worker_capacity
+from r3d.scene_name import scene_id
+from render.host_build import build_host
 
-SCRIPT = pathlib.Path(__file__).resolve()
-REPO = SCRIPT.parents[4]
-TOOLS = SCRIPT.parents[2]
 RESULTS = TOOLS / "results" / "scorecard"
 ENTRY = SCRIPT.relative_to(REPO)
-SCENES = ("sponza", "bistro")
 POSE_COUNT = 4
 POSE_SAMPLE_MS = 100
-LANDSCAPE_QUARTER = "1"
-LAB_TOOLS = TOOLS.parent / "main/apps/render_lab/tools"
 SOURCE_SAMPLES_ENV = "AUTANA_SCORECARD_SOURCE_SAMPLES"
 ARM_ENV = "AUTANA_SCORECARD_ARM"
 # Bistro part batches peak at about 283 MB RSS (WSL peak_rss) and 286 MB RSS / 1.83 GB commit
@@ -59,7 +62,7 @@ def render_poses(scene, key, output, binary, assets):
     from pinhole_rays import VIDEO_SCALE
     from r3d.poses import flight_camera, path_poses
     from r3d.reference_set import poses_text
-    from see_through import RENDER_SIZE
+    from see_through import LANDSCAPE_QUARTER, RENDER_SIZE
 
     width, height, lens, near, path = path_poses(flight_camera(scene), RENDER_SIZE, POSE_SAMPLE_MS, either_way_up=False)
     # A loop's last pose can repeat its opening view.
@@ -97,14 +100,20 @@ def timed_row(scene, row):
         print(f"scorecard timing: {scope} | {row} | {time.perf_counter() - start:.3f} s", flush=True)
 
 
-def scene_path(key):
-    return TOOLS.parent / "demo" / key / f"{key}.scene.toml"
+def scene_paths(paths):
+    """Index the selected scene files by their pack ids."""
+    indexed = {}
+    for path in paths:
+        path = path.resolve()
+        key = scene_id(path)
+        if indexed.setdefault(key, path) != path:
+            raise ValueError(f"{path}: duplicate scene id {key!r} also used by {indexed[key]}")
+    return indexed
 
 
-def measure_scene(key, capture, output, viewer, sky_binary, assets, pack_size, locked, part_workers, ray_workers):
+def measure_scene(key, path, capture, output, viewer, sky_binary, assets, pack_size, locked, part_workers, ray_workers):
     import drjit
 
-    sys.path.insert(0, str(LAB_TOOLS))
     from bake import bake
     from r3d.fit.copies import drawn_mesh
     from r3d.import_settings import content_checksum, load_scene
@@ -115,7 +124,7 @@ def measure_scene(key, capture, output, viewer, sky_binary, assets, pack_size, l
     from sky_through_walls import MOST_HOLED_FRAMES, SkyUnavailable, measure_sky
 
     drjit.set_thread_count(ray_workers)
-    scene = load_scene(scene_path(key))
+    scene = load_scene(path)
     sources = SceneSources(scene)
     job, = (job for job in scene.renderers if job.renderer.fit)
     folder = output / key
@@ -155,18 +164,15 @@ def measure_scene(key, capture, output, viewer, sky_binary, assets, pack_size, l
                 images=[p.relative_to(output.parent).as_posix() for p in images], poses=poses, size=size)
 
 
-def host_output(tree, script, *args):
-    result = subprocess.run(["sh", tree / script, *args], cwd=tree, capture_output=True, text=True, timeout=900)
-    if result.returncode:
-        raise RuntimeError((result.stdout + result.stderr)[-2000:])
-    return result.stdout
-
-
 def host_signature(tree, script, out):
     """Compiler flags and content of this renderer's build inputs."""
     from build.compile_db import parse_dependencies
 
-    flags, _, rules = host_output(tree, script, "--deps", "-o", out).partition("\n")
+    result = subprocess.run(["sh", tree / script, "--deps", "-o", out], cwd=tree, capture_output=True,
+                            text=True, timeout=900)
+    if result.returncode:
+        raise RuntimeError((result.stdout + result.stderr)[-2000:])
+    flags, _, rules = result.stdout.partition("\n")
     if not flags.startswith("flags ") or not rules:
         raise ValueError(f"{script}: missing host dependency listing")
     inputs = {}
@@ -180,14 +186,7 @@ def host_signature(tree, script, out):
 def build_hosts(out, tree=REPO, scope="all scenes"):
     """Build both host executables with their asset packs supplied at launch."""
     with timed_row(scope, "host viewers"):
-        binaries = []
-        for script in HOST_SCRIPTS:
-            output = host_output(tree, script, "--build-only", "--no-packs", "-o", out / script.stem)
-            _, prefix, binary = output.strip().rpartition("built ")
-            if not prefix:
-                raise ValueError(f"{script}: missing path of built host binary")
-            binaries.append(pathlib.Path(binary))
-        return binaries
+        return [build_host(tree / script, out / script.stem, "--no-packs", cwd=tree) for script in HOST_SCRIPTS]
 
 
 def pack_scenes(scenes, host):
@@ -196,9 +195,9 @@ def pack_scenes(scenes, host):
     from r3d.build_pack import pack_bytes, write_packs
 
     packed = {}
-    for key in scenes:
+    for key, path in scenes.items():
         with timed_row(key, "pack bytes"):
-            paths = [scene_path(key)]
+            paths = [path]
             packs = pack_bytes(paths)
             write_packs(host / key, packs)
             locked = {(item.job.object.name, item.kind): item for item in bake.bakes(paths)
@@ -208,6 +207,7 @@ def pack_scenes(scenes, host):
 
 
 def part_worker_count(concurrent_scenes):
+    # Use the Windows commit budget here pending the process_budget change (autana-w4kzj).
     if sys.platform == "win32":
         physical, commit = windows_memory()
         available = physical, float("inf"), commit
@@ -230,7 +230,7 @@ def measure(out, specs, scenes, hosts=None, part_workers=None):
         readings.extend(labeled_capture(label, path))
     output = out.parent / f"{out.stem}-renders"
     output.mkdir(parents=True, exist_ok=True)
-    scenes = tuple(dict.fromkeys(scenes))
+    scenes = scene_paths(scenes)
     result = dict(revision=git(REPO, "rev-parse", "HEAD"), scenes={})
     with tempfile.TemporaryDirectory(prefix="scorecard-host-") as work:
         host = pathlib.Path(work)
@@ -242,9 +242,9 @@ def measure(out, specs, scenes, hosts=None, part_workers=None):
         print(f"scorecard: {scope} | {part_workers} part workers per scene", flush=True)
         with ProcessPoolExecutor(max_workers=len(scenes), mp_context=multiprocessing.get_context("spawn"),
                                  max_tasks_per_child=1) as pool:
-            jobs = {key: pool.submit(measure_scene, key, readings, output, viewer, sky, host / key,
+            jobs = {key: pool.submit(measure_scene, key, path, readings, output, viewer, sky, host / key,
                                      *packed[key], part_workers, ray_workers)
-                    for key in scenes}
+                    for key, path in scenes.items()}
             result["scenes"] = {key: job.result() for key, job in jobs.items()}
     out.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(out)
@@ -274,6 +274,7 @@ def compare(args):
             raise ValueError(f"capture arm {arm!r} must be parent or tip")
         label, path = parse_capture(spec)
         captures.extend(("--capture", arm, f"{label}={path}"))
+    selection = [part for path in scene_paths(args.scene).values() for part in ("--scene", path.relative_to(REPO))]
     RESULTS.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=RESULTS) as scratch:
         # The shared checkout helper owns submodule setup and worktree removal.
@@ -290,23 +291,18 @@ def compare(args):
                 "$@" "$parent" "$tip"
              ''', "scorecard", helper, REPO, scratch, *revisions.values(),
              sys.executable, SCRIPT, "_pair", "--out", args.out.resolve(),
-             *captures, *(word for scene in args.scene or () for word in ("--scene", scene)),
+             *captures, *selection,
              *(("--overlay", args.overlay) if args.overlay else ())], check=True)
 
 
 def measure_pair(args):
-    scenes = tuple(dict.fromkeys(args.scene or SCENES))
+    scenes = tuple(dict.fromkeys(args.scene))
     selection = [word for scene in scenes for word in ("--scene", scene)]
 
-    def measured(arm, tree, sample_cache, supports_hosts, hosts, workers):
-        extra = []
-        if supports_hosts:
-            extra.extend(("--part-workers", str(workers)))
-            if hosts:
-                extra.extend(("--hosts", *hosts))
-        else:
-            subprocess.run([sys.executable, tree / "launcher/tools/bake/bake.py", "fetch",
-                            *(f"launcher/demo/{scene}" for scene in scenes)], cwd=tree, check=True)
+    def measured(arm, tree, sample_cache, hosts, workers):
+        extra = ["--part-workers", str(workers)]
+        if hosts:
+            extra.extend(("--hosts", *hosts))
         out = args.out / f"{arm}.json"
         captures = [word for side, spec in args.capture if side == arm for word in ("--capture", spec)]
         subprocess.run([sys.executable, tree / ENTRY, "measure", "--out", out, *captures, *selection, *extra],
@@ -315,24 +311,21 @@ def measure_pair(args):
 
     args.out.mkdir(parents=True, exist_ok=True)
     trees = [args.parent_tree.resolve(), args.tip_tree.resolve()]
-    supports_hosts = ["--hosts" in subprocess.check_output([sys.executable, tree / ENTRY, "measure", "--help"],
-                                                          cwd=tree, text=True) for tree in trees]
     with tempfile.TemporaryDirectory(prefix="shared-", dir=args.out) as work:
         shared = pathlib.Path(work)
         hosts = None
-        if all(supports_hosts):
-            with timed_row("both arms", "viewer dependencies"):
-                same_sources = git(trees[0], "rev-parse", "HEAD") == git(trees[1], "rev-parse", "HEAD")
-                if not same_sources:
-                    same_sources = all(host_signature(trees[0], script, shared / "deps-parent") ==
-                                       host_signature(trees[1], script, shared / "deps-tip")
-                                       for script in HOST_SCRIPTS)
-            if same_sources:
-                hosts = build_hosts(shared, trees[0], scope="both arms")
+        with timed_row("both arms", "viewer dependencies"):
+            same_sources = git(trees[0], "rev-parse", "HEAD") == git(trees[1], "rev-parse", "HEAD")
+            if not same_sources:
+                same_sources = all(host_signature(trees[0], script, shared / "deps-parent") ==
+                                   host_signature(trees[1], script, shared / "deps-tip")
+                                   for script in HOST_SCRIPTS)
+        if same_sources:
+            hosts = build_hosts(shared, trees[0], scope="both arms")
         workers = part_worker_count(len(scenes) * len(trees))
         with ThreadPoolExecutor(max_workers=len(trees)) as pool:
-            jobs = [pool.submit(measured, arm, tree, shared / "samples", support, hosts, workers)
-                    for arm, tree, support in zip(("parent", "tip"), trees, supports_hosts, strict=True)]
+            jobs = [pool.submit(measured, arm, tree, shared / "samples", hosts, workers)
+                    for arm, tree in zip(("parent", "tip"), trees, strict=True)]
             files = [job.result() for job in jobs]
     table(*files, args.out, overlay_callable(args.overlay) if args.overlay else None, args.tip_tree)
 
@@ -358,13 +351,14 @@ def main():
         pair.add_argument(f"{name}_tree", type=pathlib.Path)
     tabling.add_argument("--tip-tree", type=pathlib.Path)
     for command in (measuring, comparing, pair):
-        command.add_argument("--scene", action="append", choices=SCENES, help="select a scene (default: both)")
+        command.add_argument("--scene", action="append", type=pathlib.Path, required=True, metavar="PATH",
+                             help="scene settings file (repeatable)")
     for command in (comparing, pair):
         command.add_argument("--capture", nargs=2, action="append", default=[], metavar=("ARM", "LABEL=PATH"))
     args = parser.parse_args()
     try:
         if args.command == "measure":
-            measure(args.out, args.capture, args.scene or SCENES, args.hosts, args.part_workers)
+            measure(args.out, args.capture, args.scene, args.hosts, args.part_workers)
         elif args.command == "table":
             table(args.parent, args.tip, args.out, overlay_callable(args.overlay) if args.overlay else None,
                   args.tip_tree.resolve() if args.tip_tree else None)

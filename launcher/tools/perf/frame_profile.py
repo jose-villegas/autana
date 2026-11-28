@@ -3,6 +3,7 @@ import pathlib
 import re
 
 from build.c_header import read_define
+from perf.log_format import log_pattern
 
 HEADER = pathlib.Path(__file__).resolve().parents[2] / "test/frame_profile.h"
 TOKENS = {name: re.escape(read_define(HEADER, "FRAME_PROFILE_" + name))
@@ -17,11 +18,7 @@ QUARTER_FORMAT = " " + read_define(HEADER, "FRAME_PROFILE_QUARTER") + "%s"
 
 
 def _log_pattern(name, fields):
-    parts = re.split(r"%[\d.]*(?:ll|z)?[sudf]", read_define(HEADER, name) + QUARTER_FORMAT)
-    if len(parts) != len(fields) + 1:
-        raise ValueError(f"{name}: format fields differ from parser")
-    return "".join(re.escape(part) + rf"\s*(?P<{field}>{pattern})"
-                   for part, (field, pattern) in zip(parts, fields)) + re.escape(parts[-1])
+    return log_pattern(HEADER, name, fields, suffix=QUARTER_FORMAT)
 
 
 SUMMARY_RE = re.compile(_log_pattern("FRAME_PROFILE_ROW", (

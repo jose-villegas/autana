@@ -204,8 +204,7 @@ class SkyThroughWalls(unittest.TestCase):
     def setUpClass(cls):
         cls.scene = load_scene(SCENE)
         cls.out = pathlib.Path(tempfile.mkdtemp(prefix="sky_through_walls_"))
-        run, cls.binary = host_render.run(cls.out, "--build-only")
-        cls.build_output = run.stdout + run.stderr
+        cls.binary = host_render.build_render_lab_host(cls.out)
 
     @classmethod
     def tearDownClass(cls):
@@ -217,7 +216,7 @@ class SkyThroughWalls(unittest.TestCase):
                 self.assert_few_holed_frames(scene, most)
 
     def assert_few_holed_frames(self, scene, most):
-        self.assertTrue(self.binary.exists(), self.build_output[-2000:])
+        self.assertTrue(self.binary.exists())
         holed, frames = measure_sky(self.scene, scene, self.out, self.binary)
         print(f"{scene}: {len(holed)}/{frames} holed frames (ceiling {most}): {holed}", flush=True)
         self.assertLessEqual(len(holed), most, f"{scene}: {len(holed)} holed frames exceeds {most}")

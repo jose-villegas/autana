@@ -1,6 +1,7 @@
 """Compare each source part's front silhouette and relative Hausdorff distance.
 
-Front looks down the thinnest principal axis. Relative Hausdorff is the greater
+Front IoU compares orthographic silhouettes along the source part’s thinnest
+principal axis. Relative Hausdorff is the greater
 of the p99 distances from source part samples to the whole drawn mesh and from
 assigned drawn triangle samples to the whole source mesh, over the part's bounds
 diagonal.
@@ -17,10 +18,10 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image, ImageDraw
 
-from r3d.geometry import bounds_diagonal, directed_distance, grouped_indices, triangle_areas, triangle_search
+from r3d.closest_point import ClosestPointQuery
+from r3d.geometry import bounds_diagonal, directed_distance, grouped_indices, triangle_areas
 from r3d.objects.object_error import main_materials, nearest_source, part_labels, part_names
 from r3d.objects.objects_report import principal_view
-from r3d.objects.part_surface import PartSurface
 from r3d.surface_samples import area_samples
 
 SAMPLE_COUNT = 256
@@ -64,32 +65,12 @@ def part_samples(corners, rng):
     return samples
 
 
-def directed_p99(corners, target, rng):
-    """Distances from area samples to the target's nearest triangles, at p99."""
-    if not len(corners):
-        return 0.0
-    points = part_samples(corners, rng)
-    return directed_distance(points, target, percentile=HAUSDORFF_PERCENTILE)
-
-
 def relative_distance(source, there, back):
     return max(there, back) / max(bounds_diagonal(source.reshape(-1, 3)), MIN_EXTENT)
 
 
-def shape_measure(source, drawn, source_search=None, drawn_search=None, rng=None):
-    """Front IoU and relative Hausdorff for an isolated part or a part of two searched meshes."""
-    if drawn_search is None and not len(drawn):
-        return 0.0, None
-    source_search = source_search or triangle_search(source)
-    drawn_search = drawn_search or triangle_search(drawn)
-    rng = np.random.default_rng(SAMPLE_SEED) if rng is None else rng
-    there = directed_p99(source, drawn_search, rng)
-    back = directed_p99(drawn, source_search, rng)
-    return front_iou(source, drawn), relative_distance(source, there, back)
-
-
 def part_surfaces(source_p, source_tris, drawn_p, drawn_tris):
-    return PartSurface(source_p, source_tris), PartSurface(drawn_p, drawn_tris)
+    return ClosestPointQuery(source_p, source_tris), ClosestPointQuery(drawn_p, drawn_tris)
 
 
 def write_arrays(path, arrays):
@@ -122,9 +103,9 @@ def init_part_worker(path, layout):
 def part_batch(batch, surfaces=None):
     source_search, drawn_search = _worker_surfaces if surfaces is None else surfaces
     part_ids, corners, fitted, forward, reverse = zip(*batch)
-    there = directed_distance(np.concatenate(forward), drawn_search, HAUSDORFF_PERCENTILE,
+    there = directed_distance(drawn_search.distances(np.concatenate(forward)), HAUSDORFF_PERCENTILE,
                               groups=list(map(len, forward)))
-    back = directed_distance(np.concatenate(reverse), source_search, HAUSDORFF_PERCENTILE,
+    back = directed_distance(source_search.distances(np.concatenate(reverse)), HAUSDORFF_PERCENTILE,
                              groups=list(map(len, reverse)))
     return [(part, front_iou(model, kept), relative_distance(model, a, b))
             for part, model, kept, a, b in zip(part_ids, corners, fitted, there, back, strict=True)]

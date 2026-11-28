@@ -4,7 +4,7 @@ import pathlib
 import subprocess
 import sys
 
-from render_host_build import run
+from render_host_build import build_render_lab_host
 
 LAUNCHER = pathlib.Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(LAUNCHER / "tools" / "render"))
@@ -17,7 +17,7 @@ from r3d.poses import flight_camera, sample_camera_rows
 from pinhole_rays import VIDEO_SCALE, enclosed_sky, flythrough_poses, grid_rays
 from check_avi import read_video
 from render_compare import expand_565
-from see_through import SceneSources
+from see_through import LANDSCAPE_QUARTER, SceneSources
 
 DT_MS = 33
 MIN_OPEN_SKY_PIXELS = 25
@@ -73,7 +73,7 @@ class SourceSky:
 
     def __init__(self, scene, frames, size, sources=None):
         sources = SceneSources(scene) if sources is None else sources
-        self.query = sources.query(drop_alpha=True)
+        self.query = sources.source_query(drop_alpha=True)
         self.width, self.height, self.lens, self.near, self.poses = flythrough_poses(flight_camera(scene), DT_MS,
                                                                                      size, frames)
 
@@ -97,13 +97,11 @@ def measure_sky(scene, key, out, binary=None, sources=None, assets=None):
     frames = len(sample_camera_rows(camera.path.animation, camera.path.node, DT_MS, *FRAME_COUNT_SIZE,
                                     camera.half_fov_short_tan, camera.near_z)[4])
     if binary is None:
-        built, binary = run(out, "--build-only")
-        if built.returncode:
-            raise RuntimeError((built.stdout + built.stderr)[-2000:])
+        binary = build_render_lab_host(out)
     video = out / f"{key}.avi"
     env = None if assets is None else dict(os.environ, AUTANA_ASSET_DIR=str(assets))
     rendered = subprocess.run(
-        [str(binary), "--quarter", "1", "--no-hud", "--scene", key, "--frames", str(frames), "--dt", str(DT_MS),
+        [str(binary), "--quarter", LANDSCAPE_QUARTER, "--no-hud", "--scene", key, "--frames", str(frames), "--dt", str(DT_MS),
          "-o", str(out / f"{key}.bmp"), "--video", str(video)], capture_output=True, text=True, timeout=600, env=env)
     if rendered.returncode:
         raise RuntimeError(rendered.stderr[-2000:])

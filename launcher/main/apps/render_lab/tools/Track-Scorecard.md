@@ -1,18 +1,21 @@
 # Track scorecard
 
 The scorecard compares the fitted Sponza and Bistro scenes. Use the
-[r3d environment](../../../launcher/tools/r3d/README.md) and a checkout with Git LFS assets.
+[r3d environment](../../../../tools/r3d/README.md) and a checkout with Git LFS assets.
 Install the scorecard's closest-point library in that environment.
 
 ```sh
-python -m pip install -r launcher/tools/render/scorecard/requirements.txt
-python launcher/tools/render/scorecard/scorecard.py compare \
+python -m pip install -r launcher/main/apps/render_lab/tools/scorecard/requirements.txt
+python launcher/main/apps/render_lab/tools/scorecard/scorecard.py compare \
   --parent PARENT_REF --tip TIP_REF --out launcher/tools/results/track \
+  --scene launcher/demo/sponza/sponza.scene.toml \
+  --scene launcher/demo/bistro/bistro.scene.toml \
   --capture parent JOB_A=parent.log --capture tip JOB_B=tip.log
 ```
 
 Both refs must contain the scorecard. Each runs in a temporary detached worktree.
-The report directory holds each revision's JSON and pose images.
+The report directory holds `scorecard.md`, a `<scene>-parts.csv` and a
+`<scene>.png` comparison sheet for each scene, and each revision's JSON and pose images.
 
 ```mermaid
 sequenceDiagram
@@ -34,7 +37,17 @@ sequenceDiagram
 Measurement prints wall time for each row and scene. The arms share cached source samples when
 the source content, part geometry and sampling state match.
 
-Captures are optional and repeatable. Supply A308 logs from the fitted playback suite and name each with its job ID.
+Captures are optional and repeatable. Capture each revision with the Render Lab
+frame-profile suite and supply its A308 log with the job ID as the label.
+
+```sh
+bash .dev/scripts/board-job.sh -b A308 --why "Match the scorecard's A308 capture series" -- \
+  autana --wait 3600 suite run_render_lab_frame_profile_suite --flash --perf-scope --out CAPTURE
+```
+
+A **goal** is the reference mean frame time. A timing **ceiling** is the
+board's upper p95 frame-time bound. For see-through pixels and sky-holed
+frames, the ceiling is the maximum count for the scene.
 
 | Row | Measurement owner |
 |---|---|
@@ -52,16 +65,18 @@ Source part samples search the entire drawn mesh. Samples of the drawn triangles
 search the entire source mesh. Libigl queries closest points in float64.
 
 Each material class shows its lowest part IoU and highest distance. The table ranks classes by
-the tip’s lowest IoU, then highest distance. The CSV lists every part and prints values to six significant digits.
+the tip’s lowest IoU, then highest distance. **Undefined** counts parts whose distance cannot be measured because the drawn mesh is empty. The CSV lists every part and leaves undefined distances blank.
 
 ## Reuse measurements
 
 Run `measure` inside a revision to save its JSON and images. Run `table` with both JSON files to regenerate the report. Keep each JSON beside the image directory that `measure` writes.
 
 ```sh
-python launcher/tools/render/scorecard/scorecard.py measure \
+python launcher/main/apps/render_lab/tools/scorecard/scorecard.py measure \
+  --scene launcher/demo/sponza/sponza.scene.toml \
+  --scene launcher/demo/bistro/bistro.scene.toml \
   --out /path/to/parent.json --capture JOB_A=/path/to/parent.log
-python launcher/tools/render/scorecard/scorecard.py table \
+python launcher/main/apps/render_lab/tools/scorecard/scorecard.py table \
   --parent /path/to/parent.json --tip /path/to/tip.json --out /path/to/report
 ```
 

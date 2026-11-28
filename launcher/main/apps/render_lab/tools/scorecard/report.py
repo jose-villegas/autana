@@ -9,9 +9,10 @@ import sys
 import numpy as np
 from PIL import Image
 
-TOOLS = pathlib.Path(__file__).resolve().parents[2]
+TOOLS = pathlib.Path(__file__).resolve().parents[5] / "tools"
 sys.path[:0] = [str(TOOLS), str(TOOLS / "perf"), str(TOOLS / "render")]
 
+from captures import TRACK_BOARD
 from frame_cost import US_PER_MS
 from r3d.objects.object_error import CSV_DIGITS
 from render_compare import still_sheet
@@ -50,26 +51,21 @@ def timing_reading(row):
 
 
 def timing_tables(arms):
-    ceilings = [{(r["row"], r["quarter"]): r for r in arm.get("ceilings", [])} for arm in arms]
     captures = [defaultdict(list) for arm in arms]
     for arm, grouped in zip(arms, captures, strict=True):
         for row in arm.get("captures", []):
             grouped[row["row"], row["quarter"]].append(row)
-    for key in dict.fromkeys(key for arm in (*ceilings, *captures) for key in arm):
+    for key in dict.fromkeys(key for arm in captures for key in arm):
         label = " · ".join(key)
         time_cells, heap_cells = [], []
-        for budget, recorded in zip(ceilings, captures, strict=True):
+        for recorded in captures:
             readings = recorded.get(key, [])
             time = "<br>".join(map(timing_reading, readings)) or NOT_MEASURED
-            if key in budget:
-                limit = budget[key]
-                time += (f'<br>mean goal {limit["mean"] / US_PER_MS:.3f} ms'
-                         f', p95 ceiling {limit["p95"] / US_PER_MS:.3f} ms')
             heap = "<br>".join((f'{r["heap"]["free"]:,} / {r["heap"]["largest"]:,} B'
                                 if r["heap"] else NOT_LOGGED) + f' ({r["label"]})' for r in readings)
             time_cells.append(time)
             heap_cells.append(heap or NOT_MEASURED)
-        yield markdown_row(f"A308 mean / p95 · {label}", *time_cells)
+        yield markdown_row(f"{TRACK_BOARD} mean / p95 · {label}", *time_cells)
         yield markdown_row(f"App heap after the first frame · free / largest · {label}", *heap_cells)
 
 

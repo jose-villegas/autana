@@ -22,6 +22,7 @@ from pinhole_rays import FrontMesh, front_hits, pose_rays
 
 # The landscape panel at half resolution, as the host renderer draws a --quarter 1 frame.
 RENDER_SIZE = (224, 184)
+LANDSCAPE_QUARTER = "1"
 # The camera path's step, as a baked renderer's camera-path visibility samples it.
 EVERY_MS = 500
 # A bake hit this much farther than the source's is the view going past the surface, not the surface moved.
@@ -85,10 +86,17 @@ class SceneSources:
             self.meshes[path] = load_source(job.settings)
         return self.meshes[path]
 
-    def query(self, kept=False, *, drop_alpha=False):
-        """Trace all source meshes, optionally alpha-masked, or the imported source of baked renderers."""
+    def kept_query(self):
+        """Trace the imported source of baked renderers."""
+        return self._query(kept=True, drop_alpha=True)
+
+    def source_query(self, drop_alpha):
+        """Trace all source meshes, optionally alpha-masked."""
+        return self._query(kept=False, drop_alpha=drop_alpha)
+
+    def _query(self, *, kept, drop_alpha):
         jobs = self.scene.renderers
-        drop_alpha = (drop_alpha or kept) and any(job.settings.alpha_keep is not None for job in jobs)
+        drop_alpha = drop_alpha and any(job.settings.alpha_keep is not None for job in jobs)
         kept = kept and any(not job.bake or job.settings.thin for job in jobs)
         key = (kept, drop_alpha)
         if key not in self.queries:
@@ -130,7 +138,7 @@ def baked_scenes():
 def measure_see_through(scene, sources=None, locked=None):
     """See-through pixel counts in camera path order."""
     sources = SceneSources(scene) if sources is None else sources
-    source = sources.query(kept=True)
+    source = sources.kept_query()
     drawn = [drawn_bake(scene, job, locked[job.object.name] if locked is not None else None)
              for job in scene.renderers if job.bake]
     tracer = Tracer(source, merged(drawn))

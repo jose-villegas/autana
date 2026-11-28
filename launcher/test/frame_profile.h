@@ -1,6 +1,7 @@
 /* Plays a clip in real time: each frame advances the clip by the previous frame's wall time.
  * An untimed warm-up frame at dt 0 supplies the first step and is not sampled. */
 #pragma once
+#include <stddef.h>
 #include "math/scalar/units.h"
 #include "testkit/bench.h"
 
@@ -54,6 +55,8 @@ typedef struct {
     int frames;
     int64_t total_us;
     bench_stats_t frame_us;
+    size_t heap_free;
+    size_t heap_largest;
 } frame_profile_t;
 
 /* One played frame: how far along the path it drew, and its wall time. */

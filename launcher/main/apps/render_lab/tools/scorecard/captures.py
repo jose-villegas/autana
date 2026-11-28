@@ -3,11 +3,11 @@ import pathlib
 import re
 import sys
 
-TOOLS = pathlib.Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(TOOLS), str(TOOLS / "perf")]
+TOOLS = pathlib.Path(__file__).resolve().parents[5] / "tools"
+sys.path.insert(0, str(TOOLS))
 
-from capture import read_capture_text
-from frame_profile import first_frame_heaps, judged, profiles
+from perf.capture import read_capture_text
+from perf.frame_profile import first_frame_heaps, judged, profiles
 from perf.perf_targets import parse_perf_ceilings, parse_perf_targets
 
 BOARD = re.compile(r"^BOARD=(\S+)", re.MULTILINE)
