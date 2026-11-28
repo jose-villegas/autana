@@ -210,6 +210,7 @@ fill_flat(uint16_t* depth, uint16_t* color, int count, uint16_t z, uint16_t face
         if (z > depth[i]) {
             depth[i] = z;
             color[i] = face;
+            CURVE_BENCH_COUNT(pixels_filled, 1);
         }
     }
 }
@@ -221,6 +222,7 @@ fill_solid(uint16_t* depth, uint16_t* color, int count, int32_t z, int32_t dz, u
         if (zq > depth[i]) {
             depth[i] = zq;
             color[i] = face;
+            CURVE_BENCH_COUNT(pixels_filled, 1);
         }
         z += dz;
     }
@@ -232,9 +234,11 @@ static inline __attribute__((always_inline)) void
 cover_pixel(uint16_t* depth, uint16_t* color, uint16_t z, uint16_t face, unsigned coverage, uint16_t clear) {
     if (*depth == R3D_DEPTH_EMPTY) {
         *color = rgb565be_mix(clear, face, (uint8_t)coverage);
+        CURVE_BENCH_COUNT(pixels_mixed, 1);
         *depth = z;
     } else if (z > *depth) {
         *color = rgb565be_mix(*color, face, (uint8_t)coverage);
+        CURVE_BENCH_COUNT(pixels_mixed, 1);
     }
 }
 
@@ -299,6 +303,7 @@ flat_rows(const r3d_span_target_t* target, const fill_t* f, int y0, int y1, r3d_
           r3d_span_walk_edge_t* right, bool writing, unsigned coverage) {
     const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch;
     size_t offset = (size_t)(y0 - target->rows.first_row) * pitch;
+    CURVE_BENCH_COUNT(rows, y1 - y0);
     for (int remaining = y1 - y0; remaining > 0; remaining--) {
         row_span_t span;
         if (clip_row(target, f->last_column, offset, left, right, &span)) {
@@ -359,6 +364,7 @@ carried_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
     }
     const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch;
     size_t offset = (size_t)(y0 - target->rows.first_row) * pitch;
+    CURVE_BENCH_COUNT(rows, y1 - y0);
     for (int remaining = y1 - y0; remaining > 0; remaining--) {
         const int y = y1 - remaining;
         row_span_t span;
@@ -608,6 +614,7 @@ small_put(const r3d_span_row_t* row, int x, const fill_t* f, unsigned coverage, 
     } else {
         row->depth[x] = f->flat_z;
         row->color[x] = f->flat_color;
+        CURVE_BENCH_COUNT(pixels_filled, 1);
     }
 }
 
@@ -625,6 +632,7 @@ fill_small_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const
     const r3d_span_vertex_t* p = positive ? b : c;
     const r3d_span_vertex_t* q = positive ? c : b;
     const r3d_span_edge_t e[R3D_SPAN_CORNERS] = {r3d_span_edge(a, p), r3d_span_edge(p, q), r3d_span_edge(q, a)};
+    CURVE_BENCH_COUNT(rows, box.h);
     for (int y = box.y; y < recti_bottom(box); y++) {
         const r3d_span_row_t row = r3d_span_row(target, y);
         for (int x = box.x, end = recti_right(box); x < end; x++) {
@@ -900,7 +908,7 @@ triangle_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r
 
     const int style = select_small(a, b, c, e.centres, face != R3D_SPAN_FACE_NONE, target->small_fill);
     if (style != SMALL_FILL_WALK) {
-        FRAME_LAP("r3d.draw.fill");
+        FRAME_LAP_UNLESS("r3d.draw.fill", R3D_CURVE_FILL_LAP);
         if (style == SMALL_FILL_GRAIN || style == SMALL_FILL_DITHER) {
             fill_small_styled(target, a, b, c, area2 > 0, box, style);
         } else if (coverage <= R3D_SPAN_COVERAGE_FULL) {
@@ -939,7 +947,7 @@ triangle_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r
                       mathi_clamp(r3d_span_first_centre(v1->y), box.y, recti_bottom(box)),
                       recti_bottom(box),
                       (area2 > 0) != odd};
-    FRAME_LAP("r3d.draw.fill");
+    FRAME_LAP_UNLESS("r3d.draw.fill", R3D_CURVE_FILL_LAP);
     walk(target, &f, &w, false, capped, coverage);
 }
 

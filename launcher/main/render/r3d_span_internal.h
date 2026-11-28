@@ -17,6 +17,12 @@
 #include "math/scalar/mathf.h"
 #include "render/r3d_span.h"
 
+#ifndef CURVE_BENCH_COUNT
+#define CURVE_BENCH_COUNT(field, amount) ((void)0)
+#endif
+
+#define R3D_CURVE_FILL_LAP       "r3d.curve.fill"
+
 /* Span colour channels are fixed point with this many fraction bits (8.8). */
 #define R3D_SPAN_COLOR_FRAC_BITS 8
 #define R3D_SPAN_COLOR_SCALE     ((float)(1 << R3D_SPAN_COLOR_FRAC_BITS))

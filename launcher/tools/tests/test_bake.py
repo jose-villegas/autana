@@ -1504,13 +1504,13 @@ class KeptWorkTests(FittedBakeCase):
     def test_a_bake_killed_mid_fit_leaves_every_finished_fit_uploadable(self):
         """A lost heavy lock stops the bake's whole process tree (device.run_to_end): no handler of its own runs."""
         script = textwrap.dedent("""
-            import pathlib, sys, time
+            import json, pathlib, sys, time
             from unittest import mock
             sys.path.insert(0, sys.argv[1])
             from bake import bake, produce
             root, lock_sha, last = pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-            lock = {item.key: {"output": item.output, "key": item.key, "sha256": lock_sha, "run": 1}
-                    for item in bake.bakes([root], {}) if item.kind in ("mesh", "reference")}
+            digests = json.loads(sys.argv[6])
+            lock = {}
 
             def stub(item, cache, lock=None, blender=None, fresh_references=None):
                 if item.output == last:
@@ -1520,13 +1520,18 @@ class KeptWorkTests(FittedBakeCase):
                 path.write_text(item.key, encoding="utf-8")
                 return produce.record(item, path, cache)
 
-            with (mock.patch.object(bake, "read_lock_tables", return_value={"bake": lock, "poses": {}}),
+            with (mock.patch.object(bake, "tool_digest", side_effect=digests.__getitem__),
+                  mock.patch.object(bake, "read_lock_tables", return_value={"bake": lock, "poses": {}}),
                   mock.patch.object(bake, "gpu_name", return_value=None),
                   mock.patch.object(produce, "produce", side_effect=stub)):
+                lock.update({item.key: {"output": item.output, "key": item.key, "sha256": lock_sha, "run": 1}
+                             for item in bake.bakes([root], {}) if item.kind in ("mesh", "reference")})
                 bake.main(["bake", "--kind", "fit", str(root), "--cache", str(root / "cache"), "--out", sys.argv[5]])
             """)
+        # The deadline belongs to the fit interruption, with the fixture's tool hashes already available.
+        digests = json.dumps({stage: bake.tool_digest(stage) for stage in bake.STAGES})
         process = subprocess.Popen([sys.executable, "-c", script, str(TOOLS), str(self.root), LOCKED_SHA256,
-                                    self.outputs[2], str(self.out)],
+                                    self.outputs[2], str(self.out), digests],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 60

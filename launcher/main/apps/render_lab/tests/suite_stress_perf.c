@@ -234,9 +234,18 @@ stress_goal(void) {
 }
 
 static __attribute__((noinline)) void
-report_goals(const stress_goal_t* goal, const int64_t sums[STRESS_PERF_SAMPLED_STAGES], int poses, int stages) {
+report_goals(const stress_goal_t* goal, const int64_t sums[STRESS_PERF_SAMPLED_STAGES], int poses, int stages,
+             int draws) {
     char row[LAB_PERF_ROW_NAME_SIZE];
     const bool own_size = strcmp(goal->size, STRESS_PERF_DEFAULT_SIZE) == 0;
+#if FRAME_LAPS_ENABLED
+    const int lap_length =
+        snprintf(row, sizeof row, "%s%s%s", goal->key, own_size ? "" : "/", own_size ? "" : goal->size);
+    TEST_ASSERT_TRUE(lap_length > 0 && (size_t)lap_length < sizeof row);
+    frame_profile_log_laps(TAG, row, &(frame_profile_t){.frames = poses * draws}, goal->quarter);
+#else
+    (void)draws;
+#endif
     int length = snprintf(row, sizeof row, "%s %s%s%s", goal->key, goal->quarter, own_size ? "" : " ",
                           own_size ? "" : goal->size);
     TEST_ASSERT_TRUE(length > 0 && (size_t)length < sizeof row);
@@ -269,6 +278,9 @@ discard_frame(void* sink, const uint8_t* bytes, size_t count) {
 
 static struct {
     const char* sampled[STRESS_PERF_SAMPLED_STAGES];
+#if FRAME_LAPS_ENABLED
+    frame_laps_core_t lap_window[FRAME_LAPS_CORES];
+#endif
     int64_t sums[STRESS_PERF_SAMPLED_STAGES];
     int64_t stage_us[STRESS_PERF_SAMPLED_STAGES];
 }* samples;
@@ -357,15 +369,20 @@ test_stress_stages(void) {
     const render_settings_t* settings = render_context_settings(render_context_main());
     const int draws =
         params->hold_camera ? settings->settle.hold_frames + RENDER_SETTLE_BANDS : FRAME_PROFILE_REPLAY_DRAWS;
+    frame_laps_core_t* lap_window = NULL;
+#if FRAME_LAPS_ENABLED
+    frame_laps_take_forget();
+    lap_window = samples->lap_window;
+#endif
     for (int i = 0; i < params->perf_poses; i++) {
         render_lab_test_replay_pose(TAG, camera, duration_ms, (int32_t)stress_pose_ms(params, duration_ms, i),
                                     preset->key, quarter->name, samples->sampled, STRESS_PERF_SAMPLED_STAGES,
-                                    samples->stage_us, dt_ms, draws);
+                                    samples->stage_us, dt_ms, draws, lap_window);
         for (int stage = 0; stage < STRESS_PERF_SAMPLED_STAGES; stage++) {
             samples->sums[stage] += samples->stage_us[stage];
         }
     }
-    report_goals(goal, samples->sums, params->perf_poses, stages);
+    report_goals(goal, samples->sums, params->perf_poses, stages, draws);
     release_fixture();
     suite_clear_test_cleanup();
 }

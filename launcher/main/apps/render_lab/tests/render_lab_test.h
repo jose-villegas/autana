@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "lab/test/lab_test.h"
+#include "profile/frame_laps.h"
 #include "render/r3d_stages.h"
 #include "render/view/raster_cull_view.h"
 #include "scene/scene.h"
@@ -35,9 +36,9 @@ void render_lab_test_write_counts(const int64_t sums[RENDER_LAB_TEST_COUNTS], in
 /* Replays a pose with fixed dt_ms per draw (zero holds it): cull counts, then `draws`
  * shaded frames, logged as FRAME_PROFILE_REPLAY under tag. Optional
  * stage_us receives each of the `count` stages' mean microseconds before
- * the window clears. */
+ * the window clears. Optional lap_window is scratch storage to preserve the sampled laps across warm-up. */
 void render_lab_test_replay_pose(const char* tag, entity_t entity, uint32_t duration_ms, int32_t path_ms,
                                  const char* row, const char* quarter, const char* const* stages, int count,
-                                 int64_t* stage_us, uint32_t dt_ms, int draws);
+                                 int64_t* stage_us, uint32_t dt_ms, int draws, frame_laps_core_t* lap_window);
 
 #endif

@@ -125,9 +125,14 @@ clip_near(knot_t* a, knot_t* b, float near) {
 static __attribute__((noinline)) void
 segment(const knot_t* from, const knot_t* to, float radius_scale, const r3d_lens_t* lens,
         const r3d_span_target_t* target, bool covered) {
+    CURVE_BENCH_COUNT(segments_setup, 1);
     knot_t a = *from;
     knot_t b = *to;
-    if (!clip_near(&a, &b, lens->project.near_z)) {
+    FRAME_LAP("r3d.curve.clip");
+    const bool in_front = clip_near(&a, &b, lens->project.near_z);
+    FRAME_LAP("r3d.curve.setup");
+    if (!in_front) {
+        CURVE_BENCH_COUNT(segments_rejected, 1);
         return;
     }
     /* Lens space already points y down the picture, as r3d_pipeline's vertices take it. */
@@ -144,6 +149,7 @@ segment(const knot_t* from, const knot_t* to, float radius_scale, const r3d_lens
     float bh = fmaxf(br, R3D_CURVE_MIN_WIDTH_PX * CURVE_HALF);
     const float coverage = fminf(1.0F, (ar + br) / (ah + bh));
     if ((coverage < 1.0F) != covered) {
+        CURVE_BENCH_COUNT(segments_rejected, 1);
         return;
     }
     float az = fminf(1.0F, lens->depth_near / a.point.z);
@@ -165,18 +171,23 @@ segment(const knot_t* from, const knot_t* to, float radius_scale, const r3d_lens
         {ex + (ux * bh) - (uy * bh), ey + (uy * bh) + (ux * bh), bz},
     };
     if (ribbon_misses_rows(corners, target)) {
+        CURVE_BENCH_COUNT(segments_rejected, 1);
         return;
     }
+    FRAME_LAP("r3d.curve.clip");
     const int count = clip_ribbon(corners, lens);
+    FRAME_LAP("r3d.curve.setup");
     if (count < TRIANGLE_CORNERS) {
+        CURVE_BENCH_COUNT(segments_rejected, 1);
         return;
     }
     const uint16_t color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
-    FRAME_LAP("r3d.curve.fill");
+    FRAME_LAP(R3D_CURVE_FILL_LAP);
     /* A fan from the first corner, three vertices at a time: no array of them on the stack. */
     const r3d_span_vertex_t first = span_vertex(corners[0]);
     r3d_span_vertex_t previous = span_vertex(corners[1]);
     for (int i = 2; i < count; i++) {
+        CURVE_BENCH_COUNT(triangles, 1);
         const r3d_span_vertex_t next = span_vertex(corners[i]);
         if (covered) {
             r3d_span_triangle_cover(target, &first, &previous, &next, color,
@@ -193,6 +204,7 @@ segment(const knot_t* from, const knot_t* to, float radius_scale, const r3d_lens
  * the planes stay off the segment draw's stack. */
 static __attribute__((noinline)) bool
 curve_in_view(const r3d_curve_t* curve, const r3d_lens_t* lens, const r3d_span_target_t* target) {
+    CURVE_BENCH_COUNT(boxes, 1);
     planef_t planes[PLANE_FRUSTUM_COUNT];
     planef_frustum(&lens->m, &lens->project,
                    rectf_from_edges(0.0F, (float)target->rows.first_row - R3D_CURVE_MIN_WIDTH_PX, (float)lens->width,
@@ -263,16 +275,24 @@ r3d_curve_draw(r3d_curve_set_t set, const r3d_lens_t* lens, const r3d_span_targe
                                      sqrtf((y[0] * y[0]) + (y[1] * y[1]) + (y[2] * y[2])));
     for (int i = 0; i < set.curve_count; i++) {
         const r3d_curve_t* curve = &set.curves[i];
-        if (curve->count < 2 || !curve_in_view(curve, lens, target)) {
+        FRAME_LAP("r3d.curve.box");
+        const bool visible = curve->count >= 2 && curve_in_view(curve, lens, target);
+        FRAME_LAP("r3d.curve.setup");
+        if (!visible) {
             continue;
         }
+        FRAME_LAP("r3d.curve.knot");
         knot_t a = knot_at(&set.knots[curve->first], lens);
+        FRAME_LAP("r3d.curve.setup");
         for (int k = 1; k < curve->count; k++) {
+            FRAME_LAP("r3d.curve.knot");
             const knot_t b = knot_at(&set.knots[curve->first + k], lens);
+            FRAME_LAP("r3d.curve.setup");
             if (k + 1 < curve->count && a.point.z >= lens->project.near_z && b.point.z >= lens->project.near_z
                 && hypotf((a.point.x / a.point.z) - (b.point.x / b.point.z),
                           (a.point.y / a.point.z) - (b.point.y / b.point.z))
                        < CURVE_SKIP_PX) {
+                CURVE_BENCH_COUNT(segments_coalesced, 1);
                 continue;
             }
             segment(&a, &b, radius_scale, lens, target, covered);

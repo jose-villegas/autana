@@ -92,7 +92,14 @@ replay_path_seeks_itself(void) {
 void
 render_lab_test_replay_pose(const char* tag, entity_t entity, uint32_t duration_ms, int32_t path_ms, const char* row,
                             const char* quarter, const char* const* stages, int count, int64_t* stage_us,
-                            uint32_t dt_ms, int draws) {
+                            uint32_t dt_ms, int draws, frame_laps_core_t* lap_window) {
+#if FRAME_LAPS_ENABLED
+    if (lap_window != NULL) {
+        memcpy(lap_window, frame_laps_cores, sizeof frame_laps_cores);
+    }
+#else
+    (void)lap_window;
+#endif
     TEST_ASSERT_GREATER_THAN_INT(0, draws);
     suite_add_test_cleanup(release_pose_line);
     if (pose_line == NULL) {
@@ -113,6 +120,11 @@ render_lab_test_replay_pose(const char* tag, entity_t entity, uint32_t duration_
     raster_cull_frame(cull, &out->frame);
     render_lab_test_show_view(RENDER_DEBUG_VIEW_SHADED);
     (void)lab_test_frame_dt(0, false, NULL);
+#if FRAME_LAPS_ENABLED
+    if (lap_window != NULL) {
+        memcpy(frame_laps_cores, lap_window, sizeof frame_laps_cores);
+    }
+#endif
     frame_cost_take_clear(); /* forget whatever ran before */
     for (int i = 0; i < draws; i++) {
         (void)lab_test_frame_dt(dt_ms, false, NULL);

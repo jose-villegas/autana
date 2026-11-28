@@ -32,7 +32,6 @@ sys.path.insert(0, str(HERE.parents[5] / "launcher/tools"))
 sys.path.insert(0, str(HERE.parents[5] / "launcher/tools/device"))
 import gfx_color  # noqa: E402
 
-from build.c_header import read_define  # noqa: E402
 from build.find_cc import host_cc  # noqa: E402
 from geometry.vectors import qrot  # noqa: E402
 from r3d.framegen.warp import R3D_DEPTH_EMPTY, read_dump  # noqa: E402
@@ -56,11 +55,11 @@ STATIC_VERTICES = sum(line.startswith("v ") for line in STATIC_COPY.read_text().
 
 def preset_copies():
     """Each preset's copy count by its key, in the order STRESS_PRESETS lists them."""
-    constants = dict(re.findall(r"^#define\s+(\w+)\s+(\d+)$", PRESETS.read_text(), re.MULTILINE))
-    keys = re.findall(r'^\s*X\((\w+), "([^"]+)"', PRESETS.read_text(), re.MULTILINE)
-    rows = dict(re.findall(r'^\s*\[STRESS_(\w+)\] = \{\w+, \d+, (\w+),', TABLE.read_text(), re.MULTILINE))
-    return {key: int(rows[name]) if rows[name].isdigit() else read_define(PRESETS, rows[name])
-            for name, key in keys}
+    header, table = PRESETS.read_text(), TABLE.read_text()
+    constants = dict(re.findall(r"^#define\s+(\w+)\s+(\d+)$", header + "\n" + table, re.MULTILINE))
+    keys = re.findall(r'^\s*X\((\w+), "([^"]+)"', header, re.MULTILINE)
+    rows = dict(re.findall(r'^\s*\[STRESS_(\w+)\] = \{\w+,\s*\w+,\s*(\w+),', table, re.MULTILINE))
+    return {key: int(constants.get(rows[name], rows[name])) for name, key in keys}
 
 
 BUTTERFLY_CLUSTERS_DRAWN = {"butterflies": 86, "few-butterflies": 12}
@@ -219,13 +218,19 @@ class StressCorners(unittest.TestCase):
         self.assertNotEqual(rows[3, "slot_00_wing_l"], later_rows[3, "slot_00_wing_l"])
 
     def test_every_preset_is_held_here(self):
-        self.assertEqual({"open", "stack", "tiny-copies", "big-tris", "per-frame", "two-sided", "noisy-tiny", "mix",
+        curves = {"curves", "curve-cables", "curve-hairs", "curve-far", "curve-instances", "curve-depth-fit",
+                  "curve-offscreen"}
+        self.assertEqual(curves | {"open", "stack", "tiny-copies", "big-tris", "per-frame", "two-sided", "noisy-tiny", "mix",
                           "static-copies", "uniform-mid", "uniform-full", "card", "culled", "near",
                           "few-copies", "carved-near", "carved-far", "textured", "textured-far", "record", "foliage-near",
                           "foliage-near-opaque", "foliage-far", "foliage-far-opaque", "skinned-sh-blobs",
                           "skinned-feet-blobs", "skinned-silhouette-blobs", "skinned-silhouette-warped", "skinned-blob-warped", "contact-blobs",
                           "butterflies", "few-butterflies", "cull-setup", "baked-tree", "small-grain", "small-dither",
                           "small-off", "stack-skip", "settle", "carved-blend"}, set(preset_copies()))
+        for key in sorted(curves):
+            with self.subTest(preset=key):
+                before, after = self.frames(key)
+                self.assertTrue(before == after, "a held camera must repeat the curve picture")
 
     def test_the_baked_ring_is_culled_through_its_tree(self):
         """The ring alone, one mesh and no copy, culled through its tree at every pose of the turn."""

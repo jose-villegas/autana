@@ -52,6 +52,29 @@ and status lines are development builds' alone.
 enters; repeat it for more settings. `--live-tune NAME=VALUE` applies it after
 entry, so the frame hook changes the next frame without reloading the scene.
 
+### Curve draw profile
+
+The host benchmark replays the preset's first full draw at its held camera.
+It keeps the raster's fitted lens, mesh colour and depth, both slice ranges,
+and the opaque and covered passes. Each replay restores the mesh buffers.
+
+```sh
+tool=launcher/main/apps/render_lab/tools
+out=$tool/results/render/curve-profile
+AUTANA_CURVE_BENCH=profile sh "$tool/render_lab_render_host.sh" --build-only
+AUTANA_CURVE_FRAMES=6000 perf record --user-callchains -e cpu-clock:u -F 997 --call-graph fp -o "$out/perf.data" -- \
+    "$out/render_lab_render" --scene stress-curve-cables --quarter 0 --no-hud --frames 1 -o "$out/frame.bmp"
+perf report -i "$out/perf.data" --stdio --no-children
+```
+
+Use quarter 1 for landscape. The other presets are `stress-curve-hairs` and
+`stress-curve-far`. Build with `AUTANA_CURVE_BENCH=counts` and run from
+`results/render/curve-counts` with `AUTANA_CURVE_FRAMES=1` for counts per slice.
+
+A setup is an attempted ribbon segment. A coalesced step is a knot skipped
+before setup. A rejection is a setup that submits no triangle. Filled pixels
+are opaque writes that pass depth. Mixed pixels are successful coverage writes.
+
 ### Menu
 
 The BOOT menu has a SCENE dropdown of scene families (`family` in
