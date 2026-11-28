@@ -32,10 +32,15 @@
 typedef struct r3d_lens r3d_lens_t; /* r3d_pipeline.h */
 
 /* The thousandths of `lod.coverage_permille`: 1000 is the picture's whole height. */
-#define R3D_LOD_PERMILLE            1000
+#define R3D_LOD_PERMILLE                   1000
 
 /* An instance's level state, R3D_LOD_STATE_SETS sets of bits: its coarse
  * bits, then the blend's arrived and blending bits (r3d_lod_pick()). */
+#define R3D_LOD_CURVE_WORDS(curves, knots) BITS32_WORDS((curves) + (knots))
+
+bool r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
+                         uint32_t* curve_state);
+
 #define R3D_LOD_STATE_SETS          3
 #define R3D_LOD_STATE_WORDS(groups) (R3D_LOD_STATE_SETS * BITS32_WORDS(groups))
 

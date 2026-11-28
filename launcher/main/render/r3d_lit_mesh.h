@@ -112,6 +112,7 @@ typedef struct {
 
     /* Its LCRV sibling's rows, their knots after them in the entry (r3d_lit_mesh_curves()); none: 0, NULL. */
     const r3d_curve_t* curves;
+    const uint16_t* curve_errors;
 } r3d_lit_mesh_t;
 
 /* Where a vertex lands on the coarse level: triangle `triangle`'s corners

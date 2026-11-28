@@ -587,3 +587,13 @@ r3d_lod_steer_coverage(float tolerance_px, float floor_px, int permille) {
     const float risen = (float)permille * (tolerance_px / floor_px);
     return risen < (float)INT32_MAX ? (int)risen : INT32_MAX;
 }
+
+bool
+r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
+                    uint32_t* curve_state) {
+    (void)mesh;
+    (void)lens;
+    (void)lod;
+    (void)curve_state;
+    return false;
+}

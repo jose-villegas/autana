@@ -11,7 +11,8 @@
 #include "core/memory.h"
 #include "image/pixel/rgb565.h"
 #include "r3d_quad_mesh.h"
-#include "render/curve/r3d_curve.h"
+#include "render/curve/r3d_curve_lod.h"
+#include "render/lod/r3d_lod.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/raster.h"
@@ -587,6 +588,65 @@ count_curves(scene_t* s, curve_bench_counts_t counts[CURVE_BENCH_SCOPES]) {
 }
 
 static void
+test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve(void) {
+    enum { CURVES = 2, KNOTS = 5, BEND = 8, FAR_SHIFT = 1800 };
+
+    scene_t* s = scene_open();
+    part_t* p = &s->curve[0];
+    const r3d_curve_t rows[CURVES] = {
+        {.count = 3,
+         .lo = {-LINE_HALF - THICK, -THICK, LINE_Z - THICK},
+         .hi = {LINE_HALF + THICK, BEND + THICK, LINE_Z + THICK}},
+        {.first = 3, .count = 2, .lo = {-THIN, -THIN, LINE_Z - THIN}, .hi = {2 * THIN, THIN, LINE_Z + THIN}}};
+    const r3d_curve_knot_t knots[KNOTS] = {{-LINE_HALF, 0, LINE_Z, THICK, RED},
+                                           {0, BEND, LINE_Z, THICK, RED},
+                                           {LINE_HALF, 0, LINE_Z, THICK, RED},
+                                           {0, 0, LINE_Z, THIN, FADED},
+                                           {THIN, 0, LINE_Z, THIN, FADED}};
+    p->curves = malloc(sizeof rows + sizeof knots);
+    TEST_ASSERT_NOT_NULL(p->curves);
+    memcpy(p->curves, rows, sizeof rows);
+    memcpy(p->curves + CURVES, knots, sizeof knots);
+    const uint16_t errors[KNOTS] = {R3D_CURVE_ERROR_KEEP, BEND, R3D_CURVE_ERROR_KEEP, R3D_CURVE_ERROR_KEEP,
+                                    R3D_CURVE_ERROR_KEEP};
+    p->quad.mesh.curves = p->curves;
+    p->quad.mesh.curve_count = CURVES;
+    p->quad.mesh.curve_errors = errors;
+    uint32_t state[R3D_LOD_CURVE_WORDS(CURVES, KNOTS)] = {0};
+    place(s, 0, p, &s->model[0]);
+    s->instance[0].lod_coarse = state;
+    scene_raster(s, 1, false);
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.lod.tolerance_px = 1.0F;
+    settings.lod.hysteresis_px = 0.0F;
+    s->raster.settings = &settings;
+    s->raster.picks_levels = true;
+
+    curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
+    count_curves(s, counts);
+    TEST_ASSERT_EQUAL_UINT(2, counts[CURVE_BENCH_FRAME].segments_setup);
+    const int near_pixels = count_of(raster_color(&s->raster), RED);
+
+    s->model[0].m[2][3] = FAR_SHIFT;
+    memset(counts, 0, sizeof counts);
+    count_curves(s, counts);
+    TEST_ASSERT_TRUE(bits32_get(state, 1));
+    TEST_ASSERT_TRUE(bits32_get(state, CURVES + 1));
+    TEST_ASSERT_EQUAL_UINT(1, counts[CURVE_BENCH_FRAME].segments_setup);
+    TEST_ASSERT_GREATER_THAN_INT(0, counts[CURVE_BENCH_TOP].pixels_mixed + counts[CURVE_BENCH_BOTTOM].pixels_mixed);
+    TEST_ASSERT_LESS_THAN_INT(near_pixels,
+                              counts[CURVE_BENCH_TOP].pixels_mixed + counts[CURVE_BENCH_BOTTOM].pixels_mixed);
+
+    s->raster.picks_levels = false;
+    s->raster.finest_levels = true;
+    s->model[0].m[2][3] = 0;
+    memset(counts, 0, sizeof counts);
+    count_curves(s, counts);
+    TEST_ASSERT_EQUAL_UINT(2, counts[CURVE_BENCH_FRAME].segments_setup);
+    TEST_ASSERT_EQUAL_INT(near_pixels, count_of(raster_color(&s->raster), RED));
+}
+
+static void
 test_curve_boxes_are_tested_once_even_without_depth_fit(void) {
     scene_t* s = line_over_wall(THICK, RED);
     scene_raster(s, 2, false);
@@ -700,6 +760,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_with_the_depth_fit_off_a_nearer_curve_leaves_the_unfitted_scale);
     RUN_TEST(test_with_the_view_s_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit);
 #ifdef R3D_CURVE_BENCH_COUNTS
+    RUN_TEST(test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve);
     RUN_TEST(test_curve_boxes_are_tested_once_even_without_depth_fit);
     RUN_TEST(test_curve_segment_setup_runs_once_across_slices_and_coverage);
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);

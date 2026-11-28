@@ -4,7 +4,9 @@
 #include <string.h>
 
 #include "image/pixel/rgb565.h"
-#include "render/curve/r3d_curve.h"
+#include "math/scalar/rng.h"
+#include "render/curve/r3d_curve_lod.h"
+#include "render/lod/r3d_lod.h"
 #include "render/r3d_pipeline.h"
 #include "render_view_fixture.h"
 #include "suites.h"
@@ -404,6 +406,106 @@ test_curve_slices_match_the_whole_picture(void) {
     free(expected);
 }
 
+static void
+test_knot_errors_preserve_endpoints_and_clamp_a_child(void) {
+    enum { KNOTS = 4, STEP = 10, BEND = 10, CHILD_BEND = 9 };
+
+    const r3d_curve_t curve = {.count = KNOTS};
+    r3d_curve_knot_t knots[KNOTS] = {{0}, {.x = STEP, .y = BEND}, {.x = 2 * STEP, .y = -CHILD_BEND}, {.x = 3 * STEP}};
+    const r3d_curve_set_t set = {&curve, knots, 1};
+    uint16_t errors[KNOTS] = {0};
+    uint16_t repeat[KNOTS] = {0};
+    r3d_curve_knot_errors(set, errors);
+    r3d_curve_knot_errors(set, repeat);
+    TEST_ASSERT_EQUAL_UINT16(R3D_CURVE_ERROR_KEEP, errors[0]);
+    TEST_ASSERT_EQUAL_UINT16(R3D_CURVE_ERROR_KEEP, errors[KNOTS - 1]);
+    TEST_ASSERT_EQUAL_UINT16(BEND, errors[1]);
+    TEST_ASSERT_EQUAL_UINT16(errors[1], errors[2]);
+    TEST_ASSERT_EQUAL_MEMORY(errors, repeat, sizeof errors);
+    for (int i = 0; i < KNOTS; i++) {
+        knots[i].y = 0;
+        knots[i].radius = (uint16_t)(i * STEP);
+    }
+    r3d_curve_knot_errors(set, errors);
+    TEST_ASSERT_EQUAL_UINT16(0, errors[1]);
+    TEST_ASSERT_EQUAL_UINT16(0, errors[2]);
+    knots[1].radius += BEND;
+    r3d_curve_knot_errors(set, errors);
+    TEST_ASSERT_EQUAL_UINT16(BEND, errors[1]);
+}
+
+static void
+test_knot_errors_keep_every_split_ancestor_on_random_radius_runs(void) {
+    enum { KNOTS = 19, SEEDS = 32, MAX_RADIUS = 64 };
+
+    const r3d_curve_t curve = {.count = KNOTS};
+    for (unsigned seed = 1; seed <= SEEDS; seed++) {
+        r3d_curve_knot_t knots[KNOTS] = {0};
+        uint16_t errors[KNOTS] = {0};
+        uint16_t repeated[KNOTS] = {0};
+        rng_t random;
+        rng_seed(&random, seed);
+        for (int k = 0; k < KNOTS; k++) {
+            knots[k].x = (int16_t)k;
+            knots[k].radius = (uint16_t)rng_below(&random, MAX_RADIUS);
+        }
+        const r3d_curve_set_t set = {&curve, knots, 1};
+        r3d_curve_knot_errors(set, errors);
+        r3d_curve_knot_errors(set, repeated);
+        TEST_ASSERT_EQUAL_MEMORY(errors, repeated, sizeof errors);
+        for (int threshold = 1; threshold <= MAX_RADIUS; threshold++) {
+            int first = 0;
+            for (int last = 1; last < KNOTS; last++) {
+                if (errors[last] < threshold) {
+                    continue;
+                }
+                for (int k = first + 1; k < last; k++) {
+                    const int span = last - first;
+                    const int chord = knots[first].radius * (last - k) + knots[last].radius * (k - first);
+                    TEST_ASSERT_LESS_THAN_INT(threshold * span, abs(knots[k].radius * span - chord));
+                }
+                first = last;
+            }
+            TEST_ASSERT_EQUAL_INT(KNOTS - 1, first);
+        }
+    }
+}
+
+static void
+test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent(void) {
+    enum { CURVES = 2, KNOTS = 5, EXTENT = 10, INNER_ERROR = 10, SMALL_CURVE = 1, INNER_BIT = CURVES + 1 };
+
+    const r3d_curve_t curves[CURVES] = {{.count = 3, .lo = {-EXTENT, 0, 0}, .hi = {EXTENT, 0, 0}},
+                                        {.first = 3, .count = 2, .lo = {-EXTENT / 2, 0, 0}, .hi = {EXTENT / 2, 0, 0}}};
+    const uint16_t errors[KNOTS] = {R3D_CURVE_ERROR_KEEP, INNER_ERROR, R3D_CURVE_ERROR_KEEP, R3D_CURVE_ERROR_KEEP,
+                                    R3D_CURVE_ERROR_KEEP};
+    const r3d_lit_mesh_t mesh = {.curves = curves, .curve_count = CURVES, .curve_errors = errors};
+    r3d_lens_t camera = lens();
+    camera.m = mat4f_identity();
+    camera.focal_x = camera.focal_y = 1.0F;
+    const render_lod_settings_t lod = {.tolerance_px = 1.0F, .hysteresis_px = 0.2F};
+    uint32_t near[R3D_LOD_CURVE_WORDS(CURVES, KNOTS)] = {0};
+    uint32_t far[R3D_LOD_CURVE_WORDS(CURVES, KNOTS)] = {0};
+    camera.m.m[2][3] = 5.0F;
+    r3d_lod_pick_curves(&mesh, &camera, &lod, near);
+    TEST_ASSERT_EQUAL_UINT(0, near[0]);
+    camera.m.m[2][3] = 30.0F;
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
+    TEST_ASSERT_TRUE(bits32_get(far, SMALL_CURVE));
+    TEST_ASSERT_TRUE(bits32_get(far, INNER_BIT));
+    TEST_ASSERT_FALSE(bits32_get(far, CURVES));
+    camera.m.m[2][3] = 15.0F;
+    r3d_lod_pick_curves(&mesh, &camera, &lod, near);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
+    TEST_ASSERT_FALSE(bits32_get(near, SMALL_CURVE));
+    TEST_ASSERT_TRUE(bits32_get(far, SMALL_CURVE));
+    camera.m.m[2][3] = 20.0F;
+    r3d_lod_pick_curves(&mesh, &camera, &lod, near);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
+    TEST_ASSERT_FALSE(bits32_get(near, INNER_BIT));
+    TEST_ASSERT_TRUE(bits32_get(far, INNER_BIT));
+}
+
 #undef RUN_TEST
 #define RUN_TEST(test)                                                                                                 \
     do {                                                                                                               \
@@ -413,6 +515,9 @@ test_curve_slices_match_the_whole_picture(void) {
 
 static void
 run_r3d_curve_suite(void) {
+    RUN_TEST(test_knot_errors_preserve_endpoints_and_clamp_a_child);
+    RUN_TEST(test_knot_errors_keep_every_split_ancestor_on_random_radius_runs);
+    RUN_TEST(test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent);
     RUN_TEST(test_curve_subpixel_fade);
     RUN_TEST(test_curve_wide_segment);
     RUN_TEST(test_curve_occlusion);
