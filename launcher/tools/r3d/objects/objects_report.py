@@ -255,10 +255,11 @@ def carved_shapes(src, entries, copies):
     triangles and its baked finest level placed by its first copy, both in source units; and the rest's finest
     triangle count."""
     from r3d import mesh_bundle
-    from r3d.lit_mesh import finest_count, finest_triangles, read_bundle_mesh
+    from r3d.lit_mesh import finest_triangles, read_bundle_mesh
     from r3d.obj import alpha_tested
     from r3d.geometry import compact
     from r3d.objects.allocate import Piece, piece_error
+    from r3d.objects.budget import bundle_count
     from r3d.objects.detail import surface_error
 
     tested = alpha_tested(src.textures)
@@ -282,7 +283,8 @@ def carved_shapes(src, entries, copies):
                            source_positions=source_positions, source_triangles=source,
                            baked_positions=points[0], baked_triangles=triangles))
     shapes.sort(key=lambda s: s['drawn'], reverse=True)
-    return shapes, finest_count(read_bundle_mesh(entries, mesh_bundle.rest_name(entries, copies)))
+    rests = mesh_bundle.rest_parts(entries, copies, allow_empty=True)
+    return shapes, bundle_count(entries, rests[:1])
 
 
 def write_carved_sheet(path, shapes):

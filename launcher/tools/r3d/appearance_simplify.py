@@ -40,7 +40,7 @@ from r3d.geometry import closest_point_on_triangles, triangle_areas  # noqa: E40
 from r3d.fit.copies import hidden_materials, check_hidden_copies, hidden_copy_pixels, joined, placed_copies  # noqa: E402
 from r3d.fit import gbuffer  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes  # noqa: E402
-from r3d.lit_mesh import finest_triangles, read_bundle_mesh, turned  # noqa: E402
+from r3d.lit_mesh import finest_triangles, read_rest_mesh, turned  # noqa: E402
 from r3d.cost_model import load as load_cost  # noqa: E402
 from r3d.poses import camera_basis, read_poses  # noqa: E402
 from r3d.repair import _border_edges  # noqa: E402
@@ -144,7 +144,7 @@ def start_mesh(path):
     """The FitMesh of a generated mesh: a smooth one welded back to one
     vertex per position and colour, a flat one to one per position."""
     entries, rows = mesh_bundle.decode(pathlib.Path(path).read_bytes())
-    mesh = read_bundle_mesh(entries, mesh_bundle.rest_name(entries, rows))
+    mesh = read_rest_mesh(entries, rows)
     q, rgb, tris, double, face = finest_triangles(mesh)
     flat = rgb is None
     points, vertex_point = np.unique(q, axis=0, return_inverse=True)

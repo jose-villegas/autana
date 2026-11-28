@@ -785,11 +785,15 @@ unknown key is an error.
 | `python launcher/tools/r3d/mesh_import.py SCENE` | Each renderer's mesh: a `bake = true` renderer traced with the scene's lights, camera visibility and tone map; an albedo renderer its import's shared mesh. |
 | `python launcher/tools/r3d/mesh_import.py PATH --mesh NAME` | That one mesh only. |
 | `python launcher/tools/r3d/build_pack.py -o DIR` | One [pack](../../assets/Building-Packs.md#packs) per root from the `.bundle` entries it names, baking each scene's [entry](../../assets/formats/SCNE.md) on the way. |
-| `python launcher/tools/r3d/rebake.py MESH.bundle` | The bundle's rest clusters and cluster tree in place, retaining copies; rerun `build_pack.py` to pack it. |
+| `python launcher/tools/r3d/rebake.py MESH.bundle` | The bundle's rest clusters and trees in place, retaining copies and applying the same index limits as import. |
 
 A cached `<name>.bundle` holds LMSH entries, their LCOL/LLOD siblings and a
 copies manifest. `build_pack.py` expands it into the [asset pack](../../assets/README.md).
 LMSH carries no normals: shading is already baked.
+
+At an LMSH index limit, import, fit and levels rebuild the rest in consecutive
+ranges of whole clusters. Counts and fitting cover every part. The pack places
+extra parts at the renderer's origin with its transform and their baked colours.
 
 ### Frames
 

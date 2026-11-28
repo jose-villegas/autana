@@ -43,7 +43,7 @@ from r3d.light import (  # noqa: E402
 )
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
-from r3d.lit_mesh import POSITION_SCALE, WELD_PER_TICK, bundle_entries, panel_colour, build_lit_mesh  # noqa: E402
+from r3d.lit_mesh import POSITION_SCALE, WELD_PER_TICK, bundle_entries, panel_colour, build_lit_mesh, rest_bundle_entries  # noqa: E402
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, camera_path_poses, with_triangles
 from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups
@@ -390,14 +390,14 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
     if renderer.face_samples and len(geometry.tris):
         with recorder.step("face colours", len(geometry.tris)):
             face_rgb = flat_colours(job, scene, geometry, renderer.face_samples)
+    entries = []
     mesh = SimpleNamespace(pos=geometry.positions, tris=geometry.tris, clusters=[], nodes=[])
     if len(geometry.tris):
-        mesh = build_lit_mesh(geometry.positions, None if renderer.face_samples else geometry.rgb,
-                              geometry.tris, geometry.tri_double, face_rgb=face_rgb, recorder=recorder, mesh_builder=bake_lit_mesh,
-                              meshlet_triangles=job.settings.meshlet_triangles,
-                              lod=job.settings.lod and getattr(renderer, "fit", None) is None,
-                              **geometry.scale)
-    entries = bundle_entries(name, mesh, morph_blob if job.settings.morph else None) if len(mesh.tris) else []
+        entries, mesh = rest_bundle_entries(
+            name, geometry.positions, None if renderer.face_samples else geometry.rgb, geometry.tris,
+            geometry.tri_double, face_rgb=face_rgb, recorder=recorder, mesh_builder=bake_lit_mesh,
+            meshlet_triangles=job.settings.meshlet_triangles, morph=morph_blob if job.settings.morph else None,
+            lod=job.settings.lod and getattr(renderer, "fit", None) is None, **geometry.scale)
     copies = []
     for shape in getattr(geometry, "shapes", None) or ():
         products, placed = write_shape(job, scene, out_dir, name, geometry, shape, recorder)

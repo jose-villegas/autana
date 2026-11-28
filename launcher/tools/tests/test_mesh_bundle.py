@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import numpy as np
 from r3d.fit import stage
-from r3d import build_pack, lcol_asset, lod_asset, mesh_bundle, mesh_import, mesh_asset, scene_asset, rebake
+from r3d import build_pack, lit_mesh, lcol_asset, lod_asset, mesh_bundle, mesh_import, mesh_asset, morph_asset, scene_asset, rebake
 from r3d.batch import copy_batches
 from build.name_hash import name_hash
 from asset.asset_pack import NAME_BYTES, PackError, build_pack as encode_pack, parse_pack
@@ -195,6 +195,151 @@ class MeshBundleTests(unittest.TestCase):
             named = mesh_bundle.decode(bundle_fixture(directory, name="a_fitted_variant_name")[0])[1]
         self.assertEqual([row['mesh'] for row in named], [row['mesh'] for row in baked])
 
+    def test_start_splits_rest_without_adding_copies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            _, _, geometry, job, scene = bundle_fixture(root, shapes=0)
+            positions, rgb, tris, double = rest_geometry()
+            geometry.positions, geometry.rgb, geometry.tris, geometry.tri_double = positions, rgb, tris, double
+            geometry.tri_mat = np.zeros(len(tris), dtype=int)
+            path = root / (job.asset_name + mesh_bundle.SUFFIX)
+            expected = mesh_bundle.encode(bundle_entries(job.asset_name, lit_mesh.bake_lit_mesh(
+                positions, rgb, tris, double)), [])
+            with mock.patch.object(lit_mesh, "MAX_VERTICES", len(positions)):
+                mesh_import.write_baked(job, scene, root, job.asset_name, geometry)
+            self.assertEqual(path.read_bytes(), expected)
+            with mock.patch.object(lit_mesh, "MAX_VERTICES", len(positions) // 2):
+                mesh_import.write_baked(job, scene, root, job.asset_name, geometry)
+            self.assert_split_rest(path.read_bytes(), job.asset_name)
+            split = read_lit_mesh(path)
+            self.assertEqual(canonical(split.pos, split.tris), canonical(np.rint(positions * split.position_scale), tris))
+
+    def assert_split_rest(self, data, name):
+        from r3d.objects.budget import bundle_count
+        entries, copies = mesh_bundle.decode(data)
+        parts = mesh_bundle.rest_parts(entries, copies)
+        self.assertEqual((parts[0], len(parts)), (name, 2))
+        for part in parts:
+            mesh = read_bundle_mesh(entries, part)
+            self.assertEqual(len(mesh.pos), len(rest_geometry(second_only=True)[0]))
+            self.assertEqual(len(mesh.tris), len(rest_geometry(second_only=True)[2]))
+        self.assertEqual(bundle_count(entries, [name]), 2)
+        self.assertEqual(lit_mesh.finest_count(lit_mesh.read_rest_mesh(entries, copies)), 2)
+
+    def test_fit_writer_splits_rest_repeatably(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            geometry = rest_geometry()
+            path = root / ("rest" + mesh_bundle.SUFFIX)
+            expected = mesh_bundle.encode(bundle_entries("rest", lit_mesh.bake_lit_mesh(*geometry)), [])
+            with mock.patch.object(lit_mesh, "MAX_TRIANGLES", len(geometry[2])):
+                lit_mesh.write_lit_mesh(root, "rest", *geometry)
+            self.assertEqual(path.read_bytes(), expected)
+            with mock.patch.object(lit_mesh, "MAX_TRIANGLES", len(geometry[2]) // 2):
+                lit_mesh.write_lit_mesh(root, "rest", *geometry)
+                first = path.read_bytes()
+                lit_mesh.write_lit_mesh(root, "rest", *geometry)
+            self.assertEqual(path.read_bytes(), first)
+            self.assert_split_rest(first, "rest")
+
+    def test_levels_writer_splits_rest_at_the_index_limit(self):
+        from r3d.lod.levels_stage import levels
+        p, rgb, tris, double = rest_geometry()
+        name = "rest"
+        data = mesh_bundle.encode(bundle_entries(name, lit_mesh.bake_lit_mesh(p, rgb, tris, double)), [])
+        with mock.patch.object(lit_mesh, "MAX_VERTICES", len(p)):
+            self.assertEqual(levels(data, name, True, MESHLET_TRIANGLES), data)
+        with mock.patch.object(lit_mesh, "MAX_VERTICES", len(p) // 2):
+            result = levels(data, name, True, MESHLET_TRIANGLES)
+        self.assert_split_rest(result, name)
+
+        from r3d.lod.bake_levels import bake_lit_mesh
+        from r3d.lod.morph import morph_blob
+        from test_r3d_lod_bake import wavy_grid
+
+        p, rgb, tris, _ = wavy_grid(12)
+        positions = np.concatenate([p, p + [80, 0, 0]])
+        colours = np.tile(rgb, (2, 1))
+        faces = np.concatenate([tris, tris + len(p)])
+        sides = np.repeat([0, 1], len(tris))
+        plain = lit_mesh.bake_lit_mesh(positions, colours, faces, sides)
+        baked = bake_lit_mesh(positions, colours, faces, sides)
+        data = mesh_bundle.encode(bundle_entries(name, baked, morph_blob), [])
+        with mock.patch.object(lit_mesh, "MAX_VERTICES", len(baked.pos)):
+            self.assertEqual(levels(data, name, True, MESHLET_TRIANGLES), data)
+        limit = len(plain.pos) - 1
+        with mock.patch.object(lit_mesh, "MAX_VERTICES", limit):
+            entries, copies = mesh_bundle.decode(levels(data, name, True, MESHLET_TRIANGLES))
+        parts = mesh_bundle.rest_parts(entries, copies)
+        self.assertEqual(len(parts), 2)
+        for part in parts:
+            mesh = read_bundle_mesh(entries, part)
+            self.assertLessEqual(len(mesh.pos), limit)
+            self.assertIsNotNone(mesh.lod)
+            self.assertIn(morph_asset.name_for_mesh(part), {key for key, _, _ in entries})
+        joined = lit_mesh.read_rest_mesh(entries, copies)
+        self.assertEqual(lit_mesh.finest_count(joined), len(faces))
+
+        limit = len(plain.pos) // 3
+        with mock.patch.object(lit_mesh, "MAX_VERTICES", limit):
+            entries, copies = mesh_bundle.decode(levels(data, name, True, MESHLET_TRIANGLES))
+        parts = mesh_bundle.rest_parts(entries, copies)
+        self.assertGreater(len(parts), 2)
+        self.assertTrue(all(len(read_bundle_mesh(entries, part).pos) <= limit for part in parts))
+        self.assertEqual(lit_mesh.finest_count(lit_mesh.read_rest_mesh(entries, copies)), len(faces))
+
+    def test_rest_parts_exclude_copy_prototypes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data, _, _, job, _ = bundle_fixture(folder)
+        entries, copies = mesh_bundle.decode(data)
+        part = mesh_bundle.part_name(job.asset_name, 1)
+        entries.extend(bundle_entries(part, lit_mesh.bake_lit_mesh(*rest_geometry(second_only=True))))
+        self.assertEqual(mesh_bundle.rest_parts(entries, copies), [job.asset_name, part])
+        long_name = "x" * (NAME_BYTES - len(lcol_asset.NAME_SUFFIX))
+        renamed = mesh_bundle.rename_rest(entries, copies, long_name)
+        self.assertEqual(mesh_bundle.rest_parts(renamed, copies), [long_name, mesh_bundle.part_name(long_name, 1)])
+        mesh_bundle.decode(mesh_bundle.encode(renamed, copies))
+
+    def test_fit_and_levels_recolour_every_part(self):
+        from r3d.appearance_simplify import start_mesh, write_mesh
+        from r3d.lod.levels_stage import levels
+
+        def recolour(args):
+            incoming = pathlib.Path(args[args.index("--start") + 1])
+            output = pathlib.Path(args[args.index("--out") + 1])
+            mesh = start_mesh(incoming)
+            self.assertEqual(len(mesh.tris), 2)
+            mesh.rgb[:] = 1
+            write_mesh(output, incoming.stem, mesh)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            _, _, geometry, job, scene = fixture = bundle_fixture(root)
+            geometry.positions, geometry.rgb, geometry.tris, geometry.tri_double = rest_geometry()
+            geometry.tri_mat = np.zeros(len(geometry.tris), dtype=int)
+            limit = len(geometry.positions) // 2
+            start_name = "fitted_variant"
+            with mock.patch.object(lit_mesh, "MAX_VERTICES", limit):
+                mesh_import.write_baked(job, scene, root, start_name, geometry)
+                data = (root / (start_name + mesh_bundle.SUFFIX)).read_bytes()
+                entries, copies = mesh_bundle.decode(data)
+                fixture = (data, *fixture[1:])
+                with mock.patch.object(stage.allocate, "check", wraps=stage.allocate.check) as check:
+                    start, job, target = run_fit(folder, recolour, fixture=fixture)
+                rest = len(geometry.tris)
+                stored = rest + len({row["mesh"] for row in copies})
+                check.assert_called_once_with(rest + len(copies), stored, None, None)
+                final = levels(target.read_bytes(), job.asset_name, True, MESHLET_TRIANGLES, start=start)
+            for result in (target.read_bytes(), final):
+                self.assert_split_rest(result, job.asset_name)
+                actual, placed = mesh_bundle.decode(result)
+                self.assertEqual(placed, copies)
+                self.assertEqual([row for row in actual if row[0] not in mesh_bundle.rest_asset_names(
+                    actual, mesh_bundle.rest_parts(actual, placed))],
+                    [row for row in entries if row[0] not in mesh_bundle.rest_asset_names(
+                        entries, mesh_bundle.rest_parts(entries, copies))])
+                self.assertTrue(np.all(lit_mesh.read_rest_mesh(actual, copies).rgb == 255))
+
     def test_repeated_bakes_are_byte_identical(self):
         with tempfile.TemporaryDirectory() as directory:
             first = bundle_fixture(directory)[0]
@@ -245,12 +390,13 @@ class MeshBundleTests(unittest.TestCase):
 
     def test_a_fitted_renderer_s_start_bakes_its_rest_without_levels_and_its_copies_with_them(self):
         baked = []
-        real = mesh_import.build_lit_mesh
+        real = lit_mesh.build_lit_mesh
 
         def recording(*args, **options):
             baked.append(options["lod"])
             return real(*args, **options)
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(mesh_import, "build_lit_mesh", recording):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(mesh_import, "build_lit_mesh", recording), \
+                mock.patch.object(lit_mesh, "build_lit_mesh", recording):
             bundle_fixture(directory, lod=True, fit=SimpleNamespace())
         self.assertFalse(baked[0])
         self.assertTrue(len(baked) > 1 and all(baked[1:]))
@@ -284,6 +430,15 @@ class MeshBundleTests(unittest.TestCase):
             self.assertEqual(before, after)
 
 
+def rest_geometry(second_only=False):
+    first = np.array([[0., 0, 0], [4, 0, 0], [0, 4, 0]])
+    second = first + [8, 0, 0]
+    positions = second if second_only else np.concatenate([first, second])
+    tris = np.arange(len(positions)).reshape(-1, 3)
+    double = np.array([1] if second_only else [0, 1])
+    return positions, np.full(positions.shape, 80), tris, double
+
+
 def start_path(work, job):
     return work / (job.asset_name + '.start' + mesh_bundle.SUFFIX)
 
@@ -296,12 +451,12 @@ def keep_start(args):
     (out / raw.name).write_bytes(raw.read_bytes())
 
 
-def run_fit(directory, fit_main, lod=None, path=True, shaping=None):
+def run_fit(directory, fit_main, lod=None, path=True, shaping=None, fixture=None):
     """Runs the fit stage on the fixture's start with `fit_main` standing in for the fit, the scene camera with a
     path or without one and the import's fit `shaping` when given; returns the start's bytes, the job and the
     fitted bundle."""
     work = pathlib.Path(directory)
-    data, _, _, job, scene = bundle_fixture(directory)
+    data, _, _, job, scene = bundle_fixture(directory) if fixture is None else fixture
     scene.camera.component.path = 'path' if path else None
     if lod is not None:
         job.settings.lod = lod
@@ -515,6 +670,23 @@ class BundlePackTests(SceneFiles):
                 for row, expected in zip(found[0], copy['matrix']):
                     for a, b in zip(row, expected):
                         self.assertAlmostEqual(a, b, delta=1e-3)
+
+    def test_pack_draws_extra_rest_parts_as_identity_children(self):
+        source, bundle = self.bundle_scene()
+        entries, copies = mesh_bundle.decode(bundle.read_bytes())
+        part = mesh_bundle.part_name("a", 1)
+        entries.extend(bundle_entries(part, lit_mesh.bake_lit_mesh(*rest_geometry(second_only=True))))
+        bundle.write_bytes(mesh_bundle.encode(entries, copies))
+        packed = parse_pack(build_pack.pack_bytes([source])["hall"])
+        scene = scene_asset.decode(packed["hall"][1])
+        extra = next(row for row in scene["renderers"] if row["mesh"] == part)
+        entity = scene["entities"][extra["entity"]]
+        self.assertEqual(entity["parent"], 0)
+        self.assertEqual(extra["colour_set"], scene_asset.COLOUR_SET_OWN)
+        np.testing.assert_array_equal(entity["matrix"], np.eye(3))
+        np.testing.assert_array_equal(entity["position"], np.zeros(3))
+        self.assertEqual(sum(mesh_asset.read_mesh_header(packed[row["mesh"]][1]).triangles
+                             for row in scene["renderers"] if row["colour_set"] == scene_asset.COLOUR_SET_OWN), 2)
 
     def test_pack_validates_copy_colour_sets_before_discarding_the_manifest(self):
         source, bundle = self.bundle_scene()

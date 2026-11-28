@@ -8,7 +8,7 @@ the start's bytes and the reference set (training and held-out views), both in t
 import pathlib
 from types import SimpleNamespace
 
-from r3d import mesh_bundle, mesh_asset, log
+from r3d import mesh_bundle, log
 from r3d.reference_set import fit_sets
 from r3d.import_settings import SettingsError
 from r3d.objects import allocate
@@ -38,11 +38,13 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
         bundle_entries = mesh_bundle.rename_rest(bundle_entries, copies, job.asset_name)
     except mesh_bundle.PackError as error:
         raise SettingsError(f"fitted variant {variant.name!r}: {error}") from error
-    rest = next(data for name, kind, data in bundle_entries if name == job.asset_name)
+    parts = mesh_bundle.rest_parts(bundle_entries, copies)
+    rest_assets = mesh_bundle.rest_asset_names(bundle_entries, parts)
+    rest = [row for row in bundle_entries if row[0] in parts]
     shapes = [row["mesh"] for row in copies]
     ceiling = getattr(variant, "ceiling", None)
     start = pathlib.Path(work) / f"{job.asset_name}{mesh_bundle.SUFFIX}"
-    start.write_bytes(mesh_bundle.encode([(job.asset_name, mesh_asset.TYPE, rest)], []))
+    start.write_bytes(mesh_bundle.encode(rest, []))
     out = work / "fitted"
     steps = min(recipe.steps, 8) if smoke else recipe.steps
     shaping = job.settings.fit
@@ -74,11 +76,11 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     if target is None:
         target = pathlib.Path(work) / f"{job.asset_name}.bundle"
     fitted_entries, _ = mesh_bundle.decode((out / start.name).read_bytes())
-    fitted = next(data for name, kind, data in fitted_entries if name == job.asset_name)
-    entries = [(name, kind, fitted if name == job.asset_name else data) for name, kind, data in bundle_entries]
-    counts = {name: bundle_count(entries, [name]) for name in {*shapes, job.asset_name}}
-    drawn = counts[job.asset_name] + sum(counts[name] for name in shapes)
-    allocate.check(drawn, sum(counts.values()), getattr(variant, "triangles", None), ceiling)
+    entries = [row for row in bundle_entries if row[0] not in rest_assets] + fitted_entries
+    rest_count = bundle_count(fitted_entries, [job.asset_name])
+    counts = {name: bundle_count(entries, [name]) for name in set(shapes)}
+    drawn = rest_count + sum(counts[name] for name in shapes)
+    allocate.check(drawn, rest_count + sum(counts.values()), getattr(variant, "triangles", None), ceiling)
     target.write_bytes(mesh_bundle.encode(entries, copies))
     log(f"wrote {target}")
     return target

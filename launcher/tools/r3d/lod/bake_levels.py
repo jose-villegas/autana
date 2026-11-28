@@ -29,7 +29,8 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from r3d.geometry import closest_point_on_triangles
-from r3d.lit_mesh import MAX_CLUSTERS, MAX_TRIANGLES, MAX_VERTICES, oriented
+from r3d import lit_mesh
+from r3d.lit_mesh import oriented
 from r3d.lod.levels import build_levels
 from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
 
@@ -183,7 +184,7 @@ def within_format(rows, kept, cost, used):
     clusters) would take the mesh's `used` past the format's counts."""
     order = np.lexsort((np.arange(len(rows)), rows[:, 4]))
     total = used + np.cumsum(cost[order] * kept[order, None], axis=0)
-    fits = np.all(total <= (MAX_VERTICES, MAX_TRIANGLES, MAX_CLUSTERS), axis=1)
+    fits = np.all(total <= (lit_mesh.MAX_VERTICES, lit_mesh.MAX_TRIANGLES, lit_mesh.MAX_CLUSTERS), axis=1)
     kept = kept.copy()
     kept[order[np.argmin(fits):] if not fits.all() else []] = False
     return kept
@@ -329,7 +330,6 @@ def finish(q, col, level0, entries, coarse, rows, kept):
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triangles=None,
                   meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None):
     """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles."""
-    from r3d import lit_mesh
     position_scale = lit_mesh.POSITION_SCALE if position_scale is None else position_scale
     leaf_triangles = lit_mesh.LEAF_TRIANGLES if leaf_triangles is None else leaf_triangles
     meshlet_triangles = lit_mesh.MESHLET_TRIANGLES if meshlet_triangles is None else meshlet_triangles
