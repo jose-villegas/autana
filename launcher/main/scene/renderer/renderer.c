@@ -7,15 +7,6 @@
 #include "render/texture/r3d_texture.h"
 #include "scene/scene_internal.h"
 
-/* A pack mesh's textures: its LUVS sibling and the materials it names, in
- * one block, and their texels copied out of the pack into a second. The
- * scene holds one per mesh id, shared by its renderers, until it unloads. */
-typedef struct {
-    r3d_mesh_texturing_t texturing;
-    uint8_t* texels;
-    r3d_texture_t materials[];
-} renderer_texturing_t;
-
 static bool renderer_cuts(const scene_renderer_t* r);
 
 /* The index of the entity's renderer in its scene `*scene`, or -1. */
@@ -70,7 +61,7 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     /* Textures `mesh` brings, the caller's, draw as given. The scene's stay
      * open: a cut draws on, the swap refused when it does not fit the mesh
      * or the mesh has face colours; others wait to be asked for again. */
-    renderer_texturing_t* block = r->texturing;
+    r3d_mesh_textures_t* block = r->texturing;
     const bool given = mesh->texturing != NULL && (block == NULL || mesh->texturing != &block->texturing);
     const bool cuts = !given && renderer_cuts(r);
     if (cuts && (mesh->face_colors != NULL || !r3d_texture_texturing_fits(&block->texturing, mesh))) {
@@ -90,18 +81,15 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
 }
 
 static asset_status_t
-open_renderer_skin(scene_t* scene, scene_row_t entity, int renderer, const char* id, scene_skinned_renderer_t* next) {
-    asset_status_t status = r3d_skin_open(scene->pack, id, &next->skin);
+open_renderer_skin(const scene_t* scene, scene_row_t entity, const r3d_lit_mesh_t* bind, const char* id,
+                   r3d_skin_t* skin) {
+    const asset_status_t status = r3d_skin_open(scene->pack, id, skin);
     const scene_animator_t* animator = &scene->animators[entity];
-    const scene_skinned_renderer_t* old = &scene->skinned_renderers[entity];
-    next->bind = old->bound ? old->bind : scene->renderers[renderer].mesh;
     if (status == ASSET_OK
-        && (next->skin.joint_count != animator->skeleton.joint_count
-            || next->skin.vertex_count != (uint32_t)next->bind.vertex_count)) {
-        status = ASSET_ERR_FORMAT;
+        && (skin->joint_count != animator->skeleton.joint_count
+            || skin->vertex_count != (uint32_t)bind->vertex_count)) {
+        return ASSET_ERR_FORMAT;
     }
-    next->light_mode = (skin_light_mode_t)next->skin.lighting_mode;
-    next->bound = true;
     return status;
 }
 
@@ -148,20 +136,33 @@ scene_renderer_bind_skin(scene_t* scene, scene_row_t row, const char* id, bool t
     if (scene_row_parent(scene, row) != SCENE_ROW_NONE) {
         return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_FORMAT, id);
     }
-    scene_skinned_renderer_t next = {0};
-    const asset_status_t status = open_renderer_skin(scene, row, renderer, id, &next);
+    const scene_skinned_renderer_t* old = &scene->skinned_renderers[row];
+    const r3d_lit_mesh_t* bind = old->bound ? &old->bind : &scene->renderers[renderer].mesh;
+    r3d_skin_t skin;
+    const asset_status_t status = open_renderer_skin(scene, row, bind, id, &skin);
     if (status != ASSET_OK) {
         return scene_report(why, SCENE_ERR_ASSET, status, id);
     }
     const bool lit = scene_is_lit(scene);
-    if (lit && next.bind.colors == NULL) {
+    if (lit && bind->colors == NULL) {
         return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_FORMAT, SCENE_LIGHT_FAILURE_ALBEDO);
     }
-    if (!take_skin_memory(scene, row, &next, lit, take)) {
+    /* Keep the live slot until the replacement has all its buffers. */
+    scene_skinned_renderer_t* next = scene_allocate(sizeof *next, MEMORY_PSRAM);
+    if (next == NULL) {
         return scene_report(why, SCENE_ERR_MEMORY, ASSET_OK, id);
     }
-    install_skin(scene, row, &next);
-    return scene_report(why, SCENE_OK, ASSET_OK, id);
+    memset(next, 0, sizeof *next);
+    next->bind = *bind;
+    next->skin = skin;
+    next->light_mode = (skin_light_mode_t)skin.lighting_mode;
+    next->bound = true;
+    const bool ready = take_skin_memory(scene, row, next, lit, take);
+    if (ready) {
+        install_skin(scene, row, next);
+    }
+    memory_free(next);
+    return scene_report(why, ready ? SCENE_OK : SCENE_ERR_MEMORY, ASSET_OK, id);
 }
 
 bool
@@ -176,7 +177,7 @@ renderer_set_skin(entity_t entity, const char* id, scene_failure_t* why) {
 
 /* Copies the texels of `block`'s materials into one app-heap block. */
 static bool
-copy_texels(renderer_texturing_t* block) {
+copy_texels(r3d_mesh_textures_t* block) {
     size_t bytes = 0;
     for (int k = 0; k < block->texturing.material_count; k++) {
         bytes += r3d_texture_texel_bytes(&block->materials[k]);
@@ -192,15 +193,8 @@ copy_texels(renderer_texturing_t* block) {
     return true;
 }
 
-/* The UV asset beside renderer `i`'s pack mesh, the one its textures open from. */
-static asset_status_t
-open_uvs(const scene_t* scene, int i, asset_view_t* uvs) {
-    return r3d_lit_mesh_open_sibling(scene->pack, scene->asset.renderers[i].mesh, R3D_TEXTURE_UVS_NAME_SUFFIX,
-                                     R3D_TEXTURE_UVS_ASSET, false, uvs);
-}
-
 /* The textures another renderer of `scene` opened for renderer `i`'s pack mesh, or NULL. */
-static renderer_texturing_t*
+static r3d_mesh_textures_t*
 shared_texturing(const scene_t* scene, int i) {
     const char* mesh_id = scene->asset.renderers[i].mesh;
     for (int j = 0; j < scene->asset.renderer_count; j++) {
@@ -212,12 +206,13 @@ shared_texturing(const scene_t* scene, int i) {
 }
 
 /* Gives renderer `i` of `scene` its pack mesh's textures, opened once per
- * mesh id, checked against its mesh. */
+ * mesh id, checked against its mesh, with their texels copied out of the
+ * pack. The scene holds them, shared by its renderers, until it unloads. */
 static bool
 open_texturing(scene_t* scene, int i, scene_failure_t* why) {
     scene_renderer_t* r = &scene->renderers[i];
     const char* mesh_id = scene->asset.renderers[i].mesh;
-    renderer_texturing_t* shared = shared_texturing(scene, i);
+    r3d_mesh_textures_t* shared = shared_texturing(scene, i);
     if (shared != NULL) {
         if (!r3d_texture_texturing_fits(&shared->texturing, &r->mesh)) {
             return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_FORMAT, mesh_id);
@@ -226,19 +221,15 @@ open_texturing(scene_t* scene, int i, scene_failure_t* why) {
         return scene_report(why, SCENE_OK, ASSET_OK, mesh_id);
     }
     asset_view_t uvs;
-    asset_status_t status = open_uvs(scene, i, &uvs);
+    asset_status_t status = r3d_texture_open_uvs(scene->pack, mesh_id, &uvs);
     if (status != ASSET_OK || uvs.data == NULL) {
         return scene_report(why, SCENE_ERR_ASSET, status == ASSET_OK ? ASSET_ERR_NOT_FOUND : status, mesh_id);
     }
-    const int count = r3d_texture_uvs_material_count(&uvs);
-    renderer_texturing_t* block =
-        scene_allocate(sizeof *block + ((size_t)count * sizeof block->materials[0]), MEMORY_APP);
+    r3d_mesh_textures_t* block = scene_allocate(r3d_mesh_textures_bytes(&uvs), MEMORY_APP);
     if (block == NULL) {
         return scene_report(why, SCENE_ERR_MEMORY, ASSET_OK, mesh_id);
     }
-    block->texels = NULL;
-    status = r3d_texture_texturing_from_asset(&uvs, scene->pack, mesh_id, &r->mesh, block->materials, count,
-                                              &block->texturing);
+    status = r3d_mesh_textures_open(&uvs, scene->pack, mesh_id, &r->mesh, block);
     if (status != ASSET_OK || !copy_texels(block)) {
         memory_free(block->texels);
         memory_free(block);
@@ -261,7 +252,7 @@ renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
     if (on && r->texturing == NULL && !open_texturing(scene, i, why)) {
         return false;
     }
-    renderer_texturing_t* block = r->texturing;
+    r3d_mesh_textures_t* block = r->texturing;
     /* A cut (MASK1) is coverage: drawn plain it fills the whole card, so it
      * never turns off, and a flat-shaded mesh, which draws plain, cannot take
      * one. Opened before a mesh swap, they must still fit the mesh. */
@@ -286,13 +277,13 @@ renderer_has_textures(entity_t entity) {
         return true;
     }
     asset_view_t uvs;
-    return open_uvs(scene, i, &uvs) == ASSET_OK && uvs.data != NULL;
+    return r3d_texture_open_uvs(scene->pack, scene->asset.renderers[i].mesh, &uvs) == ASSET_OK && uvs.data != NULL;
 }
 
 /* Whether `r`'s opened textures cut. */
 static bool
 renderer_cuts(const scene_renderer_t* r) {
-    const renderer_texturing_t* block = r->texturing;
+    const r3d_mesh_textures_t* block = r->texturing;
     return block != NULL && r3d_texture_texturing_cuts(&block->texturing);
 }
 
@@ -317,14 +308,14 @@ scene_renderer_open_cuts(scene_t* scene) {
         if (!open_texturing(scene, i, &why)) {
             return why;
         }
-        r->mesh.texturing = &((renderer_texturing_t*)r->texturing)->texturing;
+        r->mesh.texturing = &r->texturing->texturing;
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
 void
 scene_renderer_texturing_free(scene_renderer_t* r) {
-    renderer_texturing_t* block = r->texturing;
+    r3d_mesh_textures_t* block = r->texturing;
     if (r->texturing_owner) {
         memory_free(block->texels);
         memory_free(block);

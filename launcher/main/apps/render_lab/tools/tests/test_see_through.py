@@ -27,12 +27,14 @@ sys.path.insert(0, str(LAUNCHER / "tools"))
 try:
     import numpy as np
     from r3d.import_settings import lfs_pointer_oid, source_files
-    from see_through import (BEHIND, EVERY_MS, MOST_SEE_THROUGH, PEG_MARGIN, Tracer, baked_scenes, measure_see_through,
-                             merged, see_through_ceiling)
+    from r3d.leaks import BEHIND, OPENING
+    from see_through import (EVERY_MS, MOST_SEE_THROUGH, PEG_MARGIN, Tracer, baked_scenes, measure_see_through, merged,
+                             see_through_ceiling)
     from tests.r3d_env import needs_llvm  # also keeps Windows LLVM loaded until exit
 except ImportError:  # pragma: no cover - the tool tests' environment has them
     np = None
     needs_llvm = unittest.skip("the r3d environment is not installed")
+
 
 def wall(x0, x1, y0, y1, z):
     """A quad from (x0, y0) to (x1, y1) at depth z, facing +z."""
@@ -61,42 +63,43 @@ class SeeThroughTests(unittest.TestCase):
     SIZE, LENS, NEAR = (32, 32), 1.0, 0.1
     POSE = np.array([0.0, 0.0, 5.0, 0.0, 0.0, -1.0])  # at z 5, looking down -z at the wall on z 0
 
-    def mask(self, source, drawn, double=False):
+    def count(self, source, drawn, double=False):
         drawn = (*drawn, np.full(len(drawn[1]), double))
         return Tracer(source, drawn).see_through(*self.SIZE, self.LENS, self.NEAR, self.POSE)
 
     def test_a_hole_the_source_has_closed_sees_through(self):
         closed = wall(-10, 10, -10, 10, 0.0)
-        self.assertEqual(self.mask(closed, closed).sum(), 0)
-        self.assertGreater(self.mask(closed, with_hole(10, 2, 0.0)).sum(), 0)
+        self.assertEqual(self.count(closed, closed), 0)
+        self.assertGreater(self.count(closed, with_hole(10, 2, 0.0)), 0)
 
     def test_a_hole_the_source_has_too_is_not_see_through(self):
         holed = with_hole(10, 2, 0.0)
-        self.assertEqual(self.mask(holed, holed).sum(), 0)
+        self.assertEqual(self.count(holed, holed), 0)
 
     def test_a_surface_moved_back_less_than_behind_is_not_see_through_and_one_moved_further_is(self):
         closed = wall(-10, 10, -10, 10, 0.0)
         # From z 5 the wall on z 0 is 5 away along the centre ray.
-        self.assertEqual(self.mask(closed, wall(-10, 10, -10, 10, 5.0 - 5.0 * (BEHIND - 0.1))).sum(), 0)
-        self.assertGreater(self.mask(closed, wall(-10, 10, -10, 10, 5.0 - 5.0 * (BEHIND + 0.1))).sum(), 0)
+        self.assertEqual(self.count(closed, wall(-10, 10, -10, 10, 5.0 - 5.0 * (BEHIND - 0.1))), 0)
+        self.assertGreater(self.count(closed, wall(-10, 10, -10, 10, 5.0 - 5.0 * (BEHIND + 0.1))), 0)
 
     def test_a_gap_narrower_than_the_opening_is_not_a_region(self):
         closed = wall(-10, 10, -10, 10, 0.0)
-        # A pixel at the wall spans 2 * 5 * LENS / 32 = 0.3125 across: a gap 0.2 wide misses at most one column.
-        gap = merged([wall(-10, -0.1, -10, 10, 0.0), wall(0.1, 10, -10, 10, 0.0)])
-        self.assertEqual(self.mask(closed, gap).sum(), 0)
+        pixel = 2 * self.POSE[2] * self.LENS / self.SIZE[0]
+        half_gap = (OPENING - 1) * pixel / 2
+        gap = merged([wall(-10, -half_gap, -10, 10, 0.0), wall(half_gap, 10, -10, 10, 0.0)])
+        self.assertEqual(self.count(closed, gap), 0)
 
     def test_a_back_face_lets_the_ray_through_unless_double_sided(self):
         points, triangles = wall(-10, 10, -10, 10, 0.0)
         facing_away = (points, triangles[:, ::-1])
-        self.assertGreater(self.mask((points, triangles), facing_away).sum(), 0)
-        self.assertEqual(self.mask((points, triangles), facing_away, double=True).sum(), 0)
+        self.assertGreater(self.count((points, triangles), facing_away), 0)
+        self.assertEqual(self.count((points, triangles), facing_away, double=True), 0)
 
     def test_coincident_twins_cover_the_wall_in_either_order(self):
         points, triangles = closed = wall(-10, 10, -10, 10, 0.0)
         twins = np.concatenate([triangles[:, ::-1], triangles])
         reordered = np.roll(twins[::-1], 1, axis=1)
-        counts = [int(self.mask(closed, (points, order)).sum()) for order in (twins, reordered)]
+        counts = [self.count(closed, (points, order)) for order in (twins, reordered)]
         self.assertEqual(counts, [0, 0])
 
 

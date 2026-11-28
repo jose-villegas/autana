@@ -3,34 +3,29 @@ import pathlib
 import sys
 
 LAUNCHER = pathlib.Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(LAUNCHER / "tools" / "render"))
 sys.path.insert(0, str(LAUNCHER / "tools"))
 
 import numpy as np
-from scipy import ndimage
 
 from bake import bake
 from r3d.fit.copies import drawn_mesh
 from r3d.import_settings import flight_camera, load_scene
+from r3d.leaks import probe_depth, see_through_count
 from r3d.light import drop_masked
 from r3d.mesh_source import load_source
 from r3d.objects.instances import place
 from r3d.poses import path_poses
 from r3d.ray_query import RayQuery
 from r3d.scene_asset import world_placement
-from pinhole_rays import FrontMesh, front_hits, pose_rays
+from render.pinhole_rays import FrontMesh, front_hits, pose_rays
 
 # The landscape panel at half resolution, as the host renderer draws a --quarter 1 frame.
 RENDER_SIZE = (224, 184)
 LANDSCAPE_QUARTER = "1"
 # The camera path's step, as a baked renderer's camera-path visibility samples it.
 EVERY_MS = 500
-# A bake hit this much farther than the source's is the view going past the surface, not the surface moved.
-BEHIND = 1.5
-# The square a see-through region must hold whole somewhere to count.
-OPENING = 3
 # Per scene, the most see-through pixels its bakes may show over the path: the measured sum plus PEG_MARGIN of it.
-MOST_SEE_THROUGH = {"bistro": 165414, "sponza": 2306}
+MOST_SEE_THROUGH = {"bistro": 287780, "sponza": 2306}
 PEG_MARGIN = 0.01
 
 
@@ -119,12 +114,11 @@ class Tracer:
         self.drawn = FrontMesh(*drawn)
 
     def see_through(self, width, height, lens, near, pose):
-        """The pose's see-through regions as a height x width mask."""
+        """The pose's see-through pixel count."""
         origins, directions = pose_rays(width, height, lens, near, pose)
-        hit, distance, _ = self.source.first_hits(origins, directions)
+        source_depth = probe_depth(self.source, origins, directions)
         _, depth = front_hits(self.drawn, pose[:3], origins, directions)
-        past = hit & (depth > BEHIND * np.where(hit, distance, 0.0))
-        return ndimage.binary_opening(past.reshape(height, width), np.ones((OPENING, OPENING), bool))
+        return see_through_count(source_depth.reshape(height, width), depth.reshape(height, width))
 
 
 def baked_scenes():
@@ -143,7 +137,7 @@ def measure_see_through(scene, sources=None, locked=None):
              for job in scene.renderers if job.bake]
     tracer = Tracer(source, merged(drawn))
     width, height, lens, near, poses = path_poses(flight_camera(scene), RENDER_SIZE, EVERY_MS, either_way_up=False)
-    return [int(tracer.see_through(width, height, lens, near, pose).sum()) for pose in poses]
+    return [tracer.see_through(width, height, lens, near, pose) for pose in poses]
 
 
 def see_through_ceiling(key):

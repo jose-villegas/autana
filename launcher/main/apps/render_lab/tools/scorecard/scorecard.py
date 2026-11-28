@@ -59,7 +59,7 @@ def render_poses(scene, key, output, binary, assets):
     from PIL import Image
 
     from check_avi import read_video
-    from pinhole_rays import VIDEO_SCALE
+    from render.pinhole_rays import VIDEO_SCALE
     from r3d.poses import flight_camera, path_poses
     from r3d.reference_set import poses_text
     from see_through import LANDSCAPE_QUARTER, RENDER_SIZE

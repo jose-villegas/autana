@@ -14,7 +14,7 @@ import numpy as np
 from scipy import ndimage
 
 from r3d.poses import flight_camera, sample_camera_rows
-from pinhole_rays import VIDEO_SCALE, enclosed_sky, flythrough_poses, grid_rays
+from render.pinhole_rays import VIDEO_SCALE, enclosed_sky, flythrough_poses, grid_rays
 from check_avi import read_video
 from render_compare import expand_565
 from see_through import LANDSCAPE_QUARTER, SceneSources
