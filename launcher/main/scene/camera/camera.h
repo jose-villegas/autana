@@ -33,9 +33,9 @@ void camera_cut(entity_t camera);
 void camera_deactivate(void);
 
 /* False for a non-camera entity or an invalid value; refusals change nothing. */
-bool camera_set_present(
-    entity_t camera,
-    camera_present_t present); /* The projection in short-axis tangent units; invalid values change nothing. */
+bool camera_set_present(entity_t camera, camera_present_t present);
+
+/* The projection in short-axis tangent units; invalid values change nothing. */
 bool camera_set_projection(entity_t camera, float half_fov_short_tan, float near_z);
 /* The lens shift (render_view_t.shift): an off-axis view, as a window onto a
  * fixed rectangle needs. False also for a shift that is not finite. */

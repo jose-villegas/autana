@@ -93,7 +93,6 @@ typedef struct {
     X(clusters_coarse, counts.clusters_coarse)                                                                         \
     X(clusters_not_set_up, clusters[RASTER_FATE_NOT_SET_UP])                                                           \
     X(clusters_hidden, clusters[RASTER_FATE_HIDDEN])                                                                   \
-    X(clusters_skipped, clusters[RASTER_FATE_SKIPPED])                                                                 \
     X(clusters_drawn, clusters[RASTER_FATE_DRAWN])                                                                     \
     X(triangles_submitted, counts.triangles_submitted)                                                                 \
     X(triangles_behind, counts.triangles_behind)                                                                       \
@@ -106,7 +105,8 @@ typedef struct {
     X(vertices_stacked, counts.vertices_stacked)                                                                       \
     X(stacked_centipixels, counts.stacked_centipixels)                                                                 \
     X(triangles_covering, triangles_covering)                                                                          \
-    R3D_SIZES_FIELDS(RASTER_CULL_SIZE_FIELD, X, )
+    R3D_SIZES_FIELDS(RASTER_CULL_SIZE_FIELD, X, )                                                                      \
+    X(clusters_skipped, clusters[RASTER_FATE_SKIPPED])
 
 typedef struct {
     raster_cull_from_t from;

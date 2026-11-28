@@ -1033,7 +1033,8 @@ test_split_state_forgets_every_share(void) {
     TEST_ASSERT_EQUAL_INT(0, split->cull_offset);
     TEST_ASSERT_FALSE(split->hidden.valid);
     TEST_ASSERT_EQUAL_UINT(0, split->hidden.probe_phase);
-    TEST_ASSERT_TRUE(raster_split_hidden_frame(split));
+    const raster_split_hidden_rates_t* rates = &split->hidden;
+    TEST_ASSERT_TRUE(raster_split_hidden_frame(split, &rates));
 }
 
 static void

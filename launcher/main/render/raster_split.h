@@ -1,4 +1,4 @@
-/* raster_split: core-1 shares and retained hidden-test rates for a view. */
+/* raster_split: two-core work shares and hidden-test rates for a view. */
 #pragma once
 
 #include <stdbool.h>
@@ -16,7 +16,7 @@
 
 typedef struct {
     float hidden_rate, scan_rate;
-    float setup_triangles_per_box_pixel;
+    float setup_triangles_per_test, setup_triangles_per_box_pixel;
     bool valid, frame_unprofitable;
     unsigned probe_phase;
     unsigned frames_until_probe;
@@ -38,6 +38,6 @@ typedef struct {
 } raster_split_t;
 
 void raster_split_forget(raster_split_t* split);
-bool raster_split_hidden_frame(raster_split_t* split);
+bool raster_split_hidden_frame(raster_split_t* split, const raster_split_hidden_rates_t** rates);
 void raster_split_fold_hidden(raster_split_t* split, const raster_split_hidden_tally_t* a,
                               const raster_split_hidden_tally_t* b);

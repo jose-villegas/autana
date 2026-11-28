@@ -5,5 +5,6 @@
 
 #define HIDDEN_CLUSTER_SETUP_NS  3476U
 #define HIDDEN_TRIANGLE_SETUP_NS 460U
-/* PROVISIONAL (autana-gi46): not measured on the board yet */
+/* PROVISIONAL: scan cost awaits a board capture. */
+#define HIDDEN_SCAN_NS_PER_TEST  0.000000F
 #define HIDDEN_SCAN_NS_PER_PIXEL 25.000000F

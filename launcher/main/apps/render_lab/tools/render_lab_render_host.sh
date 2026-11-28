@@ -90,7 +90,6 @@ stress-baked-tree|--quarter 1 --no-hud --scene stress-baked-tree --frames 2|448x
 stress-small-grain|--quarter 1 --no-hud --scene stress-small-grain --frames 2|448x368|nopin
 stress-small-dither|--quarter 1 --no-hud --scene stress-small-dither --frames 2|448x368|nopin
 stress-small-off|--quarter 1 --no-hud --scene stress-small-off --frames 2|448x368|nopin
-stress-stack-skip|--quarter 1 --no-hud --scene stress-stack-skip --frames 2|448x368|nopin
 "
 # One initial draw, the default hold to the first band,
 # then RENDER_SETTLE_BANDS minus one frames for the remaining bands.

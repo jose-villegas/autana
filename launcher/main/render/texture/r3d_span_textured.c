@@ -41,7 +41,6 @@
 #define LEVEL_MAX    ((R3D_TEXTURE_LIGHT_LEVELS - 1) << LIGHT_FRAC)
 /* A Bayer threshold, 0..15, in 1/256 of a level. */
 #define DITHER_SHIFT (LIGHT_FRAC - 4)
-#define DEPTH_MAX    ((int32_t)R3D_DEPTH_NEAREST << R3D_DEPTH_SHIFT)
 /* Affine bends u and v by about the triangle's texel extent times the
  * relative spread of its inverse depth, divided by this. */
 #define BEND_SPREAD  4.0F
@@ -386,14 +385,9 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     }
     su->x0 = box.x;
     su->y0 = box.y;
-    const float depth_scale = (float)DEPTH_MAX;
+    const float depth_scale = (float)R3D_SPAN_DEPTH_MAX;
     su->z = r3d_span_plane_of(&f, v[0]->z * depth_scale, v[1]->z * depth_scale, v[2]->z * depth_scale);
-    if (mathf_abs(su->z.dx) + mathf_abs(su->z.dy) < R3D_SPAN_DEPTH_STEPS_EXACT) {
-        su->depth_max = DEPTH_MAX;
-    } else {
-        const uint16_t cap = r3d_span_depth_limit(mathf_max(v[0]->z, mathf_max(v[1]->z, v[2]->z)));
-        su->depth_max = mathi_min(DEPTH_MAX, ((int32_t)cap << R3D_DEPTH_SHIFT) | ((1 << R3D_DEPTH_SHIFT) - 1));
-    }
+    su->depth_max = depth_cap_max(r3d_span_depth_cap(su->z.dx, su->z.dy, v[0], v[1], v[2]));
     const float scale = 1.0F / (float)(1U << level);
     su->s = (r3d_span_plane_t){su->s.base * scale, su->s.dx * scale, su->s.dy * scale};
     su->t = (r3d_span_plane_t){su->t.base * scale, su->t.dx * scale, su->t.dy * scale};

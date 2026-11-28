@@ -107,17 +107,33 @@ measures both.
 ## Hidden-cluster gate
 
 The gate predicts saving as `hidden rate × (cluster set-up + triangles × triangle set-up)`.
-It predicts scan cost as `read fraction × box pixels × scan ns/pixel`. A cluster is tested
-when the saving exceeds the scan cost or when selected as a probe.
+Scan cost is `fixed test cost + read fraction × box pixels × pixel cost`.
+A cluster is tested when the saving exceeds the scan cost or when selected as a probe.
 
-The renderer sums the same terms over the previous measured frame's tested clusters.
-If total saving is below scan cost, the next draws use plain fills until a probe frame
-refreshes the prediction. A view without rates starts in skip mode. Both modes
-use the same depth correction for steep slivers and draw the same pixels.
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "Measured frame" as Measured
+    state "Unprofitable" as Unprofitable
+    state "Plain frames" as Plain
+    state "Probe frame" as Probe
+    [*] --> Measured: Start or forget view
+    Measured --> Measured: Savings cover cost
+    Measured --> Unprofitable: Savings below cost
+    Unprofitable --> Plain: Start countdown
+    Plain --> Probe: Countdown ends
+    Probe --> Probe: No samples
+    Probe --> Unprofitable: Savings below cost
+    Probe --> Measured: Savings cover cost
+```
 
-Rates come from gate-approved clusters plus probes. Both slices contribute to the
-hidden fraction of tested clusters and the read fraction of their boxes. The cost terms
-come from the generated `hidden_gate_cost.h`; the counted scan runs from flash.
+The frame compares total expected savings with scan cost across both slices.
+A frame probe samples all eligible boxes. Opting out pauses the countdown.
+All fills apply the same depth correction for steep slivers.
+
+The cost terms come from the generated [hidden_gate_cost.h](../../../launcher/main/render/hidden_gate_cost.h).
+The scan runs from flash. The transform fit covers the plain path, so the
+verdict uses the scan terms.
 
 ## Per triangle
 

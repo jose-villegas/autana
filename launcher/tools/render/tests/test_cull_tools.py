@@ -1,6 +1,7 @@
 """Check cull fate plots and the firmware header generated from the board fit."""
 
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -37,20 +38,38 @@ class CullToolsTests(unittest.TestCase):
             cull_figures.means_table(args, [row])
             self.assertIn("hidden / skipped / drawn", table.read_text())
 
-    def test_board_fit_writes_the_gate_header_with_or_without_a_scan_capture(self):
+    def test_header_only_regenerates_the_committed_header_from_the_fit(self):
+        log = cull_cost.CULL_LOG
+        with tempfile.TemporaryDirectory() as directory:
+            header = pathlib.Path(directory) / "cost.h"
+            cull_cost.main(["--header", str(header)])
+            generated = header.read_bytes()
+            self.assertEqual((cull_cost.ROOT / "launcher/main/render/hidden_gate_cost.h").read_bytes(), generated)
+            _, time, terms = cull_cost.STAGES[-1]
+            weights, _, _ = cull_cost.fit(cull_cost.read(log), time, terms)
+            for label, value in zip(("CLUSTER", "TRIANGLE"), weights[1:]):
+                self.assertRegex(generated.decode(), rf"HIDDEN_{label}_SETUP_NS +{value * cull_cost.NANOSECONDS_PER_MICROSECOND:.0f}U")
+
+    def test_scan_fit_uses_the_device_format_and_recovers_both_terms(self):
+        source = (cull_cost.ROOT / "launcher/main/apps/render_lab/tests/suite_cull_cost.c").read_text()
+        prefix = re.escape(cull_cost.SCAN_PREFIX)
+        fmt = re.search(rf'ESP_LOGI\(TAG, "({prefix} [^"]+)"', source)[1].replace("%lld", "%d")
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory)
-            header, scan = path / "cost.h", path / "scan.log"
-            log = cull_cost.SCAN_LOG.with_name("cull-cost-board.log")
+            scan, header = path / "scan.log", path / "cost.h"
+            log = cull_cost.CULL_LOG
             args = [str(log), "--header", str(header), "--scan-log", str(scan)]
             cull_cost.main(args)
-            provisional = header.read_text()
-            self.assertIn("HIDDEN_CLUSTER_SETUP_NS  3476U", provisional)
-            self.assertIn("HIDDEN_TRIANGLE_SETUP_NS 460U", provisional)
-            self.assertIn("PROVISIONAL (autana-gi46): not measured on the board yet", provisional)
-            scan.write_text("hidden cluster scan: 15 ns/px (15 us over 1000 pixels)\n"
-                            "hidden cluster scan: 20 ns/px (40 us over 2000 pixels)\n")
+            self.assertIn("PROVISIONAL", header.read_text())
+            sizes = (16, 192, 3072)
+            scan.write_text("\n".join(fmt % (500, pixels, 125 + pixels * 5) for pixels in sizes))
             cull_cost.main(args)
             measured = header.read_text()
             self.assertNotIn("PROVISIONAL", measured)
-            self.assertIn("HIDDEN_SCAN_NS_PER_PIXEL 19.000000F", measured)
+            self.assertRegex(measured, r"HIDDEN_SCAN_NS_PER_TEST +250\.000000F")
+            self.assertIn("HIDDEN_SCAN_NS_PER_PIXEL 10.000000F", measured)
+            for invalid in ("other log output", fmt % (500, 0, 1), f"{cull_cost.SCAN_PREFIX} malformed"):
+                with self.subTest(invalid=invalid):
+                    scan.write_text(invalid)
+                    with self.assertRaisesRegex(SystemExit, r"scan.log:"):
+                        cull_cost.main(args)

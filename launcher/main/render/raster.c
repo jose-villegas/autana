@@ -1028,9 +1028,9 @@ census(const raster_t* raster, const render_view_t* view, raster_stats_t* stats,
 
 static __attribute__((noinline)) void
 begin_hidden_frame(const raster_t* raster, draw_work_t* work) {
-    work->skip_hidden = render_settings_skip_hidden() && raster_split_hidden_frame(raster->split);
     const raster_split_hidden_rates_t* rates = raster->split != NULL ? &raster->split->hidden : NULL;
-    bool collect = rates != NULL;
+    work->skip_hidden = render_settings_skip_hidden() && raster_split_hidden_frame(raster->split, &rates);
+    bool collect = raster->split != NULL;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     const raster_attachment_t* observer = NULL;
     for (int i = 0; i < raster->attachment_count; i++) {

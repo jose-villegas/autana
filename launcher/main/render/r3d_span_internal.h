@@ -119,6 +119,23 @@ r3d_span_depth_limit(float iz) {
     return (uint16_t)(depth < R3D_DEPTH_NEAREST ? depth : R3D_DEPTH_NEAREST);
 }
 
+#define R3D_SPAN_DEPTH_MAX ((int32_t)R3D_DEPTH_NEAREST << R3D_DEPTH_SHIFT)
+
+/* The largest fixed-point value with the given depth code. */
+static inline int32_t
+depth_cap_max(uint16_t cap) {
+    return cap >= R3D_DEPTH_NEAREST ? R3D_SPAN_DEPTH_MAX
+                                    : ((int32_t)cap << R3D_DEPTH_SHIFT) | ((1 << R3D_DEPTH_SHIFT) - 1);
+}
+
+static inline uint16_t
+r3d_span_depth_cap(float dx, float dy, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                   const r3d_span_vertex_t* c) {
+    return mathf_abs(dx) + mathf_abs(dy) >= R3D_SPAN_DEPTH_STEPS_EXACT
+               ? r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)))
+               : R3D_DEPTH_NEAREST;
+}
+
 /* Added before truncating, so the sum is positive and truncating floors. */
 #define R3D_SNAP_BIAS ((float)R3D_SPAN_RANGE + 0.5F)
 

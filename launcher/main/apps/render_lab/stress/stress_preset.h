@@ -129,7 +129,6 @@ typedef struct {
     X(SMALL_GRAIN, "small-grain", BANDED)                                                                              \
     X(SMALL_DITHER, "small-dither", NOISY)                                                                             \
     X(SMALL_OFF, "small-off", BANDED)                                                                                  \
-    X(STACK_SKIP, "stack-skip", BANDED)                                                                                \
     X(CARVED_BLEND, "carved-blend", CARVED)                                                                            \
     X(SETTLE, "settle", TEXTURED)
 

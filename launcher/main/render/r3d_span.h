@@ -44,7 +44,7 @@ typedef struct r3d_span_writer r3d_span_writer_t;
 typedef struct r3d_span_target {
     const r3d_span_writer_t* writers; /* writer_count of them; none: colour and depth only */
     int writer_count;
-    bool skip_hidden; /* cluster skips and the matching draw dispatch */
+    bool skip_hidden; /* enable hidden-cluster tests */
     /* The draw's render_texture_settings_t: divide_px, affine_bend in
      * 1/RENDER_TEXTURE_BEND_STEPS texel, affine_level and far_level, the two levels
      * sharing a byte so the target keeps its size. */
@@ -137,21 +137,14 @@ void r3d_span_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t*
 void r3d_span_triangle_solid(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                              const r3d_span_vertex_t* c, uint16_t color);
 
-/* The solid fill in one colour, the corners' mean, capped as
- * r3d_span_capped_triangle() when target->skip_hidden, then the target's
- * writers over it. */
+/* The solid fill in the corners' mean colour, then the target's writers. */
 void r3d_span_triangle_mean(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                             const r3d_span_vertex_t* c);
-
-/* The skip draw's fill, `face` R3D_SPAN_FACE_NONE or its colour. Both fill
- * entries correct steep slivers to the nearest-vertex depth limit. */
-void r3d_span_capped_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
-                              const r3d_span_vertex_t* c, uint32_t face);
 
 /* Right after either fill of the same triangle into the same target: its
  * writers over the pixels it covers. `solid` must say whether that fill used a
  * face colour: the small-triangle choice depends on it, and the writers must
- * take the same path as the fill, capped when target->skip_hidden.
+ * take the same path as the fill, including its depth limit for steep slivers.
  * A caller with no writers never calls it, so the fill itself carries none
  * of their cost. */
 void r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,

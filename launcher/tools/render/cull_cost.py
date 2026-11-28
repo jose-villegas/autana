@@ -5,7 +5,7 @@ triangle costs one core, apart, from the board's cull-cost suite
 runs it on the capture kept in docs/render/data/.
 
     python launcher/tools/render/cull_cost.py LOG --tables DIR --chart PNG
-    python launcher/tools/render/cull_cost.py LOG --header HEADER
+    python launcher/tools/render/cull_cost.py --header HEADER
 
 Each `cull_cost:` line is one pose of one variant: the counts and the best
 one-core time of each stage. Each stage is fitted by non-negative least
@@ -38,9 +38,12 @@ from render.doc_tables import markdown
 BLOCK = "cull-cost"
 LINE = re.compile(r"cull_cost: (.*)")
 FIELD = re.compile(r"(\w+)=(\S+)")
-SCAN_LINE = re.compile(r"hidden cluster scan: \d+ ns/px \((\d+) us over (\d+) pixels\)")
+SCAN_PREFIX = "hidden cluster scan:"
+SCAN_LINE = re.compile(rf"{re.escape(SCAN_PREFIX)} (\d+) tests, (\d+) pixels/test, (\d+) us\s*$")
+CULL_LOG = ROOT / "docs/render/data/cull-cost-board.log"
 SCAN_LOG = ROOT / "docs/render/data/hidden-scan-board.log"
-PROVISIONAL_SCAN_NS = 25.0
+PROVISIONAL_SCAN_NS_PER_TEST = 0.0
+PROVISIONAL_SCAN_NS_PER_PIXEL = 25.0
 NUMBER = re.compile(r"-?\d+(\.\d+)?")
 NANOSECONDS_PER_MICROSECOND = 1000
 FIGURE_SIZE = (10, 3.4)
@@ -83,16 +86,31 @@ def fit(rows, time_key, terms):
     return weights, design @ weights, measured
 
 
+def fit_scan(path):
+    """Non-negative fixed and per-pixel times in nanoseconds per test."""
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if SCAN_PREFIX not in line:
+            continue
+        match = SCAN_LINE.search(line)
+        if not match:
+            raise SystemExit(f"{path}: malformed hidden cluster scan sample: {line}")
+        tested, pixels, elapsed = map(int, match.groups())
+        if not tested or not pixels:
+            raise SystemExit(f"{path}: hidden cluster scan sample requires positive tests and pixels")
+        rows.append(dict(pixels=pixels, time=elapsed / tested))
+    if len({row["pixels"] for row in rows}) < 3:
+        raise SystemExit(f"{path}: expected hidden cluster scan samples for at least three box sizes")
+    weights, _, _ = fit(rows, "time", ("pixels",))
+    return weights * NANOSECONDS_PER_MICROSECOND
+
+
 def write_hidden_header(path, scan_log, setup_weights):
-    """Write one set-up model for the gates and the culling table."""
-    scan_cost = PROVISIONAL_SCAN_NS
-    marker = "/* PROVISIONAL (autana-gi46): not measured on the board yet */\n"
+    """Write the set-up and scan models used by the hidden gates."""
+    scan_test, scan_pixel = PROVISIONAL_SCAN_NS_PER_TEST, PROVISIONAL_SCAN_NS_PER_PIXEL
+    marker = "/* PROVISIONAL: scan cost awaits a board capture. */\n"
     if scan_log.exists():
-        samples = [(int(us), int(px)) for us, px in SCAN_LINE.findall(scan_log.read_text(encoding="utf-8"))]
-        squared_pixels = sum(px * px for _, px in samples)
-        if not squared_pixels:
-            raise SystemExit(f"{scan_log}: no hidden cluster scan samples")
-        scan_cost = NANOSECONDS_PER_MICROSECOND * sum(us * px for us, px in samples) / squared_pixels
+        scan_test, scan_pixel = fit_scan(scan_log)
         marker = ""
     _, cluster, submitted, _ = setup_weights
     path.write_text(
@@ -103,14 +121,16 @@ def write_hidden_header(path, scan_log, setup_weights):
         "#pragma once\n\n"
         f"#define HIDDEN_CLUSTER_SETUP_NS  {cluster * NANOSECONDS_PER_MICROSECOND:.0f}U\n"
         f"#define HIDDEN_TRIANGLE_SETUP_NS {submitted * NANOSECONDS_PER_MICROSECOND:.0f}U\n"
-        f"{marker}#define HIDDEN_SCAN_NS_PER_PIXEL {scan_cost:.6f}F\n",
+        f"{marker}#define HIDDEN_SCAN_NS_PER_TEST  {scan_test:.6f}F\n"
+        f"#define HIDDEN_SCAN_NS_PER_PIXEL {scan_pixel:.6f}F\n",
         encoding="utf-8",
+        newline="\n",
     )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("log", type=pathlib.Path)
+    parser.add_argument("log", nargs="?", type=pathlib.Path, default=CULL_LOG)
     parser.add_argument("--tables", type=pathlib.Path)
     parser.add_argument("--chart", type=pathlib.Path)
     parser.add_argument("--header", type=pathlib.Path)

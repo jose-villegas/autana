@@ -295,10 +295,9 @@ test_a_far_level_draws_flat_in_its_corners_mean(void) {
 #define FAR_SLIVER_FAR_Z  0.125F
 #define FAR_SLIVER_RIGHT  (22.0F + (1.0F / R3D_SUBPIXEL))
 
-/* With skip_hidden, a far triangle is the capped solid fill: over depth one
- * above its limit everywhere it changes no pixel, as a skipped cluster. */
+/* A far triangle over depth above its vertex limit changes no pixel. */
 static void
-test_a_far_level_under_skip_hidden_is_capped(void) {
+test_a_far_level_sliver_is_capped(void) {
     fixture();
     const int pixels = FAR_SLIVER_COLS * FAR_SLIVER_ROWS;
     uint16_t* color = calloc((size_t)pixels, sizeof *color);
@@ -310,7 +309,6 @@ test_a_far_level_under_skip_hidden_is_capped(void) {
         depth[i] = above;
     }
     r3d_span_target_t target = r3d_span_target(color, depth, FAR_SLIVER_COLS, 0, FAR_SLIVER_ROWS);
-    target.skip_hidden = true;
     target.texture_far_level = LEVEL_2;
     const float bottom = (float)(FAR_SLIVER_ROWS - 1);
     const r3d_span_vertex_t a = vertex(20.0F, 0.0F, FAR_SLIVER_FAR_Z, FAR_GREY),
@@ -325,6 +323,39 @@ test_a_far_level_under_skip_hidden_is_capped(void) {
     free(color);
     free(depth);
     TEST_ASSERT_FALSE_MESSAGE(changed, "a capped far sliver changed a pixel");
+}
+
+static void
+test_steep_textured_and_screen_slivers_respect_the_vertex_limit(void) {
+    fixture();
+    /* The pixel centre at b lies on two inclusive edges. Float cancellation
+     * can otherwise put it nearer than b itself. */
+    static const r3d_span_vertex_t v[] = {
+        {5794, 10063, 0.12F, FAR_GREY, FAR_GREY, FAR_GREY},
+        {328, 328, 0.44F, FAR_GREY, FAR_GREY, FAR_GREY},
+        {-1719, -3318, 0.23F, FAR_GREY, FAR_GREY, FAR_GREY},
+    };
+    const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, 0}, {0, TEX_SIDE}, {TEX_SIDE, TEX_SIDE}};
+    const uint16_t limit = r3d_span_depth_limit(v[1].z);
+    const int witness = (v[1].y / R3D_SUBPIXEL) * SIDE + (v[1].x / R3D_SUBPIXEL);
+    for (int screen = 0; screen <= 1; screen++) {
+        memset(buffers, 0, sizeof(*buffers) * PIXELS * 2 * TARGETS);
+        for (int skip = 0; skip <= 1; skip++) {
+            uint16_t* const color = buffers + skip * 2 * PIXELS;
+            r3d_span_target_t target = r3d_span_target(color, color + PIXELS, SIDE, 0, SIDE);
+            target.skip_hidden = skip != 0;
+            if (screen) {
+                r3d_span_screen_triangle(&target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE, UINT16_MAX, false);
+            } else {
+                r3d_span_textured_triangle(&target, &v[0], &v[1], &v[2], uv, texture);
+            }
+        }
+        TEST_ASSERT_EQUAL_UINT16(limit, buffers[PIXELS + witness]);
+        for (int i = 0; i < PIXELS; i++) {
+            TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, buffers[PIXELS + i]);
+        }
+        TEST_ASSERT_EQUAL_UINT16_ARRAY(buffers, buffers + 2 * PIXELS, 2 * PIXELS);
+    }
 }
 
 /* far_level 0, or one past the triangle's level, reads its texels: the same
@@ -2697,7 +2728,8 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_affine_samples_the_texel_under_each_centre);
     RUN_TEST(test_minified_triangle_takes_the_matching_level);
     RUN_TEST(test_a_far_level_draws_flat_in_its_corners_mean);
-    RUN_TEST(test_a_far_level_under_skip_hidden_is_capped);
+    RUN_TEST(test_a_far_level_sliver_is_capped);
+    RUN_TEST(test_steep_textured_and_screen_slivers_respect_the_vertex_limit);
     RUN_TEST(test_a_level_before_far_level_reads_its_texels);
     RUN_TEST(test_a_mask1_triangle_at_the_far_level_keeps_its_holes);
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);

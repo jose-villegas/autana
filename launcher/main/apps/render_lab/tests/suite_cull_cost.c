@@ -213,7 +213,7 @@ test_cull_cost_along_each_path(void) {
 #define HIDDEN_SCAN_WIDTH  64
 #define HIDDEN_SCAN_HEIGHT 48
 #define HIDDEN_SCAN_PIXELS (HIDDEN_SCAN_WIDTH * HIDDEN_SCAN_HEIGHT)
-#define HIDDEN_SCAN_RUNS   256
+#define HIDDEN_SCAN_RUNS   512
 
 static void
 test_hidden_cluster_scan_cost(void) {
@@ -224,27 +224,31 @@ test_hidden_cluster_scan_cost(void) {
         depth[i] = R3D_DEPTH_NEAREST;
     }
     r3d_span_target_t target = r3d_span_target(pixels, depth, HIDDEN_SCAN_WIDTH, 0, HIDDEN_SCAN_HEIGHT);
-    r3d_hidden_slice_t slice = {0};
-    const r3d_pipeline_rows_t rows = {.x1 = HIDDEN_SCAN_WIDTH * R3D_SUBPIXEL,
-                                      .y1 = HIDDEN_SCAN_HEIGHT * R3D_SUBPIXEL,
-                                      .depth = R3D_DEPTH_NEAREST - 1};
+    static const recti_t boxes[] = {{0, 0, 4, 4}, {0, 0, 16, 12}, {0, 0, HIDDEN_SCAN_WIDTH, HIDDEN_SCAN_HEIGHT}};
+    r3d_hidden_slice_t slice;
     const r3d_lit_cluster_t cluster = {0};
     r3d_pipeline_work_t* work = memory_alloc(r3d_pipeline_work_bytes(), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(work);
     r3d_pipeline_work_set_hidden(work, &slice);
-    const int64_t start = timing_now_us();
-    for (int i = 0; i < HIDDEN_SCAN_RUNS; i++) {
-        (void)r3d_pipeline_cluster_hidden(&rows, &cluster, 0, &target, work);
+
+    for (size_t i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
+        const recti_t box = boxes[i];
+        slice = (r3d_hidden_slice_t){0};
+        const r3d_pipeline_rows_t rows = {
+            .x1 = box.w * R3D_SUBPIXEL, .y1 = box.h * R3D_SUBPIXEL, .depth = R3D_DEPTH_NEAREST - 1};
+        const int64_t start = timing_now_us();
+        for (int run = 0; run < HIDDEN_SCAN_RUNS; run++) {
+            (void)r3d_pipeline_cluster_hidden(&rows, &cluster, 0, &target, work);
+        }
+        const int64_t elapsed = timing_now_us() - start;
+        const int pixels_per_test = recti_area(box);
+        TEST_ASSERT_EQUAL_UINT32(HIDDEN_SCAN_RUNS, slice.tally.skipped);
+        TEST_ASSERT_EQUAL_UINT32(HIDDEN_SCAN_RUNS * pixels_per_test, slice.tally.pixels_read);
+        ESP_LOGI(TAG, "hidden cluster scan: %lld tests, %lld pixels/test, %lld us", (long long)HIDDEN_SCAN_RUNS,
+                 (long long)pixels_per_test, (long long)elapsed);
     }
-    const int64_t elapsed = timing_now_us() - start;
     memory_free(work);
     memory_free(pixels);
-
-    const int64_t scanned = HIDDEN_SCAN_RUNS * HIDDEN_SCAN_PIXELS;
-    TEST_ASSERT_EQUAL_UINT32(HIDDEN_SCAN_RUNS, slice.tally.skipped);
-    TEST_ASSERT_EQUAL_UINT64(scanned, slice.tally.pixels_read);
-    ESP_LOGI(TAG, "hidden cluster scan: %lld ns/px (%lld us over %lld pixels)",
-             (long long)((elapsed * MATH_NS_PER_US + scanned / 2) / scanned), (long long)elapsed, (long long)scanned);
 }
 
 void

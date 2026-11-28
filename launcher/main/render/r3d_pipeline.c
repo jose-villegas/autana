@@ -713,7 +713,7 @@ clip_to_guard(r3d_pipeline_work_t* work, int n) {
 enum {
     DRAW_BOUNDED = 1U << 0,  /* every vertex passed the near and range tests: no iz tests */
     DRAW_WRITES = 1U << 1,   /* the target's writers follow each fill */
-    DRAW_SKIPPING = 1U << 2, /* clusters behind drawn depth are skipped; fills cap depth */
+    DRAW_SKIPPING = 1U << 2, /* clusters behind drawn depth are skipped */
     DRAW_TEXTURED = 1U << 3, /* the mesh's marked triangles of a cluster with a material draw textured */
 };
 
@@ -733,9 +733,7 @@ fill_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const
         }
         return;
     }
-    if ((mode & DRAW_SKIPPING) != 0) {
-        r3d_span_capped_triangle(target, a, b, c, face);
-    } else if (face == R3D_SPAN_FACE_NONE) {
+    if (face == R3D_SPAN_FACE_NONE) {
         r3d_span_triangle(target, a, b, c);
     } else {
         r3d_span_triangle_solid(target, a, b, c, (uint16_t)face);
@@ -773,9 +771,7 @@ draw_clipped(const r3d_lens_t* lens, bool double_sided, uint32_t face, const r3d
     const int n = projected_polygon(lens, double_sided, work);
     const r3d_span_vertex_t* s = work->clip.projected;
     for (int i = 1; i + 1 < n; i++) {
-        fill_triangle(target, &s[0], &s[i], &s[i + 1], face,
-                      (target->writer_count != 0 ? DRAW_WRITES : 0U) | (target->skip_hidden ? DRAW_SKIPPING : 0U),
-                      screen);
+        fill_triangle(target, &s[0], &s[i], &s[i + 1], face, target->writer_count != 0 ? DRAW_WRITES : 0U, screen);
     }
 }
 
@@ -797,7 +793,8 @@ hidden_test_pays(const raster_split_hidden_rates_t* rates, recti_t box, unsigned
         return true;
     }
     const float cluster_in_triangles = (float)HIDDEN_CLUSTER_SETUP_NS / HIDDEN_TRIANGLE_SETUP_NS;
-    return cluster_in_triangles + (float)triangles > rates->setup_triangles_per_box_pixel * (float)recti_area(box);
+    return cluster_in_triangles + (float)triangles
+           > rates->setup_triangles_per_test + rates->setup_triangles_per_box_pixel * (float)recti_area(box);
 }
 
 void

@@ -27,6 +27,7 @@
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/raster.h"
+#include "render/raster_internal.h"
 #include "render/view/r3d_pipeline_count.h"
 #include "render/view/raster_cull_view.h"
 #ifndef DEVICE_BUILD
@@ -557,7 +558,7 @@ static const int TRIANGLES_PER_QUAD = 2;
 
 typedef struct {
     r3d_quad_t quad[SCENE_QUADS];
-    r3d_instance_t instance[SCENE_QUADS];
+    r3d_instance_t instance[RASTER_BATCH_INSTANCES + 1];
     render_view_t view;
     render_context_t context;
     render_context_t straight; /* a second context, for a run the observer never touches */
@@ -789,6 +790,53 @@ test_default_skip_and_disabled_draw_keep_the_same_pixels(void) {
     render_context_set_debug_view(&s->context, RENDER_DEBUG_VIEW_SHADED);
     context_draw(s, &s->context);
     TEST_ASSERT_EQUAL_MEMORY(raster_color(&s->straight.raster), raster_color(&s->context.raster), bytes);
+}
+
+static void
+test_cull_view_clears_skips_until_the_frame_probe(void) {
+    scene_t* s = scene_open();
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
+    r3d_quad_init(&s->quad[SCENE_CARD], scene_corners[SCENE_HIDDEN]);
+    scene_draw(s);
+    const raster_cull_t* state = scene_state(s);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_CARD]);
+
+    s->context.split.hidden = (raster_split_hidden_rates_t){.frame_unprofitable = true, .frames_until_probe = 1};
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), false));
+    scene_draw(s);
+    TEST_ASSERT_EQUAL_UINT(1, s->context.split.hidden.frames_until_probe);
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
+    scene_draw(s);
+    TEST_ASSERT_EQUAL_UINT(0, s->context.split.hidden.frames_until_probe);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_CARD]);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_NOT_SET_UP, state->fate[SCENE_AWAY]);
+    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
+    for (unsigned slice = 0; slice < 2; slice++) {
+        TEST_ASSERT_FALSE(bits32_get(state->skipped[slice], SCENE_CARD));
+    }
+
+    scene_draw(s);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_CARD]);
+    s->context.split.hidden.frame_unprofitable = true;
+    s->context.split.hidden.frames_until_probe = 1;
+    render_context_forget(&s->context);
+    scene_draw(s);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, scene_state(s)->fate[SCENE_CARD]);
+}
+
+static void
+test_cull_view_reports_skips_in_a_later_batch(void) {
+    scene_t* s = scene_open();
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
+    for (int i = SCENE_QUADS; i < RASTER_BATCH_INSTANCES; i++) {
+        s->instance[i] = s->instance[SCENE_SIDE];
+    }
+    s->instance[RASTER_BATCH_INSTANCES] = s->instance[SCENE_HIDDEN];
+    TEST_ASSERT_TRUE(render_context_draw(&s->context, s->instance, RASTER_BATCH_INSTANCES + 1, &s->view, 0));
+    const raster_cull_t* state = scene_state(s);
+    TEST_ASSERT_LESS_OR_EQUAL(RASTER_BATCH_INSTANCES, raster_batch_end(&s->context.raster, 0));
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_DRAWN, state->fate[SCENE_WALL]);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[RASTER_BATCH_INSTANCES]);
 }
 
 static void
@@ -1499,6 +1547,8 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
     RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);
+    RUN_TEST(test_cull_view_clears_skips_until_the_frame_probe);
+    RUN_TEST(test_cull_view_reports_skips_in_a_later_batch);
     RUN_TEST(test_default_skip_and_disabled_draw_keep_the_same_pixels);
     RUN_TEST(test_cull_view_counts_a_cluster_drawn_in_one_slice_as_drawn);
     RUN_TEST(test_cull_view_frame_counts_the_vertices_of_kept_clusters_only);

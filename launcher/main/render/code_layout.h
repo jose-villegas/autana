@@ -16,17 +16,17 @@
 /* IRAM draw entry points avoid flash stalls that cost about a tenth of draw
  * cycles in dense scenes. The once-per-frame cull setup also misses the
  * instruction cache. IRAM entries need only 4-byte alignment.
- * IRAM budget: release 7358 B, dev 7362 B, diag 7362 B */
+ * IRAM budget: release 7386 B, dev 7382 B, diag 7382 B */
 #define RENDER_IRAM_ATTR   IRAM_ATTR __attribute__((aligned(4)))
-/* The draw path's copies for a view that skips clusters behind drawn depth
- * (render.skip_hidden), placed with the draw path. IRAM is granted per
- * measured ms saved per KB, the largest free internal block noted with it.
- * IRAM budget: 4429 B */
+/* The boxed transform and skip-aware draw share IRAM with the plain path.
+ * These entry points process many clusters, so flash fetch stalls compound
+ * across a dense scene.
+ * IRAM budget: 1954 B */
 #define RENDER_SKIP_ATTR   RENDER_IRAM_ATTR
 /* The fill and row walk of a textured triangle that divides u and v by
  * depth, placed with the draw path as RENDER_SKIP_ATTR is: in IRAM they take
  * about a twentieth off the draw of near textured cards, all dividing.
- * IRAM budget: 1799 B */
+ * IRAM budget: 1803 B */
 #define RENDER_DIVIDE_ATTR RENDER_IRAM_ATTR
 /* Flash code off the hot draw (a masked texture's fill): linker.lf places it
  * after all other flash text, so it never sits between the per-triangle
