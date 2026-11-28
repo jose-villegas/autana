@@ -14,6 +14,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "asset/asset_pack.h"
@@ -180,6 +181,9 @@ typedef struct r3d_mesh_texturing {
  * the header is malformed. */
 int r3d_texture_uvs_material_count(const asset_view_t* uvs);
 
+/* An absent LUVS sibling leaves uvs->data NULL with ASSET_OK. */
+asset_status_t r3d_texture_open_uvs(const asset_pack_t* pack, const char* mesh_id, asset_view_t* uvs);
+
 /* Whether mesh `mesh_id` in `pack` has an LUVS sibling naming a MASK1
  * material, in `cuts`; false without one. A cut is coverage, not shading, so
  * such a mesh never draws plain. Opens only the material headers. Any status
@@ -200,6 +204,23 @@ bool r3d_texture_texturing_fits(const r3d_mesh_texturing_t* texturing, const r3d
 asset_status_t r3d_texture_texturing_from_asset(const asset_view_t* uvs, const asset_pack_t* pack, const char* mesh_id,
                                                 const r3d_lit_mesh_t* mesh, r3d_texture_t* materials, int capacity,
                                                 r3d_mesh_texturing_t* texturing);
+
+/* A pack mesh's textures in one block: its texturing, then the materials it
+ * names. `texels` is the owner's copy of their texels, NULL while they stay
+ * in the pack. */
+typedef struct r3d_mesh_textures {
+    r3d_mesh_texturing_t texturing;
+    uint8_t* texels;
+    r3d_texture_t materials[];
+} r3d_mesh_textures_t;
+
+/* Bytes of the r3d_mesh_textures_t that holds LUVS entry `uvs`'s materials. */
+size_t r3d_mesh_textures_bytes(const asset_view_t* uvs);
+
+/* Fills `block`, r3d_mesh_textures_bytes(uvs) long, from LUVS entry `uvs` as
+ * r3d_texture_texturing_from_asset() does, with `texels` NULL. */
+asset_status_t r3d_mesh_textures_open(const asset_view_t* uvs, const asset_pack_t* pack, const char* mesh_id,
+                                      const r3d_lit_mesh_t* mesh, r3d_mesh_textures_t* block);
 
 /* Triangle `triangle`'s code: R3D_TEXTURE_PLAIN, or 1 + the chart it draws with. */
 static inline unsigned
