@@ -43,9 +43,9 @@ raster_split_fold_hidden(raster_split_t* split, const raster_split_hidden_tally_
     rates->setup_triangles_per_box_pixel =
         rates->hidden_rate > 0.0F ? rates->scan_rate * HIDDEN_SCAN_NS_PER_PIXEL / ns_per_triangle : INFINITY;
     rates->valid = true;
-    const float setup_ns = (float)tested * HIDDEN_CLUSTER_SETUP_NS
-                           + (float)((uint64_t)a->tested_triangles + b->tested_triangles) * HIDDEN_TRIANGLE_SETUP_NS;
-    const float scan_ns = HIDDEN_SCAN_NS_PER_TEST * (float)tested + HIDDEN_SCAN_NS_PER_PIXEL * (float)pixels_read;
-    rates->frame_unprofitable = rates->hidden_rate * setup_ns < scan_ns;
+    const float setup_ns = ((float)tested * HIDDEN_CLUSTER_SETUP_NS)
+                           + ((float)((uint64_t)a->tested_triangles + b->tested_triangles) * HIDDEN_TRIANGLE_SETUP_NS);
+    const float scan_ns = (HIDDEN_SCAN_NS_PER_TEST * (float)tested) + (HIDDEN_SCAN_NS_PER_PIXEL * (float)pixels_read);
+    rates->frame_unprofitable = (rates->hidden_rate * setup_ns) < scan_ns;
     rates->frames_until_probe = rates->frame_unprofitable ? RASTER_SPLIT_HIDDEN_FRAME_PROBE_EVERY - 1U : 0;
 }

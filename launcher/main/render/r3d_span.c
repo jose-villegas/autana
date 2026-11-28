@@ -707,7 +707,7 @@ scan_hidden(const r3d_span_target_t* target, int32_t bound, const recti_t* box, 
         for (int x = box->x, end = recti_right(*box); x < end; x++) {
             if (depth[x] < bound) {
                 if (count) {
-                    *pixels_read = (uint32_t)((y - box->y) * box->w + (x - box->x) + 1);
+                    *pixels_read = (uint32_t)(((y - box->y) * box->w) + (x - box->x) + 1);
                 }
                 return false;
             }

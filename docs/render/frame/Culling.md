@@ -106,8 +106,10 @@ measures both.
 
 ## Hidden-cluster gate
 
-The gate predicts saving as `hidden rate × (cluster set-up + triangles × triangle set-up)`.
-Scan cost is `fixed test cost + read fraction × box pixels × pixel cost`.
+The gate predicts saving as $`h \times (c + n \times t)`$.
+Scan cost is $`f + r \times b \times p`$.
+Here $`h`$ is the hidden rate, $`c`$ the cluster set-up, $`n`$ the triangles and $`t`$ the triangle set-up.
+$`f`$ is the fixed test cost, $`r`$ the read fraction, $`b`$ the box pixels and $`p`$ the pixel cost.
 A cluster is tested when the saving exceeds the scan cost or when selected as a probe.
 
 ```mermaid
