@@ -869,43 +869,43 @@ when it stands 8% of its height above the higher of its two saddles.
 Stage ms and counts come from replaying each pose paused;
 Why compares them with the median of the 64 poses spaced evenly along the path (896 of 896 read).
 
-| Scene | Quarter | Rank | Path s | Frame ms | Prominence ms | r3d.cull ms | r3d.transform ms | r3d.draw ms | r3d.upscale ms | Clusters tested / kept / hidden / drawn | Triangles submitted / set up / cover / miss / away | Why |
+| Scene | Quarter | Rank | Path s | Frame ms | Prominence ms | r3d.cull ms | r3d.transform ms | r3d.draw ms | r3d.upscale ms | Clusters tested / kept / hidden / skipped / drawn | Triangles submitted / set up / cover / miss / away | Why |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|
-| sponza-fitted-full | portrait | 1 | 0.07 | 60.3 | 29.5 | 1.43 | 3.35 | 40.74 | 2.54 | 676 / 498 / 96 / 361 | 12155 / 7793 / 3474 / 2705 / 1497 | r3d.draw +7.7 ms; clusters hidden ×2.21 median |
-| sponza-fitted-full | portrait | 2 | 17.89 | 54.3 | 18.9 | 1.22 | 2.48 | 37.40 | 2.57 | 518 / 359 / 47 / 292 | 9201 / 6146 / 3463 / 1927 / 907 | r3d.draw +4.4 ms; triangles set up ×1.27 median |
-| sponza-fitted-full | landscape | 1 | 0.06 | 56.2 | 23.6 | 1.44 | 3.30 | 37.28 | 2.54 | 672 / 493 / 102 / 366 | 11973 / 7736 / 3409 / 2561 / 1547 | r3d.draw +7.1 ms; clusters hidden ×2.27 median |
-| sponza-fitted-full | landscape | 2 | 17.81 | 50.7 | 17.5 | 1.17 | 2.47 | 34.04 | 2.52 | 499 / 355 / 49 / 280 | 9099 / 5877 / 3247 / 2042 / 926 | r3d.draw +3.9 ms; triangles submitted ×1.29 median |
-| sponza-fitted | portrait | 1 | 0.05 | 49.2 | 20.9 | 1.09 | 1.90 | 31.49 | 2.62 | 353 / 293 / 43 / 219 | 6568 / 4200 / 2134 / 1339 / 916 | r3d.draw +5.4 ms; triangles facing away ×1.86 median |
-| sponza-fitted | portrait | 2 | 17.92 | 44.6 | 14.8 | 0.94 | 1.47 | 28.69 | 2.64 | 291 / 222 / 39 / 172 | 5245 / 3338 / 1944 / 998 / 618 | r3d.draw +2.6 ms; triangles set up ×1.26 median |
-| sponza-fitted | landscape | 1 | 0.05 | 46.7 | 18.0 | 1.09 | 1.86 | 29.47 | 2.62 | 353 / 286 / 48 / 220 | 6394 / 4178 / 2104 / 1154 / 935 | r3d.draw +5.4 ms; triangles facing away ×1.91 median |
-| sponza-fitted | landscape | 2 | 17.90 | 41.8 | 11.8 | 0.94 | 1.50 | 26.50 | 2.64 | 289 / 219 / 33 / 174 | 5214 / 3248 / 1848 / 997 / 624 | r3d.draw +2.5 ms; triangles set up ×1.28 median |
-| sponza-flat-fitted | portrait | 1 | 0.05 | 49.5 | 23.9 | 1.48 | 2.90 | 30.36 | 2.53 | 572 / 455 / 86 / 333 | 12279 / 7766 / 3502 / 2798 / 1545 | r3d.draw +6.3 ms; clusters hidden ×2.10 median |
-| sponza-flat-fitted | portrait | 2 | 17.61 | 43.9 | 16.2 | 1.14 | 2.30 | 27.31 | 2.58 | 455 / 336 / 48 / 269 | 9326 / 6080 / 3335 / 2057 / 996 | r3d.draw +3.3 ms; triangles facing away ×1.28 median |
-| sponza-flat-fitted | landscape | 1 | 0.05 | 46.5 | 19.6 | 1.41 | 2.81 | 28.79 | 2.59 | 557 / 447 / 85 / 333 | 12026 / 7732 / 3456 / 2532 / 1597 | r3d.draw +5.9 ms; triangles facing away ×2.09 median |
-| sponza-flat-fitted | landscape | 2 | 18.16 | 42.4 | 14.9 | 1.15 | 2.20 | 26.34 | 2.58 | 449 / 332 / 46 / 270 | 9214 / 6058 / 3296 / 1962 / 956 | r3d.draw +3.4 ms; triangles submitted ×1.28 median |
-| capybara | portrait | 1 | 0.35 | 20.7 | 0.6 | 0.23 | 0.20 | 5.47 | 2.58 | 32 / 32 / 8 / 22 | 994 / 442 / 351 / 4 / 546 | r3d.upscale +0.1 ms; triangles covering ×1.04 median |
-| capybara | landscape | 1 | 0.47 | 21.3 | 0.4 | 0.22 | 0.20 | 6.11 | 2.63 | 32 / 32 / 8 / 22 | 994 / 442 / 333 / 9 / 541 | r3d.draw +0.2 ms; triangles facing away ×1.00 median |
-| capybara-close | portrait | 1 | 0.44 | 22.6 | 1.0 | 0.24 | 0.24 | 7.18 | 2.73 | 32 / 31 / 8 / 18 | 962 / 324 / 215 / 113 / 523 | r3d.upscale +0.1 ms; triangles missed ×1.07 median |
-| capybara-close | landscape | 1 | 0.62 | 23.3 | 0.5 | 0.24 | 0.20 | 7.93 | 2.73 | 32 / 31 / 9 / 19 | 962 / 379 / 261 / 67 / 514 | r3d.upscale +0.1 ms; clusters hidden ×1.12 median |
-| capybara-blend | portrait | 1 | 0.02 | 21.5 | 1.1 | 0.21 | 0.20 | 5.34 | 2.54 | 32 / 32 / 11 / 21 | 994 / 449 / 329 / 21 / 522 | r3d.upscale +0.1 ms; triangles missed ×2.33 median |
-| capybara-blend | landscape | 1 | 0.28 | 21.9 | 0.7 | 0.21 | 0.20 | 5.92 | 2.73 | 32 / 32 / 7 / 22 | 994 / 432 / 346 / 8 / 552 | r3d.upscale +0.1 ms; triangles covering ×1.05 median |
-| bistro-fitted-full | portrait | 1 | 54.79 | 58.1 | 37.6 | 1.83 | 4.39 | 39.92 | 2.49 | 896 / 567 / 200 / 309 | 11280 / 5805 / 2668 / 2976 / 2494 | r3d.draw +18.5 ms; clusters drawn ×1.80 median |
-| bistro-fitted-full | portrait | 2 | 47.25 | 55.3 | 8.3 | 1.91 | 4.51 | 35.73 | 2.48 | 932 / 576 / 133 / 356 | 11638 / 5152 / 2862 / 3955 / 2517 | r3d.draw +14.3 ms; triangles missed ×2.18 median |
-| bistro-fitted-full | portrait | 3 | 4.85 | 46.7 | 20.9 | 1.69 | 5.74 | 26.47 | 2.43 | 1009 / 734 / 385 / 239 | 14497 / 6261 / 2225 / 3891 / 4238 | r3d.draw +5.0 ms; clusters hidden ×3.41 median |
-| bistro-fitted-full | portrait | 4 | 20.05 | 44.6 | 6.4 | 1.28 | 3.39 | 26.77 | 2.42 | 583 / 429 / 98 / 292 | 8330 / 4440 / 2350 / 2240 / 1378 | r3d.draw +5.3 ms; clusters drawn ×1.70 median |
-| bistro-fitted-full | portrait | 5 | 83.86 | 40.8 | 6.3 | 1.56 | 3.31 | 23.25 | 2.61 | 719 / 422 / 212 / 157 | 8500 / 3498 / 1138 / 3297 / 1647 | r3d.draw +1.8 ms; clusters hidden ×1.88 median |
-| bistro-fitted-full | portrait | 6 | 91.02 | 40.8 | 5.9 | 1.45 | 3.29 | 23.80 | 2.48 | 705 / 432 / 224 / 161 | 8584 / 3463 / 1128 / 1972 / 3065 | r3d.draw +2.4 ms; triangles facing away ×2.18 median |
-| bistro-fitted-full | portrait | 7 | 98.40 | 38.1 | 12.7 | 0.85 | 2.19 | 21.72 | 2.30 | 369 / 280 / 50 / 210 | 5733 / 3037 / 1755 / 1872 / 581 | r3d.draw +0.3 ms; clusters drawn ×1.22 median |
-| bistro-fitted-full | portrait | 8 | 120.26 | 30.9 | 8.1 | 0.62 | 0.93 | 16.74 | 2.38 | 242 / 120 / 9 / 105 | 2407 / 1608 / 1378 / 629 / 17 | r3d.upscale -0.1 ms; triangles covering ×0.88 median |
-| bistro-fitted-full | landscape | 1 | 47.03 | 56.4 | 33.7 | 1.86 | 4.48 | 36.13 | 2.52 | 918 / 570 / 127 / 377 | 11402 / 5198 / 2972 / 3652 / 2537 | r3d.draw +12.8 ms; clusters drawn ×2.05 median |
-| bistro-fitted-full | landscape | 2 | 60.58 | 54.1 | 7.0 | 1.67 | 4.85 | 33.98 | 2.44 | 907 / 623 / 280 / 307 | 12355 / 6716 / 2563 / 2891 / 2684 | r3d.draw +10.6 ms; clusters hidden ×2.12 median |
-| bistro-fitted-full | landscape | 3 | 53.73 | 53.2 | 5.8 | 1.79 | 3.94 | 34.73 | 2.48 | 851 / 503 / 159 / 280 | 9956 / 4710 / 2349 / 3121 / 2123 | r3d.draw +11.4 ms; triangles missed ×1.63 median |
-| bistro-fitted-full | landscape | 4 | 6.11 | 47.3 | 19.6 | 1.86 | 5.67 | 27.08 | 2.42 | 997 / 736 / 396 / 238 | 14608 / 6210 / 2118 / 3937 / 4351 | r3d.draw +3.7 ms; clusters hidden ×3.00 median |
-| bistro-fitted-full | landscape | 5 | 91.83 | 46.2 | 7.7 | 1.55 | 3.77 | 28.79 | 2.50 | 717 / 487 / 237 / 206 | 9551 / 4301 / 1688 / 2058 / 3111 | r3d.draw +5.4 ms; triangles facing away ×2.10 median |
-| bistro-fitted-full | landscape | 6 | 20.47 | 46.1 | 7.7 | 1.35 | 3.40 | 28.21 | 2.51 | 623 / 445 / 109 / 302 | 8629 / 4617 / 2410 / 2305 / 1481 | r3d.draw +4.9 ms; clusters drawn ×1.64 median |
-| bistro-fitted-full | landscape | 7 | 83.97 | 45.1 | 6.0 | 1.56 | 3.55 | 26.99 | 2.54 | 778 / 459 / 228 / 167 | 9243 / 4046 / 1318 / 3310 / 1805 | r3d.draw +3.6 ms; triangles missed ×1.73 median |
-| bistro-fitted-full | landscape | 8 | 98.35 | 39.3 | 11.4 | 0.86 | 2.16 | 23.50 | 2.33 | 367 / 280 / 47 / 216 | 5714 / 3269 / 1765 / 1545 / 666 | r3d.draw +0.1 ms; clusters drawn ×1.17 median |
-| bistro-fitted-full | landscape | 9 | 120.49 | 31.6 | 6.2 | 0.65 | 0.87 | 17.32 | 2.34 | 259 / 114 / 8 / 102 | 2293 / 1629 / 1403 / 469 / 33 | r3d.upscale -0.1 ms; triangles covering ×0.86 median |
+| sponza-fitted-full | portrait | 1 | 0.07 | 60.3 | 29.5 | 1.43 | 3.35 | 40.74 | 2.54 | 676 / 498 / 96 / – / 361 | 12155 / 7793 / 3474 / 2705 / 1497 | r3d.draw +7.7 ms; clusters hidden ×2.21 median |
+| sponza-fitted-full | portrait | 2 | 17.89 | 54.3 | 18.9 | 1.22 | 2.48 | 37.40 | 2.57 | 518 / 359 / 47 / – / 292 | 9201 / 6146 / 3463 / 1927 / 907 | r3d.draw +4.4 ms; triangles set up ×1.27 median |
+| sponza-fitted-full | landscape | 1 | 0.06 | 56.2 | 23.6 | 1.44 | 3.30 | 37.28 | 2.54 | 672 / 493 / 102 / – / 366 | 11973 / 7736 / 3409 / 2561 / 1547 | r3d.draw +7.1 ms; clusters hidden ×2.27 median |
+| sponza-fitted-full | landscape | 2 | 17.81 | 50.7 | 17.5 | 1.17 | 2.47 | 34.04 | 2.52 | 499 / 355 / 49 / – / 280 | 9099 / 5877 / 3247 / 2042 / 926 | r3d.draw +3.9 ms; triangles submitted ×1.29 median |
+| sponza-fitted | portrait | 1 | 0.05 | 49.2 | 20.9 | 1.09 | 1.90 | 31.49 | 2.62 | 353 / 293 / 43 / – / 219 | 6568 / 4200 / 2134 / 1339 / 916 | r3d.draw +5.4 ms; triangles facing away ×1.86 median |
+| sponza-fitted | portrait | 2 | 17.92 | 44.6 | 14.8 | 0.94 | 1.47 | 28.69 | 2.64 | 291 / 222 / 39 / – / 172 | 5245 / 3338 / 1944 / 998 / 618 | r3d.draw +2.6 ms; triangles set up ×1.26 median |
+| sponza-fitted | landscape | 1 | 0.05 | 46.7 | 18.0 | 1.09 | 1.86 | 29.47 | 2.62 | 353 / 286 / 48 / – / 220 | 6394 / 4178 / 2104 / 1154 / 935 | r3d.draw +5.4 ms; triangles facing away ×1.91 median |
+| sponza-fitted | landscape | 2 | 17.90 | 41.8 | 11.8 | 0.94 | 1.50 | 26.50 | 2.64 | 289 / 219 / 33 / – / 174 | 5214 / 3248 / 1848 / 997 / 624 | r3d.draw +2.5 ms; triangles set up ×1.28 median |
+| sponza-flat-fitted | portrait | 1 | 0.05 | 49.5 | 23.9 | 1.48 | 2.90 | 30.36 | 2.53 | 572 / 455 / 86 / – / 333 | 12279 / 7766 / 3502 / 2798 / 1545 | r3d.draw +6.3 ms; clusters hidden ×2.10 median |
+| sponza-flat-fitted | portrait | 2 | 17.61 | 43.9 | 16.2 | 1.14 | 2.30 | 27.31 | 2.58 | 455 / 336 / 48 / – / 269 | 9326 / 6080 / 3335 / 2057 / 996 | r3d.draw +3.3 ms; triangles facing away ×1.28 median |
+| sponza-flat-fitted | landscape | 1 | 0.05 | 46.5 | 19.6 | 1.41 | 2.81 | 28.79 | 2.59 | 557 / 447 / 85 / – / 333 | 12026 / 7732 / 3456 / 2532 / 1597 | r3d.draw +5.9 ms; triangles facing away ×2.09 median |
+| sponza-flat-fitted | landscape | 2 | 18.16 | 42.4 | 14.9 | 1.15 | 2.20 | 26.34 | 2.58 | 449 / 332 / 46 / – / 270 | 9214 / 6058 / 3296 / 1962 / 956 | r3d.draw +3.4 ms; triangles submitted ×1.28 median |
+| capybara | portrait | 1 | 0.35 | 20.7 | 0.6 | 0.23 | 0.20 | 5.47 | 2.58 | 32 / 32 / 8 / – / 22 | 994 / 442 / 351 / 4 / 546 | r3d.upscale +0.1 ms; triangles covering ×1.04 median |
+| capybara | landscape | 1 | 0.47 | 21.3 | 0.4 | 0.22 | 0.20 | 6.11 | 2.63 | 32 / 32 / 8 / – / 22 | 994 / 442 / 333 / 9 / 541 | r3d.draw +0.2 ms; triangles facing away ×1.00 median |
+| capybara-close | portrait | 1 | 0.44 | 22.6 | 1.0 | 0.24 | 0.24 | 7.18 | 2.73 | 32 / 31 / 8 / – / 18 | 962 / 324 / 215 / 113 / 523 | r3d.upscale +0.1 ms; triangles missed ×1.07 median |
+| capybara-close | landscape | 1 | 0.62 | 23.3 | 0.5 | 0.24 | 0.20 | 7.93 | 2.73 | 32 / 31 / 9 / – / 19 | 962 / 379 / 261 / 67 / 514 | r3d.upscale +0.1 ms; clusters hidden ×1.12 median |
+| capybara-blend | portrait | 1 | 0.02 | 21.5 | 1.1 | 0.21 | 0.20 | 5.34 | 2.54 | 32 / 32 / 11 / – / 21 | 994 / 449 / 329 / 21 / 522 | r3d.upscale +0.1 ms; triangles missed ×2.33 median |
+| capybara-blend | landscape | 1 | 0.28 | 21.9 | 0.7 | 0.21 | 0.20 | 5.92 | 2.73 | 32 / 32 / 7 / – / 22 | 994 / 432 / 346 / 8 / 552 | r3d.upscale +0.1 ms; triangles covering ×1.05 median |
+| bistro-fitted-full | portrait | 1 | 54.79 | 58.1 | 37.6 | 1.83 | 4.39 | 39.92 | 2.49 | 896 / 567 / 200 / – / 309 | 11280 / 5805 / 2668 / 2976 / 2494 | r3d.draw +18.5 ms; clusters drawn ×1.80 median |
+| bistro-fitted-full | portrait | 2 | 47.25 | 55.3 | 8.3 | 1.91 | 4.51 | 35.73 | 2.48 | 932 / 576 / 133 / – / 356 | 11638 / 5152 / 2862 / 3955 / 2517 | r3d.draw +14.3 ms; triangles missed ×2.18 median |
+| bistro-fitted-full | portrait | 3 | 4.85 | 46.7 | 20.9 | 1.69 | 5.74 | 26.47 | 2.43 | 1009 / 734 / 385 / – / 239 | 14497 / 6261 / 2225 / 3891 / 4238 | r3d.draw +5.0 ms; clusters hidden ×3.41 median |
+| bistro-fitted-full | portrait | 4 | 20.05 | 44.6 | 6.4 | 1.28 | 3.39 | 26.77 | 2.42 | 583 / 429 / 98 / – / 292 | 8330 / 4440 / 2350 / 2240 / 1378 | r3d.draw +5.3 ms; clusters drawn ×1.70 median |
+| bistro-fitted-full | portrait | 5 | 83.86 | 40.8 | 6.3 | 1.56 | 3.31 | 23.25 | 2.61 | 719 / 422 / 212 / – / 157 | 8500 / 3498 / 1138 / 3297 / 1647 | r3d.draw +1.8 ms; clusters hidden ×1.88 median |
+| bistro-fitted-full | portrait | 6 | 91.02 | 40.8 | 5.9 | 1.45 | 3.29 | 23.80 | 2.48 | 705 / 432 / 224 / – / 161 | 8584 / 3463 / 1128 / 1972 / 3065 | r3d.draw +2.4 ms; triangles facing away ×2.18 median |
+| bistro-fitted-full | portrait | 7 | 98.40 | 38.1 | 12.7 | 0.85 | 2.19 | 21.72 | 2.30 | 369 / 280 / 50 / – / 210 | 5733 / 3037 / 1755 / 1872 / 581 | r3d.draw +0.3 ms; clusters drawn ×1.22 median |
+| bistro-fitted-full | portrait | 8 | 120.26 | 30.9 | 8.1 | 0.62 | 0.93 | 16.74 | 2.38 | 242 / 120 / 9 / – / 105 | 2407 / 1608 / 1378 / 629 / 17 | r3d.upscale -0.1 ms; triangles covering ×0.88 median |
+| bistro-fitted-full | landscape | 1 | 47.03 | 56.4 | 33.7 | 1.86 | 4.48 | 36.13 | 2.52 | 918 / 570 / 127 / – / 377 | 11402 / 5198 / 2972 / 3652 / 2537 | r3d.draw +12.8 ms; clusters drawn ×2.05 median |
+| bistro-fitted-full | landscape | 2 | 60.58 | 54.1 | 7.0 | 1.67 | 4.85 | 33.98 | 2.44 | 907 / 623 / 280 / – / 307 | 12355 / 6716 / 2563 / 2891 / 2684 | r3d.draw +10.6 ms; clusters hidden ×2.12 median |
+| bistro-fitted-full | landscape | 3 | 53.73 | 53.2 | 5.8 | 1.79 | 3.94 | 34.73 | 2.48 | 851 / 503 / 159 / – / 280 | 9956 / 4710 / 2349 / 3121 / 2123 | r3d.draw +11.4 ms; triangles missed ×1.63 median |
+| bistro-fitted-full | landscape | 4 | 6.11 | 47.3 | 19.6 | 1.86 | 5.67 | 27.08 | 2.42 | 997 / 736 / 396 / – / 238 | 14608 / 6210 / 2118 / 3937 / 4351 | r3d.draw +3.7 ms; clusters hidden ×3.00 median |
+| bistro-fitted-full | landscape | 5 | 91.83 | 46.2 | 7.7 | 1.55 | 3.77 | 28.79 | 2.50 | 717 / 487 / 237 / – / 206 | 9551 / 4301 / 1688 / 2058 / 3111 | r3d.draw +5.4 ms; triangles facing away ×2.10 median |
+| bistro-fitted-full | landscape | 6 | 20.47 | 46.1 | 7.7 | 1.35 | 3.40 | 28.21 | 2.51 | 623 / 445 / 109 / – / 302 | 8629 / 4617 / 2410 / 2305 / 1481 | r3d.draw +4.9 ms; clusters drawn ×1.64 median |
+| bistro-fitted-full | landscape | 7 | 83.97 | 45.1 | 6.0 | 1.56 | 3.55 | 26.99 | 2.54 | 778 / 459 / 228 / – / 167 | 9243 / 4046 / 1318 / 3310 / 1805 | r3d.draw +3.6 ms; triangles missed ×1.73 median |
+| bistro-fitted-full | landscape | 8 | 98.35 | 39.3 | 11.4 | 0.86 | 2.16 | 23.50 | 2.33 | 367 / 280 / 47 / – / 216 | 5714 / 3269 / 1765 / 1545 / 666 | r3d.draw +0.1 ms; clusters drawn ×1.17 median |
+| bistro-fitted-full | landscape | 9 | 120.49 | 31.6 | 6.2 | 0.65 | 0.87 | 17.32 | 2.34 | 259 / 114 / 8 / – / 102 | 2293 / 1629 / 1403 / 469 / 33 | r3d.upscale -0.1 ms; triangles covering ×0.86 median |
 
 ### Overdraw at the frame peaks
 

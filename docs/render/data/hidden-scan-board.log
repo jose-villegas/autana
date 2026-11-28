@@ -1,0 +1,3 @@
+I (7311) cull_cost: hidden cluster scan: 512 tests, 16 pixels/test, 737 us
+I (7316) cull_cost: hidden cluster scan: 512 tests, 192 pixels/test, 4642 us
+I (7385) cull_cost: hidden cluster scan: 512 tests, 3072 pixels/test, 67499 us
