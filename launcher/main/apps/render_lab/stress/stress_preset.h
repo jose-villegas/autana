@@ -89,6 +89,11 @@ typedef struct {
     bool hold_camera; /* a fixed pose in the scene and every perf sample */
     bool skip_hidden; /* its camera skips clusters behind drawn depth, as a baked family's may */
     stress_setting_t settings[STRESS_SETTINGS_MAX]; /* set on entering, put back on leaving */
+    int curve_count, curve_knots;
+    float curve_width_px; /* at the default short side, before any extra wall distance */
+    float curve_z;        /* depth in mesh units relative to the plane */
+    int curve_hidden_count;
+    float wall_depth_factor; /* zero for a wall at the origin */
 } stress_params_t;
 
 /* X(ID, key, surface): each preset, its key the scene key's suffix and its
@@ -136,7 +141,13 @@ typedef struct {
     X(STACK_SKIP, "stack-skip", BANDED)                                                                                \
     X(CARVED_BLEND, "carved-blend", CARVED)                                                                            \
     X(SETTLE, "settle", TEXTURED)                                                                                      \
-    X(CURVES, "curves", CURVES)
+    X(CURVES, "curves", CURVES)                                                                                        \
+    X(CURVE_CABLES, "curve-cables", CURVES)                                                                            \
+    X(CURVE_HAIRS, "curve-hairs", CURVES)                                                                              \
+    X(CURVE_FAR, "curve-far", CURVES)                                                                                  \
+    X(CURVE_INSTANCES, "curve-instances", CURVES)                                                                      \
+    X(CURVE_DEPTH_FIT, "curve-depth-fit", CURVES)                                                                      \
+    X(CURVE_OFFSCREEN, "curve-offscreen", CURVES)
 
 #define STRESS_PRESET_ID(id_, ...) STRESS_##id_,
 
@@ -220,6 +231,9 @@ transformf_t stress_copy_place(const stress_params_t* p, int copy, stress_framin
  * triangles are drawn at. */
 float stress_cut_px(const stress_params_t* p, int short_px);
 
+/* The generated mesh used by a copy. Curve walls put their curves on the first copy alone. */
+int stress_copy_mesh(const stress_params_t* p, int copy);
+
 /* Mixed copies cycle through tessellations; half their triangles have equal corner colours. */
 #define STRESS_MIX_LEVELS         4
 #define STRESS_MIX_UNIFORM_PERIOD 2
@@ -252,9 +266,9 @@ stress_draws_curves(const stress_params_t* p) {
 }
 
 /* The bytes stress_curves() writes: the rows, their knots right after them, as an LCRV entry holds them. */
-size_t stress_curve_bytes(void);
+size_t stress_curve_bytes(const stress_params_t* p);
 
 /* Writes the curves into `block`, stress_curve_bytes() long and aligned for
  * r3d_curve_t, in the mesh's position ticks; returns them as
  * r3d_curve_draw() takes them. Equal calls give equal bytes. */
-r3d_curve_set_t stress_curves(void* block);
+r3d_curve_set_t stress_curves(const stress_params_t* p, void* block);

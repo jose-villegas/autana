@@ -8,8 +8,6 @@
 #include "render/lod/r3d_lod.h"
 #include "render/r3d_triangle_tests.h"
 
-#define ALL_PLANES ((1u << PLANE_FRUSTUM_COUNT) - 1u)
-
 /* A leaf's clusters that the levels draw (both levels of a blending group)
  * and the planes keep, into `out`; how many. */
 static int

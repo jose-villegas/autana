@@ -7,7 +7,9 @@
 #include "collections/bits.h"
 #include "collections/bytes_write.h"
 #include "core/tune.h"
+#include "gfx/gfx.h"
 #include "image/pixel/rgb565.h"
+#include "lab/lab_view.h"
 #include "math/geometry/primitive_mesh.h"
 #include "math/scalar/math_const.h"
 #include "math/scalar/mathi.h"
@@ -20,7 +22,26 @@
 
 enum { STRESS_PRESETS(STRESS_PRESET_SURFACE) };
 
-#define STRESS_SURFACE_OF(id_) ((stress_surface_t)STRESS_##id_##_SURFACE)
+#define STRESS_SURFACE_OF(id_)    ((stress_surface_t)STRESS_##id_##_SURFACE)
+
+#define STRESS_OPEN_CUTS          8
+#define STRESS_OPEN_COVERAGE      60
+#define STRESS_CABLE_COVERAGE     80
+#define STRESS_OFFSCREEN_COVERAGE 300
+#define STRESS_DEPTH_COVERAGE     90
+#define STRESS_CABLE_COUNT        300
+#define STRESS_CABLE_KNOTS        3
+#define STRESS_CURVE_COPY_COUNT   64
+#define STRESS_CURVE_DEPTH_COUNT  32
+#define STRESS_CABLE_WIDTH_PX     2.0F
+#define STRESS_HAIR_WIDTH_PX      0.5F
+#define STRESS_DEPTH_WIDTH_PX     1.0F
+#define STRESS_CURVE_DEPTH_Z      (-2.0F)
+#define STRESS_CURVE_LIFT         0.01F
+#define STRESS_CURVE_FRONT_LIFT   0.1F
+#define STRESS_CURVE_FAR_FACTOR   2.82842712F
+#define STRESS_CURVE_HIDDEN_COUNT (STRESS_CABLE_COUNT * 3 / 4)
+#define STRESS_CURVE_SHORT_PX     (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
 
 /* Shape, cuts, copies, layout, coverage percent, surface, camera, replay poses and recording. */
 const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
@@ -43,7 +64,8 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
                                     .contact_shape = SCENE_CONTACT_BLOB, .contact_warp = true},
     [STRESS_CONTACT_BLOBS] = {STRESS_SHAPE_PLANE, 1, STRESS_CONTACT_BLOB_COPIES, STRESS_LAYOUT_WALL, 120,
                               STRESS_SURFACE_OF(CONTACT_BLOBS), STRESS_CAMERA_NEAR, 6},
-    [STRESS_OPEN] = {STRESS_SHAPE_PLANE, 8, 16, STRESS_LAYOUT_WALL, 60, STRESS_SURFACE_OF(OPEN), STRESS_CAMERA, 6},
+    [STRESS_OPEN] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 16, STRESS_LAYOUT_WALL, STRESS_OPEN_COVERAGE,
+                     STRESS_SURFACE_OF(OPEN), STRESS_CAMERA, 6},
     [STRESS_STACK] = {STRESS_SHAPE_PLANE, 8, 8, STRESS_LAYOUT_STACK, 90, STRESS_SURFACE_OF(STACK), STRESS_CAMERA, 6},
     [STRESS_TINY_COPIES] = {STRESS_SHAPE_SPHERE, 4, 64, STRESS_LAYOUT_WALL, 40, STRESS_SURFACE_OF(TINY_COPIES),
                             STRESS_CAMERA, 6},
@@ -69,7 +91,36 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
                      6},
     [STRESS_FEW_COPIES] = {STRESS_SHAPE_SPHERE, 24, 2, STRESS_LAYOUT_WALL, 70, STRESS_SURFACE_OF(FEW_COPIES),
                            STRESS_CAMERA, 6},
-    [STRESS_CURVES] = {STRESS_SHAPE_PLANE, 8, 1, STRESS_LAYOUT_WALL, 80, STRESS_SURFACE_OF(CURVES), STRESS_CAMERA, 6},
+    [STRESS_CURVES] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_WALL, STRESS_CABLE_COVERAGE,
+                       STRESS_SURFACE_OF(CURVES), STRESS_CAMERA, 6, .curve_count = STRESS_CURVE_COUNT,
+                       .curve_knots = STRESS_CURVE_KNOTS, .curve_z = STRESS_CURVE_LIFT},
+    [STRESS_CURVE_CABLES] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_WALL, STRESS_CABLE_COVERAGE,
+                             STRESS_SURFACE_OF(CURVE_CABLES), STRESS_CAMERA, 1, .hold_camera = true,
+                             .curve_count = STRESS_CABLE_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
+                             .curve_width_px = STRESS_CABLE_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT},
+    [STRESS_CURVE_HAIRS] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_WALL, STRESS_CABLE_COVERAGE,
+                            STRESS_SURFACE_OF(CURVE_HAIRS), STRESS_CAMERA, 1, .hold_camera = true,
+                            .curve_count = STRESS_CABLE_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
+                            .curve_width_px = STRESS_HAIR_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT},
+    [STRESS_CURVE_FAR] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_WALL, STRESS_CABLE_COVERAGE,
+                          STRESS_SURFACE_OF(CURVE_FAR), STRESS_CAMERA, 1, .hold_camera = true,
+                          .curve_count = STRESS_CABLE_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
+                          .curve_width_px = STRESS_CABLE_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT,
+                          .wall_depth_factor = STRESS_CURVE_FAR_FACTOR},
+    [STRESS_CURVE_INSTANCES] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, STRESS_CURVE_COPY_COUNT, STRESS_LAYOUT_WALL,
+                                STRESS_OPEN_COVERAGE, STRESS_SURFACE_OF(CURVE_INSTANCES), STRESS_CAMERA, 1,
+                                .hold_camera = true, .curve_count = STRESS_CABLE_COUNT,
+                                .curve_knots = STRESS_CABLE_KNOTS, .curve_width_px = STRESS_CABLE_WIDTH_PX,
+                                .curve_z = STRESS_CURVE_LIFT},
+    [STRESS_CURVE_DEPTH_FIT] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_STACK, STRESS_DEPTH_COVERAGE,
+                                STRESS_SURFACE_OF(CURVE_DEPTH_FIT), STRESS_CAMERA, 1, .hold_camera = true,
+                                .curve_count = STRESS_CURVE_DEPTH_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
+                                .curve_width_px = STRESS_DEPTH_WIDTH_PX, .curve_z = STRESS_CURVE_DEPTH_Z},
+    [STRESS_CURVE_OFFSCREEN] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_WALL, STRESS_OFFSCREEN_COVERAGE,
+                                STRESS_SURFACE_OF(CURVE_OFFSCREEN), STRESS_CAMERA, 1, .hold_camera = true,
+                                .curve_count = STRESS_CABLE_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
+                                .curve_width_px = STRESS_CABLE_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT,
+                                .curve_hidden_count = STRESS_CURVE_HIDDEN_COUNT},
     [STRESS_CARVED_NEAR] = {STRESS_SHAPE_PLANE, 1, 9, STRESS_LAYOUT_WALL, 160, STRESS_SURFACE_OF(CARVED_NEAR),
                             STRESS_CAMERA_NEAR, 6},
     [STRESS_CARVED_FAR] = {STRESS_SHAPE_PLANE, 1, 64, STRESS_LAYOUT_WALL, 50, STRESS_SURFACE_OF(CARVED_FAR),
@@ -132,7 +183,7 @@ stress_copy_params(const stress_params_t* p, int copy) {
     static const int cuts[STRESS_MIX_LEVELS] = {2, 8, 24, 48};
     stress_params_t result = *p;
     if (p->shape == STRESS_SHAPE_GRID) {
-        result.cuts = cuts[copy % STRESS_MIX_LEVELS];
+        result.cuts = cuts[stress_copy_mesh(p, copy)];
     }
     return result;
 }
@@ -491,6 +542,11 @@ stress_copy_place(const stress_params_t* p, int copy, stress_framing_t framing) 
         at = (vec3f_t){((float)(copy % columns) - (0.5F * (float)(columns - 1))) * cell,
                        ((float)(copy / columns) - (0.5F * (float)(rows - 1))) * cell, 0.0F};
     }
+    if (p->wall_depth_factor > 0.0F) {
+        at.z = framing.distance * (1.0F - p->wall_depth_factor);
+    } else if (stress_draws_curves(p) && p->copies > 1 && copy == 0) {
+        at = vec3f_scale(vec3f_unit_z(), framing.distance * STRESS_CURVE_FRONT_LIFT);
+    }
     transformf_t place = transformf_identity();
     transformf_set_position(&place, at);
     if (p->shape == STRESS_SHAPE_CYLINDER) {
@@ -501,12 +557,21 @@ stress_copy_place(const stress_params_t* p, int copy, stress_framing_t framing) 
     return place;
 }
 
+int
+stress_copy_mesh(const stress_params_t* p, int copy) {
+    if (p->shape == STRESS_SHAPE_GRID) {
+        return copy % STRESS_MIX_LEVELS;
+    }
+    return stress_draws_curves(p) && copy > 0 ? 1 : 0;
+}
+
 /* A sphere's longest cut is round its equator: its circumference over its
  * segments, as long as a band is tall. A cylinder's is an end's sliver,
  * its radius, as long as a side band is tall. */
 float
 stress_cut_px(const stress_params_t* p, int short_px) {
-    const float width = (float)short_px * (float)p->coverage_percent / STRESS_PERCENT * copy_share(p);
+    const float depth = p->wall_depth_factor > 0.0F ? p->wall_depth_factor : 1.0F;
+    const float width = (float)short_px * (float)p->coverage_percent / STRESS_PERCENT * copy_share(p) / depth;
     switch (p->shape) {
         case STRESS_SHAPE_GRID:
         case STRESS_SHAPE_CARD:
@@ -691,13 +756,13 @@ texture_uvs(const stress_params_t* p, int vertex_count, const stress_buffers_t* 
 }
 
 /* A cable's middle hangs this much of a unit below its ends. */
-#define STRESS_CURVE_SAG  0.05F
+#define STRESS_CURVE_SAG         0.05F
 /* The cables run down the plane between these heights, in units. */
-#define STRESS_CURVE_TOP  0.45F
-/* Far cables sit this far in front of the plane, off its depth; near ones
- * up to STRESS_CURVE_NEAR, closer the further down the plane they run. */
-#define STRESS_CURVE_LIFT 0.01F
-#define STRESS_CURVE_NEAR 0.4F
+#define STRESS_CURVE_TOP         0.45F
+/* The mixed-width row brings alternate cables closer down the plane. */
+#define STRESS_CURVE_NEAR        0.4F
+#define STRESS_CURVE_OFFSCREEN_X 0.65F
+#define STRESS_CURVE_OFFSCREEN_Y 0.16F
 /* Radii cycle through these fractions of a unit: where the plane spans its
  * coverage of a quarter picture, about a third of a pixel wide to three, so
  * faded and opaque ribbons both draw. */
@@ -708,9 +773,8 @@ static const uint16_t stress_curve_colour[] = {RGB565BE(0x202830), RGB565BE(0xC0
 #define STRESS_CURVE_COLOURS ((int)(sizeof stress_curve_colour / sizeof stress_curve_colour[0]))
 
 size_t
-stress_curve_bytes(void) {
-    return (STRESS_CURVE_COUNT * sizeof(r3d_curve_t))
-           + (STRESS_CURVE_COUNT * STRESS_CURVE_KNOTS * sizeof(r3d_curve_knot_t));
+stress_curve_bytes(const stress_params_t* p) {
+    return (size_t)p->curve_count * (sizeof(r3d_curve_t) + (size_t)p->curve_knots * sizeof(r3d_curve_knot_t));
 }
 
 static int16_t
@@ -720,15 +784,18 @@ ticks(float units) {
 
 /* Cable `c`'s knot `k`, and the row's box grown to hold it. */
 static r3d_curve_knot_t
-cable_knot(int c, int k, r3d_curve_t* row) {
-    const float down = (float)c / (float)(STRESS_CURVE_COUNT - 1);
-    const float along = (float)k / (float)(STRESS_CURVE_KNOTS - 1);
-    const bool near = c % 2 == 1;
-    const float radius = stress_curve_radius[(c / 2) % STRESS_CURVE_RADII];
-    const vec3f_t at = {along - 0.5F,
-                        STRESS_CURVE_TOP - (2.0F * STRESS_CURVE_TOP * down)
-                            - (4.0F * STRESS_CURVE_SAG * along * (1.0F - along)),
-                        STRESS_CURVE_LIFT + (near ? STRESS_CURVE_NEAR * down : 0.0F)};
+cable_knot(const stress_params_t* p, int c, int k, float radius, r3d_curve_t* row) {
+    const float down = (float)c / (float)(p->curve_count - 1);
+    const float along = (float)k / (float)(p->curve_knots - 1);
+    const bool legacy = p->curve_width_px == 0.0F;
+    const float top = p->curve_hidden_count == 0 ? STRESS_CURVE_TOP : STRESS_CURVE_OFFSCREEN_Y;
+    const float x = c < p->curve_hidden_count ? STRESS_CURVE_OFFSCREEN_X + along : along - 0.5F;
+    const bool near = legacy && c % 2 == 1;
+    const vec3f_t at = {x, top - (2.0F * top * down) - (4.0F * STRESS_CURVE_SAG * along * (1.0F - along)),
+                        p->curve_z + (near ? STRESS_CURVE_NEAR * down : 0.0F)};
+    if (legacy) {
+        radius = stress_curve_radius[(c / 2) % STRESS_CURVE_RADII];
+    }
     const r3d_curve_knot_t knot = {ticks(at.x), ticks(at.y), ticks(at.z), (uint16_t)mathi_max(1, ticks(radius)),
                                    stress_curve_colour[c % STRESS_CURVE_COLOURS]};
     const int16_t xyz[3] = {knot.x, knot.y, knot.z};
@@ -742,14 +809,18 @@ cable_knot(int c, int k, r3d_curve_t* row) {
 }
 
 r3d_curve_set_t
-stress_curves(void* block) {
+stress_curves(const stress_params_t* p, void* block) {
     r3d_curve_t* rows = block;
-    r3d_curve_knot_t* knots = (r3d_curve_knot_t*)(void*)(rows + STRESS_CURVE_COUNT);
-    for (int c = 0; c < STRESS_CURVE_COUNT; c++) {
-        rows[c] = (r3d_curve_t){.first = (uint16_t)(c * STRESS_CURVE_KNOTS), .count = STRESS_CURVE_KNOTS};
-        for (int k = 0; k < STRESS_CURVE_KNOTS; k++) {
-            knots[(c * STRESS_CURVE_KNOTS) + k] = cable_knot(c, k, &rows[c]);
+    r3d_curve_knot_t* knots = (r3d_curve_knot_t*)(void*)(rows + p->curve_count);
+    const float span = (float)p->coverage_percent / STRESS_PERCENT * copy_share(p);
+    const float lift = p->copies > 1 ? STRESS_CURVE_FRONT_LIFT : 0.0F;
+    const float depth = 1.0F - lift - (span * p->curve_z);
+    const float radius = p->curve_width_px * depth / (2.0F * (float)STRESS_CURVE_SHORT_PX * span);
+    for (int c = 0; c < p->curve_count; c++) {
+        rows[c] = (r3d_curve_t){.first = (uint16_t)(c * p->curve_knots), .count = (uint16_t)p->curve_knots};
+        for (int k = 0; k < p->curve_knots; k++) {
+            knots[(c * p->curve_knots) + k] = cable_knot(p, c, k, radius, &rows[c]);
         }
     }
-    return r3d_curve_set_at(rows, STRESS_CURVE_COUNT);
+    return r3d_curve_set_at(rows, (uint16_t)p->curve_count);
 }

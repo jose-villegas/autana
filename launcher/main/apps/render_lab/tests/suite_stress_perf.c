@@ -26,6 +26,8 @@
 #include "render/context/render_context.h"
 #include "render/record/frame_record.h"
 #include "scene/animator/animator.h"
+#include "scene/entity/entity.h"
+#include "scene/renderer/renderer.h"
 #include "scene/scene_anim_stages.h"
 #include "testkit/cleanup.h"
 #include "unity.h"
@@ -37,7 +39,9 @@ static const lab_scene_t* preset;
 static const lab_perf_quarter_t* quarter;
 /* The row's own size, no ladder step: its goal rows' size name. */
 #define STRESS_PERF_NO_STEP      (-1)
+#define STRESS_PERF_OFF_STEP     (-2)
 #define STRESS_PERF_DEFAULT_SIZE "default"
+#define STRESS_PERF_CURVES_OFF   "curves-off"
 
 static int size_step;
 
@@ -178,11 +182,41 @@ static const stress_goal_t stress_goals[] = {
     {"stress-carved-blend", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-curves", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-curves", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-cables", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-cables", "portrait", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-cables", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-cables", "landscape", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-hairs", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-hairs", "portrait", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-hairs", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-hairs", "landscape", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-far", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-far", "portrait", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-far", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-far", "landscape", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-instances", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-instances", "portrait", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-instances", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-instances", "landscape", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-depth-fit", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-depth-fit", "portrait", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-depth-fit", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-depth-fit", "landscape", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-offscreen", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-offscreen", "portrait", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-offscreen", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-curve-offscreen", "landscape", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
 };
 
 static const char*
 size_name(void) {
-    return size_step == STRESS_PERF_NO_STEP ? STRESS_PERF_DEFAULT_SIZE : render_lab_test_step_name(size_step);
+    if (size_step == STRESS_PERF_NO_STEP) {
+        return STRESS_PERF_DEFAULT_SIZE;
+    }
+    if (size_step == STRESS_PERF_OFF_STEP) {
+        return STRESS_PERF_CURVES_OFF;
+    }
+    return render_lab_test_step_name(size_step);
 }
 
 static const stress_goal_t*
@@ -252,15 +286,34 @@ release_fixture(void) {
 }
 
 static __attribute__((noinline)) entity_t
-stress_camera(void) {
+stress_camera(const stress_params_t* params) {
     const lab_path_t path = preset->path();
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(path.scene), "the stress scene did not load");
+    if (stress_draws_curves(params)) {
+        int instances = 0;
+        int carriers = 0;
+        for (entity_t e = entity_next(path.scene, ENTITY_NONE); !handle_is_none(e); e = entity_next(path.scene, e)) {
+            if (!entity_enabled(e)) {
+                continue;
+            }
+            const r3d_lit_mesh_t* mesh = renderer_mesh(e);
+            if (mesh != NULL) {
+                instances++;
+                if (mesh->curve_count > 0) {
+                    TEST_ASSERT_EQUAL_INT(params->curve_count, mesh->curve_count);
+                    carriers++;
+                }
+            }
+        }
+        TEST_ASSERT_EQUAL_INT(params->copies, instances);
+        TEST_ASSERT_EQUAL_INT(1, carriers);
+    }
     return path.entity;
 }
 
 static __attribute__((noinline)) void
 configure_stress(const stress_params_t* params) {
-    if (size_step != STRESS_PERF_NO_STEP) {
+    if (size_step >= 0) {
         const resolution_step_t size = render_lab_ladder[size_step];
         const resolution_config_t one = resolution_config(&size, 1, 1, INT32_MAX);
         render_context_set_dynamic_resolution(render_context_main(), &one, NULL, 0);
@@ -286,9 +339,12 @@ test_stress_stages(void) {
     TEST_ASSERT_NOT_NULL(samples);
     memset(samples, 0, sizeof *samples);
     test_hold_quarter(quarter->quarter);
+    if (size_step == STRESS_PERF_OFF_STEP) {
+        TEST_ASSERT_TRUE(render_lab_curves_set_on(false));
+    }
     (void)lab_test_frame_dt(0, false, NULL);
     configure_stress(params);
-    const entity_t camera = stress_camera();
+    const entity_t camera = stress_camera(params);
     TEST_ASSERT_FALSE(handle_is_none(camera));
     TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, 0));
     const uint32_t duration_ms = animator_clip_duration_ms(camera, animator_current_clip(camera));
@@ -321,8 +377,13 @@ run_stress_perf_suite(void) {
     for (int i = 0; i < STRESS_PRESET_COUNT; i++) {
         preset = &scene_stress[i];
         const stress_params_t* params = preset->data;
-        const int sizes[] = {STRESS_PERF_NO_STEP, RENDER_LAB_STEP_FULL, RENDER_LAB_STEP_HALF_HEIGHT};
-        const int size_count = params->surface == STRESS_SURFACE_UNIFORM ? (int)(sizeof sizes / sizeof sizes[0]) : 1;
+        int sizes[] = {STRESS_PERF_NO_STEP, RENDER_LAB_STEP_FULL, RENDER_LAB_STEP_HALF_HEIGHT};
+        int size_count = 1;
+        if (params->surface == STRESS_SURFACE_UNIFORM) {
+            size_count = (int)(sizeof sizes / sizeof sizes[0]);
+        } else if (params->curve_width_px > 0.0F) {
+            sizes[size_count++] = STRESS_PERF_OFF_STEP;
+        }
         for (int q = 0; q < (int)LAB_PERF_QUARTER_COUNT; q++) {
             quarter = &lab_perf_quarters[q];
             for (int s = 0; s < size_count; s++) {

@@ -42,6 +42,7 @@ static entity_t camera; /* the swing the copies are placed for */
 static entity_t viewer; /* the camera shown: the one the start named, else the swing */
 static entity_t* slots; /* the pool's copies, in name order */
 static int pool;
+static bool curves_before;
 #define STRESS_WING_SIDES 2
 static const char wing_suffix[STRESS_WING_SIDES] = {'l', 'r'};
 static entity_t* wings;
@@ -191,7 +192,10 @@ load_skins(void) {
 
 static int
 mesh_count(void) {
-    return shown->shape == STRESS_SHAPE_GRID ? STRESS_MIX_LEVELS : 1;
+    if (shown->shape == STRESS_SHAPE_GRID) {
+        return STRESS_MIX_LEVELS;
+    }
+    return 1 + stress_copy_mesh(shown, shown->copies - 1);
 }
 
 static bool
@@ -263,12 +267,12 @@ take_texture(void) {
 /* renderer_set_mesh() copies the descriptor, so attach the curves before binding it. */
 static bool
 take_curves(void) {
-    void* block = lab_scene_take(stress_curve_bytes());
+    void* block = lab_scene_take(stress_curve_bytes(shown));
     if (block == NULL) {
         fail("no memory for stress curves");
         return false;
     }
-    const r3d_curve_set_t set = stress_curves(block);
+    const r3d_curve_set_t set = stress_curves(shown, block);
     mesh[0].mesh.curves = set.curves;
     mesh[0].mesh.curve_count = (uint16_t)set.curve_count;
     return true;
@@ -287,7 +291,7 @@ build(void) {
         }
     }
     for (int i = 0; i < shown->copies; i++) {
-        (void)renderer_set_mesh(slots[i], &mesh[i % mesh_count()].mesh);
+        (void)renderer_set_mesh(slots[i], &mesh[stress_copy_mesh(shown, i)].mesh);
     }
     return true;
 }
@@ -382,10 +386,7 @@ apply_settings(void) {
     render_lab_apply_raster_settings();
     if (!handle_is_none(loaded)) {
         (void)render_lab_apply_camera_settings(viewer);
-        /* The curves preset draws its curves whatever the CURVES toggle says. */
-        if (stress_draws_curves(shown)) {
-            (void)camera_set_curves(viewer, true);
-        }
+        (void)camera_set_curves(viewer, stress_draws_curves(shown) && render_lab_curves_on());
     }
 #if TUNE_ENABLED
     render_context_set_debug_view(render_context_main(), render_lab_debug_view());
@@ -467,6 +468,10 @@ load(void) {
 static void
 scene_stress_enter(const lab_scene_t* self) {
     shown = self->data;
+    if (stress_draws_curves(shown)) {
+        curves_before = render_lab_curves_on();
+        (void)render_lab_curves_set_on(true);
+    }
     draw_clear(RGB565BE(UI_BACKGROUND));
     failure[0] = '\0';
     wave_ms = 0;
@@ -490,6 +495,9 @@ scene_stress_enter(const lab_scene_t* self) {
 
 static void
 scene_stress_exit(void) {
+    if (stress_draws_curves(shown)) {
+        (void)render_lab_curves_set_on(curves_before);
+    }
     put_back_settings();
     for (int i = 0; i < skinned_count; i++) {
         scene_release(slots[i]);

@@ -480,7 +480,7 @@ curve_slice(const slice_t* s) {
     assert(r3d_pipeline_work_bytes() >= sizeof(r3d_lens_t));
     r3d_lens_t* lens = (r3d_lens_t*)(void*)s->buffers->work[s->work_index];
     r3d_span_target_t* target = s->target;
-    FRAME_LAP("r3d.curve.setup");
+    FRAME_LAP("r3d.curve.walk");
     target->skip_hidden = false;
     target->writer_count = 0;
     target->clear = s->raster->clear;
@@ -489,12 +489,17 @@ curve_slice(const slice_t* s) {
         for (int i = 0; i < s->raster->instance_count; i++) {
             const r3d_instance_t* instance = &s->raster->instances[i];
             if (instance->mesh->curve_count > 0) {
+                FRAME_LAP("r3d.curve.lens");
                 picture_lens_make(&work->picture, instance->mesh->position_scale, lens);
                 if (instance->model != NULL) {
                     r3d_lens_place(lens, instance->model, instance->mesh->position_scale);
                 }
                 r3d_lens_set_depth_near(lens, *s->buffers->depth_near);
-                r3d_curve_draw(r3d_lit_mesh_curves(instance->mesh), lens, target, covered != 0);
+                FRAME_LAP("r3d.curve.walk");
+                const r3d_curve_set_t curves = r3d_lit_mesh_curves(instance->mesh);
+                FRAME_LAP("r3d.curve.setup");
+                r3d_curve_draw(curves, lens, target, covered != 0);
+                FRAME_LAP("r3d.curve.walk");
             }
         }
     }
@@ -749,7 +754,9 @@ cull_slice(void* ctx, int from, int to) {
             culled[0] = (uint16_t)cull_instance(instance->mesh, coarse, job->settings.cull, &lens,
                                                 job->settings.lod.blend, culled + 1, &mine->stats, block, fit);
             if (fit != NULL && job->view->curves && copy == NULL && instance->mesh->curve_count > 0) {
+                FRAME_LAP("r3d.cull.curve_fit");
                 r3d_pipeline_fit_curves(r3d_lit_mesh_curves(instance->mesh), &lens, block, fit);
+                FRAME_LAP("r3d.cull.walk");
             }
         }
         culled += 1 + (size_t)instance->mesh->cluster_count;
