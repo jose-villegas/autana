@@ -258,7 +258,7 @@ prepare_curve(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radi
         a.color = color;
     }
     for (int k = curve->first + 1; k < end && capacity > 0; k++) {
-        if (state != NULL && bits32_get(state, (size_t)set.curve_count + k)) {
+        if (state != NULL && k + 1 < end && bits32_get(state, (size_t)set.curve_count + k)) {
             continue;
         }
         capacity--;

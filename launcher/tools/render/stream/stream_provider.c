@@ -70,7 +70,7 @@ typedef struct {
 static struct {
     uint8_t* bytes;
     size_t size, capacity, scanned;
-    bool header, checking;
+    bool header, checking, group_lod_only;
     stream_status_t status;
     stream_frame_t* frames;
     int frame_capacity, next, decoded;
@@ -550,8 +550,9 @@ take_curve_errors(size_t size, size_t align) {
 static bool
 open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     asset_entry_t entry;
+    const memory_take_fn take = stream.group_lod_only ? NULL : take_curve_errors;
     if (!where_entry(row->positions, &entry, 0)
-        || r3d_lit_mesh_open(where_pack(row->positions), entry.name, &m->mesh, take_curve_errors) != ASSET_OK) {
+        || r3d_lit_mesh_open(where_pack(row->positions), entry.name, &m->mesh, take) != ASSET_OK) {
         return refuse("cannot open mesh at %u:%u", row->positions.pack, row->positions.entry);
     }
     if (row->colours.pack != FRAME_RECORD_NO_PACK) {
@@ -579,7 +580,8 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
 
 static bool
 mesh_lod(stream_mesh_t* m, const frame_record_mesh_t* row) {
-    const size_t words = r3d_lod_instance_words(&m->mesh);
+    const size_t words =
+        m->mesh.curve_errors != NULL ? r3d_lod_instance_words(&m->mesh) : R3D_LOD_STATE_WORDS(m->mesh.lod_group_count);
     const size_t total = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
     if (total != m->lod_words) {
         free(m->lod);
@@ -873,8 +875,20 @@ restore_lod(int count) {
         memcpy(&words, body + at, sizeof words);
         at += sizeof words;
         stream_mesh_t* mesh = &stream.meshes[i];
-        if (words != mesh->lod_words || words > (stream.lod_bytes - at) / sizeof(uint32_t)) {
+        if (words > (stream.lod_bytes - at) / sizeof(uint32_t)) {
             return refuse("LODSTATE mesh size differs");
+        }
+        if (words != mesh->lod_words) {
+            const size_t groups = R3D_LOD_STATE_WORDS(mesh->mesh.lod_group_count);
+            const size_t copies = mesh->batch.copy_count > 0 ? mesh->batch.copy_count : 1;
+            if (mesh->mesh.curve_errors == NULL || words != groups * copies) {
+                return refuse("LODSTATE mesh size differs");
+            }
+            free((void*)mesh->mesh.curve_errors);
+            mesh->mesh.curve_errors = NULL;
+            mesh->lod_words = words;
+            mesh->batch.lod_words = (uint16_t)groups;
+            stream.group_lod_only = true;
         }
         if (words > 0) {
             memcpy(mesh->lod, body + at, (size_t)words * sizeof(uint32_t));

@@ -77,9 +77,9 @@ int
 r3d_curve_kept_knots(r3d_curve_set_t set, int index, const uint32_t* state) {
     const r3d_curve_t* curve = &set.curves[index];
     int kept = curve->count;
-    if (state != NULL) {
-        size_t bit = (size_t)set.curve_count + curve->first;
-        const size_t end = bit + curve->count;
+    if (state != NULL && curve->count > 2) {
+        size_t bit = (size_t)set.curve_count + curve->first + 1;
+        const size_t end = bit + curve->count - 2;
         while (bit < end) {
             const unsigned offset = bit % BITS32_WORD_BITS;
             const size_t room = BITS32_WORD_BITS - offset;

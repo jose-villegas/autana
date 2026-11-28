@@ -549,14 +549,23 @@ settle(bool taken, bool keyframe_due, bool keyframe) {
 
 static size_t
 snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_t* batch) {
-    const uint32_t words = r3d_lod_instance_words(instance->mesh) * (batch != NULL ? batch->copy_count : 1);
+    const r3d_lit_mesh_t* mesh = instance->mesh;
+    asset_location_t entry;
+    const bool packed_curves = mesh->curve_errors != NULL && asset_store_locate(mesh->curves, &entry);
+    const size_t each = packed_curves ? r3d_lod_instance_words(mesh) : R3D_LOD_STATE_WORDS(mesh->lod_group_count);
+    const size_t copies = batch != NULL ? batch->copy_count : 1;
+    const uint32_t words = (uint32_t)(each * copies);
     if (out != NULL) {
         const uint32_t* coarse = batch != NULL ? batch->lod_coarse : instance->lod_coarse;
         memcpy(out, &words, sizeof words);
+        out += sizeof words;
         if (coarse != NULL) {
-            memcpy(out + sizeof words, coarse, (size_t)words * sizeof *coarse);
+            const size_t stride = batch != NULL ? batch->lod_words : each;
+            for (size_t copy = 0; copy < copies; copy++) {
+                memcpy(out + copy * each * sizeof(*coarse), coarse + copy * stride, each * sizeof(*coarse));
+            }
         } else {
-            memset(out + sizeof words, 0, (size_t)words * sizeof(uint32_t));
+            memset(out, 0, (size_t)words * sizeof(uint32_t));
         }
     }
     return sizeof words + ((size_t)words * sizeof(uint32_t));
