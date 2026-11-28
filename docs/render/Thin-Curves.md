@@ -30,7 +30,9 @@ stays in the mesh, and so does the material that
 | Stage | Behaviour |
 |---|---|
 | Switch | A view draws curves only with `render_view_t.curves` on (`camera_set_curves()`); off, the default, skips their draw and their depth fit |
-| Runtime | After all triangle clusters, cull curve boxes and draw near-clipped camera-facing ribbons in each row band: every opaque segment first, then the faded ones. The depth fit counts the curve boxes |
+| Cull | Test each curve box once with its instance's frustum, record visible curves, and use their bounds for the depth fit when enabled |
+| Setup | Split visible curves between the cores to project knots and prepare near-clipped ribbons in frame scratch. Clip at the picture edge when needed. Count source segments beyond `R3D_CURVE_SEGMENT_CAP` as dropped |
+| Draw | After the mesh, each band fills its intersecting ribbons, opaque first. Ribbon row ranges help balance the bands. Interior quads step along their long axis |
 | Width | Draw at least one picture pixel; an end-on segment draws one square, as wide as its wider end |
 | Coverage | Subpixel ribbons fade by true width / drawn width, depth-tested, mixing over what is behind; they write depth only over empty depth, mixed with the clear colour, so upscaling shows them. Solid ribbons write depth |
 

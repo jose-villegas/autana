@@ -49,7 +49,7 @@ The animation step brackets are `anim.pose` (clips and poses),
 `anim.refit` (skinned bounds).
 
 The raster brackets are `r3d.cull`, `r3d.transform`,
-`r3d.draw`, `r3d.show` and `r3d.upscale`. Clip and span fill are inside
+`r3d.draw`, `r3d.show` and `r3d.upscale`. Mesh clipping and span fills are inside
 `r3d.draw`. Laps split the cull, under `r3d.cull`:
 
 | Lap | What it times |
@@ -57,12 +57,12 @@ The raster brackets are `r3d.cull`, `r3d.transform`,
 | `split` | the frame core alone: expanding batches into their kept copies, setting up the cull and handing the other core its share, then joining both cores' counts |
 | `pick` | each instance's level pick |
 | `walk` | each instance's world-box test, lens and cluster cull |
-| `curve_fit` | fitting the depth range to visible curve boxes |
+| `curve` | testing curve boxes for visibility and fitting the depth range |
 | `wait` | the frame core waiting for the other core's share |
 
-The curve draw's laps are `r3d.curve.walk` for the slice's instance walk,
-`r3d.curve.lens` for each curve instance's lens, `r3d.curve.setup` for curve and
-ribbon setup, and `r3d.curve.fill` for handing ribbons to the span filler.
+The `r3d.curve.setup` lap times projection and segment preparation on each
+core. The `r3d.curve.fill` lap times the ordered ribbon walk and fill in each
+slice.
 
 `r3d.show` paints the selected debug view before upscale.
 The shell brackets presentation as `present`; when the frame loop overlaps the send

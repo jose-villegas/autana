@@ -5,6 +5,7 @@
 
 /* A private copy exposes selection and kernel invariants without a public test API. */
 #define r3d_span_triangle        hot_triangle
+#define r3d_span_ribbon          hot_ribbon
 #define r3d_span_triangle_solid  hot_triangle_solid
 #define r3d_span_triangle_mean   hot_triangle_mean
 

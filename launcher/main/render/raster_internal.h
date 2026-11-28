@@ -35,6 +35,7 @@ typedef struct {
     float* depth_near;            /* the census's depth scale, which a draw from its list encodes with: its
                                    * head's first field (raster_census_head_t) */
     uint16_t* culled;             /* raster_culled_length() entries */
+    uint16_t* visible_curves;     /* one count and index list per mesh carrying curves */
     void* draw;                   /* raster-owned instance and slice state */
 
     union {
@@ -48,6 +49,7 @@ typedef struct {
 typedef struct {
     size_t copies;
     size_t culled;
+    size_t curve_rows;
 } raster_lengths_t;
 
 raster_lengths_t raster_lengths(const raster_t* raster);
@@ -57,6 +59,7 @@ raster_lengths_t raster_lengths(const raster_t* raster);
 typedef struct {
     float depth_near;
     int copy_count;
+    size_t curve_segments;
     r3d_batch_draw_t* copies;
 } raster_census_head_t;
 
@@ -66,7 +69,8 @@ typedef struct {
 /* Where the kept copies start, past the census list of `lengths`. */
 static inline size_t
 raster_census_copies_at(raster_lengths_t lengths) {
-    return mathi_size_ceil(RASTER_CULLED_AT + (sizeof(uint16_t) * lengths.culled), _Alignof(r3d_batch_draw_t));
+    return mathi_size_ceil(RASTER_CULLED_AT + (sizeof(uint16_t) * (lengths.culled + lengths.curve_rows)),
+                           _Alignof(r3d_batch_draw_t));
 }
 
 /* The census's share of the scratch block: its head, raster_culled_length()
@@ -150,7 +154,9 @@ raster_carve(const raster_t* raster) {
     raster_buffers_t b;
     b.depth_near = (float*)p;
     b.culled = (uint16_t*)(p + RASTER_CULLED_AT);
-    p += raster_culled_bytes(raster);
+    const raster_lengths_t lengths = raster_lengths(raster);
+    b.visible_curves = (uint16_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
+    p += raster_culled_bytes_of(lengths);
     const raster_capacity_t capacity = raster_capacity(raster);
     b.cs = (r3d_pipeline_vertex_t*)p;
     p += sizeof(r3d_pipeline_vertex_t) * (size_t)capacity.vertices;

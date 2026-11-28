@@ -1,152 +1,107 @@
-/* curve_draw_bench: replay a held pose's native curve calls and the mesh depth beneath them. */
+/* curve_draw_bench: replay the raster at a held camera pose and count its curve work. */
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <time.h>
 
 #include "math/scalar/units.h"
-#include "render/curve/r3d_curve.h"
-#include "render/r3d_pipeline.h"
-#include "render/r3d_span.h"
+#include "render/raster.h"
 #include "render_host.h"
 
 #ifdef R3D_CURVE_BENCH_COUNTS
 #include "curve_draw_bench_counts.h"
 curve_bench_counts_t* curve_bench_counts;
+curve_bench_counts_t* curve_bench_scopes;
+
+static void
+report_counts(curve_bench_counts_t scopes[CURVE_BENCH_SCOPES]) {
+    static const char* const label[] = {"top", "bottom", "frame"};
+    for (int s = 0; s < CURVE_BENCH_SCOPES; s++) {
+        const curve_bench_counts_t* c = &scopes[s];
+        printf("counts/frame %s boxes=%" PRIu64 " setup=%" PRIu64 " clips=%" PRIu64 " ribbons=%" PRIu64 " rows=%" PRIu64
+               " columns=%" PRIu64 " filled=%" PRIu64 " mixed=%" PRIu64 " dropped=%" PRIu64 "\n",
+               label[s], c->boxes, c->segments_setup, c->screen_clips, c->ribbons, c->rows, c->columns,
+               c->pixels_filled, c->pixels_mixed, c->segments_dropped);
+    }
+}
 #endif
 
-enum { BENCH_SLICES = 2 };
+#define BENCH_FRAMES_VAR  "AUTANA_CURVE_FRAMES"
+#define BENCH_CAPTURE_VAR "AUTANA_CURVE_CAPTURE"
 
-#define BENCH_FRAMES_VAR "AUTANA_CURVE_FRAMES"
-
-typedef struct {
-    r3d_lens_t lens;
-    r3d_span_target_t target;
-    void* seed[GFX_ATTACHMENT_FURTHER];
-    void* pixels[GFX_ATTACHMENT_FURTHER];
-    size_t bytes[GFX_ATTACHMENT_FURTHER];
-    bool covered_seen;
-} bench_slice_t;
-
-static bench_slice_t slices[BENCH_SLICES];
-static r3d_curve_set_t curves;
-static int slice_count;
-static bool invalid;
+static int frames;
+static bool captured;
+static bool capture_ok = true;
 
 extern const frame_provider_t render_lab_provider;
-void* __real_malloc(size_t bytes);
-void __real_r3d_curve_draw(r3d_curve_set_t set, const r3d_lens_t* lens, const r3d_span_target_t* target, bool covered);
+raster_stats_t __real_raster_draw(const raster_t* raster, const render_view_t* view);
 
-static void
-capture_slice(bench_slice_t* slice, const r3d_lens_t* lens, const r3d_span_target_t* target) {
-    slice->lens = *lens;
-    slice->target = *target;
-    for (int i = 0; i < GFX_ATTACHMENT_FURTHER; i++) {
-        const image_t source = target->rows.attachment[i];
-        const size_t bytes = (size_t)source.height * source.pitch;
-        slice->bytes[i] = bytes;
-        slice->seed[i] = __real_malloc(bytes);
-        slice->pixels[i] = __real_malloc(bytes);
-        if (slice->seed[i] == NULL || slice->pixels[i] == NULL) {
-            invalid = true;
-            return;
-        }
-        slice->target.rows.attachment[i].pixels = slice->pixels[i];
-        memcpy(slice->seed[i], source.pixels, bytes);
-    }
+static bool
+capture_pixels(FILE* output, const raster_t* raster) {
+    const size_t count = (size_t)raster->width * (size_t)raster->height;
+    return fwrite(raster_color(raster), sizeof(uint16_t), count, output) == count
+           && fwrite(raster_depth(raster), sizeof(uint16_t), count, output) == count;
 }
 
-void
-__wrap_r3d_curve_draw(r3d_curve_set_t set, const r3d_lens_t* lens, const r3d_span_target_t* target, bool covered) {
-    bench_slice_t* slice = &slices[target->rows.first_row != 0];
-    if (!invalid && !covered && slice->seed[GFX_ATTACHMENT_COLOR] == NULL) {
-        if (curves.curves == NULL) {
-            curves = set;
-        }
-        invalid = set.curves != curves.curves;
-        capture_slice(slice, lens, target);
-        slice_count++;
-    } else if (!invalid && covered && slice->target.rows.first_row == target->rows.first_row
-               && set.curves == curves.curves) {
-        slice->covered_seen = true;
+raster_stats_t
+__wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
+    if (!view->curves || captured) {
+        return __real_raster_draw(raster, view);
     }
-    __real_r3d_curve_draw(set, lens, target, covered);
-}
-
-static void
-replay_slice(bench_slice_t* slice) {
-    for (int i = 0; i < GFX_ATTACHMENT_FURTHER; i++) {
-        memcpy(slice->pixels[i], slice->seed[i], slice->bytes[i]);
-    }
-    __real_r3d_curve_draw(curves, &slice->lens, &slice->target, false);
-    __real_r3d_curve_draw(curves, &slice->lens, &slice->target, true);
-}
-
-static void
-release_slices(void) {
-    for (int s = 0; s < BENCH_SLICES; s++) {
-        for (int i = 0; i < GFX_ATTACHMENT_FURTHER; i++) {
-            free(slices[s].seed[i]);
-            free(slices[s].pixels[i]);
-        }
-    }
-}
-
+    captured = true;
 #ifdef R3D_CURVE_BENCH_COUNTS
-static void
-report_counts(bench_slice_t* slice) {
-    curve_bench_counts_t counts = {0};
-    curve_bench_counts = &counts;
-    replay_slice(slice);
-    curve_bench_counts = NULL;
-    printf("counts/frame first_row=%d boxes=%" PRIu64 " setup=%" PRIu64 " coalesced=%" PRIu64 " rejected=%" PRIu64
-           " triangles=%" PRIu64 " rows=%" PRIu64 " filled=%" PRIu64 " mixed=%" PRIu64 "\n",
-           slice->target.rows.first_row, counts.boxes, counts.segments_setup, counts.segments_coalesced,
-           counts.segments_rejected, counts.triangles, counts.rows, counts.pixels_filled, counts.pixels_mixed);
-}
+    curve_bench_counts_t scopes[CURVE_BENCH_SCOPES] = {0};
+    curve_bench_scopes = scopes;
+    (void)__real_raster_draw(raster, view);
+    curve_bench_scopes = NULL;
+    report_counts(scopes);
 #endif
+    const clock_t start = clock();
+    raster_stats_t stats;
+    for (int i = 0; i < frames; i++) {
+        stats = __real_raster_draw(raster, view);
+    }
+    printf("draw %dx%d frames=%d cpu_us/frame=%.3f\n", raster->width, raster->height, frames,
+           (double)(clock() - start) * MATH_US_PER_S / CLOCKS_PER_SEC / frames);
+
+    const char* path = getenv(BENCH_CAPTURE_VAR);
+    if (path != NULL) {
+        FILE* output = fopen(path, "wb");
+        if (output == NULL) {
+            capture_ok = false;
+        } else {
+            capture_ok =
+                fprintf(output, "%d %d\n", raster->width, raster->height) > 0 && capture_pixels(output, raster);
+            render_view_t background = *view;
+            background.curves = false;
+            (void)__real_raster_draw(raster, &background);
+            capture_ok = capture_pixels(output, raster) && capture_ok;
+            capture_ok = fclose(output) == 0 && capture_ok;
+            stats = __real_raster_draw(raster, view);
+        }
+    }
+    return stats;
+}
 
 int
 main(int argc, char** argv) {
     const char* text = getenv(BENCH_FRAMES_VAR);
     char* end = NULL;
-    const long frames = text == NULL ? 0 : strtol(text, &end, 10);
-    if (frames < 1 || frames > INT_MAX || *end != '\0') {
+    const long requested = text == NULL ? 0 : strtol(text, &end, 10);
+    if (requested < 1 || requested > INT_MAX || *end != '\0') {
         fprintf(stderr, "Set " BENCH_FRAMES_VAR " to a positive frame count.\n");
         return 2;
     }
-
+    frames = (int)requested;
     int exit_code;
     if (!render_host_open(&render_lab_provider, argc, argv, &exit_code)) {
         return exit_code;
     }
     const input_t input = {0};
     render_host_step(render_host_frame()->dt_ms, &input);
-    const int split = gfx_target_end_row(&slices[0].target.rows);
-    if (invalid || slice_count != BENCH_SLICES || !slices[0].covered_seen || !slices[1].covered_seen
-        || slices[0].target.rows.first_row != 0 || slices[1].target.rows.first_row != split
-        || gfx_target_end_row(&slices[1].target.rows) != slices[0].lens.height) {
-        fprintf(stderr, "Expected one curve set drawn over two complete slices in both passes.\n");
-        release_slices();
-        (void)render_host_close();
-        return 1;
+    if (!captured || !capture_ok) {
+        fprintf(stderr, "Expected a raster draw with curves and a writable capture path if supplied.\n");
     }
-
-#ifdef R3D_CURVE_BENCH_COUNTS
-    for (int s = 0; s < BENCH_SLICES; s++) {
-        report_counts(&slices[s]);
-    }
-#endif
-    const clock_t start = clock();
-    for (int i = 0; i < frames; i++) {
-        for (int s = 0; s < BENCH_SLICES; s++) {
-            replay_slice(&slices[s]);
-        }
-    }
-    printf("draw %dx%d split=%d curves=%d frames=%ld cpu_us/frame=%.3f\n", slices[0].lens.width, slices[0].lens.height,
-           split, curves.curve_count, frames, (double)(clock() - start) * MATH_US_PER_S / CLOCKS_PER_SEC / frames);
-    release_slices();
-    return render_host_close() ? 0 : 1;
+    return render_host_close() && captured && capture_ok ? 0 : 1;
 }

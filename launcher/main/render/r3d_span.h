@@ -161,7 +161,18 @@ void r3d_span_capped_triangle(const r3d_span_target_t* target, const r3d_span_ve
 void r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                              const r3d_span_vertex_t* c, bool solid);
 
-#define R3D_SPAN_COVERAGE_FULL UINT8_MAX
+#define R3D_SPAN_COVERAGE_FULL   UINT8_MAX
+#define R3D_SPAN_COVERAGE_OPAQUE (R3D_SPAN_COVERAGE_FULL + 1U)
+#define R3D_SPAN_RIBBON_CORNERS  4
+
+typedef struct {
+    int16_t x, y;
+    float z;
+} r3d_span_ribbon_vertex_t;
+
+/* Walks a convex ribbon's long axis. False leaves exceptional geometry for the triangle fill. */
+bool r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
+                     recti_t box, uint16_t color, unsigned coverage);
 
 /* `color` mixed by `coverage` over what is behind it, where depth tested; the depth stays, but an empty pixel
  * takes the mix over target->clear and the triangle's depth, so it is shown. */

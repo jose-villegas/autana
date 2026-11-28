@@ -256,19 +256,48 @@ cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse, const uint32_t*
     return count;
 }
 
-void
-r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit) {
+/* A widened ribbon can reach the first or last row from outside the depth-fit frustum. */
+static bool
+curve_rows_visible(box3f_t box, const planef_t* planes, planef_t depth, float padding, unsigned* crossing, bool* fits) {
+    for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
+        const float reach = box3f_plane_distance_max(box, planes[p]);
+        if (reach < 0.0F) {
+            if (reach + (padding * box3f_plane_distance_max(box, depth)) < 0.0F) {
+                return false;
+            }
+            *fits = false;
+        } else if (*fits && box3f_plane_distance_min(box, planes[p]) >= 0.0F) {
+            *crossing &= ~(1U << p);
+        }
+    }
+    return true;
+}
+
+int
+r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit,
+                        float row_padding, uint16_t* visible, size_t* segments) {
     planef_t* planes = work->cull.planes;
     r3d_lens_frustum(lens, planes);
     const planef_t depth = lens_depth_plane(lens);
+    int count = 0;
     for (int i = 0; i < set.curve_count; i++) {
+        if (set.curves[i].count < 2) {
+            continue;
+        }
         CURVE_BENCH_COUNT(boxes, 1);
         const box3f_t box = box3f_from_box3s(r3d_curve_box(&set.curves[i]), 1.0F);
         unsigned mask = PLANE_FRUSTUM_ALL;
-        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_COUNT, &mask)) {
-            fit_inside(box, planes, mask, depth, fit);
+        bool fits = fit != NULL && fit->depth_near > fit->near_z;
+        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_TOP, &mask)
+            && curve_rows_visible(box, planes, depth, row_padding, &mask, &fits)) {
+            visible[count++] = (uint16_t)i;
+            *segments += set.curves[i].count - 1U;
+            if (fits) {
+                fit_inside(box, planes, mask, depth, fit);
+            }
         }
     }
+    return count;
 }
 
 int
@@ -619,6 +648,14 @@ r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, i
 #define DRAW_SPLIT_BUCKETS 64
 
 static void
+draw_split_add(int* weight, int height, int first, int last, int cost) {
+    const int bucket_first = first * DRAW_SPLIT_BUCKETS / height;
+    const int bucket_last = last * DRAW_SPLIT_BUCKETS / height;
+    weight[bucket_first] += cost;
+    weight[bucket_last + 1] -= cost;
+}
+
+static void
 draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
     const r3d_lit_mesh_t* mesh = part->mesh;
     const uint16_t* clusters = part->clusters;
@@ -627,10 +664,7 @@ draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
         const int first = mathi_clamp(r->unbounded ? 0 : r->y0 / R3D_SUBPIXEL, 0, height - 1);
         const int last = mathi_clamp(r->unbounded ? height - 1 : r->y1 / R3D_SUBPIXEL, 0, height - 1);
         const int cost = mesh->clusters[clusters[i]].triangle_count;
-        const int bucket_first = first * DRAW_SPLIT_BUCKETS / height;
-        const int bucket_last = last * DRAW_SPLIT_BUCKETS / height;
-        weight[bucket_first] += cost;
-        weight[bucket_last + 1] -= cost;
+        draw_split_add(weight, height, first, last, cost);
     }
 }
 
@@ -661,11 +695,18 @@ draw_split_row(const int* weight, int height, int top_permille) {
 }
 
 int
-r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, int height, int top_permille) {
+r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+                        int height, int top_permille) {
     assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
     int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
     for (int p = 0; p < part_count; p++) {
         draw_split_histogram(weight, &parts[p], height);
+    }
+    if (curves != NULL) {
+        for (int i = 0; i < curves->count; i++) {
+            const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
+            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, 1);
+        }
     }
     return draw_split_row(weight, height, top_permille);
 }

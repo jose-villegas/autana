@@ -119,6 +119,9 @@ void raster_picture(const raster_t* raster, gfx_target_t* picture);
 gfx_color_t* raster_color(const raster_t* raster);
 uint16_t* raster_depth(const raster_t* raster);
 
+/* Source segments dropped at the most recent draw's curve capacity. */
+size_t raster_curve_segments_dropped(const raster_t* raster);
+
 /* The depth encoding's scale that picture was drawn with: a stored depth d
  * is the view depth raster_depth_near() R3D_DEPTH_NEAREST / d. Each draw
  * fits it to the nearest bound of what it kept, never under the view's

@@ -6,8 +6,8 @@
 #include "asset/asset_pack.h"
 #include "math/geometry/box3s.h"
 #include "math/linear/vec_convert.h"
+#include "render/r3d_span.h"
 typedef struct r3d_lens r3d_lens_t;
-typedef struct r3d_span_target r3d_span_target_t;
 
 typedef struct {
     int16_t x, y, z;
@@ -25,7 +25,32 @@ typedef struct {
     int curve_count;
 } r3d_curve_set_t;
 
+#define R3D_CURVE_CLIPPED_CORNERS (R3D_SPAN_RIBBON_CORNERS + 4)
+
+typedef struct {
+    r3d_span_ribbon_vertex_t corners[R3D_CURVE_CLIPPED_CORNERS];
+    uint16_t left, right, first_row, end_row;
+    uint16_t color, coverage;
+    uint8_t count;
+    bool quad;
+} r3d_curve_segment_t;
+
+typedef struct {
+    r3d_curve_segment_t* segments;
+    uint16_t* order;
+    int count;
+} r3d_curve_draw_list_t;
+
+float r3d_curve_radius_scale(const r3d_lens_t* lens);
+
+/* Prepares up to capacity source segments of one curve and returns the number with a pixel-centre extent. */
+int r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale,
+                      r3d_curve_segment_t* out, int capacity);
+
+void r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target_t* target);
+
 /* Narrower ribbons fade by their true width divided by this drawn width. */
+/* Bounds each frame's work and scratch even when many curve boxes are visible. */
 #define R3D_CURVE_SEGMENT_CAP     1024
 #define R3D_CURVE_MIN_WIDTH_PX    1.0F
 #define R3D_CURVE_ASSET           ASSET_TYPE('L', 'C', 'R', 'V')

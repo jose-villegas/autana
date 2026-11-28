@@ -38,10 +38,10 @@ case "${AUTANA_CURVE_BENCH:-}" in
         scene_sources="$scene_sources main/apps/render_lab/tools/curve_draw_bench.c"
         scene_out_dir="$SCRIPT_DIR/results/render/curve-$AUTANA_CURVE_BENCH"
         scene_defines="$scene_defines -fno-omit-frame-pointer"
-        LDFLAGS="${LDFLAGS:-} -Wl,--wrap=r3d_curve_draw"
+        LDFLAGS="${LDFLAGS:-} -Wl,--wrap=raster_draw"
         export LDFLAGS
         if [ "$AUTANA_CURVE_BENCH" = counts ]; then
-            scene_defines="$scene_defines -DR3D_CURVE_BENCH_COUNTS -include \"$SCRIPT_DIR/curve_draw_bench_counts.h\""
+            scene_defines="$scene_defines -DR3D_CURVE_BENCH_COUNTS"
             scene_includes="main/apps/render_lab/tools"
         fi
         ;;

@@ -296,15 +296,20 @@ r3d_span_floor_div(int32_t n, int32_t d, int32_t* q, int32_t* r) {
  * With every coordinate inside R3D_SPAN_RANGE the numerator stays under
  * 2^31 for any row of the edge. */
 static __attribute__((unused)) r3d_span_walk_edge_t
-r3d_span_walk_edge_at(const r3d_span_vertex_t* top, const r3d_span_vertex_t* bottom, int y) {
+r3d_span_walk_edge_biased(const r3d_span_vertex_t* top, const r3d_span_vertex_t* bottom, int y, int bias) {
     const int32_t dx = bottom->x - top->x;
     const int32_t dy = bottom->y - top->y;
     const int32_t row_offset = (y << R3D_SUBPIXEL_SHIFT) + R3D_SPAN_HALF_PIXEL - top->y;
     r3d_span_walk_edge_t e = {0, 0, 0, 0, dy << R3D_SUBPIXEL_SHIFT};
-    r3d_span_floor_div(((top->x - R3D_SPAN_HALF_PIXEL) * dy) + (row_offset * dx) + e.d - 1, e.d, &e.q, &e.r);
+    r3d_span_floor_div(((top->x - R3D_SPAN_HALF_PIXEL) * dy) + (row_offset * dx) + e.d - 1 + bias, e.d, &e.q, &e.r);
     r3d_span_floor_div(dx, dy, &e.qs, &e.rs);
     e.rs <<= R3D_SUBPIXEL_SHIFT;
     return e;
+}
+
+static inline __attribute__((unused)) r3d_span_walk_edge_t
+r3d_span_walk_edge_at(const r3d_span_vertex_t* top, const r3d_span_vertex_t* bottom, int y) {
+    return r3d_span_walk_edge_biased(top, bottom, y, 0);
 }
 
 static inline __attribute__((always_inline)) bool

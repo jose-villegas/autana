@@ -54,9 +54,8 @@ entry, so the frame hook changes the next frame without reloading the scene.
 
 ### Curve draw profile
 
-The host benchmark replays the preset's first full draw at its held camera.
-It keeps the raster's fitted lens, mesh colour and depth, both slice ranges,
-and the opaque and covered passes. Each replay restores the mesh buffers.
+The host benchmark replays the preset's first raster draw at its held camera.
+Each replay culls, sets up and draws the meshes and ribbons.
 
 ```sh
 tool=launcher/main/apps/render_lab/tools
@@ -67,13 +66,13 @@ AUTANA_CURVE_FRAMES=6000 perf record --user-callchains -e cpu-clock:u -F 997 --c
 perf report -i "$out/perf.data" --stdio --no-children
 ```
 
-Use quarter 1 for landscape. The other presets are `stress-curve-hairs` and
-`stress-curve-far`. Build with `AUTANA_CURVE_BENCH=counts` and run from
-`results/render/curve-counts` with `AUTANA_CURVE_FRAMES=1` for counts per slice.
+Use quarter 1 for landscape. The other presets are `stress-curve-hairs`,
+`stress-curve-far` and `stress-curve-instances`. Build with `AUTANA_CURVE_BENCH=counts`
+and run from `results/render/curve-counts` with `AUTANA_CURVE_FRAMES=1`.
 
-A setup is an attempted ribbon segment. A coalesced step is a knot skipped
-before setup. A rejection is a setup that submits no triangle. Filled pixels
-are opaque writes that pass depth. Mixed pixels are successful coverage writes.
+Frame counts cover culling and setup. Slice counts track ribbons and the rows
+or columns their fills walk. Filled pixels are opaque depth passes. Mixed
+pixels are coverage writes.
 
 ### Menu
 

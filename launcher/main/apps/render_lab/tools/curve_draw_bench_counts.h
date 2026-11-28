@@ -18,6 +18,7 @@ typedef struct {
     uint64_t ribbon_quads;
     uint64_t triangles;
     uint64_t rows;
+    uint64_t columns;
     uint64_t pixels_filled;
     uint64_t pixels_mixed;
 } curve_bench_counts_t;

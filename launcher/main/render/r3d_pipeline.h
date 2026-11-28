@@ -107,10 +107,9 @@ int r3d_pipeline_cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse
 int r3d_pipeline_cull(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse, uint16_t* out,
                       r3d_pipeline_work_t* work, r3d_depth_fit_t* fit);
 
-/* Lowers `fit` as r3d_pipeline_cull() does for each of a mesh's curve boxes the lens's frustum keeps, so curves,
- * drawn after the clusters, stay inside the depth scale too. */
-void r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
-                             r3d_depth_fit_t* fit);
+/* Lists the curves the lens keeps, adds their source segments, and lowers the optional depth fit. */
+int r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
+                            r3d_depth_fit_t* fit, float row_padding, uint16_t* visible, size_t* segments);
 /* r3d_pipeline_cull() keeping what r3d_lod_drawn_blending() draws: both
  * levels of each group blending in `blending`, for the dither. */
 int r3d_pipeline_cull_blending(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse,
@@ -180,9 +179,10 @@ int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_coun
 
 /* A row between 1 and height - 1 assigning top_permille / JOB_SHARE_PERMILLE
  * of estimated draw weight to the top slice, interpolated within its bucket.
- * Weight is each visible cluster's triangle count across the buckets it spans.
+ * A cluster adds its triangle count per bucket and a ribbon adds one across its row span.
  * With no weight, returns the middle row. */
-int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, int height, int top_permille);
+int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+                            int height, int top_permille);
 
 /* Pointer-bearing state needs host alignment without widening the board's
  * four-byte carve. */

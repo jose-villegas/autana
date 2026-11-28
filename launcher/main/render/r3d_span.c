@@ -42,7 +42,6 @@ static const int32_t value_max[ATTRIBUTES] = {DEPTH_MAX, 65280, 65280, 65280};
 #define SMALL_GRAIN_RB_MAX     ((int)RGB565_G6_MAX >> 1)
 #define SMALL_GRAIN_MIDPOINT   (((2 * SMALL_GRAIN_GREEN_STEP * SMALL_GRAIN_RB_MAX) + (int)RGB565_G6_MAX + 1) / 2)
 #define SMALL_FILL_WALK        (-1)
-#define COVERAGE_OPAQUE        (R3D_SPAN_COVERAGE_FULL + 1U)
 
 TUNE_OWNER(r3d_span);
 TUNE_HOT(r3d_span, flat_max_rows, R3D_SPAN_FLAT_MAX_ROWS, 0, 8);
@@ -203,15 +202,20 @@ clip_row(const r3d_span_target_t* target, int last_column, size_t offset, const 
     return true;
 }
 
+static inline __attribute__((always_inline)) void
+solid_pixel(uint16_t* depth, uint16_t* color, uint16_t z, uint16_t face) {
+    if (z > *depth) {
+        *depth = z;
+        *color = face;
+        CURVE_BENCH_COUNT(pixels_filled, 1);
+    }
+}
+
 /* Separate register windows keep the row walk's edges out of the pixel loops. */
 static RENDER_IRAM_ATTR __attribute__((noinline)) void
 fill_flat(uint16_t* depth, uint16_t* color, int count, uint16_t z, uint16_t face) {
     for (int i = 0; i < count; i++) {
-        if (z > depth[i]) {
-            depth[i] = z;
-            color[i] = face;
-            CURVE_BENCH_COUNT(pixels_filled, 1);
-        }
+        solid_pixel(&depth[i], &color[i], z, face);
     }
 }
 
@@ -219,11 +223,7 @@ static RENDER_IRAM_ATTR __attribute__((noinline)) void
 fill_solid(uint16_t* depth, uint16_t* color, int count, int32_t z, int32_t dz, uint16_t face) {
     for (int i = 0; i < count; i++) {
         const uint16_t zq = (uint16_t)(z >> R3D_DEPTH_SHIFT);
-        if (zq > depth[i]) {
-            depth[i] = zq;
-            color[i] = face;
-            CURVE_BENCH_COUNT(pixels_filled, 1);
-        }
+        solid_pixel(&depth[i], &color[i], zq, face);
         z += dz;
     }
 }
@@ -248,6 +248,181 @@ fill_cover(uint16_t* depth, uint16_t* color, int count, int32_t z, int32_t dz, u
     for (int i = 0; i < count; i++, z += dz) {
         cover_pixel(&depth[i], &color[i], (uint16_t)(z >> R3D_DEPTH_SHIFT), face, coverage, clear);
     }
+}
+
+typedef struct {
+    int first, end;
+    bool lower;
+    int bias;
+    r3d_span_vertex_t top, bottom;
+} ribbon_edge_t;
+
+/* Keep the picture's top-left convention even when the walk exchanges its axes. */
+static void
+ribbon_edges(const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS], bool across,
+             ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS]) {
+    for (int i = 0; i < R3D_SPAN_RIBBON_CORNERS; i++) {
+        const r3d_span_ribbon_vertex_t a = corners[i], b = corners[(i + 1) % R3D_SPAN_RIBBON_CORNERS];
+        const r3d_span_vertex_t p = {.x = across ? a.y : a.x, .y = across ? a.x : a.y};
+        const r3d_span_vertex_t q = {.x = across ? b.y : b.x, .y = across ? b.x : b.y};
+        const bool ascending = p.y < q.y;
+        const bool lower = across ? ascending : !ascending;
+        const bool inclusive = b.y < a.y || (b.y == a.y && b.x > a.x);
+        const r3d_span_vertex_t top = ascending ? p : q;
+        const r3d_span_vertex_t bottom = ascending ? q : p;
+        edges[i] = (ribbon_edge_t){
+            r3d_span_first_centre(top.y), r3d_span_first_centre(bottom.y), lower, lower != inclusive, top, bottom};
+    }
+}
+
+typedef struct {
+    int32_t origin, dx, dy;
+} ribbon_depth_t;
+
+/* The inverse-depth plane follows the line between the two cap centres. */
+static bool
+ribbon_depth(const r3d_span_ribbon_vertex_t c[R3D_SPAN_RIBBON_CORNERS], recti_t box, ribbon_depth_t* out) {
+    const float z = c[0].z * DEPTH_SCALE;
+    if (c[0].z == c[2].z) {
+        *out = (ribbon_depth_t){(int32_t)z, 0, 0};
+        return true;
+    }
+    const float ax = r3d_span_pixels(c[0].x + c[1].x) * 0.5F;
+    const float ay = r3d_span_pixels(c[0].y + c[1].y) * 0.5F;
+    const float dx = (r3d_span_pixels(c[2].x + c[3].x) * 0.5F) - ax;
+    const float dy = (r3d_span_pixels(c[2].y + c[3].y) * 0.5F) - ay;
+    const float length_squared = (dx * dx) + (dy * dy);
+    if (length_squared == 0.0F) {
+        return false;
+    }
+    const float step = ((c[2].z - c[0].z) * DEPTH_SCALE) / length_squared;
+    const float zx = step * dx;
+    const float zy = step * dy;
+    const float base = z + (zx * (box.x + 0.5F - ax)) + (zy * (box.y + 0.5F - ay));
+    const float reach = (fabsf(zx) * box.w) + (fabsf(zy) * box.h);
+    if (!(fabsf(base) + reach < (float)INT32_MAX && fabsf(zx) <= STEP_MAX && fabsf(zy) <= STEP_MAX)) {
+        return false;
+    }
+    *out = (ribbon_depth_t){(int32_t)base, to_step(zx), to_step(zy)};
+    return true;
+}
+
+static bool
+ribbon_convex(const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS]) {
+    for (int i = 0; i < R3D_SPAN_RIBBON_CORNERS; i++) {
+        const r3d_span_ribbon_vertex_t a = corners[i];
+        const r3d_span_ribbon_vertex_t b = corners[(i + 1) % R3D_SPAN_RIBBON_CORNERS];
+        const r3d_span_ribbon_vertex_t c = corners[(i + 2) % R3D_SPAN_RIBBON_CORNERS];
+        if (((b.x - a.x) * (c.y - b.y)) < ((b.y - a.y) * (c.x - b.x))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void
+ribbon_column(const r3d_span_row_t* row, int x, int count, size_t stride, int32_t z, int32_t dz, uint16_t color,
+              unsigned coverage, uint16_t clear) {
+    size_t pixel = (size_t)x;
+    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+        for (int i = 0; i < count; i++, pixel += stride, z += dz) {
+            cover_pixel(&row->depth[pixel], &row->color[pixel], (uint16_t)(z >> R3D_DEPTH_SHIFT), color, coverage,
+                        clear);
+        }
+    } else {
+        for (int i = 0; i < count; i++, pixel += stride, z += dz) {
+            solid_pixel(&row->depth[pixel], &row->color[pixel], (uint16_t)(z >> R3D_DEPTH_SHIFT), color);
+        }
+    }
+}
+
+static void
+ribbon_run(const r3d_span_target_t* target, const ribbon_edge_t* const sides[2], int first, int end, recti_t box,
+           bool across, ribbon_depth_t depth, uint16_t color, unsigned coverage) {
+    r3d_span_walk_edge_t lower = r3d_span_walk_edge_biased(&sides[0]->top, &sides[0]->bottom, first, sides[0]->bias);
+    r3d_span_walk_edge_t upper = r3d_span_walk_edge_biased(&sides[1]->top, &sides[1]->bottom, first, sides[1]->bias);
+    const int base = across ? box.y : box.x;
+    const int lo = across ? mathi_max(box.y, target->rows.first_row) : box.x;
+    const int hi = across ? mathi_min(recti_bottom(box), gfx_target_end_row(&target->rows)) : recti_right(box);
+    const int dz = across ? depth.dy : depth.dx;
+    const int major_step = across ? depth.dx : depth.dy;
+    const int major_base = across ? box.x : box.y;
+    int32_t scan_z = depth.origin + (major_step * (first - major_base));
+    const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch / sizeof(uint16_t);
+    if (across) {
+        CURVE_BENCH_COUNT(columns, end - first);
+    } else {
+        CURVE_BENCH_COUNT(rows, end - first);
+    }
+    const bool flat = depth.dx == 0 && depth.dy == 0;
+    for (int major = first; major < end; major++, scan_z += major_step) {
+        const int start = mathi_max(lo, lower.q);
+        const int stop = mathi_min(hi, upper.q);
+        if (start < stop) {
+            const int x = across ? major : start;
+            const int y = across ? start : major;
+            const r3d_span_row_t row = r3d_span_row(target, y);
+            const int count = stop - start;
+            int32_t z = scan_z + (dz * (start - base));
+            int32_t step = dz;
+            if (!flat) {
+                clamp_span(0, count - 1, &z, &step);
+            }
+            if (across) {
+                ribbon_column(&row, x, count, pitch, z, step, color, coverage, target->clear);
+            } else if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+                fill_cover(row.depth + x, row.color + x, count, z, step, color, coverage, target->clear);
+            } else if (flat) {
+                fill_flat(row.depth + x, row.color + x, count, (uint16_t)(z >> R3D_DEPTH_SHIFT), color);
+            } else {
+                fill_solid(row.depth + x, row.color + x, count, z, step, color);
+            }
+        }
+        r3d_span_walk_edge_step(&lower);
+        r3d_span_walk_edge_step(&upper);
+    }
+}
+
+bool
+r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
+                recti_t box, uint16_t color, unsigned coverage) {
+    if (r3d_span_stop_after != 0) {
+        return true;
+    }
+    /* Tiny tapered ribbons retain the triangle fill's flat-depth selection. */
+    if (corners[0].z != corners[2].z
+        && (mathi_max(box.w, box.h) <= target->small_fill->ceiling
+            || (box.h <= flat_max_rows && box.w <= (flat_max_width / R3D_SUBPIXEL) + 1))) {
+        return false;
+    }
+    ribbon_depth_t depth;
+    if (!ribbon_convex(corners) || !ribbon_depth(corners, box, &depth)) {
+        return false;
+    }
+    CURVE_BENCH_COUNT(ribbon_quads, 1);
+    const bool across = box.w > box.h;
+    const int end = across ? recti_right(box) : mathi_min(recti_bottom(box), gfx_target_end_row(&target->rows));
+    int first = across ? box.x : mathi_max(box.y, target->rows.first_row);
+    ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS];
+    ribbon_edges(corners, across, edges);
+    while (first < end) {
+        const ribbon_edge_t* sides[2] = {NULL, NULL};
+        int next = end;
+        for (int i = 0; i < R3D_SPAN_RIBBON_CORNERS; i++) {
+            const ribbon_edge_t* e = &edges[i];
+            if (first < e->first) {
+                next = mathi_min(next, e->first);
+            } else if (first < e->end) {
+                next = mathi_min(next, e->end);
+                sides[!e->lower] = e;
+            }
+        }
+        if (sides[0] != NULL && sides[1] != NULL) {
+            ribbon_run(target, sides, first, next, box, across, depth, color, coverage);
+        }
+        first = next;
+    }
+    return true;
 }
 
 #if defined(__XTENSA__) && __has_attribute(optimize)
@@ -406,7 +581,7 @@ walk_rows_of(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
         R3D_PATH_HIT(walk_face);
         carried_rows(target, f, row, y0, y1, &left, &right, 1, false, capped, coverage);
     } else {
-        carried_rows(target, f, row, y0, y1, &left, &right, ATTRIBUTES, false, capped, COVERAGE_OPAQUE);
+        carried_rows(target, f, row, y0, y1, &left, &right, ATTRIBUTES, false, capped, R3D_SPAN_COVERAGE_OPAQUE);
     }
     *left_edge = left;
     *right_edge = right;
@@ -415,7 +590,7 @@ walk_rows_of(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
 static RENDER_IRAM_ATTR void
 walk_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
           r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
-    walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, false, COVERAGE_OPAQUE);
+    walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, false, R3D_SPAN_COVERAGE_OPAQUE);
 }
 
 /* The walk of a scene that skips hidden clusters, its depth capped. */
@@ -423,7 +598,7 @@ static RENDER_SKIP_ATTR void
 walk_capped_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
                  r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
     R3D_PATH_HIT(walk_capped);
-    walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, true, COVERAGE_OPAQUE);
+    walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, true, R3D_SPAN_COVERAGE_OPAQUE);
 }
 
 /* The walk of a coverage-mixed fill: off the draw path's IRAM, so the opaque walks carry no coverage test. */
@@ -445,9 +620,9 @@ static __attribute__((noinline)) void
 writer_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
             r3d_span_walk_edge_t* left, r3d_span_walk_edge_t* right, bool capped) {
     if (f->shading == FILL_FLAT) {
-        flat_rows(target, f, y0, y1, left, right, true, COVERAGE_OPAQUE);
+        flat_rows(target, f, y0, y1, left, right, true, R3D_SPAN_COVERAGE_OPAQUE);
     } else {
-        carried_rows(target, f, row, y0, y1, left, right, 1, true, capped, COVERAGE_OPAQUE);
+        carried_rows(target, f, row, y0, y1, left, right, 1, true, capped, R3D_SPAN_COVERAGE_OPAQUE);
     }
 }
 
@@ -651,7 +826,7 @@ static __attribute__((noinline)) void
 fill_small(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
            const r3d_span_vertex_t* c, bool positive, recti_t box, uint32_t face) {
     R3D_PATH_HIT(small_flat);
-    fill_small_of(target, a, b, c, positive, box, face, COVERAGE_OPAQUE);
+    fill_small_of(target, a, b, c, positive, box, face, R3D_SPAN_COVERAGE_OPAQUE);
 }
 
 static __attribute__((noinline)) void
@@ -954,7 +1129,7 @@ triangle_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r
 static RENDER_IRAM_ATTR void
 r3d_span_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                        const r3d_span_vertex_t* c, uint32_t face) {
-    triangle_of(target, a, b, c, face, false, COVERAGE_OPAQUE);
+    triangle_of(target, a, b, c, face, false, R3D_SPAN_COVERAGE_OPAQUE);
 }
 
 /* The fill of a view that skips hidden clusters, its depth capped. Noinline:
@@ -963,7 +1138,7 @@ r3d_span_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t*
 static RENDER_SKIP_ATTR __attribute__((noinline)) void
 r3d_span_capped_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                               const r3d_span_vertex_t* c, uint32_t face) {
-    triangle_of(target, a, b, c, face, true, COVERAGE_OPAQUE);
+    triangle_of(target, a, b, c, face, true, R3D_SPAN_COVERAGE_OPAQUE);
 }
 
 /* The fill's own setup, depth plane only: the same path, box, plane and
@@ -1015,7 +1190,7 @@ triangle_write_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, c
                       mathi_clamp(r3d_span_first_centre(v1->y), box.y, recti_bottom(box)),
                       recti_bottom(box),
                       (area2 > 0) != odd};
-    walk(target, &f, &w, true, capped, COVERAGE_OPAQUE);
+    walk(target, &f, &w, true, capped, R3D_SPAN_COVERAGE_OPAQUE);
 }
 
 void

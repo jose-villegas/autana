@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/memory.h"
 #include "image/pixel/rgb565.h"
 #include "r3d_quad_mesh.h"
 #include "render/curve/r3d_curve.h"
@@ -96,7 +97,7 @@ release(void) {
         for (int i = 0; i < PARTS; i++) {
             free(scene->curve[i].curves);
         }
-        free(scene->raster.scratch);
+        memory_free(scene->raster.scratch);
         free(scene->destination);
         free(scene);
         scene = NULL;
@@ -178,7 +179,7 @@ place(scene_t* s, int slot, const part_t* part, const mat4f_t* model) {
 /* The raster over the first `count` instances; `upscaled` for a same-size upscale into `destination`. */
 static void
 scene_raster(scene_t* s, int count, bool upscaled) {
-    free(s->raster.scratch);
+    memory_free(s->raster.scratch);
     s->raster = (raster_t){.instances = s->instance,
                            .instance_count = count,
                            .width = SIZE,
@@ -187,7 +188,7 @@ scene_raster(scene_t* s, int count, bool upscaled) {
                            .upscaled = upscaled,
                            .destination_width = upscaled ? SIZE : 0,
                            .destination_height = upscaled ? SIZE : 0};
-    s->raster.scratch = malloc(raster_scratch_bytes(&s->raster));
+    s->raster.scratch = memory_alloc(raster_scratch_bytes(&s->raster), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(s->raster.scratch);
 }
 
@@ -621,9 +622,14 @@ test_an_inside_ribbon_skips_clip_and_fills_only_its_slice(void) {
     place(s, 0, &s->wall, NULL);
     place(s, 1, &s->curve[0], NULL);
     scene_raster(s, 2, false);
+    draw(s);
+    s->raster.first_row = 1;
+    s->raster.end_row = SIZE;
     curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
     count_curves(s, counts);
-    TEST_ASSERT_EQUAL_UINT(1, counts[CURVE_BENCH_TOP].ribbons + counts[CURVE_BENCH_BOTTOM].ribbons);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+    TEST_ASSERT_EQUAL_UINT(1, counts[CURVE_BENCH_TOP].ribbons);
+    TEST_ASSERT_EQUAL_UINT(0, counts[CURVE_BENCH_BOTTOM].ribbons);
     TEST_ASSERT_EQUAL_UINT(0, counts[CURVE_BENCH_TOP].screen_clips + counts[CURVE_BENCH_BOTTOM].screen_clips
                                   + counts[CURVE_BENCH_FRAME].screen_clips);
 }
@@ -660,8 +666,8 @@ test_excess_curve_segments_are_dropped_inside_scratch(void) {
     place(s, 0, &s->curve[0], NULL);
     scene_raster(s, 1, false);
     const size_t bytes = raster_scratch_bytes(&s->raster);
-    free(s->raster.scratch);
-    uint8_t* scratch = malloc(bytes + GUARD);
+    memory_free(s->raster.scratch);
+    uint8_t* scratch = memory_alloc(bytes + GUARD, MEMORY_APP);
     s->raster.scratch = scratch;
     TEST_ASSERT_NOT_NULL(scratch);
     memset(scratch + bytes, CANARY, GUARD);
@@ -671,6 +677,7 @@ test_excess_curve_segments_are_dropped_inside_scratch(void) {
     for (int i = 0; i < GUARD; i++) {
         TEST_ASSERT_EQUAL_HEX8(CANARY, scratch[bytes + i]);
     }
+    TEST_ASSERT_EQUAL_UINT(EXCESS, raster_curve_segments_dropped(&s->raster));
     TEST_ASSERT_EQUAL_UINT(EXCESS, counts[CURVE_BENCH_FRAME].segments_dropped);
     TEST_ASSERT_EQUAL_UINT(R3D_CURVE_SEGMENT_CAP, counts[CURVE_BENCH_FRAME].segments_setup);
 }
