@@ -31,7 +31,7 @@ stays in the mesh, and so does the material that
 |---|---|
 | Switch | A view draws curves only with `render_view_t.curves` on (`camera_set_curves()`); off, the default, skips their draw and their depth fit |
 | Cull | Test each curve box once with its instance's frustum, record visible curves, and use their bounds for the depth fit when enabled |
-| Setup | Split visible curves between the cores to project knots and prepare near-clipped ribbons in frame scratch. Clip at the picture edge when needed. Count source segments beyond `R3D_CURVE_SEGMENT_CAP` as dropped |
+| Setup | Split visible curves between the cores to project knots and prepare near-clipped ribbons in frame scratch. Clip at the picture edge when needed. Count segments beyond the [frame cap](../../launcher/main/render/curve/r3d_curve.h) as dropped |
 | Draw | After the mesh, each band fills its intersecting ribbons, opaque first. Ribbon row ranges help balance the bands. Interior quads step along their long axis |
 | Width | Draw at least one picture pixel; an end-on segment draws one square, as wide as its wider end |
 | Coverage | Subpixel ribbons fade by true width / drawn width, depth-tested, mixing over what is behind; they write depth only over empty depth, mixed with the clear colour, so upscaling shows them. Solid ribbons write depth |
@@ -41,7 +41,24 @@ The minimum width and coverage fade follow Persson's wire antialiasing
 mesh's position units and placed lens. Where the draw sits in the frame is in
 [Mesh-Rendering.md](Mesh-Rendering.md#one-frame).
 
-The figures are made by
+## Levels of detail
+
+![The curve LOD view of the cable stress scenes. The cables are cyan, and distant ribbons show a lower kept share](../images/render/curves-lod.png)
+
+At load, Douglas and Peucker's farthest-point split [[141]](../Citations.md#douglas-1973)
+assigns each knot a chord error in mesh ticks. Error includes the radius
+difference at the closest point on the chord.
+
+The split's error is capped by its parent's error, following the Binary Line
+Generalisation tree [[151]](../Citations.md#oosterom-1990). The endpoints stay
+and a cut at any tolerance keeps the splits it depends on.
+
+The [LOD pick](frame/Levels-of-Detail.md#curves) drops small curves and records
+which knots to skip. Setup joins consecutive kept knots and merges subpixel
+stretches. `--view curve-lod` colours the ribbons cyan when all knots are kept
+and blends toward orange as the kept share falls.
+
+The ribbon and detection figures are made by
 [`thin_figures.py`](../../launcher/tools/r3d/curves/thin_figures.py): the
 pictures by the curve draw itself through a probe, the scene's colours by the
 detector.

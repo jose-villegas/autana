@@ -16,7 +16,8 @@ from r3d.curves.thin_parts import budget_side, find_thin_parts, thin_parts_at  #
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 SOURCES = (pathlib.Path(__file__).with_name("thin_figures_probe.c"),
-           ROOT / "launcher/main/render/curve/r3d_curve.c", ROOT / "launcher/main/render/r3d_span.c")
+           ROOT / "launcher/main/render/curve/r3d_curve.c", ROOT / "launcher/main/render/curve/r3d_curve_lod.c",
+           ROOT / "launcher/main/render/r3d_span.c")
 PRODUCER = Producer(area="render", needs=("host",), run=("--cc", "{cc}", "--out", "{out}"),
                     outputs=("curves-ribbon.png", "curves-detection.gif"))
 

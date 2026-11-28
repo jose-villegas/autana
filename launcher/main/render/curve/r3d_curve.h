@@ -45,13 +45,13 @@ float r3d_curve_radius_scale(const r3d_lens_t* lens);
 
 /* Prepares up to capacity source segments of one curve and returns the number with a pixel-centre extent. */
 int r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale,
-                      r3d_curve_segment_t* out, int capacity);
+                      r3d_curve_segment_t* out, int capacity, const uint32_t* state, bool tint);
 
 void r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target_t* target);
 
-/* Narrower ribbons fade by their true width divided by this drawn width. */
 /* Bounds each frame's work and scratch even when many curve boxes are visible. */
 #define R3D_CURVE_SEGMENT_CAP     1024
+/* Narrower ribbons fade by their true width divided by this drawn width. */
 #define R3D_CURVE_MIN_WIDTH_PX    1.0F
 #define R3D_CURVE_ASSET           ASSET_TYPE('L', 'C', 'R', 'V')
 #define R3D_CURVE_NAME_SUFFIX     ".crv"

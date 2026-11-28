@@ -16,6 +16,7 @@ its camera turn; cull-setup draws one small cube.
 import csv
 import collections
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -23,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -66,6 +69,32 @@ BUTTERFLY_CLUSTERS_DRAWN = {"butterflies": 86, "few-butterflies": 12}
 MOTION_DT = 20
 MOTION_FRAMES = 30
 MOTION_TOLERANCE = 2e-6
+
+
+class CurveWork(unittest.TestCase):
+    def test_distance_reduces_curve_pixels_and_then_segment_setup(self):
+        with tempfile.TemporaryDirectory(prefix="stress_curve_counts_") as directory:
+            out = pathlib.Path(directory)
+            result, binary = host_render.run(out, "--build-only", overrides={"AUTANA_CURVE_BENCH": "counts"})
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            counts, pixels = {}, {}
+            for row in ("cables", "far", "distant"):
+                capture = out / f"{row}.raw"
+                env = dict(os.environ, AUTANA_CURVE_FRAMES="1", AUTANA_CURVE_CAPTURE=str(capture))
+                run = subprocess.run(
+                    [str(binary), "--scene", f"stress-curve-{row}", "--quarter", "0", "--no-hud", "--frames", "1",
+                     "-o", str(out / f"{row}.bmp")],
+                    cwd=out, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+                counts[row] = int(re.search(r"^counts/frame frame .*?setup=(\d+)", run.stdout, re.MULTILINE)[1])
+                with capture.open("rb") as source:
+                    width, height = map(int, source.readline().split())
+                    colors = np.frombuffer(source.read(), dtype="<u2").reshape(4, width * height)[::2]
+                pixels[row] = np.count_nonzero(colors[0] != colors[1])
+            self.assertGreater(counts["distant"], 0)
+            self.assertLess(counts["distant"], counts["cables"])
+            self.assertEqual(counts["far"], counts["cables"])
+            self.assertLess(pixels["far"], pixels["cables"])
 
 
 class StressCorners(unittest.TestCase):
@@ -218,7 +247,7 @@ class StressCorners(unittest.TestCase):
         self.assertNotEqual(rows[3, "slot_00_wing_l"], later_rows[3, "slot_00_wing_l"])
 
     def test_every_preset_is_held_here(self):
-        curves = {"curves", "curve-cables", "curve-hairs", "curve-far", "curve-instances", "curve-depth-fit",
+        curves = {"curves", "curve-cables", "curve-hairs", "curve-far", "curve-distant", "curve-instances", "curve-depth-fit",
                   "curve-offscreen"}
         self.assertEqual(curves | {"open", "stack", "tiny-copies", "big-tris", "per-frame", "two-sided", "noisy-tiny", "mix",
                           "static-copies", "uniform-mid", "uniform-full", "card", "culled", "near",

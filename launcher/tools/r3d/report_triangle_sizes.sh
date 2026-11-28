@@ -97,6 +97,8 @@ CFLAGS="-std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -O2"
     "$MAIN_DIR/render/render_view.c" \
     "$MAIN_DIR/render/r3d_lit_mesh.c" \
     "$MAIN_DIR/render/curve/r3d_curve.c" \
+    "$MAIN_DIR/render/curve/r3d_curve_asset.c" \
+    "$MAIN_DIR/render/curve/r3d_curve_lod.c" \
     "$BUILD_DIR/r3d_pipeline_counted.o" \
     "$MAIN_DIR/render/r3d_span.c" \
     "$MAIN_DIR/render/path/r3d_path.c" \

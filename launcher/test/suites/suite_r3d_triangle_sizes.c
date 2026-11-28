@@ -200,7 +200,10 @@ test_a_triangle_counts_by_its_whole_box_and_shading_mode(void) {
 static void
 test_the_box_table_shares_are_within_each_square(void) {
     r3d_boxes_t* b = calloc(1, sizeof(*b));
-    char* text = calloc(1024, 1);
+
+    enum { TABLE_BYTES = 1024 };
+
+    char* text = calloc(TABLE_BYTES, 1);
     TEST_ASSERT_NOT_NULL(b);
     TEST_ASSERT_NOT_NULL(text);
     b->boxes[R3D_BOXES_SMOOTH][3][2] = 1;
@@ -209,7 +212,7 @@ test_the_box_table_shares_are_within_each_square(void) {
     TEST_ASSERT_NOT_NULL(f);
     r3d_boxes_print(f, b);
     rewind(f);
-    const size_t n = fread(text, 1, 1023, f);
+    const size_t n = fread(text, 1, TABLE_BYTES - 1, f);
     TEST_ASSERT_EQUAL_INT(0, fclose(f));
     free(b);
     TEST_ASSERT_GREATER_THAN_INT(0, (int)n);

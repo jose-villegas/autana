@@ -591,9 +591,27 @@ r3d_lod_steer_coverage(float tolerance_px, float floor_px, int permille) {
 bool
 r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
                     uint32_t* curve_state) {
-    (void)mesh;
-    (void)lens;
-    (void)lod;
-    (void)curve_state;
-    return false;
+    const lod_view_t view = lod_view(lens);
+    const lod_limits_t limits = lod_limits(lod, lens, 1.0F);
+    const float focal_ticks = view.focal * view.units_per_tick;
+    bool changed = false;
+    for (int i = 0; i < mesh->curve_count; i++) {
+        const r3d_curve_t* curve = &mesh->curves[i];
+        const box3f_t box = box3f_from_box3s(r3d_curve_box(curve), 1.0F);
+        const vec3f_t extent = box3f_half_extent(box);
+        const float radius = mathf_sqrt(vec3f_dot(extent, extent));
+        const float nearest = bounds_nearest(&view, box3f_centre(box), radius, lens->project.near_z);
+        const float pixels_per_tick = focal_ticks / nearest;
+        const float drop_at = bits32_get(curve_state, i) ? limits.leave : limits.enter;
+        changed |= bits32_put(curve_state, i, (radius + radius) * pixels_per_tick <= drop_at);
+        const int end = curve->first + curve->count;
+        for (int k = curve->first + 1; k < end - 1; k++) {
+            const size_t bit = (size_t)mesh->curve_count + k;
+            const float skip_at = bits32_get(curve_state, bit) ? limits.leave : limits.enter;
+            const uint16_t error = mesh->curve_errors[k];
+            changed |=
+                bits32_put(curve_state, bit, error != R3D_CURVE_ERROR_KEEP && error * pixels_per_tick <= skip_at);
+        }
+    }
+    return changed;
 }

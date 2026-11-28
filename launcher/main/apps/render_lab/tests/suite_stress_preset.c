@@ -1054,9 +1054,11 @@ curve_preset_named(const char* key) {
     return NULL;
 }
 
-#define CURVE_WIDTH_TOLERANCE 0.06F
-#define CURVE_FAR_AREA_SHARE  0.125F
-#define CURVE_TEST_KNOTS      3
+#define CURVE_WIDTH_TOLERANCE    0.06F
+#define CURVE_FAR_AREA_SHARE     (1.0F / 8.0F)
+#define CURVE_DISTANT_AREA_SHARE (1.0F / 64.0F)
+#define CURVE_AREA_TOLERANCE     0.005F
+#define CURVE_TEST_KNOTS         3
 
 static void
 test_curve_presets_build_their_target_workloads(void) {
@@ -1066,13 +1068,15 @@ test_curve_presets_build_their_target_workloads(void) {
         stress_layout_t layout;
         float width_px;
         int offscreen;
+        float area_share;
     } expected[] = {
-        {"curve-cables", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F, 0},
-        {"curve-hairs", 300, 1, 80, STRESS_LAYOUT_WALL, 0.5F, 0},
-        {"curve-far", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F * 0.35355339F, 0},
-        {"curve-instances", 300, 64, 60, STRESS_LAYOUT_WALL, 2.0F, 0},
-        {"curve-depth-fit", 32, 1, 90, STRESS_LAYOUT_STACK, 1.0F, 0},
-        {"curve-offscreen", 300, 1, 300, STRESS_LAYOUT_WALL, 2.0F, 225},
+        {"curve-cables", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F, 0, 0.0F},
+        {"curve-hairs", 300, 1, 80, STRESS_LAYOUT_WALL, 0.5F, 0, 0.0F},
+        {"curve-far", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F * 0.35355339F, 0, CURVE_FAR_AREA_SHARE},
+        {"curve-distant", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F / 8.0F, 0, CURVE_DISTANT_AREA_SHARE},
+        {"curve-instances", 300, 64, 60, STRESS_LAYOUT_WALL, 2.0F, 0, 0.0F},
+        {"curve-depth-fit", 32, 1, 90, STRESS_LAYOUT_STACK, 1.0F, 0, 0.0F},
+        {"curve-offscreen", 300, 1, 300, STRESS_LAYOUT_WALL, 2.0F, 225, 0.0F},
     };
 
     const stress_params_t* cables = curve_preset_named(expected[0].key);
@@ -1122,11 +1126,11 @@ test_curve_presets_build_their_target_workloads(void) {
         if (p == &stress_presets[STRESS_CURVE_DEPTH_FIT]) {
             TEST_ASSERT_TRUE(set.curves[0].hi[2] < -(STRESS_TICKS_PER_UNIT / 2));
         }
-        if (p == &stress_presets[STRESS_CURVE_FAR]) {
+        if (expected[i].area_share > 0.0F) {
             TEST_ASSERT_TRUE(place.scale.x == cable_place.scale.x && place.position.z < cable_place.position.z);
             TEST_ASSERT_TRUE(stress_curve_bytes(p) == cable_bytes && memcmp(cable_block, block, cable_bytes) == 0);
             const float ratio = stress_cut_px(p, DEFAULT_SHORT_PX) / stress_cut_px(cables, DEFAULT_SHORT_PX);
-            TEST_ASSERT_TRUE(fabsf((ratio * ratio) - CURVE_FAR_AREA_SHARE) < CURVE_WIDTH_TOLERANCE);
+            TEST_ASSERT_TRUE(fabsf((ratio * ratio) - expected[i].area_share) < CURVE_AREA_TOLERANCE);
         }
         memory_free(block);
     }

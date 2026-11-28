@@ -21,6 +21,7 @@
 #include "math/scalar/units.h"
 #include "profile/frame_cost.h"
 #include "render/context/render_context.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/probe/sh_probes.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
@@ -273,6 +274,14 @@ take_curves(void) {
         return false;
     }
     const r3d_curve_set_t set = stress_curves(shown, block);
+    const size_t knot_count = r3d_curve_knot_count(set);
+    uint16_t* errors = lab_scene_take(knot_count * sizeof(*errors));
+    if (errors == NULL) {
+        fail("no memory for curve errors");
+        return false;
+    }
+    r3d_curve_knot_errors(set, errors);
+    mesh[0].mesh.curve_errors = errors;
     mesh[0].mesh.curves = set.curves;
     mesh[0].mesh.curve_count = (uint16_t)set.curve_count;
     return true;
@@ -291,7 +300,9 @@ build(void) {
         }
     }
     for (int i = 0; i < shown->copies; i++) {
-        (void)renderer_set_mesh(slots[i], &mesh[stress_copy_mesh(shown, i)].mesh);
+        if (!renderer_set_mesh(slots[i], &mesh[stress_copy_mesh(shown, i)].mesh)) {
+            return false;
+        }
     }
     return true;
 }

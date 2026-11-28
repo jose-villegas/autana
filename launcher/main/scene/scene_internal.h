@@ -82,9 +82,13 @@ typedef struct {
     scene_contact_t contact;
     box3f_t drawn_bounds; /* geometry and contact bounds when last drawn (render/partial) */
     scene_row_t entity;
-    bool placed;        /* false while the transform is the identity: drawn as it is */
-    bool changed;       /* its mesh or model changed since it was last drawn (render/partial) */
-    uint32_t lod_words; /* the level state held for the mesh opened: R3D_LOD_STATE_WORDS of its groups, a copy's each */
+    bool placed;              /* false while the transform is the identity: drawn as it is */
+    bool changed;             /* its mesh or model changed since it was last drawn (render/partial) */
+    uint32_t lod_words;       /* capacity in the scene's shared allocation */
+    uint32_t lod_group_words; /* capacity for groups on mesh swaps */
+    uint32_t* extra_lod;      /* curve state when a procedural replacement outgrows the shared allocation */
+    size_t extra_lod_words;
+    const uint16_t* opened_curve_errors; /* survives replacing the mesh descriptor */
     uint32_t* lod_coarse; /* into the scene's lod_bits, or NULL without levels; a batch's are its copies' */
     r3d_batch_t* batch;   /* its copies, or NULL: it draws its mesh once */
     uint16_t colour_sets; /* the sets its colour arrays hold from the one opened: 1, or its batch's highest plus one */

@@ -1,4 +1,5 @@
 #include "render/r3d_lit_mesh.h"
+#include "render/curve/r3d_curve_lod.h"
 
 #include <limits.h>
 #include <math.h>
@@ -373,7 +374,7 @@ r3d_lit_mesh_open_sibling(const asset_pack_t* pack, const char* id, const char* 
 
 /* Out of line: its name and view stay off the stack the levels' walk adds to. */
 static __attribute__((noinline)) asset_status_t
-open_curves(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh) {
+open_curves(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh, memory_take_fn take) {
     asset_view_t asset;
     asset_status_t status = r3d_lit_mesh_open_sibling(pack, id, R3D_CURVE_NAME_SUFFIX, R3D_CURVE_ASSET, false, &asset);
     if (status != ASSET_OK || asset.data == NULL) {
@@ -384,12 +385,21 @@ open_curves(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh) {
     if (status == ASSET_OK) {
         mesh->curves = set.curves;
         mesh->curve_count = (uint16_t)set.curve_count;
+        const size_t knots = r3d_curve_knot_count(set);
+        if (take != NULL && knots != 0) {
+            uint16_t* errors = take(knots * sizeof(*errors), _Alignof(uint16_t));
+            if (errors == NULL) {
+                return ASSET_ERR_MEMORY;
+            }
+            r3d_curve_knot_errors(set, errors);
+            mesh->curve_errors = errors;
+        }
     }
     return status;
 }
 
 asset_status_t
-r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh) {
+r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh, memory_take_fn take) {
     *mesh = (r3d_lit_mesh_t){0};
     asset_view_t asset;
     asset_status_t status = asset_pack_find(pack, id, R3D_LIT_MESH_ASSET, &asset);
@@ -397,9 +407,6 @@ r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh
         return status;
     }
     status = r3d_lit_mesh_from_asset(&asset, mesh);
-    if (status == ASSET_OK) {
-        status = open_curves(pack, id, mesh);
-    }
     if (status == ASSET_OK) {
         status = r3d_lit_mesh_open_sibling(pack, id, LLOD_NAME_SUFFIX, LLOD_ASSET, false, &asset);
     }
@@ -411,6 +418,9 @@ r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh
         if (status == ASSET_OK && asset.data != NULL) {
             status = r3d_lit_mesh_morph_from_asset(&asset, mesh);
         }
+    }
+    if (status == ASSET_OK) {
+        status = open_curves(pack, id, mesh, take);
     }
     if (status != ASSET_OK) {
         *mesh = (r3d_lit_mesh_t){0};

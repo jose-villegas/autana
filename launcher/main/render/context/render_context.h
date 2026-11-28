@@ -62,7 +62,7 @@ typedef struct {
 
 #define RENDER_DEBUG_VIEW_UNKNOWN -2
 #define RENDER_DEBUG_VIEW_SHADED  0
-#define RENDER_DEBUG_VIEW_COUNT   9 /* table rows; views run 0 to this */
+#define RENDER_DEBUG_VIEW_COUNT   10 /* table rows; views run 0 to this */
 
 typedef struct {
     raster_split_t split;

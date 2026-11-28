@@ -26,7 +26,8 @@ struct raster_attachment {
     /* Optional. Development builds: paints `picture`'s colour from this
      * attachment. */
     void (*show)(const raster_attachment_t* self, const raster_t* raster, const gfx_target_t* picture, int index);
-    void* state; /* the attachment's own */
+    void* state;         /* the attachment's own */
+    bool curve_lod_tint; /* colour curve ribbons by their kept share */
 };
 
 /* A clear hook zeroing every byte of the attachment's pixels. */

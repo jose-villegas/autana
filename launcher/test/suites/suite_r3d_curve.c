@@ -499,6 +499,8 @@ test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent(void
     r3d_lod_pick_curves(&mesh, &camera, &lod, far);
     TEST_ASSERT_FALSE(bits32_get(near, SMALL_CURVE));
     TEST_ASSERT_TRUE(bits32_get(far, SMALL_CURVE));
+    camera.m.m[2][3] = 30.0F;
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
     camera.m.m[2][3] = 20.0F;
     r3d_lod_pick_curves(&mesh, &camera, &lod, near);
     r3d_lod_pick_curves(&mesh, &camera, &lod, far);

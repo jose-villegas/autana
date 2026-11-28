@@ -1105,7 +1105,7 @@ assert_resident_mesh_arrays(const scene_t* scene, size_t bytes) {
     for (int i = 0; i < scene->asset.renderer_count; i++) {
         const r3d_lit_mesh_t* mesh = &scene->renderers[i].mesh;
         r3d_lit_mesh_t source;
-        TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, scene->asset.renderers[i].mesh, &source));
+        TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, scene->asset.renderers[i].mesh, &source, NULL));
         if (scene->asset.renderers[i].colour_set != SCENE_ASSET_COLOUR_SET_OWN) {
             TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open_colours(&fx.pack, scene->asset.renderers[i].mesh,
                                                                       scene->asset.renderers[i].colour_set, &source));
@@ -1163,7 +1163,7 @@ test_only_static_mesh_arrays_are_made_resident(void) {
     const scene_skinned_renderer_t* skin = &scene->skinned_renderers[0];
     const r3d_lit_mesh_t* posed_mesh = &scene->renderers[scene->asset.renderer_count].mesh;
     r3d_lit_mesh_t source;
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &source));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &source, NULL));
     TEST_ASSERT_EQUAL_PTR(source.positions, skin->bind.positions);
     TEST_ASSERT_EQUAL_PTR(source.triangles, skin->bind.triangles);
     TEST_ASSERT_EQUAL_PTR(source.colors, skin->bind.colors);
@@ -1210,7 +1210,7 @@ static bool
 reads_the_pack(const scene_t* scene, int index) {
     const r3d_lit_mesh_t* mesh = &scene->renderers[index].mesh;
     r3d_lit_mesh_t source;
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, scene->asset.renderers[index].mesh, &source));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, scene->asset.renderers[index].mesh, &source, NULL));
     return mesh->positions == source.positions && mesh->triangles == source.triangles && mesh->colors == source.colors
            && mesh->face_colors == source.face_colors && scene->renderers[index].resident == NULL;
 }
@@ -1261,7 +1261,7 @@ test_a_mesh_set_before_the_first_show_takes_no_copies(void) {
     (void)scene_set_take(lend);
     const entity_t root = load("test_pair");
     r3d_lit_mesh_t given;
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &given));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &given, NULL));
     TEST_ASSERT_TRUE(renderer_set_mesh(entity_find(root, name_hash("green")), &given));
     const scene_t* scene = resolved(root);
     TEST_ASSERT_NOT_NULL(scene->renderers[0].resident);
@@ -4470,7 +4470,8 @@ rig_fixture(const char* skin_id, const char* paired_skin) {
     render_context_set_settings(render_context_main(), &settings);
     const entity_t entity = entity_find(scene, name_hash("red"));
     const int renderer = scene_renderer_index(columns(scene), row_of(entity));
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "rig.mesh", &columns(scene)->renderers[renderer].mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK,
+                          r3d_lit_mesh_open(&fx.pack, "rig.mesh", &columns(scene)->renderers[renderer].mesh, NULL));
     static const char* const clips[] = {"rig.move", "rig.move"};
     TEST_ASSERT_TRUE(animator_set_clips(entity, "rig", clips, 2, NULL));
     TEST_ASSERT_TRUE(animator_play(entity, 0, 0));
@@ -4857,13 +4858,13 @@ test_mesh_open_resolves_optional_levels(void) {
         asset_pack_t pack;
         TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&pack, fx.bytes, size));
         r3d_lit_mesh_t mesh;
-        TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "rig.mesh", &mesh));
+        TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "rig.mesh", &mesh, NULL));
         TEST_ASSERT_EQUAL_INT(present ? LEVEL_GROUPS : 0, mesh.lod_group_count);
         if (present) {
             asset_view_t sibling;
             TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&pack, "rig.mesh" LLOD_NAME_SUFFIX, LLOD_ASSET, &sibling));
             test_pack_put16((uint8_t*)(uintptr_t)sibling.data + LLOD_AT_VERSION, LLOD_VERSION + 1);
-            TEST_ASSERT_EQUAL_INT(ASSET_ERR_VERSION, r3d_lit_mesh_open(&pack, "rig.mesh", &mesh));
+            TEST_ASSERT_EQUAL_INT(ASSET_ERR_VERSION, r3d_lit_mesh_open(&pack, "rig.mesh", &mesh, NULL));
             TEST_ASSERT_NULL(mesh.positions);
             TEST_ASSERT_NULL(mesh.cluster_lod);
         }
@@ -6051,7 +6052,7 @@ test_authored_light_preserves_static_mesh_colors(void) {
     TEST_ASSERT_NOT_NULL(fx.lent);
     (void)scene_set_take(lend);
     r3d_lit_mesh_t packed;
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &packed));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &packed, NULL));
     uint8_t expected[QUAD_VERTICES][R3D_SKIN_LIGHT_CHANNELS];
     memcpy(expected, packed.colors, sizeof expected);
     entity_t scene = load("test_lit");

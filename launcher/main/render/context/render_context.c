@@ -24,6 +24,12 @@
 #include "render/view/raster_probes.h"
 #include "render/view/raster_show.h"
 
+static raster_attachment_t
+curve_lod_view(void* state) {
+    (void)state;
+    return (raster_attachment_t){.curve_lod_tint = true};
+}
+
 static const render_debug_view_t views[] = {
     {.name = "depth", .attachment = raster_depth_view},
     {.name = "tiles", .attachment = raster_depth_tiles_view},
@@ -45,6 +51,7 @@ static const render_debug_view_t views[] = {
     {.name = "overdraw", .state_bytes = sizeof(raster_overdraw_t), .attachment = raster_overdraw_view},
     {.name = "copies", .state_bytes = sizeof(raster_copies_t), .attachment = raster_copies_view},
     {.name = "triangles", .state_bytes = sizeof(raster_meshlets_t), .attachment = raster_triangles_view},
+    {.name = "curve-lod", .attachment = curve_lod_view},
 };
 _Static_assert(RENDER_DEBUG_VIEW_COUNT == sizeof views / sizeof views[0], "view table length");
 #endif

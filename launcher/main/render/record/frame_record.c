@@ -549,8 +549,7 @@ settle(bool taken, bool keyframe_due, bool keyframe) {
 
 static size_t
 snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_t* batch) {
-    const uint32_t words =
-        R3D_LOD_STATE_WORDS(instance->mesh->lod_group_count) * (batch != NULL ? batch->copy_count : 1);
+    const uint32_t words = r3d_lod_instance_words(instance->mesh) * (batch != NULL ? batch->copy_count : 1);
     if (out != NULL) {
         const uint32_t* coarse = batch != NULL ? batch->lod_coarse : instance->lod_coarse;
         memcpy(out, &words, sizeof words);

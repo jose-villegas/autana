@@ -1,9 +1,7 @@
-#include "render/curve/r3d_curve.h"
+#include "render/curve/r3d_curve_lod.h"
 
 #include <limits.h>
 #include <math.h>
-#include "asset/asset_bytes.h"
-#include "asset/asset_entry.h"
 #include "image/pixel/rgb565.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
@@ -20,9 +18,6 @@ _Static_assert(R3D_SPAN_RANGE <= INT16_MAX, "ribbon positions fit signed subpixe
 
 #define CURVE_SKIP_PX 1.0F
 #define CURVE_HALF    0.5F
-
-_Static_assert(sizeof(r3d_curve_t) == 16, "LCRV curve row layout");
-_Static_assert(sizeof(r3d_curve_knot_t) == 10, "LCRV knot row layout");
 
 /* A knot in lens space; its colour stays packed, the ribbon drawing one mean of its two ends. */
 typedef struct {
@@ -234,56 +229,6 @@ r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target
     }
 }
 
-/* Each curve's knots follow the last curve's, at least two, every knot's tube inside the curve's box. */
-static bool
-curves_are_inside(r3d_curve_set_t set, unsigned knots) {
-    unsigned end = 0;
-    for (int i = 0; i < set.curve_count; i++) {
-        const r3d_curve_t* row = &set.curves[i];
-        if (row->first != end || row->count < 2 || (unsigned)row->first + row->count > knots) {
-            return false;
-        }
-        end = (unsigned)row->first + row->count;
-        for (unsigned k = row->first; k < end; k++) {
-            const r3d_curve_knot_t* knot = &set.knots[k];
-            const int16_t position[3] = {knot->x, knot->y, knot->z};
-            for (int axis = 0; axis < 3; axis++) {
-                if ((int)position[axis] - knot->radius < row->lo[axis]
-                    || (int)position[axis] + knot->radius > row->hi[axis]) {
-                    return false;
-                }
-            }
-        }
-    }
-    return end == knots;
-}
-
-asset_status_t
-r3d_curve_set_from_asset(asset_view_t asset, r3d_curve_set_t* out) {
-    *out = (r3d_curve_set_t){0};
-    asset_status_t status = asset_entry_validate(asset, R3D_CURVE_VERSION, R3D_CURVE_AT_VERSION, R3D_CURVE_HEADER_SIZE,
-                                                 R3D_CURVE_ENTRY_ALIGNMENT);
-    if (status != ASSET_OK) {
-        return status;
-    }
-    if (asset_read_u16(asset.data + R3D_CURVE_AT_RESERVED) != 0) {
-        return ASSET_ERR_FORMAT;
-    }
-    const unsigned count = asset_read_u16(asset.data + R3D_CURVE_AT_COUNT);
-    const unsigned knots = asset_read_u16(asset.data + R3D_CURVE_AT_KNOT_COUNT);
-    const size_t at = R3D_CURVE_HEADER_SIZE + (count * sizeof(r3d_curve_t));
-    if (at + (knots * sizeof(r3d_curve_knot_t)) != asset.size) {
-        return ASSET_ERR_BOUNDS;
-    }
-    const r3d_curve_set_t set =
-        r3d_curve_set_at((const r3d_curve_t*)(const void*)(asset.data + R3D_CURVE_HEADER_SIZE), (int)count);
-    if (!curves_are_inside(set, knots)) {
-        return ASSET_ERR_BOUNDS;
-    }
-    *out = set;
-    return ASSET_OK;
-}
-
 float
 r3d_curve_radius_scale(const r3d_lens_t* lens) {
     const float* x = lens->m.m[0];
@@ -292,22 +237,39 @@ r3d_curve_radius_scale(const r3d_lens_t* lens) {
                  sqrtf((y[0] * y[0]) + (y[1] * y[1]) + (y[2] * y[2])));
 }
 
+#define CURVE_LOD_REDUCED RGB565BE(0xFF4800)
+#define CURVE_LOD_FULL    RGB565BE(0x00FFFF)
+
 static int
 prepare_curve(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale, r3d_curve_segment_t* out,
-              int capacity, const r3d_span_target_t* immediate, bool covered) {
+              int capacity, const uint32_t* state, const r3d_span_target_t* immediate, bool covered, bool tint) {
     const r3d_curve_t* curve = &set.curves[index];
     if (curve->count < 2) {
         return 0;
     }
     knot_t a = knot_at(&set.knots[curve->first], lens);
     int count = 0;
-    const int end = mathi_min(curve->count, capacity + 1);
-    for (int k = 1; k < end; k++) {
-        const knot_t b = knot_at(&set.knots[curve->first + k], lens);
+    const int end = curve->first + curve->count;
+    const uint16_t color =
+        tint ? rgb565be_mix(CURVE_LOD_REDUCED, CURVE_LOD_FULL,
+                            (uint8_t)(r3d_curve_kept_knots(set, index, state) * RGB565_MIX_FULL / curve->count))
+             : 0;
+    if (tint) {
+        a.color = color;
+    }
+    for (int k = curve->first + 1; k < end && capacity > 0; k++) {
+        if (state != NULL && bits32_get(state, (size_t)set.curve_count + k)) {
+            continue;
+        }
+        capacity--;
+        knot_t b = knot_at(&set.knots[k], lens);
+        if (tint) {
+            b.color = color;
+        }
         const float length = a.point.z >= lens->project.near_z && b.point.z >= lens->project.near_z
                                  ? hypotf(b.x - a.x, b.y - a.y)
                                  : -1.0F;
-        if (k + 1 < end && length >= 0.0F && length < CURVE_SKIP_PX) {
+        if (k + 1 < end && capacity > 0 && length >= 0.0F && length < CURVE_SKIP_PX) {
             CURVE_BENCH_COUNT(segments_coalesced, 1);
             continue;
         }
@@ -328,14 +290,14 @@ prepare_curve(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radi
 
 int
 r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale, r3d_curve_segment_t* out,
-                  int capacity) {
-    return prepare_curve(set, index, lens, radius_scale, out, capacity, NULL, false);
+                  int capacity, const uint32_t* state, bool tint) {
+    return prepare_curve(set, index, lens, radius_scale, out, capacity, state, NULL, false, tint);
 }
 
 void
 r3d_curve_draw(r3d_curve_set_t set, const r3d_lens_t* lens, const r3d_span_target_t* target, bool covered) {
     const float radius_scale = r3d_curve_radius_scale(lens);
     for (int i = 0; i < set.curve_count; i++) {
-        (void)prepare_curve(set, i, lens, radius_scale, NULL, set.curves[i].count - 1, target, covered);
+        (void)prepare_curve(set, i, lens, radius_scale, NULL, set.curves[i].count - 1, NULL, target, covered, false);
     }
 }

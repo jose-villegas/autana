@@ -106,6 +106,7 @@ free_meshes(void) {
         free(stream.meshes[i].output);
         free(stream.meshes[i].colours);
         free(stream.meshes[i].lod);
+        free((void*)stream.meshes[i].mesh.curve_errors);
         free(stream.meshes[i].palette);
         free(stream.meshes[i].source);
     }
@@ -540,11 +541,17 @@ build_mesh(stream_mesh_t* m) {
     return fitted == (row.fitted != 0) || refuse("dynamic build fit differs");
 }
 
+static void*
+take_curve_errors(size_t size, size_t align) {
+    (void)align;
+    return malloc(size);
+}
+
 static bool
 open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     asset_entry_t entry;
     if (!where_entry(row->positions, &entry, 0)
-        || r3d_lit_mesh_open(where_pack(row->positions), entry.name, &m->mesh) != ASSET_OK) {
+        || r3d_lit_mesh_open(where_pack(row->positions), entry.name, &m->mesh, take_curve_errors) != ASSET_OK) {
         return refuse("cannot open mesh at %u:%u", row->positions.pack, row->positions.entry);
     }
     if (row->colours.pack != FRAME_RECORD_NO_PACK) {
@@ -572,7 +579,7 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
 
 static bool
 mesh_lod(stream_mesh_t* m, const frame_record_mesh_t* row) {
-    const size_t words = R3D_LOD_STATE_WORDS(m->mesh.lod_group_count);
+    const size_t words = r3d_lod_instance_words(&m->mesh);
     const size_t total = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
     if (total != m->lod_words) {
         free(m->lod);
@@ -605,6 +612,8 @@ resolve_mesh(stream_mesh_t* m) {
     }
     frame_record_mesh_t row;
     memcpy(&row, stream.bytes + m->mesh_at, sizeof row);
+    free((void*)m->mesh.curve_errors);
+    m->mesh.curve_errors = NULL;
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
     m->placed = row.placed != 0;

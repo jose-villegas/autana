@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "asset/asset_pack.h"
+#include "core/memory.h"
 #include "math/geometry/box3f.h"
 #include "math/geometry/box3s.h"
 #include "math/geometry/spheref.h"
@@ -112,7 +113,7 @@ typedef struct {
 
     /* Its LCRV sibling's rows, their knots after them in the entry (r3d_lit_mesh_curves()); none: 0, NULL. */
     const r3d_curve_t* curves;
-    const uint16_t* curve_errors;
+    const uint16_t* curve_errors; /* one load-time error per knot, owned by the opener's allocator */
 } r3d_lit_mesh_t;
 
 /* Where a vertex lands on the coarse level: triangle `triangle`'s corners
@@ -152,8 +153,9 @@ asset_status_t r3d_lit_mesh_levels_from_asset(const asset_view_t* levels, r3d_li
  * only the morph pointers. */
 asset_status_t r3d_lit_mesh_morph_from_asset(const asset_view_t* morph, r3d_lit_mesh_t* mesh);
 
-/* The same for the lit mesh entry named `id` in `pack`. */
-asset_status_t r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh);
+/* Opens the mesh and siblings. The caller's `take` supplies storage for curve errors and owns it on success.
+ * A NULL `take` opens for inspection with no curve errors. */
+asset_status_t r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh, memory_take_fn take);
 
 /* The mesh's sibling entry: its id with `suffix`, of `type`. One that is not
  * `required` and is absent leaves `entry` empty. */

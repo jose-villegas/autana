@@ -617,7 +617,7 @@ test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve(void) {
     s->instance[0].lod_coarse = state;
     scene_raster(s, 1, false);
     render_settings_t settings = RENDER_SETTINGS_DEFAULT;
-    settings.lod.tolerance_px = 1.0F;
+    settings.lod.tolerance_px = 1.25F;
     settings.lod.hysteresis_px = 0.0F;
     s->raster.settings = &settings;
     s->raster.picks_levels = true;
@@ -642,7 +642,7 @@ test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve(void) {
     s->model[0].m[2][3] = 0;
     memset(counts, 0, sizeof counts);
     count_curves(s, counts);
-    TEST_ASSERT_EQUAL_UINT(2, counts[CURVE_BENCH_FRAME].segments_setup);
+    TEST_ASSERT_EQUAL_UINT(3, counts[CURVE_BENCH_FRAME].segments_setup);
     TEST_ASSERT_EQUAL_INT(near_pixels, count_of(raster_color(&s->raster), RED));
 }
 

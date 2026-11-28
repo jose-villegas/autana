@@ -1,4 +1,5 @@
 #include "render/r3d_pipeline.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/texture/r3d_span_textured_internal.h"
 
 #include "render/r3d_span_internal.h"
@@ -275,13 +276,13 @@ curve_rows_visible(box3f_t box, const planef_t* planes, planef_t depth, float pa
 
 int
 r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit,
-                        float row_padding, uint16_t* visible, size_t* segments) {
+                        float row_padding, uint16_t* visible, size_t* segments, const uint32_t* curve_state) {
     planef_t* planes = work->cull.planes;
     r3d_lens_frustum(lens, planes);
     const planef_t depth = lens_depth_plane(lens);
     int count = 0;
     for (int i = 0; i < set.curve_count; i++) {
-        if (set.curves[i].count < 2) {
+        if (set.curves[i].count < 2 || (curve_state != NULL && bits32_get(curve_state, i))) {
             continue;
         }
         CURVE_BENCH_COUNT(boxes, 1);
@@ -291,7 +292,7 @@ r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipelin
         if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_TOP, &mask)
             && curve_rows_visible(box, planes, depth, row_padding, &mask, &fits)) {
             visible[count++] = (uint16_t)i;
-            *segments += set.curves[i].count - 1U;
+            *segments += (size_t)(r3d_curve_kept_knots(set, i, curve_state) - 1);
             if (fits) {
                 fit_inside(box, planes, mask, depth, fit);
             }

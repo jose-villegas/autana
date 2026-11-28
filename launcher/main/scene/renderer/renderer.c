@@ -64,7 +64,7 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     }
     scene_renderer_t* r = &scene->renderers[i];
     /* A batch's colours, places and spheres are its mesh's. */
-    if (r->batch != NULL || (uint32_t)R3D_LOD_STATE_WORDS(mesh->lod_group_count) > r->lod_words) {
+    if (r->batch != NULL || R3D_LOD_STATE_WORDS(mesh->lod_group_count) > r->lod_group_words) {
         return false;
     }
     /* Textures `mesh` brings, the caller's, draw as given. The scene's stay
@@ -76,6 +76,17 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     if (cuts && (mesh->face_colors != NULL || !r3d_texture_texturing_fits(&block->texturing, mesh))) {
         return false;
     }
+    const size_t words = r3d_lod_instance_words(mesh);
+    if (words > r->lod_words && words > r->extra_lod_words) {
+        uint32_t* grown = scene_allocate(words * sizeof(*grown), MEMORY_APP);
+        if (grown == NULL) {
+            return false;
+        }
+        memory_free(r->extra_lod);
+        r->extra_lod = grown;
+        r->extra_lod_words = words;
+        r->lod_coarse = grown;
+    }
     r->mesh = *mesh;
     r->resident_arrays = SCENE_RESIDENT_ALL; /* the caller's arrays, drawn where they are */
     if (!given) {
@@ -84,7 +95,7 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     scene_renderer_bound(r);
     /* Another mesh's groups are not these bits': start it at its finest. */
     if (r->lod_coarse != NULL) {
-        memset(r->lod_coarse, 0, sizeof(uint32_t) * R3D_LOD_STATE_WORDS(mesh->lod_group_count));
+        memset(r->lod_coarse, 0, sizeof(uint32_t) * words);
     }
     return true;
 }

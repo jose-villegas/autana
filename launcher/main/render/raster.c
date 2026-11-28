@@ -708,26 +708,35 @@ level_pick_init(const raster_t* raster, picture_lens_t* picture, const render_vi
     return pick;
 }
 
-/* An instance culled whole is not picked: it keeps the bits it last had, a
- * cut as whole as any, and its next pick comes before its draw. Spread over
- * frames, instance `index` picks in the frames its share comes round, and
- * every instance in round 0. */
+/* A curve cut follows the mesh group's state in the same allocation. */
+static inline uint32_t*
+curve_levels(const r3d_instance_t* instance, bool enabled) {
+    return enabled && instance->lod_coarse != NULL && instance->mesh->curve_errors != NULL
+               ? instance->lod_coarse + R3D_LOD_STATE_WORDS(instance->mesh->lod_group_count)
+               : NULL;
+}
+
+/* A culled instance keeps its level flags. Pick all visible instances in
+ * round zero, then the share due each frame. */
 static inline __attribute__((always_inline)) bool
 level_pick(const level_pick_t* pick, int index, const r3d_instance_t* instance, const r3d_lens_t* lens,
-           r3d_lod_histogram_t* histogram) {
+           r3d_lod_histogram_t* histogram, uint32_t* curve_state) {
     const int every = pick->lod.pick_every;
     const bool due = every <= 1 || pick->round == 0 || ((uint32_t)index + pick->round) % (uint32_t)every == 0;
     if (!pick->picks || !due) {
         return false;
     }
+    const bool curves_changed =
+        curve_state != NULL && r3d_lod_pick_curves(instance->mesh, lens, &pick->lod, curve_state);
     if (instance->lod_coarse != NULL && instance->mesh->lod_group_count > 0) {
-        return r3d_lod_pick(instance->mesh, lens, &pick->lod, instance->lod_coarse,
-                            pick->lod.blend == RENDER_LOD_BLEND_ON, histogram);
+        return curves_changed
+               | r3d_lod_pick(instance->mesh, lens, &pick->lod, instance->lod_coarse,
+                              pick->lod.blend == RENDER_LOD_BLEND_ON, histogram);
     }
     if (histogram != NULL) {
         histogram->finest += r3d_lod_finest_triangles(instance->mesh); /* drawn whatever the tolerance */
     }
-    return false;
+    return curves_changed;
 }
 
 /* Culls instances [from, to) into their places in the census list: an
@@ -770,7 +779,8 @@ cull_slice(void* ctx, int from, int to) {
             r3d_lens_t lens;
             instance_lens(&picture, instance, copy, &lens);
             FRAME_LAP("r3d.cull.pick");
-            mine->levels_changed |= level_pick(&job->pick, i, instance, &lens, histogram);
+            uint32_t* curve_state = curve_levels(instance, curves && raster_census_head(raster)->curve_levels);
+            mine->levels_changed |= level_pick(&job->pick, i, instance, &lens, histogram, curve_state);
             FRAME_LAP("r3d.cull.walk");
             uint32_t* coarse = raster->finest_levels ? NULL : instance->lod_coarse;
             culled[0] = (uint16_t)cull_instance(instance->mesh, coarse, job->settings.cull, &lens,
@@ -779,8 +789,9 @@ cull_slice(void* ctx, int from, int to) {
                 FRAME_LAP("r3d.cull.curve");
                 CURVE_BENCH_SCOPE(CURVE_BENCH_FRAME);
                 const float row_padding = R3D_CURVE_MIN_WIDTH_PX * lens.height / raster->height;
-                *visible = (uint16_t)r3d_pipeline_fit_curves(r3d_lit_mesh_curves(instance->mesh), &lens, block, fit,
-                                                             row_padding, visible + 1, &mine->curve_segments);
+                *visible =
+                    (uint16_t)r3d_pipeline_fit_curves(r3d_lit_mesh_curves(instance->mesh), &lens, block, fit,
+                                                      row_padding, visible + 1, &mine->curve_segments, curve_state);
                 CURVE_BENCH_END();
                 FRAME_LAP("r3d.cull.walk");
             }
@@ -852,6 +863,7 @@ steer_end(const level_pick_t* pick, int drawn) {
 static inline __attribute__((always_inline)) float
 cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t* stats, draw_work_t* work) {
     FRAME_LAP("r3d.cull.split");
+    raster_census_head(raster)->curve_levels = raster->picks_levels && !raster->finest_levels;
     cull_begin(work, raster, view);
     int16_t* share = raster->split != NULL ? &raster->split->cull_offset : NULL;
     (void)job_run_range_in(share, cull_slice, &work->cull, work->cull.drawn_count, work->cull.ranges);
@@ -901,6 +913,7 @@ typedef struct {
     const render_view_t* view;
     r3d_curve_segment_t* segments;
     float depth_near;
+    bool tint;
     curve_cursor_t cursor[2];
     int start[2], end[2], count[2];
 } curve_job_t;
@@ -929,8 +942,10 @@ curve_setup_slice(void* ctx, int half, int to) {
         }
         const r3d_curve_set_t set = r3d_lit_mesh_curves(instance->mesh);
         const int curve = curve_cursor_index(&cursor);
-        const int capacity = mathi_min(set.curves[curve].count - 1, job->end[half] - slot);
-        count += r3d_curve_prepare(set, curve, &lens, radius_scale, job->segments + job->start[half] + count, capacity);
+        const uint32_t* state = curve_levels(instance, raster_census_head(raster)->curve_levels);
+        const int capacity = mathi_min(r3d_curve_kept_knots(set, curve, state) - 1, job->end[half] - slot);
+        count += r3d_curve_prepare(set, curve, &lens, radius_scale, job->segments + job->start[half] + count, capacity,
+                                   state, job->tint);
         slot += capacity;
         cursor.index++;
         curve_cursor_seek(raster, &cursor);
@@ -979,16 +994,22 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     curve_cursor_t other = first;
     int split = 0;
     while (split < kept / 2) {
-        const r3d_lit_mesh_t* mesh = raster->instances[other.instance].mesh;
-        split += mesh->curves[curve_cursor_index(&other)].count - 1;
+        const r3d_instance_t* instance = &raster->instances[other.instance];
+        const uint32_t* state = curve_levels(instance, raster_census_head(raster)->curve_levels);
+        split += r3d_curve_kept_knots(r3d_lit_mesh_curves(instance->mesh), curve_cursor_index(&other), state) - 1;
         other.index++;
         curve_cursor_seek(raster, &other);
     }
     split = mathi_min(split, kept);
+    bool tint = false;
+    for (int i = 0; i < raster->attachment_count; i++) {
+        tint |= raster->attachments[i]->curve_lod_tint;
+    }
     curve_job_t job = {.raster = raster,
                        .view = view,
                        .segments = segments,
                        .depth_near = *work->buffers.depth_near,
+                       .tint = tint,
                        .cursor = {first, other},
                        .start = {0, split},
                        .end = {split, kept}};

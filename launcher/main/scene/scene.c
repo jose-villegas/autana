@@ -208,7 +208,7 @@ open_lod_bits(scene_t* scene) {
     size_t words = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
-        words += R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * (size_t)drawn_copies(r);
+        words += r3d_lod_instance_words(&r->mesh) * drawn_copies(r);
     }
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -222,7 +222,8 @@ open_lod_bits(scene_t* scene) {
     uint32_t* next = scene->lod_bits;
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
-        const size_t copy_words = R3D_LOD_STATE_WORDS(r->mesh.lod_group_count);
+        const size_t copy_words = r3d_lod_instance_words(&r->mesh);
+        r->lod_group_words = (uint32_t)R3D_LOD_STATE_WORDS(r->mesh.lod_group_count);
         r->lod_words = (uint32_t)copy_words * (uint32_t)drawn_copies(r);
         r->lod_coarse = r->lod_words > 0 ? next : NULL;
         if (r->batch != NULL) {
@@ -276,6 +277,12 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
+static void*
+take_curve_errors(size_t bytes, size_t align) {
+    (void)align;
+    return scene_allocate_kept(bytes);
+}
+
 /* Opens renderer `i`'s mesh and its colours. */
 static scene_failure_t
 open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
@@ -283,7 +290,11 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
     const char* mesh =
         lit ? scene->asset.renderers[i].mesh : scene->asset.skinned_renderers[i - scene->asset.renderer_count].mesh;
     r3d_lit_mesh_t* view = &scene->renderers[i].mesh;
-    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view);
+    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view, take_curve_errors);
+    scene->renderers[i].opened_curve_errors = view->curve_errors;
+    if (status == ASSET_ERR_MEMORY) {
+        return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, mesh);
+    }
     if (status == ASSET_OK && lit && scene->asset.renderers[i].colour_set != SCENE_ASSET_COLOUR_SET_OWN) {
         status = r3d_lit_mesh_open_colours(pack, mesh, scene->asset.renderers[i].colour_set, view);
     }
@@ -464,6 +475,8 @@ free_columns(scene_t* scene) {
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_texturing_free(&scene->renderers[i]);
         scene_mesh_release(&scene->renderers[i]);
+        scene_free_kept((void*)scene->renderers[i].opened_curve_errors);
+        memory_free(scene->renderers[i].extra_lod);
     }
     scene_hierarchy_release(scene);
     scene_free_kept(scene);
@@ -808,6 +821,12 @@ scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene) {
     /* Each copy's level carries from frame to frame. Sized as allocated: a
      * renderer given a mesh with fewer levels keeps its words. */
     checkpoint_capture_at(saved, &scene->lod_bits, scene->lod_bit_words * sizeof(*scene->lod_bits));
+    for (int i = 0; i < scene->renderer_count; i++) {
+        scene_renderer_t* r = &scene->renderers[i];
+        if (r->extra_lod != NULL) {
+            checkpoint_capture_at(saved, &r->extra_lod, r->extra_lod_words * sizeof(*r->extra_lod));
+        }
+    }
     scene_animation_checkpoint_capture(saved, scene);
 }
 #endif

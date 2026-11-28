@@ -22,26 +22,27 @@
 
 enum { STRESS_PRESETS(STRESS_PRESET_SURFACE) };
 
-#define STRESS_SURFACE_OF(id_)    ((stress_surface_t)STRESS_##id_##_SURFACE)
+#define STRESS_SURFACE_OF(id_)      ((stress_surface_t)STRESS_##id_##_SURFACE)
 
-#define STRESS_OPEN_CUTS          8
-#define STRESS_OPEN_COVERAGE      60
-#define STRESS_CABLE_COVERAGE     80
-#define STRESS_OFFSCREEN_COVERAGE 300
-#define STRESS_DEPTH_COVERAGE     90
-#define STRESS_CABLE_COUNT        300
-#define STRESS_CABLE_KNOTS        3
-#define STRESS_CURVE_COPY_COUNT   64
-#define STRESS_CURVE_DEPTH_COUNT  32
-#define STRESS_CABLE_WIDTH_PX     2.0F
-#define STRESS_HAIR_WIDTH_PX      0.5F
-#define STRESS_DEPTH_WIDTH_PX     1.0F
-#define STRESS_CURVE_DEPTH_Z      (-2.0F)
-#define STRESS_CURVE_LIFT         0.01F
-#define STRESS_CURVE_FRONT_LIFT   0.1F
-#define STRESS_CURVE_FAR_FACTOR   2.82842712F
-#define STRESS_CURVE_HIDDEN_COUNT (STRESS_CABLE_COUNT * 3 / 4)
-#define STRESS_CURVE_SHORT_PX     (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
+#define STRESS_OPEN_CUTS            8
+#define STRESS_OPEN_COVERAGE        60
+#define STRESS_CABLE_COVERAGE       80
+#define STRESS_OFFSCREEN_COVERAGE   300
+#define STRESS_DEPTH_COVERAGE       90
+#define STRESS_CABLE_COUNT          300
+#define STRESS_CABLE_KNOTS          3
+#define STRESS_CURVE_COPY_COUNT     64
+#define STRESS_CURVE_DEPTH_COUNT    32
+#define STRESS_CABLE_WIDTH_PX       2.0F
+#define STRESS_HAIR_WIDTH_PX        0.5F
+#define STRESS_DEPTH_WIDTH_PX       1.0F
+#define STRESS_CURVE_DEPTH_Z        (-2.0F)
+#define STRESS_CURVE_LIFT           0.01F
+#define STRESS_CURVE_FRONT_LIFT     0.1F
+#define STRESS_CURVE_FAR_FACTOR     2.82842712F
+#define STRESS_CURVE_DISTANT_FACTOR 8.0F
+#define STRESS_CURVE_HIDDEN_COUNT   (STRESS_CABLE_COUNT * 3 / 4)
+#define STRESS_CURVE_SHORT_PX       (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
 
 /* Shape, cuts, copies, layout, coverage percent, surface, camera, replay poses and recording. */
 const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
@@ -107,6 +108,11 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
                           .curve_count = STRESS_CABLE_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
                           .curve_width_px = STRESS_CABLE_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT,
                           .wall_depth_factor = STRESS_CURVE_FAR_FACTOR},
+    [STRESS_CURVE_DISTANT] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_WALL, STRESS_CABLE_COVERAGE,
+                              STRESS_SURFACE_OF(CURVE_DISTANT), STRESS_CAMERA, 1, .hold_camera = true,
+                              .curve_count = STRESS_CABLE_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
+                              .curve_width_px = STRESS_CABLE_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT,
+                              .wall_depth_factor = STRESS_CURVE_DISTANT_FACTOR},
     [STRESS_CURVE_INSTANCES] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, STRESS_CURVE_COPY_COUNT, STRESS_LAYOUT_WALL,
                                 STRESS_OPEN_COVERAGE, STRESS_SURFACE_OF(CURVE_INSTANCES), STRESS_CAMERA, 1,
                                 .hold_camera = true, .curve_count = STRESS_CABLE_COUNT,

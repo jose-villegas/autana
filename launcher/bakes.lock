@@ -3,7 +3,7 @@
 [[bake]]
 output = "bistro.ground.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "5af5bfd161445f4b76a621dbec7af3742a7c14ae7be0a8ac8ae7b64099ecb84a"
+key = "c7a6c7dd03bbceff5b2b67d262aa8465b3a4fb1788f7294df20eb2446376fa46"
 sha256 = "00f89c5052124847ed849f9b9657a56e3c280b88cc7810e99c3432741c525b2a"
 size = 288
 run = 43184150229
@@ -13,7 +13,7 @@ seeded = true
 [[bake]]
 output = "bistro.street_fitted_full.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "9a74bbce0be2cfde9cfaf27ad28ce4917106318487143ec02c8a30cbf4816bda"
+key = "54f6c2799650b86982b8940afe29901afb549bb5042deaafb8819a7b7b3d916d"
 sha256 = "76b47ad779ccf15ff45315574fe760b41ddb1f36cd802df7ad750083f33bf872"
 size = 801479
 run = 43262340495
@@ -23,7 +23,7 @@ seeded = true
 [[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "e085de81fb6a31700e5fe6eb91ee41cf04a22c88740645e29e46a129a7985742"
+key = "6c44defee43f53439f465b3a9177df27c770656e4d1b82f586fc5d93ad3eee68"
 sha256 = "78670f7cfde251a31edb3f0cca29d9989dea994b9d201888dfaae9295d42502f"
 size = 424295
 run = 43250511304
@@ -34,7 +34,7 @@ seeded = true
 [[bake]]
 output = "bistro.street_fitted_full.reference.tar.xz"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "8f294e60c124b8574af18285057d8f381ceb8a69e9c45ee72c9e8ce5967d02ce"
+key = "fc02ada89f83d51d570b9897ab60aa7c4e460de8d1f28fcf0e81b8fb2343c5f3"
 sha256 = "3ac72d5fbfabf598c0c3cfea555a1ecaec27037f719742ca2c843d188b72523a"
 size = 71673532
 run = 45782914104
@@ -45,7 +45,7 @@ seeded = true
 [[bake]]
 output = "bistro.street_fitted_full.start.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "b112be194a84bfa1e25472e6c353af6379763d740eac90a49b816ef7424010a9"
+key = "2e58accdc4fbd4fdc6a2044ee18f27cbd790dc48ee21767daad556a38049dd44"
 sha256 = "6f75d7b558545955e1cb0b68aaf95a9919004328d37d3789e52cb3239ba8e5a5"
 size = 658791
 run = 43184150229
@@ -55,7 +55,7 @@ seeded = true
 [[bake]]
 output = "bistro.street_fitted_full.texture.pack"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "182ec0aa75d385b700c3fda8b5c2c17564e1c4cee36e9e191e92bbc7a682640e"
+key = "5d3214a8436c0a4abce7b3349231a045cceeacae686253bbf71e78a312448788"
 sha256 = "bf7ab4a3e7aa146204a579f0308c61308dc1239a47317774c222fe7564a3aa46"
 size = 321191
 run = 45803485921
@@ -65,7 +65,7 @@ seeded = true
 [[bake]]
 output = "butterfly_body.bundle"
 source = "launcher/demo/butterfly/butterfly.scene.toml"
-key = "fd20cbda86f5bc1a0b12a269b1e44ed4f89cf3e7e1ea0751d0aa854ef636529f"
+key = "3b1849bf13a40b691898566b529d2cabe6e7a2440865a157057036d91807a78f"
 sha256 = "6c89f09ccd5329b3b5d96e9da76327108369eb81d15aa47634ad42de4cf082e5"
 size = 336
 run = 45782914104
@@ -75,7 +75,7 @@ seeded = true
 [[bake]]
 output = "butterfly_wing.bundle"
 source = "launcher/demo/butterfly/butterfly.scene.toml"
-key = "32b007906dbf92c7db596f1464f80934f6e975e90eb144115359642ee9da3eeb"
+key = "0aeaa2e8a23e0a68e998d0190a0dd1503389de8d206fa7dbb183f52b0d2a059a"
 sha256 = "cb8df75442d61e3c7873f9dce84c529afaeb9f6ed8539c5a512e0943e6dfc2ba"
 size = 368
 run = 45782914104
@@ -94,7 +94,7 @@ host = "Linux x86_64"
 [[bake]]
 output = "capybara.meadow.bundle"
 source = "launcher/demo/capybara/capybara.scene.toml"
-key = "fa428c115f6eaf1ec86bd8fd19c7e00cb9323d3ae234e9dd5f26488310eb2525"
+key = "dceed6d201fa96095fbea5d1e67f8b73da4d26fae496f532aa1a0e4c7c215e5e"
 sha256 = "a0cb8a36c3b2101337cd1dcdc85badc6049ba2f343f63aa7c79f0d0081418a56"
 size = 288
 run = 43184150229
@@ -104,7 +104,7 @@ seeded = true
 [[bake]]
 output = "capybara_body.bundle"
 source = "launcher/demo/capybara/herd.scene.toml"
-key = "7e753d4a0bd2c5bf3a3eb05e6b07db20941156030bf2a6720dc43592f48b8548"
+key = "1a1c401e75a9344e137ce3454c174cd5cb4b499d836aa2d278d49e56ae91e33b"
 sha256 = "a8ff9230968db013ebedcba033153e879a36816c578723679cea8b75f6489424"
 size = 14208
 run = 43184150229
@@ -123,7 +123,7 @@ host = "Linux x86_64"
 [[bake]]
 output = "herd.meadow.bundle"
 source = "launcher/demo/capybara/herd.scene.toml"
-key = "5b547a38c2a29574a07a20149d2d15124e5641f8459bdfd5f99bbde8f26e709c"
+key = "f2fae38e1e435f60240ff88685ddaa5ddbb7db6a20aadfac82b7b92cfb5ca9d3"
 sha256 = "834ff2fe8858e3f924948ebfc235ab64ede1445d0de80096bc68c85045418efd"
 size = 276
 run = 43184150229
@@ -133,7 +133,7 @@ seeded = true
 [[bake]]
 output = "sponza.atrium_fitted_full.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "bddbefab6eaebd460baaff1c4849724335ef62177300d90d96f78db8f4947b14"
+key = "8e2476916e33467674b5b83a01ac29a3f0474042bbbc32828c5d9cf66c415478"
 sha256 = "d9feb8f2b2326c8b9781c89a38df5d762eb4392def28d02c5239f049206d67bb"
 size = 780152
 run = 45803485921
@@ -143,7 +143,7 @@ seeded = true
 [[bake]]
 output = "sponza.atrium_fitted_full.fit.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "bd05b16a94bd7ea1f76699f9af6304c206274ebf6cfdf1965987f35ed4ba2165"
+key = "6bb457d9b3510d9dc03cdd167f47b8d0b6a84e97fcf31fed9821fd53267a7924"
 sha256 = "e60f614b4ea22f5318bba36898c84cca01288e6c1b01351354e8c77ff651c72d"
 size = 575064
 run = 45798371200
@@ -154,7 +154,7 @@ seeded = true
 [[bake]]
 output = "sponza.atrium_fitted_full.reference.tar.xz"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "62d8426c739583d4ae584534f2058d61e4a392aa39cd1262d9080f23097d9a0d"
+key = "0fd5d9ba7babb9b4d497bd0cacb479a86d670d7d836e835304480c53862e5917"
 sha256 = "6b3b0cdd2458a2521ac12b2833eb9e09d868ffa105c83bd8177a70e30f3c55cf"
 size = 178184332
 run = 45782914104
@@ -165,7 +165,7 @@ seeded = true
 [[bake]]
 output = "sponza.atrium_fitted_full.start.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "60e5843fbdfc46ebb1d538c8828d5bf477ab77b04fab7507f7a5d4ba09cba8f2"
+key = "c4798ba5c12ff48c95e154da99336144e79dca0e9971d4dfc94170a01267177b"
 sha256 = "fbcdd71e247ad241464690e7d5177f93d5eb9ac0fdb59307e7a9cb065206dc50"
 size = 575336
 run = 45782914104
@@ -175,7 +175,7 @@ seeded = true
 [[bake]]
 output = "sponza.shpr"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "e59879718ae8d7ad0dfd6b15d068a90e43a22d9eefa536e35454eaa32d82da78"
+key = "88cac7aaff3ce483330c36f1e5dbfaecc1f9ce331dbf60f7adae6f0858c6c1e2"
 sha256 = "c05e969f62c9106983b0f543992a45cf4692a27afd4c321fef91fdaec749922c"
 size = 16590
 run = 45858394060
@@ -185,7 +185,7 @@ seeded = true
 [[bake]]
 output = "stress_copy.bundle"
 source = "launcher/demo/stress/stress.scene.toml"
-key = "fd34cb56b5fd5de08e12aebdc7d964f0347a4021825e2f616de454e049bfd035"
+key = "33d3787c943b1ad6b35de77422fb8eacc5f3124765608b0ef183e1acf75d51d6"
 sha256 = "72f67555bcf0c2d16770a19e229da1270e7c4f9d7996413d65f94bb111308552"
 size = 268
 run = 43184150229
@@ -195,7 +195,7 @@ seeded = true
 [[bake]]
 output = "stress_prop.bundle"
 source = "launcher/demo/stress/stress.scene.toml"
-key = "313b32e064bd2b953d5ec3cc0a100e32646aab34e916f2364c4e9b1e88bdfaa7"
+key = "d8720f8caafe5e5f8929186ba95512a5a51b70d95243de6cac6d3301fdc38092"
 sha256 = "6ea9b99aa6128f787a3bfb12e8042183eb7431fdf9ebab4c72951f3a54bb08d6"
 size = 180008
 run = 45782914104
@@ -205,7 +205,7 @@ seeded = true
 [[bake]]
 output = "stress_torus.bundle"
 source = "launcher/demo/stress_ring/stress_ring.scene.toml"
-key = "5f625b39bd8600d0394328af81c72bd2dfa7d86ef83f26eb09bd9faa4259b697"
+key = "c0ce4df0d0ee750d24a84c09d657cd1adc3452256e98569bb143135986b59ea3"
 sha256 = "22baff4fbbd0c3c4e8f5c075bf323ca6f8909bc76e55d47e78018266350bd7bf"
 size = 461796
 run = 45782914104
@@ -215,7 +215,7 @@ seeded = true
 [[bake]]
 output = "tank.bundle"
 source = "launcher/demo/water/water.scene.toml"
-key = "59ccf38b9c2bab3d8392a7d297ed792029911ad1f01cd356ce663460e30a9cec"
+key = "48883cc8402b9306a3c36fe59aae3eaf0571264bdae2135d0b57f2473ee8fe7a"
 sha256 = "8bcccbd0b6a6d001e4d9eeb199c1390311e8f94ba4eeaf26e869a6e6fd54d007"
 size = 6116
 run = 43184150229
@@ -235,29 +235,29 @@ host = "Linux x86_64"
 # and sampler code. bake.py lock writes them; bake.py check samples them again.
 
 [[poses]]
-key = "2f5173136b249fdd7efbf169cc5330165ad35343bf6cc83c75970b680af36501"
-poses = "d22bd63bb589a7fcbd9126cc96d9d65ee9bd7f2d66560aec6e9d6b938397755f"
-count = 6605
-clip = "launcher/demo/bistro/street.anim.toml"
-host = "Windows AMD64"
-
-[[poses]]
-key = "442d69f192a85b98731a145a02689b8d58140c64cf6c7714114ab4080a1be50f"
-poses = "4e6038b04307b2374f3c90ae507e576d2cfd82d7508b742ba134ebfe01ceb18d"
-count = 133
-clip = "launcher/demo/bistro/street.anim.toml"
-host = "Windows AMD64"
-
-[[poses]]
-key = "bf93861a66061fbf3c71fac50e7e8088acd8c077b51ba8f06462d11a8315d0cd"
+key = "091123511dfabac96248fc00b8ebc18cc1c518dfd4ad353b027ede6a4973cad9"
 poses = "9ead88ddf14f89d2451a12a9e69686f4eeb66075f3ed042f999511be8e6e0998"
 count = 265
 clip = "launcher/demo/bistro/street.anim.toml"
-host = "Windows AMD64"
+host = "Linux x86_64"
 
 [[poses]]
-key = "f95899d371cb4b53a588bb66db5395eead9c58e3c8720ad943470821c1c5e127"
+key = "22fd8fda0cdecc4302f76d9deb939dc1d8cfca8baddcccab990277f991aa8e02"
 poses = "30e8fbe2e7b6a1b0047a0e8619736448cb0983617dfc12312a848e6174ecbf14"
 count = 1101
 clip = "launcher/demo/sponza/flythrough.anim.toml"
-host = "Windows AMD64"
+host = "Linux x86_64"
+
+[[poses]]
+key = "862c5c10f42083c6b12300115cd14372f915c57611770261e2acdb030f876c2b"
+poses = "d22bd63bb589a7fcbd9126cc96d9d65ee9bd7f2d66560aec6e9d6b938397755f"
+count = 6605
+clip = "launcher/demo/bistro/street.anim.toml"
+host = "Linux x86_64"
+
+[[poses]]
+key = "b9920e2a95da497fcf3c2f49801e1407ec564f6eed9d1ff0fb1a7fef70384550"
+poses = "4e6038b04307b2374f3c90ae507e576d2cfd82d7508b742ba134ebfe01ceb18d"
+count = 133
+clip = "launcher/demo/bistro/street.anim.toml"
+host = "Linux x86_64"

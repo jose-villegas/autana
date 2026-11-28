@@ -126,7 +126,7 @@ test_mesh_open_finds_curve_sibling(void) {
     asset_pack_t pack;
     r3d_lit_mesh_t mesh;
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&pack, f.pack, f.total));
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "tri", &mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "tri", &mesh, NULL));
     const r3d_curve_set_t curves = r3d_lit_mesh_curves(&mesh);
     TEST_ASSERT_EQUAL_INT(1, curves.curve_count);
     TEST_ASSERT_EQUAL_UINT16(2, curves.curves[0].count);
@@ -195,7 +195,7 @@ open_with_curves(const curve_entry_t* entry, size_t bytes, r3d_lit_mesh_t* mesh)
     f.total = test_pack_finish(&built);
     asset_pack_t pack;
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&pack, f.pack, f.total));
-    const asset_status_t status = r3d_lit_mesh_open(&pack, "tri", mesh);
+    const asset_status_t status = r3d_lit_mesh_open(&pack, "tri", mesh, NULL);
     release(&f);
     return status;
 }
@@ -293,7 +293,7 @@ test_a_built_pack_opens_and_its_mesh_is_a_view_into_it(void) {
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&pack, f.pack, f.total));
     TEST_ASSERT_EQUAL_UINT32(1, pack.count);
     r3d_lit_mesh_t mesh;
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "tri", &mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "tri", &mesh, NULL));
     const r3d_curve_set_t curves = r3d_lit_mesh_curves(&mesh);
     TEST_ASSERT_EQUAL_INT(0, curves.curve_count);
     TEST_ASSERT_NULL(curves.curves);
@@ -463,7 +463,7 @@ open_mesh_with(fixture_t* f, uint32_t at, uint32_t value) {
     asset_pack_t pack;
     r3d_lit_mesh_t mesh;
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&pack, f->pack, f->total));
-    return r3d_lit_mesh_open(&pack, "tri", &mesh);
+    return r3d_lit_mesh_open(&pack, "tri", &mesh, NULL);
 }
 
 static void
@@ -564,7 +564,7 @@ test_an_inner_node_whose_children_are_not_after_it_is_refused(void) {
     asset_pack_t pack;
     r3d_lit_mesh_t mesh;
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&pack, f.pack, f.total));
-    TEST_ASSERT_EQUAL_INT(ASSET_ERR_BOUNDS, r3d_lit_mesh_open(&pack, "tri", &mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_BOUNDS, r3d_lit_mesh_open(&pack, "tri", &mesh, NULL));
     release(&f);
 }
 
@@ -590,7 +590,7 @@ test_the_host_reader_reads_a_pack_file_and_refuses_a_missing_one(void) {
     TEST_ASSERT_NULL(buffer);
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_file_open(PACK_FILE, &pack, &buffer));
     r3d_lit_mesh_t mesh;
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "tri", &mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&pack, "tri", &mesh, NULL));
     asset_file_release(buffer);
     TEST_ASSERT_EQUAL_INT(0, remove(PACK_FILE));
     release(&f);

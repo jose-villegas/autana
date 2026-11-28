@@ -60,6 +60,7 @@ typedef struct {
     float depth_near;
     int copy_count;
     size_t curve_segments;
+    bool curve_levels;
     r3d_batch_draw_t* copies;
 } raster_census_head_t;
 
