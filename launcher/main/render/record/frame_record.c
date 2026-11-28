@@ -57,7 +57,7 @@ typedef struct {
     const void* colours;
     const void* batch;
     mat4f_t model;
-    bool placed;
+    bool placed, textured;
 } recorded_slot_t;
 
 typedef struct {
@@ -280,10 +280,15 @@ moved(int index, const r3d_lit_mesh_t* mesh, const void* batch, const mat4f_t* m
         return true;
     }
     recorded_slot_t* slot = &rec->slots[index];
-    const recorded_slot_t now = {
-        mesh, mesh->positions, colours_of(mesh), batch, model != NULL ? *model : mat4f_identity(), model != NULL};
+    const recorded_slot_t now = {.mesh = mesh,
+                                 .positions = mesh->positions,
+                                 .colours = colours_of(mesh),
+                                 .batch = batch,
+                                 .model = model != NULL ? *model : mat4f_identity(),
+                                 .placed = model != NULL,
+                                 .textured = mesh->texturing != NULL};
     const bool same = slot->mesh == now.mesh && slot->positions == now.positions && slot->colours == now.colours
-                      && slot->batch == now.batch && slot->placed == now.placed
+                      && slot->batch == now.batch && slot->placed == now.placed && slot->textured == now.textured
                       && memcmp(&slot->model, &now.model, sizeof now.model) == 0;
     *slot = now;
     return !same;
@@ -360,7 +365,8 @@ record_mesh_place(int index, const r3d_instance_t* instance, const r3d_batch_t* 
     frame_record_mesh_t m = {.index = (uint16_t)index,
                              .kind = (uint8_t)kind,
                              .placed = instance->model != NULL,
-                             .faces = mesh->face_colors != NULL};
+                             .faces = mesh->face_colors != NULL,
+                             .textured = mesh->texturing != NULL};
     m.positions = where(positions);
     m.colours = where(colours_of(mesh));
     m.batch = where(batch != NULL ? (const void*)batch->places : NULL);

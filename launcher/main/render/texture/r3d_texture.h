@@ -180,6 +180,9 @@ typedef struct r3d_mesh_texturing {
  * the header is malformed. */
 int r3d_texture_uvs_material_count(const asset_view_t* uvs);
 
+/* An absent LUVS sibling leaves uvs->data NULL with ASSET_OK. */
+asset_status_t r3d_texture_open_uvs(const asset_pack_t* pack, const char* mesh_id, asset_view_t* uvs);
+
 /* Whether mesh `mesh_id` in `pack` has an LUVS sibling naming a MASK1
  * material, in `cuts`; false without one. A cut is coverage, not shading, so
  * such a mesh never draws plain. Opens only the material headers. Any status
