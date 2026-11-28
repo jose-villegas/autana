@@ -45,11 +45,6 @@ typedef struct {
 } stream_frame_t;
 
 typedef struct {
-    r3d_mesh_texturing_t texturing;
-    r3d_texture_t materials[];
-} stream_texturing_t;
-
-typedef struct {
     size_t mesh_at, pose_at, built_at;
     r3d_lit_mesh_t mesh;
     mat4f_t model;
@@ -573,19 +568,17 @@ set_backs(stream_mesh_t* m, const asset_entry_t* colours, const frame_record_mes
 
 static bool
 open_mesh_texturing(stream_mesh_t* m, const asset_pack_t* pack, const char* mesh_id) {
-    stream_texturing_t* block = m->textures;
+    r3d_mesh_textures_t* block = m->textures;
     if (block == NULL || block->texturing.material_count == 0) {
         asset_view_t uvs;
         if (r3d_texture_open_uvs(pack, mesh_id, &uvs) != ASSET_OK || uvs.data == NULL) {
             return refuse("cannot open UVs for mesh %s", mesh_id);
         }
-        const int count = r3d_texture_uvs_material_count(&uvs);
-        if (!reserve(&m->textures, &m->texture_bytes, sizeof *block + (size_t)count * sizeof block->materials[0])) {
+        if (!reserve(&m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs))) {
             return false;
         }
         block = m->textures;
-        if (r3d_texture_texturing_from_asset(&uvs, pack, mesh_id, &m->mesh, block->materials, count, &block->texturing)
-            != ASSET_OK) {
+        if (r3d_mesh_textures_open(&uvs, pack, mesh_id, &m->mesh, block) != ASSET_OK) {
             return refuse("invalid texturing for mesh %s", mesh_id);
         }
     }
@@ -663,7 +656,7 @@ resolve_mesh(stream_mesh_t* m) {
     const bool changed =
         memcmp(&m->identity, &row.positions, sizeof m->identity) != 0 || !handle_equal(m->identity_pack, identity_pack);
     if (changed && m->textures != NULL) {
-        stream_texturing_t* block = m->textures;
+        r3d_mesh_textures_t* block = m->textures;
         block->texturing = (r3d_mesh_texturing_t){0};
     }
     if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, changed)) {

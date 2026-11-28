@@ -91,7 +91,8 @@ typedef struct __attribute__((packed)) {
 } frame_record_where_t;
 
 /* Instances first, then batches, each numbered from 0 in that order. `faces`
- * is 1 when `colours` holds one RGB565 per triangle, 0 for RGB888 per vertex. */
+ * is 1 when `colours` holds one RGB565 per triangle, 0 for RGB888 per vertex.
+ * `textured` is 1 when the mesh drew with its texturing. */
 typedef struct __attribute__((packed)) {
     uint16_t index;
     uint8_t kind, placed, faces, textured;
