@@ -18,7 +18,8 @@ from r3d.objects.detail import level
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
-# Bistro's cafe chair held its shape at 0.2 of its diagonal and broke into eight shards at 0.4.
+# A 488-triangle cafe chair held its shape at 0.2 of its diagonal
+# and broke into eight shards at 0.4.
 MAX_FLOOR_SHARE = 0.2
 # Reserve part of each budget for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
