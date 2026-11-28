@@ -197,6 +197,19 @@ class ReportTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def test_part_worker_capacity_is_shared_by_concurrent_scenes(self):
+        with patch.object(scorecard.sys, "platform", "win32"), \
+                patch.object(scorecard, "windows_memory", return_value=(100 << 30, 100 << 30)), \
+                patch.object(scorecard, "cores_available", return_value=16):
+            self.assertEqual(scorecard.part_worker_count(2), 8)
+            self.assertEqual(scorecard.part_worker_count(4), 4)
+
+    def test_part_worker_capacity_preserves_scene_memory(self):
+        with patch.object(scorecard.sys, "platform", "linux"), \
+                patch.object(scorecard, "available_bytes", return_value=(3 << 30, 100 << 30, 3 << 30)), \
+                patch.object(scorecard, "cores_available", return_value=32):
+            self.assertEqual(scorecard.part_worker_count(4), 1)
+
     def test_capture_label_and_path_are_both_required(self):
         for spec in ("=capture.log", "job=", "capture.log"):
             with self.assertRaisesRegex(ValueError, "LABEL=PATH"):

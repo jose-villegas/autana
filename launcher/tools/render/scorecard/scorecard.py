@@ -15,6 +15,8 @@ import time
 
 from captures import labeled_capture, scene_captures
 from report import overlay_callable, write_report
+from r3d.host_memory import windows_memory
+from r3d.process_budget import FLOORS, GIB, MEASURE_BYTES, available_bytes, cores_available, worker_capacity
 
 SCRIPT = pathlib.Path(__file__).resolve()
 REPO = SCRIPT.parents[4]
@@ -28,6 +30,10 @@ LANDSCAPE_QUARTER = "1"
 LAB_TOOLS = TOOLS.parent / "main/apps/render_lab/tools"
 SOURCE_SAMPLES_ENV = "AUTANA_SCORECARD_SOURCE_SAMPLES"
 ARM_ENV = "AUTANA_SCORECARD_ARM"
+# Bistro part batches peak at about 283 MB RSS (WSL peak_rss) and 286 MB RSS / 1.83 GB commit
+# (Windows GetProcessMemoryInfo). Private mappings reserve commit on Windows.
+PART_RSS_BYTES = 5 * GIB // 16
+PART_COMMIT_BYTES = 2 * GIB
 HOST_SCRIPTS = (
     pathlib.Path("launcher/tools/render/scenes/scene_viewer_render_host.sh"),
     pathlib.Path("launcher/main/apps/render_lab/tools/render_lab_render_host.sh"),
@@ -201,6 +207,20 @@ def pack_scenes(scenes, host):
     return packed
 
 
+def part_worker_count(concurrent_scenes):
+    if sys.platform == "win32":
+        physical, commit = windows_memory()
+        available = physical, float("inf"), commit
+        limit_bytes = PART_COMMIT_BYTES
+    else:
+        available = available_bytes()
+        limit_bytes = PART_RSS_BYTES
+    estimates = PART_RSS_BYTES, 0, limit_bytes
+    floors = tuple(floor + concurrent_scenes * reserve for floor, reserve in zip(FLOORS, MEASURE_BYTES, strict=True))
+    capacity = worker_capacity(available, estimates, floors, cores_available())
+    return max(1, capacity // concurrent_scenes)
+
+
 def measure(out, specs, scenes, hosts=None, part_workers=None):
     out = out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -212,12 +232,14 @@ def measure(out, specs, scenes, hosts=None, part_workers=None):
     output.mkdir(parents=True, exist_ok=True)
     scenes = tuple(dict.fromkeys(scenes))
     result = dict(revision=git(REPO, "rev-parse", "HEAD"), scenes={})
-    part_workers = part_workers or (os.cpu_count() or 1)
-    ray_workers = max(1, part_workers // len(scenes))
     with tempfile.TemporaryDirectory(prefix="scorecard-host-") as work:
         host = pathlib.Path(work)
         viewer, sky = hosts or build_hosts(host)
         packed = pack_scenes(scenes, host)
+        part_workers = part_workers or part_worker_count(len(scenes))
+        ray_workers = max(1, part_workers // len(scenes))
+        scope = os.environ.get(ARM_ENV, "measure")
+        print(f"scorecard: {scope} | {part_workers} part workers per scene", flush=True)
         with ProcessPoolExecutor(max_workers=len(scenes), mp_context=multiprocessing.get_context("spawn"),
                                  max_tasks_per_child=1) as pool:
             jobs = {key: pool.submit(measure_scene, key, readings, output, viewer, sky, host / key,
@@ -273,13 +295,12 @@ def compare(args):
 
 
 def measure_pair(args):
-    scenes = args.scene or SCENES
+    scenes = tuple(dict.fromkeys(args.scene or SCENES))
     selection = [word for scene in scenes for word in ("--scene", scene)]
 
-    def measured(arm, tree, sample_cache, supports_hosts, hosts):
+    def measured(arm, tree, sample_cache, supports_hosts, hosts, workers):
         extra = []
         if supports_hosts:
-            workers = max(1, (os.cpu_count() or 1) // 2)
             extra.extend(("--part-workers", str(workers)))
             if hosts:
                 extra.extend(("--hosts", *hosts))
@@ -308,8 +329,9 @@ def measure_pair(args):
                                        for script in HOST_SCRIPTS)
             if same_sources:
                 hosts = build_hosts(shared, trees[0], scope="both arms")
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = [pool.submit(measured, arm, tree, shared / "samples", support, hosts)
+        workers = part_worker_count(len(scenes) * len(trees))
+        with ThreadPoolExecutor(max_workers=len(trees)) as pool:
+            jobs = [pool.submit(measured, arm, tree, shared / "samples", support, hosts, workers)
                     for arm, tree, support in zip(("parent", "tip"), trees, supports_hosts, strict=True)]
             files = [job.result() for job in jobs]
     table(*files, args.out, overlay_callable(args.overlay) if args.overlay else None, args.tip_tree)
