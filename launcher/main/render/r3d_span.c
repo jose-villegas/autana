@@ -252,26 +252,26 @@ fill_cover(uint16_t* depth, uint16_t* color, int count, int32_t z, int32_t dz, u
 
 typedef struct {
     int first, end;
-    bool lower;
-    int bias;
-    r3d_span_vertex_t top, bottom;
+    int16_t x0, y0, x1, y1;
+    bool left;
 } ribbon_edge_t;
 
-/* Keep the picture's top-left convention even when the walk exchanges its axes. */
 static void
-ribbon_edges(const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS], bool across,
+ribbon_edges(const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
              ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS]) {
     for (int i = 0; i < R3D_SPAN_RIBBON_CORNERS; i++) {
-        const r3d_span_ribbon_vertex_t a = corners[i], b = corners[(i + 1) % R3D_SPAN_RIBBON_CORNERS];
-        const r3d_span_vertex_t p = {.x = across ? a.y : a.x, .y = across ? a.x : a.y};
-        const r3d_span_vertex_t q = {.x = across ? b.y : b.x, .y = across ? b.x : b.y};
-        const bool ascending = p.y < q.y;
-        const bool lower = across ? ascending : !ascending;
-        const bool inclusive = b.y < a.y || (b.y == a.y && b.x > a.x);
-        const r3d_span_vertex_t top = ascending ? p : q;
-        const r3d_span_vertex_t bottom = ascending ? q : p;
-        edges[i] = (ribbon_edge_t){
-            r3d_span_first_centre(top.y), r3d_span_first_centre(bottom.y), lower, lower != inclusive, top, bottom};
+        const r3d_span_ribbon_vertex_t* a = &corners[i];
+        const r3d_span_ribbon_vertex_t* b = &corners[(i + 1) % R3D_SPAN_RIBBON_CORNERS];
+        const bool left = a->y > b->y;
+        const r3d_span_ribbon_vertex_t* top = left ? b : a;
+        const r3d_span_ribbon_vertex_t* bottom = left ? a : b;
+        edges[i] = (ribbon_edge_t){r3d_span_first_centre(top->y),
+                                   r3d_span_first_centre(bottom->y),
+                                   top->x,
+                                   top->y,
+                                   bottom->x,
+                                   bottom->y,
+                                   left};
     }
 }
 
@@ -320,67 +320,61 @@ ribbon_convex(const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS]) {
     return true;
 }
 
-static void
-ribbon_column(const r3d_span_row_t* row, int x, int count, size_t stride, int32_t z, int32_t dz, uint16_t color,
-              unsigned coverage, uint16_t clear) {
-    size_t pixel = (size_t)x;
-    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-        for (int i = 0; i < count; i++, pixel += stride, z += dz) {
-            cover_pixel(&row->depth[pixel], &row->color[pixel], (uint16_t)(z >> R3D_DEPTH_SHIFT), color, coverage,
-                        clear);
-        }
-    } else {
-        for (int i = 0; i < count; i++, pixel += stride, z += dz) {
-            solid_pixel(&row->depth[pixel], &row->color[pixel], (uint16_t)(z >> R3D_DEPTH_SHIFT), color);
-        }
-    }
+static r3d_span_walk_edge_t
+ribbon_edge_at(const ribbon_edge_t* edge, int row) {
+    const r3d_span_vertex_t top = {.x = edge->x0, .y = edge->y0};
+    const r3d_span_vertex_t bottom = {.x = edge->x1, .y = edge->y1};
+    return r3d_span_walk_edge_at(&top, &bottom, row);
 }
 
 static void
 ribbon_run(const r3d_span_target_t* target, const ribbon_edge_t* const sides[2], int first, int end, recti_t box,
-           bool across, ribbon_depth_t depth, uint16_t color, unsigned coverage) {
-    r3d_span_walk_edge_t lower = r3d_span_walk_edge_biased(&sides[0]->top, &sides[0]->bottom, first, sides[0]->bias);
-    r3d_span_walk_edge_t upper = r3d_span_walk_edge_biased(&sides[1]->top, &sides[1]->bottom, first, sides[1]->bias);
-    const int base = across ? box.y : box.x;
-    const int lo = across ? mathi_max(box.y, target->rows.first_row) : box.x;
-    const int hi = across ? mathi_min(recti_bottom(box), gfx_target_end_row(&target->rows)) : recti_right(box);
-    const int dz = across ? depth.dy : depth.dx;
-    const int major_step = across ? depth.dx : depth.dy;
-    const int major_base = across ? box.x : box.y;
-    int32_t scan_z = depth.origin + (major_step * (first - major_base));
-    const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch / sizeof(uint16_t);
-    if (across) {
-        CURVE_BENCH_COUNT(columns, end - first);
-    } else {
-        CURVE_BENCH_COUNT(rows, end - first);
-    }
+           ribbon_depth_t depth, uint16_t color, unsigned coverage) {
+    r3d_span_walk_edge_t left = ribbon_edge_at(sides[0], first);
+    r3d_span_walk_edge_t right = ribbon_edge_at(sides[1], first);
+    const int lo = mathi_max(box.x, 0);
+    const int hi = mathi_min(recti_right(box), target->rows.attachment[GFX_ATTACHMENT_COLOR].width);
+    int32_t scan_z = depth.origin + (depth.dy * (first - box.y));
     const bool flat = depth.dx == 0 && depth.dy == 0;
-    for (int major = first; major < end; major++, scan_z += major_step) {
-        const int start = mathi_max(lo, lower.q);
-        const int stop = mathi_min(hi, upper.q);
+    const bool clamp = !flat && !r3d_span_plane_in_range(depth.origin, depth.dx, depth.dy, DEPTH_MAX, box);
+    CURVE_BENCH_COUNT(rows, end - first);
+    for (int y = first; y < end; y++, scan_z += depth.dy) {
+        const int start = mathi_max(lo, left.q);
+        const int stop = mathi_min(hi, right.q);
         if (start < stop) {
-            const int x = across ? major : start;
-            const int y = across ? start : major;
             const r3d_span_row_t row = r3d_span_row(target, y);
             const int count = stop - start;
-            int32_t z = scan_z + (dz * (start - base));
-            int32_t step = dz;
-            if (!flat) {
+            int32_t z = scan_z + (depth.dx * (start - box.x));
+            int32_t step = depth.dx;
+            if (clamp) {
                 clamp_span(0, count - 1, &z, &step);
             }
-            if (across) {
-                ribbon_column(&row, x, count, pitch, z, step, color, coverage, target->clear);
-            } else if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-                fill_cover(row.depth + x, row.color + x, count, z, step, color, coverage, target->clear);
+            if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+                fill_cover(row.depth + start, row.color + start, count, z, step, color, coverage, target->clear);
             } else if (flat) {
-                fill_flat(row.depth + x, row.color + x, count, (uint16_t)(z >> R3D_DEPTH_SHIFT), color);
+                fill_flat(row.depth + start, row.color + start, count, (uint16_t)(z >> R3D_DEPTH_SHIFT), color);
             } else {
-                fill_solid(row.depth + x, row.color + x, count, z, step, color);
+                fill_solid(row.depth + start, row.color + start, count, z, step, color);
             }
         }
-        r3d_span_walk_edge_step(&lower);
-        r3d_span_walk_edge_step(&upper);
+        r3d_span_walk_edge_step(&left);
+        r3d_span_walk_edge_step(&right);
     }
+}
+
+/* Find the two edges for this row and the next row where either edge changes. */
+static int
+ribbon_sides(const ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS], int first, int end, const ribbon_edge_t* sides[2]) {
+    for (int i = 0; i < R3D_SPAN_RIBBON_CORNERS; i++) {
+        const ribbon_edge_t* e = &edges[i];
+        if (first < e->first) {
+            end = mathi_min(end, e->first);
+        } else if (first < e->end) {
+            end = mathi_min(end, e->end);
+            sides[!e->left] = e;
+        }
+    }
+    return end;
 }
 
 bool
@@ -400,25 +394,15 @@ r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t 
         return false;
     }
     CURVE_BENCH_COUNT(ribbon_quads, 1);
-    const bool across = box.w > box.h;
-    const int end = across ? recti_right(box) : mathi_min(recti_bottom(box), gfx_target_end_row(&target->rows));
-    int first = across ? box.x : mathi_max(box.y, target->rows.first_row);
+    const int end = mathi_min(recti_bottom(box), gfx_target_end_row(&target->rows));
+    int first = mathi_max(box.y, target->rows.first_row);
     ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS];
-    ribbon_edges(corners, across, edges);
+    ribbon_edges(corners, edges);
     while (first < end) {
         const ribbon_edge_t* sides[2] = {NULL, NULL};
-        int next = end;
-        for (int i = 0; i < R3D_SPAN_RIBBON_CORNERS; i++) {
-            const ribbon_edge_t* e = &edges[i];
-            if (first < e->first) {
-                next = mathi_min(next, e->first);
-            } else if (first < e->end) {
-                next = mathi_min(next, e->end);
-                sides[!e->lower] = e;
-            }
-        }
+        const int next = ribbon_sides(edges, first, end, sides);
         if (sides[0] != NULL && sides[1] != NULL) {
-            ribbon_run(target, sides, first, next, box, across, depth, color, coverage);
+            ribbon_run(target, sides, first, next, box, depth, color, coverage);
         }
         first = next;
     }

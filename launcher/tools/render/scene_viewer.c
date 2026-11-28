@@ -197,18 +197,31 @@ setup(int quarter) {
         return false;
     }
     if (view != RENDER_DEBUG_VIEW_SHADED) {
-        bool has_mesh = false;
+        bool has_mesh = false, has_curves = false;
         for (entity_t e = entity_next(scene, ENTITY_NONE); !handle_is_none(e); e = entity_next(scene, e)) {
-            has_mesh |= entity_enabled(e) && renderer_mesh_id(e) != NULL;
+            const r3d_lit_mesh_t* mesh = renderer_mesh(e);
+            if (entity_enabled(e) && mesh != NULL) {
+                has_mesh = true;
+                has_curves |= mesh->curve_count != 0;
+            }
         }
         if (!has_mesh) {
             fprintf(stderr, "scene_viewer: scene '%s' has no enabled mesh for --view\n", scene_id);
             scene_release(scene);
             return false;
         }
-        if (render_context_debug_view(view)->needs_probes && scene_probes(scene) == NULL) {
-            fprintf(stderr, "scene_viewer: scene '%s' has no probe grid: --view %s draws the shaded picture\n",
-                    scene_id, render_context_debug_view(view)->name);
+        const render_debug_view_t* debug = render_context_debug_view(view);
+        curves |= debug->needs_curves;
+        const char* missing = NULL;
+        if (debug->needs_probes && scene_probes(scene) == NULL) {
+            missing = "probe grid";
+        }
+        if (debug->needs_curves && !has_curves) {
+            missing = "enabled curves";
+        }
+        if (missing != NULL) {
+            fprintf(stderr, "scene_viewer: scene '%s' has no %s: --view %s draws the shaded picture\n", scene_id,
+                    missing, debug->name);
         }
     }
     for (entity_t e = entity_next(scene, ENTITY_NONE); !handle_is_none(e); e = entity_next(scene, e)) {

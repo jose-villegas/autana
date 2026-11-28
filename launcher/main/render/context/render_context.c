@@ -51,7 +51,7 @@ static const render_debug_view_t views[] = {
     {.name = "overdraw", .state_bytes = sizeof(raster_overdraw_t), .attachment = raster_overdraw_view},
     {.name = "copies", .state_bytes = sizeof(raster_copies_t), .attachment = raster_copies_view},
     {.name = "triangles", .state_bytes = sizeof(raster_meshlets_t), .attachment = raster_triangles_view},
-    {.name = "curve-lod", .attachment = curve_lod_view},
+    {.name = "curve-lod", .attachment = curve_lod_view, .needs_curves = true},
 };
 _Static_assert(RENDER_DEBUG_VIEW_COUNT == sizeof views / sizeof views[0], "view table length");
 #endif

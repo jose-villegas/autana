@@ -70,22 +70,18 @@ Use quarter 1 for landscape. The other presets are `stress-curve-hairs`,
 `stress-curve-far`, `stress-curve-distant` and `stress-curve-instances`. Build with `AUTANA_CURVE_BENCH=counts`
 and run from `results/render/curve-counts` with `AUTANA_CURVE_FRAMES=1`.
 
-Frame counts cover culling and setup. Slice counts track ribbons and the rows
-or columns their fills walk. Filled pixels are opaque depth passes. Mixed
-pixels are coverage writes.
+Frame counts cover culling, reciprocal-depth divisions and segment setup.
+Slice counts track ribbons and the rows their fills walk. Filled pixels are
+opaque depth passes. Mixed pixels are coverage writes. On x86-64 the benchmark
+also reports timestamp-counter ticks spent in curve preparation.
 
 The curve LOD sheet shows the kept knot share for the cable workload and
 its distant copy in portrait.
 
 ```sh
-out=$(mktemp -d)
-sh launcher/main/apps/render_lab/tools/render_lab_render_host.sh --build-only -o "$out"
-for row in cables distant; do
-    "$out/render_lab_render" --scene "stress-curve-$row" --quarter 0 --no-hud \
-        --view curve-lod --frames 1 -o "$out/$row.bmp"
-done
-python launcher/tools/render/render_compare.py --out docs/images/render/curves-lod.png \
-    --still-column Cables "$out/cables.bmp" --still-column Distant "$out/distant.bmp"
+python launcher/main/apps/render_lab/tools/curve_lod_figures.py \
+    --scene Cables=stress-curve-cables --scene Distant=stress-curve-distant \
+    --out docs/images/render/curves-lod.png
 ```
 
 ### Menu

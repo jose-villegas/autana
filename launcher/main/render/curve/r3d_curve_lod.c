@@ -9,22 +9,45 @@ typedef struct {
     uint16_t first, last;
 } knot_span_t;
 
-static double
+static float
 chord_error(const r3d_curve_knot_t* a, const r3d_curve_knot_t* b, const r3d_curve_knot_t* k) {
-    const double dx = b->x - a->x, dy = b->y - a->y, dz = b->z - a->z;
-    const double x = k->x - a->x, y = k->y - a->y, z = k->z - a->z;
-    const double length2 = (dx * dx) + (dy * dy) + (dz * dz);
-    const double dot = (x * dx) + (y * dy) + (z * dz);
-    if (dot <= 0.0) {
-        return sqrt((x * x) + (y * y) + (z * z)) + abs((int)k->radius - a->radius);
+    const int64_t dx = b->x - a->x, dy = b->y - a->y, dz = b->z - a->z;
+    const int64_t x = k->x - a->x, y = k->y - a->y, z = k->z - a->z;
+    const int64_t length_squared = (dx * dx) + (dy * dy) + (dz * dz);
+    const int64_t dot = (x * dx) + (y * dy) + (z * dz);
+    if (dot <= 0) {
+        return sqrtf((float)((x * x) + (y * y) + (z * z))) + (float)abs((int)k->radius - a->radius);
     }
-    if (dot >= length2) {
-        const double ex = x - dx, ey = y - dy, ez = z - dz;
-        return sqrt((ex * ex) + (ey * ey) + (ez * ez)) + abs((int)k->radius - b->radius);
+    if (dot >= length_squared) {
+        const int64_t ex = x - dx, ey = y - dy, ez = z - dz;
+        return sqrtf((float)((ex * ex) + (ey * ey) + (ez * ez))) + (float)abs((int)k->radius - b->radius);
     }
-    const double cx = (y * dz) - (z * dy), cy = (z * dx) - (x * dz), cz = (x * dy) - (y * dx);
-    const double radius = ((k->radius - a->radius) * length2) - ((b->radius - a->radius) * dot);
-    return sqrt(((cx * cx) + (cy * cy) + (cz * cz)) / length2) + fabs(radius) / length2;
+    /* Exact differences keep collinear coordinates and linearly varying radii at zero error. */
+    const float cx = (float)((y * dz) - (z * dy));
+    const float cy = (float)((z * dx) - (x * dz));
+    const float cz = (float)((x * dy) - (y * dx));
+    const int64_t radius = ((k->radius - a->radius) * length_squared) - ((b->radius - a->radius) * dot);
+    return sqrtf(((cx * cx) + (cy * cy) + (cz * cz)) / (float)length_squared)
+           + (fabsf((float)radius) / (float)length_squared);
+}
+
+static int
+split_knot(const r3d_curve_knot_t* knots, knot_span_t span, uint16_t* errors) {
+    const int middle = (span.first + span.last) / 2;
+    int split = middle;
+    float greatest = 0.0F;
+    for (int i = span.first + 1; i < span.last; i++) {
+        const float error = chord_error(&knots[span.first], &knots[span.last], &knots[i]);
+        if (error > greatest || (error == greatest && abs(i - middle) < abs(split - middle))) {
+            greatest = error;
+            split = i;
+        }
+    }
+    const uint16_t a = errors[span.first], b = errors[span.last];
+    const uint16_t parent = a < b ? a : b;
+    const uint16_t limit = parent == R3D_CURVE_ERROR_KEEP ? R3D_CURVE_ERROR_KEEP - 1U : parent;
+    errors[split] = greatest >= limit ? limit : (uint16_t)ceilf(greatest);
+    return split;
 }
 
 /* Visit the smaller child first to bound the deferred spans by the bits in a knot index. */
@@ -37,20 +60,7 @@ split_curve(const r3d_curve_knot_t* knots, uint16_t count, uint16_t* errors) {
     while (used > 0) {
         knot_span_t span = pending[--used];
         while (span.last - span.first > 1) {
-            const int middle = (span.first + span.last) / 2;
-            int split = middle;
-            double greatest = 0.0;
-            for (int i = span.first + 1; i < span.last; i++) {
-                const double error = chord_error(&knots[span.first], &knots[span.last], &knots[i]);
-                if (error > greatest || (error == greatest && abs(i - middle) < abs(split - middle))) {
-                    greatest = error;
-                    split = i;
-                }
-            }
-            const uint16_t a = errors[span.first], b = errors[span.last];
-            const uint16_t parent = a < b ? a : b;
-            const uint16_t limit = parent == R3D_CURVE_ERROR_KEEP ? R3D_CURVE_ERROR_KEEP - 1U : parent;
-            errors[split] = greatest >= limit ? limit : (uint16_t)ceil(greatest);
+            const int split = split_knot(knots, span, errors);
             if (errors[split] == 0) {
                 memset(errors + span.first + 1, 0, (size_t)(span.last - span.first - 1) * sizeof(*errors));
                 break;

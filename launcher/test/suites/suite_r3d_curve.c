@@ -226,25 +226,18 @@ typedef struct {
 } ribbon_case_t;
 
 static __attribute__((noinline)) void
+draw_ribbon_halves(const r3d_curve_segment_t* segment) {
+    for (int first = 0; first < SIZE; first += MID) {
+        r3d_span_target_t target =
+            r3d_span_target(color + first * SIZE, depth + first * SIZE, SIZE, first, first + MID);
+        target.clear = BACKGROUND;
+        r3d_curve_draw_segment(segment, &target);
+    }
+}
+
+static __attribute__((noinline)) void
 expect_ribbon_quad(const ribbon_case_t* example, curve_bench_counts_t* counts) {
     const r3d_span_target_t target = fixture();
-    r3d_span_vertex_t corners[RIBBON_CORNERS];
-    for (int j = 0; j < RIBBON_CORNERS; j++) {
-        corners[j] = (r3d_span_vertex_t){.x = (int32_t)lroundf(example->x[j] * R3D_SUBPIXEL),
-                                         .y = (int32_t)lroundf(example->y[j] * R3D_SUBPIXEL),
-                                         .z = 1.0F};
-    }
-    for (int j = 2; j < RIBBON_CORNERS; j++) {
-        r3d_span_triangle_cover(&target, &corners[0], &corners[j - 1], &corners[j], RED, example->share);
-    }
-    uint32_t expected[SIZE] = {0};
-    _Static_assert(SIZE == sizeof(expected[0]) * CHAR_BIT, "one mask per row");
-    for (int j = 0; j < PIXELS; j++) {
-        if (depth[j] != R3D_DEPTH_EMPTY) {
-            expected[j / SIZE] |= UINT32_C(1) << (j % SIZE);
-        }
-    }
-    (void)fixture();
     r3d_lens_t camera = lens();
 
     enum { NEAR = 100 };
@@ -252,14 +245,49 @@ expect_ribbon_quad(const ribbon_case_t* example, curve_bench_counts_t* counts) {
     camera.project.near_z = NEAR;
     const r3d_curve_t row = {
         .count = 2, .lo = {INT16_MIN, INT16_MIN, INT16_MIN}, .hi = {INT16_MAX, INT16_MAX, INT16_MAX}};
-    curve_bench_counts = counts;
-    draw_set((r3d_curve_set_t){&row, example->knots, 1}, &camera, &target);
-    curve_bench_counts = NULL;
-    TEST_ASSERT_GREATER_THAN_INT(0, changed());
-    for (int j = 0; j < PIXELS; j++) {
-        TEST_ASSERT_EQUAL_INT_MESSAGE((expected[j / SIZE] >> (j % SIZE)) & 1U, depth[j] != R3D_DEPTH_EMPTY,
-                                      "ribbon coverage differs from its fan");
+    r3d_curve_segment_t segment;
+    TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&row, example->knots, 1}, 0, &camera,
+                                               r3d_curve_radius_scale(&camera), &segment, 1, NULL, false));
+    r3d_span_vertex_t corners[RIBBON_CORNERS];
+    for (int j = 0; j < RIBBON_CORNERS; j++) {
+        corners[j] = (r3d_span_vertex_t){.x = (int32_t)lroundf(example->x[j] * R3D_SUBPIXEL),
+                                         .y = (int32_t)lroundf(example->y[j] * R3D_SUBPIXEL),
+                                         .z = segment.corners[j].z};
     }
+    const unsigned share = segment.coverage > R3D_SPAN_COVERAGE_FULL ? R3D_SPAN_COVERAGE_FULL : example->share;
+    for (int j = 2; j < RIBBON_CORNERS; j++) {
+        r3d_span_triangle_cover(&target, &corners[0], &corners[j - 1], &corners[j], RED, share);
+    }
+    uint16_t* expected = malloc(PIXELS * sizeof(*expected));
+    TEST_ASSERT_NOT_NULL(expected);
+    memcpy(expected, depth, PIXELS * sizeof(*expected));
+    (void)fixture();
+    const uint64_t rows_before = counts->rows;
+    curve_bench_counts = counts;
+    r3d_curve_draw_segment(&segment, &target);
+    curve_bench_counts = NULL;
+    const bool matches_fan = memcmp(expected, depth, PIXELS * sizeof(*expected)) == 0;
+    const int changed_pixels = changed();
+    const uint16_t paint = rgb565be_mix(BACKGROUND, RED, (uint8_t)share);
+    bool matches_color = true;
+    for (int j = 0; j < PIXELS; j++) {
+        matches_color &= color[j] == (expected[j] != R3D_DEPTH_EMPTY ? paint : BACKGROUND);
+    }
+    memcpy(expected, depth, PIXELS * sizeof(*expected));
+    /* Cutting the same ribbon at the slice seam keeps its full-frame depth origin. */
+    (void)fixture();
+    const uint64_t slice_rows_before = counts->rows;
+    curve_bench_counts = counts;
+    draw_ribbon_halves(&segment);
+    curve_bench_counts = NULL;
+    const bool matches_slices = memcmp(expected, depth, PIXELS * sizeof(*expected)) == 0;
+    free(expected);
+    TEST_ASSERT_GREATER_THAN_INT(0, changed_pixels);
+    TEST_ASSERT_TRUE_MESSAGE(matches_fan, "ribbon depth differs from its fan");
+    TEST_ASSERT_TRUE_MESSAGE(matches_color, "ribbon colour differs from its fan");
+    TEST_ASSERT_TRUE(matches_slices);
+    TEST_ASSERT_EQUAL_UINT(segment.end_row - segment.first_row, slice_rows_before - rows_before);
+    TEST_ASSERT_EQUAL_UINT(segment.end_row - segment.first_row, counts->rows - slice_rows_before);
 }
 
 static void
@@ -303,7 +331,26 @@ test_ribbon_quads_match_triangle_coverage(void) {
     for (unsigned i = 0; i < count; i++) {
         expect_ribbon_quad(&cases[i], &counts);
     }
-    TEST_ASSERT_EQUAL_UINT(count, counts.ribbon_quads);
+    TEST_ASSERT_GREATER_THAN_UINT(count, counts.ribbon_quads);
+    TEST_ASSERT_EQUAL_UINT(0, counts.columns);
+}
+
+static void
+test_shared_knot_projects_once(void) {
+    const r3d_curve_knot_t knots[] = {{-SEGMENT_HALF_LENGTH, 0, FAR_Z, WIDE_RADIUS, RED},
+                                      {0, 0, FAR_Z, WIDE_RADIUS, RED},
+                                      {0, SEGMENT_HALF_LENGTH, FAR_Z, WIDE_RADIUS, RED}};
+    const int knot_count = sizeof(knots) / sizeof(knots[0]);
+    const r3d_curve_t curve = {.count = knot_count};
+    const r3d_lens_t camera = lens();
+    curve_bench_counts_t counts = {0};
+    r3d_curve_segment_t segments[sizeof(knots) / sizeof(knots[0]) - 1];
+    curve_bench_counts = &counts;
+    const int prepared = r3d_curve_prepare((r3d_curve_set_t){&curve, knots, 1}, 0, &camera,
+                                           r3d_curve_radius_scale(&camera), segments, knot_count - 1, NULL, false);
+    curve_bench_counts = NULL;
+    TEST_ASSERT_EQUAL_INT(knot_count - 1, prepared);
+    TEST_ASSERT_EQUAL_UINT(knot_count, counts.projection_divisions);
 }
 #endif
 
@@ -435,6 +482,25 @@ test_knot_errors_preserve_endpoints_and_clamp_a_child(void) {
 }
 
 static void
+check_radius_cuts(const r3d_curve_knot_t* knots, const uint16_t* errors, int count, int max_radius) {
+    for (int threshold = 1; threshold <= max_radius; threshold++) {
+        int first = 0;
+        for (int last = 1; last < count; last++) {
+            if (errors[last] < threshold) {
+                continue;
+            }
+            for (int k = first + 1; k < last; k++) {
+                const int span = last - first;
+                const int chord = knots[first].radius * (last - k) + knots[last].radius * (k - first);
+                TEST_ASSERT_LESS_THAN_INT(threshold * span, abs(knots[k].radius * span - chord));
+            }
+            first = last;
+        }
+        TEST_ASSERT_EQUAL_INT(count - 1, first);
+    }
+}
+
+static void
 test_knot_errors_keep_every_split_ancestor_on_random_radius_runs(void) {
     enum { KNOTS = 19, SEEDS = 32, MAX_RADIUS = 64 };
 
@@ -453,21 +519,7 @@ test_knot_errors_keep_every_split_ancestor_on_random_radius_runs(void) {
         r3d_curve_knot_errors(set, errors);
         r3d_curve_knot_errors(set, repeated);
         TEST_ASSERT_EQUAL_MEMORY(errors, repeated, sizeof errors);
-        for (int threshold = 1; threshold <= MAX_RADIUS; threshold++) {
-            int first = 0;
-            for (int last = 1; last < KNOTS; last++) {
-                if (errors[last] < threshold) {
-                    continue;
-                }
-                for (int k = first + 1; k < last; k++) {
-                    const int span = last - first;
-                    const int chord = knots[first].radius * (last - k) + knots[last].radius * (k - first);
-                    TEST_ASSERT_LESS_THAN_INT(threshold * span, abs(knots[k].radius * span - chord));
-                }
-                first = last;
-            }
-            TEST_ASSERT_EQUAL_INT(KNOTS - 1, first);
-        }
+        check_radius_cuts(knots, errors, KNOTS, MAX_RADIUS);
     }
 }
 
@@ -529,6 +581,7 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_curve_cover_solid_parity);
 #ifdef R3D_CURVE_BENCH_COUNTS
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);
+    RUN_TEST(test_shared_knot_projects_once);
 #endif
     RUN_TEST(test_curve_joint);
     RUN_TEST(test_curve_skip_knots);

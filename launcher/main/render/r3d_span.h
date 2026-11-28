@@ -88,7 +88,8 @@ r3d_span_set_texture(r3d_span_target_t* target, const render_texture_settings_t*
 static inline r3d_span_target_t
 r3d_span_target(gfx_color_t* color, uint16_t* depth, int width, int row0, int row1) {
     r3d_span_target_t target = {.small_fill = &r3d_span_small_fill_default};
-    r3d_span_set_texture(&target, &RENDER_SETTINGS_DEFAULT.texture);
+    const render_texture_settings_t texture = RENDER_SETTINGS_DEFAULT.texture;
+    r3d_span_set_texture(&target, &texture);
     gfx_target_of_color_depth(&target.rows, color, depth, width, row1 - row0, row0);
     assert(target.rows.attachment[GFX_ATTACHMENT_DEPTH].pitch == target.rows.attachment[GFX_ATTACHMENT_COLOR].pitch);
     return target;
@@ -170,7 +171,7 @@ typedef struct {
     float z;
 } r3d_span_ribbon_vertex_t;
 
-/* Walks a convex ribbon's long axis. False leaves exceptional geometry for the triangle fill. */
+/* Walks rows of a convex ribbon. False leaves exceptional geometry for the triangle fill. */
 bool r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
                      recti_t box, uint16_t color, unsigned coverage);
 

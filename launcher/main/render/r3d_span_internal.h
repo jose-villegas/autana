@@ -132,10 +132,13 @@ r3d_span_unbias(float biased) {
     return (int32_t)biased - R3D_SPAN_RANGE;
 }
 
-/* A position in pixels, under 1024 from the origin, to the nearest subpixel. */
+/* A position in pixels, under 1024 from the origin, snapped to subpixels with ties away from zero. */
 static inline int32_t
 r3d_span_snap(float pixels) {
-    return r3d_span_unbias((pixels * (float)R3D_SUBPIXEL) + R3D_SNAP_BIAS);
+    const float subpixels = pixels * (float)R3D_SUBPIXEL;
+    const int32_t whole = (int32_t)subpixels;
+    const float fraction = subpixels - (float)whole;
+    return whole + (fraction >= 0.5F) - (fraction <= -0.5F);
 }
 
 /* The first pixel whose centre is at or past subpixel position v. */

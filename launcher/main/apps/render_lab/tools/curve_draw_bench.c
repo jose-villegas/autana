@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "math/scalar/units.h"
+#include "render/curve/r3d_curve.h"
 #include "render/raster.h"
 #include "render_host.h"
 
@@ -20,9 +21,10 @@ report_counts(curve_bench_counts_t scopes[CURVE_BENCH_SCOPES]) {
     for (int s = 0; s < CURVE_BENCH_SCOPES; s++) {
         const curve_bench_counts_t* c = &scopes[s];
         printf("counts/frame %s boxes=%" PRIu64 " setup=%" PRIu64 " clips=%" PRIu64 " ribbons=%" PRIu64 " rows=%" PRIu64
-               " columns=%" PRIu64 " filled=%" PRIu64 " mixed=%" PRIu64 " dropped=%" PRIu64 "\n",
+               " columns=%" PRIu64 " projection_divisions=%" PRIu64 " filled=%" PRIu64 " mixed=%" PRIu64
+               " dropped=%" PRIu64 "\n",
                label[s], c->boxes, c->segments_setup, c->screen_clips, c->ribbons, c->rows, c->columns,
-               c->pixels_filled, c->pixels_mixed, c->segments_dropped);
+               c->projection_divisions, c->pixels_filled, c->pixels_mixed, c->segments_dropped);
     }
 }
 #endif
@@ -36,6 +38,40 @@ static bool capture_ok = true;
 
 extern const frame_provider_t render_lab_provider;
 raster_stats_t __real_raster_draw(const raster_t* raster, const render_view_t* view);
+
+#if defined(__x86_64__)
+#include <x86intrin.h>
+
+static uint64_t setup_ticks;
+static unsigned setup_calls;
+#endif
+
+int __real_r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale,
+                             r3d_curve_segment_t* out, int capacity, const uint32_t* state, bool tint);
+
+#if defined(__x86_64__)
+static inline uint64_t
+setup_clock(void) {
+    _mm_lfence();
+    const uint64_t ticks = __rdtsc();
+    _mm_lfence();
+    return ticks;
+}
+#endif
+
+int
+__wrap_r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale,
+                         r3d_curve_segment_t* out, int capacity, const uint32_t* state, bool tint) {
+#if defined(__x86_64__)
+    const uint64_t start = setup_clock();
+#endif
+    const int count = __real_r3d_curve_prepare(set, index, lens, radius_scale, out, capacity, state, tint);
+#if defined(__x86_64__)
+    setup_ticks += setup_clock() - start;
+    setup_calls++;
+#endif
+    return count;
+}
 
 static bool
 capture_pixels(FILE* output, const raster_t* raster) {
@@ -57,6 +93,10 @@ __wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
     curve_bench_scopes = NULL;
     report_counts(scopes);
 #endif
+#if defined(__x86_64__)
+    setup_ticks = 0;
+    setup_calls = 0;
+#endif
     const clock_t start = clock();
     raster_stats_t stats;
     for (int i = 0; i < frames; i++) {
@@ -64,6 +104,11 @@ __wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
     }
     printf("draw %dx%d frames=%d cpu_us/frame=%.3f\n", raster->width, raster->height, frames,
            (double)(clock() - start) * MATH_US_PER_S / CLOCKS_PER_SEC / frames);
+
+#if defined(__x86_64__)
+    printf("prepare tsc_ticks/frame=%.3f calls/frame=%.3f\n", (double)setup_ticks / frames,
+           (double)setup_calls / frames);
+#endif
 
     const char* path = getenv(BENCH_CAPTURE_VAR);
     if (path != NULL) {

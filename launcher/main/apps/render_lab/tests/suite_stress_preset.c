@@ -1060,16 +1060,52 @@ curve_preset_named(const char* key) {
 #define CURVE_AREA_TOLERANCE     0.005F
 #define CURVE_TEST_KNOTS         3
 
+typedef struct {
+    const char* key;
+    int curves, copies, coverage;
+    stress_layout_t layout;
+    float width_px;
+    int offscreen;
+    float area_share;
+} curve_workload_t;
+
+static void
+check_curve_carriers(const stress_params_t* p, transformf_t place) {
+    int carriers = 0;
+    for (int copy = 0; copy < p->copies; copy++) {
+        carriers += stress_copy_mesh(p, copy) == 0 ? 1 : 0;
+        if (copy > 0) {
+            TEST_ASSERT_TRUE(stress_copy_place(p, copy, framing).position.z < place.position.z);
+        }
+    }
+    TEST_ASSERT_TRUE(carriers == 1);
+}
+
+static void
+check_curve_knots(const stress_params_t* p, r3d_curve_set_t set, transformf_t place, const curve_workload_t* expected) {
+    int offscreen = 0;
+    for (int c = 0; c < set.curve_count; c++) {
+        const r3d_curve_t* row = &set.curves[c];
+        const r3d_curve_knot_t* knots = &set.knots[row->first];
+        TEST_ASSERT_TRUE(row->count == CURVE_TEST_KNOTS && row->first == c * CURVE_TEST_KNOTS);
+        TEST_ASSERT_TRUE(knots[1].y < knots[0].y && knots[1].y < knots[2].y);
+        const float unit = place.scale.x / STRESS_TICKS_PER_UNIT;
+        const float depth = framing.distance - place.position.z - (unit * knots[1].z);
+        const float half_view = framing.half_fov_short_tan * depth;
+        const float width = knots[1].radius * unit * DEFAULT_SHORT_PX / half_view;
+        TEST_ASSERT_TRUE(fabsf(width - expected->width_px) < CURVE_WIDTH_TOLERANCE);
+        offscreen += (unit * row->lo[0]) > half_view || (unit * row->hi[0]) < -half_view
+                     || (unit * row->lo[1]) > half_view || (unit * row->hi[1]) < -half_view;
+    }
+    TEST_ASSERT_TRUE(offscreen == expected->offscreen);
+    if (p == &stress_presets[STRESS_CURVE_DEPTH_FIT]) {
+        TEST_ASSERT_TRUE(set.curves[0].hi[2] < -(STRESS_TICKS_PER_UNIT / 2));
+    }
+}
+
 static void
 test_curve_presets_build_their_target_workloads(void) {
-    static const struct {
-        const char* key;
-        int curves, copies, coverage;
-        stress_layout_t layout;
-        float width_px;
-        int offscreen;
-        float area_share;
-    } expected[] = {
+    static const curve_workload_t expected[] = {
         {"curve-cables", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F, 0, 0.0F},
         {"curve-hairs", 300, 1, 80, STRESS_LAYOUT_WALL, 0.5F, 0, 0.0F},
         {"curve-far", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F * 0.35355339F, 0, CURVE_FAR_AREA_SHARE},
@@ -1094,38 +1130,14 @@ test_curve_presets_build_their_target_workloads(void) {
         TEST_ASSERT_TRUE(p->layout == expected[i].layout && p->shape == STRESS_SHAPE_PLANE);
         TEST_ASSERT_TRUE(p->hold_camera && stress_pose_ms(p, 1000, 0) == 0);
 
-        int carriers = 0;
         const transformf_t place = stress_copy_place(p, 0, framing);
-        for (int copy = 0; copy < p->copies; copy++) {
-            carriers += stress_copy_mesh(p, copy) == 0 ? 1 : 0;
-            if (copy > 0) {
-                TEST_ASSERT_TRUE(stress_copy_place(p, copy, framing).position.z < place.position.z);
-            }
-        }
-        TEST_ASSERT_TRUE(carriers == 1);
+        check_curve_carriers(p, place);
 
         void* block = memory_alloc(stress_curve_bytes(p), MEMORY_PSRAM);
         TEST_ASSERT_NOT_NULL_MESSAGE(block, expected[i].key);
         const r3d_curve_set_t set = stress_curves(p, block);
         TEST_ASSERT_TRUE(set.curve_count == expected[i].curves);
-        int offscreen = 0;
-        for (int c = 0; c < set.curve_count; c++) {
-            const r3d_curve_t* row = &set.curves[c];
-            const r3d_curve_knot_t* knots = &set.knots[row->first];
-            TEST_ASSERT_TRUE(row->count == CURVE_TEST_KNOTS && row->first == c * CURVE_TEST_KNOTS);
-            TEST_ASSERT_TRUE(knots[1].y < knots[0].y && knots[1].y < knots[2].y);
-            const float unit = place.scale.x / STRESS_TICKS_PER_UNIT;
-            const float depth = framing.distance - place.position.z - (unit * knots[1].z);
-            const float half_view = framing.half_fov_short_tan * depth;
-            const float width = knots[1].radius * unit * DEFAULT_SHORT_PX / half_view;
-            TEST_ASSERT_TRUE(fabsf(width - expected[i].width_px) < CURVE_WIDTH_TOLERANCE);
-            offscreen += (unit * row->lo[0]) > half_view || (unit * row->hi[0]) < -half_view
-                         || (unit * row->lo[1]) > half_view || (unit * row->hi[1]) < -half_view;
-        }
-        TEST_ASSERT_TRUE(offscreen == expected[i].offscreen);
-        if (p == &stress_presets[STRESS_CURVE_DEPTH_FIT]) {
-            TEST_ASSERT_TRUE(set.curves[0].hi[2] < -(STRESS_TICKS_PER_UNIT / 2));
-        }
+        check_curve_knots(p, set, place, &expected[i]);
         if (expected[i].area_share > 0.0F) {
             TEST_ASSERT_TRUE(place.scale.x == cable_place.scale.x && place.position.z < cable_place.position.z);
             TEST_ASSERT_TRUE(stress_curve_bytes(p) == cable_bytes && memcmp(cable_block, block, cable_bytes) == 0);

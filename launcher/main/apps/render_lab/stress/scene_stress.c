@@ -437,20 +437,7 @@ put_back_settings(void) {
 }
 
 static bool
-load(void) {
-    loaded = lab_scene_load(TAG, failure, sizeof failure, shown->scene != NULL ? shown->scene : STRESS_SCENE, "stress");
-    if (handle_is_none(loaded)) {
-        return false;
-    }
-    camera = entity_find(loaded, name_hash(shown->camera));
-    if (handle_is_none(camera) || camera_lens(camera) == NULL) {
-        fail("no stress camera");
-        return false;
-    }
-    viewer = render_lab.start_camera == NULL ? camera : entity_find(loaded, name_hash(render_lab.start_camera));
-    if (!find_pool()) {
-        return false;
-    }
+load_geometry(void) {
     if (stress_skinned(shown)) {
         return take_mesh() && build() && load_skins();
     }
@@ -474,6 +461,24 @@ load(void) {
         return false;
     }
     return true;
+}
+
+static bool
+load(void) {
+    loaded = lab_scene_load(TAG, failure, sizeof failure, shown->scene != NULL ? shown->scene : STRESS_SCENE, "stress");
+    if (handle_is_none(loaded)) {
+        return false;
+    }
+    camera = entity_find(loaded, name_hash(shown->camera));
+    if (handle_is_none(camera) || camera_lens(camera) == NULL) {
+        fail("no stress camera");
+        return false;
+    }
+    viewer = render_lab.start_camera == NULL ? camera : entity_find(loaded, name_hash(render_lab.start_camera));
+    if (!find_pool()) {
+        return false;
+    }
+    return load_geometry();
 }
 
 static void

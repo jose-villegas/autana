@@ -55,6 +55,21 @@ renderer_mesh(entity_t entity) {
     return &scene->renderers[i].mesh;
 }
 
+static bool
+renderer_reserve_lod(scene_renderer_t* r, size_t words) {
+    if (words > r->lod_words && words > r->extra_lod_words) {
+        uint32_t* grown = scene_allocate(words * sizeof(*grown), MEMORY_APP);
+        if (grown == NULL) {
+            return false;
+        }
+        memory_free(r->extra_lod);
+        r->extra_lod = grown;
+        r->extra_lod_words = words;
+        r->lod_coarse = grown;
+    }
+    return true;
+}
+
 bool
 renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     scene_t* scene;
@@ -77,15 +92,8 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
         return false;
     }
     const size_t words = r3d_lod_instance_words(mesh);
-    if (words > r->lod_words && words > r->extra_lod_words) {
-        uint32_t* grown = scene_allocate(words * sizeof(*grown), MEMORY_APP);
-        if (grown == NULL) {
-            return false;
-        }
-        memory_free(r->extra_lod);
-        r->extra_lod = grown;
-        r->extra_lod_words = words;
-        r->lod_coarse = grown;
+    if (!renderer_reserve_lod(r, words)) {
+        return false;
     }
     r->mesh = *mesh;
     r->resident_arrays = SCENE_RESIDENT_ALL; /* the caller's arrays, drawn where they are */

@@ -9,6 +9,7 @@
 
 typedef struct {
     uint64_t boxes;
+    uint64_t projection_divisions;
     uint64_t segments_setup;
     uint64_t segments_coalesced;
     uint64_t segments_rejected;
