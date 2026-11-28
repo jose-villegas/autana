@@ -520,14 +520,22 @@ test_hidden_gate_weighs_saving_against_the_box_scan(void) {
     const recti_t small = cluster_window_box(&near, &target);
     const recti_t large = cluster_window_box(&wide, &target);
     const raster_split_hidden_rates_t cold = {0};
-    const raster_split_hidden_rates_t profitable = {.hidden_rate = 1.0F, .scan_rate = 1.0F, .valid = true};
-    const raster_split_hidden_rates_t unprofitable = {.scan_rate = 1.0F, .valid = true};
+    const raster_split_hidden_rates_t profitable = {
+        .setup_triangles_per_box_pixel = HIDDEN_SCAN_NS_PER_PIXEL / HIDDEN_TRIANGLE_SETUP_NS, .valid = true};
+    const raster_split_hidden_rates_t unprofitable = {.setup_triangles_per_box_pixel = INFINITY, .valid = true};
     TEST_ASSERT_TRUE(hidden_test_pays(NULL, large, 1, 1));
     TEST_ASSERT_TRUE(hidden_test_pays(&cold, large, 1, 1));
     TEST_ASSERT_TRUE(hidden_test_pays(&profitable, small, 1, 1));
     TEST_ASSERT_FALSE(hidden_test_pays(&profitable, large, 1, 1));
-    for (unsigned i = 0; i < RASTER_SPLIT_HIDDEN_PROBE_EVERY; i++) {
-        TEST_ASSERT_EQUAL(i == unprofitable.probe_phase, hidden_test_pays(&unprofitable, small, 1, i));
+    const unsigned triangles = 1;
+    const float setup = (float)HIDDEN_CLUSTER_SETUP_NS / HIDDEN_TRIANGLE_SETUP_NS + (float)triangles;
+    const raster_split_hidden_rates_t equality = {.setup_triangles_per_box_pixel = setup, .valid = true};
+    const recti_t pixel = {0, 0, 1, 1};
+    TEST_ASSERT_FALSE(hidden_test_pays(&equality, pixel, triangles, 1));
+    TEST_ASSERT_TRUE(hidden_test_pays(&equality, pixel, triangles + 1, 1));
+    for (unsigned i = 0; i < 2 * RASTER_SPLIT_HIDDEN_PROBE_EVERY; i++) {
+        TEST_ASSERT_EQUAL(i % RASTER_SPLIT_HIDDEN_PROBE_EVERY == unprofitable.probe_phase,
+                          hidden_test_pays(&unprofitable, large, triangles, i));
     }
 }
 
@@ -547,6 +555,15 @@ test_hidden_rates_fold_and_forget(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.375F, split.hidden.hidden_rate);
     TEST_ASSERT_EQUAL_FLOAT(0.25F, split.hidden.scan_rate);
     TEST_ASSERT_EQUAL_UINT(2, split.hidden.probe_phase);
+    const raster_split_hidden_tally_t no_pixels = {.tested = 1};
+    split.hidden.probe_phase = RASTER_SPLIT_HIDDEN_PROBE_EVERY - 1U;
+    raster_split_fold_hidden(&split, &empty, &no_pixels);
+    TEST_ASSERT_EQUAL_UINT(0, split.hidden.probe_phase);
+    TEST_ASSERT_EQUAL_FLOAT(0.375F, split.hidden.hidden_rate);
+    TEST_ASSERT_EQUAL_FLOAT(0.25F, split.hidden.scan_rate);
+    raster_split_fold_hidden(&split, &empty, &bottom);
+    TEST_ASSERT_EQUAL_FLOAT(0.2F, split.hidden.hidden_rate);
+    TEST_ASSERT_EQUAL_FLOAT(20.0F / 300.0F, split.hidden.scan_rate);
     raster_split_forget(&split);
     TEST_ASSERT_FALSE(split.hidden.valid);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, split.hidden.hidden_rate);
@@ -555,26 +572,84 @@ test_hidden_rates_fold_and_forget(void) {
 }
 
 static void
-scene_draws_alike_with_different_hidden_tests(bool writes, bool gate) {
+test_hidden_tally_overflow_keeps_the_cluster_sample(void) {
+    scene_open();
+    const r3d_span_target_t target = scene_target(0, SCENE_H, NULL);
+    const r3d_pipeline_rows_t rows = {.x1 = R3D_SUBPIXEL, .y1 = R3D_SUBPIXEL};
+    const r3d_lit_cluster_t cluster = {.triangle_count = 1};
+    r3d_hidden_slice_t slice = {.tally = {.box_pixels = UINT32_MAX}};
+    r3d_pipeline_work_set_hidden(work, &slice);
+    r3d_pipeline_cluster_hidden(&rows, &cluster, 0, &target, work);
+    TEST_ASSERT_EQUAL_UINT32(1, slice.tally.tested);
+    TEST_ASSERT_EQUAL_UINT32(1, slice.tally.tested_triangles);
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, slice.tally.box_pixels);
+    TEST_ASSERT_EQUAL_UINT32(0, slice.tally.pixels_read);
+}
+
+typedef enum { WALL_READING, WALL_WRITING, WALL_TEXTURED, WALL_BLENDED } wall_draw_t;
+
+static void
+scene_draws_alike_with_different_hidden_tests(wall_draw_t path, bool gate) {
+    const bool writes = path == WALL_WRITING || path == WALL_BLENDED;
     scene_open();
     build_wall_scene();
-    const r3d_lit_mesh_t mesh = scene_mesh();
+    r3d_lit_mesh_t mesh = scene_mesh();
     const r3d_lens_t lens = r3d_pixel_lens(SCENE_W, SCENE_H);
     r3d_pipeline_transform(&mesh, &lens, NEAREST_FIRST, SCENE_CLUSTERS, scene->cs, scene->rows, true);
+    static const int16_t uvs[SCENE_VERTICES][2];
+    static const uint8_t texels[2];
+    static const r3d_texture_t texture = {
+        .texels = {texels}, .format = R3D_TEXTURE_INDEX4, .size_log2 = R3D_TEXTURE_SIZE_LOG2_MIN, .levels = 1};
+    const uint8_t material[SCENE_CLUSTERS][R3D_TEXTURE_CHARTS] = {[WALL] = {R3D_TEXTURE_NONE},
+                                                                  [BEHIND_WALL_NEAR] = {R3D_TEXTURE_NONE},
+                                                                  [BEHIND_WALL_FAR] = {R3D_TEXTURE_NONE},
+                                                                  [PARTLY_BEHIND] = {R3D_TEXTURE_NONE},
+                                                                  [CLEAR] = {0, R3D_TEXTURE_NONE}};
+    uint8_t codes[(SCENE_TRIANGLES + R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE - 1) / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE] = {
+        0};
+    const r3d_lit_cluster_t* clear = &mesh.clusters[CLEAR];
+    for (unsigned t = clear->triangle_first; t < clear->triangle_first + clear->triangle_count; t++) {
+        const unsigned shift = (t % R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE) * R3D_TEXTURE_UVS_CODE_BITS;
+        codes[t / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE] |= 1U << shift;
+    }
+    const r3d_mesh_texturing_t texturing = {.uvs = uvs,
+                                            .cluster_material = material,
+                                            .triangle_code = codes,
+                                            .materials = &texture,
+                                            .material_count = 1,
+                                            .vertex_count = SCENE_VERTICES,
+                                            .cluster_count = SCENE_CLUSTERS,
+                                            .triangle_count = SCENE_TRIANGLES,
+                                            .uv_count = SCENE_VERTICES};
+    if (path == WALL_TEXTURED) {
+        mesh.texturing = &texturing;
+    }
+    if (path == WALL_BLENDED) {
+        scene->rows[CLEAR].blend = R3D_LOD_DITHER_LEVELS / 2;
+    }
     r3d_span_writer_t writers[2];
+
+    enum { NEAR_CANDIDATE = 2 };
+
     const raster_split_hidden_rates_t unprofitable = {
-        .scan_rate = 1.0F, .valid = true, .probe_phase = RASTER_SPLIT_HIDDEN_PROBE_EVERY - 1U};
+        .setup_triangles_per_box_pixel = INFINITY, .valid = true, .probe_phase = NEAR_CANDIDATE};
     r3d_hidden_slice_t ungated = {0};
     r3d_hidden_slice_t gated = {.rates = &unprofitable};
     for (int run = 0; run < 2; run++) {
         r3d_span_target_t target = scene_target(run, SCENE_H, writes ? &writers[run] : NULL);
         target.skip_hidden = run == 0 || gate;
         r3d_pipeline_work_set_hidden(work, gate ? (run == 0 ? &ungated : &gated) : NULL);
-        r3d_pipeline_draw(&mesh, &lens, NEAREST_FIRST, SCENE_CLUSTERS, scene->cs, scene->rows, &target, work);
+        if (path == WALL_BLENDED) {
+            r3d_pipeline_draw_blended(&mesh, &lens, NEAREST_FIRST, SCENE_CLUSTERS, scene->cs, scene->rows, &target,
+                                      work, true);
+        } else {
+            r3d_pipeline_draw(&mesh, &lens, NEAREST_FIRST, SCENE_CLUSTERS, scene->cs, scene->rows, &target, work);
+        }
         if (run == 0) {
-            TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(&scene->rows[BEHIND_WALL_NEAR], &target, NULL));
-            TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(&scene->rows[BEHIND_WALL_FAR], &target, NULL));
-            TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(&scene->rows[PARTLY_BEHIND], &target, NULL));
+            r3d_pipeline_work_set_hidden(work, NULL);
+            TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(scene->rows, mesh.clusters, BEHIND_WALL_NEAR, &target, work));
+            TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(scene->rows, mesh.clusters, BEHIND_WALL_FAR, &target, work));
+            TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(scene->rows, mesh.clusters, PARTLY_BEHIND, &target, work));
         }
     }
     if (gate) {
@@ -582,7 +657,8 @@ scene_draws_alike_with_different_hidden_tests(bool writes, bool gate) {
         TEST_ASSERT_EQUAL_UINT32(2, ungated.tally.skipped);
         TEST_ASSERT_TRUE(ungated.tally.pixels_read < ungated.tally.box_pixels);
         TEST_ASSERT_EQUAL_UINT32(SCENE_CLUSTERS, gated.tally.candidates);
-        TEST_ASSERT_EQUAL_UINT32(0, gated.tally.tested);
+        TEST_ASSERT_EQUAL_UINT32(1, gated.tally.tested);
+        TEST_ASSERT_EQUAL_UINT32(1, gated.tally.skipped);
     }
     const size_t bytes = (size_t)SCENE_W * SCENE_H * sizeof(uint16_t);
     for (int kind = PLANE_COLOUR; kind <= (writes ? PLANE_TAG : PLANE_DEPTH); kind++) {
@@ -600,17 +676,32 @@ scene_draws_alike_with_different_hidden_tests(bool writes, bool gate) {
 
 static void
 test_the_hidden_test_changes_no_pixel_of_a_reading_draw(void) {
-    scene_draws_alike_with_different_hidden_tests(false, false);
+    scene_draws_alike_with_different_hidden_tests(WALL_READING, false);
 }
 
 static void
 test_the_hidden_test_changes_no_pixel_of_a_writing_draw(void) {
-    scene_draws_alike_with_different_hidden_tests(true, false);
+    scene_draws_alike_with_different_hidden_tests(WALL_WRITING, false);
 }
 
 static void
 test_gated_and_ungated_hidden_tests_draw_the_same_pixels(void) {
-    scene_draws_alike_with_different_hidden_tests(true, true);
+    scene_draws_alike_with_different_hidden_tests(WALL_WRITING, true);
+}
+
+static void
+test_partial_gate_preserves_the_reading_draw(void) {
+    scene_draws_alike_with_different_hidden_tests(WALL_READING, true);
+}
+
+static void
+test_partial_gate_preserves_the_textured_draw(void) {
+    scene_draws_alike_with_different_hidden_tests(WALL_TEXTURED, true);
+}
+
+static void
+test_partial_gate_preserves_the_blended_draw(void) {
+    scene_draws_alike_with_different_hidden_tests(WALL_BLENDED, true);
 }
 
 /* Three clusters: a quad wholly in range, a triangle with one vertex behind
@@ -905,7 +996,11 @@ run_r3d_style_pipeline_suite(void) {
     RUN_TEST(test_styles_match_pipeline_colours);
     RUN_TEST(test_hidden_gate_weighs_saving_against_the_box_scan);
     RUN_TEST(test_hidden_rates_fold_and_forget);
+    RUN_TEST(test_hidden_tally_overflow_keeps_the_cluster_sample);
     RUN_TEST(test_gated_and_ungated_hidden_tests_draw_the_same_pixels);
+    RUN_TEST(test_partial_gate_preserves_the_reading_draw);
+    RUN_TEST(test_partial_gate_preserves_the_textured_draw);
+    RUN_TEST(test_partial_gate_preserves_the_blended_draw);
     RUN_TEST(test_the_hidden_test_changes_no_pixel_of_a_reading_draw);
     RUN_TEST(test_the_hidden_test_changes_no_pixel_of_a_writing_draw);
     RUN_TEST(test_rows_change_no_pixel_of_a_draw);

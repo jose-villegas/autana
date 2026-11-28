@@ -228,11 +228,16 @@ test_hidden_cluster_scan_cost(void) {
     const r3d_pipeline_rows_t rows = {.x1 = HIDDEN_SCAN_WIDTH * R3D_SUBPIXEL,
                                       .y1 = HIDDEN_SCAN_HEIGHT * R3D_SUBPIXEL,
                                       .depth = R3D_DEPTH_NEAREST - 1};
+    const r3d_lit_cluster_t cluster = {0};
+    r3d_pipeline_work_t* work = memory_alloc(r3d_pipeline_work_bytes(), MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(work);
+    r3d_pipeline_work_set_hidden(work, &slice);
     const int64_t start = timing_now_us();
     for (int i = 0; i < HIDDEN_SCAN_RUNS; i++) {
-        (void)r3d_pipeline_cluster_hidden(&rows, &target, &slice);
+        (void)r3d_pipeline_cluster_hidden(&rows, &cluster, 0, &target, work);
     }
     const int64_t elapsed = timing_now_us() - start;
+    memory_free(work);
     memory_free(pixels);
 
     const int64_t scanned = HIDDEN_SCAN_RUNS * HIDDEN_SCAN_PIXELS;

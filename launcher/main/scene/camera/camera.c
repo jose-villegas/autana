@@ -98,13 +98,3 @@ camera_set_shift(entity_t camera, vec2f_t shift) {
     found->shift = shift;
     return true;
 }
-
-bool
-camera_set_skip_hidden(entity_t camera, bool skip) {
-    lens_t* found = camera_of(camera);
-    if (found == NULL) {
-        return false;
-    }
-    found->skip_hidden = skip;
-    return true;
-}

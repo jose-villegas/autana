@@ -42,6 +42,13 @@ render_settings_read(const asset_pack_t* pack, render_settings_t* out) {
 }
 
 TUNE_OWNER(render);
+TUNE(render, skip_hidden, true, false, true);
+
+bool
+render_settings_skip_hidden(void) {
+    return skip_hidden;
+}
+
 /* Development overrides of the settings a context draws and the scene poses with (TUNE_OVERRIDE). */
 /* The generated meshlet-size table measures both culling settings. */
 TUNE_OVERRIDE(render, cull, 1);

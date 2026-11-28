@@ -389,6 +389,32 @@ canvases_clear(void) {
     TEST_ASSERT_NOT_NULL(canvases);
 }
 
+static void
+test_bistro_sliver_depth_matches_with_hidden_skips(void) {
+    /* Projected corners of the sliver at frame 44 of Bistro's camera path. */
+    static const r3d_span_vertex_t v[] = {
+        {253, 1752, 0x1.604ae6p-2F, 200, 197, 185},
+        {635, 1783, 0x1.914de6p-2F, 205, 201, 191},
+        {207, 1743, 0x1.cae93ep-2F, 201, 200, 189},
+    };
+
+    enum { ORIGIN_X = 12, ORIGIN_Y = 100 };
+
+    r3d_span_vertex_t translated[R3D_SPAN_CORNERS];
+    memcpy(translated, v, sizeof translated);
+    for (size_t k = 0; k < R3D_SPAN_CORNERS; k++) {
+        translated[k].x -= ORIGIN_X * R3D_SUBPIXEL;
+        translated[k].y -= ORIGIN_Y * R3D_SUBPIXEL;
+    }
+    canvases_clear();
+    const r3d_span_target_t plain = canvas_target(CANVAS_PLAIN);
+    r3d_span_target_t skip = canvas_target(CANVAS_DOOR);
+    skip.skip_hidden = true;
+    draw_door_entry(DOOR_ENTRY_TRIANGLE, &plain, translated, 0);
+    draw_door_entry(DOOR_ENTRY_CAPPED, &skip, translated, 0);
+    TEST_ASSERT_EQUAL_MEMORY(&canvases[CANVAS_PLAIN], &canvases[CANVAS_DOOR], sizeof *canvases);
+}
+
 static unsigned
 channel_gap(unsigned a, unsigned b) {
     return a > b ? a - b : b - a;
@@ -1553,7 +1579,7 @@ test_a_cluster_behind_drawn_depth_is_hidden_and_draws_nothing(void) {
         depth[i] = (uint16_t)(rows.depth + 1);
     }
     depth[0] = R3D_DEPTH_EMPTY; /* outside the quad's box */
-    TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(&rows, &target, NULL));
+    TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(&rows, NULL, 0, &target, pipeline_work()));
     const uint16_t visible[1] = {0};
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
     r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, &rows, &target, pipeline_work());
@@ -1563,7 +1589,7 @@ test_a_cluster_behind_drawn_depth_is_hidden_and_draws_nothing(void) {
 
     const int inside = (24 * W) + 32;
     depth[inside] = rows.depth;
-    TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(&rows, &target, NULL));
+    TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(&rows, NULL, 0, &target, pipeline_work()));
 }
 
 /* A cluster with a vertex behind the near plane has no box to test: never hidden. */
@@ -1582,7 +1608,7 @@ test_an_unbounded_cluster_is_never_hidden(void) {
     for (int i = 0; i < W * H; i++) {
         depth[i] = R3D_DEPTH_NEAREST;
     }
-    TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(&rows, &target, NULL));
+    TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(&rows, NULL, 0, &target, pipeline_work()));
 }
 
 /* A target taller than the fixture's, for triangles that run far down. */
@@ -1591,6 +1617,7 @@ static uint16_t* tall_depth;
 
 static void
 release_tall(void) {
+    release_fixture();
     free(tall_color);
     tall_color = NULL;
     free(tall_depth);
@@ -1612,6 +1639,7 @@ release_tall(void) {
  * sliver changes neither colour nor depth: the same as skipping its cluster. */
 static void
 test_a_sliver_over_depth_above_its_limit_draws_nothing(void) {
+    r3d_pipeline_work_t* pipe = pipeline_work();
     const int rows = SLIVER_BOTTOM_ROW + 1;
     tall_color = calloc((size_t)W * rows, sizeof(*tall_color));
     tall_depth = malloc(sizeof(*tall_depth) * W * rows);
@@ -1639,7 +1667,7 @@ test_a_sliver_over_depth_above_its_limit_draws_nothing(void) {
                                          .x1 = (int16_t)v[2].x,
                                          .y1 = (int16_t)(SLIVER_BOTTOM_ROW * R3D_SUBPIXEL),
                                          .depth = limit};
-    TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(&carried, &target, NULL));
+    TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(&carried, NULL, 0, &target, pipe));
 }
 
 /* The hidden test's box: a cluster spanning these subpixels holds the pixel
@@ -1667,7 +1695,7 @@ hidden_but_for(const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
         depth[i] = nearer;
     }
     depth[(y * W) + x] = rows->depth;
-    return r3d_pipeline_cluster_hidden(rows, target, NULL);
+    return r3d_pipeline_cluster_hidden(rows, NULL, 0, target, pipeline_work());
 }
 
 /* A not-nearer pixel in any outermost row or column of the box keeps the
@@ -1687,7 +1715,7 @@ test_a_not_nearer_pixel_on_the_box_edge_keeps_the_cluster_and_just_outside_does_
     }
     TEST_ASSERT_FALSE(hidden_but_for(&rows, &target, EDGE_FIRST_COL, EDGE_FIRST_ROW));
     depth[(EDGE_FIRST_ROW * W) + EDGE_FIRST_COL] = R3D_DEPTH_EMPTY;
-    TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(&rows, &target, NULL));
+    TEST_ASSERT_FALSE(r3d_pipeline_cluster_hidden(&rows, NULL, 0, &target, pipeline_work()));
 }
 
 /* A window of rows narrower than the cluster tests only its own rows of the
@@ -3265,6 +3293,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_walked_triangle_with_one_colour_level_difference_interpolates);
     RUN_TEST(test_a_tiny_solid_triangle_takes_its_face_colour);
     RUN_TEST(test_a_door_and_its_complement_together_fill_what_a_plain_triangle_fills_once);
+    RUN_TEST(test_bistro_sliver_depth_matches_with_hidden_skips);
     RUN_TEST(test_a_door_and_its_complement_split_a_solid_triangle_in_its_face_colour);
     RUN_TEST(test_a_door_and_its_complement_split_a_capped_triangle);
     RUN_TEST(test_a_door_and_its_complement_split_a_capped_solid_triangle);

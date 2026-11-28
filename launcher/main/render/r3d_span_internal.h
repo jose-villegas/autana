@@ -103,7 +103,11 @@ r3d_span_window_box(const r3d_span_target_t* target, recti_t centres) {
  * z * R3D_DEPTH_NEAREST truncated: one for the float set-up's rounding at its
  * first centre, and one 16.8 unit for each pixel stepped from it, as a step
  * is truncated, across the widest box a span takes, both axes. */
-#define R3D_SPAN_DEPTH_DRIFT (1 + ((2 * 2 * R3D_SPAN_RANGE / R3D_SUBPIXEL) >> R3D_DEPTH_SHIFT))
+#define R3D_SPAN_DEPTH_DRIFT       (1 + ((2 * 2 * R3D_SPAN_RANGE / R3D_SUBPIXEL) >> R3D_DEPTH_SHIFT))
+
+/* Under this sum of 16.8 steps, setup rounds by less than a depth code
+ * across the span range. The drift includes rounding and step truncation. */
+#define R3D_SPAN_DEPTH_STEPS_EXACT (INT32_MAX / (R3D_SPAN_RANGE / R3D_SUBPIXEL))
 
 /* The nearest 16-bit depth a fill from vertices no nearer than `iz` writes.
  * The drift covers a plane set up from a triangle of real area; a sliver's

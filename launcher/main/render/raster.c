@@ -150,7 +150,7 @@ typedef struct {
     int drawn_entries[RASTER_BATCH_INSTANCES];
 #endif
     r3d_span_small_fill_t small_fill;
-    bool skip_hidden; /* the view's */
+    bool skip_hidden;
     render_texture_settings_t texture;
     int first_row, end_row; /* the rows this draw redraws */
     /* A census since the last draw changed a cut or the depth scale. Not a
@@ -1028,15 +1028,16 @@ census(const raster_t* raster, const render_view_t* view, raster_stats_t* stats,
 
 static __attribute__((noinline)) void
 begin_hidden_frame(const raster_t* raster, draw_work_t* work) {
+    work->skip_hidden = render_settings_skip_hidden() && raster_split_hidden_frame(raster->split);
     const raster_split_hidden_rates_t* rates = raster->split != NULL ? &raster->split->hidden : NULL;
     bool collect = rates != NULL;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     const raster_attachment_t* observer = NULL;
     for (int i = 0; i < raster->attachment_count; i++) {
         if (raster->attachments[i]->hidden_skipped != NULL) {
+            assert(observer == NULL);
             observer = raster->attachments[i];
             collect = true;
-            break;
         }
     }
 #endif
@@ -1074,7 +1075,6 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
     }
     const render_settings_t settings = raster_settings(raster);
     r3d_span_small_fill_resolve(&work->small_fill, settings.small_fill);
-    work->skip_hidden = view->skip_hidden;
     begin_hidden_frame(raster, work);
     work->texture = settings.texture;
     /* A list drawn with no census, or rewritten without its scale, fails here. */

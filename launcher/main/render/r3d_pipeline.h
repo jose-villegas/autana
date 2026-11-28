@@ -23,6 +23,7 @@
 #include "render/r3d_instance.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span.h"
+#include "render/raster_attachment.h"
 #include "render/raster_split.h"
 #include "render/render_view.h"
 
@@ -129,11 +130,9 @@ typedef struct {
 
 typedef struct r3d_hidden_slice {
     const raster_split_hidden_rates_t* rates;
-    const r3d_pipeline_rows_t* rows;
-    const r3d_lit_cluster_t* clusters;
     raster_split_hidden_tally_t tally;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    raster_split_hidden_report_t report;
+    raster_hidden_report_t report;
     void* report_state;
     int entry;
     unsigned slice;
@@ -145,8 +144,8 @@ void r3d_pipeline_work_set_hidden(r3d_pipeline_work_t* work, r3d_hidden_slice_t*
 
 /* The gate can skip the scan. A tested box is hidden only where every pixel
  * already holds depth nearer than its fills can write, attachments included. */
-bool r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
-                                 r3d_hidden_slice_t* slice);
+bool r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* rows, const r3d_lit_cluster_t* clusters, unsigned cluster,
+                                 const r3d_span_target_t* target, const r3d_pipeline_work_t* work);
 
 /* `rows`, when not NULL, holds mesh->cluster_count entries and is filled for
  * each cluster transformed: its rows, and when `boxed` its columns and

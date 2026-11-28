@@ -1,4 +1,6 @@
 #include "render/r3d_pipeline.h"
+
+#include "render/hidden_gate_cost.h"
 #include "render/texture/r3d_span_textured_internal.h"
 
 #include "render/r3d_span_internal.h"
@@ -784,17 +786,6 @@ rows_miss_target(const r3d_pipeline_rows_t* r, const r3d_span_target_t* target) 
                || r->y0 > gfx_target_end_row(&target->rows) * R3D_SUBPIXEL);
 }
 
-/* Set-up terms from the board cost fit in docs/render/frame/Culling.md. */
-#define HIDDEN_CLUSTER_SETUP_NS  3476U
-#define HIDDEN_TRIANGLE_SETUP_NS 460U
-/* Provisional; measured: run_cull_cost_suite/test_hidden_cluster_scan_cost. */
-#define HIDDEN_SCAN_NS_PER_PIXEL 25.0F
-
-static uint32_t
-hidden_box_pixels(recti_t box) {
-    return (uint32_t)(box.w * box.h);
-}
-
 static recti_t
 cluster_window_box(const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target) {
     return r3d_span_window_box(target, r3d_span_centres(rows->x0, rows->y0, rows->x1, rows->y1));
@@ -805,9 +796,8 @@ hidden_test_pays(const raster_split_hidden_rates_t* rates, recti_t box, unsigned
     if (rates == NULL || !rates->valid || candidate % RASTER_SPLIT_HIDDEN_PROBE_EVERY == rates->probe_phase) {
         return true;
     }
-    const float saving = rates->hidden_rate * (float)(HIDDEN_CLUSTER_SETUP_NS + triangles * HIDDEN_TRIANGLE_SETUP_NS);
-    const float cost = rates->scan_rate * (float)hidden_box_pixels(box) * HIDDEN_SCAN_NS_PER_PIXEL;
-    return saving > cost;
+    const float cluster_in_triangles = (float)HIDDEN_CLUSTER_SETUP_NS / HIDDEN_TRIANGLE_SETUP_NS;
+    return cluster_in_triangles + (float)triangles > rates->setup_triangles_per_box_pixel * (float)recti_area(box);
 }
 
 void
@@ -818,7 +808,9 @@ r3d_pipeline_work_set_hidden(r3d_pipeline_work_t* work, r3d_hidden_slice_t* hidd
 /* The box covers the same centres as r3d_span_extent(). Keep its scan and
  * accounting out of the draw copies' IRAM and stack frames. */
 __attribute__((noinline)) bool
-r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* r, const r3d_span_target_t* target, r3d_hidden_slice_t* slice) {
+r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* rows, const r3d_lit_cluster_t* clusters, unsigned cluster,
+                            const r3d_span_target_t* target, const r3d_pipeline_work_t* work) {
+    const r3d_pipeline_rows_t* r = &rows[cluster];
     if (r->unbounded) {
         return false;
     }
@@ -828,11 +820,11 @@ r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* r, const r3d_span_target_
     }
     /* + 1: a tag writer also writes where the fill's depth equals what is there. */
     const int32_t bound = (int32_t)r->depth + 1;
+    r3d_hidden_slice_t* slice = work->clip.hidden;
     if (slice == NULL) {
         return r3d_span_hidden(target, bound, box);
     }
-    const int cluster = slice->rows != NULL ? (int)(r - slice->rows) : 0;
-    const unsigned triangles = slice->clusters != NULL ? slice->clusters[cluster].triangle_count : 0U;
+    const unsigned triangles = clusters[cluster].triangle_count;
     raster_split_hidden_tally_t* tally = &slice->tally;
     const bool test = hidden_test_pays(slice->rates, box, triangles, tally->candidates++);
     bool skipped = false;
@@ -841,8 +833,9 @@ r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* r, const r3d_span_target_
         skipped = r3d_span_hidden_counted(target, bound, box, &pixels_read);
         tally->tested++;
         tally->skipped += skipped;
-        const uint32_t box_pixels = hidden_box_pixels(box);
-        /* Drop the whole sample if the area total would overflow. Reads are bounded by the area. */
+        tally->tested_triangles += triangles;
+        const uint32_t box_pixels = (uint32_t)recti_area(box);
+        /* Keep the cluster sample when its pixel totals would overflow. */
         if (box_pixels <= UINT32_MAX - tally->box_pixels) {
             tally->box_pixels += box_pixels;
             tally->pixels_read += pixels_read;
@@ -859,10 +852,10 @@ r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* r, const r3d_span_target_
 /* Rows outside the target's skip a cluster always; with DRAW_SKIPPING, so
  * does depth already drawn over its box. */
 static inline __attribute__((always_inline)) bool
-cluster_skipped(const r3d_pipeline_rows_t* r, const r3d_span_target_t* target, draw_mode_t mode,
-                const r3d_pipeline_work_t* work) {
-    return rows_miss_target(r, target)
-           || ((mode & DRAW_SKIPPING) != 0 && r3d_pipeline_cluster_hidden(r, target, work->clip.hidden));
+cluster_skipped(const r3d_pipeline_rows_t* rows, const r3d_lit_cluster_t* clusters, unsigned cluster,
+                const r3d_span_target_t* target, draw_mode_t mode, const r3d_pipeline_work_t* work) {
+    return rows_miss_target(&rows[cluster], target)
+           || ((mode & DRAW_SKIPPING) != 0 && r3d_pipeline_cluster_hidden(rows, clusters, cluster, target, work));
 }
 
 /* A triangle with a corner behind the near plane or too far off screen to
@@ -1195,7 +1188,7 @@ draw_writing_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16
     }
     for (int i = 0; i < count; i++) {
         const r3d_lit_cluster_t* c = &mesh->clusters[clusters[i]];
-        if (rows != NULL && cluster_skipped(&rows[clusters[i]], target, mode, work)) {
+        if (rows != NULL && cluster_skipped(rows, mesh->clusters, clusters[i], target, mode, work)) {
             continue;
         }
         /* Whole clusters, or one triangle at a time when a writer steps per
@@ -1227,22 +1220,11 @@ draw_writing(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t*
                     work, BLEND_NONE);
 }
 
-static inline void
+/* Keep once-per-draw plane setup in flash to preserve the hot-path IRAM budget. */
+static __attribute__((noinline)) void
 build_guard_planes(const r3d_lens_t* lens, r3d_pipeline_work_t* work) {
     const float g = (float)GUARD_PIXELS;
     planef_frustum(&LENS_SPACE, &lens->project, rectf_from_edges(-g, -g, g, g), work->clip.planes);
-}
-
-/* Keep mesh metadata out of the hot draw copies and once-per-draw setup in flash. */
-static __attribute__((noinline)) void
-prepare_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_pipeline_rows_t* rows,
-             const r3d_span_target_t* target, r3d_pipeline_work_t* work) {
-    build_guard_planes(lens, work);
-    r3d_hidden_slice_t* hidden = target->skip_hidden ? work->clip.hidden : NULL;
-    if (hidden != NULL) {
-        hidden->rows = rows;
-        hidden->clusters = mesh->clusters;
-    }
 }
 
 static inline __attribute__((always_inline)) void
@@ -1250,7 +1232,7 @@ draw_reading_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16
                 const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                 draw_mode_t mode, r3d_pipeline_work_t* work, blend_t blend) {
     for (int i = 0; i < count; i++) {
-        if (rows != NULL && cluster_skipped(&rows[clusters[i]], target, mode, work)) {
+        if (rows != NULL && cluster_skipped(rows, mesh->clusters, clusters[i], target, mode, work)) {
             continue;
         }
         const r3d_lit_cluster_t* c = &mesh->clusters[clusters[i]];
@@ -1297,7 +1279,7 @@ void
 r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                   const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                   r3d_pipeline_work_t* work) {
-    prepare_draw(mesh, lens, rows, target, work);
+    build_guard_planes(lens, work);
     if (mesh->texturing != NULL && target->writer_count == 0) {
         draw_reading_textured(mesh, lens, clusters, count, cs, rows, target, target->skip_hidden ? DRAW_SKIPPING : 0U,
                               work);
@@ -1336,7 +1318,7 @@ r3d_pipeline_draw_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, co
                           const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
                           const r3d_span_target_t* target, r3d_pipeline_work_t* work, bool dither) {
     assert(rows != NULL);
-    prepare_draw(mesh, lens, rows, target, work);
+    build_guard_planes(lens, work);
     const blend_t blend = dither ? BLEND_DITHER : BLEND_MORPH;
     if (target->writer_count != 0) {
         draw_writing_blended(mesh, lens, clusters, count, cs, rows, target, work, blend);

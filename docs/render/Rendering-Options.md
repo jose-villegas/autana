@@ -284,9 +284,9 @@ drops a triangle hidden behind what was already drawn
   its fewer culls save.
 - **Measured**: [the meshlet-size table](offline/Baked-Mesh.md#meshlets).
 
-Views skip hidden clusters by default. A gate uses the previous frame's
-rates to weigh each scan's cost and rotates probes across frames.
-Opt out with `camera_set_skip_hidden(camera, false)`.
+The renderer tests hidden clusters by default. The [hidden-cluster gate](frame/Culling.md#hidden-cluster-gate)
+uses retained rates to choose which frames and clusters to test.
+Set `render.skip_hidden` to 0 in a development build to disable it.
 
 The two cores split each stage by measured cost on their own
 ([On both cores](Mesh-Rendering.md#on-both-cores)); a caller that cuts the

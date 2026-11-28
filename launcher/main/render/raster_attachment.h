@@ -5,13 +5,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "build/build_variant.h"
 #include "gfx/target/gfx_target.h"
-#include "render/raster_split.h"
 #include "render/render_view.h"
 
 typedef struct raster raster_t;
 typedef struct r3d_span_writer r3d_span_writer_t;
 typedef struct raster_attachment raster_attachment_t;
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+typedef void (*raster_hidden_report_t)(void* state, int entry, int cluster, unsigned slice);
+#endif
 
 struct raster_attachment {
     image_format_t format; /* zero for a view without its own pixels */
@@ -28,8 +32,8 @@ struct raster_attachment {
      * attachment. */
     void (*show)(const raster_attachment_t* self, const raster_t* raster, const gfx_target_t* picture, int index);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    /* The first attachment with this hook receives skips on the draw slice that made them. */
-    raster_split_hidden_report_t hidden_skipped;
+    /* One attachment may receive skips on the draw slice that made them. */
+    raster_hidden_report_t hidden_skipped;
 #endif
     void* state; /* the attachment's own */
 };

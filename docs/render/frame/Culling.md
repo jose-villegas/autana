@@ -25,7 +25,7 @@ flowchart LR
     end
     subgraph Draw["the draw, raster_draw_culled(), both cores"]
         direction TB
-        Rows["rows<br/><i>a cluster outside<br/>this core's rows</i>"] --> Hidden["hidden cluster<br/><i>behind drawn depth,<br/>when the camera skips</i>"]
+        Rows["rows<br/><i>a cluster outside<br/>this core's rows</i>"] --> Hidden["hidden cluster<br/><i>behind drawn depth,<br/>when the gate pays</i>"]
         Hidden --> Tri["triangle<br/><i>behind, misses every centre,<br/>facing away</i>"]
         Tri --> Depth["depth test<br/><i>per pixel</i>"]
     end
@@ -103,6 +103,21 @@ attachment writers still see it. `cull` off in the context's settings
 to 0) keeps every cluster and skips the world box; the meshlet-size table in
 [Baked-Mesh.md](../offline/Baked-Mesh.md#meshlets)
 measures both.
+
+## Hidden-cluster gate
+
+The gate predicts saving as `hidden rate × (cluster set-up + triangles × triangle set-up)`.
+It predicts scan cost as `read fraction × box pixels × scan ns/pixel`. A cluster is tested
+when the saving exceeds the scan cost or when selected as a probe.
+
+The renderer sums the same terms over the previous measured frame's tested clusters.
+If total saving is below scan cost, the next draws use plain fills until a probe frame
+refreshes the prediction. A view without rates starts in skip mode. Both modes
+use the same depth correction for steep slivers and draw the same pixels.
+
+Rates come from gate-approved clusters plus probes. Both slices contribute to the
+hidden fraction of tested clusters and the read fraction of their boxes. The cost terms
+come from the generated `hidden_gate_cost.h`; the counted scan runs from flash.
 
 ## Per triangle
 

@@ -16,9 +16,6 @@ typedef struct {
     projectf_t lens; /* Square pixels: fx == fy. */
     viewport_t viewport;
     camera_present_t present;
-    /* On by default. Test a cluster's box against drawn depth when the
-     * previous frame's rates predict a saving, with probes to refresh them. */
-    bool skip_hidden;
     /* The lens shift: the optical centre's offset from the picture's middle,
      * along the camera's right and up, in picture short sides. Zero looks
      * straight ahead; a window onto a fixed rectangle moves the eye and shifts

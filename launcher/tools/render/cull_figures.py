@@ -114,7 +114,7 @@ def means_table(args, rows):
         return sum(row[key] for row in rows) / len(rows)
 
     submitted = mean("triangles_submitted")
-    kept_fates = [(name, key) for name, key, _ in cluster_series(kept_only=True)]
+    kept_fates = [(name, key) for name, key, _ in cluster_series(kept_only=True) if key in rows[0]]
     lines = [
         ("Nodes visited / cut", f"{mean('nodes_visited'):.0f} / {mean('nodes_cut'):.0f}"),
         ("Clusters tested / kept", f"{mean('clusters_tested'):.0f} / {mean('clusters_kept'):.0f}"),
