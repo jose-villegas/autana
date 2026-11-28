@@ -233,13 +233,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             double = np.array([src.names[material] in double_names for material in tri_m])
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng)
         step["triangles_out"] = int(seen.sum())
-    # The rest is counted before visibility culls faces, with held faces paid separately.
-    budget_source = src.p, tri_v, tri_m, src.tri_o
     with recorder.step("thin", int(seen.sum())) as step:
         points, held = src.p, np.zeros(len(tri_v), dtype=bool)
         keep, piece = thin_choice(src, tri_v, tri_m, settings, renderer, int(seen.sum()), selected)
         if np.any(keep < 1):
-            budget_source = (src.p, *(rows[keep == 1] for rows in budget_source[1:]))
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, rng)
             seen &= kept
             held = keep < 1
@@ -298,7 +295,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                                                                          material_names=src.names, meshes=meshes, selection=selected,
                                                                          double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
                                                                          ceiling=ceiling, fixed=card_triangles,
-                                                                         source=budget_source,
                                                                          shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,
                                                                                                              occluder, bounce, **kw)) if job.bake else None,
                                                                          shade_shared=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,

@@ -7,13 +7,14 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
 from time import perf_counter
+from typing import Callable
 
 import numpy as np
 
 from r3d import log
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
-from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, load_library
+from r3d.meshopt import load_library
 from r3d.objects.detail import level
 
 # The finest floor reserves more detail for each individual piece.
@@ -26,7 +27,6 @@ FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
 ERROR_RESOLUTION = float(np.finfo(np.float32).eps)
 BISECTION_TOLERANCE = 1e-3
-REST_OPTIONS = ERROR_ABSOLUTE | PRUNE
 GRID_STEP = math.sqrt(2)
 GRID_FINE_STEPS = math.ceil(math.log(FLOOR_SHARE / ERROR_RESOLUTION, GRID_STEP))
 GRID_COARSE_STEPS = math.floor(2 * math.log2(MAX_FLOOR_SHARE / FLOOR_SHARE))
@@ -38,12 +38,20 @@ REFINE_STEPS = 8
 
 @dataclass(frozen=True)
 class Piece:
-    """A source object or prototype with welded positions in source units."""
+    """A rest object or prototype with triangles and positions in source units."""
 
     name: str
     positions: np.ndarray
     triangles: np.ndarray
     copies: int
+    measure: Callable | None = None
+    fixed: int = 0
+
+    def count(self, error):
+        if self.measure is None:
+            local = self.positions - self.positions[0]
+            return len(level(local, self.triangles, error))
+        return len(self.measure(error)[1]) - self.fixed
 
     @cached_property
     def diagonal(self):
@@ -51,7 +59,7 @@ class Piece:
 
     @cached_property
     def _measured_curve(self):
-        return _curve(self.positions, self.triangles, self.diagonal)
+        return _curve(self)
 
 
 @dataclass(frozen=True)
@@ -63,13 +71,13 @@ class SharedError:
     floor_share: float = FLOOR_SHARE
 
 
-def _curve(positions, triangles, diagonal):
-    local = positions - positions[0]
+def _curve(piece):
+    diagonal = piece.diagonal
     errors = [0.0]
     if diagonal > 0:
         errors.extend(diagonal * FLOOR_SHARE * GRID_STEP ** k for k in range(-GRID_FINE_STEPS, 0))
         errors.extend(diagonal * share for share in FLOOR_SHARES)
-    counts = [len(level(local, triangles, error)) for error in errors]
+    counts = [piece.count(error) for error in errors]
     return errors, np.minimum.accumulate(counts).tolist()
 
 
@@ -81,8 +89,7 @@ def _measure(pieces):
     elif pending:
         load_library()
         with ProcessPoolExecutor(max_workers=min(len(pending), os.cpu_count() or 1)) as pool:
-            curves = pool.map(_curve, (p.positions for p in pending), (p.triangles for p in pending),
-                              (p.diagonal for p in pending))
+            curves = pool.map(_curve, pending)
             for piece, curve in zip(pending, curves):
                 vars(piece)["_measured_curve"] = curve
 
@@ -97,7 +104,7 @@ def piece_error(piece, error, share=FLOOR_SHARE) -> float:
 
 
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
-    """Count a prototype or an entire source object at its capped error."""
+    """Count a piece at its capped error, excluding faces charged separately."""
     errors, counts = piece._measured_curve
     return counts[bisect_right(errors, piece_error(piece, error, share)) - 1]
 
@@ -134,8 +141,7 @@ def _refine(pieces, below, best):
         middle = math.sqrt(a * b) if a else b / 2
         if not a < middle < b:
             continue
-        local = piece.positions - piece.positions[0]
-        count = min(counts[high - 1], len(level(local, piece.triangles, middle)))
+        count = min(counts[high - 1], piece.count(middle))
         errors.insert(high, middle)
         counts.insert(high, count)
         counts[high + 1:] = np.minimum.accumulate([count, *counts[high + 1:]])[1:].tolist()
@@ -153,7 +159,7 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
         counts = {}
         actual_drawn = actual_stored = fixed
         for piece in pieces:
-            count = len(piece.triangles) if full else piece_count(piece, error, share)
+            count = len(piece.triangles) - piece.fixed if full else piece_count(piece, error, share)
             counts[piece.name] = count
             extra, stored_meshes = costs.get(piece.name, (0, 1))
             actual_drawn += piece.copies * (count + extra)

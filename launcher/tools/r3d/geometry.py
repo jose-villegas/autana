@@ -66,8 +66,8 @@ def weld_keeping(p, tris, tolerance=1e-3):
 
 
 def weld_map(p, tolerance=1e-3):
-    """(first, inverse): one source vertex per position within `tolerance`, and each vertex's welded index."""
-    key = np.round(p / tolerance).astype(np.int64)
+    """(first, inverse): vertex representatives and welded indices, using exact rows when tolerance is None."""
+    key = p if tolerance is None else np.round(p / tolerance).astype(np.int64)
     _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
     return first, inverse.reshape(-1)
 

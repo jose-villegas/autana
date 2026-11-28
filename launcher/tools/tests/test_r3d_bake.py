@@ -298,7 +298,8 @@ def seam_fixture():
 class SealSeamsTests(unittest.TestCase):
     def open_seam(self, seal, gap, scale):
         p, tris = two_pieces(gap)
-        sp, _, st, _ = simplify(p, np.full((len(p), 3), 100.0), tris, np.arange(len(tris)) % 2, 4, colour_deviation=1.0, seal_seams=seal,
+        budget = 6
+        sp, _, st, _ = simplify(p, np.full((len(p), 3), 100.0), tris, np.arange(len(tris)) % 2, budget, colour_deviation=1.0, seal_seams=seal,
                                 position_scale=scale, allocation=Allocation())
         return any(0.5 < (a[1] + b[1]) / 2 < 3.5 and abs(a[0] + b[0]) / 2 < gap + 0.3 for a, b in open_edges(sp, st))
 

@@ -319,9 +319,18 @@ The importer chooses the smallest grid share whose floors fit both floor budgets
 It adds geometric midpoints only for pieces whose count changes across the
 bisection bracket, then bisects again.
 
-The rest shares a colour-aware pass at ε. Objects with a lower cap or excessive
-measured error get their own pass with contact vertices locked across the split.
-Each pass measures error in both directions, including after leak locks.
+The rest shares a colour-aware pass. Objects with a lower cap or excessive
+measured error get their own pass. Each pass measures error in both directions,
+including after leak locks.
+
+| Pass | Count and emission | Locks across capped splits |
+|---|---|---|
+| Standalone rest object | Both call the same colour-aware, measured collapse on the visible rows. Emission uses the sampled error that supplies the count. | Shared welded positions |
+| Pooled rest | The triangle target sums its objects' counts. At the shared error, the result must fit each object's cap. | Shared welded positions on the split |
+| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. | Selected mesh policy |
+
+A target error below `UNLIMITED_ERROR` disables regularization. A pass with
+only a triangle target keeps its regularization settings.
 
 An overrun feeds measured costs back into allocation. If those estimates predict
 no fit, emission tries the loosest floor before the drawn and stored totals decide.
@@ -337,7 +346,7 @@ The tolerance is the reciprocal of `output.position_scale`.
 
 | Policy | Simplification | Seam |
 |---|---|---|
-| `weld` | Join touched objects in the rest. Shared vertices collapse together in a common pass. Unshared contacts and contacts across capped passes are pinned. | Closed |
+| `weld` | Join touched objects in the rest. Shared vertices collapse together in a common pass. Unshared contacts follow the selected mesh policy. A capped split pins shared welded positions. | Closed |
 | `lock` | Own pass; fix contact vertices on both sides. | Closed |
 | `free` | Own pass; only the rest's side of a contact is fixed. | May open on the mesh's side; the rest stays closed |
 

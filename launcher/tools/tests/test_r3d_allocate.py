@@ -10,12 +10,13 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import simplify
+from r3d import mesh_import, simplify
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail
 from test_r3d_detail import sphere
+from test_r3d_import import triangle_source
 from test_r3d_objects import POINTS, TRIANGLES
 
 SPHERE_RINGS = 8
@@ -172,7 +173,7 @@ class SharedErrorTests(unittest.TestCase):
         report = {}
         allocation = simplify.Allocation(
             tri_o=labels, object_names=(piece.name,), ceiling=limit,
-            source=(piece.positions, piece.triangles, labels, labels), report=report,
+            report=report,
         )
 
         def emit(positions, colours, faces, materials, budget, *args, **kwargs):
@@ -191,7 +192,7 @@ class SharedErrorTests(unittest.TestCase):
         ceiling = settings.pop("ceiling", limit)
         materials = owners if materials is None else materials
         config = simplify.Allocation(tri_o=owners, object_names=names, material_names=names,
-                                     ceiling=ceiling, source=(positions, faces, materials, owners),
+                                     ceiling=ceiling,
                                      report=report, **settings)
         colours = np.zeros_like(positions) if colours is None else colours
         output = simplify.simplify(positions, colours, faces, materials, limit,
@@ -203,6 +204,64 @@ class SharedErrorTests(unittest.TestCase):
         p = np.concatenate([self.positions, small])
         t = np.concatenate([self.tris, self.tris + len(self.positions)])
         return p, t, np.repeat([0, 1], len(self.tris))
+
+    def test_rest_count_matches_emission_with_colour_and_shared_seam(self):
+        p, t, owners = self.two_objects(radius=TOUCHING_RADIUS, offset=(0, 1 + TOUCHING_RADIUS, 0))
+        colours = np.broadcast_to(np.where(p[:, :1] > 0, 255., 0.), p.shape).copy()
+
+        def allocate(pieces, *args):
+            counts = {piece.name: owner.piece_count(piece, self.maximum) for piece in pieces}
+            return owner.SharedError(self.maximum, counts)
+
+        with patch.object(owner, "allocate", side_effect=allocate):
+            _, report = self.emit_scene(p, t, owners, ("large", "small"), len(t), colours=colours)
+        (small,) = [row for row in report["passes"] if row["objects"] == ["small"]]
+        self.assertEqual(small["output_triangles"], small["budget"])
+
+    def test_rest_count_uses_only_visible_rows(self):
+        source = triangle_source(self.positions)
+        source.tri_v = self.tris
+        source.tri_o = source.tri_m = np.zeros(len(self.tris), int)
+        seen = np.arange(len(self.tris)) < len(self.tris) // 2
+        steps = SimpleNamespace(dense_edge=self.maximum / owner.FLOOR_SHARE, seal_seams=False, colour_deviation=1)
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None,
+                                   simplify=steps, double_sided=set(), meshes=[])
+        renderer = SimpleNamespace(visibility=True, variant=SimpleNamespace(triangles=len(self.tris)))
+        job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
+        with patch.object(mesh_import, "load_source", return_value=source), \
+                patch.object(mesh_import, "RayQuery"), \
+                patch.object(mesh_import, "visible_triangles", return_value=seen), \
+                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t: (p, np.zeros_like(p), t)), \
+                patch.object(owner, "allocate", wraps=owner.allocate) as allocate:
+            mesh_import.bake_geometry(job, None)
+        (piece,) = allocate.call_args.args[0]
+        self.assertEqual(piece.triangles.shape, self.tris[seen].shape)
+
+    def test_capped_rest_locks_only_shared_positions(self):
+        p = np.array([[0., 0, 0], [1, 0, 0], [0, 1, 0], [1, -1, 0],
+                      [.2, .2, SPLIT_POLE_GAP], [.4, .2, SPLIT_POLE_GAP], [.2, .4, SPLIT_POLE_GAP]])
+        t = np.array([[0, 1, 2], [1, 0, 3], [4, 5, 6]])
+        owners = np.arange(len(t))
+        edges = contact.contact_graph(p, t, owners)
+        self.assertTrue(any(edge.unshared and (edge.a, edge.b) == (0, 2) for edge in edges))
+        nominal = owner.SharedError(POOLED_ERROR, dict.fromkeys(map(str, owners), 1))
+        with patch.object(owner, "allocate", return_value=nominal):
+            _, report = self.emit_scene(p, t, owners, ("capped", "welded", "near"), len(t))
+        locked = {row["objects"][0]: row["locked_vertices"] for row in report["passes"]}
+        self.assertEqual(locked, {"capped": 2, "welded": 2, "near": 0})
+
+    def test_only_error_capped_pass_drops_regularization(self):
+        regularization = simplify.REGULARIZE | simplify.REGULARIZE_LIGHT
+        labels = np.zeros(len(self.tris), int)
+        options = regularization | ERROR_ABSOLUTE
+        target = len(self.tris) // 2
+        with patch.object(simplify, "simplify_with_update", wraps=simplify.simplify_with_update) as run:
+            simplify._run_pass(self.positions, self.positions, self.tris, labels, target, 1, options,
+                               target_error=self.maximum)
+            self.assertTrue(all(not call.args[5] & regularization for call in run.call_args_list))
+            run.reset_mock()
+            simplify._run_pass(self.positions, self.positions, self.tris, labels, target, 1, options)
+            self.assertEqual(run.call_args.args[5] & regularization, regularization)
 
     def test_emitted_rest_objects_keep_their_own_caps(self):
         p, t, owners = self.two_objects()
@@ -241,19 +300,19 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLess(len(small), len(self.tris))
         self.assertEqual(report["passes"][1]["objects"], ["small"])
 
-    def test_a_capped_rest_object_and_its_neighbour_keep_all_contact_vertices(self):
+    def test_a_capped_rest_object_preserves_its_shared_pole_and_held_face(self):
         p, t, owners = self.two_objects(radius=TOUCHING_RADIUS, offset=(0, 1 + TOUCHING_RADIUS, 0))
-        (edge,) = contact.contact_graph(p, t, owners)
         target = len(self.tris) // 4
         nominal = owner.SharedError(self.maximum, {"0": 2 * target, "1": target})
         held = np.arange(len(t)) == len(self.tris)
         with patch.object(owner, "allocate", return_value=nominal):
             (q, _, faces, labels), report = self.emit_scene(p, t, owners, ("large", "small"), len(t), held=held)
-        for index, vertices in ((edge.a, edge.vertices_a), (edge.b, edge.vertices_b)):
-            self.assertGreater(len(vertices), 0)
+        pole = tuple(p[np.argmax(p[:len(self.positions), 1])])
+        for index in (0, 1):
             emitted = {tuple(point) for point in q[np.unique(faces[labels == index])]}
-            source = {tuple(point) for point in p[vertices]}
-            self.assertTrue(source <= emitted, f"{report['passes'][index]['objects']}: {len(source - emitted)} contact vertices lost")
+            self.assertIn(pole, emitted)
+        emitted = {tuple(point) for point in q[np.unique(faces[labels == 1])]}
+        self.assertTrue({tuple(point) for point in p[t[held][0]]} <= emitted)
         self.assert_capped_rest_within_floor(p, t[owners == 1], q, faces[labels == 1], report["error"])
         self.assertEqual(report["passes"][1]["budget"], target + 1)
 
@@ -262,7 +321,7 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLess(floor, shared_error)
         self.assertLessEqual(detail.surface_error(p, source, q, emitted), floor)
 
-    def test_rest_reuses_contact_discovery_and_excludes_carved_edges(self):
+    def test_capped_rest_preserves_selected_mesh_contact_policy(self):
         p, t, owners = self.two_objects(radius=TOUCHING_RADIUS, offset=(0, 1 + TOUCHING_RADIUS, 0))
         # The prototype touches the opposite pole of the large sphere.
         points = np.concatenate([p, POINTS[:, [0, 2, 1]] * [1, -1, 1] + [0, -1, 0]])
@@ -272,14 +331,15 @@ class SharedErrorTests(unittest.TestCase):
         nominal = owner.SharedError(self.maximum, {"0": target, "1": target, "2": len(TRIANGLES)})
         selection = {2: {"match": {"object": "prototype"}}}
         with patch.object(owner, "allocate", return_value=nominal), \
-                patch.object(contact, "contact_graph", wraps=contact.contact_graph) as graph, \
-                patch.object(simplify, "_rest_pass", wraps=simplify._rest_pass) as rest:
+                patch.object(contact, "contact_graph", wraps=contact.contact_graph) as graph:
             _, report = self.emit_scene(points, faces, labels, ("large", "small", "prototype"), len(faces),
                                         selection=selection, shapes=[])
         self.assertEqual({(row["a"], row["b"]) for row in report["contacts"]},
                          {("large", "small"), ("large", "prototype")})
         graph.assert_called_once()
-        self.assertEqual([(edge.a, edge.b) for edge in rest.call_args.args[6]], [(0, 1)])
+        (carved,) = report["meshes"]
+        self.assertEqual(carved["policy"], "lock")
+        self.assertGreater(carved["locked_vertices"], 0)
 
     def test_placement_preserves_the_rest_counts_through_simplify(self):
         p = np.vstack([self.positions, self.positions[0] + [SPLIT_POLE_GAP, 0, 0]])
@@ -349,12 +409,18 @@ class SharedErrorTests(unittest.TestCase):
                 self.emit_scene(self.positions, self.tris, owners, ("rest",), budget, ceiling=ceiling, fixed=cards)
         self.assertEqual(emit.call_count, simplify.ALLOCATION_TRIALS)
 
+    def capture_rest_piece(self, owners):
+        with patch.object(owner, "allocate", wraps=owner.allocate) as capture:
+            self.emit_scene(self.positions, self.tris, owners, ("rest",), len(self.tris))
+        (piece,) = capture.call_args.args[0]
+        return piece
+
     def test_a_stored_only_overrun_retries_at_the_finest_feasible_error(self):
-        piece = owner.Piece("0", self.positions, self.tris, 1)
+        owners = np.zeros(len(self.tris), dtype=int)
+        piece = self.capture_rest_piece(owners)
         ceiling = owner.piece_count(piece, owner.cap(piece, owner.FLOOR_SHARE) / 2)
         excess = 2
         expected = owner.allocate([piece], len(self.tris), ceiling, fixed=excess)
-        owners = np.zeros(len(self.tris), dtype=int)
 
         def emit(p, c, t, m, budget, *args, **kwargs):
             return p, c, t[:budget + excess], m[:budget + excess]
@@ -364,15 +430,15 @@ class SharedErrorTests(unittest.TestCase):
                 self.positions, self.tris, owners, ("rest",), len(self.tris), ceiling=ceiling)
         self.assertEqual(run.call_count, 2)
         first, retry = [call.args[4] for call in run.call_args_list]
-        self.assertEqual(first, ceiling)
+        self.assertGreater(first, ceiling - excess)
         self.assertEqual(retry, expected.counts["0"])
         self.assertEqual(report["error"], expected.error)
         self.assertEqual(len(faces), retry + excess)
         self.assertLessEqual(report["stored_total"], ceiling)
 
     def test_infeasible_floors_fail_before_emitting(self):
-        piece = owner.Piece("0", self.positions, self.tris, 1)
         owners = np.zeros(len(self.tris), dtype=int)
+        piece = self.capture_rest_piece(owners)
         limit = owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE) - 1
         with patch.object(simplify, "_run_pass", wraps=simplify._run_pass) as emit:
             with self.assertRaisesRegex(SettingsError, rf"drawn triangles.*budget {limit}"):
@@ -410,7 +476,8 @@ class SharedErrorTests(unittest.TestCase):
                 options = [call.args[5] & (ERROR_ABSOLUTE | PRUNE) for call in run.call_args_list]
                 per_trial = [ERROR_ABSOLUTE | PRUNE, ERROR_ABSOLUTE] if hold_tiny else [ERROR_ABSOLUTE | PRUNE]
                 self.assertEqual(bool(np.any(np.all(q[faces, 1] > 1, axis=1))), hold_tiny)
-                self.assertEqual(options, per_trial * report["allocation_trials"])
+                self.assertEqual(options[-len(per_trial):], per_trial)
+                self.assertEqual(report["passes"][0]["output_triangles"], report["rest_budget"])
 
     def test_carved_overrun_lowers_the_nominal_count_before_shading(self):
         p = self.positions

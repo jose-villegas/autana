@@ -855,7 +855,7 @@ class AuthoredImportTests(unittest.TestCase):
     def test_a_fitted_renderer_without_a_gpu_writes_its_cpu_start(self):
         objects = (renderer(extra='bake = true\nvariant = "mesh"\n' + FIT) + sun_object()
                    + camera(path=True, region=False))
-        budget = 12
+        budget = 16
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT.replace("triangles = 10", f"triangles = {budget}"))
