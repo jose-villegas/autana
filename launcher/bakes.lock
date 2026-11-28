@@ -6,29 +6,29 @@ source = "launcher/demo/bistro/bistro.scene.toml"
 key = "c7a6c7dd03bbceff5b2b67d262aa8465b3a4fb1788f7294df20eb2446376fa46"
 sha256 = "00f89c5052124847ed849f9b9657a56e3c280b88cc7810e99c3432741c525b2a"
 size = 288
-run = 43184150229
+run = 45782914104
 host = "Linux x86_64"
 seeded = true
 
 [[bake]]
 output = "bistro.street_fitted_full.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "54f6c2799650b86982b8940afe29901afb549bb5042deaafb8819a7b7b3d916d"
-sha256 = "76b47ad779ccf15ff45315574fe760b41ddb1f36cd802df7ad750083f33bf872"
-size = 801479
-run = 43262340495
+key = "5018fd3d74539030a2d2fca04a3df58fae0966a50333dd0627fe6f3a07fd91fd"
+sha256 = "664b18a95c038acd20a2e90bd1beb880b6f543f30e49d01c1b5951718b4baa4c"
+size = 1156483
+run = 45803485921
 host = "Linux x86_64"
 seeded = true
 
 [[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "6c44defee43f53439f465b3a9177df27c770656e4d1b82f586fc5d93ad3eee68"
-sha256 = "78670f7cfde251a31edb3f0cca29d9989dea994b9d201888dfaae9295d42502f"
-size = 424295
-run = 43250511304
+key = "81d60c9d5e5843cdcb6d8e61930c49db7cf95cab172e7940daacf75f777d9f86"
+sha256 = "e0d65cbd719db61194c9d7030c66be2864682514cfde9d1f83dc67f3847275b1"
+size = 898419
+run = 45798371200
 host = "Linux x86_64"
-gpu = "NVIDIA GeForce RTX 2060"
+gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 seeded = true
 
 [[bake]]
@@ -46,16 +46,16 @@ seeded = true
 output = "bistro.street_fitted_full.start.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
 key = "2e58accdc4fbd4fdc6a2044ee18f27cbd790dc48ee21767daad556a38049dd44"
-sha256 = "6f75d7b558545955e1cb0b68aaf95a9919004328d37d3789e52cb3239ba8e5a5"
-size = 658791
-run = 43184150229
+sha256 = "2c74c2dc6257149d4bf12d69bc89721656d04f71aec08304c0164966c3d0cef8"
+size = 942531
+run = 45782914104
 host = "Linux x86_64"
 seeded = true
 
 [[bake]]
 output = "bistro.street_fitted_full.texture.pack"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "5d3214a8436c0a4abce7b3349231a045cceeacae686253bbf71e78a312448788"
+key = "b23260ed6970c3f45da18b318a148350a42111349526d47f0a47656449ce4576"
 sha256 = "bf7ab4a3e7aa146204a579f0308c61308dc1239a47317774c222fe7564a3aa46"
 size = 321191
 run = 45803485921
