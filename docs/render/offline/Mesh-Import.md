@@ -361,14 +361,6 @@ A carved renderer's cache `.bundle` holds the coloured rest, shapes, LCOL
 entries and a versioned copy manifest. Pack building unpacks assets and
 discards the manifest; SCNE holds the rest renderer and placed copies.
 
-If the baked rest exceeds `MAX_VERTICES` or `MAX_TRIANGLES`, the importer
-tries source-order suffixes and uses the baked counts to select a fitting rest.
-Source order keeps the split deterministic.
-
-Each displaced object becomes a single copy at the identity transform.
-The split preserves the finest drawn and stored triangle totals, including
-faces already deduplicated by the rest's weld.
-
 Shape ids use the scene name and a stable name hash; the manifest retains
 the rule, source object and copy names.
 

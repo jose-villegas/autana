@@ -26,7 +26,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
-from r3d.geometry import compact, corner_normals, grouped_indices, weld_keeping  # noqa: E402
+from r3d.geometry import compact, corner_normals, weld_keeping  # noqa: E402
 from r3d.import_settings import (  # noqa: E402
     SettingsError, albedo_jobs, match_meshes, load_import_settings, load_scene,
 )
@@ -43,10 +43,7 @@ from r3d.light import (  # noqa: E402
 )
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
-from r3d.lit_mesh import (
-    POSITION_SCALE, WELD_PER_TICK, MeshIndexLimit, build_lit_mesh, bundle_entries, panel_colour,
-    quantised_colours, weld_quantised,
-)
+from r3d.lit_mesh import POSITION_SCALE, WELD_PER_TICK, bundle_entries, panel_colour, build_lit_mesh  # noqa: E402
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, camera_path_poses, with_triangles
 from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups
@@ -252,7 +249,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = int(seen.sum())
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     mesh_report = {}
-    rest_owners = []
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
@@ -309,7 +305,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                                                                                                              occluder, bounce, preserve_corners=True, **kw))
                                                                                       if job.bake and carve else None,
                                                                          report=mesh_report, shapes=shapes,
-                                                                         rest_owners=rest_owners,
                                                                          held=np.concatenate(all_held),
                                                                          camera=seal_camera(scene, renderer) if steps.seal_seams else None),
                                                    colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
@@ -337,11 +332,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     stored = mesh_report.get('stored_total', len(tris) + card_triangles)
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
-    if settings.simplify:
-        tri_o = np.concatenate(rest_owners) if rest_owners else shown_o[:0]
-    else:
-        tri_o = np.concatenate(all_obj) if all_obj else shown_o[:0]
-    return SimpleNamespace(src=src, intersector=occluder, tri_o=tri_o, positions=positions, rgb=rgb, tris=tris, tri_double=tri_double,
+    return SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris, tri_double=tri_double,
                            tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes)
 
 
@@ -354,7 +345,7 @@ def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bou
     groups = labels if groups is None else groups
     for group in np.unique(groups):
         selected = groups == group
-        material = int(np.asarray(labels[selected][0]).flat[0])
+        material = labels[selected][0]
         p, t = compact(positions, tris[selected])
         double = src.names[material] in job.settings.double_sided
         p, c, t, m = shade_lit(src, job, scene, material, p, t, double, intersector, bounce,
@@ -399,75 +390,22 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
     if renderer.face_samples and len(geometry.tris):
         with recorder.step("face colours", len(geometry.tris)):
             face_rgb = flat_colours(job, scene, geometry, renderer.face_samples)
-    shapes = list(getattr(geometry, "shapes", None) or ())
     mesh = SimpleNamespace(pos=geometry.positions, tris=geometry.tris, clusters=[], nodes=[])
     if len(geometry.tris):
-        rgb = None if renderer.face_samples else geometry.rgb
-        options = dict(meshlet_triangles=job.settings.meshlet_triangles,
-                       lod=job.settings.lod and getattr(renderer, "fit", None) is None, **geometry.scale)
-
-        def build(rows):
-            if not isinstance(rows, slice) and not len(rows):
-                return SimpleNamespace(pos=geometry.positions[:0], tris=geometry.tris[:0], clusters=[], nodes=[])
-            return build_lit_mesh(geometry.positions, rgb, geometry.tris[rows], geometry.tri_double[rows],
-                                  face_rgb=None if face_rgb is None else face_rgb[rows],
-                                  mesh_builder=bake_lit_mesh, **options)
-
-        with recorder.step("meshlets", len(geometry.tris), summed=True) as step:
-            try:
-                mesh = build(slice(None))
-            except MeshIndexLimit:
-                mesh, spill = _spill_rest(geometry, rgb, face_rgb, build)
-                shapes.extend(spill)
-                spilled_faces = sum(len(lit[2]) for shape in spill for _, lit in shape["copies"])
-                step["triangles_in"] = len(geometry.tris) - spilled_faces
-            step["triangles_out"] = len(mesh.tris)
-        if getattr(renderer, "fit", None) and not len(mesh.tris):
-            raise SettingsError(f"fitted variant {renderer.variant.name!r} has no rest mesh after index spill")
+        mesh = build_lit_mesh(geometry.positions, None if renderer.face_samples else geometry.rgb,
+                              geometry.tris, geometry.tri_double, face_rgb=face_rgb, recorder=recorder, mesh_builder=bake_lit_mesh,
+                              meshlet_triangles=job.settings.meshlet_triangles,
+                              lod=job.settings.lod and getattr(renderer, "fit", None) is None,
+                              **geometry.scale)
     entries = bundle_entries(name, mesh, morph_blob if job.settings.morph else None) if len(mesh.tris) else []
     copies = []
-    for shape in shapes:
+    for shape in getattr(geometry, "shapes", None) or ():
         products, placed = write_shape(job, scene, out_dir, name, geometry, shape, recorder)
         entries.extend(products)
         copies.extend(placed)
     with recorder.step("write", len(mesh.tris)):
         (out_dir / f"{name}{mesh_bundle.SUFFIX}").write_bytes(mesh_bundle.encode(entries, copies))
     return mesh
-
-
-def _spill_rest(geometry, rgb, face_rgb, build):
-    """Move the first source objects into identity copies until the baked rest fits."""
-    from r3d.objects.instances import Instance
-
-    scale = geometry.scale.get("position_scale", POSITION_SCALE)
-    q = np.round(geometry.positions * scale).astype(np.int64)
-    _, _, _, _, kept = weld_quantised(q, quantised_colours(rgb), geometry.tris, geometry.tri_double,
-                                      np.arange(len(geometry.tris)))
-    owners = geometry.tri_o[kept]
-    objects = np.unique(owners)
-    partitions = grouped_indices(owners)
-    low, high = 0, len(objects)
-    mesh = build(kept[:0])
-    while high - low > 1:
-        middle = (low + high) // 2
-        try:
-            candidate = build(kept[owners >= objects[middle]])
-        except MeshIndexLimit:
-            low = middle
-        else:
-            mesh, high = candidate, middle
-
-    shapes = []
-    for obj in objects[:high]:
-        rows = kept[partitions[obj]]
-        faces, labels = geometry.tris[rows], geometry.tri_mat[rows]
-        instance = Instance(str(obj), np.eye(3), np.zeros(3), False, 0.0)
-        shape = dict(rule={"match": {"object": geometry.src.object_names[obj]}},
-                     copies=[(instance, (geometry.positions, geometry.rgb, faces, labels))])
-        if face_rgb is not None:
-            shape["face_rgb"] = face_rgb[rows]
-        shapes.append(shape)
-    return mesh, shapes
 
 
 def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
@@ -495,9 +433,7 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
                        vertex_pages=np.repeat(shape['page_of_card'], len(QUAD_CORNERS))[t].ravel()) if masked else {}
         colours = []
         for instance, (p, rgb, t, labels) in copies:
-            if flat and "face_rgb" in shape:
-                colours.append(shape["face_rgb"])
-            elif flat:
+            if flat:
                 placed = SimpleNamespace(**vars(geometry))
                 placed.positions, placed.tris, placed.tri_mat = p, t, labels
                 colours.append(flat_colours(job, scene, placed, job.renderer.face_samples))

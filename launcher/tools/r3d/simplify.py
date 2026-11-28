@@ -103,7 +103,6 @@ class Allocation:
     fixed: int = 0
     double_sided: tuple = ()
     held: object = None
-    rest_owners: list | None = None
 
 
 def object_groups(pos, tris, tri_o):
@@ -438,7 +437,7 @@ def _rest_pass(pos, rgb, tris, labels, rows_by_object, capped, edges, locks, hel
     caps = {obj: allocate.piece_error(piece, budget.error, budget.floor_share) for obj, piece in pieces.items()}
     rest_locks = locks.copy()
     capped = dict(capped)
-    emitted, report, owners = [], [], []
+    emitted, report = [], []
 
     def emit(objects, error, accepts=None, sample=None):
         rows = np.sort(np.concatenate([rows_by_object[obj] for obj in objects]))
@@ -464,14 +463,13 @@ def _rest_pass(pos, rgb, tris, labels, rows_by_object, capped, edges, locks, hel
         row = dict(objects=[names[obj] for obj in objects], copies=1, budget=target, error=error,
                    output_triangles=len(t), locked_vertices=int(rest_locks[np.unique(tris[rows])].sum()), **leaks)
         if lookup is None:
-            return (p, c, t, m), row, np.full(len(t), objects[0], dtype=int)
-        return (p, c, t, lookup[m, 1]), row, lookup[m, 0]
+            return (p, c, t, m), row
+        return (p, c, t, lookup[m, 1]), row
 
     def append(result):
-        mesh, row, obj = result
+        mesh, row = result
         emitted.append(mesh)
         report.append(row)
-        owners.append(obj)
 
     while True:
         if capped:
@@ -510,7 +508,7 @@ def _rest_pass(pos, rgb, tris, labels, rows_by_object, capped, edges, locks, hel
     for obj, error in capped.items():
         sample = allocate.sample_error(pieces[obj], error) if obj in pieces else None
         append(emit([obj], error, sample=sample))
-    return emitted, report, owners
+    return emitted, report
 
 
 def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, deviation, options, position_scale,
@@ -570,7 +568,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         shapes, shared = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation,
                                         options, allocation.shapes is not None, prototypes, single, budget,
                                         allocation.double_sided, trial_probes)
-        emitted, rest_report, owners = _rest_pass(
+        emitted, rest_report = _rest_pass(
             pos, rgb, tris, labels, rest_rows, capped, rest_edges, locks, held, budget, deviation, options,
             object_names, trial_probes, pieces=rest_by_object,
             find_edges=lambda: contact_graph(pos, tris[rest], tri_o[rest], position_scale))
@@ -595,19 +593,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     if emitted:
         result = _join_passes(emitted)
         if len(result[2]) and allocation.shade is not None and np.any(np.isin(tri_o[rest], list(selected))):
-            if allocation.rest_owners is None:
-                result = allocation.shade(*result)
-            else:
-                positions, colours, faces, materials = result
-                ownership = np.column_stack([materials, np.concatenate(owners)])
-                positions, colours, faces, ownership = allocation.shade(
-                    positions, colours, faces, ownership, groups=materials)
-                materials, rest_owners = ownership.T
-                owners = [rest_owners]
-                result = positions, colours, faces, materials
+            result = allocation.shade(*result)
         emitted = [result]
-    if allocation.rest_owners is not None:
-        allocation.rest_owners.extend(owners)
     if allocation.shapes is None:
         emitted[:0] = [lit for shape in shapes for _, lit in shape['copies']]
     else:

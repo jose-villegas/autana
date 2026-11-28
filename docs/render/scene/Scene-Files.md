@@ -300,7 +300,7 @@ are the sky light's `rays`; `bake_fidelity.py` scores your own settings.
 
 `coverage_every_ms` spaces the dense camera-path poses available to probe placement.
 The fit keeps the import's triangles. The import solves a floor share, refines
-the measured error to fit both budgets, and spills whole objects at index limits.
+the measured error to fit both budgets.
 See [Shared shape error](../offline/Mesh-Import.md#shared-shape-error).
 
 #### fit.poses
