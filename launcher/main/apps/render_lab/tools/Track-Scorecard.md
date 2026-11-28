@@ -38,11 +38,10 @@ Measurement prints wall time for each row and scene. The arms share cached sourc
 the source content, part geometry and sampling state match.
 
 Captures are optional and repeatable. Capture each revision with the Render Lab
-frame-profile suite and supply its A308 log with the job ID as the label.
+frame-profile suite on an A308 board and pass its log as `--capture LABEL=PATH`.
 
 ```sh
-bash .dev/scripts/board-job.sh -b A308 --why "Match the scorecard's A308 capture series" -- \
-  autana --wait 3600 suite run_render_lab_frame_profile_suite --flash --perf-scope --out CAPTURE
+autana suite run_render_lab_frame_profile_suite --flash --perf-scope --out CAPTURE
 ```
 
 A **goal** is the reference mean frame time. A timing **ceiling** is the
