@@ -118,8 +118,18 @@ def gpu_inputs(scene_path, object_name):
     from docs.inputs import bake_inputs, code_inputs
     from r3d.build_pack import pack_jobs
     packs, jobs = pack_jobs([scene_path])
+    scoring = {}
+    for entry in jobs.values():
+        if entry is None:
+            continue
+        job, scene, _source = entry
+        if job.renderer.fit is not None and job.object.name == object_name:
+            tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+            stages = bake.stage_keys(job, scene, tools)
+            scoring["held-out poses"] = stages.get("held_out") or stages.get("held_out_reason")
+            break
     return {"scene": f"{scene_path.resolve().relative_to(ROOT).as_posix()} {content_checksum(scene_path).decode()}",
-            "object": object_name, **code_inputs([__file__], ROOT),
+            "object": object_name, **scoring, **code_inputs([__file__], ROOT),
             **{f"pack {entry}": content_checksum(source).decode()
                for pack in packs.values() for entry, source in pack.items() if source.resolve() not in jobs},
             **host_inputs(scene_path), **bake_inputs(bake.bakes([scene_path]), bake.read_lock())}
@@ -319,24 +329,22 @@ def board(args, out, work):
     return int(args.check and changed)
 
 
-def measure_worker(label, job, mesh, reference_inputs, work, host, weights, scene_path):
-    from types import SimpleNamespace
+def measure_worker(label, job, mesh, held_out, work, host, weights, scene_path):
     from r3d.bake_fidelity import score, write_assets
     from r3d.appearance_simplify import load_views, normal_error, start_mesh
     from r3d.lit_mesh import finest_triangles, read_lit_mesh
     from r3d.cost_model import predict, mesh_rows
-    from r3d.fitted_variant import viewer_args
+    from r3d.fitted_variant import held_out_args
+    from r3d.reference_set import HELD_OUT
+
     directory = work / label
     directory.mkdir(exist_ok=True)
-    from r3d.poses import read_poses
-    count = len(read_poses(reference_inputs / "held_out.txt")[-1])
-    settings = SimpleNamespace(render_args=viewer_args(job, count, job.renderer.fit.held_out_every_ms, scene_path),
-                               reference=reference_inputs / "reference_held_out", reference_scale=2)
+    settings = held_out_args(job, held_out, directory, scene_path)
     metrics = score(settings, host, write_assets(job.asset_name, mesh, directory, scene_path), directory)
-    views, size = load_views([(str(reference_inputs / "held_out.txt"), str(settings.reference))], 2)
+    views, size = load_views([(str(held_out / HELD_OUT[0]), str(settings.reference))], settings.reference_scale)
     angle = normal_error(start_mesh(mesh), views, size, angle_dir=directory / "angles")
     triangles = len(finest_triangles(read_lit_mesh(mesh))[2])
-    predicted = float(predict(weights, mesh_rows(mesh, reference_inputs / "held_out.txt")).mean())
+    predicted = float(predict(weights, mesh_rows(mesh, held_out / HELD_OUT[0])).mean())
     row = (label, triangles, *(f"{value:.3f}" for value in metrics[:3]), f"{angle:.3f}", f"{predicted:.3f}")
     return row, directory / "frames.avi", {"triangles": triangles, "mean_delta_e": metrics[0],
                                          "p95_delta_e": metrics[1], "predicted_ms": predicted}
@@ -373,10 +381,10 @@ def make_kept(folder, function, *args):
     return read_kept(keyed_folder(folder, make))
 
 
-def kept_references(key, job, scene, cache):
-    """In a worker: the reference set of `job`'s fit, shared with bake.py's fits through produce.reference_set."""
+def kept_references(key, job, scene, cache, pose_key):
+    """Read the shared fit references in a worker."""
     from bake.produce import reference_set
-    return read_kept(reference_set(key, job, scene, cache))
+    return read_kept(reference_set(key, job, scene, cache, pose_key=pose_key))
 
 
 def write_start(directory, job, scene, recorder=None):
@@ -386,7 +394,8 @@ def write_start(directory, job, scene, recorder=None):
 
 def fit_into(directory, point, point_dir, scene_path, scene, job, inputs, recorder=None):
     from r3d.fit.stage import fit_point
-    fit_point(point, point_dir, scene_path, scene, job, inputs, False, directory / FITTED_MESH, recorder=recorder)
+    fit_point({"cost_weight": point.get("cost_weight", 0.0)}, point_dir, scene_path, scene, job, inputs,
+              False, directory / FITTED_MESH, recorder=recorder)
 
 
 def bake_into(directory, scene, baked_name, path_cull, recorder=None):
@@ -443,15 +452,15 @@ class Keeper:
         self.made = {}
         self.lock = threading.Lock()
 
-    def keys(self, job, scene, start=None, references=None):
+    def keys(self, job, scene, start=None, references=None, *, score_path=False):
         """bake.stage_keys of `job`; with its start and reference folder, its fit's key too."""
         from bake import bake
-        keys = bake.stage_keys(job, scene, self.tools, poses=self.poses)
+        keys = bake.stage_keys(job, scene, self.tools, poses=self.poses, score_path=score_path)
         if start is not None and references is not None:
             from r3d.reference_set import pack_references, reference_inputs
             packed = pack_references(references, reference_inputs(job, scene).sets())
             starts = {keys["start"]: bake.file_sha256(start), keys["reference"]: hashlib.sha256(packed).hexdigest()}
-            keys = bake.stage_keys(job, scene, self.tools, starts, self.poses)
+            keys = bake.stage_keys(job, scene, self.tools, starts, self.poses, score_path=score_path)
         if keys.get("reason"):
             raise ValueError(keys["reason"])
         return keys
@@ -460,14 +469,14 @@ class Keeper:
         from bake import bake
         return self.cache / DOC_CACHE / bake.digest(list(parts))
 
-    def keep(self, folder, function, *args, **options):
+    def keep(self, folder, function, *args, read_result=read_kept, **options):
         """The future of `folder`'s Kept: done when the folder is, else function(*args) submitted to a worker."""
         from bake.produce import DONE
         with self.lock:
             if folder not in self.made:
                 if (folder / DONE).is_file():
                     self.made[folder] = Future()
-                    self.made[folder].set_result(read_kept(folder))
+                    self.made[folder].set_result(read_result(folder))
                 else:
                     self.made[folder] = self.executor.submit(function, *args, **options)
             return self.made[folder]
@@ -480,21 +489,32 @@ class Keeper:
     def references(self, job, scene):
         from bake.produce import read_references, reference_folder
         from r3d.process_budget import PREPARE_BYTES
-        key = self.keys(job, scene)["reference"]
+        stages = self.keys(job, scene)
+        key = stages["reference"]
         folder = reference_folder(self.cache, key)
         read_references(folder)  # keep's done shortcut reads it too
-        return self.keep(folder, kept_references, key, job, scene, self.cache,
+        return self.keep(folder, kept_references, key, job, scene, self.cache, stages["reference_pose"],
+                         estimates=PREPARE_BYTES, priority=True)
+
+    def held_out(self, job, scene):
+        from bake.produce import held_out_set, read_references, reference_folder
+        from r3d.process_budget import PREPARE_BYTES
+
+        stages = self.keys(job, scene, score_path=True)
+        key = stages.get("held_out")
+        if key is None:
+            raise ValueError(stages.get("held_out_reason", "held-out scoring requires a scene camera path"))
+        folder = reference_folder(self.cache, key)
+        read_references(folder)
+        return self.keep(folder, held_out_set, job, scene, self.cache, stages, read_result=Path,
                          estimates=PREPARE_BYTES, priority=True)
 
     def fit(self, point, point_dir, scene_path, scene, job, inputs):
-        """`job` fitted at `point` ({budget, cost_weight}, as fit_point takes it) from the start and references
+        """`job` fitted at `point` (optional cost weight) from the start and references
         link_inputs put in `inputs`; its log in `point_dir`."""
         from r3d.process_budget import FIT_BYTES
-        variant = copy.deepcopy(job)
-        if point.get("budget") is not None:
-            variant.renderer.fit.budget = point["budget"]
         cost = point.get("cost_weight", 0.0)
-        folder = self.doc("fit", self.keys(variant, scene, inputs / f"{job.renderer.variant.name}.bundle", inputs)["fit"],
+        folder = self.doc("fit", self.keys(job, scene, inputs / f"{job.renderer.variant.name}.bundle", inputs)["fit"],
                           cost, content_checksum(WEIGHTS).decode() if cost else None, code_digest(fit_into))
         return self.keep(folder, make_kept, folder, fit_into, point, point_dir, scene_path, scene, job, inputs,
                          estimates=FIT_BYTES)
@@ -516,16 +536,22 @@ class Keeper:
                          priority=True)
 
 def smoke_prepare(scene_path, scene, job, inputs):
-    from r3d.fitted_variant import poses_text
+    from r3d.poses import read_poses
+    from r3d.reference_set import fit_sets, poses_text, probe_poses, reference_inputs
     from r3d.reference_render import main as reference_main
+
+    smoke_face, smoke_views = 32, 2
     inputs.mkdir(exist_ok=True)
     shutil.copyfile(job.asset_path, inputs / f"{job.renderer.variant.name}.bundle")
-    width, height, lens, near, poses = flight_poses(scene, job.renderer.fit, 5000, either_way_up=False)
-    for name in ("train", "train_landscape", "held_out", "coverage"):
-        (inputs / f"{name}.txt").write_text(poses_text(32, 40, lens, near, poses[:2]))
-    for name in ("reference", "reference_landscape", "reference_held_out"):
-        reference_main([str(scene_path), "--object", job.object.name, "--poses", str(inputs / "train.txt"),
-                        "--out", str(inputs / name), "--normals"])
+    probe_poses(reference_inputs(job, scene), inputs)
+    sets = fit_sets()
+    for name, reference in sets.training + sets.held_out:
+        path = inputs / name
+        _, _, lens, near, poses = read_poses(path)
+        path.write_text(poses_text(smoke_face, smoke_face, lens, near, poses[:smoke_views]))
+        reference_main([str(scene_path), "--object", job.object.name, "--poses", str(path),
+                        "--out", str(inputs / reference), "--normals"])
+
 
 def prepare_variants(keeper, preparations, on_ready):
     """The start and reference set from `keeper` per (scene, job, inputs folder) of `preparations`, linked into the
@@ -589,7 +615,8 @@ def submit_light_fits(keeper, scene_path, work):
         look, path, scene, _job, inputs = studies[index]
         fits[look] = keeper.fit({}, inputs.parent / "fit", path, scene, job, inputs)
     ready = prepare_variants(keeper, [study[2:] for study in studies], prepared)
-    return studies, ready, fits
+    scores = {look: keeper.held_out(job, scene) for look, _path, scene, job, _inputs in studies}
+    return studies, ready, fits, scores
 
 
 def light_sheets(light, out, work, measure, comparisons):
@@ -598,22 +625,24 @@ def light_sheets(light, out, work, measure, comparisons):
     from PIL import Image
     from r3d.fitted_variant import poses_text
     from r3d.poses import read_poses
-    studies, ready, fits = light
+    from r3d.reference_set import HELD_OUT
+    studies, ready, fits, scores = light
     frames, inputs = {}, {}
-    for (look, _path, _scene, job, look_inputs), prepared in zip(studies, ready):
+    for (look, _path, _scene, job, _inputs), prepared in zip(studies, ready):
         prepared.result()
+        look_inputs = scores[look].result()
         measure(f"light-{look}", job, fits[look].result().folder / FITTED_MESH, look_inputs)
         frames[look], inputs[look] = comparisons[f"light-{look}"], look_inputs
     for sheet in LIGHT_SHEETS:
         image = out / "render/gpu" / f"{sheet.name}.png"
         command = [sys.executable, ROOT / "launcher/tools/render/render_compare.py", "--out", image,
-                   "--reference-bakes", inputs[sheet.reference] / "reference_held_out", "--reference-scale", "2",
+                   "--reference-bakes", inputs[sheet.reference] / HELD_OUT[1], "--reference-scale", "2",
                    "--sheet-frames", sheet.frames]
         for label, look in sheet.columns:
             command += ["--bake", label, frames[look]]
         if sheet.own_references:
             for label, look in sheet.columns:
-                command += ["--bake-reference", label, inputs[look] / "reference_held_out"]
+                command += ["--bake-reference", label, inputs[look] / HELD_OUT[1]]
         if sheet.crops:
             command += ["--crops", sheet.crops]
         run(command, work / f"{sheet.name}.log")
@@ -622,7 +651,7 @@ def light_sheets(light, out, work, measure, comparisons):
             raise ValueError(f"{sheet.name}: no crops, the fits do not differ")
     look = AO_MAP.sheet.reference
     path, job = next((path, job) for name, path, _scene, job, _inputs in studies if name == look)
-    width, height, lens, near, poses = read_poses(inputs[look] / "held_out.txt")
+    width, height, lens, near, poses = read_poses(inputs[look] / HELD_OUT[0])
     shown = [int(frame) for frame in AO_MAP.sheet.frames.split(",")]
     occlusion = work / AO_MAP.name
     occlusion.mkdir(parents=True, exist_ok=True)
@@ -672,15 +701,13 @@ def normal_weights(job):
 
 
 def sweep_points(job):
-    """The budget sweep's points, at the budgets the variant has the triangles for."""
-    budgets = dict.fromkeys(budget for budget in (4000, 6000, job.renderer.fit.budget)
-                            if budget <= job.renderer.variant.triangles)
-    return [{"budget": budget, "cost_weight": cost} for budget in budgets for cost in (0.0, 0.1)]
+    """Cost weights tested at the variant's budget."""
+    return [{"budget": job.renderer.variant.triangles, "cost_weight": cost} for cost in (0.0, 0.1)]
 
 
-def recipe_point(job, point):
-    """Whether the sweep `point` is the recipe's own fit."""
-    return point["budget"] == job.renderer.fit.budget and not point["cost_weight"]
+def recipe_point(point):
+    """Whether the sweep point uses the recipe's cost weight."""
+    return not point["cost_weight"]
 
 
 def _gpu(args, out, work, executor):
@@ -690,6 +717,7 @@ def _gpu(args, out, work, executor):
     from r3d.import_settings import load_scene
     from r3d.bake_fidelity import build_host
     from r3d.cost_model import load
+    from r3d.reference_set import HELD_OUT
     from r3d.process_budget import MEASURE_BYTES, SMOKE_PREPARE_BYTES, FIT_BYTES
 
     scene_path = args.scene
@@ -732,36 +760,38 @@ def _gpu(args, out, work, executor):
                                                            reference_inputs)
         for point in sweep_points(job):
             point_dir = work / point_name(point)
-            if not recipe_point(job, point) and not (point_dir / "result.json").is_file():
+            if not recipe_point(point) and not (point_dir / "result.json").is_file():
                 futures[point_dir.name] = keeper.fit(point, point_dir, scene_path, scene, job, reference_inputs)
 
     ready = prepare_variants(keeper, [(scene, job, reference_inputs)], prepared)
+    score = keeper.held_out(job, scene)
     light = submit_light_fits(keeper, scene_path, work)
     # The fit's start, the import simplified to the fit's budget, with its path cull.
     baked = keeper.bake(scene, args.object, True)
 
     start_steps = ready[0].result()
     culled = baked.result().folder
-    measure("start", job, culled / f"{job.renderer.variant.name}.bundle", reference_inputs)
-    measure("start-path-culled", job, culled / f"{CULLED}.bundle", reference_inputs)
+    held_out = score.result()
+    measure("start", job, culled / f"{job.renderer.variant.name}.bundle", held_out)
+    measure("start-path-culled", job, culled / f"{CULLED}.bundle", held_out)
     run([sys.executable, ROOT / "launcher/tools/render/render_compare.py", "--out",
          out / "render/gpu/appearance-path-culled.png", "--reference-bakes",
-         reference_inputs / "reference_held_out", "--reference-scale", "2", "--sheet-frames", "0,4",
+         held_out / HELD_OUT[1], "--reference-scale", "2", "--sheet-frames", "0,4",
          "--bake", "start", comparisons["start"], "--bake", "path culled",
          comparisons["start-path-culled"], "--crops", "3"], work / "path-sheet.log")
     fit = futures["fit"].result()
     bake_steps = [("fit-start", start_steps), ("fit", fit.steps)]
     fitted = fit.folder / FITTED_MESH
-    measure("fit", job, fitted, reference_inputs)
+    measure("fit", job, fitted, held_out)
     run([sys.executable, ROOT / "launcher/tools/render/render_compare.py", "--out",
-         out / "render/gpu/appearance-indirect.png", "--reference-bakes", reference_inputs / "reference_held_out",
+         out / "render/gpu/appearance-indirect.png", "--reference-bakes", held_out / HELD_OUT[1],
          "--reference-scale", "2", "--sheet-frames", "0,4", "--bake", "simplifier", comparisons["start"],
          "--bake", "fit", comparisons["fit"], "--crops", "3"], work / "sheet.log")
     gpu_rows = list(rows)
     normal_rows = []
     for normal in normal_weights(job):
         mesh = fitted if normal == job.renderer.fit.normal_weight else futures[f"normal-{normal:g}"].result().folder / FITTED_MESH
-        measure(f"normal-{normal:g}", job, mesh, reference_inputs)
+        measure(f"normal-{normal:g}", job, mesh, held_out)
         normal_rows.append(rows[-1])
     (out / f"tables/{id}-normal.md").write_text(markdown(
         ["Normal weight", "Triangles", "Mean dE76", "p95 dE76", "SSIM", "Normal angle", "Predicted ms"], normal_rows) +
@@ -774,8 +804,8 @@ def _gpu(args, out, work, executor):
     points = sweep_points(job)
 
     def run_point(point, point_dir):
-        mesh = fitted if recipe_point(job, point) else futures[point_dir.name].result().folder / FITTED_MESH
-        return measure(point_dir.name, job, mesh, reference_inputs)
+        mesh = fitted if recipe_point(point) else futures[point_dir.name].result().folder / FITTED_MESH
+        return measure(point_dir.name, job, mesh, held_out)
 
     run_sweep_points(work, points, run_point)
     sweep = sweep_rows(work, points)

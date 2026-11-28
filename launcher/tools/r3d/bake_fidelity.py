@@ -111,7 +111,8 @@ def write_variant(job, scene, geometry, spec, out):
 def score(args, host, assets, work):
     """(mean, p95, ssim, edge, interior) of the frames `host` renders from the packs in `assets`."""
     video = work / "frames.avi"
-    subprocess.run([host.as_posix(), *args.render_args.split(), "-o", (work / "last.bmp").as_posix(), "--video", video.as_posix()],
+    render_args = args.render_args.split() if isinstance(args.render_args, str) else args.render_args
+    subprocess.run([host.as_posix(), *render_args, "-o", (work / "last.bmp").as_posix(), "--video", video.as_posix()],
                    check=True, capture_output=True, env={**os.environ, "AUTANA_ASSET_DIR": assets.as_posix()})
     compare = LAUNCHER / "tools" / "render" / "render_compare.py"
     done = subprocess.run([sys.executable, compare.as_posix(), "--out", (work / "unused.png").as_posix(), "--reference-video",

@@ -166,40 +166,36 @@ def face_sample_options(value, where):
     return "auto", minimum, maximum, None if area == "median" else float(area)
 
 
-PROBE_PATH_UNUSED = "read by nothing: a probe fit takes no camera path"
+FIT_PATH_UNUSED = "read by nothing: a fit takes no camera path"
 FIT_GROUPS = {
-    "prune": ("coverage_every_ms",),
+    "prune": ("budget",),
     "poses": ("size", "samples", "denoise", "train_every_ms", "held_out_every_ms"),
     "optimise": ("steps", "batch", "laplacian", "normal_weight", "surface_weight", "surface_margin"),
 }
-FIT_KEYS = ("budget",) + tuple(key for keys in FIT_GROUPS.values() for key in keys)
+FIT_KEYS = tuple(key for keys in FIT_GROUPS.values() for key in keys)
 
 
-def load_fit(value, variant, where, probed=False):
+def load_fit(value, variant, where):
     """The appearance fit recipe groups pruning, reference poses and optimisation settings."""
     if "hashes" in value:
         raise SettingsError(f"{where}.hashes is gone: launcher/bakes.lock records what a fit made")
     for group, keys in FIT_GROUPS.items():
-        for key in (("budget",) if group == "prune" else ()) + keys:
+        for key in keys:
             if key in value:
                 raise SettingsError(f"{where}.{key} moved to {where}.{group}.{key}")
-    # A probe fit prunes to no count and counts coverage on probe faces, so it needs no prune table.
-    check_keys(value, [group for group in FIT_GROUPS if not (probed and group == "prune")], where,
-               optional=("prune",) if probed else ())
+    check_keys(value, ("poses", "optimise"), where, optional=("prune",))
     values = {}
     for group, keys in FIT_GROUPS.items():
         table = value.get(group, {})
         if group == "prune":
-            if probed and isinstance(table, dict) and "coverage_every_ms" in table:
-                raise SettingsError(f"{where}.prune.coverage_every_ms is {PROBE_PATH_UNUSED}")
-            check_keys(table, () if probed else keys, f"{where}.{group}", optional=("budget",))
+            check_keys(table, (), f"{where}.{group}", optional=keys)
         else:
             check_keys(table, keys, f"{where}.{group}")
         values.update(table)
     if variant.triangles is None:
         raise SettingsError(f"{where} needs the variant's triangles, the budget its start is simplified to")
     fit = SimpleNamespace(**{key: values.get(key) for key in FIT_KEYS})
-    for key in ("budget", "samples", "train_every_ms", "held_out_every_ms", "coverage_every_ms", "steps", "batch"):
+    for key in ("budget", "samples", "train_every_ms", "held_out_every_ms", "steps", "batch"):
         if getattr(fit, key) is not None:
             setattr(fit, key, count(values[key], f"{where}.{key}"))
     if getattr(variant, "ceiling", None) is not None and fit.budget is not None and fit.budget > variant.ceiling:
@@ -673,10 +669,11 @@ def load_renderer(component, base, where):
         else:
             raise SettingsError(f"{where}.shading must be smooth or {{ flat = ... }}")
     visibility = load_visibility(component["visibility"], f"{where}.visibility") if "visibility" in component else None
-    probed = settings.fit.probes is not None
-    fit = load_fit(component["fit"], variant, f"{where}.fit", probed) if "fit" in component else None
-    if fit is not None and probed and visibility is not None and visibility.source == "camera_path":
-        raise SettingsError(f"{where}.visibility source camera_path is {PROBE_PATH_UNUSED}")
+    if "fit" in component and settings.fit.probes is None:
+        raise SettingsError(f"{where}.fit requires the import's geometry.probes; camera path views are for scoring only")
+    fit = load_fit(component["fit"], variant, f"{where}.fit") if "fit" in component else None
+    if fit is not None and visibility is not None and visibility.source == "camera_path":
+        raise SettingsError(f"{where}.visibility source camera_path is {FIT_PATH_UNUSED}")
     seal_views = load_seal_views(component["seal_views"], f"{where}.seal_views") if "seal_views" in component else None
     if seal_views and not (settings.simplify and settings.simplify.seal_seams):
         raise SettingsError(f"{where}.seal_views is read by no step: {component['mesh']!r} does not seal its seams")
@@ -884,13 +881,9 @@ def load_scene(path):
     sources = {item.renderer.visibility.source for item in jobs if item.renderer.visibility}
     camera_path = cameras[0].component.path if cameras else None
     for item in jobs:
-        if item.renderer.fit and ((item.renderer.fit.budget is None) == (item.settings.fit.probes is None)):
+        if item.renderer.fit and item.renderer.fit.budget is not None:
             raise SettingsError(f"scene.objects {item.object.name!r} mesh_renderer.fit.prune.budget is "
-                                + ("required without geometry.probes" if item.settings.fit.probes is None else
-                                   "refused with geometry.probes; the variant's triangles is the budget"))
-        if item.renderer.fit and camera_path is None and item.settings.fit.probes is None:
-            raise SettingsError(f"scene.objects {item.object.name!r} mesh_renderer.fit needs the scene camera path "
-                                "or its import's geometry.probes")
+                                "refused with geometry.probes; the variant's triangles is the budget")
     bounced = bool(bake and bake.indirect and any(item.renderer.indirect for item in jobs if item.renderer.bake))
     if bake and bake.ao:
         scaled = any(light["type"] == "ambient" for light in lights) or (bake.ao.indirect and bounced)

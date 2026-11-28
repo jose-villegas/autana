@@ -13,8 +13,8 @@ rays
 
 shown
     shown SCENE.scene.toml --object OBJECT START.mesh [START.mesh ...]
-    LLVM CPU first-hit rays count triangles visible in the fit's square
-    coverage view, sampled at coverage_every_ms with fit.poses.size. This is
+    LLVM CPU first-hit rays count triangles visible in the training probe
+    faces. This is
     an estimate of pruning coverage, not a GPU raster coverage measurement.
     Requires Mitsuba and libLLVM; rays requires no LLVM runtime.
 """
@@ -30,7 +30,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from anim import track_host
 from r3d.import_settings import load_scene
 from r3d.lit_mesh import finest_triangles, read_lit_mesh
-from r3d.poses import camera_basis, camera_rays, either_way, flight_camera, parse_poses, sample_camera_rows
+from r3d.poses import camera_basis, camera_rays, flight_camera, parse_poses
 from r3d.ray_query import MAX_HITS, STEP, STEP_RELATIVE, RayQuery
 from render.check_avi import read_video
 from render.render_compare import expand_565
@@ -40,8 +40,7 @@ PIXEL_SAMPLES = 1
 PROJECTION_SAMPLES = 400
 NEIGHBOUR_RADIUS_PX = 2
 FRONT_DEPTH_TOLERANCE = 0.15
-# appearance_simplify.py's --scale default, which fitted_variant.fit keeps: the fit draws its landscape training
-# size times this, and counts coverage on that grid.
+# The fit counts coverage at appearance_simplify.py's default render scale.
 FIT_RENDER_SCALE = 2
 
 
@@ -203,11 +202,13 @@ def shown(args, scene):
     jobs = [job for job in scene.renderers if job.object.name == args.object and job.renderer.fit is not None]
     if len(jobs) != 1:
         raise ValueError('--object must select exactly one fitted mesh renderer')
-    fit = jobs[0].renderer.fit
-    camera = flight_camera(scene)
-    coverage = either_way(*sample_camera_rows(camera.path.animation, camera.path.node, fit.coverage_every_ms,
-                                              *fit.size, camera.half_fov_short_tan, camera.near_z))
-    grid = (fit.size[1] * FIT_RENDER_SCALE, fit.size[0] * FIT_RENDER_SCALE)
+    from r3d.reference_set import probe_face, probe_views
+
+    settings, camera = jobs[0].settings, scene.camera.component
+    face = probe_face(settings)
+    views = probe_views(settings, camera)
+    coverage = (face, face, views.face_lens, camera.near_z, views.training)
+    grid = (face * FIT_RENDER_SCALE,) * 2
     for path in args.meshes:
         visible, total = count_shown(path, coverage, grid)
         print(f'{path}: triangles {total}; shown {visible}', flush=True)

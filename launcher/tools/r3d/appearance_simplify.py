@@ -837,8 +837,7 @@ def held_out_line(mesh, held_out, clear):
 
 
 def pictured(reference):
-    """Whether a held-out reference folder holds traced pictures: a path fit's packed set carries its held-out poses
-    but not their pictures (reference_set.pack_references), so its dE is not measured."""
+    """Whether a held-out folder provides pictures for the score."""
     return any(pathlib.Path(reference).glob("*.png"))
 
 
@@ -1155,8 +1154,6 @@ def main(argv=None):
     parser.add_argument("--held-out-poses", action="append", default=[],
                         help="held-out poses: the fit logs its dE76 over them, and with --closure gates hole growth")
     parser.add_argument("--held-out-reference", action="append", default=[], help="references for --held-out-poses")
-    parser.add_argument("--score-held-out", nargs=2, metavar=("POSES", "REFERENCE"),
-                        help="an additional held-out set for scoring only")
     parser.add_argument("--closure", action="store_true", help="fail when the fit loses held-out surface (check_closure)")
     parser.add_argument("--cost-model", help="a cost_model.py weights file, such as board_cost_weights.txt")
     parser.add_argument("--cost-weight", type=float, default=0.0, help="dE76 per predicted millisecond")
@@ -1278,13 +1275,6 @@ def main(argv=None):
             log(f"{measure} > {threshold:g}x: small parts {report['small'][measure]:.2f}%, rest {report['rest'][measure]:.2f}%")
             log(f"worst {measure} parts: " + ", ".join(f"{row['part']}: {row[measure]:.2f}% ({row['triangles']} triangles)"
                                                     for row in report["worst"][measure]))
-        if args.score_held_out is not None:
-            poses, reference = args.score_held_out
-            if pictured(reference):
-                score = held_out_line(joined(fitted, copies), [load_views([(poses, reference)], args.scale)], clear)
-                log(f"{pathlib.Path(poses).stem}: {score}")
-            else:
-                log(not_measured_line([poses]))
         (out / "stretch.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         np.savetxt(out / "loss.txt", np.array(history), fmt="%.4f", header="mean dE76 before pruning")
         print(f"{out}: {count} triangles, mean dE76 before pruning {np.mean(history[:20]):.3f} -> {np.mean(history[-20:]):.3f}")

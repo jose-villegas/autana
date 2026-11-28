@@ -1,7 +1,7 @@
 # Appearance Fit
 
-A fit remakes a baked mesh so it looks like the full-detail source from the
-camera's path. It is appearance-driven simplification<sup>[[1]](../../Citations.md#hasselgren-2021)</sup>:
+A fit remakes a baked mesh so it looks like the full-detail source from probe
+views across the scene. It is appearance-driven simplification<sup>[[1]](../../Citations.md#hasselgren-2021)</sup>:
 it starts from the renderer's bake at its budget and moves welded positions and
 colours against reference renders, keeping the triangles. The budget and the
 frame cost hold.
@@ -9,9 +9,9 @@ frame cost hold.
 Use it for a mesh seen from known views when the simplifier's colours or
 silhouettes visibly drift from the source. It needs a CUDA GPU and minutes per
 mesh, and costs nothing at run time. A renderer asks for one with a `fit` table
-([Scene-Files.md](../scene/Scene-Files.md#fitprune)); [`fitted_variant.py` remakes the mesh](../../../launcher/tools/r3d/README.md#appearance-fit)
-in its GPU environment. A `fit` table records the budget, the training,
-held-out and coverage poses, the optimiser settings and the output hashes.
+([Scene-Files.md](../scene/Scene-Files.md#fit)); [`fitted_variant.py` remakes the mesh](../../../launcher/tools/r3d/README.md#appearance-fit)
+in its GPU environment. The variant sets the triangle budget. The `fit` table
+sets reference rendering, path scoring and optimisation.
 Measured results are in
 [Bake-Quality.md](Bake-Quality.md#appearance-fit).
 
@@ -21,8 +21,6 @@ Measured results are in
 
 | Key | Symbol | What it does |
 |---|---|---|
-| `fit.prune.budget` | | triangles the fitted mesh keeps after pruning, at most the variant's `triangles`; with a variant `ceiling`, the least the rest keeps: it is pruned to the ceiling less the carved shapes ([variants](Mesh-Import.md#variants-triangles)) |
-| `fit.prune.coverage_every_ms` | | prune coverage spacing for path fits, at widened `size`. Refused for probe fits. |
 | `fit.poses.size` | | camera-path pose resolution. Probe faces use `geometry.probes.face`. |
 | `fit.poses.samples` | | reference rays per pixel side |
 | `fit.poses.denoise` | | Open Image Denoise on each reference render |
@@ -47,20 +45,17 @@ with baked colours as appearance attributes<sup>[[13]](../../Citations.md#hoppe-
 
 ```mermaid
 flowchart LR
-    V[visibility<br/>on the source] --> S[simplify to more<br/>than the budget]
-    S --> R[refine a coarse fit<br/>optional]
-    R --> F[fit: ΔE, Laplacian,<br/>normals, cost]
-    F --> P[prune the fitted mesh<br/>to the budget]
-    P --> W[write_lit_mesh]
+    V["Select source geometry"] --> S["Simplify to the<br/>variant budget"]
+    S --> F["Fit to training probes"]
+    T["Training probe references"] --> F
+    F --> G["Check closure and<br/>copy coverage"]
+    H["Held-out probe references"] --> G
+    G --> W["Write fitted mesh"]
+    W --> M["Score held-out path views"]
 ```
 
-Each pose of a dense set counts the pixels $`a_t`$ each fitted triangle
-shows; pruning removes zero-coverage triangles first, then the least-covered,
-to the budget. Coverage uses fitted positions and fitted per-face colours for
-flat meshes, so visibility is judged on the geometry that is drawn.
-
-A warm start splits the worst fitted triangles along their longest edge, grows
-the mesh to a larger budget, and fits it again.
+Training probe views count the pixels each fitted triangle shows. The fit
+keeps the start's triangle count, including triangles the probes miss.
 
 ## Alpha and cards
 
@@ -78,23 +73,23 @@ The importer's `alpha_mask` triangle drop applies to its drawn geometry.
 
 ## Poses
 
-`size = [width, height]` is two positive integers. Coverage widens this view to
-cover both panel orientations. Of the samples `train_every_ms` takes from the
-camera path, those at multiples of `held_out_every_ms` (time 0 aside) are held
-out of training and used only for scoring.
+`size = [width, height]` sets the reference resolution for path scoring.
+From the poses sampled every `train_every_ms`, scoring uses the samples at
+nonzero multiples of `held_out_every_ms`.
 
 ## Probes and closure
 
-With [`geometry.probes`](Mesh-Import.md#probes), probe faces supply all
-training and prune coverage. An independent set of probe faces supplies
+Fits require [`geometry.probes`](Mesh-Import.md#probes). The training probe
+faces also supply pruning coverage. An independent set of probe faces supplies
 the closure and copy-coverage gates.
 
-A probe fit has no `fit.prune.budget`: it keeps every start triangle, and its variant's `triangles` is the budget.
+The fit keeps every start triangle. The variant's `triangles` sets the budget.
 The import spends it through simplify with quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
 and appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
 
-When the scene camera has a path, its held-out views are rendered for a
-separate dE76 score only. Packed probe-fit inputs contain the probe references.
+The camera path supplies a separate dE76 score. Its held-out views are
+traced on demand in a cache keyed by their poses and render recipe. The
+locked reference archive holds the training and closure probe faces.
 
 It keeps every triangle: one no coverage view shows may still face a camera they miss.
 A border point within the seam tolerance that the hold rule refuses stays at its start.
@@ -183,9 +178,7 @@ device and reference do.
 
 The fitted colours are a bake in their own right, so the fitted mesh enters the
 import at its writer and is not lit again. A fit is judged on held-out poses by
-the same scores and sheets as any other bake. One mesh can fit the whole path,
-or meshes can fit path segments and swap as the camera moves; segment fits see
-fewer training poses.
+the same scores and sheets as any other bake.
 
 ### Surface
 
@@ -285,7 +278,7 @@ and a learning rate decaying geometrically. It changes the rest:
 | Position step | plain Adam on positions<sup>[[3]](../../Citations.md#kingma-2015)</sup> | Adam on an offset scaled per vertex by its capped local start scale, so small parts step in proportion to their size, within `MOVE_REACH` of its shortest start edge from the start |
 | Laplacian weight | decays during the fit | constant $`\lambda`$; each vertex's drift uses its own mean start edge length, capped at the start's mean edge length |
 | Further terms | none | a point-to-plane band, of half-width `surface_margin`, from the fit to the source surface and a small tangential pull, both in the mean of that capped scale over each sample's triangle; $`\mathcal{E}_n`$ against reference normals; $`\mathcal{E}_c`$, predicted frame time<sup>[[6]](../../Citations.md#lawson-1974)</sup> |
-| Triangle budget | set by the start | the fitted mesh's, pruned to `budget` by coverage after fitting; a refined fitted mesh can be the start |
+| Triangle budget | set by the start | set by the variant's `triangles` |
 
 A global unit gives small parts a fraction of the hold, so the image term
 stretches them; local edge scales keep the hold even<sup>[[78]](../../Citations.md#desbrun-1999)</sup>.

@@ -261,6 +261,34 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
     return folder
 
 
+def held_out_set(job, scene, cache, stages=None):
+    """Trace the camera path's held-out rows in their scoring cache."""
+    from process_tree import progressed
+    from r3d.mesh_source import camera_path_poses
+    from r3d.reference_render import render_sets
+    from r3d.reference_set import HELD_OUT, held_out_rows, poses_text, reference_inputs
+
+    if stages is None:
+        stages = keys.stage_keys(job, scene, {stage: keys.tool_digest(stage) for stage in keys.STAGES})
+    key = stages.get("held_out")
+    if key is None:
+        raise keys.SettingsError(stages.get("held_out_reason", "held-out scoring requires a scene camera path"))
+    folder = reference_folder(cache, key)
+    inputs = reference_inputs(job, scene)
+    fit = job.renderer.fit
+    store = PoseStore(cache, stages["reference_pose"])
+
+    def render(partial):
+        width, height, lens, near, rows = camera_path_poses(scene, fit, fit.train_every_ms, either_way_up=False)
+        poses, reference = (partial / name for name in HELD_OUT)
+        poses.write_text(poses_text(width, height, lens, near, held_out_rows(fit, rows)))
+        render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
+
+    keyed_folder(folder, render)
+    read_references(folder)
+    return folder
+
+
 def input_file(bake, cache, lock, dependency=None):
     """The input whose bytes `bake`'s key names (its start, or its reference set when `dependency` is "reference"),
     from the lock or, when this run made it, this cache."""

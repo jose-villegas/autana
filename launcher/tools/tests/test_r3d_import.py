@@ -50,13 +50,12 @@ BAKE = '[bake]\nray_offset = 0.5\ncolour_merge_step = 6\n'
 HEAD = TONEMAP + AMBIENT + BAKE
 PLAIN_VARIANT = '[[variants]]\nname = "mesh"\n'
 VARIANT_OUTPUT = '[output]\n'
-FLAT_FIT = ('fit = { budget = 8, train_every_ms = 1000, held_out_every_ms = 5000, coverage_every_ms = 100, steps = 20, '
-            'batch = 4, laplacian = 10.0, normal_weight = 1.0 }\n')
-FIT = ('[objects.mesh_renderer.fit.prune]\nbudget = 8\ncoverage_every_ms = 100\n'
-       '[objects.mesh_renderer.fit.poses]\nsize = [184, 224]\nsamples = 2\ndenoise = false\ntrain_every_ms = 1000\n'
+FLAT_FIT = 'fit = { budget = 8 }\n'
+FIT = ('[objects.mesh_renderer.fit.poses]\nsize = [184, 224]\nsamples = 2\ndenoise = false\ntrain_every_ms = 1000\n'
        'held_out_every_ms = 5000\n'
-       '[objects.mesh_renderer.fit.optimise]\nsteps = 20\nbatch = 4\nlaplacian = 10.0\nnormal_weight = 1.0\nsurface_weight = 10.0\nsurface_margin = 0.25\n'
-       '')
+       '[objects.mesh_renderer.fit.optimise]\nsteps = 20\nbatch = 4\nlaplacian = 10.0\nnormal_weight = 1.0\nsurface_weight = 10.0\nsurface_margin = 0.25\n')
+FIT_PRUNE = '[objects.mesh_renderer.fit.prune]\n'
+PROBES = 'probes = {}\n'
 INDIRECT = 'indirect = { bounces = 2, rays = 8 }\n'
 THIN = '[geometry]\nthin = { material = "m", keep = 0.5 }\n'
 REGION = 'visibility = { source = "camera_region", rounds = 2 }\n'
@@ -122,9 +121,10 @@ def fit_key(job, scene):
     from bake import bake
 
     tools = {stage: stage for stage in bake.STAGES}
-    keys = bake.stage_keys(job, scene, tools)
+    keys = bake.stage_keys(job, scene, tools, score_path=False)
     reference = hashlib.sha256(keys["reference"].encode()).hexdigest()
-    return bake.stage_keys(job, scene, tools, {keys["start"]: "5" * 64, keys["reference"]: reference})["fit"]
+    return bake.stage_keys(job, scene, tools, {keys["start"]: "5" * 64, keys["reference"]: reference},
+                           score_path=False)["fit"]
 
 
 class ImportTests(unittest.TestCase):
@@ -397,12 +397,12 @@ class SceneTests(unittest.TestCase):
         self.lit_rejects("margin cannot be negative", PATH.replace("margin = 2", "margin = -1"))
 
     def test_probe_fit_refuses_camera_path_settings(self):
-        probed = dict(body=SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT, output=VARIANT_OUTPUT)
+        probed = dict(body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT)
         variant = 'variant = "mesh"\n'
-        fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100\n', '')
-        reason = "read by nothing: a probe fit takes no camera path"
-        self.lit_rejects(reason, variant + PATH + fit, objects=camera(path=True, region=False), **probed)
-        self.lit_rejects(reason, variant + REGION + FIT, objects=camera(path=True), **probed)
+        self.lit_rejects("a fit takes no camera path", variant + PATH + FIT,
+                         objects=camera(path=True, region=False), **probed)
+        self.lit_rejects("fit.prune.coverage_every_ms", variant + REGION + FIT + FIT_PRUNE + "coverage_every_ms = 100\n",
+                         objects=camera(path=True), **probed)
 
     def test_path_visibility_size_names_the_key_for_invalid_pixels(self):
         for size in ("[0, 6]", "[8, -1]", "[true, 6]", "[8.0, 6]", "[8]", '"8,6"'):
@@ -440,28 +440,22 @@ class SceneTests(unittest.TestCase):
                 + sun_object() + camera(), HEAD))
         self.assertEqual([item.renderer.visibility is not None for item in scene.renderers], [True, False])
 
-    def test_a_fit_needs_a_camera_path_even_with_region_visibility(self):
-        for objects in (camera(), camera(region=False), ""):
-            with self.subTest(objects=objects):
-                self.lit_rejects(r"mesh.*fit.*camera path", 'variant = "mesh"\n' + REGION + FIT, head=HEAD,
-                                 body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT, objects=objects)
+    def test_a_fit_needs_geometry_probes_even_with_a_camera_path(self):
+        extra = 'variant = "mesh"\n' + REGION + FIT
+        self.lit_rejects(r"fit requires .*geometry.probes; camera path views are for scoring only", extra,
+                         head=HEAD, body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True))
 
     def test_probe_fit_uses_only_the_variant_budget(self):
-        options = dict(body=SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT, head=HEAD,
-                       output=VARIANT_OUTPUT, objects=camera(path=True, region=False))
-        extra = 'variant = "mesh"\n' + FIT.replace("coverage_every_ms = 100\n", "")
-        with self.subTest(budget="explicit"):
-            self.lit_rejects(r"fit.prune.budget.*geometry.probes", extra.replace("budget = 8", "budget = 10"), **options)
-        with self.subTest(budget="absent"):
-            scene = load_scene(self.lit(extra.replace("budget = 8\n", ""), **options))
-            self.assertIsNone(scene.renderers[0].renderer.fit.budget)
-        with self.subTest(prune="no table"):
-            without_table = extra.replace("budget = 8\n", "").replace("[objects.mesh_renderer.fit.prune]\n", "")
-            self.assertIsNone(load_scene(self.lit(without_table, **options)).renderers[0].renderer.fit.budget)
-            self.lit_rejects(r"fit.prune is required", without_table, **{**options, "body": SIMPLIFY + VARIANT})
+        options = dict(body=SIMPLIFY + PROBES + VARIANT, head=HEAD, output=VARIANT_OUTPUT,
+                       objects=camera(region=False))
+        extra = 'variant = "mesh"\n' + FIT
+        self.assertIsNone(load_scene(self.lit(extra, **options)).renderers[0].renderer.fit.budget)
+        extra += FIT_PRUNE
+        self.assertIsNone(load_scene(self.lit(extra, **options)).renderers[0].renderer.fit.budget)
+        self.lit_rejects(r"fit.prune.budget.*geometry.probes", extra + "budget = 8\n", **options)
 
     def test_a_fit_recipe_needs_its_reference_samples_and_denoise_and_the_bake_table_refuses_them(self):
-        options = dict(body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True, region=False),
+        options = dict(body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True, region=False),
                        head=HEAD)
         fitted = 'variant = "mesh"\n' + FIT
         fit = load_scene(self.lit(fitted, **options)).renderers[0].renderer.fit
@@ -477,27 +471,25 @@ class SceneTests(unittest.TestCase):
 
     def test_a_fit_recipe_reads_and_needs_a_bake_and_room_to_prune(self):
         extra = 'variant = "mesh"\n' + FIT
-        scene = load_scene(self.lit(extra, head=HEAD, body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT,
+        scene = load_scene(self.lit(extra, head=HEAD, body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT,
                                          objects=camera(path=True, region=False)))
-        self.lit_rejects(r"fit.prune.budget.*required", extra.replace("budget = 8\n", ""), head=HEAD,
-                         body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True, region=False))
         fit = scene.renderers[0].renderer.fit
-        self.assertEqual((fit.budget, fit.normal_weight), (8, 1.0))
+        self.assertEqual((fit.budget, fit.normal_weight), (None, 1.0))
         self.assertEqual(fit.size, (184, 224))
-        options = {"body": SIMPLIFY + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
+        options = {"body": SIMPLIFY + PROBES + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
         self.lit_rejects(r"fit.poses.size", extra.replace("size = [184, 224]\n", ""), **options)
         for size in ("[0, 224]", "[184, -1]", "[true, 224]", "[184.0, 224]", "[184]", '"184,224"'):
             with self.subTest(size=size):
                 self.lit_rejects(r"fit.poses.size", extra.replace("[184, 224]", size), **options)
         self.lit_rejects("fit.hashes is gone", extra + "[objects.mesh_renderer.fit.hashes]\nsha256 = \"ab\"\n",
-                         head=HEAD, body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT)
-        options = {"body": SIMPLIFY + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
-        self.lit_rejects("cannot exceed", extra.replace("budget = 8", "budget = 11"), **options)
+                         head=HEAD, body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT)
+        options = {"body": SIMPLIFY + PROBES + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
+        self.lit_rejects("cannot exceed", extra + FIT_PRUNE + "budget = 11\n", **options)
         self.lit_rejects("fit", extra.replace("steps = 20\n", ""), **options)
-        self.lit_rejects("fit.prune.typo", extra.replace("budget = 8", "budget = 8\ntypo = 1"), **options)
+        self.lit_rejects("fit.prune.typo", extra + FIT_PRUNE + "typo = 1\n", **options)
         self.lit_rejects(r"fit\.budget moved to .*fit\.prune\.budget", 'variant = "mesh"\n' + FLAT_FIT, **options)
         with tempfile.TemporaryDirectory() as directory:
-            write_import(directory, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
+            write_import(directory, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
             with self.assertRaisesRegex(SettingsError, "bake = true is required"):
                 load_scene(write_scene(directory, renderer(extra=extra)))
 
@@ -635,15 +627,15 @@ class SceneTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 write_camera_clip(root, reach=reach)
-                write_import(root, output=VARIANT_OUTPUT, body=simplify + VARIANT)
-                scene = load_scene(write_scene(root, renderer(extra="bake = true\n" + PATH + fit) + sun_object() + fly, head))
+                write_import(root, output=VARIANT_OUTPUT, body=simplify + PROBES + VARIANT)
+                scene = load_scene(write_scene(root, renderer(extra="bake = true\n" + fit) + sun_object() + fly, head))
                 job = scene.renderers[0]
                 return fit_key(job, scene)
 
         first = digest()
         self.assertNotEqual(digest(fit=extra.replace("steps = 20", "steps = 21")), first)
         self.assertNotEqual(digest(head=HEAD.replace("ray_offset = 0.5", "ray_offset = 0.6")), first)
-        self.assertNotEqual(digest(reach=2.0), first, "the camera clip's keys are the recipe")
+        self.assertEqual(digest(reach=2.0), first)
         self.assertNotEqual(digest(simplify=SIMPLIFY.replace("dense_edge = 1.0", "dense_edge = 2.0")), first)
         self.assertNotEqual(digest(head=HEAD.replace("intensity = 0.1", "intensity = 0.2")), first, "the scene's lights are the recipe")
         self.assertNotEqual(digest(head=HEAD.replace("tonemap_white = 0.3", "tonemap_white = 0.4")), first)
@@ -655,10 +647,10 @@ class SceneTests(unittest.TestCase):
             out = "indirect = false\n" if opted_out else ""
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
-                write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
+                write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
                 head = HEAD + INDIRECT.replace("bounces = 2", f"bounces = {bounces}")
                 scene = load_scene(write_scene(
-                    root, renderer(extra='variant = "mesh"\nbake = true\n' + out + PATH + FIT) + sun_object()
+                    root, renderer(extra='variant = "mesh"\nbake = true\n' + out + FIT) + sun_object()
                     + camera(path=True, region=False), head))
                 job = scene.renderers[0]
                 return fit_key(job, scene)
@@ -844,7 +836,7 @@ class AuthoredImportTests(unittest.TestCase):
                    + camera(path=True, region=False))
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
+            write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
             path = write_scene(root, objects, HEAD, name="hall.scene.toml")
             with contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(mesh_import.main([str(path)]), 0)
@@ -913,8 +905,8 @@ class DigestTests(unittest.TestCase):
         fit = FIT
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            write_import(root, output='[output]\n', body=SIMPLIFY + VARIANT)
-            objects = renderer(extra='variant = "mesh"\nbake = true\nvisibility = { source = "camera_path", every_ms = 10, size = [8, 6] }\n' + fit)
+            write_import(root, output='[output]\n', body=SIMPLIFY + PROBES + VARIANT)
+            objects = renderer(extra='variant = "mesh"\nbake = true\n' + fit)
             first = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False),
                                            TONEMAP + AMBIENT + BAKE))
             alternate = (TONEMAP + AMBIENT + '[bake]\ncolour_merge_step = 6\nray_offset = 0.5\n')
@@ -1135,8 +1127,8 @@ class LocalSourceTests(unittest.TestCase):
             (asset / "m.mtl").write_text("newmtl m\nmap_Kd texture.weird\n")
             (asset / "texture.weird").write_bytes(b"texture")
             source = '[source]\npath = "asset/m.obj"\ncredit = "c"\n'
-            write_import(root, source=source, output='[output]\n', body=SIMPLIFY + VARIANT)
-            objects = renderer(extra='variant = "mesh"\nbake = true\n' + PATH + FIT)
+            write_import(root, source=source, output='[output]\n', body=SIMPLIFY + PROBES + VARIANT)
+            objects = renderer(extra='variant = "mesh"\nbake = true\n' + FIT)
             scene_path = write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD)
             scene = load_scene(scene_path)
             job = scene.renderers[0]
@@ -1147,22 +1139,6 @@ class LocalSourceTests(unittest.TestCase):
                 after = fit_key(job, scene), reference_digest(job, scene)
                 self.assertTrue(all(a != b for a, b in zip(before, after)), name)
 
-    def test_reference_key_reads_fit_size_and_not_path_visibility_size(self):
-        from r3d.fitted_variant import reference_digest
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
-            objects = renderer(extra='variant = "mesh"\nbake = true\n' + PATH + FIT)
-            scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
-            job = scene.renderers[0]
-            self.assertNotEqual(job.renderer.fit.size, job.renderer.visibility.size)
-            first = reference_digest(job, scene)
-            job.renderer.visibility.size = (16, 12)
-            self.assertEqual(reference_digest(job, scene), first)
-            job.renderer.fit.size = (92, 112)
-            self.assertNotEqual(reference_digest(job, scene), first)
-
     def test_reference_settings_key_the_reference_set_and_each_pose_and_leave_the_start_alone(self):
         from bake import bake
         from r3d.fitted_variant import reference_digest
@@ -1170,8 +1146,8 @@ class LocalSourceTests(unittest.TestCase):
         def keys(fit):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
-                write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
-                objects = renderer(extra='variant = "mesh"\nbake = true\n' + PATH + fit)
+                write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
+                objects = renderer(extra='variant = "mesh"\nbake = true\n' + fit)
                 scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
                 job = scene.renderers[0]
                 stages = bake.stage_keys(job, scene, {stage: stage for stage in bake.STAGES})
@@ -1193,39 +1169,19 @@ class LocalSourceTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + shaping + VARIANT)
-                fit = FIT.replace('budget = 8\n', '').replace('coverage_every_ms = 100\n', '') if shaping else FIT
+                fit = FIT
                 objects = renderer(extra='variant = "mesh"\nbake = true\n' + fit)
                 scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
                 job = scene.renderers[0]
                 start = bake.stage_keys(job, scene, {stage: stage for stage in bake.STAGES})["start"]
                 return start, reference_digest(job, scene), fit_key(job, scene), job
 
-        start, reference, fit, job = keys("")
-        self.assertEqual(bake.fit_recipe(job.renderer.fit), dict(vars(job.renderer.fit)))
-        probed = keys("probes = { spacing = 2.0 }\n")
-        self.assertEqual(probed[0], start, "probes moved the start's key")
-        self.assertNotEqual(probed[1], reference, "probes left the reference key alone")
-        self.assertNotEqual(probed[2], fit)
-        self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], probed[1], "the spacing is not in the key")
-
-    def test_the_camera_clip_s_keys_and_nothing_else_of_its_file_stamp_recipe_and_reference(self):
-        from r3d.fitted_variant import reference_digest
-
-        def digests(**clip):
-            with tempfile.TemporaryDirectory() as directory:
-                root = pathlib.Path(directory)
-                write_camera_clip(root, **clip)
-                write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
-                scene_path = write_scene(root, renderer(extra='variant = "mesh"\nbake = true\n' + PATH + FIT)
-                                         + sun_object() + camera(path=True, region=False), HEAD)
-                scene = load_scene(scene_path)
-                job = scene.renderers[0]
-                return fit_key(job, scene), reference_digest(job, scene)
-
-        first = digests()
-        for changed in (digests(reach=2.0), digests(degrees=30.0)):
-            self.assertTrue(all(a != b for a, b in zip(first, changed)), "a key of the clip changed")
-        self.assertEqual(digests(props=("unused",)), first, "the .glb changed but not the clip it bakes to")
+        start, reference, fit, _ = keys("probes = {}\n")
+        changed = keys("probes = { spacing = 2.0 }\n")
+        self.assertEqual(changed[0], start)
+        self.assertNotEqual(changed[1], reference)
+        self.assertNotEqual(changed[2], fit)
+        self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], changed[1])
 
     def test_doc_stamp_covers_source_directory(self):
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))

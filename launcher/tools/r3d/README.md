@@ -31,7 +31,7 @@ mesh. Nothing here runs on the board.
 | [triangle_sizes.c](triangle_sizes.c) | A baked mesh's drawn triangles by the pixel centres they cover from a view, the rasterized ones by bounding box and shading mode, host-tested by `suite_r3d_triangle_sizes.c`. |
 | [triangle_sizes_main.c](triangle_sizes_main.c), [report_triangle_sizes.sh](report_triangle_sizes.sh) | The tool over a mesh and a poses file; see [Triangle sizes](#triangle-sizes). |
 | [bake_fidelity.py](bake_fidelity.py) | Re-lights a flat mesh's geometry with chosen sample count, placement and sky rays into a scratch directory, renders it on the host and scores it against the reference; see [shading: flat](../../../docs/render/scene/Scene-Files.md#shading-flat). |
-| [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to reference renders along a camera path with a differentiable rasterizer, its triangles unchanged; see [Appearance fit](#appearance-fit). |
+| [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to probe references with a differentiable rasterizer, its triangles unchanged; see [Appearance fit](#appearance-fit). |
 | [objects/](objects/objects_report.py) | Rigid instances, triangles saved and residuals: `objects_report.py SCENE.scene.toml --object NAME --out DIR`. |
 | [lod/](lod/lod_replay.py) | Cluster levels of a fitted mesh, picked along its camera path at fixed tolerances and budgets: `lod_replay.py SCENE.scene.toml --object NAME --out DIR`; see [Levels of detail](../../../docs/render/frame/Levels-of-Detail.md). |
 | [poses.py](poses.py) | Reads the camera poses file `tools/anim/track_host.py` writes, samples a scene camera's path through it from the clip's `.anim.toml`, and casts a pose's pinhole rays. |
@@ -219,7 +219,7 @@ a comment listing the selectors, as shown in the sheet header.
 
 `appearance_simplify.py` takes a smooth mesh the simplifier baked at a
 triangle budget and moves its vertices and changes their colours until its
-renders match the reference along a camera path: appearance-driven
+renders match the probe references: appearance-driven
 simplification<sup>[[1]](../../../docs/Citations.md#hasselgren-2021)</sup>. The
 triangles stay as the simplifier left them, so the budget holds.
 [Appearance-Fit.md](../../../docs/render/offline/Appearance-Fit.md#against-the-paper) lists
@@ -294,7 +294,9 @@ the training poses:
 
 ```sh
 "$GPU_ENV/bin/python3" launcher/tools/r3d/appearance_simplify.py --scene SCENE.scene.toml --start NAME.bundle \
-    --poses train.txt --reference reference_train --coverage-poses coverage.txt --object NAME --surface-weight 10 --surface-margin 0.25 --out fitted
+    --poses probes.txt --reference reference_probes --coverage-poses probes.txt \
+    --held-out-poses probes_held_out.txt --held-out-reference reference_probes_held_out \
+    --closure --object NAME --surface-weight 10 --surface-margin 0.25 --out fitted
 ```
 
 To score a fitted mesh, pack it in place of the tracked one, as
@@ -319,23 +321,19 @@ $PY tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work scratch prep
 
 `NAME` is the fitted scene object, or its variant when only one object fits that variant.
 
-`prepare` bakes the start (the import's geometry steps at the variant's
-`triangles`, lit by the scene's bake, flat when the renderer's shading is),
-samples the camera's path every
-`fit.poses.train_every_ms`, holds out the multiples of
-`fit.poses.held_out_every_ms`, samples it again every
-`fit.prune.coverage_every_ms` for pruning, and renders the training references
-with their normals in portrait and landscape so the fit holds the panel either
-way up at `fit.poses.size`. `fit` fits with
-`fit.optimise.steps`, `fit.optimise.batch`, `fit.optimise.laplacian`,
-`fit.optimise.normal_weight`, `fit.optimise.surface_weight` and
-`fit.optimise.surface_margin`.
+`prepare` bakes the start at the variant's `triangles` and traces the
+training and closure faces from the import's required `geometry.probes`.
+`fit` fits to those references using the renderer's `fit.optimise` settings.
+
+When the scene camera has a path, scores use its held-out samples. The
+scoring tools trace them on demand into a separate keyed cache folder.
+The locked reference archive contains the probe faces and their references.
 
 The fit holds borders that start near another part on that part
 (`SEAM_MARGIN` in `appearance_simplify.py`).
 
-`fit` prunes the fitted geometry to `fit.prune.budget`
-and writes the renderer's mesh into the work folder. The fit uses deterministic
+`fit` keeps the start's triangles and writes the renderer's mesh to the
+work folder. The fit uses deterministic
 reductions and seeded sampling; the lock pins the bytes a fit made.
 
 The surface term anchors fitted triangles to the alpha-masked source, with a
@@ -389,24 +387,19 @@ repository); what changed is where the files go: that page copies them into Wind
 change, while here they stay in a user folder that `DRJIT_LIBOPTIX_PATH` (read by Dr.Jit's core library, drjit-core)
 points at.
 
-### Budget sweep
+### Cost sweep
 
-`fitted_variant.py sweep` remakes and scores a fitted recipe at several
-triangle budgets and cost weights, one GPU fit at a time:
+`fitted_variant.py sweep` fits at the variant's triangle budget and scores
+each cost weight against the camera path's held-out views.
 
 ```sh
 "$GPU_ENV/bin/python3" launcher/tools/r3d/fitted_variant.py sweep SCENE.scene.toml --variant NAME \
-    --budgets 4000,6000,8672 --cost-weights 0,0.1 --out scratch/sweep
+    --cost-weights 0,0.1 --out scratch/sweep
 ```
 
-The sweep prepares one shared start and reference set for the scene, variant
-lighting and poses, then each point fits the recipe with only its budget and
-cost weight changed, scores the held-out references, and predicts the
-held-out path's board-render frame time with
-`board_cost_weights.txt`. `--board-ms` accepts optional board readings in
-budget then cost-weight order. `--smoke` uses a few fit steps per point.
-Finished point records let a later invocation resume without rerunning them.
-The output directory contains `sweep.csv` and `pareto.png`.
+The sweep predicts frame time with `board_cost_weights.txt`. Optional
+`--board-ms` readings follow cost-weight order. `--smoke` uses a few fit
+steps per point. The output directory contains `sweep.csv` and `pareto.png`.
 
 The front joins points for which no other point is no slower and no less
 accurate. Its knee is the front point with the greatest perpendicular distance

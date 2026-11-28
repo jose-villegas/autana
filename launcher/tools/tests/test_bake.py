@@ -33,13 +33,13 @@ from bake import bake, produce  # noqa: E402
 import http_get  # noqa: E402
 from r3d import build_pack  # noqa: E402
 from r3d.import_settings import load_scene  # noqa: E402
-from test_r3d_import import (FIT, HEAD, PATH, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object,  # noqa: E402
+from test_r3d_import import (FIT, HEAD, PROBES, REGION, SEAL_VIEWS, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object,  # noqa: E402
                              write_import, write_scene)
 from anim_probe import build_sampler_once  # noqa: E402
 
 
 def setUpModule():
-    # Every fit and reference key samples its camera clip.
+    # Reuse the sampler for sealed starts and held-out scores.
     build_sampler_once()
 
 
@@ -640,15 +640,10 @@ class StageTests(unittest.TestCase):
             scene = load_scene(write_fitted_tree(pathlib.Path(directory)))
             inputs = reference_inputs(scene.renderers[0], scene)
             fields = {field.name for field in dataclasses.fields(ReferenceInputs)}
-            poses = bake.Poses({})
-            unprobed = bake.reference_recipe(inputs, TOOL_KEYS, poses)
-            self.assertEqual(set(unprobed) - {"sources"}, fields - {"probes"},
-                             "an import without probes changed the key")
-            inputs = dataclasses.replace(inputs, probes=types.SimpleNamespace(spacing=None, face=8))
-            recipe = bake.reference_recipe(inputs, TOOL_KEYS, poses)
-            self.assertEqual(set(recipe) - {"sources"}, fields - {"size", "poses"})
+            recipe = bake.reference_recipe(inputs, TOOL_KEYS)
+            self.assertEqual(set(recipe) - {"sources"}, fields)
             brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
-            self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS, poses)))
+            self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS)))
 
     def test_a_fit_brings_its_start_as_a_mesh_bake_no_pack_holds(self):
         found = bake.bakes([build_pack.DEFAULT_SEARCH])
@@ -662,15 +657,15 @@ class StageTests(unittest.TestCase):
                              fit.output.removesuffix(bake.FIT_MARKER + fit.suffix) + bake.START_MARKER + fit.suffix)
 
 
-def write_fitted_tree(root, names=("fit",), visibility=PATH):
+def write_fitted_tree(root, names=("fit",), visibility=REGION + SEAL_VIEWS):
     """A scene placing one fitted renderer per name, all of one import, so they share a start. Their recipes
     differ in their steps, so each fit is a bake of its own."""
-    write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
+    write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
     objects = "".join(
         renderer(name=name, extra='variant = "mesh"\nbake = true\n' + visibility
                  + FIT.replace(f"steps = {FIT_STEPS}", f"steps = {FIT_STEPS + index}"))
         for index, name in enumerate(names))
-    return write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD)
+    return write_scene(root, objects + sun_object() + camera(path=True), HEAD)
 
 
 def row_of(item, sha256, **fields):
@@ -792,7 +787,7 @@ class FittedBakeTests(FittedBakeCase):
         source.mkdir()
         expected = write_reference_tree(source)
         reference = self.root / self.reference.output
-        reference.write_bytes(reference_set.pack_references(source, reference_set.fit_sets(True, False)))
+        reference.write_bytes(reference_set.pack_references(source, reference_set.fit_sets()))
         start = self.root / self.start.output
         start.write_bytes(b"locked start bundle")
         lock = {item.key: produce.record(item, path, self.cache)
@@ -959,29 +954,6 @@ class FittedBakeTests(FittedBakeCase):
         self.assertIsNotNone(self.fit(LOCKED_SHA256).key)
         self.assertNotEqual(self.fit(LOCKED_SHA256).key, self.fit(MADE_SHA256).key)
 
-    def reference_key(self, change):
-        scene = load_scene(self.scene_path)
-        job = copy.deepcopy(scene.renderers[0])
-        change(job)
-        return bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())["reference"]
-
-    def test_each_pose_spacing_field_changes_the_reference_key(self):
-        unchanged = self.reference_key(lambda job: None)
-        for field in ("train_every_ms", "held_out_every_ms", "coverage_every_ms"):
-            with self.subTest(field=field):
-                def step(job):
-                    setattr(job.renderer.fit, field, getattr(job.renderer.fit, field) + 1)
-
-                self.assertNotEqual(self.reference_key(step), unchanged)
-
-    def test_the_fit_pose_size_changes_the_reference_key(self):
-        def widen(job):
-            width, height = job.renderer.fit.size
-            job.renderer.fit.size = (width + 1, height)
-
-        self.assertNotEqual(self.reference_key(widen), self.reference_key(lambda job: None))
-
-
 class PosesTests(FittedBakeCase):
     def setUp(self):
         super().setUp()
@@ -1053,61 +1025,44 @@ class PosesTests(FittedBakeCase):
                          sorted(row["poses"] for row in after_rows.used.values()))
         self.assertEqual(before, after)
 
-    def test_real_pose_and_spacing_changes_rekey_consumers(self):
+    def test_real_pose_changes_rekey_sealed_start(self):
         from anim_probe import write_camera_clip
 
-        rows = bake.Poses({})
-        before = self.keys(rows)
+        before = self.keys()
         write_camera_clip(self.root, reach=2.0)
-        moved = bake.Poses({})
-        after = self.keys(moved)
-        self.assertNotEqual({row["poses"] for row in rows.used.values()}, {row["poses"] for row in moved.used.values()})
-        for stage in ("start", "reference"):
-            self.assertNotEqual(before[stage], after[stage])
-        self.assertEqual(before["fit"], after["fit"], "the locked input bytes stay the same")
-        self.job.renderer.visibility.every_ms += 1
-        spaced = self.keys()
-        self.assertNotEqual(after["start"], spaced["start"])
-        self.job.renderer.fit.train_every_ms += 1
-        trained = self.keys()
-        self.assertNotEqual(spaced["reference"], trained["reference"])
-        self.assertNotEqual(spaced["fit"], trained["fit"])
+        after = self.keys()
+        self.assertNotEqual(before["start"], after["start"])
+        self.assertEqual(before["reference"], after["reference"])
 
-    def test_probe_bake_keys_read_only_the_held_out_path_rows(self):
-        from r3d.reference_set import reference_inputs
+    def test_bistro_path_changes_only_the_held_out_key(self):
+        from anim import tracks_asset
 
-        self.job.settings.simplify.seal_seams = False
-        self.job.settings.fit.probes = types.SimpleNamespace(spacing=None, face=8)
-        self.job.renderer.visibility = types.SimpleNamespace(source="camera_region", rounds=2)
-        fit = self.job.renderer.fit
-        fit.held_out_every_ms = 2 * fit.train_every_ms
-        camera = self.scene.camera.component
-        camera.region = self.scene.region = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
-        rows = [(0.0,) * 6, (1.0,) * 6, (2.0,) * 6]
+        scene = load_scene(TOOLS.parent / "demo/bistro/bistro.scene.toml")
+        job = next(job for job in scene.renderers if job.renderer.fit is not None)
+        camera = scene.camera.component
+        clip = tracks_asset.bake(camera.path.animation)
+        rows = [(float(index),) * 6 for index in range(6)]
 
         def sample(animation, node, every_ms, width, height, lens, near):
             return width, height, lens, near, rows[:]
 
-        tools = {**TOOL_KEYS, "poses": bake.tool_digest("poses")}
-        with mock.patch("r3d.poses.sample_camera_rows", side_effect=sample):
-            inputs = reference_inputs(self.job, self.scene)
-            recipe = bake.reference_recipe(inputs, tools, bake.Poses({}))
-            self.assertEqual(set(recipe["camera"]["poses"]), {"held_out"})
-            mesh = bake.mesh_recipe(self.job, self.scene, tools, bake.Poses({}))
-            before = self.keys()
-            rows[0] = (3.0,) * 6
-            self.assertEqual(self.keys(), before)
-            rows[2] = (4.0,) * 6
-            after = self.keys()
-            self.assertNotEqual(after["reference"], before["reference"])
-            for stage in ("start", "reference_pose", "fit"):
-                self.assertEqual(after[stage], before[stage], stage)
-            self.assertEqual(bake.mesh_recipe(self.job, self.scene, tools, bake.Poses({})), mesh)
-            camera.path = None
-            self.assertEqual(self.keys()["start"], before["start"])
+        with mock.patch("r3d.poses.sample_camera_rows", side_effect=sample), mock.patch.object(
+            tracks_asset, "bake", side_effect=[clip, clip + b"changed", clip + b"held out"]
+        ):
+            before = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
+            rows[0] = (10.0,) * 6
+            self.assertEqual(bake.stage_keys(job, scene, TOOL_KEYS, AnyStart()), before)
+            rows[5] = (11.0,) * 6
+            after = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
+
+        for stage in ("start", "reference", "reference_pose", "fit", "levels"):
+            self.assertIsNotNone(before[stage], stage)
+            self.assertEqual(after[stage], before[stage], stage)
+        self.assertNotEqual(after["held_out"], before["held_out"])
 
     def test_a_sealed_start_is_keyed_by_the_camera_and_by_its_seal_views_poses(self):
         self.job.renderer.visibility = None
+        self.job.renderer.seal_views = None
         self.job.settings.simplify.seal_seams = False
         unsealed = self.keys()
         self.scene.camera.component.near_z += 1.0
@@ -1147,11 +1102,11 @@ class PosesTests(FittedBakeCase):
         self.assertEqual(before, self.keys())
         path.animation = write_camera_clip(self.root, name="different", reach=2.0, props=("still",))
         moved = self.keys()
-        self.assertTrue(all(before[stage] != moved[stage] for stage in ("start", "reference")))
+        self.assertTrue(all(before[stage] != moved[stage] for stage in ("start",)))
         path.animation = write_camera_clip(self.root, name="node", reach=3.0, node="other")
         path.node = "other"
         still = self.keys()
-        self.assertTrue(all(moved[stage] != still[stage] for stage in ("start", "reference")))
+        self.assertTrue(all(moved[stage] != still[stage] for stage in ("start",)))
 
     def test_bad_clip_naming_fails_load(self):
         from anim import clip_name
@@ -1169,7 +1124,10 @@ class PosesTests(FittedBakeCase):
         with mock.patch.object(track_host, "program", side_effect=AssertionError("compiler unavailable")):
             self.assertEqual(before, self.keys(bake.Poses(rows.used)))
         with mock.patch.object(track_host, "program", side_effect=track_host.TrackHostError("no compiler")):
-            self.assertIsNone(self.keys(bake.Poses({}))["start"])
+            missing = self.keys(bake.Poses({}))
+            self.assertIsNone(missing["start"])
+            self.assertIsNone(missing["held_out"])
+            self.assertIsNotNone(missing["reference"])
 
     def test_check_resamples_and_rejects_forged_missing_and_unneeded_rows(self):
         rows = bake.Poses({})
@@ -1227,7 +1185,8 @@ class PosesTests(FittedBakeCase):
                     mock.patch.object(track_host, "program", side_effect=failure), \
                     mock.patch.object(bake, "read_lock_tables", return_value={"bake": lock, "poses": {}}):
                 missing = bake.bakes_in(packs, jobs)
-                self.assertTrue(all(item.key is None for item in missing if item.scene is not None))
+                self.assertTrue(all(item.key is None for item in missing
+                                    if item.scene is not None and item.kind != "reference"))
                 with self.assertRaises(bake.BakeUnlocked) as raised:
                     bake.fetch_all(missing, lock, self.cache, offline=True)
                 message = str(raised.exception)
@@ -1258,7 +1217,7 @@ class PosesTests(FittedBakeCase):
         from anim_probe import write_camera_clip
 
         self.job.renderer.fit = None
-        self.job.renderer.visibility.source = "camera_region"
+        self.job.renderer.seal_views = None
         before = self.keys()
         write_camera_clip(self.root, reach=2.0)
         self.assertEqual(before, self.keys())

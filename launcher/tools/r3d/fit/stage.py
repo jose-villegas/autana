@@ -2,14 +2,13 @@
 
 fitted_variant.py prepares the start and the references; this fits the start to them with the renderer's
 recipe (appearance_simplify.py) and writes the renderer's mesh. Everything the fit reads is a named input:
-the start's bytes and the reference set (training, held-out and pruning poses), both in the fit's bake key.
+the start's bytes and the training and closure probe references.
 """
 
 import pathlib
-from types import SimpleNamespace
 
 from r3d import mesh_bundle, mesh_asset, log
-from r3d.reference_set import HELD_OUT, fit_sets
+from r3d.reference_set import fit_sets
 from r3d.fit.copies import drawn_copies, hidden_materials
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
@@ -23,15 +22,12 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
     """Fit `start` (the variant's start in `inputs` when None) to the reference set in `inputs` (`work` when
     None) and write the renderer's mesh to `target`. A carved start bundle fits its rest with its copies drawn,
     and passes the copy-coverage gate over the held-out poses; its copies are written back unchanged. The
-    variant's ceiling caps the fitted bundle. A probe fit's start is its budget, so it prunes only what no view
-    shows; any other fit prunes its rest to the ceiling less the copy prototypes, or to the recipe's budget when
-    the variant has no ceiling; `budget` overrides both."""
+    variant's ceiling caps the fitted bundle. The start is its budget; pruning uses the training probe faces."""
     from r3d.appearance_simplify import main as fit_main
-    from r3d.objects.budget import bundle_count, ceiling_split, rest_target
-    from r3d.import_settings import SettingsError
+    from r3d.objects.budget import bundle_count
     from r3d.simplify import check_ceiling
 
-    if budget is not None and job.settings.fit.probes is not None:
+    if budget is not None:
         raise ValueError("sweep budget is refused with geometry.probes; the variant's triangles is the budget")
     renderer = job.renderer
     variant, recipe = renderer.variant, renderer.fit
@@ -43,19 +39,13 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
     rest = next(data for name, kind, data in bundle_entries if name == job.asset_name)
     shapes = [row["mesh"] for row in copies]
     ceiling = getattr(variant, "ceiling", None)
-    copied = bundle_count(bundle_entries, shapes)
-    if budget is None and job.settings.fit.probes is None:
-        budget = rest_target(ceiling_split(renderer), copied)
-    if budget is not None and budget < 1:
-        raise SettingsError(f"copies total {copied} leave the fitted rest no triangle under ceiling {ceiling}")
     start = pathlib.Path(work) / f"{job.asset_name}{mesh_bundle.SUFFIX}"
     start.write_bytes(mesh_bundle.encode([(job.asset_name, mesh_asset.TYPE, rest)], []))
     out = work / "fitted"
     steps = min(recipe.steps, 8) if smoke else recipe.steps
-    shaping = job.settings.fit
     command = ["--scene", str(scene_path), "--start", str(start),
                "--hidden-materials", *sorted(hidden_materials(bundle_entries, copies))]
-    sets = fit_sets(scene.camera.component.path is not None, shaping.probes is not None)
+    sets = fit_sets()
     for poses, reference in sets.training:
         command += ["--poses", str(inputs / poses), "--reference", str(inputs / reference)]
     for poses in sets.coverage:
@@ -63,13 +53,7 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
     # Every fit logs its held-out dE76; a probe fit also gates the surface it loses there.
     for poses, reference in sets.held_out:
         command += ["--held-out-poses", str(inputs / poses), "--held-out-reference", str(inputs / reference)]
-    if shaping.probes is not None:
-        command += ["--closure"]
-        poses, reference = (inputs / name for name in HELD_OUT)
-        if scene.camera.component.path is not None and poses.is_file() and reference.is_dir():
-            command += ["--score-held-out", str(poses), str(reference)]
-    if budget is not None:
-        command += ["--budget", str(budget)]
+    command += ["--closure"]
     command += ["--out", str(out),
                 "--steps", str(steps), "--batch", str(recipe.batch),
                 "--laplacian", str(recipe.laplacian), "--normal-weight", str(recipe.normal_weight),

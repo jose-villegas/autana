@@ -174,7 +174,7 @@ class FitCeilingTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         work = pathlib.Path(directory.name)
-        recipe = NS(budget=2, steps=1, batch=1, laplacian=0, normal_weight=0, surface_weight=0, surface_margin=0)
+        recipe = NS(budget=None, steps=1, batch=1, laplacian=0, normal_weight=0, surface_weight=0, surface_margin=0)
         blob, copies, geometry, job, scene = bundle_fixture(work, fit=recipe)
         job.renderer.variant = NS(name='start', triangles=2, ceiling=ceiling)
         (work / 'start.bundle').write_bytes(blob)
@@ -196,29 +196,21 @@ class FitCeilingTests(unittest.TestCase):
         return calls
 
     def test_fit_counts_each_prototype_once_despite_repeated_placements(self):
-        calls = self.run_fit(10)
-        self.assertEqual(calls[0][calls[0].index('--budget') + 1], '8')
+        calls = self.run_fit(3)
+        self.assertNotIn('--budget', calls[0])
 
     def test_prune_floor_must_not_exceed_variant_ceiling(self):
         from r3d.import_settings import load_fit
-        recipe = dict(prune=dict(budget=3, coverage_every_ms=1),
+        recipe = dict(prune=dict(budget=3),
                       poses=dict(size=[2, 2], samples=1, denoise=False, train_every_ms=1, held_out_every_ms=2),
                       optimise=dict(steps=1, batch=1, laplacian=1, normal_weight=0,
                                     surface_weight=10.0, surface_margin=0.25))
         with self.assertRaisesRegex(SettingsError, 'prune.budget.*ceiling'):
             load_fit(recipe, NS(triangles=4, ceiling=2), 'fit')
 
-    def test_rest_may_shrink_below_floor_after_copies_exhaust_their_rungs(self):
-        calls = self.run_fit(3)
-        self.assertEqual(calls[0][calls[0].index('--budget') + 1], '1')
-
-    def test_copies_that_leave_the_rest_no_triangle_fail_before_the_gpu_fit(self):
-        for ceiling, message in ((1, 'copies total 2 exceeds ceiling 1'),  # copies over the ceiling
-                                 (2, 'copies total 2 leave the fitted rest no triangle under ceiling 2')):  # at it
-            with patch('r3d.appearance_simplify.main') as gpu:
-                with self.assertRaisesRegex(SettingsError, message):
-                    self.run_fit(ceiling)
-                gpu.assert_not_called()
+    def test_retained_triangles_must_fit_the_ceiling(self):
+        with self.assertRaisesRegex(SettingsError, 'emitted triangles 3 exceeds ceiling 2'):
+            self.run_fit(2)
 
     def test_fitted_bundle_is_checked_against_the_ceiling(self):
         with self.assertRaisesRegex(SettingsError, 'ceiling'):

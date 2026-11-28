@@ -267,7 +267,7 @@ class MeshBundleTests(unittest.TestCase):
                 raw = pathlib.Path(args[args.index('--start') + 1])
                 self.assertEqual(raw.suffix, '.bundle')
                 self.assertEqual(args[args.index('--copies') + 1], str(start_path(work, fixture_job)))
-                self.assertEqual(args[args.index('--copy-poses') + 1], str(work / 'held_out.txt'))
+                self.assertEqual(args[args.index('--copy-poses') + 1], str(work / 'probes_held_out.txt'))
                 products, copied = mesh_bundle.decode(raw.read_bytes())
                 blob = bytearray(products[0][2])
                 blob[mesh_asset.read_mesh_header(blob).colors_at] ^= 1
@@ -316,11 +316,10 @@ def run_fit(directory, fit_main, lod=None, path=True, shaping=None):
 class FitCommandTests(unittest.TestCase):
     """The command line the fit stage hands the fit: which sets, in which order, and the closure views."""
 
-    def command(self, path=True, probes=None):
+    def command(self, path=True):
         asked = []
-        shaping = SimpleNamespace(probes=probes)
         with tempfile.TemporaryDirectory() as directory:
-            run_fit(directory, lambda args: asked.append(args) or keep_start(args), path=path, shaping=shaping)
+            run_fit(directory, lambda args: asked.append(args) or keep_start(args), path=path)
             work = str(pathlib.Path(directory))
         return [pathlib.Path(arg).name if arg.startswith(work) else arg for arg in asked[0]]
 
@@ -329,37 +328,24 @@ class FitCommandTests(unittest.TestCase):
         return [args[i + 1] for i, arg in enumerate(args) if arg == flag]
 
     def test_a_probe_fit_with_a_path_trains_and_prunes_on_probes(self):
-        args = self.command(probes=SimpleNamespace())
+        args = self.command()
         self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
         self.assertEqual(self.values(args, '--reference'), ['reference_probes'])
         self.assertEqual(self.values(args, '--coverage-poses'), ['probes.txt'])
 
     def test_a_camera_without_a_path_fits_on_the_probe_sets_alone(self):
-        args = self.command(path=False, probes=SimpleNamespace())
+        args = self.command(path=False)
         self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
         self.assertEqual(self.values(args, '--coverage-poses'), ['probes.txt'])
         self.assertEqual(self.values(args, '--held-out-poses'), ['probes_held_out.txt'])
 
-    def test_without_probes_the_fit_reads_the_path_sets_alone(self):
+    def test_the_path_does_not_change_the_fit_command(self):
         args = self.command()
-        self.assertEqual(self.values(args, '--poses'), ['train.txt', 'train_landscape.txt'])
-        self.assertEqual(self.values(args, '--coverage-poses'), ['coverage.txt'])
-
-    def test_every_fit_scores_its_held_out_sets_and_only_a_probe_fit_gates_closure_on_them(self):
-        for name, shaping in (('none', {}), ('probes', dict(probes=SimpleNamespace()))):
-            with self.subTest(shaping=name):
-                args = self.command(**shaping)
-                held_out = ['probes_held_out.txt'] if name == 'probes' else ['held_out.txt']
-                references = ['reference_probes_held_out'] if name == 'probes' else ['reference_held_out']
-                self.assertEqual(self.values(args, '--held-out-poses'), held_out)
-                self.assertEqual(self.values(args, '--held-out-reference'), references)
-                self.assertEqual('--closure' in args, name == 'probes')
-
-    def test_the_copy_gate_checks_each_fits_held_out_set(self):
-        for path, probes, expected in ((True, SimpleNamespace(), 'probes_held_out.txt'), (True, None, 'held_out.txt'),
-                                       (False, SimpleNamespace(), 'probes_held_out.txt')):
-            with self.subTest(path=path, probes=probes):
-                self.assertEqual(self.values(self.command(path, probes), '--copy-poses'), [expected])
+        self.assertEqual(args, self.command(path=False))
+        self.assertEqual(self.values(args, '--held-out-reference'), ['reference_probes_held_out'])
+        self.assertEqual(self.values(args, '--copy-poses'), ['probes_held_out.txt'])
+        self.assertIn('--closure', args)
+        self.assertNotIn('--score-held-out', args)
 
 
 class FitCopiesTests(unittest.TestCase):

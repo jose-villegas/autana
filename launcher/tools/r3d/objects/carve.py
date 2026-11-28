@@ -59,8 +59,8 @@ def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scal
 
 
 def views(scene, renderer):
-    """(eyes, focal, near, sight): the camera path's eye positions, sampled at the fit's coverage spacing or else
-    the renderer's camera_path visibility spacing, and the panel's focal length. A scene without a camera path, or a
+    """(eyes, focal, near, sight): the camera path's eye positions, sampled at the renderer's camera_path
+    visibility spacing, and the panel's focal length. A scene without a camera path, or a
     renderer that samples none (its camera may stand anywhere in a region), has no eyes. When the renderer's
     visibility follows the camera path, sight is each eye's forward and the half-angle tangent of a view round the
     panel's corners held either way up (detail.in_view); otherwise None."""
@@ -68,8 +68,7 @@ def views(scene, renderer):
     if camera is None:
         from r3d.import_settings import SettingsError
         raise SettingsError("deriving carve budgets needs a scene camera")
-    fit = getattr(renderer, "fit", None)
-    every_ms = fit.coverage_every_ms if fit is not None else getattr(renderer.visibility, "every_ms", None)
+    every_ms = getattr(getattr(renderer, "visibility", None), "every_ms", None)
     if camera.path is None or every_ms is None:
         lens = camera.half_fov_short_tan
         return np.zeros((0, 3)), focal_px(PANEL_WIDTH, PANEL_HEIGHT, lens), camera.near_z, None

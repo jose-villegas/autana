@@ -76,9 +76,9 @@ class DocStagesTests(unittest.TestCase):
         with self.assertRaisesRegex(SettingsError, "room.scene.toml: no camera on a path"):
             stages.flight_poses(scene, NS(size=(8, 6), every_ms=100))
 
-    def test_board_and_smoke_sample_the_fit_with_region_visibility(self):
+    def test_board_samples_the_score_and_smoke_uses_probe_faces(self):
         from types import SimpleNamespace as NS
-        from r3d import import_settings, fitted_variant, mesh_import, reference_render, poses as poses_module
+        from r3d import import_settings, fitted_variant, reference_render, reference_set, poses as poses_module
         fit = NS(size=(8, 6), held_out_every_ms=2000)
         job = NS(renderer=NS(fit=fit, visibility=NS(source="camera_region", rounds=2),
                              variant=NS(name="full")), asset_path=Path("start.bundle"), object=NS(name="hall"))
@@ -101,12 +101,21 @@ class DocStagesTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "stop before cost fitting"):
                     stages.board(args, root, root)
             sample.assert_called_once_with("tour.anim.toml", "camera", fit.held_out_every_ms, 8, 6, .5, 1)
-            with mock.patch.object(poses_module, "sample_camera_path", return_value=poses) as sample, \
-                    mock.patch.object(stages.shutil, "copyfile"), \
-                    mock.patch.object(reference_render, "main") as render:
+            def write_probes(_inputs, folder):
+                sets = reference_set.fit_sets()
+                for name, _ in sets.training + sets.held_out:
+                    (folder / name).write_text(reference_set.poses_text(*poses))
+
+            with (
+                mock.patch.object(poses_module, "sample_camera_path") as sample,
+                mock.patch.object(stages.shutil, "copyfile"),
+                mock.patch.object(reference_set, "reference_inputs"),
+                mock.patch.object(reference_set, "probe_poses", side_effect=write_probes),
+                mock.patch.object(reference_render, "main") as render,
+            ):
                 stages.smoke_prepare(args.scene, scene, job, root / "inputs")
-            sample.assert_called_once_with("tour.anim.toml", "camera", 5000, 8, 6, .5, 1)
-            self.assertEqual(render.call_count, 3)
+            sample.assert_not_called()
+            self.assertEqual(render.call_count, 2)
 
     def test_viewer_host_build_receives_the_scene(self):
         from r3d.bake_fidelity import build_host
@@ -123,7 +132,7 @@ class DocStagesTests(unittest.TestCase):
         scene = Path("gallery.scene.toml")
         job = NS(asset_name="gallery.paint", object=NS(name="painting"),
                  renderer=NS(fit=NS(held_out_every_ms=17)))
-        with mock.patch.object(poses, "read_poses", return_value=(1, 1, .5, 1, [0, 1])), \
+        with mock.patch.object(poses, "read_poses", return_value=(1, 1, .5, 1, [[0, 0, 0, 0, 0, -1], [1, 0, 0, 0, 0, -1]])), \
                 mock.patch.object(bake_fidelity, "score", return_value=(1, 2, 3, 4, 5)) as score, \
                 mock.patch.object(bake_fidelity, "pack_bytes", return_value={}) as pack, \
                 mock.patch.object(bake_fidelity, "write_packs"), \
@@ -135,7 +144,8 @@ class DocStagesTests(unittest.TestCase):
                 mock.patch.object(cost_model, "mesh_rows"), \
                 mock.patch.object(cost_model, "predict", return_value=np.array([1])):
             stages.measure_worker("paint", job, Path("scratch.bundle"), self.tmp, self.tmp, Path("host"), [], scene)
-        fields = score.call_args.args[0].render_args.split()
+        fields = score.call_args.args[0].render_args
+        self.assertIn("--camera-poses", fields)
         self.assertEqual(fields[fields.index("--scene") + 1], "gallery")
         self.assertEqual(fields[fields.index("--object") + 1], "painting")
         pack.assert_called_once_with([scene], ["gallery.paint=scratch.bundle"])
@@ -379,6 +389,9 @@ class FakeKeeper:
     def references(self, job, scene):
         return self.request("references", job, scene)
 
+    def held_out(self, job, scene):
+        return self.request("held_out", job, scene)
+
     def fit(self, point, point_dir, scene_path, scene, job, inputs):
         return self.request("fit", point, point_dir, scene_path, scene, job, inputs)
 
@@ -445,9 +458,10 @@ class LightStudyTests(unittest.TestCase):
     def test_a_fit_is_asked_for_only_after_its_prepare_and_its_failure_reaches_the_sheet(self):
         keeper = FakeKeeper()
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(stages, 'link_inputs'):
-            studies, ready, fits = stages.submit_light_fits(keeper, self.SCENE, Path(directory))
+            studies, ready, fits, scores = stages.submit_light_fits(keeper, self.SCENE, Path(directory))
             self.assertEqual(len(keeper.of('start')), len(studies))
             self.assertEqual(len(keeper.of('references')), len(studies))
+            self.assertEqual(len(scores), len(studies))
             self.assertEqual((keeper.of('fit'), fits), ([], {}))
             keeper.of('start')[0][1].set_result(stages.Kept(Path('start'), []))
             keeper.of('references')[0][1].set_result(stages.Kept(Path('references'), []))
@@ -484,8 +498,8 @@ class FullGpuSchedulingTests(unittest.TestCase):
         from types import SimpleNamespace as NS
         from r3d import fitted_variant as fitted, import_settings, bake_fidelity, cost_model
         from r3d.process_budget import MEASURE_BYTES
-        job = NS(renderer=NS(fit=NS(held_out_every_ms=1000, normal_weight=.3, budget=6000),
-                             variant=NS(name="full", triangles=10000)))
+        job = NS(renderer=NS(fit=NS(held_out_every_ms=1000, normal_weight=.3),
+                             variant=NS(name="full", triangles=6000)))
         scene = NS(renderers=[], objects=[])
         consumed, measured, completed = [], {}, []
         step = dict(wall_s=1, triangles_in=4, triangles_out=3, peak_ram_bytes=None, peak_vram_bytes=None)
@@ -497,6 +511,8 @@ class FullGpuSchedulingTests(unittest.TestCase):
                 future = super().request(kind, *args)
                 if kind in ("start", "references"):
                     future.set_result(stages.Kept(Path(kind), [dict(step="prepare fixture", **step)]))
+                if kind == "held_out":
+                    future.set_result(Path("scores"))
                 if kind == "bake":
                     for (point, point_dir, *_), fit in reversed(self.of("fit")):
                         if not fit.done():
@@ -512,7 +528,9 @@ class FullGpuSchedulingTests(unittest.TestCase):
             def submit(self, function, *args, **kwargs):
                 if function is not stages.measure_worker or kwargs != {"estimates": MEASURE_BYTES, "priority": True}:
                     raise AssertionError((function, kwargs))
-                label, _job, mesh = args[:3]
+                label, _job, mesh, inputs = args[:4]
+                if inputs != Path("scores"):
+                    raise AssertionError(inputs)
                 consumed.append(label)
                 measured[label] = mesh
                 future = Future()
@@ -526,9 +544,9 @@ class FullGpuSchedulingTests(unittest.TestCase):
             (out / 'tables').mkdir(parents=True)
             (out / 'render/gpu').mkdir(parents=True)
             work = root / 'work/full-' / bake.digest({})
-            resume = work / 'budget-4000-cost-0/result.json'
+            resume = work / 'budget-6000-cost-0/result.json'
             resume.parent.mkdir(parents=True)
-            resume.write_text(json.dumps({'budget': 4000, 'cost_weight': 0., 'triangles': 1,
+            resume.write_text(json.dumps({'budget': 6000, 'cost_weight': 0., 'triangles': 1,
                                           'mean_delta_e': 0., 'predicted_ms': 0.}))
             before = resume.read_bytes()
             with mock.patch.object(import_settings, 'load_scene', return_value=scene), \
@@ -561,21 +579,20 @@ class FullGpuSchedulingTests(unittest.TestCase):
             self.assertTrue((out / 'render/gpu/bake-steps.png').is_file())
             sync.assert_called_once_with(out / 'render/gpu', stages.ROOT / 'docs/images/render/gpu', check=False)
             expected_rows = ['start', 'start-path-culled', 'fit', 'normal-0', 'normal-0.1', 'normal-0.3',
-                             'budget-4000-cost-0.1', 'budget-6000-cost-0', 'budget-6000-cost-0.1']
+                             'budget-6000-cost-0.1']
             self.assertEqual(consumed, expected_rows)
             self.assertEqual({label: measured[label] for label in ('start', 'start-path-culled', 'fit',
-                                                                   'normal-0', 'normal-0.3', 'budget-6000-cost-0')},
+                                                                   'normal-0', 'normal-0.3')},
                              {'start': Path('kept/hall/full.bundle'),
                               'start-path-culled': Path('kept/hall/culled.bundle'),
                               'fit': Path('kept/fit/fitted.bundle'),
                               'normal-0': Path('kept/normal-0/fitted.bundle'),
-                              'normal-0.3': Path('kept/fit/fitted.bundle'),
-                              'budget-6000-cost-0': Path('kept/fit/fitted.bundle')},
+                              'normal-0.3': Path('kept/fit/fitted.bundle')},
                              "a kept result is measured from its cache folder; the recipe's own point is its fit")
             measurements = json.loads((out / 'measurements.json').read_text())
             self.assertEqual([row[0] for row in measurements['rows']], expected_rows)
             self.assertEqual([(row['budget'], row['cost_weight']) for row in measurements['sweep']],
-                             [(4000, 0.), (4000, .1), (6000, 0.), (6000, .1)])
+                             [(6000, 0.), (6000, .1)])
             self.assertEqual(resume.read_bytes(), before)
             fits = keeper.of('fit')
             self.assertEqual(completed, [args[1].name for args, _ in reversed(fits)])
@@ -584,7 +601,6 @@ class FullGpuSchedulingTests(unittest.TestCase):
                                    for (point, point_dir, _path, _scene, job, inputs), _ in fits], [
                 ('fit', None, 0., .3, 'inputs'),
                 ('normal-0', None, 0., 0., 'inputs'), ('normal-0.1', None, 0., .1, 'inputs'),
-                ('budget-4000-cost-0.1', 4000, .1, .3, 'inputs'),
                 ('budget-6000-cost-0.1', 6000, .1, .3, 'inputs')])
             sheet = [call.args[0] for call in run.call_args_list if call.args[1].name == 'sheet.log']
             self.assertEqual(len(sheet), 1)
@@ -638,7 +654,8 @@ class KeeperTests(unittest.TestCase):
             self.assertIs(self.keeper.references(self.jobs[0], self.scene), first)
             folder = produce.reference_folder(self.root / "cache", self.keeper.keys(self.jobs[0], self.scene)["reference"])
         self.assertEqual(len(self.submitted), 1)
-        function, (key, *_rest, cache), _options = self.submitted[0]
+        function, (key, _job, _scene, cache, pose_key), _options = self.submitted[0]
+        self.assertEqual(pose_key, self.keeper.keys(self.jobs[0], self.scene)["reference_pose"])
         self.assertIs(function, stages.kept_references)
         self.assertEqual((key, cache), (self.keeper.keys(self.jobs[0], self.scene)["reference"], self.root / "cache"))
         self.assertIs(first, self.keeper.made[folder])
@@ -656,7 +673,7 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual(len(self.submitted), 1, "the next run makes nothing")
         self.assertFalse(future.done())
 
-    def test_each_sweep_point_and_look_fits_under_its_own_key(self):
+    def test_cost_and_look_fit_under_their_own_keys(self):
         import copy
         from r3d.fitted_variant import placed_variant
         from r3d.import_settings import load_scene
@@ -664,7 +681,6 @@ class KeeperTests(unittest.TestCase):
         normal = copy.deepcopy(self.jobs[0])
         normal.renderer.fit.normal_weight = 0.1
         folders["normal"] = self.fit_folder(job=normal)
-        folders["budget"] = self.fit_folder({"budget": 4000, "cost_weight": 0.0})
         folders["cost"] = self.fit_folder({"budget": 4000, "cost_weight": 0.1})
         look = load_scene(stages.write_look_scene(self.SCENE, "direct", self.root / "look"))
         reference = self.inputs / self.sets.training[0][1] / "frame.png"
@@ -708,17 +724,17 @@ class KeeperTests(unittest.TestCase):
 
     def test_inputs_link_the_reference_set_and_the_start(self):
         references, start = self.root / "references", self.root / "start"
-        (references / "reference").mkdir(parents=True)
-        (references / "train.txt").write_text("poses")
+        (references / "reference_probes").mkdir(parents=True)
+        (references / "probes.txt").write_text("poses")
         start.mkdir()
         (start / "start.bundle").write_bytes(b"mesh")
         (start / stages.STEPS).write_text("[]")
         inputs = self.root / "linked"
         for _ in range(2):
             stages.link_inputs(inputs, start, references)
-        self.assertEqual(sorted(path.name for path in inputs.iterdir()), ["reference", "start.bundle", "train.txt"])
+        self.assertEqual(sorted(path.name for path in inputs.iterdir()), ["probes.txt", "reference_probes", "start.bundle"])
         self.assertEqual((inputs / "start.bundle").read_bytes(), b"mesh")
-        self.assertTrue((inputs / "reference").is_dir())
+        self.assertTrue((inputs / "reference_probes").is_dir())
 
 
 @unittest.skipUnless(sys.platform == "linux", "the GPU stage and its fingerprint run on Linux")

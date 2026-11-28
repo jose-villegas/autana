@@ -168,7 +168,7 @@ Sponza's scene camera has none.
 
 The scene camera's path supplies only a held-out score when present.
 
-A probe fit has no `fit.prune.budget`: its variant's `triangles` is the budget.
+A fitted renderer uses the variant's `triangles` as its budget.
 The import spends it through [simplify](#simplify) with quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
 and appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
 
@@ -310,7 +310,7 @@ Mirroring or a different per-face sidedness mask emits another prototype.
 | Renderer | The ceiling caps | Copies' room | Rest floor | Rest target |
 |---|---|---|---|---|
 | no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
-| with `fit` | the fitted bundle; the start is uncapped | `ceiling` − `fit.prune.budget` | `fit.prune.budget` | `ceiling` − stored copies |
+| with `fit` | the fitted bundle | `ceiling` − `triangles` | `triangles` | `ceiling` − stored copies |
 
 Overlapping rules are rejected.
 

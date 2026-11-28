@@ -611,10 +611,10 @@ class Poses:
                                      f"every_ms {every_ms}, size {tuple(size)} is not available")
             else:
                 if held_out_every_ms is not None:
-                    from r3d.reference_set import split_poses
+                    from r3d.reference_set import held_out_rows
 
                     spacing = SimpleNamespace(train_every_ms=every_ms, held_out_every_ms=held_out_every_ms)
-                    _, rows = split_poses(spacing, rows)
+                    rows = held_out_rows(spacing, rows)
                 row = {"key": key, "poses": digest([width, height, lens, near, [list(map(float, r)) for r in rows]]),
                        "count": len(rows), "clip": relative(path.animation),
                        "host": f"{platform.system()} {platform.machine()}"}
@@ -677,55 +677,37 @@ def mesh_recipe(job, scene, tools, poses, unavailable=None):
     return recipe
 
 
-def fit_recipe(fit, probed=False):
-    """The renderer's fit settings. The packed reference supplies the fit's views."""
+def fit_recipe(fit):
+    """The fit settings excluding the camera-path scoring recipe."""
     from r3d.reference_set import POSE_SPACING
 
-    recipe = dict(vars(fit))
-    if probed:
-        for name in (*POSE_SPACING, "size"):
-            del recipe[name]
-    return recipe
+    return {name: value for name, value in vars(fit).items() if name not in (*POSE_SPACING, "size")}
 
 
-def reference_recipe(inputs, tools, poses=None, unavailable=None):
-    """The reference render inputs. For probes, only the path's selected held-out rows enter the key."""
+def reference_recipe(inputs, tools):
+    """The probe reference render inputs."""
     recipe = {}
     for field in dataclasses.fields(inputs):
         value = getattr(inputs, field.name)
         if field.name == "settings":
             recipe["settings"], recipe["sources"] = import_recipe(value, tools)
         elif field.name == "camera":
-            camera = camera_inputs(inputs.scene())
-            if inputs.probes is None:
-                camera["poses"] = {name: poses.digest(value, inputs.poses[field], inputs.size, tools, unavailable)
-                                   for name, field in (("train", "train_every_ms"),
-                                                       ("coverage", "coverage_every_ms"))}
-            elif value.path is not None:
-                camera["poses"] = {"held_out": poses.digest(value, inputs.poses["train_every_ms"], inputs.size,
-                                                           tools, unavailable,
-                                                           held_out_every_ms=inputs.poses["held_out_every_ms"])}
-            recipe["camera"] = camera
-        elif field.name == "probes":
-            if value:
-                recipe[field.name] = canonical(value)
-        elif inputs.probes is None or field.name not in ("size", "poses"):
+            recipe["camera"] = camera_inputs(inputs.scene())
+        else:
             recipe[field.name] = canonical(value)
     return recipe
 
 
 def pose_recipe(recipe):
-    """What one traced pose of a reference set reads besides its own pose text: the reference recipe without what
-    only chooses the poses (their size and spacing, the sampled camera path and the probes)."""
-    camera = {name: value for name, value in recipe["camera"].items() if name != "poses"}
-    return {**{name: value for name, value in recipe.items() if name not in ("size", "poses", "probes")},
-            "camera": camera}
+    """What one traced pose reads besides its own pose text."""
+    return {name: value for name, value in recipe.items() if name != "probes"}
 
 
-def stage_keys(job, scene, tools, starts=None, poses=None):
+def stage_keys(job, scene, tools, starts=None, poses=None, *, score_path=True):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
-    References name their own inputs, so fits with different starts may share them."""
+    References name their own inputs, so fits with different starts may share them.
+    The optional held-out key is for scoring and is independent of the locked stages."""
     poses = Poses({}) if poses is None else poses
     unavailable = set()
     recipe = mesh_recipe(job, scene, tools, poses, unavailable)
@@ -734,20 +716,30 @@ def stage_keys(job, scene, tools, starts=None, poses=None):
     if job.renderer.fit is not None:
         from r3d.reference_set import reference_inputs
 
-        recipe = reference_recipe(reference_inputs(job, scene), tools, poses, unavailable)
-        reference = None if unavailable else digest(["reference", recipe, tools["reference"]])
-        reference_pose = None if unavailable else digest(["reference pose", pose_recipe(recipe),
-                                                          tools["reference_pose"]])
-        start_sha256 = None if starts is None else starts.get(start)
-        reference_sha256 = None if starts is None or reference is None else starts.get(reference)
+        inputs = reference_inputs(job, scene)
+        recipe = reference_recipe(inputs, tools)
+        reference = digest(["reference", recipe, tools["reference"]])
+        traced = pose_recipe(recipe)
+        reference_pose = digest(["reference pose", traced, tools["reference_pose"]])
+        start_sha256 = None if starts is None or start is None else starts.get(start)
+        reference_sha256 = None if starts is None else starts.get(reference)
         fit = None if start_sha256 is None or reference_sha256 is None else digest(
-            ["fit", reference_sha256, start_sha256, fit_recipe(job.renderer.fit, job.settings.fit.probes is not None),
+            ["fit", reference_sha256, start_sha256, fit_recipe(job.renderer.fit),
              tools["fit"]])
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(
             ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), tools["levels"]])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels}
+        if score_path and inputs.camera.path is not None:
+            missing_score = set()
+            scoring = job.renderer.fit
+            rows = poses.digest(inputs.camera, scoring.train_every_ms, scoring.size, tools, missing_score,
+                                held_out_every_ms=scoring.held_out_every_ms)
+            keys["held_out"] = None if missing_score else digest(
+                ["held_out", traced, rows, tools["reference"]])
+            if missing_score:
+                keys["held_out_reason"] = poses.reason(missing_score)
     if unavailable:
         keys["reason"] = poses.reason(unavailable)
     return keys
@@ -842,7 +834,7 @@ def bakes_in(packs, jobs, starts=None, poses=None):
                     output=probe_output, source=asker, holder=job.settings.path.stem, kind="sh_probes",
                     key=probe_key, suffix=SUFFIX, tree=scene.path.with_name(probe_output),
                     job=job, scene=scene, packed=False))
-            keys = stage_keys(job, scene, tools, starts, poses)
+            keys = stage_keys(job, scene, tools, starts, poses, score_path=False)
             kind = "fit" if "fit" in keys else "mesh"
             holder = job.object.name if job.object is not None else job.renderer.variant.name
             start = None
@@ -1095,7 +1087,7 @@ def check_poses(found, held):
     tools = {stage: tool_digest(stage) for stage in STAGES}
     for item in found:
         if item.job is not None and item.scene is not None:
-            stage_keys(item.job, item.scene, tools, poses=poses)
+            stage_keys(item.job, item.scene, tools, poses=poses, score_path=False)
     problems = [f"{reason}; run bake.py lock on a host with a C compiler or the CI Bakes run ({REQUEST.format(branch='<branch>')})"
                 for reason in poses.missing.values()]
     for key, row in sorted(poses.used.items()):
