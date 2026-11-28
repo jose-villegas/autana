@@ -308,7 +308,7 @@ scene_renderer_open_cuts(scene_t* scene) {
         if (!open_texturing(scene, i, &why)) {
             return why;
         }
-        r->mesh.texturing = &((r3d_mesh_textures_t*)r->texturing)->texturing;
+        r->mesh.texturing = &r->texturing->texturing;
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
