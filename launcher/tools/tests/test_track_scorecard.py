@@ -2,6 +2,7 @@
 import csv
 import gzip
 import json
+from multiprocessing.reduction import ForkingPickler
 import pathlib
 import sys
 import tempfile
@@ -293,7 +294,14 @@ class ShapeTests(unittest.TestCase):
         drawn_search = triangle_search(drawn)
         rng = np.random.default_rng(SAMPLE_SEED)
         expected = [shape_measure(a, b, source_search, drawn_search, rng) for a, b in zip(originals, fitted)]
-        rows = measure_parts(source, drawn.reshape(-1, 3), np.arange(drawn.size // 3).reshape(-1, 3), workers=2)
+
+        def reject_array(_array):
+            raise AssertionError("spawn payload contains a NumPy array")
+
+        # Reject bulk transfers at any size, regardless of the platform's pipe limit.
+        drawn_triangles = np.arange(drawn.size // 3).reshape(-1, 3)
+        with patch.dict(ForkingPickler._extra_reducers, {np.ndarray: reject_array, np.memmap: reject_array}):
+            rows = measure_parts(source, drawn.reshape(-1, 3), drawn_triangles, workers=2)
         self.assertEqual([(row["iou"], row["hausdorff"]) for row in rows], expected)
 
     def test_box_shift_has_known_front_iou_and_hausdorff(self):

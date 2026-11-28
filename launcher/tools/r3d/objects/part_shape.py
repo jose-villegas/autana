@@ -8,8 +8,10 @@ diagonal.
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
-from itertools import batched, islice
+from itertools import batched, chain
 import multiprocessing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
@@ -90,9 +92,31 @@ def part_surfaces(source_p, source_tris, drawn_p, drawn_tris):
     return PartSurface(source_p, source_tris), PartSurface(drawn_p, drawn_tris)
 
 
-def init_part_worker(*meshes):
+def write_arrays(path, arrays):
+    """Write contiguous arrays to one file and return their shapes, types and offsets."""
+    layout = []
+    with path.open("wb") as file:
+        for array in arrays:
+            array = np.ascontiguousarray(array)
+            offset = 0
+            if array.nbytes:
+                offset = file.tell()
+                offset += -offset % array.dtype.alignment
+                file.seek(offset)
+                file.write(memoryview(array).cast("B"))
+            layout.append((array.shape, array.dtype, offset))
+    return layout
+
+
+def mapped_arrays(path, layout):
+    """Map arrays privately so native code can accept writable buffers."""
+    data = np.memmap(path, dtype=np.uint8, mode="c")
+    return [np.ndarray(shape, dtype=dtype, buffer=data, offset=offset) for shape, dtype, offset in layout]
+
+
+def init_part_worker(path, layout):
     global _worker_surfaces
-    _worker_surfaces = part_surfaces(*meshes)
+    _worker_surfaces = part_surfaces(*mapped_arrays(path, layout))
 
 
 def part_batch(batch, surfaces=None):
@@ -104,6 +128,11 @@ def part_batch(batch, surfaces=None):
                              groups=list(map(len, reverse)))
     return [(part, front_iou(model, kept), relative_distance(model, a, b))
             for part, model, kept, a, b in zip(part_ids, corners, fitted, there, back, strict=True)]
+
+
+def mapped_part_batch(part_ids, path, layout):
+    columns = batched(mapped_arrays(path, layout), len(part_ids))
+    return part_batch(zip(part_ids, *columns, strict=True))
 
 
 def measure_parts(source, drawn_p, drawn_tris, sample=None, workers=1):
@@ -147,12 +176,21 @@ def measure_parts(source, drawn_p, drawn_tris, sample=None, workers=1):
 
     rows = []
     context = multiprocessing.get_context("spawn")
-    with ProcessPoolExecutor(max_workers=workers, mp_context=context, initializer=init_part_worker,
-                             initargs=meshes) as pool:
-        pending = deque(pool.submit(part_batch, batch) for batch in islice(batches, workers * BATCHES_PER_WORKER))
-        for batch in batches:
-            rows.extend(row(*result) for result in pending.popleft().result())
-            pending.append(pool.submit(part_batch, batch))
-        for future in pending:
-            rows.extend(row(*result) for result in future.result())
+    with TemporaryDirectory(prefix="scorecard-parts-") as directory:
+        work = Path(directory)
+        mesh_path = work / "meshes.bin"
+        mesh_layout = write_arrays(mesh_path, meshes)
+        with ProcessPoolExecutor(max_workers=workers, mp_context=context, initializer=init_part_worker,
+                                 initargs=(mesh_path, mesh_layout)) as pool:
+            pending = deque()
+            capacity = workers * BATCHES_PER_WORKER
+            for index, batch in enumerate(batches):
+                if len(pending) == capacity:
+                    rows.extend(row(*result) for result in pending.popleft().result())
+                path = work / f"batch-{index % capacity}.bin"
+                part_ids, *columns = zip(*batch)
+                layout = write_arrays(path, chain.from_iterable(columns))
+                pending.append(pool.submit(mapped_part_batch, part_ids, path, layout))
+            for future in pending:
+                rows.extend(row(*result) for result in future.result())
     return rows
