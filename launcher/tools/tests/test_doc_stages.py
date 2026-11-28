@@ -689,7 +689,7 @@ class KeeperTests(unittest.TestCase):
         folders["look"] = self.fit_folder(job=placed_variant(look, self.jobs[0].renderer.variant.name), scene=look)
         reference.write_bytes(original)
         self.assertEqual(len(set(folders.values())), len(folders), folders)
-        self.assertEqual(self.fit_folder({"budget": self.jobs[0].renderer.fit.budget, "cost_weight": 0.0}),
+        self.assertEqual(self.fit_folder({"budget": None, "cost_weight": 0.0}),
                          folders["recipe"], "the recipe's budget given as a point is the recipe's fit")
         (self.inputs / f"{self.jobs[0].renderer.variant.name}.bundle").write_bytes(b"other start")
         self.assertNotEqual(self.fit_folder(), folders["recipe"], "a fit counts its start's bytes")

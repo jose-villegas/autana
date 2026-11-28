@@ -168,7 +168,6 @@ def face_sample_options(value, where):
 
 FIT_PATH_UNUSED = "read by nothing: a fit takes no camera path"
 FIT_GROUPS = {
-    "prune": ("budget",),
     "poses": ("size", "samples", "denoise", "train_every_ms", "held_out_every_ms"),
     "optimise": ("steps", "batch", "laplacian", "normal_weight", "surface_weight", "surface_margin"),
 }
@@ -176,30 +175,26 @@ FIT_KEYS = tuple(key for keys in FIT_GROUPS.values() for key in keys)
 
 
 def load_fit(value, variant, where):
-    """The appearance fit recipe groups pruning, reference poses and optimisation settings."""
+    """The appearance fit recipe groups reference poses and optimisation settings. The start is its budget: a
+    fit prunes only what no probe face shows."""
     if "hashes" in value:
         raise SettingsError(f"{where}.hashes is gone: launcher/bakes.lock records what a fit made")
     for group, keys in FIT_GROUPS.items():
         for key in keys:
             if key in value:
                 raise SettingsError(f"{where}.{key} moved to {where}.{group}.{key}")
-    check_keys(value, ("poses", "optimise"), where, optional=("prune",))
+    check_keys(value, ("poses", "optimise"), where)
     values = {}
     for group, keys in FIT_GROUPS.items():
-        table = value.get(group, {})
-        if group == "prune":
-            check_keys(table, (), f"{where}.{group}", optional=keys)
-        else:
-            check_keys(table, keys, f"{where}.{group}")
+        table = value[group]
+        check_keys(table, keys, f"{where}.{group}")
         values.update(table)
     if variant.triangles is None:
         raise SettingsError(f"{where} needs the variant's triangles, the budget its start is simplified to")
     fit = SimpleNamespace(**{key: values.get(key) for key in FIT_KEYS})
-    for key in ("budget", "samples", "train_every_ms", "held_out_every_ms", "steps", "batch"):
+    for key in ("samples", "train_every_ms", "held_out_every_ms", "steps", "batch"):
         if getattr(fit, key) is not None:
             setattr(fit, key, count(values[key], f"{where}.{key}"))
-    if getattr(variant, "ceiling", None) is not None and fit.budget is not None and fit.budget > variant.ceiling:
-        raise SettingsError(f"{where}.prune.budget {fit.budget} exceeds variant ceiling {variant.ceiling}")
     fit.size = pixel_size(values["size"], f"{where}.poses.size")
     fit.denoise = boolean(values["denoise"], f"{where}.poses.denoise")
     fit.laplacian = number(values["laplacian"], f"{where}.laplacian")
@@ -209,8 +204,6 @@ def load_fit(value, variant, where):
         if value < 0:
             raise SettingsError(f"{where}.{key} must be nonnegative")
         setattr(fit, key, value)
-    if fit.budget is not None and fit.budget > variant.triangles:
-        raise SettingsError(f"{where}.budget cannot exceed the variant's triangles")
     return fit
 
 
@@ -880,10 +873,6 @@ def load_scene(path):
         raise SettingsError("scene sky is read by no placed mesh: only baked renderers read it")
     sources = {item.renderer.visibility.source for item in jobs if item.renderer.visibility}
     camera_path = cameras[0].component.path if cameras else None
-    for item in jobs:
-        if item.renderer.fit and item.renderer.fit.budget is not None:
-            raise SettingsError(f"scene.objects {item.object.name!r} mesh_renderer.fit.prune.budget is "
-                                "refused with geometry.probes; the variant's triangles is the budget")
     bounced = bool(bake and bake.indirect and any(item.renderer.indirect for item in jobs if item.renderer.bake))
     if bake and bake.ao:
         scaled = any(light["type"] == "ambient" for light in lights) or (bake.ao.indirect and bounced)

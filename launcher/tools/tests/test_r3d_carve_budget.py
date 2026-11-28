@@ -199,15 +199,6 @@ class FitCeilingTests(unittest.TestCase):
         calls = self.run_fit(3)
         self.assertNotIn('--budget', calls[0])
 
-    def test_prune_floor_must_not_exceed_variant_ceiling(self):
-        from r3d.import_settings import load_fit
-        recipe = dict(prune=dict(budget=3),
-                      poses=dict(size=[2, 2], samples=1, denoise=False, train_every_ms=1, held_out_every_ms=2),
-                      optimise=dict(steps=1, batch=1, laplacian=1, normal_weight=0,
-                                    surface_weight=10.0, surface_margin=0.25))
-        with self.assertRaisesRegex(SettingsError, 'prune.budget.*ceiling'):
-            load_fit(recipe, NS(triangles=4, ceiling=2), 'fit')
-
     def test_retained_triangles_must_fit_the_ceiling(self):
         with self.assertRaisesRegex(SettingsError, 'emitted triangles 3 exceeds ceiling 2'):
             self.run_fit(2)

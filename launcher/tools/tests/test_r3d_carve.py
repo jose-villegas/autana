@@ -181,20 +181,20 @@ class ViewsTest(unittest.TestCase):
 @unittest.skipIf(np is None, "needs the r3d environment")
 class CeilingSplitTest(unittest.TestCase):
     """The variant ceiling is one budget: without a fit it caps the baked mesh; with one, the fitted bundle, and
-    the fit's budget is the least its rest keeps."""
-    CEILING, TRIANGLES, FLOOR = 54500, 53178, 18678
+    the variant's triangles are the least its rest keeps."""
+    CEILING, TRIANGLES = 54500, 53178
 
     def renderer(self, fit):
         variant = SimpleNamespace(ceiling=self.CEILING, triangles=self.TRIANGLES)
-        return SimpleNamespace(variant=variant, fit=SimpleNamespace(budget=self.FLOOR) if fit else None)
+        return SimpleNamespace(variant=variant, fit=SimpleNamespace() if fit else None)
 
     def test_without_a_fit_the_ceiling_caps_the_bake_and_the_copies_get_what_the_variant_leaves(self):
         renderer = self.renderer(fit=False)
         self.assertEqual(budget.ceiling_split(renderer), (self.CEILING, self.CEILING - self.TRIANGLES, self.TRIANGLES))
 
-    def test_with_a_fit_the_start_is_uncapped_and_the_copies_get_what_the_floor_leaves(self):
+    def test_with_a_fit_the_start_is_uncapped_and_the_copies_get_what_the_variant_leaves(self):
         renderer = self.renderer(fit=True)
-        self.assertEqual(budget.ceiling_split(renderer), (None, self.CEILING - self.FLOOR, self.FLOOR))
+        self.assertEqual(budget.ceiling_split(renderer), (None, self.CEILING - self.TRIANGLES, self.TRIANGLES))
 
     def test_the_fit_prunes_to_the_ceiling_less_the_copies_with_a_soft_floor(self):
         split = budget.ceiling_split(self.renderer(fit=True))
@@ -202,7 +202,7 @@ class CeilingSplitTest(unittest.TestCase):
         self.assertEqual(budget.rest_target(split, self.CEILING - 1), 1)
         unbounded = self.renderer(fit=True)
         unbounded.variant.ceiling = None
-        self.assertEqual(budget.rest_target(budget.ceiling_split(unbounded), 14449), self.FLOOR)
+        self.assertEqual(budget.rest_target(budget.ceiling_split(unbounded), 14449), self.TRIANGLES)
 
     def test_without_a_ceiling_nothing_caps_the_copies(self):
         renderer = self.renderer(fit=True)

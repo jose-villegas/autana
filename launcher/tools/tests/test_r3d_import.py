@@ -50,7 +50,6 @@ BAKE = '[bake]\nray_offset = 0.5\ncolour_merge_step = 6\n'
 HEAD = TONEMAP + AMBIENT + BAKE
 PLAIN_VARIANT = '[[variants]]\nname = "mesh"\n'
 VARIANT_OUTPUT = '[output]\n'
-FLAT_FIT = 'fit = { budget = 8 }\n'
 FIT = ('[objects.mesh_renderer.fit.poses]\nsize = [184, 224]\nsamples = 2\ndenoise = false\ntrain_every_ms = 1000\n'
        'held_out_every_ms = 5000\n'
        '[objects.mesh_renderer.fit.optimise]\nsteps = 20\nbatch = 4\nlaplacian = 10.0\nnormal_weight = 1.0\nsurface_weight = 10.0\nsurface_margin = 0.25\n')
@@ -401,8 +400,8 @@ class SceneTests(unittest.TestCase):
         variant = 'variant = "mesh"\n'
         self.lit_rejects("a fit takes no camera path", variant + PATH + FIT,
                          objects=camera(path=True, region=False), **probed)
-        self.lit_rejects("fit.prune.coverage_every_ms", variant + REGION + FIT + FIT_PRUNE + "coverage_every_ms = 100\n",
-                         objects=camera(path=True), **probed)
+        self.lit_rejects(r"fit\.prune is not a known setting", variant + REGION + FIT + FIT_PRUNE
+                         + "coverage_every_ms = 100\n", objects=camera(path=True), **probed)
 
     def test_path_visibility_size_names_the_key_for_invalid_pixels(self):
         for size in ("[0, 6]", "[8, -1]", "[true, 6]", "[8.0, 6]", "[8]", '"8,6"'):
@@ -445,14 +444,12 @@ class SceneTests(unittest.TestCase):
         self.lit_rejects(r"fit requires .*geometry.probes; camera path views are for scoring only", extra,
                          head=HEAD, body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True))
 
-    def test_probe_fit_uses_only_the_variant_budget(self):
+    def test_a_fit_has_no_budget_of_its_own(self):
         options = dict(body=SIMPLIFY + PROBES + VARIANT, head=HEAD, output=VARIANT_OUTPUT,
                        objects=camera(region=False))
         extra = 'variant = "mesh"\n' + FIT
-        self.assertIsNone(load_scene(self.lit(extra, **options)).renderers[0].renderer.fit.budget)
-        extra += FIT_PRUNE
-        self.assertIsNone(load_scene(self.lit(extra, **options)).renderers[0].renderer.fit.budget)
-        self.lit_rejects(r"fit.prune.budget.*geometry.probes", extra + "budget = 8\n", **options)
+        self.assertFalse(hasattr(load_scene(self.lit(extra, **options)).renderers[0].renderer.fit, "budget"))
+        self.lit_rejects(r"fit\.prune is not a known setting", extra + FIT_PRUNE + "budget = 8\n", **options)
 
     def test_a_fit_recipe_needs_its_reference_samples_and_denoise_and_the_bake_table_refuses_them(self):
         options = dict(body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True, region=False),
@@ -469,12 +466,12 @@ class SceneTests(unittest.TestCase):
                 line = "samples = 2" if "samples" in bad else "denoise = false"
                 self.lit_rejects(pattern, fitted.replace(line, bad), **options)
 
-    def test_a_fit_recipe_reads_and_needs_a_bake_and_room_to_prune(self):
+    def test_a_fit_recipe_reads_and_needs_a_bake(self):
         extra = 'variant = "mesh"\n' + FIT
         scene = load_scene(self.lit(extra, head=HEAD, body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT,
                                          objects=camera(path=True, region=False)))
         fit = scene.renderers[0].renderer.fit
-        self.assertEqual((fit.budget, fit.normal_weight), (None, 1.0))
+        self.assertEqual(fit.normal_weight, 1.0)
         self.assertEqual(fit.size, (184, 224))
         options = {"body": SIMPLIFY + PROBES + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
         self.lit_rejects(r"fit.poses.size", extra.replace("size = [184, 224]\n", ""), **options)
@@ -484,10 +481,7 @@ class SceneTests(unittest.TestCase):
         self.lit_rejects("fit.hashes is gone", extra + "[objects.mesh_renderer.fit.hashes]\nsha256 = \"ab\"\n",
                          head=HEAD, body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT)
         options = {"body": SIMPLIFY + PROBES + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
-        self.lit_rejects("cannot exceed", extra + FIT_PRUNE + "budget = 11\n", **options)
         self.lit_rejects("fit", extra.replace("steps = 20\n", ""), **options)
-        self.lit_rejects("fit.prune.typo", extra + FIT_PRUNE + "typo = 1\n", **options)
-        self.lit_rejects(r"fit\.budget moved to .*fit\.prune\.budget", 'variant = "mesh"\n' + FLAT_FIT, **options)
         with tempfile.TemporaryDirectory() as directory:
             write_import(directory, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
             with self.assertRaisesRegex(SettingsError, "bake = true is required"):
