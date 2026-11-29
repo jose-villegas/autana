@@ -53,6 +53,7 @@ sand_skip_sites_report(void) {
 }
 #endif
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
