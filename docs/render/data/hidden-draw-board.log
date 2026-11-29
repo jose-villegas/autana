@@ -1,0 +1,9 @@
+I (7128) cull_cost: hidden cluster draw: 512 draws, 2 triangles/draw, 192 pixels/draw, 6084 us
+I (7186) cull_cost: hidden cluster draw: 512 draws, 8 triangles/draw, 192 pixels/draw, 16714 us
+I (7286) cull_cost: hidden cluster draw: 512 draws, 16 triangles/draw, 192 pixels/draw, 30808 us
+I (7336) cull_cost: hidden cluster draw: 512 draws, 2 triangles/draw, 768 pixels/draw, 14082 us
+I (7423) cull_cost: hidden cluster draw: 512 draws, 8 triangles/draw, 768 pixels/draw, 26217 us
+I (7558) cull_cost: hidden cluster draw: 512 draws, 16 triangles/draw, 768 pixels/draw, 42435 us
+I (7701) cull_cost: hidden cluster draw: 512 draws, 2 triangles/draw, 3072 pixels/draw, 44962 us
+I (7889) cull_cost: hidden cluster draw: 512 draws, 8 triangles/draw, 3072 pixels/draw, 60241 us
+I (8139) cull_cost: hidden cluster draw: 512 draws, 16 triangles/draw, 3072 pixels/draw, 80600 us
