@@ -29,7 +29,7 @@ page's figure and generated block from.
 detail.json, one row per shape whose detail was derived, and authoring.md:
 how the variant's ceiling splits between the carved shapes and the rest, then
 the shapes whose kept level still moves its surface more than
-lod.tolerance_px at the camera's closest view, with the reason
+lod.tolerance_px at the camera's near plane, with the reason
 (objects/detail.py).
 
 --carved reads a baked bundle of the renderer (its start or a fit) and writes
@@ -241,23 +241,21 @@ def main(argv=None):
     if args.authoring:
         write_authoring(scene, job, out)
     if args.carved:
-        write_carved(scene, job, src, args.carved, out)
+        write_carved(job, src, args.carved, out)
     return 0
 
 
-def write_carved(scene, job, src, bundle, out):
+def write_carved(job, src, bundle, out):
     """The --carved report; see the module docstring."""
     from r3d import mesh_bundle
-    from r3d.objects.carve import views
 
     entries, copies = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
-    eyes, _, near, sight = views(scene, job.renderer)
-    shapes, rest = carved_shapes(src, entries, copies, eyes, near, sight)
+    shapes, rest = carved_shapes(src, entries, copies)
     lines = [f'# {job.object.name}: carved shapes', '',
-             '| Shape | Copies | Source tris | Baked tris | Drawn tris | Alpha-tested | Nearest eye | Nearest in view |',
-             '|---|---:|---:|---:|---:|---:|---:|---:|']
+             '| Shape | Copies | Source tris | Baked tris | Drawn tris | Alpha-tested |',
+             '|---|---:|---:|---:|---:|---:|']
     lines += [f"| {s['shape']} | {s['copies']} | {s['source']} | {s['baked']} | {s['drawn']} | "
-              f"{s['alpha_tested']:.0%} | {s['nearest']:.0f} | {s['in_view']:.0f} |" for s in shapes]
+              f"{s['alpha_tested']:.0%} |" for s in shapes]
     lines += ['', f"Rest: {rest} finest tris. Copies: {len(shapes)} shapes, {sum(s['drawn'] for s in shapes)} "
               f'tris drawn by {len(copies)} copies.']
     (out / 'carved.md').write_text('\n'.join(lines) + '\n')
@@ -265,14 +263,13 @@ def write_carved(scene, job, src, bundle, out):
     print(f'{len(shapes)} carved shapes, rest {rest} finest tris')
 
 
-def carved_shapes(src, entries, copies, eyes, near, sight=None):
+def carved_shapes(src, entries, copies):
     """(shapes, rest): per carved mesh of a decoded bundle, most drawn first, its first source object's source
     triangles and its baked finest level placed by its first copy, both in source units; and the rest's finest
     triangle count."""
     from r3d import mesh_bundle
     from r3d.lit_mesh import finest_count, finest_triangles, read_bundle_mesh
     from r3d.obj import alpha_tested
-    from r3d.objects.detail import nearest_distance
 
     tested = alpha_tested(src.textures)
     index = {name: i for i, name in enumerate(src.object_names)}
@@ -284,15 +281,13 @@ def carved_shapes(src, entries, copies, eyes, near, sight=None):
         mesh = read_bundle_mesh(entries, name)
         local, _, triangles, _, _ = finest_triangles(mesh)
         local = local / float(mesh.position_scale)
-        points = [local @ np.asarray(row['matrix'], dtype=np.float64).T + np.asarray(row['position']) for row in rows]
-        bounds = [p.min(axis=0) for p in points], [p.max(axis=0) for p in points]
+        first = rows[0]
+        points = local @ np.asarray(first['matrix'], dtype=np.float64).T + np.asarray(first['position'])
         mine = src.tri_o == index[rows[0]['first']]
         shapes.append(dict(shape=rows[0]['first'], copies=len(rows), source=int(mine.sum()), baked=len(triangles),
                            drawn=len(triangles) * len(rows), alpha_tested=float(tested[src.tri_m[mine]].mean()),
-                           nearest=nearest_distance(*bounds, eyes, near),
-                           in_view=nearest_distance(*bounds, eyes, near, sight),
                            source_positions=src.p, source_triangles=src.tri_v[mine],
-                           baked_positions=points[0], baked_triangles=triangles))
+                           baked_positions=points, baked_triangles=triangles))
     shapes.sort(key=lambda s: s['drawn'], reverse=True)
     return shapes, finest_count(read_bundle_mesh(entries, mesh_bundle.rest_name(entries, copies)))
 

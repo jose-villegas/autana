@@ -48,7 +48,7 @@ class SquareBoxTests(unittest.TestCase):
 
 @unittest.skipIf(texture_figures is None, "needs NumPy and Pillow")
 class ReferenceMemberTests(unittest.TestCase):
-    FIT = SimpleNamespace(train_every_ms=1000, held_out_every_ms=5000)
+    FIT = SimpleNamespace(score=SimpleNamespace(every_ms=5000))
 
     def test_frame_n_is_the_pose_one_step_later(self):
         self.assertEqual(texture_figures.reference_member(self.FIT, 4, 1000), "reference_held_out/0000.png")
@@ -69,7 +69,7 @@ class ReferenceMemberTests(unittest.TestCase):
 
 @unittest.skipIf(texture_figures is None, "needs NumPy and Pillow")
 class MainRefusalTests(unittest.TestCase):
-    FIT = SimpleNamespace(train_every_ms=1000, held_out_every_ms=5000)
+    FIT = SimpleNamespace(score=SimpleNamespace(every_ms=5000))
     BASE = ["--scene", "s.toml", "--object", "o", "--dt", "1000", "--title", "t",
             "--image", "a.png", "--out", "out"]
     FAR = ["--far-frame", "9", "--far-image", "far.png", "--far-title", "far"]

@@ -15,16 +15,16 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 try:
     from r3d import fitted_variant
     from r3d.fit import stage
-    from r3d.reference_set import held_out_rows, poses_text
+    from r3d.reference_set import poses_text
     from r3d.poses import either_way, parse_poses
 except ImportError:
     fitted_variant = None
     parse_poses = None
 
 try:
-    from r3d import mesh_import, mesh_source, reference_render
+    from r3d import mesh_import, reference_render
 except ImportError:
-    mesh_import = mesh_source = reference_render = None
+    mesh_import = reference_render = None
 
 try:
     from PIL import Image
@@ -78,11 +78,6 @@ class WriteBakedTests(unittest.TestCase):
 
 @unittest.skipIf(parse_poses is None, "needs NumPy")
 class FittedVariantTests(unittest.TestCase):
-    def test_the_multiples_of_the_held_out_step_are_held_out_but_time_zero_trains(self):
-        fit = SimpleNamespace(train_every_ms=1000, held_out_every_ms=5000)
-        held_out = held_out_rows(fit, list(range(12)))
-        self.assertEqual(held_out, [5, 10])
-
     def test_the_coverage_view_is_as_wide_as_either_orientation(self):
         width, height, lens, near, poses = either_way(184, 224, 0.62, 6.0, ["pose"])
         self.assertEqual((width, height, near, poses), (224, 224, 6.0, ["pose"]))
@@ -163,7 +158,7 @@ class SweepTests(unittest.TestCase):
         from unittest import mock
         scene = pathlib.Path("gallery.scene.toml")
         job = SimpleNamespace(asset_name="gallery.paint", object=SimpleNamespace(name="painting"),
-                              renderer=SimpleNamespace(variant=None, fit=SimpleNamespace(held_out_every_ms=17)))
+                              renderer=SimpleNamespace(variant=None, fit=SimpleNamespace(score=SimpleNamespace(every_ms=17))))
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             (work / "held_out.txt").write_text(poses_text(2, 3, .5, 1, [[0, 0, 0, 0, 0, -1]]))
@@ -240,13 +235,9 @@ class SweepTests(unittest.TestCase):
                 fitted_variant.sweep_references("scene", None, job, work)
                 prepare.assert_called_once()
 
-    def test_the_fit_stage_refuses_a_budget_override(self):
-        with self.assertRaisesRegex(ValueError, "budget.*geometry.probes"):
-            stage.fit("scene.toml", None, None, pathlib.Path("out"), budget=5)
-
     def test_fit_point_default_target_and_recipe_arguments(self):
         with tempfile.TemporaryDirectory() as directory:
-            point_dir = pathlib.Path(directory) / "budget-42-cost-0.5"
+            point_dir = pathlib.Path(directory) / "cost-0.5"
             target = point_dir.parent / (point_dir.name + ".bundle")
             scene_path, scene = "scene.toml", object()
             job, inputs = SimpleNamespace(asset_name="scene.entry"), pathlib.Path(directory) / "inputs"
@@ -293,7 +284,7 @@ class SweepTests(unittest.TestCase):
             references.mkdir()
             (work / "held_out.txt").write_text(poses_text(2, 3, 0.5, 1.0, [[0, 0, 0, 0, 0, -1], [1, 0, 0, 0, 0, -1]]))
             job = SimpleNamespace(asset_name="tiny.fitted", object=SimpleNamespace(name="fitted"), renderer=SimpleNamespace(
-                variant=SimpleNamespace(name="tiny_fitted"), fit=SimpleNamespace(held_out_every_ms=5)))
+                variant=SimpleNamespace(name="tiny_fitted"), fit=SimpleNamespace(score=SimpleNamespace(every_ms=5))))
             meshes = [work / name for name in ("source.bundle", "first.bundle", "second.bundle")]
             for value, mesh in enumerate(meshes):
                 mesh.write_text(str(value))
@@ -336,11 +327,8 @@ class SweepTests(unittest.TestCase):
 
     @unittest.skipIf(reference_render is None, "needs the r3d renderer")
     def test_a_sweep_reuses_one_prepared_reference_set(self):
-        poses = (2, 3, 0.5, 1.0, [[0, 0, 0, 0, 0, -1], [1, 0, 0, 0, 0, -1]])
         renderer = SimpleNamespace(variant=SimpleNamespace(name="tiny_fitted"),
-                                   fit=SimpleNamespace(size=(2, 3), samples=1, denoise=False, train_every_ms=1,
-                                                       held_out_every_ms=2),
-                                   visibility=SimpleNamespace(source="camera_path", size=(9, 7)))
+                                   fit=SimpleNamespace(samples=1, denoise=False))
         job = SimpleNamespace(settings=SimpleNamespace(path="settings", fit=UNSHAPED), bake=SimpleNamespace(), renderer=renderer,
                               object=SimpleNamespace(name="tiny"), asset_name="scene.tiny")
         scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.0,
@@ -355,7 +343,6 @@ class SweepTests(unittest.TestCase):
             with unittest.mock.patch("r3d.reference_set.probe_poses", return_value=2), \
                  unittest.mock.patch.object(fitted_variant, "reference_digest", return_value="same"), \
                  unittest.mock.patch.object(mesh_import, "write_baked", side_effect=write_start), \
-                 unittest.mock.patch.object(mesh_source, "camera_path_poses", return_value=poses), \
                  unittest.mock.patch.object(fitted_variant, "prepare_references", wraps=fitted_variant.prepare_references) as prepare, \
                  unittest.mock.patch.object(reference_render, "render_sets") as render:
                 fitted_variant.sweep_references("scene", scene, job, work)
@@ -384,7 +371,7 @@ class SweepTests(unittest.TestCase):
                 self.assertEqual(float(command[command.index("--" + key.replace("_", "-")) + 1]), getattr(recipe, key))
             (out / pathlib.Path(command[command.index("--start") + 1]).name).write_bytes(fitted_bytes)
 
-        recipe = SimpleNamespace(steps=3, budget=2, batch=1, laplacian=0.5, normal_weight=0.25, surface_weight=10.0, surface_margin=0.25)
+        recipe = SimpleNamespace(steps=3, batch=1, laplacian=0.5, normal_weight=0.25, surface_weight=10.0, surface_margin=0.25)
         job = SimpleNamespace(asset_name="scene.entry", object=SimpleNamespace(name="entry"),
                               settings=SimpleNamespace(fit=SimpleNamespace(probes=object())), renderer=SimpleNamespace(
             fit=recipe, variant=SimpleNamespace(name="variant_name", triangles=1, split_reserve=0)))
@@ -421,11 +408,11 @@ class SweepTests(unittest.TestCase):
 
         def fit(point, point_dir):
             calls.append(point)
-            return {"triangles": point["budget"], "mean_delta_e": 1.0,
+            return {"triangles": 4, "mean_delta_e": 1.0,
                     "p95_delta_e": 2.0, "predicted_ms": 3.0}
 
         with tempfile.TemporaryDirectory() as directory:
-            points = [{"budget": 4, "cost_weight": 0.0}]
+            points = [{"cost_weight": 0.0}]
             self.assertEqual(fitted_variant.run_sweep_points(pathlib.Path(directory), points, fit), 1)
             self.assertEqual(fitted_variant.run_sweep_points(pathlib.Path(directory), points, fit), 0)
         self.assertEqual(len(calls), 1)

@@ -38,7 +38,6 @@ from r3d.scene_name import scene_id
 HOST_SCRIPT = ROOT / "launcher/tools/render/scene_viewer.sh"
 RESULTS = ROOT / "launcher/tools/results/doc_images"
 WEIGHTS = ROOT / "launcher/tools/r3d/board_cost_weights.txt"
-PATH_CULL_SAMPLING = SimpleNamespace(every_ms=100, size=(184, 224), samples=3, margin=8)
 
 
 class LightSheet(NamedTuple):
@@ -265,13 +264,12 @@ def board_frames(captures, expected, object_name, every_ms):
 time: statistics.median(row) for time, row in values.items()
 }
 
-def flight_poses(scene, visibility, every_ms=None, either_way_up=True):
-    """The poses the board flies: the scene's flight camera sampled at `visibility`'s size, every `every_ms`
-    (its own step when None). The scene camera may have no path, its fits trained on probes."""
+def flight_poses(scene, size, every_ms):
+    """Sample the board's replay with the capture spacing and scoring viewport."""
     camera = flight_camera(scene)
     if camera is None:
         raise SettingsError(f"{scene.path}: no camera on a path for the doc stage to fly")
-    return path_poses(camera, visibility.size, every_ms or visibility.every_ms, either_way_up)
+    return path_poses(camera, size, every_ms, either_way_up=False)
 
 
 def capture_viewport(path, expected):
@@ -300,7 +298,7 @@ def board(args, out, work):
     scene = load_scene(scene_path)
     job = placed_variant(scene, args.object)
     every_ms = capture_pose_every_ms(args.capture)
-    poses = flight_poses(scene, job.renderer.fit, every_ms, either_way_up=False)
+    poses = flight_poses(scene, job.renderer.fit.score.size, every_ms)
     for capture in args.capture:
         capture_viewport(capture, poses[:2])
     frame_values = board_frames(args.capture, [index * every_ms for index in range(len(poses[-1]))], args.object,
@@ -350,10 +348,9 @@ def measure_worker(label, job, mesh, held_out, work, host, weights, scene_path):
     return row, directory / "frames.avi", {"triangles": triangles, "mean_delta_e": metrics[0],
                                          "p95_delta_e": metrics[1], "predicted_ms": predicted}
 
-# A kept result's files in its folder: the steps the run that made it recorded, a fit's mesh, a path-culled bake.
+# A kept result's files in its folder: the steps the run that made it recorded, a fit's mesh.
 STEPS = "steps.json"
 FITTED_MESH = "fitted.bundle"
-CULLED = "culled"
 # The bake cache's folder of the stage's own results; reference sets live in produce.py's.
 DOC_CACHE = "doc"
 
@@ -399,24 +396,6 @@ def fit_into(directory, point, point_dir, scene_path, scene, job, inputs, record
               False, directory / FITTED_MESH, recorder=recorder)
 
 
-def bake_into(directory, scene, baked_name, path_cull, recorder=None):
-    from r3d.mesh_import import bake_geometry, write_baked
-    from r3d.lit_mesh import write_lit_mesh
-    baked = copy.deepcopy(next(item for item in scene.renderers if item.object.name == baked_name))
-    geometry = bake_geometry(baked, scene, recorder)
-    write_baked(baked, scene, directory, baked.asset_name, geometry, recorder)
-    if path_cull:
-        from r3d.light import visible_from_path
-        from r3d.ray_query import RayQuery
-        visibility = PATH_CULL_SAMPLING
-        width, height, lens, near, poses = flight_poses(scene, visibility)
-        seen = visible_from_path(geometry.positions, geometry.tris, geometry.tri_double,
-            RayQuery(geometry.positions, geometry.tris),
-            poses, width, height, lens, near, visibility.samples, visibility.margin)
-        write_lit_mesh(directory, CULLED, geometry.positions, geometry.rgb, geometry.tris[seen],
-                       geometry.tri_double[seen], **geometry.scale)
-
-
 def code_digest(function):
     """`function`'s code without comments or layout: a kept result's key counts the code here that makes it, as a
     bake key counts its tool's (bake.code_tokens)."""
@@ -449,7 +428,7 @@ class Keeper:
         self.executor = executor
         self.cache = Path(bake.default_cache() if cache is None else cache)
         self.tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
-        self.poses = bake.Poses({})
+        self.poses = bake.Poses()
         self.made = {}
         self.lock = threading.Lock()
 
@@ -462,8 +441,6 @@ class Keeper:
             packed = pack_references(references, reference_inputs(job, scene).sets())
             starts = {keys["start"]: bake.file_sha256(start), keys["reference"]: hashlib.sha256(packed).hexdigest()}
             keys = bake.stage_keys(job, scene, self.tools, starts, self.poses, score_path=score_path)
-        if keys.get("reason"):
-            raise ValueError(keys["reason"])
         return keys
 
     def doc(self, *parts):
@@ -519,22 +496,6 @@ class Keeper:
                           cost, content_checksum(WEIGHTS).decode() if cost else None, code_digest(fit_into))
         return self.keep(folder, make_kept, folder, fit_into, point, point_dir, scene_path, scene, job, inputs,
                          estimates=FIT_BYTES)
-
-    def bake(self, scene, baked_name, path_cull):
-        """The CPU bake of the fitted renderer `baked_name`, its start, with its PATH_CULL_SAMPLING cull as CULLED
-        when `path_cull`."""
-        from r3d.process_budget import BAKE_BYTES
-        baked = next(item for item in scene.renderers if item.object.name == baked_name)
-        cull = None
-        if path_cull:
-            poses = self.poses.digest(flight_camera(scene), PATH_CULL_SAMPLING.every_ms, PATH_CULL_SAMPLING.size,
-                                      self.tools, set())
-            if poses is None:
-                raise ValueError(self.poses.reason(self.poses.missing))
-            cull = [vars(PATH_CULL_SAMPLING), poses]
-        folder = self.doc("bake", self.keys(baked, scene)["start"], cull, code_digest(bake_into))
-        return self.keep(folder, make_kept, folder, bake_into, scene, baked_name, path_cull, estimates=BAKE_BYTES,
-                         priority=True)
 
 def smoke_prepare(scene_path, scene, job, inputs):
     from r3d.poses import read_poses
@@ -701,9 +662,9 @@ def normal_weights(job):
     return list(dict.fromkeys((0.0, 0.1, 0.3, job.renderer.fit.normal_weight)))
 
 
-def sweep_points(job):
+def sweep_points():
     """Cost weights tested at the variant's budget."""
-    return [{"budget": job.renderer.variant.triangles, "cost_weight": cost} for cost in (0.0, 0.1)]
+    return [{"cost_weight": cost} for cost in (0.0, 0.1)]
 
 
 def recipe_point(point):
@@ -759,7 +720,7 @@ def _gpu(args, out, work, executor):
                 variant.renderer.fit.normal_weight = normal
                 futures[f"normal-{normal:g}"] = keeper.fit({}, work / f"normal-{normal:g}", scene_path, scene, variant,
                                                            reference_inputs)
-        for point in sweep_points(job):
+        for point in sweep_points():
             point_dir = work / point_name(point)
             if not recipe_point(point) and not (point_dir / "result.json").is_file():
                 futures[point_dir.name] = keeper.fit(point, point_dir, scene_path, scene, job, reference_inputs)
@@ -767,19 +728,9 @@ def _gpu(args, out, work, executor):
     ready = prepare_variants(keeper, [(scene, job, reference_inputs)], prepared)
     score = keeper.held_out(job, scene)
     light = submit_light_fits(keeper, scene_path, work)
-    # The fit's start, the import simplified to the fit's budget, with its path cull.
-    baked = keeper.bake(scene, args.object, True)
-
     start_steps = ready[0].result()
-    culled = baked.result().folder
     held_out = score.result()
-    measure("start", job, start_file(job, culled), held_out)
-    measure("start-path-culled", job, culled / f"{CULLED}.bundle", held_out)
-    run([sys.executable, ROOT / "launcher/tools/render/render_compare.py", "--out",
-         out / "render/gpu/appearance-path-culled.png", "--reference-bakes",
-         held_out / HELD_OUT[1], "--reference-scale", "2", "--sheet-frames", "0,4",
-         "--bake", "start", comparisons["start"], "--bake", "path culled",
-         comparisons["start-path-culled"], "--crops", "3"], work / "path-sheet.log")
+    measure("start", job, start_file(job, reference_inputs), held_out)
     fit = futures["fit"].result()
     bake_steps = [("fit-start", start_steps), ("fit", fit.steps)]
     fitted = fit.folder / FITTED_MESH
@@ -802,7 +753,7 @@ def _gpu(args, out, work, executor):
     for normal in normal_weights(job):
         command += ["--angle-column", f"normal {normal:g}", work / f"normal-{normal:g}/angles"]
     run(command, work / "normal-sheet.log")
-    points = sweep_points(job)
+    points = sweep_points()
 
     def run_point(point, point_dir):
         mesh = fitted if recipe_point(point) else futures[point_dir.name].result().folder / FITTED_MESH
@@ -814,12 +765,10 @@ def _gpu(args, out, work, executor):
     write_sweep_csv(out / "sweep.csv", sweep)
     plot_pareto(out / "render/gpu/appearance-pareto.png", sweep)
     (out / f"tables/{id}-budget.md").write_text(markdown(
-        ["Budget", "Cost weight", "Triangles", "Held-out dE76", "Predicted ms"],
-        [(row["budget"], row["cost_weight"], row["triangles"], f'{row["mean_delta_e"]:.3f}', f'{row["predicted_ms"]:.3f}')
-         for row in sweep]) + "\n![Budget and cost sweep](../images/render/gpu/appearance-pareto.png)\n")
-    gpu_images = ["appearance-indirect", "appearance-indirect.crops", "appearance-path-culled"]
-    if (out / "render/gpu/appearance-path-culled.crops.png").exists():
-        gpu_images.append("appearance-path-culled.crops")
+        ["Cost weight", "Triangles", "Held-out dE76", "Predicted ms"],
+        [(row["cost_weight"], row["triangles"], f'{row["mean_delta_e"]:.3f}', f'{row["predicted_ms"]:.3f}')
+         for row in sweep]) + "\n![Cost weight sweep](../images/render/gpu/appearance-pareto.png)\n")
+    gpu_images = ["appearance-indirect", "appearance-indirect.crops"]
     (out / f"tables/{id}-gpu.md").write_text(markdown(
         ["Mesh", "Triangles", "Mean dE76", "p95 dE76", "SSIM", "Normal angle", "Predicted ms"], gpu_rows) + "\n" +
         "\n".join(f"![{name}](../images/render/gpu/{name}.png)" for name in gpu_images) + "\n")

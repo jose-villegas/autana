@@ -50,8 +50,8 @@ BAKE = '[bake]\nray_offset = 0.5\ncolour_merge_step = 6\n'
 HEAD = TONEMAP + AMBIENT + BAKE
 PLAIN_VARIANT = '[[variants]]\nname = "mesh"\n'
 VARIANT_OUTPUT = '[output]\n'
-FIT = ('[objects.mesh_renderer.fit.poses]\nsize = [184, 224]\nsamples = 2\ndenoise = false\ntrain_every_ms = 1000\n'
-       'held_out_every_ms = 5000\n'
+FIT = ('[objects.mesh_renderer.fit.poses]\nsamples = 2\ndenoise = false\n'
+       '[objects.mesh_renderer.fit.score]\nevery_ms = 5000\nsize = [184, 224]\n'
        '[objects.mesh_renderer.fit.optimise]\nsteps = 20\nbatch = 4\nlaplacian = 10.0\nnormal_weight = 1.0\nsurface_weight = 10.0\nsurface_margin = 0.25\n')
 FIT_PRUNE = '[objects.mesh_renderer.fit.prune]\n'
 PROBES = 'probes = {}\n'
@@ -417,33 +417,13 @@ class SceneTests(unittest.TestCase):
         self.rejects("camera region is read by no placed mesh", self.plain_import, renderer() + camera())
 
     def test_visibility_reads_its_source(self):
-        scene = load_scene(self.lit(REGION + PATH.replace("visibility = ", "#"), objects=camera()))
+        scene = load_scene(self.lit(REGION, objects=camera()))
         region = scene.renderers[0].renderer.visibility
         self.assertEqual((region.source, region.rounds), ("camera_region", 2))
-        scene = load_scene(self.lit(PATH, head=HEAD, objects=camera(path=True, region=False)))
-        path = scene.renderers[0].renderer.visibility
-        self.assertEqual((path.source, path.every_ms, path.size, path.samples, path.margin), ("camera_path", 100, (8, 6), 3, 2))
-        self.lit_rejects("visibility.source must be one of camera_region, camera_path",
-                         'visibility = { source = "probes" }\n')
-        self.lit_rejects("visibility", 'visibility = { source = "camera_path", rounds = 2 }\n')
-        self.lit_rejects("margin cannot be negative", PATH.replace("margin = 2", "margin = -1"))
+        self.lit_rejects("visibility.source must be camera_region", 'visibility = { source = "probes" }\n')
 
-    def test_probe_fit_refuses_camera_path_settings(self):
-        probed = dict(body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT)
-        variant = 'variant = "mesh"\n'
-        self.lit_rejects("a fit takes no camera path", variant + PATH + FIT,
-                         objects=camera(path=True, region=False), **probed)
-        self.lit_rejects(r"fit\.prune is not a known setting", variant + REGION + FIT + FIT_PRUNE
-                         + "coverage_every_ms = 100\n", objects=camera(path=True), **probed)
-
-    def test_path_visibility_size_names_the_key_for_invalid_pixels(self):
-        for size in ("[0, 6]", "[8, -1]", "[true, 6]", "[8.0, 6]", "[8]", '"8,6"'):
-            with self.subTest(size=size):
-                self.lit_rejects(r"visibility.size", PATH.replace("[8, 6]", size))
-
-    def test_path_visibility_needs_the_camera_path_not_its_region(self):
-        self.lit_rejects("camera path is required", PATH, objects=camera(region=False))
-        self.lit_rejects("camera region is read by no placed mesh", PATH, objects=camera(path=True))
+    def test_path_visibility_is_refused_even_without_a_fit(self):
+        self.lit_rejects("camera path views are for scoring only", PATH, objects=camera(path=True, region=False))
 
     def test_seal_views_is_an_unknown_renderer_setting(self):
         self.lit_rejects(r"mesh_renderer\.seal_views is not a known setting", REGION + 'seal_views = { every_ms = 33, size = [8, 6] }\n')
@@ -466,7 +446,7 @@ class SceneTests(unittest.TestCase):
                        objects=camera(region=False))
         extra = 'variant = "mesh"\n' + FIT
         self.assertFalse(hasattr(load_scene(self.lit(extra, **options)).renderers[0].renderer.fit, "budget"))
-        self.lit_rejects(r"fit\.prune is not a known setting", extra + FIT_PRUNE + "budget = 8\n", **options)
+        self.lit_rejects(r"fit\.prune is gone: fits keep every start triangle", extra + FIT_PRUNE + "budget = 8\n", **options)
 
     def test_a_fit_recipe_needs_its_reference_samples_and_denoise_and_the_bake_table_refuses_them(self):
         options = dict(body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT, objects=camera(path=True, region=False),
@@ -489,12 +469,12 @@ class SceneTests(unittest.TestCase):
                                          objects=camera(path=True, region=False)))
         fit = scene.renderers[0].renderer.fit
         self.assertEqual(fit.normal_weight, 1.0)
-        self.assertEqual(fit.size, (184, 224))
+        self.assertEqual(fit.score.size, (184, 224))
         options = {"body": SIMPLIFY + PROBES + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
-        self.lit_rejects(r"fit.poses.size", extra.replace("size = [184, 224]\n", ""), **options)
+        self.lit_rejects(r"fit.score.size", extra.replace("size = [184, 224]\n", ""), **options)
         for size in ("[0, 224]", "[184, -1]", "[true, 224]", "[184.0, 224]", "[184]", '"184,224"'):
             with self.subTest(size=size):
-                self.lit_rejects(r"fit.poses.size", extra.replace("[184, 224]", size), **options)
+                self.lit_rejects(r"fit.score.size", extra.replace("[184, 224]", size), **options)
         self.lit_rejects("fit.hashes is gone", extra + "[objects.mesh_renderer.fit.hashes]\nsha256 = \"ab\"\n",
                          head=HEAD, body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT)
         options = {"body": SIMPLIFY + PROBES + VARIANT, "output": VARIANT_OUTPUT, "head": HEAD}
@@ -695,12 +675,11 @@ class SceneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             write_import(directory, output='[output]\n', body=SIMPLIFY + VARIANT)
             scene = load_scene(write_scene(
-                directory, renderer(extra='variant = "mesh"\nbake = true\nshading = "smooth"\n'
-                                           'visibility = { source = "camera_path", every_ms = 100, size = [8, 6] }\n')
-                + sun_object() + camera(path=True, region=False), TONEMAP + AMBIENT + BAKE))
+                directory, renderer(extra='variant = "mesh"\nbake = true\nshading = "smooth"\n' + REGION)
+                + sun_object() + camera(), TONEMAP + AMBIENT + BAKE))
         job = scene.renderers[0]
         self.assertEqual((scene.bake.ray_offset, job.renderer.visibility.source, job.asset_name),
-                         (0.5, "camera_path", "scene.mesh"))
+                         (0.5, "camera_region", "scene.mesh"))
 
     def test_a_renderer_without_bake_is_albedo_only(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -786,15 +765,13 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(all(abs(a - b) < 1e-12 for a, b in zip(scene.lights[0]["direction"], [1.0, 0.0, 0.0])))
         self.assertEqual((scene.camera.component.path.clip, scene.camera.component.path.node), ("fly", "camera"))
 
-    def test_identical_import_variants_are_rejected_and_a_ceiling_tells_them_apart(self):
+    def test_variants_with_the_same_triangle_budget_are_rejected(self):
         copy = VARIANT.replace('name = "mesh"', 'name = "copy"')
         with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaisesRegex(SettingsError, "same mesh"):
-                load_import_settings(write_import(directory, output='[output]\n', body=SIMPLIFY + VARIANT + copy))
-        with tempfile.TemporaryDirectory() as directory:
-            settings = load_import_settings(write_import(directory, output='[output]\n',
-                                                         body=SIMPLIFY + VARIANT + copy + 'ceiling = 20\n'))
-        self.assertEqual([(variant.triangles, variant.ceiling) for variant in settings.variants], [(10, None), (10, 20)])
+            for variant in (copy, copy + 'ceiling = 20\n'):
+                with self.subTest(variant=variant), self.assertRaisesRegex(SettingsError, "same triangle budget"):
+                    load_import_settings(write_import(directory, output='[output]\n', body=SIMPLIFY + VARIANT + variant))
+
 
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
@@ -959,7 +936,7 @@ def triangle_source(p):
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class BakeStepTests(unittest.TestCase):
     def test_the_bake_culls_with_the_renderers_visibility_only(self):
-        own = SimpleNamespace(source="camera_path")
+        own = SimpleNamespace(source="camera_region", rounds=2)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, simplify=None, double_sided=set(), meshes=[])
         source = triangle_source(np.zeros((3, 3)))
         seen = []

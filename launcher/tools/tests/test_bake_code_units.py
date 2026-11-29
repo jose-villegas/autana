@@ -753,7 +753,6 @@ class StageTests(unittest.TestCase):
         self.assertIn(("reference_set.py", "prepare_references"), kept)
         self.assertIn(("reference_render.py", "render_sets"), kept)
         self.assertNotIn(("reference_render.py", "main"), kept)
-        self.assertNotIn(("mesh_source.py", "camera_path_poses"), kept)
         self.assertNotIn(("reference_set.py", "held_out_rows"), kept)
         self.assertFalse({name for path, name in kept if path == "mesh_bundle.py"})
 

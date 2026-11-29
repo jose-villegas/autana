@@ -26,7 +26,7 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 class DerivedDetailTests(unittest.TestCase):
     def test_missing_camera_is_an_actionable_error(self):
         with self.assertRaisesRegex(SettingsError, 'deriving carve budgets needs a scene camera'):
-            carve.views(None, NS(visibility=None))
+            carve.views(None)
 
     def test_zero_distance_is_rejected_before_simplifying(self):
         p, t = sphere()
@@ -211,7 +211,7 @@ class FitCeilingTests(unittest.TestCase):
 
 
 class CarvedReportTests(unittest.TestCase):
-    def test_each_carved_shape_counts_its_copies_cut_texels_and_nearest_eye_with_its_baked_level_on_its_source(self):
+    def test_each_carved_shape_counts_its_copies_cut_texels_with_its_baked_level_on_its_source(self):
         with tempfile.TemporaryDirectory() as directory:
             blob, copies, geometry, job, _ = bundle_fixture(directory)
         entries, rows = mesh_bundle.decode(blob)
@@ -221,25 +221,21 @@ class CarvedReportTests(unittest.TestCase):
         # Copies a and b share one mesh; c is mirrored, so it is its own, and its one triangle cuts texels.
         src = NS(p=positions, tri_v=faces, tri_o=np.arange(3), tri_m=np.array([0, 0, 1]), textures=[None, cut],
                  object_names=['a', 'b', 'c'])
-        eye = [-10., 1, 0]
-        shapes, rest = objects_report.carved_shapes(src, entries, rows, [eye], NEAR)
+        shapes, rest = objects_report.carved_shapes(src, entries, rows)
         self.assertEqual([(s['shape'], s['copies'], s['source'], s['baked'], s['drawn'], s['alpha_tested'])
                           for s in shapes], [('a', 2, 1, 1, 2, 0.0), ('c', 1, 1, 1, 1, 1.0)])
-        # a spans x 0..4 and c, mirrored about x = 16, spans 12..16; the eye sits level with both, at x = -10.
-        self.assertEqual([s['nearest'] for s in shapes], [10.0, 22.0])
         self.assertEqual(rest, len(geometry.tris))
         mirrored = shapes[1]
         np.testing.assert_allclose(np.sort(mirrored['baked_positions'], axis=0), np.sort(positions[6:9], axis=0),
                                    atol=1e-2)
-        with tempfile.TemporaryDirectory() as directory, \
-                patch('r3d.objects.carve.views', return_value=([eye], FOCAL, NEAR, None)):
+        with tempfile.TemporaryDirectory() as directory:
             out = pathlib.Path(directory)
             (out / 'start.bundle').write_bytes(blob)
-            objects_report.write_carved(None, job, src, out / 'start.bundle', out)
+            objects_report.write_carved(job, src, out / 'start.bundle', out)
             table = (out / 'carved.md').read_text().splitlines()
             self.assertTrue((out / 'carved.png').stat().st_size)
-        self.assertIn('| a | 2 | 1 | 1 | 2 | 0% | 10 | 10 |', table)
-        self.assertIn('| c | 1 | 1 | 1 | 1 | 100% | 22 | 22 |', table)
+        self.assertIn('| a | 2 | 1 | 1 | 2 | 0% |', table)
+        self.assertIn('| c | 1 | 1 | 1 | 1 | 100% |', table)
 
 
 class SourcePlacementTests(unittest.TestCase):
@@ -269,7 +265,7 @@ class MeasuredBalanceTests(unittest.TestCase):
         rule = {'match': {'object': 'ball_*'}, 'seam': 'free'}
         ladder = [detail.Rung(count, detail.TOLERANCE_PX * 2 ** i) for i, count in enumerate(counts)]
         renderer = NS(variant=NS(triangles=1, ceiling=room + 1), fit=NS(budget=1) if fitted else None)
-        with patch.object(mesh_import, 'views', return_value=([], FOCAL, NEAR, None)), \
+        with patch.object(mesh_import, 'views', return_value=(FOCAL, NEAR)), \
                 patch.object(detail, 'ladder', return_value=ladder):
             selected, derived = mesh_import.carve_selection(NS(p=p, tri_o=o, textures=[], object_names=names), t, m,
                 {0: rule, 1: rule}, NS(position_scale=4), NS(renderer=renderer), object())

@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT / "launcher/tools"))
 import render_compare  # noqa: E402
 from r3d.import_settings import load_scene  # noqa: E402
 from r3d.fitted_variant import placed_variant  # noqa: E402
-from r3d.reference_set import HELD_OUT, held_out_rows  # noqa: E402
+from r3d.reference_set import HELD_OUT  # noqa: E402
 REFERENCE_FRAME = HELD_OUT[1] + "/{index:04d}.png"
 # The draws compared: whether textured, and its label.
 DRAWS = ((False, "vertex colours"), (True, "textured"))
@@ -91,10 +91,10 @@ def divide_sets(divide):
 def reference_member(fit, frame, dt_ms):
     """The held-out picture at the time of the viewer's path frame."""
     time_ms = (frame + 1) * dt_ms
-    held = held_out_rows(fit, range(0, time_ms + 1, fit.train_every_ms))
-    if time_ms not in held:
+    index, remainder = divmod(time_ms, fit.score.every_ms)
+    if index < 1 or remainder:
         raise SystemExit(f"frame {frame} at {time_ms} ms is outside the held-out set")
-    return REFERENCE_FRAME.format(index=held.index(time_ms))
+    return REFERENCE_FRAME.format(index=index - 1)
 
 
 def reference(folder, name, size, work):

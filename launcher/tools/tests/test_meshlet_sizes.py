@@ -99,8 +99,7 @@ class MeshletSettingsTests(unittest.TestCase):
         job = scene.renderers[0]
         changed = copy.deepcopy(job)
         changed.settings.meshlet_triangles = job.settings.meshlet_triangles // 2
-        poses = SimpleNamespace(digest=lambda *args, **kwargs: "poses")
-        self.assertNotEqual(mesh_recipe(job, scene, {}, poses), mesh_recipe(changed, scene, {}, poses))
+        self.assertNotEqual(mesh_recipe(job, scene, {}), mesh_recipe(changed, scene, {}))
 
 class MeshletReportTests(unittest.TestCase):
     def test_pose_interval_contracts_and_swapped_rows(self):

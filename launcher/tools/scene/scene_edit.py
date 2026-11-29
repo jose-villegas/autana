@@ -18,7 +18,6 @@ and says why on stderr.
 A camera's entry in `read` also has its `path`: null on no path, else
   - `anim`: the .anim.toml the camera flies;
   - `keys`: the .keys.toml that clip is built from, or null for a .glb clip, which `set-keys` cannot write;
-  - `feeds_bakes`: true when a bake uses the path for `camera_path` visibility.
 
 `read-keys` prints a .keys.toml's node, animation and keys. `set-keys` takes the whole new list of keys in order, each
 FROM the index of the key it was in the file, or `new`. A kept key keeps its table, the comment lines above it and its
@@ -81,15 +80,13 @@ def placements(path):
                      baked=item.kind in RENDERERS and bool(item.component.bake), locked=lock_reason(item),
                      position=item.position, rotation=item.rotation, scale=item.scale)
         if item.kind == "camera":
-            entry["path"] = camera_path(item, scene)
+            entry["path"] = camera_path(item)
         entries.append(entry)
     return entries
 
 
-def camera_path(item, scene):
-    """The camera `item`'s clip, the .keys.toml it is built from (None for another source), and whether a bake
-    reads it; None on no path. A clip file that does not read refuses the scene, though load_scene reads only its
-    name."""
+def camera_path(item):
+    """The camera clip and its source keys file, if any."""
     path = item.component.path
     if path is None:
         return None
@@ -98,14 +95,7 @@ def camera_path(item, scene):
     except tracks_asset.TracksError as error:
         raise Refused(str(error)) from error
     keys = source.resolve() if is_keys_file(source) else None
-    return dict(anim=str(path.animation), keys=None if keys is None else str(keys),
-                feeds_bakes=item is scene.camera and path_baked(scene))
-
-
-def path_baked(scene):
-    """Whether a bake uses the scene camera's path for visibility."""
-    return any(job.renderer.visibility is not None and job.renderer.visibility.source == "camera_path"
-               for job in scene.renderers)
+    return dict(anim=str(path.animation), keys=None if keys is None else str(keys))
 
 
 def parse_assignment(text):

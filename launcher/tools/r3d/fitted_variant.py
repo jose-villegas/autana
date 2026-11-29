@@ -8,9 +8,7 @@
 A scene renderer with a `fit` table is not baked by mesh_import.py.
 `prepare`, in the r3d environment, bakes its start (the import's geometry
 steps at the variant's `triangles`, lit by the scene's bake, flat when the
-renderer's shading is), samples the
-scene camera's path for training,
-held-out and pruning poses, and renders the training references with their
+renderer's shading is), picks probes and renders their references with
 normals into DIR. `fit`, in the GPU environment of appearance_simplify.py,
 fits the start with the recipe's settings and writes the renderer's mesh
 into DIR (r3d/fit/stage.py). bake/bake.py bakes the start as a mesh
@@ -20,7 +18,6 @@ keyed, and its lock records what the start and the fit made.
 
 import argparse
 import csv
-import hashlib
 import json
 import math
 import pathlib
@@ -29,13 +26,12 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.reference_set import (ReferenceInputs, POSE_SPACING, canonical,
-                               HELD_OUT, poses_text, reference_inputs, prepare_references)
+from r3d.reference_set import (ReferenceInputs, HELD_OUT, poses_text, reference_inputs, prepare_references)
 from r3d import log  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene, source_digest  # noqa: E402
+from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.mesh_bundle import start_file
 
-CSV_FIELDS = ("budget", "cost_weight", "triangles", "mean_delta_e", "p95_delta_e", "predicted_ms", "board_ms")
+CSV_FIELDS = ("cost_weight", "triangles", "mean_delta_e", "p95_delta_e", "predicted_ms", "board_ms")
 BOARD_SCALE = 2
 # The host renderer that draws any scene file's objects along its camera path.
 VIEWER = pathlib.Path(__file__).resolve().parents[1] / "render/scene_viewer.sh"
@@ -125,7 +121,7 @@ def write_sweep_csv(path, rows):
 
 
 def point_name(point):
-    return "budget-%d-cost-%g" % (point["budget"], point["cost_weight"])
+    return "cost-%g" % point["cost_weight"]
 
 
 def run_sweep_points(out, points, run_fit, executor=None, deferred=None):
@@ -172,7 +168,7 @@ def held_out_args(job, inputs, work, scene):
         raise SettingsError("the camera path has no held-out views at the configured spacing")
     posed = work / HELD_OUT[0]
     posed.write_text(poses_text(width * BOARD_SCALE, height * BOARD_SCALE, lens, near, poses))
-    render_args = viewer_args(job, len(poses), job.renderer.fit.held_out_every_ms, scene).split()
+    render_args = viewer_args(job, len(poses), job.renderer.fit.score.every_ms, scene).split()
     render_args += ["--camera-poses", str(posed), "--size", f"{width * BOARD_SCALE}x{height * BOARD_SCALE}"]
     return SimpleNamespace(render_args=render_args, reference=pathlib.Path(inputs) / HELD_OUT[1],
                            reference_scale=BOARD_SCALE)
@@ -199,7 +195,7 @@ def plot_pareto(path, rows):
     figure, axis = plt.subplots(figsize=(8, 5), layout="constrained")
     for row in rows:
         axis.scatter(row["predicted_ms"], row["mean_delta_e"], color="tab:blue", zorder=2)
-        label = "%d, %g" % (row["budget"], row["cost_weight"])
+        label = "%g" % row["cost_weight"]
         axis.annotate(label, (row["predicted_ms"], row["mean_delta_e"]), xytext=(4, 4), textcoords="offset points",
                       fontsize=8, path_effects=[patheffects.withStroke(linewidth=3, foreground="white")])
     if front:
@@ -239,8 +235,7 @@ def sweep_main(argv):
         job = placed_variant(scene, args.variant)
     except SettingsError as error:
         parser.error(str(error))
-    variant = job.renderer.variant
-    points = [{"budget": variant.triangles, "cost_weight": weight} for weight in args.cost_weights]
+    points = [{"cost_weight": weight} for weight in args.cost_weights]
     if args.board_ms is not None and len(args.board_ms) != len(points):
         parser.error("--board-ms needs one value per cost weight")
     from bake import bake, produce

@@ -143,7 +143,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
-| `geometry.probes` | `spacing`, `face` | Uses probe faces for training, prune coverage and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
+| `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
 #### probes
 
@@ -151,7 +151,7 @@ card selection, with `geometry.cards` tuning its decisions.
 in each `spacing` cell of the camera region, or the source bounds when the
 camera has no region.
 
-When enabled, a probe fit's start visibility uses the scene's
+A probe fit's start may use the scene's
 [`camera_region`](../scene/Scene-Files.md#visibility-camera_region).
 
 Probes move away from walls. A probe still inside geometry is
@@ -197,7 +197,6 @@ A fit keeps every start triangle. The import [simplifies](#simplify) to
 and appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
 The fit fails if splits grow the rest past `triangles`.
 
-It keeps every triangle: one no coverage view shows may still face a camera they miss.
 A border point within the seam tolerance that the hold rule refuses stays at its start.
 
 A hole pixel shows no fitted surface where the reference differs from the clear
@@ -348,7 +347,7 @@ uses neither free repeats nor camera-derived budgets.
 
 | Step | Result |
 |---|---|
-| Near level | At the closest camera view of any copy, measured surface movement stays within `lod.tolerance_px`. With camera-path visibility, only views looking at a copy count. The shape is welded first, so source seams do not hold it back. A scene camera is required. |
+| Near level | At the camera’s near plane, measured surface movement stays within `lod.tolerance_px`. The shape is welded first, so source seams do not hold it back. A scene camera is required. |
 | Balance | Measured stand-ins pay for every emitted prototype. The shape whose next rung removes most triangles per pixel steps down first. |
 | Ceiling | After the last rungs, the rest may shrink below its floor. Copies that leave the rest no triangle fail with the room, total and ceiling. |
 | Authoring | `objects_report.py SCENE --object NAME --out DIR --authoring` writes the derived rows and an authoring table: the split, the rest's shortfall below its floor, the coarsest shapes and the shapes above the near-view tolerance. |
@@ -524,18 +523,13 @@ triangle budget. Without variants, `output.name` names the single output.
 
 #### variants triangles
 
-`[[variants]].triangles` sets the simplify budget and caps a probe fit's rest.
-A fit recipe's pruning budget must also stay within `triangles`.
+`[[variants]].triangles` sets the simplify budget and caps the fitted rest.
 
 #### variants split_reserve
 
 `split_reserve` is a nonnegative integer below `triangles`. The start simplifies
-to at most `triangles - split_reserve`. With pruning, the fit also subtracts the
-reserve from the prune budget before sealing and splitting.
-
-The fitted rest must fit within the full prune budget or, with
-`geometry.probes`, within `triangles`. Raise `split_reserve` if the fit
-reports an overflow.
+to at most `triangles - split_reserve`, leaving room for seam splits. Raise the
+reserve if the fit reports an overflow.
 
 #### variants objects_scale
 

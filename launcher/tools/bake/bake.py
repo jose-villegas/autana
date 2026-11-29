@@ -45,12 +45,7 @@ locks the keys LOCK lacks, keeping every row it has: a new key takes the bytes
 of the stale row for the same output when there is one, else the tree's file,
 and each new row is marked `seeded`: its bytes
 were carried over, not made by the code its key names. `check` fails when LOCK lacks a
-needed key or holds one nothing needs, and samples every needed poses row again, failing on one
-missing, unneeded or different, exactly.
-
-LOCK's `[[poses]]` rows hold the digest and count of each camera-path sampling, keyed on its clip bytes,
-sampling arguments and sampler code. `lock` samples and writes them. A key computed from a held row needs
-no host C compiler.
+needed key or holds one nothing needs.
 
 `fetch` puts every
 locked file in the cache, from the release when it is not there; `--offline`
@@ -74,7 +69,6 @@ import json
 import multiprocessing
 import os
 import pathlib
-import platform
 import re
 import shutil
 import subprocess
@@ -87,7 +81,6 @@ import urllib.error
 import urllib.request
 import zipfile
 from http import HTTPStatus
-from types import SimpleNamespace
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 REPO = TOOLS.parents[1]
@@ -104,7 +97,7 @@ from bake import code_units  # noqa: E402
 from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
 from r3d.import_settings import (  # noqa: E402
-    BLEND_SUFFIX, SettingsError, content_checksum, far_skin_region, seal_camera, source_digest,
+    BLEND_SUFFIX, SettingsError, content_checksum, far_skin_region, flight_camera, seal_camera, source_digest,
 )
 
 LOCK = REPO / "launcher" / "bakes.lock"
@@ -128,7 +121,6 @@ CACHE_VARIABLE = "AUTANA_BAKE_CACHE"
 # bake is reproducible only on one kind of host, and "gpu" the GPU a bake made on one ran on (a fit, a reference
 # set traced on CUDA); a seeded row has neither.
 ROW_FIELDS = ("output", "source", "key", "sha256", "size", "run", "host", "gpu", "seeded")
-POSE_FIELDS = ("key", "poses", "count", "clip", "host")
 CPUINFO = pathlib.Path("/proc/cpuinfo")
 NVIDIA_SMI_NAME = ("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")
 NVIDIA_SMI_DRIVER = ("nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader")
@@ -611,52 +603,31 @@ def canonical(value):
 
 
 class Poses:
-    """Sampled-poses digests read from held lock rows or sampled this run; `used` holds their rows."""
-    def __init__(self, held, resample=False):
-        self.held, self.resample = held, resample
-        self.used, self.missing = {}, {}
+    """Memoize sampled camera rows for the scoring cache."""
+    def __init__(self):
+        self.rows = {}
+        self.missing = {}
 
-    def digest(self, camera, every_ms, size, tools, unavailable=None, *, held_out_every_ms=None):
-        """The digest of parsed camera rows, or None when the sampler cannot supply a missing row."""
+    def digest(self, camera, score, tools, unavailable):
+        """The digest of the sampled held-out rows, or None without a host sampler."""
         from anim import tracks_asset
+        from anim.track_host import TrackHostError
+        from r3d.reference_set import held_out_rows
 
         path = camera.path
-        if path is None or size is None:
-            raise SettingsError("camera poses need camera_path visibility and a camera path")
         if not path.animation.is_file():
             raise SettingsError(f"camera path animation is missing: {path.animation}")
         clip = hashlib.sha256(tracks_asset.bake(path.animation)).hexdigest()
-        recipe = ["poses", clip, path.node, every_ms, list(size), camera.half_fov_short_tan,
-                  camera.near_z, tools["poses"]]
-        if held_out_every_ms is not None:
-            recipe += ["held_out", held_out_every_ms]
-        key = digest(recipe)
-        row = self.used.get(key) or (None if self.resample else self.held.get(key))
-        if row is None and key not in self.missing:
-            from anim.track_host import TrackHostError
-            from r3d.poses import sample_camera_rows
-
+        key = digest([clip, path.node, canonical(score), camera.half_fov_short_tan, camera.near_z, tools["poses"]])
+        if key not in self.rows and key not in self.missing:
             try:
-                width, height, lens, near, rows = sample_camera_rows(
-                    path.animation, path.node, every_ms, *size, camera.half_fov_short_tan, camera.near_z)
+                self.rows[key] = digest(held_out_rows(camera, score))
             except TrackHostError:
                 self.missing[key] = (f"poses clip {relative(path.animation)}, node {path.node}, "
-                                     f"every_ms {every_ms}, size {tuple(size)} is not available")
-            else:
-                if held_out_every_ms is not None:
-                    from r3d.reference_set import held_out_rows
-
-                    spacing = SimpleNamespace(train_every_ms=every_ms, held_out_every_ms=held_out_every_ms)
-                    rows = held_out_rows(spacing, rows)
-                row = {"key": key, "poses": digest([width, height, lens, near, [list(map(float, r)) for r in rows]]),
-                       "count": len(rows), "clip": relative(path.animation),
-                       "host": f"{platform.system()} {platform.machine()}"}
-        if row is None:
-            if unavailable is not None:
-                unavailable.add(key)
-            return None
-        self.used[key] = row
-        return row["poses"]
+                                     f"every_ms {score.every_ms}, size {score.size} is not available")
+        if key in self.missing:
+            unavailable.add(key)
+        return self.rows.get(key)
 
     def reason(self, keys):
         return "; ".join(self.missing[key] for key in sorted(keys))
@@ -686,7 +657,7 @@ def import_recipe(settings, tools):
     return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_digest(settings)
 
 
-def mesh_recipe(job, scene, tools, poses, unavailable=None):
+def mesh_recipe(job, scene, tools):
     """What a lit or albedo mesh is made from, without its fit and without paths."""
     settings, sources = import_recipe(job.settings, tools)
     renderer = {name: canonical(value) for name, value in vars(job.renderer).items() if name not in ("settings", "fit")}
@@ -696,10 +667,7 @@ def mesh_recipe(job, scene, tools, poses, unavailable=None):
         recipe["scene"] = {"lights": canonical(scene.lights), "tonemap_white": scene.tonemap_white,
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
         if job.renderer.visibility is not None:
-            visibility = job.renderer.visibility
-            camera = recipe["camera"] = camera_inputs(scene)
-            if visibility.source == "camera_path":
-                camera["poses"] = poses.digest(scene.camera.component, visibility.every_ms, visibility.size, tools, unavailable)
+            recipe["camera"] = camera_inputs(scene)
     region = far_skin_region(job.settings, scene)
     if region is not None:
         recipe["far_skins"] = {"region": canonical(region)}
@@ -711,9 +679,7 @@ def mesh_recipe(job, scene, tools, poses, unavailable=None):
 
 def fit_recipe(fit):
     """The fit settings excluding the camera-path scoring recipe."""
-    from r3d.reference_set import POSE_SPACING
-
-    return {name: value for name, value in vars(fit).items() if name not in (*POSE_SPACING, "size")}
+    return {name: value for name, value in vars(fit).items() if name != "score"}
 
 
 def reference_recipe(inputs, tools):
@@ -740,10 +706,7 @@ def stage_keys(job, scene, tools, starts=None, poses=None, *, score_path=True):
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
     References name their own inputs, so fits with different starts may share them.
     The optional held-out key is for scoring and is independent of the locked stages."""
-    poses = Poses({}) if poses is None else poses
-    unavailable = set()
-    recipe = mesh_recipe(job, scene, tools, poses, unavailable)
-    start = None if unavailable else digest(["mesh", recipe, tools["mesh"]])
+    start = digest(["mesh", mesh_recipe(job, scene, tools), tools["mesh"]])
     keys = {"mesh": start}
     if job.renderer.fit is not None:
         from r3d.reference_set import reference_inputs
@@ -767,26 +730,24 @@ def stage_keys(job, scene, tools, starts=None, poses=None, *, score_path=True):
             ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), tools["levels"]])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels}
-        if score_path and inputs.camera.path is not None:
+        camera = flight_camera(scene) if score_path else None
+        if camera is not None:
             missing_score = set()
-            scoring = job.renderer.fit
-            rows = poses.digest(inputs.camera, scoring.train_every_ms, scoring.size, tools, missing_score,
-                                held_out_every_ms=scoring.held_out_every_ms)
+            poses = Poses() if poses is None else poses
+            rows = poses.digest(camera, job.renderer.fit.score, tools, missing_score)
             keys["held_out"] = None if missing_score else digest(
                 ["held_out", traced, rows, tools["reference"]])
             if missing_score:
                 keys["held_out_reason"] = poses.reason(missing_score)
-    if unavailable:
-        keys["reason"] = poses.reason(unavailable)
     return keys
 
 
-def bakes(paths=None, starts=None, poses=None):
+def bakes(paths=None, starts=None):
     """Every bake the packs under `paths` (build_pack.py's default search when None) hold, in pack and entry
     order."""
     from r3d.build_pack import DEFAULT_SEARCH, pack_jobs
 
-    return bakes_in(*pack_jobs(paths or [DEFAULT_SEARCH]), starts, poses)
+    return bakes_in(*pack_jobs(paths or [DEFAULT_SEARCH]), starts)
 
 
 def blend_export(settings, tools):
@@ -824,18 +785,15 @@ def texture_bake(mesh, entry, textures, starts, tools):
                 start=mesh)
 
 
-def bakes_in(packs, jobs, starts=None, poses=None):
+def bakes_in(packs, jobs, starts=None):
     """The bakes of build_pack.pack_jobs()'s packs. A fit's start is a mesh bake of its own and its reference set
     a reference bake, which no pack holds; the fit's key reads their bytes from `starts` ({key: sha256}, the
     lock's when None)."""
     from audio import sound_asset
     from r3d.texture.texture_settings import renderer_textures
 
-    if starts is None or poses is None:
-        tables = read_lock_tables()
-        held, rows = tables["bake"], tables["poses"]
-        starts = locked_starts(held) if starts is None else starts
-        poses = Poses(rows) if poses is None else poses
+    if starts is None:
+        starts = locked_starts(read_lock())
     tools = {stage: tool_digest(stage) for stage in STAGES}
     found, exports, fit_starts, references, probes = [], {}, {}, {}, {}
     for name, entries in sorted(packs.items()):
@@ -870,7 +828,7 @@ def bakes_in(packs, jobs, starts=None, poses=None):
                     output=probe_output, source=asker, holder=job.settings.path.stem, kind="sh_probes",
                     key=probe_key, suffix=SUFFIX, tree=scene.path.with_name(probe_output),
                     job=job, scene=scene, packed=True))
-            keys = stage_keys(job, scene, tools, starts, poses, score_path=False)
+            keys = stage_keys(job, scene, tools, starts, score_path=False)
             kind = "fit" if "fit" in keys else "mesh"
             holder = job.object.name if job.object is not None else job.renderer.variant.name
             start = None
@@ -880,14 +838,13 @@ def bakes_in(packs, jobs, starts=None, poses=None):
                 start = fit_starts.setdefault(keys["start"], Bake(
                     output=f"{entry}{start_suffix}", source=asker, holder=holder, kind="mesh", key=keys["start"],
                     suffix=suffix, tree=source.with_name(f"{entry}{start_suffix}"), job=job, scene=scene,
-                    stages={"mesh": keys["start"], **({"reason": keys["reason"]} if "reason" in keys else {})}, packed=False))
+                    stages={"mesh": keys["start"]}, packed=False))
             if kind == "fit":
-                reason = {"reason": keys["reason"]} if "reason" in keys else {}
                 reference = references.setdefault(keys["reference"], Bake(
                     output=f"{entry}{REFERENCE_MARKER}{REFERENCE_SUFFIX}", source=asker, holder=holder,
                     kind="reference", key=keys["reference"], suffix=REFERENCE_SUFFIX,
                     tree=source.with_name(f"{entry}{REFERENCE_MARKER}{REFERENCE_SUFFIX}"), job=job, scene=scene,
-                    stages={"reference": keys["reference"], "reference_pose": keys["reference_pose"], **reason},
+                    stages={"reference": keys["reference"], "reference_pose": keys["reference_pose"]},
                     packed=False))
                 fitted = Bake(output=f"{entry}{FIT_MARKER}{suffix}", source=asker, holder=holder, kind="fit",
                               key=keys["fit"], suffix=suffix, tree=source.with_name(f"{entry}{FIT_MARKER}{suffix}"),
@@ -908,18 +865,13 @@ def relative(path):
     return path.relative_to(REPO).as_posix() if path.is_relative_to(REPO) else str(path)
 
 
-def read_lock_tables(path=LOCK):
-    """The bake and poses tables, each as {key: row}, empty when absent."""
-    rows = {}
-    if path.is_file():
-        with path.open("rb") as source:
-            rows = tomllib.load(source)
-    return {name: {row["key"]: row for row in rows.get(name, [])} for name in ("bake", "poses")}
-
-
-def read_lock(path=LOCK, table="bake"):
-    """{key: row} of a lock table; empty when absent."""
-    return read_lock_tables(path)[table]
+def read_lock(path=LOCK):
+    """Locked bakes as {key: row}, empty when the lock is absent."""
+    if not path.is_file():
+        return {}
+    with path.open("rb") as source:
+        rows = tomllib.load(source)
+    return {row["key"]: row for row in rows.get("bake", [])}
 
 
 def toml_value(value):
@@ -928,19 +880,13 @@ def toml_value(value):
     return json.dumps(value) if isinstance(value, str) else str(value)
 
 
-def write_lock(rows, path=LOCK, poses=()):
-    """LOCK from `rows`, one table per key sorted by output then key, then the `poses` rows sorted by key."""
+def write_lock(rows, path=LOCK):
+    """LOCK from `rows`, one table per key sorted by output then key."""
     lines = ["# Written by launcher/tools/bake/bake.py: the bytes made for each bake's key. Do not edit.", ""]
     for row in sorted(rows, key=lambda row: (row["output"], row["key"])):
         lines.append("[[bake]]")
         lines += [f"{name} = {toml_value(row[name])}" for name in ROW_FIELDS
                   if name in row]
-        lines.append("")
-    lines += ["# [[poses]]: the digest of each camera-path sampling, keyed on its clip bytes, sampling arguments",
-              "# and sampler code. bake.py lock writes them; bake.py check samples them again.", ""]
-    for row in sorted(poses, key=lambda row: row["key"]):
-        lines.append("[[poses]]")
-        lines += [f"{name} = {toml_value(row[name])}" for name in POSE_FIELDS]
         lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
@@ -991,8 +937,6 @@ def describe(bake, why, again):
 
 def unlocked(bake):
     """Why LOCK has no row for `bake`."""
-    if bake.stages and bake.stages.get("reason"):
-        return bake.stages["reason"]
     if bake.key is None:
         names = {"levels": ("fit",), "texture": ("start",)}.get(bake.kind, ("start", "reference"))
         waiting = " and ".join(f"{name} {bake.stages[name]}" for name in names
@@ -1013,9 +957,6 @@ def request_bakes(branch="<branch>"):
 
 
 def bake_again(bake):
-    if bake.stages and bake.stages.get("reason"):
-        return ("run bake.py lock on a host with a C compiler (track_host.py builds the device sampler), "
-                f"or the CI Bakes run ({REQUEST.format(branch='<branch>')})")
     if bake.key is None and bake.kind == "levels":
         return "lock its fit first: bake.py lock --from-run N with the Bakes GPU run that made it"
     if bake.key is None and bake.kind == "texture":
@@ -1063,14 +1004,13 @@ def locked_fit(scene_path, object_name):
 
 def locked_bake(scene_path, object_name, kind):
     """The renderer's bake of the given kind, keyed by the lock."""
-    tables = read_lock_tables()
-    found = bakes([scene_path], locked_starts(tables["bake"]), Poses(tables["poses"]))
+    found = bakes([scene_path], locked_starts(read_lock()))
     return next(item for item in found if item.kind == kind and item.job.object.name == object_name)
 
 
 def fetch(bake, cache=None):
     """One bake's file in `cache` (the default cache when None), fetched as fetch_all does."""
-    return fetch_all([bake], read_lock_tables()["bake"], cache or default_cache())[bake]
+    return fetch_all([bake], read_lock(), cache or default_cache())[bake]
 
 
 def fetch_all(found, lock, cache, offline=False):
@@ -1114,25 +1054,6 @@ def check(found, lock):
     problems = [describe(bake, unlocked(bake), bake_again(bake)) for bake in found if bake.key not in lock]
     problems += [f"  {row['output']}  key {key}: locked, but nothing needs it; run bake.py lock"
                  for key, row in sorted(lock.items()) if key not in needed]
-    return problems
-
-
-def check_poses(found, held):
-    """Problems of re-sampled digests and counts against held rows: missing, unneeded or different, exactly."""
-    poses = Poses(held, resample=True)
-    tools = {stage: tool_digest(stage) for stage in STAGES}
-    for item in found:
-        if item.job is not None and item.scene is not None:
-            stage_keys(item.job, item.scene, tools, poses=poses, score_path=False)
-    problems = [f"{reason}; run bake.py lock on a host with a C compiler or the CI Bakes run ({REQUEST.format(branch='<branch>')})"
-                for reason in poses.missing.values()]
-    for key, row in sorted(poses.used.items()):
-        previous = held.get(key)
-        if previous is None:
-            problems.append(f"  poses {key}: missing; run bake.py lock")
-        elif (previous["poses"], previous["count"]) != (row["poses"], row["count"]):
-            problems.append(f"  poses {key}: sampled digest or count differs; run bake.py lock")
-    problems += [f"  poses {key}: nothing needs it; run bake.py lock" for key in sorted(held.keys() - poses.used.keys())]
     return problems
 
 
@@ -1470,16 +1391,14 @@ def main(argv=None):
                 print(tool_digest(stage))
             return 0
         paths = args.paths or [DEFAULT_SEARCH]
-        tables = read_lock_tables()
-        lock, held = tables["bake"], tables["poses"]
+        lock = read_lock()
         # The keys a run made: a seeded row's bytes were carried over, so a run makes its key again.
         made_keys = {key for key, row in lock.items() if not row.get("seeded")}
         if args.command == "lock" and args.from_run:
             refuse_unfinished(args.from_run)
         made = runs_made(args.from_run, cache) if args.command == "lock" and args.from_run else {}
         starts = locked_starts(lock, made)
-        poses = Poses(held, resample=args.command == "lock")
-        found = [] if args.command == "path" else bakes(paths, starts, poses)
+        found = [] if args.command == "path" else bakes(paths, starts)
         if args.command == "list":
             for bake in found:
                 if (args.missing and bake.key in made_keys) or not of_kind(bake.kind):
@@ -1526,7 +1445,7 @@ def main(argv=None):
                 if kind in ("fit", *FOLLOWING_KINDS) and made_starts:
                     # A fit's key names its start's bytes: the lock's, else those this run just made, which
                     # also replace a seeded row's carried-over bytes (locked_starts).
-                    found = bakes(paths, locked_starts(lock, made_starts), poses)
+                    found = bakes(paths, locked_starts(lock, made_starts))
                 selected = [bake for bake in found if to_make(bake, kind)]
                 if kind == "mesh":
                     made_rows = _mesh_rows(selected, cache, lock, args.blender, args.again, keep)
@@ -1563,14 +1482,14 @@ def main(argv=None):
                 # A fit waits for its start's row: what is made locks now, and the rest is named.
                 missing = []
                 rows = lock_rows(found, lock, made, missing)
-            write_lock(rows, path=LOCK, poses=poses.used.values())
+            write_lock(rows, path=LOCK)
             print(f"locked {len(rows)} bakes in {relative(LOCK)}")
             if not args.seed and missing:
                 if not args.partial:
                     raise BakeMissing("still to lock:\n" + "\n".join(missing))
                 print("still to lock:\n" + "\n".join(missing))
         elif args.command == "check":
-            problems = check(found, lock) + check_poses(found, held)
+            problems = check(found, lock)
             if problems:
                 after = lock_after(os.environ)
                 raise BakeMissing(f"{relative(LOCK)} is out of date:\n" + "\n".join(problems) + after)
@@ -1581,7 +1500,7 @@ def main(argv=None):
         elif args.command == "path":
             if len(args.paths) != 1:
                 parser.error("path takes one output name")
-            named = [bake for bake in bakes([DEFAULT_SEARCH], starts, poses) if bake.output == args.paths[0]]
+            named = [bake for bake in bakes([DEFAULT_SEARCH], starts) if bake.output == args.paths[0]]
             if not named:
                 parser.error(f"path: no bake makes {args.paths[0]}")
             print(fetch_all(named, lock, cache, args.offline)[named[0]])

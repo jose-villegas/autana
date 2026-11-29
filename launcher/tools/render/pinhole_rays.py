@@ -15,7 +15,7 @@ shown
     shown SCENE.scene.toml --object OBJECT START.mesh [START.mesh ...]
     LLVM CPU first-hit rays count triangles visible in the training probe
     faces. This is
-    an estimate of pruning coverage, not a GPU raster coverage measurement.
+    an estimate of visibility in the training probe faces.
     Requires Mitsuba and libLLVM; rays requires no LLVM runtime.
 """
 import argparse
@@ -40,7 +40,7 @@ PIXEL_SAMPLES = 1
 PROJECTION_SAMPLES = 400
 NEIGHBOUR_RADIUS_PX = 2
 FRONT_DEPTH_TOLERANCE = 0.15
-# The fit counts coverage at appearance_simplify.py's default render scale.
+# Match appearance_simplify.py's default render scale.
 FIT_RENDER_SCALE = 2
 
 
@@ -175,7 +175,7 @@ def rays(args, scene):
 
 def grid_rays(width, height, lens, near, pose, grid):
     """One ray per pixel centre of a `grid` (width, height) stretched over the pose's width x height view, as
-    appearance_simplify.coverage draws a pose at the fit's render size."""
+    Rays sample a pose at the fit's render size."""
     right, up, forward = camera_basis(pose[3:])
     columns, rows = grid
     x, y = np.meshgrid((np.arange(columns) + 0.5) / columns, (np.arange(rows) + 0.5) / rows)

@@ -387,12 +387,10 @@ class FitCommandTests(unittest.TestCase):
         args = self.command()
         self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
         self.assertEqual(self.values(args, '--reference'), ['reference_probes'])
-        self.assertEqual(self.values(args, '--coverage-poses'), ['probes.txt'])
 
     def test_a_camera_without_a_path_fits_on_the_probe_sets_alone(self):
         args = self.command(path=False)
         self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
-        self.assertEqual(self.values(args, '--coverage-poses'), ['probes.txt'])
         self.assertEqual(self.values(args, '--held-out-poses'), ['probes_held_out.txt'])
         self.assertNotIn('--budget', args)
 

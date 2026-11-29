@@ -21,11 +21,10 @@ Measured results are in
 
 | Key | Symbol | What it does |
 |---|---|---|
-| `fit.poses.size` | | camera-path pose resolution of the held-out score. Probe faces use `geometry.probes.face`. |
 | `fit.poses.samples` | | reference rays per pixel side |
 | `fit.poses.denoise` | | Open Image Denoise on each reference render |
-| `fit.poses.train_every_ms` | | camera-path sample spacing |
-| `fit.poses.held_out_every_ms` | | which of those poses are held out and only scored |
+| `fit.score.every_ms` | | spacing of held-out path samples, starting at this time |
+| `fit.score.size` | | resolution of the held-out path references |
 | `fit.optimise.steps` | $`K`$ | optimiser steps |
 | `fit.optimise.batch` | $`\lvert B\rvert`$ | training poses drawn each step |
 | `fit.optimise.laplacian` | $`\lambda`$ | how strongly the mesh keeps its starting shape: higher holds local detail in place, lower lets it move to match colour |
@@ -76,15 +75,12 @@ The importer's `alpha_mask` triangle drop applies to its drawn geometry.
 
 ## Poses
 
-`size = [width, height]` sets the reference resolution for path scoring.
-From the poses sampled every `train_every_ms`, scoring uses the samples at
-nonzero multiples of `held_out_every_ms`.
+`fit.score` samples the first camera with a path every `every_ms`, excluding
+time zero. `size = [width, height]` sets the reference resolution.
 
 ## Probes and closure
 
-Fits require [`geometry.probes`](Mesh-Import.md#probes). The training probe
-faces also supply pruning coverage. An independent set of probe faces supplies
-the closure and copy-coverage gates.
+Fits require [`geometry.probes`](Mesh-Import.md#probes). An independent set of probe faces supplies the closure and copy-coverage gates.
 
 The fit keeps every start triangle. The start simplifies to
 [`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve) using quadric
@@ -215,10 +211,10 @@ before snap-back checks for holes.
 
 ### After the fit
 
-1. Split T-junctions in the pruned fit. Edges split through existing points
+1. Split T-junctions in the fitted mesh. Edges split through existing points
    within `T_JUNCTION_DISTANCE` where the split avoids slivers.
 2. In each probe view, snap back only around connected sky regions that share
-   no pixels with the retained start's sky. Each round tries the rim points and
+   no pixels with the start's sky. Each round tries the rim points and
    the points of start triangles seen through each hole. The rim widens each
    round up to `SNAP_BACK_ROUNDS`.
 3. Split T-junctions again at the restored positions. Each split pass fails
@@ -228,9 +224,8 @@ Each hole's restore stays only if its probe view's see-through count holds or
 falls. A source hit counts when the fit misses or lies beyond `BEHIND` times
 the source depth, after a square binary opening of width `OPENING`.
 
-A pruned fit prunes once to its rest budget minus `split_reserve` before sealing.
-The split mesh must fit within the full rest budget, or within `triangles` for
-a probe fit. Raise `split_reserve` if the fit reports an overflow.
+The split mesh must fit within `triangles`. Raise `split_reserve` if the fit
+reports an overflow.
 
 The fit log reports points moved back, holes left, restores kept and reverted,
 and triangles added across both splits. Remaining probe holes are informational.
@@ -262,8 +257,7 @@ with every neighbour, and how many positions sit under the floor.
 
 Colour history, `loss.txt` and the printed mean ΔE76 exclude the surface,
 normal, Laplacian and cost penalties. The surface loss is reported beside
-drift. Pruning counts shown pixels at the recipe's coverage spacing; this
-sampling is part of the reference cache key. The generated normal-angle
+drift. The generated normal-angle
 heatmaps and sweep findings live in the scene tools README.
 
 ## A flat fit

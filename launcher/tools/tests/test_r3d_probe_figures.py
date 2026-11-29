@@ -23,6 +23,20 @@ LENS = 0.62
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ProbeFigureViewTests(unittest.TestCase):
+    def test_bistro_probes_include_the_held_out_path(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        scene = pathlib.Path(__file__).resolve().parents[2] / "demo/bistro/bistro.scene.toml"
+        source = SimpleNamespace(p=[], tri_v=[], textures=[])
+        views = SimpleNamespace(training=[], record={})
+        with patch.object(probe_figures, "load_source", return_value=source), \
+             patch.object(probe_figures, "RayQuery"), \
+             patch.object(probe_figures.probes, "select", return_value=views), \
+             patch.object(probe_figures, "placed_training", return_value=[]):
+            result = probe_figures.probed(scene, "street_fitted_full")
+        self.assertGreater(len(result.path), 0)
+
     def test_placed_gives_each_probe_its_fate_and_the_faces_picked_from_it(self):
         moved = np.arange(15.0).reshape(5, 3)
         state = np.array(["kept", "inside", "kept", "kept", "near"])

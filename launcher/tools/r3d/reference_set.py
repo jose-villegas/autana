@@ -6,7 +6,6 @@ import pathlib
 import tarfile
 from types import SimpleNamespace
 
-POSE_SPACING = ("train_every_ms", "held_out_every_ms")
 HELD_OUT = ("held_out.txt", "reference_held_out")
 PROBE_TRAINING = ("probes.txt", "reference_probes")
 PROBE_HELD_OUT = ("probes_held_out.txt", "reference_probes_held_out")
@@ -18,8 +17,8 @@ PACKED_SUFFIXES = (".png", ".normal.npy")
 
 
 def fit_sets():
-    """Training, coverage and closure inputs from probe faces."""
-    return SimpleNamespace(training=(PROBE_TRAINING,), coverage=(PROBE_TRAINING[0],),
+    """Training and closure inputs from probe faces."""
+    return SimpleNamespace(training=(PROBE_TRAINING,),
                            held_out=(PROBE_HELD_OUT,))
 
 
@@ -29,10 +28,14 @@ def poses_text(width, height, lens, near, poses):
     return "\n".join(lines) + "\n"
 
 
-def held_out_rows(fit, poses):
-    """Select samples at nonzero multiples of held_out_every_ms."""
-    return [pose for index, pose in enumerate(poses) if index and
-            index * fit.train_every_ms % fit.held_out_every_ms == 0]
+def held_out_rows(camera, score):
+    """Sample the path for scoring, excluding its time-zero pose."""
+    from r3d.poses import sample_camera_rows
+
+    path = camera.path
+    width, height, lens, near, rows = sample_camera_rows(
+        path.animation, path.node, score.every_ms, *score.size, camera.half_fov_short_tan, camera.near_z)
+    return width, height, lens, near, rows[1:]
 
 
 def canonical(value):
@@ -139,7 +142,7 @@ def probe_poses(inputs, work):
 def pack_references(work, sets):
     """Pack fit pose files and training and closure pictures and normals into a deterministic archive."""
     work = pathlib.Path(work)
-    poses = {poses for poses, _ in sets.training + sets.held_out} | set(sets.coverage)
+    poses = {poses for poses, _ in sets.training + sets.held_out}
     references = sets.training + sets.held_out
     names = sorted(poses) + sorted(
         f"{folder}/{path.name}" for _, folder in references for path in (work / folder).iterdir()

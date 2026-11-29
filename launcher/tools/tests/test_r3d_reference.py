@@ -30,7 +30,7 @@ def write_reference_tree(work, sets=None):
 
     sets = reference_set.fit_sets() if sets is None else sets
     expected = {name: name.encode() for name in
-                [poses for poses, _ in sets.training + sets.held_out] + list(sets.coverage)}
+                [poses for poses, _ in sets.training + sets.held_out]}
     for _, folder in sets.training + sets.held_out:
         for suffix in (".png", ".normal.npy"):
             name = f"{folder}/frame{suffix}"

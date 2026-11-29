@@ -18,21 +18,18 @@ FRONT_WEIGHT = 3.0e4
 DEPTH_WEIGHT = 30.0
 
 
-def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False, target=None, inputs=None,
+def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None, inputs=None,
         start=None):
     """Fit `start` (the variant's start in `inputs` when None) to the reference set in `inputs` (`work` when
-    None) and write the renderer's mesh to `target`. A carved start bundle fits its rest with its copies drawn,
-    and passes the copy-coverage gate over the held-out poses; its copies are written back unchanged. The
-    variant's ceiling caps the fitted bundle. The fit keeps every start triangle and prunes only what no
-    training probe face shows; its split rest must fit the variant's triangles, of which the start leaves
-    `split_reserve` for the splits."""
+    None) and write the renderer's mesh to `target`. A carved start bundle fits its rest with its copies drawn
+    and passes the copy-coverage gate over the held-out probe faces; its copies are written back unchanged. The
+    variant's ceiling caps the fitted bundle. The fit keeps every start triangle and caps the split rest at
+    the variant's `triangles`. The start leaves `split_reserve` for splits."""
     from r3d.appearance_simplify import main as fit_main
     from r3d.objects.budget import bundle_count
     from r3d.import_settings import SettingsError
     from r3d.simplify import check_ceiling
 
-    if budget is not None:
-        raise ValueError("sweep budget is refused with geometry.probes; the variant's triangles is the budget")
     renderer = job.renderer
     variant, recipe = renderer.variant, renderer.fit
     inputs = pathlib.Path(work) if inputs is None else pathlib.Path(inputs)
@@ -53,9 +50,6 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
     sets = fit_sets()
     for poses, reference in sets.training:
         command += ["--poses", str(inputs / poses), "--reference", str(inputs / reference)]
-    for poses in sets.coverage:
-        command += ["--coverage-poses", str(inputs / poses)]
-    # Every fit logs its held-out dE76; a probe fit also gates the surface it loses there.
     for poses, reference in sets.held_out:
         command += ["--held-out-poses", str(inputs / poses), "--held-out-reference", str(inputs / reference)]
     command += ["--closure"]

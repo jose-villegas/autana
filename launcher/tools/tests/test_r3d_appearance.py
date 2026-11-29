@@ -1,7 +1,7 @@
 """Checks the appearance fit and what feeds it: its camera casts
 reference_render.py's rays, a fitted mesh keeps the start's triangle budget
 and its seams closed, pruning keeps what shows most, the cost model grows
-with triangles and area, path visibility keeps what a pose sees, and on a
+with triangles and area, on a
 small synthetic scene the image error falls. What draws on the GPU needs
 CUDA, PyTorch and nvdiffrast and is skipped without them; the rest needs the
 pinned r3d environment (tools/r3d/requirements.txt)."""
@@ -20,7 +20,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
 
-    from r3d.appearance_simplify import FitMesh, point_edges, projection, prune, refine, start_mesh, write_mesh
+    from r3d.appearance_simplify import FitMesh, point_edges, projection, refine, start_mesh, write_mesh
     from r3d.cost_model import fit, predict, triangle_terms
     from r3d.lit_mesh import finest_triangles, read_lit_mesh, write_lit_mesh
     from r3d.procedural import wave_sheet
@@ -33,7 +33,6 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 try:
     from tests import soup
 
-    from r3d.light import visible_from_path
 except ImportError:
     soup = None
 
@@ -256,7 +255,7 @@ class StretchTests(unittest.TestCase):
             with self.subTest(ratio=ratio):
                 fitted = points * ratio
                 fitted[3:] = points[3:]
-                report = stretch_report(mesh, mesh._replace(points=fitted), np.arange(len(tris)))
+                report = stretch_report(mesh, mesh._replace(points=fitted))
                 self.assertEqual(len(report["parts"]), 2)
                 self.assertEqual(report["parts"][0]["stretch"], expected)
                 self.assertEqual(report["parts"][1]["stretch"], 0)
@@ -265,26 +264,6 @@ class StretchTests(unittest.TestCase):
                 self.assertEqual(report["rest"]["stretch"], 0)
                 self.assertEqual(report["worst"]["stretch"][0]["part"], report["parts"][0]["part"])
                 self.assertAlmostEqual(report["parts"][0]["mean_start_edge"], (2 + np.sqrt(2)) / 3)
-        report = stretch_report(mesh, mesh._replace(points=fitted, tris=tris[1:]), np.array([1]))
-        self.assertEqual(len(report["parts"]), 1)
-        self.assertEqual(report["parts"][0]["triangles"], 1)
-        self.assertEqual(report["parts"][0]["part"], 1)
-        self.assertEqual(report["small"]["triangles"], 0)
-        self.assertEqual(report["rest"], dict(triangles=1, stretch=0.0, area_growth=0.0, moved=0.0))
-
-    def test_part_size_uses_unique_edges_before_pruning(self):
-        from r3d.appearance_simplify import stretch_report
-
-        points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [4., 0., 0.],
-                           [10., 0., 0.], [13., 0., 0.], [10., 3., 0.]])
-        tris = np.array([[0, 1, 2], [1, 3, 2], [4, 5, 6]])
-        mesh = FitMesh(points, np.ones_like(points), tris, np.zeros(len(tris)), 1, np.arange(len(points)))
-        expected = (1 + 1 + np.sqrt(2) + 3 + np.sqrt(17)) / 5
-        for kept in (np.arange(len(tris)), np.array([1, 2])):
-            with self.subTest(kept=kept):
-                report = stretch_report(mesh, mesh._replace(tris=tris[kept]), kept)
-                self.assertAlmostEqual(report["parts"][0]["mean_start_edge"], expected)
-                self.assertEqual(report["small"], dict(triangles=len(kept) - 1, stretch=0.0, area_growth=0.0, moved=0.0))
 
     def test_collapsed_start_triangle_counts_as_stretched(self):
         from r3d.appearance_simplify import stretch_report, triangle_stretch
@@ -296,7 +275,7 @@ class StretchTests(unittest.TestCase):
         fitted[1, 0] = 1
         fitted_mesh = mesh._replace(points=fitted)
         self.assertTrue(np.isinf(triangle_stretch(points, fitted, mesh)[0]))
-        report = stretch_report(mesh, fitted_mesh, np.array([0]))
+        report = stretch_report(mesh, fitted_mesh)
         self.assertEqual(report["parts"][0]["stretch"], 100.0)
         self.assertEqual(report["rest"], dict(triangles=1, stretch=100.0, area_growth=0.0, moved=100.0))
 
@@ -313,7 +292,7 @@ class StretchTests(unittest.TestCase):
                 fitted[2, 1] *= ratio
                 self.assertAlmostEqual(triangle_area_growth(points, fitted, mesh)[0], ratio)
                 self.assertLess(triangle_stretch(points, fitted, mesh)[0], STRETCH_RATIO)
-                report = stretch_report(mesh, mesh._replace(points=fitted), np.array([0]))
+                report = stretch_report(mesh, mesh._replace(points=fitted))
                 self.assertEqual(report["rest"]["area_growth"], expected)
                 self.assertEqual(report["parts"][0]["area_growth"], expected)
                 self.assertEqual(report["worst"]["area_growth"][0]["area_growth"], expected)
@@ -330,7 +309,7 @@ class StretchTests(unittest.TestCase):
             with self.subTest(ratio=ratio):
                 fitted = points + [0., 0., ratio * mean_edge]
                 self.assertAlmostEqual(triangle_moved(points, fitted, mesh)[0], ratio)
-                report = stretch_report(mesh, mesh._replace(points=fitted), np.array([0]))
+                report = stretch_report(mesh, mesh._replace(points=fitted))
                 self.assertEqual(report["rest"], dict(triangles=1, stretch=0.0, area_growth=0.0, moved=expected))
                 self.assertEqual(report["parts"][0]["moved"], expected)
                 self.assertEqual(report["worst"]["moved"][0]["moved"], expected)
@@ -344,9 +323,9 @@ class StretchTests(unittest.TestCase):
         fitted = np.eye(3)
         self.assertTrue(np.isinf(triangle_area_growth(points, fitted, mesh)[0]))
         self.assertTrue(np.isinf(triangle_moved(points, fitted, mesh)[0]))
-        report = stretch_report(mesh, mesh._replace(points=fitted), np.array([0]))
+        report = stretch_report(mesh, mesh._replace(points=fitted))
         self.assertEqual(report["rest"]["area_growth"], 100.0)
-        unchanged = stretch_report(mesh, mesh, np.array([0]))
+        unchanged = stretch_report(mesh, mesh)
         self.assertEqual(unchanged["rest"], dict(triangles=1, stretch=0.0, area_growth=0.0, moved=0.0))
 
 
@@ -437,7 +416,7 @@ class AppearanceMeshTests(unittest.TestCase):
     def test_surface_recipe_keys_are_required_and_validated(self):
         from r3d.import_settings import SettingsError, load_fit
 
-        recipe = dict(poses=dict(size=[2, 2], samples=1, denoise=False, train_every_ms=1, held_out_every_ms=2),
+        recipe = dict(poses=dict(samples=1, denoise=False), score=dict(size=[2, 2], every_ms=2),
                       optimise=dict(steps=1, batch=1, laplacian=1, normal_weight=0,
                                     surface_weight=10.0, surface_margin=0.25))
         for key in ("surface_weight", "surface_margin"):
@@ -696,7 +675,7 @@ def fit_scene():
 
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
-class PruneAndCostTests(unittest.TestCase):
+class FitAndCostTests(unittest.TestCase):
     @contextmanager
     def patch_fit(self, mesh, **patches):
         from r3d import appearance_simplify as appearance
@@ -710,59 +689,6 @@ class PruneAndCostTests(unittest.TestCase):
                                     seal_camera=mock.Mock(), **patches) as calls:
             yield calls
 
-    def run_budgeted_fit(self, directory, split, budget):
-        from r3d import appearance_simplify as appearance
-
-        mesh = start_mesh(write_start(directory))
-        out = pathlib.Path(directory) / "out"
-        calls = mock.Mock()
-        seal = stub_seal(calls.seal)
-        seal.split_t_junctions.side_effect = lambda pruned: split(mesh, pruned)
-        calls.prune.side_effect = prune
-        calls.write_mesh.side_effect = write_mesh
-        calls.optimise.return_value = (mesh.points, mesh.rgb, [1.0])
-        calls.coverage.return_value = np.ones(len(mesh.tris))
-        calls.hole_pixels.return_value = 0
-        calls.held_out_line.return_value = "held-out score"
-        with self.patch_fit(mesh, optimise=calls.optimise, coverage=calls.coverage, prune=calls.prune,
-                            write_mesh=calls.write_mesh, seal=seal, pictured=mock.Mock(return_value=True),
-                            hole_pixels=calls.hole_pixels, held_out_line=calls.held_out_line):
-            appearance.start_mesh.side_effect = lambda path: start_mesh(path if path.is_absolute() else pathlib.Path(directory) / path)
-            appearance.main(["--scene", "scene.toml", "--start", "card.bundle", "--poses", "poses.txt",
-                             "--reference", "reference", "--budget", str(budget), "--out", str(out),
-                             "--held-out-poses", "held.txt", "--held-out-reference", "held", "--closure"])
-        return calls
-
-    def test_the_fit_prunes_once_then_writes_and_scores_the_split_mesh(self):
-        budget, splits_per_pass = 4, 1
-        splits = 2 * splits_per_pass
-
-        def split(start, pruned):
-            count = len(pruned.tris) + splits_per_pass
-            return pruned._replace(tris=start.tris[:count], double=start.double[:count]), splits_per_pass
-
-        with tempfile.TemporaryDirectory() as directory:
-            out = pathlib.Path(directory) / "out"
-            calls = self.run_budgeted_fit(directory, split, budget)
-            written = read_lit_mesh(out / "card.bundle")
-            self.assertEqual(len(written.tris), budget + splits)
-            stored = start_mesh(out / "card.bundle")
-            report = json.loads((out / "stretch.json").read_text())
-            self.assertEqual(sum(row["triangles"] for row in report["parts"]), budget)
-            self.assertEqual(report["split_triangles"], splits)
-        calls.prune.assert_called_once()
-        self.assertEqual(calls.prune.call_args.args[2], budget)
-        calls.seal.snap_back.assert_called_once()
-        self.assertEqual([len(call.args[0].tris) for call in calls.seal.split_t_junctions.call_args_list],
-                         [budget, budget + splits_per_pass])
-        self.assertEqual(len(calls.seal.snap_back.call_args.args[1].tris), budget + splits_per_pass)
-        calls.seal.log_lines.assert_called_once_with(0, 0, 0, 0, 0, splits, budget)
-        calls.write_mesh.assert_called_once()
-        scored = calls.hole_pixels.call_args_list[1].args[0]
-        self.assertIs(calls.held_out_line.call_args.args[0], scored)
-        np.testing.assert_array_equal(scored.points, stored.points)
-        np.testing.assert_array_equal(scored.tris, stored.tris)
-
     def test_all_scores_use_the_bundle_after_a_flat_split_collapses(self):
         from r3d import appearance_simplify as appearance
         from r3d.fit import seal
@@ -775,7 +701,6 @@ class PruneAndCostTests(unittest.TestCase):
         fitted = start._replace(points=points)
         calls = mock.Mock()
         calls.optimise.return_value = (points, start.rgb, [1.0])
-        calls.coverage.return_value = np.ones(len(start.tris))
         calls.write_mesh.side_effect = write_mesh
         calls.hole_pixels.return_value = 0
         calls.held_out_line.return_value = "held-out score"
@@ -788,8 +713,8 @@ class PruneAndCostTests(unittest.TestCase):
         seal_stub.split_t_junctions.side_effect = seal.split_t_junctions
         with tempfile.TemporaryDirectory() as directory:
             out = pathlib.Path(directory)
-            with self.patch_fit(start, optimise=calls.optimise, coverage=calls.coverage, seal=seal_stub,
-                                write_mesh=calls.write_mesh, pictured=mock.Mock(return_value=True),
+            with self.patch_fit(start, optimise=calls.optimise, seal=seal_stub,
+                                write_mesh=calls.write_mesh,
                                 hole_pixels=calls.hole_pixels, held_out_line=calls.held_out_line,
                                 placed_copies=mock.Mock(return_value=copies), match_meshes=mock.Mock(return_value=[0]),
                                 hidden_copy_pixels=calls.hidden_copy_pixels, check_hidden_copies=mock.Mock()), \
@@ -810,40 +735,6 @@ class PruneAndCostTests(unittest.TestCase):
             with self.subTest(score=name):
                 self.assertEqual(len(actual.tris), len(reference.tris))
                 np.testing.assert_array_equal(actual.points, reference.points)
-
-    @needs_llvm
-    def test_sealing_keeps_a_pruned_gap_and_restores_a_moved_rim(self):
-        from r3d import appearance_simplify as appearance
-        from r3d.fit import seal
-        from tests.test_fit_seal import CAMERA, PULLED_IN, SHEET_HALF, wall_and_sheet
-
-        start = wall_and_sheet()
-        shown = np.ones(len(start.tris))
-        shown[0] = 0
-        budget = int(shown.sum())
-        pruned, _ = prune(start, shown, budget)
-        source = SimpleNamespace(p=start.points, tri_v=start.vertex_point[start.tris])
-        full = seal.start_probes(start, None, CAMERA, source)
-        self.assertTrue(full.holes(*seal.geometry(pruned, None), reach=seal.SNAP_BACK_REACH))
-        top = (start.points[:, 0] < 0) & (start.points[:, 2] == SHEET_HALF)
-        for pull in (0, PULLED_IN):
-            with self.subTest(pull=pull), tempfile.TemporaryDirectory() as out:
-                points = start.points.copy()
-                points[top, 2] -= pull
-                with self.patch_fit(start, optimise=mock.Mock(return_value=(points, start.rgb, [1.0])),
-                                    coverage=mock.Mock(return_value=shown), write_mesh=mock.Mock(return_value=budget)), \
-                        mock.patch.object(appearance, "seal_camera", return_value=CAMERA), \
-                        mock.patch.object(seal, "split_t_junctions", side_effect=lambda mesh: (mesh, 0)), \
-                        mock.patch.object(seal, "log_lines") as log:
-                    appearance.main(["--scene", "scene.toml", "--start", "wall.bundle", "--poses", "poses.txt",
-                                     "--reference", "reference", "--budget", str(budget), "--out", out])
-                    sealed = appearance.write_mesh.call_args.args[2]
-                np.testing.assert_array_equal(sealed.tris, pruned.tris)
-                np.testing.assert_array_equal(sealed.points, start.points)
-                moved, left, rounds, kept, reverted, splits, count = log.call_args.args
-                self.assertEqual((moved, left, rounds, reverted, splits, count),
-                                 (np.count_nonzero(top) if pull else 0, 0, int(bool(pull)), 0, 0, budget))
-                self.assertEqual(bool(kept), bool(pull))
 
     @needs_llvm
     def test_the_presplit_closes_a_t_junction_crack_before_points_move_back(self):
@@ -868,7 +759,6 @@ class PruneAndCostTests(unittest.TestCase):
 
             with tempfile.TemporaryDirectory() as out, \
                     self.patch_fit(start, optimise=mock.Mock(return_value=(points, start.rgb, [1.0])),
-                                   coverage=mock.Mock(return_value=np.ones(len(start.tris))),
                                    write_mesh=mock.Mock(return_value=len(start.tris) + 1)), \
                     mock.patch.object(appearance, "seal_camera", return_value=CAMERA):
                 appearance.main(["--scene", "scene.toml", "--start", "wall.bundle", "--poses", "poses.txt",
@@ -878,56 +768,6 @@ class PruneAndCostTests(unittest.TestCase):
             self.assertEqual(probes.holes(*seal.geometry(sealed, None), reach=seal.SNAP_BACK_REACH), [])
         self.assertEqual(len(sealed.tris), len(start.tris) + 1)
         np.testing.assert_array_equal(sealed.points, fitted.points)
-
-    def test_main_prunes_fitted_geometry_and_colours_before_writing(self):
-        from r3d import appearance_simplify as appearance
-
-        with tempfile.TemporaryDirectory() as directory:
-            for flat in (False, True):
-                with self.subTest(flat=flat):
-                    mesh = start_mesh(write_start(directory))._replace(flat=flat)
-                    if flat:
-                        mesh = mesh._replace(rgb=np.full((len(mesh.tris), 3), 0.5))
-                    points, rgb = mesh.points + 1, mesh.rgb / 2
-                    fitted = mesh._replace(points=points, rgb=rgb)
-                    pruned, _kept = prune(fitted, np.ones(len(mesh.tris)), len(mesh.tris) - 1)
-                    calls = mock.Mock()
-                    with self.patch_fit(mesh,
-                            pose_views=mock.Mock(return_value=(["coverage"], (80, 80))),
-                            optimise=calls.optimise, coverage=calls.coverage, prune=calls.prune,
-                            write_mesh=calls.write_mesh, seal=stub_seal(calls.seal)):
-                        calls.optimise.return_value = (points, rgb, [1.0])
-                        calls.coverage.return_value = np.ones(len(mesh.tris))
-                        calls.prune.return_value = (pruned, np.arange(len(pruned.tris)))
-                        calls.write_mesh.return_value = len(pruned.tris)
-                        appearance.main(["--scene", "scene.toml", "--start", "start.bundle", "--poses", "poses.txt",
-                                         "--reference", "reference", "--coverage-poses", "coverage.txt",
-                                         "--budget", str(len(pruned.tris)), "--out", directory])
-                    self.assertEqual(calls.optimise.call_args.kwargs["seam_margin"], appearance.SEAM_MARGIN)
-                    self.assertEqual([call[0] for call in calls.mock_calls],
-                                     ["optimise", "coverage", "prune", "seal.start_probes", "seal.split_t_junctions",
-                                      "seal.snap_back", "seal.split_t_junctions", "seal.log_lines", "write_mesh"])
-                    start, snapped, _copies, probes = calls.seal.snap_back.call_args.args
-                    self.assertIs(start, calls.seal.start_probes.call_args.args[0])
-                    self.assertIs(calls.optimise.call_args.kwargs["source"], calls.seal.start_probes.call_args.args[3])
-                    self.assertIs(start.points, mesh.points)
-                    np.testing.assert_array_equal(start.tris, pruned.tris)
-                    self.assertIs(snapped, pruned)
-                    self.assertIs(probes, calls.seal.start_probes.return_value)
-                    covered, views, size = calls.coverage.call_args.args
-                    np.testing.assert_array_equal(covered.points, points)
-                    np.testing.assert_array_equal(covered.rgb, rgb)
-                    self.assertEqual((views, size), (["coverage"], (80, 80)))
-                    written = calls.write_mesh.call_args.args
-                    self.assertEqual(len(written), 3)
-                    self.assertIs(written[2], pruned)
-                    pruned_mesh, shown, budget = calls.prune.call_args.args
-                    self.assertIs(pruned_mesh, covered)
-                    np.testing.assert_array_equal(shown, calls.coverage.return_value)
-                    self.assertEqual(budget, len(pruned.tris))
-                    report = json.loads((pathlib.Path(directory) / "stretch.json").read_text())
-                    self.assertEqual(sum(row["triangles"] for row in report["parts"]), len(pruned.tris))
-                    self.assertEqual(report["rest"]["stretch"], 0)
 
     def test_invalid_surface_flags_fail_before_loading_a_scene(self):
         from r3d import appearance_simplify as appearance
@@ -941,7 +781,7 @@ class PruneAndCostTests(unittest.TestCase):
                                      "--reference", "reference", "--out", "out", *flags])
                 scene.assert_not_called()
 
-    def test_main_without_a_budget_optimises_and_keeps_every_triangle(self):
+    def test_main_optimises_and_keeps_every_triangle(self):
         from r3d import appearance_simplify as appearance
 
         source = SimpleNamespace()
@@ -950,12 +790,10 @@ class PruneAndCostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             mesh = start_mesh(write_start(directory))
             points, rgb = mesh.points + 1, mesh.rgb / 2
-            with self.patch_fit(mesh, optimise=mock.DEFAULT, coverage=mock.DEFAULT, prune=mock.DEFAULT,
+            with self.patch_fit(mesh, optimise=mock.DEFAULT,
                                 write_mesh=mock.DEFAULT, seal=seal) as calls, \
                     mock.patch.dict(sys.modules, {"r3d.reference_render": SimpleNamespace(source_for=source_for)}):
                 calls["optimise"].return_value = (points, rgb, [1.0])
-                calls["coverage"].return_value = np.ones(len(mesh.tris))
-                calls["prune"].side_effect = prune
                 calls["write_mesh"].return_value = len(mesh.tris)
                 appearance.main(["--scene", "scene.toml", "--start", "start.bundle", "--poses", "poses.txt",
                                  "--reference", "reference", "--out", directory,
@@ -968,40 +806,15 @@ class PruneAndCostTests(unittest.TestCase):
             self.assertIs(options["source"], source)
             self.assertEqual(options["seam_margin"], 0.25)
             self.assertEqual((options["surface_weight"], options["surface_margin"]), (10, 0.25))
-            calls["coverage"].assert_called_once()
-            calls["prune"].assert_called_once()
             seal.snap_back.assert_called_once()
             self.assertEqual(seal.split_t_junctions.call_count, 2)
-            self.assertIsNone(calls["prune"].call_args.args[2], "an unbudgeted fit prunes nothing")
             written = calls["write_mesh"].call_args.args
             self.assertEqual(len(written), 3)
             np.testing.assert_array_equal(written[2].points, points)
             np.testing.assert_array_equal(written[2].rgb, rgb)
+            np.testing.assert_array_equal(written[2].tris, mesh.tris)
             report = json.loads((pathlib.Path(directory) / "stretch.json").read_text())
             self.assertEqual(sum(row["triangles"] for row in report["parts"]), len(mesh.tris))
-
-    def test_pruning_keeps_the_budget_and_what_shows_most(self):
-        mesh = FitMesh(np.zeros((9, 3)), np.zeros((9, 3)), np.arange(18).reshape(6, 3) % 9, np.zeros(6), 8, np.arange(9))
-        shown = np.array([0, 50, 3, 0, 900, 7])
-        pruned, _kept = prune(mesh, shown, 3)
-        self.assertEqual(len(pruned[2]), 3)
-        kept = {tuple(t) for t in pruned[2]}
-        for index in (4, 1, 5):
-            self.assertIn(tuple(mesh[2][index]), kept)
-        self.assertEqual(len(prune(mesh, shown, 6)[0].tris), 4, "a triangle no view shows was kept")
-
-    def test_an_unbudgeted_fit_keeps_the_triangles_no_view_shows(self):
-        # A probe fit's coverage views miss some faces a camera can see; dropping them opens cracks.
-        mesh = FitMesh(np.zeros((9, 3)), np.zeros((9, 3)), np.arange(18).reshape(6, 3) % 9, np.zeros(6), 8, np.arange(9))
-        pruned, kept = prune(mesh, np.array([0, 50, 3, 0, 900, 7]), None)
-        np.testing.assert_array_equal(pruned.tris, mesh.tris)
-        np.testing.assert_array_equal(kept, np.arange(6))
-
-    def test_a_flat_mesh_keeps_each_colour_with_its_triangle(self):
-        colours = np.arange(18, dtype=float).reshape(6, 3) / 17.0
-        mesh = FitMesh(np.zeros((9, 3)), colours, np.arange(18).reshape(6, 3) % 9, np.zeros(6), 8, np.arange(9), True)
-        pruned, _kept = prune(mesh, np.array([0, 50, 3, 0, 900, 7]), 3)
-        self.assertEqual(pruned.rgb.tolist(), colours[[1, 4, 5]].tolist())
 
     def terms(self, positions, tris):
         matrix = projection([0.0, 0.0, 5.0], [0.0, 0.0, -1.0], 64, 48, 0.62, 0.5)
@@ -1090,52 +903,6 @@ class RefineTests(unittest.TestCase):
 
 @needs_llvm
 @unittest.skipIf(np is None or soup is None, "the r3d environment is not installed")
-class PathVisibilityTests(unittest.TestCase):
-    def test_a_pose_keeps_what_it_sees_and_passes_through_culled_faces(self):
-        # z = 0 card facing the eye; z = -1 card hidden behind it; z = 6 card behind the eye;
-        # z = 2 card facing away, which the rasterizer culls, so the z = 0 card shows through it.
-        quads = [(0.0, False), (-1.0, False), (6.0, False), (2.0, True)]
-        positions, tris = [], []
-        for z, away in quads:
-            base = len(positions)
-            positions += [[-1, -1, z], [1, -1, z], [1, 1, z], [-1, 1, z]]
-            faces = [[0, 1, 2], [0, 2, 3]]
-            tris += [[base + (f[0]), base + f[2], base + f[1]] if away else [base + i for i in f] for f in faces]
-        positions, tris = np.array(positions, dtype=float), np.array(tris)
-        intersector = soup.rays(soup.Soup(positions, tris))
-        poses = [np.array([0.0, 0.0, 5.0, 0.0, 0.0, -1.0])]
-        seen = visible_from_path(positions, tris, np.zeros(len(tris), dtype=bool), intersector, poses, 16, 12, 0.62, 0.5, 2, 0)
-        self.assertEqual(seen.tolist(), [True, True, False, False, False, False, False, False])
-        double = np.zeros(len(tris), dtype=bool)
-        double[6:] = True
-        seen = visible_from_path(positions, tris, double, intersector, poses, 16, 12, 0.62, 0.5, 2, 0)
-        self.assertEqual(seen.tolist(), [False, False, False, False, False, False, True, True])
-
-
-    def cards(self, quads):
-        """Unit cards at the given (z, facing away) pairs, two triangles each."""
-        positions, tris = [], []
-        for z, away in quads:
-            base = len(positions)
-            positions += [[-1, -1, z], [1, -1, z], [1, 1, z], [-1, 1, z]]
-            for f in ([0, 1, 2], [0, 2, 3]):
-                tris.append([base + f[0], base + f[2], base + f[1]] if away else [base + i for i in f])
-        positions, tris = np.array(positions, dtype=float), np.array(tris)
-        return positions, tris, soup.rays(soup.Soup(positions, tris))
-
-    def test_a_wall_seen_through_its_back_face_keeps_its_front_twin(self):
-        positions, tris, intersector = self.cards([(0.0, True), (0.0, False), (-1.0, False)])
-        poses = [np.array([0.0, 0.0, 5.0, 0.0, 0.0, -1.0])]
-        seen = visible_from_path(positions, tris, np.zeros(len(tris), dtype=bool), intersector, poses, 16, 12, 0.62, 0.5, 2, 0)
-        self.assertEqual(seen.tolist(), [False, False, True, True, False, False])
-
-    def test_what_lies_before_the_near_plane_hides_nothing(self):
-        positions, tris, intersector = self.cards([(4.8, False), (0.0, False)])
-        poses = [np.array([0.0, 0.0, 5.0, 0.0, 0.0, -1.0])]
-        seen = visible_from_path(positions, tris, np.zeros(len(tris), dtype=bool), intersector, poses, 16, 12, 0.62, 0.5, 2, 0)
-        self.assertEqual(seen.tolist(), [False, False, True, True])
-
-
 @unittest.skipIf(np is None or not GPU, "needs CUDA, PyTorch and nvdiffrast")
 class AppearanceFitTests(unittest.TestCase):
     def test_barycentrics_and_antialias_match_reference(self):
@@ -1381,25 +1148,6 @@ class AppearanceFitTests(unittest.TestCase):
                                           laplacian=0.0, report=0, normal_weight=1.0, seam_margin=0)
         after = normal_error(mesh._replace(points=points), [view], size)
         self.assertLess(after, 0.5 * before)
-
-    def test_coverage_never_prunes_a_visible_triangle(self):
-        from r3d.appearance_simplify import coverage
-
-        with tempfile.TemporaryDirectory() as directory:
-            front, front_tris = grid_mesh(2, 1.0)
-            back = front + [0.0, 0.0, -1.0]
-            positions = np.concatenate([front, back])
-            tris = np.concatenate([front_tris, front_tris + len(front)])
-            write_lit_mesh(directory, "pair", positions, np.full((len(positions), 3), 128.0), tris, np.zeros(len(tris), dtype=int),
-                           position_scale=64)
-            mesh = start_mesh(pathlib.Path(directory) / "pair.bundle")
-        matrix = projection([0.0, 0.0, 3.0], [0.0, 0.0, -1.0], 24, 20, 0.62, 0.5)
-        shown = coverage(mesh, [(matrix, None)], (48, 40))
-        pruned, _kept = prune(mesh, shown, len(front_tris))
-        z = mesh[0][mesh[5]][pruned[2]][..., 2]
-        self.assertEqual(len(pruned[2]), len(front_tris))
-        self.assertTrue(np.all(np.abs(z) < 1e-6), "a hidden triangle outlived a visible one")
-
 
     def card(self, z, half=1.0, rgb=0.5):
         """A two-by-two grid card at depth `z` facing the camera, as a FitMesh."""
