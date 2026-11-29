@@ -906,7 +906,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     Both learning rates decay tenfold over the run.
     Seam holds pin border points that start near another part to its moving
     triangles by default; `seam_margin=0` turns them off.
-    Draw one cut of the frozen copies per step, cycling through `copies` (one FitMesh or a sequence).
+    Draw one cut of the frozen copies per step, cycling through the sequence of FitMeshes in `copies`.
     The front and depth terms (fit/gbuffer.py) need the source and `carved`, one flag per source triangle drawn
     as a copy. `geometry_views` supplies independent probe buffers for these two terms alone."""
     import torch
@@ -916,7 +916,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     rng = np.random.default_rng(seed)
     diagonal = float(np.linalg.norm(points0.max(axis=0) - points0.min(axis=0)))
     renderers = {}
-    cuts = (copies,) if isinstance(copies, FitMesh) else (copies or (None,))
+    cuts = copies or (None,)
     drawn = [joined(mesh, cut) for cut in cuts]
 
     def renderer_for(cut, size):
@@ -1177,8 +1177,7 @@ def main(argv=None):
     name = start.stem
     mesh = start_mesh(start)
     log(f"start: {len(mesh.tris)} {'flat' if mesh.flat else 'smooth'} triangles, {len(mesh.points)} positions")
-    copies, copy_cuts = (None, ()) if args.copies is None else placed_copy_cuts(
-        args.copies, mesh.flat, steps=0 if args.score else args.steps)
+    copies, copy_cuts = (None, ()) if args.copies is None else placed_copy_cuts(args.copies, mesh.flat)
     mesh, copies = matched(mesh, copies)
     if copies is not None:
         log(f"copies: {len(copies.tris)} triangles drawn with the start")

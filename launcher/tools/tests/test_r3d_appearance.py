@@ -383,6 +383,21 @@ class GatherTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class AppearanceMeshTests(unittest.TestCase):
+    def test_copy_cuts_keep_the_middle_level_when_group_errors_tie(self):
+        from r3d import lod_asset
+        from r3d.lit_mesh import object_cuts
+        from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
+
+        outer, inner = 0, 1
+        radius, error = 4, 2
+        groups = [(0, 0, 0, radius + LOD_ENCLOSE_MARGIN, error, 0),
+                  (0, 0, 0, radius, error, 0)]
+        lod = [(LOD_NONE, inner), (inner, outer), (outer, LOD_NONE)]
+        lod, groups = lod_asset.decode(lod_asset.encode(lod, groups))
+        mesh = SimpleNamespace(lod=lod, groups=groups, position_scale=1)
+
+        np.testing.assert_array_equal(object_cuts(mesh), np.eye(len(lod), dtype=bool))
+
     @unittest.skipIf(torch is None, "needs PyTorch")
     def test_fit_rejects_nonfinite_loss_without_reporting(self):
         from r3d import appearance_simplify as appearance
@@ -1168,7 +1183,7 @@ class AppearanceFitTests(unittest.TestCase):
                       np.zeros_like(rest.rgb), matrix)
         fits = {copies is None: optimise(rest, [(matrix, target)], size, steps=20, batch=1, lr_position=0.0,
                                          lr_colour=0.05, laplacian=0.0, report=0, seam_margin=0, copies=copies)[1]
-                for copies in (None, copy)}
+                for copies in (None, (copy,))}
         self.assertLess(fits[True].max(), 0.4, "without copies the rest is fitted to the target")
         np.testing.assert_array_equal(fits[False], rest.rgb, "a rest behind a copy is not fitted")
 
@@ -1308,7 +1323,7 @@ class AppearanceFitTests(unittest.TestCase):
         source = SimpleNamespace(p=copy.points, tri_v=copy.tris)
         carved = np.ones(len(copy.tris), dtype=bool)
         # The rest takes the copy's colour, so the colour term alone has no reason to move it.
-        points = {weight: self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copies=copy,
+        points = {weight: self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copies=(copy,),
                                            front_weight=weight)
                   for weight in (0.0, 10.0)}
         # In front means nearer than the copy's distance 3 by more than IN_FRONT of it, z above 0.3.
@@ -1352,7 +1367,7 @@ class AppearanceFitTests(unittest.TestCase):
                                     dtype=torch.float32, device="cuda")]
         views = GeometryViews([None], matrices, reference_buffers(source, carved, matrices, [size], "cuda"), size)
         # The surface term reads its own source reference every step the geometry views add their front loss.
-        points = self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copies=copy,
+        points = self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copies=(copy,),
                                   front_weight=10.0, geometry_views=views, surface_weight=1e-3, surface_margin=0.25)
         self.assertLess(points[:, 2].max(), 0.3)
 

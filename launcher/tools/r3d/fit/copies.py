@@ -50,11 +50,11 @@ def hidden_materials(entries, rows):
 
 def placed_copies(bundle, flat):
     """The finest clusters of every drawn copy under its transform, or None."""
-    return placed_copy_cuts(bundle, flat, steps=0)[0]
+    return placed_copy_cuts(bundle, flat)[0]
 
 
-def placed_copy_cuts(bundle, flat, steps):
-    """The finest placed copies and the placed cuts for training."""
+def placed_copy_cuts(bundle, flat):
+    """The finest placed copies and the shared cut cycle, wrapping each mesh's cuts as needed."""
     entries, rows = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
     rows = drawn_copies(entries, rows)
     if not rows:
@@ -70,11 +70,9 @@ def placed_copy_cuts(bundle, flat, steps):
         shapes.append((mesh, [row for row in rows if row["mesh"] == name], count, back_count, sets))
     finest_masks = [finest(mesh) for mesh, *_ in shapes]
     fine = _place_clusters(shapes, finest_masks, flat)
-    if not steps:
-        return fine, ()
     cuts = [object_cuts(mesh) for mesh, *_ in shapes]
     placed = []
-    for index in range(min(steps, max(map(len, cuts)))):
+    for index in range(max(map(len, cuts))):
         masks = [levels[index % len(levels)] for levels in cuts]
         placed.append(fine if all(np.array_equal(a, b) for a, b in zip(masks, finest_masks))
                       else _place_clusters(shapes, masks, flat))
