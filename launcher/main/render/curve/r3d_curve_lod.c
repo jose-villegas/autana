@@ -11,15 +11,21 @@ typedef struct {
 
 static float
 chord_error(const r3d_curve_knot_t* a, const r3d_curve_knot_t* b, const r3d_curve_knot_t* k) {
-    const int64_t dx = b->x - a->x, dy = b->y - a->y, dz = b->z - a->z;
-    const int64_t x = k->x - a->x, y = k->y - a->y, z = k->z - a->z;
+    const int64_t dx = b->x - a->x;
+    const int64_t dy = b->y - a->y;
+    const int64_t dz = b->z - a->z;
+    const int64_t x = k->x - a->x;
+    const int64_t y = k->y - a->y;
+    const int64_t z = k->z - a->z;
     const int64_t length_squared = (dx * dx) + (dy * dy) + (dz * dz);
     const int64_t dot = (x * dx) + (y * dy) + (z * dz);
     if (dot <= 0) {
         return sqrtf((float)((x * x) + (y * y) + (z * z))) + (float)abs((int)k->radius - a->radius);
     }
     if (dot >= length_squared) {
-        const int64_t ex = x - dx, ey = y - dy, ez = z - dz;
+        const int64_t ex = x - dx;
+        const int64_t ey = y - dy;
+        const int64_t ez = z - dz;
         return sqrtf((float)((ex * ex) + (ey * ey) + (ez * ez))) + (float)abs((int)k->radius - b->radius);
     }
     /* Exact differences keep collinear coordinates and linearly varying radii at zero error. */
@@ -43,10 +49,11 @@ split_knot(const r3d_curve_knot_t* knots, knot_span_t span, uint16_t* errors) {
             split = i;
         }
     }
-    const uint16_t a = errors[span.first], b = errors[span.last];
+    const uint16_t a = errors[span.first];
+    const uint16_t b = errors[span.last];
     const uint16_t parent = a < b ? a : b;
     const uint16_t limit = parent == R3D_CURVE_ERROR_KEEP ? R3D_CURVE_ERROR_KEEP - 1U : parent;
-    errors[split] = greatest >= limit ? limit : (uint16_t)ceilf(greatest);
+    errors[split] = greatest >= (float)limit ? limit : (uint16_t)ceilf(greatest);
     return split;
 }
 
@@ -65,7 +72,8 @@ split_curve(const r3d_curve_knot_t* knots, uint16_t count, uint16_t* errors) {
                 memset(errors + span.first + 1, 0, (size_t)(span.last - span.first - 1) * sizeof(*errors));
                 break;
             }
-            const knot_span_t left = {span.first, (uint16_t)split}, right = {(uint16_t)split, span.last};
+            const knot_span_t left = {span.first, (uint16_t)split};
+            const knot_span_t right = {(uint16_t)split, span.last};
             const bool left_shorter = split - span.first < span.last - split;
             pending[used++] = left_shorter ? right : left;
             span = left_shorter ? left : right;

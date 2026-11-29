@@ -784,7 +784,7 @@ cull_curve_list(cull_job_t* job, const r3d_lit_mesh_t* mesh, const r3d_lens_t* l
                 r3d_depth_fit_t* fit, uint16_t* visible, cull_half_t* mine, const uint32_t* state) {
     FRAME_LAP("r3d.cull.curve");
     CURVE_BENCH_SCOPE(CURVE_BENCH_FRAME);
-    const float row_padding = R3D_CURVE_MIN_WIDTH_PX * lens->height / job->raster->height;
+    const float row_padding = R3D_CURVE_MIN_WIDTH_PX * (float)lens->height / (float)job->raster->height;
     *visible = (uint16_t)r3d_pipeline_fit_curves(r3d_lit_mesh_curves(mesh), lens, block, fit, row_padding, visible + 1,
                                                  &mine->curve_segments, state);
     CURVE_BENCH_END();

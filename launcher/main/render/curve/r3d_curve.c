@@ -116,7 +116,7 @@ static bool
 ribbon_inside(const corner_t corners[QUAD_CORNERS], const r3d_lens_t* lens) {
     for (int i = 0; i < QUAD_CORNERS; i++) {
         const corner_t c = corners[i];
-        if (c.x < 0.0F || c.x > lens->width || c.y < 0.0F || c.y > lens->height) {
+        if (c.x < 0.0F || c.x > (float)lens->width || c.y < 0.0F || c.y > (float)lens->height) {
             return false;
         }
     }
@@ -140,7 +140,10 @@ clip_near(knot_t* a, knot_t* b, const r3d_lens_t* lens) {
 
 static bool
 snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out) {
-    int lo_x = INT_MAX, lo_y = INT_MAX, hi_x = 0, hi_y = 0;
+    int lo_x = INT_MAX;
+    int lo_y = INT_MAX;
+    int hi_x = 0;
+    int hi_y = 0;
     for (int i = 0; i < count; i++) {
         const corner_t c = corners[i];
         const int16_t x = (int16_t)r3d_span_snap(c.x);
@@ -178,7 +181,10 @@ static void
 ribbon_corners(const knot_t* a, const knot_t* b, float length_squared, float ah, float bh, float az, float bz,
                corner_t corners[QUAD_CORNERS]) {
     const bool end_on = length_squared < CURVE_SKIP_SQUARED;
-    float ux = 1.0F, uy = 0.0F, ex = a->x, ey = a->y;
+    float ux = 1.0F;
+    float uy = 0.0F;
+    float ex = a->x;
+    float ey = a->y;
     if (end_on) {
         /* Both ends on one pixel: one square as wide as the wider end, at the nearer end's depth. */
         ah = bh = mathf_max(ah, bh);
@@ -190,7 +196,10 @@ ribbon_corners(const knot_t* a, const knot_t* b, float length_squared, float ah,
         ex = b->x;
         ey = b->y;
     }
-    const float au = ux * ah, av = uy * ah, bu = ux * bh, bv = uy * bh;
+    const float au = ux * ah;
+    const float av = uy * ah;
+    const float bu = ux * bh;
+    const float bv = uy * bh;
     corners[0] = (corner_t){a->x - au - av, a->y - av + au, az};
     corners[1] = (corner_t){a->x - au + av, a->y - av - au, az};
     corners[2] = (corner_t){ex + bu + bv, ey + bv - bu, bz};

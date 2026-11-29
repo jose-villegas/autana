@@ -1041,7 +1041,7 @@ test_curves_are_a_whole_set_near_and_far_faded_and_opaque(void) {
     TEST_ASSERT_GREATER_THAN_FLOAT(R3D_CURVE_MIN_WIDTH_PX, width_hi);
 }
 
-#define STRESS_CURVE_TEST_ROW(id_, key_, surface_) [STRESS_##id_] = key_,
+#define STRESS_CURVE_TEST_ROW(id_, key_, surface_) [STRESS_##id_] = (key_),
 
 static const stress_params_t*
 curve_preset_named(const char* key) {
@@ -1090,12 +1090,12 @@ check_curve_knots(const stress_params_t* p, r3d_curve_set_t set, transformf_t pl
         TEST_ASSERT_TRUE(row->count == CURVE_TEST_KNOTS && row->first == c * CURVE_TEST_KNOTS);
         TEST_ASSERT_TRUE(knots[1].y < knots[0].y && knots[1].y < knots[2].y);
         const float unit = place.scale.x / STRESS_TICKS_PER_UNIT;
-        const float depth = framing.distance - place.position.z - (unit * knots[1].z);
+        const float depth = framing.distance - place.position.z - (unit * (float)knots[1].z);
         const float half_view = framing.half_fov_short_tan * depth;
-        const float width = knots[1].radius * unit * DEFAULT_SHORT_PX / half_view;
+        const float width = (float)knots[1].radius * unit * DEFAULT_SHORT_PX / half_view;
         TEST_ASSERT_TRUE(fabsf(width - expected->width_px) < CURVE_WIDTH_TOLERANCE);
-        offscreen += (unit * row->lo[0]) > half_view || (unit * row->hi[0]) < -half_view
-                     || (unit * row->lo[1]) > half_view || (unit * row->hi[1]) < -half_view;
+        offscreen += (unit * (float)row->lo[0]) > half_view || (unit * (float)row->hi[0]) < -half_view
+                     || (unit * (float)row->lo[1]) > half_view || (unit * (float)row->hi[1]) < -half_view;
     }
     TEST_ASSERT_TRUE(offscreen == expected->offscreen);
     if (p == &stress_presets[STRESS_CURVE_DEPTH_FIT]) {

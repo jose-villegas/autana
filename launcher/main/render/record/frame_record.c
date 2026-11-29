@@ -562,7 +562,7 @@ snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_
         if (coarse != NULL) {
             const size_t stride = batch != NULL ? batch->lod_words : each;
             for (size_t copy = 0; copy < copies; copy++) {
-                memcpy(out + copy * each * sizeof(*coarse), coarse + copy * stride, each * sizeof(*coarse));
+                memcpy(out + (copy * each * sizeof(*coarse)), coarse + (copy * stride), each * sizeof(*coarse));
             }
         } else {
             memset(out, 0, (size_t)words * sizeof(uint32_t));

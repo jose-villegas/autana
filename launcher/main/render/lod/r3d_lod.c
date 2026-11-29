@@ -609,8 +609,8 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
             const size_t bit = (size_t)mesh->curve_count + k;
             const float skip_at = bits32_get(curve_state, bit) ? limits.leave : limits.enter;
             const uint16_t error = mesh->curve_errors[k];
-            changed |=
-                bits32_put(curve_state, bit, error != R3D_CURVE_ERROR_KEEP && error * pixels_per_tick <= skip_at);
+            changed |= bits32_put(curve_state, bit,
+                                  error != R3D_CURVE_ERROR_KEEP && (float)error * pixels_per_tick <= skip_at);
         }
     }
     return changed;

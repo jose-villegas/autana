@@ -298,8 +298,8 @@ ribbon_depth(const r3d_span_ribbon_vertex_t c[R3D_SPAN_RIBBON_CORNERS], recti_t 
     const float step = ((c[2].z - c[0].z) * DEPTH_SCALE) / length_squared;
     const float zx = step * dx;
     const float zy = step * dy;
-    const float base = z + (zx * (box.x + 0.5F - ax)) + (zy * (box.y + 0.5F - ay));
-    const float reach = (fabsf(zx) * box.w) + (fabsf(zy) * box.h);
+    const float base = z + (zx * ((float)box.x + 0.5F - ax)) + (zy * ((float)box.y + 0.5F - ay));
+    const float reach = (fabsf(zx) * (float)box.w) + (fabsf(zy) * (float)box.h);
     if (!(fabsf(base) + reach < (float)INT32_MAX && fabsf(zx) <= STEP_MAX && fabsf(zy) <= STEP_MAX)) {
         return false;
     }

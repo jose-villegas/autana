@@ -135,7 +135,7 @@ main(int argc, char** argv) {
     char* end = NULL;
     const long requested = text == NULL ? 0 : strtol(text, &end, 10);
     if (requested < 1 || requested > INT_MAX || *end != '\0') {
-        fprintf(stderr, "Set " BENCH_FRAMES_VAR " to a positive frame count.\n");
+        (void)fprintf(stderr, "Set " BENCH_FRAMES_VAR " to a positive frame count.\n");
         return 2;
     }
     frames = (int)requested;
@@ -146,7 +146,7 @@ main(int argc, char** argv) {
     const input_t input = {0};
     render_host_step(render_host_frame()->dt_ms, &input);
     if (!captured || !capture_ok) {
-        fprintf(stderr, "Expected a raster draw with curves and a writable capture path if supplied.\n");
+        (void)fprintf(stderr, "Expected a raster draw with curves and a writable capture path if supplied.\n");
     }
     return render_host_close() && captured && capture_ok ? 0 : 1;
 }
