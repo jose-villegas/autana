@@ -2449,7 +2449,7 @@ test_the_filling_basin_scene_fits_in_the_frame_budget(void) {
     perf_target("filling basin", per_step, FILLING_BASIN_BUDGET_US, 18100);
 }
 
-#define ACID_ON_LAVA_PLACEHOLDER_US 999999 /* TODO(autana-0egw): pegged from a 5-run board capture */
+#define ACID_ON_LAVA_PLACEHOLDER_US 999999 /* The goal and ceiling are placeholders until a board capture pegs them. */
 
 static void
 test_acid_poured_on_a_lava_pool_fits_in_the_frame_budget(void) {

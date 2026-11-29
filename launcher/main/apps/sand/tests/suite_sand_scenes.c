@@ -1510,10 +1510,10 @@ filling_basin_pour(sand_t* s) {
 #define ACID_ON_LAVA_WALL     4
 #define ACID_ON_LAVA_POOL_TOP ((REAL_H * 2) / 3)
 #define ACID_ON_LAVA_POOL_END (REAL_H - ACID_ON_LAVA_WALL)
-#define ACID_ON_LAVA_RIM      (ACID_ON_LAVA_POOL_TOP - REAL_H / 12)
+#define ACID_ON_LAVA_RIM      (ACID_ON_LAVA_POOL_TOP - (REAL_H / 12))
 #define ACID_ON_LAVA_POUR_X0  (REAL_W / 4)
 #define ACID_ON_LAVA_POUR_X1  (REAL_W - ACID_ON_LAVA_POUR_X0)
-#define ACID_ON_LAVA_POUR_Y0  (ACID_ON_LAVA_POOL_TOP - REAL_H / 8)
+#define ACID_ON_LAVA_POUR_Y0  (ACID_ON_LAVA_POOL_TOP - (REAL_H / 8))
 #define ACID_ON_LAVA_POUR_H   10
 
 void
@@ -2647,7 +2647,7 @@ test_acid_on_lava_keeps_reacting_through_the_measured_window(void) {
                 roof_gas += CELL_MATERIAL(sand_at(s, x, 0)) == MAT_GAS;
             }
         }
-        if (step + 1 == ACID_ON_LAVA_SETTLE_STEPS + ACID_ON_LAVA_MEASURED_STEPS / 2) {
+        if (step + 1 == ACID_ON_LAVA_SETTLE_STEPS + (ACID_ON_LAVA_MEASURED_STEPS / 2)) {
             sand_material_counts(s, middle);
         }
     }
