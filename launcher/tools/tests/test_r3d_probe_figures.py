@@ -34,7 +34,7 @@ class ProbeFigureViewTests(unittest.TestCase):
              patch.object(probe_figures, "RayQuery"), \
              patch.object(probe_figures.probes, "select", return_value=views), \
              patch.object(probe_figures, "placed_training", return_value=[]):
-            result = probe_figures.probed(scene, "street_fitted_full")
+            result = probe_figures.probed(scene, "street_fitted_full")  # magic: the Bistro scene's fitted object
         self.assertGreater(len(result.path), 0)
 
     def test_placed_gives_each_probe_its_fate_and_the_faces_picked_from_it(self):
