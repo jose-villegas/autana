@@ -4,9 +4,10 @@
  * apart from each other, and through every gait.
  */
 #include <math.h>
-#include <string.h>
+#include <stdlib.h>
 
 #include "suites.h"
+#include "testkit/cleanup.h"
 #include "testkit/suite.h"
 #include "unity.h"
 
@@ -52,7 +53,7 @@ static const herd_wander_config_t CONFIG = {
     .gait = &GAIT,
 };
 
-static herd_wander_t a, b; /* static: a herd is too large for the test task's stack */
+static herd_wander_t* herds;
 
 static void
 starts(steer2f_agent_t* out, int count) {
@@ -63,11 +64,22 @@ starts(steer2f_agent_t* out, int count) {
 }
 
 static void
-begin(herd_wander_t* w) {
-    steer2f_agent_t s[HERD_WANDER_MAX];
-    starts(s, HERD_WANDER_MAX);
-    memset(w, 0, sizeof *w);
-    herd_wander_start(w, &CONFIG, SEED, s, HERD_WANDER_MAX);
+release_herds(void) {
+    free(herds);
+    herds = NULL;
+}
+
+static herd_wander_t*
+fixture(size_t herd_count) {
+    herds = calloc(herd_count, sizeof *herds);
+    TEST_ASSERT_NOT_NULL(herds);
+    suite_set_test_cleanup(release_herds);
+    steer2f_agent_t agents[HERD_WANDER_MAX];
+    starts(agents, HERD_WANDER_MAX);
+    for (size_t i = 0; i < herd_count; i++) {
+        herd_wander_start(&herds[i], &CONFIG, SEED, agents, HERD_WANDER_MAX);
+    }
+    return herds;
 }
 
 static void
@@ -85,28 +97,28 @@ assert_same_walkers(const herd_wander_t* x, const herd_wander_t* y) {
 static void
 test_one_seed_walks_one_way_at_any_step_size(void) {
     static const uint32_t chunks[] = {7, 13, 1, 33, 20, 41, 3};
-    begin(&a);
-    begin(&b);
-    herd_wander_advance(&a, LONG_MS);
+    herd_wander_t* a = fixture(2);
+    herd_wander_t* b = &a[1];
+    herd_wander_advance(a, LONG_MS);
     for (uint32_t t = 0, i = 0; t < LONG_MS; i++) {
         const uint32_t dt = chunks[i % (sizeof chunks / sizeof chunks[0])];
         const uint32_t step = t + dt > LONG_MS ? LONG_MS - t : dt;
-        herd_wander_advance(&b, step);
+        herd_wander_advance(b, step);
         t += step;
     }
-    TEST_ASSERT_EQUAL_UINT32(LONG_MS, a.t_ms);
-    assert_same_walkers(&a, &b);
+    TEST_ASSERT_EQUAL_UINT32(LONG_MS, a->t_ms);
+    assert_same_walkers(a, b);
 }
 
 static void
 test_a_seek_lands_where_advancing_does_both_ways(void) {
-    begin(&a);
-    begin(&b);
-    herd_wander_advance(&a, LONG_MS / 2);
-    herd_wander_seek(&b, LONG_MS);
-    herd_wander_seek(&b, LONG_MS / 2);
-    TEST_ASSERT_EQUAL_UINT32(LONG_MS / 2, b.t_ms);
-    assert_same_walkers(&a, &b);
+    herd_wander_t* a = fixture(2);
+    herd_wander_t* b = &a[1];
+    herd_wander_advance(a, LONG_MS / 2);
+    herd_wander_seek(b, LONG_MS);
+    herd_wander_seek(b, LONG_MS / 2);
+    TEST_ASSERT_EQUAL_UINT32(LONG_MS / 2, b->t_ms);
+    assert_same_walkers(a, b);
 }
 
 /* A copy turned to a heading looks along it on the ground (its mesh looks down
@@ -133,15 +145,15 @@ gap(const herd_wander_t* w, int i, int j) {
 
 static void
 test_copies_keep_inside_the_area_and_apart(void) {
-    begin(&a);
-    herd_wander_advance(&a, SETTLE_MS);
+    herd_wander_t* a = fixture(1);
+    herd_wander_advance(a, SETTLE_MS);
     for (uint32_t t = SETTLE_MS; t < LONG_MS; t += HERD_WANDER_STEP_MS) {
-        herd_wander_advance(&a, HERD_WANDER_STEP_MS);
+        herd_wander_advance(a, HERD_WANDER_STEP_MS);
         for (int i = 0; i < HERD_WANDER_MAX; i++) {
-            const vec2f_t p = a.walker[i].agent.position;
+            const vec2f_t p = a->walker[i].agent.position;
             TEST_ASSERT_TRUE(vec2f_length(p) <= CONFIG.area_radius + AREA_SLACK_M);
             for (int j = i + 1; j < HERD_WANDER_MAX; j++) {
-                TEST_ASSERT_TRUE(gap(&a, i, j) >= CLOSEST_M);
+                TEST_ASSERT_TRUE(gap(a, i, j) >= CLOSEST_M);
             }
         }
     }
@@ -151,18 +163,18 @@ static void
 test_every_copy_walks_and_changes_gait(void) {
     float moved[HERD_WANDER_MAX] = {0};
     bool seen[HERD_WANDER_MAX][4] = {{false}};
-    begin(&a);
+    herd_wander_t* a = fixture(1);
     for (uint32_t t = 0; t < LONG_MS; t += HERD_WANDER_STEP_MS) {
         vec2f_t before[HERD_WANDER_MAX];
         for (int i = 0; i < HERD_WANDER_MAX; i++) {
-            before[i] = a.walker[i].agent.position;
+            before[i] = a->walker[i].agent.position;
         }
-        herd_wander_advance(&a, HERD_WANDER_STEP_MS);
+        herd_wander_advance(a, HERD_WANDER_STEP_MS);
         for (int i = 0; i < HERD_WANDER_MAX; i++) {
-            const vec2f_t d = vec2f_sub(a.walker[i].agent.position, before[i]);
+            const vec2f_t d = vec2f_sub(a->walker[i].agent.position, before[i]);
             moved[i] += vec2f_length(d);
-            TEST_ASSERT_TRUE(a.walker[i].gait.step >= 0 && a.walker[i].gait.step < GAIT.count);
-            seen[i][a.walker[i].gait.step] = true;
+            TEST_ASSERT_TRUE(a->walker[i].gait.step >= 0 && a->walker[i].gait.step < GAIT.count);
+            seen[i][a->walker[i].gait.step] = true;
         }
     }
     for (int i = 0; i < HERD_WANDER_MAX; i++) {
@@ -179,12 +191,12 @@ test_every_copy_walks_and_changes_gait(void) {
  * step, leg starts and arrivals included: none stands in its still clip and slides. */
 static void
 test_no_copy_stands_still_while_it_moves(void) {
-    begin(&a);
+    herd_wander_t* a = fixture(1);
     for (uint32_t t = 0; t < LONG_MS; t += HERD_WANDER_STEP_MS) {
-        herd_wander_advance(&a, HERD_WANDER_STEP_MS);
+        herd_wander_advance(a, HERD_WANDER_STEP_MS);
         for (int i = 0; i < HERD_WANDER_MAX; i++) {
-            if (vec2f_length(a.walker[i].agent.velocity) > GAIT.stop_mps) {
-                TEST_ASSERT_TRUE(STEPS[a.walker[i].gait.step].ground_mps > 0.0F);
+            if (vec2f_length(a->walker[i].agent.velocity) > GAIT.stop_mps) {
+                TEST_ASSERT_TRUE(STEPS[a->walker[i].gait.step].ground_mps > 0.0F);
             }
         }
     }
@@ -192,11 +204,11 @@ test_no_copy_stands_still_while_it_moves(void) {
 
 static void
 test_the_clip_time_follows_the_rate(void) {
-    begin(&a);
-    herd_wander_advance(&a, LONG_MS / 4);
-    const herd_walker_t before = a.walker[0];
-    herd_wander_advance(&a, HERD_WANDER_STEP_MS);
-    const herd_walker_t after = a.walker[0];
+    herd_wander_t* a = fixture(1);
+    herd_wander_advance(a, LONG_MS / 4);
+    const herd_walker_t before = a->walker[0];
+    herd_wander_advance(a, HERD_WANDER_STEP_MS);
+    const herd_walker_t after = a->walker[0];
     TEST_ASSERT_TRUE(after.gait.rate > 0.0F);
     if (after.gait.step == before.gait.step) {
         TEST_ASSERT_FLOAT_WITHIN(1.0E-5F, before.clip_s + (after.gait.rate * HERD_WANDER_STEP_MS / 1000.0F),

@@ -3,15 +3,16 @@
  * told apart from one that fires on the frame something happened.
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "suites.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "profile/frame_watch.h"
 
 #ifdef DEVICE_BUILD
-#include <stdlib.h>
 
 #include "core/memory.h"
 #include "esp_log.h"
@@ -21,17 +22,28 @@
 #define SITE_A ((uintptr_t)0x42001000u)
 #define SITE_B ((uintptr_t)0x42002000u)
 
-static frame_watch_t watch;
+static frame_watch_t* watch;
+
+static void
+release_watch(void) {
+    free(watch);
+    watch = NULL;
+}
 
 static void
 fixture(void) {
-    frame_watch_reset(&watch);
+    if (watch == NULL) {
+        watch = malloc(sizeof *watch);
+        TEST_ASSERT_NOT_NULL(watch);
+        suite_set_test_cleanup(release_watch);
+    }
+    frame_watch_reset(watch);
 }
 
 static void
 pass_warmup(void) {
     for (int i = 0; i < FRAME_WATCH_WARMUP; i++) {
-        frame_watch_close_frame(&watch);
+        frame_watch_close_frame(watch);
     }
 }
 
@@ -42,9 +54,9 @@ note_every(int every, int frames) {
     int became = 0;
     for (int i = 0; i < frames; i++) {
         if (i % every == 0) {
-            frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A);
+            frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A);
         }
-        became += frame_watch_close_frame(&watch);
+        became += frame_watch_close_frame(watch);
     }
     return became;
 }
@@ -52,8 +64,8 @@ note_every(int every, int frames) {
 static frame_watch_site_t*
 site_of(uintptr_t site) {
     for (int i = 0; i < FRAME_WATCH_SITES; i++) {
-        if (watch.sites[i].seen != 0 && watch.sites[i].site == site) {
-            return &watch.sites[i];
+        if (watch->sites[i].seen != 0 && watch->sites[i].site == site) {
+            return &watch->sites[i];
         }
     }
     return NULL;
@@ -65,8 +77,8 @@ test_a_site_in_every_frame_becomes_repeating_at_the_repeat_count(void) {
     pass_warmup();
     TEST_ASSERT_EQUAL_INT(0, note_every(1, FRAME_WATCH_REPEATS - 1));
     TEST_ASSERT_EQUAL_INT(1, note_every(1, 1));
-    TEST_ASSERT_EQUAL_INT(1, watch.repeating);
-    TEST_ASSERT_EQUAL_INT(1, watch.ever_repeating);
+    TEST_ASSERT_EQUAL_INT(1, watch->repeating);
+    TEST_ASSERT_EQUAL_INT(1, watch->ever_repeating);
 }
 
 static void
@@ -75,9 +87,9 @@ test_a_site_on_one_frame_never_repeats(void) {
     pass_warmup();
     note_every(1, 1);
     for (int i = 0; i < 200; i++) {
-        frame_watch_close_frame(&watch);
+        frame_watch_close_frame(watch);
     }
-    TEST_ASSERT_EQUAL_INT(0, watch.ever_repeating);
+    TEST_ASSERT_EQUAL_INT(0, watch->ever_repeating);
 }
 
 static void
@@ -106,8 +118,8 @@ static void
 test_warmup_frames_are_counted_but_not_judged(void) {
     fixture();
     TEST_ASSERT_EQUAL_INT(0, note_every(1, FRAME_WATCH_WARMUP));
-    TEST_ASSERT_EQUAL_UINT32(1, watch.last[FRAME_WATCH_ALLOC]);
-    TEST_ASSERT_EQUAL_UINT32(0, watch.frames);
+    TEST_ASSERT_EQUAL_UINT32(1, watch->last[FRAME_WATCH_ALLOC]);
+    TEST_ASSERT_EQUAL_UINT32(0, watch->frames);
     TEST_ASSERT_NULL(site_of(SITE_A));
     TEST_ASSERT_EQUAL_INT(1, note_every(1, FRAME_WATCH_REPEATS));
 }
@@ -117,25 +129,25 @@ test_a_site_that_stops_stops_repeating_and_frees_its_slot(void) {
     fixture();
     pass_warmup();
     note_every(1, FRAME_WATCH_WINDOW);
-    TEST_ASSERT_EQUAL_INT(1, watch.repeating);
+    TEST_ASSERT_EQUAL_INT(1, watch->repeating);
 
     for (int i = 0; i < FRAME_WATCH_WINDOW; i++) {
-        frame_watch_close_frame(&watch);
+        frame_watch_close_frame(watch);
     }
-    TEST_ASSERT_EQUAL_INT(0, watch.repeating);
+    TEST_ASSERT_EQUAL_INT(0, watch->repeating);
     TEST_ASSERT_NULL(site_of(SITE_A));
-    TEST_ASSERT_EQUAL_INT(1, watch.ever_repeating);
+    TEST_ASSERT_EQUAL_INT(1, watch->ever_repeating);
 }
 
 static void
 test_an_alloc_and_a_free_at_one_address_are_two_sites(void) {
     fixture();
     pass_warmup();
-    frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A);
-    frame_watch_note(&watch, FRAME_WATCH_FREE, SITE_A);
+    frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A);
+    frame_watch_note(watch, FRAME_WATCH_FREE, SITE_A);
     int used = 0;
     for (int i = 0; i < FRAME_WATCH_SITES; i++) {
-        used += watch.sites[i].seen != 0;
+        used += watch->sites[i].seen != 0;
     }
     TEST_ASSERT_EQUAL_INT(2, used);
 }
@@ -145,27 +157,27 @@ test_a_full_table_drops_the_site_but_still_counts_the_event(void) {
     fixture();
     pass_warmup();
     for (int i = 0; i <= FRAME_WATCH_SITES; i++) {
-        frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A + (uintptr_t)i * 4u);
+        frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A + (uintptr_t)i * 4u);
     }
-    frame_watch_close_frame(&watch);
-    TEST_ASSERT_EQUAL_UINT32(1, watch.dropped);
-    TEST_ASSERT_EQUAL_UINT32(FRAME_WATCH_SITES + 1, watch.last[FRAME_WATCH_ALLOC]);
+    frame_watch_close_frame(watch);
+    TEST_ASSERT_EQUAL_UINT32(1, watch->dropped);
+    TEST_ASSERT_EQUAL_UINT32(FRAME_WATCH_SITES + 1, watch->last[FRAME_WATCH_ALLOC]);
 }
 
 static void
 test_the_last_frame_counts_each_kind(void) {
     fixture();
-    frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A);
-    frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A);
-    frame_watch_note(&watch, FRAME_WATCH_FREE, SITE_A);
-    frame_watch_note(&watch, FRAME_WATCH_CONSOLE, SITE_B);
-    frame_watch_close_frame(&watch);
-    TEST_ASSERT_EQUAL_UINT32(2, watch.last[FRAME_WATCH_ALLOC]);
-    TEST_ASSERT_EQUAL_UINT32(1, watch.last[FRAME_WATCH_FREE]);
-    TEST_ASSERT_EQUAL_UINT32(1, watch.last[FRAME_WATCH_CONSOLE]);
+    frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A);
+    frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A);
+    frame_watch_note(watch, FRAME_WATCH_FREE, SITE_A);
+    frame_watch_note(watch, FRAME_WATCH_CONSOLE, SITE_B);
+    frame_watch_close_frame(watch);
+    TEST_ASSERT_EQUAL_UINT32(2, watch->last[FRAME_WATCH_ALLOC]);
+    TEST_ASSERT_EQUAL_UINT32(1, watch->last[FRAME_WATCH_FREE]);
+    TEST_ASSERT_EQUAL_UINT32(1, watch->last[FRAME_WATCH_CONSOLE]);
 
-    frame_watch_close_frame(&watch);
-    TEST_ASSERT_EQUAL_UINT32(0, watch.last[FRAME_WATCH_ALLOC]);
+    frame_watch_close_frame(watch);
+    TEST_ASSERT_EQUAL_UINT32(0, watch->last[FRAME_WATCH_ALLOC]);
 }
 
 static void
@@ -196,12 +208,12 @@ test_json_holds_the_counts_and_the_repeating_sites(void) {
     fixture();
     pass_warmup();
     for (int i = 0; i < FRAME_WATCH_REPEATS; i++) {
-        frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A);
-        frame_watch_note(&watch, FRAME_WATCH_CONSOLE, SITE_B);
-        frame_watch_close_frame(&watch);
+        frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A);
+        frame_watch_note(watch, FRAME_WATCH_CONSOLE, SITE_B);
+        frame_watch_close_frame(watch);
     }
     char json[FRAME_WATCH_JSON_MAX];
-    frame_watch_format_json(&watch, json, sizeof json);
+    frame_watch_format_json(watch, json, sizeof json);
     TEST_ASSERT_EQUAL_STRING("{\"frames\":8,\"allocs\":1,\"frees\":0,\"console\":1,\"repeating\":2,\"dropped\":0,"
                              "\"sites\":[{\"kind\":\"alloc\",\"site\":\"0x42001000\"},"
                              "{\"kind\":\"console\",\"site\":\"0x42002000\"}]}",
@@ -214,7 +226,7 @@ json_length_with_one_site(void) {
     pass_warmup();
     note_every(1, FRAME_WATCH_REPEATS);
     char json[FRAME_WATCH_JSON_MAX];
-    return frame_watch_format_json(&watch, json, sizeof json);
+    return frame_watch_format_json(watch, json, sizeof json);
 }
 
 /* A guard byte past `size` must survive every write. */
@@ -223,7 +235,7 @@ test_json_that_fits_exactly_is_written_whole_and_no_further(void) {
     const int whole = json_length_with_one_site();
     char json[FRAME_WATCH_JSON_MAX + 1];
     memset(json, '#', sizeof json);
-    TEST_ASSERT_EQUAL_INT(whole, frame_watch_format_json(&watch, json, (size_t)whole + 1));
+    TEST_ASSERT_EQUAL_INT(whole, frame_watch_format_json(watch, json, (size_t)whole + 1));
     TEST_ASSERT_NOT_NULL(strstr(json, "0x42001000"));
     TEST_ASSERT_EQUAL_CHAR('#', json[whole + 1]);
 }
@@ -233,7 +245,7 @@ test_json_one_byte_short_for_a_site_leaves_it_out_whole(void) {
     const int whole = json_length_with_one_site();
     char json[FRAME_WATCH_JSON_MAX + 1];
     memset(json, '#', sizeof json);
-    const int length = frame_watch_format_json(&watch, json, (size_t)whole);
+    const int length = frame_watch_format_json(watch, json, (size_t)whole);
     TEST_ASSERT_EQUAL_INT((int)strlen(json), length);
     TEST_ASSERT_NOT_NULL(strstr(json, "\"sites\":[]}"));
     TEST_ASSERT_EQUAL_CHAR('#', json[whole]);
@@ -246,7 +258,7 @@ test_json_with_no_room_for_the_counts_is_empty(void) {
     memset(json, '#', sizeof json);
     /* Volatile, or the compiler warns about the truncation it can see. */
     volatile size_t room = 8;
-    TEST_ASSERT_EQUAL_INT(0, frame_watch_format_json(&watch, json, room));
+    TEST_ASSERT_EQUAL_INT(0, frame_watch_format_json(watch, json, room));
     TEST_ASSERT_EQUAL_STRING("", json);
     TEST_ASSERT_EQUAL_CHAR('#', json[8]);
 }
@@ -261,9 +273,9 @@ repeats_when_spread_over(int frames) {
     for (int i = 0; i < frames; i++) {
         const bool first_or_last_few = i == 0 || i >= frames - (FRAME_WATCH_REPEATS - 1);
         if (first_or_last_few) {
-            frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A);
+            frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A);
         }
-        became += frame_watch_close_frame(&watch);
+        became += frame_watch_close_frame(watch);
     }
     return became;
 }
@@ -286,8 +298,8 @@ test_sites_taking_turns_are_not_merged(void) {
     pass_warmup();
     int became = 0;
     for (int i = 0; i < 4 * FRAME_WATCH_WINDOW; i++) {
-        frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A + (uintptr_t)(i % 3) * 4u);
-        became += frame_watch_close_frame(&watch);
+        frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A + (uintptr_t)(i % 3) * 4u);
+        became += frame_watch_close_frame(watch);
     }
     TEST_ASSERT_EQUAL_INT(0, became);
 }
@@ -298,17 +310,17 @@ static void
 test_a_site_keeps_one_slot_when_an_earlier_slot_frees_up(void) {
     fixture();
     pass_warmup();
-    frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_B);
+    frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_B);
     for (int i = 0; i < FRAME_WATCH_WINDOW + 2; i++) {
-        frame_watch_note(&watch, FRAME_WATCH_ALLOC, SITE_A);
-        frame_watch_close_frame(&watch);
+        frame_watch_note(watch, FRAME_WATCH_ALLOC, SITE_A);
+        frame_watch_close_frame(watch);
     }
     int used = 0;
     for (int i = 0; i < FRAME_WATCH_SITES; i++) {
-        used += watch.sites[i].seen != 0;
+        used += watch->sites[i].seen != 0;
     }
     TEST_ASSERT_EQUAL_INT(1, used);
-    TEST_ASSERT_EQUAL_INT(1, watch.repeating);
+    TEST_ASSERT_EQUAL_INT(1, watch->repeating);
 }
 
 static void
@@ -316,10 +328,10 @@ test_settling_forgets_a_site_and_restarts_the_warmup(void) {
     fixture();
     pass_warmup();
     note_every(1, FRAME_WATCH_REPEATS - 1);
-    frame_watch_settle(&watch);
+    frame_watch_settle(watch);
 
     TEST_ASSERT_EQUAL_INT(0, note_every(1, FRAME_WATCH_WARMUP));
-    TEST_ASSERT_EQUAL_INT(0, watch.repeating);
+    TEST_ASSERT_EQUAL_INT(0, watch->repeating);
     TEST_ASSERT_EQUAL_INT(0, note_every(1, FRAME_WATCH_REPEATS - 1));
     TEST_ASSERT_EQUAL_INT(1, note_every(1, 1));
 }
@@ -330,10 +342,10 @@ test_the_verdict_counts_what_became_repeating_and_what_was_dropped(void) {
     pass_warmup();
     note_every(1, FRAME_WATCH_REPEATS);
     for (int i = 0; i <= FRAME_WATCH_SITES; i++) {
-        frame_watch_note(&watch, FRAME_WATCH_FREE, SITE_B + (uintptr_t)i * 4u);
+        frame_watch_note(watch, FRAME_WATCH_FREE, SITE_B + (uintptr_t)i * 4u);
     }
-    frame_watch_close_frame(&watch);
-    const frame_watch_verdict_t verdict = frame_watch_verdict(&watch);
+    frame_watch_close_frame(watch);
+    const frame_watch_verdict_t verdict = frame_watch_verdict(watch);
     TEST_ASSERT_EQUAL_INT(1, verdict.repeating);
     TEST_ASSERT_TRUE(verdict.dropped > 0);
     TEST_ASSERT_EQUAL_UINT32(FRAME_WATCH_REPEATS + 1, verdict.frames);
