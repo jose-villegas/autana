@@ -19,9 +19,9 @@ from r3d.texture import texture_asset, uv_transfer
 from r3d.cards import CARD_MASK_TEXELS
 from r3d.obj import Texture
 from r3d.mesh_source import with_triangles
-from r3d.light import AlphaTest
+from r3d.light import AlphaTest, light, to_srgb8
 from r3d.ray_query import RayQuery
-from tests import soup  # noqa: F401
+from tests import soup
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 SIDE = CARD_EPSILON * 12
@@ -30,6 +30,7 @@ SUBDIVISIONS = int(np.ceil(np.sqrt(CANDIDATE_MIN_SAMPLES)))
 NORMAL_TOLERANCE = 0.02
 CHECKER_TEXELS = CARD_MASK_TEXELS
 CHECKER_BLOCK = CHECKER_TEXELS // 2
+MIN_REFERENCE_LIGHT = 0.9
 
 
 def quads(crossed=False):
@@ -95,6 +96,44 @@ class CardTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         settings = card_settings(leaf_import(pathlib.Path(directory.name), *quads()))
         return settings, load_source(settings)
+
+    @needs_llvm
+    def test_card_lighting_uses_material_sidedness(self):
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+        from r3d.import_settings import albedo_jobs, load_bake
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        points = np.column_stack([(QUAD_CORNERS - 0.5) * SIDE, np.zeros(len(QUAD_CORNERS))])
+        settings = card_settings(leaf_import(pathlib.Path(directory.name), points, QUAD_TRIANGLES))
+        material = mesh_import.load_source(settings).names.index('leaf')
+        normals = np.tile([0., 0., 1.], (len(points), 1))
+        albedo = np.ones_like(points)
+        scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., -1.))], tonemap_white=1.,
+                                indirect=SimpleNamespace(intensity=1.))
+        job = albedo_jobs(settings)[0]
+        job.bake = load_bake(dict(ray_offset=0.001, colour_merge_step=1))
+
+        for double_sided in (False, True):
+            with self.subTest(double_sided=double_sided):
+                settings.double_sided = ('leaf',) if double_sided else ()
+                shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
+                             owner='leaf_object', labels=np.full(len(QUAD_TRIANGLES), material))
+                accepted = [(material, shape, dict(triangles=len(QUAD_TRIANGLES)))]
+                with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
+                    geometry = mesh_import.bake_geometry(job, scene)
+                _, colours, _, _ = geometry.shapes[0]['copies'][0][1]
+                front, back = np.split(colours, 2, axis=1)
+
+                if double_sided:
+                    radiance = light(points, normals, np.ones(len(points), bool), geometry.intersector,
+                                     scene.lights, job.bake.ray_offset)
+                    reference = to_srgb8(albedo * radiance, scene.tonemap_white).max(axis=1)
+                    self.assertGreater(reference.min(), 0)
+                    self.assertGreaterEqual((front.max(axis=1) / reference).min(), MIN_REFERENCE_LIGHT)
+                    np.testing.assert_array_equal(front, back)
+                else:
+                    self.assertTrue(np.all(front.max(axis=1) < back.max(axis=1)))
 
     @needs_llvm
     def test_alpha_mask_alone_cards_leaf(self):
