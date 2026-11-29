@@ -3,7 +3,7 @@ import re
 
 from r3d import appearance_simplify as appearance
 from r3d.fitted_variant import BOARD_SCALE
-from r3d.import_settings import SettingsError, flight_camera
+from r3d.import_settings import flight_camera
 from r3d.reference_set import HELD_OUT, reference_inputs, unpack_references
 
 # Parses appearance.held_out_line pending a separate held_out_mean at the next fit re-key.
@@ -49,9 +49,11 @@ def measure_held_out(fit, cache, work, mesh):
     reason = fit_rasterizer_reason()
     if reason:
         return {"reason": reason}
+    from bake.bake import RowsUnavailable
+
     try:
         sets = held_out_sets(fit, cache, work)
-    except SettingsError as error:  # the path's rows cannot be sampled on this host
+    except RowsUnavailable as error:
         return {"reason": str(error)}
     if not sets:
         return {"reason": "the fit declares no held-out views"}

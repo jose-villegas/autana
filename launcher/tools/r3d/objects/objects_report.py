@@ -364,15 +364,15 @@ def write_error_report(args, scene, job, out):
     cache = args.cache or bake.default_cache()
     fit = bake.locked_fit(args.scene, job.object.name)
     bundle = args.fitted or bake.fetch(fit, cache)
-    tools = bake.tool_digests()
-    inputs = produce.held_out_set(job, scene, cache, tools)
+    tools, poses = bake.tool_digests(), bake.Poses()
+    inputs = produce.held_out_set(job, scene, cache, tools, poses)
     work = out / 'held_out'
     work.mkdir(exist_ok=True)
     rows, score, unseen = object_error.held_out_error(args.scene.resolve(), scene, job,
                                                                      pathlib.Path(bundle), inputs, work)
     name = f'{scene_id(args.scene)}-{job.object.name}'.replace('_', '-')
     object_error.write(out, rows, score, unseen, f'{scene_id(args.scene)} {job.object.name}: held-out error by part',
-                       dict(fit=fit.key, held_out=bake.held_out_key(job, scene, tools)))
+                       dict(fit=fit.key, held_out=bake.held_out_key(job, scene, tools, poses)))
     print(f'mean dE76 {score:.3f} over the parts, as the held-out score')
     if args.docs:
         for suffix in ('.csv', '.json'):

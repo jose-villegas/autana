@@ -352,7 +352,8 @@ class ShapeTests(unittest.TestCase):
 
 class HeldOutTests(unittest.TestCase):
     def test_held_out_score_parses_real_log_and_reports_unavailable_sets(self):
-        from held_out_reference import SettingsError, appearance, measure_held_out
+        from bake.bake import RowsUnavailable, SettingsError
+        from held_out_reference import appearance, measure_held_out
 
         scene = SimpleNamespace(camera=SimpleNamespace(component=SimpleNamespace(background=0xFFFFFF)))
         fit = SimpleNamespace(scene=scene)
@@ -372,9 +373,12 @@ class HeldOutTests(unittest.TestCase):
                              {"reason": "the fit declares no held-out views"})
         with patch("held_out_reference.fit_rasterizer_reason", return_value="CUDA unavailable"):
             self.assertEqual(measure_held_out(fit, None, None, "mesh"), {"reason": "CUDA unavailable"})
-        with (patch("held_out_reference.fit_rasterizer_reason", return_value=None),
-              patch("held_out_reference.held_out_sets", side_effect=SettingsError("rows not available"))):
-            self.assertEqual(measure_held_out(fit, None, None, "mesh"), {"reason": "rows not available"})
+        with patch("held_out_reference.fit_rasterizer_reason", return_value=None):
+            with patch("held_out_reference.held_out_sets", side_effect=RowsUnavailable("rows not available")):
+                self.assertEqual(measure_held_out(fit, None, None, "mesh"), {"reason": "rows not available"})
+            with patch("held_out_reference.held_out_sets", side_effect=SettingsError("animation is missing")):
+                with self.assertRaisesRegex(SettingsError, "animation is missing"):
+                    measure_held_out(fit, None, None, "mesh")
 
     def test_held_out_sets_read_the_probe_set_cached_or_packed_and_the_path_set_from_the_scoring_cache(self):
         from bake import bake, produce

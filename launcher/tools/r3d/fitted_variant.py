@@ -241,10 +241,10 @@ def sweep_main(argv):
     from bake import bake, produce
 
     cache = bake.default_cache()
-    tools = bake.tool_digests()
-    score_work = produce.held_out_set(job, scene, cache, tools)
+    tools, poses = bake.tool_digests(), bake.Poses()
+    score_work = produce.held_out_set(job, scene, cache, tools, poses)
     out = pathlib.Path(args.out).resolve()
-    score_dir = out / bake.held_out_key(job, scene, tools)
+    score_dir = out / bake.held_out_key(job, scene, tools, poses)
     reference_work = out / "references"
     sweep_references(scene_path, scene, job, reference_work)
     host = None

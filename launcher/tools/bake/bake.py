@@ -176,6 +176,10 @@ INCLUDE_LINE = re.compile(rb'^[ \t]*#[ \t]*include\b[^\n]*\n?', re.MULTILINE)
 CONSTANT_NAMES = {"pathlib": pathlib, "Path": pathlib.Path, "os": os, "str": str, "sorted": sorted, "tuple": tuple, "list": list}
 
 
+class RowsUnavailable(SettingsError):
+    """A camera path's held-out rows cannot be sampled on this host (no host sampler)."""
+
+
 class BakeMissing(Exception):
     """One or more bakes are not available; the message names each."""
 
@@ -739,8 +743,8 @@ def stage_keys(job, scene, tools, starts=None):
 
 def held_out_key(job, scene, tools, poses=None):
     """The scoring cache's key of the camera path views `job`'s fit is scored on; no locked stage reads it.
-    `poses` (a Poses) memoizes the sampled rows. Raises SettingsError without a camera path or when its rows
-    cannot be sampled on this host."""
+    `poses` (a Poses) memoizes the sampled rows. Raises SettingsError without a camera path, RowsUnavailable when
+    its rows cannot be sampled on this host."""
     from r3d.reference_set import reference_inputs
 
     camera = flight_camera(scene)
@@ -750,7 +754,7 @@ def held_out_key(job, scene, tools, poses=None):
     poses = Poses() if poses is None else poses
     rows = poses.digest(camera, job.renderer.fit.score, tools, missing)
     if missing:
-        raise SettingsError(poses.reason(missing))
+        raise RowsUnavailable(poses.reason(missing))
     traced = pose_recipe(reference_recipe(reference_inputs(job, scene), tools))
     return digest(["held_out", traced, rows, tools["reference"]])
 

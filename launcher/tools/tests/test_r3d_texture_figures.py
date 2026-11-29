@@ -129,5 +129,6 @@ class MainRefusalTests(unittest.TestCase):
                 texture_figures.main(["--frame", "4", *self.BASE])
         self.assertEqual(pathlib.Path("held-out"), reference.call_args.args[0])
 
+
 if __name__ == "__main__":
     unittest.main()
