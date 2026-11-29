@@ -67,7 +67,7 @@ def card_settings(path):
     return settings
 
 
-def leaf_import(root, p, t):
+def leaf_import(root, p, t, uv=None):
     """A checkered leaf quad grid replaced by cards and one solid triangle above it, as an import in `root`."""
     from PIL import Image
     checker = np.zeros((CHECKER_TEXELS, CHECKER_TEXELS, 4), dtype=np.uint8)
@@ -76,7 +76,7 @@ def leaf_import(root, p, t):
     Image.fromarray(checker).save(root / 'leaf.png')
     (root / 'source.mtl').write_text('newmtl leaf\nKd 1 1 1\nmap_Kd leaf.png\nnewmtl solid\nKd 1 1 1\n')
     lines = ['mtllib source.mtl'] + ['v ' + ' '.join(map(str, row)) for row in p]
-    lines += ['vt ' + ' '.join(map(str, row)) for row in (p[:, :2] / SIDE + 0.5)]
+    lines += ['vt ' + ' '.join(map(str, row)) for row in (p[:, :2] / SIDE + 0.5 if uv is None else uv)]
     lines += ['o leaf_object', 'usemtl leaf']
     lines += ['f ' + ' '.join(f'{i + 1}/{i + 1}' for i in tri) for tri in t]
     lines += ['o solid_object', 'usemtl solid', f'v 0 0 {SIDE}', f'v {SIDE} 0 {SIDE}',
@@ -89,13 +89,104 @@ def leaf_import(root, p, t):
 
 
 class CardTests(unittest.TestCase):
-    def import_fixture(self):
+    def import_fixture(self, *geometry):
         from r3d.import_settings import load_import_settings
         from r3d.mesh_source import load_source
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        settings = card_settings(leaf_import(pathlib.Path(directory.name), *quads()))
+        settings = card_settings(leaf_import(pathlib.Path(directory.name), *(geometry or quads())))
         return settings, load_source(settings)
+
+    def fit_fixture(self, settings, src, training):
+        from r3d.cards import decide
+        from r3d.cards.emit import make_shape
+
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        views = SimpleNamespace(training=training, held_out=[], face_lens=FACE_LENS,
+                                record={'spacing': SIDE / 2})
+
+        def make(material):
+            return make_shape(src, material, settings.cards, settings.seed, settings.alpha_keep,
+                              views=views, query=query)
+        return decide.carded(src, settings, make)
+
+    @needs_llvm
+    def test_volumetric_cutout_canopy_is_accepted(self):
+        from scipy.spatial.transform import Rotation
+        from r3d.cards import CARD_COVERED_MIN
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+
+        leaf_side = 3 * CARD_EPSILON
+        leaves_across = 10
+        leaf_count = 2 * leaves_across ** 2
+        radius = leaf_side * leaves_across / 2
+        corners = np.column_stack([(QUAD_CORNERS - 0.5) * leaf_side, np.zeros(len(QUAD_CORNERS))])
+        uv = np.tile(QUAD_CORNERS, (leaf_count, 1))
+        tris = (QUAD_TRIANGLES + (np.arange(leaf_count) * len(corners))[:, None, None]).reshape(-1, 3)
+        horizontal = np.eye(3)[[0, 2]]
+        directions = np.concatenate([horizontal, -horizontal])
+        training = np.column_stack([directions * 2 * radius, -directions])
+        seed = SEEDS.start
+        rng = np.random.default_rng(seed)
+        rotation = Rotation.random(leaf_count, random_state=rng).as_matrix()
+        centres = rotation[:, :, 2] * (radius * np.cbrt(rng.random(leaf_count)))[:, None]
+        orientation = Rotation.random(leaf_count, random_state=rng).as_matrix()
+        points = corners @ orientation.transpose(0, 2, 1) + centres[:, None, :]
+        settings, src = self.import_fixture(points.reshape(-1, 3), tris, uv)
+        settings.seed = seed
+        accepted, reports = self.fit_fixture(settings, src, training)
+        self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
+        self.assertTrue(accepted)
+
+    @needs_llvm
+    def test_small_cutout_bed_is_accepted(self):
+        from r3d.cards import CARD_COVERED_MIN, CARD_FLOOR_EPS2
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+
+        clumps = 4
+        triangles_per_clump = 64
+        count = clumps * triangles_per_clump
+        side = np.sqrt(CARD_FLOOR_EPS2 * CARD_EPSILON ** 2 / count)
+        uv = np.tile(QUAD_CORNERS[QUAD_TRIANGLES[0]], (count, 1))
+        tris = np.arange(len(uv)).reshape(-1, 3)
+        training = [[0, 0, SIDE, 0, 0, -1]]
+        for seed in SEEDS:
+            with self.subTest(seed=seed):
+                rng = np.random.default_rng(seed)
+                offsets = (QUAD_CORNERS - 0.5) * CARD_EPSILON
+                centres = np.repeat(offsets, triangles_per_clump, axis=0) + rng.normal(0, side, (count, 2))
+                xy = ((uv - 0.5) * side + np.repeat(centres, tris.shape[1], axis=0))
+                points = np.column_stack([xy, np.zeros(len(uv))])
+                settings, src = self.import_fixture(points, tris, uv)
+                settings.seed = seed
+                accepted, reports = self.fit_fixture(settings, src, training)
+                self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
+                self.assertTrue(accepted)
+
+    @needs_llvm
+    def test_planar_leaf_preserves_positive_score_fit(self):
+        from r3d.cards import choose
+
+        settings, src = self.import_fixture()
+        training = [[0, 0, SIDE, 0, 0, -1]]
+        score_of = choose.score_of
+
+        def positive_scores(*args):
+            score, valid = score_of(*args)
+            return (score if score > 0 else -np.inf), valid
+
+        for seed in SEEDS:
+            with self.subTest(seed=seed):
+                settings.seed = seed
+                accepted, reports = self.fit_fixture(settings, src, training)
+                with patch.object(choose, 'score_of', positive_scores):
+                    reference, reference_reports = self.fit_fixture(settings, src, training)
+                self.assertEqual(reports, reference_reports)
+                self.assertEqual(len(accepted), 1)
+                self.assertEqual(len(reference), 1)
+                self.assertEqual(reports['leaf']['epsilon'], settings.cards.epsilon)
+                for key in ('positions', 'tris', 'normals', 'albedo', 'vertex_uvs'):
+                    np.testing.assert_array_equal(accepted[0][1][key], reference[0][1][key])
 
     @needs_llvm
     def test_card_lighting_uses_material_sidedness(self):
@@ -346,11 +437,16 @@ class CardTests(unittest.TestCase):
             self.assertEqual(choose_cards(p, t, uv=uv, tri_uv=t, texture=clear, keep_alpha=0.5, seed=seed), [])
 
     @needs_llvm
-    def test_area_cost_can_stop_selection(self):
+    def test_area_cost_can_stop_selection_after_target(self):
+        from r3d.cards import choose
+
         p, t = quads(True)
+        high_cost = 100
         for seed in SEEDS:
             self.assertGreater(len(choose_cards(p, t, area_cost=0, seed=seed)), 0)
-            self.assertEqual(choose_cards(p, t, area_cost=100, seed=seed), [])
+            self.assertGreater(len(choose_cards(p, t, area_cost=high_cost, seed=seed)), 0)
+            with patch.object(choose, 'CARD_COVERED_MIN', 0):
+                self.assertEqual(choose_cards(p, t, area_cost=high_cost, seed=seed), [])
 
     @needs_llvm
     def test_probe_weights_unseen_quad_to_zero(self):

@@ -12,7 +12,8 @@ from r3d.obj import Texture
 from r3d.poses import camera_rays
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
-from r3d.cards import CARD_MIP_LEVELS, PROBE_WEIGHT_FLOOR
+from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
+                       PROBE_WEIGHT_FLOOR)
 from r3d.cards.pages import pack_pages
 from r3d.texture.texture_asset import mask_texture, pack_ltex
 from r3d.texture.uv_transfer import UV_SHIFT
@@ -32,21 +33,41 @@ def share(weight, chosen):
 
 
 def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
-    name = src.names[material]
     ids = np.flatnonzero(src.tri_m == material)
     sub, rng, (points, normals, area, opaque) = material_samples(src, ids, keep_alpha, seed)
-    sampled = points, normals, area = points[opaque], normals[opaque], area[opaque]
-    weights = probe_weights(points, views.training, query, views.face_lens,
+    sampled = points[opaque], normals[opaque], area[opaque]
+    weights = probe_weights(sampled[0], views.training, query, views.face_lens,
                             near_floor=PROBE_WEIGHT_FLOOR * views.record['spacing'])
-    selected = choose_cards(sampled, rng, weights=weights, epsilon=settings.epsilon, area_cost=settings.area_cost)
+    card_query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, keep_alpha))
+    # Share the candidate draw so the ladder compares slab depths on the same planes.
+    state = rng.bit_generator.state
+    best = None
+    for rung in range(CARD_SLAB_DOUBLINGS + 1):
+        epsilon = settings.epsilon * (2 ** rung)
+        rng.bit_generator.state = state
+        selected = choose_cards(sampled, rng, weights=weights, epsilon=epsilon,
+                                radius=CARD_RADIUS * epsilon / CARD_EPSILON, area_cost=settings.area_cost)
+        shape, report = bake_shape(src, material, ids, sampled, weights, selected, card_query, epsilon)
+        if best is None or report['covered'] > best[1]['covered']:
+            best = shape, report
+        if report['covered'] >= CARD_COVERED_MIN:
+            break
+    shape, report = best
+    if shape is not None:
+        report['held_out'] = score_views(src, material, shape, query, views.held_out, keep_alpha, views.face_lens)
+    report['probes'] = views.record
+    return shape, report
+
+
+def bake_shape(src, material, ids, sampled, weights, selected, query, epsilon):
+    name = src.names[material]
+    points, _, area = sampled
     long_sides = np.array([max(card['hi'] - card['lo']) for card in selected])
     distribution = (dict(zip(SIDE_PERCENTILES, np.percentile(long_sides, list(SIDE_PERCENTILES.values())).tolist()))
                     if len(selected) else {})
     log("cards: long side before splitting (model units): " +
         ", ".join(f"{key}={value:.3f}" for key, value in distribution.items()))
     cards, splits = split_cards(selected)
-    query_source = query
-    query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, keep_alpha))
     positions, colours, masks, planes = [], [], [], []
     represented = np.zeros(len(points), bool)
     for card in cards:
@@ -80,10 +101,11 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
     count = len(positions)
     report = dict(candidates=len(selected), split_cards=len(cards), cards=count,
                   triangles=count * len(QUAD_TRIANGLES), splits=splits, long_sides=distribution,
-                  covered=share(area * weights, represented), covered_area=share(area, represented),
+                  covered=share(area * weights, represented), covered_area=share(area, represented), epsilon=epsilon,
                   pages=len(pages), texture_bytes=sum(len(pack_ltex(texture)) for texture in textures),
-                  texel_size=cards[0]['texel_size'] if cards else None, probes=views.record)
-    log(f"cards: {len(selected)} selected, {len(cards)} after splitting, {count} baked, "
+                  texel_size=cards[0]['texel_size'] if cards else None)
+    log(f"cards: epsilon={epsilon:g}, covered={report['covered']:.3f}, "
+        f"{len(selected)} selected, {len(cards)} after splitting, {count} baked, "
         f"{report['triangles']} triangles, {splits} splits, "
         f"{len(pages)} MASK1 pages, {report['texture_bytes']} texture bytes")
     if not count:
@@ -96,7 +118,6 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
                  vertex_uvs=np.asarray(uvs), pages=textures, page_of_card=[r[0] for r in rects],
                  name=name, rule=dict(match=dict(material=name)),
                  owner=str(src.tri_o[ids[0]]), labels=labels)
-    report["held_out"] = score_views(src, material, shape, query_source, views.held_out, keep_alpha, views.face_lens)
     return shape, report
 
 

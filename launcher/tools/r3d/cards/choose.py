@@ -4,7 +4,7 @@ import numpy as np
 from scipy.cluster.vq import kmeans2
 from scipy.spatial import cKDTree
 
-from r3d.cards import (CARD_AREA_COST, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_LIMIT,
+from r3d.cards import (CARD_AREA_COST, CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_LIMIT,
                       CARD_RADIUS, CANDIDATE_MIN_SAMPLES, CANDIDATE_PATCHES,
                       SAMPLES_PER_TRIANGLE, W_PENALTY)
 from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE, CARD_MIP_LEVELS
@@ -133,7 +133,7 @@ def card_from(centre, normal, points, epsilon):
     return dict(c=c, a=a, b=b, n=normal, lo=xy.min(axis=0), hi=xy.max(axis=0), depth=(-epsilon, epsilon))
 
 
-def choose_cards(sampled, rng, *, weights, epsilon=CARD_EPSILON, area_cost=CARD_AREA_COST):
+def choose_cards(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST):
     """Greedy plane choice over `sampled`, scoring each sample's area times its probe weight (`probe_weights`);
     a refit plane is centred on the raw area."""
     points, normals, area = sampled
@@ -141,35 +141,45 @@ def choose_cards(sampled, rng, *, weights, epsilon=CARD_EPSILON, area_cost=CARD_
         return []
     weighted_area = area * weights
     tree = cKDTree(points)
-    base = candidates(points, normals, rng)
-    near = {tuple(c): np.asarray(tree.query_ball_point(c, CARD_RADIUS), dtype=np.int64) for c, _ in base}
+    base = dict(enumerate(candidates(points, normals, rng)))
+    centres = dict.fromkeys(tuple(centre) for centre, _ in base.values())
+    near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64) for c in centres}
     covered = np.zeros(len(points), bool)
+    target_area = CARD_COVERED_MIN * weighted_area.sum()
+    covered_area = 0.0
+    scores = {}
     chosen = []
     for _ in range(CARD_LIMIT):
-        best, best_score, selected = None, 0.0, None
-        for ci, (centre, normal) in enumerate(base):
-            ids = near[tuple(centre)]
-            ids = ids[~covered[ids]]
+        best_score = 0.0 if covered_area >= target_area else -np.inf
+        best, selected = None, None
+        remaining = {c: ids[~covered[ids]] for c, ids in near.items()}
+        for ci, (centre, normal) in base.items():
+            c = tuple(centre)
+            ids = remaining[c]
             if len(ids) < 3:
                 continue
-            score, valid = score_of(points, normals, weighted_area, centre, normal, ids, epsilon, area_cost)
-            if score > best_score:
+            if ci not in scores or len(ids) != len(near[c]):
+                scores[ci] = score_of(points, normals, weighted_area, centre, normal, ids, epsilon, area_cost)
+            score, valid = scores[ci]
+            if score > best_score and weighted_area[valid].any():
                 best, best_score, selected = ci, score, valid
         if best is None:
             break
         c0, n0 = base.pop(best)
+        near = remaining
         p = points[selected]
         weight = area[selected] / area[selected].sum()
         centre = (p * weight[:, None]).sum(axis=0)
         _, _, axes = np.linalg.svd((p - centre) * np.sqrt(weight)[:, None], full_matrices=False)
         normal = axes[-1] if abs(axes[-1] @ n0) > REFIT_ALIGNMENT else n0
         normal = normal if normal @ n0 > 0 else -normal
-        ids = np.asarray(tree.query_ball_point(centre, CARD_RADIUS), dtype=np.int64)
+        ids = np.asarray(tree.query_ball_point(centre, radius), dtype=np.int64)
         ids = ids[~covered[ids]]
         valid = ids[np.abs((points[ids] - centre) @ normal) < epsilon]
         if len(valid) < REFIT_MIN_SAMPLES:
             centre, normal, valid = c0, n0, selected
         covered[valid] = True
+        covered_area += weighted_area[valid].sum()
         chosen.append(card_from(centre, normal, points[valid], epsilon))
     return chosen
 

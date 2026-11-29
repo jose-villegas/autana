@@ -232,9 +232,13 @@ material becomes a double-sided shape with vertex colours,
 | Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
 | Overrides | `never` excludes a material; `always` bypasses the thresholds. Forcing a carved material, unknown names, or overlapping overrides is an error. |
 
-The greedy plane score follows Décoret et al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>:
-projected sample area earns coverage; an area cost and a per-card floor stop
-selection when another plane would not pay for itself.
+The greedy plane score follows Décoret et al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>.
+Selection can take a non-positive score until the slabs and rectangles cover
+`CARD_COVERED_MIN` of the probe-weighted opaque area.
+
+If the baked masks fall short, the fitter doubles the slab half-depth and
+search radius up to `CARD_SLAB_DOUBLINGS` times. The report gives the
+half-depth of the first passing fit or the rejected fit with the most coverage.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -253,7 +257,7 @@ Seen weights average one; unseen samples weigh zero. Rays use
 |---|---|---|
 | `never` | Material names kept as geometry. | `[]` |
 | `always` | Material names forced into cards. | `[]` |
-| `epsilon` | Slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
+| `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
 | Sampling | Rule |

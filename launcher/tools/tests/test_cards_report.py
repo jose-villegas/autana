@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from r3d.cards import cards_report, decide
+from r3d.cards import CARD_EPSILON, cards_report, decide
 from r3d.import_settings import albedo_jobs, load_import_settings
 from r3d.light import drop_masked
 from r3d.mesh_source import load_source
@@ -50,10 +50,12 @@ class CardsReportTests(unittest.TestCase):
                     assert cards_report.main([str(scene), '--object', job.object.name, '--docs']) == 0
                 with (data / 'leaves-fitted-full-cards.csv').open(newline='') as stream:
                     reader = csv.DictReader(stream)
-                    assert reader.fieldnames == ['material', 'see_through', 'covered', 'covered_area', 'accepted', 'replaced', 'cards',
+                    assert reader.fieldnames == ['material', 'see_through', 'covered', 'covered_area', 'epsilon', 'accepted',
+                                                 'replaced', 'cards',
                                                  'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total']
                     leaf, total = list(reader)
                 assert leaf['material'] == 'leaf'
+                assert float(leaf['epsilon']) == CARD_EPSILON
                 assert leaf['accepted'] == str(True)
                 assert int(leaf['cards']) > 0
                 assert int(leaf['replaced']) == sum(materials == src.names.index('leaf'))
@@ -74,8 +76,8 @@ class CardsReportTests(unittest.TestCase):
             assert cards_report.main([str(data), '--table', str(output)]) == 0
             text = output.read_text()
             leaf, total = rows
-            assert '| Material | See-through | Covered (seen) | Covered (all area) | Carded | Triangles without cards | Card triangles | Pages | Texture bytes |' in text
-            assert (f"| leaf\\|branch | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | yes | {leaf['replaced']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
+            assert '| Material | See-through | Covered (seen) | Covered (all area) | Epsilon | Carded | Triangles without cards | Card triangles | Pages | Texture bytes |' in text
+            assert (f"| leaf\\|branch | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | {leaf['epsilon']:g} | yes | {leaf['replaced']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
                     f"rest budget {total['budget']}, emitted by the unlit import {total['scene_total']}") in text
 

@@ -13,7 +13,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import PackError
 from r3d import lcol_asset, mesh_asset, mesh_bundle, mesh_source, ray_query, reference_render
-from r3d.cards import (CARD_COVERED_MIN, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS,
+from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS, CARD_RADIUS,
                        CARD_SEE_THROUGH_MIN, PROBE_WEIGHT_FLOOR, decide, emit)
 from r3d.cards.choose import card_from, probe_weights, split_cards, VISIBILITY_MARGIN
 from r3d.cards.pages import pack_pages, PAGE_SIDE
@@ -190,20 +190,24 @@ class CardContractTests(unittest.TestCase):
         self.assertTrue(pages)
 
     @needs_llvm
-    def test_settings_epsilon_reaches_baked_slab(self):
+    def test_slab_ladder_keeps_first_passing_half_depth(self):
         p = np.array([[-3., -3., -2.], [3., -3., -2.], [-3., 3., -2.], [3., 3., -2.]])
         t = np.array([[0, 1, 2], [2, 1, 3]])
         source = NS(p=p, tri_v=t, tri_t=t, tri_m=np.zeros(2, int), tri_o=np.zeros(2, int),
                     names=['leaf'], textures=[None], materials={}, uv=np.zeros((4, 2)))
         def plane(*args, epsilon, **kwargs):
             return [card_from(np.zeros(3), np.array([0., 0., 1.]), p * [1, 1, 0], epsilon)]
-        views = ProbeViews([], [], {'spacing': 1.})
-        with patch.object(emit, 'choose_cards', side_effect=plane), patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
-            for epsilon, kept in ((1., False), (3., True)):
+        views = ProbeViews([np.array([0, 0, 3, 0, 0, -1])], [], {'spacing': 1.})
+        with patch.object(emit, 'choose_cards', side_effect=plane) as choose, \
+                patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
+            query = emit.RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, .5))
+            for epsilon, expected in ((1., 2.), (3., 3.)):
                 shape, report = emit.make_shape(source, 0, NS(epsilon=epsilon, area_cost=0.), 0, .5,
-                                                views=views, query=None)
-                self.assertEqual(shape is not None, kept)
-                self.assertEqual(report['cards'] > 0, kept)
+                                                views=views, query=query)
+                self.assertIsNotNone(shape)
+                self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
+                self.assertEqual(report['epsilon'], expected)
+                self.assertEqual(choose.call_args.kwargs['radius'], CARD_RADIUS * expected / CARD_EPSILON)
 
     @needs_llvm
     def test_candidates_count_the_surface_alpha_cuts_not_mean_alpha_per_triangle(self):
