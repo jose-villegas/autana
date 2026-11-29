@@ -19,12 +19,19 @@ in the scene file, as in Unity.
 ## Who owns what
 
 ```mermaid
-flowchart TB
-    App["App pack<br/>Renderer settings including skip_hidden"]
-    Scene["Scene pack and scene.toml<br/>Far distance, lights and baked assets"]
-    Cam["Camera lens<br/>Field of view, near plane and shift"]
-    Dev["Development tune overrides"]
-    App --> Frame["Resolved frame<br/>render_context_draw()"]
+flowchart LR
+    subgraph App["App pack: NAME.render.toml"]
+        Q["render_settings_t<br/>cull, depth_fit, batched, partial_redraw<br/>lod, anim, texture<br/>small_fill (moved), output (step 2)"]
+    end
+    subgraph Scene["Scene: its pack and scene file"]
+        S["pack overlay NAME.render.toml<br/>[scene] only: skip_hidden, far_z<br/>later fog, draw_z"]
+        L["scene.toml<br/>tonemap_white, ambient, sky, indirect<br/>lights + mode, renderers + GI, bake"]
+    end
+    subgraph Cam["Camera component"]
+        C["lens_t<br/>half_fov_short_tan, near_z, shift<br/>background"]
+    end
+    Dev["dev TUNE overrides"]
+    App --> Frame["One resolved value per frame<br/>render_context_draw()"]
     Scene --> Frame
     Cam --> Frame
     Dev --> Frame
@@ -39,7 +46,7 @@ Settings missing from this table stay where they are today. The full list is the
 | `small_fill` ceiling, gate, style | camera (`lens_t`, `camera_set_small_fill`), set only by render_lab's TUNE knobs | render settings `[small_fill]` | pixels and a colour kernel: cost and look, the same in any scene |
 | `small_fill.far_ceiling` (far-band) | render settings on its branch | render settings `[small_fill]` | pixels |
 | `far_z` (far-band) | render settings on its branch | scene pack overlay `[scene] far_z` | scene units: Sponza tunes 800 to 1200, Bistro differs |
-| `skip_hidden` | renderer tunable `render.skip_hidden` | renderer setting, gated; no scene value | pays only where much of the scene hides behind nearer geometry |
+| `skip_hidden` | render_lab C table `scene_baked_t` → `camera_set_skip_hidden` | scene pack overlay `[scene] skip_hidden` | pays only where much of the scene hides behind nearer geometry |
 | fog band, draw distance (k3qt) | not built | scene pack overlay `[scene]` (`fog_*`, `draw_z`) | scene units and the scene's colours; fog must reach full at the draw distance, so they sit together |
 | light mode realtime/baked (bb3uy) | not built | scene `objects.light.mode` | a property of that light |
 | renderer receives/contributes (2u9br) | not built | scene `objects.mesh_renderer.*` | a property of that renderer |
@@ -76,6 +83,7 @@ This layout plugs into it in two places:
 ```toml
 # the Bistro pack's bistro.render.toml: only [scene] keys are allowed here
 [scene]
+skip_hidden = true
 far_z = 1000.0      # scene units (Sponza's are cm-like: 800 to 1200)
 ```
 
@@ -83,6 +91,7 @@ far_z = 1000.0      # scene units (Sponza's are cm-like: 800 to 1200)
 /* render/settings/render_settings.h. A scene's values: what its content and
  * scale decide. A scene pack's render file may set these and nothing else. */
 typedef struct {
+    bool skip_hidden; /* scene: skip clusters behind drawn depth; pays where much of it hides */
     float far_z;      /* scene: scene units past which small_fill.far_ceiling applies; 0 is off */
     /* k3qt later: draw_z, fog_start_z, fog_rgb */
 } render_scene_settings_t;
@@ -101,10 +110,12 @@ typedef struct {
 #define RENDER_SETTINGS_SCENE_KEYS (...)
 ```
 
-- The raster reads `small_fill` and `skip_hidden` from renderer settings. The hidden-cluster gate
-  uses the view's measured rates when `skip_hidden` is enabled.
+- `lens_t` drops `small_fill` and `skip_hidden`. `render_view_t` drops `small_fill` and `skip_hidden`, so the
+  raster reads them from the settings it already resolves. `camera_set_small_fill()`,
+  `camera_set_skip_hidden()` and `scene_baked_t.skip_hidden` go.
 - render_lab's small-fill picker writes `render_settings_t.small_fill` through `render_context_set_settings()`.
   Its three `TUNE_SETTING`s become `TUNE_OVERRIDE(render, small_fill_*)` beside the others.
+- Bistro's `skip_hidden = true` moves from render_lab's C table into Bistro's render file.
 
 ### Which keys a scene may set: the struct each key is declared in
 
@@ -202,6 +213,7 @@ int blend; /* basic [0, RENDER_LOD_BLEND_COUNT): 0 switches at once ... */
 | camera | `lens.near_z` | float | lens_t | scene file camera | SCNE, TRCK, Projection + |
 | camera | `lens.present` | camera_present_t | lens_t | render_lab_view | Camera, Frame-Cost |
 | camera | `lens.small_fill` | small_fill_t | lens_t | render_lab_view | Coverage, Camera |
+| camera | `lens.skip_hidden` | bool | lens_t | scene_capybara_sponza, scene_baked | none |
 | camera | `lens.shift` | vec2f_t | lens_t | scene_water | Camera |
 | scene file | `scene.indirect.intensity` |  | SCNE settings row | scene.toml | Bake-Quality, Scene-Files |
 | scene file | `scene.indirect.albedo_boost` |  | SCNE settings row | scene.toml | Bake-Quality, Scene-Files |
@@ -231,6 +243,7 @@ int blend; /* basic [0, RENDER_LOD_BLEND_COUNT): 0 switches at once ... */
 | scene runtime | `paused` |  | scene | lab, scene_draw | Scene-Components |
 | scene runtime | `probes` |  | scene | scene_stress, light | Skinned-Meshes |
 | scene runtime | `contact_blob` |  | scene | scene_capybara_sponza, scene_stress, scene_draw | none |
+| app C table | `scene_baked_t.skip_hidden` | bool | render_lab | baked_families.c | none |
 | dev TUNE | `render_lab.small_fill_ceiling` |  | render_lab_view | TUNE only | none |
 | dev TUNE | `render_lab.small_fill_gate` |  | render_lab_view | TUNE only | none |
 | dev TUNE | `render_lab.small_fill_style` |  | render_lab_view | TUNE only | none |

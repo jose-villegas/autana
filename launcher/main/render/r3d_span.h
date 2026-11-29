@@ -30,6 +30,10 @@ extern const r3d_span_small_fill_t r3d_span_small_fill_default;
 void r3d_span_small_fill_resolve(r3d_span_small_fill_t* resolved, render_small_fill_settings_t fill);
 
 typedef struct r3d_span_writer r3d_span_writer_t;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+typedef struct r3d_hidden_slice r3d_hidden_slice_t;
+#endif
+
 /* A fill's face colour by value, in the target's format, or this for the
  * vertex colours: never a pointer, so no caller's frame holds it in memory. */
 #define R3D_SPAN_FACE_NONE  UINT32_MAX
@@ -53,10 +57,12 @@ typedef struct r3d_span_target {
     uint8_t texture_affine_level : R3D_SPAN_LEVEL_BITS;
     uint8_t texture_far_level    : R3D_SPAN_LEVEL_BITS;
     const r3d_span_small_fill_t* small_fill;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    const r3d_hidden_slice_t* hidden;
+#endif
 
     union {
         gfx_target_t rows;
-
         GFX_TARGET_STORAGE(GFX_ATTACHMENTS_MAX) rows_storage;
     };
 } r3d_span_target_t;

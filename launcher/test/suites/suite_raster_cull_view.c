@@ -568,7 +568,6 @@ static scene_t* scene_now;
 static int32_t saved_from;
 static bool from_changed;
 static int32_t saved_paint;
-static int32_t saved_skip_hidden;
 
 static void
 scene_release(void) {
@@ -578,7 +577,6 @@ scene_release(void) {
     }
     if (scene_now != NULL) {
         (void)tune_set(tune_shared(), TUNE_NAME(cullview, paint), saved_paint);
-        (void)tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), saved_skip_hidden);
         render_context_release(&scene_now->context);
         render_context_release(&scene_now->straight);
         free(scene_now);
@@ -612,10 +610,6 @@ scene_open(void) {
     scene_now = s;
     suite_set_test_cleanup(scene_release);
     s->view = render_view_fixture_at(&scene_camera, (viewport_t){W, H, 0});
-    const tune_entry_t* skip = tune_find(tune_shared(), TUNE_NAME(render, skip_hidden));
-    TEST_ASSERT_NOT_NULL(skip);
-    saved_skip_hidden = *skip->value;
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), false));
     /* Flat fates, so a culled cluster's pixels carry its colour to count. */
     const tune_entry_t* paint = tune_find(tune_shared(), TUNE_NAME(cullview, paint));
     TEST_ASSERT_NOT_NULL(paint);
@@ -692,7 +686,7 @@ test_cull_view_frame_counts_clusters_by_fate(void) {
 static void
 test_cull_view_paints_and_counts_skipped_clusters(void) {
     scene_t* s = scene_open();
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
+    s->view.skip_hidden = true;
     static const int16_t second_hidden[4][3] = {{-54, -15, 100}, {-24, -15, 100}, {-24, 15, 100}, {-54, 15, 100}};
     r3d_quad_init(&s->quad[SCENE_CARD], second_hidden);
 
@@ -748,9 +742,9 @@ test_cull_view_paints_and_counts_skipped_clusters(void) {
 }
 
 static void
-test_default_skip_and_disabled_draw_keep_the_same_pixels(void) {
+test_cull_view_skip_setting_preserves_pixels(void) {
     scene_t* s = scene_open();
-    TEST_ASSERT_TRUE(tune_reset(tune_shared(), TUNE_NAME(render, skip_hidden)));
+    s->view.skip_hidden = true;
     r3d_quad_init(&s->quad[SCENE_CARD], scene_corners[SCENE_HIDDEN]);
     scene_draw(s);
     const raster_cull_t* state = scene_state(s);
@@ -765,17 +759,7 @@ test_default_skip_and_disabled_draw_keep_the_same_pixels(void) {
 
     context_draw(s, &s->straight);
     render_context_forget(&s->context);
-    s->context.split.hidden = (raster_split_hidden_rates_t){
-        .valid = true, .net_ns_per_hidden_box_pixel = INFINITY, .probe_phase = RASTER_SPLIT_HIDDEN_PROBE_EVERY - 1U};
-    scene_draw(s);
-    state = scene_state(s);
-    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_CARD]);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_HIDDEN]);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_NOT_SET_UP, state->fate[SCENE_AWAY]);
-
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), false));
-    render_context_forget(&s->context);
+    s->view.skip_hidden = false;
     scene_draw(s);
     state = scene_state(s);
     TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
@@ -793,41 +777,9 @@ test_default_skip_and_disabled_draw_keep_the_same_pixels(void) {
 }
 
 static void
-test_cull_view_clears_skips_until_the_frame_probe(void) {
-    scene_t* s = scene_open();
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
-    r3d_quad_init(&s->quad[SCENE_CARD], scene_corners[SCENE_HIDDEN]);
-    scene_draw(s);
-    const raster_cull_t* state = scene_state(s);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_CARD]);
-
-    s->context.split.hidden = (raster_split_hidden_rates_t){.frame_unprofitable = true, .frames_until_probe = 1};
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), false));
-    scene_draw(s);
-    TEST_ASSERT_EQUAL_UINT(1, s->context.split.hidden.frames_until_probe);
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
-    scene_draw(s);
-    TEST_ASSERT_EQUAL_UINT(0, s->context.split.hidden.frames_until_probe);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_CARD]);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_NOT_SET_UP, state->fate[SCENE_AWAY]);
-    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
-    for (unsigned slice = 0; slice < 2; slice++) {
-        TEST_ASSERT_FALSE(bits32_get(state->skipped[slice], SCENE_CARD));
-    }
-
-    scene_draw(s);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_CARD]);
-    s->context.split.hidden.frame_unprofitable = true;
-    s->context.split.hidden.frames_until_probe = 1;
-    render_context_forget(&s->context);
-    scene_draw(s);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, scene_state(s)->fate[SCENE_CARD]);
-}
-
-static void
 test_cull_view_reports_skips_in_a_later_batch(void) {
     scene_t* s = scene_open();
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
+    s->view.skip_hidden = true;
     for (int i = SCENE_QUADS; i < RASTER_BATCH_INSTANCES; i++) {
         s->instance[i] = s->instance[SCENE_SIDE];
     }
@@ -842,11 +794,11 @@ test_cull_view_reports_skips_in_a_later_batch(void) {
 static void
 test_cull_view_counts_a_cluster_drawn_in_one_slice_as_drawn(void) {
     scene_t* s = scene_open();
+    s->view.skip_hidden = true;
     static const int16_t half_wall[4][3] = {{-400, 0, 0}, {400, 0, 0}, {400, 400, 0}, {-400, 400, 0}};
     static const int16_t tall_quad[4][3] = {{-15, -120, 100}, {15, -120, 100}, {15, 120, 100}, {-15, 120, 100}};
     r3d_quad_init(&s->quad[SCENE_WALL], half_wall);
     r3d_quad_init(&s->quad[SCENE_HIDDEN], tall_quad);
-    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, skip_hidden), true));
     set_cull_from(RASTER_CULL_FROM_TOP);
     scene_draw(s);
     const raster_cull_t* state = scene_state(s);
@@ -1547,9 +1499,8 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
     RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);
-    RUN_TEST(test_cull_view_clears_skips_until_the_frame_probe);
     RUN_TEST(test_cull_view_reports_skips_in_a_later_batch);
-    RUN_TEST(test_default_skip_and_disabled_draw_keep_the_same_pixels);
+    RUN_TEST(test_cull_view_skip_setting_preserves_pixels);
     RUN_TEST(test_cull_view_counts_a_cluster_drawn_in_one_slice_as_drawn);
     RUN_TEST(test_cull_view_frame_counts_the_vertices_of_kept_clusters_only);
     RUN_TEST(test_cull_view_frame_counts_the_walk_and_the_sort_of_every_instance);

@@ -4,7 +4,7 @@ engine's own `cull` view (render/view/raster_cull_view.c) on the host viewer.
 launcher/tools/render/render_doc_images.sh runs it once per scene.
 
     python launcher/tools/render/cull_figures.py --scene SCENE.scene.toml --object NAME --camera NAME
-        --stem STEM --label TEXT --level N --out DIR --tables DIR --work DIR [--overdraw STEM]
+        --stem STEM --label TEXT --level N --out DIR --tables DIR --work DIR [--overdraw STEM] [--skip-hidden]
 
 It writes, into --out:
   STEM-sheet.png   a row per pose, at the panel's size: the camera's picture, the fates from above
@@ -51,7 +51,8 @@ def cull_from(name):
 
 def viewer(args, *flags, log):
     """Runs the scene viewer on the scene's object and camera; returns its output, also in `log`."""
-    return render_scene(args.scene, "--object", args.object, "--camera", args.camera, *flags, log=log)
+    skip = ("--skip-hidden", "1") if args.skip_hidden else ()
+    return render_scene(args.scene, "--object", args.object, "--camera", args.camera, *skip, *flags, log=log)
 
 
 def path_ms(args):
@@ -143,6 +144,7 @@ def main(argv=None):
     parser.add_argument("--work", required=True, type=pathlib.Path)
     parser.add_argument("--overdraw", metavar="STEM", help="also write STEM-sheet.png: the poses in landscape, "
                         "the camera's picture beside the overdraw view")
+    parser.add_argument("--skip-hidden", action="store_true", help="enable the camera’s hidden-cluster test")
     args = parser.parse_args(argv)
     for folder in (args.out, args.tables, args.work):
         folder.mkdir(parents=True, exist_ok=True)

@@ -1012,91 +1012,18 @@ test_settings_small_fill_frame_transition_limits(void) {
 
 static void
 test_split_state_forgets_every_share(void) {
-    raster_rig_t* rig = raster_rig_open(raster_rig_wall_and_card, 1, 0, W, H, sizeof(render_context_t));
-    render_context_t* context = (render_context_t*)rig->own;
-    raster_split_t* split = &context->split;
+    raster_split_t split;
     for (int i = 0; i < RASTER_SPLIT_INSTANCES; i++) {
-        split->top_offset[i] = JOB_SHARE_MIN - JOB_SHARE_EVEN;
-        split->transform_offset[i] = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+        split.top_offset[i] = JOB_SHARE_MIN - JOB_SHARE_EVEN;
+        split.transform_offset[i] = JOB_SHARE_MAX - JOB_SHARE_EVEN;
     }
-    split->upscale_offset = JOB_SHARE_MIN - JOB_SHARE_EVEN;
-    split->cull_offset = JOB_SHARE_MAX - JOB_SHARE_EVEN;
-    const raster_split_hidden_tally_t tested = {.tested = 1, .skipped = 1, .box_pixels = 1, .pixels_read = 1};
-    raster_split_fold_hidden(split, &tested, &(raster_split_hidden_tally_t){0});
-    TEST_ASSERT_TRUE(split->hidden.valid);
-    render_context_forget(context);
+    split.upscale_offset = JOB_SHARE_MIN - JOB_SHARE_EVEN;
+    raster_split_forget(&split);
     for (int i = 0; i < RASTER_SPLIT_INSTANCES; i++) {
-        TEST_ASSERT_EQUAL_INT(0, split->top_offset[i]);
-        TEST_ASSERT_EQUAL_INT(0, split->transform_offset[i]);
+        TEST_ASSERT_EQUAL_INT(0, split.top_offset[i]);
+        TEST_ASSERT_EQUAL_INT(0, split.transform_offset[i]);
     }
-    TEST_ASSERT_EQUAL_INT(0, split->upscale_offset);
-    TEST_ASSERT_EQUAL_INT(0, split->cull_offset);
-    TEST_ASSERT_FALSE(split->hidden.valid);
-    TEST_ASSERT_EQUAL_UINT(0, split->hidden.probe_phase);
-    const raster_split_hidden_rates_t* rates = &split->hidden;
-    TEST_ASSERT_TRUE(raster_split_hidden_frame(split, &rates));
-}
-
-static void
-test_draw_folds_both_slices_and_replaces_the_previous_hidden_sample(void) {
-    static const int16_t upper_card[4][3] = {{-12, 60, 100}, {12, 60, 100}, {12, 90, 100}, {-12, 90, 100}};
-    const int16_t (*const corners[])[3] = {raster_rig_wall, upper_card};
-    raster_rig_t* r = raster_rig_open(corners, RASTER_RIG_QUADS, 0, W, H, 0);
-    raster_split_t split = {0};
-    draw(r);
-    r->raster.first_row = 1;
-    r->raster.end_row = H - 1;
-    r->raster.split = &split;
-    draw(r);
-    TEST_ASSERT_FALSE(raster_drew_every_row(&r->raster));
-    TEST_ASSERT_TRUE(split.hidden.valid);
-    TEST_ASSERT_EQUAL_FLOAT(1.0F / 3.0F, split.hidden.hidden_rate);
-
-    r3d_quad_init(&r->quad[1], raster_rig_card);
-    split.hidden.frames_until_probe = 0;
-    split.hidden.scan_ns_per_hidden_test = 0.0F;
-    split.hidden.net_ns_per_hidden_box_pixel = 0.0F;
-    draw(r);
-    TEST_ASSERT_EQUAL_UINT(2, split.hidden.probe_phase);
-    TEST_ASSERT_EQUAL_FLOAT(0.0F, split.hidden.hidden_rate);
-}
-
-static void
-test_unprofitable_hidden_frames_use_plain_draws_until_the_probe(void) {
-    const uint32_t factor = 1;
-    const raster_attachment_t tags = {
-        .format = IMAGE_U16, .clear = raster_attachment_clear_zero, .writer = id_writer, .state = (void*)&factor};
-    const raster_attachment_t* attached[] = {&tags};
-    const size_t bytes = gfx_attachment_bytes(IMAGE_U16, W, H);
-    raster_rig_t* r = raster_rig_open(raster_rig_wall_and_card, RASTER_RIG_QUADS, 0, W, H, 3 * bytes);
-    raster_rig_attach(r, attached, 1);
-    raster_split_t split = {0};
-    r->raster.split = &split;
-    draw(r);
-    TEST_ASSERT_TRUE(split.hidden.valid);
-    TEST_ASSERT_EQUAL_FLOAT(0, split.hidden.hidden_rate);
-    TEST_ASSERT_EQUAL_UINT(RASTER_SPLIT_HIDDEN_FRAME_PROBE_EVERY - 1, split.hidden.frames_until_probe);
-    const unsigned first_phase = split.hidden.probe_phase;
-    uint8_t* const expected = (uint8_t*)r->own;
-    memcpy(expected, raster_color(&r->raster), bytes);
-    memcpy(expected + bytes, raster_depth(&r->raster), bytes);
-    memcpy(expected + 2 * bytes, raster_rig_attachment(r, 0), bytes);
-    for (unsigned i = 1; i < RASTER_SPLIT_HIDDEN_FRAME_PROBE_EVERY; i++) {
-        draw(r);
-        TEST_ASSERT_EQUAL_UINT(first_phase, split.hidden.probe_phase);
-        TEST_ASSERT_EQUAL_MEMORY(expected, raster_color(&r->raster), bytes);
-        TEST_ASSERT_EQUAL_MEMORY(expected + bytes, raster_depth(&r->raster), bytes);
-        TEST_ASSERT_EQUAL_MEMORY(expected + 2 * bytes, raster_rig_attachment(r, 0), bytes);
-    }
-    draw(r);
-    TEST_ASSERT_EQUAL_UINT(first_phase + 1, split.hidden.probe_phase);
-
-    r->raster.split = NULL;
-    draw(r);
-    TEST_ASSERT_EQUAL_UINT(first_phase + 1, split.hidden.probe_phase);
-    TEST_ASSERT_EQUAL_MEMORY(expected, raster_color(&r->raster), bytes);
-    TEST_ASSERT_EQUAL_MEMORY(expected + bytes, raster_depth(&r->raster), bytes);
-    TEST_ASSERT_EQUAL_MEMORY(expected + 2 * bytes, raster_rig_attachment(r, 0), bytes);
+    TEST_ASSERT_EQUAL_INT(0, split.upscale_offset);
 }
 
 /* The draw split of the first instance's batch, which holds it alone. */
@@ -1132,11 +1059,12 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
     raster_rig_t* r = rig_open(attached, 2);
     draw(r);
     TEST_ASSERT_EQUAL_INT(rows.even, rows.top);
-    const gfx_color_t* color = raster_color(&r->raster);
+    const raster_buffers_t picture_buffers = raster_carve(&r->raster);
+    const gfx_target_t* picture = &picture_buffers.picture;
     const size_t bytes = gfx_attachment_bytes(IMAGE_U16, W, H);
     void* expected = malloc(2 * bytes);
     TEST_ASSERT_NOT_NULL(expected);
-    memcpy(expected, color, bytes);
+    memcpy(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
     memcpy((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     raster_split_t split = {0};
     r->raster.split = &split;
@@ -1150,7 +1078,7 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
         TEST_ASSERT_TRUE(share < JOB_SHARE_EVEN    ? rows.top < rows.even
                          : share == JOB_SHARE_EVEN ? rows.top == rows.even
                                                    : rows.top > rows.even);
-        TEST_ASSERT_EQUAL_MEMORY(expected, color, bytes);
+        TEST_ASSERT_EQUAL_MEMORY(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
         TEST_ASSERT_EQUAL_MEMORY((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     }
     free(expected);
@@ -1255,8 +1183,6 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_draw_retains_only_the_drawn_instance_and_bounds_state);
 #endif
     RUN_TEST(test_split_state_forgets_every_share);
-    RUN_TEST(test_draw_folds_both_slices_and_replaces_the_previous_hidden_sample);
-    RUN_TEST(test_unprofitable_hidden_frames_use_plain_draws_until_the_probe);
     RUN_TEST(test_split_feedback_preserves_pixels_and_null_uses_even_rows);
     RUN_TEST(test_settings_small_fill_styles_and_frame_isolation);
     RUN_TEST(test_settings_small_fill_frame_transition_limits);

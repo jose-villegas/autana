@@ -15,7 +15,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [input](#input) | 15 | 0 | 0 |
 | [kinematics](#kinematics) | 8 | 4 | 0 |
 | [math](#math) | 25 | 25 | 0 |
-| [overview](#overview) | 48 | 0 | 0 |
+| [overview](#overview) | 49 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
 | [render](#render) | 136 | 31 | 0 |
@@ -180,6 +180,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/overview/render-lab-stress-small-dither.png"><img src="../images/overview/render-lab-stress-small-dither.png" width="160" alt=""></a> | Stress small dither: a wall of coarse noisy planes, dithered | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-small-grain.png"><img src="../images/overview/render-lab-stress-small-grain.png" width="160" alt=""></a> | Stress small grain: a wall of coarse planes drawn in grain | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-small-off.png"><img src="../images/overview/render-lab-stress-small-off.png" width="160" alt=""></a> | Stress small off: many small spheres, the small fill off | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-stack-skip.png"><img src="../images/overview/render-lab-stress-stack-skip.png" width="160" alt=""></a> | Stress stack skip: planes one behind another, hidden clusters skipped | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-stack.png"><img src="../images/overview/render-lab-stress-stack.png" width="160" alt=""></a> | Stress stack: planes one behind another | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-static-copies.png"><img src="../images/overview/render-lab-stress-static-copies.png" width="160" alt=""></a> | Static triangle copies | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-textured-far.png"><img src="../images/overview/render-lab-stress-textured-far.png" width="160" alt=""></a> | Stress textured far: a wall of small brick planes | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |

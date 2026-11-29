@@ -82,15 +82,8 @@ bool r3d_span_plane_in_range(int32_t top, int32_t dx, int32_t dy, int32_t max, r
 
 /* True when every pixel of `box` already holds depth at or nearer than
  * `bound`, so a triangle bounded by it would write none of them. Kept out
- * of line for IRAM. The count includes the stopping pixel. */
-__attribute__((noinline)) bool r3d_span_hidden_counted(const r3d_span_target_t* target, int32_t bound,
-                                                       const recti_t* box, uint32_t* pixels_read);
-
-static inline bool
-r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box) {
-    uint32_t pixels_read;
-    return r3d_span_hidden_counted(target, bound, &box, &pixels_read);
-}
+ * of line, as its layout is pinned. */
+__attribute__((noinline)) bool r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box);
 
 /* The part of `centres` inside `target`'s window: its full width, its own
  * rows. Runs once per triangle, so a miss is left as a size at or below zero

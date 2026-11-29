@@ -128,24 +128,19 @@ typedef struct {
     uint8_t blend;
 } r3d_pipeline_rows_t;
 
-typedef struct r3d_hidden_slice {
-    const raster_split_hidden_rates_t* rates;
-    raster_split_hidden_tally_t tally;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+struct r3d_hidden_slice {
     raster_hidden_report_t report;
     void* report_state;
     int entry;
     unsigned slice;
+};
 #endif
-} r3d_hidden_slice_t;
 
-/* Set before drawing with a skip_hidden target. NULL scans every candidate without feedback. */
-void r3d_pipeline_work_set_hidden(r3d_pipeline_work_t* work, r3d_hidden_slice_t* hidden);
-
-/* The gate can skip the scan. A tested box is hidden only where every pixel
- * already holds depth nearer than its fills can write, attachments included. */
-bool r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* rows, const r3d_lit_cluster_t* clusters, unsigned cluster,
-                                 const r3d_span_target_t* target, const r3d_pipeline_work_t* work);
+/* True when every pixel of `target` under a cluster's box already holds
+ * depth nearer than any its fill writes, so drawing it would change nothing,
+ * attachments included. False for an unbounded cluster. */
+bool r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target);
 
 /* `rows`, when not NULL, holds mesh->cluster_count entries and is filled for
  * each cluster transformed: its rows, and when `boxed` its columns and

@@ -284,9 +284,12 @@ drops a triangle hidden behind what was already drawn
   its fewer culls save.
 - **Measured**: [the meshlet-size table](offline/Baked-Mesh.md#meshlets).
 
-The renderer tests hidden clusters by default. The [hidden-cluster gate](frame/Culling.md#hidden-cluster-gate)
-uses retained rates to choose which frames and clusters to test.
-Set `render.skip_hidden` to 0 in a development build to disable it.
+A scene can also have its camera drop each cluster wholly behind what was
+already drawn, before any of its triangles is set up:
+`camera_set_skip_hidden()`, off by default. Pixels do not change.
+
+- **Use** it where most clusters hide behind nearer ones. Elsewhere the test
+  can cost more than the work it skips.
 
 The two cores split each stage by measured cost on their own
 ([On both cores](Mesh-Rendering.md#on-both-cores)); a caller that cuts the

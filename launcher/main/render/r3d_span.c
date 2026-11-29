@@ -716,24 +716,15 @@ r3d_span_plane_in_range(int32_t top, int32_t dx, int32_t dy, int32_t max, recti_
 }
 
 RENDER_IRAM_ATTR bool
-r3d_span_hidden_counted(const r3d_span_target_t* target, int32_t bound, const recti_t* box, uint32_t* pixels_read) {
-    if (recti_is_empty(*box)) {
-        *pixels_read = 0;
-        return true;
-    }
-    const int width = box->w;
-    const int height = box->h;
-    for (int row = 0; row < height; row++) {
-        const uint16_t* first = gfx_target_depth(&target->rows, box->y + row) + box->x;
-        const uint16_t* end = first + width;
-        for (const uint16_t* pixel = first; pixel != end; pixel++) {
-            if (*pixel < bound) {
-                *pixels_read = (uint32_t)(((row * width) + (pixel - first)) + 1);
+r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box) {
+    for (int y = box.y; y < recti_bottom(box); y++) {
+        const uint16_t* depth = gfx_target_depth(&target->rows, y);
+        for (int x = box.x, end = recti_right(box); x < end; x++) {
+            if (depth[x] < bound) {
                 return false;
             }
         }
     }
-    *pixels_read = (uint32_t)(width * height);
     return true;
 }
 

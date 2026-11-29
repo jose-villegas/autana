@@ -225,7 +225,7 @@ class StressCorners(unittest.TestCase):
                           "foliage-near-opaque", "foliage-far", "foliage-far-opaque", "skinned-sh-blobs",
                           "skinned-feet-blobs", "skinned-silhouette-blobs", "skinned-silhouette-warped", "skinned-blob-warped", "contact-blobs",
                           "butterflies", "few-butterflies", "cull-setup", "baked-tree", "small-grain", "small-dither",
-                          "small-off", "settle", "carved-blend"}, set(preset_copies()))
+                          "small-off", "stack-skip", "settle", "carved-blend"}, set(preset_copies()))
 
     def test_the_baked_ring_is_culled_through_its_tree(self):
         """The ring alone, one mesh and no copy, culled through its tree at every pose of the turn."""
@@ -288,19 +288,12 @@ class StressCorners(unittest.TestCase):
         c = self.last_counts("open")
         self.assertGreater(c["clusters_drawn"], 0)
         self.assertEqual(0, c["clusters_hidden"])
-        self.assertEqual(0, c["clusters_skipped"])
         self.assert_all_in_view(c)
 
     def test_stack_hides_most_of_what_it_keeps(self):
-        c = self.last_counts("stack", "--set", "render.skip_hidden=0")
+        c = self.last_counts("stack")
         self.assertGreater(c["clusters_drawn"], 0)
         self.assertGreater(c["clusters_hidden"], c["clusters_drawn"])
-        self.assertEqual(0, c["clusters_skipped"])
-
-    def test_stack_records_early_depth_skips_separately(self):
-        c = self.counts("stack", "--set", "render.skip_hidden=1", frames=1)[0]
-        self.assertGreater(c["clusters_skipped"], 0)
-        self.assertGreater(c["clusters_skipped"], c["clusters_hidden"])
 
     def test_tiny_copies_are_all_in_view(self):
         c = self.last_counts("tiny-copies")
@@ -344,11 +337,10 @@ class StressCorners(unittest.TestCase):
     def test_two_sided_skips_nothing_facing_away(self):
         """A closed shape drawn from both sides: the one-sided spheres skip their far half, these cubes none."""
         self.assertGreater(self.last_counts("tiny-copies")["triangles_facing_away"], 0)
-        c = self.last_counts("two-sided", "--set", "render.skip_hidden=0")
+        c = self.last_counts("two-sided")
         self.assertGreater(c["triangles_submitted"], 0)
         self.assertEqual(0, c["triangles_facing_away"])
         self.assertGreater(c["clusters_hidden"], 0)
-        self.assertEqual(0, c["clusters_skipped"])
 
     def test_noisy_tiny_copies_are_all_in_view(self):
         c = self.last_counts("noisy-tiny")

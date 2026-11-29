@@ -137,7 +137,9 @@ begin(const raster_attachment_t* self, const raster_t* raster, const render_view
     /* The spectator paints the live level picks. A refinement may draw a different cut. */
     if (!raster->finest_levels) {
         memset(s->skipped, 0, sizeof s->skipped);
-        list_drawn(s, raster);
+        if (view->skip_hidden) {
+            list_drawn(s, raster);
+        }
     }
 }
 

@@ -144,13 +144,13 @@ typedef struct {
     picture_lens_t picture; /* the draw's, kept here so it is off the stack the slices run on */
     slice_t mine, other;
     r3d_span_target_t targets[2];
-    r3d_hidden_slice_t hidden[2];
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    r3d_hidden_slice_t hidden[2];
     /* Keep observer entries outside the batch so the cull's lens offsets stay in reach. */
     int drawn_entries[RASTER_BATCH_INSTANCES];
 #endif
     r3d_span_small_fill_t small_fill;
-    bool skip_hidden;
+    bool skip_hidden; /* the view's */
     render_texture_settings_t texture;
     int first_row, end_row; /* the rows this draw redraws */
     /* A census since the last draw changed a cut or the depth scale. Not a
@@ -320,6 +320,10 @@ draw_slice(void* ctx) {
     const draw_work_t* work = b->draw;
     target->skip_hidden = work->skip_hidden;
     r3d_span_set_texture(target, &work->texture);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    const r3d_hidden_slice_t* hidden = &work->hidden[s->work_index];
+    target->hidden = hidden->report != NULL ? hidden : NULL;
+#endif
 
     if (s->clear) {
         const size_t pixels = (size_t)s->count * (size_t)r->width;
@@ -336,7 +340,7 @@ draw_slice(void* ctx) {
         target->writers = item->writers;
         target->writer_count = item->writer_count;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-        if (target->skip_hidden) {
+        if (target->hidden != NULL) {
             set_hidden_entry(s, k);
         }
 #endif
@@ -1028,37 +1032,27 @@ census(const raster_t* raster, const render_view_t* view, raster_stats_t* stats,
     FRAME_COST_END(culled_from, R3D_STAGE_CULL_NAME);
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 static __attribute__((noinline)) void
 begin_hidden_frame(const raster_t* raster, draw_work_t* work) {
-    const raster_split_hidden_rates_t* rates = raster->split != NULL ? &raster->split->hidden : NULL;
-    work->skip_hidden = render_settings_skip_hidden() && raster_split_hidden_frame(raster->split, &rates);
-    if (!work->skip_hidden) {
-        return;
-    }
-    bool collect = raster->split != NULL;
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     const raster_attachment_t* observer = NULL;
-    for (int i = 0; i < raster->attachment_count; i++) {
-        if (raster->attachments[i]->hidden_skipped != NULL) {
-            assert(observer == NULL);
-            observer = raster->attachments[i];
-            collect = true;
+    if (work->skip_hidden) {
+        for (int i = 0; i < raster->attachment_count; i++) {
+            if (raster->attachments[i]->hidden_skipped != NULL) {
+                assert(observer == NULL);
+                observer = raster->attachments[i];
+            }
         }
     }
-#endif
     for (unsigned i = 0; i < sizeof work->hidden / sizeof work->hidden[0]; i++) {
         r3d_hidden_slice_t* slice = &work->hidden[i];
-        *slice = (r3d_hidden_slice_t){.rates = rates};
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-        if (observer != NULL) {
-            slice->report = observer->hidden_skipped;
-            slice->report_state = observer->state;
-            slice->slice = i;
-        }
-#endif
-        r3d_pipeline_work_set_hidden(work->buffers.work[i], collect ? slice : NULL);
+        *slice =
+            observer == NULL
+                ? (r3d_hidden_slice_t){0}
+                : (r3d_hidden_slice_t){.report = observer->hidden_skipped, .report_state = observer->state, .slice = i};
     }
 }
+#endif
 
 /* Draws the census list from `work`, as census() takes it. Inlining keeps
  * the draw chain to one entry's stack frame. */
@@ -1080,7 +1074,10 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
     }
     const render_settings_t settings = raster_settings(raster);
     r3d_span_small_fill_resolve(&work->small_fill, settings.small_fill);
+    work->skip_hidden = view->skip_hidden;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     begin_hidden_frame(raster, work);
+#endif
     work->texture = settings.texture;
     /* A list drawn with no census, or rewritten without its scale, fails here. */
     assert(*work->buffers.depth_near >= view->lens.near_z);
@@ -1102,9 +1099,6 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
         draw_batch(raster, index, work);
         index++;
     } while (first < raster_census_count(raster));
-    if (work->skip_hidden && raster->split != NULL) {
-        raster_split_fold_hidden(raster->split, &work->hidden[0].tally, &work->hidden[1].tally);
-    }
     draw_post(raster, view, work);
 }
 

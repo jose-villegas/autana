@@ -4227,6 +4227,26 @@ test_render_settings_small_fill_changes_scene_pixels(void) {
     }
 }
 
+/* Off by default; a camera that skips hidden clusters draws the same pixels. */
+static void
+test_camera_skip_hidden_setter_changes_no_pixel(void) {
+    expanded_fixture();
+    entity_t scene = loaded_root(0);
+    const entity_t camera = entity_find(scene, name_hash("camera"));
+    const lens_t* lens = camera_lens(camera_first(scene));
+    TEST_ASSERT_FALSE(lens->skip_hidden);
+    TEST_ASSERT_FALSE(camera_set_skip_hidden(entity_find(scene, name_hash("red")), true));
+    TEST_ASSERT_FALSE(camera_set_skip_hidden(ENTITY_NONE, true));
+    TEST_ASSERT_FALSE(lens->skip_hidden);
+    render_context_t* context = render_context_main();
+    scene_render(0, 0, SIZE, SIZE);
+    memcpy(fx.held, raster_color(&context->raster), SIZE * SIZE * sizeof(*fx.held));
+    TEST_ASSERT_TRUE(camera_set_skip_hidden(camera, true));
+    TEST_ASSERT_TRUE(lens->skip_hidden);
+    scene_render(0, 0, SIZE, SIZE);
+    TEST_ASSERT_EQUAL_MEMORY(fx.held, raster_color(&context->raster), SIZE * SIZE * sizeof(*fx.held));
+}
+
 static void
 test_non_half_compose_upscales_to_the_full_destination(void) {
     expanded_fixture();
@@ -9156,6 +9176,7 @@ run_scene_suite(void) {
     RUN_TEST(test_camera_present_composes_half_picture_at_any_height);
     RUN_TEST(test_camera_present_scanline_and_double_compose_both_quarters);
     RUN_TEST(test_camera_present_default_setter_and_dynamic_size);
+    RUN_TEST(test_camera_skip_hidden_setter_changes_no_pixel);
     RUN_TEST(test_render_settings_small_fill_changes_scene_pixels);
     RUN_TEST(test_non_half_compose_upscales_to_the_full_destination);
     RUN_TEST(test_failed_half_allocation_keeps_full_upscale_unexpanded);
