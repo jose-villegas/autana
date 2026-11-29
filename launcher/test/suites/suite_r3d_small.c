@@ -1,3 +1,15 @@
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+
+/* The recorded bit-exact oracle uses separate multiplies and adds and scalar division. */
+#pragma GCC optimize("fp-contract=off")
+#pragma push_macro("CONFIG_MATH_FPU_RECIP")
+#undef CONFIG_MATH_FPU_RECIP
+#define CONFIG_MATH_FPU_RECIP 0
+#include "math/scalar/mathf.h"
+#pragma pop_macro("CONFIG_MATH_FPU_RECIP")
+#endif
+
 #define r3d_span_small_fill_resolve hot_resolve
 #define r3d_span_small_fill_default hot_default
 #include "render/r3d_span.h"

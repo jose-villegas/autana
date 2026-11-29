@@ -2136,7 +2136,9 @@ test_short_windows_of_a_tall_mildly_bent_triangle_draw_the_whole_ones_pixels(voi
     TEST_ASSERT_NOT_EQUAL(tall_segment_px((float)TALL_SIDE), tall_segment_px((float)TALL_COLUMNS));
     fixture();
     const size_t pixels = (size_t)TALL_COLUMNS * TALL_ROWS_ALL;
-    uint16_t* both = calloc(pixels * 4, sizeof *both); /* colour and depth, whole then windows */
+    /* Colour and depth, whole then windows. */
+    spare = calloc(pixels * 4, sizeof(uint16_t));
+    uint16_t* const both = (uint16_t*)spare;
     TEST_ASSERT_NOT_NULL(both);
     r3d_span_vertex_t v[3];
     vec2f_t uv[3];
@@ -2159,7 +2161,6 @@ test_short_windows_of_a_tall_mildly_bent_triangle_draw_the_whole_ones_pixels(voi
     TEST_ASSERT_GREATER_THAN_MESSAGE(COVERED_MIN, covered, "the triangle covers too little to tell");
     TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(both, windows, pixels, "a window's colour differs");
     TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(both + pixels, windows + pixels, pixels, "a window's depth differs");
-    free(both);
 }
 
 /* A dividing sliver reaching far past the target, its corners in raw
