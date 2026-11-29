@@ -73,7 +73,7 @@ def reference_digest(job, scene):
     bake keys."""
     from bake import bake
 
-    return bake.stage_keys(job, scene, {stage: bake.tool_digest(stage) for stage in bake.STAGES})["reference"]
+    return bake.stage_keys(job, scene, bake.tool_digests())["reference"]
 
 
 def sweep_references(scene_path, scene, job, work):
@@ -241,11 +241,10 @@ def sweep_main(argv):
     from bake import bake, produce
 
     cache = bake.default_cache()
-    tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
-    held_out = bake.held_out_key(job, scene, tools)
-    score_work = produce.held_out_set(job, scene, cache, held_out, tools)
+    tools = bake.tool_digests()
+    score_work = produce.held_out_set(job, scene, cache, tools)
     out = pathlib.Path(args.out).resolve()
-    score_dir = out / held_out
+    score_dir = out / bake.held_out_key(job, scene, tools)
     reference_work = out / "references"
     sweep_references(scene_path, scene, job, reference_work)
     host = None

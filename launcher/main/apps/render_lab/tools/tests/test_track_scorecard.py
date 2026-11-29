@@ -352,7 +352,7 @@ class ShapeTests(unittest.TestCase):
 
 class HeldOutTests(unittest.TestCase):
     def test_held_out_score_parses_real_log_and_reports_unavailable_sets(self):
-        from held_out_reference import appearance, measure_held_out
+        from held_out_reference import SettingsError, appearance, measure_held_out
 
         scene = SimpleNamespace(camera=SimpleNamespace(component=SimpleNamespace(background=0xFFFFFF)))
         fit = SimpleNamespace(scene=scene)
@@ -372,6 +372,9 @@ class HeldOutTests(unittest.TestCase):
                              {"reason": "the fit declares no held-out views"})
         with patch("held_out_reference.fit_rasterizer_reason", return_value="CUDA unavailable"):
             self.assertEqual(measure_held_out(fit, None, None, "mesh"), {"reason": "CUDA unavailable"})
+        with (patch("held_out_reference.fit_rasterizer_reason", return_value=None),
+              patch("held_out_reference.held_out_sets", side_effect=SettingsError("rows not available"))):
+            self.assertEqual(measure_held_out(fit, None, None, "mesh"), {"reason": "rows not available"})
 
     def test_held_out_sets_read_the_probe_set_cached_or_packed_and_the_path_set_from_the_scoring_cache(self):
         from bake import bake, produce
@@ -394,8 +397,6 @@ class HeldOutTests(unittest.TestCase):
                       patch("held_out_reference.flight_camera", return_value=camera),
                       patch.object(produce, "reference_folder", return_value=cached),
                       patch.object(bake, "fetch", return_value=archive),
-                      patch.object(bake, "tool_digest", return_value="tool"),
-                      patch.object(bake, "held_out_key", return_value="score-key") as key,
                       patch.object(produce, "held_out_set", return_value=path) as traced):
                     work = root / "work"
                     unpacked = held_out_sets(fit, None, work)
@@ -407,7 +408,7 @@ class HeldOutTests(unittest.TestCase):
                 self.assertEqual((work / PROBE_HELD_OUT[1] / "0.png").read_bytes(), b"probe image")
                 self.assertEqual(traced.call_count, 2 if camera else 0)
                 if camera:
-                    self.assertEqual(traced.call_args.args[3], key.return_value)
+                    self.assertEqual(traced.call_args.args, (fit.job, fit.scene, None))
 
 
 class SourceSampleCacheTests(unittest.TestCase):

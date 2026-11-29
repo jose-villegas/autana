@@ -180,7 +180,6 @@ class SweepTests(unittest.TestCase):
             return []
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(bake, "held_out_key", return_value="score-key"), \
-\
                 mock.patch.object(produce, "held_out_set", return_value=pathlib.Path("score")), \
                 mock.patch.object(fitted_variant, "load_scene"), \
                 mock.patch.object(fitted_variant, "placed_variant", return_value=job), \

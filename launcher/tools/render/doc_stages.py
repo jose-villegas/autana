@@ -124,7 +124,7 @@ def gpu_inputs(scene_path, object_name):
             continue
         job, scene, _source = entry
         if job.renderer.fit is not None and job.object.name == object_name:
-            tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+            tools = bake.tool_digests()
             try:
                 scoring["held-out poses"] = bake.held_out_key(job, scene, tools)
             except bake.SettingsError as error:
@@ -429,7 +429,7 @@ class Keeper:
         from bake import bake
         self.executor = executor
         self.cache = Path(bake.default_cache() if cache is None else cache)
-        self.tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+        self.tools = bake.tool_digests()
         self.poses = bake.Poses()
         self.made = {}
         self.lock = threading.Lock()
@@ -484,7 +484,7 @@ class Keeper:
         key = bake.held_out_key(job, scene, self.tools, self.poses)
         folder = reference_folder(self.cache, key)
         read_references(folder)
-        return self.keep(folder, held_out_set, job, scene, self.cache, key, self.tools,
+        return self.keep(folder, held_out_set, job, scene, self.cache, self.tools, self.poses,
                          read_result=Path,
                          estimates=PREPARE_BYTES, priority=True)
 

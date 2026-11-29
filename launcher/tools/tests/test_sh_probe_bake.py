@@ -484,14 +484,14 @@ class ProbeTests(unittest.TestCase):
         from tests.test_bake import AnyStart
 
         recipes_before = bake.bakes(starts=AnyStart())
-        before = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+        before = bake.tool_digests()
         original = bake.code_tokens
         def changed(path, *args, **kwargs):
             tokens = original(path, *args, **kwargs)
             return tokens + [('NAME', 'changed')] if pathlib.Path(path).name == 'sh_probe_bake.py' else tokens
         bake.tool_digest.cache_clear()
         with mock.patch.object(bake, 'code_tokens', changed):
-            after = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+            after = bake.tool_digests()
             recipes_after = bake.bakes(starts=AnyStart())
         bake.tool_digest.cache_clear()
         self.assertEqual({item.output: item.key for item in recipes_before if item.kind != 'sh_probes'},

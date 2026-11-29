@@ -580,6 +580,11 @@ def units_digests(units):
     return [digest(tokens) for tokens in files.values() if tokens]
 
 
+def tool_digests():
+    """tool_digest of every stage, by stage name."""
+    return {stage: tool_digest(stage) for stage in STAGES}
+
+
 @functools.cache
 def tool_digest(stage):
     """The code of a stage by content alone: its files' tokens and the C they compile as a sorted list of
@@ -802,7 +807,7 @@ def bakes_in(packs, jobs, starts=None):
 
     if starts is None:
         starts = locked_starts(read_lock())
-    tools = {stage: tool_digest(stage) for stage in STAGES}
+    tools = tool_digests()
     found, exports, fit_starts, references, probes = [], {}, {}, {}, {}
     for name, entries in sorted(packs.items()):
         for entry, source in sorted(entries.items()):

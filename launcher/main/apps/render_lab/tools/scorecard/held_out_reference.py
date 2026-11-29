@@ -3,7 +3,7 @@ import re
 
 from r3d import appearance_simplify as appearance
 from r3d.fitted_variant import BOARD_SCALE
-from r3d.import_settings import flight_camera
+from r3d.import_settings import SettingsError, flight_camera
 from r3d.reference_set import HELD_OUT, reference_inputs, unpack_references
 
 # Parses appearance.held_out_line pending a separate held_out_mean at the next fit re-key.
@@ -39,8 +39,7 @@ def held_out_sets(fit, cache, work):
     sets = [("probe", work / poses, work / pictures)
             for poses, pictures in reference_inputs(fit.job, fit.scene).sets().held_out]
     if flight_camera(fit.scene) is not None:
-        tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
-        path = produce.held_out_set(fit.job, fit.scene, cache, bake.held_out_key(fit.job, fit.scene, tools), tools)
+        path = produce.held_out_set(fit.job, fit.scene, cache)
         sets.append(("path", path / HELD_OUT[0], path / HELD_OUT[1]))
     return sets
 
@@ -50,7 +49,10 @@ def measure_held_out(fit, cache, work, mesh):
     reason = fit_rasterizer_reason()
     if reason:
         return {"reason": reason}
-    sets = held_out_sets(fit, cache, work)
+    try:
+        sets = held_out_sets(fit, cache, work)
+    except SettingsError as error:  # the path's rows cannot be sampled on this host
+        return {"reason": str(error)}
     if not sets:
         return {"reason": "the fit declares no held-out views"}
     views = [appearance.load_views([(poses, reference)], BOARD_SCALE) for _, poses, reference in sets]

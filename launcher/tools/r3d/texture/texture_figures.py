@@ -181,8 +181,7 @@ def main(argv=None):
     fit = job.renderer.fit
     name = reference_member(fit, args.frame, args.dt)
     far_name = reference_member(fit, args.far_frame, args.dt) if args.far_frame is not None else None
-    tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
-    folder = produce.held_out_set(job, scene, bake.default_cache(), bake.held_out_key(job, scene, tools), tools)
+    folder = produce.held_out_set(job, scene, bake.default_cache())
     with tempfile.TemporaryDirectory() as scratch:
         work = pathlib.Path(scratch)
         plain, textured = (draw(args, value, work, f"draw{value}") for value, _ in DRAWS)
