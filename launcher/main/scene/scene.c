@@ -208,7 +208,8 @@ open_lod_bits(scene_t* scene) {
     size_t words = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
-        words += r3d_lod_instance_words(&r->mesh) * drawn_copies(r);
+        words += r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * drawn_copies(r)
+                                  : r3d_lod_instance_words(&r->mesh);
     }
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -222,8 +223,8 @@ open_lod_bits(scene_t* scene) {
     uint32_t* next = scene->lod_bits;
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
-        const size_t copy_words = r3d_lod_instance_words(&r->mesh);
         r->lod_group_words = (uint32_t)R3D_LOD_STATE_WORDS(r->mesh.lod_group_count);
+        const size_t copy_words = r->batch != NULL ? r->lod_group_words : r3d_lod_instance_words(&r->mesh);
         r->lod_words = (uint32_t)copy_words * (uint32_t)drawn_copies(r);
         r->lod_coarse = r->lod_words > 0 ? next : NULL;
         if (r->batch != NULL) {
@@ -476,7 +477,6 @@ free_columns(scene_t* scene) {
         scene_renderer_texturing_free(&scene->renderers[i]);
         scene_mesh_release(&scene->renderers[i]);
         scene_free_kept((void*)scene->renderers[i].opened_curve_errors);
-        memory_free(scene->renderers[i].extra_lod);
     }
     scene_hierarchy_release(scene);
     scene_free_kept(scene);
@@ -821,12 +821,6 @@ scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene) {
     /* Each copy's level carries from frame to frame. Sized as allocated: a
      * renderer given a mesh with fewer levels keeps its words. */
     checkpoint_capture_at(saved, &scene->lod_bits, scene->lod_bit_words * sizeof(*scene->lod_bits));
-    for (int i = 0; i < scene->renderer_count; i++) {
-        scene_renderer_t* r = &scene->renderers[i];
-        if (r->extra_lod != NULL) {
-            checkpoint_capture_at(saved, &r->extra_lod, r->extra_lod_words * sizeof(*r->extra_lod));
-        }
-    }
     scene_animation_checkpoint_capture(saved, scene);
 }
 #endif

@@ -16,6 +16,13 @@
 #include "render/code_layout.h"
 #include "render/path/r3d_path.h"
 
+R3D_PATH(curve_pixels_filled, "curve.pixels_filled");
+R3D_PATH(curve_pixels_mixed, "curve.pixels_mixed");
+R3D_PATH(curve_rows, "curve.rows");
+R3D_PATH(curve_ribbon_quads, "curve.ribbon_quads");
+R3D_PATH(curve_ribbon_rows, "curve.ribbon_rows");
+R3D_PATH(curve_ribbon_pixels, "curve.ribbon_pixels");
+
 /* Attributes run in fixed point: depth as 16.8, colour channels as 8.8, whose
  * steepest real step (255 levels in one pixel) is far below the clamp. Only a
  * sliver's depth step can reach 2^22; with that bound and at most a screen of
@@ -207,7 +214,7 @@ solid_pixel(uint16_t* depth, uint16_t* color, uint16_t z, uint16_t face) {
     if (z > *depth) {
         *depth = z;
         *color = face;
-        CURVE_BENCH_COUNT(pixels_filled, 1);
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_filled, 1);
     }
 }
 
@@ -234,11 +241,11 @@ static inline __attribute__((always_inline)) void
 cover_pixel(uint16_t* depth, uint16_t* color, uint16_t z, uint16_t face, unsigned coverage, uint16_t clear) {
     if (*depth == R3D_DEPTH_EMPTY) {
         *color = rgb565be_mix(clear, face, (uint8_t)coverage);
-        CURVE_BENCH_COUNT(pixels_mixed, 1);
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
         *depth = z;
     } else if (z > *depth) {
         *color = rgb565be_mix(*color, face, (uint8_t)coverage);
-        CURVE_BENCH_COUNT(pixels_mixed, 1);
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
     }
 }
 
@@ -327,38 +334,78 @@ ribbon_edge_at(const ribbon_edge_t* edge, int row) {
     return r3d_span_walk_edge_at(&top, &bottom, row);
 }
 
+static inline __attribute__((always_inline)) void
+ribbon_pixels(uint16_t* depth, uint16_t* color, int count, uint32_t z, int32_t step, uint16_t face,
+              const rgb565_mix_toward_t* mix, uint16_t over_clear) {
+    for (int i = 0; i < count; i++, z += (uint32_t)step) {
+        const uint16_t incoming = (uint16_t)(z >> R3D_DEPTH_SHIFT);
+        if (mix == NULL) {
+            solid_pixel(&depth[i], &color[i], incoming, face);
+        } else if (depth[i] == R3D_DEPTH_EMPTY) {
+            color[i] = over_clear;
+            depth[i] = incoming;
+            R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+        } else if (incoming > depth[i]) {
+            color[i] = rgb565be_mix_onto(color[i], mix);
+            R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+        }
+    }
+}
+
+static inline __attribute__((always_inline)) void
+ribbon_rows(r3d_span_walk_edge_t left, r3d_span_walk_edge_t right, int rows, recti_t window, uint32_t first_z,
+            ribbon_depth_t depth, const r3d_span_target_t* target, uint16_t face, const rgb565_mix_toward_t* mix,
+            bool clip, bool clamp) {
+    const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch / sizeof(uint16_t);
+    const r3d_span_row_t first = r3d_span_row(target, window.y);
+    const uint16_t over_clear = mix != NULL ? rgb565be_mix_onto(target->clear, mix) : 0;
+    uint16_t* zrow = first.depth;
+    uint16_t* crow = first.color;
+    uint32_t carried = first_z + ((uint32_t)depth.dx * (uint32_t)left.q);
+    const uint32_t row_step = (uint32_t)depth.dy + ((uint32_t)depth.dx * (uint32_t)left.qs);
+    const int hi = recti_right(window);
+    for (int row = 0; row < rows; row++, zrow += pitch, crow += pitch) {
+        const int start = clip ? mathi_max(window.x, left.q) : left.q;
+        const int stop = clip ? mathi_min(hi, right.q) : right.q;
+        if (start < stop) {
+            R3D_PATH_ADD_IN_CURVES(curve_ribbon_pixels, stop - start);
+            uint32_t z = carried;
+            int32_t step = depth.dx;
+            if (clip) {
+                z += (uint32_t)step * (uint32_t)(start - left.q);
+            }
+            if (clamp) {
+                int32_t clipped_z = (int32_t)z;
+                clamp_span(0, stop - start - 1, &clipped_z, &step);
+                z = (uint32_t)clipped_z;
+            }
+            ribbon_pixels(zrow + start, crow + start, stop - start, z, step, face, mix, over_clear);
+        }
+        carried += row_step;
+        if (r3d_span_walk_edge_step(&left)) {
+            carried += (uint32_t)depth.dx;
+        }
+        (void)r3d_span_walk_edge_step(&right);
+    }
+}
+
 static void
 ribbon_run(const r3d_span_target_t* target, const ribbon_edge_t* const sides[2], int first, int end, recti_t box,
-           ribbon_depth_t depth, uint16_t color, unsigned coverage) {
-    r3d_span_walk_edge_t left = ribbon_edge_at(sides[0], first);
-    r3d_span_walk_edge_t right = ribbon_edge_at(sides[1], first);
-    const int lo = mathi_max(box.x, 0);
-    const int hi = mathi_min(recti_right(box), target->rows.attachment[GFX_ATTACHMENT_COLOR].width);
-    int32_t scan_z = depth.origin + (depth.dy * (first - box.y));
-    const bool flat = depth.dx == 0 && depth.dy == 0;
-    const bool clamp = !flat && !r3d_span_plane_in_range(depth.origin, depth.dx, depth.dy, DEPTH_MAX, box);
-    CURVE_BENCH_COUNT(rows, end - first);
-    for (int y = first; y < end; y++, scan_z += depth.dy) {
-        const int start = mathi_max(lo, left.q);
-        const int stop = mathi_min(hi, right.q);
-        if (start < stop) {
-            const r3d_span_row_t row = r3d_span_row(target, y);
-            const int count = stop - start;
-            int32_t z = scan_z + (depth.dx * (start - box.x));
-            int32_t step = depth.dx;
-            if (clamp) {
-                clamp_span(0, count - 1, &z, &step);
-            }
-            if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-                fill_cover(row.depth + start, row.color + start, count, z, step, color, coverage, target->clear);
-            } else if (flat) {
-                fill_flat(row.depth + start, row.color + start, count, (uint16_t)(z >> R3D_DEPTH_SHIFT), color);
-            } else {
-                fill_solid(row.depth + start, row.color + start, count, z, step, color);
-            }
-        }
-        r3d_span_walk_edge_step(&left);
-        r3d_span_walk_edge_step(&right);
+           recti_t window, ribbon_depth_t depth, uint16_t color, const rgb565_mix_toward_t* mix, bool clip,
+           bool clamp) {
+    const r3d_span_walk_edge_t left = ribbon_edge_at(sides[0], first);
+    const r3d_span_walk_edge_t right = ribbon_edge_at(sides[1], first);
+    const uint32_t first_z = (uint32_t)depth.origin + ((uint32_t)depth.dy * (uint32_t)(first - box.y))
+                             - ((uint32_t)depth.dx * (uint32_t)box.x);
+    window.y = first;
+    R3D_PATH_ADD_IN_CURVES(curve_rows, end - first);
+    R3D_PATH_ADD_IN_CURVES(curve_ribbon_rows, end - first);
+    if (clip || clamp) {
+        ribbon_rows(left, right, end - first, window, first_z, depth, target, color, mix, clip, clamp);
+    } else if (mix != NULL) {
+        ribbon_rows(left, right, end - first, window, first_z, depth, target, color, mix, false, false);
+    } else {
+        ribbon_rows(left, right, end - first, window, first_z, depth, target, color, NULL, false, false);
     }
 }
 
@@ -386,23 +433,29 @@ r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t 
     /* Tiny tapered ribbons retain the triangle fill's flat-depth selection. */
     if (corners[0].z != corners[2].z
         && (mathi_max(box.w, box.h) <= target->small_fill->ceiling
-            || (box.h <= flat_max_rows && box.w <= (flat_max_width / R3D_SUBPIXEL) + 1))) {
+            || r3d_span_takes_flat_depth(box.h, (box.w - 1) * R3D_SUBPIXEL, flat_max_rows, flat_max_width))) {
         return false;
     }
     ribbon_depth_t depth;
     if (!ribbon_convex(corners) || !ribbon_depth(corners, box, &depth)) {
         return false;
     }
-    CURVE_BENCH_COUNT(ribbon_quads, 1);
-    const int end = mathi_min(recti_bottom(box), gfx_target_end_row(&target->rows));
-    int first = mathi_max(box.y, target->rows.first_row);
+    R3D_PATH_ADD(curve_ribbon_quads, 1);
+    const recti_t window = r3d_span_window_box(target, box);
+    const bool clip = window.x != box.x || window.w != box.w;
+    const bool clamp =
+        (depth.dx != 0 || depth.dy != 0) && !r3d_span_plane_in_range(depth.origin, depth.dx, depth.dy, DEPTH_MAX, box);
+    const rgb565_mix_toward_t blend = rgb565be_mix_toward(color, (uint8_t)coverage);
+    const rgb565_mix_toward_t* mix = coverage <= R3D_SPAN_COVERAGE_FULL ? &blend : NULL;
+    const int end = recti_bottom(window);
+    int first = window.y;
     ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS];
     ribbon_edges(corners, edges);
     while (first < end) {
         const ribbon_edge_t* sides[2] = {NULL, NULL};
         const int next = ribbon_sides(edges, first, end, sides);
         if (sides[0] != NULL && sides[1] != NULL) {
-            ribbon_run(target, sides, first, next, box, depth, color, coverage);
+            ribbon_run(target, sides, first, next, box, window, depth, color, mix, clip, clamp);
         }
         first = next;
     }
@@ -462,7 +515,7 @@ flat_rows(const r3d_span_target_t* target, const fill_t* f, int y0, int y1, r3d_
           r3d_span_walk_edge_t* right, bool writing, unsigned coverage) {
     const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch;
     size_t offset = (size_t)(y0 - target->rows.first_row) * pitch;
-    CURVE_BENCH_COUNT(rows, y1 - y0);
+    R3D_PATH_ADD_IN_CURVES(curve_rows, y1 - y0);
     for (int remaining = y1 - y0; remaining > 0; remaining--) {
         row_span_t span;
         if (clip_row(target, f->last_column, offset, left, right, &span)) {
@@ -523,7 +576,7 @@ carried_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
     }
     const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch;
     size_t offset = (size_t)(y0 - target->rows.first_row) * pitch;
-    CURVE_BENCH_COUNT(rows, y1 - y0);
+    R3D_PATH_ADD_IN_CURVES(curve_rows, y1 - y0);
     for (int remaining = y1 - y0; remaining > 0; remaining--) {
         const int y = y1 - remaining;
         row_span_t span;
@@ -773,7 +826,7 @@ small_put(const r3d_span_row_t* row, int x, const fill_t* f, unsigned coverage, 
     } else {
         row->depth[x] = f->flat_z;
         row->color[x] = f->flat_color;
-        CURVE_BENCH_COUNT(pixels_filled, 1);
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_filled, 1);
     }
 }
 
@@ -791,7 +844,7 @@ fill_small_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const
     const r3d_span_vertex_t* p = positive ? b : c;
     const r3d_span_vertex_t* q = positive ? c : b;
     const r3d_span_edge_t e[R3D_SPAN_CORNERS] = {r3d_span_edge(a, p), r3d_span_edge(p, q), r3d_span_edge(q, a)};
-    CURVE_BENCH_COUNT(rows, box.h);
+    R3D_PATH_ADD_IN_CURVES(curve_rows, box.h);
     for (int y = box.y; y < recti_bottom(box); y++) {
         const r3d_span_row_t row = r3d_span_row(target, y);
         for (int x = box.x, end = recti_right(box); x < end; x++) {

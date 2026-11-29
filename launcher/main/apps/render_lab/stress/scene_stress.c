@@ -284,6 +284,10 @@ take_curves(void) {
     mesh[0].mesh.curve_errors = errors;
     mesh[0].mesh.curves = set.curves;
     mesh[0].mesh.curve_count = (uint16_t)set.curve_count;
+    if (!renderer_reserve_lod(slots[0], r3d_lod_instance_words(&mesh[0].mesh))) {
+        fail("no memory for curve levels");
+        return false;
+    }
     return true;
 }
 

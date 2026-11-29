@@ -603,7 +603,11 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
         const float nearest = bounds_nearest(&view, box3f_centre(box), radius, lens->project.near_z);
         const float pixels_per_tick = focal_ticks / nearest;
         const float drop_at = bits32_get(curve_state, i) ? limits.leave : limits.enter;
-        changed |= bits32_put(curve_state, i, (radius + radius) * pixels_per_tick <= drop_at);
+        const bool dropped = (radius + radius) * pixels_per_tick <= drop_at;
+        changed |= bits32_put(curve_state, i, dropped);
+        if (dropped) {
+            continue;
+        }
         const int end = curve->first + curve->count;
         for (int k = curve->first + 1; k < end - 1; k++) {
             const size_t bit = (size_t)mesh->curve_count + k;

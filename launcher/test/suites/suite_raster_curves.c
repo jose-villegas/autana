@@ -8,11 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/job.h"
 #include "core/memory.h"
 #include "image/pixel/rgb565.h"
 #include "r3d_quad_mesh.h"
+#include "render/curve/r3d_curve_draw.h"
 #include "render/curve/r3d_curve_lod.h"
 #include "render/lod/r3d_lod.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/raster.h"
@@ -83,17 +86,8 @@ typedef struct {
 
 static scene_t* scene;
 
-#ifdef R3D_CURVE_BENCH_COUNTS
-#include "curve_draw_bench_counts.h"
-curve_bench_counts_t* curve_bench_counts;
-curve_bench_counts_t* curve_bench_scopes;
-#endif
-
 static void
 release(void) {
-#ifdef R3D_CURVE_BENCH_COUNTS
-    curve_bench_scopes = NULL;
-#endif
     if (scene != NULL) {
         for (int i = 0; i < PARTS; i++) {
             free(scene->curve[i].curves);
@@ -372,8 +366,13 @@ test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
     raster_lens(&s->raster, &s->view, s->curve[0].quad.mesh.position_scale, &lens);
     r3d_lens_set_depth_near(&lens, raster_depth_near(&s->raster));
     const r3d_curve_set_t set = r3d_lit_mesh_curves(&s->curve[0].quad.mesh);
-    r3d_curve_draw(set, &lens, &target, false);
-    r3d_curve_draw(set, &lens, &target, true);
+    r3d_curve_segment_t segments[sizeof(lines) / sizeof(lines[0])];
+    const r3d_curve_prepare_t setup = {.lens = &lens, .radius_scale = r3d_curve_radius_scale(&lens)};
+    for (int i = 0; i < set.curve_count; i++) {
+        TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare(set, i, &setup, &segments[i], 1));
+        r3d_curve_draw_segment(&segments[i], &target);
+        memory_free(segments[i].extra);
+    }
 
     TEST_ASSERT_GREATER_THAN_INT(0, count_of(color, RED));
     TEST_ASSERT_GREATER_THAN_INT(0, count_of(color, rgb565be_mix(CLEAR, FADED, faded_share(s, THIN, EYE_TO(LINE_Z)))));
@@ -579,22 +578,28 @@ test_with_the_view_s_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_dept
     TEST_ASSERT_EQUAL_INT(0, count_of(raster_color(&s->raster), RED));
 }
 
-#ifdef R3D_CURVE_BENCH_COUNTS
+#if R3D_PATHS
 static void
-count_curves(scene_t* s, curve_bench_counts_t counts[CURVE_BENCH_SCOPES]) {
-    curve_bench_scopes = counts;
+count_curves(scene_t* s) {
+    r3d_path_forget();
     draw(s);
-    curve_bench_scopes = NULL;
 }
 
-static void
-test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve(void) {
-    enum { CURVES = 2, KNOTS = 5, BEND = 8, FAR_SHIFT = 1800 };
+enum { CURVES = 2, KNOTS = 5, BEND = 8, RIBBON_KNOTS = 3, BAND_SHIFT = 230, FAR_SHIFT = 1800 };
 
+typedef struct {
+    scene_t* scene;
+    uint32_t state[R3D_LOD_CURVE_WORDS(CURVES, KNOTS)];
+    render_settings_t settings;
+} curve_lod_fixture_t;
+
+static void
+curve_lod_init(curve_lod_fixture_t* fixture) {
     scene_t* s = scene_open();
+    fixture->scene = s;
     part_t* p = &s->curve[0];
     const r3d_curve_t rows[CURVES] = {
-        {.count = 3,
+        {.count = RIBBON_KNOTS,
          .lo = {-LINE_HALF - THICK, -THICK, LINE_Z - THICK},
          .hi = {LINE_HALF + THICK, BEND + THICK, LINE_Z + THICK}},
         {.first = 3, .count = 2, .lo = {-THIN, -THIN, LINE_Z - THIN}, .hi = {2 * THIN, THIN, LINE_Z + THIN}}};
@@ -607,43 +612,196 @@ test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve(void) {
     TEST_ASSERT_NOT_NULL(p->curves);
     memcpy(p->curves, rows, sizeof rows);
     memcpy(p->curves + CURVES, knots, sizeof knots);
-    const uint16_t errors[KNOTS] = {R3D_CURVE_ERROR_KEEP, BEND, R3D_CURVE_ERROR_KEEP, R3D_CURVE_ERROR_KEEP,
-                                    R3D_CURVE_ERROR_KEEP};
+    static const uint16_t errors[KNOTS] = {R3D_CURVE_ERROR_KEEP, BEND, R3D_CURVE_ERROR_KEEP, R3D_CURVE_ERROR_KEEP,
+                                           R3D_CURVE_ERROR_KEEP};
     p->quad.mesh.curves = p->curves;
     p->quad.mesh.curve_count = CURVES;
     p->quad.mesh.curve_errors = errors;
-    uint32_t state[R3D_LOD_CURVE_WORDS(CURVES, KNOTS)] = {0};
     place(s, 0, p, &s->model[0]);
-    s->instance[0].lod_coarse = state;
+    s->instance[0].lod_coarse = fixture->state;
     scene_raster(s, 1, false);
-    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
-    settings.lod.tolerance_px = 1.25F;
-    settings.lod.hysteresis_px = 0.0F;
-    s->raster.settings = &settings;
+    fixture->settings = RENDER_SETTINGS_DEFAULT;
+    fixture->settings.lod.tolerance_px = 1.25F;
+    fixture->settings.lod.hysteresis_px = 0.0F;
+    fixture->settings.depth_fit = false;
+    s->raster.settings = &fixture->settings;
     s->raster.picks_levels = true;
+}
 
-    curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
-    count_curves(s, counts);
-    TEST_ASSERT_EQUAL_UINT(2, counts[CURVE_BENCH_FRAME].segments_setup);
+static void
+test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve(void) {
+    curve_lod_fixture_t fixture = {0};
+    curve_lod_init(&fixture);
+    scene_t* s = fixture.scene;
+    count_curves(s);
+    TEST_ASSERT_EQUAL_UINT(2, r3d_path_hits("curve.segments_setup"));
     const int near_pixels = count_of(raster_color(&s->raster), RED);
 
     s->model[0].m[2][3] = FAR_SHIFT;
-    memset(counts, 0, sizeof counts);
-    count_curves(s, counts);
-    TEST_ASSERT_TRUE(bits32_get(state, 1));
-    TEST_ASSERT_TRUE(bits32_get(state, CURVES + 1));
-    TEST_ASSERT_EQUAL_UINT(1, counts[CURVE_BENCH_FRAME].segments_setup);
-    TEST_ASSERT_GREATER_THAN_INT(0, counts[CURVE_BENCH_TOP].pixels_mixed + counts[CURVE_BENCH_BOTTOM].pixels_mixed);
-    TEST_ASSERT_LESS_THAN_INT(near_pixels,
-                              counts[CURVE_BENCH_TOP].pixels_mixed + counts[CURVE_BENCH_BOTTOM].pixels_mixed);
+    count_curves(s);
+    TEST_ASSERT_TRUE(bits32_get(fixture.state, 1));
+    TEST_ASSERT_TRUE(bits32_get(fixture.state, CURVES + 1));
+    TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("curve.segments_setup"));
+    TEST_ASSERT_GREATER_THAN_INT(0, r3d_path_hits("curve.pixels_mixed"));
+    TEST_ASSERT_LESS_THAN_INT(near_pixels, r3d_path_hits("curve.pixels_mixed"));
 
     s->raster.picks_levels = false;
     s->raster.finest_levels = true;
     s->model[0].m[2][3] = 0;
-    memset(counts, 0, sizeof counts);
-    count_curves(s, counts);
-    TEST_ASSERT_EQUAL_UINT(3, counts[CURVE_BENCH_FRAME].segments_setup);
+    count_curves(s);
+    TEST_ASSERT_EQUAL_UINT(3, r3d_path_hits("curve.segments_setup"));
     TEST_ASSERT_EQUAL_INT(near_pixels, count_of(raster_color(&s->raster), RED));
+}
+
+static void
+test_curve_lod_tint_matches_kept_knot_share(void) {
+    curve_lod_fixture_t fixture = {0};
+    curve_lod_init(&fixture);
+    scene_t* s = fixture.scene;
+    draw(s);
+    const int near_pixels = count_of(raster_color(&s->raster), RED);
+    TEST_ASSERT_GREATER_THAN_INT(0, near_pixels);
+    const raster_attachment_t tint = {.curve_lod_tint = true};
+    const raster_attachment_t* attachments[] = {&tint};
+    s->raster.attachments = attachments;
+    s->raster.attachment_count = 1;
+    draw(s);
+    TEST_ASSERT_EQUAL_INT(near_pixels, count_of(raster_color(&s->raster), R3D_CURVE_LOD_FULL));
+    TEST_ASSERT_EQUAL_INT(0, count_of(raster_color(&s->raster), RED));
+
+    s->raster.attachment_count = 0;
+    s->model[0].m[2][3] = FAR_SHIFT;
+    draw(s);
+    const uint8_t cover = faded_share(s, THICK, EYE_TO(LINE_Z) + FAR_SHIFT);
+    const int untinted = count_of(raster_color(&s->raster), rgb565be_mix(CLEAR, RED, cover));
+    TEST_ASSERT_GREATER_THAN_INT(0, untinted);
+    s->raster.attachment_count = 1;
+    draw(s);
+    const uint8_t share = (RIBBON_KNOTS - 1) * RGB565_MIX_FULL / RIBBON_KNOTS;
+    const uint16_t reduced = rgb565be_mix(R3D_CURVE_LOD_REDUCED, R3D_CURVE_LOD_FULL, share);
+    TEST_ASSERT_EQUAL_INT(untinted, count_of(raster_color(&s->raster), rgb565be_mix(CLEAR, reduced, cover)));
+}
+
+static void
+test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
+    curve_lod_fixture_t fixture = {0};
+    curve_lod_init(&fixture);
+    scene_t* s = fixture.scene;
+    draw(s);
+    s->model[0].m[2][3] = FAR_SHIFT;
+    s->raster.first_row = 1;
+    s->raster.end_row = SIZE;
+    fixture.settings.lod.pick_every = 3;
+    s->raster.pick_round = 1;
+    draw(s);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+    TEST_ASSERT_FALSE(bits32_get(fixture.state, CURVES + 1));
+
+    s->raster.pick_round = (uint32_t)fixture.settings.lod.pick_every;
+    draw(s);
+    TEST_ASSERT_TRUE(raster_drew_every_row(&s->raster));
+    TEST_ASSERT_TRUE(bits32_get(fixture.state, CURVES + 1));
+    draw(s);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+
+    s->curve[0].quad.mesh.curve_errors = NULL;
+    s->model[0].m[2][3] = 0;
+    const uint32_t before = fixture.state[0];
+    count_curves(s);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+    TEST_ASSERT_EQUAL_UINT(before, fixture.state[0]);
+    TEST_ASSERT_EQUAL_UINT(3, r3d_path_hits("curve.segments_setup"));
+}
+
+static void
+test_curve_hysteresis_keeps_state_across_culled_frames(void) {
+    curve_lod_fixture_t fixture = {0};
+    curve_lod_init(&fixture);
+    scene_t* s = fixture.scene;
+    s->model[0].m[2][3] = FAR_SHIFT;
+    draw(s);
+    fixture.settings.lod.pick_every = 1;
+    fixture.settings.lod.hysteresis_px = 0.2F;
+    s->raster.first_row = 1;
+    s->raster.end_row = SIZE;
+    const int poses[] = {BAND_SHIFT, BAND_SHIFT, 0, 0, BAND_SHIFT, BAND_SHIFT, FAR_SHIFT, FAR_SHIFT};
+    for (size_t i = 0; i < sizeof(poses) / sizeof(poses[0]); i++) {
+        s->model[0].m[2][3] = (float)poses[i];
+        draw(s);
+        TEST_ASSERT_EQUAL_INT(i < 2 || i >= 6, bits32_get(fixture.state, CURVES + 1));
+        TEST_ASSERT_EQUAL_INT(i == 2 || i == 6, raster_drew_every_row(&s->raster));
+    }
+    s->model[0].m[0][3] = STUB_SIDE;
+    const box3f_t outside = r3d_lit_mesh_world_bounds(&s->curve[0].quad.mesh, &s->model[0]);
+    s->instance[0].world_bounds = &outside;
+    for (int i = 0; i < 2; i++) {
+        count_curves(s);
+        TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("curve.boxes"));
+        TEST_ASSERT_TRUE(bits32_get(fixture.state, CURVES + 1));
+    }
+    s->instance[0].world_bounds = NULL;
+    s->model[0].m[0][3] = 0;
+    s->model[0].m[2][3] = BAND_SHIFT;
+    draw(s);
+    TEST_ASSERT_TRUE(bits32_get(fixture.state, CURVES + 1));
+}
+
+static void
+test_widened_curves_reach_both_edge_rows(void) {
+    enum {
+        FAR_DEPTH = 2048,
+        FAR_Z = FAR_DEPTH - CAMERA_BACK,
+        VIEW_EDGE = FAR_DEPTH / 2,
+        ALIGN_CENTRE = FAR_DEPTH / (2 * SIZE),
+        OUTSIDE = 2,
+        OFFSET = 64,
+        BEYOND = 100
+    };
+
+    scene_t* s = scene_open();
+    place(s, 0, &s->curve[0], NULL);
+    for (int side = -1; side <= 1; side += 2) {
+        const int edge = side > 0 ? 0 : SIZE - 1;
+        for (int n = 0; n < 2; n++) {
+            const int y = VIEW_EDGE + OUTSIDE + n * BEYOND;
+            const line_t line = {
+                ALIGN_CENTRE, (int16_t)(side * y), ALIGN_CENTRE + OFFSET, (int16_t)(side * (y + OFFSET)), FAR_Z, THIN,
+                RED};
+            part_lines(&s->curve[0], &line, 1);
+            scene_raster(s, 1, false);
+            count_curves(s);
+            const uint16_t* depth = raster_depth(&s->raster) + edge * SIZE;
+            int hits = 0;
+            for (int x = 0; x < SIZE; x++) {
+                hits += depth[x] != R3D_DEPTH_EMPTY;
+            }
+            TEST_ASSERT_EQUAL_INT(n == 0, hits > 0);
+            TEST_ASSERT_EQUAL_UINT(n == 0, r3d_path_hits("curve.segments_setup"));
+        }
+    }
+}
+
+static void
+test_draw_split_adds_cluster_and_ribbon_rows(void) {
+    enum { SHORT = 4, LONG = 24, FIRST_CLUSTER_ROW = 40, LAST_CLUSTER_ROW = 59 };
+
+    const r3d_lit_cluster_t cluster = {.triangle_count = 1};
+    const r3d_lit_mesh_t mesh = {.clusters = &cluster};
+    const uint16_t cluster_index = 0;
+    const r3d_pipeline_rows_t rows = {.y0 = FIRST_CLUSTER_ROW * R3D_SUBPIXEL, .y1 = LAST_CLUSTER_ROW * R3D_SUBPIXEL};
+    const r3d_pipeline_part_t part = {&mesh, &cluster_index, 1, &rows};
+    r3d_curve_segment_t segment = {.first_row = 0, .end_row = SHORT};
+    uint16_t order = 0;
+    r3d_curve_draw_list_t list = {&segment, &order, 1};
+    const int mesh_only = r3d_pipeline_draw_split(&part, 1, NULL, SIZE, JOB_SHARE_EVEN);
+    const int short_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN);
+    segment.end_row = LONG;
+    const int long_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN);
+    const int curve_only = r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN);
+    TEST_ASSERT_EQUAL_INT((FIRST_CLUSTER_ROW + LAST_CLUSTER_ROW + 1) / 2, mesh_only);
+    TEST_ASSERT_LESS_THAN_INT(mesh_only, short_ribbon);
+    TEST_ASSERT_LESS_THAN_INT(short_ribbon, long_ribbon);
+    TEST_ASSERT_LESS_THAN_INT(long_ribbon, curve_only);
 }
 
 static void
@@ -654,10 +812,8 @@ test_curve_boxes_are_tested_once_even_without_depth_fit(void) {
     s->raster.settings = &settings;
     for (int fit = 0; fit <= 1; fit++) {
         settings.depth_fit = fit != 0;
-        curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
-        count_curves(s, counts);
-        TEST_ASSERT_EQUAL_UINT(0, counts[CURVE_BENCH_TOP].boxes + counts[CURVE_BENCH_BOTTOM].boxes);
-        TEST_ASSERT_EQUAL_UINT(1, counts[CURVE_BENCH_FRAME].boxes);
+        count_curves(s);
+        TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("curve.boxes"));
     }
 }
 
@@ -668,10 +824,8 @@ test_curve_segment_setup_runs_once_across_slices_and_coverage(void) {
     part_lines(&s->curve[0], lines, 2);
     place(s, 0, &s->curve[0], NULL);
     scene_raster(s, 1, false);
-    curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
-    count_curves(s, counts);
-    TEST_ASSERT_EQUAL_UINT(0, counts[CURVE_BENCH_TOP].segments_setup + counts[CURVE_BENCH_BOTTOM].segments_setup);
-    TEST_ASSERT_EQUAL_UINT(2, counts[CURVE_BENCH_FRAME].segments_setup);
+    count_curves(s);
+    TEST_ASSERT_EQUAL_UINT(2, r3d_path_hits("curve.segments_setup"));
 }
 
 static void
@@ -685,13 +839,10 @@ test_an_inside_ribbon_skips_clip_and_fills_only_its_slice(void) {
     draw(s);
     s->raster.first_row = 1;
     s->raster.end_row = SIZE;
-    curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
-    count_curves(s, counts);
+    count_curves(s);
     TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
-    TEST_ASSERT_EQUAL_UINT(1, counts[CURVE_BENCH_TOP].ribbons);
-    TEST_ASSERT_EQUAL_UINT(0, counts[CURVE_BENCH_BOTTOM].ribbons);
-    TEST_ASSERT_EQUAL_UINT(0, counts[CURVE_BENCH_TOP].screen_clips + counts[CURVE_BENCH_BOTTOM].screen_clips
-                                  + counts[CURVE_BENCH_FRAME].screen_clips);
+    TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("curve.ribbons"));
+    TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("curve.screen_clips"));
 }
 
 static void
@@ -703,43 +854,69 @@ test_curve_only_instances_balance_rows_inside_their_extent(void) {
     s->model[0].m[1][3] = LINE_HALF / 2;
     place(s, 1, &s->curve[0], &s->model[0]);
     scene_raster(s, 2, false);
-    curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
-    count_curves(s, counts);
-    TEST_ASSERT_GREATER_THAN_UINT(0, counts[CURVE_BENCH_TOP].pixels_filled);
-    TEST_ASSERT_GREATER_THAN_UINT(0, counts[CURVE_BENCH_BOTTOM].pixels_filled);
+    count_curves(s);
+    TEST_ASSERT_GREATER_THAN_UINT(0, r3d_path_hits("curve.pixels_filled"));
+    TEST_ASSERT_EQUAL_UINT(2, r3d_path_hits("curve.ribbons"));
+    TEST_ASSERT_EQUAL_UINT(4, r3d_path_hits("curve.projection_divisions"));
 }
 
 static void
-test_excess_curve_segments_are_dropped_inside_scratch(void) {
+test_segment_cap_keeps_cursor_order_inside_a_curve(void) {
+    enum { PREFIX = R3D_CURVE_SEGMENT_CAP - 1, CURVES = PREFIX + 1, KNOTS = 2 * PREFIX + 3, GUARD = 32, CANARY = 0xA5 };
+
     scene_t* s = scene_open();
-
-    enum { EXCESS = 3, GUARD = 32, CANARY = 0xA5 };
-
-    const int count = R3D_CURVE_SEGMENT_CAP + EXCESS;
-    line_t* lines = malloc((size_t)count * sizeof(*lines));
-    TEST_ASSERT_NOT_NULL(lines);
-    for (int i = 0; i < count; i++) {
-        lines[i] = FAR_OPAQUE;
+    part_t* p = &s->curve[0];
+    p->quad.mesh.curve_count = CURVES;
+    p->curves = malloc(CURVES * sizeof(r3d_curve_t) + KNOTS * sizeof(r3d_curve_knot_t));
+    TEST_ASSERT_NOT_NULL(p->curves);
+    p->quad.mesh.curves = p->curves;
+    r3d_curve_knot_t* knots = (r3d_curve_knot_t*)(void*)(p->curves + CURVES);
+    for (uint16_t i = 0; i < CURVES; i++) {
+        p->curves[i] = (r3d_curve_t){.first = 2 * i,
+                                     .count = 2,
+                                     .lo = {-LINE_HALF - THICK, -LINE_HALF - THICK, LINE_Z - THICK},
+                                     .hi = {LINE_HALF + THICK, LINE_HALF + THICK, LINE_Z + THICK}};
+        knots[2 * i] = (r3d_curve_knot_t){-LINE_HALF, LINE_HALF, LINE_Z, THICK, RED};
+        knots[2 * i + 1] = (r3d_curve_knot_t){0, LINE_HALF, LINE_Z, THICK, RED};
     }
-    part_lines(&s->curve[0], lines, count);
-    free(lines);
-    place(s, 0, &s->curve[0], NULL);
-    scene_raster(s, 1, false);
+    p->curves[PREFIX].count = 3;
+    knots[2 * PREFIX].y = 0;
+    knots[2 * PREFIX + 1].y = 0;
+    knots[KNOTS - 1] = (r3d_curve_knot_t){LINE_HALF, -LINE_HALF, LINE_Z, THICK, FADED};
+    const line_t next = {-LINE_HALF, -LINE_HALF, LINE_HALF, -LINE_HALF, LINE_Z, THICK, CARD};
+    part_lines(&s->curve[1], &next, 1);
+    place(s, 0, p, NULL);
+    place(s, 1, &s->curve[1], NULL);
+    scene_raster(s, 2, false);
     const size_t bytes = raster_scratch_bytes(&s->raster);
     memory_free(s->raster.scratch);
     uint8_t* scratch = memory_alloc(bytes + GUARD, MEMORY_APP);
     s->raster.scratch = scratch;
     TEST_ASSERT_NOT_NULL(scratch);
     memset(scratch + bytes, CANARY, GUARD);
-
-    curve_bench_counts_t counts[CURVE_BENCH_SCOPES] = {0};
-    count_curves(s, counts);
+    s->view = render_view_fixture(&CAMERA, &s->raster, 0);
+    s->view.curves = true;
+    r3d_path_forget();
+    const raster_stats_t stats = raster_draw(&s->raster, &s->view);
     for (int i = 0; i < GUARD; i++) {
         TEST_ASSERT_EQUAL_HEX8(CANARY, scratch[bytes + i]);
     }
-    TEST_ASSERT_EQUAL_UINT(EXCESS, raster_curve_segments_dropped(&s->raster));
-    TEST_ASSERT_EQUAL_UINT(EXCESS, counts[CURVE_BENCH_FRAME].segments_dropped);
-    TEST_ASSERT_EQUAL_UINT(R3D_CURVE_SEGMENT_CAP, counts[CURVE_BENCH_FRAME].segments_setup);
+    TEST_ASSERT_EQUAL_UINT(2, stats.segments_dropped);
+    TEST_ASSERT_EQUAL_UINT(stats.segments_dropped, r3d_path_hits("curve.segments_dropped"));
+    TEST_ASSERT_EQUAL_UINT(R3D_CURVE_SEGMENT_CAP, r3d_path_hits("curve.segments_setup"));
+    uint16_t* expected = malloc(2 * PIXELS * sizeof(*expected));
+    TEST_ASSERT_NOT_NULL(expected);
+    memcpy(expected, raster_color(&s->raster), PIXELS * sizeof(*expected));
+    memcpy(expected + PIXELS, raster_depth(&s->raster), PIXELS * sizeof(*expected));
+
+    p->curves[PREFIX].count = 2;
+    scene_raster(s, 1, false);
+    draw(s);
+    const bool matches_color = memcmp(expected, raster_color(&s->raster), PIXELS * sizeof(*expected)) == 0;
+    const bool matches_depth = memcmp(expected + PIXELS, raster_depth(&s->raster), PIXELS * sizeof(*expected)) == 0;
+    free(expected);
+    TEST_ASSERT_TRUE(matches_color);
+    TEST_ASSERT_TRUE(matches_depth);
 }
 #endif
 
@@ -759,13 +936,18 @@ suite_raster_curves(void) {
     RUN_TEST(test_a_curve_box_across_a_side_plane_lowers_the_fit_only_as_far_as_its_visible_part);
     RUN_TEST(test_with_the_depth_fit_off_a_nearer_curve_leaves_the_unfitted_scale);
     RUN_TEST(test_with_the_view_s_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit);
-#ifdef R3D_CURVE_BENCH_COUNTS
+#if R3D_PATHS
     RUN_TEST(test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve);
+    RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
+    RUN_TEST(test_curve_only_changes_invalidate_rows_on_pick_frames);
+    RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
+    RUN_TEST(test_widened_curves_reach_both_edge_rows);
+    RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);
     RUN_TEST(test_curve_boxes_are_tested_once_even_without_depth_fit);
     RUN_TEST(test_curve_segment_setup_runs_once_across_slices_and_coverage);
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);
     RUN_TEST(test_curve_only_instances_balance_rows_inside_their_extent);
-    RUN_TEST(test_excess_curve_segments_are_dropped_inside_scratch);
+    RUN_TEST(test_segment_cap_keeps_cursor_order_inside_a_curve);
 #endif
 }
 

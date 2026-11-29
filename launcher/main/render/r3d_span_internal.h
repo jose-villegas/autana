@@ -17,14 +17,6 @@
 #include "math/scalar/mathf.h"
 #include "render/r3d_span.h"
 
-#ifdef R3D_CURVE_BENCH_COUNTS
-#include "curve_draw_bench_counts.h"
-#else
-#define CURVE_BENCH_COUNT(field, amount) ((void)0)
-#define CURVE_BENCH_SCOPE(scope)         ((void)0)
-#define CURVE_BENCH_END()                ((void)0)
-#endif
-
 #define R3D_CURVE_FILL_LAP       "r3d.curve.fill"
 
 /* Span colour channels are fixed point with this many fraction bits (8.8). */
@@ -132,13 +124,13 @@ r3d_span_unbias(float biased) {
     return (int32_t)biased - R3D_SPAN_RANGE;
 }
 
-/* A position in pixels, under 1024 from the origin, snapped to subpixels with ties away from zero. */
+/* Snap to the nearest subpixel, with ties toward positive infinity. */
 static inline int32_t
 r3d_span_snap(float pixels) {
     const float subpixels = pixels * (float)R3D_SUBPIXEL;
     const int32_t whole = (int32_t)subpixels;
     const float fraction = subpixels - (float)whole;
-    return whole + (fraction >= 0.5F) - (fraction <= -0.5F);
+    return whole + (fraction >= 0.5F) - (fraction < -0.5F);
 }
 
 /* The first pixel whose centre is at or past subpixel position v. */
@@ -197,6 +189,11 @@ r3d_span_max3(int32_t a, int32_t b, int32_t c) {
 #define R3D_SPAN_FLAT_MAX_ROWS  2
 #define R3D_SPAN_FLAT_MAX_WIDTH (3 * R3D_SUBPIXEL)
 
+static inline bool
+r3d_span_takes_flat_depth(int rows, int width_subpixels, int max_rows, int max_width) {
+    return rows <= max_rows && width_subpixels <= max_width;
+}
+
 /* A triangle's pixel centres in its bounding box, over the whole screen and
  * not a window's rows: what r3d_span chooses its path by, so every window
  * takes the same path for it. */
@@ -212,7 +209,7 @@ r3d_span_extent_limits(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, c
     const int32_t hi_x = r3d_span_max3(a->x, b->x, c->x);
     const recti_t centres =
         r3d_span_centres(lo_x, r3d_span_min3(a->y, b->y, c->y), hi_x, r3d_span_max3(a->y, b->y, c->y));
-    return (r3d_span_extent_t){centres, centres.h <= max_rows && hi_x - lo_x <= max_width};
+    return (r3d_span_extent_t){centres, r3d_span_takes_flat_depth(centres.h, hi_x - lo_x, max_rows, max_width)};
 }
 
 static inline r3d_span_extent_t

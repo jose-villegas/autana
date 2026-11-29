@@ -55,7 +55,7 @@ entry, so the frame hook changes the next frame without reloading the scene.
 ### Curve draw profile
 
 The host benchmark replays the preset's first raster draw at its held camera.
-Each replay culls, sets up and draws the meshes and ribbons.
+Each replay culls, sets up and draws the meshes and ribbons with split feedback off.
 
 ```sh
 tool=launcher/main/apps/render_lab/tools
@@ -70,10 +70,10 @@ Use quarter 1 for landscape. The other presets are `stress-curve-hairs`,
 `stress-curve-far`, `stress-curve-distant` and `stress-curve-instances`. Build with `AUTANA_CURVE_BENCH=counts`
 and run from `results/render/curve-counts` with `AUTANA_CURVE_FRAMES=1`.
 
-Frame counts cover culling, reciprocal-depth divisions and segment setup.
-Slice counts track ribbons and the rows their fills walk. Filled pixels are
-opaque depth passes. Mixed pixels are coverage writes. On x86-64 the benchmark
-also reports timestamp-counter ticks spent in curve preparation.
+Counts cover curve boxes, projection divides, segment setup, ribbon rows and pixel writes across both slices.
+Filled pixels pass the opaque depth test. Mixed pixels are coverage writes.
+The x86-64 profile build reports timestamp-counter ticks for preparation and the ribbon walker.
+Use `curve.ribbon_rows` and `curve.ribbon_pixels` from the counts build to normalize the walker timing.
 
 The curve LOD sheet shows the kept knot share for the cable workload and
 its distant copy in portrait.

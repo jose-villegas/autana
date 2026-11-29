@@ -239,13 +239,13 @@ flowchart LR
 | Pick phase | `u32 raster.pick_round` |
 | Steering | raw `r3d_lod_steer_t`, including its padding, as the engine holds it: tolerances, picked coverage, histogram halves, bin, drawn triangles, frame count and settled flag |
 | Mesh word count | `u32`, one for each mesh in FRAME order |
-| Coarse words | `u32[word_count]`; mesh-group flags followed by packed curve flags, in copy order for a batch |
+| Coarse words | `u32[word_count]`; mesh-group flags followed by packed curve flags for a standalone mesh. Batches hold mesh-group flags in copy order |
 
 The prefix is packed `{uint32_t pick_round; r3d_lod_steer_t steer;}`.
 HEADER’s build id pins the steering layout and size. `framerec.py` keeps
 LODSTATE opaque; replay uses the matching engine build to read it.
-A group-only snapshot draws the full packed curves. A DYNMESH snapshot
-holds mesh-group flags only.
+A group-only entry draws that mesh’s packed curves at full detail until the next MESH entry.
+A DYNMESH snapshot holds mesh-group flags only.
 
 The record follows the keyframe's meshes. Replay resolves those meshes,
 then restores the snapshot before drawing. Seeking draws forward from the

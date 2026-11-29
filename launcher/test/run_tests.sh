@@ -115,8 +115,6 @@ HOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES=$(device_profile_require DP_SPIRAM_ALWAYSIN
 # heap_arena.c with every define the real compile has.
 HEAP_ARENA_DEFINES="-DHOST_HEAP_ARENA -DHOST_HEAP_ARENA_BYTES=$HOST_HEAP_ARENA_BYTES -DHOST_HEAP_ARENA_PSRAM_BYTES=$HOST_HEAP_ARENA_PSRAM_BYTES -DHOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES=$HOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES"
 
-CURVE_COUNTS="-DR3D_CURVE_BENCH_COUNTS -I $MAIN_DIR/apps/render_lab/tools"
-
 SOURCES="
 $TEST_DIR/host_main.c
 $TEST_DIR/clock_fake.c
@@ -274,7 +272,7 @@ case "${1:-}" in
             -I "$TEST_DIR/../components/microui/include" \
             -I "$TLSF_DIR" -I "$TLSF_DIR/include" \
             -I "$TEST_DIR/../tools/gen" -I "$TEST_DIR/../tools/r3d" $HEAP_ARENA_DEFINES \
-            -include "$TEST_DIR/timing.h" $CURVE_COUNTS
+            -include "$TEST_DIR/timing.h"
         exit 0
         ;;
 esac
@@ -453,7 +451,7 @@ EXPECT_SU="$BUILD_DIR/expected_su.txt"
     printf 'CC := %s\n' "$CC_MK"
     printf 'CFLAGS := %s\n' "$CFLAGS"
     printf 'BASE_CFLAGS := %s\n' "$BASE_CFLAGS"
-    printf 'TEST_FLAGS := %s %s -include %s/timing.h %s\n' "$HEAP_ARENA_DEFINES" "$TEST_INC" "$TEST_N" "-DR3D_CURVE_BENCH_COUNTS -I $(native "$MAIN_DIR/apps/render_lab/tools")"
+    printf 'TEST_FLAGS := %s %s -include %s/timing.h\n' "$HEAP_ARENA_DEFINES" "$TEST_INC" "$TEST_N"
     printf 'OBJ := %s\nSU := su\n' "$OBJ_DIR"
     printf 'UNITY_OBJ := $(OBJ)/%s.o\n' "$UNITY_OBJECT"
     printf 'OBJS :='
@@ -488,7 +486,7 @@ write_stamp() { # file, content
 CC_ID="$("$CC_BIN" --version 2>&1 | sed -n 1p) $CC_MK"
 write_stamp "$BUILD_DIR/$OBJ_DIR/flags.stamp" "$CC_ID
 $CFLAGS
-$HEAP_ARENA_DEFINES $TEST_INC $CURVE_COUNTS $LDFLAGS"
+$HEAP_ARENA_DEFINES $TEST_INC $LDFLAGS"
 write_stamp "$SU_DIR/flags.stamp" "$CC_ID
 $BASE_CFLAGS
 $HEAP_ARENA_DEFINES $TEST_INC"

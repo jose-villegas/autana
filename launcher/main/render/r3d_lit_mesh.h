@@ -123,7 +123,7 @@ typedef struct r3d_lit_landing {
     uint8_t weight[2];
 } r3d_lit_landing_t;
 
-/* A mesh's curves as r3d_curve_draw() takes them. */
+/* A mesh's curves as r3d_curve_set_at() describes them. */
 static inline r3d_curve_set_t
 r3d_lit_mesh_curves(const r3d_lit_mesh_t* mesh) {
     return r3d_curve_set_at(mesh->curves, mesh->curve_count);

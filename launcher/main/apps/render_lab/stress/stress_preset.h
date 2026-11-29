@@ -271,5 +271,5 @@ size_t stress_curve_bytes(const stress_params_t* p);
 
 /* Writes the curves into `block`, stress_curve_bytes() long and aligned for
  * r3d_curve_t, in the mesh's position ticks; returns them as
- * r3d_curve_draw() takes them. Equal calls give equal bytes. */
+ * r3d_curve_set_at() describes them. Equal calls give equal bytes. */
 r3d_curve_set_t stress_curves(const stress_params_t* p, void* block);

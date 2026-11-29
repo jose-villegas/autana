@@ -86,7 +86,7 @@ class CurveWork(unittest.TestCase):
                      "-o", str(out / f"{row}.bmp")],
                     cwd=out, env=env, capture_output=True, text=True, timeout=60)
                 self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-                counts[row] = int(re.search(r"^counts/frame frame .*?setup=(\d+)", run.stdout, re.MULTILINE)[1])
+                counts[row] = int(re.search(r"^counts/frame curve\.segments_setup=(\d+)", run.stdout, re.MULTILINE)[1])
                 with capture.open("rb") as source:
                     width, height = map(int, source.readline().split())
                     colors = np.frombuffer(source.read(), dtype="<u2").reshape(4, width * height)[::2]

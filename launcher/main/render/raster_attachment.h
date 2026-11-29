@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "build/build_variant.h"
 #include "gfx/target/gfx_target.h"
 #include "render/render_view.h"
 
@@ -26,8 +27,10 @@ struct raster_attachment {
     /* Optional. Development builds: paints `picture`'s colour from this
      * attachment. */
     void (*show)(const raster_attachment_t* self, const raster_t* raster, const gfx_target_t* picture, int index);
-    void* state;         /* the attachment's own */
+    void* state; /* the attachment's own */
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     bool curve_lod_tint; /* colour curve ribbons by their kept share */
+#endif
 };
 
 /* A clear hook zeroing every byte of the attachment's pixels. */

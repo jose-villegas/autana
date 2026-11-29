@@ -70,7 +70,7 @@ typedef struct {
 static struct {
     uint8_t* bytes;
     size_t size, capacity, scanned;
-    bool header, checking, group_lod_only;
+    bool header, checking;
     stream_status_t status;
     stream_frame_t* frames;
     int frame_capacity, next, decoded;
@@ -550,7 +550,7 @@ take_curve_errors(size_t size, size_t align) {
 static bool
 open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     asset_entry_t entry;
-    const memory_take_fn take = stream.group_lod_only ? NULL : take_curve_errors;
+    const memory_take_fn take = row->kind == FRAME_RECORD_BATCH ? NULL : take_curve_errors;
     if (!where_entry(row->positions, &entry, 0)
         || r3d_lit_mesh_open(where_pack(row->positions), entry.name, &m->mesh, take) != ASSET_OK) {
         return refuse("cannot open mesh at %u:%u", row->positions.pack, row->positions.entry);
@@ -888,7 +888,6 @@ restore_lod(int count) {
             mesh->mesh.curve_errors = NULL;
             mesh->lod_words = words;
             mesh->batch.lod_words = (uint16_t)groups;
-            stream.group_lod_only = true;
         }
         if (words > 0) {
             memcpy(mesh->lod, body + at, (size_t)words * sizeof(uint32_t));

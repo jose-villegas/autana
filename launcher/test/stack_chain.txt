@@ -13,7 +13,7 @@ indirect raster_draw_culled>job_run_steered : raster.c:transform_slice raster.c:
 indirect raster_census>job_run_steered : raster.c:job_range_run
 indirect scene_animation.c:scene_animation_repose>job_run_steered : scene_animation.c:job_range_run
 indirect test_a_null_share_splits_evenly_and_steers_nothing>job_run_steered test_a_steered_split_gives_the_slower_half_less>job_run_steered test_a_task_holding_core_1_steers_work_off_it>job_run_steered test_an_empty_core_1_half_wins_its_share_back>job_run_steered : job_test_spin
-indirect raster.c:job_range_run : cull_slice
+indirect raster.c:job_range_run : cull_slice cull_shared_curves
 indirect raster.c:prepare_curves>job_run_steered : raster.c:curve_setup_slice
 indirect r3d_lit_mesh.c:open_curves : scene.c:take_curve_errors
 indirect scene_animation.c:job_range_run : scene_animation.c:animate_slice scene_animation.c:skin_slice

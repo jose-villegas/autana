@@ -30,13 +30,13 @@ typedef struct {
     r3d_pipeline_vertex_t* cs; /* mesh->vertex_count entries */
     r3d_pipeline_rows_t* rows; /* mesh->cluster_count entries */
 
-    uint16_t* upscale;            /* the upscale maps: destination columns, rows, then row blends */
-    r3d_pipeline_work_t* work[2]; /* one block per row slice */
-    float* depth_near;            /* the census's depth scale, which a draw from its list encodes with: its
+    uint16_t* upscale;                        /* the upscale maps: destination columns, rows, then row blends */
+    r3d_pipeline_work_t* work[2];             /* one block per row slice */
+    float* depth_near;                        /* the census's depth scale, which a draw from its list encodes with: its
                                    * head's first field (raster_census_head_t) */
-    uint16_t* culled;             /* raster_culled_length() entries */
-    uint16_t* visible_curves;     /* one count and index list per mesh carrying curves */
-    void* draw;                   /* raster-owned instance and slice state */
+    uint16_t* culled;                         /* raster_culled_length() entries */
+    r3d_pipeline_curve_row_t* visible_curves; /* one count and index list per mesh carrying curves */
+    void* draw;                               /* raster-owned instance and slice state */
 
     union {
         gfx_target_t picture;
@@ -70,7 +70,8 @@ typedef struct {
 /* Where the kept copies start, past the census list of `lengths`. */
 static inline size_t
 raster_census_copies_at(raster_lengths_t lengths) {
-    return mathi_size_ceil(RASTER_CULLED_AT + (sizeof(uint16_t) * (lengths.culled + lengths.curve_rows)),
+    return mathi_size_ceil(RASTER_CULLED_AT + (sizeof(uint16_t) * lengths.culled)
+                               + (sizeof(r3d_pipeline_curve_row_t) * lengths.curve_rows),
                            _Alignof(r3d_batch_draw_t));
 }
 
@@ -156,7 +157,7 @@ raster_carve(const raster_t* raster) {
     b.depth_near = (float*)p;
     b.culled = (uint16_t*)(p + RASTER_CULLED_AT);
     const raster_lengths_t lengths = raster_lengths(raster);
-    b.visible_curves = (uint16_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
+    b.visible_curves = (r3d_pipeline_curve_row_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
     p += raster_culled_bytes_of(lengths);
     const raster_capacity_t capacity = raster_capacity(raster);
     b.cs = (r3d_pipeline_vertex_t*)p;

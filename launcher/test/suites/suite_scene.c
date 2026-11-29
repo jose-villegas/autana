@@ -4871,6 +4871,93 @@ test_mesh_open_resolves_optional_levels(void) {
     }
 }
 
+static void
+test_scene_curve_state_load_swap_and_checkpoint(void) {
+    enum { KNOTS = 3, RADIUS = 1, EXTENT = 10, ALLOCATION_LIMIT = 16 };
+
+    fixture();
+    const scene_spec_t* spec = spec_named("test_pair");
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, 5);
+    make_scene_entry(test_pack_add(&pack, spec->id, SCENE_ASSET, scene_entry_size(spec)), spec);
+    make_quad_entry(test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES), UINT8_MAX, 0, 0, 1);
+    make_quad_entry(test_pack_add(&pack, "green", R3D_LIT_MESH_ASSET, QUAD_BYTES), 0, UINT8_MAX, 0, 1);
+    const r3d_curve_t row = {
+        .count = KNOTS, .lo = {-EXTENT - RADIUS, -RADIUS, -RADIUS}, .hi = {EXTENT + RADIUS, RADIUS, RADIUS}};
+    const r3d_curve_knot_t knots[KNOTS] = {
+        {.x = -EXTENT, .radius = RADIUS}, {.radius = RADIUS}, {.x = EXTENT, .radius = RADIUS}};
+    for (int i = 0; i < spec->renderer_count; i++) {
+        const char* id = i == 0 ? "red" R3D_CURVE_NAME_SUFFIX : "green" R3D_CURVE_NAME_SUFFIX;
+        uint8_t* entry = test_pack_add(&pack, id, R3D_CURVE_ASSET, R3D_CURVE_HEADER_SIZE + sizeof row + sizeof knots);
+        test_pack_put16(entry + R3D_CURVE_AT_COUNT, 1);
+        test_pack_put16(entry + R3D_CURVE_AT_KNOT_COUNT, KNOTS);
+        test_pack_put16(entry + R3D_CURVE_AT_VERSION, R3D_CURVE_VERSION);
+        memcpy(entry + R3D_CURVE_HEADER_SIZE, &row, sizeof row);
+        memcpy(entry + R3D_CURVE_HEADER_SIZE + sizeof row, knots, sizeof knots);
+    }
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+    bool ready = false;
+    for (int i = 0; i < ALLOCATION_LIMIT; i++) {
+        scene_fail_allocation_after = i;
+        const entity_t root = scene_load_from(&fx.pack, spec->id);
+        scene_fail_allocation_after = -1;
+        if (scene_state(root) == PENDING_READY) {
+            ready = true;
+            scene_release(root);
+            break;
+        }
+        TEST_ASSERT_NULL(columns_or_null(root));
+        scene_failure_t why;
+        TEST_ASSERT_TRUE(fails(root, &why));
+        TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    }
+    TEST_ASSERT_TRUE(ready);
+
+    const entity_t root = load(spec->id);
+    scene_t* scene = columns(root);
+    scene_renderer_t* first = &scene->renderers[0];
+    scene_renderer_t* next = &scene->renderers[1];
+    TEST_ASSERT_NOT_NULL(first->mesh.curve_errors);
+    TEST_ASSERT_EQUAL_UINT16(R3D_CURVE_ERROR_KEEP, first->mesh.curve_errors[0]);
+    TEST_ASSERT_EQUAL_UINT16(0, first->mesh.curve_errors[1]);
+    TEST_ASSERT_EQUAL_UINT(r3d_lod_instance_words(&first->mesh), first->lod_words);
+    TEST_ASSERT_NOT_NULL(first->lod_coarse);
+    TEST_ASSERT_EQUAL_PTR(first->lod_coarse + first->lod_words, next->lod_coarse);
+
+    const entity_t red = entity_find(root, name_hash("red"));
+    const uint32_t guard = UINT32_MAX;
+    next->lod_coarse[0] = guard;
+
+    struct {
+        r3d_curve_t curve;
+        r3d_curve_knot_t knots[BITS32_WORD_BITS];
+    } longer = {.curve = {.count = BITS32_WORD_BITS}};
+
+    uint16_t longer_errors[BITS32_WORD_BITS];
+    r3d_curve_knot_errors(r3d_curve_set_at(&longer.curve, 1), longer_errors);
+    r3d_lit_mesh_t replacement = first->mesh;
+    replacement.curves = &longer.curve;
+    replacement.curve_errors = longer_errors;
+    const size_t words = r3d_lod_instance_words(&replacement);
+    TEST_ASSERT_FALSE(renderer_set_mesh(red, &replacement));
+    TEST_ASSERT_TRUE(renderer_reserve_lod(red, words));
+    memset(first->lod_coarse, UINT8_MAX, words * sizeof(*first->lod_coarse));
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &replacement));
+    for (size_t word = 0; word < words; word++) {
+        TEST_ASSERT_EQUAL_UINT32(0, first->lod_coarse[word]);
+    }
+    TEST_ASSERT_EQUAL_UINT32(guard, next->lod_coarse[0]);
+    bits32_put(first->lod_coarse, BITS32_WORD_BITS, true);
+    checkpoint_t saved = {0};
+    scene_checkpoint_capture(&saved, scene);
+    TEST_ASSERT_FALSE(saved.failed);
+    bits32_put(first->lod_coarse, BITS32_WORD_BITS, false);
+    const bool restored = checkpoint_restore(&saved);
+    checkpoint_clear(&saved);
+    TEST_ASSERT_TRUE(restored);
+    TEST_ASSERT_TRUE(bits32_get(first->lod_coarse, BITS32_WORD_BITS));
+    TEST_ASSERT_EQUAL_UINT32(guard, next->lod_coarse[0]);
+}
+
 /* Each copy's level is kept from frame to frame, so a checkpoint holds it: a
  * restore puts back the bits changed after it. The bits are held as
  * allocated, even after the renderer is given a mesh with fewer levels. */
@@ -9165,6 +9252,7 @@ run_scene_suite(void) {
     RUN_TEST(test_mesh_reader_refuses_levels_out_of_order);
     RUN_TEST(test_mesh_open_resolves_optional_levels);
     RUN_TEST(test_a_checkpoint_holds_each_copys_level);
+    RUN_TEST(test_scene_curve_state_load_swap_and_checkpoint);
     RUN_TEST(test_morph_reader_attaches_a_well_formed_entry);
     RUN_TEST(test_morph_reader_refuses_malformed_entries_and_leaves_no_pointers);
     RUN_TEST(test_morph_reader_exposes_each_vertexs_landing_triangle_and_weights);

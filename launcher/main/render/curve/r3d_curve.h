@@ -6,7 +6,6 @@
 #include "asset/asset_pack.h"
 #include "math/geometry/box3s.h"
 #include "math/linear/vec_convert.h"
-#include "render/r3d_span.h"
 typedef struct r3d_lens r3d_lens_t;
 
 typedef struct {
@@ -24,30 +23,6 @@ typedef struct {
     const r3d_curve_knot_t* knots;
     int curve_count;
 } r3d_curve_set_t;
-
-#define R3D_CURVE_CLIPPED_CORNERS (R3D_SPAN_RIBBON_CORNERS + 4)
-
-typedef struct {
-    r3d_span_ribbon_vertex_t corners[R3D_CURVE_CLIPPED_CORNERS];
-    uint16_t left, right, first_row, end_row;
-    uint16_t color, coverage;
-    uint8_t count;
-    bool quad;
-} r3d_curve_segment_t;
-
-typedef struct {
-    r3d_curve_segment_t* segments;
-    uint16_t* order;
-    int count;
-} r3d_curve_draw_list_t;
-
-float r3d_curve_radius_scale(const r3d_lens_t* lens);
-
-/* Prepares up to capacity source segments of one curve and returns the number with a pixel-centre extent. */
-int r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale,
-                      r3d_curve_segment_t* out, int capacity, const uint32_t* state, bool tint);
-
-void r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target_t* target);
 
 /* Bounds each frame's work and scratch even when many curve boxes are visible. */
 #define R3D_CURVE_SEGMENT_CAP     1024
@@ -80,8 +55,3 @@ r3d_curve_set_at(const r3d_curve_t* curves, int count) {
 
 /* Checks an LCRV entry, header to last knot, and points `out` into it; `out` is empty on failure. */
 asset_status_t r3d_curve_set_from_asset(asset_view_t asset, r3d_curve_set_t* out);
-
-/* The opaque segments of `set`, or with `covered` the faded ones. Draw every set's opaque segments first: a faded
- * segment mixes over what is behind it without hiding it. `set` is passed by value so the draw path's stack holds
- * no copy of it. */
-void r3d_curve_draw(r3d_curve_set_t set, const r3d_lens_t* lens, const r3d_span_target_t* target, bool covered);

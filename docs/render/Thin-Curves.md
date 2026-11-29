@@ -30,8 +30,8 @@ stays in the mesh, and so does the material that
 | Stage | Behaviour |
 |---|---|
 | Switch | A view draws curves only with `render_view_t.curves` on (`camera_set_curves()`); off, the default, skips their draw and their depth fit |
-| Cull | Test each curve box once with its instance's frustum, record visible curves, and use their bounds for the depth fit when enabled |
-| Setup | Split visible curves between the cores to project knots and prepare near-clipped ribbons in frame scratch. Clip at the picture edge when needed. Count segments beyond the [frame cap](../../launcher/main/render/curve/r3d_curve.h) as dropped |
+| Cull | Test each curve box once and use its bounds for depth fit. The cores share the largest curve set when it dominates the frame |
+| Setup | Split visible curves between the cores to project knots and prepare ribbons in draw-time scratch. Clipped polygons use overflow corners. The [frame cap](../../launcher/main/render/curve/r3d_curve.h) bounds setup |
 | Draw | After the mesh, each band fills its intersecting ribbons, opaque first. Ribbon row ranges help balance the bands. Interior quads walk rows with two edge steppers and write one span per row |
 | Width | Draw at least one picture pixel; an end-on segment draws one square, as wide as its wider end |
 | Coverage | Subpixel ribbons fade by true width / drawn width, depth-tested, mixing over what is behind; they write depth only over empty depth, mixed with the clear colour, so upscaling shows them. Solid ribbons write depth |

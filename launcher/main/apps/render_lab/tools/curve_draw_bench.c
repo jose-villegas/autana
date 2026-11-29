@@ -3,28 +3,22 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "math/scalar/units.h"
-#include "render/curve/r3d_curve.h"
+#include "render/curve/r3d_curve_draw.h"
+#include "render/path/r3d_path.h"
 #include "render/raster.h"
 #include "render_host.h"
 
-#ifdef R3D_CURVE_BENCH_COUNTS
-#include "curve_draw_bench_counts.h"
-curve_bench_counts_t* curve_bench_counts;
-curve_bench_counts_t* curve_bench_scopes;
-
+#if R3D_PATHS
 static void
-report_counts(curve_bench_counts_t scopes[CURVE_BENCH_SCOPES]) {
-    static const char* const label[] = {"top", "bottom", "frame"};
-    for (int s = 0; s < CURVE_BENCH_SCOPES; s++) {
-        const curve_bench_counts_t* c = &scopes[s];
-        printf("counts/frame %s boxes=%" PRIu64 " setup=%" PRIu64 " clips=%" PRIu64 " ribbons=%" PRIu64 " rows=%" PRIu64
-               " columns=%" PRIu64 " projection_divisions=%" PRIu64 " filled=%" PRIu64 " mixed=%" PRIu64
-               " dropped=%" PRIu64 "\n",
-               label[s], c->boxes, c->segments_setup, c->screen_clips, c->ribbons, c->rows, c->columns,
-               c->projection_divisions, c->pixels_filled, c->pixels_mixed, c->segments_dropped);
+report_counts(void) {
+    for (const r3d_path_t* path = r3d_path_first(); path != NULL; path = path->next) {
+        if (strncmp(path->name, "curve.", sizeof("curve.") - 1) == 0) {
+            printf("counts/frame %s=%" PRIu64 "\n", path->name, path->hits);
+        }
     }
 }
 #endif
@@ -44,14 +38,16 @@ raster_stats_t __real_raster_draw(const raster_t* raster, const render_view_t* v
 
 static uint64_t setup_ticks;
 static unsigned setup_calls;
+static uint64_t ribbon_ticks;
+static unsigned ribbon_calls;
 #endif
 
-int __real_r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale,
-                             r3d_curve_segment_t* out, int capacity, const uint32_t* state, bool tint);
+int __real_r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_curve_prepare_t* setup, r3d_curve_segment_t* out,
+                             int capacity);
 
 #if defined(__x86_64__)
 static inline uint64_t
-setup_clock(void) {
+bench_clock(void) {
     _mm_lfence();
     const uint64_t ticks = __rdtsc();
     _mm_lfence();
@@ -60,17 +56,38 @@ setup_clock(void) {
 #endif
 
 int
-__wrap_r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale,
-                         r3d_curve_segment_t* out, int capacity, const uint32_t* state, bool tint) {
+__wrap_r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_curve_prepare_t* setup, r3d_curve_segment_t* out,
+                         int capacity) {
 #if defined(__x86_64__)
-    const uint64_t start = setup_clock();
+    const uint64_t start = bench_clock();
 #endif
-    const int count = __real_r3d_curve_prepare(set, index, lens, radius_scale, out, capacity, state, tint);
+    const int count = __real_r3d_curve_prepare(set, index, setup, out, capacity);
 #if defined(__x86_64__)
-    setup_ticks += setup_clock() - start;
+    setup_ticks += bench_clock() - start;
     setup_calls++;
 #endif
     return count;
+}
+
+bool __real_r3d_span_ribbon(const r3d_span_target_t* target,
+                            const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS], recti_t box,
+                            uint16_t color, unsigned coverage);
+
+bool
+__wrap_r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
+                       recti_t box, uint16_t color, unsigned coverage) {
+#if defined(__x86_64__)
+    const uint64_t start = bench_clock();
+#endif
+    const bool drawn = __real_r3d_span_ribbon(target, corners, box, color, coverage);
+#if defined(__x86_64__)
+    const uint64_t elapsed = bench_clock() - start;
+    if (drawn) {
+        ribbon_ticks += elapsed;
+        ribbon_calls++;
+    }
+#endif
+    return drawn;
 }
 
 static bool
@@ -86,21 +103,23 @@ __wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
         return __real_raster_draw(raster, view);
     }
     captured = true;
-#ifdef R3D_CURVE_BENCH_COUNTS
-    curve_bench_counts_t scopes[CURVE_BENCH_SCOPES] = {0};
-    curve_bench_scopes = scopes;
-    (void)__real_raster_draw(raster, view);
-    curve_bench_scopes = NULL;
-    report_counts(scopes);
+    raster_t replay = *raster;
+    replay.split = NULL;
+#if R3D_PATHS
+    r3d_path_forget();
+    (void)__real_raster_draw(&replay, view);
+    report_counts();
 #endif
 #if defined(__x86_64__)
     setup_ticks = 0;
     setup_calls = 0;
+    ribbon_ticks = 0;
+    ribbon_calls = 0;
 #endif
     const clock_t start = clock();
     raster_stats_t stats;
     for (int i = 0; i < frames; i++) {
-        stats = __real_raster_draw(raster, view);
+        stats = __real_raster_draw(&replay, view);
     }
     printf("draw %dx%d frames=%d cpu_us/frame=%.3f\n", raster->width, raster->height, frames,
            (double)(clock() - start) * MATH_US_PER_S / CLOCKS_PER_SEC / frames);
@@ -108,6 +127,8 @@ __wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
 #if defined(__x86_64__)
     printf("prepare tsc_ticks/frame=%.3f calls/frame=%.3f\n", (double)setup_ticks / frames,
            (double)setup_calls / frames);
+    printf("ribbon tsc_ticks/frame=%.3f calls/frame=%.3f\n", (double)ribbon_ticks / frames,
+           (double)ribbon_calls / frames);
 #endif
 
     const char* path = getenv(BENCH_CAPTURE_VAR);
@@ -120,10 +141,10 @@ __wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
                 fprintf(output, "%d %d\n", raster->width, raster->height) > 0 && capture_pixels(output, raster);
             render_view_t background = *view;
             background.curves = false;
-            (void)__real_raster_draw(raster, &background);
+            (void)__real_raster_draw(&replay, &background);
             capture_ok = capture_pixels(output, raster) && capture_ok;
             capture_ok = fclose(output) == 0 && capture_ok;
-            stats = __real_raster_draw(raster, view);
+            stats = __real_raster_draw(&replay, view);
         }
     }
     return stats;

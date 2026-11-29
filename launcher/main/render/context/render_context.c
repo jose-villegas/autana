@@ -133,6 +133,7 @@ render_context_drop_scratch(render_context_t* c) {
     if (c->take == NULL) {
         memory_free(c->scratch);
     }
+    raster_curve_storage_free(&c->curve_storage);
     c->scratch = NULL;
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
@@ -404,7 +405,7 @@ draw_second_view(render_context_t* c) {
         c->raster.split = NULL;
         c->raster.picks_levels = false;
         if (listed) {
-            raster_draw_culled(&c->raster, second);
+            (void)raster_draw_culled(&c->raster, second);
         } else {
             const bool cull = c->drawn_settings.cull;
             c->drawn_settings.cull = false;
@@ -508,7 +509,7 @@ census_changed(render_context_t* c, const render_view_t* view) {
         r->pick_round++; /* the census took this frame's share */
         return false;
     }
-    raster_draw_culled(r, view);
+    c->frame.stats.segments_dropped = raster_draw_culled(r, view);
     return true;
 }
 
@@ -556,6 +557,7 @@ aim_raster(render_context_t* c, const r3d_instance_t* instances, int count, cons
     const int step = current_step(c);
     raster_t* r = &c->raster;
     r->split = &c->split;
+    r->curve_storage = &c->curve_storage;
     r->steer = &c->steer;
     r->picks_levels = true;
     c->drawn_settings = render_settings_tuned(&c->settings);
@@ -615,7 +617,7 @@ draw_timed(render_context_t* c, const render_view_t* view) {
         r->height = raster_present_size(c->ladder.steps[chosen], r->present).height;
         c->frame.width = r->width;
         c->frame.height = r->height;
-        raster_draw_culled(r, view);
+        c->frame.stats.segments_dropped = raster_draw_culled(r, view);
     } else {
         c->frame.stats = raster_draw(r, view);
     }
@@ -1010,6 +1012,7 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     CHECKPOINT_FIELD_SET(block, render_context_t, scratch, context->scratch);
     CHECKPOINT_FIELD_SET(block, render_context_t, scratch_bytes, context->scratch_bytes);
     CHECKPOINT_FIELD_SET(block, render_context_t, raster.scratch, context->scratch);
+    CHECKPOINT_FIELD_SET(block, render_context_t, curve_storage, context->curve_storage);
     return true;
 }
 #endif

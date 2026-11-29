@@ -55,18 +55,45 @@ renderer_mesh(entity_t entity) {
     return &scene->renderers[i].mesh;
 }
 
-static bool
-renderer_reserve_lod(scene_renderer_t* r, size_t words) {
-    if (words > r->lod_words && words > r->extra_lod_words) {
-        uint32_t* grown = scene_allocate(words * sizeof(*grown), MEMORY_APP);
-        if (grown == NULL) {
-            return false;
-        }
-        memory_free(r->extra_lod);
-        r->extra_lod = grown;
-        r->extra_lod_words = words;
-        r->lod_coarse = grown;
+bool
+renderer_reserve_lod(entity_t entity, size_t words) {
+    scene_t* scene;
+    const int index = renderer_of(entity, &scene);
+    if (index < 0 || scene->renderers[index].batch != NULL || words > UINT32_MAX) {
+        return false;
     }
+    scene_renderer_t* slot = &scene->renderers[index];
+    if (words <= slot->lod_words) {
+        return true;
+    }
+    const size_t more = words - slot->lod_words;
+    if (more > SIZE_MAX / sizeof(*scene->lod_bits) - scene->lod_bit_words) {
+        return false;
+    }
+    const size_t total = scene->lod_bit_words + more;
+    uint32_t* storage = scene_allocate(total * sizeof(*storage), MEMORY_INTERNAL);
+    if (storage == NULL) {
+        return false;
+    }
+    uint32_t* next = storage;
+    for (int i = 0; i < scene->renderer_count; i++) {
+        scene_renderer_t* r = &scene->renderers[i];
+        if (r->lod_words != 0) {
+            memcpy(next, r->lod_coarse, r->lod_words * sizeof(*next));
+        }
+        if (i == index) {
+            memset(next + r->lod_words, 0, more * sizeof(*next));
+            r->lod_words = (uint32_t)words;
+        }
+        r->lod_coarse = r->lod_words != 0 ? next : NULL;
+        if (r->batch != NULL) {
+            r->batch->lod_coarse = r->lod_coarse;
+        }
+        next += r->lod_words;
+    }
+    memory_free(scene->lod_bits);
+    scene->lod_bits = storage;
+    scene->lod_bit_words = total;
     return true;
 }
 
@@ -92,7 +119,7 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
         return false;
     }
     const size_t words = r3d_lod_instance_words(mesh);
-    if (!renderer_reserve_lod(r, words)) {
+    if (words > r->lod_words) {
         return false;
     }
     r->mesh = *mesh;

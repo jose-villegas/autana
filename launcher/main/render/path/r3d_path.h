@@ -7,17 +7,23 @@
  * and steer nothing. A path counts in its own unit (a triangle, a span or a
  * row stretch, as its site says), so counts compare within a path, not across.
  *
- * On the board (ESP_PLATFORM) both macros are nothing, so no device build
- * holds a counter or the list; check_release_symbols.sh fails a release
- * image that does.
+ * Device builds omit the counters and registry. A host timing build can
+ * set R3D_PATHS to zero to omit instrumentation too.
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
-#ifndef ESP_PLATFORM
-
+#ifndef R3D_PATHS
+#ifdef ESP_PLATFORM
+#define R3D_PATHS 0
+#else
 #define R3D_PATHS 1
+#endif
+#endif
+
+#if R3D_PATHS
 
 typedef struct r3d_path {
     const char* name;
@@ -38,18 +44,35 @@ const r3d_path_t* r3d_path_first(void);
 /* Zeroes every path's hits. */
 void r3d_path_forget(void);
 
+/* Sum the hits of all registered copies of a name. */
+uint64_t r3d_path_hits(const char* name);
+
+/* Marks the shared span code called by the curve pass. */
+extern _Thread_local bool r3d_path_in_curves;
+#define R3D_PATH_CURVES(active_) (r3d_path_in_curves = (active_))
+#define R3D_PATH_ADD_IN_CURVES(id_, amount_)                                                                           \
+    do {                                                                                                               \
+        if (r3d_path_in_curves) {                                                                                      \
+            R3D_PATH_ADD(id_, amount_);                                                                                \
+        }                                                                                                              \
+    } while (0)
+
 #define R3D_PATH(id_, name_)                                                                                           \
     static r3d_path_t r3d_path_##id_ = {name_, __FILE_NAME__, 0, NULL};                                                \
     __attribute__((constructor)) static void r3d_path_##id_##_register(void) { r3d_path_register(&r3d_path_##id_); }   \
     _Static_assert(1, name_)
 
 /* Relaxed: a draw split across worker threads counts every hit. */
-#define R3D_PATH_HIT(id_) ((void)__atomic_fetch_add(&r3d_path_##id_.hits, 1, __ATOMIC_RELAXED))
+#define R3D_PATH_ADD(id_, amount_)                                                                                     \
+    ((void)__atomic_fetch_add(&r3d_path_##id_.hits, (uint64_t)(amount_), __ATOMIC_RELAXED))
 
 #else
 
-#define R3D_PATHS            0
-#define R3D_PATH(id_, name_) _Static_assert(1, name_)
-#define R3D_PATH_HIT(id_)    ((void)0)
+#define R3D_PATH(id_, name_)                 _Static_assert(1, name_)
+#define R3D_PATH_ADD(id_, amount_)           ((void)0)
+#define R3D_PATH_CURVES(active_)             ((void)0)
+#define R3D_PATH_ADD_IN_CURVES(id_, amount_) ((void)0)
 
 #endif
+
+#define R3D_PATH_HIT(id_) R3D_PATH_ADD(id_, 1)

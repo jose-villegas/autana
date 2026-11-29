@@ -1126,9 +1126,12 @@ test_curve_presets_build_their_target_workloads(void) {
         const stress_params_t* p = curve_preset_named(expected[i].key);
         TEST_ASSERT_NOT_NULL_MESSAGE(p, expected[i].key);
         TEST_ASSERT_TRUE(stress_draws_curves(p));
-        TEST_ASSERT_TRUE(p->copies == expected[i].copies && p->coverage_percent == expected[i].coverage);
-        TEST_ASSERT_TRUE(p->layout == expected[i].layout && p->shape == STRESS_SHAPE_PLANE);
-        TEST_ASSERT_TRUE(p->hold_camera && stress_pose_ms(p, 1000, 0) == 0);
+        TEST_ASSERT_TRUE(p->copies == expected[i].copies);
+        TEST_ASSERT_TRUE(p->coverage_percent == expected[i].coverage);
+        TEST_ASSERT_TRUE(p->layout == expected[i].layout);
+        TEST_ASSERT_TRUE(p->shape == STRESS_SHAPE_PLANE);
+        TEST_ASSERT_TRUE(p->hold_camera);
+        TEST_ASSERT_TRUE(stress_pose_ms(p, 1000, 0) == 0);
 
         const transformf_t place = stress_copy_place(p, 0, framing);
         check_curve_carriers(p, place);
@@ -1139,8 +1142,10 @@ test_curve_presets_build_their_target_workloads(void) {
         TEST_ASSERT_TRUE(set.curve_count == expected[i].curves);
         check_curve_knots(p, set, place, &expected[i]);
         if (expected[i].area_share > 0.0F) {
-            TEST_ASSERT_TRUE(place.scale.x == cable_place.scale.x && place.position.z < cable_place.position.z);
-            TEST_ASSERT_TRUE(stress_curve_bytes(p) == cable_bytes && memcmp(cable_block, block, cable_bytes) == 0);
+            TEST_ASSERT_TRUE(place.scale.x == cable_place.scale.x);
+            TEST_ASSERT_TRUE(place.position.z < cable_place.position.z);
+            TEST_ASSERT_TRUE(stress_curve_bytes(p) == cable_bytes);
+            TEST_ASSERT_TRUE(memcmp(cable_block, block, cable_bytes) == 0);
             const float ratio = stress_cut_px(p, DEFAULT_SHORT_PX) / stress_cut_px(cables, DEFAULT_SHORT_PX);
             TEST_ASSERT_TRUE(fabsf((ratio * ratio) - expected[i].area_share) < CURVE_AREA_TOLERANCE);
         }

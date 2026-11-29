@@ -8,6 +8,7 @@
 #include <string.h>
 
 static r3d_path_t* first;
+_Thread_local bool r3d_path_in_curves;
 
 void
 r3d_path_register(r3d_path_t* path) {
@@ -33,6 +34,21 @@ r3d_path_forget(void) {
     for (r3d_path_t* path = first; path != NULL; path = path->next) {
         path->hits = 0;
     }
+}
+
+uint64_t
+r3d_path_hits(const char* name) {
+    uint64_t hits = 0;
+    for (const r3d_path_t* path = first; path != NULL; path = path->next) {
+        const int order = strcmp(path->name, name);
+        if (order > 0) {
+            break;
+        }
+        if (order == 0) {
+            hits += __atomic_load_n(&path->hits, __ATOMIC_RELAXED);
+        }
+    }
+    return hits;
 }
 
 #else

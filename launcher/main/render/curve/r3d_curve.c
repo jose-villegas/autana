@@ -1,12 +1,24 @@
+#include "render/curve/r3d_curve_draw.h"
 #include "render/curve/r3d_curve_lod.h"
 
 #include <limits.h>
 #include <math.h>
+#include <string.h>
+#include "core/memory.h"
 #include "image/pixel/rgb565.h"
 #include "math/scalar/mathf.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/r3d_span_internal.h"
+
+R3D_PATH(curve_projection_divisions, "curve.projection_divisions");
+R3D_PATH(curve_screen_clips, "curve.screen_clips");
+R3D_PATH(curve_segments_setup, "curve.segments_setup");
+R3D_PATH(curve_ribbons, "curve.ribbons");
+R3D_PATH(curve_triangles, "curve.triangles");
+R3D_PATH(curve_segments_coalesced, "curve.segments_coalesced");
+R3D_PATH(curve_segments_rejected, "curve.segments_rejected");
 
 #define QUAD_CORNERS     R3D_SPAN_RIBBON_CORNERS
 #define TRIANGLE_CORNERS 3
@@ -36,7 +48,7 @@ typedef struct {
 static void
 project_knot(knot_t* knot, const r3d_lens_t* lens) {
     if (knot->point.z >= lens->project.near_z) {
-        CURVE_BENCH_COUNT(projection_divisions, 1);
+        R3D_PATH_ADD(curve_projection_divisions, 1);
         knot->inverse_z = mathf_recip(knot->point.z);
         knot->x = lens->project.cx + (knot->point.x * knot->inverse_z);
         knot->y = lens->project.cy + (knot->point.y * knot->inverse_z);
@@ -44,10 +56,10 @@ project_knot(knot_t* knot, const r3d_lens_t* lens) {
 }
 
 static knot_t
-knot_at(const r3d_curve_knot_t* knot, const r3d_lens_t* lens, const uint16_t* tint) {
+knot_at(const r3d_curve_knot_t* knot, const r3d_lens_t* lens) {
     knot_t result = {.point = mat4f_apply(&lens->m, (vec3f_t){knot->x, knot->y, knot->z}),
                      .radius = (float)knot->radius,
-                     .color = tint == NULL ? knot->color : *tint};
+                     .color = knot->color};
     project_knot(&result, lens);
     return result;
 }
@@ -139,7 +151,7 @@ clip_near(knot_t* a, knot_t* b, const r3d_lens_t* lens) {
 }
 
 static bool
-snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out) {
+snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out, r3d_span_ribbon_vertex_t* extra) {
     int lo_x = INT_MAX;
     int lo_y = INT_MAX;
     int hi_x = 0;
@@ -148,7 +160,8 @@ snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out) {
         const corner_t c = corners[i];
         const int16_t x = (int16_t)r3d_span_snap(c.x);
         const int16_t y = (int16_t)r3d_span_snap(c.y);
-        out->corners[i] = (r3d_span_ribbon_vertex_t){x, y, c.z};
+        r3d_span_ribbon_vertex_t* vertex = i < QUAD_CORNERS ? &out->corners[i] : &extra[i - QUAD_CORNERS];
+        *vertex = (r3d_span_ribbon_vertex_t){x, y, c.z};
         lo_x = mathi_min(lo_x, x);
         lo_y = mathi_min(lo_y, y);
         hi_x = mathi_max(hi_x, x);
@@ -163,18 +176,58 @@ snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out) {
     out->first_row = (uint16_t)box.y;
     out->end_row = (uint16_t)recti_bottom(box);
     out->count = (uint8_t)count;
+    out->extra = NULL;
     return true;
 }
 
+static r3d_span_ribbon_vertex_t*
+take_clip_corners(r3d_curve_clip_t* clip, size_t count) {
+    if (clip == NULL) {
+        return memory_alloc(count * sizeof(r3d_span_ribbon_vertex_t), MEMORY_PSRAM);
+    }
+    if (clip->page == NULL || clip->used + count > R3D_CURVE_CLIP_PAGE_CORNERS) {
+        if (*clip->next == NULL) {
+            r3d_curve_clip_page_t* page = memory_alloc(sizeof(*page), MEMORY_PSRAM);
+            if (page == NULL) {
+                return NULL;
+            }
+            page->next = NULL;
+            *clip->next = page;
+        }
+        clip->page = *clip->next;
+        clip->next = &clip->page->next;
+        clip->used = 0;
+    }
+    r3d_span_ribbon_vertex_t* corners = clip->page->corners + clip->used;
+    clip->used += count;
+    return corners;
+}
+
 static __attribute__((noinline)) bool
-snap_clipped_ribbon(const corner_t corners[QUAD_CORNERS], const r3d_lens_t* lens, r3d_curve_segment_t* out) {
+snap_clipped_ribbon(const corner_t corners[QUAD_CORNERS], const r3d_lens_t* lens, r3d_curve_segment_t* out,
+                    const r3d_curve_prepare_t* setup) {
     corner_t clipped[CLIPPED_CORNERS];
     for (int i = 0; i < QUAD_CORNERS; i++) {
         clipped[i] = corners[i];
     }
-    CURVE_BENCH_COUNT(screen_clips, 1);
+    R3D_PATH_ADD(curve_screen_clips, 1);
     const int count = clip_ribbon(clipped, lens);
-    return count >= TRIANGLE_CORNERS && snap_ribbon(clipped, count, out);
+    r3d_span_ribbon_vertex_t extra[SCREEN_PLANES];
+    if (count < TRIANGLE_CORNERS || !snap_ribbon(clipped, count, out, extra)) {
+        return false;
+    }
+    if (count > QUAD_CORNERS) {
+        const size_t extra_count = (size_t)(count - QUAD_CORNERS);
+        out->extra = take_clip_corners(setup->clip, extra_count);
+        if (out->extra == NULL) {
+            if (setup->dropped != NULL) {
+                (*setup->dropped)++;
+            }
+            return false;
+        }
+        memcpy(out->extra, extra, extra_count * sizeof(*extra));
+    }
+    return true;
 }
 
 static void
@@ -214,9 +267,11 @@ projected_length_squared(const knot_t* a, const knot_t* b) {
 }
 
 static __attribute__((noinline)) bool
-segment(const knot_t* from, const knot_t* to, float length_squared, float radius_scale, const r3d_lens_t* lens,
+segment(const knot_t* from, const knot_t* to, float length_squared, const r3d_curve_prepare_t* setup,
         r3d_curve_segment_t* out) {
-    CURVE_BENCH_COUNT(segments_setup, 1);
+    const r3d_lens_t* lens = setup->lens;
+    const float radius_scale = setup->radius_scale;
+    R3D_PATH_ADD(curve_segments_setup, 1);
     knot_t a = *from;
     knot_t b = *to;
     if (!clip_near(&a, &b, lens)) {
@@ -234,7 +289,7 @@ segment(const knot_t* from, const knot_t* to, float length_squared, float radius
     corner_t corners[QUAD_CORNERS];
     ribbon_corners(&a, &b, length_squared, ah, bh, az, bz, corners);
     out->quad = ribbon_inside(corners, lens);
-    if (!(out->quad ? snap_ribbon(corners, QUAD_CORNERS, out) : snap_clipped_ribbon(corners, lens, out))) {
+    if (!(out->quad ? snap_ribbon(corners, QUAD_CORNERS, out, NULL) : snap_clipped_ribbon(corners, lens, out, setup))) {
         return false;
     }
     out->color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
@@ -257,7 +312,7 @@ r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target
     if (segment->end_row <= target->rows.first_row || segment->first_row >= gfx_target_end_row(&target->rows)) {
         return;
     }
-    CURVE_BENCH_COUNT(ribbons, 1);
+    R3D_PATH_ADD(curve_ribbons, 1);
     const recti_t box = recti_from_edges(segment->left, segment->first_row, segment->right, segment->end_row);
     if (segment->quad && r3d_span_ribbon(target, segment->corners, box, segment->color, segment->coverage)) {
         return;
@@ -265,14 +320,40 @@ r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target
     const r3d_span_vertex_t first = span_vertex(segment->corners[0]);
     r3d_span_vertex_t previous = span_vertex(segment->corners[1]);
     for (int i = 2; i < segment->count; i++) {
-        CURVE_BENCH_COUNT(triangles, 1);
-        const r3d_span_vertex_t next = span_vertex(segment->corners[i]);
+        R3D_PATH_ADD(curve_triangles, 1);
+        const r3d_span_ribbon_vertex_t vertex =
+            i < QUAD_CORNERS ? segment->corners[i] : segment->extra[i - QUAD_CORNERS];
+        const r3d_span_vertex_t next = span_vertex(vertex);
         if (segment->coverage <= R3D_SPAN_COVERAGE_FULL) {
             r3d_span_triangle_cover(target, &first, &previous, &next, segment->color, segment->coverage);
         } else {
             r3d_span_triangle_solid(target, &first, &previous, &next, segment->color);
         }
         previous = next;
+    }
+}
+
+void
+r3d_curve_order(r3d_curve_draw_list_t* list, const int starts[2], const int counts[2]) {
+    int count = 0;
+    for (int covered = 0; covered < 2; covered++) {
+        for (int half = 0; half < 2; half++) {
+            const int first = starts[half];
+            const int end = first + counts[half];
+            for (int i = first; i < end; i++) {
+                if ((list->segments[i].coverage <= R3D_SPAN_COVERAGE_FULL) == covered) {
+                    list->order[count++] = (uint16_t)i;
+                }
+            }
+        }
+    }
+    list->count = count;
+}
+
+void
+r3d_curve_draw_list(const r3d_curve_draw_list_t* list, const r3d_span_target_t* target) {
+    for (int i = 0; i < list->count; i++) {
+        r3d_curve_draw_segment(&list->segments[list->order[i]], target);
     }
 }
 
@@ -283,9 +364,6 @@ r3d_curve_radius_scale(const r3d_lens_t* lens) {
     return fmaxf(sqrtf((x[0] * x[0]) + (x[1] * x[1]) + (x[2] * x[2])),
                  sqrtf((y[0] * y[0]) + (y[1] * y[1]) + (y[2] * y[2])));
 }
-
-#define CURVE_LOD_REDUCED RGB565BE(0xFF4800)
-#define CURVE_LOD_FULL    RGB565BE(0x00FFFF)
 
 static bool
 skip_knot(r3d_curve_set_t set, const uint32_t* state, int k, int end) {
@@ -302,68 +380,45 @@ coalesce_segment(float length_squared, int k, int end, int capacity) {
     return k + 1 < end && capacity > 0 && length_squared >= 0.0F && length_squared < CURVE_SKIP_SQUARED;
 }
 
-static int
-emit_segment(r3d_curve_segment_t* segment, const r3d_span_target_t* target, bool covered) {
-    if (target == NULL) {
-        return 1;
-    }
-    if ((segment->coverage <= R3D_SPAN_COVERAGE_FULL) == covered) {
-        r3d_curve_draw_segment(segment, target);
-    }
-    return 0;
-}
-
-/* Specialize the immediate draw away when the frame prepares its list. */
-static inline __attribute__((always_inline)) int
-prepare_curve(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale, r3d_curve_segment_t* out,
-              int capacity, const uint32_t* state, const r3d_span_target_t* immediate, bool covered, bool tint,
-              r3d_curve_segment_t* local) {
+int
+r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_curve_prepare_t* setup, r3d_curve_segment_t* out,
+                  int capacity) {
+    const r3d_lens_t* lens = setup->lens;
+    const uint32_t* state = setup->state;
     const r3d_curve_t* curve = &set.curves[index];
     if (curve->count < 2) {
         return 0;
     }
     int count = 0;
     const int end = curve->first + curve->count;
-    const uint16_t color =
-        tint ? rgb565be_mix(CURVE_LOD_REDUCED, CURVE_LOD_FULL,
-                            (uint8_t)(r3d_curve_kept_knots(set, index, state) * RGB565_MIX_FULL / curve->count))
-             : 0;
-    const uint16_t* forced_color = tint ? &color : NULL;
-    knot_t a = knot_at(&set.knots[curve->first], lens, forced_color);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    const uint16_t color = setup->tint ? rgb565be_mix(R3D_CURVE_LOD_REDUCED, R3D_CURVE_LOD_FULL,
+                                                      (uint8_t)(setup->kept_knots * RGB565_MIX_FULL / curve->count))
+                                       : 0;
+#endif
+    knot_t a = knot_at(&set.knots[curve->first], lens);
     for (int k = curve->first + 1; k < end && capacity > 0; k++) {
         if (skip_knot(set, state, k, end)) {
             continue;
         }
         capacity--;
-        knot_t b = knot_at(&set.knots[k], lens, forced_color);
+        knot_t b = knot_at(&set.knots[k], lens);
         const float length_squared = segment_length_squared(&a, &b);
         if (coalesce_segment(length_squared, k, end, capacity)) {
-            CURVE_BENCH_COUNT(segments_coalesced, 1);
+            R3D_PATH_ADD(curve_segments_coalesced, 1);
             continue;
         }
-        r3d_curve_segment_t* next = local != NULL ? local : &out[count];
-        if (segment(&a, &b, length_squared, radius_scale, lens, next)) {
-            count += emit_segment(next, immediate, covered);
+        if (segment(&a, &b, length_squared, setup, &out[count])) {
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+            if (setup->tint) {
+                out[count].color = color;
+            }
+#endif
+            count++;
         } else {
-            CURVE_BENCH_COUNT(segments_rejected, 1);
+            R3D_PATH_ADD(curve_segments_rejected, 1);
         }
         a = b;
     }
     return count;
-}
-
-int
-r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_lens_t* lens, float radius_scale, r3d_curve_segment_t* out,
-                  int capacity, const uint32_t* state, bool tint) {
-    return prepare_curve(set, index, lens, radius_scale, out, capacity, state, NULL, false, tint, NULL);
-}
-
-void
-r3d_curve_draw(r3d_curve_set_t set, const r3d_lens_t* lens, const r3d_span_target_t* target, bool covered) {
-    const float radius_scale = r3d_curve_radius_scale(lens);
-    r3d_curve_segment_t local;
-    for (int i = 0; i < set.curve_count; i++) {
-        (void)prepare_curve(set, i, lens, radius_scale, NULL, set.curves[i].count - 1, NULL, target, covered, false,
-                            &local);
-    }
 }
