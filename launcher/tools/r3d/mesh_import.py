@@ -448,14 +448,19 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = len(tris)
     from r3d.objects.instances import Instance
 
-    for _, card_shape, _ in accepted_cards:
+    for material, card_shape, _ in accepted_cards:
         p, albedo = card_shape['positions'], card_shape['albedo']
-        # A card keeps one texture on both sides; only its light differs, front and back each lit on its own side.
-        if job.bake:
+        if not job.bake:
+            colours = np.tile(encode_srgb8(albedo), 2)
+        elif src.names[material] in double_names:
+            # Double-sided cards represent leaves facing every way, so both faces take the brighter side.
+            radiance = light(p, card_shape['normals'], np.ones(len(p), bool), intersector, scene.lights,
+                             job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
+                             bounce_intensity=scene.indirect.intensity)
+            colours = np.tile(to_srgb8(albedo * radiance, scene.tonemap_white), 2)
+        else:
             colours = sided_light(p, card_shape['normals'], np.ones(len(p), bool), albedo, albedo, intersector,
                                   scene, job, bounce=bounce)
-        else:
-            colours = np.tile(encode_srgb8(albedo), 2)
         instance = Instance(card_shape['owner'], np.eye(3), np.zeros(3), False, 0.0)
         card_shape['copies'] = [(instance, (p, colours, card_shape['tris'], card_shape['labels']))]
         shapes = [] if shapes is None else shapes
