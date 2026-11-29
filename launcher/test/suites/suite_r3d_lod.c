@@ -2027,9 +2027,12 @@ test_a_blending_instance_draws_the_same_pixels_with_its_plain_clusters_split_off
         TEST_ASSERT_EQUAL(morph_targets == 0, morph.dither);
         static const uint16_t ORDER[DRAWN_CLUSTERS] = {0, DRAWN_PLAIN, 1};
 
-        r3d_span_target_t target = r3d_span_target(d->color[0], d->depth[0], W, 0, H);
+        /* The target is held off the stack: the device's test stack is small. */
+        r3d_span_target_t* target = malloc(sizeof *target);
+        TEST_ASSERT_NOT_NULL(target);
+        *target = r3d_span_target(d->color[0], d->depth[0], W, 0, H);
         r3d_pipeline_transform_morphed(mesh, &lens, &morph, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, false);
-        r3d_pipeline_draw_blended(mesh, &lens, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, &target, pipeline_work(),
+        r3d_pipeline_draw_blended(mesh, &lens, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, target, pipeline_work(),
                                   morph.dither);
 
         uint16_t list[DRAWN_CLUSTERS];
@@ -2037,13 +2040,14 @@ test_a_blending_instance_draws_the_same_pixels_with_its_plain_clusters_split_off
         const int plain = r3d_lod_morph_partition(&morph, mesh, list, DRAWN_CLUSTERS);
         TEST_ASSERT_EQUAL_INT(1, plain);
         TEST_ASSERT_EQUAL_UINT16(DRAWN_PLAIN, list[0]);
-        target = r3d_span_target(d->color[1], d->depth[1], W, 0, H);
+        *target = r3d_span_target(d->color[1], d->depth[1], W, 0, H);
         r3d_pipeline_transform(mesh, &lens, list, plain, d->cs, d->rows, false);
         r3d_pipeline_transform_morphed(mesh, &lens, &morph, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows,
                                        false);
-        r3d_pipeline_draw(mesh, &lens, list, plain, d->cs, d->rows, &target, pipeline_work());
-        r3d_pipeline_draw_blended(mesh, &lens, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows, &target,
+        r3d_pipeline_draw(mesh, &lens, list, plain, d->cs, d->rows, target, pipeline_work());
+        r3d_pipeline_draw_blended(mesh, &lens, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows, target,
                                   pipeline_work(), morph.dither);
+        free(target);
 
         int covered = 0;
         for (int i = 0; i < W * H; i++) {
