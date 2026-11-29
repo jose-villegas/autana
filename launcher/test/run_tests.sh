@@ -301,6 +301,7 @@ if [ -n "${HOST_TESTS_HOLD:-}" ]; then
     HELD_DIR=$(CDPATH= cd -- "$HOST_TESTS_HOLD" 2>/dev/null && pwd) || HELD_DIR=""
 fi
 if [ "$HELD_DIR" != "$BUILD_DIR" ]; then
+    "$PYTHON" "$TEST_DIR/check_suite_guards.py"
     exec "$PYTHON" "$TEST_DIR/../tools/build/build_lock.py" "$BUILD_DIR" \
         env HOST_TESTS_HOLD="$BUILD_DIR" sh "$0" "$@"
 fi

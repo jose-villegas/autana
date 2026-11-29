@@ -86,7 +86,7 @@ void
 suites_each(suite_each_fn each, void* context) {
     for (size_t i = 0; i < suites_count(); i++) {
         const suite_entry_t* suite = suites_at(i);
-        each(suite->name, suite->on_request, context);
+        each(suite, context);
     }
 }
 
@@ -94,37 +94,46 @@ void
 suites_run_all(void) {
     for (size_t i = 0; i < suites_count(); i++) {
         const suite_entry_t* suite = suites_at(i);
-        if (!suite->on_request && !suite_waits(suite->name)) {
+        if (suite->skipped) {
+            suite_print_skip(suite);
+        } else if (!suite->on_request && !suite_waits(suite->name)) {
             current = suite->name;
             suite->fn();
+#ifdef DEVICE_BUILD
+            printf("SUITE_DONE name=%s\n", suite->name);
+#endif
             current = NULL;
         }
     }
 }
 
-static char patterns[SUITE_FILTER_MAX][SUITE_FILTER_LEN];
-static int pattern_count;
-static int pattern_hits[SUITE_FILTER_MAX];
-static int selected_count;
-static bool filtering;
+typedef struct {
+    char patterns[SUITE_FILTER_MAX][SUITE_FILTER_LEN];
+    int pattern_count;
+    int pattern_hits[SUITE_FILTER_MAX];
+    int selected_count;
+    bool report;
+} suite_selection_t;
+
+static suite_selection_t* selection;
 
 /* Splits "a,b,c" into patterns. A refusal prints the offender, so the host
  * can tell a refused filter from one that matched nothing. */
 static bool
-parse_patterns(const char* list) {
-    pattern_count = 0;
+parse_patterns(suite_selection_t* state, const char* list) {
     while (*list != '\0') {
         const char* comma = strchr(list, ',');
         const size_t length = comma != NULL ? (size_t)(comma - list) : strlen(list);
-        if (length == 0 || length >= SUITE_FILTER_LEN || pattern_count >= SUITE_FILTER_MAX) {
-            printf("SUITE_FILTER_REFUSED pattern=%.*s\n", (int)(length < SUITE_FILTER_LEN ? length : SUITE_FILTER_LEN),
-                   list);
-            pattern_count = 0;
+        if (length == 0 || length >= SUITE_FILTER_LEN || state->pattern_count >= SUITE_FILTER_MAX) {
+            if (state->report) {
+                printf("SUITE_FILTER_REFUSED pattern=%.*s\n",
+                       (int)(length < SUITE_FILTER_LEN ? length : SUITE_FILTER_LEN), list);
+            }
             return false;
         }
-        memcpy(patterns[pattern_count], list, length);
-        patterns[pattern_count][length] = '\0';
-        pattern_count++;
+        memcpy(state->patterns[state->pattern_count], list, length);
+        state->patterns[state->pattern_count][length] = '\0';
+        state->pattern_count++;
         list += length + (comma != NULL ? 1 : 0);
     }
     return true;
@@ -172,27 +181,32 @@ suite_test_matches(const char* pattern, const char* name) {
 
 bool
 suites_test_runs(const char* test_name) {
-    if (!filtering) {
-        selected_count++;
+    if (selection == NULL) {
+        return true;
+    }
+    if (selection->pattern_count == 0) {
+        selection->selected_count++;
         return true;
     }
     bool matches = false;
-    for (int i = 0; i < pattern_count; i++) {
-        if (suite_test_matches(patterns[i], test_name)) {
-            pattern_hits[i]++;
+    for (int i = 0; i < selection->pattern_count; i++) {
+        if (suite_test_matches(selection->patterns[i], test_name)) {
+            selection->pattern_hits[i]++;
             matches = true;
         }
     }
-    printf("SUITE_TEST name=%s selected=%d\n", test_name, matches ? 1 : 0);
-    selected_count += matches ? 1 : 0;
+    if (selection->report) {
+        printf("SUITE_TEST name=%s selected=%d\n", test_name, matches ? 1 : 0);
+    }
+    selection->selected_count += matches ? 1 : 0;
     return matches;
 }
 
 static int
-unmatched_patterns(void) {
+unmatched_patterns(const suite_selection_t* state) {
     int unmatched = 0;
-    for (int i = 0; i < pattern_count; i++) {
-        unmatched += pattern_hits[i] == 0;
+    for (int i = 0; i < state->pattern_count; i++) {
+        unmatched += state->pattern_hits[i] == 0;
     }
     return unmatched;
 }
@@ -206,30 +220,32 @@ suites_run_request(const char* request, suite_run_t* run) {
     run->name = request;
     run->name_length = (int)name_length;
 
-    filtering = false;
-    selected_count = 0;
-    memset(pattern_hits, 0, sizeof pattern_hits);
     for (size_t i = 0; i < suites_count(); i++) {
         const suite_entry_t* suite = suites_at(i);
         if (strlen(suite->name) != name_length || strncmp(suite->name, request, name_length) != 0) {
             continue;
         }
         run->found = true;
-        filtering = list[0] != '\0';
-        if (filtering && !parse_patterns(list)) {
-            filtering = false;
+        if (suite->skipped) {
+            suite_print_skip(suite);
+            return;
+        }
+        suite_selection_t state = {.report = current == NULL};
+        if (list[0] != '\0' && !parse_patterns(&state, list)) {
             run->refused = true;
             return;
         }
+        const char* previous_suite = current;
+        suite_selection_t* previous_selection = selection;
         current = suite->name;
+        selection = &state;
         suite->fn();
-        current = NULL;
-        run->selected = selected_count;
-        run->unmatched = filtering ? unmatched_patterns() : 0;
-        break;
+        selection = previous_selection;
+        current = previous_suite;
+        run->selected = state.selected_count;
+        run->unmatched = unmatched_patterns(&state);
+        return;
     }
-    filtering = false;
-    pattern_count = 0;
 }
 
 void

@@ -50,10 +50,11 @@ your question.
 
 ## Two runners, one set of suites
 
-Portable suites (`launcher/test/suites/`, each package's `tests/`, each app's
-`tests/`) compile into every runner that can take them. A device-only suite
-guards its body with `#ifdef DEVICE_BUILD`; a host-only one uses the opposite
-guard, defines an empty runner for the device, and registers once outside it.
+Portable suites compile into both runners. A device-only suite guards its body
+with `#ifdef DEVICE_BUILD`. A host-only suite uses `SUITE_HOST_ONLY(fn, "reason")`
+outside its guard. Device full runs and `autana suite list` show the skip reason.
+
+Host tests run `check_suite_guards.py` to catch registrations excluded on device.
 
 ```mermaid
 flowchart LR

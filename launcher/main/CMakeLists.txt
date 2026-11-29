@@ -274,6 +274,8 @@ if(CONFIG_LAUNCHER_SELFTEST)
         endforeach()
         set(app_suites ${perf_scope_srcs})
         set(suite_srcs "")
+    else()
+        list(APPEND app_srcs "../test/clock_fake.c")
     endif()
 
     list(APPEND app_srcs
@@ -443,6 +445,9 @@ if(CONFIG_LAUNCHER_SELFTEST)
     # Tells the shared suite headers they are being built for the target, which
     # is what enables the hardware-only suites.
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DEVICE_BUILD=1)
+    if(NOT CONFIG_LAUNCHER_SELFTEST_SCOPE_PERF)
+        target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=haptic_pulse")
+    endif()
     # Unity's ROM output bypasses the app's USB serial console.
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_system_console_put_char")
 endif()

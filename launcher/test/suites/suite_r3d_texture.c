@@ -1,4 +1,3 @@
-#ifndef DEVICE_BUILD
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -2781,4 +2780,3 @@ run_r3d_texture_suite(void) {
 }
 
 SUITE_REGISTER(run_r3d_texture_suite);
-#endif

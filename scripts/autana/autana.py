@@ -1057,19 +1057,23 @@ def take_back(args):
 
 
 def parse_suite_list(replies):
-    """`RUNSUITE ?` replies -> [{"name", "on_request"}], in name order."""
+    """`RUNSUITE ?` replies in name order, with skip reasons when present."""
     if not replies or not re.fullmatch(r"RUNSUITE_END count=([0-9]+)", replies[-1]):
         raise ValueError("autana suite list: no suite listing - the board needs a self-test "
                          "image (autana flash diag)")
-    rows = [re.fullmatch(r"RUNSUITE_SUITE name=(\w+) on_request=([01])", reply) for reply in replies[:-1]]
+    rows = [re.fullmatch(r"RUNSUITE_SUITE name=(\w+) on_request=([01])(?: skip_reason=(.+))?", reply) for reply in replies[:-1]]
     if None in rows or len(rows) != int(replies[-1].split("=")[1]):
         raise ValueError(f"autana suite list: incomplete listing: {replies}")
-    return sorted(({"name": row[1], "on_request": row[2] == "1"} for row in rows), key=lambda row: row["name"])
+    suites = [{"name": row[1], "on_request": row[2] == "1"} for row in rows]
+    for suite, row in zip(suites, rows):
+        if row[3] is not None:
+            suite["skip_reason"] = row[3]
+    return sorted(suites, key=lambda suite: suite["name"])
 
 
 def suite_list(args):
     """What the self-test image on the board registers (`RUNSUITE ?`):
-    what this lists is exactly what `suite <name>` can run there."""
+    includes skipped suites and their reasons."""
     json_output = "--json" in args
     args = [arg for arg in args if arg != "--json"]
     if len(args) > 1:
@@ -1086,7 +1090,10 @@ def suite_list(args):
         print(json.dumps({"suites": shown}))
         return 0
     for row in shown:
-        print(f"  {row['name']}" + (" [on request]" if row["on_request"] else ""))
+        annotation = " [on request]" if row["on_request"] else ""
+        if "skip_reason" in row:
+            annotation = f" [skipped: {row['skip_reason']}]"
+        print(f"  {row['name']}{annotation}")
     kept = f" matching '{wanted}'" if wanted else ""
     print(f"{len(shown)} suite(s){kept}")
     if any(row["on_request"] for row in shown):

@@ -81,7 +81,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "gates"
 from c_lexer import tokens  # noqa: E402
 import device_profile  # noqa: E402  (path must be set up first)
 from espressif import espressif_tools_root, idf_python, idf_path  # noqa: E402  (path must be set up first)
-from device_report import SUITE_COMPLETE_RE  # noqa: E402  (the board tool's own reading)
+from device_report import SUITE_COMPLETE_RE, SUITE_SKIP_RE  # noqa: E402  (the board tool's own reading)
 from device_capture import (BOOTS_FROM_RESET, BUILD_ID_RE, BUILD_ID_REQUEST,  # noqa: E402
                             crash_signs, results, suite_failure_signs)  # (the board tool's own verdict)
 from console_protocol import ANSI  # noqa: E402
@@ -418,6 +418,11 @@ def summarise(log_path):
     with open(log_path, "rb") as fh:
         text = ANSI.sub("", fh.read().decode("utf-8", errors="replace"))
     text = text.replace("\r", "")
+    completed = re.findall(r"^SUITE_DONE name=(\w+)$", text, flags=re.M)
+    if completed:
+        print("Suites completed: " + ", ".join(completed))
+    for name, why in SUITE_SKIP_RE.findall(text):
+        print(f"  {name} skipped: {why}")
     passed = len(QEMU_PASS_RE.findall(text))
     ignored = len(QEMU_IGNORE_RE.findall(text))
     failed = [(r["name"], r["message"] or "") for r in results(text) if r["status"] == "FAIL"]

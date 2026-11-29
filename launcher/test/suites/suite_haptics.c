@@ -1,4 +1,3 @@
-#ifndef ESP_PLATFORM
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +12,16 @@
 #include "testkit/cleanup.h"
 #include "ui/ui.h"
 #include "unity.h"
+
+#ifdef DEVICE_BUILD
+#include <stdatomic.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static _Atomic(TaskHandle_t) haptic_test_task;
+sound_voice_t __real_haptic_pulse(haptic_t strength);
+sound_voice_t __wrap_haptic_pulse(haptic_t strength);
+#endif
 
 static console_registry_t registry;
 
@@ -35,6 +44,9 @@ static haptic_fixture_t* haptic_rig;
 
 static void
 haptic_cleanup(void) {
+#ifdef DEVICE_BUILD
+    atomic_store(&haptic_test_task, NULL);
+#endif
     free(haptic_rig);
     haptic_rig = NULL;
 }
@@ -46,6 +58,9 @@ haptic_fixture(void) {
     suite_set_test_cleanup(haptic_cleanup);
     sound_control_init(&haptic_rig->control, true);
     sound_mixer_init(&haptic_rig->mixer);
+#ifdef DEVICE_BUILD
+    atomic_store(&haptic_test_task, xTaskGetCurrentTaskHandle());
+#endif
 }
 
 static void
@@ -105,6 +120,9 @@ haptic_test_wait_audible(sound_voice_t voice, uint32_t timeout_ms) {
     return sound_control_is_audible(&haptic_rig->control, voice);
 }
 
+#ifdef DEVICE_BUILD
+#define haptic_pulse haptic_test_pulse
+#endif
 #define sound_play_tone haptic_test_play_tone
 #define sound_stop      haptic_test_stop
 #include "haptics/haptics.c"
@@ -118,6 +136,17 @@ haptic_test_wait_audible(sound_voice_t voice, uint32_t timeout_ms) {
 #undef console_shared
 #undef sound_voice_wait_audible
 #undef timing_now_us
+
+#ifdef DEVICE_BUILD
+/* A console command on another task keeps the real audio path while the UI test runs. */
+sound_voice_t
+__wrap_haptic_pulse(haptic_t strength) {
+    if (xTaskGetCurrentTaskHandle() == atomic_load(&haptic_test_task)) {
+        return haptic_test_pulse(strength);
+    }
+    return __real_haptic_pulse(strength);
+}
+#endif
 
 static void
 test_haptic_console_latency_and_errors(void) {
@@ -255,5 +284,5 @@ run_haptics_suite(void) {
     RUN_TEST(test_haptic_strengths_and_restart);
     RUN_TEST(test_haptic_bus_isolation_and_music);
 }
-SUITE_REGISTER(run_haptics_suite)
-#endif
+
+SUITE_REGISTER(run_haptics_suite);

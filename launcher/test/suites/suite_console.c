@@ -25,16 +25,13 @@
 #include "shell/console/console_navigation_parse.h"
 #include "sound/console/console_sound_parse.h"
 
-#define REPLIES_MAX 8
-
-static char replies[REPLIES_MAX][64];
+static char first_reply[CONSOLE_LINE_MAX];
 static int reply_count;
 
 static void
 collect(const char* line) {
-    if (reply_count < REPLIES_MAX) {
-        strncpy(replies[reply_count], line, sizeof replies[0] - 1);
-        replies[reply_count][sizeof replies[0] - 1] = '\0';
+    if (reply_count == 0) {
+        console_copy_text(first_reply, sizeof first_reply, line);
     }
     reply_count++;
 }
@@ -308,7 +305,7 @@ test_a_reply_is_up_to_the_verbs_own_handler(void) {
     TEST_ASSERT_TRUE(console_register(&registry, &set_verb));
     TEST_ASSERT_TRUE(say("SET x 1"));
     TEST_ASSERT_EQUAL_INT(1, reply_count);
-    TEST_ASSERT_EQUAL_STRING("SET_OK", replies[0]);
+    TEST_ASSERT_EQUAL_STRING("SET_OK", first_reply);
 }
 
 /* A slot's payload in these tests: one line of text. */
@@ -815,12 +812,14 @@ static int perf_posted_name;
 static int perf_posted_event;
 static int perf_posts;
 static int perf_dropped;
-static char perf_lines[6][112];
+#define PERF_REPLY_COUNT 6
+#define PERF_REPLY_BYTES 112
+static char (*perf_lines)[PERF_REPLY_BYTES];
 static int perf_line_count;
 
 static void
 perf_collect(const char* line) {
-    if (perf_line_count < 6) {
+    if (perf_line_count < PERF_REPLY_COUNT) {
         snprintf(perf_lines[perf_line_count], sizeof perf_lines[0], "%s", line);
     }
     perf_line_count++;
@@ -869,10 +868,26 @@ perf_post(int name_index, int event_index) {
 }
 
 static void
+release_perf_replies(void) {
+    free(perf_lines);
+    perf_lines = NULL;
+}
+
+static void
+perf_fixture(void) {
+    if (perf_lines == NULL) {
+        perf_lines = malloc(PERF_REPLY_COUNT * sizeof *perf_lines);
+        TEST_ASSERT_NOT_NULL(perf_lines);
+        suite_add_test_cleanup(release_perf_replies);
+    }
+    perf_line_count = 0;
+}
+
+static void
 perf_run(const char* args) {
     static const console_perf_ops_t ops = {perf_name_index, perf_event_index,   perf_name_at,
                                            perf_event_at,   perf_names_dropped, perf_post};
-    perf_line_count = 0;
+    perf_fixture();
     perf_posts = 0;
     perf_dropped = 0;
     console_perf_dispatch(args, &ops, perf_collect);
@@ -896,7 +911,7 @@ test_perf_listing_reports_names_that_did_not_fit(void) {
     perf_dropped = 3;
     static const console_perf_ops_t ops = {perf_name_index, perf_event_index,   perf_name_at,
                                            perf_event_at,   perf_names_dropped, perf_post};
-    perf_line_count = 0;
+    perf_fixture();
     console_perf_dispatch("?", &ops, perf_collect);
     TEST_ASSERT_EQUAL_STRING("PERFMON_NAMES_DROPPED 3", perf_lines[2]);
 }

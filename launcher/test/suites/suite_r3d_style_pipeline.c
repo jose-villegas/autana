@@ -1,4 +1,3 @@
-#ifndef DEVICE_BUILD
 #define r3d_span_small_fill_resolve    constant_resolve
 #define r3d_span_small_fill_default    constant_default
 #define r3d_span_triangle              constant_r3d_span_triangle
@@ -32,6 +31,12 @@
 #include "asset/asset_pack.h"
 #include "hash/crc32.h"
 #include "render/r3d_span.h"
+
+#include "render/code_layout.h"
+
+/* The private renderer copy shares the production code without claiming its IRAM budget. */
+#undef RENDER_IRAM_ATTR
+#define RENDER_IRAM_ATTR
 
 /* Fills the pipeline asked for, counted on their way to the real ones. */
 typedef struct {
@@ -851,4 +856,3 @@ run_r3d_style_pipeline_suite(void) {
 }
 
 SUITE_REGISTER(run_r3d_style_pipeline_suite);
-#endif

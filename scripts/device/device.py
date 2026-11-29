@@ -569,6 +569,9 @@ def print_suite_output(data, record_path, command, reason, verbose, boots_allowe
     passed, failed = count_suite_results(data)
     _, _, failures = device_report.parse_suite_results(text)
     print(f"{command} results: {passed} PASS, {failed} FAIL")
+    if not verbose:
+        for name, why in device_report.SUITE_SKIP_RE.findall(text):
+            print(f"  {name} skipped: {why}")
     for name, message in failures[:MAX_PRINTED_FAILURES]:
         print(f"{name}: {message}" if message else name)
     if len(failures) > MAX_PRINTED_FAILURES:

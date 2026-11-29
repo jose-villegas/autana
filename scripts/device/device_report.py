@@ -39,6 +39,8 @@ from perf.perf_targets import parse_perf_targets, parse_unpegged_targets  # noqa
 # ("name=sand fire found=0"), so the name runs to the first " found=".
 SUITE_COMPLETE_RE = re.compile(r"RUNSUITE_COMPLETE name=(?P<name>.+?) found=(?P<found>\d)"
                                r"(?: selected=(?P<selected>\d+) unmatched=(?P<unmatched>\d+))?")
+SUITE_SKIP_RE = re.compile(r"^SUITE_SKIP name=(?P<name>\w+) reason=(?P<reason>[^\r\n]+)", re.M)
+
 # A measurement a perf test logs before its own result line, e.g.
 # "I (32138) device_tests: sand_step on 184x224 with 10304 grains: 7159 us".
 # The first number followed by "us" is the measurement: sizes and counts
@@ -511,6 +513,12 @@ def selftest_markdown(parsed, text, capture_path, captured_at):
         lines.append("")
         lines.append(f"> **Run failed:** `{sign}`")
     lines.append("")
+
+    skipped = SUITE_SKIP_RE.findall(text)
+    if skipped:
+        lines += ["## Skipped suites", ""]
+        lines += [f"- `{name}` skipped because {reason}" for name, reason in skipped]
+        lines.append("")
 
     if failed:
         lines.append("## Failures")

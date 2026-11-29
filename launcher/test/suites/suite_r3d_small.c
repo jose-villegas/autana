@@ -1,7 +1,12 @@
-#ifndef DEVICE_BUILD
 #define r3d_span_small_fill_resolve hot_resolve
 #define r3d_span_small_fill_default hot_default
 #include "render/r3d_span.h"
+
+#include "render/code_layout.h"
+
+/* The private renderer copy shares the production code without claiming its IRAM budget. */
+#undef RENDER_IRAM_ATTR
+#define RENDER_IRAM_ATTR
 
 /* A private copy exposes selection and kernel invariants without a public test API. */
 #define r3d_span_triangle        hot_triangle
@@ -464,4 +469,3 @@ run_r3d_small_suite(void) {
 }
 
 SUITE_REGISTER(run_r3d_small_suite);
-#endif

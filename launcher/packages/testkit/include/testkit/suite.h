@@ -5,14 +5,21 @@
 #include <stddef.h>
 
 /* The longest suite name a RUNSUITE request can carry; a longer one is refused at compile time. */
-#define SUITE_NAME_MAX 38
+#define SUITE_NAME_MAX        38
+#define SUITE_SKIP_REASON_MAX 96
 
 typedef void (*suite_fn)(void);
 
 typedef struct suite_entry {
     const char* name;
-    suite_fn fn;
+
+    union {
+        suite_fn fn;
+        const char* skip_reason;
+    };
+
     bool on_request;
+    bool skipped;
     struct suite_entry* next; /* set by suite_link(): the registry is a list the entries thread themselves into */
 } suite_entry_t;
 
@@ -27,12 +34,21 @@ void suites_record_drop(void);
 
 /* Each SUITE_REGISTER owns its entry, so the registry is as large as the set registered: there is no cap to raise. */
 void suite_link(suite_entry_t* entry);
+void suite_print_skip(const suite_entry_t* entry);
 
-#define SUITE_ENTRY(fn, on_request_)                                                                                   \
+#define SUITE_ENTRY(fn, ...)                                                                                           \
     _Static_assert(sizeof #fn <= SUITE_NAME_MAX + 1, #fn " is over SUITE_NAME_MAX");                                   \
-    static suite_entry_t fn##_entry = {#fn, fn, on_request_, NULL};                                                    \
+    static suite_entry_t fn##_entry = {.name = #fn, __VA_ARGS__};                                                      \
     __attribute__((constructor)) static void fn##_register(void) { suite_link(&fn##_entry); }
 
 /* SUITE_REGISTER_ON_REQUEST suites run only when the caller explicitly selects them. */
-#define SUITE_REGISTER(fn)            SUITE_ENTRY(fn, false)
-#define SUITE_REGISTER_ON_REQUEST(fn) SUITE_ENTRY(fn, true)
+#define SUITE_REGISTER(runner)            SUITE_ENTRY(runner, .fn = runner)
+#define SUITE_REGISTER_ON_REQUEST(runner) SUITE_ENTRY(runner, .fn = runner, .on_request = true)
+
+#if defined(DEVICE_BUILD) || defined(ESP_PLATFORM)
+#define SUITE_HOST_ONLY(fn, reason)                                                                                    \
+    _Static_assert(sizeof(reason) > 1 && sizeof(reason) <= SUITE_SKIP_REASON_MAX + 1, "invalid suite skip reason");    \
+    SUITE_ENTRY(fn, .skip_reason = reason, .skipped = true)
+#else
+#define SUITE_HOST_ONLY(fn, reason) SUITE_REGISTER(fn)
+#endif

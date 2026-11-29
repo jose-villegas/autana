@@ -1,11 +1,9 @@
 /*
  * Portable suite: narrowing a suite's run to the tests a pattern picks
- * (suites.h). Host only. gate_fixture_suite asks the gate directly, since a
+ * (suites.h). gate_fixture_suite asks the gate directly, since a
  * real RUN_TEST would nest one Unity run in another; the other fixtures run
  * real ones for launcher/test/tests/test_suite_filter_output.py.
  */
-#ifndef DEVICE_BUILD
-
 #include <stdio.h>
 #include <string.h>
 
@@ -282,12 +280,13 @@ typedef struct {
 } listing_t;
 
 static void
-list_one(const char* name, bool on_request, void* context) {
+list_one(const suite_entry_t* suite, void* context) {
+    const char* name = suite->name;
     listing_t* listing = context;
     listing->seen++;
     listing->in_order &= listing->previous == NULL || strcmp(listing->previous, name) < 0;
     listing->previous = name;
-    listing->fixtures_on_request += on_request && strstr(name, "_fixture_suite") != NULL;
+    listing->fixtures_on_request += suite->on_request && strstr(name, "_fixture_suite") != NULL;
 }
 
 static void
@@ -316,6 +315,4 @@ run_suite_filter_suite(void) {
     RUN_TEST(test_the_listing_names_every_suite_in_order_with_its_on_request_mark);
 }
 
-SUITE_REGISTER(run_suite_filter_suite)
-
-#endif /* DEVICE_BUILD */
+SUITE_REGISTER(run_suite_filter_suite);
