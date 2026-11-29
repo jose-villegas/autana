@@ -183,13 +183,13 @@ typedef struct {
  * vertices; 0 when there are none. */
 int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int first_permille);
 
-/* Splits estimated draw work within [1, height - 1]. An empty histogram splits in the middle. */
-int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, int height, int top_permille);
-
+/* Splits estimated draw work at top_permille / JOB_SHARE_PERMILLE, within [1, height - 1].
+ * Per bucket, a cluster adds its triangle count and a ribbon adds row overhead plus average
+ * covered width in pixel equivalents. An empty histogram splits at the middle row. */
 typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;
 
-/* A ribbon's row cost combines fixed overhead and its bounding width in pixels. */
-int r3d_pipeline_curve_split(const r3d_curve_draw_list_t* curves, int height, int top_permille);
+int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+                            int height, int top_permille);
 
 /* Pointer-bearing state needs host alignment without widening the board's
  * four-byte carve. */

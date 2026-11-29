@@ -3271,7 +3271,7 @@ static int
 draw_split_of(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, const r3d_pipeline_rows_t* rows, int count,
               int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, clusters, count, rows};
-    return r3d_pipeline_draw_split(&part, 1, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
 }
 
 static void
@@ -3286,7 +3286,7 @@ test_parts_split_as_their_clusters_in_order(void) {
         TEST_ASSERT_EQUAL_INT(transform_split_of(&mesh, both, 2, permille),
                               r3d_pipeline_transform_split(halves, 2, permille));
         TEST_ASSERT_EQUAL_INT(draw_split_of(&mesh, both, rows, 2, 640, permille),
-                              r3d_pipeline_draw_split(halves, 2, 640, permille));
+                              r3d_pipeline_draw_split(halves, 2, NULL, 640, permille));
     }
 }
 
