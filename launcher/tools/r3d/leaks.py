@@ -44,32 +44,33 @@ def changed_bounds(before, after):
     return np.stack([corners.min(axis=0), corners.max(axis=0)])
 
 
-def _changed_pixels(view, bounds):
+def _changed_pixels(view, corners, scales):
     """Pixels whose rays can reach a changed mesh's old or new bounds. None means the whole view."""
+    if not len(corners):
+        return np.empty(0, dtype=int)
     width, height, lens, pose = view
     eye = np.asarray(pose[:3], dtype=np.float32).astype(float)
     right, up, forward = camera_basis(pose[3:6])
     focal = focal_px(width, height, lens)
     size = np.array([width, height])
+    pad = RAY_ROUNDING * np.maximum(scales, np.abs(eye).max())
+    relative = corners + (2 * BOX_CORNERS - 1) * pad[:, None, None] - eye
+    depth = relative @ forward
+    xy = relative @ np.stack([right, -up], axis=1)
+    extent = depth[..., None] * (size / 2 / focal)
+    outside = np.all(xy > extent, axis=1) | np.all(-xy > extent, axis=1)
+    visible = (depth.max(axis=1) >= 0) & ~outside.any(axis=1)
+    depth, xy = depth[visible], xy[visible]
+    if np.any(depth <= 0):
+        return None
+    screen = xy * (focal / depth[..., None]) + size / 2
+    lo = np.clip(np.floor(screen.min(axis=1)), 0, size).astype(int)
+    hi = np.clip(np.ceil(screen.max(axis=1)), 0, size).astype(int)
+    if np.any(np.all(lo == 0, axis=1) & np.all(hi == size, axis=1)):
+        return None
     affected = np.zeros((height, width), dtype=bool)
-    for box in bounds:
-        pad = RAY_ROUNDING * max(np.abs(box).max(), np.abs(eye).max())
-        corners = box[BOX_CORNERS, np.arange(3)] + (2 * BOX_CORNERS - 1) * pad - eye
-        depth = corners @ forward
-        if depth.max() < 0:
-            continue
-        xy = corners @ np.stack([right, -up], axis=1)
-        extent = depth[:, None] * (size / 2 / focal)
-        if np.any(np.all(xy > extent, axis=0) | np.all(-xy > extent, axis=0)):
-            continue
-        if depth.min() <= 0:
-            return None
-        screen = xy * (focal / depth[:, None]) + size / 2
-        lo = np.clip(np.floor(screen.min(axis=0)), 0, size).astype(int)
-        hi = np.clip(np.ceil(screen.max(axis=0)), 0, size).astype(int)
-        if np.all(lo == 0) and np.all(hi == size):
-            return None
-        affected[lo[1]:hi[1], lo[0]:hi[0]] = True
+    for (left, top), (right, bottom) in zip(lo, hi):
+        affected[top:bottom, left:right] = True
     return np.flatnonzero(affected)
 
 
@@ -93,6 +94,10 @@ class LeakProbes:
 
     def _batches(self, changed=None):
         """Views, pixel selections and rays in launches bounded by the full view sizes."""
+        if changed is not None:
+            bounds = np.asarray(changed, dtype=float).reshape(-1, 2, 3)
+            corners = bounds[:, BOX_CORNERS, np.arange(3)]
+            scales = np.abs(bounds).max(axis=(1, 2))
         start = 0
         while start < len(self.views):
             end, rays = start, 0
@@ -100,7 +105,7 @@ class LeakProbes:
                 rays += self.views[end][0] * self.views[end][1]
                 end += 1
             views = self.views[start:end]
-            pixels = [None if changed is None else _changed_pixels(view, changed) for view in views]
+            pixels = [None if changed is None else _changed_pixels(view, corners, scales) for view in views]
             traced = [camera_rays(width, height, lens, pose[:3], pose[3:6], 1, pixels=selected)
                       for (width, height, lens, pose), selected in zip(views, pixels)]
             yield views, pixels, np.concatenate([o for o, _ in traced]), np.concatenate([d for _, d in traced])
