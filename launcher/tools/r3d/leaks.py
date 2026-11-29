@@ -23,7 +23,7 @@ from r3d.ray_query import LAUNCH, RayQuery
 PROBE_SEED = 1
 # Sky pixels touching at a corner are one region.
 CONNECTED = np.ones((3, 3), dtype=int)
-# Most times a pass is simplified again; a pass that still leaks after these keeps its last accepted run.
+# Most rounds of re-locking the assembled scene per allocation trial.
 ROUNDS = 24
 
 
@@ -43,8 +43,6 @@ class LeakProbes:
             width, height, lens, poses = path
             self.views += [(width, height, lens, pose) for pose in poses]
         self.source_sky = [~self.query.first_hits(origins, directions)[0] for _, origins, directions in self._batches()]
-        self.source = np.ones(len(self.tris), dtype=bool)
-        self.finished = []
 
     def _batches(self):
         """(views, origins, directions) for runs of views of at most LAUNCH rays, a view's rays in rows."""
@@ -78,29 +76,6 @@ class LeakProbes:
                     holes.extend(np.unique(seen[mask.reshape(-1)]) for mask in masks)
         return holes
 
-    def repair(self, rows, result_positions, result_tris, free):
-        """(number of holes, vertices to lock) for a pass that simplified the source triangles `rows` into the result: the
-        holes of the scene with the result in their place, among the source vertices `free` allows. The passes
-        finished before it stand as their results, the rest of the scene as the source has it."""
-        return self._look(rows, result_positions, result_tris, free)
-
-    def finish(self, rows, result_positions, result_tris):
-        """The source triangles `rows` are done, simplified by a pass or replaced by a carved mesh's stand-in: the
-        result stands in the scene for the passes after it."""
-        self.source[rows] = False
-        self.finished.append((np.asarray(result_positions, dtype=float), np.asarray(result_tris)))
-
-    def _look(self, rows, result_positions, result_tris, free):
-        elsewhere = self.source.copy()
-        elsewhere[rows] = False
-        positions, tris, base = [self.positions], [self.tris[elsewhere]], len(self.positions)
-        for done_positions, done_tris in [(result_positions, result_tris), *self.finished]:
-            positions.append(done_positions)
-            tris.append(done_tris + base)
-            base += len(done_positions)
-        holes = self.holes(np.concatenate(positions), np.concatenate(tris))
-        return len(holes), pins(self.positions, self.tris, holes, result_positions, result_tris, free)
-
 
 def view_holes(sky, source_sky):
     """The holes of one view, a mask each: the connected regions of `sky` (pixels where a mesh shows sky) that
@@ -110,7 +85,7 @@ def view_holes(sky, source_sky):
     return [label == region for region in np.setdiff1d(np.arange(1, regions + 1), label[source_sky])]
 
 
-def pins(positions, tris, holes, result_positions, result_tris, free):
+def pins(positions, tris, holes, result_positions, result_tris, free, ownership=None):
     """One vertex per hole, the farthest first: of the vertices of its triangles (rows of `tris`) that `free`
     allows, the one farthest from the result's surface. A hole with no free vertex gets none, and holes that choose
     one vertex share it."""
@@ -119,8 +94,12 @@ def pins(positions, tris, holes, result_positions, result_tris, free):
     search = triangle_search(result_positions[result_tris])
     picked = {}
     for seen in holes:
-        candidates = np.unique(tris[seen])
-        candidates = candidates[free[candidates]]
+        corners = tris[seen]
+        allowed = free[corners]
+        if ownership is not None:
+            row_pass, vertex_pass = ownership
+            allowed &= row_pass[seen, None] == vertex_pass[corners]
+        candidates = np.unique(corners[allowed])
         if len(candidates):
             distance = nearest_triangles(positions[candidates], search)[2]
             picked[int(candidates[np.argmax(distance)])] = float(distance.max())

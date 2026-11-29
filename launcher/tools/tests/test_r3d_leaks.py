@@ -38,6 +38,7 @@ SHEET_ALONE_BUDGET = 24
 # A path view straight at the wall, its size unlike a probe face's, and a batch too small for two probe faces.
 PATH_VIEW = (192, 128, 0.25)
 PATH_EYE = (150.0, 150.0, 150.0)
+ARCH_ERROR_SHARE = 0.01
 SMALL_BATCH = 50000
 # Quantisation steps per source unit, which sets the join step's tolerance.
 POSITION_SCALE = 8
@@ -153,7 +154,7 @@ class LeakProbeTests(unittest.TestCase):
         from r3d.geometry import bounds_diagonal
 
         owner = simplify_module.allocate
-        cap = owner.FLOOR_SHARE * bounds_diagonal(self.pos)
+        cap = ARCH_ERROR_SHARE * bounds_diagonal(self.pos)
         allocation = owner.SharedError(cap, {"0": BUDGET})
         report = {}
         with mock.patch.object(owner, "allocate", return_value=allocation):
@@ -166,16 +167,72 @@ class LeakProbeTests(unittest.TestCase):
         self.assertLessEqual(len(t), BUDGET)
         self.assertLessEqual(simplify_module.detail.surface_error(self.pos, self.tris, p, t), cap)
 
+    def test_several_passes_share_one_query_per_leak_round(self):
+        from r3d.geometry import bounds_diagonal
+
+        owner = simplify_module.allocate
+        extra = np.array([[0., 0, 0], [1, 0, 0], [0, 1, 0]])
+        points = np.concatenate([self.pos, extra + [-500, 0, 0], extra + [-600, 0, 0]])
+        tris = np.concatenate([self.tris, np.arange(len(self.pos), len(points)).reshape(-1, 3)])
+        owners = np.repeat([0, 1, 2], [len(self.tris), 1, 1])
+        cap = owner.FLOOR_SHARE * bounds_diagonal(self.pos)
+        wall_budget = len(self.tris)
+        budget = owner.SharedError(cap, {"0": wall_budget, "1": 1, "2": 1})
+        report = {}
+        inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
+        locked = []
+
+        def collapse(piece, error, held, accepts=None):
+            faces = piece.triangles
+            labels = piece.labels
+            if len(faces) == wall_budget:
+                locked.extend(np.flatnonzero(held))
+                if not np.any(held[faces[inside]]):
+                    faces, labels = np.delete(faces, inside, axis=0), np.delete(labels, inside)
+            return piece.points, faces, (piece.colours, labels)
+
+        def run(camera):
+            return simplify(points, np.full_like(points, 128), tris, owners, len(tris), colour_deviation=1.0,
+                            seal_seams=True, position_scale=POSITION_SCALE,
+                            allocation=Allocation(tri_o=owners, camera=camera, report=report))
+
+        with (mock.patch.object(owner, "allocate", return_value=budget),
+              mock.patch.object(owner, "sample_error", side_effect=lambda piece, error: error),
+              mock.patch.object(simplify_module._Collapse, "run", autospec=True, side_effect=collapse)):
+            plain, _, plain_tris, _ = run(None)
+            rounds = 1
+            with (mock.patch.object(leaks, "ROUNDS", rounds),
+                  mock.patch.object(leaks, "RayQuery", wraps=leaks.RayQuery) as query):
+                sealed, _, sealed_tris, _ = run(CAMERA)
+        self.assertLessEqual(query.call_count - 1, 1 + rounds, "result query builds must be bounded by the round cap")
+        self.assertGreater(len(self.probes.holes(plain, plain_tris)), 0)
+        self.assertEqual(self.probes.holes(sealed, sealed_tris), [])
+        self.assertGreater(report["passes"][0]["leak_locks"], 0)
+        self.assertEqual([row["leak_locks"] for row in report["passes"][1:]], [0, 0])
+        self.assertTrue(locked)
+
     def one_pass(self, budget, rows=None):
         """(result triangles, the pass's leak record) of the fixture's triangles `rows`, all of them without any,
         as one probed pass."""
-        record = {}
         pos, rgb, tris, labels = self.joined
         rows = np.arange(len(tris)) if rows is None else rows
         probes = leaks.LeakProbes(pos, tris, *CAMERA)
-        _, _, t, _ = simplify_module._run_pass(pos, rgb, tris[rows], labels[rows], budget, 1.0, REGULARIZE_LIGHT | PERMISSIVE,
-                                               leaks=(probes, rows), record=record)
-        return t, record
+        locks = np.zeros(len(pos), dtype=bool)
+
+        def run(pins):
+            mesh = simplify_module._run_pass(pos, rgb, tris[rows], labels[rows], budget, 1.0,
+                                             REGULARIZE_LIGHT | PERMISSIVE, locks, pins=pins)
+            return mesh, dict(output_triangles=len(mesh[2])), [mesh]
+
+        selected = simplify_module._Pass(rows, locks, run, budget)
+        passes = [selected]
+        other = np.setdiff1d(np.arange(len(tris)), rows)
+        if len(other):
+            mesh = pos, rgb, tris[other], labels[other]
+            passes.append(simplify_module._Pass(
+                other, ~locks, lambda _: (mesh, dict(output_triangles=len(other)), [mesh]), len(other)))
+        simplify_module._seal_passes(probes, passes)
+        return selected.result[2], selected.row
 
     def test_locks_stop_at_the_budget_and_the_holes_left_are_recorded(self):
         sheet = np.arange(len(self.tris) // 2, len(self.tris))
@@ -212,15 +269,16 @@ class LeakProbeTests(unittest.TestCase):
         rule = dict(seam="free", match=dict(object="sheet"))
         allocation = Allocation(tri_o=owners, object_names=("wall", "sheet"), material_names=("stone",), shapes=[],
                                 meshes=(rule,), selection={1: rule}, camera=CAMERA)
-        finished = []
-        real = leaks.LeakProbes.finish
-        with mock.patch.object(leaks.LeakProbes, "finish", autospec=True,
-                               side_effect=lambda probes, rows, p, t: (finished.append((rows, len(t))), real(probes, rows, p, t))[1]):
-            simplify(self.pos, rgb, self.tris, np.zeros(len(self.tris), dtype=int), len(self.tris), colour_deviation=1.0,
-                     seal_seams=True, position_scale=POSITION_SCALE, allocation=allocation)
-        sheet = [count for rows, count in finished if np.all(owners[rows] == 1)]
-        self.assertEqual(len(sheet), 1, "the carved sheet never replaced its source in the probes' scene")
-        self.assertEqual(sheet[0], len(allocation.shapes[0]["tris"]))
+        with mock.patch.object(leaks.LeakProbes, "holes", autospec=True, return_value=[]) as holes:
+            rest_p, _, rest_t, _ = simplify(
+                self.pos, rgb, self.tris, np.zeros(len(self.tris), dtype=int), len(self.tris), colour_deviation=1.0,
+                seal_seams=True, position_scale=POSITION_SCALE, allocation=allocation)
+        holes.assert_called_once()
+        _, assembled_p, assembled_t = holes.call_args.args
+        _, (sheet_p, _, sheet_t, _) = allocation.shapes[0]["copies"][0]
+        self.assertEqual(len(assembled_t), len(rest_t) + len(sheet_t))
+        np.testing.assert_array_equal(assembled_p[assembled_t[:len(sheet_t)]], sheet_p[sheet_t])
+        np.testing.assert_array_equal(assembled_p[assembled_t[len(sheet_t):]], rest_p[rest_t])
         self.assertEqual(len(allocation.shapes), 1)
 
     def test_the_same_input_seals_to_the_same_mesh(self):

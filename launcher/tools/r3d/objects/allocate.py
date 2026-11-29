@@ -50,8 +50,15 @@ class Piece:
     def count(self, error):
         if self.measure is None:
             local = self.positions - self.positions[0]
-            return len(level(local, self.triangles, error))
+            count = len(level(local, self.triangles, error))
+            return max(count, self.minimum)
         return len(self.measure(error)[1]) - self.fixed
+
+    @cached_property
+    def minimum(self):
+        from .stand_ins import box_minimum
+
+        return box_minimum(self.positions, self.triangles)
 
     @cached_property
     def diagonal(self):

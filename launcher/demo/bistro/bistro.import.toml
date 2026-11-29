@@ -18,5 +18,5 @@ simplify = { dense_edge = 300.0, seal_seams = false, colour_deviation = 2.0 }
 
 [[variants]]
 name = "bistro_fitted_full"
-triangles = 40712
-ceiling = 34500
+triangles = 53178
+ceiling = 54500

@@ -61,6 +61,45 @@ def _frame(points):
     return centre, axes, local.min(axis=0), local.max(axis=0)
 
 
+# Two triangles on each of the six faces, wound outwards in a right-handed frame.
+BOX_TRIS = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5],
+                     [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6],
+                     [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+BOX_TRIANGLES = len(BOX_TRIS)
+
+
+def oriented_box(points):
+    """Fit a box in the plate frame, with a two-sided rectangle for coplanar points."""
+    centre, axes, low, high = _frame(points)
+    extent = high - low
+    if extent[0] <= extent[-1] * np.finfo(axes.dtype).eps:
+        corners = np.array([[low[0], low[1], low[2]], [low[0], high[1], low[2]],
+                            [low[0], high[1], high[2]], [low[0], low[1], high[2]]])
+        return corners @ axes.T + centre, RECTANGLE_TRIS
+    corners = np.array(list(product(*zip(low, high))))
+    faces = BOX_TRIS if np.linalg.det(axes) > 0 else BOX_TRIS[:, ::-1]
+    return corners @ axes.T + centre, faces
+
+
+def box_minimum(positions, tris):
+    if len(tris) <= len(RECTANGLE_TRIS):
+        return len(tris)
+    _, faces = oriented_box(positions[np.unique(tris)])
+    return min(len(tris), len(faces))
+
+
+def box_stand_in(positions, rgb, tris, materials):
+    """The source itself is the minimum when it has fewer faces than its box."""
+    used = np.unique(tris)
+    if len(tris) >= len(RECTANGLE_TRIS):
+        corners, faces = oriented_box(positions[used])
+        if len(faces) <= len(tris):
+            values, counts = np.unique(materials, return_counts=True)
+            return StandIn('box', corners, np.tile(rgb[used].mean(axis=0), (len(corners), 1)), faces,
+                           np.full(len(faces), values[np.argmax(counts)]), None)
+    return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
+
+
 def plane(positions, rgb, tris, materials, budget, weight, options, lock):
     if lock is not None and np.any(lock):
         return None

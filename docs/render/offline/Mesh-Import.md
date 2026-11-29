@@ -323,10 +323,16 @@ The rest shares a colour-aware pass. Groups with a lower cap or excessive
 measured error get their own pass. Each pass measures error in both directions,
 including after leak locks.
 
+Each source object keeps at least its source count or its oriented box's count,
+whichever is smaller. A collapse below that minimum uses the fitted box, or
+keeps the source when it is smaller or has locked vertices.
+
+Surface-matched copies share the same minimum triangle count.
+
 | Pass | Count and emission | Locks across capped splits |
 |---|---|---|
 | Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group |
-| Pooled rest | The triangle target sums its groups' counts. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
+| Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
 | Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. | Selected mesh policy |
 
 A target error below `UNLIMITED_ERROR` disables regularization. A pass with
@@ -422,8 +428,8 @@ Allocation mesh and pass rows include the choice:
 
 #### seal_seams
 
-`seal_seams = true` joins touching pieces before simplification, and simplifies
-again while a view shows sky through a wall.
+`seal_seams = true` joins touching pieces before simplification. After the
+passes, it probes the assembled mesh and re-runs passes that own leak pins.
 
 ```mermaid
 flowchart LR
@@ -445,7 +451,7 @@ flowchart LR
 |---|---|
 | Join | Welds border vertices within one quantisation step and splits border edges at the vertices lying on them, so a shared edge is one edge. |
 | Pass | Runs meshoptimizer with light regularizing instead of regularizing. |
-| Probe | Looks for holes (defined below) in views of the source and locks one source vertex per hole; the pass then runs again, up to [`ROUNDS`](../../../launcher/tools/r3d/leaks.py) times. |
+| Probe | Checks the assembled carved and rest output once. Locks one source vertex per hole and re-runs only the passes that own those vertices. Each round probes the assembled result again, up to [`ROUNDS`](../../../launcher/tools/r3d/leaks.py). |
 | Merge | Gives vertices at one quantised position one colour when they differ by at most one and a half RGB565 steps. |
 
 Joining cannot unite pieces that only overlap: a vault's end rim behind an arch
@@ -462,15 +468,12 @@ path's frames when the renderer has [`seal_views`](../scene/Scene-Files.md#seal_
 | Hole | In one view, a connected region of pixels where the simplified mesh shows sky that holds no pixel of the source's own sky. A region that reaches the source's sky is the outline moving. |
 | Lock | Of the source triangles seen through the hole, the vertex farthest from the simplified surface: the farthest-point step of line reduction<sup>[[141]](../../Citations.md#douglas-1973)</sup>, on a surface. meshoptimizer keeps a locked vertex in place. |
 
-A lock keeps triangles the rest of the mesh then goes without, so the rest is a
-little coarser. A round whose locks would leave the pass over its budget is tried again
-with half of them, the widest holes first, and the pass ends when none fits. Each round adds a ray trace and a
-simplify run to the bake.
+A pass that exceeds its triangle count or surface cap retries with half the
+new locks, farthest vertices first. When none fits, the pass keeps its last
+accepted result.
 
-A gap no view sees stays open: the probes bound what a free camera meets, and
-the path's frames close what the path shows. A pass is checked against the
-results of the passes before it and the source of those after it. A pass row of the allocation
-report says how it ended:
+The allocation report records each pass's locks and the holes still showing
+its source triangles.
 
 | Field | Meaning |
 |---|---|

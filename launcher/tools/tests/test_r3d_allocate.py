@@ -14,13 +14,14 @@ from r3d import mesh_import, simplify
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
-from r3d.objects import allocate as owner, contact, detail
+from r3d.objects import allocate as owner, contact, detail, stand_ins
 from test_r3d_detail import sphere
 from test_r3d_import import triangle_source
 from test_r3d_objects import POINTS, TRIANGLES
 
 SPHERE_RINGS = 8
 SMALL_SCALE = 0.01
+TINY_OBJECT_BUDGET = 80
 COPY_SHIFT = np.array([2. ** 20, -2. ** 20, 2. ** 20])
 ERROR_SAMPLES = 49
 POOLED_ERROR = 0.12
@@ -228,6 +229,20 @@ class SharedErrorTests(unittest.TestCase):
         p = np.concatenate([self.positions, small])
         t = np.concatenate([self.tris, self.tris + len(self.positions)])
         return p, t, np.repeat([0, 1], len(self.tris))
+
+    def test_a_tiny_object_survives_a_tight_import(self):
+        p, t, owners = self.two_objects(offset=(0, 1 + SMALL_SCALE, 0))
+        (_, _, faces, materials), _ = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)
+        tiny = faces[materials == 1]
+        self.assertEqual(len(tiny), stand_ins.BOX_TRIANGLES)
+        self.assertEqual(len(np.unique(tiny)), np.unique(stand_ins.BOX_TRIS).size)
+        self.assertLessEqual(len(faces), TINY_OBJECT_BUDGET)
+
+    def test_the_box_minimum_is_counted_in_the_rest_budget(self):
+        p, t, owners = self.two_objects(offset=(0, 1 + SMALL_SCALE, 0))
+        (_, _, faces, materials), report = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)
+        self.assertEqual(report["rest_budget"] - np.count_nonzero(materials == 0), stand_ins.BOX_TRIANGLES)
+        self.assertEqual(report["rest_budget"], len(faces))
 
     def test_rest_count_matches_emission_with_colour_and_shared_seam(self):
         p, t, owners = self.two_objects(radius=TOUCHING_RADIUS, offset=(0, 1 + TOUCHING_RADIUS, 0))
