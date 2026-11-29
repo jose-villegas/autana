@@ -190,7 +190,7 @@ class PipelineMeasuresTests(unittest.TestCase):
                 patch.object(mesh_import, "drop_masked", return_value=(source.tri_v[:3], source.tri_t[:3], source.tri_m[:3], np.array([True, True, True, False]))), \
                 patch.object(mesh_import, "RayQuery"), \
                 patch.object(mesh_import, "visible_triangles", return_value=np.array([True, True, False])), \
-                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t: (p, np.zeros_like(p), t)):
+                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):
             geometry = mesh_import.bake_geometry(job, None, recorder=recorder)
         mesh = NS(tris=geometry.tris, lod=None, groups=None)
         with tempfile.TemporaryDirectory() as directory, patch.object(lit_mesh, "bake_lit_mesh", return_value=mesh), \
@@ -214,13 +214,17 @@ class PipelineMeasuresTests(unittest.TestCase):
         from types import SimpleNamespace as NS
         from r3d import lit_mesh
         from r3d.fit import stage
-        job = NS(renderer=NS(variant=NS(name="fixture")))
+        from r3d.mesh_bundle import start_file
+        job = NS(asset_name="test.fixture")
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, 200), interval=None)
         with tempfile.TemporaryDirectory() as directory, \
-                patch.object(lit_mesh, "read_lit_mesh", side_effect=[NS(tris=[0]*12), NS(tris=[0]*8)]), \
+                patch.object(lit_mesh, "read_lit_mesh", side_effect=[NS(tris=[0]*12), NS(tris=[0]*8)]) as read, \
                 patch.object(stage, "fit", return_value=pathlib.Path(directory) / "fit.bundle"):
-            result = stage.fit_point({}, pathlib.Path(directory) / "work", None, None, job,
-                                     pathlib.Path(directory), recorder=recorder)
+            inputs = pathlib.Path(directory)
+            start = start_file(job, inputs)
+            start.touch()
+            result = stage.fit_point({}, inputs / "work", None, None, job, inputs, recorder=recorder)
+        self.assertEqual([call.args[0] for call in read.call_args_list], [start, pathlib.Path(result["mesh"])])
         self.assertEqual([(row["step"], row["triangles_in"], row["triangles_out"])
                           for row in recorder.rows], [("fit", 12, 8)])
         self.assertEqual(recorder.rows[0]["peak_vram_bytes"], 200)

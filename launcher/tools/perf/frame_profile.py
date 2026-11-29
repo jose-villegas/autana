@@ -3,6 +3,7 @@ import pathlib
 import re
 
 from build.c_header import read_define
+from perf.log_format import log_pattern
 
 HEADER = pathlib.Path(__file__).resolve().parents[2] / "test/frame_profile.h"
 TOKENS = {name: re.escape(read_define(HEADER, "FRAME_PROFILE_" + name))
@@ -17,11 +18,7 @@ QUARTER_FORMAT = " " + read_define(HEADER, "FRAME_PROFILE_QUARTER") + "%s"
 
 
 def _log_pattern(name, fields):
-    parts = re.split(r"%[\d.]*(?:ll)?[sudf]", read_define(HEADER, name) + QUARTER_FORMAT)
-    if len(parts) != len(fields) + 1:
-        raise ValueError(f"{name}: format fields differ from parser")
-    return "".join(re.escape(part) + rf"\s*(?P<{field}>{pattern})"
-                   for part, (field, pattern) in zip(parts, fields)) + re.escape(parts[-1])
+    return log_pattern(HEADER, name, fields, suffix=QUARTER_FORMAT)
 
 
 SUMMARY_RE = re.compile(_log_pattern("FRAME_PROFILE_ROW", (
@@ -38,6 +35,8 @@ PEAK_RE = re.compile(_log_pattern("FRAME_PROFILE_PEAK", (
     ("quarter", r"\w+"))))
 REPLAY_RE = re.compile(_log_pattern("FRAME_PROFILE_REPLAY", (
     ("row", r"\S+"), ("t_ms", r"\d+"), ("counts", r"[^|\n]*?"), ("report", r"[^\n]*?"), ("quarter", r"\w+"))))
+HEAP_RE = re.compile(_log_pattern("FRAME_PROFILE_HEAP", (
+    ("row", r"\S+"), ("free", r"\d+"), ("largest", r"\d+"), ("quarter", r"\w+"))))
 PATH_POSES = read_define(HEADER, "FRAME_PROFILE_PATH_POSES")
 PEAK_PERCENT = read_define(HEADER, "FRAME_PROFILE_PEAK_PERCENT")
 COUNT = re.compile(r"(\w+)=(-?\d+)")
@@ -63,6 +62,11 @@ def judged(text):
 
 def profiles(text):
     return _records(PROFILE_RE, text)
+
+
+def first_frame_heaps(text):
+    """App heap readings sampled after each playback's warm-up frame."""
+    return _records(HEAP_RE, text)
 
 
 def summaries(text):

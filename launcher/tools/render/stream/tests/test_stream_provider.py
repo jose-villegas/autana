@@ -149,6 +149,23 @@ class StreamProvider(unittest.TestCase):
         return subprocess.run(args, capture_output=True, text=True, timeout=600,
                               env=dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets")))
 
+    def test_previous_version_is_refused(self):
+        previous_version = 2
+        source = next(iter(self.streams))
+        data = bytearray((self.out / (source + ".frec")).read_bytes())
+        at = framerec.HEAD.size
+        _, *fields = framerec.HEADER.unpack_from(data, at)
+        framerec.HEADER.pack_into(data, at, previous_version, *fields)
+        path = self.out / "previous-version.frec"
+        path.write_bytes(data)
+
+        message = f"frame record version {previous_version}, expected {framerec.VERSION}"
+        run = self.replay_probe(path)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(message, run.stderr)
+        with self.assertRaisesRegex(framerec.StreamError, message):
+            framerec.parse(data)
+
     def test_seek_each_keyframe_from_fresh_decode(self):
         for name in ("herd", "sponza", "budget"):
             for frame in self.stream(name).frames:
@@ -215,7 +232,7 @@ class StreamProvider(unittest.TestCase):
     def test_invalid_dynamic_indices_are_refused(self):
         frame = self.stream("herd").frames[0]
         no_place = (NO_PACK, NO_ENTRY, 0)
-        mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, *no_place, *no_place, *no_place,
+        mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, 0, *no_place, *no_place, *no_place,
                                  *([0.0] * MATRIX_ELEMENTS))
         source = framerec.DYNMESH.pack(0, 1, 0, 1, 1, 1, 0)
         source += struct.pack("<3f3B3H", 0, 0, 1, 255, 255, 255, 65535, 65535, 65535)

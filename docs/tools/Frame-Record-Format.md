@@ -7,7 +7,7 @@ render writes it with `--record` ([Render harness](Render-Harness.md)).
 
 | Format | Version | Writer (C) | Reader (Python) |
 |---|---|---|---|
-| frame record stream | `FRAME_RECORD_VERSION` 2 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
+| frame record stream | `FRAME_RECORD_VERSION` 3 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
 
 The layout is [`frame_record_format.h`](../../launcher/main/render/record/frame_record_format.h).
 The stream is cut at the renderer's input, not at scene state and not at
@@ -131,21 +131,22 @@ config:
     bitWidth: 50
 ---
 packet-beta
-title MESH content, 96 bytes after the head: 32, then the model matrix
+title MESH content, 97 bytes after the head
 0-1: "index"
 2-2: "kind"
 3-3: "placed"
 4-4: "faces"
-5-5: "pack"
-6-9: "entry"
-10-13: "offset"
-14-14: "pack"
-15-18: "entry"
-19-22: "offset"
-23-23: "pack"
-24-27: "entry"
-28-31: "offset"
-32-95: "model"
+5-5: "tex"
+6-6: "pack"
+7-10: "entry"
+11-14: "offset"
+15-15: "pack"
+16-19: "entry"
+20-23: "offset"
+24-24: "pack"
+25-28: "entry"
+29-32: "offset"
+33-96: "model"
 ```
 
 ```mermaid
@@ -208,6 +209,10 @@ RGB565 per triangle, 0 for RGB888 per vertex. A mesh the app made has
 `FRAME_RECORD_NO_PACK` and `FRAME_RECORD_NO_ENTRY` there; its data rides in
 the same frame's `POSE` or `DYNMESH`.
 
+| Offset | Size | Field | Meaning |
+|---:|---:|---|---|
+| 5 | 1 | `textured` (`tex`) | 1 when the mesh drew with texturing, 0 otherwise. For a pack mesh, replay opens its LUVS and material siblings in the positions pack. |
+
 `POSE.skin` names the skin entry. Its palette follows the head, then `lit`
 vertex colours when the posed mesh owns its lighting. `SETTINGS` and `VIEW`
 carry the engine structs; writer and reader must share their layout.
@@ -255,7 +260,7 @@ keyframe; a generated frame warps the preceding drawn frame through its VIEW.
 
 | Rule | Detail |
 |---|---|
-| Keyframes | a full restart point, including pre-draw `LODSTATE`; every `FRAME_RECORD_KEYFRAME_EVERY` frames, and the frame after a drop: a `MESH` for every drawn mesh and every pack named again; between them only a `MESH` whose mesh, its arrays or matrix changed. A generated frame due one passes it to the next drawn frame |
+| Keyframes | a full restart point, including pre-draw `LODSTATE`; every `FRAME_RECORD_KEYFRAME_EVERY` frames, and the frame after a drop: a `MESH` for every drawn mesh and every pack named again; between them only a `MESH` whose mesh, arrays, matrix or texturing flag changed. A generated frame due one passes it to the next drawn frame |
 | A frame is whole or absent | the sink takes a frame's bytes in one write or drops the frame; the next `FRAME` sets `FRAME_RECORD_AFTER_DROP` |
 | Pack identity | a `PACK`'s crc32 is the one its pack header states: a reader loads the same pack bytes and checks them against it |
 | Resident copies | a scene that copies pack meshes into its own memory tells the asset store (`asset_store_copies_add()`), so the copies are named by the entries they copy |

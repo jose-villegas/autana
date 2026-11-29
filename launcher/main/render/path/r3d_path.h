@@ -1,14 +1,8 @@
 /*
- * r3d_path: a hit counter on each of the renderer's fill paths, on a host
- * only. A path is declared once at file scope beside the code that takes it,
- * R3D_PATH(id, "name"), and counted where that code runs, R3D_PATH_HIT(id).
- * Every declared path joins one list when the program starts, reached or
- * not, so a reader can name the paths nothing reached. The counts observe
- * and steer nothing. A path counts in its own unit (a triangle, a span or a
- * row stretch, as its site says), so counts compare within a path, not across.
- *
- * Device builds omit the counters and registry. A host timing build can
- * set R3D_PATHS to zero to omit instrumentation too.
+ * Host renderer counters. R3D_PATH declares and registers each path,
+ * including paths with zero hits. R3D_PATH_HIT counts in the site's unit
+ * (triangle, span or row stretch). Device builds and hosts with R3D_PATHS
+ * set to zero omit the counters and registry.
  */
 #pragma once
 

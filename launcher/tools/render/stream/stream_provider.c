@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "asset/asset_bytes.h"
 #include "asset/asset_store.h"
 #include "core/tune.h"
 #include "gfx/gfx.h"
@@ -16,8 +17,10 @@
 #include "hash/crc32.h"
 #include "render/batch/r3d_batch.h"
 #include "render/dynamic/r3d_dynamic_mesh.h"
+#include "render/lcol_format.h"
 #include "render/record/frame_record_format.h"
 #include "render/skin/r3d_skinning.h"
+#include "render/texture/r3d_texture.h"
 #include "scene/scene_asset.h"
 #include "scene/scene_shell.h"
 
@@ -53,6 +56,8 @@ typedef struct {
     size_t palette_bytes;
     void* source;
     size_t source_bytes;
+    void* textures;
+    size_t texture_bytes;
     frame_record_where_t identity;
     handle_t identity_pack;
     uint32_t* lod;
@@ -109,6 +114,7 @@ free_meshes(void) {
         free((void*)stream.meshes[i].mesh.curve_errors);
         free(stream.meshes[i].palette);
         free(stream.meshes[i].source);
+        free(stream.meshes[i].textures);
     }
     free(stream.meshes);
     free(stream.draws);
@@ -397,12 +403,16 @@ stream_feed(const uint8_t* bytes, size_t count) {
     return !stream.status.refused;
 }
 
+static handle_t
+where_handle(frame_record_where_t where) {
+    return where.pack == FRAME_RECORD_NO_PACK || stream.slots[where.pack] == 0
+               ? HANDLE_NONE
+               : stream.packs[stream.slots[where.pack] - 1].handle;
+}
+
 static const asset_pack_t*
 where_pack(frame_record_where_t where) {
-    if (where.pack == FRAME_RECORD_NO_PACK || stream.slots[where.pack] == 0) {
-        return NULL;
-    }
-    return asset_store_loaded(stream.packs[stream.slots[where.pack] - 1].handle);
+    return asset_store_loaded(where_handle(where));
 }
 
 static bool
@@ -547,12 +557,48 @@ take_curve_errors(size_t size, size_t align) {
     return malloc(size);
 }
 
+/* An LCOL set holds its back colours right after its front ones, so a
+ * recorded set's backs follow the front colours the record points at. */
+static bool
+set_backs(stream_mesh_t* m, const asset_entry_t* colours, const frame_record_mesh_t* row, size_t front) {
+    const uint32_t backs = asset_read_u32(colours->view.data + LCOL_AT_BACK_COUNT);
+    const size_t bytes = (size_t)backs * (row->faces != 0 ? LCOL_RGB565_BYTES : LCOL_RGB888_BYTES);
+    if (bytes > colours->view.size - row->colours.offset - front) {
+        return refuse("back colours past their entry at %u:%u", row->colours.pack, row->colours.entry);
+    }
+    const void* back = backs == 0 ? NULL : colours->view.data + row->colours.offset + front;
+    m->mesh.back_colors = row->faces != 0 ? NULL : back;
+    m->mesh.back_face_colors = row->faces != 0 ? back : NULL;
+    m->mesh.back_count = (int)backs;
+    return true;
+}
+
+static bool
+open_mesh_texturing(stream_mesh_t* m, const asset_pack_t* pack, const char* mesh_id) {
+    r3d_mesh_textures_t* block = m->textures;
+    if (block == NULL || block->texturing.material_count == 0) {
+        asset_view_t uvs;
+        if (r3d_texture_open_uvs(pack, mesh_id, &uvs) != ASSET_OK || uvs.data == NULL) {
+            return refuse("cannot open UVs for mesh %s", mesh_id);
+        }
+        if (!reserve(&m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs))) {
+            return false;
+        }
+        block = m->textures;
+        if (r3d_mesh_textures_open(&uvs, pack, mesh_id, &m->mesh, block) != ASSET_OK) {
+            return refuse("invalid texturing for mesh %s", mesh_id);
+        }
+    }
+    m->mesh.texturing = &block->texturing;
+    return true;
+}
+
 static bool
 open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     asset_entry_t entry;
+    const asset_pack_t* pack = where_pack(row->positions);
     const memory_take_fn take = row->kind == FRAME_RECORD_BATCH ? NULL : take_curve_errors;
-    if (!where_entry(row->positions, &entry, 0)
-        || r3d_lit_mesh_open(where_pack(row->positions), entry.name, &m->mesh, take) != ASSET_OK) {
+    if (!where_entry(row->positions, &entry, 0) || r3d_lit_mesh_open(pack, entry.name, &m->mesh, take) != ASSET_OK) {
         return refuse("cannot open mesh at %u:%u", row->positions.pack, row->positions.entry);
     }
     if (row->colours.pack != FRAME_RECORD_NO_PACK) {
@@ -565,8 +611,14 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
         const uint8_t* at = colours.view.data + row->colours.offset;
         m->mesh.colors = row->faces != 0 ? NULL : (const uint8_t (*)[3])at;
         m->mesh.face_colors = row->faces != 0 ? (const uint16_t*)(const void*)at : NULL;
+        if (colours.type == LCOL_ASSET && !set_backs(m, &colours, row, bytes)) {
+            return false;
+        }
     }
     if (row->kind == FRAME_RECORD_SKINNED && !pose_mesh(m)) {
+        return false;
+    }
+    if (row->textured && !open_mesh_texturing(m, pack, entry.name)) {
         return false;
     }
     if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch)) {
@@ -579,7 +631,7 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
 }
 
 static bool
-mesh_lod(stream_mesh_t* m, const frame_record_mesh_t* row) {
+mesh_lod(stream_mesh_t* m, bool changed) {
     const size_t words =
         m->mesh.curve_errors != NULL ? r3d_lod_instance_words(&m->mesh) : R3D_LOD_STATE_WORDS(m->mesh.lod_group_count);
     const size_t total = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
@@ -591,16 +643,8 @@ mesh_lod(stream_mesh_t* m, const frame_record_mesh_t* row) {
             return refuse("no memory for LOD state");
         }
     }
-    const handle_t identity_pack = row->positions.pack == FRAME_RECORD_NO_PACK || stream.slots[row->positions.pack] == 0
-                                       ? HANDLE_NONE
-                                       : stream.packs[stream.slots[row->positions.pack] - 1].handle;
-    if (memcmp(&m->identity, &row->positions, sizeof m->identity) != 0
-        || !handle_equal(m->identity_pack, identity_pack)) {
-        if (m->lod_words > 0) {
-            memset(m->lod, 0, m->lod_words * sizeof *m->lod);
-        }
-        m->identity = row->positions;
-        m->identity_pack = identity_pack;
+    if (changed && m->lod_words > 0) {
+        memset(m->lod, 0, m->lod_words * sizeof *m->lod);
     }
     m->batch.lod_coarse = m->lod;
     m->batch.lod_words = (uint16_t)words;
@@ -619,9 +663,18 @@ resolve_mesh(stream_mesh_t* m) {
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
     m->placed = row.placed != 0;
-    if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, &row)) {
+    const handle_t identity_pack = where_handle(row.positions);
+    const bool changed =
+        memcmp(&m->identity, &row.positions, sizeof m->identity) != 0 || !handle_equal(m->identity_pack, identity_pack);
+    if (changed && m->textures != NULL) {
+        r3d_mesh_textures_t* block = m->textures;
+        block->texturing = (r3d_mesh_texturing_t){0};
+    }
+    if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, changed)) {
         return false;
     }
+    m->identity = row.positions;
+    m->identity_pack = identity_pack;
     m->dirty = false;
     return true;
 }

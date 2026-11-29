@@ -37,7 +37,7 @@ stays in the mesh, and so does the material that
 | Coverage | Subpixel ribbons fade by true width / drawn width, depth-tested, mixing over what is behind; they write depth only over empty depth, mixed with the clear colour, so upscaling shows them. Solid ribbons write depth |
 
 The minimum width and coverage fade follow Persson's wire antialiasing
-[[150]](../Citations.md#persson-2012). Curve positions and radii share the
+[[156]](../Citations.md#persson-2012). Curve positions and radii share the
 mesh's position units and placed lens. Where the draw sits in the frame is in
 [Mesh-Rendering.md](Mesh-Rendering.md#one-frame).
 
@@ -50,7 +50,7 @@ assigns each knot a chord error in mesh ticks. Error includes the radius
 difference at the closest point on the chord.
 
 The split's error is capped by its parent's error, following the Binary Line
-Generalisation tree [[151]](../Citations.md#oosterom-1990). The endpoints stay
+Generalisation tree [[157]](../Citations.md#oosterom-1990). The endpoints stay
 and a cut at any tolerance keeps the splits it depends on.
 
 The [LOD pick](frame/Levels-of-Detail.md#curves) drops small curves and records

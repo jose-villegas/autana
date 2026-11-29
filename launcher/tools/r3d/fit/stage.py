@@ -5,6 +5,7 @@ recipe (appearance_simplify.py) and writes the renderer's mesh. Everything the f
 the start's bytes and the reference set (training, held-out and pruning poses), both in the fit's bake key.
 """
 
+import json
 import pathlib
 from types import SimpleNamespace
 
@@ -24,9 +25,10 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
     """Fit `start` (the variant's start in `inputs` when None) to the reference set in `inputs` (`work` when
     None) and write the renderer's mesh to `target`. A carved start bundle fits its rest with its copies drawn,
     and passes the copy-coverage gate over the held-out poses; its copies are written back unchanged. The
-    variant's ceiling caps the fitted bundle. A probe fit's start is its budget, so it prunes only what no view
-    shows; any other fit prunes its rest to the ceiling less the copy prototypes, or to the recipe's budget when
-    the variant has no ceiling; `budget` overrides both."""
+    variant's ceiling caps the fitted bundle. A probe fit keeps every start triangle and caps the split rest
+    at the variant's triangles. Other fits prune to the ceiling less the copy prototypes, or to the recipe's
+    budget when the variant has no ceiling. `budget` overrides those pruning targets. Pruning sets aside
+    `split_reserve` from its target; the split mesh must fit within the full target."""
     from r3d.appearance_simplify import main as fit_main
     from r3d.objects.budget import bundle_count, ceiling_split, rest_target
     from r3d.import_settings import SettingsError
@@ -49,6 +51,9 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
         budget = rest_target(ceiling_split(renderer), copied)
     if budget is not None and budget < 1:
         raise SettingsError(f"copies total {copied} leave the fitted rest no triangle under ceiling {ceiling}")
+    reserve = variant.split_reserve
+    if budget is not None and budget <= reserve:
+        raise SettingsError(f"{variant.name}: budget {budget} leaves no triangle after split_reserve {reserve}")
     start = pathlib.Path(work) / f"{job.asset_name}{mesh_bundle.SUFFIX}"
     start.write_bytes(mesh_bundle.encode([(job.asset_name, mesh_asset.TYPE, rest)], []))
     out = work / "fitted"
@@ -67,7 +72,7 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
     if shaping.probes is not None:
         command += ["--closure"]
     if budget is not None:
-        command += ["--budget", str(budget)]
+        command += ["--budget", str(budget - reserve)]
     command += ["--out", str(out),
                 "--steps", str(steps), "--batch", str(recipe.batch),
                 "--laplacian", str(recipe.laplacian), "--normal-weight", str(recipe.normal_weight),
@@ -87,6 +92,14 @@ def fit(scene_path, scene, job, work, budget=None, cost_weight=0.0, smoke=False,
         target = pathlib.Path(work) / f"{job.asset_name}.bundle"
     fitted_entries, _ = mesh_bundle.decode((out / start.name).read_bytes())
     fitted = next(data for name, kind, data in fitted_entries if name == job.asset_name)
+    limit, limit_name = (variant.triangles, "triangles") if budget is None else (budget, "budget")
+    fitted_count = mesh_asset.read_mesh_header(fitted).triangles
+    if fitted_count > limit:
+        start_count = mesh_asset.read_mesh_header(rest).triangles
+        splits = json.loads((out / "stretch.json").read_text(encoding="utf-8"))["split_triangles"]
+        raise SettingsError(f"{variant.name}: start rest {start_count}, split added {splits}, "
+                            f"fitted rest {fitted_count} exceeds {limit_name} {limit} "
+                            f"with split_reserve {reserve}; raise split_reserve")
     entries = [(name, kind, fitted if name == job.asset_name else data) for name, kind, data in bundle_entries]
     check_ceiling(bundle_count(entries, [*shapes, job.asset_name]), ceiling)
     target.write_bytes(mesh_bundle.encode(entries, copies))
@@ -99,17 +112,19 @@ def fit_point(point, point_dir, scene_path, scene, job, inputs, smoke=False, tar
     import traceback
     from r3d.process_budget import NULL_RECORDER
     from r3d.lit_mesh import read_lit_mesh
+    from r3d.mesh_bundle import start_file
     target = pathlib.Path(point_dir).parent / f"{pathlib.Path(point_dir).name}.bundle" if target is None else target
     log_path = pathlib.Path(point_dir) / "fit.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     recording = recorder is not None
     recorder = NULL_RECORDER if recorder is None else recorder
-    triangles = len(read_lit_mesh(pathlib.Path(inputs) / f"{job.renderer.variant.name}.bundle").tris) if recording else 0
+    start = start_file(job, inputs)
+    triangles = len(read_lit_mesh(start).tris) if recording else 0
     try:
         with recorder.step("fit", triangles, gpu=True) as step:
             with log_path.open("w") as output, contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 mesh = fit(scene_path, scene, job, pathlib.Path(point_dir), budget=point.get("budget"),
-                       cost_weight=point.get("cost_weight", 0.0), smoke=smoke, target=target, inputs=inputs)
+                       cost_weight=point.get("cost_weight", 0.0), smoke=smoke, target=target, inputs=inputs, start=start)
             if recording:
                 step["triangles_out"] = len(read_lit_mesh(mesh).tris)
         return {"mesh": str(mesh)}
