@@ -93,6 +93,7 @@ typedef struct {
     float curve_width_px; /* at the default short side, before any extra wall distance */
     float curve_z;        /* depth in mesh units relative to the plane */
     int curve_hidden_count;
+    float curve_first_inner; /* fraction along the cable, zero for even spacing */
     float wall_depth_factor; /* zero for a wall at the origin */
 } stress_params_t;
 
@@ -148,7 +149,8 @@ typedef struct {
     X(CURVE_INSTANCES, "curve-instances", CURVES)                                                                      \
     X(CURVE_DEPTH_FIT, "curve-depth-fit", CURVES)                                                                      \
     X(CURVE_OFFSCREEN, "curve-offscreen", CURVES)                                                                      \
-    X(CURVE_DISTANT, "curve-distant", CURVES)
+    X(CURVE_DISTANT, "curve-distant", CURVES)                                                                          \
+    X(CURVE_DENSE, "curve-dense", CURVES)
 
 #define STRESS_PRESET_ID(id_, ...) STRESS_##id_,
 

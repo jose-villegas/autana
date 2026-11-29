@@ -353,6 +353,21 @@ ribbon_pixels(uint16_t* depth, uint16_t* color, int count, uint32_t z, int32_t s
 }
 
 static inline __attribute__((always_inline)) void
+ribbon_row(uint16_t* zrow, uint16_t* crow, int start, int stop, int left, uint32_t z, int32_t step, uint16_t face,
+           const rgb565_mix_toward_t* mix, uint16_t over_clear, bool clip, bool clamp) {
+    R3D_PATH_ADD_IN_CURVES(curve_ribbon_pixels, stop - start);
+    if (clip) {
+        z += (uint32_t)step * (uint32_t)(start - left);
+    }
+    if (clamp) {
+        int32_t clipped_z = (int32_t)z;
+        clamp_span(0, stop - start - 1, &clipped_z, &step);
+        z = (uint32_t)clipped_z;
+    }
+    ribbon_pixels(zrow + start, crow + start, stop - start, z, step, face, mix, over_clear);
+}
+
+static inline __attribute__((always_inline)) void
 ribbon_rows(r3d_span_walk_edge_t left, r3d_span_walk_edge_t right, int rows, recti_t window, uint32_t first_z,
             ribbon_depth_t depth, const r3d_span_target_t* target, uint16_t face, const rgb565_mix_toward_t* mix,
             bool clip, bool clamp) {
@@ -368,18 +383,7 @@ ribbon_rows(r3d_span_walk_edge_t left, r3d_span_walk_edge_t right, int rows, rec
         const int start = clip ? mathi_max(window.x, left.q) : left.q;
         const int stop = clip ? mathi_min(hi, right.q) : right.q;
         if (start < stop) {
-            R3D_PATH_ADD_IN_CURVES(curve_ribbon_pixels, stop - start);
-            uint32_t z = carried;
-            int32_t step = depth.dx;
-            if (clip) {
-                z += (uint32_t)step * (uint32_t)(start - left.q);
-            }
-            if (clamp) {
-                int32_t clipped_z = (int32_t)z;
-                clamp_span(0, stop - start - 1, &clipped_z, &step);
-                z = (uint32_t)clipped_z;
-            }
-            ribbon_pixels(zrow + start, crow + start, stop - start, z, step, face, mix, over_clear);
+            ribbon_row(zrow, crow, start, stop, left.q, carried, depth.dx, face, mix, over_clear, clip, clamp);
         }
         carried += row_step;
         if (r3d_span_walk_edge_step(&left)) {

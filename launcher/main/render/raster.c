@@ -904,8 +904,6 @@ cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view)
         expand_batches(raster, &job->world, &work->buffers);
     }
     job->drawn_count = raster_census_count(raster);
-    job->shared_curves = view->curves ? shared_curve_instance(raster) : -1;
-    job->shared_visible = NULL;
     /* Library call: one level pick copy, once per frame in the cull setup. */
     job->pick = level_pick_init(raster, picture, view, &job->settings.lod);
     for (int h = 0; h < 2; h++) {
@@ -948,6 +946,8 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
     FRAME_LAP("r3d.cull.split");
     raster_census_head(raster)->curve_levels = raster->picks_levels && !raster->finest_levels;
     cull_begin(work, raster, view);
+    work->cull.shared_curves = view->curves ? shared_curve_instance(raster) : -1;
+    work->cull.shared_visible = NULL;
     int16_t* share = raster->split != NULL ? &raster->split->cull_offset : NULL;
     (void)job_run_range_in(share, cull_slice, &work->cull, work->cull.drawn_count, work->cull.ranges);
     FRAME_LAP_SINCE("r3d.cull.wait");

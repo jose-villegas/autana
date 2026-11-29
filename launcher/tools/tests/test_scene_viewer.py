@@ -44,8 +44,9 @@ def write_card(directory, colour):
 
 
 def add_packed_curve(directory, mesh):
-    positions = np.array([[-2.0, 2.2, -6.0], [0.0, 2.21, -6.0], [2.0, 2.2, -6.0]])
-    curve = Curve(positions, np.full(len(positions), 0.025), np.tile([0.0, 1.0, 0.0], (len(positions), 1)))
+    # Span several raster rows so the LOD tint is visible at the viewer's resolution.
+    positions = np.array([[-2.0, 1.6, -5.75], [0.0, 1.61, -5.75], [2.0, 1.6, -5.75]])
+    curve = Curve(positions, np.full(len(positions), 0.125), np.tile([0.0, 1.0, 0.0], (len(positions), 1)))
     path = directory / ("card" + mesh_bundle.SUFFIX)
     entries, copies = mesh_bundle.decode(path.read_bytes())
     name = next(name for name, kind, _ in entries if kind == b"LMSH")

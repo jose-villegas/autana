@@ -248,7 +248,7 @@ class StressCorners(unittest.TestCase):
 
     def test_every_preset_is_held_here(self):
         curves = {"curves", "curve-cables", "curve-hairs", "curve-far", "curve-distant", "curve-instances", "curve-depth-fit",
-                  "curve-offscreen"}
+                  "curve-offscreen", "curve-dense"}
         self.assertEqual(curves | {"open", "stack", "tiny-copies", "big-tris", "per-frame", "two-sided", "noisy-tiny", "mix",
                           "static-copies", "uniform-mid", "uniform-full", "card", "culled", "near",
                           "few-copies", "carved-near", "carved-far", "textured", "textured-far", "record", "foliage-near",

@@ -1277,7 +1277,8 @@ draw_reading_skipping(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
 static __attribute__((noinline, cold)) void
 draw_reading_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                       const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
-                      draw_mode_t skipping, r3d_pipeline_work_t* work) {
+                      r3d_pipeline_work_t* work) {
+    const draw_mode_t skipping = target->skip_hidden ? DRAW_SKIPPING : 0U;
     draw_reading_of(mesh, lens, clusters, count, cs, rows, target, DRAW_TEXTURED | skipping, work, BLEND_NONE);
 }
 
@@ -1289,16 +1290,19 @@ r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint
                   const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                   r3d_pipeline_work_t* work) {
     build_guard_planes(lens, work);
-    if (mesh->texturing != NULL && target->writer_count == 0) {
-        draw_reading_textured(mesh, lens, clusters, count, cs, rows, target, target->skip_hidden ? DRAW_SKIPPING : 0U,
-                              work);
-    } else if (target->writer_count != 0) {
+    if (target->writer_count != 0) {
         draw_writing(mesh, lens, clusters, count, cs, rows, target, work);
-    } else if (target->skip_hidden) {
-        draw_reading_skipping(mesh, lens, clusters, count, cs, rows, target, work);
-    } else {
-        draw_reading(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
     }
+    if (mesh->texturing != NULL) {
+        draw_reading_textured(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
+    }
+    if (target->skip_hidden) {
+        draw_reading_skipping(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
+    }
+    draw_reading(mesh, lens, clusters, count, cs, rows, target, work);
 }
 
 static __attribute__((noinline, cold)) void

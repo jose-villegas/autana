@@ -253,7 +253,7 @@ if(CONFIG_LAUNCHER_SELFTEST)
     # for by name (CONFIG_LAUNCHER_SELFTEST_SCOPE_*, Kconfig.projbuild). The
     # perf scope includes only what engine and app manifests declare.
     if(CONFIG_LAUNCHER_SELFTEST_SCOPE_PERF)
-        launcher_glob(perf_scope_files "${CMAKE_CURRENT_LIST_DIR}/../test/scope_perf.cmake")
+        set(perf_scope_files "${CMAKE_CURRENT_LIST_DIR}/../test/scope_perf.cmake")
         foreach(app_root IN LISTS app_roots)
             launcher_glob(root_scope_files "${app_root}/*/scope_perf.cmake")
             list(APPEND perf_scope_files ${root_scope_files})

@@ -31,6 +31,9 @@ enum { STRESS_PRESETS(STRESS_PRESET_SURFACE) };
 #define STRESS_DEPTH_COVERAGE       90
 #define STRESS_CABLE_COUNT          300
 #define STRESS_CABLE_KNOTS          3
+#define STRESS_DENSE_CURVE_COUNT    (2 * STRESS_CABLE_COUNT)
+#define STRESS_DENSE_CURVE_KNOTS    5
+#define STRESS_DENSE_FIRST_INNER    (1.0F / 2048.0F)
 #define STRESS_CURVE_COPY_COUNT     64
 #define STRESS_CURVE_DEPTH_COUNT    32
 #define STRESS_CABLE_WIDTH_PX       2.0F
@@ -127,6 +130,12 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
                                 .curve_count = STRESS_CABLE_COUNT, .curve_knots = STRESS_CABLE_KNOTS,
                                 .curve_width_px = STRESS_CABLE_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT,
                                 .curve_hidden_count = STRESS_CURVE_HIDDEN_COUNT},
+    /* A short first segment, offscreen tails and more visible segments than draw storage. */
+    [STRESS_CURVE_DENSE] = {STRESS_SHAPE_PLANE, STRESS_OPEN_CUTS, 1, STRESS_LAYOUT_WALL, STRESS_OFFSCREEN_COVERAGE,
+                            STRESS_SURFACE_OF(CURVE_DENSE), STRESS_CAMERA, 1, .hold_camera = true,
+                            .curve_count = STRESS_DENSE_CURVE_COUNT, .curve_knots = STRESS_DENSE_CURVE_KNOTS,
+                            .curve_width_px = STRESS_CABLE_WIDTH_PX, .curve_z = STRESS_CURVE_LIFT,
+                            .curve_first_inner = STRESS_DENSE_FIRST_INNER},
     [STRESS_CARVED_NEAR] = {STRESS_SHAPE_PLANE, 1, 9, STRESS_LAYOUT_WALL, 160, STRESS_SURFACE_OF(CARVED_NEAR),
                             STRESS_CAMERA_NEAR, 6},
     [STRESS_CARVED_FAR] = {STRESS_SHAPE_PLANE, 1, 64, STRESS_LAYOUT_WALL, 50, STRESS_SURFACE_OF(CARVED_FAR),
@@ -792,7 +801,8 @@ ticks(float units) {
 static r3d_curve_knot_t
 cable_knot(const stress_params_t* p, int c, int k, float radius, r3d_curve_t* row) {
     const float down = (float)c / (float)(p->curve_count - 1);
-    const float along = (float)k / (float)(p->curve_knots - 1);
+    const float along =
+        k == 1 && p->curve_first_inner > 0.0F ? p->curve_first_inner : (float)k / (float)(p->curve_knots - 1);
     const bool legacy = p->curve_width_px == 0.0F;
     const float top = p->curve_hidden_count == 0 ? STRESS_CURVE_TOP : STRESS_CURVE_OFFSCREEN_Y;
     const float x = c < p->curve_hidden_count ? STRESS_CURVE_OFFSCREEN_X + along : along - 0.5F;
