@@ -8,7 +8,7 @@
 #include <string.h>
 
 static r3d_path_t* first;
-_Thread_local bool r3d_path_in_curves;
+R3D_PATH_THREAD_LOCAL bool r3d_path_in_curves;
 
 void
 r3d_path_register(r3d_path_t* path) {

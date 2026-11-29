@@ -47,8 +47,16 @@ void r3d_path_forget(void);
 /* Sum the hits of all registered copies of a name. */
 uint64_t r3d_path_hits(const char* name);
 
+/* The MinGW arena tests draw serially. Emulated TLS would charge persistent
+ * runtime allocations to the first test that uses the span code. */
+#if defined(__MINGW32__) && defined(HOST_HEAP_ARENA)
+#define R3D_PATH_THREAD_LOCAL
+#else
+#define R3D_PATH_THREAD_LOCAL _Thread_local
+#endif
+
 /* Marks the shared span code called by the curve pass. */
-extern _Thread_local bool r3d_path_in_curves;
+extern R3D_PATH_THREAD_LOCAL bool r3d_path_in_curves;
 #define R3D_PATH_CURVES(active_) (r3d_path_in_curves = (active_))
 #define R3D_PATH_ADD_IN_CURVES(id_, amount_)                                                                           \
     do {                                                                                                               \
