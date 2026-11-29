@@ -19,7 +19,9 @@ where set-up is the draw stopped once each triangle is set up, so pixels
 are not in it. The halved and mirrored variants move submitted and set-up
 triangles apart from clusters, which a capture of baked poses alone cannot do.
 Writes the `cull-cost` table for Mesh-Rendering.md and a chart of each
-fit against what was measured.
+fit against what was measured. The firmware header fits the full-occluder
+scan and the rejected draw from their own captures. The draw varies the
+triangle count and covered area independently.
 """
 
 import argparse
@@ -40,10 +42,15 @@ LINE = re.compile(r"cull_cost: (.*)")
 FIELD = re.compile(r"(\w+)=(\S+)")
 SCAN_PREFIX = "hidden cluster scan:"
 SCAN_LINE = re.compile(rf"{re.escape(SCAN_PREFIX)} (\d+) tests, (\d+) pixels/test, (\d+) us\s*$")
+DRAW_PREFIX = "hidden cluster draw:"
+DRAW_LINE = re.compile(
+    rf"{re.escape(DRAW_PREFIX)} (\d+) draws, (\d+) triangles/draw, (\d+) pixels/draw, (\d+) us\s*$"
+)
 CULL_LOG = ROOT / "docs/render/data/cull-cost-board.log"
 SCAN_LOG = ROOT / "docs/render/data/hidden-scan-board.log"
-PROVISIONAL_SCAN_NS_PER_TEST = 0.0
-PROVISIONAL_SCAN_NS_PER_PIXEL = 25.0
+DRAW_LOG = ROOT / "docs/render/data/hidden-draw-board.log"
+# Provisional cluster and triangle setup estimates plus a rejected depth walk.
+PROVISIONAL_DRAW_NS = (3476.0, 460.0, 32.0)
 NUMBER = re.compile(r"-?\d+(\.\d+)?")
 NANOSECONDS_PER_MICROSECOND = 1000
 FIGURE_SIZE = (10, 3.4)
@@ -86,43 +93,67 @@ def fit(rows, time_key, terms):
     return weights, design @ weights, measured
 
 
+def read_hidden_samples(path, prefix, pattern, terms):
+    """A batch's counts and microseconds per repetition."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        raise SystemExit(f"{path}: missing {prefix.rstrip(':')} log") from None
+    rows = []
+    for line in lines:
+        if prefix not in line:
+            continue
+        match = pattern.search(line)
+        if not match:
+            raise SystemExit(f"{path}: malformed {prefix} {line}")
+        runs, *counts, elapsed = map(int, match.groups())
+        if not runs or not all(counts) or not elapsed:
+            raise SystemExit(f"{path}: {prefix} counts and time must be positive")
+        rows.append(dict(zip(terms, counts), time=elapsed / runs))
+    if not rows:
+        raise SystemExit(f"{path}: no {prefix.rstrip(':')} samples")
+    return rows
+
+
 def fit_scan(path):
     """Non-negative fixed and per-pixel times in nanoseconds per test."""
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if SCAN_PREFIX not in line:
-            continue
-        match = SCAN_LINE.search(line)
-        if not match:
-            raise SystemExit(f"{path}: malformed hidden cluster scan sample: {line}")
-        tested, pixels, elapsed = map(int, match.groups())
-        if not tested or not pixels:
-            raise SystemExit(f"{path}: hidden cluster scan sample requires positive tests and pixels")
-        rows.append(dict(pixels=pixels, time=elapsed / tested))
+    rows = read_hidden_samples(path, SCAN_PREFIX, SCAN_LINE, ("pixels",))
     if len({row["pixels"] for row in rows}) < 3:
         raise SystemExit(f"{path}: expected hidden cluster scan samples for at least three box sizes")
     weights, _, _ = fit(rows, "time", ("pixels",))
     return weights * NANOSECONDS_PER_MICROSECOND
 
 
-def write_hidden_header(path, scan_log, setup_weights):
-    """Write the set-up and scan models used by the hidden gates."""
-    scan_test, scan_pixel = PROVISIONAL_SCAN_NS_PER_TEST, PROVISIONAL_SCAN_NS_PER_PIXEL
-    marker = "/* PROVISIONAL: scan cost awaits a board capture. */\n"
-    if scan_log.exists():
-        scan_test, scan_pixel = fit_scan(scan_log)
+def fit_draw(path):
+    """Cluster, triangle and box-pixel savings in nanoseconds."""
+    terms = ("triangles", "pixels")
+    rows = read_hidden_samples(path, DRAW_PREFIX, DRAW_LINE, terms)
+    if np.linalg.matrix_rank([[1, row["triangles"], row["pixels"]] for row in rows]) < 1 + len(terms):
+        raise SystemExit(f"{path}: expected at least three independent hidden cluster draw samples")
+    weights, _, _ = fit(rows, "time", terms)
+    return weights * NANOSECONDS_PER_MICROSECOND
+
+
+def write_hidden_header(path, scan_log, draw_log):
+    """Write the rejected draw and scan models used by the hidden gates."""
+    scan_test, scan_pixel = fit_scan(scan_log)
+    if draw_log.exists():
+        cluster, triangle, box_pixel = fit_draw(draw_log)
         marker = ""
-    _, cluster, submitted, _ = setup_weights
+    else:
+        cluster, triangle, box_pixel = PROVISIONAL_DRAW_NS
+        marker = "/* PROVISIONAL: hidden draw cost awaits a board capture. */\n"
     path.write_text(
         "/* GENERATED FILE - do not edit.\n"
         " *     python tools/render/cull_cost.py ../docs/render/data/cull-cost-board.log"
         " --header main/render/hidden_gate_cost.h\n"
         " */\n"
         "#pragma once\n\n"
-        f"#define HIDDEN_CLUSTER_SETUP_NS  {cluster * NANOSECONDS_PER_MICROSECOND:.0f}U\n"
-        f"#define HIDDEN_TRIANGLE_SETUP_NS {submitted * NANOSECONDS_PER_MICROSECOND:.0f}U\n"
-        f"{marker}#define HIDDEN_SCAN_NS_PER_TEST  {scan_test:.6f}F\n"
-        f"#define HIDDEN_SCAN_NS_PER_PIXEL {scan_pixel:.6f}F\n",
+        f"{marker}#define HIDDEN_DRAW_NS_PER_CLUSTER   {cluster:.6f}F\n"
+        f"#define HIDDEN_DRAW_NS_PER_TRIANGLE  {triangle:.6f}F\n"
+        f"#define HIDDEN_DRAW_NS_PER_BOX_PIXEL {box_pixel:.6f}F\n"
+        f"#define HIDDEN_SCAN_NS_PER_TEST      {scan_test:.6f}F\n"
+        f"#define HIDDEN_SCAN_NS_PER_PIXEL     {scan_pixel:.6f}F\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -135,16 +166,17 @@ def main(argv=None):
     parser.add_argument("--chart", type=pathlib.Path)
     parser.add_argument("--header", type=pathlib.Path)
     parser.add_argument("--scan-log", type=pathlib.Path, default=SCAN_LOG)
+    parser.add_argument("--draw-log", type=pathlib.Path, default=DRAW_LOG)
     args = parser.parse_args(argv)
     if bool(args.tables) != bool(args.chart) or not (args.header or args.tables):
         parser.error("give --header, --tables and --chart, or all three")
-    rows = read(args.log)
-    fits = [fit(rows, time_key, terms) for _, time_key, terms in STAGES]
     if args.header:
-        write_hidden_header(args.header, args.scan_log, fits[-1][0])
+        write_hidden_header(args.header, args.scan_log, args.draw_log)
     if not args.tables:
         return
 
+    rows = read(args.log)
+    fits = [fit(rows, time_key, terms) for _, time_key, terms in STAGES]
     table = []
     fig, axes = subplots(1, len(STAGES), FIGURE_SIZE)
     scenes = sorted({row["scene"] for row in rows})

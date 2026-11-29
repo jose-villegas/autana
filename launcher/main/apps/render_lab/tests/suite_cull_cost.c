@@ -234,8 +234,9 @@ test_hidden_cluster_scan_cost(void) {
     for (size_t i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
         const recti_t box = boxes[i];
         slice = (r3d_hidden_slice_t){0};
-        const r3d_pipeline_rows_t rows = {
-            .x1 = box.w * R3D_SUBPIXEL, .y1 = box.h * R3D_SUBPIXEL, .depth = R3D_DEPTH_NEAREST - 1};
+        const r3d_pipeline_rows_t rows = {.x1 = (int16_t)(box.w * R3D_SUBPIXEL),
+                                          .y1 = (int16_t)(box.h * R3D_SUBPIXEL),
+                                          .depth = R3D_DEPTH_NEAREST - 1};
         const int64_t start = timing_now_us();
         for (int run = 0; run < HIDDEN_SCAN_RUNS; run++) {
             (void)r3d_pipeline_cluster_hidden(&rows, &cluster, 0, &target, work);
@@ -251,9 +252,110 @@ test_hidden_cluster_scan_cost(void) {
     memory_free(pixels);
 }
 
+/* Strips partition the same box at every triangle density. */
+#define HIDDEN_DRAW_MAX_STRIPS  8
+#define HIDDEN_DRAW_TRIANGLES   2
+#define HIDDEN_DRAW_STRIP_VERTS 4
+#define HIDDEN_DRAW_INVERSE_Z   0.5F
+#define HIDDEN_DRAW_NEAR_Z      1.0F
+
+typedef struct {
+    r3d_pipeline_vertex_t vertices[HIDDEN_DRAW_MAX_STRIPS * HIDDEN_DRAW_STRIP_VERTS];
+    uint16_t triangles[HIDDEN_DRAW_MAX_STRIPS * HIDDEN_DRAW_TRIANGLES][R3D_SPAN_CORNERS];
+    r3d_lit_cluster_t cluster;
+    r3d_pipeline_rows_t rows;
+} hidden_draw_sample_t;
+
+static void
+prepare_hidden_draw(hidden_draw_sample_t* sample, recti_t box, int strips) {
+    const int16_t bottom = (int16_t)(box.h * R3D_SUBPIXEL);
+    sample->rows = (r3d_pipeline_rows_t){
+        .x1 = (int16_t)(box.w * R3D_SUBPIXEL), .y1 = bottom, .depth = r3d_span_depth_limit(HIDDEN_DRAW_INVERSE_Z)};
+    sample->cluster = (r3d_lit_cluster_t){.triangle_count = (uint16_t)(strips * HIDDEN_DRAW_TRIANGLES),
+                                          .vertex_count = (uint16_t)(strips * HIDDEN_DRAW_STRIP_VERTS)};
+    for (int strip = 0; strip < strips; strip++) {
+        const int first = strip * HIDDEN_DRAW_STRIP_VERTS;
+        const int16_t left = (int16_t)(((box.w * strip) / strips) * R3D_SUBPIXEL);
+        const int16_t right = (int16_t)(((box.w * (strip + 1)) / strips) * R3D_SUBPIXEL);
+        const r3d_pipeline_vertex_t corners[HIDDEN_DRAW_STRIP_VERTS] = {{left, 0, HIDDEN_DRAW_INVERSE_Z},
+                                                                        {left, bottom, HIDDEN_DRAW_INVERSE_Z},
+                                                                        {right, 0, HIDDEN_DRAW_INVERSE_Z},
+                                                                        {right, bottom, HIDDEN_DRAW_INVERSE_Z}};
+        memcpy(sample->vertices + first, corners, sizeof corners);
+        const uint16_t quad[HIDDEN_DRAW_TRIANGLES][R3D_SPAN_CORNERS] = {
+            {(uint16_t)first, (uint16_t)(first + 1), (uint16_t)(first + 2)},
+            {(uint16_t)(first + 2), (uint16_t)(first + 1), (uint16_t)(first + 3)}};
+        memcpy(sample->triangles + (strip * HIDDEN_DRAW_TRIANGLES), quad, sizeof quad);
+    }
+}
+
+static int64_t
+hidden_draw_batch_us(const hidden_draw_sample_t* sample, const r3d_span_target_t* target, r3d_pipeline_work_t* work,
+                     const r3d_pipeline_rows_t* rows, int runs) {
+    static const uint16_t cluster = 0;
+    static const uint8_t colours[HIDDEN_DRAW_MAX_STRIPS * HIDDEN_DRAW_STRIP_VERTS][3] = {{0}};
+    const r3d_lit_mesh_t mesh = {.clusters = &sample->cluster, .triangles = sample->triangles, .colors = colours};
+    const r3d_lens_t lens = {.project = {1.0F, -1.0F, 0.0F, 0.0F, HIDDEN_DRAW_NEAR_Z}};
+    const int64_t start = timing_now_us();
+    for (int run = 0; run < runs; run++) {
+        r3d_pipeline_draw(&mesh, &lens, &cluster, 1, sample->vertices, rows, target, work);
+    }
+    return timing_now_us() - start;
+}
+
+static void
+test_hidden_cluster_draw_cost(void) {
+    static const recti_t boxes[] = {{0, 0, 16, 12}, {0, 0, 32, 24}, {0, 0, HIDDEN_SCAN_WIDTH, HIDDEN_SCAN_HEIGHT}};
+    static const int strip_counts[] = {1, 4, HIDDEN_DRAW_MAX_STRIPS};
+    static const r3d_pipeline_rows_t outside = {.y1 = -R3D_SUBPIXEL};
+    uint16_t* const pixels = memory_alloc(2 * HIDDEN_SCAN_PIXELS * sizeof *pixels, MEMORY_APP);
+    r3d_pipeline_work_t* const work = memory_alloc(r3d_pipeline_work_bytes(), MEMORY_APP);
+    hidden_draw_sample_t* const sample = memory_alloc(sizeof *sample, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(pixels);
+    TEST_ASSERT_NOT_NULL(work);
+    TEST_ASSERT_NOT_NULL(sample);
+    uint16_t* const depth = pixels + HIDDEN_SCAN_PIXELS;
+    memset(pixels, 0, HIDDEN_SCAN_PIXELS * sizeof *pixels);
+    const r3d_span_target_t target = r3d_span_target(pixels, depth, HIDDEN_SCAN_WIDTH, 0, HIDDEN_SCAN_HEIGHT);
+    for (size_t b = 0; b < sizeof boxes / sizeof boxes[0]; b++) {
+        for (size_t s = 0; s < sizeof strip_counts / sizeof strip_counts[0]; s++) {
+            const recti_t box = boxes[b];
+            prepare_hidden_draw(sample, box, strip_counts[s]);
+            memset(depth, 0, HIDDEN_SCAN_PIXELS * sizeof *depth);
+            (void)hidden_draw_batch_us(sample, &target, work, &sample->rows, 1);
+            unsigned covered = 0;
+            for (int i = 0; i < HIDDEN_SCAN_PIXELS; i++) {
+                covered += depth[i] != R3D_DEPTH_EMPTY;
+                depth[i] = R3D_DEPTH_NEAREST;
+            }
+            TEST_ASSERT_EQUAL_UINT(recti_area(box), covered);
+            memset(pixels, 0, HIDDEN_SCAN_PIXELS * sizeof *pixels);
+            int64_t draw = INT64_MAX;
+            int64_t row_reject = INT64_MAX;
+            /* Guard plane setup and the row test are common to both arms. */
+            for (int run = 0; run < CULL_COST_RUNS; run++) {
+                row_reject = best(row_reject, hidden_draw_batch_us(sample, &target, work, &outside, HIDDEN_SCAN_RUNS));
+                draw = best(draw, hidden_draw_batch_us(sample, &target, work, &sample->rows, HIDDEN_SCAN_RUNS));
+            }
+            TEST_ASSERT_GREATER_THAN_INT64(row_reject, draw);
+            for (int i = 0; i < HIDDEN_SCAN_PIXELS; i++) {
+                TEST_ASSERT_EQUAL_UINT16(R3D_DEPTH_NEAREST, depth[i]);
+                TEST_ASSERT_EQUAL_UINT16(0, pixels[i]);
+            }
+            ESP_LOGI(TAG, "hidden cluster draw: %lld draws, %lld triangles/draw, %lld pixels/draw, %lld us",
+                     (long long)HIDDEN_SCAN_RUNS, (long long)sample->cluster.triangle_count, (long long)covered,
+                     (long long)(draw - row_reject));
+        }
+    }
+    memory_free(sample);
+    memory_free(work);
+    memory_free(pixels);
+}
+
 void
 run_cull_cost_suite(void) {
     RUN_TEST(test_hidden_cluster_scan_cost);
+    RUN_TEST(test_hidden_cluster_draw_cost);
     RUN_TEST(test_cull_cost_along_each_path);
 }
 

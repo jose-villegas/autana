@@ -16,6 +16,7 @@
 #include "r3d_pixel_lens.h"
 #include "raster_rig.h"
 #include "render/lod/r3d_lod.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/r3d_span_internal.h"
@@ -355,6 +356,94 @@ test_steep_textured_and_screen_slivers_respect_the_vertex_limit(void) {
             TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, buffers[PIXELS + i]);
         }
         TEST_ASSERT_EQUAL_UINT16_ARRAY(buffers, buffers + 2 * PIXELS, 2 * PIXELS);
+    }
+}
+
+static void with_marking_writer(r3d_span_target_t* target, r3d_span_writer_t* writer);
+
+#if R3D_PATHS
+static uint64_t
+capped_walk_hits(void) {
+    uint64_t hits = 0;
+    for (const r3d_path_t* path = r3d_path_first(); path != NULL; path = path->next) {
+        if (strcmp(path->name, R3D_SPAN_CAPPED_PATH) == 0) {
+            hits += path->hits;
+        }
+    }
+    return hits;
+}
+#endif
+
+enum { GENTLE_LEFT = 2, GENTLE_TOP = 3, GENTLE_LEG = 12, GENTLE_DEPTH_SLACK = 2 };
+
+static void
+assert_gentle_pixels(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, bool tagged) {
+    const float centre = 0.5F;
+    const float left = r3d_span_pixels(a->x);
+    const float top = r3d_span_pixels(a->y);
+    for (int y = 0; y < SIDE; y++) {
+        for (int x = 0; x < SIDE; x++) {
+            const int at = (y * SIDE) + x;
+            const bool covered = x >= GENTLE_LEFT && y >= GENTLE_TOP && x + y < GENTLE_LEFT + GENTLE_TOP + GENTLE_LEG;
+            if (covered) {
+                const float u = (x + centre - left) / GENTLE_LEG;
+                const float v = (y + centre - top) / GENTLE_LEG;
+                const float z = a->z + (u * (b->z - a->z)) + (v * (c->z - a->z));
+                TEST_ASSERT_UINT16_WITHIN(GENTLE_DEPTH_SLACK, (uint16_t)(z * R3D_DEPTH_NEAREST), buffers[PIXELS + at]);
+            } else {
+                TEST_ASSERT_EQUAL_UINT16(R3D_DEPTH_EMPTY, buffers[PIXELS + at]);
+            }
+            if (tagged) {
+                TEST_ASSERT_EQUAL(covered, marks[at]);
+            }
+        }
+    }
+}
+
+static void
+test_gentle_triangle_draws_its_plane_without_a_capped_walk(void) {
+    fixture();
+
+    enum { TEXTURED, SCREEN, WRITER };
+
+    const float offset = 0.25F;
+    const float inverse_z = 0.5F;
+    const float dz_x = 1.0F / 32.0F, dz_y = 1.0F / 64.0F;
+    const r3d_span_vertex_t a = vertex(GENTLE_LEFT + offset, GENTLE_TOP + offset, inverse_z, FAR_GREY);
+    const r3d_span_vertex_t b =
+        vertex(GENTLE_LEFT + GENTLE_LEG + offset, GENTLE_TOP + offset, inverse_z + dz_x, FAR_GREY);
+    const r3d_span_vertex_t c =
+        vertex(GENTLE_LEFT + offset, GENTLE_TOP + GENTLE_LEG + offset, inverse_z + dz_y, FAR_GREY);
+    const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, 0}, {TEX_SIDE, 0}, {0, TEX_SIDE}};
+    for (int mode = TEXTURED; mode <= WRITER; mode++) {
+        for (int skip = 0; skip <= 1; skip++) {
+            clear();
+            r3d_span_target_t target = target_at(0);
+            target.skip_hidden = skip != 0;
+            r3d_span_writer_t writer;
+            if (mode == WRITER) {
+                r3d_span_triangle(&target, &a, &b, &c);
+                with_marking_writer(&target, &writer);
+            }
+#if R3D_PATHS
+            const uint64_t before = capped_walk_hits();
+#endif
+            switch (mode) {
+                case TEXTURED: r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture); break;
+                case SCREEN:
+                    r3d_span_screen_triangle(&target, &a, &b, &c, R3D_SPAN_FACE_NONE, UINT16_MAX, false);
+                    break;
+                case WRITER: r3d_span_triangle_write(&target, &a, &b, &c, false); break;
+            }
+            assert_gentle_pixels(&a, &b, &c, mode == WRITER);
+            if (mode == WRITER) {
+                free(marks);
+                marks = NULL;
+            }
+#if R3D_PATHS
+            TEST_ASSERT_EQUAL_UINT64(before, capped_walk_hits());
+#endif
+        }
     }
 }
 
@@ -2730,6 +2819,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_a_far_level_draws_flat_in_its_corners_mean);
     RUN_TEST(test_a_far_level_sliver_is_capped);
     RUN_TEST(test_steep_textured_and_screen_slivers_respect_the_vertex_limit);
+    RUN_TEST(test_gentle_triangle_draws_its_plane_without_a_capped_walk);
     RUN_TEST(test_a_level_before_far_level_reads_its_texels);
     RUN_TEST(test_a_mask1_triangle_at_the_far_level_keeps_its_holes);
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);

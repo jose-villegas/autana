@@ -1054,7 +1054,8 @@ test_draw_folds_both_slices_and_replaces_the_previous_hidden_sample(void) {
 
     r3d_quad_init(&r->quad[1], raster_rig_card);
     split.hidden.frames_until_probe = 0;
-    split.hidden.setup_triangles_per_box_pixel = 0.0F;
+    split.hidden.scan_ns_per_hidden_test = 0.0F;
+    split.hidden.net_ns_per_hidden_box_pixel = 0.0F;
     draw(r);
     TEST_ASSERT_EQUAL_UINT(2, split.hidden.probe_phase);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, split.hidden.hidden_rate);

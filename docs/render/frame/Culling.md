@@ -41,7 +41,7 @@ flowchart LR
 | Node | its box is outside a plane its parent's box crossed | node of the cluster tree | `r3d_pipeline_cull()` | its subtree |
 | Cluster | its box is outside a plane its leaf's box crossed | cluster | `r3d_pipeline_cull()` | its vertices' transform and its triangles |
 | Rows | its transformed vertices span no row of this core's half | cluster, per core | `r3d_pipeline_draw()` | its triangles on that core |
-| Hidden cluster | every pixel under its box holds nearer depth; the gate scans when the previous frame predicts savings, or to sample | cluster, per core | `r3d_pipeline_cluster_hidden()` | its triangles' set-up and fill |
+| Hidden cluster | every pixel under its box holds nearer depth; the gate scans when the previous frame predicts savings, or to sample | cluster, per core | `r3d_pipeline_cluster_hidden()` | its triangle tests, set-up and depth-tested fill |
 | Triangle | behind the near plane, misses every pixel centre, or faces away ([per triangle](#per-triangle)) | triangle | `r3d_pipeline_draw()` | its set-up and fill |
 | Depth | a nearer depth is already drawn | pixel | `r3d_span` | the pixel's write |
 
@@ -106,10 +106,11 @@ measures both.
 
 ## Hidden-cluster gate
 
-The gate predicts saving as $`h \times (c + n \times t)`$.
-Scan cost is $`f + r \times b \times p`$.
-Here $`h`$ is the hidden rate, $`c`$ the cluster set-up, $`n`$ the triangles and $`t`$ the triangle set-up.
-$`f`$ is the fixed test cost, $`r`$ the read fraction, $`b`$ the box pixels and $`p`$ the pixel cost.
+The gate predicts a saving of $`h(c + nt + bd)`$ and a scan cost of $`f + rbp`$.
+Here $`h`$ is the hidden rate, $`n`$ the triangle count and $`b`$ the box area in pixels.
+The rejected draw costs $`c`$ per cluster, $`t`$ per triangle and $`d`$ per box pixel.
+The scan costs $`f`$ per test and $`p`$ per pixel read, with $`r`$ the fraction read.
+
 A cluster is tested when the saving exceeds the scan cost or when selected as a probe.
 
 ```mermaid
@@ -120,22 +121,24 @@ stateDiagram-v2
     state "Plain frames" as Plain
     state "Probe frame" as Probe
     [*] --> Measured: Start or forget view
-    Measured --> Measured: Savings cover cost
-    Measured --> Unprofitable: Savings below cost
+    Measured --> Measured: Draw savings cover scan
+    Measured --> Unprofitable: Draw savings below scan
     Unprofitable --> Plain: Start countdown
     Plain --> Probe: Countdown ends
     Probe --> Probe: No samples
-    Probe --> Unprofitable: Savings below cost
-    Probe --> Measured: Savings cover cost
+    Probe --> Unprofitable: Draw savings below scan
+    Probe --> Measured: Draw savings cover scan
 ```
 
-The frame compares total expected savings with scan cost across both slices.
+The frame uses the same draw terms across both slices.
+Its scan cost uses the total tests and pixels read.
 A frame probe samples all eligible boxes. Opting out pauses the countdown.
 All fills apply the same depth correction for steep slivers.
 
 The cost terms come from the generated [hidden_gate_cost.h](../../../launcher/main/render/hidden_gate_cost.h).
-The scan runs from flash. The transform fit covers the plain path, so the
-verdict uses the scan terms.
+The board times the scan and the draw behind a full-depth occluder.
+Box area estimates the pixels the draw would depth-test.
+The hidden test runs after the vertex transform.
 
 ## Per triangle
 

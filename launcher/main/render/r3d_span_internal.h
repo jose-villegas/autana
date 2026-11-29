@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "math/scalar/mathf.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_span.h"
 
 /* Span colour channels are fixed point with this many fraction bits (8.8). */
@@ -123,17 +124,29 @@ r3d_span_depth_limit(float iz) {
 
 /* The largest fixed-point value with the given depth code. */
 static inline int32_t
-depth_cap_max(uint16_t cap) {
+r3d_span_depth_cap_max(uint16_t cap) {
     return cap >= R3D_DEPTH_NEAREST ? R3D_SPAN_DEPTH_MAX
                                     : ((int32_t)cap << R3D_DEPTH_SHIFT) | ((1 << R3D_DEPTH_SHIFT) - 1);
 }
 
+#define R3D_SPAN_CAPPED_PATH "span.walk.capped"
+#if R3D_PATHS
+void r3d_span_record_capped_walk(void);
+#endif
+
 static inline uint16_t
 r3d_span_depth_cap(float dx, float dy, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                    const r3d_span_vertex_t* c) {
-    return mathf_abs(dx) + mathf_abs(dy) >= R3D_SPAN_DEPTH_STEPS_EXACT
-               ? r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)))
-               : R3D_DEPTH_NEAREST;
+    if (mathf_abs(dx) + mathf_abs(dy) >= R3D_SPAN_DEPTH_STEPS_EXACT) {
+        const uint16_t cap = r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
+#if R3D_PATHS
+        if (cap < R3D_DEPTH_NEAREST) {
+            r3d_span_record_capped_walk();
+        }
+#endif
+        return cap;
+    }
+    return R3D_DEPTH_NEAREST;
 }
 
 /* Added before truncating, so the sum is positive and truncating floors. */

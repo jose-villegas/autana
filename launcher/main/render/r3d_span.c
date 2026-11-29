@@ -55,7 +55,7 @@ R3D_PATH(walk_flat, "span.walk.flat");
 R3D_PATH(walk_face, "span.walk.face");
 R3D_PATH(walk_gouraud, "span.walk.gouraud");
 R3D_PATH(walk_gouraud_clipped, "span.walk.gouraud_clipped");
-R3D_PATH(walk_capped, "span.walk.capped");
+R3D_PATH(walk_capped, R3D_SPAN_CAPPED_PATH);
 
 typedef struct {
     int32_t base[ATTRIBUTES]; /* plane origins during setup, then attributes carried at the left edge */
@@ -113,7 +113,7 @@ cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span
           gradients_t* g) {
     const uint16_t limit = r3d_span_depth_cap((float)g->dx[0], (float)g->dy[0], a, b, c);
     if (limit < R3D_DEPTH_NEAREST) {
-        const int32_t max = depth_cap_max(limit);
+        const int32_t max = r3d_span_depth_cap_max(limit);
         int64_t low;
         int64_t high;
         plane_limits(g->base[0], g->dx[0], g->dy[0], box, &low, &high);
@@ -354,10 +354,16 @@ walk_rows_of(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
     *right_edge = right;
 }
 
+#if R3D_PATHS
+void
+r3d_span_record_capped_walk(void) {
+    R3D_PATH_HIT(walk_capped);
+}
+#endif
+
 static __attribute__((noinline)) void
 walk_capped_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
                  r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
-    R3D_PATH_HIT(walk_capped);
     walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, true);
 }
 

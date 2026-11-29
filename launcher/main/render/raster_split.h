@@ -16,7 +16,7 @@
 
 typedef struct {
     float hidden_rate, scan_rate;
-    float setup_triangles_per_test, setup_triangles_per_box_pixel;
+    float scan_ns_per_hidden_test, net_ns_per_hidden_box_pixel;
     bool valid, frame_unprofitable;
     unsigned probe_phase;
     unsigned frames_until_probe;

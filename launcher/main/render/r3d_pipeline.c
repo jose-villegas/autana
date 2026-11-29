@@ -792,9 +792,8 @@ hidden_test_pays(const raster_split_hidden_rates_t* rates, recti_t box, unsigned
     if (rates == NULL || !rates->valid || candidate % RASTER_SPLIT_HIDDEN_PROBE_EVERY == rates->probe_phase) {
         return true;
     }
-    const float cluster_in_triangles = (float)HIDDEN_CLUSTER_SETUP_NS / HIDDEN_TRIANGLE_SETUP_NS;
-    return cluster_in_triangles + (float)triangles
-           > rates->setup_triangles_per_test + rates->setup_triangles_per_box_pixel * (float)recti_area(box);
+    const float draw_ns = HIDDEN_DRAW_NS_PER_CLUSTER + ((float)triangles * HIDDEN_DRAW_NS_PER_TRIANGLE);
+    return draw_ns > rates->scan_ns_per_hidden_test + (rates->net_ns_per_hidden_box_pixel * (float)recti_area(box));
 }
 
 void
@@ -840,7 +839,7 @@ r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* rows, const r3d_lit_clust
     }
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     if (skipped && slice->report != NULL) {
-        slice->report(slice->report_state, slice->entry, cluster, slice->slice);
+        slice->report(slice->report_state, slice->entry, (int)cluster, slice->slice);
     }
 #endif
     return skipped;

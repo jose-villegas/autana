@@ -10,6 +10,7 @@
 #define r3d_span_plane_bound           constant_r3d_span_plane_bound
 #define r3d_span_plane_in_range        constant_r3d_span_plane_in_range
 #define r3d_span_uniform               constant_uniform
+#define r3d_span_record_capped_walk    constant_record_capped_walk
 #define r3d_span_stop_after            constant_r3d_span_stop_after
 #define r3d_lens_init                  constant_r3d_lens_init
 #define r3d_lens_fit                   constant_r3d_lens_fit
@@ -508,17 +509,17 @@ test_hidden_gate_weighs_saving_against_the_box_scan(void) {
     const recti_t small = cluster_window_box(&near, &target);
     const recti_t large = cluster_window_box(&wide, &target);
     const raster_split_hidden_rates_t cold = {0};
-    const raster_split_hidden_rates_t profitable = {
-        .setup_triangles_per_box_pixel = HIDDEN_SCAN_NS_PER_PIXEL / HIDDEN_TRIANGLE_SETUP_NS, .valid = true};
-    const raster_split_hidden_rates_t unprofitable = {.setup_triangles_per_box_pixel = INFINITY, .valid = true};
+    const raster_split_hidden_rates_t profitable = {.net_ns_per_hidden_box_pixel = HIDDEN_SCAN_NS_PER_PIXEL,
+                                                    .valid = true};
+    const raster_split_hidden_rates_t unprofitable = {.net_ns_per_hidden_box_pixel = INFINITY, .valid = true};
     TEST_ASSERT_TRUE(hidden_test_pays(NULL, large, 1, 1));
     TEST_ASSERT_TRUE(hidden_test_pays(&cold, large, 1, 1));
     TEST_ASSERT_TRUE(hidden_test_pays(&profitable, small, 1, 1));
     TEST_ASSERT_FALSE(hidden_test_pays(&profitable, large, 1, 1));
     const unsigned triangles = 1;
-    const float setup = (float)HIDDEN_CLUSTER_SETUP_NS / HIDDEN_TRIANGLE_SETUP_NS + (float)triangles;
+    const float setup = HIDDEN_DRAW_NS_PER_CLUSTER + (triangles * HIDDEN_DRAW_NS_PER_TRIANGLE);
     const raster_split_hidden_rates_t equality = {
-        .setup_triangles_per_test = setup / 2, .setup_triangles_per_box_pixel = setup / 2, .valid = true};
+        .scan_ns_per_hidden_test = setup / 2, .net_ns_per_hidden_box_pixel = setup / 2, .valid = true};
     const recti_t pixel = {0, 0, 1, 1};
     TEST_ASSERT_FALSE(hidden_test_pays(&equality, pixel, triangles, 1));
     TEST_ASSERT_TRUE(hidden_test_pays(&equality, pixel, triangles + 1, 1));
@@ -526,6 +527,47 @@ test_hidden_gate_weighs_saving_against_the_box_scan(void) {
         TEST_ASSERT_EQUAL(i % RASTER_SPLIT_HIDDEN_PROBE_EVERY == unprofitable.probe_phase,
                           hidden_test_pays(&unprofitable, large, triangles, i));
     }
+}
+
+static raster_split_hidden_tally_t
+large_hidden_draw(void) {
+    const uint32_t pixels = GATE_LARGE_BOX_SIDE * GATE_LARGE_BOX_SIDE;
+    const float scan = HIDDEN_SCAN_NS_PER_TEST + (pixels * HIDDEN_SCAN_NS_PER_PIXEL);
+    /* Place the draw halfway into the range where the pixel term decides. */
+    const float triangle_budget = scan - HIDDEN_DRAW_NS_PER_CLUSTER - (pixels * HIDDEN_DRAW_NS_PER_BOX_PIXEL / 2);
+    const uint32_t triangles = (uint32_t)fmaxf(1, roundf(triangle_budget / HIDDEN_DRAW_NS_PER_TRIANGLE));
+    return (raster_split_hidden_tally_t){
+        .tested = 1, .skipped = 1, .tested_triangles = triangles, .box_pixels = pixels, .pixels_read = pixels};
+}
+
+static void
+test_hidden_gate_accepts_a_large_hidden_draw(void) {
+    const recti_t large = {0, 0, GATE_LARGE_BOX_SIDE, GATE_LARGE_BOX_SIDE};
+    const raster_split_hidden_tally_t empty = {0};
+    raster_split_t split = {0};
+    const raster_split_hidden_tally_t sample = large_hidden_draw();
+    raster_split_fold_hidden(&split, &sample, &empty);
+    TEST_ASSERT_TRUE(hidden_test_pays(&split.hidden, large, sample.tested_triangles, 2));
+
+    const recti_t tiny = {0, 0, GATE_SMALL_BOX_SIDE, GATE_SMALL_BOX_SIDE};
+    const uint32_t tiny_pixels = RASTER_SPLIT_HIDDEN_PROBE_EVERY * (uint32_t)recti_area(tiny);
+    const raster_split_hidden_tally_t barely_hidden = {.tested = RASTER_SPLIT_HIDDEN_PROBE_EVERY,
+                                                       .skipped = 1,
+                                                       .tested_triangles = RASTER_SPLIT_HIDDEN_PROBE_EVERY,
+                                                       .box_pixels = tiny_pixels,
+                                                       .pixels_read = tiny_pixels};
+    raster_split_fold_hidden(&split, &barely_hidden, &empty);
+    TEST_ASSERT_FALSE(hidden_test_pays(&split.hidden, tiny, 1, 3));
+}
+
+static void
+test_hidden_frame_accepts_the_same_large_hidden_draw(void) {
+    const raster_split_hidden_tally_t slice = large_hidden_draw();
+    raster_split_t split = {0};
+    raster_split_fold_hidden(&split, &slice, &slice);
+    TEST_ASSERT_FALSE(split.hidden.frame_unprofitable);
+    const raster_split_hidden_rates_t* rates = &split.hidden;
+    TEST_ASSERT_TRUE(raster_split_hidden_frame(&split, &rates));
 }
 
 static void
@@ -593,32 +635,35 @@ test_hidden_frame_savings_at_the_scan_cost_boundary(void) {
     raster_split_t split = {0};
     /* Use totals whose float spacing exceeds one pixel's cost, so a whole
      * number of pixels can match the savings even with fractional fit weights. */
-    raster_split_hidden_tally_t sample = {.tested = 2, .skipped = 1, .tested_triangles = 1U << 24};
+    raster_split_hidden_tally_t sample = {
+        .tested = 2, .skipped = 1, .tested_triangles = 1U << 24, .box_pixels = 1U << 28};
     const float hidden_rate = (float)sample.skipped / (float)sample.tested;
     const float savings =
         hidden_rate
-        * (sample.tested * (float)HIDDEN_CLUSTER_SETUP_NS + sample.tested_triangles * (float)HIDDEN_TRIANGLE_SETUP_NS);
+        * ((sample.tested * HIDDEN_DRAW_NS_PER_CLUSTER) + (sample.tested_triangles * HIDDEN_DRAW_NS_PER_TRIANGLE)
+           + (sample.box_pixels * HIDDEN_DRAW_NS_PER_BOX_PIXEL));
     const float fixed = sample.tested * HIDDEN_SCAN_NS_PER_TEST;
     const uint32_t equal = (uint32_t)roundf((savings - fixed) / HIDDEN_SCAN_NS_PER_PIXEL);
     const uint32_t delta = 1U + (uint32_t)(4.0F * (nextafterf(savings, INFINITY) - savings) / HIDDEN_SCAN_NS_PER_PIXEL);
     TEST_ASSERT_TRUE(savings == fixed + equal * HIDDEN_SCAN_NS_PER_PIXEL);
-    sample.box_pixels = sample.pixels_read = equal - delta;
+    sample.pixels_read = equal - delta;
     raster_split_fold_hidden(&split, &sample, &empty);
     TEST_ASSERT_FALSE(split.hidden.frame_unprofitable);
-    sample.box_pixels = sample.pixels_read = equal;
+    sample.pixels_read = equal;
     raster_split_fold_hidden(&split, &sample, &empty);
     TEST_ASSERT_FALSE(split.hidden.frame_unprofitable);
-    sample.box_pixels = sample.pixels_read = equal + delta;
+    sample.pixels_read = equal + delta;
     raster_split_fold_hidden(&split, &sample, &empty);
     TEST_ASSERT_TRUE(split.hidden.frame_unprofitable);
     TEST_ASSERT_EQUAL_FLOAT(hidden_rate, split.hidden.hidden_rate);
-    TEST_ASSERT_EQUAL_FLOAT(1.0F, split.hidden.scan_rate);
-    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, HIDDEN_SCAN_NS_PER_TEST / (hidden_rate * HIDDEN_TRIANGLE_SETUP_NS),
-                             split.hidden.setup_triangles_per_test);
-    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, HIDDEN_SCAN_NS_PER_PIXEL / (hidden_rate * HIDDEN_TRIANGLE_SETUP_NS),
-                             split.hidden.setup_triangles_per_box_pixel);
+    TEST_ASSERT_EQUAL_FLOAT((float)sample.pixels_read / (float)sample.box_pixels, split.hidden.scan_rate);
+    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, HIDDEN_SCAN_NS_PER_TEST / hidden_rate, split.hidden.scan_ns_per_hidden_test);
+    TEST_ASSERT_FLOAT_WITHIN(
+        FLT_EPSILON, (split.hidden.scan_rate * HIDDEN_SCAN_NS_PER_PIXEL / hidden_rate) - HIDDEN_DRAW_NS_PER_BOX_PIXEL,
+        split.hidden.net_ns_per_hidden_box_pixel);
     sample.tested = RASTER_SPLIT_HIDDEN_PROBE_EVERY;
     sample.tested_triangles = sample.tested;
+    sample.box_pixels = sample.pixels_read;
     raster_split_fold_hidden(&split, &sample, &empty);
     TEST_ASSERT_EQUAL_FLOAT(1.0F / RASTER_SPLIT_HIDDEN_PROBE_EVERY, split.hidden.hidden_rate);
     TEST_ASSERT_TRUE(split.hidden.frame_unprofitable);
@@ -630,7 +675,7 @@ test_depth_step_limit_caps_at_the_boundary(void) {
                             c = {.y = R3D_SUBPIXEL, .z = 0.125F};
     const recti_t box = {0, 0, 2, 2};
     const uint16_t limit = r3d_span_depth_limit(b.z);
-    const int32_t cap = depth_cap_max(limit);
+    const int32_t cap = r3d_span_depth_cap_max(limit);
     for (int offset = -1; offset <= 1; offset++) {
         gradients_t g = {.base = {cap + R3D_SPAN_DEPTH_STEPS_EXACT},
                          .dx = {R3D_SPAN_DEPTH_STEPS_EXACT + offset},
@@ -727,7 +772,7 @@ scene_draws_alike_with_different_hidden_tests(wall_draw_t path, bool gate) {
     enum { NEAR_CANDIDATE = 2 };
 
     const raster_split_hidden_rates_t unprofitable = {
-        .setup_triangles_per_box_pixel = INFINITY, .valid = true, .probe_phase = NEAR_CANDIDATE};
+        .net_ns_per_hidden_box_pixel = INFINITY, .valid = true, .probe_phase = NEAR_CANDIDATE};
     r3d_hidden_slice_t ungated = {0};
     r3d_hidden_slice_t gated = {.rates = &unprofitable};
     for (int run = 0; run < 2; run++) {
@@ -1085,6 +1130,8 @@ run_r3d_style_pipeline_suite(void) {
     RUN_TEST(test_transform_fast_range_bits);
     RUN_TEST(test_clipped_and_mixed_clusters_keep_the_target_style);
     RUN_TEST(test_styles_match_pipeline_colours);
+    RUN_TEST(test_hidden_gate_accepts_a_large_hidden_draw);
+    RUN_TEST(test_hidden_frame_accepts_the_same_large_hidden_draw);
     RUN_TEST(test_hidden_gate_weighs_saving_against_the_box_scan);
     RUN_TEST(test_hidden_rates_fold_and_forget);
     RUN_TEST(test_hidden_frame_retries_an_empty_probe_and_recovers);

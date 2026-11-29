@@ -766,7 +766,7 @@ test_default_skip_and_disabled_draw_keep_the_same_pixels(void) {
     context_draw(s, &s->straight);
     render_context_forget(&s->context);
     s->context.split.hidden = (raster_split_hidden_rates_t){
-        .valid = true, .setup_triangles_per_box_pixel = INFINITY, .probe_phase = RASTER_SPLIT_HIDDEN_PROBE_EVERY - 1U};
+        .valid = true, .net_ns_per_hidden_box_pixel = INFINITY, .probe_phase = RASTER_SPLIT_HIDDEN_PROBE_EVERY - 1U};
     scene_draw(s);
     state = scene_state(s);
     TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
