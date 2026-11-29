@@ -356,6 +356,7 @@ def held_out_error(scene_path, scene, job, bundle, inputs, work):
     from r3d.fit.copies import drawn_mesh
     from r3d.objects.instances import match_instances, source_objects
     from r3d.poses import read_poses
+    from r3d.reference_set import HELD_OUT
     from r3d.ray_query import RayQuery
     from r3d.reference_render import lit_source, primary_hits
 
@@ -367,7 +368,7 @@ def held_out_error(scene_path, scene, job, bundle, inputs, work):
     names, owner, parts_of_object = part_names(labels, tri_o, source.object_names)
     shapes = match_instances(source_objects(p, tri_v, tri_m, labels, names))
     source.intersector = RayQuery(p, tri_v, hit_filter=source.alpha_test)
-    _, _, lens, _, poses = read_poses(inputs / "held_out.txt")
+    _, _, lens, _, poses = read_poses(inputs / HELD_OUT[0])
 
     def ids_for(index, width, height):
         _, _, _, rays, faces, *_ = primary_hits(source, job, poses[index], width, height, lens, 1)
@@ -385,7 +386,7 @@ def held_out_error(scene_path, scene, job, bundle, inputs, work):
                   np.bincount(labels[near], sheets, minlength=count).astype(np.int64))
     host = build_host(fv.VIEWER, work / "host", scene_path)
     held_out_mean, _p95 = fv.held_out_score(job, bundle, work, host, scene_path, inputs=inputs)
-    totals = accumulate(work / "score" / "frames.avi", inputs / "reference_held_out", fv.BOARD_SCALE, ids_for)
+    totals = accumulate(work / "score" / "frames.avi", inputs / HELD_OUT[1], fv.BOARD_SCALE, ids_for)
     rows, score, unseen = rows_for(parts, shapes, totals)
     if abs(score - held_out_mean) > SCORE_TOLERANCE:
         raise ValueError(f"the parts' mean dE76 {score:.4f} is not the held-out score's {held_out_mean:.4f}")

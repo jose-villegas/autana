@@ -164,7 +164,7 @@ class SnapBackCopyRows(unittest.TestCase):
         start = mesh(points, [(0, 1, 2), (3, 4, 5)])
         fitted = start._replace(points=start.points + [0, 0, 1], tris=start.tris[:1], double=start.double[:1])
         copies = mesh(points[:3], [(0, 1, 2)])
-        # Copies begin at different rows in the fitted and start meshes because pruning removed a real row.
+        # Copies begin at different rows in the fitted and start meshes because the fitted mesh has one real row fewer.
         fitted_copy, start_copy = len(fitted.tris), len(start.tris)
         for rim, seen in (([fitted_copy], [start_copy]), ([0, fitted_copy], [start_copy]),
                           ([fitted_copy], [0, start_copy])):

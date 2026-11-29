@@ -52,8 +52,8 @@ bake = true
 visibility = { source = "camera_region", rounds = 160 }
 
 [objects.mesh_renderer.fit]      # fitted to reference renders of the source
-prune = { budget = 13313, coverage_every_ms = 20 }
-poses = { size = [184, 224], samples = 4, denoise = true, train_every_ms = 1000, held_out_every_ms = 5000 }
+poses = { samples = 4, denoise = true }
+score = { every_ms = 5000, size = [184, 224] }
 
 [objects.mesh_renderer.fit.optimise]
 steps = 2000
@@ -90,7 +90,7 @@ or skinned renderer.
 
 | A scene with | Must carry | May also carry |
 |---|---|---|
-| a baked renderer (`bake = true`) | a light (a directional, point or spot object, `[sky]` or `[ambient]`), `tonemap_white` and `[bake]`; the camera `region` for region visibility, its `path` for path visibility | `[indirect]`, when a renderer bakes `[bake].indirect` |
+| a baked renderer (`bake = true`) | a light (a directional, point or spot object, `[sky]` or `[ambient]`), `tonemap_white` and `[bake]`; the camera `region` for region visibility | `[indirect]`, when a renderer bakes `[bake].indirect` |
 | skinned renderers only | nothing | directional lights, `[ambient]`, `tonemap_white` |
 | a mesh whose import lists `double_sided` | nothing | the camera `region`: its closed shells keep the skin the region faces ([Mesh-Import](../offline/Mesh-Import.md#materials)) |
 
@@ -193,16 +193,13 @@ at $w = 1$ and none at $w = 0$.
 An example `fit` recipe, grouped below its renderer's `fit` table:
 
 ```toml
-[objects.mesh_renderer.fit.prune]
-budget = 8672
-coverage_every_ms = 100
-
 [objects.mesh_renderer.fit.poses]
-size = [184, 224]
 samples = 4         # 4 x 4 rays per pixel
 denoise = true      # OIDN with albedo + normal guides
-train_every_ms = 1000
-held_out_every_ms = 5000
+
+[objects.mesh_renderer.fit.score]
+every_ms = 5000
+size = [184, 224]
 
 [objects.mesh_renderer.fit.optimise]
 steps = 2000
@@ -219,11 +216,10 @@ normal_weight = 1.0
 | `variant` | name | Chooses a named geometry variant. | Required when the import has variants. | [variant](#variant) |
 | `colour_set` | nonnegative integer | Selects an external LCOL set on a colourless mesh. | Mesh-owned colours. | [colour_set](#colour_set) |
 | `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from any point in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
-| `visibility: camera_path` | `source = "camera_path"`, `every_ms`, `size`; `samples`, `margin` | Keeps triangles first seen from sampled camera-path views. | Off. | [visibility: camera_path](#visibility-camera_path) |
 | `shading: smooth` | `"smooth"` | Stores baked colour at vertices. | `"smooth"`. | [shading: smooth](#shading-smooth) |
 | `shading: flat` | `flat = { fixed = N }` / `flat = { auto = { min, max, area } }` | Stores one averaged RGB565 colour per face. | Off. | [shading: flat](#shading-flat) |
-| `fit.prune` | `budget`, `coverage_every_ms` | Prunes the fitted mesh to the triangle budget. | Required in `fit`; the cost weight is `fitted_variant.py sweep --cost-weights`, not a scene key. | [fit.prune](#fitprune) |
-| `fit.poses` | `size`, `samples`, `denoise`, `train_every_ms`, `held_out_every_ms` | Selects training and held-out camera-path poses. | Required in `fit`. | [fit.poses](#fitposes) |
+| `fit.poses` | `samples`, `denoise` | Configures reference rendering. | Required in `fit`. | [fit.poses](#fitposes) |
+| `fit.score` | `every_ms`, `size` | Configures held-out path scoring. | Required in `fit`. | [fit.score](#fitscore) |
 | `fit.optimise` | `steps`, `batch`, `laplacian`, `normal_weight`, `surface_weight`, `surface_margin` | Sets optimiser steps, batch size and loss weights. | Required in `fit`. | [fit.optimise](#fitoptimise) |
 | `indirect: off` | `indirect = false` | Bakes this renderer without bounce light. | Bounce light on when the scene recipe is present. | [indirect: off](#indirect-off) |
 
@@ -250,8 +246,9 @@ validation checks ownership, set range, encoding and element count.
 #### visibility: camera_region
 
 `source` defaults to `"camera_region"`. The region source casts from points in
-the camera's `region`; use it when the camera may occupy the box without a
-defined path. `rounds` is how many random tries each triangle gets. A try tests
+the camera's `region`. It is the visibility source for probe-fit starts.
+
+`rounds` is how many random tries each triangle gets. A try tests
 one point of the triangle plus one for each whole multiple of the mean triangle area,
 so a large face is kept by how much of it shows, not by where a single point
 lands.
@@ -260,30 +257,6 @@ The image is the same import with the cull off above and on below, cropped
 where they differ most: without the cull the budget goes to hidden surfaces.
 
 ![Visibility cull off against on](../images/import-visibility.png)
-
-#### visibility: camera_path
-
-The path source retains a triangle when a sampled camera view can draw it.
-Poses $v$ are sampled along the path; $s^2$ rays are a pixel apart across the
-view widened by $m$ pixels on each side from the near plane, and a triangle is
-kept if the first face some ray would draw is it. Here $`d_r(u)`$ is ray $r$'s
-distance to face $u$, `double(u)` says that face is double-sided, and
-$`\hat r`$ is the ray direction:
-
-```math
-\mathrm{keep}(t) \iff \exists\, v,\ \exists\, r \in \mathrm{rays}(v, s, m):\;
-t = \underset{u \in \mathrm{hits}(r),\ \mathrm{drawn}(u, r)}{\mathrm{arg\,min}}\ d_r(u)
-\qquad
-\mathrm{drawn}(u, r) \iff \mathrm{double}(u) \,\lor\, n_u \cdot \hat{r} < 0
-```
-
-A single-sided face seen from behind does not stop a ray; its twin wound the
-other way is what the ray sees. Faces within a small distance of the first
-drawn face are kept too, since the depth test picks among coincident faces.
-
-The views are square, as wide as the longer side of `size`, so the panel held
-either way up is covered; `margin` and the pose spacing cover geometry that
-enters between samples.
 
 #### shading: smooth
 
@@ -297,17 +270,13 @@ lighting points per face; `auto` chooses a count from face area. One point light
 from one place, so a shadow edge lands on whole faces. A flat bake's sky rays
 are the sky light's `rays`; `bake_fidelity.py` scores your own settings.
 
-#### fit.prune
+#### fit
 
-`budget` is the triangle count the fitted mesh keeps, at most the variant's
-`triangles`; `coverage_every_ms` spaces the camera-path poses pruning counts
-pixels over. How a fit runs: [Appearance-Fit.md](../offline/Appearance-Fit.md#stages).
+The import must have [`geometry.probes`](../offline/Mesh-Import.md#probes).
+The variant's `triangles` caps the fitted rest. The fit keeps every start triangle.
+[Fit stages](../offline/Appearance-Fit.md#stages)
 
 #### fit.poses
-
-`size = [width, height]` sets the pose resolution; `train_every_ms` spaces the
-training poses along the camera path, and poses at multiples of
-`held_out_every_ms` are held out and only scored ([Poses](../offline/Appearance-Fit.md#poses)).
 
 `samples` and `denoise` set how the reference renders are traced
 ([Bake-Method.md](../offline/Bake-Method.md#fidelity-against-a-reference)):
@@ -316,6 +285,12 @@ training poses along the camera path, and poses at multiples of
 |---|---|
 | `samples` | Rays per pixel along each side, at least 1: `samples`² primary rays per pixel. |
 | `denoise` | `true` filters each render with Open Image Denoise<sup>[[143]](../../Citations.md#oidn)</sup>, guided by the pixel's albedo and normal. |
+
+#### fit.score
+
+The first camera with a path supplies the held-out score. Samples start at
+`every_ms` and are spaced that far apart. `size = [width, height]` sets the
+scoring resolution. Probe faces use `geometry.probes.face`.
 
 #### fit.optimise
 
@@ -436,9 +411,9 @@ hard. A double-sided face is lit on both sides and keeps the brighter.
 #### camera
 
 A scene may hold many cameras; only one renders at a time, the active one
-selected by `camera_activate()`. Camera-region visibility, camera-path
-visibility and fitted variants read the scene's first camera. A region on
-any other camera is refused because no bake step reads it.
+selected by `camera_activate()`. Camera-region visibility and fitted variants
+read the scene's first camera. A region on any other camera is refused because
+no bake step reads it.
 
 | Key | Meaning |
 |---|---|

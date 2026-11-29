@@ -204,7 +204,7 @@ made once.
 | Reference set | `bake.py`'s reference key | `reference/<key>/`, shared with `bake.py bake` |
 | Start | `bake.py`'s start key, and the code in `doc_stages.py` that makes it | `doc/<digest>/` |
 | Fit, sweep point or look | `bake.py`'s fit key for the point's recipe and the start's bytes, the cost model when the point weights it, and the code | `doc/<digest>/` |
-| GI bake | `bake.py`'s mesh key, the path cull's sampling and poses, and the code | `doc/<digest>/` |
+| Path scoring references | `bake.py`’s held-out key | `reference/<key>/` |
 
 A `doc/` folder also holds the steps recorded by the run that made it, which
 the bake-steps chart shows. Measures, sheets and the occlusion map run every
