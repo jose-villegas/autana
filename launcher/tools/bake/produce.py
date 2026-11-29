@@ -109,7 +109,7 @@ def check_environment(stages):
 
 def export_file(settings, lock, cache):
     """The export a .blend source's import reads: made here, or locked and fetched."""
-    key = keys.blend_key(settings, {stage: keys.tool_digest(stage) for stage in keys.STAGES})
+    key = keys.blend_key(settings, keys.tool_digests())
     row = made(key, cache) or lock.get(key)
     if row is None:
         raise keys.BakeMissing(f"{keys.relative(settings.source['path'])}: its export {key} is neither made here "
@@ -259,6 +259,30 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
     keyed_folder(folder, lambda partial: prepare_references(reference_inputs(job, scene), partial, store, progressed))
     read_references(folder)
     print(f"reference {key}: {'reused' if reused else 'rendered'}", flush=True)
+    return folder
+
+
+def held_out_set(job, scene, cache, tools=None, poses=None):
+    """Trace the camera path's held-out rows into their scoring cache folder (bake.held_out_key under the tool
+    digests `tools`, every stage's when None, with `poses` memoizing the sampled rows), each pose shared through
+    the pose store of the job's reference poses. Returns the folder."""
+    from process_tree import progressed
+    from r3d.import_settings import flight_camera
+    from r3d.reference_render import render_sets
+    from r3d.reference_set import HELD_OUT, held_out_rows, poses_text, reference_inputs
+
+    tools = keys.tool_digests() if tools is None else tools
+    folder = reference_folder(cache, keys.held_out_key(job, scene, tools, poses))
+    inputs = reference_inputs(job, scene)
+    store = PoseStore(cache, keys.stage_keys(job, scene, tools)["reference_pose"])
+
+    def render(partial):
+        poses, reference = (partial / name for name in HELD_OUT)
+        poses.write_text(poses_text(*held_out_rows(flight_camera(scene), job.renderer.fit.score)))
+        render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
+
+    keyed_folder(folder, render)
+    read_references(folder)
     return folder
 
 
