@@ -24,14 +24,14 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 
 
 def write_reference_tree(work, sets=None):
-    """A reference set of `sets` (reference_set.fit_sets; a camera path's by default) in `work`: what a fit packs,
+    """A reference set of `sets` (reference_set.fit_sets; probe faces by default) in `work`: what a fit packs,
     returned by name, beside files it leaves out."""
     from r3d import reference_set
 
-    sets = reference_set.fit_sets(True, False) if sets is None else sets
+    sets = reference_set.fit_sets() if sets is None else sets
     expected = {name: name.encode() for name in
-                [poses for poses, _ in sets.training + sets.held_out] + list(sets.coverage)}
-    for _, folder in sets.training:
+                [poses for poses, _ in sets.training + sets.held_out]}
+    for _, folder in sets.training + sets.held_out:
         for suffix in (".png", ".normal.npy"):
             name = f"{folder}/frame{suffix}"
             expected[name] = name.encode()
@@ -43,8 +43,10 @@ def write_reference_tree(work, sets=None):
         path = work / folder
         path.mkdir(exist_ok=True)
         (path / "frame.linear.npy").write_bytes(b"linear light")
-    for _, folder in sets.held_out:
-        (work / folder / "frame.png").write_bytes(b"held out picture")
+    poses, folder = reference_set.HELD_OUT
+    (work / poses).write_bytes(b"scoring poses")
+    (work / folder).mkdir()
+    (work / folder / "frame.png").write_bytes(b"scoring picture")
     return expected
 
 
@@ -59,7 +61,7 @@ class PackedReferencesTests(unittest.TestCase):
             work, unpacked = root / "source", root / "unpacked"
             work.mkdir()
             expected = write_reference_tree(work)
-            sets = reference_set.fit_sets(True, False)
+            sets = reference_set.fit_sets()
             packed = reference_set.pack_references(work, sets)
             self.assertEqual(reference_set.pack_references(work, sets), packed)
             for path in work.rglob("*"):
@@ -69,36 +71,6 @@ class PackedReferencesTests(unittest.TestCase):
             self.assertEqual({path.relative_to(unpacked).as_posix(): path.read_bytes()
                               for path in unpacked.rglob("*") if path.is_file()}, expected)
 
-    def packed_names(self, path, probed):
-        import io
-        import tarfile
-        import tempfile
-        from r3d import reference_set
-
-        with tempfile.TemporaryDirectory() as directory:
-            work = pathlib.Path(directory)
-            write_reference_tree(work)
-            for poses, folder in (reference_set.PROBE_TRAINING, reference_set.PROBE_HELD_OUT):
-                (work / poses).write_bytes(b"probe poses")
-                (work / folder).mkdir()
-                for suffix in reference_set.PACKED_SUFFIXES + (".linear.npy",):
-                    (work / folder / f"face{suffix}").write_bytes(b"probe face")
-            (work / reference_set.HELD_OUT[1] / "frame.normal.npy").write_bytes(b"held out normals")
-            packed = reference_set.pack_references(work, reference_set.fit_sets(path, probed))
-        with tarfile.open(fileobj=io.BytesIO(packed), mode="r:xz") as tar:
-            return tar.getnames()
-
-    def test_a_fit_the_import_does_not_shape_packs_the_path_s_poses_and_training_references_alone(self):
-        self.assertEqual(self.packed_names(True, False),
-                         ["coverage.txt", "held_out.txt", "train.txt", "train_landscape.txt",
-                          "reference/frame.normal.npy", "reference/frame.png",
-                          "reference_landscape/frame.normal.npy", "reference_landscape/frame.png"])
-
-    def test_a_probe_fit_packs_the_held_out_references_for_closure(self):
-        probes = ["probes.txt", "probes_held_out.txt"]
-        faces = [f"{folder}/face{suffix}" for folder in ("reference_probes", "reference_probes_held_out")
-                 for suffix in (".normal.npy", ".png")]
-        self.assertEqual(self.packed_names(False, True), probes + faces)
 
 
 def square(z=0.0, up=True):
@@ -412,8 +384,8 @@ class ReferenceSetTests(unittest.TestCase):
         background = SimpleNamespace(background=0x123456)
         scene.camera = SimpleNamespace(component=background)
         inputs = ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=None,
-                                 tonemap_white=scene.tonemap_white, camera=background, size=(size, size), poses={},
-                                 samples=4, denoise=False)
+                                 tonemap_white=scene.tonemap_white, camera=background, samples=4, denoise=False,
+                                 probes=None)
         shifts = ([0.], [.5], [-.5, 1.])
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

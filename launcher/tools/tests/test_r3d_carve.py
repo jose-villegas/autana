@@ -4,6 +4,7 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
@@ -83,12 +84,12 @@ class DerivedBudgetTest(unittest.TestCase):
         rule = {"match": {"material": "m"}}
         return pos, tri_v, tri_m, tri_o, {0: rule, 1: rule, 2: rule}
 
-    def test_copies_share_one_budget_from_the_closest_view_of_any(self):
+    def test_copies_share_one_budget_at_the_camera_near_plane(self):
         pos, tri_v, tri_m, tri_o, selected = self.selected()
-        budgets, shapes = carve.derived_budgets(pos, tri_v, tri_m, tri_o, selected, [[13, 0, 0]], FOCAL, NEAR)
+        budgets, shapes = carve.derived_budgets(pos, tri_v, tri_m, tri_o, selected, FOCAL, NEAR)
         self.assertEqual(budgets[0], budgets[1])
         copies = next(shape for shape in shapes if shape["objects"] == [0, 1])
-        self.assertAlmostEqual(copies["distance"], 2.0)
+        self.assertEqual(copies["distance"], NEAR)
         self.assertEqual(budgets[0], copies["ladder"][0].triangles)
 
     def test_a_shape_split_at_its_seams_is_welded_before_its_level(self):
@@ -99,16 +100,19 @@ class DerivedBudgetTest(unittest.TestCase):
         pos, tri_v = np.concatenate([split, split + [10, 0, 0]]), np.concatenate([faces, faces + len(split)])
         tri_o, tri_m = np.repeat([0, 1], len(faces)), np.zeros(2 * len(faces), dtype=int)
         rule = {"match": {"material": "m"}}
-        _, shapes = carve.derived_budgets(pos, tri_v, tri_m, tri_o, {0: rule, 1: rule}, [[-20, 0, 0]], FOCAL, NEAR)
-        welded = shapes[0]["ladder"][0].triangles
-        unwelded = len(detail.level(split, faces, detail.object_error(19.0, FOCAL)))
-        self.assertLess(welded, unwelded)
-        self.assertLess(welded, len(tris) // 2)
+        with mock.patch.object(detail, "ladder", wraps=detail.ladder) as ladder:
+            _, (shape,) = carve.derived_budgets(pos, tri_v, tri_m, tri_o, {0: rule, 1: rule}, FOCAL, NEAR)
+        self.assertEqual(len(shape["positions"]), len(positions))
+        self.assertEqual(len(shape["triangles"]), len(tris))
+        vertices, faces, near, focal = ladder.call_args.args
+        self.assertIs(vertices, shape["positions"])
+        self.assertIs(faces, shape["triangles"])
+        self.assertEqual((near, focal), (NEAR, FOCAL))
 
     def measured(self, selected, room):
         from r3d.simplify import Allocation, simplify
         pos, tri_v, tri_m, tri_o, _ = self.selected()
-        _, shapes = carve.derived_budgets(pos, tri_v, tri_m, tri_o, selected, [[13, 0, 0]], FOCAL, NEAR)
+        _, shapes = carve.derived_budgets(pos, tri_v, tri_m, tri_o, selected, FOCAL, NEAR)
         allocation = Allocation(tri_o=tri_o, object_names=['a', 'b', 'c'], selection=selected, shapes=[], report={},
             detail=SimpleNamespace(per_object={obj: shape for shape in shapes for obj in shape['objects']}, focal=FOCAL),
             split=(room, room, 0))
@@ -169,40 +173,40 @@ class DetailReportTest(unittest.TestCase):
 
 @unittest.skipIf(np is None, "needs the r3d environment")
 class ViewsTest(unittest.TestCase):
-    def test_a_renderer_that_samples_no_camera_path_has_no_eyes_and_sees_from_the_near_plane(self):
-        camera = SimpleNamespace(path=object(), half_fov_short_tan=0.5, near_z=NEAR)
-        path_scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
-        for visibility in (SimpleNamespace(source="camera_region", rounds=4), None):
-            eyes, focal, near, sight = carve.views(path_scene, SimpleNamespace(visibility=visibility))
-            self.assertEqual((len(eyes), near, sight), (0, NEAR, None))
-            self.assertGreater(focal, 0.0)
+    def test_carve_budgets_use_the_near_plane_and_panel_focal_length(self):
+        camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=NEAR)
+        scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
+        focal, near = carve.views(scene)
+        self.assertEqual(near, NEAR)
+        self.assertEqual(focal, min(carve.PANEL_WIDTH, carve.PANEL_HEIGHT))
+
 
 
 @unittest.skipIf(np is None, "needs the r3d environment")
 class CeilingSplitTest(unittest.TestCase):
     """The variant ceiling is one budget: without a fit it caps the baked mesh; with one, the fitted bundle, and
-    the fit's budget is the least its rest keeps."""
-    CEILING, TRIANGLES, FLOOR = 34500, 33178, 18678
+    the variant's triangles are the least its rest keeps."""
+    CEILING, TRIANGLES = 34500, 33178
 
     def renderer(self, fit):
         variant = SimpleNamespace(ceiling=self.CEILING, triangles=self.TRIANGLES)
-        return SimpleNamespace(variant=variant, fit=SimpleNamespace(budget=self.FLOOR) if fit else None)
+        return SimpleNamespace(variant=variant, fit=SimpleNamespace() if fit else None)
 
     def test_without_a_fit_the_ceiling_caps_the_bake_and_the_copies_get_what_the_variant_leaves(self):
         renderer = self.renderer(fit=False)
         self.assertEqual(budget.ceiling_split(renderer), (self.CEILING, self.CEILING - self.TRIANGLES, self.TRIANGLES))
 
-    def test_with_a_fit_the_start_is_uncapped_and_the_copies_get_what_the_floor_leaves(self):
+    def test_with_a_fit_the_start_is_uncapped_and_the_copies_get_what_the_variant_leaves(self):
         renderer = self.renderer(fit=True)
-        self.assertEqual(budget.ceiling_split(renderer), (None, self.CEILING - self.FLOOR, self.FLOOR))
+        self.assertEqual(budget.ceiling_split(renderer), (None, self.CEILING - self.TRIANGLES, self.TRIANGLES))
 
-    def test_the_fit_prunes_to_the_ceiling_less_the_copies_with_a_soft_floor(self):
+    def test_the_rest_target_reserves_room_for_copies_with_a_soft_floor(self):
         split = budget.ceiling_split(self.renderer(fit=True))
         self.assertEqual(budget.rest_target(split, 14449), self.CEILING - 14449)
         self.assertEqual(budget.rest_target(split, self.CEILING - 1), 1)
         unbounded = self.renderer(fit=True)
         unbounded.variant.ceiling = None
-        self.assertEqual(budget.rest_target(budget.ceiling_split(unbounded), 14449), self.FLOOR)
+        self.assertEqual(budget.rest_target(budget.ceiling_split(unbounded), 14449), self.TRIANGLES)
 
     def test_without_a_ceiling_nothing_caps_the_copies(self):
         renderer = self.renderer(fit=True)
