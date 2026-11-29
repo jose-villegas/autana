@@ -59,7 +59,6 @@ INDIRECT = 'indirect = { bounces = 2, rays = 8 }\n'
 THIN = '[geometry]\nthin = { material = "m", keep = 0.5 }\n'
 REGION = 'visibility = { source = "camera_region", rounds = 2 }\n'
 PATH = 'visibility = { source = "camera_path", every_ms = 100, size = [8, 6], margin = 2 }\n'
-SEAL_VIEWS = 'seal_views = { every_ms = 33, size = [8, 6] }\n'
 CUBE = ("v 0 0 0\nv 8 0 0\nv 8 8 0\nv 0 8 0\nv 0 0 8\nv 8 0 8\nv 8 8 8\nv 0 8 8\nusemtl m\n"
         "f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n")
 
@@ -100,6 +99,13 @@ def sun_object(rotation="[0.0, 0.0, 0.0]", *, mode=None):
     return (f'[[objects]]\nname = "sun"\nrotation = {rotation}\n[objects.light]\ntype = "directional"\n'
             + (f'mode = "{mode}"\n' if mode is not None else '')
             + 'color = [1.0, 1.0, 1.0]\nintensity = 1.0\n')
+
+
+def lamp_object(kind, rotation="[0.0, 0.0, 0.0]"):
+    """A baked point or spot light at [1, 2, 3] with a range of 4; a spot's cone is 20 to 30 degrees."""
+    cone = 'inner_angle = 20.0\nouter_angle = 30.0\n' if kind == "spot" else ''
+    return (f'[[objects]]\nname = "{kind}"\nposition = [1.0, 2.0, 3.0]\nrotation = {rotation}\n[objects.light]\n'
+            f'type = "{kind}"\nmode = "baked"\ncolor = [1.0, 0.5, 0.25]\nintensity = 2.0\nrange = 4.0\n' + cone)
 
 
 def camera(path=False, region=True, name="camera", clip="fly.anim.toml"):
@@ -217,8 +223,28 @@ class ImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             settings = load_import_settings(write_import(directory, output='[output]\n', body=SIMPLIFY + VARIANT))
         self.assertEqual(vars(settings.variants[0]), {"name": "mesh", "triangles": 10, "ceiling": None,
-                                                       "objects_scale": 1.0})
+                                                       "objects_scale": 1.0, "split_reserve": 0})
 
+    def test_a_probe_variant_accepts_a_split_reserve_below_its_triangles(self):
+        body = SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT
+        for reserve in (0, 9):
+            with self.subTest(reserve=reserve), tempfile.TemporaryDirectory() as directory:
+                path = write_import(directory, output='[output]\n', body=body + f"split_reserve = {reserve}\n")
+                self.assertEqual(load_import_settings(path).variants[0].split_reserve, reserve)
+
+    def test_a_variant_accepts_a_split_reserve_without_probes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            body = SIMPLIFY + VARIANT + "split_reserve = 3\n"
+            settings = load_import_settings(write_import(directory, output='[output]\n', body=body))
+        self.assertEqual(settings.variants[0].split_reserve, 3)
+
+    def test_a_probe_variant_refuses_an_invalid_split_reserve(self):
+        body = SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT
+        for reserve, error in (("-1", "must be nonnegative"), ("10", "must be smaller than triangles"),
+                               ("11", "must be smaller than triangles"), ("1.5", "must be an integer"),
+                               ("true", "must be an integer")):
+            with self.subTest(reserve=reserve):
+                self.rejects(f"split_reserve {error}", body + f"split_reserve = {reserve}\n")
 
     def test_basic_settings_turn_no_step_on(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -383,6 +409,13 @@ class SceneTests(unittest.TestCase):
         self.rejects("tonemap_white is read by no placed mesh", self.two_imports, renderer("a.import.toml"), TONEMAP)
         self.rejects("camera region is read by no placed mesh", self.two_imports, renderer("a.import.toml") + camera())
 
+    def test_a_double_sided_material_reads_the_camera_region(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write_import(directory, body='[materials]\ndouble_sided = ["m"]\n')
+            self.assertIsNotNone(load_scene(write_scene(directory, renderer() + camera())).region)
+            self.assertIsNone(load_scene(write_scene(directory, renderer() + camera(region=False))).region)
+        self.rejects("camera region is read by no placed mesh", self.plain_import, renderer() + camera())
+
     def test_visibility_reads_its_source(self):
         scene = load_scene(self.lit(REGION + PATH.replace("visibility = ", "#"), objects=camera()))
         region = scene.renderers[0].renderer.visibility
@@ -412,24 +445,8 @@ class SceneTests(unittest.TestCase):
         self.lit_rejects("camera path is required", PATH, objects=camera(region=False))
         self.lit_rejects("camera region is read by no placed mesh", PATH, objects=camera(path=True))
 
-    def test_seal_views_read_and_need_a_sealed_import_a_bake_and_the_camera_path(self):
-        sealed = {"body": SIMPLIFY + VARIANT, "output": VARIANT_OUTPUT}
-        extra = 'variant = "mesh"\n' + REGION + SEAL_VIEWS
-        scene = load_scene(self.lit(extra, objects=camera(path=True), **sealed))
-        views = scene.renderers[0].renderer.seal_views
-        self.assertEqual((views.every_ms, views.size), (33, (8, 6)))
-        unviewed = load_scene(self.lit('variant = "mesh"\n' + REGION, objects=camera(), **sealed))
-        self.assertIsNone(unviewed.renderers[0].renderer.seal_views)
-        self.lit_rejects("camera path is required: a placed mesh seals", extra, objects=camera(), **sealed)
-        self.lit_rejects("seal_views is read by no step", extra, objects=camera(path=True), output=VARIANT_OUTPUT,
-                         body=SIMPLIFY.replace("seal_seams = true", "seal_seams = false") + VARIANT)
-        self.lit_rejects("seal_views is read by no step", REGION + SEAL_VIEWS, objects=camera(path=True))
-        self.lit_rejects(r"seal_views", extra.replace("every_ms = 33, ", ""), objects=camera(path=True), **sealed)
-        self.lit_rejects(r"seal_views.size", extra.replace("[8, 6]", "[8]"), objects=camera(path=True), **sealed)
-        with tempfile.TemporaryDirectory() as directory:
-            write_import(directory, **sealed)
-            with self.assertRaisesRegex(SettingsError, "bake = true is required"):
-                load_scene(write_scene(directory, renderer(extra='variant = "mesh"\n' + SEAL_VIEWS) + camera(path=True)))
+    def test_seal_views_is_an_unknown_renderer_setting(self):
+        self.lit_rejects(r"mesh_renderer\.seal_views is not a known setting", REGION + 'seal_views = { every_ms = 33, size = [8, 6] }\n')
 
     def test_each_renderer_of_one_import_has_its_own_visibility(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -595,9 +612,31 @@ class SceneTests(unittest.TestCase):
         self.rejects("typo", self.two_imports, renderer("a.import.toml") + sun_object().replace("intensity = 1.0\n", "intensity = 1.0\ntypo = 1\n"))
         self.lit_rejects("typo", head=HEAD + "[sky]\ncolor = [1.0, 1.0, 1.0]\nintensity = 1.0\nrays = 1\ntypo = 1\n")
 
-    def test_a_reserved_light_type_is_rejected(self):
-        point = '[[objects]]\nname = "p"\n[objects.light]\ntype = "point"\n'
-        self.rejects("reserved", self.two_imports, renderer("a.import.toml") + point)
+    def test_a_point_light_sits_at_its_object_and_a_spot_shines_down_its_rotation(self):
+        lights = load_scene(self.lit(objects=lamp_object("point") + lamp_object("spot", "[90.0, 0.0, 0.0]"))).lights
+        point, spot = lights[1], lights[2]
+        self.assertEqual((point["type"], point["position"], point["range"]), ("point", [1.0, 2.0, 3.0], 4.0))
+        self.assertEqual((spot["inner_angle"], spot["outer_angle"]), (20.0, 30.0))
+        np.testing.assert_allclose(spot["axis"], [0.0, 0.0, -1.0], atol=1e-12)
+        straight = load_scene(self.lit(objects=lamp_object("spot"))).lights[1]["axis"]
+        np.testing.assert_allclose(straight, [0.0, -1.0, 0.0], atol=1e-12)
+
+    def test_a_point_or_spot_light_outside_its_rules_is_rejected(self):
+        for kind, change, pattern in (
+                ("point", ('mode = "baked"\n', ''), "baked only"),
+                ("spot", ('mode = "baked"\n', 'mode = "realtime"\n'), "baked only"),
+                ("point", ("range = 4.0", "range = 0.0"), "range must be positive"),
+                ("spot", ("inner_angle = 20.0", "inner_angle = 30.0"), "inner_angle < outer_angle"),
+                ("spot", ("outer_angle = 30.0", "outer_angle = 91.0"), "outer_angle <= 90"),
+                ("spot", ("outer_angle = 30.0\n", ""), "outer_angle is required"),
+                ("point", ("range = 4.0\n", "range = 4.0\ninner_angle = 1.0\n"), "not a known setting"),
+                ("point", ('name = "point"\n', 'name = "point"\nparent = "mesh"\n'), "no parent")):
+            with self.subTest(kind=kind, pattern=pattern):
+                self.lit_rejects(pattern, objects=lamp_object(kind).replace(*change))
+
+    def test_point_and_spot_lights_need_a_baked_renderer(self):
+        self.rejects("point and spot lights are read by no placed mesh", self.plain_import,
+                     renderer() + lamp_object("point"), TONEMAP + AMBIENT)
 
     def test_sky_and_ambient_are_not_light_objects(self):
         sky = '[[objects]]\nname = "s"\n[objects.light]\ntype = "sky"\n'
@@ -934,6 +973,27 @@ class BakeStepTests(unittest.TestCase):
                 mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
         self.assertEqual(seen, [own])
 
+    def test_bake_geometry_caps_the_start_budget_at_the_available_triangles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            body = SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT
+            path = write_import(directory, output='[output]\n', body=body)
+            job = albedo_jobs(load_import_settings(path))[0]
+            variant = job.renderer.variant
+            p = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
+            source = triangle_source(p)
+            with mock.patch.object(mesh_import, "load_source", return_value=source), \
+                    mock.patch.object(mesh_import, "shade_unlit", return_value=(p, np.zeros_like(p), source.tri_v)), \
+                    mock.patch.object(mesh_import, "thin_keep", wraps=mesh_import.thin_keep) as thin, \
+                    mock.patch.object(mesh_import, "simplify", side_effect=lambda p, c, t, m, *a, **kw: (p, c, t, m)) as simplify:
+                for reserve, available, expected in ((3, 8, 7), (3, 6, 6), (0, None, 10)):
+                    with self.subTest(reserve=reserve, available=available):
+                        variant.split_reserve = reserve
+                        variant.ceiling = available
+                        geometry = mesh_import.bake_geometry(job, None)
+                        self.assertEqual(thin.call_args.args[5], variant.triangles - reserve)
+                        self.assertEqual(simplify.call_args.args[4], expected)
+                        self.assertEqual(geometry.mesh_report["rest_budget"], expected)
+
     def test_the_simplifier_gets_the_imports_colour_deviation(self):
         steps = SimpleNamespace(dense_edge=10.0, props=set(), props_share=0.3, seal_seams=True, colour_deviation=2.5)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, simplify=steps, double_sided=set(), meshes=[])
@@ -948,7 +1008,7 @@ class BakeStepTests(unittest.TestCase):
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "shade_unlit", return_value=(p, np.zeros((3, 3)), np.array([[0, 1, 2]]))), \
                 mock.patch.object(mesh_import, "simplify", side_effect=simplify):
-            renderer_ = SimpleNamespace(visibility=None, variant=SimpleNamespace(triangles=1))
+            renderer_ = SimpleNamespace(visibility=None, variant=SimpleNamespace(triangles=1, split_reserve=0))
             mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
         self.assertEqual(given["colour_deviation"], 2.5)
 
@@ -1159,7 +1219,7 @@ class LocalSourceTests(unittest.TestCase):
         from bake import bake
         from r3d.fitted_variant import reference_digest
 
-        def keys(shaping):
+        def keys(shaping, split_reserve=0, triangles=10):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + shaping + VARIANT)
@@ -1167,15 +1227,23 @@ class LocalSourceTests(unittest.TestCase):
                 objects = renderer(extra='variant = "mesh"\nbake = true\n' + fit)
                 scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
                 job = scene.renderers[0]
+                job.renderer.variant.split_reserve = split_reserve
+                job.renderer.variant.triangles = triangles
                 start = bake.stage_keys(job, scene, {stage: stage for stage in bake.STAGES})["start"]
                 return start, reference_digest(job, scene), fit_key(job, scene), job
 
         start, reference, fit, _ = keys("probes = {}\n")
-        changed = keys("probes = { spacing = 2.0 }\n")
-        self.assertEqual(changed[0], start)
-        self.assertNotEqual(changed[1], reference)
-        self.assertNotEqual(changed[2], fit)
-        self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], changed[1])
+        probed = keys("probes = { spacing = 2.0 }\n")
+        self.assertEqual(probed[0], start, "probes moved the start's key")
+        self.assertNotEqual(probed[1], reference, "probes left the reference key alone")
+        self.assertNotEqual(probed[2], fit)
+        self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], probed[1], "the spacing is not in the key")
+        for reserve, triangles in ((1, 10), (0, 11)):
+            with self.subTest(reserve=reserve, triangles=triangles):
+                changed = keys("probes = { spacing = 2.0 }\n", reserve, triangles)
+                self.assertNotEqual(changed[0], probed[0])
+                self.assertEqual(changed[1], probed[1])
+                self.assertNotEqual(changed[2], probed[2], "the fit's limit changed even with identical inputs")
 
     def test_doc_stamp_covers_source_directory(self):
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))

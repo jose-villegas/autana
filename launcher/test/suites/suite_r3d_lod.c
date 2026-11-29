@@ -92,8 +92,8 @@ group_box(const r3d_lit_lod_group_t* g) {
     const vec3s_t c = g->bounds.centre;
     const int16_t r = g->bounds.radius;
     return (r3d_lit_cluster_t){
-        0,   0, 0, 0, {{(int16_t)(c.x - r), (int16_t)(c.y - r), c.z}, {(int16_t)(c.x + r), (int16_t)(c.y + r), c.z}},
-        true};
+        0,    0, 0, 0, {{(int16_t)(c.x - r), (int16_t)(c.y - r), c.z}, {(int16_t)(c.x + r), (int16_t)(c.y + r), c.z}},
+        true, 0, 0};
 }
 
 /* A group holding `count` groups from `first`: their centres' mean, a radius
@@ -1779,7 +1779,7 @@ morphing_mesh(void) {
     }
     for (int c = 0; c < MORPH_CLUSTERS; c++) {
         morphing->clusters[c] =
-            (r3d_lit_cluster_t){(uint32_t)(c * MORPH_FIRST_VERTICES), MORPH_FIRST_VERTICES, 0, 0, bounds, true};
+            (r3d_lit_cluster_t){(uint32_t)(c * MORPH_FIRST_VERTICES), MORPH_FIRST_VERTICES, 0, 0, bounds, true, 0, 0};
     }
     morphing->nodes[0] = (r3d_lit_node_t){bounds, 0, MORPH_CLUSTERS, true};
     morphing->lod[0] = (r3d_lit_cluster_lod_t){R3D_LOD_NONE, 0};
@@ -1980,7 +1980,7 @@ drawn_blend(bool morph_targets) {
         drawn->shift[c] = MORPH_SHIFT;
     }
     for (int c = 0; c < DRAWN_CLUSTERS; c++) {
-        drawn->clusters[c] = (r3d_lit_cluster_t){(uint16_t)(c * 3), 3, (uint16_t)c, 1, bounds, true};
+        drawn->clusters[c] = (r3d_lit_cluster_t){(uint16_t)(c * 3), 3, (uint16_t)c, 1, bounds, true, 0, 0};
     }
     drawn->nodes[0] = (r3d_lit_node_t){bounds, 0, DRAWN_CLUSTERS, true};
     drawn->lod[0] = (r3d_lit_cluster_lod_t){R3D_LOD_NONE, 0};
@@ -2503,6 +2503,7 @@ test_a_steer_that_moved_owes_picks_while_the_camera_holds_still(void) {
     open_spread(EVERY, true);
     render_settings_t settings = spread_over(EVERY);
     settings.partial_redraw = true;
+    settings.settle.frame_us = 0; /* Only LOD censuses should advance pick_round. */
     settings.lod.triangle_budget = 1000;
     render_context_set_settings(spread_context, &settings);
     const render_view_t view = axis_view();

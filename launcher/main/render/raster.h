@@ -18,13 +18,16 @@
 #include "render/render_view.h"
 #include "render/resolution/resolution.h"
 #include "render/settings/render_settings.h"
+#include "render/skin/r3d_skin_light.h"
 #include "render/upscale.h"
 
+struct sh_probes;
 struct r3d_span_target;
 struct r3d_lens;
 
 typedef struct raster_post {
-    void (*draw)(const struct r3d_span_target* target, const struct r3d_lens* lens, void* user);
+    void (*draw)(const struct r3d_span_target* target, const struct r3d_lens* lens, void* scratch, void* user);
+    size_t scratch_bytes; /* scratch aligned to max_align_t; zero passes NULL */
     void* user;
 } raster_post_t;
 
@@ -50,12 +53,15 @@ struct raster {
      * whatever size the picture is drawn at. A second view of the frame
      * leaves it off and draws the levels the frame picked. */
     bool picks_levels;
+    /* Selects the finest cut for a settle band. The lod quality fields tell
+     * render_settle_refines() whether a band can improve. */
+    bool finest_levels;
     int destination_width, destination_height;
     camera_present_t present;
     upscale_t upscale;     /* maps retained in `scratch`, rebuilt when size changes */
     raster_split_t* split; /* optional feedback retained between continuous frames */
-    /* The frame's count, which share of the instances a spread pick takes;
-     * round 0, a scene's or view's first frame, picks every instance. */
+    /* Counts frames that made picks in a live draw or census. Round 0 picks
+     * every instance. Later rounds pick one share. */
     uint32_t pick_round;
     /* With lod.triangle_budget set, steers the pick's tolerance from round
      * to round; NULL picks at lod.tolerance_px. */
@@ -73,6 +79,10 @@ struct raster {
      * changed a cut, redraws every row. */
     int first_row, end_row;
     const raster_post_t* post;
+    /* Borrowed scene lighting for development overlays, valid through composition. */
+    const struct sh_probes* probes;
+    const r3d_skin_light_transfer_t* light_transfer;
+    float tonemap_white;
 };
 
 /* What a draw uses: the raster's settings. */

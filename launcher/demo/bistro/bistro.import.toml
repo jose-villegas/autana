@@ -19,10 +19,10 @@ simplify = { dense_edge = 300.0, props = ["Streetlight_Metal"], props_share = 0.
 probes = {}
 
 # The variant's triangles budget the rest and its fit; its ceiling caps the
-# rest plus every stored copy prototype. A raised working budget: the floors
-# at share 0.2 store 40604, and 40604 / 0.75 (FLOOR_BUDGET_SHARE) = 54139,
-# rounded up. The frame time it costs is won back in autana-zgnw3.
+# rest plus every stored copy prototype.
 [[variants]]
 name = "bistro_fitted_full"
-triangles = 53178
-ceiling = 54500
+triangles = 33178
+# Room for the fit's T-junction splits. Raise it if the fit reports an overflow.
+split_reserve = 3117
+ceiling = 34500

@@ -176,7 +176,8 @@ class FitCeilingTests(unittest.TestCase):
         work = pathlib.Path(directory.name)
         recipe = NS(budget=None, steps=1, batch=1, laplacian=0, normal_weight=0, surface_weight=0, surface_margin=0)
         blob, copies, geometry, job, scene = bundle_fixture(work, fit=recipe)
-        job.renderer.variant = NS(name='start', triangles=2, ceiling=ceiling)
+        # The tripled rest fits its triangles, so only the ceiling can refuse it.
+        job.renderer.variant = NS(name='start', triangles=6 if output_extra else 2, split_reserve=0, ceiling=ceiling)
         (work / 'start.bundle').write_bytes(blob)
         calls = []
         def fake_fit(command):

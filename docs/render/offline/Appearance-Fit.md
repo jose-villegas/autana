@@ -21,7 +21,7 @@ Measured results are in
 
 | Key | Symbol | What it does |
 |---|---|---|
-| `fit.poses.size` | | camera-path pose resolution. Probe faces use `geometry.probes.face`. |
+| `fit.poses.size` | | camera-path pose resolution of the held-out score. Probe faces use `geometry.probes.face`. |
 | `fit.poses.samples` | | reference rays per pixel side |
 | `fit.poses.denoise` | | Open Image Denoise on each reference render |
 | `fit.poses.train_every_ms` | | camera-path sample spacing |
@@ -45,10 +45,13 @@ with baked colours as appearance attributes<sup>[[13]](../../Citations.md#hoppe-
 
 ```mermaid
 flowchart LR
-    V["Select source geometry"] --> S["Simplify to the<br/>variant budget"]
+    V["Select source geometry"] --> S["Simplify to triangles<br/>less split_reserve"]
     S --> F["Fit to training probes"]
     T["Training probe references"] --> F
-    F --> G["Check closure and<br/>copy coverage"]
+    F --> J["Split T-junctions"]
+    J --> B["Snap back around<br/>new sky regions"]
+    B --> U["Split T-junctions"]
+    U --> G["Check closure and<br/>copy coverage"]
     H["Held-out probe references"] --> G
     G --> W["Write fitted mesh"]
     W --> M["Score held-out path views"]
@@ -83,15 +86,16 @@ Fits require [`geometry.probes`](Mesh-Import.md#probes). The training probe
 faces also supply pruning coverage. An independent set of probe faces supplies
 the closure and copy-coverage gates.
 
-The fit keeps every start triangle. The variant's `triangles` sets the budget.
-The import spends it through simplify with quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
-and appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
+The fit keeps every start triangle. The start simplifies to
+[`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve) using quadric
+error<sup>[[12]](../../Citations.md#garland-1997)</sup> with baked colour as an
+appearance attribute<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
 
 The camera path supplies a separate dE76 score. Its held-out views are
 traced on demand in a cache keyed by their poses and render recipe. The
 locked reference archive holds the training and closure probe faces.
 
-It keeps every triangle: one no coverage view shows may still face a camera they miss.
+Triangles absent from the probe views may still face a camera those views miss.
 A border point within the seam tolerance that the hold rule refuses stays at its start.
 
 A hole pixel shows no fitted surface where the reference differs from the clear
@@ -200,9 +204,37 @@ The plane envelope is zero inside the margin; the small pull remains active ther
 
 A start border point within `SEAM_MARGIN` × its capped local start edge scale
 of another part's triangle is moved onto that triangle. It then follows the
-triangle at fixed start barycentrics, so parts that overlapped in the start
-cannot pull apart into cracks. Nearest contacts win, and a held point never
-anchors another hold.
+triangle at fixed start barycentrics. Nearest contacts win, and a held point
+never anchors another hold.
+
+A hold ties points, not edges. A border edge between two held points stays
+straight while the triangles under it bend, so sky can open along it. A held
+point can also land on a triangle edge without sharing it: a T-junction, which
+the rasterizer can leave a pixel open along. Splitting closes these cracks
+before snap-back checks for holes.
+
+### After the fit
+
+1. Split T-junctions in the pruned fit. Edges split through existing points
+   within `T_JUNCTION_DISTANCE` where the split avoids slivers.
+2. In each probe view, snap back only around connected sky regions that share
+   no pixels with the retained start's sky. Each round tries the rim points and
+   the points of start triangles seen through each hole. The rim widens each
+   round up to `SNAP_BACK_ROUNDS`.
+3. Split T-junctions again at the restored positions. Each split pass fails
+   if it adds more triangles than it starts with.
+
+Each hole's restore stays only if its probe view's see-through count holds or
+falls. A source hit counts when the fit misses or lies beyond `BEHIND` times
+the source depth, after a square binary opening of width `OPENING`.
+
+A pruned fit prunes once to its rest budget minus `split_reserve` before sealing.
+The split mesh must fit within the full rest budget, or within `triangles` for
+a probe fit. Raise `split_reserve` if the fit reports an overflow.
+
+The fit log reports points moved back, holes left, restores kept and reverted,
+and triangles added across both splits. Remaining probe holes are informational.
+The held-out dE76 score and closure gate use the final split mesh.
 
 ### Normals
 
@@ -278,7 +310,7 @@ and a learning rate decaying geometrically. It changes the rest:
 | Position step | plain Adam on positions<sup>[[3]](../../Citations.md#kingma-2015)</sup> | Adam on an offset scaled per vertex by its capped local start scale, so small parts step in proportion to their size, within `MOVE_REACH` of its shortest start edge from the start |
 | Laplacian weight | decays during the fit | constant $`\lambda`$; each vertex's drift uses its own mean start edge length, capped at the start's mean edge length |
 | Further terms | none | a point-to-plane band, of half-width `surface_margin`, from the fit to the source surface and a small tangential pull, both in the mean of that capped scale over each sample's triangle; $`\mathcal{E}_n`$ against reference normals; $`\mathcal{E}_c`$, predicted frame time<sup>[[6]](../../Citations.md#lawson-1974)</sup> |
-| Triangle budget | set by the start | set by the variant's `triangles` |
+| Triangle budget | set by the start | set by the variant's `triangles`; seam splits stay within it |
 
 A global unit gives small parts a fraction of the hold, so the image term
 stretches them; local edge scales keep the hold even<sup>[[78]](../../Citations.md#desbrun-1999)</sup>.
