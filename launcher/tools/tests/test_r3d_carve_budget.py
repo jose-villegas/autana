@@ -26,7 +26,7 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 class DerivedDetailTests(unittest.TestCase):
     def test_missing_camera_is_an_actionable_error(self):
         with self.assertRaisesRegex(SettingsError, 'deriving carve budgets needs a scene camera'):
-            carve.views(None, NS(visibility=None))
+            carve.views(None)
 
     def test_zero_distance_is_rejected_before_simplifying(self):
         p, t = sphere()
@@ -174,10 +174,12 @@ class FitCeilingTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         work = pathlib.Path(directory.name)
-        recipe = NS(budget=2, steps=1, batch=1, laplacian=0, normal_weight=0, surface_weight=0, surface_margin=0)
+        recipe = NS(budget=None, steps=1, batch=1, laplacian=0, normal_weight=0, surface_weight=0, surface_margin=0)
         blob, copies, geometry, job, scene = bundle_fixture(work, fit=recipe)
-        job.renderer.variant = NS(name='start', triangles=2, ceiling=ceiling)
-        (work / 'start.bundle').write_bytes(blob)
+        # The tripled rest fits its triangles, so only the ceiling can refuse it.
+        job.renderer.variant = NS(name='start', triangles=6 if output_extra else 2, split_reserve=0, ceiling=ceiling)
+        start = work / 'start.bundle'
+        start.write_bytes(blob)
         calls = []
         def fake_fit(command):
             calls.append(command)
@@ -192,33 +194,16 @@ class FitCeilingTests(unittest.TestCase):
                 fitted = mesh_bundle.encode(bundle_entries(job.asset_name, mesh), [])
             (out / (job.asset_name + '.bundle')).write_bytes(fitted)
         with patch('r3d.appearance_simplify.main', side_effect=fake_fit):
-            stage.fit('scene', scene, job, work)
+            stage.fit('scene', scene, job, work, start=start)
         return calls
 
     def test_fit_counts_each_prototype_once_despite_repeated_placements(self):
-        calls = self.run_fit(10)
-        self.assertEqual(calls[0][calls[0].index('--budget') + 1], '8')
-
-    def test_prune_floor_must_not_exceed_variant_ceiling(self):
-        from r3d.import_settings import load_fit
-        recipe = dict(prune=dict(budget=3, coverage_every_ms=1),
-                      poses=dict(size=[2, 2], samples=1, denoise=False, train_every_ms=1, held_out_every_ms=2),
-                      optimise=dict(steps=1, batch=1, laplacian=1, normal_weight=0,
-                                    surface_weight=10.0, surface_margin=0.25))
-        with self.assertRaisesRegex(SettingsError, 'prune.budget.*ceiling'):
-            load_fit(recipe, NS(triangles=4, ceiling=2), 'fit')
-
-    def test_rest_may_shrink_below_floor_after_copies_exhaust_their_rungs(self):
         calls = self.run_fit(3)
-        self.assertEqual(calls[0][calls[0].index('--budget') + 1], '1')
+        self.assertNotIn('--budget', calls[0])
 
-    def test_copies_that_leave_the_rest_no_triangle_fail_before_the_gpu_fit(self):
-        for ceiling, message in ((1, 'copies total 2 exceeds ceiling 1'),  # copies over the ceiling
-                                 (2, 'copies total 2 leave the fitted rest no triangle under ceiling 2')):  # at it
-            with patch('r3d.appearance_simplify.main') as gpu:
-                with self.assertRaisesRegex(SettingsError, message):
-                    self.run_fit(ceiling)
-                gpu.assert_not_called()
+    def test_retained_triangles_must_fit_the_ceiling(self):
+        with self.assertRaisesRegex(SettingsError, 'emitted triangles 3 exceeds ceiling 2'):
+            self.run_fit(2)
 
     def test_fitted_bundle_is_checked_against_the_ceiling(self):
         with self.assertRaisesRegex(SettingsError, 'ceiling'):
@@ -226,7 +211,7 @@ class FitCeilingTests(unittest.TestCase):
 
 
 class CarvedReportTests(unittest.TestCase):
-    def test_each_carved_shape_counts_its_copies_cut_texels_and_nearest_eye_with_its_baked_level_on_its_source(self):
+    def test_each_carved_shape_counts_its_copies_cut_texels_with_its_baked_level_on_its_source(self):
         with tempfile.TemporaryDirectory() as directory:
             blob, copies, geometry, job, _ = bundle_fixture(directory)
         entries, rows = mesh_bundle.decode(blob)
@@ -236,25 +221,21 @@ class CarvedReportTests(unittest.TestCase):
         # Copies a and b share one mesh; c is mirrored, so it is its own, and its one triangle cuts texels.
         src = NS(p=positions, tri_v=faces, tri_o=np.arange(3), tri_m=np.array([0, 0, 1]), textures=[None, cut],
                  object_names=['a', 'b', 'c'])
-        eye = [-10., 1, 0]
-        shapes, rest = objects_report.carved_shapes(src, entries, rows, [eye], NEAR)
+        shapes, rest = objects_report.carved_shapes(src, entries, rows)
         self.assertEqual([(s['shape'], s['copies'], s['source'], s['baked'], s['drawn'], s['alpha_tested'])
                           for s in shapes], [('a', 2, 1, 1, 2, 0.0), ('c', 1, 1, 1, 1, 1.0)])
-        # a spans x 0..4 and c, mirrored about x = 16, spans 12..16; the eye sits level with both, at x = -10.
-        self.assertEqual([s['nearest'] for s in shapes], [10.0, 22.0])
         self.assertEqual(rest, len(geometry.tris))
         mirrored = shapes[1]
         np.testing.assert_allclose(np.sort(mirrored['baked_positions'], axis=0), np.sort(positions[6:9], axis=0),
                                    atol=1e-2)
-        with tempfile.TemporaryDirectory() as directory, \
-                patch('r3d.objects.carve.views', return_value=([eye], FOCAL, NEAR, None)):
+        with tempfile.TemporaryDirectory() as directory:
             out = pathlib.Path(directory)
             (out / 'start.bundle').write_bytes(blob)
-            objects_report.write_carved(None, job, src, out / 'start.bundle', out)
+            objects_report.write_carved(job, src, out / 'start.bundle', out)
             table = (out / 'carved.md').read_text().splitlines()
             self.assertTrue((out / 'carved.png').stat().st_size)
-        self.assertIn('| a | 2 | 1 | 1 | 2 | 0% | 10 | 10 |', table)
-        self.assertIn('| c | 1 | 1 | 1 | 1 | 100% | 22 | 22 |', table)
+        self.assertIn('| a | 2 | 1 | 1 | 2 | 0% |', table)
+        self.assertIn('| c | 1 | 1 | 1 | 1 | 100% |', table)
 
 
 class SourcePlacementTests(unittest.TestCase):
@@ -284,7 +265,7 @@ class MeasuredBalanceTests(unittest.TestCase):
         rule = {'match': {'object': 'ball_*'}, 'seam': 'free'}
         ladder = [detail.Rung(count, detail.TOLERANCE_PX * 2 ** i) for i, count in enumerate(counts)]
         renderer = NS(variant=NS(triangles=1, ceiling=room + 1), fit=NS(budget=1) if fitted else None)
-        with patch.object(mesh_import, 'views', return_value=([], FOCAL, NEAR, None)), \
+        with patch.object(mesh_import, 'views', return_value=(FOCAL, NEAR)), \
                 patch.object(detail, 'ladder', return_value=ladder):
             selected, derived = mesh_import.carve_selection(NS(p=p, tri_o=o, textures=[], object_names=names), t, m,
                 {0: rule, 1: rule}, NS(position_scale=4), NS(renderer=renderer), object())

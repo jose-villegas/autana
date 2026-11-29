@@ -73,9 +73,7 @@ class StressCorners(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.out = pathlib.Path(tempfile.mkdtemp(prefix="stress_corners_"))
-        run, cls.binary = host_render.run(cls.out, "--build-only")
-        cls.build_output = run.stdout + run.stderr
-        cls.built = run.returncode == 0
+        cls.binary = host_render.build_render_lab_host(cls.out)
         probe = cls.out / "flap_constants.c"
         probe.write_text('#include <stdio.h>\n#include "apps/render_lab/stress/scene_stress.h"\n#include "math/scalar/units.h"\n'
                          'int main(void) { printf("%.9g %.9g %.9g %.9g %.9g\\n", (double)STRESS_FLAP_AMPLITUDE, '
@@ -94,7 +92,7 @@ class StressCorners(unittest.TestCase):
         shutil.rmtree(cls.out, ignore_errors=True)
 
     def setUp(self):
-        self.assertTrue(self.built, self.build_output[-2000:])
+        self.assertTrue(self.binary.exists())
 
     def frames(self, key, tag=None, dt=None, frames=FRAMES + 1, transforms=False, console=()):
         """Raster frames before a still camera, optionally with each update's local transforms."""

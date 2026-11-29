@@ -15,10 +15,14 @@ seed = 1
 alpha_mask = { keep_alpha = 0.5 }
 thin = { material = "Foliage_Paris_Flowers", keep = 0.3 }
 simplify = { dense_edge = 300.0, props = ["Streetlight_Metal"], props_share = 0.13, seal_seams = false, colour_deviation = 2.0 }
+# The fit trains on probes over the street and scores held-out camera path views.
+probes = {}
 
 # The variant's triangles budget the rest and its fit; its ceiling caps the
 # rest plus every stored copy prototype.
 [[variants]]
 name = "bistro_fitted_full"
 triangles = 33178
+# Room for the fit's T-junction splits. Raise it if the fit reports an overflow.
+split_reserve = 3117
 ceiling = 34500

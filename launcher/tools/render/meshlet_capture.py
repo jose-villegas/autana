@@ -45,16 +45,16 @@ def install_row(work, metadata, size):
     if size not in metadata["sizes"]:
         raise ValueError("row size was not prepared")
     lock = work / "tree" / bake.LOCK.relative_to(ROOT)
-    tables = bake.read_lock_tables(lock)
+    locked = bake.read_lock(lock)
     names = {pathlib.Path(name).name for name in metadata["meshes"]}
-    rows = [row for row in tables["bake"].values() if row["output"] in names]
+    rows = [row for row in locked.values() if row["output"] in names]
     if {row["output"] for row in rows} != names:
         raise ValueError("the scratch lock does not hold every mesh of the scene")
     for row in rows:
         path = work / "bakes" / str(size) / row["output"]
         row.update(sha256=bake.file_sha256(path), size=path.stat().st_size)
         bake.store(path, row, bake.BUNDLE_SUFFIX, bake.default_cache())
-    bake.write_lock(tables["bake"].values(), lock, tables["poses"].values())
+    bake.write_lock(locked.values(), lock)
     quote = lambda path: shlex.quote(pathlib.Path(path).as_posix())
     capture = ROOT / f"docs/render/data/meshlets-{size}-board.log"
     print(f"autana --wait 3600 --project {quote(work / 'tree')} suite {shlex.quote(metadata['suite'])} "

@@ -8,16 +8,13 @@ probes on top, each probe in its fate's colour (FATES); a kept probe also shows 
 Per scene object: DIR/SCENE-OBJECT-probes-orbit.gif, ORBIT_FRAMES views circling the probe region uncut, and
 DIR/SCENE-OBJECT-probes-1.png .. -4.png from above its four top corners, each cut through the region's centre with
 only the probes behind the cut drawn. Then DIR/probe-fates.png, one legend for them all: each fate's count per
-scene object. probes.select picks the probes as a fit's reference set does (reference_set.probe_poses): beside
-the camera path's coverage poses, at the import's geometry.probes or, for an import that sets none, at their
-defaults.
+scene object. Face selection uses the import's probe settings. The camera path is drawn for context.
 """
 
 import argparse
 import dataclasses
 import pathlib
 import sys
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -30,13 +27,13 @@ from docs.figures import rgb, save_gif, save_png  # noqa: E402
 from docs.plot_style import DPI, LABEL_SIZE, MUTED, SLOTS, figure, save  # noqa: E402
 from r3d.fitted_variant import placed_variant  # noqa: E402
 from r3d.geometry import face_normals, hit_barycentrics  # noqa: E402
-from r3d.import_settings import load_probes, load_scene  # noqa: E402
+from r3d.import_settings import load_scene  # noqa: E402
 from r3d.light import AlphaTest, encode_srgb8  # noqa: E402
-from r3d.mesh_source import camera_path_poses, load_source  # noqa: E402
+from r3d.mesh_source import load_source  # noqa: E402
 from r3d.poses import camera_basis, camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_render import hit_albedo  # noqa: E402
-from r3d.reference_set import PROBE_SEED, reference_inputs  # noqa: E402
+from r3d.reference_set import PROBE_SEED, held_out_rows, reference_inputs  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
 from r3d.views import probes  # noqa: E402
 
@@ -192,7 +189,7 @@ def see_through(source, eye, forward, lens, cut=None, size=VIEW_SIZE):
 def draw(image, found, path, eye, forward, lens, arrow, cut=None):
     """The camera path, then the probes (with a `cut` point, those behind the cut through it), farthest first."""
     canvas = ImageDraw.Draw(image)
-    if path is not None:
+    if path:
         xy, front = project([pose[:3] for pose in path], eye, forward, lens, image.size)
         canvas.line([tuple(p) for p in xy[front]], fill=rgb(PATH_COLOUR), width=PATH_WIDTH)
     shown = [probe for probe in found if cut is None or (np.asarray(probe["at"]) - cut) @ cut_normal(forward) >= 0]
@@ -263,7 +260,7 @@ class Probed(NamedTuple):
     scene: str  # the scene's name in the legend
     record: dict  # probes.select's record
     found: list  # the training probes, as placed_training gives them
-    path: list  # the camera path's coverage poses, or None without a path
+    path: list  # the camera path's sampled poses, or None without a path
     source: object
     lens: float  # the scene camera's
 
@@ -272,26 +269,22 @@ def probed(scene_path, object_name):
     scene = load_scene(scene_path)
     job = placed_variant(scene, object_name)
     inputs = reference_inputs(job, scene)
-    if inputs.probes is None:
-        inputs = dataclasses.replace(inputs, probes=load_probes({}))
-    camera = scene.camera.component
-    coverage = None
+    camera = inputs.camera
+    path = None
     if camera.path is not None:
-        visibility = SimpleNamespace(size=inputs.size, every_ms=None)
-        coverage = camera_path_poses(scene, visibility, inputs.poses["coverage_every_ms"])
+        *_, path = held_out_rows(camera, job.renderer.fit.score)
     source = load_source(job.settings, np.float32)
     keep_alpha = job.settings.alpha_keep
     source.intersector = RayQuery(source.p, source.tri_v,
                                   hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
-    path = None if coverage is None else (*coverage[:3], coverage[4])
     views = probes.select(source.p, source.tri_v, camera.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
-                          path, query=source.intersector)
+                          query=source.intersector)
     found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector)
     unknown = {probe["fate"] for probe in found} - set(FATES)
     if unknown:
         raise ValueError(f"the probes have fates FATES has no row for: {sorted(unknown)}")
     return Probed(f"{scene_id(scene_path)}-{object_name}", scene_id(scene_path).capitalize(), views.record, found,
-                  None if coverage is None else coverage[4], source, camera.half_fov_short_tan)
+                  path, source, camera.half_fov_short_tan)
 
 
 def picture(probe_set, eye, forward, cut=None, size=VIEW_SIZE):
