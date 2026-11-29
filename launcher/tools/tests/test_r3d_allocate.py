@@ -66,6 +66,30 @@ class SharedErrorTests(unittest.TestCase):
         with self.assertRaisesRegex(SettingsError, r"24 drawn.*12 stored.*0.2.*20.*10"):
             owner.allocate([piece], 20, 10)
 
+    def test_floor_reserve_uses_budgets_left_after_fixed_triangles(self):
+        fixed = 8
+        copies = 2
+        floor_count = 2
+        piece = owner.Piece("floor", self.positions, self.tris[:2 * floor_count], copies)
+        piece.__dict__["_measured_curve"] = ([0, owner.cap(piece, owner.FLOOR_SHARE)],
+                                             [len(piece.triangles), floor_count])
+        drawn, stored = 14, 11
+        result = owner.allocate([piece], drawn, stored, fixed=fixed)
+        self.assertEqual(result.floor_share, owner.FLOOR_SHARE)
+        count = result.counts[piece.name]
+        self.assertLessEqual(copies * count + fixed, drawn)
+        self.assertLessEqual(count + fixed, stored)
+
+        for limit, ceiling in ((drawn - 1, stored), (drawn, stored - 1)):
+            with self.subTest(drawn=limit, stored=ceiling):
+                with self.assertRaisesRegex(
+                        SettingsError, rf"{copies * floor_count + fixed} drawn.*{floor_count + fixed} stored.*"
+                                       rf"{fixed} fixed.*{owner.MAX_FLOOR_SHARE:g}.*"
+                                       rf"{owner.FLOOR_BUDGET_SHARE:g}.*budget {limit}.*ceiling {ceiling}.*"
+                                       rf"drawn reserve {owner.FLOOR_BUDGET_SHARE * (limit - fixed)}.*"
+                                       rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed)}"):
+                    owner.allocate([piece], limit, ceiling, fixed=fixed)
+
     def test_refines_only_the_piece_that_straddles_the_budget(self):
         large = owner.Piece("straddle", self.positions, self.tris, 1)
         other = owner.Piece("constant", self.positions[:3], self.tris[:1], 1)
@@ -215,8 +239,40 @@ class SharedErrorTests(unittest.TestCase):
 
         with patch.object(owner, "allocate", side_effect=allocate):
             _, report = self.emit_scene(p, t, owners, ("large", "small"), len(t), colours=colours)
-        (small,) = [row for row in report["passes"] if row["objects"] == ["small"]]
-        self.assertEqual(small["output_triangles"], small["budget"])
+        (group,) = report["passes"]
+        self.assertEqual(group["objects"], ["large", "small"])
+        self.assertEqual(group["output_triangles"], group["budget"])
+
+    def test_welded_rest_is_counted_and_emitted_as_one_unlocked_piece(self):
+        p = self.positions
+        owners = (p[self.tris].mean(axis=1)[:, 1] > 0).astype(int)
+        seam = np.intersect1d(self.tris[owners == 0], self.tris[owners == 1])
+        t = self.tris + owners[:, None] * len(p)
+        p = np.concatenate([p, p])
+        colours = np.zeros_like(p)
+        options = simplify.REGULARIZE | simplify.PERMISSIVE | simplify.REST_OPTIONS
+        apart = 0
+        for obj in np.unique(owners):
+            used, collapse = simplify._prepare_pass(p, colours, t[owners == obj], owners[owners == obj],
+                                                    1, options, None)
+            cap = owner.FLOOR_SHARE * bounds_diagonal(collapse.points)
+            apart += len(collapse.run(cap, np.isin(used - obj * len(self.positions), seam))[1])
+
+        def allocate(pieces, *args):
+            (piece,) = pieces
+            self.assertEqual(len(piece.triangles), len(t))
+            self.assertEqual(piece.diagonal, bounds_diagonal(p))
+            count = owner.piece_count(piece, np.inf)
+            return owner.SharedError(self.maximum, {piece.name: count})
+
+        names = ("south", "north")
+        with patch.object(owner, "allocate", side_effect=allocate):
+            (_, _, emitted, _), report = self.emit_scene(p, t, owners, names, len(t), colours=colours)
+        (row,) = report["passes"]
+        self.assertEqual(row["objects"], list(names))
+        self.assertEqual(row["locked_vertices"], 0)
+        self.assertEqual(row["budget"], len(emitted))
+        self.assertLess(len(emitted), apart)
 
     def test_rest_count_uses_only_visible_rows(self):
         source = triangle_source(self.positions)
@@ -245,10 +301,11 @@ class SharedErrorTests(unittest.TestCase):
         edges = contact.contact_graph(p, t, owners)
         self.assertTrue(any(edge.unshared and (edge.a, edge.b) == (0, 2) for edge in edges))
         nominal = owner.SharedError(POOLED_ERROR, dict.fromkeys(map(str, owners), 1))
-        with patch.object(owner, "allocate", return_value=nominal):
-            _, report = self.emit_scene(p, t, owners, ("capped", "welded", "near"), len(t))
+        selection = {1: {"seam": "free"}}
+        with patch.object(owner, "allocate", return_value=nominal), patch.object(contact, "contact_graph", return_value=()):
+            _, report = self.emit_scene(p, t, owners, ("capped", "separate", "near"), len(t), selection=selection)
         locked = {row["objects"][0]: row["locked_vertices"] for row in report["passes"]}
-        self.assertEqual(locked, {"capped": 2, "welded": 2, "near": 0})
+        self.assertEqual(locked, {"capped": 2, "separate": 0, "near": 0})
 
     def test_only_error_capped_pass_drops_regularization(self):
         regularization = simplify.REGULARIZE | simplify.REGULARIZE_LIGHT
@@ -305,8 +362,10 @@ class SharedErrorTests(unittest.TestCase):
         target = len(self.tris) // 4
         nominal = owner.SharedError(self.maximum, {"0": 2 * target, "1": target})
         held = np.arange(len(t)) == len(self.tris)
+        selection = {0: {"seam": "lock"}}
         with patch.object(owner, "allocate", return_value=nominal):
-            (q, _, faces, labels), report = self.emit_scene(p, t, owners, ("large", "small"), len(t), held=held)
+            (q, _, faces, labels), report = self.emit_scene(p, t, owners, ("large", "small"), len(t),
+                                                            held=held, selection=selection)
         pole = tuple(p[np.argmax(p[:len(self.positions), 1])])
         for index in (0, 1):
             emitted = {tuple(point) for point in q[np.unique(faces[labels == index])]}

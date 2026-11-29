@@ -311,7 +311,7 @@ prototype mesh once, including mirrored and sidedness variants.
 |---|---|
 | `FLOOR_SHARE` | Finest floor, 5% of the piece's diagonal. |
 | `MAX_FLOOR_SHARE` | Coarsest floor, 20% of the diagonal. |
-| `FLOOR_BUDGET_SHARE` | Floors may take up to 75% of each budget. |
+| `FLOOR_BUDGET_SHARE` | Piece floors may take up to 75% of each budget left after fixed triangles. |
 | `REFINE_SLACK` | Refinement stops within 1% of a budget. |
 | `REFINE_STEPS` | At most eight rounds of extra measurements. |
 
@@ -319,14 +319,14 @@ The importer chooses the smallest grid share whose floors fit both floor budgets
 It adds geometric midpoints only for pieces whose count changes across the
 bisection bracket, then bisects again.
 
-The rest shares a colour-aware pass. Objects with a lower cap or excessive
+The rest shares a colour-aware pass. Groups with a lower cap or excessive
 measured error get their own pass. Each pass measures error in both directions,
 including after leak locks.
 
 | Pass | Count and emission | Locks across capped splits |
 |---|---|---|
-| Standalone rest object | Both call the same colour-aware, measured collapse on the visible rows. Emission uses the sampled error that supplies the count. | Shared welded positions |
-| Pooled rest | The triangle target sums its objects' counts. At the shared error, the result must fit each object's cap. | Shared welded positions on the split |
+| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group |
+| Pooled rest | The triangle target sums its groups' counts. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
 | Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. | Selected mesh policy |
 
 A target error below `UNLIMITED_ERROR` disables regularization. A pass with
@@ -346,7 +346,7 @@ The tolerance is the reciprocal of `output.position_scale`.
 
 | Policy | Simplification | Seam |
 |---|---|---|
-| `weld` | Join touched objects in the rest. Shared vertices collapse together in a common pass. Unshared contacts follow the selected mesh policy. A capped split pins shared welded positions. | Closed |
+| `weld` | Join touched objects in the rest. Shared vertices collapse together in a group. Unshared contacts follow the selected mesh policy. | Closed |
 | `lock` | Own pass; fix contact vertices on both sides. | Closed |
 | `free` | Own pass; only the rest's side of a contact is fixed. | May open on the mesh's side; the rest stays closed |
 

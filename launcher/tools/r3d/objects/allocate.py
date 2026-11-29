@@ -22,7 +22,7 @@ FLOOR_SHARE = 0.05
 # A 488-triangle cafe chair held its shape at 0.2 of its diagonal
 # and broke into eight shards at 0.4.
 MAX_FLOOR_SHARE = 0.2
-# Reserve part of each budget for the shared error to spend.
+# Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
 ERROR_RESOLUTION = float(np.finfo(np.float32).eps)
@@ -38,7 +38,7 @@ REFINE_STEPS = 8
 
 @dataclass(frozen=True)
 class Piece:
-    """A rest object or prototype with triangles and positions in source units."""
+    """A rest group or prototype with triangles and positions in source units."""
 
     name: str
     positions: np.ndarray
@@ -174,18 +174,19 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
         return full[0]
 
     _measure(pieces)
-    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * drawn
-    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * stored
+    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed)
+    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed)
     for share in FLOOR_SHARES:
         high = max((cap(piece, share) for piece in pieces), default=0.0)
         floors = trial(high, share)
-        if within(floors[1], floors[2], floor_drawn, floor_stored):
+        if within(floors[1] - fixed, floors[2] - fixed, floor_drawn, floor_stored):
             break
     else:
         if not estimated:
             raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
-                                f"at share {share:g}, over {FLOOR_BUDGET_SHARE:g} of budget {drawn} "
-                                f"and ceiling {stored}")
+                                f"including {fixed} fixed triangles at share {share:g}, over the reserve of "
+                                f"{FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} and ceiling {stored} "
+                                f"(drawn reserve {floor_drawn}, stored reserve {floor_stored})")
         return floors[0]
 
     minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)

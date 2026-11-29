@@ -108,10 +108,13 @@ class MeshPolicyTests(unittest.TestCase):
     def test_weld_adds_to_touched_rest_pass(self):
         report = {}
         p, t, _, allocation = split_sphere(11, 'weld', report)
-        with watched_simplify() as run:
+        from r3d import simplify as owner
+
+        with patch.object(owner, "_run_pass", wraps=owner._run_pass) as run:
             q, _, faces, _ = simplify(p, np.full_like(p, 100), t, np.zeros(len(t), dtype=int), len(t),
                                        colour_deviation=1, allocation=allocation)
-        self.assertEqual([call.args[3] for call in run.call_args_list], [report['rest_budget']])
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[4], report['rest_budget'])
         self.assertEqual(report['scene_total'], len(faces))
         counts = edge_counts(faces)
         np.testing.assert_array_equal(counts, np.full(len(counts), 2))
