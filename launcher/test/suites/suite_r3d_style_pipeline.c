@@ -621,7 +621,10 @@ test_hidden_frame_retries_an_empty_probe_and_recovers(void) {
     TEST_ASSERT_TRUE(split.hidden.frame_unprofitable);
     TEST_ASSERT_EQUAL_UINT(0, split.hidden.frames_until_probe);
     TEST_ASSERT_TRUE(raster_split_hidden_frame(&split, &rates));
+    /* A fully hidden probe with enough triangles that their draw outweighs one box scan. */
     sample.skipped = sample.tested;
+    sample.tested_triangles =
+        1U + (uint32_t)((HIDDEN_SCAN_NS_PER_TEST + HIDDEN_SCAN_NS_PER_PIXEL) / HIDDEN_DRAW_NS_PER_TRIANGLE);
     raster_split_fold_hidden(&split, &sample, &empty);
     TEST_ASSERT_FALSE(split.hidden.frame_unprofitable);
     TEST_ASSERT_EQUAL_UINT(0, split.hidden.frames_until_probe);
