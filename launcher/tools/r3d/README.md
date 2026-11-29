@@ -337,7 +337,8 @@ repeatable.
 The fit holds borders that start near another part on that part
 (`SEAM_MARGIN` in `appearance_simplify.py`).
 
-`fit` uses `fit.optimise` and writes the mesh into the work folder. Probe fits
+`prepare` writes `<asset>.bundle` in the work folder. `fit` uses
+`fit.optimise` and writes `fit/<asset>.bundle` there. Probe fits
 keep every start triangle and cap the split rest at `triangles`.
 
 Pruned fits subtract `split_reserve` from the rest budget before pruning once,
