@@ -2,7 +2,7 @@
 
 A copy mesh is local and colourless; each copy row places it under its own transform with its own colour
 set (mesh_import.write_shape). The fit draws every placed copy but masked ones (drawn_copies), frozen: copies
-are never moved, recoloured or pruned.
+are never moved or recoloured.
 """
 
 import pathlib

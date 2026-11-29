@@ -295,44 +295,6 @@ def coincident_faces(p, tri_v):
     return twin, group
 
 
-def visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near, samples, margin, tie=1e-2):
-    """A triangle is kept if it is the first face, or within `tie` of it,
-    that some ray of a pose's view would draw: front-facing or double-sided.
-    Rays start at the `near` plane and pass a single-sided face seen from
-    behind, as the rasterizer clips and culls; such a face's twin wound the
-    other way is what the ray sees. `poses` are (eye, forward) rows; see
-    camera_rays for the rest. Each ray stops after a hit beyond its first
-    drawn distance plus `tie`; rays with no drawn hit continue to the query limit."""
-    from r3d.poses import camera_rays
-
-    a, b, c = p[tri_v[:, 0]], p[tri_v[:, 1]], p[tri_v[:, 2]]
-    normal = np.cross(b - a, c - a)
-    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
-    double = np.asarray(double, dtype=bool)
-    twin, group = coincident_faces(p, tri_v)
-    seen = np.zeros(len(tri_v), dtype=bool)
-    for pose in poses:
-        origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples, margin)
-        ahead = pose[3:] / np.linalg.norm(pose[3:])
-        origin = origin + direction * (near / (direction @ ahead))[:, None]
-        nearest = np.full(len(origin), np.inf)
-        active = np.ones(len(origin), dtype=bool)
-        for hit, ray, where in intersector.hit_rounds(origin, direction, active):
-            distance = ((where - origin[ray]) * direction[ray]).sum(axis=1)
-            drawn = double[hit] | ((normal[hit] * direction[ray]).sum(axis=1) < 0)
-            shown = np.where(drawn, hit, twin[hit])
-            valid = shown >= 0
-            nearest[ray[valid]] = np.minimum(nearest[ray[valid]], distance[valid])
-            within = distance <= nearest[ray] + tie
-            seen[shown[valid & within]] = True
-            active[ray[~within]] = False
-    reached = np.zeros(len(tri_v), dtype=bool)
-    reached[group[seen]] = True
-    seen = reached[group]
-    log(f"visible from the camera path: {np.count_nonzero(seen)} of {len(tri_v)} triangles")
-    return seen
-
-
 def albedo_from_uv(texture, kd, uv, lod):
     """Linear albedo at texture coordinates: the material colour alone for an
     untextured material, else the texture sampled at `lod` times the colour."""

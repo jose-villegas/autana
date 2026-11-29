@@ -41,7 +41,6 @@ from r3d.light import (  # noqa: E402
     merge_matching_colours,
     sample_albedo,
     to_srgb8,
-    visible_from_path,
     visible_from_region,
 )
 from r3d.lod.bake_levels import bake_lit_mesh
@@ -49,7 +48,7 @@ from r3d.lod.morph import morph_blob
 from r3d.lit_mesh import (  # noqa: E402
     POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, panel_colour, build_lit_mesh,
 )
-from r3d.mesh_source import load_source, load_glb_source, path_light_for, camera_path_poses, with_triangles
+from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
 from r3d.obj import alpha_tested
 from r3d.objects.budget import ceiling_split, prototype_groups, start_budget
 from r3d.objects.carve import derived_budgets, detail_report, free_repeats, views
@@ -197,8 +196,8 @@ def shade_unlit(src, material, mp, mt, double):
 
 
 def fidelity_poses(scene, object_name, frames, dt):
-    """frames + 1 poses of the scene camera's path, dt ms apart from time zero, at the fit size of
-    `object_name`'s fitted renderer, so the traced reference matches the one it was fitted against."""
+    """frames + 1 poses of the scene camera's path, dt ms apart from time zero, at the scoring size
+    of `object_name`'s fitted renderer."""
     from anim import track_host
     from r3d.import_settings import SettingsError
     from r3d.poses import flight_camera
@@ -206,17 +205,13 @@ def fidelity_poses(scene, object_name, frames, dt):
     if job is None or not job.renderer.fit:
         raise SettingsError(f"{scene.path}: {object_name} is not a fitted renderer")
     camera = flight_camera(scene)
-    return track_host.poses(camera.path.animation, camera.path.node, dt, *job.renderer.fit.size,
+    return track_host.poses(camera.path.animation, camera.path.node, dt, *job.renderer.fit.score.size,
                             camera.half_fov_short_tan, camera.near_z, until_ms=(frames + 1) * dt,
                             number_format=".9g")
 
 
 def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng):
-    """Which source triangles the camera can see, by visibility's source."""
-    if visibility.source == "camera_path":
-        width, height, lens, near, poses = camera_path_poses(scene, visibility)
-        return visible_from_path(p, tri_v, double, intersector, poses, width, height, lens, near, visibility.samples,
-                                 visibility.margin)
+    """Which source triangles the camera can see from its region."""
     return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, *scene.region)
 
 
@@ -263,8 +258,8 @@ def carve_selection(src, tri_v, tri_m, selected, settings, job, scene):
                                        masked)
     if not any("triangles" not in rule for rule in selected.values()):
         return selected, None
-    eyes, focal, near, sight = views(scene, job.renderer)
-    _, shapes = derived_budgets(src.p, tri_v, tri_m, src.tri_o, selected, eyes, focal, near, sight)
+    focal, near = views(scene)
+    _, shapes = derived_budgets(src.p, tri_v, tri_m, src.tri_o, selected, focal, near)
     per_object = {}
     for shape in shapes:
         for obj in shape["objects"]:

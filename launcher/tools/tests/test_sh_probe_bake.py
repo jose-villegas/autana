@@ -381,8 +381,6 @@ class ProbeTests(unittest.TestCase):
 
         scene_path = bake.REPO / 'launcher/demo/sponza/sponza.scene.toml'
         packs, jobs = pack_jobs([scene_path])
-        tables = bake.read_lock_tables()
-        poses = bake.Poses(tables['poses'])
         with tempfile.TemporaryDirectory() as work:
             scene = pathlib.Path(work) / scene_path.name
             request = scene.with_name('sponza' + sh_probe_settings.REQUEST_SUFFIX)
@@ -398,9 +396,9 @@ class ProbeTests(unittest.TestCase):
             return value
 
         with mock.patch.object(sh_probe_settings, 'load', side_effect=lambda path: requested(path, first)):
-            before = bake.bakes_in(packs, jobs, AnyStart(), poses)
+            before = bake.bakes_in(packs, jobs, AnyStart())
         with mock.patch.object(sh_probe_settings, 'load', side_effect=lambda path: requested(path, second)):
-            after = bake.bakes_in(packs, jobs, AnyStart(), poses)
+            after = bake.bakes_in(packs, jobs, AnyStart())
         keys = {item.output: item.key for item in before}
         for item in after:
             with self.subTest(output=item.output):
@@ -485,17 +483,16 @@ class ProbeTests(unittest.TestCase):
     def test_tool_key_is_local(self):
         from tests.test_bake import AnyStart
 
-        poses = bake.Poses(bake.read_lock_tables()['poses'])
-        recipes_before = bake.bakes(starts=AnyStart(), poses=poses)
-        before = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+        recipes_before = bake.bakes(starts=AnyStart())
+        before = bake.tool_digests()
         original = bake.code_tokens
         def changed(path, *args, **kwargs):
             tokens = original(path, *args, **kwargs)
             return tokens + [('NAME', 'changed')] if pathlib.Path(path).name == 'sh_probe_bake.py' else tokens
         bake.tool_digest.cache_clear()
         with mock.patch.object(bake, 'code_tokens', changed):
-            after = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
-            recipes_after = bake.bakes(starts=AnyStart(), poses=poses)
+            after = bake.tool_digests()
+            recipes_after = bake.bakes(starts=AnyStart())
         bake.tool_digest.cache_clear()
         self.assertEqual({item.output: item.key for item in recipes_before if item.kind != 'sh_probes'},
                          {item.output: item.key for item in recipes_after if item.kind != 'sh_probes'})

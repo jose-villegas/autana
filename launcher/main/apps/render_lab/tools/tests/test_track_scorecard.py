@@ -352,6 +352,7 @@ class ShapeTests(unittest.TestCase):
 
 class HeldOutTests(unittest.TestCase):
     def test_held_out_score_parses_real_log_and_reports_unavailable_sets(self):
+        from bake.bake import RowsUnavailable, SettingsError
         from held_out_reference import appearance, measure_held_out
 
         scene = SimpleNamespace(camera=SimpleNamespace(component=SimpleNamespace(background=0xFFFFFF)))
@@ -372,56 +373,46 @@ class HeldOutTests(unittest.TestCase):
                              {"reason": "the fit declares no held-out views"})
         with patch("held_out_reference.fit_rasterizer_reason", return_value="CUDA unavailable"):
             self.assertEqual(measure_held_out(fit, None, None, "mesh"), {"reason": "CUDA unavailable"})
+        with patch("held_out_reference.fit_rasterizer_reason", return_value=None):
+            with patch("held_out_reference.held_out_sets", side_effect=RowsUnavailable("rows not available")):
+                self.assertEqual(measure_held_out(fit, None, None, "mesh"), {"reason": "rows not available"})
+            with patch("held_out_reference.held_out_sets", side_effect=SettingsError("animation is missing")):
+                with self.assertRaisesRegex(SettingsError, "animation is missing"):
+                    measure_held_out(fit, None, None, "mesh")
 
-    def test_held_out_sets_use_cached_or_packed_poses_and_render_missing_pictures(self):
+    def test_held_out_sets_read_the_probe_set_cached_or_packed_and_the_path_set_from_the_scoring_cache(self):
         from bake import bake, produce
         from held_out_reference import held_out_sets
         from r3d.reference_set import HELD_OUT, PROBE_HELD_OUT, PROBE_TRAINING, pack_references
 
-        for pairs in ((HELD_OUT,), (PROBE_HELD_OUT,), (HELD_OUT, PROBE_HELD_OUT)):
-            with self.subTest(pairs=pairs), tempfile.TemporaryDirectory() as folder:
+        sets = SimpleNamespace(held_out=(PROBE_HELD_OUT,), training=(PROBE_TRAINING,))
+        for camera in (None, "flythrough"):
+            with self.subTest(camera=camera), tempfile.TemporaryDirectory() as folder:
                 root = pathlib.Path(folder)
-                cached = root / "cache"
-                cached.mkdir()
-                archive = root / "reference.tar.xz"
-                sets = SimpleNamespace(held_out=pairs, training=(), coverage=())
-                if pairs == (PROBE_HELD_OUT,):
-                    sets.training = (PROBE_TRAINING,)
-                    (cached / PROBE_TRAINING[0]).touch()
-                    (cached / PROBE_TRAINING[1]).mkdir()
-                for pose, pictures in pairs:
+                cached, path = root / "cache", root / "path"
+                for pose, pictures in (PROBE_TRAINING, PROBE_HELD_OUT):
+                    (cached / pictures).mkdir(parents=True)
                     (cached / pose).write_text(pose, encoding="utf-8")
-                    (cached / pictures).mkdir()
-                    (cached / pictures / "0.png").write_bytes(b"cached image")
+                    (cached / pictures / "0.png").write_bytes(b"probe image")
+                archive = root / "reference.tar.xz"
                 archive.write_bytes(pack_references(cached, sets))
-                fit = SimpleNamespace(job=None, scene=None, reference=archive,
-                                      stages=dict(reference="ref", reference_pose="pose"))
-
-                def trace(inputs, missing, store):
-                    for poses, pictures in missing:
-                        pictures.mkdir()
-                        (pictures / "0.png").write_bytes(poses.read_bytes())
-
+                fit = SimpleNamespace(job=None, scene=None, reference=archive, stages=dict(reference="ref"))
                 with (patch("held_out_reference.reference_inputs", return_value=SimpleNamespace(sets=lambda: sets)),
+                      patch("held_out_reference.flight_camera", return_value=camera),
                       patch.object(produce, "reference_folder", return_value=cached),
-                      patch.object(produce, "PoseStore"),
                       patch.object(bake, "fetch", return_value=archive),
-                      patch("held_out_reference.render_sets", side_effect=trace)):
+                      patch.object(produce, "held_out_set", return_value=path) as traced):
                     work = root / "work"
                     unpacked = held_out_sets(fit, None, work)
                     (cached / produce.DONE).touch()
                     hits = held_out_sets(fit, None, work)
-                names = ["path" if pair == HELD_OUT else "probe" for pair in pairs]
-                self.assertEqual([name for name, _, _ in unpacked], names)
-                self.assertEqual([name for name, _, _ in hits], names)
-                for (pose, pictures), (_, unpacked_pose, unpacked_pictures), (_, hit_pose, hit_pictures) in zip(
-                        pairs, unpacked, hits, strict=True):
-                    self.assertEqual(unpacked_pose, work / pose)
-                    self.assertEqual(hit_pose, cached / pose)
-                    self.assertEqual(unpacked_pose.read_text(encoding="utf-8"), pose)
-                    expected = b"cached image" if sets.training else pose.encode()
-                    self.assertEqual((unpacked_pictures / "0.png").read_bytes(), expected)
-                    self.assertEqual((hit_pictures / "0.png").read_bytes(), b"cached image")
+                path_sets = [("path", path / HELD_OUT[0], path / HELD_OUT[1])] if camera else []
+                self.assertEqual(unpacked, [("probe", work / PROBE_HELD_OUT[0], work / PROBE_HELD_OUT[1]), *path_sets])
+                self.assertEqual(hits, [("probe", cached / PROBE_HELD_OUT[0], cached / PROBE_HELD_OUT[1]), *path_sets])
+                self.assertEqual((work / PROBE_HELD_OUT[1] / "0.png").read_bytes(), b"probe image")
+                self.assertEqual(traced.call_count, 2 if camera else 0)
+                if camera:
+                    self.assertEqual(traced.call_args.args, (fit.job, fit.scene, None))
 
 
 class SourceSampleCacheTests(unittest.TestCase):

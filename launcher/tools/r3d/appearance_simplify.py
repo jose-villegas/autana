@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Fit a baked mesh's vertex positions and colours to reference renders
-along a camera path (appearance-driven simplification, Hasselgren et al.
-2021), then prune triangles to budget and split edges at T-junctions.
+"""Fit a baked mesh's vertex positions and colours to probe reference renders,
+then seal the mesh and split edges at T-junctions.
 A smooth mesh fits a colour per vertex, a flat one a colour per triangle.
 
     python launcher/tools/r3d/appearance_simplify.py --scene SCENE.scene.toml --start NAME.bundle \\
         --poses POSES.txt --reference DIR [--poses ... --reference ...] --out DIR [--per-shot] \\
-        [--object NAME --surface-weight W --surface-margin E --seam-margin E] [--coverage-poses POSES.txt]
+        [--object NAME --surface-weight W --surface-margin E --seam-margin E]
 
 --start is a baked smooth or flat mesh, usually the simplifier's output at the
 triangle budget. Each --poses file (tools/anim/track_host.py) pairs with
@@ -277,10 +276,10 @@ def triangle_moved(start_points, fitted_points, mesh) -> np.ndarray:
     return ratio_with_inf(moved, mean_edge)
 
 
-def stretch_report(start, fitted, kept) -> dict:
+def stretch_report(start, fitted) -> dict:
     """Edge stretch, area growth and displacement by start part, with small-part totals and worst parts."""
     labels = start_parts(start)
-    parts = labels[start.vertex_point[start.tris[kept, 0]]]
+    parts = labels[start.vertex_point[start.tris[:, 0]]]
     flags = {
         "stretch": triangle_stretch(start.points, fitted.points, fitted) > STRETCH_RATIO,
         "area_growth": triangle_area_growth(start.points, fitted.points, fitted) > AREA_GROWTH_RATIO,
@@ -683,42 +682,6 @@ class Renderer:
         return self.antialias(colour, clip, rast, keep).flip(0)
 
 
-def visible(mesh, views, size, device="cuda"):
-    """Visible triangle IDs for each view, without gradients."""
-    import torch
-
-    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, flat=mesh.flat)
-    points = torch.as_tensor(mesh.points, dtype=torch.float32, device=device)
-    for matrix, *_rest in views:
-        with torch.no_grad():
-            ids = render.visible_ids(points, torch.as_tensor(matrix, dtype=torch.float32, device=device))
-        yield ids
-
-
-def coverage(mesh, views, size, device="cuda"):
-    """Per triangle, the pixels it shows summed over every view: zero for a
-    triangle no view sees, small for a sliver or a speck."""
-    import torch
-
-    total = torch.zeros(len(mesh.tris), dtype=torch.int64, device=device)
-    for ids in visible(mesh, views, size, device):
-        total += torch.bincount(ids[ids >= 0], minlength=len(mesh.tris))
-    return total.cpu().numpy()
-
-
-def prune(mesh, shown, budget):
-    """Keep the most-shown triangles up to `budget`, dropping every never-shown triangle; with no budget, keep every
-    triangle: one the coverage views never show may still face a camera they miss, and dropping it opens a crack.
-    `shown` holds pixels per triangle. Return the pruned mesh and kept start indices."""
-    if budget is None:
-        return mesh, np.arange(len(mesh.tris))
-    shown = np.asarray(shown)
-    keep = np.sort(np.argsort(-shown, kind="stable")[:min(budget, np.count_nonzero(shown))])
-    pruned = mesh._replace(rgb=mesh.rgb[keep] if mesh.flat else mesh.rgb, tris=mesh.tris[keep],
-                           double=np.asarray(mesh.double)[keep])
-    return pruned, keep
-
-
 def uniform_laplacian(points, edges):
     """Each position minus the mean of its neighbours."""
     import torch
@@ -857,17 +820,6 @@ def held_out_line(mesh, held_out, clear):
     totals = [delta_e_total(mesh, views, size, clear) for views, size in held_out]
     mean = sum(total for total, _ in totals) / sum(pixels for _, pixels in totals)
     return f"held-out dE76 (fit rasteriser): {mean:.3f} over {sum(len(views) for views, _ in held_out)} views"
-
-
-def pictured(reference):
-    """Whether a held-out reference folder holds traced pictures: a path fit's packed set carries its held-out poses
-    but not their pictures (reference_set.pack_references), so its dE is not measured."""
-    return any(pathlib.Path(reference).glob("*.png"))
-
-
-def not_measured_line(poses):
-    """The log line of held-out sets, by poses file, the fit has no pictures to score."""
-    return f"held-out dE76 (fit rasteriser): not measured, no held-out pictures for {', '.join(map(str, poses))}"
 
 
 def check_closure(start_holes, fitted_holes, pixels):
@@ -1174,9 +1126,6 @@ def main(argv=None):
     parser.add_argument("--lr-position", type=float, default=2e-4, help="per step, in bounding diagonals")
     parser.add_argument("--lr-colour", type=float, default=0.01)
     parser.add_argument("--laplacian", type=float, default=10.0)
-    parser.add_argument("--budget", type=int, help="limit triangles before seam splits, pruning the least shown first")
-    parser.add_argument("--coverage-poses", action="append",
-                        help="a poses file to count shown pixels over; repeat to sum coverage, training poses otherwise")
     parser.add_argument("--held-out-poses", action="append", default=[],
                         help="held-out poses: the fit logs its dE76 over them, and with --closure gates hole growth")
     parser.add_argument("--held-out-reference", action="append", default=[], help="references for --held-out-poses")
@@ -1205,9 +1154,6 @@ def main(argv=None):
     if len(args.held_out_poses) != len(args.held_out_reference):
         parser.error("give one --held-out-reference per --held-out-poses")
     held_pairs = list(zip(args.held_out_poses, args.held_out_reference))
-    unpictured = [poses for poses, reference in held_pairs if not pictured(reference)]
-    if args.closure and unpictured:
-        parser.error(f"--closure needs held-out pictures; none for {', '.join(unpictured)}")
     if any(not np.isfinite(value) or value < 0 for value in (args.surface_weight, args.surface_margin, args.seam_margin)):
         parser.error("surface weight, surface margin and seam margin must be finite and nonnegative")
     if args.surface_weight and not args.score and not args.object:
@@ -1281,25 +1227,13 @@ def main(argv=None):
                                         seam_margin=args.seam_margin, copies=copies, carved=carved,
                                         front_weight=args.front_weight, depth_weight=args.depth_weight, source_exclude=source_exclude, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
-        drawn = joined(fitted, copies)
-        rows = [coverage(drawn, *pose_views(poses, args.scale))[:len(fitted.tris)]
-                for poses in args.coverage_poses] if args.coverage_poses else [coverage(drawn, views, size)[:len(fitted.tris)]]
-        shown = np.sum(rows, axis=0)
-        held_out = [load_views([pair], args.scale) for pair in held_pairs if pictured(pair[1])]
-        pruned, kept = prune(fitted, shown, args.budget)
-        retained_start = fit_start
-        if len(kept) < len(fit_start.tris):
-            # Coverage can remove whole surfaces, including ones the start's leak probes would see.
-            start_rgb = fit_start.rgb[kept] if fit_start.flat else fit_start.rgb
-            retained_start = pruned._replace(points=fit_start.points, rgb=start_rgb)
-        probes = seal.start_probes(retained_start, copies, seal_camera(scene), source)
-        presplit, _ = seal.split_t_junctions(pruned)
-        sealed, moved, left, rounds, restores_kept, reverted = seal.snap_back(retained_start, presplit, copies, probes)
+        held_out = [load_views([pair], args.scale) for pair in held_pairs]
+        probes = seal.start_probes(fit_start, copies, seal_camera(scene), source)
+        presplit, _ = seal.split_t_junctions(fitted)
+        sealed, moved, left, rounds, restores_kept, reverted = seal.snap_back(fit_start, presplit, copies, probes)
         split, _ = seal.split_t_junctions(sealed)
-        before = len(pruned.tris)
+        before = len(fitted.tris)
         splits = len(split.tris) - before
-        log(f"pruned {len(fitted.tris) - len(pruned.tris)} triangles: "
-            f"{np.count_nonzero(shown == 0)} never shown")
         seal.log_lines(moved, left, rounds, restores_kept, reverted, splits, before)
         with ExitStack() as staging:
             bundle_dir = out
@@ -1324,17 +1258,15 @@ def main(argv=None):
                     log(check_hidden_copies(*hidden))
                 for path in bundle_dir.iterdir():
                     path.replace(out / path.name)
-        if unpictured:
-            log(not_measured_line(unpictured))
-        report = stretch_report(fit_start, pruned._replace(points=sealed.points), kept)
+        report = stretch_report(fit_start, fitted._replace(points=sealed.points))
         report["split_triangles"] = splits
         for measure, threshold in (("stretch", STRETCH_RATIO), ("area_growth", AREA_GROWTH_RATIO), ("moved", MOVED_EDGES)):
             log(f"{measure} > {threshold:g}x: small parts {report['small'][measure]:.2f}%, rest {report['rest'][measure]:.2f}%")
             log(f"worst {measure} parts: " + ", ".join(f"{row['part']}: {row[measure]:.2f}% ({row['triangles']} triangles)"
                                                     for row in report["worst"][measure]))
         (out / "stretch.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        np.savetxt(out / "loss.txt", np.array(history), fmt="%.4f", header="mean dE76 before pruning")
-        print(f"{out}: {count} triangles, mean dE76 before pruning {np.mean(history[:20]):.3f} -> {np.mean(history[-20:]):.3f}")
+        np.savetxt(out / "loss.txt", np.array(history), fmt="%.4f", header="mean dE76 before seam splits")
+        print(f"{out}: {count} triangles, mean dE76 before seam splits {np.mean(history[:20]):.3f} -> {np.mean(history[-20:]):.3f}")
     # The fit's cached device memory goes back for a reference set traced next in this process.
     torch = sys.modules.get("torch")
     if torch is not None and torch.cuda.is_available():

@@ -1,4 +1,4 @@
-"""Seal a pruned fit by splitting T-junctions, snapping back points around new sky, then splitting again."""
+"""Seal a fitted mesh by splitting T-junctions, snapping back points around new sky, then splitting again."""
 
 import numpy as np
 from scipy.spatial import cKDTree
