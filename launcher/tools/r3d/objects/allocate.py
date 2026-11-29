@@ -39,7 +39,7 @@ _worker_pieces = ()
 
 @dataclass(frozen=True)
 class Piece:
-    """A rest group or prototype with triangles and positions in source units."""
+    """A rest group, prototype or stand-in with positions in source units."""
 
     name: str
     positions: np.ndarray
@@ -47,8 +47,11 @@ class Piece:
     copies: int
     measure: Callable | None = None
     fixed: int = 0
+    constant: bool = False
 
     def count(self, error):
+        if self.constant:
+            return len(self.triangles)
         if self.measure is None:
             source = self._surface
             count = len(level(source.positions, self.triangles, error, source=source))
@@ -74,7 +77,7 @@ class Piece:
         """The error grid and the running minima for its measured prefix."""
         diagonal = self.diagonal
         errors = [0.0]
-        if diagonal > 0:
+        if diagonal > 0 and not self.constant:
             errors.extend(diagonal * FLOOR_SHARE * GRID_STEP ** k for k in range(-GRID_FINE_STEPS, 0))
             errors.extend(diagonal * share for share in FLOOR_SHARES)
         return errors, []

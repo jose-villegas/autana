@@ -971,9 +971,10 @@ class BakeStepTests(unittest.TestCase):
             p = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
             source = triangle_source(p)
             with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                    mock.patch.object(mesh_import, "shade_unlit", return_value=(p, np.zeros_like(p), source.tri_v)), \
+                    mock.patch.object(mesh_import, "shade_unlit",
+                                      side_effect=lambda src, m, points, tris, d: (points, np.zeros_like(points), tris)), \
                     mock.patch.object(mesh_import, "thin_keep", wraps=mesh_import.thin_keep) as thin, \
-                    mock.patch.object(mesh_import, "simplify", side_effect=lambda p, c, t, m, *a, **kw: (p, c, t, m)) as simplify:
+                    mock.patch.object(mesh_import, "simplify", wraps=mesh_import.simplify) as simplify:
                 for reserve, available in ((3, 8), (3, 6), (0, None)):
                     with self.subTest(reserve=reserve, available=available):
                         variant.split_reserve = reserve
@@ -989,10 +990,11 @@ class BakeStepTests(unittest.TestCase):
         p = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
         source = triangle_source(p)
         given = {}
+        run = mesh_import.simplify
 
-        def simplify(pos, rgb, tris, labels, *rest, **options):
+        def simplify(*args, **options):
             given.update(options)
-            return pos, rgb, tris, labels
+            return run(*args, **options)
 
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "shade_unlit", return_value=(p, np.zeros((3, 3)), np.array([[0, 1, 2]]))), \

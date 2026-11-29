@@ -53,6 +53,7 @@ from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups, start_budget
 from r3d.objects.carve import free_repeats
 from r3d.objects import allocate
+from r3d.objects.stand_ins import box_stand_in
 from r3d.cards import emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
@@ -247,6 +248,21 @@ def thin_choice(src, tri_v, tri_m, settings, renderer, seen, selected):
     return thin_keep(tri_m, src.tri_o, piece, settings.thin, cut, ratio, src.names, skip=selected), piece
 
 
+def _missing_stand_ins(source, missing, job, scene, occluder, bounce):
+    if not len(missing):
+        return {}
+    rows_by_owner = grouped_indices(source.tri_o)
+    channels = (2 if source.two_sided else 1) * RGB_CHANNELS
+    stand_ins = {}
+    for obj in missing.tolist():
+        rows = rows_by_owner[obj]
+        points, faces = compact(source.p, source.tri_v[rows])
+        stand = box_stand_in(points, np.zeros((len(points), channels)), faces, source.tri_m[rows])
+        stand_ins[obj] = shade_placed(source, job, scene, stand.positions, stand.rgb, stand.tris, stand.materials,
+                                    occluder, bounce, preserve_corners=True, lit=job.bake is not None)
+    return stand_ins
+
+
 def bake_geometry(job, scene, recorder=None, *, carve=False):
     """Everything a mesh needs before its colours are final: the source, its
     ray intersector and the simplified geometry with the colours a smooth bake
@@ -259,6 +275,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = len(src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     tri_v, tri_t, tri_m = src.tri_v, src.tri_t, src.tri_m
+    source = with_triangles(src, tri_v, tri_t, tri_m) if settings.simplify else None
     accepted_cards, card_report = [], None
     # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
     # source hold it, so the surfaces the cards are drawn over keep its shadows.
@@ -339,9 +356,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
         double_names = settings.double_sided
         seen = np.ones(len(tri_v), dtype=bool)
-        if visibility:
+        if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng)
+        visibility_culled = np.setdiff1d(src.tri_o, src.tri_o[seen]) if visibility and source is not None else ()
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum())) as step:
         points, held = src.p, np.zeros(len(tri_v), dtype=bool)
@@ -394,14 +412,18 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         tris = np.concatenate(all_tris) if all_tris else np.empty((0, 3), dtype=int)
         tri_double = np.concatenate(all_double) if all_double else np.empty(0, dtype=int)
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
+        owners = np.concatenate(all_obj) if all_obj else np.empty(0, dtype=int)
+        source_owners = np.unique(source.tri_o) if source is not None else ()
+        missing = np.setdiff1d(source_owners, owners, assume_unique=False)
+        stand_ins = _missing_stand_ins(source, missing, job, scene, occluder, bounce)
         step["triangles_out"] = len(tris)
     ceiling = getattr(renderer.variant, "ceiling", None)
     card_triangles = sum(report['triangles'] for _, _, report in accepted_cards)
     with recorder.step("simplify", len(tris)) as step:
-        if settings.simplify and len(tris):
+        if len(source_owners):
             steps = settings.simplify
             positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, start_budget(renderer.variant),
-                                                   allocation=Allocation(tri_o=np.concatenate(all_obj), object_names=src.object_names,
+                                                   allocation=Allocation(tri_o=owners, object_names=src.object_names,
                                                                          material_names=src.names, meshes=meshes, selection=selected,
                                                                          double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
                                                                          ceiling=ceiling, fixed=card_triangles,
@@ -411,7 +433,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                                                                                                              occluder, bounce, preserve_corners=True, **kw))
                                                                                       if job.bake and carve else None,
                                                                          report=mesh_report, shapes=shapes,
-                                                                         held=np.concatenate(all_held),
+                                                                         held=np.concatenate(all_held) if all_held else None,
+                                                                         stand_ins=stand_ins,
                                                                          camera=seal_camera(scene) if steps.seal_seams else None),
                                                    colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
@@ -438,6 +461,18 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         shapes.append(card_shape)
     if card_report is not None:
         mesh_report['cards'] = card_report
+    if len(source_owners):
+        counts = mesh_report.get('object_triangles', {})
+        missing_output = [source.object_names[obj] for obj in source_owners if not counts.get(obj)]
+        if missing_output:
+            raise SettingsError(f"source objects emitted zero triangles: {', '.join(missing_output)}")
+        for _, shape, _ in accepted_cards:
+            owner = int(shape['owner'])
+            counts[owner] += len(shape['tris'])
+        mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts[obj])
+                                           for obj in source_owners]
+        mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
+                                          for obj in visibility_culled if obj in stand_ins}
     drawn = mesh_report.get('scene_total', len(tris) + card_triangles)
     stored = mesh_report.get('stored_total', len(tris) + card_triangles)
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
@@ -447,7 +482,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
 
 
 def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bounce, *, preserve_corners=False,
-                 groups=None):
+                 groups=None, lit=True):
     """Light the simplified placed geometry against the full source occluder, one group of triangles at a time. A
     group holds equal `groups` values (`labels` by default) and is lit as its first triangle's material."""
     out_p, out_c, out_t, out_m = [], [], [], []
@@ -458,8 +493,12 @@ def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bou
         material = labels[selected][0]
         p, t = compact(positions, tris[selected])
         double = src.names[material] in job.settings.double_sided
-        p, c, t, m = shade_lit(src, job, scene, material, p, t, double, intersector, bounce,
-                               labels=labels[selected], preserve_corners=preserve_corners)
+        m = labels[selected]
+        if lit:
+            p, c, t, m = shade_lit(src, job, scene, material, p, t, double, intersector, bounce,
+                                   labels=m, preserve_corners=preserve_corners)
+        else:
+            p, c, t = shade_unlit(src, material, p, t, double)
         out_p.append(p)
         out_c.append(c)
         out_t.append(t + base)

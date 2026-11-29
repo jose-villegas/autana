@@ -16,6 +16,8 @@ try:
 
     from r3d import mesh_import
     from r3d.light import coincident_faces, visible_from_region
+    from r3d.import_settings import SettingsError
+    from r3d.objects.stand_ins import box_minimum, oriented_box
 except ImportError:
     np = None
 
@@ -62,6 +64,49 @@ class ImportWiringTests(unittest.TestCase):
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class RegionTests(unittest.TestCase):
     BOX = ([-0.5, -0.5, 5.0], [0.5, 0.5, 6.0])
+
+    def import_nested_boxes(self):
+        outer, faces = oriented_box(np.array(list(np.ndindex(2, 2, 2)), dtype=float) * 16 - 8)
+        points, tris = np.concatenate([outer, outer / 2]), np.concatenate([faces, faces + len(outer)])
+        owners = np.repeat([0, 1], len(faces))
+        source = SimpleNamespace(p=points, colors=None, uv=None, tri_v=tris, tri_t=None, tri_o=owners,
+                                 tri_m=np.zeros(len(tris), dtype=int), names=["m"], textures=[None],
+                                 object_names=["outer", "inner"], two_sided=False)
+        steps = SimpleNamespace(dense_edge=32.0, colour_deviation=1.0, seal_seams=False)
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None,
+                                   simplify=steps, double_sided=set(), meshes=[])
+        renderer = SimpleNamespace(visibility=SimpleNamespace(rounds=4),
+                                   variant=SimpleNamespace(triangles=len(tris), split_reserve=0))
+        job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
+        query = soup.rays(soup.Soup(points, tris))
+        region = ([-0.5, -0.5, 20.0], [0.5, 0.5, 21.0])
+        seen = visible_from_region(points, tris, np.zeros(len(tris), dtype=bool), query,
+                                   renderer.visibility.rounds, np.random.default_rng(settings.seed), *region)
+        self.assertFalse(seen[owners == 1].any())
+        with mock.patch.object(mesh_import, "load_source", return_value=source), \
+                mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
+            geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region), carve=True)
+        return geometry, box_minimum(points, tris[owners == 1])
+
+    def test_import_emits_the_floor_for_a_fully_hidden_object(self):
+        geometry, minimum = self.import_nested_boxes()
+        totals = {row["name"]: row["triangles"] for row in geometry.mesh_report["object_triangles"]}
+        self.assertEqual(totals.get("inner", 0), minimum)
+        self.assertEqual(geometry.mesh_report["visibility_floors"], {"inner": minimum})
+        inner, = [row for row in geometry.mesh_report["passes"] if row["objects"] == ["inner"]]
+        self.assertEqual(inner["budget"], inner["output_triangles"])
+        self.assertEqual(sum(totals.values()), len(geometry.tris))
+
+    def test_import_rejects_a_dropped_hidden_object(self):
+        simplify = mesh_import.simplify
+
+        def without_floor(*args, allocation, **kwargs):
+            allocation.stand_ins = {}
+            return simplify(*args, allocation=allocation, **kwargs)
+
+        with mock.patch.object(mesh_import, "simplify", side_effect=without_floor):
+            with self.assertRaisesRegex(SettingsError, "zero triangles.*inner"):
+                self.import_nested_boxes()
 
     def kept(self, positions, tris, intersector, seed, double=None, rounds=4):
         double = np.zeros(len(tris), dtype=bool) if double is None else double
