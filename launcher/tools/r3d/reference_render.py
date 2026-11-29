@@ -74,7 +74,7 @@ class DrawnHits(NamedTuple):
 
 
 def device_drawn_hits(source, double_materials, origin, direction):
-    """Each camera ray's first hit the device draws, as visible_from_path finds it: a single-sided triangle seen from
+    """Each camera ray's first hit the device draws: a single-sided triangle seen from
     behind is culled (facing_away in r3d_triangle_tests.h) and the ray passes it, unless its twin wound the other way
     lies on it. Where a reduced source's two shells cross, the inner shell's back would otherwise show through the
     outer one. Hidden card materials (camera_filter) pass too."""

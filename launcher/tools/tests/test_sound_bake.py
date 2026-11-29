@@ -79,7 +79,7 @@ class SoundBakeTests(unittest.TestCase):
             source = root / "note.wav"
             recipe.write_text('source="note.wav"\nformat="pcm16"')
             sf.write(source, [0.0, 0.25, -0.25], sound.SAMPLE_RATE_HZ, subtype="PCM_16")
-            tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+            tools = bake.tool_digests()
             unchanged = None
             def found():
                 nonlocal unchanged
@@ -115,7 +115,7 @@ class SoundBakeTests(unittest.TestCase):
             self.assertIn(expected, pins)
 
     def test_soundfile_pin_moves_only_sound_key(self):
-        before = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+        before = bake.tool_digests()
         first = {item.output: item for item in bake.bakes([build_pack.DEFAULT_SEARCH])}
         original = bake.requirement_lines
         def bumped(path):
@@ -124,7 +124,7 @@ class SoundBakeTests(unittest.TestCase):
             bake.requirement_pins.cache_clear()
             bake.tool_digest.cache_clear()
             with patch.object(bake, "requirement_lines", side_effect=bumped):
-                after = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+                after = bake.tool_digests()
                 second = bake.bakes([build_pack.DEFAULT_SEARCH])
             for item in second:
                 with self.subTest(output=item.output):
@@ -136,7 +136,7 @@ class SoundBakeTests(unittest.TestCase):
             bake.tool_digest.cache_clear()
 
     def test_all_stages_ignore_code_comments_and_docstrings(self):
-        before = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+        before = bake.tool_digests()
         original = pathlib.Path.open
         original_bytes = pathlib.Path.read_bytes
         source = TOOLS / "audio/sound_import.py"
@@ -151,7 +151,7 @@ class SoundBakeTests(unittest.TestCase):
             bake.module_facts.cache_clear()
             with patch.object(pathlib.Path, "open", edited), patch.object(
                     pathlib.Path, "read_bytes", lambda path: changed if path == source else original_bytes(path)):
-                after = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
+                after = bake.tool_digests()
             self.assertEqual(before, after)
         finally:
             bake.tool_digest.cache_clear()

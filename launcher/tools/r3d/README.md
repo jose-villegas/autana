@@ -11,7 +11,7 @@ mesh. Nothing here runs on the board.
 | [procedural/wave_sheet.py](procedural/wave_sheet.py) | Coloured wave sheets (flat, sine, zigzag, sawtooth) with their formula normals, one skin or two closed at the hem, as an OBJ source or a start bundle. |
 | [tessellate.py](tessellate.py) | Conforming edge splits, used by the `seal_seams` join. |
 | [repair.py](repair.py) | The join step of the `seal_seams` import option: border vertices within a tolerance are welded and border edges are split at another piece's vertices, so a shared edge is one edge and the simplifier cannot open a crack along it. Positions only; vertices are never merged. |
-| [leaks.py](leaks.py) | The probe step of `seal_seams`: views of the source from probes in the camera's region and from the camera path, the holes a simplified mesh shows in them (sky enclosed by wall), and one source vertex to lock per hole; see [seal_seams](../../../docs/render/offline/Mesh-Import.md#seal_seams). |
+| [leaks.py](leaks.py) | The probe step of `seal_seams`: views of the source from probes in the camera's region, the holes a simplified mesh shows in them (sky enclosed by wall), and one source vertex to lock per hole; see [seal_seams](../../../docs/render/offline/Mesh-Import.md#seal_seams). |
 | [simplify.py](simplify.py) | Appearance-preserving simplification: split evenly, one colour-aware pass per part with reserved budget shares for small props, colour weighted so a colour step buys the same surface deviation in every part. `[objects] overrides` reserve fixed counts per welded group. `seal_seams=True` joins touching pieces first, regularizes lightly, locks a vertex per hole a view finds and merges near colours. |
 | [meshopt.py](meshopt.py) | [meshoptimizer](https://github.com/zeux/meshoptimizer)'s simplifier and meshlet clusterizer through ctypes, built once from the pinned `third_party/upstream/meshoptimizer` submodule into `.cache/`. |
 | [light.py](light.py) | Baked light from a scene's typed lights (`LIGHTS`): a point sun by shadow rays, sky visibility and ambient, distance-limited local occlusion (`[bake].ao`), albedo from textures, and culling of what no point in a region can see. |
@@ -34,7 +34,7 @@ mesh. Nothing here runs on the board.
 | [triangle_sizes.c](triangle_sizes.c) | A baked mesh's drawn triangles by the pixel centres they cover from a view, the rasterized ones by bounding box and shading mode, host-tested by `suite_r3d_triangle_sizes.c`. |
 | [triangle_sizes_main.c](triangle_sizes_main.c), [report_triangle_sizes.sh](report_triangle_sizes.sh) | The tool over a mesh and a poses file; see [Triangle sizes](#triangle-sizes). |
 | [bake_fidelity.py](bake_fidelity.py) | Re-lights a flat mesh's geometry with chosen sample count, placement and sky rays into a scratch directory, renders it on the host and scores it against the reference; see [shading: flat](../../../docs/render/scene/Scene-Files.md#shading-flat). |
-| [appearance_simplify.py](appearance_simplify.py) | Fits vertex positions and colours to reference renders with a differentiable rasterizer, prunes triangles to the budget, and splits edges at T-junctions. See [Appearance fit](#appearance-fit). |
+| [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to probe references with a differentiable rasterizer and splits edges at T-junctions; see [Appearance fit](#appearance-fit). |
 | [fit/wave_sweep.py](fit/wave_sweep.py) | Fits coarse wave sheets to fine ones over amplitude × frequency per wave shape and measures flipped triangles, normal error, back-face, dark and hole pixels: `wave_sweep.py --out DIR`, a CSV and heat maps drawn from it. |
 | [objects/](objects/objects_report.py) | Rigid instances, triangles saved and residuals: `objects_report.py SCENE.scene.toml --object NAME --out DIR`. |
 | [lod/](lod/lod_replay.py) | Cluster levels of a fitted mesh, picked along its camera path at fixed tolerances and budgets: `lod_replay.py SCENE.scene.toml --object NAME --out DIR`; see [Levels of detail](../../../docs/render/frame/Levels-of-Detail.md). |
@@ -223,7 +223,7 @@ a comment listing the selectors, as shown in the sheet header.
 
 `appearance_simplify.py` takes a smooth mesh the simplifier baked at a
 triangle budget and moves its vertices and changes their colours until its
-renders match reference views. This is appearance-driven
+renders match the probe references: appearance-driven
 simplification<sup>[[1]](../../../docs/Citations.md#hasselgren-2021)</sup>.
 
 [Appearance-Fit.md](../../../docs/render/offline/Appearance-Fit.md#against-the-paper) lists
@@ -298,7 +298,9 @@ the training poses:
 
 ```sh
 "$GPU_ENV/bin/python3" launcher/tools/r3d/appearance_simplify.py --scene SCENE.scene.toml --start NAME.bundle \
-    --poses train.txt --reference reference_train --coverage-poses coverage.txt --object NAME --surface-weight 10 --surface-margin 0.25 --out fitted
+    --poses probes.txt --reference reference_probes \
+    --held-out-poses probes_held_out.txt --held-out-reference reference_probes_held_out \
+    --closure --object NAME --surface-weight 10 --surface-margin 0.25 --out fitted
 ```
 
 To score a fitted mesh, pack it in place of the tracked one, as
@@ -324,25 +326,21 @@ $PY tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work scratch prep
 `NAME` is the fitted scene object, or its variant when only one object fits that variant.
 
 `prepare` bakes the start at the variant's `triangles` minus `split_reserve`,
-lit by the scene's bake and flat when the renderer's shading is flat.
+lit by the scene's bake and flat when the renderer's shading is flat, and
+traces the training and closure faces from the import's required
+`geometry.probes`.
 
-`prepare` samples the path every `fit.poses.train_every_ms` and holds out
-multiples of `fit.poses.held_out_every_ms`. It samples pruning poses every
-`fit.prune.coverage_every_ms`.
-
-It renders path training references with normals in portrait and landscape at
-`fit.poses.size`. Deterministic reductions and seeded sampling make the fit
-repeatable.
+Scores use held-out samples from the first camera with a path. The
+scoring tools trace them on demand into a separate keyed cache folder.
+The locked reference archive contains the probe faces and their references.
 
 The fit holds borders that start near another part on that part
 (`SEAM_MARGIN` in `appearance_simplify.py`).
 
-`fit` uses `fit.optimise` and writes the mesh into the work folder. Probe fits
-keep every start triangle and cap the split rest at `triangles`.
-
-Pruned fits subtract `split_reserve` from the rest budget before pruning once,
-then seal and split. The full rest budget caps the split mesh. Raise
-`split_reserve` if either fit reports an overflow.
+`prepare` writes `<asset>.bundle` in the work folder. `fit` uses
+`fit.optimise` and writes `fit/<asset>.bundle` there. Probe fits
+keep every start triangle and cap the split rest at `triangles`. Raise `split_reserve`
+if the fit reports an overflow.
 
 The surface term anchors fitted triangles to the alpha-masked source, with a
 recipe weight and a margin in each triangle's start edge scale;
@@ -395,24 +393,19 @@ repository); what changed is where the files go: that page copies them into Wind
 change, while here they stay in a user folder that `DRJIT_LIBOPTIX_PATH` (read by Dr.Jit's core library, drjit-core)
 points at.
 
-### Budget sweep
+### Cost sweep
 
-`fitted_variant.py sweep` remakes and scores a fitted recipe at several
-triangle budgets and cost weights, one GPU fit at a time:
+`fitted_variant.py sweep` fits at the variant's triangle budget and scores
+each cost weight against the camera path's held-out views.
 
 ```sh
 "$GPU_ENV/bin/python3" launcher/tools/r3d/fitted_variant.py sweep SCENE.scene.toml --variant NAME \
-    --budgets 4000,6000,8672 --cost-weights 0,0.1 --out scratch/sweep
+    --cost-weights 0,0.1 --out scratch/sweep
 ```
 
-The sweep prepares one shared start and reference set for the scene, variant
-lighting and poses, then each point fits the recipe with only its budget and
-cost weight changed, scores the held-out references, and predicts the
-held-out path's board-render frame time with
-`board_cost_weights.txt`. `--board-ms` accepts optional board readings in
-budget then cost-weight order. `--smoke` uses a few fit steps per point.
-Finished point records let a later invocation resume without rerunning them.
-The output directory contains `sweep.csv` and `pareto.png`.
+The sweep predicts frame time with `board_cost_weights.txt`. Optional
+`--board-ms` readings follow cost-weight order. `--smoke` uses a few fit
+steps per point. The output directory contains `sweep.csv` and `pareto.png`.
 
 The front joins points for which no other point is no slower and no less
 accurate. Its knee is the front point with the greatest perpendicular distance
@@ -428,13 +421,10 @@ and measured tables. The GPU smoke mode publishes no images or tables.
 
 ## Cost-aware fit
 
-These stages spend a triangle budget where the camera looks, fit geometry
-as well as colour, and weigh appearance against frame time.
+The fit moves geometry and changes colour, with an optional cost term for frame time.
 
 | Stage | What it does | Where |
 |---|---|---|
-| Path visibility | A renderer's `visibility` with `source = "camera_path"` keeps only source triangles a ray from some pose of the camera's path lands on, before lighting and simplification, so the budget goes to surfaces the path shows | `light.visible_from_path`, [Scene-Files.md](../../../docs/render/scene/Scene-Files.md#visibility-camera_path) |
-| Pruning | `--budget N` draws every pose of `--coverage-poses` (the training poses when omitted) and counts the pixels each triangle shows; triangles no pose shows go first, then those showing fewest, down to N. Simplifying to more than N and pruning back puts the triangles where they show | `appearance_simplify.coverage`, `prune` |
 | Cost term | `--cost-model board_cost_weights.txt --cost-weight L` adds L dE76 per predicted millisecond to the loss: the model's drawn-triangle, row and pixel terms, differentiable in the vertex positions | `appearance_simplify.predicted_ms`, `cost_model.triangle_terms` |
 | Normal term | `--normal-weight L` adds L times the mean L1 distance between the mesh's interpolated vertex normals and the reference's normal buffer (`reference_render.py --normals`, `NNNN.normal.npy` beside each image) where both cover a pixel; `--score` fits nothing and prints the start's mean normal angle, and with `--angle-dir` writes each pose's per-pixel angle for `render_compare.py --angle-column` | `appearance_simplify.normal_l1`, `normal_error` |
 | Warm start | `--refine-to N` splits the longest edge of the start's worst triangles, by dE summed over the pixels they show, both sides of an edge at once, until N; a fitted coarse mesh then starts a finer fit | `appearance_simplify.refine`, `tessellate.split_marked_edges` |

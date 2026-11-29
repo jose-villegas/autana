@@ -24,5 +24,8 @@ typedef struct {
  * caller restores both. */
 void suite_run_body(void (*body)(void), suite_test_verdict_t* verdict);
 
+/* True while the harness repeats a body to check for a heap leak. */
+bool suite_test_is_heap_retry(void);
+
 /* Asserts RUN_TEST's verdict; from tearDown(), under Unity's own frame. */
 void suite_judge_watched_test(void);

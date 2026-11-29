@@ -219,6 +219,19 @@ def nearest_triangles(points, search):
     return tuple(np.concatenate(part) for part in zip(*parts))
 
 
+def directed_distance(distances, percentile=None, *, groups=None):
+    """Maximum or percentile of the distances, optionally per group of sample counts."""
+
+    def summarize(values):
+        if percentile is None or not len(values):
+            return float(values.max(initial=0.0))
+        return float(np.percentile(values, percentile))
+
+    if groups is None:
+        return summarize(distances)
+    return [summarize(values) for values in np.split(distances, np.cumsum(groups)[:-1])]
+
+
 def nearest_chunk(points, search):
     corners = search.corners
     tri, bary, best = np.zeros(len(points), dtype=int), np.zeros((len(points), 3)), np.full(len(points), np.inf)
@@ -253,3 +266,25 @@ def majority(parts, values, count):
         if number > most[part]:
             best[part], most[part] = value, number
     return best
+
+
+def triangles_near(search, points, reach, pair_batch):
+    """Yield batches of point and triangle indices covering the centroid balls of radius plus reach.
+    Reach can be a scalar or a padding per triangle."""
+    points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    reach = np.broadcast_to(reach, (len(search.corners),))
+    for tree, rows, radii in search.groups:
+        ball = np.nextafter((radii + reach[rows]).max(), np.inf)
+        low = np.nextafter(tree.mins - ball, -np.inf)
+        high = np.nextafter(tree.maxes + ball, np.inf)
+        nearby = np.ones(len(points), dtype=bool)
+        for axis, coords in enumerate(points.T):
+            nearby &= (coords >= low[axis]) & (coords <= high[axis])
+        owners = np.flatnonzero(nearby)
+        step = max(1, pair_batch // len(rows))
+        for begin in range(0, len(owners), step):
+            batch = owners[begin:begin + step]
+            balls = tree.query_ball_point(points[batch], ball, return_sorted=False)
+            sizes = np.fromiter(map(len, balls), dtype=int, count=len(batch))
+            if sizes.any():
+                yield np.repeat(batch, sizes), rows[np.concatenate(balls).astype(int)]

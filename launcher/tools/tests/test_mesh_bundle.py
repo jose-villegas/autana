@@ -73,6 +73,29 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
 
 
 class MeshBundleTests(unittest.TestCase):
+    def test_prepare_and_produce_name_the_same_carved_start(self):
+        from bake import produce
+        from r3d import fitted_variant
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            _, _, geometry, job, scene = bundle_fixture(work, fit=object())
+            job.renderer.variant = SimpleNamespace(name="hall_fitted_full")
+            job.settings.source = {"path": work / "hall.obj"}
+            bake = SimpleNamespace(job=job, scene=scene, suffix=mesh_bundle.SUFFIX)
+            prepared = work / "prepare"
+            with mock.patch.object(mesh_import, "bake_geometry", return_value=geometry), \
+                 mock.patch.object(fitted_variant, "reference_inputs"), \
+                 mock.patch.object(fitted_variant, "prepare_references"), \
+                 mock.patch.object(produce, "record", side_effect=lambda bake, path, cache: (path.name, path.read_bytes())):
+                fitted_variant.prepare(None, scene, job, prepared)
+                name, baked = produce.produce_mesh(bake, None, {})
+            local, = prepared.iterdir()
+            entries, copies = mesh_bundle.decode(local.read_bytes())
+            baked_entries, baked_copies = mesh_bundle.decode(baked)
+            self.assertTrue(baked_copies)
+            self.assertEqual((local.name, entries, copies), (name, baked_entries, baked_copies))
+
     def test_a_long_material_stem_shortens_to_leave_room_for_colours(self):
         from asset.asset_pack import NAME_BYTES
         long = "x" * NAME_BYTES + ".DoubleSided"
@@ -302,7 +325,7 @@ class MeshBundleTests(unittest.TestCase):
                 raw = pathlib.Path(args[args.index('--start') + 1])
                 self.assertEqual(raw.suffix, '.bundle')
                 self.assertEqual(args[args.index('--copies') + 1], str(start_path(work, fixture_job)))
-                self.assertEqual(args[args.index('--copy-poses') + 1], str(work / 'held_out.txt'))
+                self.assertEqual(args[args.index('--copy-poses') + 1], str(work / 'probes_held_out.txt'))
                 products, copied = mesh_bundle.decode(raw.read_bytes())
                 blob = bytearray(products[0][2])
                 blob[mesh_asset.read_mesh_header(blob).colors_at] ^= 1
@@ -327,26 +350,21 @@ def keep_start(args):
     (out / raw.name).write_bytes(raw.read_bytes())
 
 
-def run_fit(directory, fit_main, lod=None, path=True, shaping=None, triangles=2, split_reserve=0, prune_budget=1,
-            sweep_budget=None, start_count=None):
-    """Runs the fit stage on the fixture's start with `fit_main` standing in for the fit, the scene camera with a
-    path or without one and the import's fit `shaping` when given; returns the start's bytes, the job and the
-    fitted bundle."""
+def run_fit(directory, fit_main, lod=None, path=True, triangles=2, split_reserve=0, start_count=None):
+    """Runs the fit stage on the fixture with a stand-in fitter and returns the start bytes, job and fitted bundle."""
     work = pathlib.Path(directory)
     geometry = {} if start_count is None else dict(positions=POINTS, triangles=TRIANGLES[:start_count])
     data, _, _, job, scene = bundle_fixture(directory, **geometry)
     scene.camera.component.path = 'path' if path else None
     if lod is not None:
         job.settings.lod = lod
-    if shaping is not None:
-        job.settings.fit = shaping
     start_path(work, job).write_bytes(data)
     job.renderer.variant = SimpleNamespace(name='fixture', triangles=triangles, split_reserve=split_reserve)
     job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
-                                       surface_weight=0, surface_margin=0, budget=prune_budget)
+                                       surface_weight=0, surface_margin=0)
     target = work / (job.asset_name + mesh_bundle.SUFFIX)
     with mock.patch.dict(sys.modules, {'r3d.appearance_simplify': SimpleNamespace(main=fit_main)}):
-        stage.fit(work / 'scene.scene.toml', scene, job, work, budget=sweep_budget, start=start_path(work, job),
+        stage.fit(work / 'scene.scene.toml', scene, job, work, start=start_path(work, job),
                   target=target)
     return data, job, target
 
@@ -354,11 +372,10 @@ def run_fit(directory, fit_main, lod=None, path=True, shaping=None, triangles=2,
 class FitCommandTests(unittest.TestCase):
     """The command line the fit stage hands the fit: which sets, in which order, and the closure views."""
 
-    def command(self, path=True, probes=None):
+    def command(self, path=True):
         asked = []
-        shaping = SimpleNamespace(probes=probes)
         with tempfile.TemporaryDirectory() as directory:
-            run_fit(directory, lambda args: asked.append(args) or keep_start(args), path=path, shaping=shaping)
+            run_fit(directory, lambda args: asked.append(args) or keep_start(args), path=path)
             work = str(pathlib.Path(directory))
         return [pathlib.Path(arg).name if arg.startswith(work) else arg for arg in asked[0]]
 
@@ -366,29 +383,22 @@ class FitCommandTests(unittest.TestCase):
     def values(args, flag):
         return [args[i + 1] for i, arg in enumerate(args) if arg == flag]
 
-    def test_the_path_sets_come_before_the_probe_sets(self):
-        args = self.command(probes=SimpleNamespace())
-        self.assertEqual(self.values(args, '--poses'), ['train.txt', 'train_landscape.txt', 'probes.txt'])
-        self.assertEqual(self.values(args, '--reference'), ['reference', 'reference_landscape', 'reference_probes'])
-        self.assertEqual(self.values(args, '--coverage-poses'), ['coverage.txt', 'probes.txt'])
+    def test_a_probe_fit_with_a_path_trains_and_prunes_on_probes(self):
+        args = self.command()
+        self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
+        self.assertEqual(self.values(args, '--reference'), ['reference_probes'])
 
     def test_a_camera_without_a_path_fits_on_the_probe_sets_alone(self):
-        args = self.command(path=False, probes=SimpleNamespace())
+        args = self.command(path=False)
         self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
-        self.assertEqual(self.values(args, '--coverage-poses'), ['probes.txt'])
         self.assertEqual(self.values(args, '--held-out-poses'), ['probes_held_out.txt'])
         self.assertNotIn('--budget', args)
 
-    def test_a_pruned_fit_reserves_splits_in_both_the_recipe_and_sweep_budget(self):
-        for sweep, expected in ((None, '2'), (4, '3')):
-            with self.subTest(sweep=sweep), tempfile.TemporaryDirectory() as directory:
-                fit_main = mock.Mock(side_effect=keep_start)
-                run_fit(directory, fit_main, triangles=5, split_reserve=1, prune_budget=3, sweep_budget=sweep)
-                self.assertEqual(self.values(fit_main.call_args.args[0], '--budget'), [expected])
-
-    def test_fits_check_the_rest_against_the_full_budget(self):
+    def test_fits_check_the_split_rest_against_the_variant_triangle_limit(self):
+        start_count, fitted_count = 2, 4
+        split_count = fitted_count - start_count
         with tempfile.TemporaryDirectory() as directory:
-            data, _, _, job, _ = bundle_fixture(directory, positions=POINTS, triangles=TRIANGLES[:4])
+            data, _, _, job, _ = bundle_fixture(directory, positions=POINTS, triangles=TRIANGLES[:fitted_count])
             entries, _ = mesh_bundle.decode(data)
             rest = [entry for entry in entries if entry[0] == job.asset_name]
 
@@ -397,47 +407,31 @@ class FitCommandTests(unittest.TestCase):
                 out = pathlib.Path(args[args.index('--out') + 1])
                 name = pathlib.Path(args[args.index('--start') + 1]).name
                 (out / name).write_bytes(mesh_bundle.encode(rest, []))
-                (out / 'stretch.json').write_text(json.dumps({'split_triangles': 2}), encoding='utf-8')
+                (out / 'stretch.json').write_text(json.dumps({'split_triangles': split_count}), encoding='utf-8')
 
-            for limit_name, start_count in (('triangles', 2), ('budget', 3)):
-                for limit, reserve in ((3, 1), (4, 2)):
-                    with self.subTest(limit_name=limit_name, limit=limit):
-                        work = pathlib.Path(directory) / f'{limit_name}-{limit}'
-                        work.mkdir()
-                        pruned = limit_name == 'budget'
-                        shaping = SimpleNamespace(probes=None if pruned else SimpleNamespace())
-                        options = dict(shaping=shaping, triangles=5 if pruned else limit, prune_budget=limit,
-                                       split_reserve=reserve, start_count=start_count)
-                        if limit < 4:
-                            message = (rf"start rest {start_count}.*split added 2.*{limit_name} {limit}.*"
-                                       rf"split_reserve {reserve}.*raise split_reserve")
-                            with self.assertRaisesRegex(SettingsError, message):
-                                run_fit(work, fitted, **options)
-                        else:
-                            _, job, target = run_fit(work, fitted, **options)
-                            entries, _ = mesh_bundle.decode(target.read_bytes())
-                            self.assertEqual(len(read_bundle_mesh(entries, job.asset_name).tris), limit)
+            for limit in (fitted_count - 1, fitted_count):
+                with self.subTest(limit=limit):
+                    work = pathlib.Path(directory) / f'triangles-{limit}'
+                    work.mkdir()
+                    reserve = limit - start_count
+                    options = dict(triangles=limit, split_reserve=reserve, start_count=start_count)
+                    if limit < fitted_count:
+                        message = (rf"start rest {start_count}.*split added {split_count}.*triangles {limit}.*"
+                                   rf"split_reserve {reserve}.*raise split_reserve")
+                        with self.assertRaisesRegex(SettingsError, message):
+                            run_fit(work, fitted, **options)
+                    else:
+                        _, job, target = run_fit(work, fitted, **options)
+                        entries, _ = mesh_bundle.decode(target.read_bytes())
+                        self.assertEqual(len(read_bundle_mesh(entries, job.asset_name).tris), limit)
 
-    def test_without_probes_the_fit_reads_the_path_sets_alone(self):
+    def test_the_path_does_not_change_the_fit_command(self):
         args = self.command()
-        self.assertEqual(self.values(args, '--poses'), ['train.txt', 'train_landscape.txt'])
-        self.assertEqual(self.values(args, '--coverage-poses'), ['coverage.txt'])
-
-    def test_every_fit_scores_its_held_out_sets_and_only_a_probe_fit_gates_closure_on_them(self):
-        for name, shaping in (('none', {}), ('probes', dict(probes=SimpleNamespace()))):
-            with self.subTest(shaping=name):
-                args = self.command(**shaping)
-                held_out = ['held_out.txt'] + (['probes_held_out.txt'] if name == 'probes' else [])
-                references = ['reference_held_out'] + (['reference_probes_held_out'] if name == 'probes' else [])
-                self.assertEqual(self.values(args, '--held-out-poses'), held_out)
-                self.assertEqual(self.values(args, '--held-out-reference'), references)
-                self.assertEqual('--closure' in args, name == 'probes')
-
-    def test_the_copy_gate_checks_the_path_held_out_set_unless_the_camera_has_no_path(self):
-        for path, probes, expected in ((True, SimpleNamespace(), 'held_out.txt'), (True, None, 'held_out.txt'),
-                                       (False, SimpleNamespace(), 'probes_held_out.txt')):
-            with self.subTest(path=path, probes=probes):
-                self.assertEqual(self.values(self.command(path, probes), '--copy-poses'), [expected])
+        self.assertEqual(args, self.command(path=False))
+        self.assertEqual(self.values(args, '--held-out-reference'), ['reference_probes_held_out'])
+        self.assertEqual(self.values(args, '--copy-poses'), ['probes_held_out.txt'])
+        self.assertIn('--closure', args)
+        self.assertNotIn('--score-held-out', args)
 
 
 class FitCopiesTests(unittest.TestCase):

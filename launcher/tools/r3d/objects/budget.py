@@ -12,11 +12,11 @@ def start_budget(variant):
 
 
 def ceiling_split(renderer):
-    """(start ceiling, copies' room, rest floor); a fitted start has no ceiling. A probe fit (no prune budget)
-    keeps its start's triangles and can grow to the variant's full budget, which sets its floor."""
+    """(start ceiling, copies' room, rest floor); a fitted start has no ceiling. A fit keeps its start's
+    triangles and can grow to the variant's full budget, which sets its floor."""
     ceiling = getattr(renderer.variant, 'ceiling', None)
     fit = getattr(renderer, 'fit', None)
-    floor = renderer.variant.triangles if fit is None or fit.budget is None else fit.budget
+    floor = renderer.variant.triangles
     return (ceiling if fit is None else None, None if ceiling is None else ceiling - floor, floor)
 
 

@@ -178,8 +178,7 @@ def main(argv=None):
     camera = flight_camera(scene)
     if camera is None:
         parser.error("scene needs a camera path")
-    width, height, lens, near, poses = path_poses(camera, args.size or job.renderer.fit.size, args.every_ms,
-                                                  either_way_up=False)
+    width, height, lens, near, poses = path_poses(camera, args.size or job.renderer.fit.score.size, args.every_ms)
     if args.bundle is None:
         from bake import bake
 

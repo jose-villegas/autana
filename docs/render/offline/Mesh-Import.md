@@ -146,16 +146,21 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
-| `geometry.probes` | `spacing`, `face` | Adds fit views from probes spread through the camera's region, for surface the path never shows. | Off. | Minutes / more triangles kept. | [probes](#probes) |
+| `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
 #### probes
 
-`geometry.probes` adds fit views from probes, for a fitted renderer whose camera
-can leave its path. One jittered probe sits in every `spacing` cell of the scene
-camera's region, or of the source's bounds without one. Probes against a wall
-are moved off it, and those still inside geometry are dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has six 90 degree
-cube faces, `face` pixels square. A face is kept while it shows source triangles
-that the path and the faces kept before it do not<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
+`geometry.probes` fits a renderer from probe faces. One jittered probe sits
+in each `spacing` cell of the camera region, or the source bounds when the
+camera has no region.
+
+A probe fit's start may use the scene's
+[`camera_region`](../scene/Scene-Files.md#visibility-camera_region).
+
+Probes move away from walls. A probe still inside geometry is
+dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has
+six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
+faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
 
 | Key | What it is | Default |
 |---|---|---|
@@ -166,7 +171,7 @@ Every probe ends in one of four fates:
 
 | Fate | Why |
 |---|---|
-| kept | At least one of its faces shows triangles the path and nothing kept before it show. |
+| kept | At least one face adds coverage of source triangles. |
 | dropped by the greedy pick | Its best face adds less than `PLATEAU` of the first pick's gain. |
 | dropped: inside geometry | More than `BACKFACE` of its rays still hit back faces after the move. |
 | dropped: a surface too near | A front face is still nearer than `MIN_FRONT_NEARS` near planes. |
@@ -188,12 +193,13 @@ Sponza's scene camera has none.
 
 ![Probe fates and their counts per scene](../../images/render/probe-fates.png)
 
-A camera without a path fits on probes alone.
+The scene camera's path supplies only a held-out score when present.
 
-A probe fit keeps every start triangle. The import [simplifies](#simplify) to
-`triangles - split_reserve`. The fit fails if splits grow the rest past `triangles`.
+A fit keeps every start triangle. The import [simplifies](#simplify) to
+`triangles - split_reserve` with quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
+and appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
+The fit fails if splits grow the rest past `triangles`.
 
-It keeps every triangle: one no coverage view shows may still face a camera they miss.
 A border point within the seam tolerance that the hold rule refuses stays at its start.
 
 A hole pixel shows no fitted surface where the reference differs from the clear
@@ -332,8 +338,7 @@ Mirroring or a different per-face sidedness mask emits another prototype.
 | Renderer | The ceiling caps | Copies' room | Rest floor | Rest target |
 |---|---|---|---|---|
 | no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
-| fit with pruning | the fitted bundle | `ceiling` − `fit.prune.budget` | `fit.prune.budget` | `ceiling` − stored copies, or `fit.prune.budget` without a ceiling. Pruning subtracts `split_reserve` from this target. |
-| fit with probes | the fitted bundle | `ceiling` − `triangles` | `triangles` | start at most `triangles - split_reserve`, fitted rest at most `triangles` |
+| with `fit` | the fitted bundle | `ceiling` − `triangles` | `triangles` | start at most `triangles - split_reserve`, fitted rest at most `triangles` |
 
 Overlapping rules are rejected.
 
@@ -345,7 +350,7 @@ uses neither free repeats nor camera-derived budgets.
 
 | Step | Result |
 |---|---|
-| Near level | At the closest camera view of any copy, measured surface movement stays within `lod.tolerance_px`. With camera-path visibility, only views looking at a copy count. The shape is welded first, so source seams do not hold it back. A scene camera is required. |
+| Near level | At the camera’s near plane, measured surface movement stays within `lod.tolerance_px`. The shape is welded first, so source seams do not hold it back. A scene camera is required. |
 | Balance | Measured stand-ins pay for every emitted prototype. The shape whose next rung removes most triangles per pixel steps down first. |
 | Ceiling | After the last rungs, the rest may shrink below its floor. Copies that leave the rest no triangle fail with the room, total and ceiling. |
 | Authoring | `objects_report.py SCENE --object NAME --out DIR --authoring` writes the derived rows and an authoring table: the split, the rest's shortfall below its floor, the coarsest shapes and the shapes above the near-view tolerance. |
@@ -521,18 +526,13 @@ triangle budget. Without variants, `output.name` names the single output.
 
 #### variants triangles
 
-`[[variants]].triangles` sets the simplify budget and caps a probe fit's rest.
-A fit recipe's pruning budget must also stay within `triangles`.
+`[[variants]].triangles` sets the simplify budget and caps the fitted rest.
 
 #### variants split_reserve
 
 `split_reserve` is a nonnegative integer below `triangles`. The start simplifies
-to at most `triangles - split_reserve`. With pruning, the fit also subtracts the
-reserve from the prune budget before sealing and splitting.
-
-The fitted rest must fit within the full prune budget or, with
-`geometry.probes`, within `triangles`. Raise `split_reserve` if the fit
-reports an overflow.
+to at most `triangles - split_reserve`, leaving room for seam splits. Raise the
+reserve if the fit reports an overflow.
 
 #### variants objects_scale
 

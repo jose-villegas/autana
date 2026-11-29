@@ -3,7 +3,7 @@ against the same picture the board draws, and the copy-coverage gate on what the
 
 A copy mesh is local and colourless; each copy row places it under its own transform with its own colour
 set (mesh_import.write_shape). The fit draws every placed copy but masked ones (drawn_copies), frozen: copies
-are never moved, recoloured or pruned.
+are never moved or recoloured.
 """
 
 import pathlib
@@ -123,6 +123,14 @@ def joined(rest, copies):
                          tris=np.concatenate([rest.tris, copies.tris + len(rest.vertex_point)]),
                          double=np.concatenate([np.asarray(rest.double), copies.double]),
                          vertex_point=np.concatenate([rest.vertex_point, copies.vertex_point + len(rest.points)]))
+
+
+def drawn_mesh(bundle):
+    """The bundle's finest rest mesh and all its drawn copies in object space."""
+    from r3d.appearance_simplify import start_mesh
+
+    rest = start_mesh(bundle)
+    return joined(rest, placed_copies(bundle, rest.flat))
 
 
 def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda"):

@@ -24,7 +24,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[6]
 sys.path.insert(0, str(ROOT / "launcher/tools/device"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import framerec  # noqa: E402
-import host_render  # noqa: E402
+import host_render
+from render.host_build import build_host  # noqa: E402
 
 # Two keyframe intervals and one frame: the third keyframe is the last frame.
 FRAMES = 61
@@ -37,23 +38,14 @@ RECORDED = {
 }
 
 
-def build(out):
-    shell = shutil.which("sh") or shutil.which("bash")
-    run = subprocess.run([shell, str(host_render.SCRIPT), "-o", str(out), "--build-only"], capture_output=True,
-                         text=True, timeout=900)
-    built = re.search(r"^built (.+)$", run.stdout, re.MULTILINE)
-    return run, (pathlib.Path(built[1].strip()) if built else None)
-
-
 class RecordHost(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.out = pathlib.Path(tempfile.mkdtemp(prefix="record_host_"))
         cls.out.mkdir(parents=True, exist_ok=True)
-        run, cls.binary = build(cls.out)
-        cls.failure = None if cls.binary else (run.stdout + run.stderr)[-2000:]
+        cls.binary = host_render.build_render_lab_host(cls.out)
         cls.streams, cls.logs = {}, {}
-        for name, args in RECORDED.items() if cls.binary else ():
+        for name, args in RECORDED.items():
             path = cls.out / (name + ".frec")
             run = subprocess.run([str(cls.binary), "--no-hud", "--frames", str(FRAMES), "--record", str(path), "-o",
                                   str(cls.out / (name + ".bmp")), *args], capture_output=True, text=True,
@@ -67,24 +59,17 @@ class RecordHost(unittest.TestCase):
         shutil.rmtree(cls.out, ignore_errors=True)
 
     def stream(self, name):
-        self.assertIsNone(self.failure, self.failure)
         self.assertTrue(name in self.streams, self.logs.get(name, "")[-2000:])
         return self.streams[name]
 
     def test_stream_replay_matches_every_check(self):
-        self.assertIsNone(self.failure, self.failure)
-        shell = shutil.which("sh") or shutil.which("bash")
         script = ROOT / "launcher/tools/render/stream_render.sh"
-        built = subprocess.run([shell, str(script), "--build-only", "-o", str(self.out / "replay")],
-                               capture_output=True, text=True, timeout=900)
-        self.assertEqual(built.returncode, 0, (built.stdout + built.stderr)[-2000:])
-        binary = re.search(r"^built (.+)$", built.stdout, re.MULTILINE)
-        self.assertIsNotNone(binary, built.stdout)
+        binary = build_host(script, self.out / "replay")
         for name in RECORDED:
             with self.subTest(scene=name):
                 stream = self.stream(name)
                 env = dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets"))
-                run = subprocess.run([binary[1].strip(), "--stream", str(self.out / (name + ".frec")),
+                run = subprocess.run([str(binary), "--stream", str(self.out / (name + ".frec")),
                                       "--check", "--quarter", "0" if name == "water" else "1",
                                       "-o", str(self.out / (name + "-replay.bmp"))],
                                      capture_output=True, text=True, timeout=600, env=env)
@@ -104,7 +89,7 @@ class RecordHost(unittest.TestCase):
             at = body + length
         changed = self.out / "wrong-check.frec"
         changed.write_bytes(data)
-        run = subprocess.run([binary[1].strip(), "--stream", str(changed), "--check", "--frames", "1",
+        run = subprocess.run([str(binary), "--stream", str(changed), "--check", "--frames", "1",
                               "-o", str(self.out / "wrong-check.bmp")],
                              capture_output=True, text=True, env=env, timeout=600)
         self.assertNotEqual(run.returncode, 0)
