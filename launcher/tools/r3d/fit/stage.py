@@ -105,7 +105,7 @@ def fit_point(point, point_dir, scene_path, scene, job, inputs, smoke=False, tar
     try:
         with recorder.step("fit", triangles, gpu=True) as step:
             with log_path.open("w") as output, contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                mesh = fit(scene_path, scene, job, pathlib.Path(point_dir), budget=point.get("budget"),
+                mesh = fit(scene_path, scene, job, pathlib.Path(point_dir),
                        cost_weight=point.get("cost_weight", 0.0), smoke=smoke, target=target, inputs=inputs)
             if recording:
                 step["triangles_out"] = len(read_lit_mesh(mesh).tris)

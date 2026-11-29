@@ -427,7 +427,8 @@ class PrepareSchedulingTests(unittest.TestCase):
         ready = stages.prepare_variants(keeper, [('scene', 'job', Path('work'))], callback)
         keeper.of('start')[0][1].set_exception(RuntimeError('start failure'))
         with self.assertRaisesRegex(RuntimeError, 'start failure'):
-            ready[0].result()
+            ready[0].result(timeout=0)
+        self.assertFalse(keeper.of('references')[0][1].done())
         callback.assert_not_called()
 
     def test_memory_guard_is_only_called_at_stage_start(self):
@@ -681,7 +682,7 @@ class KeeperTests(unittest.TestCase):
         normal = copy.deepcopy(self.jobs[0])
         normal.renderer.fit.normal_weight = 0.1
         folders["normal"] = self.fit_folder(job=normal)
-        folders["cost"] = self.fit_folder({"budget": 4000, "cost_weight": 0.1})
+        folders["cost"] = self.fit_folder({"cost_weight": 0.1})
         look = load_scene(stages.write_look_scene(self.SCENE, "direct", self.root / "look"))
         reference = self.inputs / self.sets.training[0][1] / "frame.png"
         original = reference.read_bytes()
@@ -689,8 +690,7 @@ class KeeperTests(unittest.TestCase):
         folders["look"] = self.fit_folder(job=placed_variant(look, self.jobs[0].renderer.variant.name), scene=look)
         reference.write_bytes(original)
         self.assertEqual(len(set(folders.values())), len(folders), folders)
-        self.assertEqual(self.fit_folder({"budget": None, "cost_weight": 0.0}),
-                         folders["recipe"], "the recipe's budget given as a point is the recipe's fit")
+        self.assertEqual(self.fit_folder({"cost_weight": 0.0}), folders["recipe"])
         (self.inputs / f"{self.jobs[0].renderer.variant.name}.bundle").write_bytes(b"other start")
         self.assertNotEqual(self.fit_folder(), folders["recipe"], "a fit counts its start's bytes")
 
@@ -701,14 +701,14 @@ class KeeperTests(unittest.TestCase):
         self.assertNotEqual(self.fit_folder(), before)
 
     def test_a_cost_weighted_fit_counts_the_cost_model(self):
-        weighted = {"budget": 4000, "cost_weight": 0.1}
+        weighted = {"cost_weight": 0.1}
         before = self.fit_folder(weighted)
-        unweighted = self.fit_folder({"budget": 4000, "cost_weight": 0.0})
+        unweighted = self.fit_folder({"cost_weight": 0.0})
         weights = self.root / "weights.txt"
         weights.write_text("feature other\n")
         with mock.patch.object(stages, "WEIGHTS", weights):
             self.assertNotEqual(self.fit_folder(weighted), before)
-            self.assertEqual(self.fit_folder({"budget": 4000, "cost_weight": 0.0}), unweighted)
+            self.assertEqual(self.fit_folder({"cost_weight": 0.0}), unweighted)
 
     def test_the_path_cull_bake_is_kept_apart_from_the_plain_bake(self):
         self.keeper.bake(self.scene, self.fitted, False)

@@ -394,7 +394,7 @@ def write_start(directory, job, scene, recorder=None):
 
 def fit_into(directory, point, point_dir, scene_path, scene, job, inputs, recorder=None):
     from r3d.fit.stage import fit_point
-    fit_point({"cost_weight": point.get("cost_weight", 0.0)}, point_dir, scene_path, scene, job, inputs,
+    fit_point(point, point_dir, scene_path, scene, job, inputs,
               False, directory / FITTED_MESH, recorder=recorder)
 
 

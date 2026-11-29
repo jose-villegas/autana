@@ -18,8 +18,7 @@ and says why on stderr.
 A camera's entry in `read` also has its `path`: null on no path, else
   - `anim`: the .anim.toml the camera flies;
   - `keys`: the .keys.toml that clip is built from, or null for a .glb clip, which `set-keys` cannot write;
-  - `feeds_bakes`: true when a bake reads the path (a renderer keeps what it sees along it, or a fit is posed along
-    it), so changing it re-keys those bakes.
+  - `feeds_bakes`: true when a bake uses the path for `camera_path` visibility.
 
 `read-keys` prints a .keys.toml's node, animation and keys. `set-keys` takes the whole new list of keys in order, each
 FROM the index of the key it was in the file, or `new`. A kept key keeps its table, the comment lines above it and its
@@ -104,11 +103,9 @@ def camera_path(item, scene):
 
 
 def path_baked(scene):
-    """Whether a bake reads the scene camera's path: a renderer keeps what it sees along it, or a fit takes its
-    reference views from it, probes or not (bake.reference_recipe samples a path whenever there is one). Tests
-    pin this to the poses bake.stage_keys asks for on every scene in the tree."""
-    return any((job.renderer.visibility is not None and job.renderer.visibility.source == "camera_path")
-               or job.renderer.fit is not None for job in scene.renderers)
+    """Whether a bake uses the scene camera's path for visibility."""
+    return any(job.renderer.visibility is not None and job.renderer.visibility.source == "camera_path"
+               for job in scene.renderers)
 
 
 def parse_assignment(text):

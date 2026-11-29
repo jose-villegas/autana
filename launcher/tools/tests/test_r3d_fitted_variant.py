@@ -210,21 +210,9 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(build.call_args.args[0], pathlib.Path(__file__).resolve().parents[1] / "render/scene_viewer.sh")
         self.assertEqual(build.call_args.args[2], scene)
 
-    def test_probe_import_refuses_sweep_budgets(self):
-        import contextlib
-        import io
-        job = SimpleNamespace(renderer=SimpleNamespace(variant=SimpleNamespace(triangles=10)),
-                              settings=SimpleNamespace(fit=SimpleNamespace(probes=object())))
-        error = io.StringIO()
-        with unittest.mock.patch.object(fitted_variant, "load_scene"), \
-                unittest.mock.patch.object(fitted_variant, "placed_variant", return_value=job), \
-                unittest.mock.patch.object(fitted_variant, "sweep_references", side_effect=AssertionError("sweep ran")), \
-                contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
-            fitted_variant.sweep_main(["scene.toml", "--variant", "mesh", "--budgets", "5", "--out", "out"])
-        self.assertIn("--budgets", error.getvalue())
-        self.assertIn("geometry.probes", error.getvalue())
+    def test_the_fit_stage_refuses_a_budget_override(self):
         with self.assertRaisesRegex(ValueError, "budget.*geometry.probes"):
-            stage.fit("scene.toml", None, job, pathlib.Path("out"), budget=5)
+            stage.fit("scene.toml", None, None, pathlib.Path("out"), budget=5)
 
     def test_fit_point_default_target_and_recipe_arguments(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -233,8 +221,8 @@ class SweepTests(unittest.TestCase):
             scene_path, scene, job, inputs = "scene.toml", object(), object(), pathlib.Path(directory) / "inputs"
             with unittest.mock.patch.object(stage, "fit", return_value=target) as fit:
                 result = stage.fit_point(
-                    {"budget": 42, "cost_weight": 0.5}, point_dir, scene_path, scene, job, inputs)
-            fit.assert_called_once_with(scene_path, scene, job, point_dir, budget=42,
+                    {"cost_weight": 0.5}, point_dir, scene_path, scene, job, inputs)
+            fit.assert_called_once_with(scene_path, scene, job, point_dir,
                                         cost_weight=0.5, smoke=False, target=target, inputs=inputs)
             self.assertEqual(result, {"mesh": str(target)})
 
@@ -248,7 +236,7 @@ class SweepTests(unittest.TestCase):
             point_dir = pathlib.Path(directory) / "point"
             with unittest.mock.patch.object(stage, "fit", side_effect=fail_fit):
                 with self.assertRaises(RuntimeError) as caught:
-                    stage.fit_point({"budget": 42}, point_dir, "scene", None, None, directory)
+                    stage.fit_point({}, point_dir, "scene", None, None, directory)
             log_path = point_dir / "fit.log"
             log = log_path.read_text()
             self.assertIn("Traceback (most recent call last):", log)

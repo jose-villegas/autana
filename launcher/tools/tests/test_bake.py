@@ -2305,7 +2305,7 @@ def current_lock(path):
 
 
 class StdlibKeysTests(unittest.TestCase):
-    def test_list_and_check_need_no_numpy_with_held_or_missing_poses(self):
+    def test_list_and_check_need_no_numpy_or_path_poses(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             blocker = root / "numpy"
@@ -2336,10 +2336,7 @@ class StdlibKeysTests(unittest.TestCase):
                             self.assertEqual(result.returncode, 0, output)
                         else:
                             self.assertIn(result.returncode, (0, 1), output)
-                            if lock == current:
-                                self.assertNotIn("  poses ", output)
-                            else:
-                                self.assertIn("  poses ", output)
+                            self.assertNotIn("  poses ", output)
 
     def test_list_lock_hit_imports_neither_poses_nor_track_host(self):
         script = (

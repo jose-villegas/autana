@@ -227,7 +227,6 @@ def sweep_main(argv):
     parser = argparse.ArgumentParser(description="Fit and score a recipe over cost weights at its variant triangle budget.")
     parser.add_argument("scene")
     parser.add_argument("--variant", required=True, help="the fitted scene object, or its variant when only one object fits it")
-    parser.add_argument("--budgets", type=lambda text: comma_numbers(text, int))
     parser.add_argument("--cost-weights", default="0", type=lambda text: comma_numbers(text, float))
     parser.add_argument("--board-ms", type=lambda text: comma_numbers(text, float), help="measurements in cost-weight order")
     parser.add_argument("--out", required=True)
@@ -240,8 +239,6 @@ def sweep_main(argv):
     except SettingsError as error:
         parser.error(str(error))
     variant = job.renderer.variant
-    if args.budgets is not None:
-        parser.error("--budgets is refused with geometry.probes; the variant's triangles is the budget")
     points = [{"budget": variant.triangles, "cost_weight": weight} for weight in args.cost_weights]
     if args.board_ms is not None and len(args.board_ms) != len(points):
         parser.error("--board-ms needs one value per cost weight")

@@ -197,7 +197,7 @@ class ImportWiringTests(unittest.TestCase):
                                      path=SimpleNamespace(animation=clip, clip="fly", node="camera"))
             scene_ = SimpleNamespace(camera=SimpleNamespace(component=camera))
             path = SimpleNamespace(every_ms=250, size=(184, 224))
-            width, height, lens, near, poses = mesh_import.camera_path_poses(scene_, path, either_way_up=False)
+            width, height, lens, near, poses = mesh_source.camera_path_poses(scene_, path, either_way_up=False)
         self.assertEqual((width, height, lens, near), (184, 224, 0.62, 6.0))
         self.assertEqual(len(poses), 4)
         for pose, x in zip(poses, (0.0, 0.5, 1.0, 1.5)):
