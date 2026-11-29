@@ -211,5 +211,6 @@ whose sha256 differs from the lock.
    them there. The release holds meshes and the `.glb`.
 5. **A camera path only scores.** No locked key reads a camera path, so the
    lock holds no pose rows. The held-out views a fit is scored on have their own
-   `held_out` key, the digest of the path's sampled rows and the reference
-   renderer's closure, kept only in the GPU runner's cache like a reference set.
+   `held_out` key: the digest of the path's sampled rows, the reference inputs a
+   traced pose reads (all but the probes) and the reference renderer's closure.
+   It is kept only in the GPU runner's cache, like a reference set.
