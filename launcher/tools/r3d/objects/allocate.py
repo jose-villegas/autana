@@ -15,7 +15,7 @@ from r3d import log
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import load_library
-from r3d.objects.detail import level
+from r3d.objects.detail import SourceSurface, level
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
@@ -50,10 +50,14 @@ class Piece:
 
     def count(self, error):
         if self.measure is None:
-            local = self.positions - self.positions[0]
-            count = len(level(local, self.triangles, error))
+            source = self._surface
+            count = len(level(source.positions, self.triangles, error, source=source))
             return max(count, self.minimum)
         return len(self.measure(error)[1]) - self.fixed
+
+    @cached_property
+    def _surface(self):
+        return SourceSurface(self.positions - self.positions[0], self.triangles)
 
     @cached_property
     def minimum(self):

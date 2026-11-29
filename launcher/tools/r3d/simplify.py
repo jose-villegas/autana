@@ -165,6 +165,10 @@ class _Collapse:
     owners: np.ndarray | None
 
     @cached_property
+    def surface(self):
+        return detail.SourceSurface(self.points, self.triangles)
+
+    @cached_property
     def face_labels(self):
         if self.owners is None or np.all(self.owners == self.owners[0]):
             return self.labels, None
@@ -236,7 +240,7 @@ class _Collapse:
 
         if error >= UNLIMITED_ERROR or accepts is not None:
             return collapse(error)
-        return detail.measured(points, triangles, error, collapse, whole)[0]
+        return self.surface.measured(error, collapse, whole)[0]
 
 
 def _prepare_pass(pos, rgb, tris, labels, deviation, options, target, owners=None):
@@ -390,7 +394,7 @@ class _Pass:
 
 
 def _seal_passes(probes, passes):
-    from .leaks import ROUNDS, pins
+    from .leaks import ROUNDS, changed_bounds, pins
 
     if not passes:
         return
@@ -401,9 +405,10 @@ def _seal_passes(probes, passes):
         used = np.unique(probes.tris[run.rows])
         free.append(used[~run.locks[used]])
     active = set(range(len(passes)))
+    sky, changed = [], []
     for round_index in range(ROUNDS + 1):
         p, _, t, _ = _join_passes([mesh for run in passes for mesh in run.meshes])
-        holes = probes.holes(p, t)
+        holes = probes.holes(p, t, previous=sky, changed=changed)
         counts = np.zeros(len(passes), dtype=int)
         for seen in holes:
             counts[np.unique(row_pass[seen])] += 1
@@ -415,14 +420,21 @@ def _seal_passes(probes, passes):
             vertex_pass[np.setdiff1d(free[i], passes[i].pins)] = i
         pinned = pins(probes.positions, probes.tris, holes, p, t, vertex_pass >= 0, (row_pass, vertex_pass))
         by_pass = grouped_indices(vertex_pass[pinned])
-        changed = False
+        previous = {}
         for i, indices in by_pass.items():
+            meshes = passes[i].meshes
             if passes[i].relock(pinned[indices]):
-                changed = True
+                previous[i] = meshes
             else:
                 active.remove(i)
-        if not changed:
+        if not previous:
             break
+        changed = []
+        for i, meshes in previous.items():
+            for before, after in zip(meshes, passes[i].meshes, strict=True):
+                bounds = changed_bounds(before, after)
+                if bounds is not None:
+                    changed.append(bounds)
 
     for run, holes_left in zip(passes, counts):
         run.row.update(leak_rounds=run.rounds, leak_locks=len(run.pins), leak_holes=int(holes_left))

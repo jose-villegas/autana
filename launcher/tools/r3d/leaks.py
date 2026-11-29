@@ -16,7 +16,7 @@ from scipy import ndimage
 
 from r3d.views import probes
 from r3d.geometry import face_normals, nearest_triangles, triangle_search
-from r3d.poses import camera_rays
+from r3d.poses import camera_basis, camera_rays, focal_px
 from r3d.ray_query import LAUNCH, RayQuery
 
 # The seed of the probes' jitter.
@@ -25,6 +25,52 @@ PROBE_SEED = 1
 CONNECTED = np.ones((3, 3), dtype=int)
 # Most rounds of re-locking the assembled scene per allocation trial.
 ROUNDS = 24
+# Pad projected bounds for the float32 ray origin, direction and intersection.
+RAY_ROUNDING = 32 * np.finfo(np.float32).eps
+BOX_CORNERS = np.indices((2, 2, 2)).reshape(3, -1).T
+
+
+def changed_bounds(before, after):
+    """Conservative bounds on the float32 faces whose coverage can change between two meshes."""
+    old, new = (np.ascontiguousarray(points[faces], dtype=np.float32)
+                for points, _, faces, _ in (before, after))
+    if np.array_equal(old, new):
+        return None
+    face = np.dtype((np.void, old.dtype.itemsize * np.prod(old.shape[1:])))
+    different = np.setxor1d(old.ravel().view(face), new.ravel().view(face))
+    if not len(different):
+        return None
+    corners = different.view(np.float32).reshape(-1, 3)
+    return np.stack([corners.min(axis=0), corners.max(axis=0)])
+
+
+def _changed_pixels(view, bounds):
+    """Pixels whose rays can reach a changed mesh's old or new bounds. None means the whole view."""
+    width, height, lens, pose = view
+    eye = np.asarray(pose[:3], dtype=np.float32).astype(float)
+    right, up, forward = camera_basis(pose[3:6])
+    focal = focal_px(width, height, lens)
+    size = np.array([width, height])
+    affected = np.zeros((height, width), dtype=bool)
+    for box in bounds:
+        pad = RAY_ROUNDING * max(np.abs(box).max(), np.abs(eye).max())
+        corners = box[BOX_CORNERS, np.arange(3)] + (2 * BOX_CORNERS - 1) * pad - eye
+        depth = corners @ forward
+        if depth.max() < 0:
+            continue
+        xy = corners @ np.stack([right, -up], axis=1)
+        extent = depth[:, None] * (size / 2 / focal)
+        if np.any(np.all(xy > extent, axis=0) | np.all(-xy > extent, axis=0)):
+            continue
+        if depth.min() <= 0:
+            return None
+        screen = xy * (focal / depth[:, None]) + size / 2
+        lo = np.clip(np.floor(screen.min(axis=0)), 0, size).astype(int)
+        hi = np.clip(np.ceil(screen.max(axis=0)), 0, size).astype(int)
+        if np.all(lo == 0) and np.all(hi == size):
+            return None
+        affected[lo[1]:hi[1], lo[0]:hi[0]] = True
+    return np.flatnonzero(affected)
 
 
 class LeakProbes:
@@ -42,39 +88,69 @@ class LeakProbes:
         if path is not None:
             width, height, lens, poses = path
             self.views += [(width, height, lens, pose) for pose in poses]
-        self.source_sky = [~self.query.first_hits(origins, directions)[0] for _, origins, directions in self._batches()]
+        self.source_sky = [~self.query.first_hits(origins, directions)[0]
+                           for _, _, origins, directions in self._batches()]
 
-    def _batches(self):
-        """(views, origins, directions) for runs of views of at most LAUNCH rays, a view's rays in rows."""
+    def _batches(self, changed=None):
+        """Views, pixel selections and rays in launches bounded by the full view sizes."""
         start = 0
         while start < len(self.views):
             end, rays = start, 0
             while end < len(self.views) and (end == start or rays + self.views[end][0] * self.views[end][1] <= LAUNCH):
                 rays += self.views[end][0] * self.views[end][1]
                 end += 1
-            traced = [camera_rays(width, height, lens, pose[:3], pose[3:6], 1) for width, height, lens, pose in self.views[start:end]]
-            yield self.views[start:end], np.concatenate([o for o, _ in traced]), np.concatenate([d for _, d in traced])
+            views = self.views[start:end]
+            pixels = [None if changed is None else _changed_pixels(view, changed) for view in views]
+            traced = [camera_rays(width, height, lens, pose[:3], pose[3:6], 1, pixels=selected)
+                      for (width, height, lens, pose), selected in zip(views, pixels)]
+            yield views, pixels, np.concatenate([o for o, _ in traced]), np.concatenate([d for _, d in traced])
             start = end
 
-    def holes(self, positions, tris):
-        """Per hole a mesh shows, the source triangles seen through it."""
+    def holes(self, positions, tris, *, previous=None, changed=()):
+        """Source triangles visible through each hole. Reuse the previous sky outside changed bounds."""
         result = RayQuery(positions, tris)
         holes = []
-        for (views, origins, directions), source_sky in zip(self._batches(), self.source_sky):
-            sky = ~result.blocked(origins, directions)
-            if not np.any(sky & ~source_sky):
-                continue
-            at = 0
-            for width, height, _, _ in views:
+        incremental = bool(previous)
+        batches = self._batches(changed if incremental else None)
+        for batch, ((views, pixels, origins, directions), source_sky) in enumerate(zip(batches, self.source_sky)):
+            traced = ~result.blocked(origins, directions) if len(origins) else np.empty(0, dtype=bool)
+            if incremental:
+                sky, records = previous[batch]
+            else:
+                sky = traced
+                records = [()] * len(views)
+                if previous is not None:
+                    previous.append((sky, records))
+                if not np.any(sky & ~source_sky):
+                    continue
+            at = start = 0
+            for i, ((width, height, lens, pose), selected) in enumerate(zip(views, pixels)):
                 rows = slice(at, at + width * height)
                 at += width * height
-                if not np.any(sky[rows] & ~source_sky[rows]):
-                    continue
-                masks = view_holes(sky[rows].reshape(height, width), source_sky[rows].reshape(height, width))
-                if masks:
-                    _, _, seen = self.query.first_hits(origins[rows], directions[rows])
-                    holes.extend(np.unique(seen[mask.reshape(-1)]) for mask in masks)
+                view_sky, source = sky[rows], source_sky[rows]
+                if incremental:
+                    count = len(view_sky) if selected is None else len(selected)
+                    update = traced[start:start + count]
+                    start += count
+                    selection = slice(None) if selected is None else selected
+                    if np.array_equal(view_sky[selection], update):
+                        holes.extend(records[i])
+                        continue
+                    view_sky[selection] = update
+                records[i] = self._view_holes(view_sky, source, width, height, lens, pose)
+                holes.extend(records[i])
         return holes
+
+    def _view_holes(self, sky, source, width, height, lens, pose):
+        if not np.any(sky & ~source):
+            return ()
+        masks = view_holes(sky.reshape(height, width), source.reshape(height, width))
+        if not masks:
+            return ()
+        union = np.logical_or.reduce(masks).ravel()
+        rays = camera_rays(width, height, lens, pose[:3], pose[3:6], 1, pixels=np.flatnonzero(union))
+        _, _, seen = self.query.first_hits(*rays)
+        return [np.unique(seen[mask.ravel()[union]]) for mask in masks]
 
 
 def view_holes(sky, source_sky):

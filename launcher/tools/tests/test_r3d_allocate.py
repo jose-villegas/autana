@@ -2,6 +2,7 @@
 
 import pathlib
 import sys
+from functools import partial
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -32,6 +33,30 @@ FRACTIONAL_PLACEMENT = 128.00025
 
 
 class CurveTests(unittest.TestCase):
+    def test_shared_error_matches_uncached_counts_with_one_search_per_piece(self):
+        p, t = sphere(rings=SPHERE_RINGS)
+        prototype = owner.Piece("prototype", p, t, 2)
+        _, collapse = simplify._prepare_pass(p * SMALL_SCALE, np.full_like(p, 128.), t, np.zeros(len(t), dtype=int),
+                                            1., simplify.REST_OPTIONS, None)
+        rest = owner.Piece("rest", collapse.points, collapse.triangles, 1, partial(collapse.run, held=None))
+        sources = [p[t] - p[0], collapse.points[collapse.triangles]]
+        builds = [0, 0]
+        search = detail.triangle_search
+
+        def record(corners):
+            for index, source in enumerate(sources):
+                if np.array_equal(corners, source):
+                    builds[index] += 1
+            return search(corners)
+
+        pieces = (prototype, rest)
+        with patch.object(detail, "triangle_search", side_effect=record):
+            owner._measure(pieces, [owner.cap(piece, owner.MAX_FLOOR_SHARE) for piece in pieces])
+            budget = owner.allocate(pieces, 180, 110, costs={})
+        self.assertEqual(budget, owner.SharedError(0.6928203230275509, {"prototype": 14, "rest": 94},
+                                                  owner.MAX_FLOOR_SHARE))
+        self.assertEqual(builds, [1, 1])
+
     def test_allocation_matches_eager_curves(self):
         meshes = [sphere(rings=rings) for rings in range(SPHERE_RINGS - 2, SPHERE_RINGS + 1)]
         lazy = [owner.Piece(str(i), p * (i + 1), t, i + 1) for i, (p, t) in enumerate(meshes)]
@@ -168,7 +193,7 @@ class SharedErrorTests(unittest.TestCase):
         large.__dict__["_measured_curve"] = ([0, threshold / 2, threshold * 2, .05 * large.diagonal], [112, 100, 60, 40])
         other.__dict__["_measured_curve"] = ([0], [1])
 
-        def measure(positions, triangles, error):
+        def measure(positions, triangles, error, *, source=None):
             self.assertEqual(len(triangles), len(self.tris))
             return triangles[:80 if error >= np.nextafter(threshold, 0) else 100]
 

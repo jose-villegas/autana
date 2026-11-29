@@ -234,6 +234,64 @@ class LeakProbeTests(unittest.TestCase):
         simplify_module._seal_passes(probes, passes)
         return selected.result[2], selected.row
 
+    def test_changed_passes_reprobe_fewer_rays_with_full_round_results(self):
+        pos, tris = self.pos, self.tris
+        rgb = np.full_like(pos, 128.)
+        labels = np.zeros(len(tris), dtype=int)
+        wall = len(tris) // 2
+        inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
+        missing = np.array([inside, inside + ARC_SEGMENTS // 8])
+        width, height, lens = PATH_VIEW
+        offset = np.array([PATH_EYE[0], 0., 0.])
+        eyes = pos[tris[missing]].mean(axis=1) + offset
+        path = (width, height, lens, [*[np.r_[eye, -offset] for eye in eyes], np.r_[eyes[0], offset]])
+        with mock.patch.object(leaks.probes, "region_poses", return_value=([], None)):
+            probes = leaks.LeakProbes(pos, tris, *CAMERA, path=path)
+
+        def seal(full):
+            def run_wall(pins):
+                faces = np.delete(tris[:wall], missing[len(pins):len(pins) + 1], axis=0)
+                mesh = pos, rgb, faces, labels[:len(faces)]
+                return mesh, dict(output_triangles=len(faces)), [mesh]
+
+            locks = np.zeros(len(pos), dtype=bool)
+            passes = [simplify_module._Pass(np.arange(wall), locks, run_wall, wall)]
+            for rows in np.array_split(np.arange(wall, len(tris)), 2):
+                mesh = pos, rgb, tris[rows], labels[rows]
+                result = mesh, dict(output_triangles=len(rows)), [mesh]
+                passes.append(simplify_module._Pass(rows, ~locks, lambda _, result=result: result, len(rows)))
+
+            hole_rounds, traced = [], []
+            holes = probes.holes
+            blocked = leaks.RayQuery.blocked
+
+            def record_blocked(query, origins, directions):
+                traced[-1] += len(origins)
+                return blocked(query, origins, directions)
+
+            def record_holes(positions, faces, **kwargs):
+                traced.append(0)
+                found = holes(positions, faces, **({} if full else kwargs))
+                hole_rounds.append([seen.tolist() for seen in found])
+                return found
+
+            with (mock.patch.object(probes, "holes", side_effect=record_holes),
+                  mock.patch.object(leaks.RayQuery, "blocked", autospec=True, side_effect=record_blocked)):
+                simplify_module._seal_passes(probes, passes)
+            return passes, hole_rounds, traced
+
+        full, full_holes, full_rays = seal(True)
+        targeted, holes, rays = seal(False)
+        self.assertEqual(full[0].rounds, 2, full_holes)
+        self.assertEqual(holes, full_holes)
+        for actual, expected in zip(targeted, full):
+            self.assertEqual(actual.row, expected.row)
+            np.testing.assert_array_equal(actual.pins, expected.pins)
+            for array, reference in zip(actual.result, expected.result):
+                np.testing.assert_array_equal(array, reference)
+        self.assertEqual(rays[0], full_rays[0])
+        self.assertTrue(all(used < total for used, total in zip(rays[1:], full_rays[1:])))
+
     def test_locks_stop_at_the_budget_and_the_holes_left_are_recorded(self):
         sheet = np.arange(len(self.tris) // 2, len(self.tris))
         t, record = self.one_pass(SHEET_ALONE_BUDGET, sheet)
