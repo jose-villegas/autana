@@ -1,11 +1,11 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
-import os
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cache, cached_property
 from time import perf_counter
 from typing import Callable
 
@@ -34,6 +34,7 @@ GRID_COARSE_STEPS = math.floor(2 * math.log2(MAX_FLOOR_SHARE / FLOOR_SHARE))
 FLOOR_SHARES = tuple(FLOOR_SHARE * 2 ** (k / 2) for k in range(GRID_COARSE_STEPS + 1))
 REFINE_SLACK = 0.01
 REFINE_STEPS = 8
+_worker_pieces = ()
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,13 @@ class Piece:
 
     @cached_property
     def _measured_curve(self):
-        return _curve(self)
+        """The error grid and the running minima for its measured prefix."""
+        diagonal = self.diagonal
+        errors = [0.0]
+        if diagonal > 0:
+            errors.extend(diagonal * FLOOR_SHARE * GRID_STEP ** k for k in range(-GRID_FINE_STEPS, 0))
+            errors.extend(diagonal * share for share in FLOOR_SHARES)
+        return errors, []
 
 
 @dataclass(frozen=True)
@@ -78,27 +85,31 @@ class SharedError:
     floor_share: float = FLOOR_SHARE
 
 
-def _curve(piece):
-    diagonal = piece.diagonal
-    errors = [0.0]
-    if diagonal > 0:
-        errors.extend(diagonal * FLOOR_SHARE * GRID_STEP ** k for k in range(-GRID_FINE_STEPS, 0))
-        errors.extend(diagonal * share for share in FLOOR_SHARES)
-    counts = [piece.count(error) for error in errors]
-    return errors, np.minimum.accumulate(counts).tolist()
+def _init_worker(pieces):
+    global _worker_pieces
+    _worker_pieces = pieces
 
 
-def _measure(pieces):
-    pending = sorted((piece for piece in pieces if "_measured_curve" not in vars(piece)),
-                     key=lambda piece: -len(piece.triangles))
-    if len(pending) == 1:
-        pending[0]._measured_curve
-    elif pending:
-        load_library()
-        with ProcessPoolExecutor(max_workers=min(len(pending), os.cpu_count() or 1)) as pool:
-            curves = pool.map(_curve, pending)
-            for piece, curve in zip(pending, curves):
-                vars(piece)["_measured_curve"] = curve
+def _count_point(task):
+    index, error = task
+    return _worker_pieces[index].count(error)
+
+
+def _measure(pieces, limits, pool=None):
+    tasks = []
+    for index, (piece, limit) in enumerate(zip(pieces, limits)):
+        errors, counts = piece._measured_curve
+        end = bisect_right(errors, limit) or len(errors)
+        tasks.extend((index, error) for error in errors[len(counts):end])
+    if pool is not None and len(tasks) > 1:
+        # Stable order keeps each piece's results in ascending error order.
+        tasks.sort(key=lambda task: -len(pieces[task[0]].triangles))
+        measured = pool().map(_count_point, tasks)
+    else:
+        measured = (pieces[index].count(error) for index, error in tasks)
+    for (index, _), count in zip(tasks, measured):
+        counts = pieces[index]._measured_curve[1]
+        counts.append(min(count, counts[-1]) if counts else count)
 
 
 def cap(piece, share) -> float:
@@ -112,12 +123,15 @@ def piece_error(piece, error, share=FLOOR_SHARE) -> float:
 
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
     """Count a piece at its capped error, excluding faces charged separately."""
+    error = piece_error(piece, error, share)
+    _measure((piece,), (error,))
     errors, counts = piece._measured_curve
-    return counts[bisect_right(errors, piece_error(piece, error, share)) - 1]
+    return counts[bisect_right(errors, error) - 1]
 
 
 def sample_error(piece, error) -> float:
     """Finest measured error that reaches the count available at an already capped error."""
+    _measure((piece,), (error,))
     errors, counts = piece._measured_curve
     count = counts[bisect_right(errors, error) - 1]
     return errors[counts.index(count)]
@@ -180,21 +194,28 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
     if fits(full):
         return full[0]
 
-    _measure(pieces)
     floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed)
     floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed)
-    for share in FLOOR_SHARES:
-        high = max((cap(piece, share) for piece in pieces), default=0.0)
-        floors = trial(high, share)
-        if within(floors[1] - fixed, floors[2] - fixed, floor_drawn, floor_stored):
-            break
-    else:
-        if not estimated:
-            raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
-                                f"including {fixed} fixed triangles at share {share:g}, over the reserve of "
-                                f"{FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} and ceiling {stored} "
-                                f"(drawn reserve {floor_drawn}, stored reserve {floor_stored})")
-        return floors[0]
+    with ExitStack() as stack:
+        @cache
+        def pool():
+            load_library()
+            return stack.enter_context(ProcessPoolExecutor(initializer=_init_worker, initargs=(pieces,)))
+
+        for share in FLOOR_SHARES:
+            caps = [cap(piece, share) for piece in pieces]
+            high = max(caps, default=0.0)
+            _measure(pieces, caps, pool)
+            floors = trial(high, share)
+            if within(floors[1] - fixed, floors[2] - fixed, floor_drawn, floor_stored):
+                break
+        else:
+            if not estimated:
+                raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
+                                    f"including {fixed} fixed triangles at share {share:g}, over the reserve of "
+                                    f"{FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} and ceiling "
+                                    f"{stored} (drawn reserve {floor_drawn}, stored reserve {floor_stored})")
+            return floors[0]
 
     minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
 

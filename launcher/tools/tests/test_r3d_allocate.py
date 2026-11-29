@@ -31,6 +31,76 @@ SPLIT_POLE_GAP = 0.00035
 FRACTIONAL_PLACEMENT = 128.00025
 
 
+class CurveTests(unittest.TestCase):
+    def test_allocation_matches_eager_curves(self):
+        meshes = [sphere(rings=rings) for rings in range(SPHERE_RINGS - 2, SPHERE_RINGS + 1)]
+        lazy = [owner.Piece(str(i), p * (i + 1), t, i + 1) for i, (p, t) in enumerate(meshes)]
+        eager = [owner.Piece(piece.name, piece.positions, piece.triangles, piece.copies) for piece in lazy]
+        for piece in eager:
+            floor = owner.cap(piece, owner.FLOOR_SHARE)
+            fine = [floor * owner.GRID_STEP ** k for k in range(-owner.GRID_FINE_STEPS, 0)]
+            errors = [0.0, *fine, *(owner.cap(piece, share) for share in owner.FLOOR_SHARES)]
+            piece.__dict__["_measured_curve"] = (errors, np.minimum.accumulate(
+                [piece.count(error) for error in errors]).tolist())
+        for drawn, stored in ((420, 200), (300, 160), (220, 110)):
+            with self.subTest(drawn=drawn, stored=stored):
+                self.assertEqual(owner.allocate(lazy, drawn, stored, costs={}),
+                                 owner.allocate(eager, drawn, stored, costs={}))
+
+    def test_pool_maps_individual_points_largest_piece_first(self):
+        positions, faces = sphere(rings=SPHERE_RINGS)
+        small = owner.Piece("small", positions, faces[:1], 1)
+        large = owner.Piece("large", positions, faces, 1)
+        batches = []
+        measured = []
+        pool = Mock()
+
+        def measure(piece, error):
+            measured.append((piece.name, error))
+            return 1
+
+        def run_tasks(function, tasks):
+            batches.append(list(tasks))
+            return list(map(function, batches[-1]))
+
+        def executor(**kwargs):
+            if "initializer" in kwargs:
+                kwargs["initializer"](*kwargs["initargs"])
+            return pool
+
+        pool.__enter__ = Mock(return_value=pool)
+        pool.__exit__ = Mock(return_value=False)
+        pool.map.side_effect = run_tasks
+        with patch.object(owner, "_worker_pieces", (), create=True), \
+                patch.object(owner, "ProcessPoolExecutor", side_effect=executor), \
+                patch.object(owner.Piece, "count", autospec=True, side_effect=measure):
+            owner.allocate([small, large], len(faces), None)
+        self.assertGreater(len(batches[0]), 2)
+        prefix = owner.GRID_FINE_STEPS + 2
+        self.assertEqual([len(batch) for batch in batches], [2 * prefix])
+        self.assertEqual([name for name, _ in measured[:2 * prefix]], ["large"] * prefix + ["small"] * prefix)
+
+    def test_later_queries_measure_only_missing_prefix_points(self):
+        positions, faces = sphere(rings=SPHERE_RINGS)
+        piece = owner.Piece("sample", positions, faces, 1)
+        finer = owner.cap(piece, owner.FLOOR_SHARE) / owner.GRID_STEP
+        floor = owner.cap(piece, owner.FLOOR_SHARE)
+
+        def count(piece, error):
+            return len(faces) if error == 0 else (1 if error <= finer else 2)
+
+        with patch.object(owner.Piece, "count", autospec=True, side_effect=count) as measure:
+            self.assertEqual(owner.piece_count(piece, 0), len(faces))
+            self.assertEqual([call.args[1] for call in measure.call_args_list], [0.0])
+            self.assertEqual(owner.piece_count(piece, floor), 1)
+            errors = [call.args[1] for call in measure.call_args_list]
+            self.assertEqual(len(errors), owner.GRID_FINE_STEPS + 2)
+            self.assertEqual(errors[-1], floor)
+            self.assertEqual(owner.sample_error(piece, floor), errors[1])
+            self.assertEqual(owner.piece_count(piece, floor), 1)
+            self.assertEqual(measure.call_count, len(errors))
+
+
 class SharedErrorTests(unittest.TestCase):
     def setUp(self):
         self.positions, self.tris = sphere(rings=SPHERE_RINGS)
