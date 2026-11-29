@@ -1942,9 +1942,9 @@ typedef struct {
     r3d_pipeline_vertex_t cs[DRAWN_VERTICES];
     r3d_pipeline_rows_t rows[DRAWN_CLUSTERS];
     r3d_lod_morph_t morph;
-    r3d_span_target_t target;
     gfx_color_t color[2][W * H]; /* the whole list through the blend's copies, then split */
     uint16_t depth[2][W * H];
+    r3d_span_target_t target;
 } drawn_blend_t;
 
 static drawn_blend_t* drawn;

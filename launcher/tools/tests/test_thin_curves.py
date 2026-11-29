@@ -17,12 +17,18 @@ from r3d.curves.thin_parts import (THIN_LENGTH_PER_SIDE, THIN_SLENDERNESS_MIN, W
 from r3d.curves.curve_fit import CURVE_LIGHT_RING, CURVE_LIGHT_SPAN, TUBE_SIDES, Curve, fit_curve, light_curve
 from r3d.lcol_asset import sibling_name
 from r3d.curves.curve_asset import I16_MAX, read_curves, write_curves
-from r3d.import_settings import SettingsError, load_geometry
+from r3d.import_settings import SettingsError, albedo_jobs, load_geometry, load_import_settings
 from r3d.light import LIGHT_GAMMA
+from r3d.mesh_source import load_source
+from r3d.obj import write_obj
 from tests import soup
+from tests.r3d_env import needs_llvm
 
 SIDE = 53.5
 SCALE = 64
+SOURCE_NAME = 'mesh.obj'
+SURFACE = 'surface'
+OBJECT = 'object'
 
 
 def cylinder():
@@ -53,9 +59,10 @@ def grey_cylinder():
     """The cylinder's thin part, its fitted curve and a grey source to light it from."""
     p, t = cylinder()
     part = find_thin_parts(p, t, SIDE)[0]
-    source = SimpleNamespace(p=p, tri_v=t, tri_t=t, tri_m=np.zeros(len(t), dtype=int),
-                             uv=np.zeros((len(p), 2)), materials={'surface': {'Kd': (0.25, 0.25, 0.25)}},
-                             names=['surface'], textures=[None], colors=None)
+    with tempfile.TemporaryDirectory() as folder:
+        settings = curve_import_settings(folder)
+        write_source(folder, p, [(OBJECT, SURFACE, t)], diffuse=0.25)
+        source = load_source(settings)
     return part, fit_curve(p, t, part), source
 
 
@@ -90,21 +97,32 @@ def lcrv(ranges=((0, 2), (2, 2)), knots=TICK_KNOTS, version=VERSION, reserved=0,
             + b"".join(KNOT.pack(*knot) for knot in knots) + extra)
 
 
-def bake_curves(folder, source, geometry=''):
-    """Bakes `source` with curves on and an eight-triangle start, the simplifier passing triangles through: its job
-    and its geometry. `geometry` adds lines to the import's [geometry] table."""
-    from r3d import mesh_import
-    from r3d.import_settings import albedo_jobs, load_import_settings
+def write_source(folder, points, groups, diffuse=1.0):
+    """Write the test geometry as an untextured OBJ with one diffuse value."""
+    path = pathlib.Path(folder) / SOURCE_NAME
+    mtl = path.with_suffix('.mtl')
+    mtl.write_text(''.join(f'newmtl {material}\nKd {diffuse} {diffuse} {diffuse}\n'
+                           for material in dict.fromkeys(material for _, material, _ in groups)))
+    write_obj(path, mtl.name, points, groups)
 
+
+def curve_import_settings(folder, geometry=''):
+    """Load the curve fixture's import with an eight-triangle start."""
     path = pathlib.Path(folder) / 'mesh.import.toml'
-    path.write_text('[source]\npath = "mesh.obj"\ncredit = "test"\n[output]\n'
+    path.write_text(f'[source]\npath = "{SOURCE_NAME}"\ncredit = "test"\n[output]\n'
                     f'[geometry]\ncurves = true\n{geometry}'
                     'simplify = { dense_edge = 1000, props = [], props_share = 0.3, '
                     'seal_seams = true, colour_deviation = 1.0 }\n'
                     '[[variants]]\nname = "mesh"\ntriangles = 8\n')
-    job, = albedo_jobs(load_import_settings(path))
-    with mock.patch.object(mesh_import, 'load_source', return_value=source), \
-            mock.patch.object(mesh_import, 'simplify', side_effect=lambda p, c, t, m, *a, **k: (p, c, t, m)):
+    return load_import_settings(path)
+
+
+def bake_curves(folder, geometry=''):
+    """Bake the fixture with the simplifier passing triangles through."""
+    from r3d import mesh_import
+
+    job, = albedo_jobs(curve_import_settings(folder, geometry))
+    with mock.patch.object(mesh_import, 'simplify', side_effect=lambda p, c, t, m, *a, **k: (p, c, t, m)):
         return job, mesh_import.bake_geometry(job, None)
 
 
@@ -241,6 +259,7 @@ class ThinCurvesTests(unittest.TestCase):
         np.testing.assert_allclose(curve.radius, result.radius, atol=1/SCALE)
         np.testing.assert_allclose(curve.color, result.color)
 
+    @needs_llvm
     def test_ring_lighting(self):
         part, curve, source = grey_cylinder()
         from r3d.import_settings import LIGHT_MODE_BAKED
@@ -308,13 +327,10 @@ class ThinCurvesTests(unittest.TestCase):
         p, t = thin.vertices, thin.faces
         rest, rest_t = body.vertices, body.faces
         rest += [125, 0, 0]
-        source = SimpleNamespace(p=np.concatenate([p, rest]), tri_v=np.concatenate([t, rest_t + len(p)]),
-                                 tri_m=np.zeros(len(t) + len(rest_t), dtype=int), names=['surface'],
-                                 tri_o=np.zeros(len(t) + len(rest_t), dtype=int), object_names=['object'],
-                                 materials={'surface': {'Kd': (1, 1, 1)}}, textures=[None], colors=None,
-                                 uv=np.zeros((len(p) + len(rest), 2)), tri_t=np.concatenate([t, rest_t + len(p)]))
         with tempfile.TemporaryDirectory() as folder:
-            job, geometry = bake_curves(folder, source)
+            write_source(folder, np.concatenate([p, rest]),
+                         [(OBJECT, SURFACE, np.concatenate([t, rest_t + len(p)]))])
+            job, geometry = bake_curves(folder)
             self.assertEqual(job.asset_path.suffix, mesh_bundle.SUFFIX)
             self.assertEqual(len(geometry.curves), 1)
             self.assertEqual(len(geometry.tris), len(rest_t))
@@ -327,36 +343,29 @@ class ThinCurvesTests(unittest.TestCase):
             frozen = placed_copies(pathlib.Path(folder) / 'mesh.bundle', False)
             self.assertGreater(len(frozen.tris), 0)
             self.assertLess(frozen.points[:, 0].max(), 100)
-            source.p, source.tri_v, source.tri_t = p, t, t
-            source.tri_m = source.tri_o = np.zeros(len(t), dtype=int)
-            source.uv = np.zeros((len(p), 2))
-            with mock.patch.object(mesh_import, 'load_source', return_value=source), \
-                    self.assertRaisesRegex(ValueError, 'every shown triangle is thin'):
+            write_source(folder, p, [(OBJECT, SURFACE, t)])
+            with self.assertRaisesRegex(ValueError, 'every shown triangle is thin'):
                 mesh_import.bake_geometry(job, None)
 
     def test_a_thinned_material_is_never_searched_for_curves(self):
-        from r3d import mesh_import
         from r3d.import_settings import thinned_triangles
         from r3d.curves.thin_parts import thin_triangles
 
         wire, body = soup.box((4.5, 4.5, 310)), soup.box((50, 50, 50))
         p, t = wire.vertices, wire.faces
         rest, rest_t = body.vertices + [125, 0, 0], body.faces
-        names = ['wire', 'surface']
-        tri_m = np.concatenate([np.zeros(len(t), dtype=int), np.ones(len(rest_t), dtype=int)])
-        triangles = np.concatenate([t, rest_t + len(p)])
-        source = SimpleNamespace(p=np.concatenate([p, rest]), tri_v=triangles, tri_t=triangles, tri_m=tri_m,
-                                 names=names, tri_o=np.zeros(len(tri_m), dtype=int), object_names=['object'],
-                                 materials={name: {'Kd': (1, 1, 1)} for name in names}, textures=[None] * len(names), colors=None,
-                                 uv=np.zeros((len(p) + len(rest), 2)))
-        for keep, triangles_out in ((0, len(rest_t)), (1, len(tri_m))):
+        wire_name = 'wire'
+        groups = [(OBJECT, wire_name, t), (OBJECT, SURFACE, rest_t + len(p))]
+        for keep, triangles_out in ((0, len(rest_t)), (1, len(t) + len(rest_t))):
             with self.subTest(keep=keep), tempfile.TemporaryDirectory() as folder:
-                job, geometry = bake_curves(folder, source, f'thin = {{ material = "wire", keep = {keep} }}\n')
+                write_source(folder, np.concatenate([p, rest]), groups)
+                job, geometry = bake_curves(folder, f'thin = {{ material = "{wire_name}", keep = {keep} }}\n')
                 self.assertEqual(len(geometry.curves), 0)
                 self.assertEqual(len(geometry.tris), triangles_out)
-                owned = thinned_triangles(job.settings.thin, tri_m, names)
-                self.assertFalse(thin_triangles(source.p, triangles, job.renderer.variant.triangles, owned).any())
-                self.assertTrue(thin_triangles(source.p, triangles, job.renderer.variant.triangles).any())
+                source = load_source(job.settings)
+                owned = thinned_triangles(job.settings.thin, source.tri_m, source.names)
+                self.assertFalse(thin_triangles(source.p, source.tri_v, job.renderer.variant.triangles, owned).any())
+                self.assertTrue(thin_triangles(source.p, source.tri_v, job.renderer.variant.triangles).any())
 
     def test_a_radius_that_exceeds_its_box_once_rounded_is_refused(self):
         # Ties round to even: 1.5 rounds up to 2 and the knot's tick to its even neighbour, so the rounded tube ends
