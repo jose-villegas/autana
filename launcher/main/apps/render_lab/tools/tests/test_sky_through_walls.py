@@ -28,7 +28,7 @@ import host_render  # noqa: E402
 try:
     import numpy as np
     from PIL import Image
-    from r3d.import_settings import load_scene
+    from r3d.import_settings import lfs_pointer_oid, load_scene, source_files
     from r3d.ray_query import RayQuery
     from see_through import SceneSources
     from sky_through_walls import (MOST_HOLED_FRAMES, VIDEO_SCALE, SourceSky, clear_colour, measure_sky,
@@ -204,6 +204,10 @@ class SkyThroughWalls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.scene = load_scene(SCENE)
+        # The measure traces every source mesh the scene draws, baked or not.
+        unpulled = [path for job in cls.scene.renderers for path in source_files(job.settings) if lfs_pointer_oid(path)]
+        if unpulled:
+            raise unittest.SkipTest(f"{unpulled[0]} is a Git LFS pointer; run git lfs pull --exclude=\"\"")
         cls.out = pathlib.Path(tempfile.mkdtemp(prefix="sky_through_walls_"))
         cls.binary = host_render.build_render_lab_host(cls.out)
 
