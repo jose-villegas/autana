@@ -237,6 +237,7 @@ test_hidden_cluster_scan_cost(void) {
         const r3d_pipeline_rows_t rows = {.x1 = (int16_t)(box.w * R3D_SUBPIXEL),
                                           .y1 = (int16_t)(box.h * R3D_SUBPIXEL),
                                           .depth = R3D_DEPTH_NEAREST - 1};
+        /* Include the draw path's box and tally work with its IRAM scan. */
         const int64_t start = timing_now_us();
         for (int run = 0; run < HIDDEN_SCAN_RUNS; run++) {
             (void)r3d_pipeline_cluster_hidden(&rows, &cluster, 0, &target, work);

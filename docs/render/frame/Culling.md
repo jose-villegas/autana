@@ -138,7 +138,8 @@ All fills apply the same depth correction for steep slivers.
 The cost terms come from the generated [hidden_gate_cost.h](../../../launcher/main/render/hidden_gate_cost.h).
 The board times the scan and the draw behind a full-depth occluder.
 Box area estimates the pixels the draw would depth-test.
-The hidden test runs after the vertex transform.
+The hidden test runs after the vertex transform. The cluster and triangle tests share an IRAM scan.
+It counts the pixels it reads at the end of each call.
 
 ## Per triangle
 

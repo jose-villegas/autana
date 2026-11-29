@@ -63,7 +63,7 @@ typedef struct {
     int32_t dy[ATTRIBUTES];
     int x_origin;
     bool in_range;     /* every plane stays inside its range across the whole box, and depth under its cap */
-    int32_t depth_max; /* the largest depth a span can write, in 16.8 */
+    int32_t depth_max; /* nonzero only when capped below the normal 16.8 maximum */
 } gradients_t;
 
 static inline int32_t
@@ -111,7 +111,7 @@ depth_at(const gradients_t* g, recti_t box, const r3d_span_vertex_t* v) {
 static __attribute__((noinline)) void
 cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
                 int64_t high, gradients_t* g) {
-    const uint16_t limit = r3d_span_depth_cap((float)g->dx[0], (float)g->dy[0], a, b, c);
+    const uint16_t limit = r3d_span_depth_cap(a, b, c);
     if (limit < R3D_DEPTH_NEAREST) {
         const int32_t max = r3d_span_depth_cap_max(limit);
         if (high > max && (depth_at(g, box, a) > max || depth_at(g, box, b) > max || depth_at(g, box, c) > max)) {
@@ -438,7 +438,7 @@ shift_carry(const fill_t* f, uint32_t carry[ATTRIBUTES], int attributes, int col
  * v0-v1 above the split and v1-v2 below it. */
 static inline __attribute__((always_inline)) void
 walk(const r3d_span_target_t* target, const fill_t* f, const walk_t* w, bool writing) {
-    const bool capped = f->g->depth_max != R3D_SPAN_DEPTH_MAX;
+    const bool capped = f->g->depth_max != 0;
     r3d_span_walk_edge_t long_edge = r3d_span_walk_edge_at(w->v0, w->v2, w->y_first);
     uint32_t* carry = (uint32_t*)f->g->base;
     const int attributes = carried_attributes(f, writing);
@@ -715,35 +715,26 @@ r3d_span_plane_in_range(int32_t top, int32_t dx, int32_t dy, int32_t max, recti_
     return low >= 0 && high <= max;
 }
 
-/* Pass the box by address so inlining preserves the per-triangle Xtensa loop. */
-static inline __attribute__((always_inline)) bool
-scan_hidden(const r3d_span_target_t* target, int32_t bound, const recti_t* box, bool count, uint32_t* pixels_read) {
-    for (int y = box->y; y < recti_bottom(*box); y++) {
-        const uint16_t* depth = gfx_target_depth(&target->rows, y);
-        for (int x = box->x, end = recti_right(*box); x < end; x++) {
-            if (depth[x] < bound) {
-                if (count) {
-                    *pixels_read = (uint32_t)(((y - box->y) * box->w) + (x - box->x) + 1);
-                }
+RENDER_IRAM_ATTR bool
+r3d_span_hidden_counted(const r3d_span_target_t* target, int32_t bound, const recti_t* box, uint32_t* pixels_read) {
+    if (recti_is_empty(*box)) {
+        *pixels_read = 0;
+        return true;
+    }
+    const int width = box->w;
+    const int height = box->h;
+    for (int row = 0; row < height; row++) {
+        const uint16_t* first = gfx_target_depth(&target->rows, box->y + row) + box->x;
+        const uint16_t* end = first + width;
+        for (const uint16_t* pixel = first; pixel != end; pixel++) {
+            if (*pixel < bound) {
+                *pixels_read = (uint32_t)(((row * width) + (pixel - first)) + 1);
                 return false;
             }
         }
     }
-    if (count) {
-        *pixels_read = (uint32_t)recti_area(*box);
-    }
+    *pixels_read = (uint32_t)(width * height);
     return true;
-}
-
-RENDER_IRAM_ATTR bool
-r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box) {
-    return scan_hidden(target, bound, &box, false, NULL);
-}
-
-/* The board scan-cost fit measures this flash path to keep the counted loop out of IRAM. */
-bool
-r3d_span_hidden_counted(const r3d_span_target_t* target, int32_t bound, recti_t box, uint32_t* pixels_read) {
-    return scan_hidden(target, bound, &box, true, pixels_read);
 }
 
 static bool
@@ -820,8 +811,8 @@ set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3
     }
     if (f->shading != FILL_FLAT) {
         g->in_range = low >= 0 && high <= value_max[0];
-        set_up_planes(f, v, &p, box, y_anchor, g);
         cap_depth(v[0], v[1], v[2], box, high, g);
+        set_up_planes(f, v, &p, box, y_anchor, g);
     }
     return true;
 }
@@ -857,7 +848,7 @@ r3d_span_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t*
     /* Attributes anchor at the triangle's first row, or at screen row 0 for
      * one starting above the screen: never at a window's own edge. */
     const int y_anchor = mathi_clamp(e.centres.y, -1, gfx_target_end_row(&target->rows) + 1);
-    gradients_t g = {.depth_max = R3D_SPAN_DEPTH_MAX};
+    gradients_t g = {0};
     f.g = &g;
     if (!set_up_fill(target, (const r3d_span_vertex_t* const[R3D_SPAN_CORNERS]){a, b, c}, box, y_anchor, face, &f,
                      &g)) {
@@ -908,7 +899,7 @@ r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t
         return;
     }
     const int y_anchor = mathi_clamp(e.centres.y, -1, gfx_target_end_row(&target->rows) + 1);
-    gradients_t g = {.depth_max = R3D_SPAN_DEPTH_MAX};
+    gradients_t g = {0};
     r3d_span_frame_t p;
     f.g = &g;
     g.x_origin = box.x;

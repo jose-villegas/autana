@@ -5,7 +5,6 @@
 #define r3d_span_triangle_solid        constant_r3d_span_triangle_solid
 #define r3d_span_triangle_mean         constant_r3d_span_triangle_mean
 #define r3d_span_triangle_write        constant_r3d_span_triangle_write
-#define r3d_span_hidden                constant_r3d_span_hidden
 #define r3d_span_hidden_counted        constant_r3d_span_hidden_counted
 #define r3d_span_plane_bound           constant_r3d_span_plane_bound
 #define r3d_span_plane_in_range        constant_r3d_span_plane_in_range
@@ -512,20 +511,20 @@ test_hidden_gate_weighs_saving_against_the_box_scan(void) {
     const raster_split_hidden_rates_t profitable = {.net_ns_per_hidden_box_pixel = HIDDEN_SCAN_NS_PER_PIXEL,
                                                     .valid = true};
     const raster_split_hidden_rates_t unprofitable = {.net_ns_per_hidden_box_pixel = INFINITY, .valid = true};
-    TEST_ASSERT_TRUE(hidden_test_pays(NULL, large, 1, 1));
-    TEST_ASSERT_TRUE(hidden_test_pays(&cold, large, 1, 1));
-    TEST_ASSERT_TRUE(hidden_test_pays(&profitable, small, 1, 1));
-    TEST_ASSERT_FALSE(hidden_test_pays(&profitable, large, 1, 1));
+    TEST_ASSERT_TRUE(hidden_test_pays(NULL, (uint32_t)recti_area(large), 1, 1));
+    TEST_ASSERT_TRUE(hidden_test_pays(&cold, (uint32_t)recti_area(large), 1, 1));
+    TEST_ASSERT_TRUE(hidden_test_pays(&profitable, (uint32_t)recti_area(small), 1, 1));
+    TEST_ASSERT_FALSE(hidden_test_pays(&profitable, (uint32_t)recti_area(large), 1, 1));
     const unsigned triangles = 1;
     const float setup = HIDDEN_DRAW_NS_PER_CLUSTER + (triangles * HIDDEN_DRAW_NS_PER_TRIANGLE);
     const raster_split_hidden_rates_t equality = {
         .scan_ns_per_hidden_test = setup / 2, .net_ns_per_hidden_box_pixel = setup / 2, .valid = true};
     const recti_t pixel = {0, 0, 1, 1};
-    TEST_ASSERT_FALSE(hidden_test_pays(&equality, pixel, triangles, 1));
-    TEST_ASSERT_TRUE(hidden_test_pays(&equality, pixel, triangles + 1, 1));
+    TEST_ASSERT_FALSE(hidden_test_pays(&equality, (uint32_t)recti_area(pixel), triangles, 1));
+    TEST_ASSERT_TRUE(hidden_test_pays(&equality, (uint32_t)recti_area(pixel), triangles + 1, 1));
     for (unsigned i = 0; i < 2 * RASTER_SPLIT_HIDDEN_PROBE_EVERY; i++) {
         TEST_ASSERT_EQUAL(i % RASTER_SPLIT_HIDDEN_PROBE_EVERY == unprofitable.probe_phase,
-                          hidden_test_pays(&unprofitable, large, triangles, i));
+                          hidden_test_pays(&unprofitable, (uint32_t)recti_area(large), triangles, i));
     }
 }
 
@@ -547,7 +546,7 @@ test_hidden_gate_accepts_a_large_hidden_draw(void) {
     raster_split_t split = {0};
     const raster_split_hidden_tally_t sample = large_hidden_draw();
     raster_split_fold_hidden(&split, &sample, &empty);
-    TEST_ASSERT_TRUE(hidden_test_pays(&split.hidden, large, sample.tested_triangles, 2));
+    TEST_ASSERT_TRUE(hidden_test_pays(&split.hidden, (uint32_t)recti_area(large), sample.tested_triangles, 2));
 
     const recti_t tiny = {0, 0, GATE_SMALL_BOX_SIDE, GATE_SMALL_BOX_SIDE};
     const uint32_t tiny_pixels = RASTER_SPLIT_HIDDEN_PROBE_EVERY * (uint32_t)recti_area(tiny);
@@ -557,7 +556,7 @@ test_hidden_gate_accepts_a_large_hidden_draw(void) {
                                                        .box_pixels = tiny_pixels,
                                                        .pixels_read = tiny_pixels};
     raster_split_fold_hidden(&split, &barely_hidden, &empty);
-    TEST_ASSERT_FALSE(hidden_test_pays(&split.hidden, tiny, 1, 3));
+    TEST_ASSERT_FALSE(hidden_test_pays(&split.hidden, (uint32_t)recti_area(tiny), 1, 3));
 }
 
 static void
@@ -680,10 +679,8 @@ test_depth_step_limit_caps_at_the_boundary(void) {
     const uint16_t limit = r3d_span_depth_limit(b.z);
     const int32_t cap = r3d_span_depth_cap_max(limit);
     for (int offset = -1; offset <= 1; offset++) {
-        gradients_t g = {.base = {cap + R3D_SPAN_DEPTH_STEPS_EXACT},
-                         .dx = {R3D_SPAN_DEPTH_STEPS_EXACT + offset},
-                         .in_range = true,
-                         .depth_max = R3D_SPAN_DEPTH_MAX};
+        gradients_t g = {
+            .base = {cap + R3D_SPAN_DEPTH_STEPS_EXACT}, .dx = {R3D_SPAN_DEPTH_STEPS_EXACT + offset}, .in_range = true};
         const gradients_t before = g;
         int64_t low;
         int64_t high;

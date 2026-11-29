@@ -82,11 +82,15 @@ bool r3d_span_plane_in_range(int32_t top, int32_t dx, int32_t dy, int32_t max, r
 
 /* True when every pixel of `box` already holds depth at or nearer than
  * `bound`, so a triangle bounded by it would write none of them. Kept out
- * of line, as its layout is pinned. */
-__attribute__((noinline)) bool r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box);
+ * of line for IRAM. The count includes the stopping pixel. */
+__attribute__((noinline)) bool r3d_span_hidden_counted(const r3d_span_target_t* target, int32_t bound,
+                                                       const recti_t* box, uint32_t* pixels_read);
 
-/* Also counts the stopping pixel in a nonempty cluster scan. */
-bool r3d_span_hidden_counted(const r3d_span_target_t* target, int32_t bound, recti_t box, uint32_t* pixels_read);
+static inline bool
+r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box) {
+    uint32_t pixels_read;
+    return r3d_span_hidden_counted(target, bound, &box, &pixels_read);
+}
 
 /* The part of `centres` inside `target`'s window: its full width, its own
  * rows. Runs once per triangle, so a miss is left as a size at or below zero
@@ -135,18 +139,14 @@ void r3d_span_record_capped_walk(void);
 #endif
 
 static inline uint16_t
-r3d_span_depth_cap(float dx, float dy, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
-                   const r3d_span_vertex_t* c) {
-    if (mathf_abs(dx) + mathf_abs(dy) >= R3D_SPAN_DEPTH_STEPS_EXACT) {
-        const uint16_t cap = r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
+r3d_span_depth_cap(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c) {
+    const uint16_t cap = r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
 #if R3D_PATHS
-        if (cap < R3D_DEPTH_NEAREST) {
-            r3d_span_record_capped_walk();
-        }
-#endif
-        return cap;
+    if (cap < R3D_DEPTH_NEAREST) {
+        r3d_span_record_capped_walk();
     }
-    return R3D_DEPTH_NEAREST;
+#endif
+    return cap;
 }
 
 /* Added before truncating, so the sum is positive and truncating floors. */
