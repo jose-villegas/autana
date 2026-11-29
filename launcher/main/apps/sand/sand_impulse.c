@@ -240,6 +240,11 @@ queue_flying_grain(sand_t* s, int x, int y, int dir, int speed, bool allow_dislo
         return;
     }
 
+    /* Keep the bitmap pointer out of the glass-shatter path's live state. */
+    if (map != NULL) {
+        bits8_set(map, index);
+    }
+
     const cell_t flying = shatter_if_glass(s, at, x, y, cell);
 
     impulse_t* entry = &s->impulse_buf[s->impulse_count++];
@@ -248,9 +253,6 @@ queue_flying_grain(sand_t* s, int x, int y, int dir, int speed, bool allow_dislo
     entry->dir = (uint8_t)dir;
     entry->speed = (uint8_t)speed;
     entry->ramp = (uint8_t)ramp;
-    if (map != NULL) {
-        bits8_set(map, index);
-    }
 }
 
 void
