@@ -77,7 +77,10 @@ number of quantisation ticks per model unit.
 
 A double-sided triangle carries what it shows from behind as well: its back colours, lit on the reversed
 normal, which the renderer picks by winding ([LMSH](../../assets/formats/LMSH.md)). Its front is lit on its
-normal alone. Cards keep one texture on both sides; only their light differs.
+normal alone.
+
+Cards share one texture across both faces. Cards made from double-sided materials use the brighter side's
+light for both faces.
 
 Cloth is often a closed shell, two skins joined at the hem. Given a camera region, the import collapses it to
 one sheet halfway between its skins, as midsurface abstraction does for thin walls<sup>[[152]](../../Citations.md#rezayat-1996)</sup><sup>[[153]](../../Citations.md#ye-2026-gmidsurf)</sup>.
