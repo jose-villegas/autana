@@ -783,9 +783,9 @@ test_widened_curves_reach_both_edge_rows(void) {
 
 static void
 test_draw_split_adds_cluster_and_ribbon_rows(void) {
-    enum { SHORT = 4, LONG = 24, FIRST_CLUSTER_ROW = 40, LAST_CLUSTER_ROW = 59 };
+    enum { SHORT = 4, LONG = 24, FIRST_CLUSTER_ROW = 40, LAST_CLUSTER_ROW = 59, CLUSTER_TRIANGLES = 32 };
 
-    const r3d_lit_cluster_t cluster = {.triangle_count = 1};
+    const r3d_lit_cluster_t cluster = {.triangle_count = CLUSTER_TRIANGLES};
     const r3d_lit_mesh_t mesh = {.clusters = &cluster};
     const uint16_t cluster_index = 0;
     const r3d_pipeline_rows_t rows = {.y0 = FIRST_CLUSTER_ROW * R3D_SUBPIXEL, .y1 = LAST_CLUSTER_ROW * R3D_SUBPIXEL};
@@ -802,6 +802,56 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
     TEST_ASSERT_LESS_THAN_INT(mesh_only, short_ribbon);
     TEST_ASSERT_LESS_THAN_INT(short_ribbon, long_ribbon);
     TEST_ASSERT_LESS_THAN_INT(long_ribbon, curve_only);
+}
+
+static void
+test_draw_split_balances_ribbon_band_over_plane(void) {
+    enum {
+        PLANE_TRIANGLES = 8,
+        BAND_FIRST = 12,
+        BAND_ROWS = 16,
+        BAND_END = BAND_FIRST + BAND_ROWS,
+        RIBBON_WIDTH = 16,
+        RIBBONS = 4,
+        HALF_TOLERANCE_ROWS = 1
+    };
+
+    const r3d_lit_cluster_t cluster = {.triangle_count = PLANE_TRIANGLES};
+    const r3d_lit_mesh_t mesh = {.clusters = &cluster};
+    const uint16_t cluster_index = 0;
+    const r3d_pipeline_rows_t rows = {.unbounded = true};
+    const r3d_pipeline_part_t part = {&mesh, &cluster_index, 1, &rows};
+    const r3d_curve_segment_t ribbon = {
+        .right = RIBBON_WIDTH,
+        .first_row = BAND_FIRST,
+        .end_row = BAND_END,
+        .count = R3D_SPAN_RIBBON_CORNERS,
+        .quad = true,
+        .corners = {{0, BAND_FIRST * R3D_SUBPIXEL, 0},
+                    {RIBBON_WIDTH * R3D_SUBPIXEL, BAND_FIRST * R3D_SUBPIXEL, 0},
+                    {RIBBON_WIDTH * R3D_SUBPIXEL, BAND_END * R3D_SUBPIXEL, 0},
+                    {0, BAND_END * R3D_SUBPIXEL, 0}},
+    };
+    r3d_curve_segment_t segments[RIBBONS];
+    uint16_t order[RIBBONS];
+    for (int i = 0; i < RIBBONS; i++) {
+        segments[i] = ribbon;
+        order[i] = (uint16_t)i;
+    }
+    const r3d_curve_draw_list_t list = {segments, order, RIBBONS};
+    const int split = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN);
+    TEST_ASSERT_INT_WITHIN(HALF_TOLERANCE_ROWS, BAND_ROWS / 2, split - BAND_FIRST);
+    TEST_ASSERT_INT_WITHIN(HALF_TOLERANCE_ROWS, BAND_ROWS / 2, BAND_END - split);
+
+    for (int i = 0; i < RIBBONS; i++) {
+        const int offset = i * BAND_ROWS - BAND_FIRST;
+        segments[i].first_row += offset;
+        segments[i].end_row += offset;
+        for (int j = 0; j < ribbon.count; j++) {
+            segments[i].corners[j].y += offset * R3D_SUBPIXEL;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(SIZE / 2, r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN));
 }
 
 static void
@@ -943,6 +993,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
     RUN_TEST(test_widened_curves_reach_both_edge_rows);
     RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);
+    RUN_TEST(test_draw_split_balances_ribbon_band_over_plane);
     RUN_TEST(test_curve_boxes_are_tested_once_even_without_depth_fit);
     RUN_TEST(test_curve_segment_setup_runs_once_across_slices_and_coverage);
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);

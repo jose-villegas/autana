@@ -652,7 +652,10 @@ r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, i
     return position;
 }
 
-#define DRAW_SPLIT_BUCKETS 64
+#define DRAW_SPLIT_BUCKETS           64
+
+/* The host curve bench measured about 150 ticks per ribbon row and 15 per pixel in portrait. */
+#define DRAW_SPLIT_RIBBON_ROW_PIXELS 10
 
 static void
 draw_split_add(int* weight, int height, int first, int last, int cost) {
@@ -673,6 +676,24 @@ draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
         const int cost = mesh->clusters[clusters[i]].triangle_count;
         draw_split_add(weight, height, first, last, cost);
     }
+}
+
+static int
+draw_split_ribbon_cost(const r3d_curve_segment_t* segment) {
+    const r3d_span_ribbon_vertex_t first = segment->corners[0];
+    r3d_span_ribbon_vertex_t previous = segment->corners[1];
+    int32_t area2 = 0;
+    for (int i = 2; i < segment->count; i++) {
+        const r3d_span_ribbon_vertex_t next =
+            i < R3D_SPAN_RIBBON_CORNERS ? segment->corners[i] : segment->extra[i - R3D_SPAN_RIBBON_CORNERS];
+        area2 += signed_area2(first.x, first.y, previous.x, previous.y, next.x, next.y);
+        previous = next;
+    }
+    const unsigned area = (unsigned)(area2 < 0 ? -area2 : area2);
+    const unsigned rows = segment->end_row - segment->first_row;
+    const unsigned divisor = 2U * R3D_SUBPIXEL * R3D_SUBPIXEL * rows;
+    const int average_width = (int)((area + divisor / 2U) / divisor);
+    return DRAW_SPLIT_RIBBON_ROW_PIXELS + average_width;
 }
 
 static int
@@ -712,7 +733,7 @@ r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const 
     if (curves != NULL) {
         for (int i = 0; i < curves->count; i++) {
             const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
-            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, 1);
+            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, draw_split_ribbon_cost(segment));
         }
     }
     return draw_split_row(weight, height, top_permille);
