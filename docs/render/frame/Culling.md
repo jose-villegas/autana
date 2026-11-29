@@ -5,13 +5,13 @@ prove hidden at the cheapest unit it can: a triangle the bake never saw, an
 instance or subtree outside the frustum, a cluster outside a core's rows, a
 triangle that would fill nothing.
 
-| Bistro with hidden-cluster skipping | Sponza with hidden-cluster skipping off |
+| Bistro | Sponza |
 |---|---|
 | ![Bistro's fates from behind the camera](../../images/render/cull-bistro-chase.gif) | ![Sponza's fates from behind the camera](../../images/render/cull-sponza-chase.gif) |
 
 The chase view shows culled clusters through a grey screen door. Kept
-clusters are outlined blue if they miss setup, red if hidden, violet if
-skipped, or green if drawn ([the cull, seen](#the-cull-seen)).
+clusters are outlined blue if they miss setup, red if hidden, or green if
+drawn ([the cull, seen](#the-cull-seen)).
 
 ```mermaid
 flowchart LR
