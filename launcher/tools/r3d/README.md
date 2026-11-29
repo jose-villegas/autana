@@ -337,10 +337,10 @@ The locked reference archive contains the probe faces and their references.
 The fit holds borders that start near another part on that part
 (`SEAM_MARGIN` in `appearance_simplify.py`).
 
-`fit` uses `fit.optimise`, keeps every start triangle and writes the mesh into
-the work folder. The split rest is capped at `triangles`; raise `split_reserve`
-if the fit reports an overflow. The fit uses deterministic reductions and
-seeded sampling; the lock pins the bytes a fit made.
+`prepare` writes `<asset>.bundle` in the work folder. `fit` uses
+`fit.optimise` and writes `fit/<asset>.bundle` there. Probe fits
+keep every start triangle and cap the split rest at `triangles`. Raise `split_reserve`
+if the fit reports an overflow.
 
 The surface term anchors fitted triangles to the alpha-masked source, with a
 recipe weight and a margin in each triangle's start edge scale;

@@ -178,7 +178,8 @@ class FitCeilingTests(unittest.TestCase):
         blob, copies, geometry, job, scene = bundle_fixture(work, fit=recipe)
         # The tripled rest fits its triangles, so only the ceiling can refuse it.
         job.renderer.variant = NS(name='start', triangles=6 if output_extra else 2, split_reserve=0, ceiling=ceiling)
-        (work / 'start.bundle').write_bytes(blob)
+        start = work / 'start.bundle'
+        start.write_bytes(blob)
         calls = []
         def fake_fit(command):
             calls.append(command)
@@ -193,7 +194,7 @@ class FitCeilingTests(unittest.TestCase):
                 fitted = mesh_bundle.encode(bundle_entries(job.asset_name, mesh), [])
             (out / (job.asset_name + '.bundle')).write_bytes(fitted)
         with patch('r3d.appearance_simplify.main', side_effect=fake_fit):
-            stage.fit('scene', scene, job, work)
+            stage.fit('scene', scene, job, work, start=start)
         return calls
 
     def test_fit_counts_each_prototype_once_despite_repeated_placements(self):
