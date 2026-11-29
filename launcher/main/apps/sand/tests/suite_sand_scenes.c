@@ -1331,13 +1331,7 @@ void
 plant_bed_rain(sand_t* s) {
     const int bed_top = (REAL_H * 7) / 10;
 
-    for (int y = bed_top - 8; y < bed_top - 4; y++) {
-        for (int x = 0; x < REAL_W; x++) {
-            if (CELL_IS_EMPTY(sand_at(s, x, y))) {
-                sand_set(s, x, y, CELL_MAKE(MAT_WATER, MASS_MAX));
-            }
-        }
-    }
+    sand_fill_empty_box(s, 0, bed_top - 8, REAL_W, bed_top - 4, CELL_MAKE(MAT_WATER, MASS_MAX));
 }
 
 void
@@ -1362,20 +1356,10 @@ void
 mature_tree_replant(sand_t* s) {
     const int bed_top = (REAL_H * 7) / 10;
 
-    for (int y = bed_top - REPLANT_SOIL_ABOVE; y < bed_top - REPLANT_SOIL_ABOVE + REPLANT_SOIL_ROWS; y++) {
-        for (int x = 0; x < REAL_W; x++) {
-            if (CELL_IS_EMPTY(sand_at(s, x, y))) {
-                sand_set(s, x, y, CELL_SOIL(MAT_DIRT, 1, 0));
-            }
-        }
-    }
-    for (int y = bed_top - REPLANT_SOIL_ABOVE - 8; y < bed_top - REPLANT_SOIL_ABOVE - 4; y++) {
-        for (int x = 0; x < REAL_W; x++) {
-            if (CELL_IS_EMPTY(sand_at(s, x, y))) {
-                sand_set(s, x, y, CELL_MAKE(MAT_WATER, MASS_MAX));
-            }
-        }
-    }
+    sand_fill_empty_box(s, 0, bed_top - REPLANT_SOIL_ABOVE, REAL_W, bed_top - REPLANT_SOIL_ABOVE + REPLANT_SOIL_ROWS,
+                        CELL_SOIL(MAT_DIRT, 1, 0));
+    sand_fill_empty_box(s, 0, bed_top - REPLANT_SOIL_ABOVE - 8, REAL_W, bed_top - REPLANT_SOIL_ABOVE - 4,
+                        CELL_MAKE(MAT_WATER, MASS_MAX));
 }
 
 /* The player's own brush, at the app's radius, dragged the way a hand drags
@@ -1447,13 +1431,7 @@ static void
 plant_ruin_pour_side(sand_t* s, int x0, int x1, cell_t what) {
     const int top = ((REAL_H * 7) / 10) - 28;
 
-    for (int y = top; y < top + PLANT_RUIN_POUR_ROWS; y++) {
-        for (int x = x0; x < x1; x++) {
-            if (CELL_IS_EMPTY(sand_at(s, x, y))) {
-                sand_set(s, x, y, what);
-            }
-        }
-    }
+    sand_fill_empty_box(s, x0, top, x1, top + PLANT_RUIN_POUR_ROWS, what);
 }
 
 void
@@ -1523,13 +1501,37 @@ build_filling_basin_scene(sand_t* s) {
 
 void
 filling_basin_pour(sand_t* s) {
-    for (int y = 0; y < FILLING_BASIN_POUR_H; y++) {
-        for (int x = FILLING_BASIN_WALL; x < FILLING_BASIN_WALL + FILLING_BASIN_POUR_W; x++) {
-            if (CELL_IS_EMPTY(sand_at(s, x, y))) {
-                sand_set(s, x, y, CELL_MAKE(MAT_WATER, MASS_MAX));
-            }
-        }
-    }
+    sand_fill_empty_box(s, FILLING_BASIN_WALL, 0, FILLING_BASIN_WALL + FILLING_BASIN_POUR_W, FILLING_BASIN_POUR_H,
+                        CELL_MAKE(MAT_WATER, MASS_MAX));
+}
+
+#define ACID_ON_LAVA_BASIN_X0 (REAL_W / 8)
+#define ACID_ON_LAVA_BASIN_X1 (REAL_W - ACID_ON_LAVA_BASIN_X0)
+#define ACID_ON_LAVA_WALL     4
+#define ACID_ON_LAVA_POOL_TOP ((REAL_H * 2) / 3)
+#define ACID_ON_LAVA_POOL_END (REAL_H - ACID_ON_LAVA_WALL)
+#define ACID_ON_LAVA_RIM      (ACID_ON_LAVA_POOL_TOP - REAL_H / 12)
+#define ACID_ON_LAVA_POUR_X0  (REAL_W / 4)
+#define ACID_ON_LAVA_POUR_X1  (REAL_W - ACID_ON_LAVA_POUR_X0)
+#define ACID_ON_LAVA_POUR_Y0  (ACID_ON_LAVA_POOL_TOP - REAL_H / 8)
+#define ACID_ON_LAVA_POUR_H   10
+
+void
+build_acid_on_lava_scene(sand_t* s) {
+    sand_fill_box(s, ACID_ON_LAVA_BASIN_X0, ACID_ON_LAVA_RIM, ACID_ON_LAVA_BASIN_X0 + ACID_ON_LAVA_WALL,
+                  ACID_ON_LAVA_POOL_END, STONE);
+    sand_fill_box(s, ACID_ON_LAVA_BASIN_X1 - ACID_ON_LAVA_WALL, ACID_ON_LAVA_RIM, ACID_ON_LAVA_BASIN_X1,
+                  ACID_ON_LAVA_POOL_END, STONE);
+    sand_fill_box(s, ACID_ON_LAVA_BASIN_X0, ACID_ON_LAVA_POOL_END, ACID_ON_LAVA_BASIN_X1, REAL_H, STONE);
+    sand_fill_box(s, ACID_ON_LAVA_BASIN_X0 + ACID_ON_LAVA_WALL, ACID_ON_LAVA_POOL_TOP,
+                  ACID_ON_LAVA_BASIN_X1 - ACID_ON_LAVA_WALL, ACID_ON_LAVA_POOL_END, CELL_MAKE(MAT_LAVA, MASS_MAX));
+    acid_on_lava_pour(s);
+}
+
+void
+acid_on_lava_pour(sand_t* s) {
+    sand_fill_empty_box(s, ACID_ON_LAVA_POUR_X0, ACID_ON_LAVA_POUR_Y0, ACID_ON_LAVA_POUR_X1,
+                        ACID_ON_LAVA_POUR_Y0 + ACID_ON_LAVA_POUR_H, CELL_MAKE(MAT_ACID, MASS_MAX));
 }
 
 /* Snow is the second dearest material to have on the board at all - 24.8 us
@@ -1566,13 +1568,7 @@ build_snowfall_scene(sand_t* s) {
 
 void
 snowfall_drift(sand_t* s) {
-    for (int y = 0; y < SNOWFALL_DRIFT_ROWS; y++) {
-        for (int x = 0; x < REAL_W; x++) {
-            if (CELL_IS_EMPTY(sand_at(s, x, y))) {
-                sand_set(s, x, y, CELL_MAKE(MAT_SNOW, MASS_MAX));
-            }
-        }
-    }
+    sand_fill_empty_box(s, 0, 0, REAL_W, SNOWFALL_DRIFT_ROWS, CELL_MAKE(MAT_SNOW, MASS_MAX));
 }
 
 /* Sand and dirt in equal amounts under water, the one scene here that soaks.
@@ -2623,6 +2619,56 @@ test_the_filling_basin_scene_runs_from_the_lip_to_the_pool(void) {
     free(s2);
 }
 
+static void
+test_acid_on_lava_keeps_reacting_through_the_measured_window(void) {
+    uint8_t* cells;
+    uint8_t* blocks;
+    sand_t* const s = sand_test_grid_open(&cells, &blocks, REAL_W, REAL_H, ACID_ON_LAVA_SEED);
+    impulse_t* const impulses = malloc(ACID_ON_LAVA_IMPULSE_MAX * sizeof *impulses);
+    TEST_ASSERT_NOT_NULL(impulses);
+    sand_enable_impulses(s, impulses, ACID_ON_LAVA_IMPULSE_MAX);
+    use_app_rates(s);
+    build_acid_on_lava_scene(s);
+
+    int initial[MATERIAL_MAX];
+    int opened[MATERIAL_MAX];
+    int middle[MATERIAL_MAX];
+    int closed[MATERIAL_MAX];
+    int roof_gas = 0;
+    sand_material_counts(s, initial);
+    for (int step = 0; step < ACID_ON_LAVA_SETTLE_STEPS + ACID_ON_LAVA_MEASURED_STEPS; step++) {
+        if (step % ACID_ON_LAVA_POUR_EVERY == 0) {
+            acid_on_lava_pour(s);
+        }
+        sand_step(s, 0, SCENE_GRAVITY, 0);
+        if (step + 1 == ACID_ON_LAVA_SETTLE_STEPS) {
+            sand_material_counts(s, opened);
+            for (int x = 0; x < s->w; x++) {
+                roof_gas += CELL_MATERIAL(sand_at(s, x, 0)) == MAT_GAS;
+            }
+        }
+        if (step + 1 == ACID_ON_LAVA_SETTLE_STEPS + ACID_ON_LAVA_MEASURED_STEPS / 2) {
+            sand_material_counts(s, middle);
+        }
+    }
+    sand_material_counts(s, closed);
+
+    free(impulses);
+    free(blocks);
+    free(cells);
+    free(s);
+
+    /* New stone and gas at the roof show the quench and boil are underway.
+     * More stone in both halves, more gas, and lava at closing show the pour
+     * keeps feeding a live reaction during the measured window. */
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(initial[MAT_STONE], opened[MAT_STONE], "lava must quench before timing");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, roof_gas, "gas must reach the roof before timing");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(opened[MAT_GAS], closed[MAT_GAS], "gas must keep accumulating during timing");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(opened[MAT_STONE], middle[MAT_STONE], "quench must continue after opening");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(middle[MAT_STONE], closed[MAT_STONE], "quench must continue until closing");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, closed[MAT_LAVA], "the pool must still contain lava at closing");
+}
+
 /* Snow's cost is attributed to what a settled bank does as much as to what a
  * falling one does, so a scene holding only one of the two would measure
  * half of it. Both must be true when the window opens. */
@@ -3558,6 +3604,7 @@ run_sand_scenes_suite(void) {
     RUN_TEST(test_the_plant_ruin_scene_eats_roots_and_burns_a_canopy);
     RUN_TEST(test_the_mature_tree_scene_is_finished_but_can_be_restarted);
     RUN_TEST(test_the_filling_basin_scene_runs_from_the_lip_to_the_pool);
+    RUN_TEST(test_acid_on_lava_keeps_reacting_through_the_measured_window);
     RUN_TEST(test_the_snowfall_scene_holds_a_crusting_bank_and_a_live_fall);
     RUN_TEST(test_the_plant_pour_scene_keeps_a_loose_heap_in_the_air);
     RUN_TEST(test_the_settled_plant_heap_is_dry_and_still_full_of_plants);

@@ -277,6 +277,7 @@ typedef struct sand_s {
         int64_t float_us;
         int64_t gas_us;
         int64_t reactions_us;
+        int64_t reach_us; /* Included in reactions_us. */
         int64_t impulses_us;
     } pass_us;
 
