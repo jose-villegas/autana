@@ -120,6 +120,16 @@ run = 46275685120
 host = "Linux x86_64"
 
 [[bake]]
+output = "sponza.atrium_fitted_full.fit.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "65909be3f22889a25d4a989fb6f08eaa1147d6870ae8b9ac71a38f53a18dcf8e"
+sha256 = "dadd69d85e3ec245ac70f8b770c2cd01f6fc426c0290f1e679505b91129955f5"
+size = 591752
+run = 46279756520
+host = "Linux x86_64"
+gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
+
+[[bake]]
 output = "sponza.atrium_fitted_full.reference.tar.xz"
 source = "launcher/demo/sponza/sponza.scene.toml"
 key = "79af3bafd92f65ff519306b1046f7a3e8e1ce510899026acd03efa412e06c879"
