@@ -137,7 +137,7 @@ def measure_see_through(scene, sources=None, locked=None):
              for job in scene.renderers if job.bake]
     tracer = Tracer(source, merged(drawn))
     width, height, lens, near, poses = path_poses(flight_camera(scene), RENDER_SIZE, EVERY_MS, either_way_up=False)
-    return [tracer.see_through(width, height, lens, near, pose) for pose in poses]
+    return [int(tracer.see_through(width, height, lens, near, pose)) for pose in poses]
 
 
 def see_through_ceiling(key):
