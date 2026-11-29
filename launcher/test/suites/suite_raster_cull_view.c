@@ -366,11 +366,13 @@ test_set_up_per_cluster_counts_set_up_and_clipped_triangles(void) {
     const r3d_lit_mesh_t mesh = sort_mesh();
     const r3d_lens_t lens = lens_for(&looking_at_origin);
     const uint16_t second[] = {1};
-    r3d_pipeline_vertex_t cs[SORT_VERTICES];
+    r3d_pipeline_vertex_t* const cs = malloc(sizeof(*cs) * SORT_VERTICES);
+    TEST_ASSERT_NOT_NULL(cs);
     r3d_pipeline_transform(&mesh, &lens, second, 1, cs, NULL, false);
     r3d_pipeline_counts_t only = {0};
     uint16_t alone[UNLISTED] = {SENTINEL, SENTINEL, SENTINEL};
     r3d_pipeline_count_triangles(&mesh, &lens, second, 1, cs, &only, alone);
+    free(cs);
     TEST_ASSERT_EQUAL_UINT16(1, alone[0]); /* the one listed cluster's, by its place in the list */
     TEST_ASSERT_EQUAL_UINT16(SENTINEL, alone[1]);
     TEST_ASSERT_EQUAL_INT(1, only.triangles_behind);
