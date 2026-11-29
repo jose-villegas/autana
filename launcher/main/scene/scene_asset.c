@@ -18,6 +18,8 @@ enum {
     AT_HEADER_PAD = SCENE_ASSET_AT_COUNTS + (SCENE_ASSET_PART_COUNT * sizeof(uint16_t)) /* zero up to the offsets */
 };
 
+_Static_assert(SCENE_LIGHT_MODE_REALTIME == LIGHT_MODE_REALTIME && SCENE_LIGHT_MODE_BAKED == LIGHT_MODE_BAKED,
+               "the SCNE light mode byte is the light_mode_t value");
 _Static_assert(sizeof(scene_asset_name_t) == SCENE_ASSET_NAME_SIZE
                    && SCNE_FIELD_AT(scene_asset_name_t, hash, NAME_AT_HASH)
                    && SCNE_FIELD_AT(scene_asset_name_t, name, NAME_AT_TEXT),
@@ -86,8 +88,13 @@ parents_pad_zero(asset_view_t entry, const scene_asset_t* scene) {
 }
 
 static bool
+root_entity_fits(const scene_asset_t* scene, uint16_t entity) {
+    return entity < scene->entity_count && scene->parents[entity] == SCENE_ASSET_PARENT_ROOT;
+}
+
+static bool
 root_row_fits(const scene_asset_t* scene, uint16_t entity, uint16_t pad) {
-    return pad == 0 && entity < scene->entity_count && scene->parents[entity] == SCENE_ASSET_PARENT_ROOT;
+    return pad == 0 && root_entity_fits(scene, entity);
 }
 
 /* A parent comes before its child, so one forward pass sees every parent first. */
@@ -113,8 +120,9 @@ camera_fits(const scene_asset_t* scene, const void* row) {
 static bool
 light_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_light_t* light = row;
-    return root_row_fits(scene, light->entity, light->pad) && light->kind == SCENE_LIGHT_KIND_DIRECTIONAL
-           && scene_light_color_fits(light->color) && nonnegative(light->intensity);
+    return root_entity_fits(scene, light->entity) && light->mode <= SCENE_LIGHT_MODE_BAKED
+           && light->kind == SCENE_LIGHT_KIND_DIRECTIONAL && scene_light_color_fits(light->color)
+           && nonnegative(light->intensity);
 }
 
 static bool
@@ -425,7 +433,7 @@ scene_asset_batch(const scene_asset_t* asset, int row, const r3d_lit_mesh_t* mes
     return (r3d_batch_t){.chunks = chunks + batch->first_chunk,
                          .places = asset->places + batch->first_copy,
                          .turns = asset->turns + batch->first_copy,
-                         .colour_stride = (uint32_t)(mesh->colors != NULL ? mesh->vertex_count : mesh->triangle_count),
+                         .colour_stride = r3d_lit_mesh_colour_stride(mesh),
                          .copy_radius = r3d_batch_copy_radius(mesh),
                          .copy_count = batch->copy_count,
                          .chunk_count = (uint16_t)r3d_batch_chunks(batch->copy_count)};

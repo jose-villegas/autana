@@ -26,16 +26,18 @@ class DocImageFailureTest(unittest.TestCase):
         from anim_probe import write_camera_clip
         from r3d.import_settings import SettingsError, load_scene
         from r3d.mesh_import import fidelity_poses
-        from test_r3d_import import FIT, HEAD, SIMPLIFY, VARIANT, VARIANT_OUTPUT, renderer, sun_object, write_import
+        from test_r3d_import import (FIT, HEAD, PROBES, SIMPLIFY, VARIANT, VARIANT_OUTPUT,
+                                     renderer, sun_object, write_import)
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             clip = write_camera_clip(work, name="orbit", reach=2.0, degrees=90.0, node="orbit_view")
-            write_import(work, body=SIMPLIFY + VARIANT, output=VARIANT_OUTPUT)
+            write_import(work, body=SIMPLIFY + PROBES + VARIANT, output=VARIANT_OUTPUT)
             scene_path = work / "gallery.scene.toml"
             scene_path.write_text(HEAD + sun_object() + renderer(name="painting", extra=
                 'variant = "mesh"\nbake = true\n' + FIT.replace('[184, 224]', '[8, 6]')) +
                 renderer(name="frame", extra='variant = "mesh"\nbake = true\n') +
                 '[[objects]]\nname = "view"\n[objects.camera]\nhalf_fov_short_tan = 0.62\nnear_z = 6\n'
+                'region = { min = [0.0, 0.0, 0.0], max = [1.0, 1.0, 1.0] }\n'
                 'path = { animation = "orbit.anim.toml", node = "orbit_view" }\n')
             scene = load_scene(scene_path)
             for frames in (2, 5):
@@ -66,7 +68,7 @@ class DocImageFailureTest(unittest.TestCase):
                     mock.patch("r3d.bake_fidelity.write_packs"), \
                     mock.patch.object(examples.subprocess, "run") as run:
                 examples.main(scene_path, "painting", pathlib.Path("viewer"), work, work, 3, 17)
-            pack.assert_called_once_with([scene_path], [f"gallery.paint={work / 'albedo/paint.bundle'}"])
+            pack.assert_called_once_with([scene_path], [f"gallery.paint={work / 'albedo/gallery.paint.bundle'}"])
             args = run.call_args_list[0].args[0]
             for flag, value in (("--scene", "gallery"), ("--object", "painting"), ("--frames", "3"), ("--dt", "17")):
                 self.assertEqual(args[args.index(flag) + 1], value)

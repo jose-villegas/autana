@@ -77,7 +77,8 @@ static int console_step_count;
 static recti_t size_rect;
 
 /* --dump DIR: each frame's raster colour then depth, before the upscale, as
- * DIR/NNNN.raw: width and height as int32, then width x height RGB565, then
+ * DIR/NNNN.raw: width and height as int32, the frame's depth scale
+ * (raster_depth_near()) as float32, then width x height RGB565, then
  * width x height inverse depth (r3d_span.h), all little-endian. For the frame
  * generation experiment (launcher/tools/r3d/framegen/); host only. */
 #define DUMP_PATH_MAX 512
@@ -86,6 +87,8 @@ static const char* dump_dir;
 /* --counts PATH, with --view cull: a row per frame of what the cull view counted (render_counts.h). */
 static const char* counts_path;
 static FILE* counts;
+static const char* pose_path;
+static FILE* poses;
 
 /* --path-hits PATH: after the last frame, every renderer path and how often
  * the run took it (render_counts.h). */
@@ -332,6 +335,7 @@ options(int argc, char** argv) {
         {"--counts", &counts_path},
         {"--path-hits", &path_hits_path},
         {"--transforms", &transforms_path},
+        {"--pose-json", &pose_path},
         {"--contact-shape", &shape},
         {"--contact-warp", &warp},
     };
@@ -387,9 +391,20 @@ setup(int quarter) {
         const resolution_config_t one = resolution_config(&size, 1, 1, INT32_MAX);
         render_context_set_dynamic_resolution(render_context_main(), &one, NULL, 0);
     }
-    /* Last, so that no failure after it leaves the file open. */
-    return tune_options(option_count, option_args, "--live-tune")
-           && (counts_path == NULL || (counts = render_counts_open(counts_path, "render_lab_render_host")) != NULL);
+    if (!tune_options(option_count, option_args, "--live-tune")) {
+        return false;
+    }
+    if (pose_path != NULL && (poses = render_rows_open(pose_path, "[", "render_lab_render_host")) == NULL) {
+        return false;
+    }
+    if (counts_path != NULL && (counts = render_counts_open(counts_path, "render_lab_render_host")) == NULL) {
+        if (poses != NULL) {
+            (void)fclose(poses);
+            poses = NULL;
+        }
+        return false;
+    }
+    return true;
 }
 
 /* With --view overdraw, the last frame's totals on stderr, beside its image. */
@@ -411,9 +426,11 @@ dump_raster(int index) {
     (void)snprintf(path, sizeof path, "%s/%04d.raw", dump_dir, index);
     /* The raster's own size: the one its colour and depth rows are laid out at. */
     const int32_t size[2] = {raster->width, raster->height};
+    const float depth_near = raster_depth_near(raster);
     const size_t pixels = (size_t)raster->width * (size_t)raster->height;
     FILE* out = fopen(path, "wb");
     const bool written = out != NULL && fwrite(size, sizeof size[0], 2, out) == 2
+                         && fwrite(&depth_near, sizeof depth_near, 1, out) == 1
                          && fwrite(raster_color(raster), sizeof(gfx_color_t), pixels, out) == pixels
                          && fwrite(raster_depth(raster), sizeof(uint16_t), pixels, out) == pixels;
     if (out == NULL || fclose(out) != 0 || !written) {
@@ -485,6 +502,10 @@ dump_transforms(int frame) {
 
 static void
 draw(const provider_frame_t* frame) {
+    /* The shell composed this picture before console commands can seek the next one. */
+    if (poses != NULL) {
+        render_pose_row(&poses, frame);
+    }
     ui_clear_band_overlay();
     /* The frame watch's frames past the image's hold the last pose. */
     if (perf_poses != NULL && frame->index < frame->count) {

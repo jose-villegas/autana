@@ -69,6 +69,7 @@ static void (*watched_test)(void);
 static suite_test_verdict_t watched_verdict;
 static int tests_run;
 static int tests_judged;
+static bool heap_retry;
 /* gfx_mode_denials() already in some test's verdict. */
 static unsigned denials_judged;
 
@@ -170,17 +171,25 @@ run_body(void (*body)(void), suite_test_verdict_t* verdict) {
         free_8bit = heap_caps_get_free_size(MALLOC_CAP_8BIT);
         free_32bit = heap_caps_get_free_size(MALLOC_CAP_32BIT);
         tasks_before = uxTaskGetNumberOfTasks();
+        const bool was_retry = heap_retry;
+        heap_retry = true;
         call_protected(body);
         call_protected(suite_run_test_cleanup);
         (void)heap_dropped(free_8bit, free_32bit, tasks_before);
         /* The second run is for the heap alone; its frames are not judged. */
         (void)frame_watch_test_end();
+        heap_retry = was_retry;
     }
     /* Both runs count; a run nested in this one judged its own already. */
     verdict->layouts_denied = gfx_mode_denials() - denials_before - (denials_judged - judged_before);
     denials_judged += verdict->layouts_denied;
     verdict->leaked_8bit = drop(free_8bit, heap_caps_get_free_size(MALLOC_CAP_8BIT));
     verdict->leaked_32bit = drop(free_32bit, heap_caps_get_free_size(MALLOC_CAP_32BIT));
+}
+
+bool
+suite_test_is_heap_retry(void) {
+    return heap_retry;
 }
 
 void

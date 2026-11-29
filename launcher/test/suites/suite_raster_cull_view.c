@@ -103,9 +103,9 @@ static const int16_t tree_positions[][3] = {
 static const uint16_t tree_triangles[][3] = {{0, 1, 2}, {3, 4, 5}, {6, 7, 8}};
 static const uint16_t tree_colors[] = {UINT16_MAX, UINT16_MAX, UINT16_MAX};
 static const r3d_lit_cluster_t tree_clusters[] = {
-    {0, TRIANGLE_CORNERS, 0, 1, {{-HALF, -HALF, 0}, {HALF, HALF, 0}}, true},
-    {3, TRIANGLE_CORNERS, 1, 1, {{-HALF, -HALF, DEEPER_Z}, {HALF, HALF, DEEPER_Z}}, true},
-    {6, TRIANGLE_CORNERS, 2, 1, {{FAR_X, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, true},
+    {0, TRIANGLE_CORNERS, 0, 1, {{-HALF, -HALF, 0}, {HALF, HALF, 0}}, true, 0, 0},
+    {3, TRIANGLE_CORNERS, 1, 1, {{-HALF, -HALF, DEEPER_Z}, {HALF, HALF, DEEPER_Z}}, true, 0, 0},
+    {6, TRIANGLE_CORNERS, 2, 1, {{FAR_X, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, true, 0, 0},
 };
 static const r3d_lit_node_t tree_nodes[] = {
     {{{-HALF, -HALF, 0}, {FAR_X + HALF, HALF, DEEPER_Z}}, 1, 3, false},
@@ -210,8 +210,8 @@ static const int16_t sort_positions[SORT_VERTICES][3] = {
 static const uint16_t sort_triangles[][3] = {{0, 1, 2}, {3, 4, 5}, {6, 7, 8}, {9, 10, 11}, {12, 13, 14}};
 static const uint16_t sort_colors[] = {UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX};
 static const r3d_lit_cluster_t sort_clusters[] = {
-    {0, 9, 0, 3, {{-HALF, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, false},
-    {9, 6, 3, 2, {{-HALF, -HALF, BEHIND_EYE}, {HALF, HALF, 0}}, false},
+    {0, 9, 0, 3, {{-HALF, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, false, 0, 0},
+    {9, 6, 3, 2, {{-HALF, -HALF, BEHIND_EYE}, {HALF, HALF, 0}}, false, 0, 0},
 };
 static const r3d_lit_node_t sort_nodes[] = {
     {{{-HALF, -HALF, BEHIND_EYE}, {FAR_X + HALF, HALF, 0}}, 0, 2, true},
@@ -726,21 +726,28 @@ assert_vertices_of_kept_clusters_only(const raster_cull_frame_t* frame) {
 
 static void
 test_cull_view_frame_counts_the_vertices_of_kept_clusters_only(void) {
+    struct {
+        raster_cull_frame_t camera_only;
+        raster_cull_frame_t from_top;
+    }* const work = malloc(sizeof *work);
+
+    TEST_ASSERT_NOT_NULL(work);
     scene_t* s = scene_open();
     int16_t positions[SCENE_QUADS][PADDED_VERTICES_MAX][3];
     pad_scene_vertices(s, positions);
     scene_draw(s);
-    raster_cull_frame_t camera_only;
-    raster_cull_frame(scene_state(s), &camera_only);
+
+    raster_cull_frame(scene_state(s), &work->camera_only);
     TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_CULLED, scene_state(s)->fate[SCENE_SIDE]);
-    assert_vertices_of_kept_clusters_only(&camera_only);
+    assert_vertices_of_kept_clusters_only(&work->camera_only);
 
     /* From the top the culled cluster is drawn too, yet the count is the camera's. */
     set_cull_from(RASTER_CULL_FROM_TOP);
     scene_draw(s);
-    raster_cull_frame_t from_top;
-    raster_cull_frame(scene_state(s), &from_top);
-    assert_vertices_of_kept_clusters_only(&from_top);
+
+    raster_cull_frame(scene_state(s), &work->from_top);
+    assert_vertices_of_kept_clusters_only(&work->from_top);
+    free(work);
 }
 
 static void
@@ -912,7 +919,7 @@ lod_strip(lod_scene_t* l, int c, int x0, int x1, int t, int triangles) {
         l->triangles[t + k][1] = (uint16_t)(first + 1 + k);
         l->triangles[t + k][2] = (uint16_t)(first + 2 + k);
     }
-    l->clusters[c] = (r3d_lit_cluster_t){first, QUAD_CORNERS, (uint16_t)t, (uint16_t)triangles, bounds, true};
+    l->clusters[c] = (r3d_lit_cluster_t){first, QUAD_CORNERS, (uint16_t)t, (uint16_t)triangles, bounds, true, 0, 0};
 }
 
 /* The cull view open, and `count` instances of the levelled mesh, each drawing its finest level. */

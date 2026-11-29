@@ -45,7 +45,13 @@ FULL_WEIGHT = 1.0
 LIGHT_MODES = ("realtime", "baked")
 LIGHT_MODE_REALTIME, LIGHT_MODE_BAKED = LIGHT_MODES
 
-RESERVED_LIGHTS = ("point", "spot")
+# A point or spot light is placed at its object and fades by distance; a spot shines along the object's
+# -SCENE_LIGHT_AXIS. Both are bake-only: only directional lights light movers at runtime.
+LOCAL_LIGHTS = ("point", "spot")
+# The lights from one point, the sun included: one shadow ray each, and placed by an object.
+PUNCTUAL_LIGHTS = ("directional", *LOCAL_LIGHTS)
+# A spot's cone half-angles, in degrees as object rotations are: a cone is at most a hemisphere (KHR_lights_punctual).
+SPOT_MAX_ANGLE = 90.0
 
 # The mesh sources an import reads: an OBJ with its MTL and textures, a binary glTF, or an FBX; or a
 # Blender file, which the bake tool exports to a binary glTF (bake/bake.py) and the import then reads.
@@ -54,12 +60,23 @@ BLEND_SUFFIX = ".blend"
 SOURCE_SUFFIXES = (OBJ_SUFFIX, *ASSET_SUFFIXES, BLEND_SUFFIX)
 
 # The one declaration of each light type's fields; light.py pairs each with
-# the function that bakes it.
+# the function that bakes it. The placed fields come from the object's transform, not the table.
 LIGHT_FIELDS = {
     "directional": {"direction": "vector", "color": "vector", "intensity": "number"},
+    "point": {"position": "vector", "color": "vector", "intensity": "number", "range": "number"},
+    "spot": {"position": "vector", "axis": "vector", "color": "vector", "intensity": "number", "range": "number",
+             "inner_angle": "number", "outer_angle": "number"},
     "sky": {"color": "vector", "intensity": "number", "rays": "count"},
     "ambient": {"color": "vector", "intensity": "number"},
 }
+PLACED_LIGHT_FIELDS = ("direction", "position", "axis")
+
+
+def far_skin_region(settings, scene):
+    """The camera region whose centre picks the near skin of an import's closed double_sided shells, the one that
+    moves onto their midsurface (mesh_import.far_skins), or None: the scene's, when the import lists double_sided
+    materials."""
+    return scene.region if scene is not None and settings.double_sided else None
 
 
 class SettingsError(ValueError):
@@ -175,40 +192,35 @@ def face_sample_options(value, where):
 
 
 FIT_GROUPS = {
-    "prune": ("coverage_every_ms",),
-    "poses": ("size", "samples", "denoise", "train_every_ms", "held_out_every_ms"),
+    "poses": ("samples", "denoise"),
     "optimise": ("steps", "batch", "laplacian", "normal_weight", "surface_weight", "surface_margin"),
 }
-FIT_KEYS = ("budget",) + tuple(key for keys in FIT_GROUPS.values() for key in keys)
+FIT_KEYS = tuple(key for keys in FIT_GROUPS.values() for key in keys)
 
 
 def load_fit(value, variant, where):
-    """The grouped recipe of a variant the appearance fit makes offline from
-    the mesh the import bakes at `triangles`: `prune` names coverage poses
-    and a path fit's budget, `poses` names training and held-out camera-path poses and
-    `optimise` holds settings. What a fit made is recorded in launcher/bakes.lock
-    (bake/bake.py), not here."""
+    """Read probe reference, optimisation and path scoring settings."""
+    if "prune" in value:
+        raise SettingsError(f"{where}.prune is gone: fits keep every start triangle")
     if "hashes" in value:
         raise SettingsError(f"{where}.hashes is gone: launcher/bakes.lock records what a fit made")
     for group, keys in FIT_GROUPS.items():
-        for key in (("budget",) if group == "prune" else ()) + keys:
+        for key in keys:
             if key in value:
                 raise SettingsError(f"{where}.{key} moved to {where}.{group}.{key}")
-    check_keys(value, FIT_GROUPS, where)
+    check_keys(value, (*FIT_GROUPS, "score"), where)
     values = {}
     for group, keys in FIT_GROUPS.items():
         table = value[group]
-        check_keys(table, keys, f"{where}.{group}", optional=("budget",) if group == "prune" else ())
+        check_keys(table, keys, f"{where}.{group}")
         values.update(table)
     if variant.triangles is None:
         raise SettingsError(f"{where} needs the variant's triangles, the budget its start is simplified to")
     fit = SimpleNamespace(**{key: values.get(key) for key in FIT_KEYS})
-    for key in ("budget", "samples", "train_every_ms", "held_out_every_ms", "coverage_every_ms", "steps", "batch"):
+    for key in ("samples", "steps", "batch"):
         if getattr(fit, key) is not None:
             setattr(fit, key, count(values[key], f"{where}.{key}"))
-    if getattr(variant, "ceiling", None) is not None and fit.budget is not None and fit.budget > variant.ceiling:
-        raise SettingsError(f"{where}.prune.budget {fit.budget} exceeds variant ceiling {variant.ceiling}")
-    fit.size = pixel_size(values["size"], f"{where}.poses.size")
+    fit.score = load_fields(value["score"], {"every_ms": count, "size": pixel_size}, f"{where}.score")
     fit.denoise = boolean(values["denoise"], f"{where}.poses.denoise")
     fit.laplacian = number(values["laplacian"], f"{where}.laplacian")
     fit.normal_weight = number(values["normal_weight"], f"{where}.normal_weight")
@@ -217,8 +229,6 @@ def load_fit(value, variant, where):
         if value < 0:
             raise SettingsError(f"{where}.{key} must be nonnegative")
         setattr(fit, key, value)
-    if fit.budget is not None and fit.budget > variant.triangles:
-        raise SettingsError(f"{where}.budget cannot exceed the variant's triangles")
     return fit
 
 
@@ -229,8 +239,8 @@ def load_variant(value, steps, where):
         for name, home in homes.items():
             if name in value:
                 raise SettingsError(f"{where}.{name} moved to {home}")
-    check_keys(value, ("name",), where, optional=("triangles", "ceiling", "objects_scale"))
-    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None,
+    check_keys(value, ("name",), where, optional=("triangles", "split_reserve", "ceiling", "objects_scale"))
+    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None, split_reserve=0,
                               ceiling=count(value["ceiling"], f"{where}.ceiling") if "ceiling" in value else None,
                               objects_scale=number(value.get("objects_scale", 1.0), f"{where}.objects_scale"))
     if variant.objects_scale <= 0:
@@ -243,40 +253,24 @@ def load_variant(value, steps, where):
             raise SettingsError(f"{where}.triangles {variant.triangles} exceeds its ceiling {variant.ceiling}")
     elif "triangles" in value:
         raise SettingsError(f"{where}.triangles needs geometry.simplify")
+    if "split_reserve" in value:
+        variant.split_reserve = integer(value["split_reserve"], f"{where}.split_reserve")
+        if variant.split_reserve < 0:
+            raise SettingsError(f"{where}.split_reserve must be nonnegative")
+        if variant.triangles is None or variant.split_reserve >= variant.triangles:
+            raise SettingsError(f"{where}.split_reserve must be smaller than triangles")
     return variant
 
 
-VISIBILITY_SOURCES = ("camera_region", "camera_path")
-
-
 def load_visibility(table, where="visibility"):
-    """Where the camera can be, so what it can see. `camera_region` keeps
-    what any point of the scene camera's region box sees (`rounds` random
-    tries per triangle); `camera_path` keeps what any pose of the scene
-    camera's path sees at `size` pixels, sampled every `every_ms`, with
-    `samples` squared rays per pixel and the view widened by `margin`
-    pixels on each side. Each mesh renderer carries its own."""
+    """Keep triangles seen from inside the scene camera's region."""
     source = text(table.get("source", "camera_region"), f"{where}.source")
-    if source not in VISIBILITY_SOURCES:
-        raise SettingsError(f"{where}.source must be one of {', '.join(VISIBILITY_SOURCES)}")
-    if source == "camera_region":
-        check_keys(table, ("rounds",), where, optional=("source",))
-        return SimpleNamespace(source=source, rounds=count(table["rounds"], f"{where}.rounds"))
-    check_keys(table, ("every_ms", "size"), where, optional=("source", "samples", "margin"))
-    size = pixel_size(table["size"], f"{where}.size")
-    margin = integer(table.get("margin", 0), f"{where}.margin")
-    if margin < 0:
-        raise SettingsError(f"{where}.margin cannot be negative")
-    return SimpleNamespace(source=source, every_ms=count(table["every_ms"], f"{where}.every_ms"),
-                           size=size,
-                           samples=count(table.get("samples", 3), f"{where}.samples"), margin=margin)
-
-
-def load_seal_views(table, where):
-    """The camera path's frames as views for a sealed import's probes (r3d/leaks.py): sampled every `every_ms`
-    at `size` pixels, through a square view that covers the panel held either way up."""
-    check_keys(table, ("every_ms", "size"), where)
-    return SimpleNamespace(every_ms=count(table["every_ms"], f"{where}.every_ms"), size=pixel_size(table["size"], f"{where}.size"))
+    if source == "camera_path":
+        raise SettingsError(f"{where}.source camera_path is gone; use camera_region: camera path views are for scoring only")
+    if source != "camera_region":
+        raise SettingsError(f"{where}.source must be camera_region")
+    check_keys(table, ("rounds",), where, optional=("source",))
+    return SimpleNamespace(source=source, rounds=count(table["rounds"], f"{where}.rounds"))
 
 
 LEGACY_PROCESS_HOMES = {
@@ -483,7 +477,7 @@ def load_import_settings(path):
     else:
         if steps.simplify:
             raise SettingsError("geometry.simplify needs variants, each with its triangles budget")
-        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None)]
+        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None, split_reserve=0)]
     meshes = load_object_meshes(values.get("objects", {}))
     if meshes and not steps.simplify:
         raise SettingsError("objects.meshes needs geometry.simplify")
@@ -586,6 +580,10 @@ def light_values(light, where):
         raise SettingsError(f"{where}.color must be linear components in 0..1")
     if light["intensity"] < 0:
         raise SettingsError(f"{where}.intensity must be nonnegative")
+    if "range" in light and light["range"] <= 0:
+        raise SettingsError(f"{where}.range must be positive")
+    if "outer_angle" in light and not 0 <= light["inner_angle"] < light["outer_angle"] <= SPOT_MAX_ANGLE:
+        raise SettingsError(f"{where}: spot angles need 0 <= inner_angle < outer_angle <= {SPOT_MAX_ANGLE:g} degrees")
     return light
 
 
@@ -599,19 +597,28 @@ def load_environment_light(kind, table, where):
     return light_values(light, where)
 
 
-def load_light(component, rotation, where):
-    """A directional light; the direction toward it is the object's +Y axis, turned by its rotation."""
+def load_light(component, rotation, where, position=(0.0, 0.0, 0.0), parented=False):
+    """A light placed by its object: a directional light shines from the object's +Y axis turned by its rotation;
+    a point light sits at the object's position; a spot sits there and shines along -Y turned by the rotation."""
     kind = component.get("type") if isinstance(component, dict) else None
-    if kind in RESERVED_LIGHTS:
-        raise SettingsError(f"{where}.type {kind!r} is reserved for a later bake")
-    if kind != "directional":
-        raise SettingsError(f"{where}.type must be directional: sky and ambient are scene settings")
-    fields = {name: reader for name, reader in LIGHT_FIELDS[kind].items() if name != "direction"}
+    if kind not in PUNCTUAL_LIGHTS:
+        raise SettingsError(f"{where}.type must be directional, point or spot: sky and ambient are scene settings")
+    fields = {name: reader for name, reader in LIGHT_FIELDS[kind].items() if name not in PLACED_LIGHT_FIELDS}
     check_keys(component, ("type", *fields), where, optional=("mode",))
     mode = component.get("mode", LIGHT_MODE_REALTIME)
     if mode not in LIGHT_MODES:
         raise SettingsError(f"{where}.mode must be one of {', '.join(LIGHT_MODES)}")
-    light = {"type": kind, "mode": mode, "direction": rotate(rotation, LIGHT_AXIS)}
+    if kind in LOCAL_LIGHTS and mode != LIGHT_MODE_BAKED:
+        raise SettingsError(f"{where}: a {kind} light is baked only; give it mode = \"{LIGHT_MODE_BAKED}\"")
+    if kind in LOCAL_LIGHTS and parented:
+        raise SettingsError(f"{where}: a {kind} light is placed where its own transform puts it; give it no parent")
+    light = {"type": kind, "mode": mode}
+    if kind == "directional":
+        light["direction"] = rotate(rotation, LIGHT_AXIS)
+    else:
+        light["position"] = [float(x) for x in position]
+    if kind == "spot":
+        light["axis"] = [-x for x in rotate(rotation, LIGHT_AXIS)]
     for name, reader in fields.items():
         light[name] = READERS[reader](component[name], f"{where}.{name}")
     return light_values(light, where)
@@ -716,7 +723,7 @@ def load_hinge(table, where):
 
 
 def load_renderer(component, base, where):
-    check_keys(component, ("mesh",), where, optional=("variant", "bake", "shading", "visibility", "seal_views", "fit", "indirect", "colour_set"))
+    check_keys(component, ("mesh",), where, optional=("variant", "bake", "shading", "visibility", "fit", "indirect", "colour_set"))
     path = (base / text(component["mesh"], f"{where}.mesh")).resolve()
     if not path.is_file():
         raise SettingsError(f"{where}.mesh {component['mesh']!r} is not a file")
@@ -745,22 +752,21 @@ def load_renderer(component, base, where):
         else:
             raise SettingsError(f"{where}.shading must be smooth or {{ flat = ... }}")
     visibility = load_visibility(component["visibility"], f"{where}.visibility") if "visibility" in component else None
+    if "fit" in component and settings.fit.probes is None:
+        raise SettingsError(f"{where}.fit requires the import's geometry.probes; camera path views are for scoring only")
     fit = load_fit(component["fit"], variant, f"{where}.fit") if "fit" in component else None
-    seal_views = load_seal_views(component["seal_views"], f"{where}.seal_views") if "seal_views" in component else None
-    if seal_views and not (settings.simplify and settings.simplify.seal_seams):
-        raise SettingsError(f"{where}.seal_views is read by no step: {component['mesh']!r} does not seal its seams")
     indirect = True
     if "indirect" in component:
         if boolean(component["indirect"], f"{where}.indirect"):
             raise SettingsError(f"{where}.indirect can only be false")
         indirect = False
-    if not bake and (face_samples or visibility or seal_views or fit or not indirect):
-        raise SettingsError(f"{where} bake = true is required for shading, visibility, seal_views, fit or indirect")
+    if not bake and (face_samples or visibility or fit or not indirect):
+        raise SettingsError(f"{where} bake = true is required for shading, visibility, fit or indirect")
     colour_set = component.get("colour_set")
     if "colour_set" in component and (type(colour_set) is not int or not 0 <= colour_set <= U16_MAX):
         raise SettingsError(f"{where}.colour_set must fit the renderer colour-set field")
     return SimpleNamespace(settings=settings, variant=variant, bake=bake, face_samples=face_samples, visibility=visibility,
-                           seal_views=seal_views, fit=fit, indirect=indirect, colour_set=colour_set)
+                           fit=fit, indirect=indirect, colour_set=colour_set)
 
 
 def make_job(settings, renderer, obj, asset_name, asset_path, bake):
@@ -776,7 +782,7 @@ def albedo_jobs(settings):
     jobs = []
     for variant in settings.variants:
         renderer = SimpleNamespace(settings=settings, variant=variant, bake=False, face_samples=None, visibility=None,
-                                   seal_views=None, fit=None, indirect=True)
+                                   fit=None, indirect=True)
         jobs.append(make_job(settings, renderer, None, variant.name, settings.mesh_dir / f"{variant.name}{BUNDLE_SUFFIX}", None))
     return jobs
 
@@ -811,7 +817,7 @@ def load_object(value, base, where):
     elif kind == "mesh_renderer":
         obj.component = load_renderer(value[kind], base, spot)
     elif kind == "light":
-        obj.component = load_light(value[kind], obj.rotation, spot)
+        obj.component = load_light(value[kind], obj.rotation, spot, obj.position, obj.parent is not None)
     else:
         obj.component = load_camera(value[kind], base, spot)
     obj.position_constraint = (load_position_constraint(value["position_constraint"], f"{where}.position_constraint")
@@ -893,6 +899,13 @@ def flight_camera(scene):
     return next((obj.component for obj in scene.objects if obj.kind == "camera" and obj.component.path), None)
 
 
+def seal_camera(scene):
+    """The region and near plane for leak probes, or None without a scene camera."""
+    if scene is None or scene.camera is None:
+        return None
+    return scene.region, scene.camera.component.near_z
+
+
 def load_scene(path):
     """A scenario: objects (each a transform and one component), the sky and
     ambient settings, and the tone map the lit meshes use."""
@@ -957,16 +970,10 @@ def load_scene(path):
         raise SettingsError("scene.tonemap_white must be nonnegative")
     if any(light["type"] == "sky" for light in lights) and not lit:
         raise SettingsError("scene sky is read by no placed mesh: only baked renderers read it")
+    if any(light["type"] in LOCAL_LIGHTS for light in lights) and not lit:
+        raise SettingsError("scene point and spot lights are read by no placed mesh: only baked renderers and "
+                            "their probes read them")
     sources = {item.renderer.visibility.source for item in jobs if item.renderer.visibility}
-    camera_path = cameras[0].component.path if cameras else None
-    for item in jobs:
-        if item.renderer.fit and ((item.renderer.fit.budget is None) == (item.settings.fit.probes is None)):
-            raise SettingsError(f"scene.objects {item.object.name!r} mesh_renderer.fit.prune.budget is "
-                                + ("required without geometry.probes" if item.settings.fit.probes is None else
-                                   "refused with geometry.probes; the variant's triangles is the budget"))
-        if item.renderer.fit and camera_path is None and item.settings.fit.probes is None:
-            raise SettingsError(f"scene.objects {item.object.name!r} mesh_renderer.fit needs the scene camera path "
-                                "or its import's geometry.probes")
     bounced = bool(bake and bake.indirect and any(item.renderer.indirect for item in jobs if item.renderer.bake))
     if bake and bake.ao:
         scaled = any(light["type"] == "ambient" for light in lights) or (bake.ao.indirect and bounced)
@@ -979,15 +986,14 @@ def load_scene(path):
         raise SettingsError("scene indirect settings is read by no placed mesh")
     for name, present, needed in (("lights", bool(lights), lit or (runtime_lit and bool(lights))),
                                   ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None)),
-                                  ("camera region", region is not None, "camera_region" in sources)):
+                                  # A closed double_sided shell's near skin faces the region (mesh_import.far_skins).
+                                  ("camera region", region is not None, "camera_region" in sources
+                                   or any(far_skin_region(item.settings, scene) is not None for item in jobs)
+                                   or (region is not None and any(item.renderer.fit for item in jobs)))):
         if needed and not present:
             raise SettingsError(f"scene {name} is required: a placed mesh has a step that reads it")
         if present and not needed:
             raise SettingsError(f"scene {name} is read by no placed mesh")
-    if "camera_path" in sources and camera_path is None:
-        raise SettingsError("scene camera path is required: a placed mesh keeps what the camera path sees")
-    if any(item.renderer.seal_views for item in jobs) and not any(camera.component.path for camera in cameras):
-        raise SettingsError("a camera path is required: a placed mesh seals what the camera path sees")
     for item in jobs:
         if item.renderer.bake and not item.object.identity:
             raise SettingsError(f"scene.objects {item.object.name!r}: a baked renderer is traced where it "

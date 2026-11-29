@@ -16,7 +16,7 @@
 
 #include "render/lod/r3d_lod.h"
 
-#define FRAME_RECORD_VERSION        2
+#define FRAME_RECORD_VERSION        3
 #define FRAME_RECORD_BUILD_ID_BYTES 32
 #define FRAME_RECORD_PACK_NAME      32
 #define FRAME_RECORD_MATRIX         16 /* floats of a mat4f_t */
@@ -91,15 +91,16 @@ typedef struct __attribute__((packed)) {
 } frame_record_where_t;
 
 /* Instances first, then batches, each numbered from 0 in that order. `faces`
- * is 1 when `colours` holds one RGB565 per triangle, 0 for RGB888 per vertex. */
+ * is 1 when `colours` holds one RGB565 per triangle, 0 for RGB888 per vertex.
+ * `textured` is 1 when the mesh drew with its texturing. */
 typedef struct __attribute__((packed)) {
     uint16_t index;
-    uint8_t kind, placed, faces;
+    uint8_t kind, placed, faces, textured;
     frame_record_where_t positions, colours, batch;
     float model[FRAME_RECORD_MATRIX];
 } frame_record_mesh_t;
 
-#define FRAME_RECORD_MESH_BYTES 96 /* MESH content, as Frame-Record-Format.md draws it */
+#define FRAME_RECORD_MESH_BYTES 97 /* MESH content, as Frame-Record-Format.md draws it */
 _Static_assert(sizeof(frame_record_mesh_t) == FRAME_RECORD_MESH_BYTES, "MESH layout moved");
 
 /* `skin` is the skin asset that posed it. `lit` is the posed mesh's vertex
