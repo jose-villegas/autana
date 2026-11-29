@@ -3777,7 +3777,7 @@ run_sand_perf_suite(void) {
     RUN_TEST(test_water_slope_gravity_flip_logs_a_per_step_table);
     RUN_TEST(test_water_slope_captured_scene_diagonal_flip_logs_a_per_step_table);
     sand_set_two_core_step(two_core_before);
-    ESP_LOGI("device_tests", "PERF TARGET SUMMARY: %d unmet", perf_unmet_targets);
+    ESP_LOGI(PERF_BUDGET_TAG, PERF_BUDGET_SUMMARY, perf_unmet_targets);
 #endif
 }
 

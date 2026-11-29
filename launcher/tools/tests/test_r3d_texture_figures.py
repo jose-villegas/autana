@@ -94,19 +94,28 @@ class MainRefusalTests(unittest.TestCase):
     def test_an_unsampled_far_frame_is_refused_before_any_draw(self):
         self.refused(["--frame", "4", *self.BASE, "--far-frame", "0", "--far-image", "f.png", "--far-title", "f"])
 
-    def test_a_held_out_frame_with_all_three_far_flags_is_drawn(self):
-        from bake import produce
+    def held_out(self):
+        from bake import bake, produce
 
-        with (
-            mock.patch.object(texture_figures, "load_scene"),
-            mock.patch.object(texture_figures, "placed_variant",
-                              return_value=SimpleNamespace(renderer=SimpleNamespace(fit=self.FIT))),
-            mock.patch.object(produce, "held_out_set"),
-            mock.patch.object(texture_figures, "draw", side_effect=RuntimeError("drawn")) as draw,
-        ):
+        return (mock.patch.object(texture_figures, "load_scene"),
+                mock.patch.object(texture_figures, "placed_variant",
+                                  return_value=SimpleNamespace(renderer=SimpleNamespace(fit=self.FIT))),
+                mock.patch.object(bake, "held_out_key", return_value="score-key"),
+                mock.patch.object(produce, "held_out_set", return_value=pathlib.Path("held-out")))
+
+    def test_a_held_out_frame_with_all_three_far_flags_is_drawn(self):
+        scene, variant, key, held_out = self.held_out()
+        with scene, variant, key, held_out,                 mock.patch.object(texture_figures, "draw", side_effect=RuntimeError("drawn")) as draw:
             with self.assertRaises(RuntimeError):
                 texture_figures.main(["--frame", "4", *self.BASE, *self.FAR])
         self.assertEqual(1, draw.call_count)
+
+    def test_the_reference_picture_comes_from_the_held_out_set(self):
+        scene, variant, key, held_out = self.held_out()
+        with scene, variant, key, held_out, mock.patch.object(texture_figures, "draw"),                 mock.patch.object(texture_figures.Image, "open"),                 mock.patch.object(texture_figures, "reference", side_effect=RuntimeError("read")) as reference:
+            with self.assertRaises(RuntimeError):
+                texture_figures.main(["--frame", "4", *self.BASE])
+        self.assertEqual(pathlib.Path("held-out"), reference.call_args.args[0])
 
 
 if __name__ == "__main__":

@@ -484,7 +484,7 @@ class Keeper:
         key = bake.held_out_key(job, scene, self.tools, self.poses)
         folder = reference_folder(self.cache, key)
         read_references(folder)
-        return self.keep(folder, held_out_set, job, scene, self.cache, key, self.keys(job, scene)["reference_pose"],
+        return self.keep(folder, held_out_set, job, scene, self.cache, key, self.tools,
                          read_result=Path,
                          estimates=PREPARE_BYTES, priority=True)
 

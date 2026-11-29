@@ -219,6 +219,19 @@ def nearest_triangles(points, search):
     return tuple(np.concatenate(part) for part in zip(*parts))
 
 
+def directed_distance(distances, percentile=None, *, groups=None):
+    """Maximum or percentile of the distances, optionally per group of sample counts."""
+
+    def summarize(values):
+        if percentile is None or not len(values):
+            return float(values.max(initial=0.0))
+        return float(np.percentile(values, percentile))
+
+    if groups is None:
+        return summarize(distances)
+    return [summarize(values) for values in np.split(distances, np.cumsum(groups)[:-1])]
+
+
 def nearest_chunk(points, search):
     corners = search.corners
     tri, bary, best = np.zeros(len(points), dtype=int), np.zeros((len(points), 3)), np.full(len(points), np.inf)

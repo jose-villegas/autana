@@ -243,7 +243,7 @@ def sweep_main(argv):
     cache = bake.default_cache()
     tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
     held_out = bake.held_out_key(job, scene, tools)
-    score_work = produce.held_out_set(job, scene, cache, held_out, bake.stage_keys(job, scene, tools)["reference_pose"])
+    score_work = produce.held_out_set(job, scene, cache, held_out, tools)
     out = pathlib.Path(args.out).resolve()
     score_dir = out / held_out
     reference_work = out / "references"

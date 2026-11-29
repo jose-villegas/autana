@@ -113,11 +113,11 @@ class DocStagesTests(unittest.TestCase):
 
     def test_viewer_host_build_receives_the_scene(self):
         from r3d.bake_fidelity import build_host
-        with mock.patch("r3d.bake_fidelity.subprocess.run") as run:
-            run.return_value.stdout = "built viewer\n"
-            build_host(Path("scene_viewer.sh"), Path("out"), Path("other.scene.toml"))
-        self.assertEqual(run.call_args.args[0], ["sh", "scene_viewer.sh", Path("other.scene.toml").as_posix(),
-                                               "--build-only", "-o", "out"])
+        with mock.patch("render.host_build.subprocess.run", return_value=mock.Mock(returncode=0, stdout="built viewer\n")) as run:
+            binary = build_host(Path("scene_viewer.sh"), Path("out"), Path("other.scene.toml"))
+        self.assertEqual(binary, Path("viewer"))
+        self.assertEqual(run.call_args.args[0][1:], [Path("scene_viewer.sh"), "other.scene.toml",
+                                                  "--build-only", "-o", Path("out")])
 
     def test_measure_worker_renders_the_job_object_and_packs_only_its_scene(self):
         from types import SimpleNamespace as NS

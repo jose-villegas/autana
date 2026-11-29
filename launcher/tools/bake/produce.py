@@ -262,9 +262,9 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
     return folder
 
 
-def held_out_set(job, scene, cache, key, reference_pose):
+def held_out_set(job, scene, cache, key, tools):
     """Trace the camera path's held-out rows into the scoring cache folder of `key` (bake.held_out_key), each pose
-    shared through the pose store of `reference_pose` (the reference_pose stage key)."""
+    shared through the pose store of the job's reference poses under the tool digests `tools`."""
     from process_tree import progressed
     from r3d.import_settings import flight_camera
     from r3d.reference_render import render_sets
@@ -272,7 +272,7 @@ def held_out_set(job, scene, cache, key, reference_pose):
 
     folder = reference_folder(cache, key)
     inputs = reference_inputs(job, scene)
-    store = PoseStore(cache, reference_pose)
+    store = PoseStore(cache, keys.stage_keys(job, scene, tools)["reference_pose"])
 
     def render(partial):
         poses, reference = (partial / name for name in HELD_OUT)

@@ -6,6 +6,8 @@ itself is [`docs/tools/Render-Harness.md`](../../../../../docs/tools/Render-Harn
 Before a source bake or reference render, pull the
 [mesh source files](../../../../tools/r3d/README.md).
 
+[Track scorecard](Track-Scorecard.md) compares fitted scenes across revisions.
+
 ## SH probes
 
 Sponza's scene requests an incident-radiance grid. Its sampling settings live

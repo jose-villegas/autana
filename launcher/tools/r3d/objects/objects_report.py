@@ -366,7 +366,7 @@ def write_error_report(args, scene, job, out):
     bundle = args.fitted or bake.fetch(fit, cache)
     tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
     held_out = bake.held_out_key(job, scene, tools)
-    inputs = produce.held_out_set(job, scene, cache, held_out, bake.stage_keys(job, scene, tools)["reference_pose"])
+    inputs = produce.held_out_set(job, scene, cache, held_out, tools)
     work = out / 'held_out'
     work.mkdir(exist_ok=True)
     rows, score, unseen = object_error.held_out_error(args.scene.resolve(), scene, job,
