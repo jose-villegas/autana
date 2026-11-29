@@ -1030,7 +1030,7 @@ test_split_state_forgets_every_share(void) {
 static int
 first_instance_split(const r3d_lit_mesh_t* mesh, const raster_buffers_t* buffers, int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, buffers->culled + 1, buffers->culled[0], buffers->rows};
-    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, height, top_permille);
 }
 
 typedef struct {

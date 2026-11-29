@@ -679,24 +679,6 @@ draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
 }
 
 static int
-draw_split_ribbon_cost(const r3d_curve_segment_t* segment) {
-    const r3d_span_ribbon_vertex_t first = segment->corners[0];
-    r3d_span_ribbon_vertex_t previous = segment->corners[1];
-    int32_t area2 = 0;
-    for (int i = 2; i < segment->count; i++) {
-        const r3d_span_ribbon_vertex_t next =
-            i < R3D_SPAN_RIBBON_CORNERS ? segment->corners[i] : segment->extra[i - R3D_SPAN_RIBBON_CORNERS];
-        area2 += signed_area2(first.x, first.y, previous.x, previous.y, next.x, next.y);
-        previous = next;
-    }
-    const unsigned area = (unsigned)(area2 < 0 ? -area2 : area2);
-    const unsigned rows = segment->end_row - segment->first_row;
-    const unsigned divisor = 2U * R3D_SUBPIXEL * R3D_SUBPIXEL * rows;
-    const int average_width = (int)((area + divisor / 2U) / divisor);
-    return DRAW_SPLIT_RIBBON_ROW_PIXELS + average_width;
-}
-
-static int
 draw_split_row(const int* weight, int height, int top_permille) {
     int total = 0;
     int current = 0;
@@ -723,18 +705,23 @@ draw_split_row(const int* weight, int height, int top_permille) {
 }
 
 int
-r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
-                        int height, int top_permille) {
+r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, int height, int top_permille) {
     assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
     int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
     for (int p = 0; p < part_count; p++) {
         draw_split_histogram(weight, &parts[p], height);
     }
-    if (curves != NULL) {
-        for (int i = 0; i < curves->count; i++) {
-            const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
-            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, draw_split_ribbon_cost(segment));
-        }
+    return draw_split_row(weight, height, top_permille);
+}
+
+int
+r3d_pipeline_curve_split(const r3d_curve_draw_list_t* curves, int height, int top_permille) {
+    assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
+    int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
+    for (int i = 0; i < curves->count; i++) {
+        const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
+        const int row_cost = DRAW_SPLIT_RIBBON_ROW_PIXELS + segment->right - segment->left;
+        draw_split_add(weight, height, segment->first_row, segment->end_row - 1, row_cost);
     }
     return draw_split_row(weight, height, top_permille);
 }

@@ -85,7 +85,6 @@ typedef struct {
     const batch_t* batch;
     int first, count; /* clusters across the batch's items, or rows */
     bool clear;       /* the first batch of a picture clears it; later ones draw over it */
-    bool last;        /* the last batch's draw then draws the picture's curves in its rows */
     uint16_t* destination;
     int work_index;
     const raster_buffers_t* buffers;
@@ -338,8 +337,6 @@ raster_depth_near(const raster_t* raster) {
     return *raster_carve(raster).depth_near;
 }
 
-static void curve_slice(const slice_t* s);
-
 static void
 draw_slice(void* ctx) {
     const slice_t* s = ctx;
@@ -378,9 +375,6 @@ draw_slice(void* ctx) {
         }
     }
     FRAME_LAP_END();
-    if (s->last && ((const draw_work_t*)b->draw)->curves.count > 0) {
-        curve_slice(s);
-    }
 }
 
 /* An upscale job's rows: its own type, so the draw's slice_t stays small. */
@@ -515,10 +509,12 @@ copy_aim(picture_lens_t* picture, const r3d_batch_draw_t* copy, batch_item_t* it
 }
 
 static __attribute__((noinline)) void
-curve_slice(const slice_t* s) {
+curve_slice(void* ctx) {
+    const slice_t* s = ctx;
     const draw_work_t* work = s->buffers->draw;
     const r3d_curve_draw_list_t* list = &work->curves;
     r3d_span_target_t* target = s->target;
+    gfx_target_window(&target->rows, &s->buffers->picture, s->first, s->first + s->count);
     R3D_PATH_CURVES(true);
     target->skip_hidden = false;
     target->writer_count = 0;
@@ -1155,22 +1151,21 @@ raster_drew_every_row(const raster_t* raster) {
     return work->first_row == 0 && work->end_row == raster->height;
 }
 
-/* Splits the rows this draw redraws between the two cores' slices, and
- * returns the share to steer by: the split's own, or NULL for some rows only
- * (render/partial), which split at their middle and steer nothing. Not
- * inlined: its locals stay off the draw chain's frame. */
+/* Partial redraws split within their window and leave full-frame feedback alone. */
 static __attribute__((noinline)) int16_t*
-plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, bool last) {
+plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, bool curves) {
     slice_t* mine = &work->mine;
     slice_t* other = &work->other;
     const int top = work->first_row;
     const int bottom = work->end_row;
-    const bool every_row = top == 0 && bottom == raster->height;
-    draw_share = every_row ? draw_share : NULL;
-    const int mid = every_row
-                        ? r3d_pipeline_draw_split(work->batch.parts, work->batch.count, last ? &work->curves : NULL,
-                                                  raster->height, job_share_permille(draw_share))
-                        : (top + bottom) / 2;
+    int mid = (top + bottom) / 2;
+    if (top == 0 && bottom == raster->height) {
+        const int share = job_share_permille(draw_share);
+        mid = curves ? r3d_pipeline_curve_split(&work->curves, raster->height, share)
+                     : r3d_pipeline_draw_split(work->batch.parts, work->batch.count, raster->height, share);
+    } else {
+        draw_share = NULL;
+    }
     mine->work_index = 1;
     other->work_index = 0;
     mine->target = &work->targets[1];
@@ -1185,7 +1180,7 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
 /* Draws batch `index`: one transform fork/join over every item's clusters,
  * then one draw fork/join in which each core draws every item in its rows. */
 static inline __attribute__((always_inline)) void
-draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
+draw_batch(const raster_t* raster, int index, draw_work_t* work) {
     batch_t* batch = &work->batch;
     int count = 0;
     for (int k = 0; k < batch->count; k++) {
@@ -1204,8 +1199,7 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
                                                   JOB_SHARE_PERMILLE - job_share_permille(transform_share));
     slice_t* mine = &work->mine;
     slice_t* other = &work->other;
-    *mine = (slice_t){
-        .raster = raster, .batch = batch, .count = half, .clear = index == 0, .last = last, .buffers = &work->buffers};
+    *mine = (slice_t){.raster = raster, .batch = batch, .count = half, .clear = index == 0, .buffers = &work->buffers};
     *other = *mine;
     other->first = half;
     other->count = count - half;
@@ -1215,8 +1209,21 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
 
     FRAME_COST_BEGIN(drawn_from);
     FRAME_LAP("r3d.draw.split");
-    draw_share = plan_draw_rows(raster, work, draw_share, last);
+    draw_share = plan_draw_rows(raster, work, draw_share, false);
     job_run_steered(draw_share, draw_slice, mine, other, sizeof *mine);
+    FRAME_LAP_SINCE("r3d.draw.wait");
+    FRAME_COST_END(drawn_from, R3D_STAGE_DRAW_NAME);
+}
+
+/* Curve feedback measures curve fill alone. The mesh jobs must finish before either
+ * curve slice can use depth in rows from the other mesh slice. */
+static __attribute__((noinline)) void
+draw_curves(const raster_t* raster, draw_work_t* work) {
+    FRAME_COST_BEGIN(drawn_from);
+    FRAME_LAP("r3d.draw.split");
+    int16_t* share = raster->split == NULL ? NULL : &raster->split->curve_top_offset;
+    share = plan_draw_rows(raster, work, share, true);
+    job_run_steered(share, curve_slice, &work->mine, &work->other, sizeof work->mine);
     FRAME_LAP_SINCE("r3d.draw.wait");
     FRAME_COST_END(drawn_from, R3D_STAGE_DRAW_NAME);
 }
@@ -1391,9 +1398,12 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
         if (work->blends) {
             batch_blend(&work->picture, &work->batch, batch_morphs(work));
         }
-        draw_batch(raster, index, first >= raster_census_count(raster), work);
+        draw_batch(raster, index, work);
         index++;
     } while (first < raster_census_count(raster));
+    if (work->curves.count != 0) {
+        draw_curves(raster, work);
+    }
     if (view->curves && raster->curve_storage == NULL && raster_census_head(raster)->curve_segments != 0) {
         raster_curve_storage_free(&work->temporary_curves);
     }
