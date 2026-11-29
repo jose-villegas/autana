@@ -51,7 +51,7 @@ typedef struct {
 } r3d_curve_prepare_t;
 
 /* Prepares up to capacity source segments and returns the number with a pixel-centre extent.
- * Extra corners are in the clip pool, or individually allocated when setup->clip is NULL. */
+ * setup->clip supplies the pool that owns the extra corners. */
 int r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_curve_prepare_t* setup, r3d_curve_segment_t* out,
                       int capacity);
 

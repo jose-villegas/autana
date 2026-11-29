@@ -182,9 +182,6 @@ snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out, r3d_sp
 
 static r3d_span_ribbon_vertex_t*
 take_clip_corners(r3d_curve_clip_t* clip, size_t count) {
-    if (clip == NULL) {
-        return memory_alloc(count * sizeof(r3d_span_ribbon_vertex_t), MEMORY_PSRAM);
-    }
     if (clip->page == NULL || clip->used + count > R3D_CURVE_CLIP_PAGE_CORNERS) {
         if (*clip->next == NULL) {
             r3d_curve_clip_page_t* page = memory_alloc(sizeof(*page), MEMORY_PSRAM);

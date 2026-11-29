@@ -3,7 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "core/memory.h"
 #include "image/pixel/rgb565.h"
 #include "math/scalar/rng.h"
 #include "render/curve/r3d_curve_draw.h"
@@ -12,6 +11,7 @@
 #include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span_internal.h"
+#include "render/raster.h"
 #include "render_view_fixture.h"
 #include "suites.h"
 #include "unity.h"
@@ -78,7 +78,9 @@ draw_set(r3d_curve_set_t set, const r3d_lens_t* camera, const r3d_span_target_t*
     const size_t capacity = r3d_curve_knot_count(set) - (size_t)set.curve_count;
     r3d_curve_segment_t* segments = malloc(capacity * (sizeof(*segments) + sizeof(uint16_t)));
     TEST_ASSERT_NOT_NULL(segments);
-    const r3d_curve_prepare_t setup = {.lens = camera, .radius_scale = r3d_curve_radius_scale(camera)};
+    raster_curve_storage_t storage = {0};
+    r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
+    const r3d_curve_prepare_t setup = {.lens = camera, .radius_scale = r3d_curve_radius_scale(camera), .clip = &clip};
     int count = 0;
     for (int i = 0; i < set.curve_count; i++) {
         count += r3d_curve_prepare(set, i, &setup, segments + count, set.curves[i].count - 1);
@@ -87,9 +89,7 @@ draw_set(r3d_curve_set_t set, const r3d_lens_t* camera, const r3d_span_target_t*
     r3d_curve_draw_list_t list = {segments, order, 0};
     r3d_curve_order(&list, (const int[]){0, count}, (const int[]){count, 0});
     r3d_curve_draw_list(&list, target);
-    for (int i = 0; i < count; i++) {
-        memory_free(segments[i].extra);
-    }
+    raster_curve_storage_free(&storage);
     free(segments);
 }
 
@@ -259,7 +259,9 @@ expect_ribbon_quad(const ribbon_case_t* example) {
     camera.project.near_z = NEAR;
     const r3d_curve_t row = {
         .count = 2, .lo = {INT16_MIN, INT16_MIN, INT16_MIN}, .hi = {INT16_MAX, INT16_MAX, INT16_MAX}};
-    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera)};
+    raster_curve_storage_t storage = {0};
+    r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
+    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera), .clip = &clip};
     r3d_curve_segment_t segment;
     TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&row, example->knots, 1}, 0, &setup, &segment, 1));
     r3d_span_vertex_t corners[RIBBON_CORNERS];
@@ -295,7 +297,7 @@ expect_ribbon_quad(const ribbon_case_t* example) {
     draw_ribbon_halves(&segment);
     R3D_PATH_CURVES(false);
     const bool matches_slices = memcmp(expected, depth, PIXELS * sizeof(*expected)) == 0;
-    memory_free(segment.extra);
+    raster_curve_storage_free(&storage);
     free(expected);
     TEST_ASSERT_GREATER_THAN_INT(0, changed_pixels);
     TEST_ASSERT_TRUE_MESSAGE(matches_fan, "ribbon depth differs from its fan");
@@ -359,11 +361,11 @@ test_shared_knot_projects_once(void) {
     const r3d_lens_t camera = lens();
     r3d_path_forget();
     r3d_curve_segment_t segments[sizeof(knots) / sizeof(knots[0]) - 1];
-    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera)};
+    raster_curve_storage_t storage = {0};
+    r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
+    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera), .clip = &clip};
     const int prepared = r3d_curve_prepare((r3d_curve_set_t){&curve, knots, 1}, 0, &setup, segments, knot_count - 1);
-    for (int i = 0; i < prepared; i++) {
-        memory_free(segments[i].extra);
-    }
+    raster_curve_storage_free(&storage);
     TEST_ASSERT_EQUAL_INT(knot_count - 1, prepared);
     TEST_ASSERT_EQUAL_UINT(knot_count, r3d_path_hits("curve.projection_divisions"));
 }

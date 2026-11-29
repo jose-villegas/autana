@@ -1,7 +1,6 @@
 /* thin_figures_probe: four pictures of curve ribbons for the thin-curve figures, as JSON. */
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "image/pixel/rgb565.h"
 #include "render/curve/r3d_curve_draw.h"
@@ -67,15 +66,16 @@ draw(const r3d_curve_knot_t* knots, int count, const r3d_span_target_t* target) 
     const r3d_curve_set_t set = {&curve, knots, 1};
     const r3d_lens_t camera = lens();
     r3d_curve_segment_t segments[KNOTS - 1];
-    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera)};
+    _Static_assert((KNOTS - 1) * (R3D_CURVE_CLIPPED_CORNERS - R3D_SPAN_RIBBON_CORNERS) <= R3D_CURVE_CLIP_PAGE_CORNERS,
+                   "the probe's segments fit one page");
+    r3d_curve_clip_page_t page = {0};
+    r3d_curve_clip_t clip = {.next = &page.next, .page = &page};
+    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera), .clip = &clip};
     const int prepared = r3d_curve_prepare(set, 0, &setup, segments, count - 1);
     uint16_t order[KNOTS - 1];
     r3d_curve_draw_list_t list = {segments, order, 0};
     r3d_curve_order(&list, (const int[]){0, prepared}, (const int[]){prepared, 0});
     r3d_curve_draw_list(&list, target);
-    for (int i = 0; i < prepared; i++) {
-        free(segments[i].extra);
-    }
 }
 
 static void
