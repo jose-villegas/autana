@@ -606,6 +606,24 @@ def finest(mesh):
     return np.array([own == LOD_NONE for own, _ in mesh.lod], dtype=bool)
 
 
+def drawn_at_error(own, group, tau):
+    """Select clusters at a tolerance in the same units as their errors."""
+    return (own <= tau) & ((tau < group) | np.isinf(group))
+
+
+def object_cuts(mesh):
+    """Cluster masks at the stored object-space switch points, in increasing error order."""
+    if mesh.lod is None:
+        return (finest(mesh),)
+    errors = np.asarray([error for _, _, _, _, error, _ in mesh.groups]) / mesh.position_scale
+    errors = np.r_[errors, np.inf]
+    own, group = np.asarray(mesh.lod).T
+    own_error = errors[np.where(own == LOD_NONE, -1, own)]
+    own_error[own == LOD_NONE] = 0
+    group_error = errors[np.where(group == LOD_NONE, -1, group)]
+    return tuple(drawn_at_error(own_error, group_error, tau) for tau in np.unique(np.r_[0.0, own_error]))
+
+
 def finest_count(mesh):
     """The triangle count of a read mesh's finest clusters."""
     return int(sum(cluster[3] for cluster, shown in zip(mesh.clusters, finest(mesh)) if shown))

@@ -29,6 +29,8 @@ except ImportError:
 from tests.fit_stubs import stub_seal  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 
+GAP_COLOUR_MIN = 0.25
+
 try:
     from tests import soup
 
@@ -715,7 +717,8 @@ class FitAndCostTests(unittest.TestCase):
             with self.patch_fit(start, optimise=calls.optimise, seal=seal_stub,
                                 write_mesh=calls.write_mesh,
                                 hole_pixels=calls.hole_pixels, held_out_line=calls.held_out_line,
-                                placed_copies=mock.Mock(return_value=copies), match_meshes=mock.Mock(return_value=[0]),
+                                placed_copy_cuts=mock.Mock(return_value=(copies, (copies,))),
+                                match_meshes=mock.Mock(return_value=[0]),
                                 hidden_copy_pixels=calls.hidden_copy_pixels, check_hidden_copies=mock.Mock()), \
                     mock.patch.dict(sys.modules, {"r3d.reference_render": reference_render}):
                 appearance.start_mesh.side_effect = lambda path: start_mesh(path) if path.is_absolute() else start
@@ -1168,6 +1171,66 @@ class AppearanceFitTests(unittest.TestCase):
                 for copies in (None, copy)}
         self.assertLess(fits[True].max(), 0.4, "without copies the rest is fitted to the target")
         np.testing.assert_array_equal(fits[False], rest.rgb, "a rest behind a copy is not fitted")
+
+    def fit_copy_gap(self, cut_count):
+        from r3d import appearance_simplify as appearance, lcol_asset, mesh_bundle, reference_render
+        from r3d.lit_mesh import assemble, bundle_entries
+        from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
+
+        position_scale = 64
+        copy_name = "copy"
+        rest = self.card(0.0, half=0.5, rgb=0.0)
+        copy_points, copy_tris = grid_mesh(1, 1.0)
+        copy_points[:, 2] = 1.0
+        gap_points = copy_points.copy()
+        gap_points[:, 0] = (gap_points[:, 0] - 1.0) / 2.0
+        silhouettes = [copy_points, gap_points, copy_points][:cut_count]
+        entries = []
+        for index in range(cut_count):
+            entries.append(dict(double=0, tris=copy_tris + index * len(copy_points), face=None,
+                                own=LOD_NONE if index == 0 else index - 1,
+                                parent=LOD_NONE if index == cut_count - 1 else index))
+        groups = [(0, 0, position_scale, 2 * position_scale + index * LOD_ENCLOSE_MARGIN, index + 1)
+                  for index in range(cut_count - 1)]
+        baked = assemble(np.rint(np.concatenate(silhouettes) * position_scale).astype(int), None,
+                         entries, position_scale, len(copy_tris), groups)
+        baked.back_rgb = baked.back_face_colors = None
+        bright = 0.8
+        colours = np.full(baked.pos.shape, round(bright * 255), dtype=np.uint8)
+        entries = bundle_entries(copy_name, baked)
+        entries.append((lcol_asset.name_for_mesh(copy_name), lcol_asset.TYPE,
+                        lcol_asset.encode(lcol_asset.RGB888, len(colours), 0, [colours.tobytes()])))
+        rows = [dict(name=copy_name, mesh=copy_name, colour_set=0, owner="rest", first=copy_name,
+                     source=copy_name, match={}, matrix=np.eye(3).tolist(), position=[0, 0, 0])]
+
+        size = (48, 40)
+        renderer = appearance.Renderer(rest.tris, rest.double, rest.vertex_point, size, "cuda")
+        matrices = [projection([x, 0, 3], [0, 0, -1], *size, 0.62, 0.5) for x in (0.0, 0.1)]
+        views = [(matrix, draw(renderer, rest.points, np.full_like(rest.rgb, bright), matrix)) for matrix in matrices]
+        source = SimpleNamespace(object_names=[copy_name], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
+        job = SimpleNamespace(settings=SimpleNamespace(meshes=[], fit=SimpleNamespace(probes=None)))
+        write = mock.Mock(return_value=len(rest.tris))
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = pathlib.Path(folder) / "copy.bundle"
+            bundle.write_bytes(mesh_bundle.encode(entries, rows))
+            with mock.patch.object(reference_render, "source_for", return_value=(source, job)), mock.patch.multiple(
+                    appearance, load_scene=mock.Mock(return_value=fit_scene()), start_mesh=mock.Mock(return_value=rest),
+                    load_views=mock.Mock(return_value=(views, size)), match_meshes=mock.Mock(return_value=[0]),
+                    seal=stub_seal(mock.Mock()), seal_camera=mock.Mock(), write_mesh=write,
+                    hidden_copy_pixels=mock.Mock(return_value=(np.zeros(1), np.zeros(1)))):
+                appearance.main(["--scene", "fixture.toml", "--start", "rest.bundle", "--poses", "train",
+                                 "--reference", "target", "--out", folder, "--object", "rest",
+                                 "--copies", str(bundle), "--copy-poses", "held", "--steps", "36",
+                                 "--lr-position", "0", "--lr-colour", "0.1", "--seam-margin", "0"])
+        fitted = write.call_args.args[2]
+        self.assertGreater(fitted.rgb[rest.points[:, 0] > 0].min(), GAP_COLOUR_MIN,
+                           "rest vertices exposed by a copy level must fit toward the bright reference")
+
+    def test_copy_coarse_cut_exposes_rest_to_the_colour_fit(self):
+        self.fit_copy_gap(cut_count=2)
+
+    def test_copy_middle_cut_exposes_rest_to_the_colour_fit(self):
+        self.fit_copy_gap(cut_count=3)
 
     def test_hidden_copy_pixels_count_where_a_mesh_stands_in_front_of_a_copy(self):
         from r3d.fit.copies import hidden_copy_pixels

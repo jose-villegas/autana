@@ -1,5 +1,4 @@
-"""The copies of a carved start bundle in the fit: drawn as constants beside the rest, so the rest is fitted
-against the same picture the board draws, and the copy-coverage gate on what the fit made of the rest.
+"""Frozen copies beside the fitted rest, and the held-out copy-coverage gate.
 
 A copy mesh is local and colourless; each copy row places it under its own transform with its own colour
 set (mesh_import.write_shape). The fit draws every placed copy but masked ones (drawn_copies), frozen: copies
@@ -13,7 +12,7 @@ import numpy as np
 from r3d import lcol_asset, mesh_bundle
 from r3d.texture import texture_asset, uv_transfer
 from r3d.fit.gbuffer import IN_FRONT, distance, reference_buffers
-from r3d.lit_mesh import RGB_CHANNELS, both_sides, filled_back, finest, read_bundle_mesh, rgb888
+from r3d.lit_mesh import RGB_CHANNELS, both_sides, filled_back, finest, object_cuts, read_bundle_mesh, rgb888
 
 # The copy-coverage gate: over the held-out poses, the fitted rest may hide more of the frame's copy pixels
 # than its start by at most HIDDEN_MEAN_GROWTH on the mean and HIDDEN_WORST_GROWTH on the worst pose. Set
@@ -50,23 +49,46 @@ def hidden_materials(entries, rows):
 
 
 def placed_copies(bundle, flat):
-    """Every copy in a start bundle placed under its transform, as one FitMesh in the rest's units: a copy
-    mesh's finest clusters as the bundle stores them, their own vertices with positions welded, one colour per
-    vertex, or per triangle when `flat`, and the back colours of its set beside them where any copy mesh has
-    some (lit_mesh.both_sides(), same_sides()). None when the bundle has no copies. No weld by value, so a copy's
-    vertices and triangles are the ones a mesh without levels holds."""
-    from r3d.appearance_simplify import FitMesh
+    """The finest clusters of every drawn copy under its transform, or None."""
+    return placed_copy_cuts(bundle, flat, steps=0)[0]
 
+
+def placed_copy_cuts(bundle, flat, steps):
+    """The finest placed copies and the placed cuts for training."""
     entries, rows = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
     rows = drawn_copies(entries, rows)
     if not rows:
-        return None
+        return None, ()
     data = {name: blob for name, _kind, blob in entries}
-    points, rgb, tris, double, vertex_point = [], [], [], [], []
-    point_count = vertex_count = 0
+    shapes = []
     for name in dict.fromkeys(row["mesh"] for row in rows):
         mesh = read_bundle_mesh(entries, name)
-        shown = [c for c, level0 in zip(mesh.clusters, finest(mesh)) if level0]
+        encoding, count, back_count, sets = lcol_asset.decode(data[lcol_asset.name_for_mesh(name)])
+        if (encoding == lcol_asset.RGB565) != flat:
+            raise ValueError(f"copy mesh {name} is {'flat' if encoding == lcol_asset.RGB565 else 'smooth'} "
+                             f"and its rest is not")
+        shapes.append((mesh, [row for row in rows if row["mesh"] == name], count, back_count, sets))
+    finest_masks = [finest(mesh) for mesh, *_ in shapes]
+    fine = _place_clusters(shapes, finest_masks, flat)
+    if not steps:
+        return fine, ()
+    cuts = [object_cuts(mesh) for mesh, *_ in shapes]
+    placed = []
+    for index in range(min(steps, max(map(len, cuts)))):
+        masks = [levels[index % len(levels)] for levels in cuts]
+        placed.append(fine if all(np.array_equal(a, b) for a, b in zip(masks, finest_masks))
+                      else _place_clusters(shapes, masks, flat))
+    return fine, tuple(placed)
+
+
+def _place_clusters(shapes, masks, flat):
+    """Place selected clusters in rest units, welding positions and retaining each cluster's colour rows."""
+    from r3d.appearance_simplify import FitMesh
+
+    points, rgb, tris, double, vertex_point = [], [], [], [], []
+    point_count = vertex_count = 0
+    for (mesh, rows, count, back_count, sets), mask in zip(shapes, masks):
+        shown = [c for c, keep in zip(mesh.clusters, mask) if keep]
         vertices = np.concatenate([np.arange(vbase, vbase + vcount) for vbase, vcount, *_ in shown])
         faces = np.concatenate([np.arange(tbase, tbase + tcount) for _, _, tbase, tcount, *_ in shown])
         sided = np.concatenate([np.full(tcount, int(is_double), dtype=np.int64)
@@ -75,11 +97,7 @@ def placed_copies(bundle, flat):
         renumber[vertices] = np.arange(len(vertices))
         local, welded = np.unique(mesh.pos[vertices], axis=0, return_inverse=True)
         local, welded = local / float(mesh.position_scale), welded.reshape(-1)
-        encoding, count, back_count, sets = lcol_asset.decode(data[lcol_asset.name_for_mesh(name)])
-        if (encoding == lcol_asset.RGB565) != flat:
-            raise ValueError(f"copy mesh {name} is {'flat' if encoding == lcol_asset.RGB565 else 'smooth'} "
-                             f"and its rest is not")
-        for row in (row for row in rows if row["mesh"] == name):
+        for row in rows:
             stored = rgb888(np.frombuffer(sets[row["colour_set"]], "<u2")) if flat \
                 else np.frombuffer(sets[row["colour_set"]], "u1").reshape(-1, 3)
             front = stored[:count]

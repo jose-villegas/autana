@@ -37,7 +37,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import log, mesh_bundle  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, triangle_areas  # noqa: E402
-from r3d.fit.copies import hidden_materials, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copies  # noqa: E402
+from r3d.fit.copies import hidden_materials, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copy_cuts  # noqa: E402
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_bundle_mesh, turned  # noqa: E402
@@ -906,7 +906,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     Both learning rates decay tenfold over the run.
     Seam holds pin border points that start near another part to its moving
     triangles by default; `seam_margin=0` turns them off.
-    `copies` (a FitMesh, fit/copies.py) is drawn after the mesh, unchanged.
+    Draw one cut of the frozen copies per step, cycling through `copies` (one FitMesh or a sequence).
     The front and depth terms (fit/gbuffer.py) need the source and `carved`, one flag per source triangle drawn
     as a copy. `geometry_views` supplies independent probe buffers for these two terms alone."""
     import torch
@@ -916,15 +916,16 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     rng = np.random.default_rng(seed)
     diagonal = float(np.linalg.norm(points0.max(axis=0) - points0.min(axis=0)))
     renderers = {}
-    drawn = joined(mesh, copies)
+    cuts = (copies,) if isinstance(copies, FitMesh) else (copies or (None,))
+    drawn = [joined(mesh, cut) for cut in cuts]
 
-    def renderer_for(index):
-        """The renderer at view `index`'s size: a reference of either
-        orientation trains the same mesh."""
-        height, width = targets[index].shape[:2]
-        if (width, height) not in renderers:
-            renderers[width, height] = Renderer(drawn.tris, drawn.double, drawn.vertex_point, (width, height), device, clear, flat)
-        return renderers[width, height]
+    def renderer_for(cut, size):
+        key = (cut, size)
+        if key not in renderers:
+            joined_mesh = drawn[cut]
+            renderers[key] = Renderer(joined_mesh.tris, joined_mesh.double, joined_mesh.vertex_point,
+                                      size, device, clear, flat)
+        return renderers[key]
 
     edges = torch.as_tensor(point_edges(tris, vertex_point), device=device)
     start = torch.as_tensor(points0, dtype=torch.float32, device=device)
@@ -943,30 +944,31 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         points = start + step_scale * delta
         return hold_seams(points, holds, start) if holds is not None else points
 
-    copy_points, copy_colours = (None, None) if copies is None else (
-        torch.as_tensor(values, dtype=torch.float32, device=device) for values in (copies.points, copies.rgb))
+    fixed = [(None, None) if cut is None else
+             (torch.as_tensor(cut.points, dtype=torch.float32, device=device),
+              torch.as_tensor(joined_mesh.rgb[len(rgb0):], dtype=torch.float32, device=device))
+             for cut, joined_mesh in zip(cuts, drawn)]
 
-    def with_copies(points, colours):
-        if copies is None:
+    def with_copies(points, colours, cut):
+        copy_points, copy_colours = fixed[cut]
+        if copy_points is None:
             return points, colours
         return torch.cat([points, copy_points]), torch.cat([colours, copy_colours])
 
     matrices = [torch.as_tensor(view[0], dtype=torch.float32, device=device) for view in views]
     targets = [torch.as_tensor(view[1], device=device) for view in views]
+    sizes = [target.shape[1::-1] for target in targets]
     normals = [None if len(view) < 3 or view[2] is None else torch.as_tensor(view[2], device=device) for view in views]
     buffers = None
     if front_weight or depth_weight:
         if source is None or carved is None:
             raise ValueError("front and depth terms need the source and its carved triangles")
-        buffers = gbuffer.reference_buffers(source, carved, matrices, [target.shape[1::-1] for target in targets], device)
+        buffers = gbuffer.reference_buffers(source, carved, matrices, sizes, device)
     geometry_rng = None
     if geometry_views is not None and geometry_views.matrices and (front_weight or depth_weight):
         from r3d.fit.geometry_views import BATCH_SEED_OFFSET
 
         geometry_rng = np.random.default_rng(seed + BATCH_SEED_OFFSET)
-        if geometry_views.size not in renderers:
-            renderers[geometry_views.size] = Renderer(drawn.tris, drawn.double, drawn.vertex_point,
-                                                      geometry_views.size, device, clear, flat)
     if normal_weight and any(normal is None for normal in normals):
         raise ValueError("a normal term needs the reference's normal buffers: reference_render.py --normals")
     if surface_weight:
@@ -987,16 +989,16 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                                       dtype=start.dtype, device=device)
     def normals_floored():
         """Drawn positions whose vertex normal sits under the floor: no direction, so the term ignores them."""
-        render = renderer_for(0)
+        render = renderer_for(0, sizes[0])
         with torch.no_grad():
-            around, floor = normal_sums(with_copies(held_positions(), colours)[0], render.tris.long(),
+            around, floor = normal_sums(with_copies(held_positions(), colours, 0)[0], render.tris.long(),
                                         render.vertex_point, render.normal_signs.sign)
             drawn = torch.zeros(len(around), dtype=torch.bool, device=device)
             drawn[render.vertex_point[render.tris.long()].reshape(-1)] = True
             return int(((around.norm(dim=1) < floor) & drawn).sum())
 
     if normal_weight:
-        signs = renderer_for(0).normal_signs
+        signs = renderer_for(0, sizes[0]).normal_signs
         log(f"normals: {signs.pairs} two-sided pairs counted once, {signs.unsettled} unsettled, "
             f"{normals_floored()} positions under the floor")
     adam = torch.optim.Adam([{"params": [delta], "lr": lr_position * diagonal}, {"params": [colours], "lr": lr_colour}])
@@ -1008,16 +1010,17 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         chosen = rng.choice(len(views), size=min(batch, len(views)), replace=False)
         adam.zero_grad()
         points = held_positions()
-        draw, draw_colours = with_copies(points, colours)
+        cut = step % len(cuts)
+        draw, draw_colours = with_copies(points, colours, cut)
         error, predicted, colour_error, surface, front, depth = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-        channels = colours.shape[1]
+        channels = draw_colours.shape[1]
         if normal_weight:
-            render = renderer_for(chosen[0])
+            render = renderer_for(cut, sizes[chosen[0]])
             vertex = vertex_normals(draw, render.tris.long(), render.vertex_point, render.normal_signs.sign)
             attributes = draw_colours.repeat_interleave(3, dim=0) if flat else draw_colours
             attributes = torch.cat([attributes, vertex, draw[render.vertex_point]], dim=1)
         for i in chosen:
-            render = renderer_for(i)
+            render = renderer_for(cut, sizes[i])
             clip = render.clip(draw, matrices[i])
             samples = {}
             if normal_weight:
@@ -1043,7 +1046,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         if geometry_rng is not None:
             count = len(geometry_views.matrices)
             geometry_chosen = geometry_rng.choice(count, size=min(batch, count), replace=False)
-            render = renderers[geometry_views.size]
+            render = renderer_for(cut, geometry_views.size)
             for i in geometry_chosen:
                 fitted, shown = gbuffer.distance(render, draw, geometry_views.matrices[i])
                 rest_shown = (shown >= 0) & (shown < len(tris))
@@ -1174,7 +1177,9 @@ def main(argv=None):
     name = start.stem
     mesh = start_mesh(start)
     log(f"start: {len(mesh.tris)} {'flat' if mesh.flat else 'smooth'} triangles, {len(mesh.points)} positions")
-    mesh, copies = matched(mesh, None if args.copies is None else placed_copies(args.copies, mesh.flat))
+    copies, copy_cuts = (None, ()) if args.copies is None else placed_copy_cuts(
+        args.copies, mesh.flat, steps=0 if args.score else args.steps)
+    mesh, copies = matched(mesh, copies)
     if copies is not None:
         log(f"copies: {len(copies.tris)} triangles drawn with the start")
     if not args.score:
@@ -1215,7 +1220,7 @@ def main(argv=None):
                                         args.laplacian, clear=clear, cost=cost, cost_weight=args.cost_weight,
                                         scale=args.scale, normal_weight=args.normal_weight, source=source,
                                         surface_weight=args.surface_weight, surface_margin=args.surface_margin,
-                                        seam_margin=args.seam_margin, copies=copies, carved=carved,
+                                        seam_margin=args.seam_margin, copies=copy_cuts, carved=carved,
                                         front_weight=args.front_weight, depth_weight=args.depth_weight, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
         held_out = [load_views([pair], args.scale) for pair in held_pairs]
