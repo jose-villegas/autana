@@ -757,6 +757,12 @@ test_cull_view_skip_setting_preserves_pixels(void) {
     }
     TEST_ASSERT_EQUAL_INT(SCENE_QUADS, total);
 
+    const int submitted = state->frame.counts.triangles_submitted;
+    const int vertices = state->frame.counts.vertices_transformed;
+    const int kept = SCENE_QUADS - 1;
+    TEST_ASSERT_EQUAL_INT(kept * TRIANGLES_PER_QUAD, submitted);
+    TEST_ASSERT_EQUAL_INT(kept * s->quad[SCENE_WALL].mesh.vertex_count, vertices);
+
     context_draw(s, &s->straight);
     render_context_forget(&s->context);
     s->view.skip_hidden = false;
@@ -765,6 +771,8 @@ test_cull_view_skip_setting_preserves_pixels(void) {
     TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
     TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_CARD]);
     TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_HIDDEN]);
+    TEST_ASSERT_EQUAL_INT(submitted, state->frame.counts.triangles_submitted);
+    TEST_ASSERT_EQUAL_INT(vertices, state->frame.counts.vertices_transformed);
     for (unsigned slice = 0; slice < 2; slice++) {
         TEST_ASSERT_FALSE(bits32_get(state->skipped[slice], SCENE_CARD));
         TEST_ASSERT_FALSE(bits32_get(state->skipped[slice], SCENE_HIDDEN));

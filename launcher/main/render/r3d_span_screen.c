@@ -110,10 +110,7 @@ r3d_span_screen_triangle(const r3d_span_target_t* target, const r3d_span_vertex_
     const screen_plane_t depth = screen_plane(a, b, c, area, a->z, b->z, c->z);
     const float fixed_per_pixel = R3D_SUBPIXEL * (float)R3D_SPAN_DEPTH_MAX;
     uint16_t cap = R3D_DEPTH_NEAREST;
-    /* Leave rounding at the exact threshold to the scaled check. */
-    if (mathf_abs(depth.dx) + mathf_abs(depth.dy) >= (R3D_SPAN_DEPTH_STEPS_EXACT / fixed_per_pixel) * 0.5F
-        && mathf_abs(depth.dx * fixed_per_pixel) + mathf_abs(depth.dy * fixed_per_pixel)
-               >= R3D_SPAN_DEPTH_STEPS_EXACT) {
+    if (r3d_span_depth_is_steep(r3d_span_depth_float_steps(depth.dx * fixed_per_pixel, depth.dy * fixed_per_pixel))) {
         cap = r3d_span_depth_cap(a, b, c);
     }
     const screen_fill_t fill = {a,

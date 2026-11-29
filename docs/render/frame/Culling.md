@@ -180,7 +180,8 @@ flowchart LR
 The development cull view records depth skips from the camera draw and
 uses pixel tags to establish coverage. The cull and triangle replay supply
 the other counts in `scene_viewer.sh --view cull --counts FILE`.
-Use `--skip-hidden 1` to enable depth skips for the scene viewer's camera.
+The viewer uses the camera's setting. The standalone demo cameras leave
+depth skipping off.
 
 `RASTER_CULL_FRAME_FIELDS` owns the CSV and replay field names. Its
 `sized_*` fields count set-up triangles through `R3D_SIZES_FIELDS` in
@@ -227,12 +228,12 @@ Bistro along its camera path:
 
 ![Bistro's counts along its path](../../images/render/cull-bistro-counts.png)
 
-<!-- generated: cull-bistro sha256=15bd67a7d19fc1d4bac9d0e8b2421dd106ddfcd632d9d66b3a1b7b15a3aedb4e -->
+<!-- generated: cull-bistro sha256=9e512e07baa9b87dfbc0dfc261a125badbb043500b4b6b84a48fb90b9ac27652 -->
 | Per frame, path mean | Bistro |
 |---|---|
 | Nodes visited / cut | 269 / 52 |
 | Clusters tested / kept | 770 / 579 |
-| Kept clusters: not set up / hidden / skipped / drawn | 54 / 67 / 215 / 244 |
+| Kept clusters: not set up / hidden / skipped / drawn | 79 / 257 / 0 / 244 |
 | Triangles submitted | 10710 |
 | Submitted triangles behind the near plane | 71 (1 %) |
 | Submitted triangles clipped | 72 (1 %) |
@@ -265,14 +266,14 @@ Sponza's fitted full bake along its flythrough:
 
 ## What a cluster and a triangle cost
 
-The board's cull-cost suite (`run_cull_cost_suite`) times one core's cull,
-transform and draw, stopped once each triangle is set up, along both paths.
-Each pose is drawn three ways, so the counts move apart:
+The one-core measurements cover cull, transform and triangle setup along
+both paths. The fit uses three samples per pose. [Board capture](../data/cull-cost-board.log)
 
-- as baked;
-- with each cluster's triangles halved: same clusters and vertices, half the
-  triangles submitted;
-- through a mirrored lens: same clusters and triangles, the other faces set up.
+| Sample | What the fit can distinguish |
+|---|---|
+| As baked | Baseline traversal and triangle setup |
+| Half the triangles in each cluster | Submission cost at the same cluster and vertex counts |
+| Mirrored lens | Setup cost with different faces in view |
 
 [cull_cost.py](../../../launcher/tools/render/cull_cost.py) fits each stage by
 non-negative least squares:

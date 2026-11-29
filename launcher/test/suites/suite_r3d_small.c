@@ -4,16 +4,15 @@
 #include "render/r3d_span.h"
 
 /* A private copy exposes selection and kernel invariants without a public test API. */
-#define r3d_span_triangle           hot_triangle
-#define r3d_span_triangle_solid     hot_triangle_solid
-#define r3d_span_triangle_mean      hot_triangle_mean
-#define r3d_span_triangle_write     hot_triangle_write
-#define r3d_span_hidden             hot_hidden
-#define r3d_span_plane_bound        hot_plane_bound
-#define r3d_span_plane_in_range     hot_plane_in_range
-#define r3d_span_uniform            hot_uniform
-#define r3d_span_record_capped_walk hot_record_capped_walk
-#define r3d_span_stop_after         hot_stop_after
+#define r3d_span_triangle       hot_triangle
+#define r3d_span_triangle_solid hot_triangle_solid
+#define r3d_span_triangle_mean  hot_triangle_mean
+#define r3d_span_triangle_write hot_triangle_write
+#define r3d_span_hidden         hot_hidden
+#define r3d_span_plane_bound    hot_plane_bound
+#define r3d_span_plane_in_range hot_plane_in_range
+#define r3d_span_uniform        hot_uniform
+#define r3d_span_stop_after     hot_stop_after
 #include "render/r3d_span.c"
 #undef r3d_span_triangle
 #undef r3d_span_triangle_solid
@@ -128,8 +127,10 @@ span_checksum(bool dither) {
     return checksum;
 }
 
+/* The oracle includes steep slivers whose rounded depth carries need the
+ * vertex cap. The clamp can change their colour at the depth test. */
 static void
-test_ceiling_four_flat_is_bit_identical(void) {
+test_ceiling_four_flat_matches_the_capped_oracle(void) {
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.ceiling, hot_default.ceiling);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.style, hot_default.style);
     TEST_ASSERT_EQUAL_HEX32(CEILING_FOUR_FLAT_CHECKSUM, span_checksum(false));
@@ -456,7 +457,7 @@ run_r3d_small_suite(void) {
     RUN_TEST(test_grain_screen_phase_with_odd_window_and_known_shades);
     RUN_TEST(test_dither_equal_packed_colours_and_equal_edges_use_flat);
     RUN_TEST(test_writer_and_draw_select_the_same_depth_under_every_style);
-    RUN_TEST(test_ceiling_four_flat_is_bit_identical);
+    RUN_TEST(test_ceiling_four_flat_matches_the_capped_oracle);
     RUN_TEST(test_whole_triangle_dither_is_bit_identical);
     RUN_TEST(test_selector_random_triangles_and_gate_boundaries);
     RUN_TEST(test_grain_shade_preserves_channel_direction_without_overflow);

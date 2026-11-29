@@ -397,8 +397,7 @@ run "$PYTHON" launcher/tools/render/frame_stages.py --present docs/render/data/p
 
 # What the cull keeps along each scene's camera path, from the cull view, and
 # what a cluster and a triangle cost, from the board capture beside the page.
-# Bistro enables hidden-cluster skipping and also draws an overdraw sheet.
-for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro --overdraw overdraw-bistro --skip-hidden" \
+for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro --overdraw overdraw-bistro" \
     "$DEMO_SCENE atrium_fitted_full cull-sponza Sponza"; do
     # shellcheck disable=SC2086 # scene, object, stem, label and optional flags
     set -- $cull

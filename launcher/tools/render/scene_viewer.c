@@ -19,7 +19,6 @@ static char** object_names;
 static int object_count;
 static const char* textured_name; /* the renderer drawn with its textures, or NULL */
 static bool generating;
-static bool skip_hidden;
 static recti_t size_rect;
 static camera_present_t present;
 static int view = RENDER_DEBUG_VIEW_SHADED;
@@ -33,7 +32,6 @@ static void
 reset_options(void) {
     scene_id = NULL;
     generating = false;
-    skip_hidden = false;
     camera_name = NULL;
     object_names = NULL;
     object_count = 0;
@@ -86,12 +84,6 @@ options(int argc, char** argv) {
                 return false;
             }
             generating = strcmp(value, "1") == 0;
-        } else if (strcmp(flag, "--skip-hidden") == 0) {
-            if (strcmp(value, "0") != 0 && strcmp(value, "1") != 0) {
-                fprintf(stderr, "scene_viewer: --skip-hidden is 0 or 1, not %s\n", value);
-                return false;
-            }
-            skip_hidden = strcmp(value, "1") == 0;
         } else if (strcmp(flag, "--counts") == 0) {
             counts_path = value;
         } else if (strcmp(flag, "--view") == 0) {
@@ -216,7 +208,6 @@ setup(int quarter) {
     }
     shown = scene;
     camera = camera_active(); /* the one chosen_camera() found above */
-    (void)camera_set_skip_hidden(camera, skip_hidden);
     render_context_t* context = render_context_main();
     render_context_set_debug_view(context, view);
     render_context_set_frame_generation(context, generating);

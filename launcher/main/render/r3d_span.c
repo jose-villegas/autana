@@ -55,15 +55,15 @@ R3D_PATH(walk_flat, "span.walk.flat");
 R3D_PATH(walk_face, "span.walk.face");
 R3D_PATH(walk_gouraud, "span.walk.gouraud");
 R3D_PATH(walk_gouraud_clipped, "span.walk.gouraud_clipped");
-R3D_PATH(walk_capped, R3D_SPAN_CAPPED_PATH);
+R3D_PATH(walk_capped, "span.walk.capped");
 
 typedef struct {
     int32_t base[ATTRIBUTES]; /* plane origins during setup, then attributes carried at the left edge */
     int32_t dx[ATTRIBUTES];
     int32_t dy[ATTRIBUTES];
     int x_origin;
-    bool in_range;     /* every plane stays inside its range across the whole box, and depth under its cap */
-    int32_t depth_max; /* nonzero only when capped below the normal 16.8 maximum */
+    bool in_range;      /* every plane stays inside its range across the whole box, and depth under its cap */
+    uint16_t depth_cap; /* nonzero only when capped below the normal depth maximum */
 } gradients_t;
 
 static inline int32_t
@@ -115,7 +115,7 @@ cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3
     if (limit < R3D_DEPTH_NEAREST) {
         const int32_t max = r3d_span_depth_cap_max(limit);
         if (high > max && (depth_at(g, box, a) > max || depth_at(g, box, b) > max || depth_at(g, box, c) > max)) {
-            g->depth_max = max;
+            g->depth_cap = limit;
             g->in_range = false;
         }
     }
@@ -124,7 +124,7 @@ cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3
 static inline void
 cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box, int64_t high,
           gradients_t* g) {
-    if (mathi_abs(g->dx[0]) + mathi_abs(g->dy[0]) >= R3D_SPAN_DEPTH_STEPS_EXACT) {
+    if (r3d_span_depth_is_steep(mathi_abs(g->dx[0]) + mathi_abs(g->dy[0]))) {
         cap_steep_depth(a, b, c, box, high, g);
     }
 }
@@ -152,7 +152,7 @@ span_start(const gradients_t* g, uint32_t carried, int k, int skip, int count, i
     if (!g->in_range) {
         /* `capped` is a constant wherever this is inlined. */
         if (capped && k == 0) {
-            r3d_span_clamp_to(g->depth_max, count, value, step);
+            r3d_span_clamp_to(r3d_span_depth_cap_max(g->depth_cap), count, value, step);
         } else {
             clamp_span(k, count, value, step);
         }
@@ -359,16 +359,10 @@ walk_rows_of(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
     *right_edge = right;
 }
 
-#if R3D_PATHS
-void
-r3d_span_record_capped_walk(void) {
-    R3D_PATH_HIT(walk_capped);
-}
-#endif
-
 static __attribute__((noinline)) void
 walk_capped_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
                  r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
+    R3D_PATH_HIT(walk_capped);
     walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, true);
 }
 
@@ -438,7 +432,7 @@ shift_carry(const fill_t* f, uint32_t carry[ATTRIBUTES], int attributes, int col
  * v0-v1 above the split and v1-v2 below it. */
 static inline __attribute__((always_inline)) void
 walk(const r3d_span_target_t* target, const fill_t* f, const walk_t* w, bool writing) {
-    const bool capped = f->g->depth_max != 0;
+    const bool capped = f->g->depth_cap != 0;
     r3d_span_walk_edge_t long_edge = r3d_span_walk_edge_at(w->v0, w->v2, w->y_first);
     uint32_t* carry = (uint32_t*)f->g->base;
     const int attributes = carried_attributes(f, writing);

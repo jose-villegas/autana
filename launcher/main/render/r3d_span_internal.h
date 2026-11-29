@@ -107,6 +107,17 @@ r3d_span_window_box(const r3d_span_target_t* target, recti_t centres) {
  * across the span range. The drift includes rounding and step truncation. */
 #define R3D_SPAN_DEPTH_STEPS_EXACT (INT32_MAX / (R3D_SPAN_RANGE / R3D_SUBPIXEL))
 
+static inline bool
+r3d_span_depth_is_steep(int32_t steps) {
+    return steps >= R3D_SPAN_DEPTH_STEPS_EXACT;
+}
+
+/* The threshold is integral. Truncating the sum preserves the comparison. */
+static inline int32_t
+r3d_span_depth_float_steps(float dx, float dy) {
+    return (int32_t)mathf_min(mathf_abs(dx) + mathf_abs(dy), (float)R3D_SPAN_DEPTH_STEPS_EXACT);
+}
+
 /* The nearest 16-bit depth a fill from vertices no nearer than `iz` writes.
  * The drift covers a plane set up from a triangle of real area; a sliver's
  * float set-up can stray past it, so the fill clamps every depth it writes
@@ -126,20 +137,9 @@ r3d_span_depth_cap_max(uint16_t cap) {
                                     : ((int32_t)cap << R3D_DEPTH_SHIFT) | ((1 << R3D_DEPTH_SHIFT) - 1);
 }
 
-#define R3D_SPAN_CAPPED_PATH "span.walk.capped"
-#if R3D_PATHS
-void r3d_span_record_capped_walk(void);
-#endif
-
 static inline uint16_t
 r3d_span_depth_cap(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c) {
-    const uint16_t cap = r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
-#if R3D_PATHS
-    if (cap < R3D_DEPTH_NEAREST) {
-        r3d_span_record_capped_walk();
-    }
-#endif
-    return cap;
+    return r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
 }
 
 /* Added before truncating, so the sum is positive and truncating floors. */
