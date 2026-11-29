@@ -108,19 +108,24 @@ depth_at(const gradients_t* g, recti_t box, const r3d_span_vertex_t* v) {
 
 /* A saturated step can tilt a sliver's plane past its vertices. A plane
  * within their depth limit needs no clamp in the row walk. */
-static void
-cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
-          gradients_t* g) {
+static __attribute__((noinline)) void
+cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
+                int64_t high, gradients_t* g) {
     const uint16_t limit = r3d_span_depth_cap((float)g->dx[0], (float)g->dy[0], a, b, c);
     if (limit < R3D_DEPTH_NEAREST) {
         const int32_t max = r3d_span_depth_cap_max(limit);
-        int64_t low;
-        int64_t high;
-        plane_limits(g->base[0], g->dx[0], g->dy[0], box, &low, &high);
         if (high > max && (depth_at(g, box, a) > max || depth_at(g, box, b) > max || depth_at(g, box, c) > max)) {
             g->depth_max = max;
             g->in_range = false;
         }
+    }
+}
+
+static inline void
+cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box, int64_t high,
+          gradients_t* g) {
+    if (mathi_abs(g->dx[0]) + mathi_abs(g->dy[0]) >= R3D_SPAN_DEPTH_STEPS_EXACT) {
+        cap_steep_depth(a, b, c, box, high, g);
     }
 }
 
@@ -688,13 +693,18 @@ fill_small_styled(const r3d_span_target_t* target, const r3d_span_vertex_t* a, c
  * at centres in `box`, so the largest corner bounds it; a start clamped up
  * from below zero lifts the span by at most the lowest corner's shortfall.
  * The corners lie past where the walk steps, so the sums need 64 bits. */
+static inline int32_t
+depth_bound(int64_t low, int64_t high) {
+    const int64_t lifted = high - (low < 0 ? low : 0);
+    return (int32_t)((lifted < value_max[0] ? lifted : value_max[0]) >> R3D_DEPTH_SHIFT);
+}
+
 int32_t
 r3d_span_plane_bound(int32_t top, int32_t dx, int32_t dy, recti_t box) {
     int64_t low;
     int64_t high;
     plane_limits(top, dx, dy, box, &low, &high);
-    const int64_t lifted = high - (low < 0 ? low : 0);
-    return (int32_t)((lifted < value_max[0] ? lifted : value_max[0]) >> R3D_DEPTH_SHIFT);
+    return depth_bound(low, high);
 }
 
 bool
@@ -760,7 +770,6 @@ r3d_span_uniform(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r
 static void
 set_up_planes(fill_t* f, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], const r3d_span_frame_t* p, recti_t box,
               int y_anchor, gradients_t* g) {
-    g->in_range = r3d_span_plane_in_range(g->base[0], g->dx[0], g->dy[0], value_max[0], box);
     if (f->shading == FILL_FACE) {
         return;
     }
@@ -799,14 +808,20 @@ set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3
     if (face != R3D_SPAN_FACE_NONE) {
         f->flat_color = (uint16_t)face;
     }
-    const int32_t bound =
-        f->shading == FILL_FLAT ? f->flat_z : r3d_span_plane_bound(g->base[0], g->dx[0], g->dy[0], box);
+    int32_t bound = f->flat_z;
+    int64_t low = 0;
+    int64_t high = 0;
+    if (f->shading != FILL_FLAT) {
+        plane_limits(g->base[0], g->dx[0], g->dy[0], box, &low, &high);
+        bound = depth_bound(low, high);
+    }
     if (r3d_span_hidden(target, bound, box)) {
         return false;
     }
     if (f->shading != FILL_FLAT) {
+        g->in_range = low >= 0 && high <= value_max[0];
         set_up_planes(f, v, &p, box, y_anchor, g);
-        cap_depth(v[0], v[1], v[2], box, g);
+        cap_depth(v[0], v[1], v[2], box, high, g);
     }
     return true;
 }
@@ -902,8 +917,11 @@ r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t
     } else if (r3d_span_frame_of(a, b, c, box.x, y_anchor, &p)) {
         gradient(&p, a->z * DEPTH_SCALE, b->z * DEPTH_SCALE, c->z * DEPTH_SCALE, 0, &g);
         g.base[0] = first_row_value(&g, 0, box.y, y_anchor);
-        g.in_range = r3d_span_plane_in_range(g.base[0], g.dx[0], g.dy[0], value_max[0], box);
-        cap_depth(a, b, c, box, &g);
+        int64_t low;
+        int64_t high;
+        plane_limits(g.base[0], g.dx[0], g.dy[0], box, &low, &high);
+        g.in_range = low >= 0 && high <= value_max[0];
+        cap_depth(a, b, c, box, high, &g);
     } else {
         return;
     }

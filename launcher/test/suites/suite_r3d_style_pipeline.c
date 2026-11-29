@@ -685,7 +685,10 @@ test_depth_step_limit_caps_at_the_boundary(void) {
                          .in_range = true,
                          .depth_max = R3D_SPAN_DEPTH_MAX};
         const gradients_t before = g;
-        cap_depth(&a, &b, &c, box, &g);
+        int64_t low;
+        int64_t high;
+        plane_limits(g.base[0], g.dx[0], g.dy[0], box, &low, &high);
+        cap_depth(&a, &b, &c, box, high, &g);
         if (offset < 0) {
             TEST_ASSERT_EQUAL_MEMORY(&before, &g, sizeof g);
         } else {
