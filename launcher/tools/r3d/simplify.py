@@ -9,7 +9,7 @@ import sys
 import numpy as np
 
 from . import log
-from .geometry import grouped_indices, triangle_areas, weld_keeping, weld_map
+from .geometry import corner_edges, grouped_indices, triangle_areas, weld_keeping, weld_map
 from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
 from .meshopt import ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR, simplify_with_update
@@ -32,7 +32,7 @@ def densify(p, tris, labels, max_edge, rounds=16):
     keeps its triangle's label."""
     labels = np.asarray(labels)
     for _ in range(rounds):
-        edges = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
+        edges = np.sort(corner_edges(tris), axis=1)
         # Numeric keys preserve the lexicographic order of non-negative vertex pairs.
         keys = np.unique(edges[:, 0].astype(np.int64) * len(p) + edges[:, 1])
         edges = np.column_stack([keys // len(p), keys % len(p)])
@@ -97,8 +97,7 @@ class Allocation:
     shade_shared: object = None
     report: object = None
     shapes: object = None
-    # With seal_seams, where the probes that look for sky through walls stand: (camera region or None, near plane),
-    # then optionally the camera path's views, as leaks.LeakProbes takes them.
+    # With seal_seams, the camera region and near plane as leaks.LeakProbes takes them.
     camera: object = None
     fixed: int = 0
     double_sided: tuple = ()

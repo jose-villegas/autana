@@ -82,13 +82,6 @@ def camera_rays(width, height, lens, eye, forward, samples, margin=0, *, pixels=
     return np.repeat(np.asarray(eye, dtype=float)[None, :], len(direction), axis=0), direction
 
 
-def either_way(width, height, lens, near, poses):
-    """Poses as a square view as wide as the long side, which covers the
-    panel held either way up."""
-    side = max(width, height)
-    return side, side, lens * side / min(width, height), near, poses
-
-
 def sample_camera_path(animation, node, every_ms, width, height, lens, near):
     """The poses of camera node `node` in the clip a NAME.anim.toml names,
     every `every_ms` over the clip, as read_poses returns them; sampled by
@@ -100,14 +93,11 @@ def sample_camera_path(animation, node, every_ms, width, height, lens, near):
     return width, height, lens, near, [np.array(row, dtype=float) for row in rows]
 
 
-def path_poses(camera, size, every_ms, either_way_up=True):
-    """The poses along `camera`'s path every `every_ms` at `size`, through a
-    square view that covers the panel held either way up unless
-    `either_way_up` is False."""
+def path_poses(camera, size, every_ms):
+    """The poses along `camera`'s path every `every_ms` at `size`."""
     width, height = size
-    poses = sample_camera_path(camera.path.animation, camera.path.node, every_ms, width, height,
-                               camera.half_fov_short_tan, camera.near_z)
-    return either_way(*poses) if either_way_up else poses
+    return sample_camera_path(camera.path.animation, camera.path.node, every_ms, width, height,
+                              camera.half_fov_short_tan, camera.near_z)
 
 
 def sample_camera_rows(animation, node, every_ms, width, height, lens, near):

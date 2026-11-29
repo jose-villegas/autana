@@ -7,10 +7,11 @@ mesh. Nothing here runs on the board.
 | Module | What it does |
 |---|---|
 | [obj.py](obj.py) | Loads a Wavefront OBJ and its MTL, and the textures the MTL names as mip chains. |
-| [geometry.py](geometry.py) | Welding, compaction, corner normals, closest point on a triangle. |
+| [geometry.py](geometry.py) | Welding, compaction, corner normals, closest point on a triangle, the closed shells a mesh holds. |
+| [procedural/wave_sheet.py](procedural/wave_sheet.py) | Coloured wave sheets (flat, sine, zigzag, sawtooth) with their formula normals, one skin or two closed at the hem, as an OBJ source or a start bundle. |
 | [tessellate.py](tessellate.py) | Conforming edge splits, used by the `seal_seams` join. |
 | [repair.py](repair.py) | The join step of the `seal_seams` import option: border vertices within a tolerance are welded and border edges are split at another piece's vertices, so a shared edge is one edge and the simplifier cannot open a crack along it. Positions only; vertices are never merged. |
-| [leaks.py](leaks.py) | The probe step of `seal_seams`: views of the source from probes in the camera's region and from the camera path, the holes a simplified mesh shows in them (sky enclosed by wall), and one source vertex to lock per hole; see [seal_seams](../../../docs/render/offline/Mesh-Import.md#seal_seams). |
+| [leaks.py](leaks.py) | The probe step of `seal_seams`: views of the source from probes in the camera's region, the holes a simplified mesh shows in them (sky enclosed by wall), and one source vertex to lock per hole; see [seal_seams](../../../docs/render/offline/Mesh-Import.md#seal_seams). |
 | [simplify.py](simplify.py) | Colour-aware simplification under [shared shape error](../../../docs/render/offline/Mesh-Import.md#shared-shape-error). `seal_seams=True` joins touching pieces first, regularizes lightly, locks a vertex per hole a view finds and merges near colours. |
 | [meshopt.py](meshopt.py) | [meshoptimizer](https://github.com/zeux/meshoptimizer)'s simplifier and meshlet clusterizer through ctypes, built once from the pinned `third_party/upstream/meshoptimizer` submodule into `.cache/`. |
 | [light.py](light.py) | Baked light from a scene's typed lights (`LIGHTS`): a point sun by shadow rays, sky visibility and ambient, distance-limited local occlusion (`[bake].ao`), albedo from textures, and culling of what no point in a region can see. |
@@ -21,6 +22,8 @@ mesh. Nothing here runs on the board.
 | [lit_mesh.py](lit_mesh.py) | `write_lit_mesh()`: cuts a lit mesh into meshlets under a cluster tree, quantizes it, checks it against `r3d_lit_mesh.h`'s invariants and writes it as a `<name>.bundle` pack entry; a flat import carries one RGB565 colour per face and welds positions without colour seams. The size defaults live here and nowhere else. `read_lit_mesh()` reads an entry back. |
 | [sh_probe_bake.py](sh_probe_bake.py) | Incident-radiance L1 probe grids: shared ProbeViews placement, visible sky, path bounces and analytic sun. See [SH probe baking](../../../docs/render/offline/SH-Probes.md) and [SHPR](../../../docs/assets/formats/SHPR.md). |
 | [import_settings.py](import_settings.py) | Reads and validates an import file and a scene file; standard library only, every table closed. |
+| [import_edit.py](import_edit.py) | Prints an import file as JSON for another program: its tables in file order, each key's value and line, and whether `import_settings` accepts it. |
+| [settings_cli.py](settings_cli.py) | The refusal, file reading and JSON output `import_edit.py` and `scene/scene_edit.py` share. |
 | [cards/](cards/) | Selects cut-out materials with probe-weighted billboard clouds, bakes MASK1 pages and LUVS, and reports their coverage and budget. |
 | [mesh_import.py](mesh_import.py) | Bakes an import file, or the meshes a scene file places: loads the local source, runs the steps the import opts into, lights with the scene's lights, then writes each `.bundle` entry into `--out DIR`, or beside a file outside the repository; inside it, bake/bake.py makes a mesh into the bake cache. |
 | [rebake.py](rebake.py) | Rewrites a baked `.bundle`'s clusters from its own triangles and colours, with no relighting. |
@@ -31,7 +34,8 @@ mesh. Nothing here runs on the board.
 | [triangle_sizes.c](triangle_sizes.c) | A baked mesh's drawn triangles by the pixel centres they cover from a view, the rasterized ones by bounding box and shading mode, host-tested by `suite_r3d_triangle_sizes.c`. |
 | [triangle_sizes_main.c](triangle_sizes_main.c), [report_triangle_sizes.sh](report_triangle_sizes.sh) | The tool over a mesh and a poses file; see [Triangle sizes](#triangle-sizes). |
 | [bake_fidelity.py](bake_fidelity.py) | Re-lights a flat mesh's geometry with chosen sample count, placement and sky rays into a scratch directory, renders it on the host and scores it against the reference; see [shading: flat](../../../docs/render/scene/Scene-Files.md#shading-flat). |
-| [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to reference renders along a camera path with a differentiable rasterizer, its triangles unchanged; see [Appearance fit](#appearance-fit). |
+| [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to probe references with a differentiable rasterizer and splits edges at T-junctions; see [Appearance fit](#appearance-fit). |
+| [fit/wave_sweep.py](fit/wave_sweep.py) | Fits coarse wave sheets to fine ones over amplitude × frequency per wave shape and measures flipped triangles, normal error, back-face, dark and hole pixels: `wave_sweep.py --out DIR`, a CSV and heat maps drawn from it. |
 | [objects/](objects/objects_report.py) | Rigid instances, triangles saved and residuals: `objects_report.py SCENE.scene.toml --object NAME --out DIR`. |
 | [lod/](lod/lod_replay.py) | Cluster levels of a fitted mesh, picked along its camera path at fixed tolerances and budgets: `lod_replay.py SCENE.scene.toml --object NAME --out DIR`; see [Levels of detail](../../../docs/render/frame/Levels-of-Detail.md). |
 | [poses.py](poses.py) | Reads the camera poses file `tools/anim/track_host.py` writes, samples a scene camera's path through it from the clip's `.anim.toml`, and casts a pose's pinhole rays. |
@@ -217,9 +221,11 @@ a comment listing the selectors, as shown in the sheet header.
 
 ## Appearance fit
 
-`appearance_simplify.py` fits the import's rest mesh to reference views by moving vertices and changing colours.
-It keeps the start's triangle counts and draws carved copies frozen.
-[Shared shape error](../../../docs/render/offline/Mesh-Import.md#shared-shape-error) sets the start's counts.
+`appearance_simplify.py` takes a smooth mesh the simplifier baked at a
+triangle budget and moves its vertices and changes their colours until its
+renders match the probe references: appearance-driven
+simplification<sup>[[1]](../../../docs/Citations.md#hasselgren-2021)</sup>.
+
 [Appearance-Fit.md](../../../docs/render/offline/Appearance-Fit.md#against-the-paper) lists
 what the fit changes from the paper.
 
@@ -232,9 +238,9 @@ what the fit changes from the paper.
 | Schedule | Adam<sup>[[3]](../../../docs/Citations.md#kingma-2015)</sup>; both learning rates decay tenfold over `--steps` |
 | Output | `write_lit_mesh()`, the writer `mesh_import.py` and `rebake.py` end in, plus a vertex-coloured OBJ |
 
-Beside `loss.txt`, `stretch.json` reports edge stretch, area growth and corner
-displacement by connected part of the fit's start (after `--refine-to`), with
-small-part totals and the worst parts.
+Beside `loss.txt`, `stretch.json` reports triangles added by splitting, plus
+edge stretch, area growth and corner displacement by connected part of the
+start after `--refine-to`.
 
 The fitted colours are the bake, so the mesh enters the import at its last
 stage instead of being lit again. Every `--poses`/`--reference` pair trains
@@ -292,7 +298,9 @@ the training poses:
 
 ```sh
 "$GPU_ENV/bin/python3" launcher/tools/r3d/appearance_simplify.py --scene SCENE.scene.toml --start NAME.bundle \
-    --poses train.txt --reference reference_train --object NAME --surface-weight 10 --surface-margin 0.25 --out fitted
+    --poses probes.txt --reference reference_probes \
+    --held-out-poses probes_held_out.txt --held-out-reference reference_probes_held_out \
+    --closure --object NAME --surface-weight 10 --surface-margin 0.25 --out fitted
 ```
 
 To score a fitted mesh, pack it in place of the tracked one, as
@@ -317,23 +325,14 @@ $PY tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work scratch prep
 
 `NAME` is the fitted scene object, or its variant when only one object fits that variant.
 
-`prepare` bakes the start (the import's geometry steps at the variant's
-`triangles`, lit by the scene's bake, flat when the renderer's shading is),
-samples the camera's path every
-`fit.poses.train_every_ms`, holds out the multiples of
-`fit.poses.held_out_every_ms`, samples it again every
-`fit.prune.coverage_every_ms` for probe placement, and renders the training references
-with their normals in portrait and landscape so the fit holds the panel either
-way up at `fit.poses.size`. `fit` fits with
-`fit.optimise.steps`, `fit.optimise.batch`, `fit.optimise.laplacian`,
-`fit.optimise.normal_weight`, `fit.optimise.surface_weight` and
-`fit.optimise.surface_margin`.
+`prepare` bakes the lit start at [shared shape error](../../../docs/render/offline/Mesh-Import.md#shared-shape-error)
+and traces training and closure probe references.
+`fit` moves the rest against the training probes using `fit.optimise` and
+checks the stored result against the closure probes.
 
-The fit holds borders that start near another part on that part
-(`SEAM_MARGIN` in `appearance_simplify.py`).
-
-`fit` writes the fitted mesh into the work folder and keeps the start's triangles under the
-variant's drawn and stored limits. The importer sets the start count by [shared shape error](../../../docs/render/offline/Mesh-Import.md#shared-shape-error).
+The fit holds nearby borders on their neighbouring parts and splits
+T-junctions around the snap-back pass. The finished bundle fits the variant's
+drawn and stored limits. A camera path supplies separate [scoring views](../../../docs/render/scene/Scene-Files.md#fitscore).
 
 The surface term anchors fitted triangles to the alpha-masked source, with a
 recipe weight and a margin in each triangle's start edge scale;
@@ -386,23 +385,19 @@ repository); what changed is where the files go: that page copies them into Wind
 change, while here they stay in a user folder that `DRJIT_LIBOPTIX_PATH` (read by Dr.Jit's core library, drjit-core)
 points at.
 
-### Fit cost sweep
+### Cost sweep
 
-`fitted_variant.py sweep` remakes and scores a fitted recipe at several
-cost weights along a camera path, one GPU fit at a time:
+`fitted_variant.py sweep` fits at the variant's triangle budget and scores
+each cost weight against the camera path's held-out views.
 
 ```sh
 "$GPU_ENV/bin/python3" launcher/tools/r3d/fitted_variant.py sweep SCENE.scene.toml --variant NAME \
     --cost-weights 0,0.1 --out scratch/sweep
 ```
 
-The sweep prepares one shared start and reference set for the scene, variant
-lighting and poses, then each point fits the recipe at its cost weight, scores the held-out references, and predicts the
-held-out path's board-render frame time with
-`board_cost_weights.txt`. `--board-ms` accepts optional board readings in
-cost-weight order. `--smoke` uses a few fit steps per point.
-Finished point records let a later invocation resume without rerunning them.
-The output directory contains `sweep.csv` and `pareto.png`.
+The sweep predicts frame time with `board_cost_weights.txt`. Optional
+`--board-ms` readings follow cost-weight order. `--smoke` uses a few fit
+steps per point. The output directory contains `sweep.csv` and `pareto.png`.
 
 The front joins points for which no other point is no slower and no less
 accurate. Its knee is the front point with the greatest perpendicular distance
@@ -418,11 +413,10 @@ and measured tables. The GPU smoke mode publishes no images or tables.
 
 ## Cost-aware fit
 
-These stages fit geometry and colour and weigh appearance against frame time.
+The fit moves geometry and changes colour, with an optional cost term for frame time.
 
 | Stage | What it does | Where |
 |---|---|---|
-| Path visibility | A renderer's `visibility` with `source = "camera_path"` keeps only source triangles a ray from some pose of the camera's path lands on, before lighting and simplification | `light.visible_from_path`, [Scene-Files.md](../../../docs/render/scene/Scene-Files.md#visibility-camera_path) |
 | Cost term | `--cost-model board_cost_weights.txt --cost-weight L` adds L dE76 per predicted millisecond to the loss: the model's drawn-triangle, row and pixel terms, differentiable in the vertex positions | `appearance_simplify.predicted_ms`, `cost_model.triangle_terms` |
 | Normal term | `--normal-weight L` adds L times the mean L1 distance between the mesh's interpolated vertex normals and the reference's normal buffer (`reference_render.py --normals`, `NNNN.normal.npy` beside each image) where both cover a pixel; `--score` fits nothing and prints the start's mean normal angle, and with `--angle-dir` writes each pose's per-pixel angle for `render_compare.py --angle-column` | `appearance_simplify.normal_l1`, `normal_error` |
 | Warm start | `--refine-to N` splits the longest edge of the start's worst triangles, by dE summed over the pixels they show, both sides of an edge at once, until N; a fitted coarse mesh then starts a finer fit | `appearance_simplify.refine`, `tessellate.split_marked_edges` |

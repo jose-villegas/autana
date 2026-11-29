@@ -1,6 +1,5 @@
 """scene_edit: placements read from a scene, and changed ones written back with nothing else in the file touched."""
 
-import collections
 import contextlib
 import io
 import json
@@ -16,9 +15,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from scene import scene_edit  # noqa: E402
 from test_r3d_import import (  # noqa: E402
-    FIT, HEAD, NO_LEVELS, PATH, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object, tree_scenes,
+    HEAD, NO_LEVELS, camera, renderer, sun_object,
     write_import, write_scene)
-from tests.r3d_env import needs_llvm  # noqa: E402
 
 SUN_LINE = "rotation = [40.0, 30.0, 0.0]   # toward the front: above and to the right\n"
 BOX_POSITION = "position = [1.0, 2.0, 3.0]  # on the table\n"
@@ -255,7 +253,7 @@ class KeysEditTests(unittest.TestCase):
         self.keys = self.folder / "walk.keys.toml"
         self.keys.write_text(WALK_KEYS, newline="\n")
         (self.folder / "walk.anim.toml").write_text(WALK_ANIM)
-        objects = (renderer(extra="bake = true\n" + PATH) + sun_object() + camera_object("walker", "walk.anim.toml")
+        objects = (renderer(extra="bake = true\n") + sun_object() + camera_object("walker", "walk.anim.toml")
                    + camera_object("flyer", "fly.anim.toml") + camera_object("still"))
         self.scene = write_scene(self.folder, objects, HEAD)
         self.before = self.keys.read_bytes()
@@ -282,14 +280,10 @@ class KeysEditTests(unittest.TestCase):
         walker, flyer = objects["walker"]["path"], objects["flyer"]["path"]
         self.assertEqual(pathlib.Path(walker["keys"]), self.keys.resolve())
         self.assertEqual(pathlib.Path(walker["anim"]), (self.folder / "walk.anim.toml").resolve())
-        self.assertTrue(walker["feeds_bakes"])
-        self.assertEqual((flyer["keys"], flyer["feeds_bakes"]), (None, False))
+        self.assertEqual(set(walker), {"anim", "keys"})
+        self.assertIsNone(flyer["keys"])
         self.assertIsNone(objects["still"]["path"])
         self.assertNotIn("path", objects["mesh"])
-
-    def test_a_camera_path_no_bake_reads_feeds_no_bakes(self):
-        self.scene.write_text(self.scene.read_text().replace(PATH, ""))
-        self.assertFalse(self.read_objects()["walker"]["path"]["feeds_bakes"])
 
     def test_read_keys_lists_the_keys_as_authored(self):
         code, out, _ = run("read-keys", self.keys)
@@ -378,23 +372,6 @@ class KeysEditTests(unittest.TestCase):
         self.assertIn("increase strictly", err)
 
 
-    def test_a_fit_feeds_bakes_with_probes_or_without(self):
-        """A fit takes reference views along the path whenever there is one, probes or not."""
-        for body, fit in ((SIMPLIFY + VARIANT, FIT),
-                          (SIMPLIFY + "probes = { face = 64 }\n" + VARIANT, FIT.replace("budget = 8\n", ""))):
-            with self.subTest(probes="probes" in body):
-                write_import(self.folder, output=VARIANT_OUTPUT, body=body)
-                fitted = renderer(extra='bake = true\nvariant = "mesh"\n' + fit)
-                self.scene.write_text(HEAD + fitted + sun_object() + camera_object("walker", "walk.anim.toml"))
-                self.assertTrue(self.read_objects()["walker"]["path"]["feeds_bakes"])
-
-    def test_only_the_scene_camera_path_feeds_bakes(self):
-        self.scene.write_text(self.scene.read_text().replace('"fly.anim.toml"', '"walk.anim.toml"'))
-        objects = self.read_objects()
-        self.assertEqual(objects["flyer"]["path"]["keys"], objects["walker"]["path"]["keys"])
-        self.assertEqual((objects["walker"]["path"]["feeds_bakes"], objects["flyer"]["path"]["feeds_bakes"]),
-                         (True, False))
-
     def test_a_clip_file_that_does_not_read_is_refused_without_a_traceback(self):
         (self.folder / "walk.anim.toml").write_text('source = "walk.keys.toml"\n')
         code, out, err = run("read", self.scene)
@@ -482,41 +459,6 @@ class KeysEditTests(unittest.TestCase):
         self.assertEqual(self.set_keys(WALK[0], WALK[1], "2:5:0,1,-6:0,1,0")[0], 0)
         self.assertIn("[[ keys ]]\nt = 5\neye = [0, 1, -6]\n", self.keys.read_text())
 
-
-class RecordedPoses:
-    """bake.Poses as stage_keys asks it, recording which cameras' paths a bake samples."""
-
-    def __init__(self):
-        self.cameras = []
-
-    def digest(self, camera, every_ms, size, tools, unavailable=None):
-        self.cameras.append(camera)
-        return "poses"
-
-    def reason(self, unavailable):
-        return ""
-
-
-class FeedsBakesTreeTests(unittest.TestCase):
-    @needs_llvm
-    def test_feeds_bakes_is_true_exactly_where_a_bake_samples_the_path(self):
-        """On every scene in the tree whose camera has a path, read's feeds_bakes says whether any of its bakes'
-        keys samples that path (bake.stage_keys asking Poses for it): the rule stays the bake's."""
-        from bake import bake
-
-        checked = 0
-        for path in tree_scenes():
-            scene = scene_edit.import_settings.load_scene(path)
-            if scene.camera is None or scene.camera.component.path is None:
-                continue
-            with self.subTest(scene=path.name):
-                poses = RecordedPoses()
-                for job in scene.renderers:
-                    bake.stage_keys(job, scene, collections.defaultdict(str), None, poses)
-                sampled = any(camera is scene.camera.component for camera in poses.cameras)
-                self.assertEqual(scene_edit.path_baked(scene), sampled)
-                checked += sampled
-        self.assertGreater(checked, 0, "no scene in the tree has a path a bake reads")
 
 
 if __name__ == "__main__":

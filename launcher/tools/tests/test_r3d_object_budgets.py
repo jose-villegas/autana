@@ -87,7 +87,7 @@ class ObjectBudgetTests(unittest.TestCase):
                 patch.object(importer, 'visible_triangles', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \
-                patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t: (p, np.full_like(p, 100), t)):
+                patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):
             result = importer.bake_geometry(job, None, carve=True)
         self.assertEqual(stages, ['alpha', 'visibility', 'thin/dense', 'seal'])
         _, (positions, _, faces, materials) = result.shapes[0]["copies"][0]

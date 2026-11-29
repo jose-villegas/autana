@@ -9,6 +9,7 @@
 #include "profile/frame_laps.h"
 #ifdef DEVICE_BUILD
 #include "console/console.h"
+#include "test_harness.h"
 #endif
 
 /* Plays the frames into `samples` (and `traced`), counting them and their sum
@@ -21,6 +22,8 @@ play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
         ESP_LOGE("frame_profile", "%s: invalid warm-up frame time", s->row);
         return;
     }
+    p->heap_free = memory_free_bytes(MEMORY_APP);
+    p->heap_largest = memory_largest_block(MEMORY_APP);
 #if FRAME_LAPS_ENABLED
     frame_laps_take_forget(); /* the sampled frames' laps only, as p->frames counts them */
 #endif
@@ -249,6 +252,12 @@ frame_profile_log(const char* tag, const char* row, const frame_profile_t* p, co
              row, p->frames, (long long)p->frame_us.avg, (long long)p->frame_us.med, (long long)p->frame_us.p95,
              (long long)p->frame_us.max, (long long)p->frame_us.min, (double)MATH_US_PER_S * p->frames / p->total_us,
              (double)MATH_US_PER_S / p->frame_us.p95, (double)MATH_US_PER_S / p->frame_us.max, quarter);
+#ifdef DEVICE_BUILD
+    if (suite_test_is_heap_retry()) {
+        return;
+    }
+#endif
+    ESP_LOGI(tag, FRAME_PROFILE_HEAP " " FRAME_PROFILE_QUARTER "%s", row, p->heap_free, p->heap_largest, quarter);
 }
 
 void

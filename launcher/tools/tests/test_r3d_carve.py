@@ -1,9 +1,12 @@
-"""Checks which objects an import carves without a rule and the budgets derived for them."""
+"""Checks free repeats, measured carve limits and the projected authoring report."""
 
+import json
 import pathlib
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
@@ -97,6 +100,32 @@ class CarveWithinTest(unittest.TestCase):
         self.assertGreaterEqual(budget, floor)
         if unbounded > error:
             self.assertGreater(budget, floor)
+
+
+@unittest.skipIf(np is None, "needs the r3d environment")
+class DetailReportTest(unittest.TestCase):
+    def test_each_shape_s_surface_move_is_reported_in_pixels_at_its_nearest_view(self):
+        from device.board import PANEL_HEIGHT, PANEL_WIDTH
+        from r3d import mesh_import
+        from r3d.objects import objects_report
+
+        near, surface_error = 2.0, 0.05
+        camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=near)
+        scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
+        job = SimpleNamespace(object=SimpleNamespace(name="room"), bake=object())
+        row = dict(objects=["a", "b"], surface_error=surface_error, budget=40,
+                   output_triangles=48, stored_triangles=48, stand_in="original")
+        report = dict(meshes=[row], scene_total=100, stored_total=70)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                mesh_import, "bake_geometry", return_value=SimpleNamespace(mesh_report=report)):
+            out = pathlib.Path(directory)
+            objects_report.write_authoring(scene, job, out)
+            detail_row, = json.loads((out / "detail.json").read_text(encoding="utf-8"))
+            table = (out / "authoring.md").read_text(encoding="utf-8")
+        self.assertEqual((detail_row["budget"], detail_row["output_triangles"]), (40, 48))
+        self.assertAlmostEqual(detail_row["error_px"], surface_error * min(PANEL_WIDTH, PANEL_HEIGHT) / near)
+        self.assertIn(f"| a | {detail_row['error_px']:.2f} | original |", table)
+        self.assertIn("| 100 | 70 | 48 |", table)
 
 
 if __name__ == "__main__":

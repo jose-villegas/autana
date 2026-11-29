@@ -1,5 +1,6 @@
 """Carved products retain copy lighting and pack into one batch a shape."""
 
+import json
 import pathlib
 import sys
 import tempfile
@@ -22,13 +23,23 @@ from test_r3d_objects import POINTS, TRIANGLES, obj_text
 from r3d.lit_mesh import bundle_entries, read_bundle_mesh, read_lit_mesh
 from r3d.objects.instances import Instance
 from r3d.process_budget import StepRecorder
-from r3d.import_settings import MESHLET_TRIANGLES, albedo_jobs, load_import_settings
+from r3d.import_settings import MESHLET_TRIANGLES, SettingsError, albedo_jobs, load_import_settings
 from tests.test_r3d_bake import canonical
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 
+def card_payloads():
+    """The LUVS and MASK1 LTEX payloads for a one-triangle card mesh."""
+    from r3d.texture import texture_asset, uv_transfer
+
+    mesh = SimpleNamespace(pos=np.zeros((3, 3)), tris=np.array([[0, 1, 2]]), clusters=[(0, 3, 0, 1)])
+    luvs = uv_transfer.pack_luvs(uv_transfer.card_luvs(mesh, np.zeros((3, 2)), [0]))
+    page = texture_asset.pack_ltex(texture_asset.mask_texture(np.ones((8, 8), bool), 2))
+    return luvs, page
+
+
 def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, triangles=None, materials=(0, 0, 0),
-                   shapes=1, recorder=None, name=None):
+                   shapes=1, recorder=None, name=None, back=None):
     p = np.asarray(positions) if positions is not None else np.array([[0., 0, 0], [4, 0, 0], [0, 4, 0]])
     t = np.asarray(triangles) if triangles is not None else np.array([[0, 1, 2]])
     rgb = np.full(p.shape, 80)
@@ -40,7 +51,8 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
         at = np.array([index * 8., 0, 0])
         instance = Instance(str(index), linear, at, mirrored, 0.)
         faces = t[:, ::-1] if mirrored else t
-        copies.append((instance, (p @ linear.T + at, rgb + index, faces, np.full(len(t), materials[index]))))
+        colours = rgb + index if back is None else np.concatenate([rgb + index, np.full(p.shape, back + index)], axis=1)
+        copies.append((instance, (p @ linear.T + at, colours, faces, np.full(len(t), materials[index]))))
     shape = dict(positions=p, tris=t, materials=labels, rule=rule, copies=copies)
     geometry = SimpleNamespace(positions=p, rgb=rgb, tris=t, tri_double=labels, tri_mat=labels,
                                scale={}, shapes=[dict(shape, rule={'match': {'object': f'prop_{k}'}}) for k in range(shapes)],
@@ -61,6 +73,29 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
 
 
 class MeshBundleTests(unittest.TestCase):
+    def test_prepare_and_produce_name_the_same_carved_start(self):
+        from bake import produce
+        from r3d import fitted_variant
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            _, _, geometry, job, scene = bundle_fixture(work, fit=object())
+            job.renderer.variant = SimpleNamespace(name="hall_fitted_full")
+            job.settings.source = {"path": work / "hall.obj"}
+            bake = SimpleNamespace(job=job, scene=scene, suffix=mesh_bundle.SUFFIX)
+            prepared = work / "prepare"
+            with mock.patch.object(mesh_import, "bake_geometry", return_value=geometry), \
+                 mock.patch.object(fitted_variant, "reference_inputs"), \
+                 mock.patch.object(fitted_variant, "prepare_references"), \
+                 mock.patch.object(produce, "record", side_effect=lambda bake, path, cache: (path.name, path.read_bytes())):
+                fitted_variant.prepare(None, scene, job, prepared)
+                name, baked = produce.produce_mesh(bake, None, {})
+            local, = prepared.iterdir()
+            entries, copies = mesh_bundle.decode(local.read_bytes())
+            baked_entries, baked_copies = mesh_bundle.decode(baked)
+            self.assertTrue(baked_copies)
+            self.assertEqual((local.name, entries, copies), (name, baked_entries, baked_copies))
+
     def test_a_long_material_stem_shortens_to_leave_room_for_colours(self):
         from asset.asset_pack import NAME_BYTES
         long = "x" * NAME_BYTES + ".DoubleSided"
@@ -83,20 +118,43 @@ class MeshBundleTests(unittest.TestCase):
         self.assertEqual([(row['step'], row['triangles_in'], row['triangles_out']) for row in recorder.rows],
                          [('meshlets', len(meshes) * rest, len(meshes) * rest), ('write', rest, rest)])
 
-    def test_a_bundle_without_textures_decodes_without_numpy(self):
-        """The firmware build packs bundles with the ESP-IDF Python, which has no numpy."""
+    def decode_without_numpy(self, data):
+        """The firmware build packs bundles with the ESP-IDF Python, which has no numpy: `data` decoded there, its
+        entry names and copy count."""
         import subprocess
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "start.bundle"
-            data = bundle_fixture(directory)[0]
             path.write_bytes(data)
             script = ("import sys; sys.modules['numpy'] = None; sys.path.insert(0, sys.argv[1]); "
                       "from r3d import mesh_bundle; import pathlib; "
-                      "print(len(mesh_bundle.decode(pathlib.Path(sys.argv[2]).read_bytes())[1]))")
+                      "rows, copies = mesh_bundle.decode(pathlib.Path(sys.argv[2]).read_bytes()); "
+                      "print(' '.join(row[0] for row in rows), len(copies))")
             result = subprocess.run([sys.executable, "-c", script, str(pathlib.Path(__file__).parents[1]), str(path)],
                                     capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(int(result.stdout), len(mesh_bundle.decode(data)[1]))
+        rows, copies = mesh_bundle.decode(data)
+        self.assertEqual(result.stdout.split(), [row[0] for row in rows] + [str(len(copies))])
+
+    def test_a_bundle_without_textures_decodes_without_numpy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.decode_without_numpy(bundle_fixture(directory)[0])
+
+    def test_a_carded_bundle_decodes_without_numpy(self):
+        """Cards put an LUVS and a MASK1 LTEX page beside their mesh."""
+        from r3d.texture import texture_asset, uv_transfer
+        luvs, page = card_payloads()
+        self.decode_without_numpy(mesh_bundle.encode([
+            ("cards", mesh_asset.TYPE, b""), (uv_transfer.name_for_mesh("cards"), uv_transfer.TYPE, luvs),
+            (uv_transfer.texture_name("cards", 0), texture_asset.TYPE, page)], []))
+
+    def test_a_truncated_card_page_or_uvs_is_refused(self):
+        from r3d.texture import texture_asset, uv_transfer
+        luvs, page = card_payloads()
+        for short_luvs, short_page in ((luvs[:-1], page), (luvs, page[:-1])):
+            entries = [("cards", mesh_asset.TYPE, b""), (uv_transfer.name_for_mesh("cards"), uv_transfer.TYPE, short_luvs),
+                       (uv_transfer.texture_name("cards", 0), texture_asset.TYPE, short_page)]
+            with self.subTest(luvs=len(short_luvs), page=len(short_page)),                     self.assertRaisesRegex(PackError, "do not match the entry size"):
+                mesh_bundle.decode(mesh_bundle.encode(entries, []))
 
     def test_manifest_has_plain_names_without_hashes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -123,7 +181,7 @@ class MeshBundleTests(unittest.TestCase):
                 mesh = read_lit_mesh(blobs[mesh_id][1])
                 self.assertIsNone(mesh.rgb)
                 self.assertIsNone(mesh.face_colors)
-                encoding, count, sets = lcol_asset.decode(blobs[lcol_asset.name_for_mesh(mesh_id)][1])
+                encoding, count, _back, sets = lcol_asset.decode(blobs[lcol_asset.name_for_mesh(mesh_id)][1])
                 self.assertEqual(encoding, lcol_asset.RGB565 if flat else lcol_asset.RGB888)
                 self.assertEqual(count, len(mesh.tris) if flat else len(mesh.pos))
                 members = [row for row in manifest if row['mesh'] == mesh_id]
@@ -417,7 +475,7 @@ class MeshBundleTests(unittest.TestCase):
                 raw = pathlib.Path(args[args.index('--start') + 1])
                 self.assertEqual(raw.suffix, '.bundle')
                 self.assertEqual(args[args.index('--copies') + 1], str(start_path(work, fixture_job)))
-                self.assertEqual(args[args.index('--copy-poses') + 1], str(work / 'held_out.txt'))
+                self.assertEqual(args[args.index('--copy-poses') + 1], str(work / 'probes_held_out.txt'))
                 products, copied = mesh_bundle.decode(raw.read_bytes())
                 blob = bytearray(products[0][2])
                 blob[mesh_asset.read_mesh_header(blob).colors_at] ^= 1
@@ -451,35 +509,32 @@ def keep_start(args):
     (out / raw.name).write_bytes(raw.read_bytes())
 
 
-def run_fit(directory, fit_main, lod=None, path=True, shaping=None, fixture=None):
+def run_fit(directory, fit_main, lod=None, path=True, fixture=None, triangles=None, split_reserve=0):
     """Runs the fit stage on the fixture's start with `fit_main` standing in for the fit, the scene camera with a
-    path or without one and the import's fit `shaping` when given; returns the start's bytes, the job and the
-    fitted bundle."""
+    path or without one. Returns the start's bytes, the job and the fitted bundle."""
     work = pathlib.Path(directory)
     data, _, _, job, scene = bundle_fixture(directory) if fixture is None else fixture
     scene.camera.component.path = 'path' if path else None
     if lod is not None:
         job.settings.lod = lod
-    if shaping is not None:
-        job.settings.fit = shaping
     start_path(work, job).write_bytes(data)
-    job.renderer.variant = SimpleNamespace(name='fixture')
+    job.renderer.variant = SimpleNamespace(name='fixture', triangles=triangles, split_reserve=split_reserve)
     job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
                                        surface_weight=0, surface_margin=0)
     target = work / (job.asset_name + mesh_bundle.SUFFIX)
     with mock.patch.dict(sys.modules, {'r3d.appearance_simplify': SimpleNamespace(main=fit_main)}):
-        stage.fit(work / 'scene.scene.toml', scene, job, work, start=start_path(work, job), target=target)
+        stage.fit(work / 'scene.scene.toml', scene, job, work, start=start_path(work, job),
+                  target=target)
     return data, job, target
 
 
 class FitCommandTests(unittest.TestCase):
     """The command line the fit stage hands the fit: which sets, in which order, and the closure views."""
 
-    def command(self, path=True, probes=None):
+    def command(self, path=True):
         asked = []
-        shaping = SimpleNamespace(probes=probes)
         with tempfile.TemporaryDirectory() as directory:
-            run_fit(directory, lambda args: asked.append(args) or keep_start(args), path=path, shaping=shaping)
+            run_fit(directory, lambda args: asked.append(args) or keep_start(args), path=path)
             work = str(pathlib.Path(directory))
         return [pathlib.Path(arg).name if arg.startswith(work) else arg for arg in asked[0]]
 
@@ -487,38 +542,56 @@ class FitCommandTests(unittest.TestCase):
     def values(args, flag):
         return [args[i + 1] for i, arg in enumerate(args) if arg == flag]
 
-    def test_the_path_sets_come_before_the_probe_sets(self):
-        args = self.command(probes=SimpleNamespace())
-        self.assertEqual(self.values(args, '--poses'), ['train.txt', 'train_landscape.txt', 'probes.txt'])
-        self.assertEqual(self.values(args, '--reference'), ['reference', 'reference_landscape', 'reference_probes'])
-        self.assertNotIn('--coverage-poses', args)
+    def test_a_probe_fit_with_a_path_trains_on_probes(self):
+        args = self.command()
+        self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
+        self.assertEqual(self.values(args, '--reference'), ['reference_probes'])
 
     def test_a_camera_without_a_path_fits_on_the_probe_sets_alone(self):
-        args = self.command(path=False, probes=SimpleNamespace())
+        args = self.command(path=False)
         self.assertEqual(self.values(args, '--poses'), ['probes.txt'])
-        self.assertNotIn('--coverage-poses', args)
         self.assertEqual(self.values(args, '--held-out-poses'), ['probes_held_out.txt'])
+        self.assertNotIn('--budget', args)
 
-    def test_without_probes_the_fit_reads_the_path_sets_alone(self):
+    def test_fits_check_the_split_rest_against_the_variant_triangle_limit(self):
+        start_count, fitted_count = 2, 4
+        split_count = fitted_count - start_count
+        with tempfile.TemporaryDirectory() as directory:
+            data, _, _, job, _ = bundle_fixture(directory, positions=POINTS, triangles=TRIANGLES[:fitted_count])
+            entries, _ = mesh_bundle.decode(data)
+            rest = [entry for entry in entries if entry[0] == job.asset_name]
+
+            def fitted(args):
+                keep_start(args)
+                out = pathlib.Path(args[args.index('--out') + 1])
+                name = pathlib.Path(args[args.index('--start') + 1]).name
+                (out / name).write_bytes(mesh_bundle.encode(rest, []))
+                (out / 'stretch.json').write_text(json.dumps({'split_triangles': split_count}), encoding='utf-8')
+
+            for limit in (fitted_count - 1, fitted_count):
+                with self.subTest(limit=limit):
+                    work = pathlib.Path(directory) / f'triangles-{limit}'
+                    work.mkdir()
+                    reserve = limit - start_count
+                    start = bundle_fixture(work, positions=POINTS, triangles=TRIANGLES[:start_count], shapes=0)
+                    options = dict(triangles=limit, split_reserve=reserve, fixture=start)
+                    if limit < fitted_count:
+                        message = (rf"start rest {start_count}.*split added {split_count}.*triangles {limit}.*"
+                                   rf"split_reserve {reserve}.*raise split_reserve")
+                        with self.assertRaisesRegex(SettingsError, message):
+                            run_fit(work, fitted, **options)
+                    else:
+                        _, job, target = run_fit(work, fitted, **options)
+                        entries, _ = mesh_bundle.decode(target.read_bytes())
+                        self.assertEqual(len(read_bundle_mesh(entries, job.asset_name).tris), limit)
+
+    def test_the_path_does_not_change_the_fit_command(self):
         args = self.command()
-        self.assertEqual(self.values(args, '--poses'), ['train.txt', 'train_landscape.txt'])
-        self.assertNotIn('--coverage-poses', args)
-
-    def test_every_fit_scores_its_held_out_sets_and_only_a_probe_fit_gates_closure_on_them(self):
-        for name, shaping in (('none', {}), ('probes', dict(probes=SimpleNamespace()))):
-            with self.subTest(shaping=name):
-                args = self.command(**shaping)
-                held_out = ['held_out.txt'] + (['probes_held_out.txt'] if name == 'probes' else [])
-                references = ['reference_held_out'] + (['reference_probes_held_out'] if name == 'probes' else [])
-                self.assertEqual(self.values(args, '--held-out-poses'), held_out)
-                self.assertEqual(self.values(args, '--held-out-reference'), references)
-                self.assertEqual('--closure' in args, name == 'probes')
-
-    def test_the_copy_gate_checks_the_path_held_out_set_unless_the_camera_has_no_path(self):
-        for path, probes, expected in ((True, SimpleNamespace(), 'held_out.txt'), (True, None, 'held_out.txt'),
-                                       (False, SimpleNamespace(), 'probes_held_out.txt')):
-            with self.subTest(path=path, probes=probes):
-                self.assertEqual(self.values(self.command(path, probes), '--copy-poses'), [expected])
+        self.assertEqual(args, self.command(path=False))
+        self.assertEqual(self.values(args, '--held-out-reference'), ['reference_probes_held_out'])
+        self.assertEqual(self.values(args, '--copy-poses'), ['probes_held_out.txt'])
+        self.assertIn('--closure', args)
+        self.assertNotIn('--score-held-out', args)
 
 
 class FitCopiesTests(unittest.TestCase):
@@ -560,7 +633,7 @@ class FitCopiesTests(unittest.TestCase):
         shown = [c for c, (own, _) in zip(mesh.clusters, mesh.lod) if own == mesh_asset.LOD_NONE]
         vertices = np.concatenate([np.arange(vbase, vbase + vcount) for vbase, vcount, *_ in shown])
         faces = np.concatenate([mesh.tris[tbase:tbase + tcount] for _, _, tbase, tcount, *_ in shown])
-        colours = lcol_asset.encode(lcol_asset.RGB888, len(mesh.pos), [mesh.rgb.astype('u1').tobytes()])
+        colours = lcol_asset.encode(lcol_asset.RGB888, len(mesh.pos), 0, [mesh.rgb.astype('u1').tobytes()])
         mesh.rgb = None
         with tempfile.TemporaryDirectory() as folder:
             data, _, _, _, _ = bundle_fixture(folder)
@@ -590,6 +663,32 @@ class FitCopiesTests(unittest.TestCase):
         luvs.codes[:] = uv_transfer.PLAIN
         entries[-2] = (uv_transfer.name_for_mesh("cards.b"), uv_transfer.TYPE, uv_transfer.pack_luvs(luvs))
         self.assertEqual(drawn_copies(entries, rows), [rows[0], rows[2]])
+
+    def test_a_double_sided_copy_keeps_its_back_colours_in_its_set_and_the_fit_draws_them_beside_its_front(self):
+        """The copies load their back colours whatever the rest holds, and a rest with only fronts is widened to
+        match, its front again behind, as a mesh without back colours draws."""
+        from r3d.fit.copies import joined, matched, placed_copies
+
+        with tempfile.TemporaryDirectory() as directory:
+            data, copies, _geometry, _job, _scene = bundle_fixture(directory, materials=(1, 1, 1), back=200)
+            entries, _rows = mesh_bundle.decode(data)
+            sets = [(name, lcol_asset.decode(blob)) for name, kind, blob in entries if kind == lcol_asset.TYPE]
+            start = pathlib.Path(directory) / ('start' + mesh_bundle.SUFFIX)
+            start.write_bytes(data)
+            sided = placed_copies(start, False)
+        self.assertTrue(sets and all(count == back for _, (_, count, back, _) in sets),
+                        "a double-sided copy's set does not hold a back colour per vertex")
+        self.assertEqual(sided.rgb.shape[1], 6)
+        backs = {tuple(np.rint(row * 255)) for row in sided.rgb[:, 3:]}
+        self.assertEqual(backs, {(200 + k,) * 3 for k in range(len(copies))})
+        self.assertFalse(np.array_equal(sided.rgb[:, 3:], sided.rgb[:, :3]))
+        rest = sided._replace(rgb=np.full((len(sided.rgb), 3), 0.5))
+        widened, kept = matched(rest, sided)
+        np.testing.assert_array_equal(widened.rgb, np.full((len(sided.rgb), 6), 0.5))
+        np.testing.assert_array_equal(kept.rgb, sided.rgb)
+        drawn = joined(rest, sided)
+        self.assertEqual(drawn.rgb.shape, (2 * len(sided.rgb), 6))
+        np.testing.assert_array_equal(drawn.rgb[len(sided.rgb):], sided.rgb)
 
     def test_copies_must_be_shaded_as_their_rest_is(self):
         from r3d.fit.copies import placed_copies

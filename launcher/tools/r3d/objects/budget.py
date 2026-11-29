@@ -6,6 +6,11 @@ from r3d import mesh_asset, mesh_bundle
 from r3d.lit_mesh import finest_count, read_bundle_mesh
 
 
+def start_budget(variant):
+    """The simplify budget after setting aside triangles for splits during the fit."""
+    return variant.triangles - getattr(variant, "split_reserve", 0)
+
+
 def prototype_groups(shape, double_sided):
     """Copies sharing one stored prototype, by handedness and per-face sidedness."""
     groups = {}

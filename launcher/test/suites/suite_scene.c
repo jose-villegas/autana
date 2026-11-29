@@ -102,12 +102,14 @@ enum {
     MESH_HEADER = R3D_LIT_MESH_HEADER_BYTES,
     MESH_SCALE_AT = 4 * sizeof(uint32_t),
     RIG_JOINTS = 4,
-    RIG_ENTRIES = 10,
-    RIG_MESH_BYTES = R3D_LIT_MESH_HEADER_BYTES + 156,
+    RIG_ENTRIES = 11,
+    RIG_MESH_BYTES = R3D_LIT_MESH_HEADER_BYTES + 160,
     RIG_VERTICES = 2 * QUAD_VERTICES,
     RIG_DURATION_MS = 1000,
     RIG_GROUND_MM_S = 300,
-    RIG_TRAVEL = 4
+    RIG_TRAVEL = 4,
+    RIG_AXIS_X = 0, /* a clip's travel axis */
+    RIG_AXIS_Y = 1
 };
 
 static void
@@ -117,7 +119,7 @@ make_quad_entry(uint8_t* entry, uint8_t red, uint8_t green, uint8_t blue, int co
     const uint32_t corners_at = colors + vertices * sizeof(uint8_t[3]);
     const uint32_t clusters = corners_at + triangles * sizeof(uint16_t[3]);
     const uint32_t nodes = mathi_size_ceil(clusters + copies * sizeof(r3d_lit_cluster_t), sizeof(uint32_t));
-    const uint32_t words[] = {vertices, triangles, copies, 1, 1, positions, colors, corners_at, clusters, nodes, 0};
+    const uint32_t words[] = {vertices, triangles, copies, 1, 1, positions, colors, corners_at, clusters, nodes, 0, 0};
     for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
         test_pack_put32(entry + sizeof(uint32_t) * i, words[i]);
     }
@@ -136,8 +138,8 @@ make_quad_entry(uint8_t* entry, uint8_t red, uint8_t green, uint8_t blue, int co
                                 corners[t][axis] + c * QUAD_VERTICES);
             }
         }
-        const r3d_lit_cluster_t cluster = {c * QUAD_VERTICES,        QUAD_VERTICES, c * QUAD_TRIANGLES, QUAD_TRIANGLES,
-                                           {{-1, -1, 0}, {1, 1, 0}}, true};
+        const r3d_lit_cluster_t cluster = {
+            c * QUAD_VERTICES, QUAD_VERTICES, c * QUAD_TRIANGLES, QUAD_TRIANGLES, {{-1, -1, 0}, {1, 1, 0}}, true, 0, 0};
         memcpy(entry + clusters + c * sizeof cluster, &cluster, sizeof cluster);
     }
     const r3d_lit_node_t node = {{{-1, -1, 0}, {1, 1, 0}}, 0, copies, true};
@@ -671,7 +673,7 @@ make_rig_skin(test_pack_t* pack, const char* id, int influences, int joints, int
 }
 
 static void
-make_rig_clip(test_pack_t* pack, const char* id, const char* target, uint8_t root, int travel) {
+make_rig_clip(test_pack_t* pack, const char* id, const char* target, uint8_t root, int axis, int travel) {
     enum {
         KEYS = 2,
         WIDTH = 3,
@@ -688,7 +690,8 @@ make_rig_clip(test_pack_t* pack, const char* id, const char* target, uint8_t roo
                                 KEYS,   ANIM_LINEAR};
     test_track_row(entry, 0, &track);
     static const float times[] = {0, 1};
-    const float values[] = {0, 0, 0, (float)travel, 0, 0};
+    float values[KEYS * WIDTH] = {0};
+    values[WIDTH + axis] = (float)travel;
     test_pack_put_floats(entry + TIMES, times, KEYS);
     test_pack_put_floats(entry + VALUES, values, KEYS * WIDTH);
 }
@@ -702,9 +705,10 @@ make_rig_entries(test_pack_t* pack, const skin_fixture_options_t* options) {
     make_rig_skin(pack, "rig.quad", R3D_SKIN_INFLUENCES_MIN, RIG_JOINTS, QUAD_VERTICES, options->mode);
     make_rig_skin(pack, "rig.shortj", R3D_SKIN_INFLUENCES_MIN, R3D_SKIN_INFLUENCES_MIN, RIG_VERTICES,
                   R3D_SKIN_LIGHT_DIRECT);
-    make_rig_clip(pack, "rig.move", "root", ANIM_ROOT_SKELETON, RIG_TRAVEL);
-    make_rig_clip(pack, "rig.back", "root", ANIM_ROOT_SKELETON, -RIG_TRAVEL);
-    make_rig_clip(pack, "property.move", "red", ANIM_ROOT_SCENE, RIG_TRAVEL);
+    make_rig_clip(pack, "rig.move", "root", ANIM_ROOT_SKELETON, RIG_AXIS_X, RIG_TRAVEL);
+    make_rig_clip(pack, "rig.up", "root", ANIM_ROOT_SKELETON, RIG_AXIS_Y, RIG_TRAVEL);
+    make_rig_clip(pack, "rig.back", "root", ANIM_ROOT_SKELETON, RIG_AXIS_X, -RIG_TRAVEL);
+    make_rig_clip(pack, "property.move", "red", ANIM_ROOT_SCENE, RIG_AXIS_X, RIG_TRAVEL);
     make_quad_entry(test_pack_add(pack, "rig.mesh", R3D_LIT_MESH_ASSET, RIG_MESH_BYTES), 255, 0, 0, 2);
 }
 
@@ -1313,6 +1317,17 @@ test_a_scene_loads_by_name_and_unloading_gives_back_everything_it_took(void) {
     TEST_ASSERT_TRUE(memory_free_bytes(MEMORY_APP) < before);
     scene_release(scene);
     TEST_ASSERT_TRUE(memory_free_bytes(MEMORY_APP) == before);
+}
+
+/* The shell fails a suite that ends with a scene held (shell.c), by this id. */
+static void
+test_a_held_scene_is_named_until_it_is_released(void) {
+    fixture();
+    TEST_ASSERT_NULL(scene_held_id());
+    entity_t scene = load("test_pair");
+    TEST_ASSERT_EQUAL_STRING("test_pair", scene_held_id());
+    scene_release(scene);
+    TEST_ASSERT_NULL(scene_held_id());
 }
 
 static bool
@@ -2960,16 +2975,75 @@ make_batch_entry(test_pack_t* pack, const batch_case_t* spec) {
     }
 }
 
+/* red.colors in LCOL_TEST_SETS sets, each the quad's front colours then its
+ * back ones: set k's front has channel k at full, its back channel 2 at
+ * full less k. */
 static void
-make_batch_pack(const batch_case_t* spec) {
+make_back_lcol_entry(test_pack_t* pack) {
+    enum { PER_SET = 2 * QUAD_VERTICES * LCOL_RGB888_BYTES };
+
+    uint8_t* colors = test_pack_add(pack, "red.colors", LCOL_ASSET, LCOL_HEADER_SIZE + (LCOL_TEST_SETS * PER_SET));
+    test_pack_put16(colors + LCOL_AT_VERSION, LCOL_VERSION);
+    test_pack_put16(colors + LCOL_AT_ENCODING, LCOL_ENCODING_RGB888);
+    test_pack_put32(colors + LCOL_AT_SET_COUNT, LCOL_TEST_SETS);
+    test_pack_put32(colors + LCOL_AT_COUNT, QUAD_VERTICES);
+    test_pack_put32(colors + LCOL_AT_BACK_COUNT, QUAD_VERTICES);
+    for (int set = 0; set < LCOL_TEST_SETS; set++) {
+        uint8_t* front = colors + LCOL_HEADER_SIZE + (set * PER_SET);
+        for (int v = 0; v < QUAD_VERTICES; v++) {
+            front[(v * LCOL_RGB888_BYTES) + set] = UINT8_MAX;
+            front[((QUAD_VERTICES + v) * LCOL_RGB888_BYTES) + 2] = (uint8_t)(UINT8_MAX - set);
+        }
+    }
+}
+
+/* The batch scene changed by `spec`, its colour sets holding back colours
+ * after their front ones when `back`. */
+static void
+make_batch_pack_coloured(const batch_case_t* spec, bool back) {
     test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, 3);
     uint8_t* mesh = test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES);
     make_quad_entry(mesh, UINT8_MAX, 0, 0, 1);
     test_pack_put32(mesh + MESH_COLOURS_WORD * sizeof(uint32_t), 0);
     make_batch_entry(&pack, spec);
-    const lcol_case_t colours = {0};
-    make_lcol_entry(&pack, &colours, LCOL_ENCODING_RGB888);
+    if (back) {
+        make_back_lcol_entry(&pack);
+    } else {
+        const lcol_case_t colours = {0};
+        make_lcol_entry(&pack, &colours, LCOL_ENCODING_RGB888);
+    }
     TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)), spec->id);
+}
+
+static void
+make_batch_pack(const batch_case_t* spec) {
+    make_batch_pack_coloured(spec, false);
+}
+
+/* A batch whose sets hold back colours: the copy in set 1 shows set 1's back
+ * colours, copied with its front ones into the renderer's resident span. */
+static void
+test_a_batch_copy_in_a_later_set_draws_that_set_s_resident_back_colours(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const batch_case_t spec = {.id = "back", .at = SIZE_MAX, .turns = BATCH_COPIES};
+    make_batch_pack_coloured(&spec, true);
+    const scene_renderer_t* r = &resolved(load("test_batch"))->renderers[0];
+    const int count = r->mesh.vertex_count;
+    TEST_ASSERT_EQUAL_INT(count, r->mesh.back_count);
+    TEST_ASSERT_EQUAL_PTR(r->mesh.colors + count, r->mesh.back_colors);
+    const uintptr_t begin = (uintptr_t)r->resident;
+    TEST_ASSERT_TRUE((uintptr_t)r->mesh.colors >= begin
+                     && (uintptr_t)(r->mesh.colors + (LCOL_TEST_SETS * 2 * count)) <= begin + lent_size(r->resident));
+    r3d_lit_mesh_t second;
+    r3d_batch_copy_mesh(r->batch, &r->mesh, 1, &second);
+    TEST_ASSERT_EQUAL_UINT8(UINT8_MAX, second.colors[0][1]);
+    TEST_ASSERT_EQUAL_PTR(r->mesh.back_colors + r->batch->colour_stride, second.back_colors);
+    for (int v = 0; v < count; v++) {
+        TEST_ASSERT_EQUAL_UINT8(UINT8_MAX - 1, second.back_colors[v][2]);
+    }
 }
 
 static void
@@ -3029,6 +3103,9 @@ test_batch_refusals(void) {
         {"negative reach", SCENE_ASSET_CHUNKS, offsetof(r3d_copy_chunk_t, reach), minus_one, U32, BATCH_COPIES},
         {"infinite centre", SCENE_ASSET_CHUNKS, offsetof(r3d_copy_chunk_t, centre), infinity, U32, BATCH_COPIES},
         {"largest beyond w", SCENE_ASSET_TURNS, offsetof(r3d_copy_turn_t, largest), BATCH_LARGEST_W + 1, U16,
+         BATCH_COPIES},
+        /* The highest set plus one is the batch's set count: past uint16_t it wraps. */
+        {"set count beyond its type", SCENE_ASSET_PLACES, offsetof(r3d_copy_place_t, colour_set), UINT16_MAX, U16,
          BATCH_COPIES},
         {"set beyond the colours", SCENE_ASSET_PLACES,
          sizeof(r3d_copy_place_t) + offsetof(r3d_copy_place_t, colour_set), LCOL_TEST_SETS, U16, BATCH_COPIES},
@@ -3380,26 +3457,35 @@ put_at(entity_t entity, float x, float y) {
 /* How far up a mover goes, a unit a frame. */
 #define MOVER_STEPS 4
 
-/* Two scenes whose quads share rows, drawn through the first's camera; the
- * second is moved back so the two never tie in depth. One quad moves over
- * frames, and each frame is the whole draw's picture from fewer rows. */
-static void
-assert_partial_frames_of_a_mover_match_the_whole_draw(bool in_second_scene) {
-    fixture();
-    const entity_t first = show("test_pair");
-    const entity_t second = load("test_solo");
+/* The pair shown, and scene `id` loaded and moved back so the two never tie
+ * in depth: its quads share the pair's rows. Returns `id`'s root, the pair's in `pair`. */
+static entity_t
+behind_the_pair(const char* id, entity_t* pair) {
+    *pair = show("test_pair");
+    const entity_t second = load(id);
     transformf_t behind = transform_local(second);
     transformf_set_position(&behind, vec3f_add(behind.position, vec3f_unit_z()));
     transform_set_local(second, behind);
-    const entity_t mover = entity_find(in_second_scene ? second : first, name_hash(in_second_scene ? "blue" : "red"));
+    return second;
+}
+
+/* Each of the next frames of `dt_ms` redraws some rows but not all, and is the whole draw's picture. */
+static void
+assert_partial_frame_is_the_whole_draw(uint32_t dt_ms) {
+    (void)scene_compose(dt_ms, 0, &fx.target);
+    const int rows = rows_the_last_frame_drew();
+    TEST_ASSERT_GREATER_THAN_INT(0, rows);
+    TEST_ASSERT_LESS_THAN_INT(SIZE, rows);
+    assert_the_picture_is_the_whole_draw();
+}
+
+/* From a settled picture, `mover` goes up a unit a frame, each frame partial and the whole draw's. */
+static void
+assert_partial_frames_of_a_mover_match_the_whole_draw(entity_t mover) {
     settle_the_picture();
     for (int step = 1; step <= MOVER_STEPS; step++) {
         put_at(mover, 0.0F, (float)step);
-        frame_over_the_last();
-        const int rows = rows_the_last_frame_drew();
-        TEST_ASSERT_GREATER_THAN_INT(0, rows);
-        TEST_ASSERT_LESS_THAN_INT(SIZE, rows);
-        assert_the_picture_is_the_whole_draw();
+        assert_partial_frame_is_the_whole_draw(0);
     }
 }
 
@@ -3408,12 +3494,46 @@ assert_partial_frames_of_a_mover_match_the_whole_draw(bool in_second_scene) {
  * redrawn, and the picture is a whole draw's. */
 static void
 test_a_renderer_moving_in_a_second_scene_redraws_its_rows_as_a_whole_draw_does(void) {
-    assert_partial_frames_of_a_mover_match_the_whole_draw(true);
+    fixture();
+    entity_t pair;
+    const entity_t second = behind_the_pair("test_solo", &pair);
+    assert_partial_frames_of_a_mover_match_the_whole_draw(entity_find(second, name_hash("blue")));
 }
 
 static void
 test_a_renderer_moving_in_the_cameras_scene_redraws_its_rows_as_a_whole_draw_does(void) {
-    assert_partial_frames_of_a_mover_match_the_whole_draw(false);
+    fixture();
+    entity_t pair;
+    (void)behind_the_pair("test_solo", &pair);
+    assert_partial_frames_of_a_mover_match_the_whole_draw(entity_find(pair, name_hash("red")));
+}
+
+/* A held frame's step: the clip cut into one more step than the held frames, so
+ * each carries the pose a row or more on and the last ends inside the clip. */
+#define SKINNED_HELD_DT_MS ((uint32_t)RIG_DURATION_MS / (MOVER_STEPS + 1U))
+
+/* A skinned renderer of a second scene, held where it is, plays a clip whose
+ * root travels up over the still pair, so only its pose moves it across rows:
+ * each frame redraws its rows only and is the whole draw's picture. Settle
+ * off: its refined rows are meant to differ from a live draw. */
+static void
+test_a_skinned_renderer_moving_redraws_its_rows_as_a_whole_draw_does(void) {
+    fixture();
+    /* Static: keeps the settings off the test's frame. */
+    static render_settings_t settings;
+    settings = RENDER_SETTINGS_DEFAULT;
+    settings.settle.frame_us = 0;
+    settings.anim.mid_every = settings.anim.far_every = RENDER_ANIM_EVERY_MIN; /* a pose every frame */
+    render_context_set_settings(render_context_main(), &settings);
+    entity_t pair;
+    const entity_t mover = entity_find(behind_the_pair("test_skin", &pair), name_hash("red"));
+    static const char* const clips[] = {"rig.up"};
+    TEST_ASSERT_TRUE(animator_set_clips(mover, "rig", clips, 1, NULL));
+    TEST_ASSERT_TRUE(animator_play(mover, 0, 0));
+    settle_the_picture();
+    for (int frame = 0; frame < MOVER_STEPS; frame++) {
+        assert_partial_frame_is_the_whole_draw(SKINNED_HELD_DT_MS);
+    }
 }
 
 /* Two crowds, the second drawn through the first's camera, settled, then
@@ -4458,6 +4578,96 @@ test_mesh_reader_accepts_only_positive_int_scales(void) {
     test_pack_put32(bytes + MESH_SCALE_AT, (uint32_t)INT_MAX + 1U);
     TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, r3d_lit_mesh_from_asset(&entry, &mesh));
     TEST_ASSERT_NULL(mesh.positions);
+}
+
+/* A red quad, double-sided, with green back colours after its nodes: an
+ * entry of QUAD_BYTES and its four back colours. */
+enum { BACK_COLOURS_WORD = 11, QUAD_BACK_BYTES = QUAD_BYTES + (QUAD_VERTICES * 3) };
+
+static void
+make_back_quad(uint8_t* entry) {
+    memset(entry, 0, QUAD_BACK_BYTES);
+    make_quad_entry(entry, UINT8_MAX, 0, 0, 1);
+    for (int v = 0; v < QUAD_VERTICES; v++) {
+        entry[QUAD_BYTES + (v * 3) + 1] = UINT8_MAX;
+    }
+    test_pack_put32(entry + BACK_COLOURS_WORD * sizeof(uint32_t), QUAD_BYTES);
+}
+
+static void
+test_mesh_reader_reads_the_back_colours_of_its_double_sided_clusters(void) {
+    uint8_t* bytes = calloc(1, QUAD_BACK_BYTES);
+    TEST_ASSERT_NOT_NULL(bytes);
+    make_back_quad(bytes);
+    const asset_view_t entry = {bytes, QUAD_BACK_BYTES};
+    r3d_lit_mesh_t mesh;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_from_asset(&entry, &mesh));
+    TEST_ASSERT_EQUAL_PTR(bytes + QUAD_BYTES, mesh.back_colors);
+    TEST_ASSERT_NULL(mesh.back_face_colors);
+    TEST_ASSERT_EQUAL_INT(QUAD_VERTICES, mesh.back_count);
+    TEST_ASSERT_EQUAL_UINT8(UINT8_MAX, mesh.back_colors[0][1]);
+    free(bytes);
+}
+
+/* Back colours tile the double-sided clusters' runs from back_first and fit
+ * the entry; a mesh with none to show them on has none. */
+static void
+test_mesh_reader_refuses_back_colours_that_do_not_fit_their_clusters(void) {
+    uint8_t* bytes = calloc(1, QUAD_BACK_BYTES);
+    TEST_ASSERT_NOT_NULL(bytes);
+    r3d_lit_mesh_t mesh;
+    for (int broken = 0; broken < 3; broken++) {
+        make_back_quad(bytes);
+        asset_view_t entry = {bytes, QUAD_BACK_BYTES};
+        TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_from_asset(&entry, &mesh));
+        r3d_lit_cluster_t* cluster = (r3d_lit_cluster_t*)(uintptr_t)mesh.clusters;
+        asset_status_t want = ASSET_ERR_FORMAT;
+        if (broken == 0) {
+            cluster->back_first = 1;
+        } else if (broken == 1) {
+            cluster->double_sided = false;
+        } else {
+            entry.size -= 4;
+            want = ASSET_ERR_BOUNDS;
+        }
+        TEST_ASSERT_EQUAL_INT(want, r3d_lit_mesh_from_asset(&entry, &mesh));
+        TEST_ASSERT_NULL(mesh.positions);
+    }
+    free(bytes);
+}
+
+/* A colourless quad's colour set holds its front colours, then its back
+ * ones: set k's back colours sit after its front, and the next set after
+ * both. */
+static void
+test_a_colour_set_holds_its_back_colours_after_its_front_ones(void) {
+    fixture();
+
+    enum { SETS = 2, PER_SET = 2 * QUAD_VERTICES * LCOL_RGB888_BYTES };
+
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, 2);
+    uint8_t* quad = test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES);
+    make_quad_entry(quad, UINT8_MAX, 0, 0, 1);
+    test_pack_put32(quad + MESH_COLOURS_WORD * sizeof(uint32_t), 0);
+    uint8_t* colors = test_pack_add(&pack, "red.colors", LCOL_ASSET, LCOL_HEADER_SIZE + SETS * PER_SET);
+    test_pack_put16(colors + LCOL_AT_VERSION, LCOL_VERSION);
+    test_pack_put16(colors + LCOL_AT_ENCODING, LCOL_ENCODING_RGB888);
+    test_pack_put32(colors + LCOL_AT_SET_COUNT, SETS);
+    test_pack_put32(colors + LCOL_AT_COUNT, QUAD_VERTICES);
+    test_pack_put32(colors + LCOL_AT_BACK_COUNT, QUAD_VERTICES);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+    asset_view_t found;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&fx.pack, "red.colors", LCOL_ASSET, &found));
+    r3d_lit_mesh_t mesh;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open_colours(&fx.pack, "red", 1, &mesh));
+    const uint8_t* second = found.data + LCOL_HEADER_SIZE + PER_SET;
+    TEST_ASSERT_EQUAL_PTR(second, mesh.colors);
+    TEST_ASSERT_EQUAL_PTR(second + (QUAD_VERTICES * LCOL_RGB888_BYTES), mesh.back_colors);
+    TEST_ASSERT_EQUAL_INT(QUAD_VERTICES, mesh.back_count);
+    test_pack_put32((uint8_t*)(uintptr_t)found.data + LCOL_AT_BACK_COUNT, QUAD_VERTICES - 1);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(&fx.pack, "red", &mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, r3d_lit_mesh_open_colours(&fx.pack, "red", 0, &mesh));
 }
 
 /* rig.mesh's two quads with levels: the first finest in group 0, the second
@@ -9083,6 +9293,9 @@ run_scene_suite(void) {
     RUN_TEST(test_mesh_reader_refuses_overlapping_cluster_vertices);
     RUN_TEST(test_mesh_reader_requires_complete_cluster_coverage);
     RUN_TEST(test_mesh_reader_accepts_only_positive_int_scales);
+    RUN_TEST(test_mesh_reader_reads_the_back_colours_of_its_double_sided_clusters);
+    RUN_TEST(test_mesh_reader_refuses_back_colours_that_do_not_fit_their_clusters);
+    RUN_TEST(test_a_colour_set_holds_its_back_colours_after_its_front_ones);
     RUN_TEST(test_mesh_reader_refuses_levels_out_of_order);
     RUN_TEST(test_mesh_open_resolves_optional_levels);
     RUN_TEST(test_a_checkpoint_holds_each_copys_level);
@@ -9125,6 +9338,7 @@ run_scene_suite(void) {
     RUN_TEST(test_expanded_frame_without_ui_does_not_replay_the_previous_hud);
 #endif
     RUN_TEST(test_a_scene_loads_by_name_and_unloading_gives_back_everything_it_took);
+    RUN_TEST(test_a_held_scene_is_named_until_it_is_released);
     RUN_TEST(test_a_lent_scene_takes_from_its_lender_and_unloading_returns_it_to_the_lender);
     RUN_TEST(test_a_refused_take_loads_nothing_and_a_refused_scratch_draws_nothing);
     RUN_TEST(test_a_debug_view_takes_no_second_scratch_and_a_refused_larger_one_keeps_the_first);
@@ -9163,6 +9377,7 @@ run_scene_suite(void) {
     RUN_TEST(test_finds_compare_name_hashes);
     RUN_TEST(test_lcol_instances_and_refusals);
     RUN_TEST(test_a_batch_draws_its_copies_from_one_renderer);
+    RUN_TEST(test_a_batch_copy_in_a_later_set_draws_that_set_s_resident_back_colours);
     RUN_TEST(test_batch_refusals);
     RUN_TEST(test_the_active_camera_draws_its_scenes_renderers);
     RUN_TEST(test_a_disabled_entity_is_not_drawn_and_enabling_it_draws_it_again);
@@ -9180,6 +9395,7 @@ run_scene_suite(void) {
     RUN_TEST(test_a_renderer_swapped_for_its_twin_in_another_scene_redraws_the_frame);
     RUN_TEST(test_a_renderer_moving_in_a_second_scene_redraws_its_rows_as_a_whole_draw_does);
     RUN_TEST(test_a_renderer_moving_in_the_cameras_scene_redraws_its_rows_as_a_whole_draw_does);
+    RUN_TEST(test_a_skinned_renderer_moving_redraws_its_rows_as_a_whole_draw_does);
     RUN_TEST(test_more_changed_renderers_than_the_cap_over_two_scenes_draws_every_row);
     RUN_TEST(test_as_many_changed_renderers_as_the_cap_over_two_scenes_redraws_only_their_rows);
     RUN_TEST(test_the_drawn_list_follows_the_scenes_that_join_and_leave);
