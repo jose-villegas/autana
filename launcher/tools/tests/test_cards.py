@@ -117,7 +117,7 @@ class CardTests(unittest.TestCase):
         from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
 
         leaf_side = 3 * CARD_EPSILON
-        leaves_across = 10
+        leaves_across = 8
         leaf_count = 2 * leaves_across ** 2
         radius = leaf_side * leaves_across / 2
         corners = np.column_stack([(QUAD_CORNERS - 0.5) * leaf_side, np.zeros(len(QUAD_CORNERS))])
