@@ -2969,6 +2969,50 @@ test_shaking_spreads_a_pile_sideways(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(6, sand_count(&s), "and shaking must still conserve grains");
 }
 
+#ifndef DEVICE_BUILD
+static void
+test_a_blast_skips_unrelated_live_impulses(void) {
+    enum { WIDTH = 64, HEIGHT = 64, RADIUS = 8, CX = WIDTH / 2, CY = 3 * HEIGHT / 4, CAP = 2048 };
+
+    const int disc = sand_disc_count(RADIUS);
+    const int live = CAP - disc;
+    uint8_t* cells;
+    uint8_t* blocks;
+    sand_t* const grid = sand_test_grid_open(&cells, &blocks, WIDTH, HEIGHT, 1U);
+    impulse_t* const entries = impulses_open(grid, CAP);
+    uint8_t* const stamps = malloc(sand_step_stamp_bytes(WIDTH, HEIGHT));
+    TEST_ASSERT_NOT_NULL(stamps);
+    sand_enable_step_stamps(grid, stamps);
+    for (int i = 0; i < live; i++) {
+        sand_set(grid, i % WIDTH, i / WIDTH, SAND_FIRST_SHADE);
+        sand_impulse(grid, i % WIDTH, i / WIDTH, ring_of(0, -1), SAND_EXPLODE_INITIAL_SPEED);
+    }
+    sand_fill_box(grid, CX - RADIUS, CY - RADIUS, CX + RADIUS + 1, CY + RADIUS + 1, SAND_FIRST_SHADE);
+
+    sand_stamps_arm(grid, SAND_BLOCK_W, SAND_BLOCK_H);
+    const bool impulse_leaked_into_chunk_stamps = sand_cell_stamped(grid, 0, 0);
+    sand_stamp_crossing(grid, SAND_BLOCK_W - 1, 0, SAND_BLOCK_W, 0);
+    sand_stamps_disarm(grid);
+
+    sand_impulse_duplicate_checks = 0;
+    sand_explode(grid, CX, CY, RADIUS);
+    const int added = grid->impulse_count - live;
+    const unsigned checks = sand_impulse_duplicate_checks;
+    sand_impulse(grid, 0, 0, ring_of(0, -1), SAND_EXPLODE_INITIAL_SPEED);
+    const bool retained_duplicate = grid->impulse_count != live + added;
+    free(stamps);
+    free(entries);
+    free(blocks);
+    free(cells);
+    free(grid);
+
+    TEST_ASSERT_FALSE(impulse_leaked_into_chunk_stamps);
+    TEST_ASSERT_FALSE(retained_duplicate);
+    TEST_ASSERT_EQUAL_INT(disc - 1, added);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(disc, checks, "a fresh blast should not walk unrelated live entries");
+}
+#endif
+
 static void
 release_fixture(void) {
     free(impulse_buf);
@@ -2978,6 +3022,9 @@ release_fixture(void) {
 void
 run_sand_impulse_suite(void) {
     RUN_TEST(test_the_disc_count_table_matches_a_direct_lattice_count);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_a_blast_skips_unrelated_live_impulses);
+#endif
     RUN_TEST(test_a_blast_inside_a_sealed_vessel_stays_inside_it);
     RUN_TEST(test_a_strong_close_blast_can_breach_a_wall);
     RUN_TEST(test_a_dislodged_wall_keeps_falling_even_if_its_first_push_roll_fails);

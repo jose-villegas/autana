@@ -186,12 +186,13 @@ typedef struct sand_s {
     int block_cols, block_rows; /* set once, by sand_init() */
 
     /* Caller-owned, see sand_enable_step_stamps(). stamps_live is the same
-     * buffer only while a chunk-parallel pass runs, and NULL otherwise, so a
-     * serial pass never reads or writes a bit. */
+     * buffer only while a chunk-parallel pass uses crossing stamps. Between
+     * those passes the impulse queue can use it as an index bitmap. */
     uint8_t* step_stamps;
     uint8_t* stamps_live;
     int stamp_side_x, stamp_side_y;
     bool stamped; /* a bit is set, so the pass must clear before it ends */
+    bool impulse_stamps_valid;
 
     /* Caller-owned, see sand_enable_lane_scratch(). */
     void* lane_scratch;
@@ -314,10 +315,10 @@ void sand_track_dirty_cols(sand_t* s, uint16_t* x0, uint16_t* x1);
  * block wakes it. */
 void sand_enable_sleeping(sand_t* s, uint8_t* blocks);
 
-/* sand_step_stamp_bytes(w, h) bytes, one bit per cell, caller-owned. A
- * two-core step takes its chunks one after another; a grain crossing into a
- * chunk still to run is marked so that chunk leaves it. NULL disables it,
- * and such a grain may then move twice. */
+/* Caller-owned sand_step_stamp_bytes(w, h) bytes. Chunk passes mark a
+ * crossing so the destination chunk leaves the grain alone. The impulse
+ * queue uses idle stamps to skip scans for untracked indices. NULL leaves
+ * crossings unmarked and impulse lookups on the exact scan. */
 void sand_enable_step_stamps(sand_t* s, uint8_t* bits);
 size_t sand_step_stamp_bytes(int w, int h);
 size_t sand_sleep_block_bytes(int w, int h);

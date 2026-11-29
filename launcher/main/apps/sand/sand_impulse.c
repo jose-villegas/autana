@@ -137,15 +137,41 @@ static_source_holds(sand_t* s, cell_t cell, bool allow_dislodge_static, bool gua
     return (int)(rng_next(&s->rng) & 0xFF) >= chance; /* a failed roll means the wall holds, same as always */
 }
 
+#ifndef DEVICE_BUILD
+unsigned sand_impulse_duplicate_checks;
+#endif
+
+/* Crossing stamps leave the buffer clear when they release it. */
+static uint8_t*
+impulse_index_map(sand_t* s) {
+    uint8_t* const map = s->step_stamps;
+    if (map == NULL || s->stamps_live != NULL) {
+        return NULL;
+    }
+    if (!s->impulse_stamps_valid) {
+        for (int i = 0; i < s->impulse_count; i++) {
+            bits8_set(map, s->impulse_buf[i].index);
+        }
+        s->impulse_stamps_valid = true;
+    }
+    return map;
+}
+
 /* REFUSE A SECOND ENTRY FOR A CELL ALREADY TRACKED - two entries both
  * claiming to be the one grain at `at` is a bookkeeping error. Matched
  * on `cell` too, not index alone: queuing happens during reactions,
  * before step_impulses()'s own re-acquisition runs, so a stored index
  * can be stale here. */
 static bool
-impulse_already_queued(const sand_t* s, size_t at, cell_t cell) {
+impulse_already_queued(const sand_t* s, const uint8_t* map, uint16_t index, cell_t cell) {
+    if (map != NULL && !bits8_get(map, index)) {
+        return false;
+    }
     for (int existing = 0; existing < s->impulse_count; existing++) {
-        if (s->impulse_buf[existing].index == (uint16_t)at && s->impulse_buf[existing].cell == cell) {
+#ifndef DEVICE_BUILD
+        sand_impulse_duplicate_checks++;
+#endif
+        if (s->impulse_buf[existing].index == index && s->impulse_buf[existing].cell == cell) {
             return true;
         }
     }
@@ -208,18 +234,23 @@ queue_flying_grain(sand_t* s, int x, int y, int dir, int speed, bool allow_dislo
     if (static_source_holds(s, cell, allow_dislodge_static, guaranteed_dislodge)) {
         return;
     }
-    if (impulse_already_queued(s, at, cell)) {
+    const uint16_t index = (uint16_t)at;
+    uint8_t* const map = impulse_index_map(s);
+    if (impulse_already_queued(s, map, index, cell)) {
         return;
     }
 
     const cell_t flying = shatter_if_glass(s, at, x, y, cell);
 
     impulse_t* entry = &s->impulse_buf[s->impulse_count++];
-    entry->index = (uint16_t)at;
+    entry->index = index;
     entry->cell = flying;
     entry->dir = (uint8_t)dir;
     entry->speed = (uint8_t)speed;
     entry->ramp = (uint8_t)ramp;
+    if (map != NULL) {
+        bits8_set(map, index);
+    }
 }
 
 void
@@ -234,6 +265,7 @@ sand_enable_impulses(sand_t* s, impulse_t* buf, int max) {
      * `blocks`, applied to a count rather than a memset since there is no
      * grid content of `buf`'s own to know anything about yet. */
     s->impulse_count = 0;
+    sand_impulse_stamps_clear(s);
 }
 
 void
@@ -407,12 +439,13 @@ impulse_gravity_candidates(int x, int y, int dx, int dy, int cand[3][2]) {
     cand[2][1] = y + slide_b[1];
 }
 
-/* `index` occupied by TRACKED impulse entry during step_impulses() loop; rare
- * case in three-way gate check. O(entries) against buffer max 2048
- * (APP_IMPULSE_MAX). Skipped range [kept, self_i) is scratch from emptied
- * entries. */
+/* The bitmap retains old indices during compaction, so a hit still has to
+ * name an entry in the kept prefix or the unread tail. */
 static bool
 impulse_index_still_tracked(const sand_t* s, int kept, int self_i, uint16_t index) {
+    if (s->impulse_stamps_valid && !bits8_get(s->step_stamps, index)) {
+        return false;
+    }
     for (int j = 0; j < kept; j++) {
         if (s->impulse_buf[j].index == index) {
             return true;
@@ -910,6 +943,7 @@ step_impulses(sand_t* s, int dx, int dy) {
 
     const int w = s->w;
     int kept = 0;
+    uint8_t* const map = impulse_index_map(s);
 
     /* DEFERRED follow-up entries (CASCADE relays and TRANSFER hits alike),
      * appended only after the main loop finishes: queuing mid-loop would
@@ -968,28 +1002,26 @@ step_impulses(sand_t* s, int dx, int dy) {
          * falling under the ordinary sweep whether or not this pass still
          * tracks it. */
         if (!rolled_move) {
-            if (unrolled_entry_stays_tracked(s, &entry, kept, i, dx, dy)) {
-                s->impulse_buf[kept++] = entry;
+            if (!unrolled_entry_stays_tracked(s, &entry, kept, i, dx, dy)) {
+                continue;
             }
-            continue; /* otherwise settled - out of flight for good */
+        } else {
+            const int x0 = (int)((unsigned)entry.index % (unsigned)w);
+            const int y0 = (int)((unsigned)entry.index / (unsigned)w);
+            const int* d0 = ring_dir(entry.dir);
+
+            const int moved = impulse_push(s, &entry, mat_id, deferred, &deferred_transfer_count);
+            queue_cascade_relay(s, &entry, mat_id, moved, x0 - d0[0], y0 - d0[1], deferred, deferred_transfer_count,
+                                &deferred_cascade_count);
         }
 
-        const int x0 = (int)((unsigned)entry.index % (unsigned)w);
-        const int y0 = (int)((unsigned)entry.index / (unsigned)w);
-        const int* d0 = ring_dir(entry.dir);
-
-        const int moved = impulse_push(s, &entry, mat_id, deferred, &deferred_transfer_count);
-        queue_cascade_relay(s, &entry, mat_id, moved, x0 - d0[0], y0 - d0[1], deferred, deferred_transfer_count,
-                            &deferred_cascade_count);
-
-        s->impulse_buf[kept].index = entry.index;
-        s->impulse_buf[kept].cell = entry.cell;
-        s->impulse_buf[kept].dir = entry.dir;
-        s->impulse_buf[kept].speed = entry.speed;
-        s->impulse_buf[kept].ramp = entry.ramp;
-        kept++;
+        s->impulse_buf[kept++] = entry;
+        if (map != NULL) {
+            bits8_set(map, entry.index);
+        }
     }
 
     s->impulse_count = kept;
+    sand_impulse_stamps_clear(s);
     flush_deferred_impulses(s, deferred, deferred_transfer_count, deferred_cascade_count);
 }
