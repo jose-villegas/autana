@@ -44,6 +44,7 @@ except ImportError:  # pragma: no cover - the tool tests' environment has them
 
 # The landscape panel at half resolution, as the host renderer draws a --quarter 1 frame.
 RENDER_SIZE = (224, 184)
+# The camera path's step that the see-through check samples.
 EVERY_MS = 500
 # Per scene, the most see-through pixels its bakes may show over the path: the measured sum plus PEG_MARGIN of it.
 MOST_SEE_THROUGH = {"bistro": 287780, "sponza": 2306}
@@ -185,8 +186,7 @@ class SeeThroughBakes(unittest.TestCase):
                     self.skipTest(f"{key}: {unpulled[0]} is a Git LFS pointer; run git lfs pull --exclude=\"\"")
                 tracer = Tracer(merged([kept_source(scene, job) for job in baked]),
                                 merged([drawn_bake(scene, job) for job in baked]))
-                width, height, lens, near, poses = path_poses(flight_camera(scene), RENDER_SIZE, EVERY_MS,
-                                                              either_way_up=False)
+                width, height, lens, near, poses = path_poses(flight_camera(scene), RENDER_SIZE, EVERY_MS)
                 pixels = [tracer.see_through(width, height, lens, near, pose) for pose in poses]
                 worst = int(np.argmax(pixels))
                 most = round(MOST_SEE_THROUGH[key] * (1 + PEG_MARGIN))

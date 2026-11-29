@@ -258,7 +258,7 @@ def load_visibility(table, where="visibility"):
     """Keep triangles seen from inside the scene camera's region."""
     source = text(table.get("source", "camera_region"), f"{where}.source")
     if source == "camera_path":
-        raise SettingsError(f"{where}.source camera_path is gone: camera path views are for scoring only")
+        raise SettingsError(f"{where}.source camera_path is gone; use camera_region: camera path views are for scoring only")
     if source != "camera_region":
         raise SettingsError(f"{where}.source must be camera_region")
     check_keys(table, ("rounds",), where, optional=("source",))

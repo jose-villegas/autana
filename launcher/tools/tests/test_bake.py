@@ -982,9 +982,12 @@ class PosesTests(FittedBakeCase):
         self.scene = load_scene(self.scene_path)
         self.job = self.scene.renderers[0]
 
-    def keys(self, rows=None, job=None):
+    def keys(self, job=None):
+        return bake.stage_keys(job or self.job, self.scene, TOOL_KEYS, AnyStart())
+
+    def held_out(self, rows):
         tools = {**TOOL_KEYS, "poses": bake.tool_digest("poses")}
-        return bake.stage_keys(job or self.job, self.scene, tools, AnyStart(), rows)
+        return bake.held_out_key(self.job, self.scene, tools, rows)
 
     def test_sampler_closure_is_outside_consumers(self):
         excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py",
@@ -1032,25 +1035,25 @@ class PosesTests(FittedBakeCase):
                 self.assertNotIn("r3d/scene_asset.py",
                                  {path.relative_to(TOOLS).as_posix() for path in files})
 
-    def test_encoder_padding_changes_lock_row_key_but_keeps_stage_keys(self):
+    def test_encoder_padding_changes_the_rows_cache_key_but_keeps_the_held_out_key(self):
         from anim import tracks_asset
 
         before_rows, after_rows = bake.Poses(), bake.Poses()
-        before = self.keys(before_rows)
+        before = self.held_out(before_rows)
         original = tracks_asset.encode
         with mock.patch.object(tracks_asset, "encode", side_effect=lambda *args, **kwargs:
                                original(*args, **kwargs) + bytes(1)):
-            after = self.keys(after_rows)
+            after = self.held_out(after_rows)
         self.assertNotEqual(set(before_rows.rows), set(after_rows.rows))
         self.assertEqual(sorted(before_rows.rows.values()),
                          sorted(after_rows.rows.values()))
         self.assertEqual(before, after)
 
-    def test_native_refactor_changes_lock_row_key_but_keeps_stage_keys(self):
+    def test_native_refactor_changes_the_rows_cache_key_but_keeps_the_held_out_key(self):
         from anim import track_host
 
         before_rows, after_rows = bake.Poses(), bake.Poses()
-        before = self.keys(before_rows)
+        before = self.held_out(before_rows)
         with tempfile.TemporaryDirectory() as directory:
             scratch = pathlib.Path(directory) / "track_host.c"
             original = TOOLS / "anim/track_host.c"
@@ -1067,7 +1070,7 @@ class PosesTests(FittedBakeCase):
             with mock.patch.object(track_host, "SOURCES", sources), mock.patch.object(bake, "native_inputs", side_effect=changed):
                 bake.tool_digest.cache_clear()
                 try:
-                    after = self.keys(after_rows)
+                    after = self.held_out(after_rows)
                 finally:
                     bake.tool_digest.cache_clear()
         self.assertNotEqual(set(before_rows.rows), set(after_rows.rows))
@@ -1091,15 +1094,16 @@ class PosesTests(FittedBakeCase):
             tracks_asset, "bake", side_effect=[clip, clip + b"changed", clip + b"held out"]
         ):
             before = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
+            scored = bake.held_out_key(job, scene, TOOL_KEYS)
             rows[0] = (10.0,) * 6
-            self.assertEqual(bake.stage_keys(job, scene, TOOL_KEYS, AnyStart()), before)
+            self.assertEqual(bake.held_out_key(job, scene, TOOL_KEYS), scored, "the time-zero pose is not scored")
             rows[5] = (11.0,) * 6
+            self.assertNotEqual(bake.held_out_key(job, scene, TOOL_KEYS), scored)
             after = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
 
         for stage in ("start", "reference", "reference_pose", "fit", "levels"):
             self.assertIsNotNone(before[stage], stage)
-            self.assertEqual(after[stage], before[stage], stage)
-        self.assertNotEqual(after["held_out"], before["held_out"])
+        self.assertEqual(after, before)
 
     def test_a_sealed_start_is_keyed_by_the_camera_without_the_path(self):
         from anim_probe import write_camera_clip
@@ -1162,7 +1166,7 @@ class PosesTests(FittedBakeCase):
     def test_missing_clip_is_not_a_sampler_failure(self):
         self.scene.camera.component.path.animation.unlink()
         with self.assertRaises((FileNotFoundError, bake.SettingsError)):
-            self.keys()
+            self.held_out(bake.Poses())
 
     def test_region_visibility_ignores_clip_changes(self):
         from anim_probe import write_camera_clip

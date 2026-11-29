@@ -277,8 +277,8 @@ A pixel inside a face does not depend on $`P`$, so the position gradient comes
 only from the edges. The fit draws every triangle with three vertices of its
 own, so every edge, not only a silhouette, is antialiased and passes a
 gradient to the positions on both sides; those vertices still read one welded
-position each, so faces cannot part. Pruning, the warm start and the writer
-keep each colour with its triangle, and the device draws the result as any flat
+position each, so faces cannot part. The warm start and the writer keep each
+colour with its triangle, and the device draws the result as any flat
 mesh, at a flat mesh's cost.
 
 ```mermaid

@@ -126,10 +126,9 @@ def fit_key(job, scene):
     from bake import bake
 
     tools = {stage: stage for stage in bake.STAGES}
-    keys = bake.stage_keys(job, scene, tools, score_path=False)
+    keys = bake.stage_keys(job, scene, tools)
     reference = hashlib.sha256(keys["reference"].encode()).hexdigest()
-    return bake.stage_keys(job, scene, tools, {keys["start"]: "5" * 64, keys["reference"]: reference},
-                           score_path=False)["fit"]
+    return bake.stage_keys(job, scene, tools, {keys["start"]: "5" * 64, keys["reference"]: reference})["fit"]
 
 
 class ImportTests(unittest.TestCase):
@@ -423,7 +422,7 @@ class SceneTests(unittest.TestCase):
         self.lit_rejects("visibility.source must be camera_region", 'visibility = { source = "probes" }\n')
 
     def test_path_visibility_is_refused_even_without_a_fit(self):
-        self.lit_rejects("camera path views are for scoring only", PATH, objects=camera(path=True, region=False))
+        self.lit_rejects("use camera_region: camera path views are for scoring only", PATH, objects=camera(path=True, region=False))
 
     def test_seal_views_is_an_unknown_renderer_setting(self):
         self.lit_rejects(r"mesh_renderer\.seal_views is not a known setting", REGION + 'seal_views = { every_ms = 33, size = [8, 6] }\n')

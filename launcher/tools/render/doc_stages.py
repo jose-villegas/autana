@@ -125,8 +125,10 @@ def gpu_inputs(scene_path, object_name):
         job, scene, _source = entry
         if job.renderer.fit is not None and job.object.name == object_name:
             tools = {stage: bake.tool_digest(stage) for stage in bake.STAGES}
-            stages = bake.stage_keys(job, scene, tools)
-            scoring["held-out poses"] = stages.get("held_out") or stages.get("held_out_reason")
+            try:
+                scoring["held-out poses"] = bake.held_out_key(job, scene, tools)
+            except bake.SettingsError as error:
+                scoring["held-out poses"] = str(error)
             break
     return {"scene": f"{scene_path.resolve().relative_to(ROOT).as_posix()} {content_checksum(scene_path).decode()}",
             "object": object_name, **scoring, **code_inputs([__file__], ROOT),
@@ -269,7 +271,7 @@ def flight_poses(scene, size, every_ms):
     camera = flight_camera(scene)
     if camera is None:
         raise SettingsError(f"{scene.path}: no camera on a path for the doc stage to fly")
-    return path_poses(camera, size, every_ms, either_way_up=False)
+    return path_poses(camera, size, every_ms)
 
 
 def capture_viewport(path, expected):
@@ -432,15 +434,15 @@ class Keeper:
         self.made = {}
         self.lock = threading.Lock()
 
-    def keys(self, job, scene, start=None, references=None, *, score_path=False):
+    def keys(self, job, scene, start=None, references=None):
         """bake.stage_keys of `job`; with its start and reference folder, its fit's key too."""
         from bake import bake
-        keys = bake.stage_keys(job, scene, self.tools, poses=self.poses, score_path=score_path)
+        keys = bake.stage_keys(job, scene, self.tools)
         if start is not None and references is not None:
             from r3d.reference_set import pack_references, reference_inputs
             packed = pack_references(references, reference_inputs(job, scene).sets())
             starts = {keys["start"]: bake.file_sha256(start), keys["reference"]: hashlib.sha256(packed).hexdigest()}
-            keys = bake.stage_keys(job, scene, self.tools, starts, self.poses, score_path=score_path)
+            keys = bake.stage_keys(job, scene, self.tools, starts)
         return keys
 
     def doc(self, *parts):
@@ -475,16 +477,15 @@ class Keeper:
                          estimates=PREPARE_BYTES, priority=True)
 
     def held_out(self, job, scene):
+        from bake import bake
         from bake.produce import held_out_set, read_references, reference_folder
         from r3d.process_budget import PREPARE_BYTES
 
-        stages = self.keys(job, scene, score_path=True)
-        key = stages.get("held_out")
-        if key is None:
-            raise ValueError(stages.get("held_out_reason", "held-out scoring requires a scene camera path"))
+        key = bake.held_out_key(job, scene, self.tools, self.poses)
         folder = reference_folder(self.cache, key)
         read_references(folder)
-        return self.keep(folder, held_out_set, job, scene, self.cache, stages, read_result=Path,
+        return self.keep(folder, held_out_set, job, scene, self.cache, key, self.keys(job, scene)["reference_pose"],
+                         read_result=Path,
                          estimates=PREPARE_BYTES, priority=True)
 
     def fit(self, point, point_dir, scene_path, scene, job, inputs):

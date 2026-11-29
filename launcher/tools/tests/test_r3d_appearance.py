@@ -1,7 +1,6 @@
 """Checks the appearance fit and what feeds it: its camera casts
 reference_render.py's rays, a fitted mesh keeps the start's triangle budget
-and its seams closed, pruning keeps what shows most, the cost model grows
-with triangles and area, on a
+and its seams closed, the cost model grows with triangles and area, on a
 small synthetic scene the image error falls. What draws on the GPU needs
 CUDA, PyTorch and nvdiffrast and is skipped without them; the rest needs the
 pinned r3d environment (tools/r3d/requirements.txt)."""

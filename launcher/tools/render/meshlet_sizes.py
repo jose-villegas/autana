@@ -186,7 +186,7 @@ def table(scene_path, captures, bakes, chart_path, cull_table=None):
         capture_viewport(captures / f"meshlets-{row}-board.log", (width, height))
     from doc_stages import capture_pose_every_ms
     every_ms = capture_pose_every_ms([captures / f"meshlets-{row}-board.log" for row in ROWS])
-    poses = path_poses(camera, (width, height), every_ms, either_way_up=False)
+    poses = path_poses(camera, (width, height), every_ms)
     from r3d.build_pack import pack_bytes
     from r3d.scene_name import scene_id
     packs = {}

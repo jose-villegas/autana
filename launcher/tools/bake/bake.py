@@ -701,11 +701,10 @@ def pose_recipe(recipe):
     return {name: value for name, value in recipe.items() if name != "probes"}
 
 
-def stage_keys(job, scene, tools, starts=None, poses=None, *, score_path=True):
+def stage_keys(job, scene, tools, starts=None):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
-    References name their own inputs, so fits with different starts may share them.
-    The optional held-out key is for scoring and is independent of the locked stages."""
+    References name their own inputs, so fits with different starts may share them."""
     start = digest(["mesh", mesh_recipe(job, scene, tools), tools["mesh"]])
     keys = {"mesh": start}
     if job.renderer.fit is not None:
@@ -730,16 +729,25 @@ def stage_keys(job, scene, tools, starts=None, poses=None, *, score_path=True):
             ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), tools["levels"]])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels}
-        camera = flight_camera(scene) if score_path else None
-        if camera is not None:
-            missing_score = set()
-            poses = Poses() if poses is None else poses
-            rows = poses.digest(camera, job.renderer.fit.score, tools, missing_score)
-            keys["held_out"] = None if missing_score else digest(
-                ["held_out", traced, rows, tools["reference"]])
-            if missing_score:
-                keys["held_out_reason"] = poses.reason(missing_score)
     return keys
+
+
+def held_out_key(job, scene, tools, poses=None):
+    """The scoring cache's key of the camera path views `job`'s fit is scored on; no locked stage reads it.
+    `poses` (a Poses) memoizes the sampled rows. Raises SettingsError without a camera path or when its rows
+    cannot be sampled on this host."""
+    from r3d.reference_set import reference_inputs
+
+    camera = flight_camera(scene)
+    if job.renderer.fit is None or camera is None:
+        raise SettingsError("held-out scoring requires a fitted renderer and a camera path")
+    missing = set()
+    poses = Poses() if poses is None else poses
+    rows = poses.digest(camera, job.renderer.fit.score, tools, missing)
+    if missing:
+        raise SettingsError(poses.reason(missing))
+    traced = pose_recipe(reference_recipe(reference_inputs(job, scene), tools))
+    return digest(["held_out", traced, rows, tools["reference"]])
 
 
 def bakes(paths=None, starts=None):
@@ -828,7 +836,7 @@ def bakes_in(packs, jobs, starts=None):
                     output=probe_output, source=asker, holder=job.settings.path.stem, kind="sh_probes",
                     key=probe_key, suffix=SUFFIX, tree=scene.path.with_name(probe_output),
                     job=job, scene=scene, packed=True))
-            keys = stage_keys(job, scene, tools, starts, score_path=False)
+            keys = stage_keys(job, scene, tools, starts)
             kind = "fit" if "fit" in keys else "mesh"
             holder = job.object.name if job.object is not None else job.renderer.variant.name
             start = None

@@ -1,6 +1,5 @@
-"""Checks the fitted-variant recipe's pose handling: which poses it holds
-out, and that the poses pruning counts over cover the panel held either way
-up. Needs NumPy."""
+"""Checks the fitted-variant recipe: the meshes it writes, its poses files,
+which renderer a name picks and the sweep over fit settings. Needs NumPy."""
 
 import pathlib
 import sys
@@ -16,7 +15,7 @@ try:
     from r3d import fitted_variant
     from r3d.fit import stage
     from r3d.reference_set import poses_text
-    from r3d.poses import either_way, parse_poses
+    from r3d.poses import parse_poses
 except ImportError:
     fitted_variant = None
     parse_poses = None
@@ -78,12 +77,6 @@ class WriteBakedTests(unittest.TestCase):
 
 @unittest.skipIf(parse_poses is None, "needs NumPy")
 class FittedVariantTests(unittest.TestCase):
-    def test_the_coverage_view_is_as_wide_as_either_orientation(self):
-        width, height, lens, near, poses = either_way(184, 224, 0.62, 6.0, ["pose"])
-        self.assertEqual((width, height, near, poses), (224, 224, 6.0, ["pose"]))
-        # Portrait spans 0.62 across and 0.62 * 224 / 184 down; landscape the other way round.
-        self.assertAlmostEqual(lens, 0.62 * 224 / 184)
-
     def test_a_written_poses_file_reads_back(self):
         text = poses_text(184, 224, 0.62, 6.0, [[1.0, 2.0, 3.0, 0.0, 0.0, -1.0]])
         width, height, lens, near, poses = parse_poses(text)
@@ -186,7 +179,8 @@ class SweepTests(unittest.TestCase):
             run_point(points[0], point_dir)
             return []
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(bake, "stage_keys", return_value={"held_out": "score-key"}), \
+                mock.patch.object(bake, "held_out_key", return_value="score-key"), \
+                mock.patch.object(bake, "stage_keys", return_value={"reference_pose": "pose-key"}), \
                 mock.patch.object(produce, "held_out_set", return_value=pathlib.Path("score")), \
                 mock.patch.object(fitted_variant, "load_scene"), \
                 mock.patch.object(fitted_variant, "placed_variant", return_value=job), \
