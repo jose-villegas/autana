@@ -133,13 +133,9 @@ def card_from(centre, normal, points, epsilon):
     return dict(c=c, a=a, b=b, n=normal, lo=xy.min(axis=0), hi=xy.max(axis=0), depth=(-epsilon, epsilon))
 
 
-def choose_cards(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST):
-    """Return the first greedy batch for the probe-weighted coverage target."""
-    return next(card_batches(sampled, rng, weights=weights, epsilon=epsilon, radius=radius, area_cost=area_cost))
-
-
 def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST):
-    """Yield greedy plane batches, accepting a higher coverage target on each resume."""
+    """Yield greedy plane batches by probe-weighted area. Use `send` to raise the coverage target.
+    A refit plane is centred on the raw area."""
     points, normals, area = sampled
     if not len(points):
         yield []
@@ -147,8 +143,8 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
     weighted_area = area * weights
     tree = cKDTree(points)
     base = dict(enumerate(candidates(points, normals, rng)))
-    centres = dict.fromkeys(tuple(centre) for centre, _ in base.values())
-    near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64) for c in centres}
+    near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64)
+            for c in dict.fromkeys(tuple(centre) for centre, _ in base.values())}
     covered = np.zeros(len(points), bool)
     total_area = weighted_area.sum()
     target_area = CARD_COVERED_MIN * total_area
@@ -175,7 +171,7 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
             target = yield chosen
             target_area = target * total_area
             chosen = []
-            # The last plane can overshoot even the raised target. Resuming must still add coverage.
+        # Resuming always takes the best plane, even if the raised target is already met.
         c0, n0 = base.pop(best)
         near = remaining
         p = points[selected]

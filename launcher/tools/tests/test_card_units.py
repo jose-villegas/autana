@@ -6,16 +6,16 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import PackError
 from r3d import lcol_asset, mesh_asset, mesh_bundle, mesh_source, ray_query, reference_render
-from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS, CARD_RADIUS,
-                       CARD_SEE_THROUGH_MIN, PROBE_WEIGHT_FLOOR, decide, emit)
-from r3d.cards.choose import card_from, probe_weights, split_cards, VISIBILITY_MARGIN
+from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS,
+                       CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, choose, decide, emit)
+from r3d.cards.choose import CANDIDATE_SEED_LIMIT, card_from, probe_weights, split_cards, VISIBILITY_MARGIN
 from r3d.cards.pages import pack_pages, PAGE_SIDE
 from r3d.fit.copies import hidden_materials
 from r3d.import_settings import load_geometry, SettingsError
@@ -29,6 +29,7 @@ from r3d.texture.texture_asset import mask_texture, MASK1_MIP_KEPT, MASK1_SIZE_L
 from r3d.views.probes import ProbeViews
 from tests import r3d_env  # noqa: F401  (keeps Windows LLVM loaded until exit)
 from tests.r3d_env import needs_llvm  # noqa: E402
+from tests.test_cards import SEEDS
 
 
 # A probe 10 above the origin looking down -z, and a ray query in which nothing blocks.
@@ -38,7 +39,7 @@ CLEAR = NS(first_hits=lambda o, d: (np.zeros(len(o), bool), np.zeros(len(o)), np
 class SharedOwnerTests(unittest.TestCase):
     def setUp(self):
         self.source = NS(p=np.eye(3), tri_v=np.array([[0, 1, 2]]), tri_t=np.array([[0, 1, 2]]),
-                         tri_m=np.array([0]), names=['leaf'], textures=[None], uv=np.zeros((3, 2)))
+                         tri_m=np.array([0]), names=['leaf'], textures=[None], materials={}, uv=np.zeros((3, 2)))
 
     @needs_llvm
     def test_rgba_samples_opaque_colour_too(self):
@@ -90,6 +91,32 @@ class SharedOwnerTests(unittest.TestCase):
         self.assertEqual(weigh.call_args.args[3], views.face_lens)
         self.assertEqual(weigh.call_args.kwargs['near_floor'], PROBE_WEIGHT_FLOOR * views.record['spacing'])
         self.assertIs(choose.call_args.kwargs['weights'], weigh.return_value)
+
+    def test_rejected_fit_keeps_the_first_highest_coverage(self):
+        views = ProbeViews([], [], {'spacing': 1.})
+        settings = NS(epsilon=CARD_EPSILON, area_cost=0.)
+        first, best, last = {}, {}, {}
+        held_out = {'iou': 1.}
+        for fits, best_step in (
+                ([(first, .25), (best, .5), (last, .5), (last, .125)], 1),
+                ([(None, 0.), (first, 0.), (best, 0.), (last, 0.)], 0)):
+            reports = [(shape, dict(covered=covered, epsilon=settings.epsilon * 2 ** step))
+                       for step, (shape, covered) in enumerate(fits)]
+            with self.subTest(best_step=best_step), patch.object(emit, 'RayQuery'), \
+                    patch.object(emit, 'bake_shape', side_effect=reports) as bake, \
+                    patch.object(emit, 'score_views', return_value=held_out) as score:
+                shape, report = emit.make_shape(self.source, 0, settings, 0, .5, views=views, query=None)
+                self.assertEqual(bake.call_count, CARD_SLAB_DOUBLINGS + 1)
+                self.assertEqual(report['epsilon'], settings.epsilon * 2 ** best_step)
+                self.assertIs(shape, fits[best_step][0])
+                self.assertIs(report['probes'], views.record)
+                if shape is None:
+                    score.assert_not_called()
+                    self.assertNotIn('held_out', report)
+                else:
+                    score.assert_called_once()
+                    self.assertIs(score.call_args.args[2], shape)
+                    self.assertIs(report['held_out'], held_out)
 
 
     @needs_llvm
@@ -191,24 +218,104 @@ class CardContractTests(unittest.TestCase):
         self.assertTrue(pages)
 
     @needs_llvm
-    def test_slab_ladder_keeps_first_passing_half_depth(self):
+    def test_slab_doublings_keep_first_passing_half_depth(self):
         p = np.array([[-3., -3., -2.], [3., -3., -2.], [-3., 3., -2.], [3., 3., -2.]])
         t = np.array([[0, 1, 2], [2, 1, 3]])
         source = NS(p=p, tri_v=t, tri_t=t, tri_m=np.zeros(2, int), tri_o=np.zeros(2, int),
                     names=['leaf'], textures=[None], materials={}, uv=np.zeros((4, 2)))
-        def plane(*args, epsilon, **kwargs):
+        def plane(sampled, rng, *, epsilon, **kwargs):
+            draws.append(rng.integers(CANDIDATE_SEED_LIMIT))
             yield [card_from(np.zeros(3), np.array([0., 0., 1.]), p * [1, 1, 0], epsilon)]
+            sends.append(epsilon)
         views = ProbeViews([np.array([0, 0, 3, 0, 0, -1])], [], {'spacing': 1.})
         with patch.object(emit, 'card_batches', side_effect=plane) as choose, \
                 patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
             query = emit.RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, .5))
-            for epsilon, expected in ((1., 2.), (3., 3.)):
+            for epsilon, passing_step in ((CARD_EPSILON, 0), (.5, 2), (1., 1)):
+                choose.reset_mock()
+                draws, sends = [], []
                 shape, report = emit.make_shape(source, 0, NS(epsilon=epsilon, area_cost=0.), 0, .5,
                                                 views=views, query=query)
                 self.assertIsNotNone(shape)
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
-                self.assertEqual(report['epsilon'], expected)
-                self.assertEqual(choose.call_args.kwargs['radius'], CARD_RADIUS * expected / CARD_EPSILON)
+                self.assertEqual(report['epsilon'], epsilon * 2 ** passing_step)
+                self.assertEqual(choose.call_count, passing_step + 1)
+                self.assertEqual([call.kwargs['epsilon'] for call in choose.call_args_list],
+                                 [epsilon * 2 ** step for step in range(passing_step + 1)])
+                self.assertEqual([call.kwargs['radius'] for call in choose.call_args_list],
+                                 [CARD_RADIUS * 2 ** step for step in range(passing_step + 1)])
+                self.assertEqual(draws, [draws[0]] * (passing_step + 1))
+                self.assertEqual(sends, [epsilon * 2 ** step for step in range(passing_step)])
+
+    def test_card_batches_resume_with_new_samples_until_exhausted(self):
+        sampled, planes = self.separated_planes()
+        weights = np.ones(len(sampled[0]))
+        with patch.object(choose, 'candidates', return_value=planes):
+            batches = choose.card_batches(sampled, np.random.default_rng(0), weights=weights)
+            expected_first = int(np.ceil(CARD_COVERED_MIN * len(planes)))
+            cards = next(batches)
+            self.assertEqual(len(cards), expected_first)
+            for fraction_of_plane in (.5, .75):
+                new = batches.send((expected_first + fraction_of_plane) / len(planes))
+                self.assertEqual(len(new), 1)
+                cards = cards + new
+            with self.assertRaises(StopIteration):
+                batches.send(1.)
+        np.testing.assert_allclose([card['c'] for card in cards], [centre for centre, _ in planes])
+
+    def test_bake_resumes_by_the_mask_shortfall_for_each_seed(self):
+        sampled, planes = self.separated_planes()
+        weights = np.ones(len(sampled[0]))
+        source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.zeros(1, int))
+        mask = np.ones((2, 2), bool)
+        def bake_mask(card, query):
+            return None if bake.call_count == 1 else (card, mask, np.ones((*mask.shape, 3)), mask)
+
+        for seed in SEEDS:
+            rng = np.random.default_rng(seed)
+            candidates = [planes[i] for i in rng.permutation(len(planes))]
+            batches = choose.card_batches(sampled, rng, weights=weights)
+            tracked = MagicMock()
+            tracked.__next__.side_effect = batches.__next__
+            tracked.send.side_effect = batches.send
+            with self.subTest(seed=seed), patch.object(choose, 'candidates', return_value=candidates), \
+                    patch.object(emit, 'bake_card', side_effect=bake_mask) as bake:
+                shape, report = emit.bake_shape(source, 0, np.array([0]), sampled, weights, tracked, None, CARD_EPSILON)
+                self.assertIsNotNone(shape)
+                self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
+                self.assertGreater(report['candidates'], int(np.ceil(CARD_COVERED_MIN * len(planes))))
+                tracked.send.assert_called_once()
+                self.assertAlmostEqual(tracked.send.call_args.args[0], CARD_COVERED_MIN + 1 / len(planes))
+
+    def test_card_batches_stop_at_empty_weight_or_plane_limit(self):
+        sampled, planes = self.separated_planes()
+        with patch.object(choose, 'candidates', return_value=planes), patch.object(choose, 'CARD_LIMIT', 1):
+            for surface, weights, count in (
+                    (tuple(field[:0] for field in sampled), np.empty(0), 0),
+                    (sampled, np.zeros(len(sampled[0])), 0),
+                    (sampled, np.ones(len(sampled[0])), 1)):
+                with self.subTest(samples=len(weights), count=count):
+                    batches = choose.card_batches(surface, np.random.default_rng(0), weights=weights)
+                    self.assertEqual(len(next(batches)), count)
+                    with self.assertRaises(StopIteration):
+                        batches.send(1.)
+
+    def test_positive_scores_keep_selecting_through_the_target(self):
+        sampled, planes = self.separated_planes()
+        points, normals, area = sampled
+        area *= CARD_FLOOR_EPS2 * CARD_EPSILON ** 2
+        weights = np.ones(len(points))
+        with patch.object(choose, 'candidates', return_value=planes):
+            cards = next(choose.card_batches((points, normals, area), np.random.default_rng(0), weights=weights))
+        self.assertEqual(len(cards), len(planes))
+
+    @staticmethod
+    def separated_planes():
+        normal = np.array([0., 0., 1.])
+        centres = np.outer(np.arange(6) * (2 * CARD_RADIUS), [0., 0., 1.])
+        square = np.column_stack([emit.QUAD_CORNERS - .5, np.zeros(len(emit.QUAD_CORNERS))])
+        points = (centres[:, None] + square).reshape(-1, 3)
+        return (points, np.tile(normal, (len(points), 1)), np.ones(len(points))), [(c, normal) for c in centres]
 
     @needs_llvm
     def test_candidates_count_the_surface_alpha_cuts_not_mean_alpha_per_triangle(self):

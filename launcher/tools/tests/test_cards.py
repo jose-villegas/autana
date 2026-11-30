@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.cards import CARD_EPSILON, CANDIDATE_MIN_SAMPLES, SAMPLES_PER_TRIANGLE
-from r3d.cards.choose import card_from, choose_cards as select_cards, probe_weights, samples, split_cards
+from r3d.cards.choose import card_batches, card_from, probe_weights, samples, split_cards
 from r3d.views.probes import FACE_LENS
 from r3d.cards.bake import bake_card, corner_colours
 from r3d import mesh_bundle, mesh_import
@@ -47,7 +47,7 @@ def quads(crossed=False):
     return p, t
 
 
-def choose_cards(p, t, **options):
+def first_batch(p, t, **options):
     from r3d.ray_query import RayQuery
     from r3d.views.probes import cube_poses
     views = options.pop('views', cube_poses([[0, 0, SIDE], [SIDE, 0, 0], [-SIDE, 0, 0]]))
@@ -57,7 +57,7 @@ def choose_cards(p, t, **options):
                          uv=options.pop('uv', p[:, :2] / SIDE + 0.5))
     sampled = samples(sub, rng, options.pop('keep_alpha', 0.5))
     weights = probe_weights(sampled[0], views, RayQuery(p, t), FACE_LENS, near_floor=0.)
-    return split_cards(select_cards(sampled, rng, weights=weights, **options))[0]
+    return split_cards(next(card_batches(sampled, rng, weights=weights, **options)))[0]
 
 
 def card_settings(path):
@@ -136,41 +136,24 @@ class CardTests(unittest.TestCase):
     def test_volumetric_cutout_canopy_is_accepted(self):
         from r3d.cards import CARD_COVERED_MIN
 
-        accepted, reports = self.fit_canopy(leaves_across=8, seed=SEEDS.start)
-        self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
-        self.assertTrue(accepted)
-
-    @needs_llvm
-    def test_canopy_resumes_when_the_baked_masks_miss_the_target(self):
-        from r3d.cards import CARD_COVERED_MIN, emit
-
-        with patch.object(emit, 'CARD_SLAB_DOUBLINGS', 0):
-            for seed in SEEDS:
-                with self.subTest(seed=seed):
-                    accepted, reports = self.fit_canopy(leaves_across=4, seed=seed)
-                    self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
-                    self.assertTrue(accepted)
+        for seed in SEEDS:
+            with self.subTest(seed=seed):
+                accepted, reports = self.fit_canopy(leaves_across=8, seed=seed)
+                self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
+                self.assertTrue(accepted)
 
     @needs_llvm
     def test_small_cutout_bed_is_accepted(self):
         from r3d.cards import CARD_COVERED_MIN, CARD_FLOOR_EPS2
-        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
 
-        clumps = 4
-        triangles_per_clump = 64
-        count = clumps * triangles_per_clump
-        side = np.sqrt(CARD_FLOOR_EPS2 * CARD_EPSILON ** 2 / count)
-        uv = np.tile(QUAD_CORNERS[QUAD_TRIANGLES[0]], (count, 1))
-        tris = np.arange(len(uv)).reshape(-1, 3)
+        points, tris = quads()
+        uv = points[:, :2] / SIDE + 0.5
+        # Even full projected area is only a quarter of the score floor.
+        side = np.sqrt(CARD_FLOOR_EPS2) * CARD_EPSILON / 2
         training = [[0, 0, SIDE, 0, 0, -1]]
+        settings, src = self.import_fixture(points * (side / SIDE), tris, uv)
         for seed in SEEDS:
             with self.subTest(seed=seed):
-                rng = np.random.default_rng(seed)
-                offsets = (QUAD_CORNERS - 0.5) * CARD_EPSILON
-                centres = np.repeat(offsets, triangles_per_clump, axis=0) + rng.normal(0, side, (count, 2))
-                xy = ((uv - 0.5) * side + np.repeat(centres, tris.shape[1], axis=0))
-                points = np.column_stack([xy, np.zeros(len(uv))])
-                settings, src = self.import_fixture(points, tris, uv)
                 settings.seed = seed
                 accepted, reports = self.fit_fixture(settings, src, training)
                 self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
@@ -421,7 +404,7 @@ class CardTests(unittest.TestCase):
             for crossed in (False, True):
                 with self.subTest(seed=seed, crossed=crossed):
                     p, t = quads(crossed)
-                    cards = choose_cards(p, t, seed=seed)
+                    cards = first_batch(p, t, seed=seed)
                     self.assertEqual(len(cards), 2 if crossed else 1)
                     normals = np.abs(np.array([c['n'] for c in cards]))
                     self.assertTrue(np.all(normals.max(axis=1) > 1 - NORMAL_TOLERANCE))
@@ -447,7 +430,7 @@ class CardTests(unittest.TestCase):
             triangle_area = (SIDE / SUBDIVISIONS) ** 2 / 2
             np.testing.assert_allclose(area, triangle_area / SAMPLES_PER_TRIANGLE)
             clear = SimpleNamespace(levels=[np.zeros_like(level)])
-            self.assertEqual(choose_cards(p, t, uv=uv, tri_uv=t, texture=clear, keep_alpha=0.5, seed=seed), [])
+            self.assertEqual(first_batch(p, t, uv=uv, tri_uv=t, texture=clear, keep_alpha=0.5, seed=seed), [])
 
     @needs_llvm
     def test_area_cost_can_stop_selection_after_target(self):
@@ -456,10 +439,10 @@ class CardTests(unittest.TestCase):
         p, t = quads(True)
         high_cost = 100
         for seed in SEEDS:
-            self.assertGreater(len(choose_cards(p, t, area_cost=0, seed=seed)), 0)
-            self.assertGreater(len(choose_cards(p, t, area_cost=high_cost, seed=seed)), 0)
+            self.assertGreater(len(first_batch(p, t, area_cost=0, seed=seed)), 0)
+            self.assertGreater(len(first_batch(p, t, area_cost=high_cost, seed=seed)), 0)
             with patch.object(choose, 'CARD_COVERED_MIN', 0):
-                self.assertEqual(choose_cards(p, t, area_cost=high_cost, seed=seed), [])
+                self.assertEqual(first_batch(p, t, area_cost=high_cost, seed=seed), [])
 
     @needs_llvm
     def test_probe_weights_unseen_quad_to_zero(self):
@@ -468,7 +451,7 @@ class CardTests(unittest.TestCase):
         t = np.concatenate([t, t + len(p) // 2])
         poses = [np.array([0, 0, SIDE, 0, 0, -1])]
         for seed in SEEDS:
-            cards = choose_cards(p, t, seed=seed, views=poses)
+            cards = first_batch(p, t, seed=seed, views=poses)
             self.assertEqual(len(cards), 1)
             self.assertLess(abs(cards[0]['c'][0]), SIDE)
 
@@ -500,7 +483,7 @@ class CardTests(unittest.TestCase):
         from r3d.cards import CARD_MAX_SIDE
         from r3d.cards.bake import bake_pixels
         p, t = quads()
-        card = choose_cards(p, t)[0]
+        card = first_batch(p, t)[0]
         card['lo'] = np.zeros(2)
         card['hi'] = np.array([CARD_MAX_SIDE * 4, CARD_MAX_SIDE * 2])
         pieces, _ = split_cards([card])
@@ -550,7 +533,7 @@ class CardTests(unittest.TestCase):
     def test_a_card_with_no_extent_bakes_to_nothing(self):
         p, t = quads()
         uv = p[:, :2] / SIDE + 0.5
-        card = dict(choose_cards(p, t)[0])
+        card = dict(first_batch(p, t)[0])
         card['hi'] = card['lo'].copy()
         with np.errstate(all='raise'):
             sub = with_triangles(SimpleNamespace(p=p, uv=uv, textures=[None]), t, t, np.zeros(len(t), int))
@@ -561,7 +544,7 @@ class CardTests(unittest.TestCase):
     def test_long_card_splits(self):
         from r3d.cards import CARD_MAX_SIDE
         p, t = quads()
-        card = choose_cards(p, t)[0]
+        card = first_batch(p, t)[0]
         card['lo'] = np.zeros(2)
         card['hi'] = np.array([CARD_MAX_SIDE * 2.5, CARD_MAX_SIDE / 2])
         pieces, splits = split_cards([card])
@@ -581,7 +564,7 @@ class CardTests(unittest.TestCase):
             texture = Texture(image)
             sub = with_triangles(SimpleNamespace(p=p, uv=uv, textures=[texture]), t, t, np.zeros(len(t), int))
             query = RayQuery(p, t, hit_filter=AlphaTest(sub, 0.5))
-            baked = bake_card(choose_cards(p, t)[0], query)
+            baked = bake_card(first_batch(p, t)[0], query)
         self.assertIsNotNone(baked)
         card, mask, albedo, coverage = baked
         np.testing.assert_allclose(corner_colours(mask, albedo, coverage),
@@ -605,7 +588,7 @@ class CardTests(unittest.TestCase):
                     image.putpixel((x, y), (255, 255, 255, 255))
             image.save(path)
             tex = Texture(path)
-            card = choose_cards(p, t)[0]
+            card = first_batch(p, t)[0]
             sub = with_triangles(SimpleNamespace(p=p, uv=uv, textures=[tex]), t, t, np.zeros(len(t), int))
             query = RayQuery(p, t, hit_filter=AlphaTest(sub, 0.5))
             baked = bake_card(card, query)

@@ -230,19 +230,16 @@ material becomes a double-sided shape with vertex colours,
 | Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, so leaves cut tight around each triangle count. This asks whether the material is a cut-out; `alpha_mask` still drops single triangles by their mean alpha. Materials carved by an `objects.meshes` rule are not candidates; a `thin` rule does not exclude its material, and one the card baker rejects or `never` names is left to [thin](#thin). |
 | Accepted | Cards cover at least `CARD_COVERED_MIN` of the opaque surface's samples within their slabs, rectangles and kept texels, each weighted by area and by the probe weight the plane choice used. Samples no probe sees do not count. |
 | Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
-| Overrides | `never` excludes a material; `always` bypasses the thresholds. Forcing a carved material, unknown names, or overlapping overrides is an error. |
+| Overrides | `never` excludes a material. `always` runs the same fitting steps and bypasses the thresholds. A replacement still requires a baked shape. Forcing a carved material, unknown names, or overlapping overrides is an error. |
 
-The greedy plane score follows Décoret et al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>.
-Selection can take a non-positive score until the slabs and rectangles cover
-`CARD_COVERED_MIN` of the probe-weighted opaque area.
-
-When the baked masks fall short, the fitter raises the selection target by
-the shortfall and bakes more planes from the same fit. Once selection runs
-out, it doubles the slab half-depth and search radius up to
-`CARD_SLAB_DOUBLINGS` times.
-
-The report gives the slab half-depth of the first passing fit or the
-rejected fit with the most coverage.
+1. Selection may take non-positive scores to reach `CARD_COVERED_MIN`.
+   If the baked masks fall short, raise the selection target by the
+   shortfall and resume baking planes from the same fit.
+2. If selection runs out below the gate, double the slab half-depth and
+   search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
+3. Report the first passing half-depth in the `epsilon` column. If none
+   passes, report the half-depth with the most coverage, keeping the earlier
+   fit on a tie.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -267,7 +264,7 @@ Seen weights average one; unseen samples weigh zero. Rays use
 | Sampling | Rule |
 |---|---|
 | Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
-| Slab hits | Only hits within ±`epsilon` of the plane set texels. |
+| Slab hits | Only hits within the fit's final slab half-depth (`epsilon`) on either side of the plane set texels. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
 | Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |

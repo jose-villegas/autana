@@ -81,6 +81,18 @@ class CardsReportTests(unittest.TestCase):
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
                     f"rest budget {total['budget']}, emitted by the unlit import {total['scene_total']}") in text
 
+    def test_table_preserves_trailing_zeroes_in_epsilon(self):
+        from r3d.cards import CARD_SLAB_DOUBLINGS
+
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / 'cards.csv'
+            row = dict(see_through=.5, covered=.5, covered_area=.5, accepted=False)
+            rows = [dict(row, material=f'depth {step}', epsilon=CARD_EPSILON * 2 ** step)
+                    for step in range(1, CARD_SLAB_DOUBLINGS)]
+            cards_report.write(data, [*rows, {}])
+            for row, line in zip(rows, cards_report.table(data).splitlines()[2:2 + len(rows)], strict=True):
+                self.assertEqual(line.split('|')[5].strip(), str(int(row['epsilon'])))
+
     @needs_llvm
     def test_cards_report_rejected_candidate(self):
         with tempfile.TemporaryDirectory() as directory:

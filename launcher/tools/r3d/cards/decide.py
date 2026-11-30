@@ -42,6 +42,11 @@ def candidates(src, settings):
     return out
 
 
+def coverage_passes(covered):
+    """Whether the baked masks cover the required share of the seen opaque area."""
+    return covered >= CARD_COVERED_MIN
+
+
 def carded(src, settings, make):
     """[(material, shape, report)] for the materials cards replace, and every candidate's report keyed by its
     name; `make(material)` builds a candidate's (shape, report) (cards.emit.make_shape)."""
@@ -50,7 +55,7 @@ def carded(src, settings, make):
         shape, report = make(material)
         forced = share is None
         report = dict(report, see_through=share, forced=forced,
-                      accepted=shape is not None and (forced or report['covered'] >= CARD_COVERED_MIN))
+                      accepted=shape is not None and (forced or coverage_passes(report['covered'])))
         reports[src.names[material]] = report
         if report['accepted']:
             accepted.append((material, shape, report))

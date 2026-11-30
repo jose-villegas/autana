@@ -1,6 +1,6 @@
 """Billboard-cloud import settings and limits."""
 
-# Slab half-depth in source units.
+# Starting slab half-depth in source units.
 CARD_EPSILON = 5.0
 # Maximum slab doublings for materials whose baked masks miss the coverage target.
 CARD_SLAB_DOUBLINGS = 3
@@ -14,7 +14,7 @@ SAMPLES_PER_TRIANGLE = 6
 CANDIDATE_PATCHES = 400
 # Minimum samples per candidate patch.
 CANDIDATE_MIN_SAMPLES = 20
-# Neighbourhood radius in source units at CARD_EPSILON.
+# Neighbourhood radius in source units at the starting slab half-depth; it doubles with it.
 CARD_RADIUS = 90.0
 # Maximum planes selected per material.
 CARD_LIMIT = 256
@@ -26,9 +26,9 @@ CARD_FLOOR_EPS2 = 16.0
 CARD_SEE_THROUGH_MIN = 1 / 3
 # Probe weight's distance floor, in probe spacings: a sample nearer a probe weighs as one this far away.
 PROBE_WEIGHT_FLOOR = 0.5
-# Minimum probe-weighted opaque area for plane selection and baked-mask acceptance.
+# Minimum share of probe-weighted opaque area for plane selection and baked-mask acceptance.
 CARD_COVERED_MIN = 2 / 3
-# Texels along the median parent card's long side.
+# Texels along the median parent card's long side in the first batch, setting the fit's texel size.
 CARD_MASK_TEXELS = 32
 # Stored MASK1 levels, including level zero.
 CARD_MIP_LEVELS = 3

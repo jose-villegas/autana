@@ -12,7 +12,7 @@ from r3d.obj import Texture
 from r3d.poses import camera_rays
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
-from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
+from r3d.cards import (CARD_COVERED_MIN, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
                        PROBE_WEIGHT_FLOOR)
 from r3d.cards.pages import pack_pages
 from r3d.texture.texture_asset import mask_texture, pack_ltex
@@ -39,18 +39,19 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
     weights = probe_weights(sampled[0], views.training, query, views.face_lens,
                             near_floor=PROBE_WEIGHT_FLOOR * views.record['spacing'])
     card_query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, keep_alpha))
-    # Share the candidate draw so the ladder compares slab depths on the same planes.
+    # Reuse the candidate draw across doubling steps so they compare the same planes.
     state = rng.bit_generator.state
     best = None
     for rung in range(CARD_SLAB_DOUBLINGS + 1):
-        epsilon = settings.epsilon * (2 ** rung)
+        scale = 2 ** rung
+        epsilon = settings.epsilon * scale
         rng.bit_generator.state = state
         batches = card_batches(sampled, rng, weights=weights, epsilon=epsilon,
-                               radius=CARD_RADIUS * epsilon / CARD_EPSILON, area_cost=settings.area_cost)
+                               radius=CARD_RADIUS * scale, area_cost=settings.area_cost)
         shape, report = bake_shape(src, material, ids, sampled, weights, batches, card_query, epsilon)
         if best is None or report['covered'] > best[1]['covered']:
             best = shape, report
-        if report['covered'] >= CARD_COVERED_MIN:
+        if decide.coverage_passes(report['covered']):
             break
     shape, report = best
     if shape is not None:
@@ -59,28 +60,10 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
     return shape, report
 
 
-def bake_batch(cards, query, points, represented):
-    """Bake one batch and add its mask coverage to the material's represented samples."""
-    for card in cards:
-        baked = bake_card(card, query)
-        if baked is None:
-            continue
-        card, mask, _, _ = baked
-        relative = points - card['c']
-        depth = relative @ card['n']
-        projected = np.column_stack([relative @ card['a'], relative @ card['b']])
-        inside = ((depth >= card['depth'][0]) &
-                  (depth <= card['depth'][1]) &
-                  (projected >= card['lo']).all(axis=1) & (projected <= card['hi']).all(axis=1))
-        texels = ((projected[inside] - card['lo']) / (card['hi'] - card['lo']) *
-                  np.array(mask.shape[::-1])).astype(int)
-        texels = np.minimum(texels, np.array(mask.shape[::-1]) - 1)
-        represented[inside] |= mask[texels[:, 1], texels[:, 0]]
-        yield baked
-
-
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon):
+    """Bake batch by batch until the masks pass the coverage gate or selection is exhausted."""
     name = src.names[material]
+    kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
     points, _, area = sampled
     weighted_area = area * weights
     represented = np.zeros(len(points), bool)
@@ -96,17 +79,30 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon):
         splits += new_splits
         if cards:
             texel_size = cards[0]['texel_size']
-        for card, mask, albedo, coverage in bake_batch(cards, query, points, represented):
+        for card in cards:
+            baked = bake_card(card, query)
+            if baked is None:
+                continue
+            card, mask, albedo, coverage = baked
+            relative = points - card['c']
+            depth = relative @ card['n']
+            projected = np.column_stack([relative @ card['a'], relative @ card['b']])
+            inside = ((depth >= card['depth'][0]) &
+                      (depth <= card['depth'][1]) &
+                      (projected >= card['lo']).all(axis=1) & (projected <= card['hi']).all(axis=1))
+            mask_size = np.array(mask.shape[::-1])
+            texels = ((projected[inside] - card['lo']) / (card['hi'] - card['lo']) * mask_size).astype(int)
+            texels = np.minimum(texels, mask_size - 1)
+            represented[inside] |= mask[texels[:, 1], texels[:, 0]]
             xy = card['lo'] + QUAD_CORNERS * (card['hi'] - card['lo'])
             positions.append(card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b'])
             rgb = corner_colours(mask, albedo, coverage)
-            kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
             colours.append(rgb * (np.asarray(kd) if src.textures[material] is not None else
                                   albedo_from_uv(None, kd, rgb, None)))
             masks.append(mask)
             planes.append(card)
         covered = share(weighted_area, represented)
-        if covered >= CARD_COVERED_MIN:
+        if decide.coverage_passes(covered):
             break
         target += CARD_COVERED_MIN - covered
         try:
