@@ -299,7 +299,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), "
                 f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
-    masked_objects = np.empty(0, dtype=int)
+    masked_objects = card_only_owners = np.empty(0, dtype=int)
     with recorder.step("alpha mask", len(tri_v)) as step:
         keep = np.ones(len(tri_v), dtype=bool)
         if settings.alpha_keep is not None:
@@ -323,6 +323,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             if selected_cards.any():
                 only = keep & selected_cards
                 light_only = tri_v[only], tri_t[only], tri_m[only]
+                card_only_owners = np.setdiff1d(src.tri_o[only], src.tri_o[keep & ~selected_cards])
         if settings.alpha_keep is not None or selected_cards.any():
             keep &= ~selected_cards
             tri_v, tri_t, tri_m = tri_v[keep], tri_t[keep], tri_m[keep]
@@ -400,7 +401,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     boxes = []
     mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes)
-    required_owners = np.setdiff1d(source_owners, masked_objects, assume_unique=True).astype(int)
+    required_owners = np.setdiff1d(source_owners, np.union1d(masked_objects, card_only_owners),
+                                    assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
@@ -494,7 +496,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             raise SettingsError(f"source objects emitted zero triangles: {', '.join(missing_output)}")
         for _, shape, _ in accepted_cards:
             owner = int(shape['owner'])
-            counts[owner] += len(shape['tris'])
+            counts[owner] = counts.get(owner, 0) + len(shape['tris'])
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])

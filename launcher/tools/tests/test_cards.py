@@ -106,7 +106,9 @@ class CardTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         points = np.column_stack([(QUAD_CORNERS - 0.5) * SIDE, np.zeros(len(QUAD_CORNERS))])
         settings = card_settings(leaf_import(pathlib.Path(directory.name), points, QUAD_TRIANGLES))
-        material = mesh_import.load_source(settings).names.index('leaf')
+        source = mesh_import.load_source(settings)
+        material = source.names.index('leaf')
+        owner = str(source.object_names.index('leaf_object'))
         normals = np.tile([0., 0., 1.], (len(points), 1))
         albedo = np.ones_like(points)
         scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., -1.))], tonemap_white=1.,
@@ -118,7 +120,7 @@ class CardTests(unittest.TestCase):
             with self.subTest(double_sided=double_sided):
                 settings.double_sided = ('leaf',) if double_sided else ()
                 shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
-                             owner='leaf_object', labels=np.full(len(QUAD_TRIANGLES), material))
+                             owner=owner, labels=np.full(len(QUAD_TRIANGLES), material))
                 accepted = [(material, shape, dict(triangles=len(QUAD_TRIANGLES)))]
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
                     geometry = mesh_import.bake_geometry(job, scene)
@@ -288,11 +290,12 @@ class CardTests(unittest.TestCase):
         settings.meshes = [dict(match=dict(material='leaf'))]
         self.assertEqual(candidates(src, settings), [])
 
-    def test_sponza_leaves_are_thinned_but_carved_by_no_rule(self):
+    def test_sponza_leaves_have_a_thin_fallback_and_a_free_carve_seam(self):
         from r3d.import_settings import load_import_settings
         settings = load_import_settings(pathlib.Path(__file__).resolve().parents[2] / 'demo/sponza/sponza.import.toml')
         self.assertEqual((settings.thin.material, settings.thin.keep), ('leaf', .35))
-        self.assertFalse([rule for rule in settings.meshes if rule['match'].get('material') == 'leaf'])
+        leaves = [rule for rule in settings.meshes if rule['match'].get('material') == 'leaf']
+        self.assertEqual([rule['seam'] for rule in leaves], ['free'])
 
     @needs_llvm
     def test_camera_hidden_is_exactly_accepted_materials(self):

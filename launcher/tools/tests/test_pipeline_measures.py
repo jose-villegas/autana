@@ -186,14 +186,15 @@ class PipelineMeasuresTests(unittest.TestCase):
                       morph=False)
         job = NS(settings=settings, renderer=NS(visibility=object(), face_samples=None, variant=NS(triangles=None, ceiling=None)), bake=None)
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
+        alpha_keep = np.array([True, True, True, False])
         with patch.object(mesh_import, "load_source", return_value=source), \
-                patch.object(mesh_import, "drop_masked", return_value=(source.tri_v[:3], source.tri_t[:3], source.tri_m[:3], np.array([True, True, True, False]))), \
+                patch.object(mesh_import, "triangle_mask", return_value=(alpha_keep, alpha_keep)), \
                 patch.object(mesh_import, "RayQuery"), \
                 patch.object(mesh_import, "visible_triangles", return_value=np.array([True, True, False])), \
                 patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):
             geometry = mesh_import.bake_geometry(job, None, recorder=recorder)
         mesh = NS(tris=geometry.tris, lod=None, groups=None)
-        with tempfile.TemporaryDirectory() as directory, patch.object(lit_mesh, "bake_lit_mesh", return_value=mesh), \
+        with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, "bake_lit_mesh", return_value=mesh), \
                 patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "fixture", geometry, recorder=recorder)
         self.assertEqual([row["step"] for row in recorder.rows],
@@ -206,7 +207,7 @@ class PipelineMeasuresTests(unittest.TestCase):
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
         job.renderer.face_samples = (1, 1, 1, 1)
         with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, "flat_colours", return_value=[]), \
-                patch.object(lit_mesh, "bake_lit_mesh", return_value=mesh), patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
+                patch.object(mesh_import, "bake_lit_mesh", return_value=mesh), patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "flat", geometry, recorder=recorder)
         self.assertEqual([row['step'] for row in recorder.rows], ['face colours', 'meshlets', 'write'])
 

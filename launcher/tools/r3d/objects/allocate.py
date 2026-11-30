@@ -6,6 +6,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache, cached_property
+from multiprocessing import get_all_start_methods, get_context
 from time import perf_counter
 from typing import Callable
 
@@ -207,7 +208,9 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
         @cache
         def pool():
             load_library()
-            return stack.enter_context(ProcessPoolExecutor(initializer=_init_worker, initargs=(pieces,)))
+            method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
+            return stack.enter_context(ProcessPoolExecutor(mp_context=get_context(method),
+                                                           initializer=_init_worker, initargs=(pieces,)))
 
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]

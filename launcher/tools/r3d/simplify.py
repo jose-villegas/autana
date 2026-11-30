@@ -354,6 +354,9 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
 
 def _carved_shapes(pos, tris, labels, tri_o, selected, locks, single, parts):
     """Recover the prototypes that can leave the rest without splitting a welded seam."""
+    if len(tri_o) == 0:
+        return
+
     from .objects.instances import source_objects
     from .objects.carve import rule_groups
 

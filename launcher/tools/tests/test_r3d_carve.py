@@ -105,7 +105,6 @@ class CarveWithinTest(unittest.TestCase):
 @unittest.skipIf(np is None, "needs the r3d environment")
 class DetailReportTest(unittest.TestCase):
     def test_each_shape_s_surface_move_is_reported_in_pixels_at_its_nearest_view(self):
-        from device.board import PANEL_HEIGHT, PANEL_WIDTH
         from r3d import mesh_import
         from r3d.objects import objects_report
 
@@ -116,8 +115,14 @@ class DetailReportTest(unittest.TestCase):
         row = dict(objects=["a", "b"], surface_error=surface_error, budget=40,
                    output_triangles=48, stored_triangles=48, stand_in="original")
         report = dict(meshes=[row], scene_total=100, stored_total=70)
+        cli = pathlib.Path(__file__).resolve().parents[3] / "scripts" / "device"
+        tool_paths = [path for path in sys.path if pathlib.Path(path).resolve() != cli]
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(
-                mesh_import, "bake_geometry", return_value=SimpleNamespace(mesh_report=report)):
+                mesh_import, "bake_geometry", return_value=SimpleNamespace(mesh_report=report)), \
+                mock.patch.object(sys, "path", tool_paths), mock.patch.dict(sys.modules):
+            sys.modules.pop("device", None)
+            from device.board import PANEL_HEIGHT, PANEL_WIDTH
+
             out = pathlib.Path(directory)
             objects_report.write_authoring(scene, job, out)
             detail_row, = json.loads((out / "detail.json").read_text(encoding="utf-8"))
