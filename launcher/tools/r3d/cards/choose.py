@@ -107,17 +107,18 @@ def plane_axes(normal):
 
 def score_of(points, normals, area, centre, normal, ids, epsilon, area_cost):
     distance = (points[ids] - centre) @ normal
-    projected = area[ids] * np.abs(normals[ids] @ normal)
+    sample_area = area[ids]
+    projected = sample_area * np.abs(normals[ids] @ normal)
     valid = np.abs(distance) < epsilon
     miss = (distance >= epsilon) & (distance < 2 * epsilon)
     if not valid.any():
-        return -np.inf, ids[valid]
+        return -np.inf, False
     a, b = plane_axes(normal)
     p = points[ids[valid]]
     card_area = np.ptp(p @ a) * np.ptp(p @ b)
     score = (projected[valid].sum() - W_PENALTY * projected[miss].sum() -
              area_cost * card_area - CARD_FLOOR_EPS2 * epsilon ** 2)
-    return score, ids[valid]
+    return score, bool(sample_area[valid].any())
 
 
 def card_from(centre, normal, points, epsilon):
@@ -153,7 +154,7 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
     chosen = []
     for _ in range(CARD_LIMIT):
         best_score = -np.inf
-        best, selected = None, None
+        best = None
         remaining = {c: ids[~covered[ids]] for c, ids in near.items()}
         for ci, (centre, normal) in base.items():
             c = tuple(centre)
@@ -162,9 +163,9 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
                 continue
             if ci not in scores or len(ids) != len(near[c]):
                 scores[ci] = score_of(points, normals, weighted_area, centre, normal, ids, epsilon, area_cost)
-            score, valid = scores[ci]
-            if score > best_score and weighted_area[valid].any():
-                best, best_score, selected = ci, score, valid
+            score, has_weight = scores[ci]
+            if score > best_score and has_weight:
+                best, best_score = ci, score
         if best is None:
             break
         if covered_area >= target_area and best_score <= 0:
@@ -174,6 +175,8 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         # Resuming always takes the best plane, even if the raised target is already met.
         c0, n0 = base.pop(best)
         near = remaining
+        ids = near[tuple(c0)]
+        selected = ids[np.abs((points[ids] - c0) @ n0) < epsilon]
         p = points[selected]
         weight = area[selected] / area[selected].sum()
         centre = (p * weight[:, None]).sum(axis=0)

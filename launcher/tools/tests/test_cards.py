@@ -168,8 +168,8 @@ class CardTests(unittest.TestCase):
         score_of = choose.score_of
 
         def positive_scores(*args):
-            score, valid = score_of(*args)
-            return (score if score > 0 else -np.inf), valid
+            score, has_weight = score_of(*args)
+            return (score if score > 0 else -np.inf), has_weight
 
         for seed in SEEDS:
             with self.subTest(seed=seed):
