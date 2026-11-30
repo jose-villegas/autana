@@ -2,7 +2,7 @@
 #include "clock/console/console_time_reply.h"
 #include "console/console_verbs.h"
 
-#define TIME_EPOCH_DIGITS (sizeof "4102444799" - 1)
+#define TIME_EPOCH_DIGITS sizeof "4102444799"
 #define TIME_ARGS_MAX     (sizeof CONSOLE_TIME_SET_WORD + TIME_EPOCH_DIGITS + 1 + CLOCK_TZ_MAX)
 /* Leave room to report usage for a timezone one character over the limit. */
 #define TIME_LINE_MAX     (sizeof CONSOLE_TIME_VERB + 1 + TIME_ARGS_MAX + 1)
@@ -12,12 +12,17 @@ console_verb_time(const char* args, console_reply_fn reply) {
     int64_t utc_s;
     char tz[CLOCK_TZ_MAX + 1];
     const console_time_action_t action = console_time_parse(args, &utc_s, tz);
+    clock_set_result_t result = CLOCK_SET_OK;
     if (action == CONSOLE_TIME_INVALID) {
-        reply(CONSOLE_TIME_ERROR "usage");
-        return;
+        result = CLOCK_SET_USAGE;
+    } else if (action == CONSOLE_TIME_OUT_OF_RANGE) {
+        result = CLOCK_SET_RANGE;
+    } else if (action == CONSOLE_TIME_SET) {
+        result = clock_set(utc_s, tz);
     }
-    if (action == CONSOLE_TIME_SET && !clock_set(utc_s, tz)) {
-        reply(CONSOLE_TIME_ERROR "sync");
+    const char* error = console_time_error(result);
+    if (error) {
+        reply(error);
         return;
     }
 

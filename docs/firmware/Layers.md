@@ -14,28 +14,33 @@ own row.
 - Folders that touch hardware are marked.
 
 ```mermaid
-flowchart TB
+%%{init: {"flowchart": {"nodeSpacing": 20, "rankSpacing": 25}}}%%
+flowchart LR
     classDef hw fill:#8a3d3d,color:#fff
 
     subgraph System["system"]
+        direction TB
         subgraph R1["apps"]
-            Apps["apps/ and shell/apps/<br/><i>one folder per app; system apps stay in the core</i>"]
+            Apps["apps/ and shell/apps/<br/><i>one folder per app<br/>system apps stay in the core</i>"]
         end
         subgraph R2["the runtime"]
-            Shell["shell/<br/><i>frame loop, app switching, system screens in shell/ui/</i>"]
+            Shell["shell/<br/><i>frame loop, app switching<br/>system screens in shell/ui/</i>"]
         end
         subgraph R3["boot and self test"]
             Boot["boot/<br/><i>the startup animation</i>"]
-            Selftest["selftest/<br/><i>power-on self test, the on-board suite runner</i>"]:::hw
+            Selftest["selftest/<br/><i>power-on self test<br/>on-board suite runner</i>"]:::hw
         end
         subgraph LabRow["the lab shell"]
-            Lab["lab/<br/><i>scene picker, HUD, orbit camera, suite fixtures for lab apps</i>"]
+            Lab["lab/<br/><i>scene picker, HUD, orbit camera<br/>suite fixtures for lab apps</i>"]
         end
         subgraph R4["the app contract"]
             App["app/<br/><i>callbacks, the app list, the app arena</i>"]
         end
+        R1 --> R2 --> R3 --> LabRow --> R4
+        Shell -.->|"calls through app/app.h"| Apps
     end
     subgraph Engine["engine"]
+        direction TB
         subgraph R5["UI and scenes"]
             Ui["ui/<br/><i>the UI toolkit, microui behind its face</i>"]
             Scene["scene/<br/><i>entities, components, the active camera</i>"]
@@ -44,7 +49,7 @@ flowchart TB
             Haptics["haptics/<br/><i>named speaker pulses</i>"]
         end
         subgraph R6["rendering"]
-            Render["render/<br/><i>3D transform, clip, projection, rasterizer</i>"]
+            Render["render/<br/><i>3D transform, clip, projection<br/>rasterizer</i>"]
         end
         subgraph R7["drawing, animation and sound"]
             Draw["draw/<br/><i>shapes, text, images, palettes into a target</i>"]
@@ -54,14 +59,17 @@ flowchart TB
         subgraph R8["content"]
             Asset["asset/<br/><i>content packs, read in place</i>"]:::hw
         end
+        R5 --> HapticRow --> R6 --> R7 --> R8
     end
     subgraph Platform["platform"]
+        direction TB
         subgraph R9["input and audio"]
             Input["input/<br/><i>touch/, motion/, buttons/, mapping/</i>"]:::hw
             Audio["audio/<br/><i>codec, PCM output, microphone capture</i>"]:::hw
         end
-        subgraph PowerRow["power"]
+        subgraph PowerRow["power and wall time"]
             Power["power/<br/><i>PMU keys, battery snapshots</i>"]:::hw
+            Clock["clock/<br/><i>RTC wall time</i>"]:::hw
         end
         subgraph R10["display"]
             Display["display/<br/><i>viewport, orientation, panel clock</i>"]:::hw
@@ -76,10 +84,10 @@ flowchart TB
             Profile["profile/<br/><i>frame cost, frame watch</i>"]:::hw
         end
         subgraph ConsoleRow["the serial console"]
-            Console["console/<br/><i>transport, verb registry, frame slots; dev builds</i>"]:::hw
+            Console["console/<br/><i>transport, verb registry, frame slots<br/>dev builds</i>"]:::hw
         end
         subgraph R14["the platform core"]
-            Core["core/<br/><i>two-core jobs, memory placement, time, tunables</i>"]:::hw
+            Core["core/<br/><i>two-core jobs, memory placement<br/>time, tunables</i>"]:::hw
         end
         subgraph R15["board"]
             Board["board/<br/><i>pins, peripherals, panel link</i>"]:::hw
@@ -87,19 +95,18 @@ flowchart TB
         subgraph R16["the build switch"]
             Build["build/<br/><i>which build variant this is</i>"]
         end
+        R9 --> PowerRow --> R10 --> R11 --> R12 --> R13 --> ConsoleRow --> R14 --> R15 --> R16
     end
     subgraph R17["packages"]
-        Packages["launcher/packages/<br/><i>first-party libraries, the graph below</i>"]
+        Packages["launcher/packages/<br/><i>first-party libraries<br/>see the graph below</i>"]
     end
 
-    R1 --> R2 --> R3 --> LabRow --> R4 --> R5 --> HapticRow --> R6 --> R7 --> R8 --> R9 --> PowerRow --> R10 --> R11 --> R12 --> R13 --> ConsoleRow --> R14 --> R15 --> R16 --> R17
-    Shell -.->|"calls through app/app.h"| Apps
+    System --> Engine --> Platform --> R17
 ```
 
 - Power: [the PMU owner](../../launcher/main/power/README.md); `power/` sits below
   `input/` and `audio/`.
-- `clock/` shares the `power/` row. The [wall clock](../../launcher/main/clock/README.md)
-  supplies local time from the board RTC.
+- The [wall clock](../../launcher/main/clock/README.md) supplies local time from the board RTC.
 - Console: [the serial console](../../launcher/main/console/README.md) sits just
   above `core/`; a module's verbs live in a `console/` folder beside it.
 - Audio: [audio docs](../audio/README.md). The engine sound layer owns [the mixer,

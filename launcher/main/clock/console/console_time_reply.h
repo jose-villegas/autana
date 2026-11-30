@@ -4,8 +4,10 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "clock/clock_decode.h"
+#include "clock/clock_sync.h"
 #include "console/console_number.h"
 #include "console/console_words.h"
 
@@ -13,12 +15,17 @@
 #define CONSOLE_TIME_VERB      "TIME"
 #define CONSOLE_TIME_SET_WORD  "SET"
 #define CONSOLE_TIME_ERROR     CONSOLE_TIME_VERB " error "
+#define CONSOLE_TIME_USAGE     "usage"
+#define CONSOLE_TIME_RANGE     "range"
+#define CONSOLE_TIME_RTC       "rtc"
+#define CONSOLE_TIME_TZ        "tz"
 #define CONSOLE_TIME_UNSET     "unset"
 
 typedef enum {
     CONSOLE_TIME_READ,
     CONSOLE_TIME_SET,
     CONSOLE_TIME_INVALID,
+    CONSOLE_TIME_OUT_OF_RANGE,
 } console_time_action_t;
 
 static inline console_time_action_t
@@ -28,11 +35,18 @@ console_time_parse(const char* args, int64_t* utc_s, char tz[CLOCK_TZ_MAX + 1]) 
     if (!*args) {
         return CONSOLE_TIME_READ;
     }
-    uint32_t epoch;
-    if (!console_word_match(args, CONSOLE_TIME_SET_WORD, &args) || !console_u32(&args, CLOCK_UTC_LAST, false, &epoch)
-        || epoch < CLOCK_UTC_FIRST) {
+    const size_t verb_n = sizeof CONSOLE_TIME_SET_WORD - 1;
+    if (strncasecmp(args, CONSOLE_TIME_SET_WORD, verb_n) != 0 || !console_token_done(&args, args + verb_n, true)) {
         return CONSOLE_TIME_INVALID;
     }
+
+    const char* end = args + strspn(args, "0123456789");
+    if (end == args || !isspace((unsigned char)*end)) {
+        return CONSOLE_TIME_INVALID;
+    }
+    uint32_t epoch;
+    const bool parsed = console_u32(&args, UINT32_MAX, false, &epoch);
+    args = console_token_skip(end);
     const size_t len = strcspn(args, " \t\r\n\v\f");
     if (len > CLOCK_TZ_MAX || *console_token_skip(args + len)) {
         return CONSOLE_TIME_INVALID;
@@ -42,8 +56,23 @@ console_time_parse(const char* args, int64_t* utc_s, char tz[CLOCK_TZ_MAX + 1]) 
     if (!clock_tz_valid(tz)) {
         return CONSOLE_TIME_INVALID;
     }
+    if (!parsed || epoch < CLOCK_UTC_FIRST || epoch > CLOCK_UTC_LAST) {
+        return CONSOLE_TIME_OUT_OF_RANGE;
+    }
     *utc_s = (int64_t)epoch;
     return CONSOLE_TIME_SET;
+}
+
+static inline const char*
+console_time_error(clock_set_result_t result) {
+    switch (result) {
+        case CLOCK_SET_USAGE: return CONSOLE_TIME_ERROR CONSOLE_TIME_USAGE;
+        case CLOCK_SET_RANGE: return CONSOLE_TIME_ERROR CONSOLE_TIME_RANGE;
+        case CLOCK_SET_RTC: return CONSOLE_TIME_ERROR CONSOLE_TIME_RTC;
+        case CLOCK_SET_TZ: return CONSOLE_TIME_ERROR CONSOLE_TIME_TZ;
+        case CLOCK_SET_OK: return NULL;
+    }
+    return NULL;
 }
 
 /* Unavailable RTC fields are rtc=unset, drift_ms=0 and synced_s=0. An unset system clock also reports zero drift and sync age. */

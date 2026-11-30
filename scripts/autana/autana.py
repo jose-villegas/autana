@@ -499,26 +499,28 @@ def buildid(args):
 
 
 def board_time(args):
-    import rtc_time
-
     usage = "usage: autana time [--read] [--json]"
-    reject_unknown("time", args, ("--read", "--json"))
-    if len(args) != len(set(args)):
-        sys.exit(usage)
+    read_only = "--read" in args
+    flags = list(args)
+    if read_only:
+        flags.remove("--read")
+    json_output = read_json_flag(flags, usage)
     if refused_as_busy():
         return EXIT_BUSY
-    result = read_device("time", *(["--read"] if "--read" in args else []))
+    result = read_device("time", "--reply-json", *(["--read"] if read_only else []))
     if result.stderr.strip():
         print(result.stderr.strip(), file=sys.stderr)
     if result.returncode:
         return result.returncode
-    reply = result.stdout.strip()
     try:
-        fields = rtc_time.parse_time_reply(reply)
-    except ValueError as error:
-        print(error, file=sys.stderr)
+        response = json.loads(result.stdout)
+        reply, fields = response["reply"], response["fields"]
+        if not isinstance(reply, str) or not isinstance(fields, dict):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        print("invalid TIME reply", file=sys.stderr)
         return 1
-    print(json.dumps(fields) if "--json" in args else reply)
+    print(json.dumps(fields) if json_output else reply)
     return 0
 
 

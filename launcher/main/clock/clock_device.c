@@ -7,8 +7,12 @@
 #include <sys/time.h>
 
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
-#include "clock/clock_rtc.h"
+#include "clock/clock_chip.h"
+#include "clock/clock_decode.h"
+#include "clock/clock_sync.h"
 #include "core/timing.h"
 #include "math/scalar/units.h"
 #include "services/settings.h"
@@ -22,18 +26,22 @@ static const char* TAG = "clock";
 static const char clock_space[] = "clock";
 static const char tz_key[] = "tz";
 static char timezone_value[CLOCK_TZ_MAX + 1] = CLOCK_TZ_DEFAULT;
+static StaticSemaphore_t timezone_mutex_storage;
+static SemaphoreHandle_t timezone_mutex;
 static atomic_bool clock_synced;
 static int64_t synced_us;
 static i2c_master_dev_handle_t rtc;
 
 static bool
-apply_timezone(const char* tz) {
-    if (setenv("TZ", tz, 1) != 0) {
-        return false;
+apply_timezone(const char* tz, const char* libc_tz) {
+    xSemaphoreTake(timezone_mutex, portMAX_DELAY);
+    const bool applied = setenv("TZ", libc_tz, 1) == 0;
+    if (applied) {
+        tzset();
+        strcpy(timezone_value, tz);
     }
-    tzset();
-    strcpy(timezone_value, tz);
-    return true;
+    xSemaphoreGive(timezone_mutex);
+    return applied;
 }
 
 static bool
@@ -54,9 +62,12 @@ mark_synced(int64_t sync_us) {
 
 void
 clock_start(void) {
+    timezone_mutex = xSemaphoreCreateMutexStatic(&timezone_mutex_storage);
     char saved[CLOCK_TZ_MAX + 1];
-    const bool has_tz = settings_read_str(clock_space, tz_key, saved, sizeof saved) && clock_tz_valid(saved);
-    if (!apply_timezone(has_tz ? saved : CLOCK_TZ_DEFAULT)) {
+    char libc_tz[CLOCK_TZ_MAX + 1];
+    const bool has_tz =
+        settings_read_str(clock_space, tz_key, saved, sizeof saved) && clock_tz_for_libc(saved, libc_tz);
+    if (!apply_timezone(has_tz ? saved : CLOCK_TZ_DEFAULT, has_tz ? libc_tz : CLOCK_TZ_DEFAULT)) {
         ESP_LOGW(TAG, "Could not apply timezone");
     }
 
@@ -79,17 +90,21 @@ clock_snapshot(int64_t* out_utc_s, struct tm* out_local) {
         return false;
     }
     const time_t now = time(NULL);
-    if (!localtime_r(&now, out_local)) {
+    xSemaphoreTake(timezone_mutex, portMAX_DELAY);
+    const bool converted = localtime_r(&now, out_local) != NULL;
+    xSemaphoreGive(timezone_mutex);
+    if (!converted) {
         return false;
     }
-    *out_utc_s = (int64_t)now;
+    if (out_utc_s) {
+        *out_utc_s = (int64_t)now;
+    }
     return true;
 }
 
 bool
 clock_now_local(struct tm* out) {
-    int64_t utc_s;
-    return clock_snapshot(&utc_s, out);
+    return clock_snapshot(NULL, out);
 }
 
 const char*
@@ -97,15 +112,34 @@ clock_timezone(void) {
     return timezone_value;
 }
 
-bool
+clock_set_result_t
 clock_set(int64_t utc_s, const char* posix_tz) {
+    char libc_tz[CLOCK_TZ_MAX + 1];
+    if (!clock_tz_for_libc(posix_tz, libc_tz)) {
+        return CLOCK_SET_USAGE;
+    }
+    if (utc_s < CLOCK_UTC_FIRST || utc_s > CLOCK_UTC_LAST) {
+        return CLOCK_SET_RANGE;
+    }
+    if (!rtc || !BOARD_RTC_CHIP.present(rtc)) {
+        return CLOCK_SET_RTC;
+    }
+    if (!settings_write_str(clock_space, tz_key, posix_tz)) {
+        return CLOCK_SET_TZ;
+    }
+    if (!apply_timezone(posix_tz, libc_tz)) {
+        if (!settings_write_str(clock_space, tz_key, timezone_value)) {
+            ESP_LOGW(TAG, "Could not restore saved timezone");
+        }
+        return CLOCK_SET_TZ;
+    }
+
     int64_t sync_us;
-    if (!clock_tz_valid(posix_tz) || !rtc || utc_s < CLOCK_UTC_FIRST || utc_s > CLOCK_UTC_LAST
-        || !set_system_time(utc_s, &sync_us) || !BOARD_RTC_CHIP.write(rtc, utc_s)) {
-        return false;
+    if (!set_system_time(utc_s, &sync_us)) {
+        return CLOCK_SET_RTC;
     }
     mark_synced(sync_us);
-    return settings_write_str(clock_space, tz_key, posix_tz) && apply_timezone(posix_tz);
+    return BOARD_RTC_CHIP.write(rtc, utc_s) ? CLOCK_SET_OK : CLOCK_SET_RTC;
 }
 
 bool

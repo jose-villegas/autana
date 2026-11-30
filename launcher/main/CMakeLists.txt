@@ -56,6 +56,7 @@ set(app_srcs
     "clock/clock_decode.c"
     "clock/clock_device.c"
     "clock/pcf85063/pcf85063.c"
+    "clock/pcf85063/pcf85063_decode.c"
     "input/input_device.c"
     "input/motion/motion_reader.c"
     "input/motion/gravity.c"

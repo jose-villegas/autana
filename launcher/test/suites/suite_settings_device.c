@@ -40,6 +40,25 @@ test_a_written_value_reads_back_and_a_rewrite_replaces_it(void) {
     TEST_ASSERT_EQUAL_INT32(9, out);
 }
 
+static void
+test_settings_strings(void) {
+    const char key[] = "test_string";
+    const char first[] = "first";
+    const char replacement[] = "longer";
+    char out[sizeof replacement];
+    TEST_ASSERT_FALSE(settings_read_str(TEST_SPACE, "no_string", out, sizeof out));
+    TEST_ASSERT_TRUE(settings_write_str(TEST_SPACE, key, first));
+    TEST_ASSERT_TRUE(settings_read_str(TEST_SPACE, key, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING(first, out);
+    TEST_ASSERT_TRUE(settings_write_str(TEST_SPACE, key, replacement));
+    TEST_ASSERT_TRUE(settings_read_str(TEST_SPACE, key, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING(replacement, out);
+    TEST_ASSERT_FALSE(settings_read_str(TEST_SPACE, key, out, sizeof first));
+    TEST_ASSERT_TRUE(settings_write_str(TEST_SPACE, key, ""));
+    TEST_ASSERT_TRUE(settings_read_str(TEST_SPACE, key, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("", out);
+}
+
 static int
 other_rate(int hz) {
     return hz == PANEL_CLOCK_FAST_HZ ? PANEL_CLOCK_SLOW_HZ : PANEL_CLOCK_FAST_HZ;
@@ -93,6 +112,7 @@ run_settings_device_suite(void) {
 #ifdef DEVICE_BUILD
     RUN_TEST(test_a_key_never_written_is_missing_and_leaves_the_output_alone);
     RUN_TEST(test_a_written_value_reads_back_and_a_rewrite_replaces_it);
+    RUN_TEST(test_settings_strings);
 
     const int original_hz = display_system_panel_clock_hz();
     int32_t original_raw = 0;

@@ -1843,15 +1843,15 @@ def exchange_time(connection, read=False):
     replies, complete, _ = exchange(connection, line, rtc_time.TIME_VERB, (rtc_time.TIME_VERB,), EXCHANGE_SECONDS)
     if not complete:
         raise RuntimeError("no TIME reply - is a development build running?")
-    rtc_time.parse_time_reply(replies[-1])
-    return replies[-1]
+    return replies[-1], rtc_time.parse_time_reply(replies[-1])
 
 
 def board_time(args, store, board):
     with HeldLock(store, board, args.owner, "time", args.wait):
         with open_when_free() as connection:
             try:
-                print(exchange_time(connection, args.read))
+                reply, fields = exchange_time(connection, args.read)
+                print(json.dumps(dict(reply=reply, fields=fields)) if args.reply_json else reply)
             except ValueError as error:
                 raise RuntimeError(str(error)) from error
     return 0
@@ -2561,6 +2561,7 @@ def main(argv=None):
     selftest_parser.add_argument("--idle-seconds", type=float, default=300)
     time_parser = subparsers.add_parser("time", help="read the board clock or synchronize it to the host")
     time_parser.add_argument("--read", action="store_true")
+    time_parser.add_argument("--reply-json", action="store_true", help=argparse.SUPPRESS)
     send_parser = subparsers.add_parser(
         "send", help="write one console line and print the device's replies to it")
     send_parser.add_argument("line")

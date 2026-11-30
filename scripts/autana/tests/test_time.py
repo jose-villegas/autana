@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 import time
+import tempfile
 import unittest
 from unittest import mock
 
@@ -92,11 +93,16 @@ class TimezoneTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
     def test_linux_runtime(self):
+        localtime = Path("/etc/localtime")
+        if not localtime.is_file() or localtime.read_bytes()[:5] not in (b"TZif2", b"TZif3", b"TZif4"):
+            self.skipTest("/etc/localtime has no TZif v2+ footer")
         utc = dt.datetime.now(dt.timezone.utc)
-        expected = utc.astimezone().utcoffset()
-        tz = rtc_time.host_posix_tz()
         try:
-            with mock.patch.dict(os.environ, {"TZ": tz}):
+            with mock.patch.dict(os.environ):
+                os.environ.pop("TZ", None)
+                time.tzset()
+                expected = utc.astimezone().utcoffset()
+                os.environ["TZ"] = rtc_time.host_posix_tz()
                 time.tzset()
                 self.assertEqual(utc.astimezone().utcoffset(), expected)
         finally:
@@ -110,15 +116,42 @@ class TimezoneTests(unittest.TestCase):
                 self.assertEqual(rtc_time.host_posix_tz(), expected)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
-    def test_linux_unrecognized_environment_uses_localtime(self):
-        expected = rtc_time.tzif_footer(Path("/etc/localtime").read_bytes())
-        with mock.patch.dict(os.environ, {"TZ": "unrecognized"}):
-            self.assertEqual(rtc_time.host_posix_tz(), expected)
+    def test_linux_zone_files(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"TZDIR": root}):
+            path = Path(root) / "Region"
+            path.mkdir()
+            for name, tz in (("Fixed", "<+0530>-5:30"), ("UTC", "UTC0"),
+                             ("Long", "A" * rtc_time.TZ_MAX + "0")):
+                (path / name).write_bytes(f"TZif2\0\n{tz}\n".encode("ascii"))
+            for name, expected in (("Region/Fixed", "<+0530>-5:30"), (":Region/UTC", "UTC0")):
+                with self.subTest(name=name), mock.patch.dict(os.environ, {"TZ": name}):
+                    self.assertEqual(rtc_time.host_posix_tz(), expected)
+            for name, error in (("Region/../Region/UTC", "cannot find zoneinfo"),
+                                ("Missing", "cannot find zoneinfo"), ("Region/Long", "character limit")):
+                with self.subTest(name=name), mock.patch.dict(os.environ, {"TZ": name}), \
+                        self.assertRaisesRegex(ValueError, error):
+                    rtc_time.host_posix_tz()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows timezone API")
     def test_windows_runtime(self):
-        utc = dt.datetime.now(dt.timezone.utc)
-        self.assertEqual(windows_rule_offset(rtc_time.host_posix_tz(), utc), utc.astimezone().utcoffset())
+        rule = rtc_time.host_posix_tz()
+        year = dt.datetime.now().year
+        for month in (1, 7):
+            utc = dt.datetime(year, month, 1, tzinfo=dt.timezone.utc)
+            expected = dt.datetime.fromtimestamp(utc.timestamp()).astimezone().utcoffset()
+            with self.subTest(month=month):
+                self.assertEqual(windows_rule_offset(rule, utc), expected)
+
+    def test_windows_end_of_day_rounds_up(self):
+        info = windows_info(-60, (0, 10, 0, 5, 23, 59, 59, 999), (0, 3, 0, 5, 2))
+        self.assertTrue(rtc_time.windows_posix_tz(info).endswith("M10.5.0/24"))
+
+    def test_tzif_transition_bounds(self):
+        for clock in ("-1", "25", "24:00:01", "+167"):
+            with self.subTest(clock=clock), self.assertRaisesRegex(ValueError, "transition time.*0.*24"):
+                rtc_time.tzif_footer(f"TZif3\0\nCET-1CEST,M3.5.0/{clock},M10.5.0/3\n".encode("ascii"))
+        tz = "CET-1CEST,M3.5.0/0,M10.5.0/24"
+        self.assertEqual(rtc_time.tzif_footer(f"TZif3\0\n{tz}\n".encode("ascii")), tz)
 
     def test_time_line_uses_second_after_sleep(self):
         with mock.patch.object(rtc_time.time, "time_ns", side_effect=[1700000000125000000, 1700000001003000000]):
@@ -127,17 +160,71 @@ class TimezoneTests(unittest.TestCase):
         sleep.assert_called_once_with(0.875)
 
 
+class TimeReplyTests(unittest.TestCase):
+    def test_shared_wire_examples(self):
+        fixture = rtc_time.REPO / "launcher/test/suites/clock_time_replies.inc"
+        samples = dict(re.findall(r'^#define (TIME_SAMPLE_\w+) "([^"]+)"$', fixture.read_text(), re.M))
+        for name, expected in (
+            ("UNSET", dict(utc=None, tz="UTC0", local=None, rtc=None, drift_ms=0, synced_s=0)),
+            ("SET", dict(utc=946684800, tz="UTC0", local="2000-01-01T00:00:00",
+                         rtc=946684800, drift_ms=0, synced_s=10)),
+            ("NEGATIVE", dict(utc=946684800, tz="UTC0", local="2000-01-01T00:00:00",
+                              rtc=946684800, drift_ms=-42, synced_s=10)),
+            ("LONGEST", dict(utc=None, tz="A" * (rtc_time.TZ_MAX - 1) + "0", local=None,
+                             rtc=None, drift_ms=0, synced_s=0)),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(rtc_time.parse_time_reply(samples["TIME_SAMPLE_" + name]), expected)
+        for word in ("usage", "range", "rtc", "tz"):
+            reply = samples["TIME_SAMPLE_ERROR_" + word.upper()]
+            with self.assertRaisesRegex(ValueError, f"^TIME error {word}$"):
+                rtc_time.parse_time_reply(reply)
+        longest = samples["TIME_SAMPLE_LONGEST"]
+        for reply in (longest.replace("tz=", "tz=A"), longest + " junk", "TIME error rtc junk"):
+            with self.subTest(reply=reply), self.assertRaisesRegex(ValueError, "^invalid TIME reply$"):
+                rtc_time.parse_time_reply(reply)
+
+
 class TimeCommandTests(unittest.TestCase):
+    reply = "TIME utc=unset tz=UTC0 local=unset rtc=unset drift_ms=0 synced_s=0"
+    fields = dict(utc=None, tz="UTC0", local=None, rtc=None, drift_ms=0, synced_s=0)
+
     def test_time_cli(self):
-        reply = "TIME utc=unset tz=UTC0 local=unset rtc=unset drift_ms=0 synced_s=0"
-        result = subprocess.CompletedProcess([], 0, reply + "\n", "")
-        with mock.patch.object(autana, "refused_as_busy", return_value=False):
-            with mock.patch.object(autana, "read_device", return_value=result) as read:
-                with contextlib.redirect_stdout(io.StringIO()) as output:
-                    self.assertEqual(autana.COMMANDS["time"](["--read", "--json"]), 0)
-                read.assert_called_once_with("time", "--read")
-                self.assertEqual(json.loads(output.getvalue()),
-                                 dict(utc=None, tz="UTC0", local=None, rtc=None, drift_ms=0, synced_s=0))
+        result = subprocess.CompletedProcess([], 0, json.dumps(dict(reply=self.reply, fields=self.fields)), "")
+        for flags in ([], ["--json"], ["--read", "--json"]):
+            forward = ["--read"] if "--read" in flags else []
+            with self.subTest(flags=flags), mock.patch.object(autana, "refused_as_busy", return_value=False), \
+                    mock.patch.object(autana, "read_device", return_value=result) as read, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(autana.COMMANDS["time"](flags), 0)
+                read.assert_called_once_with("time", "--reply-json", *forward)
+                if "--json" in flags:
+                    self.assertEqual(json.loads(output.getvalue()), self.fields)
+                else:
+                    self.assertEqual(output.getvalue().strip(), self.reply)
+
+    def test_usage(self):
+        for args in (["--read", "--read"], ["--json", "--json"], ["--bad"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as error:
+                autana.COMMANDS["time"](args)
+            self.assertIn("usage: autana time", str(error.exception))
+
+    def test_device_failure_and_invalid_reply(self):
+        for code, expected in ((7, 7), (0, 1)):
+            result = subprocess.CompletedProcess([], code, "bad reply", "device note")
+            with self.subTest(code=code), mock.patch.object(autana, "refused_as_busy", return_value=False), \
+                    mock.patch.object(autana, "read_device", return_value=result), \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(autana.COMMANDS["time"]([]), expected)
+                self.assertIn("device note", errors.getvalue())
+                if not code:
+                    self.assertIn("invalid TIME reply", errors.getvalue())
+
+    def test_busy(self):
+        with mock.patch.object(autana, "refused_as_busy", return_value=True), \
+                mock.patch.object(autana, "read_device") as read:
+            self.assertEqual(autana.COMMANDS["time"]([]), autana.EXIT_BUSY)
+        read.assert_not_called()
 
     def test_time_completion(self):
         self.assertEqual(autana.completion_candidates("time --", "--"), ["--json", "--read"])

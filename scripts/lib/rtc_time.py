@@ -14,15 +14,19 @@ REPLY_HEADER = REPO / "launcher/main/clock/console/console_time_reply.h"
 TIME_VERB = read_define(REPLY_HEADER, "CONSOLE_TIME_VERB")
 TIME_SET = read_define(REPLY_HEADER, "CONSOLE_TIME_SET_WORD")
 TIME_UNSET = read_define(REPLY_HEADER, "CONSOLE_TIME_UNSET")
-TZ_MAX = read_define(REPO / "launcher/main/clock/clock.h", "CLOCK_TZ_MAX")
+TZ_MAX = read_define(REPO / "launcher/main/clock/clock_decode.h", "CLOCK_TZ_MAX")
 NANOSECONDS_PER_SECOND = 10**9
 MINUTES_PER_HOUR = 60
+HOURS_PER_DAY = 24
+LAST_MILLISECOND = 999
 WIN_TZ_INVALID = 0xffffffff
 
 _NAME = r"(?:[A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)"
 _OFFSET = r"[+-]?\d{1,3}(?::\d{2}(?::\d{2})?)?"
 _RULE = rf"(?:M\d+\.\d+\.\d+|J?\d+)(?:/{_OFFSET})?"
 _POSIX_TZ = re.compile(rf"{_NAME}{_OFFSET}(?:{_NAME}(?:{_OFFSET})?(?:,{_RULE},{_RULE})?)?", re.ASCII)
+_TRANSITION_TIME = re.compile(rf"/({_OFFSET})", re.ASCII)
+_TIME_ERROR_REPLY = re.compile(rf"{TIME_VERB} error [a-z]+", re.ASCII)
 _TIME_REPLY = re.compile(
     rf"{TIME_VERB} utc=(\d+|{TIME_UNSET}) tz=([\x21-\x7e]{{1,{TZ_MAX}}}) "
     rf"local=(\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d|{TIME_UNSET}) "
@@ -61,23 +65,31 @@ def tzif_footer(data):
         raise ValueError("timezone file has a non-ASCII POSIX TZ footer") from error
     if not _POSIX_TZ.fullmatch(rule):
         raise ValueError("timezone file has an invalid POSIX TZ footer")
+    _check_transition_times(rule)
     return rule
+
+
+def _check_transition_times(rule):
+    for clock in _TRANSITION_TIME.findall(rule):
+        hour, minute, second = (clock.split(":") + ["0", "0"])[:3]
+        magnitude = int(hour.lstrip("+-")) * MINUTES_PER_HOUR**2 + int(minute) * MINUTES_PER_HOUR + int(second)
+        if ((clock.startswith("-") and magnitude) or magnitude > HOURS_PER_DAY * MINUTES_PER_HOUR**2
+                or int(minute) >= MINUTES_PER_HOUR or int(second) >= MINUTES_PER_HOUR):
+            raise ValueError(f"POSIX TZ transition time {clock!r} is outside 0..24 hours")
 
 
 def _zone_file(zone):
     if not zone:
         return Path("/etc/localtime")
     file = Path(zone.removeprefix(":"))
-    if file.is_absolute():
-        return file
     if ".." not in file.parts:
+        if file.is_absolute():
+            return file
         tzdir = os.environ.get("TZDIR")
         for directory in (tzdir,) if tzdir else zoneinfo.TZPATH:
             candidate = Path(directory) / file
             if candidate.is_file():
                 return candidate
-    if len(file.parts) <= 1:
-        return Path("/etc/localtime")
     raise ValueError(f"cannot find zoneinfo for TZ={zone!r}")
 
 
@@ -93,6 +105,9 @@ def _numeric_zone(bias):
 def _windows_transition(date):
     if date.year:
         raise ValueError("Windows timezone uses an absolute transition date")
+    if (date.hour, date.minute, date.second, date.millisecond) == (
+            HOURS_PER_DAY - 1, MINUTES_PER_HOUR - 1, MINUTES_PER_HOUR - 1, LAST_MILLISECOND):
+        return f"M{date.month}.{date.day}.{date.weekday}/{HOURS_PER_DAY}"
     if date.millisecond:
         raise ValueError("Windows timezone uses a fractional-second transition")
     clock = str(date.hour)
@@ -107,8 +122,10 @@ def windows_posix_tz(info):
     """Convert Windows bias minutes and recurring local transition times to POSIX TZ."""
     standard_bias = info.bias + info.standard_bias
     standard = "".join(_numeric_zone(standard_bias))
-    if info.dynamic_disabled or not (info.standard_date.month and info.daylight_date.month):
+    if info.dynamic_disabled or not (info.standard_date.month or info.daylight_date.month):
         return standard
+    if not (info.standard_date.month and info.daylight_date.month):
+        raise ValueError("Windows timezone has an incomplete transition rule")
     daylight_bias = info.bias + info.daylight_bias
     name, offset = _numeric_zone(daylight_bias)
     if standard_bias - daylight_bias == MINUTES_PER_HOUR:
@@ -131,6 +148,7 @@ def host_posix_tz():
         zone = os.environ.get("TZ", "")
         if _POSIX_TZ.fullmatch(zone):
             rule = zone
+            _check_transition_times(rule)
         else:
             path = _zone_file(zone)
             try:
@@ -155,7 +173,7 @@ def parse_time_reply(reply):
     """Read a TIME reply, with unset UTC, local and RTC fields mapped to None."""
     match = _TIME_REPLY.fullmatch(reply)
     if not match:
-        if reply.startswith(f"{TIME_VERB} error "):
+        if _TIME_ERROR_REPLY.fullmatch(reply):
             raise ValueError(reply)
         raise ValueError("invalid TIME reply")
     utc, tz, local, rtc, drift, synced = match.groups()
