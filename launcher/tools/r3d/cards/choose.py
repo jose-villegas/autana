@@ -134,23 +134,29 @@ def card_from(centre, normal, points, epsilon):
 
 
 def choose_cards(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST):
-    """Greedy plane choice over `sampled`, scoring each sample's area times its probe weight (`probe_weights`);
-    a refit plane is centred on the raw area."""
+    """Return the first greedy batch for the probe-weighted coverage target."""
+    return next(card_batches(sampled, rng, weights=weights, epsilon=epsilon, radius=radius, area_cost=area_cost))
+
+
+def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST):
+    """Yield greedy plane batches, accepting a higher coverage target on each resume."""
     points, normals, area = sampled
     if not len(points):
-        return []
+        yield []
+        return
     weighted_area = area * weights
     tree = cKDTree(points)
     base = dict(enumerate(candidates(points, normals, rng)))
     centres = dict.fromkeys(tuple(centre) for centre, _ in base.values())
     near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64) for c in centres}
     covered = np.zeros(len(points), bool)
-    target_area = CARD_COVERED_MIN * weighted_area.sum()
+    total_area = weighted_area.sum()
+    target_area = CARD_COVERED_MIN * total_area
     covered_area = 0.0
     scores = {}
     chosen = []
     for _ in range(CARD_LIMIT):
-        best_score = 0.0 if covered_area >= target_area else -np.inf
+        best_score = -np.inf
         best, selected = None, None
         remaining = {c: ids[~covered[ids]] for c, ids in near.items()}
         for ci, (centre, normal) in base.items():
@@ -165,6 +171,11 @@ def choose_cards(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
                 best, best_score, selected = ci, score, valid
         if best is None:
             break
+        if covered_area >= target_area and best_score <= 0:
+            target = yield chosen
+            target_area = target * total_area
+            chosen = []
+            # The last plane can overshoot even the raised target. Resuming must still add coverage.
         c0, n0 = base.pop(best)
         near = remaining
         p = points[selected]
@@ -181,13 +192,14 @@ def choose_cards(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         covered[valid] = True
         covered_area += weighted_area[valid].sum()
         chosen.append(card_from(centre, normal, points[valid], epsilon))
-    return chosen
+    yield chosen
 
 
-def split_cards(cards, max_side=None):
+def split_cards(cards, max_side=None, *, texel_size=None):
     max_side = CARD_MAX_SIDE if max_side is None else max_side
-    texel_size = (float(np.median([max(card["hi"] - card["lo"]) for card in cards])) / CARD_MASK_TEXELS
-                  if cards else 0.0)
+    if texel_size is None:
+        texel_size = (float(np.median([max(card["hi"] - card["lo"]) for card in cards])) / CARD_MASK_TEXELS
+                      if cards else 0.0)
     if cards:
         max_side = min(max_side, (PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))) * texel_size)
     pending = [dict(card, texel_size=texel_size) for card in cards]

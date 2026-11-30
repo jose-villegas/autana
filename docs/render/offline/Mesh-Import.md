@@ -236,9 +236,13 @@ The greedy plane score follows Décoret et al.<sup>[[133]](../../Citations.md#de
 Selection can take a non-positive score until the slabs and rectangles cover
 `CARD_COVERED_MIN` of the probe-weighted opaque area.
 
-If the baked masks fall short, the fitter doubles the slab half-depth and
-search radius up to `CARD_SLAB_DOUBLINGS` times. The report gives the
-half-depth of the first passing fit or the rejected fit with the most coverage.
+When the baked masks fall short, the fitter raises the selection target by
+the shortfall and bakes more planes from the same fit. Once selection runs
+out, it doubles the slab half-depth and search radius up to
+`CARD_SLAB_DOUBLINGS` times.
+
+The report gives the slab half-depth of the first passing fit or the
+rejected fit with the most coverage.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -262,7 +266,7 @@ Seen weights average one; unseen samples weigh zero. Rays use
 
 | Sampling | Rule |
 |---|---|
-| Texel size | The median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
+| Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
 | Slab hits | Only hits within ±`epsilon` of the plane set texels. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |

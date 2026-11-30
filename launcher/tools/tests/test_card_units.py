@@ -80,7 +80,8 @@ class SharedOwnerTests(unittest.TestCase):
         rng = np.random.default_rng(0)
         views = ProbeViews([], [], {'spacing': 40.}, face_lens=2.)
         with patch.object(emit, 'material_samples', return_value=(source, rng, drawn)) as sample, \
-                patch.object(emit, 'choose_cards', return_value=[]) as choose, patch.object(emit, 'RayQuery'),                 patch.object(emit, 'probe_weights', return_value=np.ones(3)) as weigh:
+                patch.object(emit, 'card_batches', wraps=emit.card_batches) as choose, patch.object(emit, 'RayQuery'), \
+                patch.object(emit, 'probe_weights', return_value=np.ones(3)) as weigh:
             emit.make_shape(source, 0, NS(epsilon=1., area_cost=0.), 0, .5, views=views, query=None)
         sample.assert_called_once()
         for chosen, sampled in zip(choose.call_args.args[0], drawn):
@@ -196,9 +197,9 @@ class CardContractTests(unittest.TestCase):
         source = NS(p=p, tri_v=t, tri_t=t, tri_m=np.zeros(2, int), tri_o=np.zeros(2, int),
                     names=['leaf'], textures=[None], materials={}, uv=np.zeros((4, 2)))
         def plane(*args, epsilon, **kwargs):
-            return [card_from(np.zeros(3), np.array([0., 0., 1.]), p * [1, 1, 0], epsilon)]
+            yield [card_from(np.zeros(3), np.array([0., 0., 1.]), p * [1, 1, 0], epsilon)]
         views = ProbeViews([np.array([0, 0, 3, 0, 0, -1])], [], {'spacing': 1.})
-        with patch.object(emit, 'choose_cards', side_effect=plane) as choose, \
+        with patch.object(emit, 'card_batches', side_effect=plane) as choose, \
                 patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
             query = emit.RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, .5))
             for epsilon, expected in ((1., 2.), (3., 3.)):

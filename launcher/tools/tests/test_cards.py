@@ -110,14 +110,11 @@ class CardTests(unittest.TestCase):
                               views=views, query=query)
         return decide.carded(src, settings, make)
 
-    @needs_llvm
-    def test_volumetric_cutout_canopy_is_accepted(self):
+    def fit_canopy(self, leaves_across, seed):
         from scipy.spatial.transform import Rotation
-        from r3d.cards import CARD_COVERED_MIN
         from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
 
         leaf_side = 3 * CARD_EPSILON
-        leaves_across = 8
         leaf_count = 2 * leaves_across ** 2
         radius = leaf_side * leaves_across / 2
         corners = np.column_stack([(QUAD_CORNERS - 0.5) * leaf_side, np.zeros(len(QUAD_CORNERS))])
@@ -126,7 +123,6 @@ class CardTests(unittest.TestCase):
         horizontal = np.eye(3)[[0, 2]]
         directions = np.concatenate([horizontal, -horizontal])
         training = np.column_stack([directions * 2 * radius, -directions])
-        seed = SEEDS.start
         rng = np.random.default_rng(seed)
         rotation = Rotation.random(leaf_count, random_state=rng).as_matrix()
         centres = rotation[:, :, 2] * (radius * np.cbrt(rng.random(leaf_count)))[:, None]
@@ -134,9 +130,26 @@ class CardTests(unittest.TestCase):
         points = corners @ orientation.transpose(0, 2, 1) + centres[:, None, :]
         settings, src = self.import_fixture(points.reshape(-1, 3), tris, uv)
         settings.seed = seed
-        accepted, reports = self.fit_fixture(settings, src, training)
+        return self.fit_fixture(settings, src, training)
+
+    @needs_llvm
+    def test_volumetric_cutout_canopy_is_accepted(self):
+        from r3d.cards import CARD_COVERED_MIN
+
+        accepted, reports = self.fit_canopy(leaves_across=8, seed=SEEDS.start)
         self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
         self.assertTrue(accepted)
+
+    @needs_llvm
+    def test_canopy_resumes_when_the_baked_masks_miss_the_target(self):
+        from r3d.cards import CARD_COVERED_MIN, emit
+
+        with patch.object(emit, 'CARD_SLAB_DOUBLINGS', 0):
+            for seed in SEEDS:
+                with self.subTest(seed=seed):
+                    accepted, reports = self.fit_canopy(leaves_across=4, seed=seed)
+                    self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
+                    self.assertTrue(accepted)
 
     @needs_llvm
     def test_small_cutout_bed_is_accepted(self):

@@ -4,7 +4,7 @@ import numpy as np
 
 from r3d import log
 from r3d.cards.bake import bake_card, corner_colours
-from r3d.cards.choose import choose_cards, material_samples, probe_weights, split_cards
+from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
 from r3d.cards import decide
 from r3d.cards.pages import PAGE_SIDE
 from r3d.mesh_source import with_triangles
@@ -45,9 +45,9 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
     for rung in range(CARD_SLAB_DOUBLINGS + 1):
         epsilon = settings.epsilon * (2 ** rung)
         rng.bit_generator.state = state
-        selected = choose_cards(sampled, rng, weights=weights, epsilon=epsilon,
-                                radius=CARD_RADIUS * epsilon / CARD_EPSILON, area_cost=settings.area_cost)
-        shape, report = bake_shape(src, material, ids, sampled, weights, selected, card_query, epsilon)
+        batches = card_batches(sampled, rng, weights=weights, epsilon=epsilon,
+                               radius=CARD_RADIUS * epsilon / CARD_EPSILON, area_cost=settings.area_cost)
+        shape, report = bake_shape(src, material, ids, sampled, weights, batches, card_query, epsilon)
         if best is None or report['covered'] > best[1]['covered']:
             best = shape, report
         if report['covered'] >= CARD_COVERED_MIN:
@@ -59,22 +59,13 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
     return shape, report
 
 
-def bake_shape(src, material, ids, sampled, weights, selected, query, epsilon):
-    name = src.names[material]
-    points, _, area = sampled
-    long_sides = np.array([max(card['hi'] - card['lo']) for card in selected])
-    distribution = (dict(zip(SIDE_PERCENTILES, np.percentile(long_sides, list(SIDE_PERCENTILES.values())).tolist()))
-                    if len(selected) else {})
-    log("cards: long side before splitting (model units): " +
-        ", ".join(f"{key}={value:.3f}" for key, value in distribution.items()))
-    cards, splits = split_cards(selected)
-    positions, colours, masks, planes = [], [], [], []
-    represented = np.zeros(len(points), bool)
+def bake_batch(cards, query, points, represented):
+    """Bake one batch and add its mask coverage to the material's represented samples."""
     for card in cards:
         baked = bake_card(card, query)
         if baked is None:
             continue
-        card, mask, albedo, coverage = baked
+        card, mask, _, _ = baked
         relative = points - card['c']
         depth = relative @ card['n']
         projected = np.column_stack([relative @ card['a'], relative @ card['b']])
@@ -85,27 +76,61 @@ def bake_shape(src, material, ids, sampled, weights, selected, query, epsilon):
                   np.array(mask.shape[::-1])).astype(int)
         texels = np.minimum(texels, np.array(mask.shape[::-1]) - 1)
         represented[inside] |= mask[texels[:, 1], texels[:, 0]]
-        xy = card['lo'] + QUAD_CORNERS * (card['hi'] - card['lo'])
-        positions.append(card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b'])
-        rgb = corner_colours(mask, albedo, coverage)
-        kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
-        colours.append(rgb * (np.asarray(kd) if src.textures[material] is not None else
-                              albedo_from_uv(None, kd, rgb, None)))
-        masks.append(mask)
-        planes.append(card)
+        yield baked
+
+
+def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon):
+    name = src.names[material]
+    points, _, area = sampled
+    weighted_area = area * weights
+    represented = np.zeros(len(points), bool)
+    target = CARD_COVERED_MIN
+    selected = next(batches)
+    long_sides = []
+    positions, colours, masks, planes = [], [], [], []
+    texel_size = None
+    splits = 0
+    while True:
+        long_sides.extend(max(card['hi'] - card['lo']) for card in selected)
+        cards, new_splits = split_cards(selected, texel_size=texel_size)
+        splits += new_splits
+        if cards:
+            texel_size = cards[0]['texel_size']
+        for card, mask, albedo, coverage in bake_batch(cards, query, points, represented):
+            xy = card['lo'] + QUAD_CORNERS * (card['hi'] - card['lo'])
+            positions.append(card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b'])
+            rgb = corner_colours(mask, albedo, coverage)
+            kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
+            colours.append(rgb * (np.asarray(kd) if src.textures[material] is not None else
+                                  albedo_from_uv(None, kd, rgb, None)))
+            masks.append(mask)
+            planes.append(card)
+        covered = share(weighted_area, represented)
+        if covered >= CARD_COVERED_MIN:
+            break
+        target += CARD_COVERED_MIN - covered
+        try:
+            selected = batches.send(target)
+        except StopIteration:
+            break
+    distribution = (dict(zip(SIDE_PERCENTILES, np.percentile(long_sides, list(SIDE_PERCENTILES.values())).tolist()))
+                    if long_sides else {})
+    log("cards: long side before splitting (model units): " +
+        ", ".join(f"{key}={value:.3f}" for key, value in distribution.items()))
     pages, rects = pack_pages(masks)
     textures = [mask_texture(page, CARD_MIP_LEVELS) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects]) if rects else []
     count = len(positions)
-    report = dict(candidates=len(selected), split_cards=len(cards), cards=count,
+    split_count = len(long_sides) + splits
+    report = dict(candidates=len(long_sides), split_cards=split_count, cards=count,
                   triangles=count * len(QUAD_TRIANGLES), splits=splits, long_sides=distribution,
-                  covered=share(area * weights, represented), covered_area=share(area, represented), epsilon=epsilon,
+                  covered=covered, covered_area=share(area, represented), epsilon=epsilon,
                   pages=len(pages), texture_bytes=sum(len(pack_ltex(texture)) for texture in textures),
-                  texel_size=cards[0]['texel_size'] if cards else None)
+                  texel_size=texel_size)
     log(f"cards: epsilon={epsilon:g}, covered={report['covered']:.3f}, "
-        f"{len(selected)} selected, {len(cards)} after splitting, {count} baked, "
+        f"{len(long_sides)} selected, {split_count} after splitting, {count} baked, "
         f"{report['triangles']} triangles, {splits} splits, "
         f"{len(pages)} MASK1 pages, {report['texture_bytes']} texture bytes")
     if not count:
