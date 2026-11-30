@@ -290,12 +290,12 @@ class CardTests(unittest.TestCase):
         settings.meshes = [dict(match=dict(material='leaf'))]
         self.assertEqual(candidates(src, settings), [])
 
-    def test_sponza_leaves_have_a_thin_fallback_and_a_free_carve_seam(self):
+    def test_sponza_leaf_cards_keep_the_thin_fallback(self):
         from r3d.import_settings import load_import_settings
         settings = load_import_settings(pathlib.Path(__file__).resolve().parents[2] / 'demo/sponza/sponza.import.toml')
         self.assertEqual((settings.thin.material, settings.thin.keep), ('leaf', .35))
         leaves = [rule for rule in settings.meshes if rule['match'].get('material') == 'leaf']
-        self.assertEqual([rule['seam'] for rule in leaves], ['free'])
+        self.assertEqual(leaves, [])
 
     @needs_llvm
     def test_camera_hidden_is_exactly_accepted_materials(self):
@@ -546,6 +546,9 @@ class CardTests(unittest.TestCase):
             root = pathlib.Path(directory)
             settings_path = leaf_import(root, p, t)
             settings = card_settings(settings_path)
+            sponza = mesh_import.REPO / 'launcher' / 'demo' / 'sponza' / 'sponza.import.toml'
+            rules = load_import_settings(sponza).meshes
+            settings.meshes = [rule for rule in rules if rule['match'].get('material') == 'leaf']
             src = load_source(settings)
             from r3d.cards.emit import material_views
             views, query = material_views(src, src.names.index('leaf'), settings, None)
@@ -553,8 +556,9 @@ class CardTests(unittest.TestCase):
                                        settings.alpha_keep, views=views, query=query)
             job = albedo_jobs(settings)[0]
             geometry = mesh_import.bake_geometry(job, None, carve=True)
-            self.assertEqual(report, {key: value for key, value in geometry.mesh_report['cards']['leaf'].items()
-                                      if key in report})
+            leaf = geometry.mesh_report['cards'].get('leaf', {})
+            self.assertTrue(leaf.get('accepted'), 'the import must accept leaf cards')
+            self.assertEqual(report, {key: value for key, value in leaf.items() if key in report})
             # A bundle name as long as a shape id can carry: the cards' id is named after their material instead.
             name = 'm' * (mesh_bundle.NAME_BYTES - len(mesh_bundle.NAME_SUFFIX) - mesh_bundle.HASH_HEX_DIGITS - 1)
             mesh_import.write_baked(job, None, root, name, geometry)
@@ -563,8 +567,12 @@ class CardTests(unittest.TestCase):
             self.assertTrue(copies[0]['mesh'].startswith('leaf.'))
             rest = read_bundle_mesh(entries, name)
             blobs = {name: blob for name, _, blob in entries}
+            kinds = {name: kind for name, kind, _ in entries}
             self.assertNotIn(uv_transfer.name_for_mesh(name), blobs)
             mesh_id = copies[0]['mesh']
+            self.assertEqual(kinds[uv_transfer.name_for_mesh(mesh_id)], uv_transfer.TYPE)
+            for page in range(report['pages']):
+                self.assertEqual(kinds[uv_transfer.texture_name(mesh_id, page)], texture_asset.TYPE)
             masked = read_bundle_mesh(entries, mesh_id)
             self.assertTrue(all(cluster[-1] for cluster in masked.clusters))
             self.assertIsNone(masked.lod)

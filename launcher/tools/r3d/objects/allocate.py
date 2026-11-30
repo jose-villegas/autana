@@ -21,12 +21,17 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
+from r3d.objects.part_shape import mask_iou, polygon_mask
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
 # A 488-triangle cafe chair held its shape at 0.2 of its diagonal
 # and broke into eight shards at 0.4.
 MAX_FLOOR_SHARE = 0.2
+# At 64 pixels the lamp loses its outline at 0.43 IoU and the imported chair floor clears 0.72.
+OUTLINE_SIDE = 64
+OUTLINE_IOU = 0.60
+OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
@@ -56,14 +61,64 @@ class Piece:
     fixed: int = 0
     constant: bool = False
 
-    def count(self, error):
+    def _candidate(self, error):
         if self.constant:
-            return len(self.triangles)
+            return self.positions, self.triangles, len(self.triangles)
         if self.measure is None:
             source = self._surface
-            count = len(level(source.positions, self.triangles, error, source=source))
-            return max(count, self.minimum)
-        return len(self.measure(error)[1]) - self.fixed
+            triangles = level(source.positions, self.triangles, error, source=source)
+            return self.positions, triangles, max(len(triangles), self.minimum)
+        positions, triangles, _ = self.measure(error)
+        return positions, triangles, len(triangles) - self.fixed
+
+    def count(self, error):
+        return self._candidate(error)[2]
+
+    @cached_property
+    def _outline_frame(self):
+        points = self.positions[np.unique(self.triangles)]
+        low = points.min(axis=0)
+        extent = points.max(axis=0) - low
+        return low, np.maximum(extent, self.diagonal * ERROR_RESOLUTION)
+
+    def _outline_masks(self, positions, triangles):
+        low, extent = self._outline_frame
+        pixels = (positions[triangles] - low) / extent * (OUTLINE_SIDE - 1)
+        for axes in OUTLINE_VIEWS:
+            view = pixels[:, :, axes]
+            a, b = np.moveaxis(view[:, 1:] - view[:, :1], 1, 0)
+            area = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+            yield polygon_mask(view[area != 0], OUTLINE_SIDE)
+
+    @cached_property
+    def _source_outline(self):
+        return tuple(self._outline_masks(self.positions, self.triangles))
+
+    def outline_iou(self, positions, triangles):
+        return tuple(map(mask_iou, self._source_outline, self._outline_masks(positions, triangles)))
+
+    def _sample(self, error):
+        positions, triangles, count = self._candidate(error)
+        if (self.constant or not len(self.triangles) or not self.diagonal
+                or (positions is self.positions and triangles is self.triangles)):
+            return count, True
+        matches = all(score >= OUTLINE_IOU for score in self.outline_iou(positions, triangles))
+        return count, matches
+
+    @cached_property
+    def _outline_floor(self):
+        """The coarsest grid point that meets all views, and its measured count."""
+        if self.constant or not len(self.triangles) or not self.diagonal:
+            return math.inf, None
+        for error in reversed(self._measured_curve[0]):
+            count, matches = self._sample(error)
+            if matches:
+                return error, count
+        return 0.0, len(self.triangles) - self.fixed
+
+    @property
+    def outline_limit(self):
+        return self._outline_floor[0]
 
     @cached_property
     def _surface(self):
@@ -127,7 +182,11 @@ def _piece_file(path, pieces):
 
 def _count_point(task):
     index, error = task
-    return _worker_pieces[index].count(error)
+    return _worker_pieces[index]._sample(error)
+
+
+def _outline_piece(index):
+    return _worker_pieces[index]._outline_floor
 
 
 def _measure(pieces, limits, pool=None):
@@ -136,23 +195,38 @@ def _measure(pieces, limits, pool=None):
         errors, counts = piece._measured_curve
         end = bisect_right(errors, limit) or len(errors)
         tasks.extend((index, error) for error in errors[len(counts):end])
-    if pool is not None and len(tasks) > 1:
+    pending = []
+    floors = {}
+    for index, error in tasks:
+        piece = pieces[index]
+        floor, count = piece.__dict__.get("_outline_floor", (None, None))
+        if error == floor:
+            floors[index, error] = count, True
+        else:
+            pending.append((index, error))
+    if pool is not None and len(pending) > 1:
         # Stable order keeps each piece's results in ascending error order.
-        tasks.sort(key=lambda task: -len(pieces[task[0]].triangles))
-        measured = pool().map(_count_point, tasks)
+        pending.sort(key=lambda task: -len(pieces[task[0]].triangles))
+        measured = pool().map(_count_point, pending)
     else:
-        measured = (pieces[index].count(error) for index, error in tasks)
-    for (index, _), count in zip(tasks, measured):
+        measured = (pieces[index]._sample(error) for index, error in pending)
+    samples = dict(zip(pending, measured))
+    samples.update(floors)
+    for task in tasks:
+        index, _ = task
+        count, matches = samples[task]
         counts = pieces[index]._measured_curve[1]
-        counts.append(min(count, counts[-1]) if counts else count)
+        if counts:
+            count = min(count, counts[-1]) if matches else counts[-1]
+        counts.append(count)
 
 
 def cap(piece, share) -> float:
-    return share * piece.diagonal
+    return min(share * piece.diagonal, piece.outline_limit)
 
 
 def piece_error(piece, error, share=FLOOR_SHARE) -> float:
-    """Maximum surface error in source units, capped by the piece's own bounds."""
+    """Maximum surface error in source units under the bounds and outline caps."""
     return min(error, cap(piece, share))
 
 
@@ -197,7 +271,8 @@ def _refine(pieces, below, best):
         middle = math.sqrt(a * b) if a else b / 2
         if not a < middle < b:
             continue
-        count = min(counts[high - 1], piece.count(middle))
+        count, matches = piece._sample(middle)
+        count = min(counts[high - 1], count) if matches else counts[high - 1]
         errors.insert(high, middle)
         counts.insert(high, count)
         counts[high + 1:] = np.minimum.accumulate([count, *counts[high + 1:]])[1:].tolist()
@@ -243,6 +318,13 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
             graph_offset, spans = _piece_file(path, pieces)
             return stack.enter_context(ProcessPoolExecutor(mp_context=get_context(method), initializer=_init_worker,
                                                            initargs=(path, graph_offset, spans)))
+
+        need_outlines = sorted((i for i, piece in enumerate(pieces)
+                                if "_outline_floor" not in piece.__dict__ and not piece.constant),
+                               key=lambda i: -len(pieces[i].triangles))
+        if len(need_outlines) > 1:
+            for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
+                pieces[index].__dict__["_outline_floor"] = floor
 
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]

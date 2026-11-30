@@ -21,7 +21,6 @@ from PIL import Image, ImageDraw
 from r3d.closest_point import ClosestPointQuery
 from r3d.geometry import bounds_diagonal, directed_distance, grouped_indices, triangle_areas
 from r3d.objects.object_error import main_materials, nearest_source, part_labels, part_names
-from r3d.objects.objects_report import principal_view
 from r3d.surface_samples import area_samples
 
 SAMPLE_COUNT = 256
@@ -34,8 +33,24 @@ PARTS_PER_QUERY = 32
 BATCHES_PER_WORKER = 4
 
 
+def polygon_mask(pixels, side):
+    """Rasterise projected triangles into a square coverage mask."""
+    image = Image.new("1", (side, side))
+    draw = ImageDraw.Draw(image)
+    for triangle in pixels.reshape(-1, 6).tolist():
+        draw.polygon(triangle, fill=1)
+    return np.asarray(image)
+
+
+def mask_iou(source, drawn):
+    union = np.count_nonzero(source | drawn)
+    return float(np.count_nonzero(source & drawn) / union) if union else 1.0
+
+
 def front_iou(source, drawn):
     """Mask IoU of the part and its drawn triangles in the part's front view."""
+    from r3d.objects.objects_report import principal_view
+
     if not len(drawn):
         return 0.0
     vertices = np.unique(source.reshape(-1, 3), axis=0)
@@ -45,13 +60,8 @@ def front_iou(source, drawn):
     masks = []
     for corners in (source, drawn):
         pixels = ((corners - centre) @ plane / (2 * span) + 0.5) * (MASK_SIDE - 1)
-        image = Image.new("1", (MASK_SIDE, MASK_SIDE))
-        draw = ImageDraw.Draw(image)
-        for triangle in pixels:
-            draw.polygon([tuple(vertex) for vertex in triangle], fill=1, outline=1)
-        masks.append(np.asarray(image))
-    union = np.count_nonzero(masks[0] | masks[1])
-    return float(np.count_nonzero(masks[0] & masks[1]) / union) if union else 1.0
+        masks.append(polygon_mask(pixels, MASK_SIDE))
+    return mask_iou(*masks)
 
 
 def part_samples(corners, rng):

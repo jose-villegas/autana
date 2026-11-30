@@ -16,6 +16,7 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail, stand_ins
+from soup import box, concatenate
 from test_r3d_detail import sphere
 from test_r3d_import import triangle_source
 from test_r3d_objects import POINTS, TRIANGLES
@@ -82,7 +83,7 @@ class CurveTests(unittest.TestCase):
 
         def measure(piece, error):
             measured.append((piece.name, error))
-            return 1
+            return 1, True
 
         def run_tasks(function, tasks):
             batches.append(list(tasks))
@@ -101,12 +102,14 @@ class CurveTests(unittest.TestCase):
         pool.map.side_effect = run_tasks
         with patch.object(owner, "_worker_pieces", (), create=True), \
                 patch.object(owner, "ProcessPoolExecutor", side_effect=executor), \
-                patch.object(owner.Piece, "count", new=measure):
+                patch.object(owner.Piece, "_sample", new=measure):
             owner.allocate([small, large], len(faces), None)
-        self.assertGreater(len(batches[0]), 2)
         prefix = owner.GRID_FINE_STEPS + 2
-        self.assertEqual([len(batch) for batch in batches], [2 * prefix])
-        self.assertEqual([name for name, _ in measured[:2 * prefix]], ["large"] * prefix + ["small"] * prefix)
+        self.assertEqual(batches[0], [1, 0])
+        self.assertGreater(len(batches[1]), 2)
+        self.assertEqual([len(batch) for batch in batches], [2, 2 * prefix])
+        scheduled = ["large", "small"] + ["large"] * prefix + ["small"] * prefix
+        self.assertEqual([name for name, _ in measured[:len(scheduled)]], scheduled)
 
     def test_later_queries_measure_only_missing_prefix_points(self):
         positions, faces = sphere(rings=SPHERE_RINGS)
@@ -114,10 +117,11 @@ class CurveTests(unittest.TestCase):
         finer = owner.cap(piece, owner.FLOOR_SHARE) / owner.GRID_STEP
         floor = owner.cap(piece, owner.FLOOR_SHARE)
 
-        def count(piece, error):
-            return len(faces) if error == 0 else (1 if error <= finer else 2)
+        def sample(piece, error):
+            count = len(faces) if error == 0 else (1 if error <= finer else 2)
+            return count, True
 
-        with patch.object(owner.Piece, "count", autospec=True, side_effect=count) as measure:
+        with patch.object(owner.Piece, "_sample", autospec=True, side_effect=sample) as measure:
             self.assertEqual(owner.piece_count(piece, 0), len(faces))
             self.assertEqual([call.args[1] for call in measure.call_args_list], [0.0])
             self.assertEqual(owner.piece_count(piece, floor), 1)
@@ -153,6 +157,36 @@ class SharedErrorTests(unittest.TestCase):
         with patch.object(owner, "allocate", return_value=nominal):
             (_, _, emitted, _), _ = self.emit_scene(points, faces, np.zeros(len(faces), int), ("table",), len(faces))
         self.assertEqual(len(emitted), count)
+
+    def test_thin_post_floor_keeps_both_arms_and_matches_its_count(self):
+        post = box((.08, 4, .08))
+        arms = [box((.65, .08, .08)) for _ in range(2)]
+        for arm, direction in zip(arms, (-1, 1)):
+            arm.apply_translation((direction * .35, 1.65, 0))
+        mesh = concatenate([post, *arms])
+        points, faces = mesh.vertices, mesh.faces
+        owners = np.zeros(len(faces), dtype=int)
+        _, collapse = simplify._prepare_pass(points, np.zeros_like(points), faces, owners, 1.,
+                                             simplify.REST_OPTIONS, None, owners)
+        piece = owner.Piece("0", collapse.points, collapse.triangles, 1, partial(collapse.run, held=None))
+        count = owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE)
+        nominal = owner.SharedError(piece.diagonal, {"0": count}, owner.MAX_FLOOR_SHARE)
+        with patch.object(owner, "allocate", return_value=nominal):
+            (positions, _, emitted, _), _ = self.emit_scene(points, faces, owners, ("post",), len(faces))
+        self.assertEqual(len(emitted), count)
+        corners = positions[emitted]
+        for arm in arms:
+            lo, hi = arm.vertices.min(axis=0), arm.vertices.max(axis=0)
+            inside = np.all((corners >= lo) & (corners <= hi), axis=(1, 2))
+            self.assertTrue(inside.any(), f"missing arm in {lo} to {hi}")
+        for view, iou in zip(owner.OUTLINE_VIEWS, piece.outline_iou(positions, emitted)):
+            with self.subTest(view=view):
+                self.assertGreaterEqual(iou, owner.OUTLINE_IOU)
+
+    def test_compact_cube_keeps_its_bounds_cap(self):
+        cube = box((1, 1, 1))
+        piece = owner.Piece("cube", cube.vertices, cube.faces, 1)
+        self.assertEqual(owner.cap(piece, owner.MAX_FLOOR_SHARE), owner.MAX_FLOOR_SHARE * piece.diagonal)
 
     def test_floor_share_solves_both_budgets_and_names_impossible_sums(self):
         piece = owner.Piece("floor", self.positions, self.tris, 2)

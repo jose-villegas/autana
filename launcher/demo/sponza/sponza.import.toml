@@ -34,10 +34,6 @@ match = { material = "vase_hanging" }
 seam = "free"
 
 [[objects.meshes]]
-match = { material = "leaf" }
-seam = "free"
-
-[[objects.meshes]]
 match = { material = "Material__298" }
 seam = "free"
 
