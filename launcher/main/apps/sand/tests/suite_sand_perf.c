@@ -276,7 +276,7 @@ typedef struct {
     int64_t reach_total;
     int64_t peak_reach;
     int peak_impulses;
-    int max_live_impulses;
+    int end_of_step_impulses; /* Sampled after flight compacts the queue. */
     unsigned explosions;
     unsigned confined_blasts;
 } pass_split_t;
@@ -297,8 +297,8 @@ pass_split_add(pass_split_t* split, const sand_t* real) {
     split->reach_total += real->pass_us.reach_us;
     split->explosions += real->explosions_this_step;
     split->confined_blasts += real->confined_blasts_this_step;
-    if (real->impulse_count > split->max_live_impulses) {
-        split->max_live_impulses = real->impulse_count;
+    if (real->impulse_count > split->end_of_step_impulses) {
+        split->end_of_step_impulses = real->impulse_count;
     }
     if (total <= split->peak_total) {
         return false;
@@ -334,6 +334,7 @@ time_steps_split(sand_t* real, int steps, const char* scene, step_feed_fn feed) 
     const two_core_scope_t core = two_core_scope_begin(true);
     const int64_t start = timing_now_us();
     pass_split_t split = {.peak_total = -1};
+    const unsigned cap_hits_before = real->impulse_cap_hits;
     for (int i = 0; i < steps; i++) {
         if (feed != NULL) {
             feed(real, i);
@@ -347,8 +348,9 @@ time_steps_split(sand_t* real, int steps, const char* scene, step_feed_fn feed) 
     log_step_time(scene, per_step);
     log_pass_split(scene, steps, real->impulse_max, &split, real->impulse_cap_hits);
     if (feed != NULL) {
-        ESP_LOGI("device_tests", "%s: explosions=%u confined_blasts=%u max_live_impulses=%d/%d", scene,
-                 split.explosions, split.confined_blasts, split.max_live_impulses, real->impulse_max);
+        ESP_LOGI("device_tests", "%s: explosions=%u confined_blasts=%u end_of_step_impulses=%d/%d window_cap_hits=%u",
+                 scene, split.explosions, split.confined_blasts, split.end_of_step_impulses, real->impulse_max,
+                 real->impulse_cap_hits - cap_hits_before);
     }
     return per_step;
 }
