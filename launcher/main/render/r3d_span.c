@@ -113,7 +113,8 @@ cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3
                 gradients_t* g) {
     const uint16_t limit = r3d_span_depth_cap(a, b, c);
     if (limit < R3D_DEPTH_NEAREST) {
-        int64_t low, high;
+        int64_t low;
+        int64_t high;
         plane_limits(g->base[0], g->dx[0], g->dy[0], box, &low, &high);
         const int32_t max = r3d_span_depth_cap_max(limit);
         if (high > max && (depth_at(g, box, a) > max || depth_at(g, box, b) > max || depth_at(g, box, c) > max)) {
