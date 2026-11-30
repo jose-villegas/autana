@@ -2451,7 +2451,9 @@ test_the_filling_basin_scene_fits_in_the_frame_budget(void) {
     perf_target("filling basin", per_step, FILLING_BASIN_BUDGET_US, 18100);
 }
 
-#define ACID_ON_LAVA_PLACEHOLDER_US 999999 /* The goal and ceiling are placeholders until a board capture pegs them. */
+/* Perf-scoped goal and ceiling for the acid-on-lava row. */
+#define ACID_ON_LAVA_BUDGET_US  69546
+#define ACID_ON_LAVA_CEILING_US 79978
 
 static void
 test_acid_poured_on_a_lava_pool_fits_in_the_frame_budget(void) {
@@ -2465,7 +2467,7 @@ test_acid_poured_on_a_lava_pool_fits_in_the_frame_budget(void) {
         time_steps_split(real, ACID_ON_LAVA_MEASURED_STEPS, "acid on a lava pool", feed_acid_on_lava);
     real_board_close(&b);
     free(real);
-    perf_target("acid on a lava pool", per_step, ACID_ON_LAVA_PLACEHOLDER_US, ACID_ON_LAVA_PLACEHOLDER_US);
+    perf_target("acid on a lava pool", per_step, ACID_ON_LAVA_BUDGET_US, ACID_ON_LAVA_CEILING_US);
 }
 
 /* Snow falling onto a bank that has already crusted, over sand and dirt
