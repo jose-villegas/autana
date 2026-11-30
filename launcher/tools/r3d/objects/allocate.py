@@ -1,12 +1,16 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
+import mmap
+import pickle
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache, cached_property
-from multiprocessing import get_all_start_methods, get_context
+from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import Callable
 
@@ -35,6 +39,8 @@ GRID_COARSE_STEPS = math.floor(2 * math.log2(MAX_FLOOR_SHARE / FLOOR_SHARE))
 FLOOR_SHARES = tuple(FLOOR_SHARE * 2 ** (k / 2) for k in range(GRID_COARSE_STEPS + 1))
 REFINE_SLACK = 0.01
 REFINE_STEPS = 8
+# Keep mapped NumPy arrays aligned for their native kernels.
+BUFFER_ALIGNMENT = 64
 _worker_pieces = ()
 
 
@@ -93,9 +99,30 @@ class SharedError:
     floor_share: float = FLOOR_SHARE
 
 
-def _init_worker(pieces):
+def _init_worker(path, graph_offset, spans):
     global _worker_pieces
-    _worker_pieces = pieces
+    with path.open("rb") as stream:
+        # NumPy views keep the mapping alive for the worker's lifetime.
+        data = memoryview(mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_COPY))
+        stream.seek(graph_offset)
+        _worker_pieces = pickle.load(stream, buffers=(data[a:b] for a, b in spans))
+
+
+def _piece_file(path, pieces):
+    """Write the piece graph and its array buffers once for all worker processes."""
+    spans = []
+    with path.open("wb") as stream:
+        def buffer(array):
+            start = stream.tell()
+            stream.write(bytes(-start % BUFFER_ALIGNMENT))
+            start = stream.tell()
+            stream.write(array.raw())
+            spans.append((start, stream.tell()))
+
+        graph = pickle.dumps(pieces, protocol=pickle.HIGHEST_PROTOCOL, buffer_callback=buffer)
+        graph_offset = stream.tell()
+        stream.write(graph)
+    return graph_offset, spans
 
 
 def _count_point(task):
@@ -209,8 +236,13 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
         def pool():
             load_library()
             method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
-            return stack.enter_context(ProcessPoolExecutor(mp_context=get_context(method),
-                                                           initializer=_init_worker, initargs=(pieces,)))
+            if method == "forkserver":
+                set_forkserver_preload([__name__, "r3d.simplify"])
+            directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
+            path = Path(directory) / "pieces"
+            graph_offset, spans = _piece_file(path, pieces)
+            return stack.enter_context(ProcessPoolExecutor(mp_context=get_context(method), initializer=_init_worker,
+                                                           initargs=(path, graph_offset, spans)))
 
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
