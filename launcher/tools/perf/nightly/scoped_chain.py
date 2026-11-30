@@ -22,12 +22,14 @@ PERF = Path(__file__).resolve().parents[1]
 REPO = PERF.parents[2]
 sys.path.insert(0, str(PERF))
 sys.path.insert(0, str(PERF.parent / "build"))
+sys.path.insert(0, str(REPO / "scripts" / "gates"))
+from check_suite_guards import REGISTRATION_CANDIDATE, registers
 from build_paths import remove_output
 import autana_config
 from capture import require_same_board
 from device_lock import normalise_board, short_id, write_json
 from layout_measure import autana_command, capture_for, run_flash, run_stamped, REPORT_LINE, latest_build
-from device_report import parse_suite_results, read_capture_text, registration_re
+from device_report import parse_suite_results, read_capture_text
 from device_capture import board_steps_completed
 from ci_step import output, summarize
 from process_tree import (launch_process_tree, stop_process_tree, close_process_tree, install_console_interrupt_handler,
@@ -146,18 +148,21 @@ def image_hash(build_dir):
 
 
 def git(repo, *words):
-    return subprocess.check_output(["git", "-C", str(repo), "-c", "core.longpaths=true", *words], text=True, stderr=subprocess.STDOUT).strip()
+    return subprocess.check_output(["git", "-C", str(repo), "-c", "core.longpaths=true", *words],
+                                   encoding="utf-8", stderr=subprocess.STDOUT).strip()
 
 
 def registered_suites(repo, suites, commit=None):
-    """The suites `commit` registers (device_report.registration_re), the checked-out one by default."""
+    """The suites registered at commit, or in the working tree by default."""
     try:
-        found = git(repo, "grep", "-h", "-F", "SUITE_REGISTER", *([commit] if commit else []), "--", "launcher/*.c")
+        found = git(repo, "grep", "-lzE", REGISTRATION_CANDIDATE, *([commit] if commit else []), "--", "launcher/*.c")
     except subprocess.CalledProcessError as error:
         if error.returncode != 1:  # 1: no line matched
             raise RuntimeError(f"git grep for suite registrations failed: {error.output.strip()}") from error
-        found = ""
-    return [suite for suite in suites if registration_re(suite[0]).search(found)]
+        return []
+    sources = [git(repo, "show", path) if commit else (repo / path).read_text(encoding="utf-8")
+               for path in found.rstrip("\0").split("\0")]
+    return [suite for suite in suites if any(registers(source, suite[0]) for source in sources)]
 
 
 def step_suites(worktree, suites):

@@ -345,7 +345,9 @@ class StandaloneRunner(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         work = Path(temp.name)
         fixture = work / "suite.c"
-        fixture.write_text(r'''#include <stdlib.h>
+        fixture.write_text(r'''#include <stdint.h>
+#include <stdlib.h>
+#include "testkit/cleanup.h"
 #include "testkit/suite.h"
 #include "unity.h"
 
@@ -363,6 +365,66 @@ static void failures(void) {
 }
 SUITE_REGISTER_ON_REQUEST(failures)
 
+#define ALLOCATIONS_PER_TEST 2
+#define CLEANUPS_PER_TEST 2
+#define PHASES 2
+
+static unsigned live_allocations, allocation_calls, completed_cleanups;
+
+void* tracked_calloc(size_t count, size_t size) {
+    void* allocation = calloc(count, size);
+    allocation_calls++;
+    live_allocations += allocation != NULL;
+    return allocation;
+}
+
+void tracked_free(void* allocation) {
+    live_allocations -= allocation != NULL;
+    free(allocation);
+}
+
+static void obsolete_cleanup(void) {
+    TEST_FAIL_MESSAGE("set must discard the previous callback");
+}
+
+static void first_cleanup(void) {
+    completed_cleanups += live_allocations == ALLOCATIONS_PER_TEST;
+}
+
+static void second_cleanup(void) {
+    completed_cleanups += live_allocations == ALLOCATIONS_PER_TEST;
+}
+
+static void allocate_fixture(void) {
+    unsigned* a = suite_test_calloc(1, sizeof(*a));
+    TEST_ASSERT_EQUAL_UINT(0, *a);
+    suite_add_test_cleanup(obsolete_cleanup);
+    suite_set_test_cleanup(first_cleanup);
+    unsigned* b = suite_test_calloc(1, sizeof(*b));
+    TEST_ASSERT_EQUAL_UINT(0, *b);
+    suite_add_test_cleanup(second_cleanup);
+}
+
+static void allocate_then_overflow(void) {
+    TEST_ASSERT_EQUAL_UINT(0, live_allocations);
+    TEST_ASSERT_EQUAL_UINT(CLEANUPS_PER_TEST, completed_cleanups);
+    allocate_fixture();
+    suite_test_calloc(SIZE_MAX / sizeof(unsigned) + 1, sizeof(unsigned));
+}
+
+static void check_after_abort(void) {
+    TEST_ASSERT_EQUAL_UINT(0, live_allocations);
+    TEST_ASSERT_EQUAL_UINT(PHASES * ALLOCATIONS_PER_TEST, allocation_calls);
+    TEST_ASSERT_EQUAL_UINT(PHASES * CLEANUPS_PER_TEST, completed_cleanups);
+}
+
+static void allocation_cleanup(void) {
+    RUN_TEST(allocate_fixture);
+    RUN_TEST(allocate_then_overflow);
+    RUN_TEST(check_after_abort);
+}
+SUITE_REGISTER_ON_REQUEST(allocation_cleanup)
+
 __attribute__((constructor)) static void drops(void) {
     if (getenv(DROP_ENV) != NULL) {
         for (int i = 0; i < EXIT_STATUS_WRAP; i++) {
@@ -376,6 +438,7 @@ __attribute__((constructor)) static void drops(void) {
 project(standalone_runner C)
 add_subdirectory("{testkit.as_posix()}" testkit)
 add_executable(runner suite.c)
+target_compile_definitions(testkit PRIVATE calloc=tracked_calloc free=tracked_free)
 target_link_libraries(runner PRIVATE testkit_runner)
 ''', encoding="utf-8")
         build = work / "build"
@@ -405,8 +468,16 @@ target_link_libraries(runner PRIVATE testkit_runner)
     def test_on_request_runs_all_on_request_suites(self):
         result = self.run_runner("--on-request")
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-        self.assertIn(f"{self.WRAP_COUNT} Tests {self.WRAP_COUNT} Failures", result.stdout)
+        self.assertIn(f"{self.WRAP_COUNT + 3} Tests {self.WRAP_COUNT + 1} Failures", result.stdout)
         self.assertNotIn("Unknown suite", result.stderr)
+
+    def test_fixture_allocations_are_freed_after_pass_and_abort(self):
+        result = self.run_runner("allocation_cleanup")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("allocate_fixture:PASS", result.stdout)
+        self.assertIn("allocate_then_overflow:FAIL", result.stdout)
+        self.assertIn("check_after_abort:PASS", result.stdout)
+        self.assertIn("3 Tests 1 Failures", result.stdout)
 
     def test_full_exit_status_range_of_failures_returns_failure(self):
         result = self.run_runner("failures")

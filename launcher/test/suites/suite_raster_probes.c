@@ -174,16 +174,16 @@ test_inside_probe_is_a_cross_instead_of_a_disc(void) {
 }
 #endif
 
+#ifndef DEVICE_BUILD
 void
 run_raster_probes_suite(void) {
-#ifndef DEVICE_BUILD
     RUN_TEST(test_probe_centre_and_rim_use_skin_irradiance);
     RUN_TEST(test_probe_draws_without_lit_skin);
     RUN_TEST(test_probe_behind_geometry_leaves_picture_unchanged);
     RUN_TEST(test_no_grid_leaves_shaded_frame_byte_identical);
     RUN_TEST(test_probes_debug_view_name_round_trips);
     RUN_TEST(test_inside_probe_is_a_cross_instead_of_a_disc);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_raster_probes_suite);
+SUITE_HOST_ONLY(run_raster_probes_suite, "uses the host raster rig and graphics harness");

@@ -14,6 +14,7 @@
 #include "render_view_fixture.h"
 #include "suites.h"
 #include "test_alloc.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "core/memory.h"
@@ -499,7 +500,7 @@ test_copies_share_a_hue_and_a_shape_drawn_once_is_grey(void) {
     TEST_ASSERT_NOT_NULL(copy);
     *copy = *r->instance[1].mesh;
     copy->colors = red;
-    mat4f_t* shifted = &r->model[1];
+    mat4f_t* shifted = suite_test_calloc(1, sizeof(*shifted));
     *shifted = mat4f_identity();
     shifted->m[0][MAT3F_AXES] = COPY_SHIFT;
     const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, shifted, NULL, NULL}};
@@ -1060,12 +1061,11 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
     raster_rig_t* r = rig_open(attached, 2);
     draw(r);
     TEST_ASSERT_EQUAL_INT(rows.even, rows.top);
-    const raster_buffers_t picture_buffers = raster_carve(&r->raster);
-    const gfx_target_t* picture = &picture_buffers.picture;
+    const gfx_color_t* picture = raster_color(&r->raster);
     const size_t bytes = gfx_attachment_bytes(IMAGE_U16, W, H);
     void* expected = malloc(2 * bytes);
     TEST_ASSERT_NOT_NULL(expected);
-    memcpy(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
+    memcpy(expected, picture, bytes);
     memcpy((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     raster_split_t split = {0};
     r->raster.split = &split;
@@ -1079,7 +1079,7 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
         TEST_ASSERT_TRUE(share < JOB_SHARE_EVEN    ? rows.top < rows.even
                          : share == JOB_SHARE_EVEN ? rows.top == rows.even
                                                    : rows.top > rows.even);
-        TEST_ASSERT_EQUAL_MEMORY(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
+        TEST_ASSERT_EQUAL_MEMORY(expected, picture, bytes);
         TEST_ASSERT_EQUAL_MEMORY((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     }
     free(expected);

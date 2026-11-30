@@ -638,8 +638,6 @@ run_sand_icount_suite(void) {
     RUN_TEST(test_serial_step_instruction_rows);
 }
 
-SUITE_REGISTER_ON_REQUEST(run_sand_icount_suite);
-
 static int64_t
 water_scene_us_per_step(void) {
     real_board_t b;
@@ -686,6 +684,8 @@ build_fire_scene(sand_t* real, uint8_t* big, uint8_t* blocks) {
 #endif /* DEVICE_BUILD */
 
 #endif /* DEVICE_BUILD */
+
+SUITE_DEVICE_ONLY_ON_REQUEST(run_sand_icount_suite, "counts Xtensa instructions under QEMU");
 
 #ifdef DEVICE_BUILD
 static void
@@ -1388,12 +1388,6 @@ static void
 run_chunk_sweep_very_low_suite(void) {
     RUN_TEST(test_chunk_sweep_very_low);
 }
-
-SUITE_REGISTER_ON_REQUEST(run_chunk_sweep_ultra_suite);
-SUITE_REGISTER_ON_REQUEST(run_chunk_sweep_high_suite);
-SUITE_REGISTER_ON_REQUEST(run_chunk_sweep_normal_suite);
-SUITE_REGISTER_ON_REQUEST(run_chunk_sweep_low_suite);
-SUITE_REGISTER_ON_REQUEST(run_chunk_sweep_very_low_suite);
 
 static void
 test_a_screen_of_settled_sand_costs_almost_nothing(void) {
@@ -2709,6 +2703,12 @@ log_frame_time(const char* frame, int64_t sim_us, int64_t mark_us, int64_t prese
 }
 
 #endif /* DEVICE_BUILD */
+
+SUITE_DEVICE_ONLY_ON_REQUEST(run_chunk_sweep_ultra_suite, "measures device sand sweep cost");
+SUITE_DEVICE_ONLY_ON_REQUEST(run_chunk_sweep_high_suite, "measures device sand sweep cost");
+SUITE_DEVICE_ONLY_ON_REQUEST(run_chunk_sweep_normal_suite, "measures device sand sweep cost");
+SUITE_DEVICE_ONLY_ON_REQUEST(run_chunk_sweep_low_suite, "measures device sand sweep cost");
+SUITE_DEVICE_ONLY_ON_REQUEST(run_chunk_sweep_very_low_suite, "measures device sand sweep cost");
 
 /* Allocates the grid (and with `blocks` its block map), REAL_H rows of each
  * per-row buffer, then the sim, in that order; every row is seeded as last

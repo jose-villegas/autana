@@ -214,11 +214,6 @@ run_cull_cost_suite(void) {
     RUN_TEST(test_cull_cost_along_each_path);
 }
 
-#else /* !DEVICE_BUILD */
-
-void
-run_cull_cost_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER(run_cull_cost_suite);
+SUITE_DEVICE_ONLY(run_cull_cost_suite, "measures Xtensa culling paths");

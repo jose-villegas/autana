@@ -36,6 +36,10 @@ def probes(output):
 
 
 class FilteredRunOutputTests(unittest.TestCase):
+    def test_the_filter_suite_and_its_on_request_probe_report_distinct_names(self):
+        output = host_runner.run("run_suite_filter_suite", "gate_fixture_suite")
+        self.assertEqual(device_capture.duplicate_test_names(output), [])
+
     def test_a_selected_test_runs_once_and_an_unselected_one_not_at_all(self):
         ran = probes(host_runner.run(f"{FIXTURE} fire"))
         self.assertEqual(ran, ["test_fire_fits"])

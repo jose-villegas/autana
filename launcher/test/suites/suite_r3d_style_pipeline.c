@@ -1,4 +1,5 @@
-#ifndef DEVICE_BUILD
+#define RENDER_PRIVATE_COPY
+
 #define r3d_span_small_fill_resolve    constant_resolve
 #define r3d_span_small_fill_default    constant_default
 #define r3d_span_triangle              constant_r3d_span_triangle
@@ -36,6 +37,8 @@
 #include "asset/asset_pack.h"
 #include "hash/crc32.h"
 #include "render/r3d_span.h"
+
+#include "render/code_layout.h"
 
 /* Fills the pipeline asked for, counted on their way to the real ones. */
 typedef struct {
@@ -79,9 +82,14 @@ counted_capped_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t
 #define r3d_span_triangle        constant_r3d_span_triangle
 #define r3d_span_triangle_solid  constant_r3d_span_triangle_solid
 #define r3d_span_capped_triangle constant_r3d_span_capped_triangle
+/* Give the private inline ranges distinct names for the IRAM placement gate. */
+#define r3d_span_triangle_impl   constant_r3d_span_triangle_impl
+#define set_up_capped_fill       constant_set_up_capped_fill
+#define walk_rows                constant_walk_rows
 #include "r3d_pixel_lens.h"
 #include "render/r3d_span.c"
 #include "suites.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #define TEST_SIDE   8
@@ -94,7 +102,6 @@ typedef struct {
     r3d_span_small_fill_t resolved;
     r3d_pipeline_vertex_t transformed[6];
     r3d_span_vertex_t projected[4], front[3];
-    r3d_span_target_t expected, actual;
 } clipped_fixture_t;
 
 static clipped_fixture_t* clipped;
@@ -210,8 +217,8 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
     r3d_pipeline_vertex_t* transformed = clipped->transformed;
     r3d_pipeline_transform(&mesh, &lens, &(uint16_t){0}, 1, transformed, NULL, false);
     build_guard_planes(&lens, work);
-    r3d_span_target_t* expected = &clipped->expected;
-    r3d_span_target_t* actual = &clipped->actual;
+    r3d_span_target_t* expected = suite_test_calloc(1, sizeof(*expected));
+    r3d_span_target_t* actual = suite_test_calloc(1, sizeof(*actual));
     *expected = r3d_span_target(pixels, pixels + TEST_PIXELS, TEST_SIDE, 0, TEST_SIDE);
     *actual = r3d_span_target(pixels + TEST_PIXELS * 2, pixels + TEST_PIXELS * 3, TEST_SIDE, 0, TEST_SIDE);
     const clip_vertex_t polygon[4] = {{8.75F, 0.75F, 1, 191.25F, 63.75F, 0, 0, 0},
@@ -549,11 +556,15 @@ test_flat_fill_keeps_the_uncapped_walk(void) {
     TEST_ASSERT_TRUE(extent.flat);
     const r3d_span_small_fill_t walk_only = {0};
     target.small_fill = &walk_only;
+#if R3D_PATHS
     const uint64_t before = r3d_path_walk_capped.hits;
     const uint64_t flat_before = r3d_path_walk_flat.hits;
+#endif
     r3d_span_capped_triangle(&target, &a, &b, &c, R3D_SPAN_FACE_NONE);
+#if R3D_PATHS
     TEST_ASSERT_GREATER_THAN_UINT64(flat_before, r3d_path_walk_flat.hits);
     TEST_ASSERT_EQUAL_UINT64(before, r3d_path_walk_capped.hits);
+#endif
     /* The constant depth is the mean of the corners, under their maximum. */
     const uint16_t limit = r3d_span_depth_cap(&a, &b, &c);
     int covered = 0;
@@ -740,6 +751,31 @@ static const r3d_pipeline_vertex_t SLIVER[R3D_SPAN_CORNERS] = {
 };
 
 static void
+check_sliver_depth_skip(int steep, bool writes) {
+    const int clipped_probe = pixel_index(ACROSS_PROBE_X, ACROSS_PROBE_Y);
+    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[clipped_probe]);
+    int clamped = 0;
+    for (int i = 0; i < SCENE_W * SCENE_H; i++) {
+        TEST_ASSERT_EQUAL_HEX16(plane(0, PLANE_COLOUR)[i], plane(1, PLANE_COLOUR)[i]);
+        TEST_ASSERT_EQUAL_UINT16(plane(0, PLANE_TAG)[i], plane(1, PLANE_TAG)[i]);
+        const uint16_t off = plane(0, PLANE_DEPTH)[i], on = plane(1, PLANE_DEPTH)[i];
+        if (off != on) {
+            const uint16_t limit = scene->rows[steep].depth;
+            TEST_ASSERT_GREATER_THAN_UINT16(limit, off);
+            TEST_ASSERT_EQUAL_UINT16(limit, on);
+            if (writes) {
+                TEST_ASSERT_EQUAL_UINT16(TAG_BASE + steep, plane(1, PLANE_TAG)[i]);
+            }
+            clamped++;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, clamped);
+    if (writes) {
+        TEST_ASSERT_EQUAL_UINT16(TAG_BASE + ACROSS_NEAR, plane(0, PLANE_TAG)[clipped_probe]);
+    }
+}
+
+static void
 test_only_the_capped_sliver_changes_after_a_depth_skip(void) {
     enum { HIDDEN = BOUNDED_SCENE_CLUSTERS, STEEP, CLUSTERS };
 
@@ -773,27 +809,7 @@ test_only_the_capped_sliver_changes_after_a_depth_skip(void) {
             fill_count[skip] = fills_total();
         }
         TEST_ASSERT_EQUAL_INT(fill_count[0] - 1, fill_count[1]);
-        const int clipped_probe = pixel_index(ACROSS_PROBE_X, ACROSS_PROBE_Y);
-        TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[clipped_probe]);
-        int clamped = 0;
-        for (int i = 0; i < SCENE_W * SCENE_H; i++) {
-            TEST_ASSERT_EQUAL_HEX16(plane(0, PLANE_COLOUR)[i], plane(1, PLANE_COLOUR)[i]);
-            TEST_ASSERT_EQUAL_UINT16(plane(0, PLANE_TAG)[i], plane(1, PLANE_TAG)[i]);
-            const uint16_t off = plane(0, PLANE_DEPTH)[i], on = plane(1, PLANE_DEPTH)[i];
-            if (off != on) {
-                const uint16_t limit = scene->rows[STEEP].depth;
-                TEST_ASSERT_GREATER_THAN_UINT16(limit, off);
-                TEST_ASSERT_EQUAL_UINT16(limit, on);
-                if (writes) {
-                    TEST_ASSERT_EQUAL_UINT16(TAG_BASE + STEEP, plane(1, PLANE_TAG)[i]);
-                }
-                clamped++;
-            }
-        }
-        TEST_ASSERT_GREATER_THAN_INT(0, clamped);
-        if (writes) {
-            TEST_ASSERT_EQUAL_UINT16(TAG_BASE + ACROSS_NEAR, plane(0, PLANE_TAG)[clipped_probe]);
-        }
+        check_sliver_depth_skip(STEEP, writes);
     }
 }
 
@@ -909,6 +925,27 @@ test_infinite_depth_bounded_cluster_draws_nothing(void) {
 }
 
 static void
+test_infinite_depth_with_an_invalid_reciprocal_seed(void) {
+    const r3d_lens_t lens = {.project.near_z = 1.0F, .snap_cx = R3D_SNAP_BIAS, .snap_cy = R3D_SNAP_BIAS};
+    const vec3f_t point = {1.0F, 1.0F, INFINITY};
+    const transform_projection_t projected =
+        transform_project(&lens, point, NAN, mathf_bits(FAST_LO), mathf_bits(FAST_HI));
+    r3d_pipeline_vertex_t out = {.sx = INT16_MIN, .sy = INT16_MIN};
+    int x0 = INT16_MAX;
+    int x1 = INT16_MIN;
+    int y0 = INT16_MAX;
+    int y1 = INT16_MIN;
+    float nearest = 0.0F;
+    bool unbounded = false;
+    transform_store(&lens, &out, point, projected.b, projected.inside_x, projected.inside_y, projected.iz, &y0, &y1,
+                    &unbounded, true, &x0, &x1, &nearest, true);
+    TEST_ASSERT_FALSE(unbounded);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, out.iz);
+    TEST_ASSERT_EQUAL_INT16(0, out.sx);
+    TEST_ASSERT_EQUAL_INT16(0, out.sy);
+}
+
+static void
 test_transform_nonfinite_paths(void) {
     static const int16_t positions[1][3] = {{1, 1, 2}};
     static const float nonfinite[] = {INFINITY, -INFINITY, NAN};
@@ -968,6 +1005,7 @@ run_r3d_style_pipeline_suite(void) {
     RUN_TEST(test_transform_matches_lens_projection_bits);
     RUN_TEST(test_transform_pairs_and_odd_tail);
     RUN_TEST(test_transform_nonfinite_paths);
+    RUN_TEST(test_infinite_depth_with_an_invalid_reciprocal_seed);
     RUN_TEST(test_transform_fast_range_bits);
     RUN_TEST(test_clipped_and_mixed_clusters_keep_the_target_style);
     RUN_TEST(test_styles_match_pipeline_colours);
@@ -985,4 +1023,3 @@ run_r3d_style_pipeline_suite(void) {
 }
 
 SUITE_REGISTER(run_r3d_style_pipeline_suite);
-#endif

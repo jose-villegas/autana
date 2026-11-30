@@ -85,11 +85,11 @@ test_full_redraw_repaints_a_stale_rect_and_sends_every_strip(void) {
 
 #endif /* DEVICE_BUILD */
 
+#ifdef DEVICE_BUILD
 void
 run_sand_full_redraw_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_full_redraw_repaints_a_stale_rect_and_sends_every_strip);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_sand_full_redraw_suite);
+SUITE_DEVICE_ONLY(run_sand_full_redraw_suite, "checks redraw through device presentation");

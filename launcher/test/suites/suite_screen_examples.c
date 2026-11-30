@@ -66,12 +66,12 @@ test_settings_mute_toggles_the_callers_value(void) {
 }
 #endif
 
+#ifndef DEVICE_BUILD
 void
 run_screen_examples_suite(void) {
-#ifndef DEVICE_BUILD
     RUN_TEST(test_settings_reset_requests_reset);
     RUN_TEST(test_settings_mute_toggles_the_callers_value);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_screen_examples_suite);
+SUITE_HOST_ONLY(run_screen_examples_suite, "injects widget presses through the host UI harness");

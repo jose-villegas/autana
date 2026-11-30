@@ -12,7 +12,7 @@ Runs suites, and other pass/fail signals from the board such as `tone`.
 | `autana suite <name> --send LINE` | send a console line after tunables, before every capture; --send repeats in order; the sequence should be idempotent, and an error or incomplete reply stops the batch |
 | `autana suite <name> --set NAME=VALUE` | set a tunable before each capture; --set repeats |
 | `autana suite list [text] [--json]` | the registered suites; [on request] ones run only by name |
-| `autana selftest [seconds] [--verbose]` | build the autorun diagnostics image, flash, run every suite; 3000 s when omitted |
+| `autana selftest [seconds] [--verbose]` | build the autorun diagnostics image, flash, run every suite to SELFTEST_COMPLETE or a capture deadline |
 | `autana melody [volume] [--check] [--internal] [--json]` | development builds: play the phrase, or check every note with --check; --internal selects silent codec feedback |
 | `autana tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]` | development builds: measure <hz> over <ms> at volume % (firmware default 30) and report the level against a silence baseline, whether it was heard and the measured frequency; --pulse MS limits playback within the measurement window; --internal uses silent codec feedback |
 <!-- /generated: cli-tests -->

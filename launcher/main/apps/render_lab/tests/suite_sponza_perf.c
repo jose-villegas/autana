@@ -448,8 +448,8 @@ test_sponza_frame_cost_placed(void) {
 }
 
 /* `tests` once per perf quarter, with the scene loaded. */
-static void
-run_with_sponza(void (*tests)(void)) {
+void
+run_sponza_perf_suite(void) {
     sponza_suite_t loaded = sponza_suite_load();
     sponza = loaded.base.scene;
     pack = asset_store_loaded(loaded.load);
@@ -458,7 +458,9 @@ run_with_sponza(void (*tests)(void)) {
     (void)render_lab_apply_camera_settings(camera_entity);
     for (size_t q = 0; q < LAB_PERF_QUARTER_COUNT; q++) {
         perf_quarter = &lab_perf_quarters[q];
-        tests();
+        RUN_TEST_CASE(test_sponza_draw_stage_breakdown, perf_quarter->name);
+        RUN_TEST_CASE(test_sponza_frame_cost_along_the_flythrough, perf_quarter->name);
+        RUN_TEST_CASE(test_sponza_frame_cost_placed, perf_quarter->name);
     }
     sponza_suite_release(&loaded);
     sponza = ENTITY_NONE;
@@ -466,23 +468,6 @@ run_with_sponza(void (*tests)(void)) {
     flythrough = NULL;
 }
 
-static void
-perf_tests(void) {
-    RUN_TEST_CASE(test_sponza_draw_stage_breakdown, perf_quarter->name);
-    RUN_TEST_CASE(test_sponza_frame_cost_along_the_flythrough, perf_quarter->name);
-    RUN_TEST_CASE(test_sponza_frame_cost_placed, perf_quarter->name);
-}
-
-void
-run_sponza_perf_suite(void) {
-    run_with_sponza(perf_tests);
-}
-
-#else /* !DEVICE_BUILD */
-
-void
-run_sponza_perf_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER(run_sponza_perf_suite);
+SUITE_DEVICE_ONLY(run_sponza_perf_suite, "measures device performance with the live graphics target");

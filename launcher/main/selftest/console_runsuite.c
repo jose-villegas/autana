@@ -17,7 +17,8 @@
 static const char* TAG = "console";
 
 #define RUNSUITE_LIST_QUERY "?"
-#define RUNSUITE_LIST_BYTES (sizeof "RUNSUITE_SUITE name= on_request=0" + SUITE_NAME_MAX)
+#define RUNSUITE_LIST_BYTES                                                                                            \
+    (sizeof "RUNSUITE_SUITE name= on_request=0 skip_reason=" + SUITE_NAME_MAX + SUITE_SKIP_REASON_MAX)
 
 CONSOLE_FRAME_SLOT(console_runsuite_slot, console_runsuite_request_t, true, NULL)
 
@@ -27,10 +28,12 @@ typedef struct {
 } runsuite_listing_t;
 
 static void
-list_one(const char* name, bool on_request, void* context) {
+list_one(const suite_entry_t* suite, void* context) {
     runsuite_listing_t* listing = context;
     char line[RUNSUITE_LIST_BYTES];
-    (void)snprintf(line, sizeof line, "RUNSUITE_SUITE name=%s on_request=%d", name, on_request ? 1 : 0);
+    (void)snprintf(line, sizeof line, "RUNSUITE_SUITE name=%s on_request=%d%s%s", suite->name,
+                   suite->on_request ? 1 : 0, suite->skipped ? " skip_reason=" : "",
+                   suite->skipped ? suite->skip_reason : "");
     listing->reply(line);
     listing->count++;
 }

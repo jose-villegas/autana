@@ -7,6 +7,7 @@
 #include "render/r3d_span_internal.h"
 
 #include <assert.h>
+#include <float.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -50,13 +51,11 @@ r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_scale) {
     lens->height = view->viewport.height;
 }
 
-RENDER_IRAM_ATTR __attribute__((noinline)) void
+/* A lens refit runs outside the vertex loops. */
+__attribute__((noinline)) void
 r3d_lens_fit(r3d_lens_t* lens, int width, int height) {
-    /* Library call: one horizontal scale divide, once per refit. */
     const float scale_x = (float)width / (float)lens->width;
-    /* Library call: one vertical scale divide, once per refit. */
     const float scale_y = (float)height / (float)lens->height;
-    /* Library call: one matrix copy for row scaling, once per refit. */
     lens->m = mat4f_scale_rows(lens->m, (vec3f_t){scale_x, scale_y, 1.0F});
     lens->focal_x *= scale_x;
     lens->focal_y *= scale_y;
@@ -410,18 +409,29 @@ transform_position(const mat4f_t* screen, const int16_t p[3]) {
     return mat4f_apply(screen, (vec3f_t){(float)p[0], (float)p[1], (float)p[2]});
 }
 
+/* The reciprocal seed's Newton correction can turn +infinity into NaN. */
+static __attribute__((noinline, cold, const)) bool
+recover_projection(float z, float x, float y) {
+    return mathf_bits(z) == mathf_bits(INFINITY) && isfinite(x) && isfinite(y);
+}
+
 static inline __attribute__((always_inline)) void
 transform_store(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, biased_t b, bool inside_x, bool inside_y,
-                float iz, int* y0, int* y1, bool* unbounded, bool boxed, int* x0, int* x1, float* nearest) {
+                float iz, int* y0, int* y1, bool* unbounded, bool boxed, int* x0, int* x1, float* nearest,
+                bool recover) {
     if (l.z <= lens->project.near_z) {
         out->iz = 0.0F;
         *unbounded = true;
         return;
     }
     if (!(inside_x && inside_y)) {
-        out->iz = -1.0F;
-        *unbounded = true;
-        return;
+        if (!recover || !recover_projection(l.z, l.x, l.y)) {
+            out->iz = -1.0F;
+            *unbounded = true;
+            return;
+        }
+        b = (biased_t){lens->snap_cx, lens->snap_cy};
+        iz = 0.0F;
     }
     out->sx = (int16_t)r3d_span_unbias(b.x);
     out->sy = (int16_t)r3d_span_unbias(b.y);
@@ -452,14 +462,14 @@ transform_project(const r3d_lens_t* lens, vec3f_t l, float r, uint32_t lo_bits, 
  * cluster's rows, columns and depth. */
 static inline __attribute__((always_inline)) void
 transform_vertex(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, uint32_t lo_bits, uint32_t hi_bits,
-                 bool boxed, int* x0, int* x1, int* y0, int* y1, float* iz, bool* unbounded) {
+                 bool boxed, int* x0, int* x1, int* y0, int* y1, float* iz, bool* unbounded, bool recover) {
     const transform_projection_t p = transform_project(lens, l, mathf_recip(l.z), lo_bits, hi_bits);
-    transform_store(lens, out, l, p.b, p.inside_x, p.inside_y, p.iz, y0, y1, unbounded, boxed, x0, x1, iz);
+    transform_store(lens, out, l, p.b, p.inside_x, p.inside_y, p.iz, y0, y1, unbounded, boxed, x0, x1, iz, recover);
 }
 
 static inline __attribute__((always_inline)) r3d_pipeline_rows_t
 transform_cluster(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen, const r3d_lit_cluster_t* c,
-                  r3d_pipeline_vertex_t* cs, uint32_t lo_bits, uint32_t hi_bits, bool boxed) {
+                  r3d_pipeline_vertex_t* cs, uint32_t lo_bits, uint32_t hi_bits, bool boxed, bool recover) {
     const int end = c->vertex_first + c->vertex_count;
     int x0 = INT16_MAX;
     int x1 = INT16_MIN;
@@ -478,15 +488,15 @@ transform_cluster(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4
         const transform_projection_t p0 = transform_project(lens, l0, r0, lo_bits, hi_bits);
         const transform_projection_t p1 = transform_project(lens, l1, r1, lo_bits, hi_bits);
         transform_store(lens, &cs[v], l0, p0.b, p0.inside_x, p0.inside_y, p0.iz, &y0, &y1, &unbounded, boxed, &x0, &x1,
-                        &iz);
+                        &iz, recover);
         transform_store(lens, &cs[v + 1], l1, p1.b, p1.inside_x, p1.inside_y, p1.iz, &y0, &y1, &unbounded, boxed, &x0,
-                        &x1, &iz);
+                        &x1, &iz, recover);
     }
     for (; v < end; v++) {
         FRAME_LAP("r3d.transform.apply");
         const vec3f_t l = transform_position(screen, mesh->positions[v]);
         FRAME_LAP("r3d.transform.project");
-        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded);
+        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded, recover);
     }
     FRAME_LAP("r3d.transform.cluster");
     return (r3d_pipeline_rows_t){
@@ -526,7 +536,7 @@ transform_morphed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4
     bool unbounded = false;
     for (int v = c->vertex_first; v < c->vertex_first + c->vertex_count; v++) {
         const vec3f_t l = mat4f_apply(&fixed, morphed_position(mesh->positions[v], mesh->morph_delta[v], step));
-        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded);
+        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded, true);
     }
     return (r3d_pipeline_rows_t){
         (int16_t)x0, (int16_t)y0,    (int16_t)x1, (int16_t)y1, boxed ? r3d_span_depth_limit(iz) : 0,
@@ -565,50 +575,44 @@ blend_cluster(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t*
         rows[c].blend = band;
         return true;
     }
-    rows[c] = transform_cluster(mesh, lens, screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed);
+    rows[c] = transform_cluster(mesh, lens, screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed, true);
     rows[c].blend = band;
     return true;
 }
 
 static inline __attribute__((always_inline)) void
-transform_clusters(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lod_morph_t* morph,
-                   const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
-                   bool boxed) {
-    /* Library call: one matrix copy per transform call, never per vertex. */
-    const mat4f_t screen = mat4f_scale_rows(lens->m, (vec3f_t){R3D_SUBPIXEL, R3D_SUBPIXEL, 1});
+transform_clusters(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen,
+                   const r3d_lod_morph_t* morph, const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs,
+                   r3d_pipeline_rows_t* rows, bool boxed, bool recover) {
     const uint32_t lo_bits = mathf_bits(FAST_LO);
     const uint32_t hi_bits = mathf_bits(FAST_HI);
     for (int i = 0; i < count; i++) {
         const int c = clusters[i];
         if (morph != NULL && r3d_lod_cluster_blends(morph, mesh, c)) {
-            if (blend_cluster(mesh, lens, &screen, morph, c, cs, rows, lo_bits, hi_bits, boxed)) {
+            if (blend_cluster(mesh, lens, screen, morph, c, cs, rows, lo_bits, hi_bits, boxed)) {
                 continue;
             }
         }
         const r3d_pipeline_rows_t r =
-            transform_cluster(mesh, lens, &screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed);
+            transform_cluster(mesh, lens, screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed, recover);
         if (rows != NULL) {
             rows[c] = r;
         }
     }
 }
 
-/* The transform of a view that skips hidden clusters, boxing each one.
- * Library call: one matrix copy per transform call, inlined from the cluster transform, never per vertex. */
+/* The transform of a view that skips hidden clusters, boxing each one. */
 static RENDER_SKIP_ATTR __attribute__((noinline)) void
-transform_boxed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows) {
-    transform_clusters(mesh, lens, NULL, clusters, count, cs, rows, true);
+transform_boxed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen, const uint16_t* clusters,
+                int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows) {
+    transform_clusters(mesh, lens, screen, NULL, clusters, count, cs, rows, true, false);
 }
 
-void RENDER_IRAM_ATTR
-r3d_pipeline_transform(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                       r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
-    if (boxed) {
-        transform_boxed(mesh, lens, clusters, count, cs, rows);
-    } else {
-        transform_clusters(mesh, lens, NULL, clusters, count, cs, rows, false);
-    }
+/* Keep the plain recovery stack independent of the morph stack. */
+static __attribute__((noinline, cold)) void
+transform_nonfinite(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen, const uint16_t* clusters,
+                    int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
+    transform_clusters(mesh, lens, screen, NULL, clusters, count, cs, rows, boxed, true);
 }
 
 /* The transform of an instance in a blend, kept out of the plain one's code. */
@@ -616,7 +620,32 @@ static __attribute__((noinline, cold)) void
 transform_blending(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lod_morph_t* morph,
                    const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
                    bool boxed) {
-    transform_clusters(mesh, lens, morph, clusters, count, cs, rows, boxed);
+    const mat4f_t screen = mat4f_scale_rows(lens->m, (vec3f_t){R3D_SUBPIXEL, R3D_SUBPIXEL, 1});
+    transform_clusters(mesh, lens, &screen, morph, clusters, count, cs, rows, boxed, true);
+}
+
+/* Bound the absolute depth terms over the signed position ticks, leaving
+ * room for rounding so the ordinary vertex loops can omit recovery. */
+static __attribute__((noinline)) bool
+prepare_transform_screen(mat4f_t* screen, const r3d_lens_t* lens) {
+    *screen = mat4f_scale_rows(lens->m, (vec3f_t){R3D_SUBPIXEL, R3D_SUBPIXEL, 1});
+    const float limit = (FLT_MAX / 2.0F) / ((float)(MAT3F_AXES + 1) * -(float)INT16_MIN);
+    const float* depth = screen->m[MAT3F_AXES - 1];
+    return fabsf(depth[0]) <= limit && fabsf(depth[1]) <= limit && fabsf(depth[2]) <= limit
+           && fabsf(depth[MAT3F_AXES]) <= limit;
+}
+
+void RENDER_IRAM_ATTR
+r3d_pipeline_transform(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
+                       r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
+    mat4f_t screen;
+    if (!prepare_transform_screen(&screen, lens)) {
+        transform_nonfinite(mesh, lens, &screen, clusters, count, cs, rows, boxed);
+    } else if (boxed) {
+        transform_boxed(mesh, lens, &screen, clusters, count, cs, rows);
+    } else {
+        transform_clusters(mesh, lens, &screen, NULL, clusters, count, cs, rows, false, false);
+    }
 }
 
 void

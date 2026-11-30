@@ -243,11 +243,6 @@ run_present_sends_suite(void) {
     RUN_TEST(test_present_overlay_takes_off_only_the_last_borders);
 }
 
-#else
-
-void
-run_present_sends_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_present_sends_suite);
+SUITE_DEVICE_ONLY(run_present_sends_suite, "checks transfers through the device presentation path");

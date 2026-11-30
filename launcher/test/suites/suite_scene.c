@@ -6646,8 +6646,9 @@ test_animation_rate_reads_last_drawn_bounds_and_rejects_offscreen(void) {
     scene_t* scene = columns(root);
     entity_t red = entity_find(root, name_hash("red"));
     scene_animator_t* a = &scene->animators[row_of(red)];
-    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
-    render_context_set_settings(render_context_main(), &settings);
+    render_settings_t* settings = suite_test_calloc(1, sizeof(*settings));
+    *settings = RENDER_SETTINGS_DEFAULT;
+    render_context_set_settings(render_context_main(), settings);
     frame_due(scene, a);
     TEST_ASSERT_EQUAL_INT((RENDER_SETTINGS_DEFAULT.anim.far_every), a->interval);
     TEST_ASSERT_GREATER_THAN_FLOAT(0.0F, a->drawn_radius_px);

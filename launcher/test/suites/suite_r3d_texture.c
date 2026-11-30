@@ -1,4 +1,3 @@
-#ifndef DEVICE_BUILD
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -49,7 +48,6 @@ static r3d_texture_t* texture;
 static uint8_t* mask_ltex;          /* a MASK1 entry, when a test builds one */
 static r3d_texture_t* mask_texture; /* ... and what it opens to */
 static bool* marks;                 /* the pixels mark_won() saw won, SIDE a row */
-static uint8_t* spare;              /* a test's scratch bytes */
 
 static void
 cleanup(void) {
@@ -59,14 +57,12 @@ cleanup(void) {
     free(mask_ltex);
     free(mask_texture);
     free(marks);
-    free(spare);
     buffers = NULL;
     ltex = NULL;
     texture = NULL;
     mask_ltex = NULL;
     mask_texture = NULL;
     marks = NULL;
-    spare = NULL;
 }
 
 /* An 8x8 INDEX4 texture with two mips: texel (x, y) of level 0 holds
@@ -755,45 +751,50 @@ test_a_steep_screen_sliver_respects_the_mask_and_depth_limit(void) {
     }
 }
 
+enum { AFFINE, DIVIDED, MASKED, LEVELLED, TEXTURE_MODES };
+
+static void
+check_steep_texture_mode(int winding, int mode) {
+    const r3d_span_vertex_t* a = &STEEP_SLIVER[0];
+    const r3d_span_vertex_t* b = &STEEP_SLIVER[1 + winding];
+    const r3d_span_vertex_t* c = &STEEP_SLIVER[2 - winding];
+    const uint16_t limit = r3d_span_depth_limit(STEEP_SLIVER[1].z);
+    clear();
+    r3d_span_target_t target = target_at(0);
+    target.skip_hidden = true;
+    r3d_span_writer_t writer;
+    with_marking_writer(&target, &writer);
+    const float extent = mode == LEVELLED ? TEX_SIDE : 1.0F / (float)R3D_SPAN_RANGE;
+    const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, extent}, {winding ? extent : 0, 0}, {winding ? 0 : extent, 0}};
+    r3d_span_set_texture(&target, &(render_texture_settings_t){
+                                      .divide_px = mode == DIVIDED ? R3D_SPAN_SCREEN_SIDE : 0,
+                                  });
+    r3d_span_texture_setup_t setup = {0};
+    TEST_ASSERT_TRUE(
+        r3d_span_textured_fill_with(&target, a, b, c, uv, mode == MASKED ? mask_texture : texture, &setup));
+    TEST_ASSERT_EQUAL(mode == DIVIDED, setup.divide > 0);
+    if (mode != MASKED) {
+        TEST_ASSERT_EQUAL(mode == LEVELLED, setup.sampler.mask < TEX_SIDE - 1);
+    }
+    int drawn = 0;
+    for (int i = 0; i < PIXELS; i++) {
+        const uint16_t z = buffers[PIXELS + i];
+        TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
+        TEST_ASSERT_EQUAL(z != R3D_DEPTH_EMPTY, marks[i]);
+        drawn += z != R3D_DEPTH_EMPTY;
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, drawn);
+    free(marks);
+    marks = NULL;
+}
+
 static void
 test_steep_texture_walkers_and_writers_respect_the_depth_limit(void) {
-    enum { AFFINE, DIVIDED, MASKED, LEVELLED, TEXTURE_MODES };
-
     fixture();
     mask_texture_open();
-    const r3d_span_vertex_t* a = &STEEP_SLIVER[0];
-    const uint16_t limit = r3d_span_depth_limit(STEEP_SLIVER[1].z);
     for (int winding = 0; winding < 2; winding++) {
-        const r3d_span_vertex_t* b = &STEEP_SLIVER[1 + winding];
-        const r3d_span_vertex_t* c = &STEEP_SLIVER[2 - winding];
         for (int mode = AFFINE; mode < TEXTURE_MODES; mode++) {
-            clear();
-            r3d_span_target_t target = target_at(0);
-            target.skip_hidden = true;
-            r3d_span_writer_t writer;
-            with_marking_writer(&target, &writer);
-            const float extent = mode == LEVELLED ? TEX_SIDE : 1.0F / (float)R3D_SPAN_RANGE;
-            const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, extent}, {winding ? extent : 0, 0}, {winding ? 0 : extent, 0}};
-            r3d_span_set_texture(&target, &(render_texture_settings_t){
-                                              .divide_px = mode == DIVIDED ? R3D_SPAN_SCREEN_SIDE : 0,
-                                          });
-            r3d_span_texture_setup_t setup = {0};
-            TEST_ASSERT_TRUE(
-                r3d_span_textured_fill_with(&target, a, b, c, uv, mode == MASKED ? mask_texture : texture, &setup));
-            TEST_ASSERT_EQUAL(mode == DIVIDED, setup.divide > 0);
-            if (mode != MASKED) {
-                TEST_ASSERT_EQUAL(mode == LEVELLED, setup.sampler.mask < TEX_SIDE - 1);
-            }
-            int drawn = 0;
-            for (int i = 0; i < PIXELS; i++) {
-                const uint16_t z = buffers[PIXELS + i];
-                TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
-                TEST_ASSERT_EQUAL(z != R3D_DEPTH_EMPTY, marks[i]);
-                drawn += z != R3D_DEPTH_EMPTY;
-            }
-            TEST_ASSERT_GREATER_THAN_INT(0, drawn);
-            free(marks);
-            marks = NULL;
+            check_steep_texture_mode(winding, mode);
         }
     }
 }
@@ -1028,8 +1029,7 @@ test_mask1_moved_texels_copy_every_level_exactly(void) {
     }
     TEST_ASSERT_EQUAL(ASSET_OK, mask_open(size));
     TEST_ASSERT_EQUAL_UINT32(total, (uint32_t)r3d_texture_texel_bytes(mask_texture));
-    spare = malloc((2 * total) + 1);
-    TEST_ASSERT_NOT_NULL(spare);
+    uint8_t* spare = suite_test_calloc((2 * total) + 1, sizeof *spare);
     memcpy(spare, texels, total);
     uint8_t* moved = spare + total;
     moved[total] = MASK_GUARD;
@@ -2216,12 +2216,8 @@ window_triangle(r3d_span_vertex_t v[3], vec2f_t uv[3]) {
 }
 
 static void
-test_row_windows_draw_the_pixels_the_whole_target_does(void) {
-    fixture();
+assert_row_windows_match(const r3d_span_vertex_t v[3], const vec2f_t uv[3], const char* colour_failure) {
     clear();
-    r3d_span_vertex_t v[3];
-    vec2f_t uv[3];
-    window_triangle(v, uv);
     const render_texture_settings_t settings = settings_of(WINDOW_DIVIDE_PX, WINDOW_BEND);
     r3d_span_target_t whole = target_at(0);
     r3d_span_set_texture(&whole, &settings);
@@ -2241,8 +2237,36 @@ test_row_windows_draw_the_pixels_the_whole_target_does(void) {
             r3d_span_textured_triangle(&window, &v[0], &v[1], &v[2], uv, texture);
         }
         TEST_ASSERT_GREATER_THAN_MESSAGE(0, covered_pixels(0), "the triangle draws nothing");
-        TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(buffers, buffers + (2 * PIXELS), PIXELS, "a window's colour differs");
+        TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(buffers, buffers + (2 * PIXELS), PIXELS, colour_failure);
         TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(depths_of(0), depths_of(1), PIXELS, "a window's depth differs");
+    }
+}
+
+static void
+test_row_windows_draw_the_pixels_the_whole_target_does(void) {
+    fixture();
+    r3d_span_vertex_t v[3];
+    vec2f_t uv[3];
+    window_triangle(v, uv);
+    assert_row_windows_match(v, uv, "a dividing window's colour differs");
+}
+
+static void
+test_row_window_planes_match_the_whole_canvas_through_clipping(void) {
+    fixture();
+    static const int offsets[][2] = {{0, 0}, {3, -4}, {-2, 1}, {-2, -4}};
+    static const vec2f_t uv[3] = {{0, 0}, {TEX_SIDE, 0}, {0, TEX_SIDE}};
+    static const vec2f_t single_texel[3] = {{TEX_SIDE - 1, 0}, {TEX_SIDE - 1, 0}, {TEX_SIDE - 1, 0}};
+    for (size_t i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
+        const int x = offsets[i][0];
+        const int y = offsets[i][1];
+        const r3d_span_vertex_t v[3] = {
+            vertex(x + 2.2F, y + 1.1F, WINDOW_Z_FAR, 32.5F),
+            vertex(x + 43.3F, y + 35.7F, WINDOW_Z_NEAR, 223.75F),
+            vertex(x + 0.6F, y + 46.7F, WINDOW_Z_SIDE, 127.25F),
+        };
+        assert_row_windows_match(v, uv, "a window's colour differs");
+        assert_row_windows_match(v, single_texel, "a window's light differs");
     }
 }
 
@@ -2288,8 +2312,8 @@ test_short_windows_of_a_tall_mildly_bent_triangle_draw_the_whole_ones_pixels(voi
     TEST_ASSERT_NOT_EQUAL(tall_segment_px((float)TALL_SIDE), tall_segment_px((float)TALL_COLUMNS));
     fixture();
     const size_t pixels = (size_t)TALL_COLUMNS * TALL_ROWS_ALL;
-    uint16_t* both = calloc(pixels * 4, sizeof *both); /* colour and depth, whole then windows */
-    TEST_ASSERT_NOT_NULL(both);
+    /* Colour and depth, whole then windows. */
+    uint16_t* const both = suite_test_calloc(pixels * 4, sizeof *both);
     r3d_span_vertex_t v[3];
     vec2f_t uv[3];
     tall_triangle(v, uv);
@@ -2311,7 +2335,6 @@ test_short_windows_of_a_tall_mildly_bent_triangle_draw_the_whole_ones_pixels(voi
     TEST_ASSERT_GREATER_THAN_MESSAGE(COVERED_MIN, covered, "the triangle covers too little to tell");
     TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(both, windows, pixels, "a window's colour differs");
     TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(both + pixels, windows + pixels, pixels, "a window's depth differs");
-    free(both);
 }
 
 /* A dividing sliver reaching far past the target, its corners in raw
@@ -2915,6 +2938,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_the_segment_stays_put_when_it_cannot_double_and_divide_px_0_is_affine);
     RUN_TEST(test_a_spans_last_pixel_matches_the_truth_at_every_length_around_a_segment);
     RUN_TEST(test_row_windows_draw_the_pixels_the_whole_target_does);
+    RUN_TEST(test_row_window_planes_match_the_whole_canvas_through_clipping);
     RUN_TEST(test_short_windows_of_a_tall_mildly_bent_triangle_draw_the_whole_ones_pixels);
     RUN_TEST(test_four_row_windows_of_a_dividing_triangle_sample_the_whole_ones_texels);
     RUN_TEST(test_a_triangle_whose_width_is_divide_px_steps_affine_and_one_pixel_wider_divides);
@@ -2935,4 +2959,3 @@ run_r3d_texture_suite(void) {
 }
 
 SUITE_REGISTER(run_r3d_texture_suite);
-#endif

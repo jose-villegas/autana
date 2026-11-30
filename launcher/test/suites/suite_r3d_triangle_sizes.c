@@ -335,11 +335,6 @@ run_r3d_triangle_sizes_suite(void) {
     RUN_TEST(test_poses_read_from_standard_input_when_the_path_is_a_dash);
 }
 
-#else
-
-void
-run_r3d_triangle_sizes_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_r3d_triangle_sizes_suite);
+SUITE_HOST_ONLY(run_r3d_triangle_sizes_suite, "runs the host triangle-size command and reads its output");
