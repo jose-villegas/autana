@@ -48,6 +48,7 @@ def rows_for(job, scene):
 
 
 def write(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS, lineterminator='\n')
         writer.writeheader()

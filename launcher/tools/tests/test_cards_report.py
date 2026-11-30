@@ -108,6 +108,13 @@ class CardsReportTests(unittest.TestCase):
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
                     f"rest budget {total['budget']}, emitted by the unlit import {total['scene_total']}") in text
 
+    def test_write_creates_missing_parent_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / 'docs/render/offline/data/cards.csv'
+            cards_report.write(data, [dict(material='leaf')])
+            with data.open(newline='', encoding='utf-8') as stream:
+                self.assertEqual([row['material'] for row in csv.DictReader(stream)], ['leaf'])
+
     def test_table_includes_card_copies_and_drawn_triangles(self):
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory) / 'cards.csv'
