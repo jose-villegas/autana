@@ -34,13 +34,13 @@ from r3d.import_settings import (  # noqa: E402
     seal_camera,
 )
 from r3d.light import (  # noqa: E402
-    drop_masked,
     encode_srgb8,
     face_colours,
     light,
     merge_matching_colours,
     sample_albedo,
     to_srgb8,
+    triangle_mask,
     visible_from_region,
 )
 from r3d.lod.bake_levels import bake_lit_mesh
@@ -49,11 +49,12 @@ from r3d.lit_mesh import (  # noqa: E402
     POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, panel_colour, build_lit_mesh, rest_bundle_entries,
 )
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
+from r3d.meshopt import PERMISSIVE
 from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups, start_budget
 from r3d.objects.carve import free_repeats
 from r3d.objects import allocate
-from r3d.objects.stand_ins import box_stand_in
+from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
@@ -248,7 +249,7 @@ def thin_choice(src, tri_v, tri_m, settings, renderer, seen, selected):
     return thin_keep(tri_m, src.tri_o, piece, settings.thin, cut, ratio, src.names, skip=selected), piece
 
 
-def _missing_stand_ins(source, missing, job, scene, occluder, bounce):
+def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bounce):
     if not len(missing):
         return {}
     rows_by_owner = grouped_indices(source.tri_o)
@@ -257,7 +258,13 @@ def _missing_stand_ins(source, missing, job, scene, occluder, bounce):
     for obj in missing.tolist():
         rows = rows_by_owner[obj]
         points, faces = compact(source.p, source.tri_v[rows])
-        stand = box_stand_in(points, np.zeros((len(points), channels)), faces, source.tri_m[rows])
+        mesh = points, np.zeros((len(points), channels)), faces, source.tri_m[rows]
+        if obj in unseen:
+            stand = box_stand_in(*mesh)
+            if stand.kind == 'box':
+                boxes.append(source.object_names[obj])
+        else:
+            stand = shape_at_floor(*mesh, 0.0, PERMISSIVE)
         stand_ins[obj] = shade_placed(source, job, scene, stand.positions, stand.rgb, stand.tris, stand.materials,
                                     occluder, bounce, preserve_corners=True, lit=job.bake is not None)
     return stand_ins
@@ -276,6 +283,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     tri_v, tri_t, tri_m = src.tri_v, src.tri_t, src.tri_m
     source = with_triangles(src, tri_v, tri_t, tri_m) if settings.simplify else None
+    source_owners = np.unique(src.tri_o) if source is not None else ()
+    selected_cards = np.zeros(len(tri_v), dtype=bool)
     accepted_cards, card_report = [], None
     # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
     # source hold it, so the surfaces the cards are drawn over keep its shadows.
@@ -290,17 +299,33 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), "
                 f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
-        selected_cards = np.isin(tri_m, [material for material, _, _ in accepted_cards])
-        if selected_cards.any():
-            light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
-            tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
-            src.tri_o = src.tri_o[~selected_cards]
-            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
+    masked_objects = np.empty(0, dtype=int)
     with recorder.step("alpha mask", len(tri_v)) as step:
+        keep = np.ones(len(tri_v), dtype=bool)
         if settings.alpha_keep is not None:
-            tri_v, tri_t, tri_m, keep = drop_masked(src.p, src.uv, tri_v, tri_t, tri_m, src.textures, settings.alpha_keep)
-            if light_only is not None:
-                light_only = drop_masked(src.p, src.uv, *light_only, src.textures, settings.alpha_keep)[:3]
+            keep, opaque = triangle_mask(src.p, src.uv, tri_v, tri_t, tri_m, src.textures, settings.alpha_keep)
+            masked_objects = np.setdiff1d(src.tri_o, src.tri_o[opaque])
+            if source is not None:
+                source = with_triangles(source, tri_v[opaque], tri_t[opaque], tri_m[opaque], tri_o=src.tri_o[opaque])
+        if accepted_cards:
+            unmasked = ~np.isin(src.tri_o, masked_objects)
+            cards = []
+            for material, shape, report in accepted_cards:
+                owners = src.tri_o[(tri_m == material) & unmasked]
+                if not len(owners):
+                    report['accepted'] = False
+                    continue
+                if int(shape['owner']) in masked_objects:
+                    shape['owner'] = str(owners[0])
+                cards.append((material, shape, report))
+            accepted_cards = cards
+            selected_cards = np.isin(tri_m, [material for material, _, _ in accepted_cards])
+            if selected_cards.any():
+                only = keep & selected_cards
+                light_only = tri_v[only], tri_t[only], tri_m[only]
+        if settings.alpha_keep is not None or selected_cards.any():
+            keep &= ~selected_cards
+            tri_v, tri_t, tri_m = tri_v[keep], tri_t[keep], tri_m[keep]
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
         step["triangles_out"] = len(tri_v)
@@ -359,7 +384,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng)
-        visibility_culled = np.setdiff1d(src.tri_o, src.tri_o[seen]) if visibility and source is not None else ()
+        visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum())) as step:
         points, held = src.p, np.zeros(len(tri_v), dtype=bool)
@@ -373,7 +398,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             seen[carved] = carved_keep[carved]
         step["triangles_out"] = int(seen.sum())
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
-    mesh_report = {}
+    boxes = []
+    mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes)
+    required_owners = np.setdiff1d(source_owners, masked_objects, assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
@@ -413,14 +440,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         tri_double = np.concatenate(all_double) if all_double else np.empty(0, dtype=int)
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
         owners = np.concatenate(all_obj) if all_obj else np.empty(0, dtype=int)
-        source_owners = np.unique(source.tri_o) if source is not None else ()
-        missing = np.setdiff1d(source_owners, owners, assume_unique=False)
-        stand_ins = _missing_stand_ins(source, missing, job, scene, occluder, bounce)
+        missing = np.setdiff1d(required_owners, owners)
+        stand_ins = _missing_stand_ins(source, missing, visibility_culled, boxes, job, scene, occluder, bounce)
         step["triangles_out"] = len(tris)
     ceiling = getattr(renderer.variant, "ceiling", None)
     card_triangles = sum(report['triangles'] for _, _, report in accepted_cards)
     with recorder.step("simplify", len(tris)) as step:
-        if len(source_owners):
+        if len(required_owners):
             steps = settings.simplify
             positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, start_budget(renderer.variant),
                                                    allocation=Allocation(tri_o=owners, object_names=src.object_names,
@@ -463,16 +489,16 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         mesh_report['cards'] = card_report
     if len(source_owners):
         counts = mesh_report.get('object_triangles', {})
-        missing_output = [source.object_names[obj] for obj in source_owners if not counts.get(obj)]
+        missing_output = [source.object_names[obj] for obj in required_owners if not counts.get(obj)]
         if missing_output:
             raise SettingsError(f"source objects emitted zero triangles: {', '.join(missing_output)}")
         for _, shape, _ in accepted_cards:
             owner = int(shape['owner'])
             counts[owner] += len(shape['tris'])
-        mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts[obj])
+        mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
-                                          for obj in visibility_culled if obj in stand_ins}
+                                          for obj in stand_ins if obj in visibility_culled}
     drawn = mesh_report.get('scene_total', len(tris) + card_triangles)
     stored = mesh_report.get('stored_total', len(tris) + card_triangles)
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)

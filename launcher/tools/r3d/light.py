@@ -33,17 +33,23 @@ def triangle_alpha(uv, tri_t, texture):
     return alpha / len(ALPHA_POINTS)
 
 
-def drop_masked(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha=0.5):
-    """Alpha-tested cards (leaves, chains) keep only triangles mostly opaque."""
-    keep = np.ones(len(tri_v), dtype=bool)
+def triangle_mask(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha):
+    """Return the geometry keep mask and the alpha-only decision for each row."""
+    opaque = np.ones(len(tri_v), dtype=bool)
     tested = alpha_tested(textures)
     for m, tex in enumerate(textures):
         sel = np.nonzero(tri_m == m)[0]
         if not tested[m] or len(sel) == 0:
             continue
-        keep[sel] = triangle_alpha(uv, tri_t[sel], tex) >= keep_alpha
-    keep &= triangle_areas(p, tri_v) > 1e-6
+        opaque[sel] = triangle_alpha(uv, tri_t[sel], tex) >= keep_alpha
+    keep = opaque & (triangle_areas(p, tri_v) > 1e-6)
     log(f"masked/degenerate triangles dropped: {np.count_nonzero(~keep)}")
+    return keep, opaque
+
+
+def drop_masked(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha=0.5):
+    """Alpha-tested cards (leaves, chains) keep only triangles mostly opaque."""
+    keep, _ = triangle_mask(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha)
     result = (tri_v[keep], tri_t[keep], tri_m[keep])
     return (*result, keep)
 

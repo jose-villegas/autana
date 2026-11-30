@@ -356,17 +356,21 @@ The rest shares a colour-aware pass. Groups with a lower cap or excessive
 measured error get their own pass. Each pass measures error in both directions,
 including after leak locks.
 
-Each source object keeps at least its source count or its oriented box's count,
-whichever is smaller. A collapse below that minimum uses the fitted box, or
-keeps the source when it is smaller or has locked vertices.
+Each source object has a floor at the smaller of its source triangle count and
+its oriented box's count. A partially masked object keeps its floor on the
+remaining geometry. An entirely alpha-masked object emits nothing.
 
-Surface-matched copies share the same minimum triangle count.
+A seen object under its floor targets that count on its own mesh. Locked
+vertices and topology can require more triangles. With no visibility step,
+every object is treated as seen.
 
 | Pass | Count and emission | Locks across capped splits |
 |---|---|---|
 | Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group |
 | Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
-| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. | Selected mesh policy |
+| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy |
+| Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
+| Fully masked object | The alpha mask rejects every source triangle. The object has no floor and emits zero triangles. | — |
 
 A target error below `UNLIMITED_ERROR` disables regularization. A pass with
 only a triangle target keeps its regularization settings.

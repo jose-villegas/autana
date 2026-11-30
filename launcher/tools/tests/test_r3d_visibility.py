@@ -15,8 +15,10 @@ try:
     from tests import soup
 
     from r3d import mesh_import
+    from r3d import simplify as simplifier
     from r3d.light import coincident_faces, visible_from_region
     from r3d.import_settings import SettingsError
+    from r3d.obj import Texture
     from r3d.objects.stand_ins import box_minimum, oriented_box
 except ImportError:
     np = None
@@ -52,6 +54,77 @@ class CoincidentFaceTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ImportWiringTests(unittest.TestCase):
+    def import_cards(self, cards, owners, *, alpha=None, seen=None, budget=None):
+        points = np.concatenate([p for p, _ in cards]).astype(float)
+        starts = np.cumsum([0] + [len(p) for p, _ in cards[:-1]])
+        tris = np.concatenate([np.asarray(t) + start for (_, t), start in zip(cards, starts)])
+        tri_o = np.repeat(owners, [len(t) for _, t in cards])
+        names = [str(obj) for obj in range(max(owners) + 1)]
+        materials, textures, uv, tri_t = np.zeros(len(tris), dtype=int), [None], None, None
+        if alpha is not None:
+            pixels = np.ones((2, 2, 4))
+            pixels[:, 0, 3] = 0
+            textures = [Texture.from_levels([pixels])]
+            uv = np.array([[0.25, 0.25], [0.75, 0.25]])
+            tri_t = np.repeat(np.asarray(alpha)[:, None], tris.shape[1], axis=1)
+        source = SimpleNamespace(p=points, colors=None, uv=uv, tri_v=tris, tri_t=tri_t, tri_o=tri_o,
+                                 tri_m=materials, names=["m"], textures=textures, object_names=names, two_sided=False)
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=0.5 if alpha is not None else None,
+                                   thin=None, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
+                                                                       seal_seams=False), double_sided=set(), meshes=[])
+        renderer = SimpleNamespace(visibility=None if seen is None else SimpleNamespace(rounds=1),
+                                   variant=SimpleNamespace(triangles=budget or len(tris), split_reserve=0))
+        job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
+        with mock.patch.object(mesh_import, "load_source", return_value=source), \
+                mock.patch.object(mesh_import, "RayQuery"), \
+                mock.patch.object(mesh_import, "visible_triangles", return_value=seen), \
+                mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
+            return mesh_import.bake_geometry(job, None)
+
+    def test_fully_masked_object_emits_zero_and_partial_mask_keeps_its_floor(self):
+        geometry = self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0])
+        totals = {row["name"]: row["triangles"] for row in geometry.mesh_report["object_triangles"]}
+        self.assertEqual(totals, {"0": 0, "1": 1})
+        self.assertEqual(geometry.mesh_report["masked_objects"], ["0"])
+        self.assertEqual(len(geometry.tris), 1)
+
+    def test_zero_check_rejects_a_seen_unmasked_object(self):
+        simplify = mesh_import.simplify
+
+        def drop_seen(*args, allocation, **kwargs):
+            positions, colours, triangles, labels = simplify(*args, allocation=allocation, **kwargs)
+            allocation.report['object_triangles'].pop(0)
+            return positions, colours, triangles[:0], labels[:0]
+
+        with mock.patch.object(mesh_import, "simplify", side_effect=drop_seen):
+            with self.assertRaisesRegex(SettingsError, 'zero triangles: 0'):
+                self.import_cards([card([0, 0, 0])], [0], seen=np.ones(2, dtype=bool))
+
+    def test_seen_object_keeps_its_own_floor_shape_and_hidden_object_uses_a_box(self):
+        grid = [[x, y, 0] for y in range(3) for x in range(3)]
+        faces = [[i + a, i + b, i + c] for i in (0, 1, 3, 4) for a, b, c in ((0, 1, 4), (0, 4, 3))]
+        hidden = (np.asarray(grid) + [0, 0, -2], faces)
+        anchor = card([0, 0, 5], half=100)
+        collapse = simplifier.simplify_with_update
+        minimum = box_minimum(np.asarray(grid, dtype=float), np.asarray(faces))
+
+        def under_floor(p, c, t, target, *args, **kwargs):
+            p, c, t, kept = collapse(p, c, t, target, *args, **kwargs)
+            if target != minimum:
+                t = t[~np.all(p[t, 2] == 0, axis=1)]
+            return p, c, t, kept
+
+        with mock.patch.object(simplifier, "simplify_with_update", side_effect=under_floor):
+            geometry = self.import_cards([(grid, faces), hidden, anchor], [0, 1, 2],
+                                         seen=np.repeat([True, False, True], [len(faces), len(faces), len(anchor[1])]),
+                                         budget=64)
+        corners = geometry.positions[geometry.tris]
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        self.assertEqual(np.sign(normals[corners[:, 0, 2] == 0, 2]).tolist(), [1] * minimum)
+        self.assertEqual(sorted(np.sign(normals[corners[:, 0, 2] == -2, 2])), [-1, -1, 1, 1])
+        self.assertEqual(geometry.mesh_report['box_objects'], ['1'])
+        self.assertEqual(sum(row['triangles'] for row in geometry.mesh_report['object_triangles']), len(geometry.tris))
+
     def test_the_import_step_uses_the_camera_region(self):
         scene = SimpleNamespace(region=((-1, -1, -1), (1, 1, 1)))
         visibility = SimpleNamespace(rounds=2)

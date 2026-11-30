@@ -178,18 +178,18 @@ class _Collapse:
 
     @cached_property
     def minimums(self):
-        from .objects.stand_ins import box_stand_in
+        from .objects.stand_ins import box_minimum
 
         minimums = {}
         for owner, rows in grouped_indices(self.owners).items():
             used, local = np.unique(self.triangles[rows], return_inverse=True)
             faces = local.reshape(-1, 3)
             source = self.points[used], self.colours[used], faces, self.labels[rows]
-            minimums[owner] = used, source, box_stand_in(*source)
+            minimums[owner] = used, source, box_minimum(self.points[used], faces), None
         return minimums
 
     def keep_objects(self, result, owners, held):
-        from .objects.stand_ins import BOX_TRIANGLES
+        from .objects.stand_ins import BOX_TRIANGLES, shape_at_floor
 
         counts = np.bincount(owners, minlength=int(self.owners.max()) + 1)
         small = np.flatnonzero(counts < BOX_TRIANGLES)
@@ -198,11 +198,16 @@ class _Collapse:
         restored = []
         keep = np.ones(len(owners), dtype=bool)
         for owner in small:
-            used, source, box = self.minimums[owner]
-            if counts[owner] < len(box.tris):
+            used, source, minimum, floor_shape = self.minimums[owner]
+            if counts[owner] < minimum:
                 keep[owners == owner] = False
-                restored.append(source if held is not None and np.any(held[used])
-                                else (box.positions, box.rgb, box.tris, box.materials))
+                if held is not None and np.any(held[used]):
+                    restored.append(source)
+                    continue
+                if floor_shape is None:
+                    floor_shape = shape_at_floor(*source, self.weight, self.options)
+                    self.minimums[owner] = used, source, minimum, floor_shape
+                restored.append((floor_shape.positions, floor_shape.rgb, floor_shape.tris, floor_shape.materials))
         if not restored:
             return result
         p, t, (c, m) = result
@@ -488,7 +493,7 @@ ALLOCATION_TRIALS = 3
 
 def stand_in_within(positions, rgb, tris, materials, budget, deviation, options, lock, error, sample=None):
     """Grow a colour-aware stand-in's budget until it fits the measured error."""
-    from .objects.stand_ins import BOX_TRIANGLES, StandIn, best_stand_in, box_stand_in
+    from .objects.stand_ins import BOX_TRIANGLES, StandIn, best_stand_in, box_minimum, shape_at_floor
 
     current = budget
     options = _pass_options(options, error)
@@ -522,13 +527,14 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
                 candidates.append(dict(kind=stand.kind, triangles=len(faces), error=None, chosen=True))
                 current, moved = budget, measured
     if len(stand.tris) < min(len(tris), BOX_TRIANGLES):
-        minimum = box_stand_in(positions, rgb, tris, materials)
-        if len(stand.tris) < len(minimum.tris):
-            stand = source if lock is not None and np.any(lock) else minimum
+        minimum = box_minimum(positions, tris)
+        if len(stand.tris) < minimum:
+            stand = shape_at_floor(positions, rgb, tris, materials,
+                                   colour_weight(positions, tris, minimum, deviation), options, lock)
             moved = detail.surface_error(positions, tris, stand.positions, stand.tris)
             candidates = [dict(row, chosen=False) for row in candidates]
             candidates.append(dict(kind=stand.kind, triangles=len(stand.tris), error=None, chosen=True))
-    return stand, candidates, len(tris) if stand is source else current, moved
+    return stand, candidates, len(tris) if stand.kind == 'source' else current, moved
 
 
 def rule_shapes(candidates, rule, held):

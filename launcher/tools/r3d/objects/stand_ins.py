@@ -11,7 +11,7 @@ from render.colour_maths import lab
 from r3d import log
 from r3d.geometry import bounds_diagonal, closest_point_on_triangles, face_normals
 from r3d.lit_mesh import RGB_CHANNELS
-from r3d.meshopt import simplify_with_update
+from r3d.meshopt import PRUNE, simplify_with_update
 from r3d.objects.contact import surface_border
 from r3d.ray_query import RayQuery
 from r3d.simplify import _label_after, object_groups
@@ -98,6 +98,16 @@ def box_stand_in(positions, rgb, tris, materials):
             values, counts = np.unique(materials, return_counts=True)
             return StandIn('box', corners, np.tile(rgb[used].mean(axis=0), (len(corners), 1)), faces,
                            np.full(len(faces), values[np.argmax(counts)]), None)
+    return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
+
+
+def shape_at_floor(positions, rgb, tris, materials, weight, options, lock=None):
+    """Use the object's surface at the box's count, preserving locked vertices and topology limits."""
+    floor = box_minimum(positions, tris)
+    if floor < len(tris) and (lock is None or not np.any(lock)):
+        stand = regular(positions, rgb, tris, materials, floor, weight, options & ~PRUNE, lock)
+        if len(stand.tris) >= floor:
+            return stand
     return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
 
 
