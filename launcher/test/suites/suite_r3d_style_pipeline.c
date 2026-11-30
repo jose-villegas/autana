@@ -747,6 +747,31 @@ static const r3d_pipeline_vertex_t SLIVER[R3D_SPAN_CORNERS] = {
 };
 
 static void
+check_sliver_depth_skip(int steep, bool writes) {
+    const int clipped_probe = pixel_index(ACROSS_PROBE_X, ACROSS_PROBE_Y);
+    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[clipped_probe]);
+    int clamped = 0;
+    for (int i = 0; i < SCENE_W * SCENE_H; i++) {
+        TEST_ASSERT_EQUAL_HEX16(plane(0, PLANE_COLOUR)[i], plane(1, PLANE_COLOUR)[i]);
+        TEST_ASSERT_EQUAL_UINT16(plane(0, PLANE_TAG)[i], plane(1, PLANE_TAG)[i]);
+        const uint16_t off = plane(0, PLANE_DEPTH)[i], on = plane(1, PLANE_DEPTH)[i];
+        if (off != on) {
+            const uint16_t limit = scene->rows[steep].depth;
+            TEST_ASSERT_GREATER_THAN_UINT16(limit, off);
+            TEST_ASSERT_EQUAL_UINT16(limit, on);
+            if (writes) {
+                TEST_ASSERT_EQUAL_UINT16(TAG_BASE + steep, plane(1, PLANE_TAG)[i]);
+            }
+            clamped++;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, clamped);
+    if (writes) {
+        TEST_ASSERT_EQUAL_UINT16(TAG_BASE + ACROSS_NEAR, plane(0, PLANE_TAG)[clipped_probe]);
+    }
+}
+
+static void
 test_only_the_capped_sliver_changes_after_a_depth_skip(void) {
     enum { HIDDEN = BOUNDED_SCENE_CLUSTERS, STEEP, CLUSTERS };
 
@@ -780,27 +805,7 @@ test_only_the_capped_sliver_changes_after_a_depth_skip(void) {
             fill_count[skip] = fills_total();
         }
         TEST_ASSERT_EQUAL_INT(fill_count[0] - 1, fill_count[1]);
-        const int clipped_probe = pixel_index(ACROSS_PROBE_X, ACROSS_PROBE_Y);
-        TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[clipped_probe]);
-        int clamped = 0;
-        for (int i = 0; i < SCENE_W * SCENE_H; i++) {
-            TEST_ASSERT_EQUAL_HEX16(plane(0, PLANE_COLOUR)[i], plane(1, PLANE_COLOUR)[i]);
-            TEST_ASSERT_EQUAL_UINT16(plane(0, PLANE_TAG)[i], plane(1, PLANE_TAG)[i]);
-            const uint16_t off = plane(0, PLANE_DEPTH)[i], on = plane(1, PLANE_DEPTH)[i];
-            if (off != on) {
-                const uint16_t limit = scene->rows[STEEP].depth;
-                TEST_ASSERT_GREATER_THAN_UINT16(limit, off);
-                TEST_ASSERT_EQUAL_UINT16(limit, on);
-                if (writes) {
-                    TEST_ASSERT_EQUAL_UINT16(TAG_BASE + STEEP, plane(1, PLANE_TAG)[i]);
-                }
-                clamped++;
-            }
-        }
-        TEST_ASSERT_GREATER_THAN_INT(0, clamped);
-        if (writes) {
-            TEST_ASSERT_EQUAL_UINT16(TAG_BASE + ACROSS_NEAR, plane(0, PLANE_TAG)[clipped_probe]);
-        }
+        check_sliver_depth_skip(STEEP, writes);
     }
 }
 

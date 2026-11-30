@@ -751,45 +751,50 @@ test_a_steep_screen_sliver_respects_the_mask_and_depth_limit(void) {
     }
 }
 
+enum { AFFINE, DIVIDED, MASKED, LEVELLED, TEXTURE_MODES };
+
+static void
+check_steep_texture_mode(int winding, int mode) {
+    const r3d_span_vertex_t* a = &STEEP_SLIVER[0];
+    const r3d_span_vertex_t* b = &STEEP_SLIVER[1 + winding];
+    const r3d_span_vertex_t* c = &STEEP_SLIVER[2 - winding];
+    const uint16_t limit = r3d_span_depth_limit(STEEP_SLIVER[1].z);
+    clear();
+    r3d_span_target_t target = target_at(0);
+    target.skip_hidden = true;
+    r3d_span_writer_t writer;
+    with_marking_writer(&target, &writer);
+    const float extent = mode == LEVELLED ? TEX_SIDE : 1.0F / (float)R3D_SPAN_RANGE;
+    const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, extent}, {winding ? extent : 0, 0}, {winding ? 0 : extent, 0}};
+    r3d_span_set_texture(&target, &(render_texture_settings_t){
+                                      .divide_px = mode == DIVIDED ? R3D_SPAN_SCREEN_SIDE : 0,
+                                  });
+    r3d_span_texture_setup_t setup = {0};
+    TEST_ASSERT_TRUE(
+        r3d_span_textured_fill_with(&target, a, b, c, uv, mode == MASKED ? mask_texture : texture, &setup));
+    TEST_ASSERT_EQUAL(mode == DIVIDED, setup.divide > 0);
+    if (mode != MASKED) {
+        TEST_ASSERT_EQUAL(mode == LEVELLED, setup.sampler.mask < TEX_SIDE - 1);
+    }
+    int drawn = 0;
+    for (int i = 0; i < PIXELS; i++) {
+        const uint16_t z = buffers[PIXELS + i];
+        TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
+        TEST_ASSERT_EQUAL(z != R3D_DEPTH_EMPTY, marks[i]);
+        drawn += z != R3D_DEPTH_EMPTY;
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, drawn);
+    free(marks);
+    marks = NULL;
+}
+
 static void
 test_steep_texture_walkers_and_writers_respect_the_depth_limit(void) {
-    enum { AFFINE, DIVIDED, MASKED, LEVELLED, TEXTURE_MODES };
-
     fixture();
     mask_texture_open();
-    const r3d_span_vertex_t* a = &STEEP_SLIVER[0];
-    const uint16_t limit = r3d_span_depth_limit(STEEP_SLIVER[1].z);
     for (int winding = 0; winding < 2; winding++) {
-        const r3d_span_vertex_t* b = &STEEP_SLIVER[1 + winding];
-        const r3d_span_vertex_t* c = &STEEP_SLIVER[2 - winding];
         for (int mode = AFFINE; mode < TEXTURE_MODES; mode++) {
-            clear();
-            r3d_span_target_t target = target_at(0);
-            target.skip_hidden = true;
-            r3d_span_writer_t writer;
-            with_marking_writer(&target, &writer);
-            const float extent = mode == LEVELLED ? TEX_SIDE : 1.0F / (float)R3D_SPAN_RANGE;
-            const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, extent}, {winding ? extent : 0, 0}, {winding ? 0 : extent, 0}};
-            r3d_span_set_texture(&target, &(render_texture_settings_t){
-                                              .divide_px = mode == DIVIDED ? R3D_SPAN_SCREEN_SIDE : 0,
-                                          });
-            r3d_span_texture_setup_t setup = {0};
-            TEST_ASSERT_TRUE(
-                r3d_span_textured_fill_with(&target, a, b, c, uv, mode == MASKED ? mask_texture : texture, &setup));
-            TEST_ASSERT_EQUAL(mode == DIVIDED, setup.divide > 0);
-            if (mode != MASKED) {
-                TEST_ASSERT_EQUAL(mode == LEVELLED, setup.sampler.mask < TEX_SIDE - 1);
-            }
-            int drawn = 0;
-            for (int i = 0; i < PIXELS; i++) {
-                const uint16_t z = buffers[PIXELS + i];
-                TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
-                TEST_ASSERT_EQUAL(z != R3D_DEPTH_EMPTY, marks[i]);
-                drawn += z != R3D_DEPTH_EMPTY;
-            }
-            TEST_ASSERT_GREATER_THAN_INT(0, drawn);
-            free(marks);
-            marks = NULL;
+            check_steep_texture_mode(winding, mode);
         }
     }
 }
