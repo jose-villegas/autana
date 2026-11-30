@@ -83,7 +83,8 @@ fi
 # Warnings are errors: a host build catches mistakes the target build misses,
 # and strictness costs nothing in tests.
 # 64-bit pointers and 8-byte alignment make every command bigger on the host.
-BASE_CFLAGS="-std=c11 -Wall -Wextra -Werror -Werror=vla -ffp-contract=off -Wno-unused-parameter -g -O1"
+POSIX_CFLAGS="-D_POSIX_C_SOURCE=200809L"
+BASE_CFLAGS="-std=c11 $POSIX_CFLAGS -Wall -Wextra -Werror -Werror=vla -ffp-contract=off -Wno-unused-parameter -g -O1"
 CFLAGS="$BASE_CFLAGS"
 # shellcheck source=../tools/build/host_make.sh
 . "$TEST_DIR/../tools/build/host_make.sh"
@@ -268,7 +269,7 @@ case "${1:-}" in
         exit 0
         ;;
     --print-flags)
-        printf '%s\n' -std=c11 -Wall -Wextra -Wno-unused-parameter -g -O1 \
+        printf '%s\n' -std=c11 "$POSIX_CFLAGS" -Wall -Wextra -Wno-unused-parameter -g -O1 \
             $(firmware_includes "$LAUNCHER_DIR") \
             -I "$TEST_DIR" $(testkit_includes "$TEST_DIR/..") -I "$TEST_DIR/stubs" \
             -I "$TEST_DIR/../components/microui/include" \

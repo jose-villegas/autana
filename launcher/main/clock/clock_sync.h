@@ -23,9 +23,9 @@ typedef enum {
 } clock_set_result_t;
 
 /*
- * Console task only. Invalid TZ, out-of-range UTC or missing RTC leaves state
- * alone. TZ is saved and applied before either clock changes. A failed RTC
- * write returns CLOCK_SET_RTC with the system clock already set and synced.
+ * Console task only. Clock changes require valid TZ, in-range UTC and a
+ * present RTC. Persist and apply TZ first. An RTC write failure returns
+ * CLOCK_SET_RTC and leaves system time synchronized.
  */
 clock_set_result_t clock_set(int64_t utc_s, const char* posix_tz);
 bool clock_probe(clock_probe_t* out);

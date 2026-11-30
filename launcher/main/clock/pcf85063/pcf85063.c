@@ -75,7 +75,7 @@ pcf85063_write(i2c_master_dev_handle_t rtc, int64_t utc_s) {
         return false;
     }
     const uint8_t running = control & ~(PCF85063_STOP | PCF85063_12_HOUR);
-    /* Preserve the crystal load selection. A failed calendar burst must stay stopped. */
+    /* Keep crystal load bits. Restart the RTC only after a complete burst. */
     return write_control(rtc, running | PCF85063_STOP)
            && i2c_master_transmit(rtc, bytes, sizeof bytes, PCF85063_TIMEOUT_MS) == ESP_OK
            && restart_at_edge(rtc, running, utc_s);

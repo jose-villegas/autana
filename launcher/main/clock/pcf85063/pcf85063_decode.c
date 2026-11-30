@@ -1,8 +1,4 @@
 /* pcf85063_decode: UTC conversion for a 24-hour PCF85063A calendar burst. */
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "clock/pcf85063/pcf85063_decode.h"
 
 #include <time.h>
