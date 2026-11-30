@@ -3088,6 +3088,7 @@ assert_blast_scene_stamp_equivalence(void (*build)(sand_t*), void (*pour)(sand_t
                                      int cap, int steps) {
     enum { STAMPED, SCANNED, ARMS };
 
+    suite_add_test_cleanup(release_fixture);
     uint8_t* cells[ARMS];
     uint8_t* blocks[ARMS];
     sand_t* grids[ARMS];
@@ -3097,7 +3098,6 @@ assert_blast_scene_stamp_equivalence(void (*build)(sand_t*), void (*pour)(sand_t
         use_app_rates(grids[arm]);
         build(grids[arm]);
     }
-
     sand_t* const stamped = grids[STAMPED];
     sand_t* const scanned = grids[SCANNED];
     board_bookkeeping_open(stamped);
@@ -3105,62 +3105,59 @@ assert_blast_scene_stamp_equivalence(void (*build)(sand_t*), void (*pour)(sand_t
     sand_enable_lane_scratch(scanned, stamped->lane_scratch);
     sand_track_dirty_rows(scanned, stamped->dirty_rows);
     sand_track_dirty_cols(scanned, stamped->dirty_x0, stamped->dirty_x1);
-
-    uint8_t* const crossings = calloc(sand_step_stamp_bytes(REAL_W, REAL_H), 1);
-    TEST_ASSERT_NOT_NULL(crossings);
+    sand_enable_step_stamps(scanned, malloc(sand_step_stamp_bytes(REAL_W, REAL_H)));
+    TEST_ASSERT_NOT_NULL(scanned->step_stamps);
     const two_core_scope_t core = two_core_scope_begin(true);
     const split_passes_scope_t split = split_passes_scope_begin(0);
     bool swept[ARMS] = {false};
     bool blasted[ARMS] = {false};
-    int first_difference = 0;
+    int step;
     const char* difference = NULL;
-    for (int step = 1; step <= steps; step++) {
+    for (step = 1; step <= steps; step++) {
         for (int arm = 0; arm < ARMS; arm++) {
+            sand_impulse_map_off_for_test = arm == SCANNED;
             if (pour != NULL && (step - 1) % pour_every == 0) {
                 pour(grids[arm]);
             }
             const unsigned swept_before = sand_split_dispatches[SAND_SPLIT_SLOT_SWEEP];
-            sand_crossing_stamps_for_test = arm == SCANNED ? crossings : NULL;
             sand_step(grids[arm], 0, SCENE_GRAVITY, 0);
             swept[arm] |= sand_split_dispatches[SAND_SPLIT_SLOT_SWEEP] != swept_before;
             blasted[arm] |= grids[arm]->explosions_this_step != 0;
         }
         difference = blast_step_difference(stamped, scanned);
         if (difference != NULL) {
-            first_difference = step;
             break;
         }
     }
-    sand_crossing_stamps_for_test = NULL;
+    sand_impulse_map_off_for_test = false;
     split_passes_scope_end(split);
     two_core_scope_end(core);
     board_bookkeeping_close();
-    free(crossings);
+    free(scanned->step_stamps);
     for (int arm = 0; arm < ARMS; arm++) {
         free(grids[arm]->impulse_buf);
         free(blocks[arm]);
         free(cells[arm]);
         free(grids[arm]);
     }
-
     TEST_ASSERT_TRUE(swept[STAMPED] && swept[SCANNED]);
     if (difference != NULL) {
         char message[80];
-        snprintf(message, sizeof message, "%s differ at step %d", difference, first_difference);
+        snprintf(message, sizeof message, "%s differ at step %d", difference, step);
         TEST_FAIL_MESSAGE(message);
     }
     TEST_ASSERT_TRUE(blasted[STAMPED] && blasted[SCANNED]);
 }
 
 static void
-test_acid_on_lava_agrees_with_and_without_step_stamps(void) {
+test_acid_on_lava_agrees_with_and_without_impulse_map(void) {
     assert_blast_scene_stamp_equivalence(build_acid_on_lava_scene, acid_on_lava_pour, ACID_ON_LAVA_POUR_EVERY,
                                          ACID_ON_LAVA_SEED, ACID_ON_LAVA_IMPULSE_MAX,
                                          ACID_ON_LAVA_SETTLE_STEPS + ACID_ON_LAVA_MEASURED_STEPS);
 }
 
 static void
-test_gas_ignition_agrees_with_and_without_step_stamps(void) {
+test_gas_ignition_agrees_with_and_without_impulse_map(void) {
     const uint32_t seed = 71U;
     assert_blast_scene_stamp_equivalence(build_gas_ignition_vessel_scene, NULL, 0, seed,
                                          GAS_IGNITION_VESSEL_IMPULSE_MAX, GAS_IGNITION_VESSEL_MEASURED_STEPS);
@@ -3169,6 +3166,9 @@ test_gas_ignition_agrees_with_and_without_step_stamps(void) {
 
 static void
 release_fixture(void) {
+#ifndef DEVICE_BUILD
+    sand_impulse_map_off_for_test = false;
+#endif
     free(impulse_buf);
     impulse_buf = NULL;
 }
@@ -3179,8 +3179,8 @@ run_sand_impulse_suite(void) {
 #ifndef DEVICE_BUILD
     RUN_TEST(test_a_blast_skips_unrelated_live_impulses);
     RUN_TEST(test_flight_skips_scanning_for_untracked_supports);
-    RUN_TEST(test_acid_on_lava_agrees_with_and_without_step_stamps);
-    RUN_TEST(test_gas_ignition_agrees_with_and_without_step_stamps);
+    RUN_TEST(test_acid_on_lava_agrees_with_and_without_impulse_map);
+    RUN_TEST(test_gas_ignition_agrees_with_and_without_impulse_map);
 #endif
     RUN_TEST(test_a_blast_inside_a_sealed_vessel_stays_inside_it);
     RUN_TEST(test_a_strong_close_blast_can_breach_a_wall);

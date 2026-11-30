@@ -139,11 +139,17 @@ static_source_holds(sand_t* s, cell_t cell, bool allow_dislodge_static, bool gua
 
 #ifndef DEVICE_BUILD
 unsigned sand_impulse_index_checks;
+bool sand_impulse_map_off_for_test;
 #endif
 
 /* Crossing stamps leave the buffer clear when they release it. */
 static uint8_t*
 impulse_index_map(sand_t* s) {
+#ifndef DEVICE_BUILD
+    if (sand_impulse_map_off_for_test) {
+        return NULL;
+    }
+#endif
     uint8_t* const map = s->step_stamps;
     if (map == NULL || s->stamps_live != NULL) {
         return NULL;
