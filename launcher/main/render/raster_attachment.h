@@ -13,6 +13,10 @@ typedef struct raster raster_t;
 typedef struct r3d_span_writer r3d_span_writer_t;
 typedef struct raster_attachment raster_attachment_t;
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+typedef void (*raster_hidden_report_t)(void* state, int entry, int cluster, unsigned slice);
+#endif
+
 struct raster_attachment {
     image_format_t format; /* zero for a view without its own pixels */
     /* Optional. A new picture's `count` pixels, before anything is drawn on them. */
@@ -27,6 +31,10 @@ struct raster_attachment {
     /* Optional. Development builds: paints `picture`'s colour from this
      * attachment. */
     void (*show)(const raster_attachment_t* self, const raster_t* raster, const gfx_target_t* picture, int index);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    /* One attachment may receive skips on the draw slice that made them. */
+    raster_hidden_report_t hidden_skipped;
+#endif
     void* state; /* the attachment's own */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     bool curve_lod_tint; /* colour curve ribbons by their kept share */

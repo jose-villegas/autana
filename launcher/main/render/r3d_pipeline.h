@@ -23,6 +23,7 @@
 #include "render/r3d_instance.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span.h"
+#include "render/raster_attachment.h"
 #include "render/raster_split.h"
 #include "render/render_view.h"
 
@@ -135,6 +136,15 @@ typedef struct {
      * morph targets, up to R3D_LOD_MORPH_ONE. */
     uint8_t blend;
 } r3d_pipeline_rows_t;
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+struct r3d_hidden_slice {
+    raster_hidden_report_t report;
+    void* report_state;
+    int entry;
+    unsigned slice;
+};
+#endif
 
 /* True when every pixel of `target` under a cluster's box already holds
  * depth nearer than any its fill writes, so drawing it would change nothing,

@@ -849,11 +849,32 @@ r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* r, const r3d_span_target_
                            r3d_span_window_box(target, r3d_span_centres(r->x0, r->y0, r->x1, r->y1)));
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static __attribute__((noinline)) void
+report_hidden_skip(const r3d_pipeline_rows_t* rows, unsigned cluster, const r3d_span_target_t* target,
+                   const r3d_hidden_slice_t* slice) {
+    const recti_t box = r3d_span_window_box(target, r3d_span_centres(rows->x0, rows->y0, rows->x1, rows->y1));
+    if (!recti_is_empty(box)) {
+        slice->report(slice->report_state, slice->entry, (int)cluster, slice->slice);
+    }
+}
+#endif
+
 /* Rows outside the target's skip a cluster always; with DRAW_SKIPPING, so
  * does depth already drawn over its box. */
 static inline __attribute__((always_inline)) bool
-cluster_skipped(const r3d_pipeline_rows_t* r, const r3d_span_target_t* target, draw_mode_t mode) {
-    return rows_miss_target(r, target) || ((mode & DRAW_SKIPPING) != 0 && r3d_pipeline_cluster_hidden(r, target));
+cluster_skipped(const r3d_pipeline_rows_t* rows, unsigned cluster, const r3d_span_target_t* target, draw_mode_t mode) {
+    const r3d_pipeline_rows_t* r = &rows[cluster];
+    if (rows_miss_target(r, target)) {
+        return true;
+    }
+    const bool hidden = (mode & DRAW_SKIPPING) != 0 && r3d_pipeline_cluster_hidden(r, target);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    if (hidden && target->hidden != NULL) {
+        report_hidden_skip(r, cluster, target, target->hidden);
+    }
+#endif
+    return hidden;
 }
 
 /* Whether the triangles of cluster `c` seen from behind show its back colours
@@ -1342,7 +1363,7 @@ draw_writing_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16
     }
     for (int i = 0; i < count; i++) {
         const r3d_lit_cluster_t* c = &mesh->clusters[clusters[i]];
-        if (rows != NULL && cluster_skipped(&rows[clusters[i]], target, mode)) {
+        if (rows != NULL && cluster_skipped(rows, clusters[i], target, mode)) {
             continue;
         }
         /* Whole clusters, or one triangle at a time when a writer steps per
@@ -1386,7 +1407,7 @@ draw_reading_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16
                 const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                 draw_mode_t mode, r3d_pipeline_work_t* work, blend_t blend) {
     for (int i = 0; i < count; i++) {
-        if (rows != NULL && cluster_skipped(&rows[clusters[i]], target, mode)) {
+        if (rows != NULL && cluster_skipped(rows, clusters[i], target, mode)) {
             continue;
         }
         const r3d_lit_cluster_t* c = &mesh->clusters[clusters[i]];

@@ -15,7 +15,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [input](#input) | 15 | 0 | 0 |
 | [kinematics](#kinematics) | 8 | 4 | 0 |
 | [math](#math) | 25 | 25 | 0 |
-| [overview](#overview) | 49 | 0 | 0 |
+| [overview](#overview) | 50 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
 | [render](#render) | 140 | 34 | 0 |
@@ -177,6 +177,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/overview/render-lab-stress-skinned-sh-blobs.png"><img src="../images/overview/render-lab-stress-skinned-sh-blobs.png" width="160" alt=""></a> | Skinned copies with probe lighting and contact discs | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-skinned-silhouette-blobs.png"><img src="../images/overview/render-lab-stress-skinned-silhouette-blobs.png" width="160" alt=""></a> | Top-down joint-proxy silhouette | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-skinned-silhouette-warped.png"><img src="../images/overview/render-lab-stress-skinned-silhouette-warped.png" width="160" alt=""></a> | Warped silhouette contacts | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-sliver-skip.png"><img src="../images/overview/render-lab-stress-sliver-skip.png" width="160" alt=""></a> | Stress sliver skip: one coarse sphere, its outline slivers capped | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-small-dither.png"><img src="../images/overview/render-lab-stress-small-dither.png" width="160" alt=""></a> | Stress small dither: a wall of coarse noisy planes, dithered | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-small-grain.png"><img src="../images/overview/render-lab-stress-small-grain.png" width="160" alt=""></a> | Stress small grain: a wall of coarse planes drawn in grain | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-small-off.png"><img src="../images/overview/render-lab-stress-small-off.png" width="160" alt=""></a> | Stress small off: many small spheres, the small fill off | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |

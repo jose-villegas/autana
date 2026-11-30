@@ -245,16 +245,14 @@ class StressCorners(unittest.TestCase):
         self.assertNotEqual(rows[3, "slot_00_wing_l"], later_rows[3, "slot_00_wing_l"])
 
     def test_every_preset_is_held_here(self):
-        curves = {"curves", "curve-cables", "curve-hairs", "curve-far", "curve-distant", "curve-instances", "curve-depth-fit",
-                  "curve-offscreen", "curve-dense"}
-        self.assertEqual(curves | {"open", "stack", "tiny-copies", "big-tris", "per-frame", "two-sided", "noisy-tiny", "mix",
-                          "static-copies", "uniform-mid", "uniform-full", "card", "culled", "near",
-                          "few-copies", "carved-near", "carved-far", "textured", "textured-far", "record", "foliage-near",
-                          "foliage-near-opaque", "foliage-far", "foliage-far-opaque", "skinned-sh-blobs",
-                          "skinned-feet-blobs", "skinned-silhouette-blobs", "skinned-silhouette-warped", "skinned-blob-warped", "contact-blobs",
-                          "butterflies", "few-butterflies", "cull-setup", "baked-tree", "small-grain", "small-dither",
-                          "small-off", "stack-skip", "settle", "carved-blend"}, set(preset_copies()))
-        for key in sorted(curves):
+        """Every X line of stress_preset.h reads as a key with its table row's copy count."""
+        lines = re.findall(r"^\s*X\(", PRESETS.read_text(), re.MULTILINE)
+        self.assertEqual(len(lines), len(preset_copies()))
+
+    def test_a_held_camera_repeats_each_curve_picture(self):
+        curves = sorted(key for key in preset_copies() if key == "curves" or key.startswith("curve-"))
+        self.assertTrue(curves)
+        for key in curves:
             with self.subTest(preset=key):
                 before, after = self.frames(key)
                 self.assertTrue(before == after, "a held camera must repeat the curve picture")

@@ -27,17 +27,16 @@ R3D_PATH(curve_ribbon_pixels, "curve.ribbon_pixels");
  * steepest real step (255 levels in one pixel) is far below the clamp. Only a
  * sliver's depth step can reach 2^22; with that bound and at most a screen of
  * steps from the triangle's corner, every sum stays inside int32. A vertex
- * past the screen's edge may store more than DEPTH_MAX, as depth is scaled to
+ * past the screen's edge may store more than R3D_SPAN_DEPTH_MAX, as depth is scaled to
  * the nearest thing on screen; the plane's base, taken on screen, comes back
  * in range at the cost of a code or two of float rounding. */
 #define ATTRIBUTES  4
-#define DEPTH_MAX   ((int32_t)R3D_DEPTH_NEAREST << R3D_DEPTH_SHIFT)
-#define DEPTH_SCALE ((float)DEPTH_MAX)
+#define DEPTH_SCALE ((float)R3D_SPAN_DEPTH_MAX)
 #define STEP_MAX    4194304.0f
 
 _Static_assert(((int64_t)R3D_DEPTH_NEAREST << R3D_DEPTH_SHIFT) <= INT32_MAX, "16.8 depth fits int32");
 
-static const int32_t value_max[ATTRIBUTES] = {DEPTH_MAX, 65280, 65280, 65280};
+static const int32_t value_max[ATTRIBUTES] = {R3D_SPAN_DEPTH_MAX, 65280, 65280, 65280};
 
 #define SMALL_MAX_SIDE         R3D_SPAN_SMALL_MAX_SIDE
 #define SMALL_SPREAD_OFF       ((int)RGB565_G6_MAX + 1)
@@ -71,7 +70,7 @@ typedef struct {
     int32_t dy[ATTRIBUTES];
     int x_origin;
     bool in_range;      /* every plane stays inside its range across the whole box, and depth under its cap */
-    uint16_t depth_cap; /* a capped fill's depth no span passes; R3D_DEPTH_NEAREST when uncapped */
+    uint16_t depth_cap; /* nonzero only when capped below the normal depth maximum */
 } gradients_t;
 
 static inline int32_t
@@ -114,40 +113,30 @@ depth_at(const gradients_t* g, recti_t box, const r3d_span_vertex_t* v) {
     return g->base[0] + ((((int64_t)g->dx[0] * x) + ((int64_t)g->dy[0] * y) + R3D_SUBPIXEL - 1) >> R3D_SUBPIXEL_SHIFT);
 }
 
-/* The last 16.8 depth under a 16-bit cap, so only a depth that would pass
- * the cap is ever clamped. */
-static inline int32_t
-depth_cap_max(uint16_t cap) {
-    return ((int32_t)cap << R3D_DEPTH_SHIFT) | ((1 << R3D_DEPTH_SHIFT) - 1);
-}
-
-/* Under this sum of a depth plane's two steps, its float set-up stays inside
- * int32 over a span range of offsets and rounds by under one 16-bit code,
- * which R3D_SPAN_DEPTH_DRIFT allows, and the truncated steps drift no more
- * than it allows either: such a plane cannot pass its vertices' limit. */
-#define DEPTH_STEPS_EXACT (INT32_MAX / (R3D_SPAN_RANGE / R3D_SUBPIXEL))
-
-/* A capped fill's depth plane, set up and range-checked as any other: keeps
- * it under r3d_span_depth_limit() of the nearest vertex. Every centre a fill
- * covers lies inside the triangle, where the plane peaks at a vertex; a steep
- * sliver's set-up can tilt it past the limit there, and then its spans clamp
- * to it. */
-static void
-cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
-          gradients_t* g) {
-    g->depth_cap = R3D_DEPTH_NEAREST;
-    if (mathi_abs(g->dx[0]) + mathi_abs(g->dy[0]) >= DEPTH_STEPS_EXACT) {
+/* A saturated step can tilt a sliver's plane past its vertices. A plane
+ * within their depth limit needs no clamp in the row walk. */
+static __attribute__((noinline)) void
+cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
+                gradients_t* g) {
+    const uint16_t limit = r3d_span_depth_cap(a, b, c);
+    if (limit < R3D_DEPTH_NEAREST) {
         int64_t low;
         int64_t high;
         plane_limits(g->base[0], g->dx[0], g->dy[0], box, &low, &high);
-        const uint16_t limit = r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
-        const int32_t max = depth_cap_max(limit);
-        if (limit < R3D_DEPTH_NEAREST && high > max
-            && (depth_at(g, box, a) > max || depth_at(g, box, b) > max || depth_at(g, box, c) > max)) {
+        const int32_t max = r3d_span_depth_cap_max(limit);
+        if (high > max && (depth_at(g, box, a) > max || depth_at(g, box, b) > max || depth_at(g, box, c) > max)) {
             g->depth_cap = limit;
+            g->in_range = false;
         }
     }
-    g->in_range = g->in_range && g->depth_cap == R3D_DEPTH_NEAREST;
+}
+
+static inline void
+cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
+          gradients_t* g) {
+    if (r3d_span_depth_is_steep(mathi_abs(g->dx[0]) + mathi_abs(g->dy[0]))) {
+        cap_steep_depth(a, b, c, box, g);
+    }
 }
 
 /* Indexing the table, not passing its value, keeps the IRAM walk's frame
@@ -173,8 +162,7 @@ span_start(const gradients_t* g, uint32_t carried, int k, int skip, int count, i
     if (!g->in_range) {
         /* `capped` is a constant wherever this is inlined. */
         if (capped && k == 0) {
-            r3d_span_clamp_to(g->depth_cap == R3D_DEPTH_NEAREST ? DEPTH_MAX : depth_cap_max(g->depth_cap), count, value,
-                              step);
+            r3d_span_clamp_to(r3d_span_depth_cap_max(g->depth_cap), count, value, step);
         } else {
             clamp_span(k, count, value, step);
         }
@@ -447,8 +435,8 @@ r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t 
     R3D_PATH_ADD(curve_ribbon_quads, 1);
     const recti_t window = r3d_span_window_box(target, box);
     const bool clip = window.x != box.x || window.w != box.w;
-    const bool clamp =
-        (depth.dx != 0 || depth.dy != 0) && !r3d_span_plane_in_range(depth.origin, depth.dx, depth.dy, DEPTH_MAX, box);
+    const bool clamp = (depth.dx != 0 || depth.dy != 0)
+                       && !r3d_span_plane_in_range(depth.origin, depth.dx, depth.dy, R3D_SPAN_DEPTH_MAX, box);
     const rgb565_mix_toward_t blend = rgb565be_mix_toward(color, (uint8_t)coverage);
     const rgb565_mix_toward_t* mix = coverage <= R3D_SPAN_COVERAGE_FULL ? &blend : NULL;
     const int end = recti_bottom(window);
@@ -634,8 +622,9 @@ walk_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBU
     walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, false, R3D_SPAN_COVERAGE_OPAQUE);
 }
 
-/* The walk of a scene that skips hidden clusters, its depth capped. */
-static RENDER_SKIP_ATTR void
+/* The walk of a steep triangle in a view that skips hidden clusters, its
+ * depth capped: rare, so in flash. */
+static __attribute__((noinline)) void
 walk_capped_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
                  r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
     R3D_PATH_HIT(walk_capped);
@@ -711,6 +700,7 @@ shift_carry(const fill_t* f, uint32_t carry[ATTRIBUTES], int attributes, int col
  * v0-v1 above the split and v1-v2 below it. */
 static inline __attribute__((always_inline)) void
 walk(const r3d_span_target_t* target, const fill_t* f, const walk_t* w, bool writing, bool capped, unsigned coverage) {
+    capped = capped && f->g->depth_cap != 0;
     r3d_span_walk_edge_t long_edge = r3d_span_walk_edge_at(w->v0, w->v2, w->y_first);
     uint32_t* carry = (uint32_t*)f->g->base;
     const int attributes = carried_attributes(f, writing);
@@ -1095,8 +1085,7 @@ set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3
     return true;
 }
 
-/* set_up_fill() with its depth capped, so the fill that is not capped keeps
- * its own set-up. */
+/* Keep vertex-limit work outside the ordinary fill setup. */
 static RENDER_SKIP_ATTR bool
 set_up_capped_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], recti_t box,
                    int y_anchor, uint32_t face, fill_t* f, gradients_t* g) {

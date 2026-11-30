@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "math/scalar/mathf.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_span.h"
 
 #define R3D_CURVE_FILL_LAP       "r3d.curve.fill"
@@ -102,7 +103,16 @@ r3d_span_window_box(const r3d_span_target_t* target, recti_t centres) {
  * z * R3D_DEPTH_NEAREST truncated: one for the float set-up's rounding at its
  * first centre, and one 16.8 unit for each pixel stepped from it, as a step
  * is truncated, across the widest box a span takes, both axes. */
-#define R3D_SPAN_DEPTH_DRIFT (1 + ((2 * 2 * R3D_SPAN_RANGE / R3D_SUBPIXEL) >> R3D_DEPTH_SHIFT))
+#define R3D_SPAN_DEPTH_DRIFT       (1 + ((2 * 2 * R3D_SPAN_RANGE / R3D_SUBPIXEL) >> R3D_DEPTH_SHIFT))
+
+/* Under this sum of 16.8 steps, setup rounds by less than a depth code
+ * across the span range. The drift includes rounding and step truncation. */
+#define R3D_SPAN_DEPTH_STEPS_EXACT (INT32_MAX / (R3D_SPAN_RANGE / R3D_SUBPIXEL))
+
+static inline bool
+r3d_span_depth_is_steep(int32_t steps) {
+    return steps >= R3D_SPAN_DEPTH_STEPS_EXACT;
+}
 
 /* The nearest 16-bit depth a fill from vertices no nearer than `iz` writes.
  * The drift covers a plane set up from a triangle of real area; a sliver's
@@ -112,6 +122,20 @@ static inline uint16_t
 r3d_span_depth_limit(float iz) {
     const int32_t depth = (int32_t)(iz * (float)R3D_DEPTH_NEAREST) + R3D_SPAN_DEPTH_DRIFT;
     return (uint16_t)(depth < R3D_DEPTH_NEAREST ? depth : R3D_DEPTH_NEAREST);
+}
+
+#define R3D_SPAN_DEPTH_MAX ((int32_t)R3D_DEPTH_NEAREST << R3D_DEPTH_SHIFT)
+
+/* The largest fixed-point value with the given depth code. */
+static inline int32_t
+r3d_span_depth_cap_max(uint16_t cap) {
+    return cap >= R3D_DEPTH_NEAREST ? R3D_SPAN_DEPTH_MAX
+                                    : ((int32_t)cap << R3D_DEPTH_SHIFT) | ((1 << R3D_DEPTH_SHIFT) - 1);
+}
+
+static inline uint16_t
+r3d_span_depth_cap(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c) {
+    return r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
 }
 
 #define R3D_SNAP_HALF_STEP 0.5F

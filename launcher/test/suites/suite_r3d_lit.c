@@ -56,7 +56,7 @@ static void release_fixture(void);
 static r3d_pipeline_work_t*
 pipeline_work(void) {
     if (work == NULL) {
-        work = malloc(r3d_pipeline_work_bytes());
+        work = calloc(1, r3d_pipeline_work_bytes());
     }
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_NOT_NULL(work);
@@ -226,7 +226,7 @@ test_a_flat_triangle_keeps_its_face_colour_and_interpolates_depth(void) {
 }
 
 static void
-uniform_triangle_matches_solid(float left, float r, float g, float b, bool capped) {
+uniform_triangle_matches_solid(float left, float r, float g, float b) {
     const r3d_span_vertex_t a = sv(left, 4, 0.2F, r, g, b), b0 = sv(52, 4, 0.8F, r, g, b),
                             c = sv(left, 40, 0.5F, r, g, b);
     const r3d_span_target_t actual = fixture();
@@ -238,13 +238,8 @@ uniform_triangle_matches_solid(float left, float r, float g, float b, bool cappe
     TEST_ASSERT_NOT_NULL(want_depth);
     const r3d_span_target_t want = r3d_span_target(want_color, want_depth, W, 0, H);
     const uint16_t face = r3d_span_pack_rgb(r, g, b);
-    if (capped) {
-        r3d_span_capped_triangle(&actual, &a, &b0, &c, R3D_SPAN_FACE_NONE);
-        r3d_span_capped_triangle(&want, &a, &b0, &c, face);
-    } else {
-        r3d_span_triangle(&actual, &a, &b0, &c);
-        r3d_span_triangle_solid(&want, &a, &b0, &c, face);
-    }
+    r3d_span_triangle(&actual, &a, &b0, &c);
+    r3d_span_triangle_solid(&want, &a, &b0, &c, face);
     const bool same_color = memcmp(color, want_color, sizeof(*color) * W * H) == 0;
     const bool same_depth = memcmp(depth, want_depth, sizeof(*depth) * W * H) == 0;
     free(want_color);
@@ -256,22 +251,17 @@ uniform_triangle_matches_solid(float left, float r, float g, float b, bool cappe
 
 static void
 test_a_walked_uniform_triangle_matches_solid(void) {
-    uniform_triangle_matches_solid(4, 73, 127, 211, false);
+    uniform_triangle_matches_solid(4, 73, 127, 211);
 }
 
 static void
 test_a_walked_uniform_triangle_clipped_left_matches_solid(void) {
-    uniform_triangle_matches_solid(-12, 73, 127, 211, false);
+    uniform_triangle_matches_solid(-12, 73, 127, 211);
 }
 
 static void
 test_a_walked_uniform_triangle_clamps_constant_colours(void) {
-    uniform_triangle_matches_solid(-12, UINT8_MAX + 17, -17, 127, false);
-}
-
-static void
-test_a_capped_walked_uniform_triangle_matches_solid(void) {
-    uniform_triangle_matches_solid(-12, UINT8_MAX + 17, -17, 127, true);
+    uniform_triangle_matches_solid(-12, UINT8_MAX + 17, -17, 127);
 }
 
 static void
@@ -322,8 +312,6 @@ test_a_tiny_solid_triangle_takes_its_face_colour(void) {
 typedef enum {
     DOOR_ENTRY_TRIANGLE,
     DOOR_ENTRY_SOLID,
-    DOOR_ENTRY_CAPPED,
-    DOOR_ENTRY_CAPPED_SOLID,
     DOOR_ENTRIES,
 } door_entry_t;
 
@@ -355,22 +343,18 @@ door_triangle(r3d_span_vertex_t v[3]) {
     v[2] = sv(10.2F, 42.6F, 0.5F, 0, 0, 255);
 }
 
-/* `entry` plain when `door` is 0, else through it, capped where the entry is. */
+/* A zero door selects the ordinary fill. */
 static void
 draw_door_entry(door_entry_t entry, const r3d_span_target_t* target, const r3d_span_vertex_t v[3], uint16_t door) {
     const uint16_t face = DOOR_FACE;
     if (door != 0) {
-        r3d_span_target_t capped = *target;
-        capped.skip_hidden = entry == DOOR_ENTRY_CAPPED || entry == DOOR_ENTRY_CAPPED_SOLID;
-        const bool solid = entry == DOOR_ENTRY_SOLID || entry == DOOR_ENTRY_CAPPED_SOLID;
-        r3d_span_screen_triangle(&capped, &v[0], &v[1], &v[2], solid ? face : R3D_SPAN_FACE_NONE, door, false);
+        const bool solid = entry == DOOR_ENTRY_SOLID;
+        r3d_span_screen_triangle(target, &v[0], &v[1], &v[2], solid ? face : R3D_SPAN_FACE_NONE, door, false);
         return;
     }
     switch (entry) {
         case DOOR_ENTRY_TRIANGLE: r3d_span_triangle(target, &v[0], &v[1], &v[2]); break;
         case DOOR_ENTRY_SOLID: r3d_span_triangle_solid(target, &v[0], &v[1], &v[2], face); break;
-        case DOOR_ENTRY_CAPPED: r3d_span_capped_triangle(target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE); break;
-        case DOOR_ENTRY_CAPPED_SOLID: r3d_span_capped_triangle(target, &v[0], &v[1], &v[2], face); break;
         case DOOR_ENTRIES: break;
     }
 }
@@ -387,6 +371,69 @@ canvases_clear(void) {
     canvases = calloc(CANVASES, sizeof *canvases);
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_NOT_NULL(canvases);
+}
+
+static void
+test_bistro_sliver_writer_matches_fill_coverage(void) {
+    /* Projected corners of the sliver at frame 44 of Bistro's camera path. */
+    static const r3d_span_vertex_t v[] = {
+        {253, 1752, 0x1.604ae6p-2F, 200, 197, 185},
+        {635, 1783, 0x1.914de6p-2F, 205, 201, 191},
+        {207, 1743, 0x1.cae93ep-2F, 201, 200, 189},
+    };
+
+    enum { ORIGIN_X = 12, ORIGIN_Y = 100 };
+
+    r3d_span_vertex_t translated[R3D_SPAN_CORNERS];
+    memcpy(translated, v, sizeof translated);
+    for (size_t k = 0; k < R3D_SPAN_CORNERS; k++) {
+        translated[k].x -= ORIGIN_X * R3D_SUBPIXEL;
+        translated[k].y -= ORIGIN_Y * R3D_SUBPIXEL;
+    }
+
+    enum { SHADED, SOLID, MEAN };
+
+    const uint16_t face = RGB565BE(0xc0a080);
+    const uint16_t mean = r3d_span_mean_rgb(&translated[0], &translated[1], &translated[2]);
+    const uint16_t limit = r3d_span_depth_limit(v[2].z);
+    const r3d_span_vertex_t* a = &translated[0];
+    const r3d_span_vertex_t* b = &translated[1];
+    const r3d_span_vertex_t* c = &translated[2];
+    const uint16_t tag = 1;
+    const r3d_span_writer_t writer = {
+        .span = raster_attachment_tag, .attachment = GFX_ATTACHMENT_FURTHER, .value = tag};
+    for (int kind = SHADED; kind <= MEAN; kind++) {
+        canvases_clear();
+        r3d_span_target_t target = canvas_target(CANVAS_PLAIN);
+        uint16_t* const tags = canvases[CANVAS_REST].depth;
+        target.skip_hidden = true;
+        target.writers = &writer;
+        target.writer_count = 1;
+        target.rows.count++;
+        target.rows.attachment[GFX_ATTACHMENT_FURTHER] = (image_t){tags, IMAGE_U16, W, H, IMAGE_PITCH(IMAGE_U16, W)};
+        switch (kind) {
+            case SHADED:
+                r3d_span_capped_triangle(&target, a, b, c, R3D_SPAN_FACE_NONE);
+                r3d_span_triangle_write(&target, a, b, c, false);
+                break;
+            case SOLID:
+                r3d_span_capped_triangle(&target, a, b, c, face);
+                r3d_span_triangle_write(&target, a, b, c, true);
+                break;
+            case MEAN: r3d_span_triangle_mean(&target, a, b, c); break;
+        }
+        int covered = 0;
+        for (int i = 0; i < W * H; i++) {
+            const uint16_t z = canvases[CANVAS_PLAIN].depth[i];
+            TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
+            TEST_ASSERT_EQUAL_UINT16(z != R3D_DEPTH_EMPTY ? tag : 0, tags[i]);
+            if (z != R3D_DEPTH_EMPTY && kind != SHADED) {
+                TEST_ASSERT_EQUAL_HEX16(kind == SOLID ? face : mean, canvases[CANVAS_PLAIN].color[i]);
+            }
+            covered += z != R3D_DEPTH_EMPTY;
+        }
+        TEST_ASSERT_GREATER_THAN_INT(0, covered);
+    }
 }
 
 static unsigned
@@ -408,7 +455,7 @@ assert_colours_close(uint16_t want_be, uint16_t got_be) {
 static void
 check_door_pixel(door_entry_t entry, int i, const door_canvas_t* from) {
     TEST_ASSERT_INT_WITHIN(DOOR_DEPTH_SLACK, canvases[CANVAS_PLAIN].depth[i], from->depth[i]);
-    if (entry == DOOR_ENTRY_SOLID || entry == DOOR_ENTRY_CAPPED_SOLID) {
+    if (entry == DOOR_ENTRY_SOLID) {
         TEST_ASSERT_EQUAL_HEX16(DOOR_FACE, from->color[i]);
     } else {
         assert_colours_close(canvases[CANVAS_PLAIN].color[i], from->color[i]);
@@ -476,16 +523,6 @@ test_a_door_and_its_complement_together_fill_what_a_plain_triangle_fills_once(vo
 static void
 test_a_door_and_its_complement_split_a_solid_triangle_in_its_face_colour(void) {
     check_every_door_partitions(DOOR_ENTRY_SOLID);
-}
-
-static void
-test_a_door_and_its_complement_split_a_capped_triangle(void) {
-    check_every_door_partitions(DOOR_ENTRY_CAPPED);
-}
-
-static void
-test_a_door_and_its_complement_split_a_capped_solid_triangle(void) {
-    check_every_door_partitions(DOOR_ENTRY_CAPPED_SOLID);
 }
 
 static void
@@ -844,10 +881,10 @@ test_small_shaded_triangles_keep_their_planes_in_range_in_any_window(void) {
         memcpy(whole_color, color, sizeof(*color) * W * H);
         memcpy(whole_depth, depth, sizeof(*depth) * W * H);
         t = fixture();
-        const r3d_span_target_t top = fixture_rows(0, split);
-        const r3d_span_target_t bottom = fixture_rows(split, H);
-        draw_shaded(&top, &tri);
-        draw_shaded(&bottom, &tri);
+        t = fixture_rows(0, split);
+        draw_shaded(&t, &tri);
+        t = fixture_rows(split, H);
+        draw_shaded(&t, &tri);
         shaded += !r3d_span_extent(&tri.v[0], &tri.v[1], &tri.v[2]).flat && covered() > 0;
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(whole_depth, depth, sizeof(*depth) * W * H, "a window drew another depth");
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(whole_color, color, sizeof(*color) * W * H, "a window drew another colour");
@@ -1545,7 +1582,8 @@ test_a_cluster_writes_no_depth_nearer_than_its_limit(void) {
     r3d_pipeline_vertex_t cs[4];
     r3d_pipeline_rows_t rows;
     const r3d_lit_mesh_t mesh = slanted_quad(&m, cs, &rows);
-    const r3d_span_target_t target = fixture();
+    r3d_span_target_t target = fixture();
+    target.skip_hidden = true;
     const uint16_t visible[1] = {0};
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
     r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, &rows, &target, pipeline_work());
@@ -1609,20 +1647,20 @@ static uint16_t* tall_depth;
 
 static void
 release_tall(void) {
+    release_fixture();
     free(tall_color);
     tall_color = NULL;
     free(tall_depth);
     tall_depth = NULL;
 }
 
-/* The sliver whose fill once carried its depth plane far past its nearest
- * vertex's: (x, y) in pixels and inverse depth, 1/16 pixel steps. */
+/* This sliver saturates its depth step. */
 #define SLIVER_BOTTOM_ROW 400
 #define SLIVER_NEAR_Z     0.25F
 #define SLIVER_FAR_Z      0.125F
 #define SLIVER_RIGHT_X    (22.0F + (1.0F / R3D_SUBPIXEL))
 
-/* The pixel the old fill wrote R3D_DEPTH_NEAREST at. */
+/* The uncapped plane reaches R3D_DEPTH_NEAREST at this pixel. */
 #define SLIVER_WITNESS_X  21
 #define SLIVER_WITNESS_Y  299
 
@@ -1644,7 +1682,8 @@ test_a_sliver_over_depth_above_its_limit_draws_nothing(void) {
     const r3d_span_vertex_t v[3] = {sv(20.0F, 0.0F, SLIVER_FAR_Z, 9, 9, 9),
                                     sv(22.0F, (float)SLIVER_BOTTOM_ROW, SLIVER_NEAR_Z, 9, 9, 9),
                                     sv(SLIVER_RIGHT_X, (float)SLIVER_BOTTOM_ROW, SLIVER_FAR_Z, 9, 9, 9)};
-    const r3d_span_target_t target = r3d_span_target(tall_color, tall_depth, W, 0, rows);
+    r3d_span_target_t target = r3d_span_target(tall_color, tall_depth, W, 0, rows);
+    target.skip_hidden = true;
     r3d_span_capped_triangle(&target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE);
     TEST_ASSERT_EQUAL_HEX16_MESSAGE(above, tall_depth[(SLIVER_WITNESS_Y * W) + SLIVER_WITNESS_X],
                                     "the sliver wrote depth past its limit");
@@ -1784,7 +1823,8 @@ test_large_steep_triangles_write_no_depth_past_their_limit(void) {
         saturated += limit == R3D_DEPTH_NEAREST;
         const int row0 = random_within(&state, 0, H / 2);
         (void)fixture();
-        const r3d_span_target_t window = fixture_rows(row0, row0 + (H / 2));
+        r3d_span_target_t window = fixture_rows(row0, row0 + (H / 2));
+        window.skip_hidden = true;
         r3d_span_capped_triangle(&window, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE);
         r3d_span_capped_triangle(&window, &v[0], &v[2], &v[1], R3D_SPAN_FACE_NONE);
         for (int i = 0; i < W * H; i++) {
@@ -3375,13 +3415,11 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_walked_uniform_triangle_matches_solid);
     RUN_TEST(test_a_walked_uniform_triangle_clipped_left_matches_solid);
     RUN_TEST(test_a_walked_uniform_triangle_clamps_constant_colours);
-    RUN_TEST(test_a_capped_walked_uniform_triangle_matches_solid);
     RUN_TEST(test_a_walked_triangle_with_one_colour_level_difference_interpolates);
     RUN_TEST(test_a_tiny_solid_triangle_takes_its_face_colour);
     RUN_TEST(test_a_door_and_its_complement_together_fill_what_a_plain_triangle_fills_once);
+    RUN_TEST(test_bistro_sliver_writer_matches_fill_coverage);
     RUN_TEST(test_a_door_and_its_complement_split_a_solid_triangle_in_its_face_colour);
-    RUN_TEST(test_a_door_and_its_complement_split_a_capped_triangle);
-    RUN_TEST(test_a_door_and_its_complement_split_a_capped_solid_triangle);
     RUN_TEST(test_a_mask_drawing_every_pixel_of_its_tile_fills_what_a_plain_triangle_fills);
     RUN_TEST(test_a_door_over_nearer_depth_leaves_that_depth_and_colour);
     RUN_TEST(test_writers_run_only_over_the_pixels_a_door_leaves_open);
