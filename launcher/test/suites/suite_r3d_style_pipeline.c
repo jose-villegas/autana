@@ -552,11 +552,15 @@ test_flat_fill_keeps_the_uncapped_walk(void) {
     TEST_ASSERT_TRUE(extent.flat);
     const r3d_span_small_fill_t walk_only = {0};
     target.small_fill = &walk_only;
+#if R3D_PATHS
     const uint64_t before = r3d_path_walk_capped.hits;
     const uint64_t flat_before = r3d_path_walk_flat.hits;
+#endif
     r3d_span_capped_triangle(&target, &a, &b, &c, R3D_SPAN_FACE_NONE);
+#if R3D_PATHS
     TEST_ASSERT_GREATER_THAN_UINT64(flat_before, r3d_path_walk_flat.hits);
     TEST_ASSERT_EQUAL_UINT64(before, r3d_path_walk_capped.hits);
+#endif
     /* The constant depth is the mean of the corners, under their maximum. */
     const uint16_t limit = r3d_span_depth_cap(&a, &b, &c);
     int covered = 0;
@@ -924,8 +928,8 @@ test_infinite_depth_with_an_invalid_reciprocal_seed(void) {
     int y1 = INT16_MIN;
     float nearest = 0.0F;
     bool unbounded = false;
-    transform_store(&lens, &out, point, projected.b, projected.inside, projected.iz, &y0, &y1, &unbounded, true, &x0,
-                    &x1, &nearest);
+    transform_store(&lens, &out, point, projected.b, projected.inside_x, projected.inside_y, projected.iz, &y0, &y1,
+                    &unbounded, true, &x0, &x1, &nearest, true);
     TEST_ASSERT_FALSE(unbounded);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, out.iz);
     TEST_ASSERT_EQUAL_INT16(0, out.sx);
