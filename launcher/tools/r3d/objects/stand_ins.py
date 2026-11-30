@@ -9,7 +9,7 @@ from scipy.sparse.csgraph import connected_components
 
 from render.colour_maths import lab
 from r3d import log
-from r3d.geometry import bounds_diagonal, closest_point_on_triangles, face_normals
+from r3d.geometry import bounds_diagonal, closest_point_on_triangles, face_normals, triangle_areas
 from r3d.lit_mesh import RGB_CHANNELS
 from r3d.meshopt import PRUNE, simplify_with_update
 from r3d.objects.contact import surface_border
@@ -102,13 +102,21 @@ def box_stand_in(positions, rgb, tris, materials):
 
 
 def shape_at_floor(positions, rgb, tris, materials, weight, options, lock=None):
-    """Use the object's surface at the box's count, preserving locked vertices and topology limits."""
+    """Use the object's surface at its floor count, preserving locked vertices."""
     floor = box_minimum(positions, tris)
-    if floor < len(tris) and (lock is None or not np.any(lock)):
-        stand = regular(positions, rgb, tris, materials, floor, weight, options & ~PRUNE, lock)
-        if len(stand.tris) >= floor:
-            return stand
-    return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
+    source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
+    if floor == len(tris) or (lock is not None and np.any(lock)):
+        return source
+    stand = regular(positions, rgb, tris, materials, floor, weight, options & ~PRUNE, lock)
+    if len(stand.tris) == floor:
+        return stand
+    if len(stand.tris) < floor:
+        stand = source
+    area = triangle_areas(stand.positions, stand.tris)
+    rows = np.sort(np.argsort(-area, kind='stable')[:floor])
+    used, faces = np.unique(stand.tris[rows], return_inverse=True)
+    return StandIn('regular', stand.positions[used], stand.rgb[used], faces.reshape(-1, 3), stand.materials[rows],
+                   stand.kept[used])
 
 
 def plane(positions, rgb, tris, materials, budget, weight, options, lock):

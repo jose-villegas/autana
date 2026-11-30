@@ -19,7 +19,8 @@ try:
     from r3d.light import coincident_faces, visible_from_region
     from r3d.import_settings import SettingsError
     from r3d.obj import Texture
-    from r3d.objects.stand_ins import box_minimum, oriented_box
+    from r3d.objects import stand_ins
+    from r3d.objects.stand_ins import box_minimum, oriented_box, shape_at_floor
 except ImportError:
     np = None
 
@@ -54,6 +55,19 @@ class CoincidentFaceTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ImportWiringTests(unittest.TestCase):
+    def test_floor_count_on_disconnected_triangles(self):
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+        points = np.concatenate([points + [2 * x, 0, 0] for x in range(6)])
+        faces = np.arange(len(points)).reshape(-1, 3)
+        material = np.zeros(len(faces), dtype=int)
+        rgb = np.ones_like(points)
+        stalled = stand_ins.StandIn('regular', points, rgb, faces, material, np.arange(len(points)))
+        with mock.patch.object(stand_ins, 'regular', return_value=stalled):
+            shape = shape_at_floor(points, rgb, faces, material, 0.0, 0)
+        self.assertEqual(len(shape.tris), box_minimum(points, faces))
+        self.assertTrue(all(np.any(np.all(points[faces] == corners, axis=(1, 2)))
+                            for corners in shape.positions[shape.tris]))
+
     def import_cards(self, cards, owners, *, alpha=None, seen=None, budget=None):
         points = np.concatenate([p for p, _ in cards]).astype(float)
         starts = np.cumsum([0] + [len(p) for p, _ in cards[:-1]])

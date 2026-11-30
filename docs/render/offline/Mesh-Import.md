@@ -360,8 +360,8 @@ Each source object has a floor at the smaller of its source triangle count and
 its oriented box's count. A partially masked object keeps its floor on the
 remaining geometry. An entirely alpha-masked object emits nothing.
 
-A seen object under its floor targets that count on its own mesh. Locked
-vertices and topology can require more triangles. With no visibility step,
+A seen object under its floor uses its own mesh at the floor count. A mesh
+with locked vertices can retain its source triangles. With no visibility step,
 every object is treated as seen.
 
 | Pass | Count and emission | Locks across capped splits |
@@ -369,6 +369,7 @@ every object is treated as seen.
 | Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group |
 | Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
 | Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy |
+| Seen object floor | A collapse targets the floor count. If it misses that count, the largest remaining faces meet the floor, using source faces if the collapse leaves too few. | Locked vertices keep the source |
 | Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
 | Fully masked object | The alpha mask rejects every source triangle. The object has no floor and emits zero triangles. | — |
 
