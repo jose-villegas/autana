@@ -18,6 +18,7 @@
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/r3d_span_internal.h"
+#include "render/texture/r3d_span_textured_internal.h"
 #include "render/texture/r3d_texture.h"
 #include "suites.h"
 #include "test_alloc.h"
@@ -291,10 +292,9 @@ test_a_far_level_draws_flat_in_its_corners_mean(void) {
 #define FAR_SLIVER_FAR_Z  0.125F
 #define FAR_SLIVER_RIGHT  (22.0F + (1.0F / R3D_SUBPIXEL))
 
-/* With skip_hidden, a far triangle is the capped solid fill: over depth one
- * above its limit everywhere it changes no pixel, as a skipped cluster. */
+/* A far triangle over depth above its vertex limit changes no pixel. */
 static void
-test_a_far_level_under_skip_hidden_is_capped(void) {
+test_a_far_level_sliver_is_capped(void) {
     fixture();
     const int pixels = FAR_SLIVER_COLS * FAR_SLIVER_ROWS;
     uint16_t* color = calloc((size_t)pixels, sizeof *color);
@@ -306,8 +306,8 @@ test_a_far_level_under_skip_hidden_is_capped(void) {
         depth[i] = above;
     }
     r3d_span_target_t target = r3d_span_target(color, depth, FAR_SLIVER_COLS, 0, FAR_SLIVER_ROWS);
-    target.skip_hidden = true;
     target.texture_far_level = LEVEL_2;
+    target.skip_hidden = true;
     const float bottom = (float)(FAR_SLIVER_ROWS - 1);
     const r3d_span_vertex_t a = vertex(20.0F, 0.0F, FAR_SLIVER_FAR_Z, FAR_GREY),
                             b = vertex(22.0F, bottom, FAR_SLIVER_NEAR_Z, FAR_GREY),
@@ -321,6 +321,66 @@ test_a_far_level_under_skip_hidden_is_capped(void) {
     free(color);
     free(depth);
     TEST_ASSERT_FALSE_MESSAGE(changed, "a capped far sliver changed a pixel");
+}
+
+static void with_marking_writer(r3d_span_target_t* target, r3d_span_writer_t* writer);
+
+enum { GENTLE_LEFT = 2, GENTLE_TOP = 3, GENTLE_LEG = 12, GENTLE_DEPTH_SLACK = 2 };
+
+static void
+assert_gentle_pixels(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, bool tagged) {
+    const float centre = 0.5F;
+    const float left = r3d_span_pixels(a->x);
+    const float top = r3d_span_pixels(a->y);
+    for (int y = 0; y < SIDE; y++) {
+        for (int x = 0; x < SIDE; x++) {
+            const int at = (y * SIDE) + x;
+            const bool covered = x >= GENTLE_LEFT && y >= GENTLE_TOP && x + y < GENTLE_LEFT + GENTLE_TOP + GENTLE_LEG;
+            if (covered) {
+                const float u = (x + centre - left) / GENTLE_LEG;
+                const float v = (y + centre - top) / GENTLE_LEG;
+                const float z = a->z + (u * (b->z - a->z)) + (v * (c->z - a->z));
+                TEST_ASSERT_UINT16_WITHIN(GENTLE_DEPTH_SLACK, (uint16_t)(z * R3D_DEPTH_NEAREST), buffers[PIXELS + at]);
+            } else {
+                TEST_ASSERT_EQUAL_UINT16(R3D_DEPTH_EMPTY, buffers[PIXELS + at]);
+            }
+            if (tagged) {
+                TEST_ASSERT_EQUAL(covered, marks[at]);
+            }
+        }
+    }
+}
+
+static void
+test_gentle_triangle_draws_the_expected_depth_plane(void) {
+    fixture();
+
+    enum { TEXTURED, SCREEN, WRITER };
+
+    const float offset = 0.25F;
+    const float inverse_z = 0.5F;
+    const float dz_x = 1.0F / 32.0F, dz_y = 1.0F / 64.0F;
+    const r3d_span_vertex_t a = vertex(GENTLE_LEFT + offset, GENTLE_TOP + offset, inverse_z, FAR_GREY);
+    const r3d_span_vertex_t b =
+        vertex(GENTLE_LEFT + GENTLE_LEG + offset, GENTLE_TOP + offset, inverse_z + dz_x, FAR_GREY);
+    const r3d_span_vertex_t c =
+        vertex(GENTLE_LEFT + offset, GENTLE_TOP + GENTLE_LEG + offset, inverse_z + dz_y, FAR_GREY);
+    const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, 0}, {TEX_SIDE, 0}, {0, TEX_SIDE}};
+    for (int mode = TEXTURED; mode <= WRITER; mode++) {
+        clear();
+        r3d_span_target_t target = target_at(0);
+        r3d_span_writer_t writer;
+        if (mode == WRITER) {
+            r3d_span_triangle(&target, &a, &b, &c);
+            with_marking_writer(&target, &writer);
+        }
+        switch (mode) {
+            case TEXTURED: r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture); break;
+            case SCREEN: r3d_span_screen_triangle(&target, &a, &b, &c, R3D_SPAN_FACE_NONE, UINT16_MAX, false); break;
+            case WRITER: r3d_span_triangle_write(&target, &a, &b, &c, false); break;
+        }
+        assert_gentle_pixels(&a, &b, &c, mode == WRITER);
+    }
 }
 
 /* far_level 0, or one past the triangle's level, reads its texels: the same
@@ -641,6 +701,97 @@ marked_pixels(void) {
         n += marks[i];
     }
     return n;
+}
+
+/* Two inclusive edges meet at a pixel centre. Float cancellation can
+ * put that sample nearer than the nearest vertex. */
+static const r3d_span_vertex_t STEEP_SLIVER[R3D_SPAN_CORNERS] = {
+    {5794, 10063, 0.12F, FAR_GREY, FAR_GREY, FAR_GREY},
+    {328, 328, 0.44F, FAR_GREY, FAR_GREY, FAR_GREY},
+    {-1719, -3318, 0.23F, FAR_GREY, FAR_GREY, FAR_GREY},
+};
+
+static void
+test_a_steep_screen_sliver_respects_the_mask_and_depth_limit(void) {
+    fixture();
+    const r3d_span_vertex_t* a = &STEEP_SLIVER[0];
+    const uint16_t limit = r3d_span_depth_limit(STEEP_SLIVER[1].z);
+    const uint16_t checkerboard = 0xA5A5;
+    for (int winding = 0; winding < 2; winding++) {
+        const r3d_span_vertex_t* b = &STEEP_SLIVER[1 + winding];
+        const r3d_span_vertex_t* c = &STEEP_SLIVER[2 - winding];
+        clear();
+        r3d_span_target_t full = target_at(1);
+        full.skip_hidden = true;
+        r3d_span_screen_triangle(&full, a, b, c, R3D_SPAN_FACE_NONE, UINT16_MAX, false);
+        int kept = 0, cut = 0;
+        for (int inverse = 0; inverse < 2; inverse++) {
+            memset(buffers, 0, 2 * PIXELS * sizeof(*buffers));
+            r3d_span_target_t masked = target_at(0);
+            masked.skip_hidden = true;
+            const uint16_t mask = inverse ? (uint16_t)~checkerboard : checkerboard;
+            r3d_span_screen_triangle(&masked, a, b, c, R3D_SPAN_FACE_NONE, mask, false);
+            r3d_span_writer_t writer;
+            with_marking_writer(&masked, &writer);
+            r3d_span_screen_triangle(&masked, a, b, c, R3D_SPAN_FACE_NONE, mask, true);
+            for (int i = 0; i < PIXELS; i++) {
+                const uint16_t full_z = buffers[3 * PIXELS + i];
+                const bool open = ((mask >> R3D_SPAN_SCREEN_BIT(i % SIDE, i / SIDE)) & 1U) != 0;
+                TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, full_z);
+                TEST_ASSERT_EQUAL_UINT16(open ? full_z : R3D_DEPTH_EMPTY, buffers[PIXELS + i]);
+                TEST_ASSERT_EQUAL(open && full_z != R3D_DEPTH_EMPTY, marks[i]);
+                kept += open && full_z != R3D_DEPTH_EMPTY;
+                cut += !open && full_z != R3D_DEPTH_EMPTY;
+            }
+            free(marks);
+            marks = NULL;
+        }
+        TEST_ASSERT_GREATER_THAN_INT(0, kept);
+        TEST_ASSERT_GREATER_THAN_INT(0, cut);
+    }
+}
+
+static void
+test_steep_texture_walkers_and_writers_respect_the_depth_limit(void) {
+    enum { AFFINE, DIVIDED, MASKED, LEVELLED, TEXTURE_MODES };
+
+    fixture();
+    mask_texture_open();
+    const r3d_span_vertex_t* a = &STEEP_SLIVER[0];
+    const uint16_t limit = r3d_span_depth_limit(STEEP_SLIVER[1].z);
+    for (int winding = 0; winding < 2; winding++) {
+        const r3d_span_vertex_t* b = &STEEP_SLIVER[1 + winding];
+        const r3d_span_vertex_t* c = &STEEP_SLIVER[2 - winding];
+        for (int mode = AFFINE; mode < TEXTURE_MODES; mode++) {
+            clear();
+            r3d_span_target_t target = target_at(0);
+            target.skip_hidden = true;
+            r3d_span_writer_t writer;
+            with_marking_writer(&target, &writer);
+            const float extent = mode == LEVELLED ? TEX_SIDE : 1.0F / (float)R3D_SPAN_RANGE;
+            const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, extent}, {winding ? extent : 0, 0}, {winding ? 0 : extent, 0}};
+            r3d_span_set_texture(&target, &(render_texture_settings_t){
+                                              .divide_px = mode == DIVIDED ? R3D_SPAN_SCREEN_SIDE : 0,
+                                          });
+            r3d_span_texture_setup_t setup = {0};
+            TEST_ASSERT_TRUE(
+                r3d_span_textured_fill_with(&target, a, b, c, uv, mode == MASKED ? mask_texture : texture, &setup));
+            TEST_ASSERT_EQUAL(mode == DIVIDED, setup.divide > 0);
+            if (mode != MASKED) {
+                TEST_ASSERT_EQUAL(mode == LEVELLED, setup.sampler.mask < TEX_SIDE - 1);
+            }
+            int drawn = 0;
+            for (int i = 0; i < PIXELS; i++) {
+                const uint16_t z = buffers[PIXELS + i];
+                TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
+                TEST_ASSERT_EQUAL(z != R3D_DEPTH_EMPTY, marks[i]);
+                drawn += z != R3D_DEPTH_EMPTY;
+            }
+            TEST_ASSERT_GREATER_THAN_INT(0, drawn);
+            free(marks);
+            marks = NULL;
+        }
+    }
 }
 
 /* The writer follows an INDEX4 span: it marks the pixels whose depth the fill
@@ -2715,7 +2866,10 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_affine_samples_the_texel_under_each_centre);
     RUN_TEST(test_minified_triangle_takes_the_matching_level);
     RUN_TEST(test_a_far_level_draws_flat_in_its_corners_mean);
-    RUN_TEST(test_a_far_level_under_skip_hidden_is_capped);
+    RUN_TEST(test_a_far_level_sliver_is_capped);
+    RUN_TEST(test_a_steep_screen_sliver_respects_the_mask_and_depth_limit);
+    RUN_TEST(test_steep_texture_walkers_and_writers_respect_the_depth_limit);
+    RUN_TEST(test_gentle_triangle_draws_the_expected_depth_plane);
     RUN_TEST(test_a_level_before_far_level_reads_its_texels);
     RUN_TEST(test_a_mask1_triangle_at_the_far_level_keeps_its_holes);
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);

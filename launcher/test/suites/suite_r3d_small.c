@@ -136,8 +136,9 @@ span_checksum(bool dither) {
     return checksum;
 }
 
+/* Steep slivers pin the uncapped depth test and its colour winners. */
 static void
-test_ceiling_four_flat_is_bit_identical(void) {
+test_ceiling_four_flat_matches_the_uncapped_oracle(void) {
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.ceiling, hot_default.ceiling);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.style, hot_default.style);
     TEST_ASSERT_EQUAL_HEX32(CEILING_FOUR_FLAT_CHECKSUM, span_checksum(false));
@@ -150,7 +151,7 @@ test_whole_triangle_dither_is_bit_identical(void) {
 
 void
 run_r3d_small_checksums_suite(void) {
-    RUN_TEST(test_ceiling_four_flat_is_bit_identical);
+    RUN_TEST(test_ceiling_four_flat_matches_the_uncapped_oracle);
     RUN_TEST(test_whole_triangle_dither_is_bit_identical);
 }
 #endif
