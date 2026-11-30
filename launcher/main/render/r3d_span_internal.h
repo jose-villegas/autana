@@ -85,7 +85,8 @@ bool r3d_span_plane_in_range(int32_t top, int32_t dx, int32_t dy, int32_t max, r
 __attribute__((noinline)) bool r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box);
 
 static inline int
-r3d_span_plane_anchor(int first_row, int end_row, int margin) {
+r3d_span_plane_anchor(int first_row, int end_row) {
+    const int margin = 1;
     return mathi_clamp(first_row, -margin, end_row + margin);
 }
 

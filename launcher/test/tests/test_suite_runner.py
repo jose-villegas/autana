@@ -70,7 +70,7 @@ class SuiteRunnerTest(unittest.TestCase):
                     self.assertIn(active, lines)
                     self.assertNotIn(absent, lines)
                     self.assertNotIn("MAX_RUNNER", lines)
-        self.assertIn(MAX_SKIP, self.output("all"))
+        self.assertNotIn(MAX_SKIP, self.output("all"))
 
     def test_named_skip_includes_a_failed_selection_and_preserves_on_request(self):
         for device, name, skip in ((True, "host_runner", HOST_SKIP), (False, "device_runner", DEVICE_SKIP)):

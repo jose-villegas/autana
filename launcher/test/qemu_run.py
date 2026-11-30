@@ -100,7 +100,7 @@ LISTENING = "listening for 'screenshot'"
 
 
 def registered_suites(root):
-    """{name: on request} for every SUITE_REGISTER line under launcher/, build output aside."""
+    """{name: on request} for each runnable suite under launcher/, build output aside."""
     found = {}
     for folder in sorted((Path(root) / "launcher").glob("*")):
         if folder.name.startswith("build"):
@@ -301,18 +301,14 @@ TOUCH_SETTLE_S = 0.6
 
 def run_suite(console, name, tests=None):
     console.send("RUNSUITE %s %s" % (name, tests) if tests else "RUNSUITE %s" % name)
-    skipped_names = set()
     for line in console.lines():
-        skipped = SUITE_SKIP_RE.match(line)
-        if skipped:
-            skipped_names.add(skipped["name"])
         complete = SUITE_COMPLETE_RE.search(line)
         if complete is None or complete.group("name") != name:
             continue
         if complete.group("found") != "1":
             print("suite %s: not registered in this image" % name)
             return False
-        if suite_was_skipped(complete, skipped_names):
+        if suite_was_skipped(complete):
             print("suite %s: skipped on this platform" % name)
             return False
         if int(complete.group("unmatched") or 0):

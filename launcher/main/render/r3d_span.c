@@ -850,7 +850,7 @@ triangle_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r
                 0, 0, NULL, target->rows.attachment[GFX_ATTACHMENT_COLOR].width - 1};
     /* Attributes anchor at the triangle's first row, or at screen row 0 for
      * one starting above the screen: never at a window's own edge. */
-    const int y_anchor = r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows), 1);
+    const int y_anchor = r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows));
     gradients_t g = {0};
     f.g = &g;
     if (!(capped ? set_up_capped_fill : set_up_fill)(
@@ -916,7 +916,7 @@ triangle_write_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, c
         }
         return;
     }
-    const int y_anchor = r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows), 1);
+    const int y_anchor = r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows));
     gradients_t g = {0};
     r3d_span_frame_t p;
     f.g = &g;

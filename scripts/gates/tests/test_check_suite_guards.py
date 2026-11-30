@@ -22,6 +22,21 @@ class SuiteGuardTest(unittest.TestCase):
         self.assertEqual(run.returncode, int(bool(expected)), run.stderr)
         self.assertEqual(run.stderr.splitlines(), [f"{path}:{line}: run_probe: {issue}" for line, issue in expected])
 
+    def test_default_scan_visits_each_suite_root(self):
+        launcher = GATE.parents[2] / "launcher"
+        for directory in ("test/suites", "main", "packages"):
+            with self.subTest(directory=directory):
+                with tempfile.NamedTemporaryFile(dir=launcher / directory, prefix="suite_", suffix=".c",
+                                                 delete=False) as fixture:
+                    path = Path(fixture.name)
+                    fixture.write(REGISTER.encode())
+                try:
+                    run = subprocess.run([sys.executable, str(GATE)], capture_output=True, text=True, check=False)
+                    self.assertEqual(run.returncode, 1)
+                    self.assertIn(f"{path}:1: run_probe: suite runner has no tests on device", run.stderr)
+                finally:
+                    path.unlink()
+
     def test_conditions_hiding_a_device_registration(self):
         for directive in ("#ifndef DEVICE_BUILD", "#ifndef ESP_PLATFORM",
                           "#if !defined(DEVICE_BUILD)", "#if !defined ESP_PLATFORM",

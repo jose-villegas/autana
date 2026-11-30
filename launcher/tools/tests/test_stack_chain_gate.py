@@ -22,13 +22,19 @@ def check(spec_text, graph, **options):
 
 class StackChainTests(unittest.TestCase):
     def test_a_compiled_suite_adds_test_roots_without_spec_lines(self):
+        for kind in ("REGISTER", "REGISTER_ON_REQUEST", "HOST_ONLY", "HOST_ONLY_ON_REQUEST",
+                     "DEVICE_ONLY", "DEVICE_ONLY_ON_REQUEST"):
+            with self.subTest(kind=kind):
+                self.check_compiled_suite(kind)
+
+    def check_compiled_suite(self, kind):
         cc = host_cc()
         if cc is None:
             self.skipTest("a C preprocessor is required")
         with tempfile.TemporaryDirectory() as directory:
             source = pathlib.Path(directory) / "suite_example.c"
+            reason = ', "device harness"' if "ONLY" in kind else ""
             source.write_text(
-                "#define SUITE_REGISTER(fn) void fn##_register(void) { suite_link(&fn##_entry); }\n"
                 "#define RUN_TEST(fn) suite_run_test_timed(fn, #fn, __LINE__)\n"
                 "#define RUN_TEST_CASE(fn, ...) suite_run_test_timed(fn, __VA_ARGS__, __LINE__)\n"
                 "void run_example(void) {\n"
@@ -38,11 +44,19 @@ class StackChainTests(unittest.TestCase):
                 "    RUN_TEST(test_host_only);\n"
                 "#endif\n"
                 "}\n"
-                "SUITE_REGISTER(run_example)\n"
+                f"#define SUITE_{kind}(fn, ...) SUITE_REGISTER_IMPL(fn)\n"
+                "#define SUITE_REGISTER_IMPL(fn) void fn##_register(void) { suite_link(&fn##_entry); }\n"
+                f"SUITE_{kind}\n(run_example{reason});\n"
             )
             roots, edges = gate.runner_registrations([([cc], directory, str(source), "")])
-            self.assertEqual({f"{source.name}:test_frame": ("run_example",)}, roots)
-            self.assertIn(("suites_run_request", "run_example"), edges)
+            if kind.startswith("HOST_ONLY"):
+                self.assertEqual(({}, []), (roots, edges))
+            else:
+                self.assertEqual({f"{source.name}:test_frame": ("run_example",)}, roots)
+                wanted = [("suites_run_request>suite_run_entry", "run_example")]
+                if not kind.endswith("_ON_REQUEST"):
+                    wanted.append(("suites_run_all>suite_run_entry", "run_example"))
+                self.assertEqual(wanted, edges)
 
     def test_derived_harness_and_interrupt_cannot_overbook_the_main_task(self):
         with tempfile.TemporaryDirectory() as directory:

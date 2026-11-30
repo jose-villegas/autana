@@ -586,6 +586,10 @@ def print_suite_output(data, record_path, command, reason, verbose, boots_allowe
         print(sign)
     print(f"{command} capture: {record_path}")
     print(capture_ended_line(command, reason))
+    if reason in ("idle", "timeout"):
+        completed = device_report.SUITE_DONE_RE.findall(text)
+        if completed:
+            print(f"last finished: {completed[-1]}")
     print_report_summary(report_path)
     if reason != CAPTURE_COMPLETE:
         raise RuntimeError(f"no completion line arrived: the capture ended {reason}")
@@ -814,13 +818,14 @@ class NestedCommand:
         self.error = None
 
 
-def tests_done(data):
-    return device_report.SELFTEST_COMPLETE_RE.search(data.decode("utf-8", errors="replace")) is not None
+def tests_done(line):
+    return device_report.SELFTEST_COMPLETE_RE.search(line.decode("utf-8", errors="replace")) is not None
 
 
 def capture(connection, output, max_seconds, idle_seconds, expected_build_id=None,
             suite_name=None, append=False, echo=None, complete=tests_done,
             first_byte_seconds=None):
+    """Capture serial output until the line predicate fires or a deadline expires."""
     data = bytearray()
     pending = b""
     seen_build_id = None
@@ -872,10 +877,8 @@ def capture(connection, output, max_seconds, idle_seconds, expected_build_id=Non
                             raise RuntimeError("no suite named " + suite_name + " on this build")
                         if text.startswith(suite_complete):
                             return bytes(data), CAPTURE_COMPLETE
-                    if complete is tests_done and tests_done(line):
+                    if complete is not None and complete(line):
                         return bytes(data), CAPTURE_COMPLETE
-                if complete is not None and complete is not tests_done and complete(data):
-                    return bytes(data), CAPTURE_COMPLETE
             if idle_seconds is not None and time.monotonic() - last_non_shell >= idle_seconds:
                 return bytes(data), "idle"
     return bytes(data), "timeout"
@@ -970,8 +973,14 @@ BOOT_WAIT_SECONDS = 30
 
 
 def console_up(build_id):
-    def complete(data):
-        return CONSOLE_UP in data and b"BUILD_ID=" + build_id.encode("ascii") in data
+    seen_build = seen_console = False
+
+    def complete(line):
+        nonlocal seen_build, seen_console
+        seen_build |= build_id_from_bytes(line) == build_id
+        seen_console |= CONSOLE_UP in line
+        return seen_build and seen_console
+
     return complete
 
 
@@ -1581,8 +1590,7 @@ def run_suite(args, store, board, held_lock=None, worktree=None, commit=None):
             console_send=getattr(args, "console_send", None))
         report_path = report_recorded_capture(final_path)
     text = data.decode("utf-8", errors="replace")
-    skipped_names = {name for name, _ in device_report.SUITE_SKIP_RE.findall(text)}
-    skipped = any(complete.group("name") == args.suite and device_report.suite_was_skipped(complete, skipped_names)
+    skipped = any(complete.group("name") == args.suite and device_report.suite_was_skipped(complete)
                   for complete in device_report.SUITE_COMPLETE_RE.finditer(text))
     if skipped:
         print(f"suite {args.suite}: skipped on this platform")
@@ -2534,8 +2542,6 @@ def main(argv=None):
                               help="build with live hot-path tunables")
     selftest_parser.add_argument("--perf-scope", action="store_true",
                                  help="build the perf-scoped image")
-    # 3000 s leaves headroom over a full run's measured time, see
-    # launcher/tools/quality/report_test_results.sh.
     selftest_parser.add_argument("--max-seconds", type=float, default=SELFTEST_MAX_SECONDS)
     selftest_parser.add_argument("--idle-seconds", type=float, default=SELFTEST_IDLE_SECONDS)
     send_parser = subparsers.add_parser(

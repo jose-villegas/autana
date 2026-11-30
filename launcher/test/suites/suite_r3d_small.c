@@ -16,6 +16,10 @@
 #define r3d_span_plane_in_range  hot_plane_in_range
 #define r3d_span_uniform         hot_uniform
 #define r3d_span_stop_after      hot_stop_after
+/* Give the private inline ranges distinct names for the IRAM placement gate. */
+#define r3d_span_triangle_impl   hot_triangle_impl
+#define set_up_capped_fill       hot_set_up_capped_fill
+#define walk_rows                hot_walk_rows
 #include "render/r3d_span.c"
 #undef r3d_span_triangle
 #undef r3d_span_triangle_solid

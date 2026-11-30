@@ -78,9 +78,14 @@ counted_capped_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t
 #define r3d_span_triangle        constant_r3d_span_triangle
 #define r3d_span_triangle_solid  constant_r3d_span_triangle_solid
 #define r3d_span_capped_triangle constant_r3d_span_capped_triangle
+/* Give the private inline ranges distinct names for the IRAM placement gate. */
+#define r3d_span_triangle_impl   constant_r3d_span_triangle_impl
+#define set_up_capped_fill       constant_set_up_capped_fill
+#define walk_rows                constant_walk_rows
 #include "r3d_pixel_lens.h"
 #include "render/r3d_span.c"
 #include "suites.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #define TEST_SIDE   8
@@ -93,7 +98,6 @@ typedef struct {
     r3d_span_small_fill_t resolved;
     r3d_pipeline_vertex_t transformed[6];
     r3d_span_vertex_t projected[4], front[3];
-    r3d_span_target_t expected, actual;
 } clipped_fixture_t;
 
 static clipped_fixture_t* clipped;
@@ -209,8 +213,8 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
     r3d_pipeline_vertex_t* transformed = clipped->transformed;
     r3d_pipeline_transform(&mesh, &lens, &(uint16_t){0}, 1, transformed, NULL, false);
     build_guard_planes(&lens, work);
-    r3d_span_target_t* expected = &clipped->expected;
-    r3d_span_target_t* actual = &clipped->actual;
+    r3d_span_target_t* expected = suite_test_calloc(1, sizeof(*expected));
+    r3d_span_target_t* actual = suite_test_calloc(1, sizeof(*actual));
     *expected = r3d_span_target(pixels, pixels + TEST_PIXELS, TEST_SIDE, 0, TEST_SIDE);
     *actual = r3d_span_target(pixels + TEST_PIXELS * 2, pixels + TEST_PIXELS * 3, TEST_SIDE, 0, TEST_SIDE);
     const clip_vertex_t polygon[4] = {{8.75F, 0.75F, 1, 191.25F, 63.75F, 0, 0, 0},
@@ -793,8 +797,8 @@ test_infinite_depth_with_an_invalid_reciprocal_seed(void) {
     int y1 = INT16_MIN;
     float nearest = 0.0F;
     bool unbounded = false;
-    transform_store(&lens, &out, point, projected.b, projected.inside_x, projected.inside_y, projected.iz, &y0, &y1,
-                    &unbounded, true, &x0, &x1, &nearest);
+    transform_store(&lens, &out, point, projected.b, projected.inside, projected.iz, &y0, &y1, &unbounded, true, &x0,
+                    &x1, &nearest);
     TEST_ASSERT_FALSE(unbounded);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, out.iz);
     TEST_ASSERT_EQUAL_INT16(0, out.sx);

@@ -361,29 +361,28 @@ transform_position(const mat4f_t* screen, const int16_t p[3]) {
     return mat4f_apply(screen, (vec3f_t){(float)p[0], (float)p[1], (float)p[2]});
 }
 
+/* The reciprocal seed's Newton correction can turn +infinity into NaN. */
+static __attribute__((noinline, cold, const)) bool
+recover_projection(float z, float x, float y) {
+    return mathf_bits(z) == mathf_bits(INFINITY) && isfinite(x) && isfinite(y);
+}
+
 static inline __attribute__((always_inline)) void
-transform_store(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, biased_t b, bool inside_x, bool inside_y,
-                float iz, int* y0, int* y1, bool* unbounded, bool boxed, int* x0, int* x1, float* nearest) {
+transform_store(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, biased_t b, bool inside, float iz,
+                int* y0, int* y1, bool* unbounded, bool boxed, int* x0, int* x1, float* nearest) {
     if (l.z <= lens->project.near_z) {
         out->iz = 0.0F;
         *unbounded = true;
         return;
     }
-    if (!(inside_x && inside_y)) {
-        /* The reciprocal seed's Newton correction can turn +infinity into NaN. */
-        if (mathf_bits(l.z) == mathf_bits(INFINITY) && isfinite(l.x) && isfinite(l.y)) {
-            b = (biased_t){lens->snap_cx, lens->snap_cy};
-            const uint32_t lo = mathf_bits(FAST_LO);
-            const uint32_t hi = mathf_bits(FAST_HI);
-            inside_x = biased_inside_fast(mathf_bits(b.x), lo, hi);
-            inside_y = biased_inside_fast(mathf_bits(b.y), lo, hi);
-            iz = 0.0F;
-        }
-        if (!(inside_x && inside_y)) {
+    if (!inside) {
+        if (!recover_projection(l.z, l.x, l.y)) {
             out->iz = -1.0F;
             *unbounded = true;
             return;
         }
+        b = (biased_t){lens->snap_cx, lens->snap_cy};
+        iz = 0.0F;
     }
     out->sx = (int16_t)r3d_span_unbias(b.x);
     out->sy = (int16_t)r3d_span_unbias(b.y);
@@ -399,15 +398,17 @@ transform_store(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, b
 
 typedef struct {
     biased_t b;
-    bool inside_x, inside_y;
+    bool inside;
     float iz;
 } transform_projection_t;
 
 static inline __attribute__((always_inline)) transform_projection_t
 transform_project(const r3d_lens_t* lens, vec3f_t l, float r, uint32_t lo_bits, uint32_t hi_bits) {
     const biased_t b = biased_screen(lens, l.x, l.y, r);
-    return (transform_projection_t){b, biased_inside_fast(mathf_bits(b.x), lo_bits, hi_bits),
-                                    biased_inside_fast(mathf_bits(b.y), lo_bits, hi_bits), lens->depth_near * r};
+    return (transform_projection_t){b,
+                                    biased_inside_fast(mathf_bits(b.x), lo_bits, hi_bits)
+                                        && biased_inside_fast(mathf_bits(b.y), lo_bits, hi_bits),
+                                    lens->depth_near * r};
 }
 
 /* Vertex `l`, in screen space, projected and stored at `out`, widening the
@@ -416,7 +417,17 @@ static inline __attribute__((always_inline)) void
 transform_vertex(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, uint32_t lo_bits, uint32_t hi_bits,
                  bool boxed, int* x0, int* x1, int* y0, int* y1, float* iz, bool* unbounded) {
     const transform_projection_t p = transform_project(lens, l, mathf_recip(l.z), lo_bits, hi_bits);
-    transform_store(lens, out, l, p.b, p.inside_x, p.inside_y, p.iz, y0, y1, unbounded, boxed, x0, x1, iz);
+    transform_store(lens, out, l, p.b, p.inside, p.iz, y0, y1, unbounded, boxed, x0, x1, iz);
+}
+
+/* The paired IRAM loops only need the single-vertex kernel once per odd cluster. */
+static __attribute__((noinline)) void
+transform_unpaired(const r3d_lens_t* lens, const mat4f_t* screen, const int16_t position[3], r3d_pipeline_vertex_t* out,
+                   bool boxed, int* x0, int* x1, int* y0, int* y1, float* iz, bool* unbounded) {
+    FRAME_LAP("r3d.transform.apply");
+    const vec3f_t l = transform_position(screen, position);
+    FRAME_LAP("r3d.transform.project");
+    transform_vertex(lens, out, l, mathf_bits(FAST_LO), mathf_bits(FAST_HI), boxed, x0, x1, y0, y1, iz, unbounded);
 }
 
 static inline __attribute__((always_inline)) r3d_pipeline_rows_t
@@ -439,16 +450,11 @@ transform_cluster(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4
         const float r1 = mathf_recip(l1.z);
         const transform_projection_t p0 = transform_project(lens, l0, r0, lo_bits, hi_bits);
         const transform_projection_t p1 = transform_project(lens, l1, r1, lo_bits, hi_bits);
-        transform_store(lens, &cs[v], l0, p0.b, p0.inside_x, p0.inside_y, p0.iz, &y0, &y1, &unbounded, boxed, &x0, &x1,
-                        &iz);
-        transform_store(lens, &cs[v + 1], l1, p1.b, p1.inside_x, p1.inside_y, p1.iz, &y0, &y1, &unbounded, boxed, &x0,
-                        &x1, &iz);
+        transform_store(lens, &cs[v], l0, p0.b, p0.inside, p0.iz, &y0, &y1, &unbounded, boxed, &x0, &x1, &iz);
+        transform_store(lens, &cs[v + 1], l1, p1.b, p1.inside, p1.iz, &y0, &y1, &unbounded, boxed, &x0, &x1, &iz);
     }
-    for (; v < end; v++) {
-        FRAME_LAP("r3d.transform.apply");
-        const vec3f_t l = transform_position(screen, mesh->positions[v]);
-        FRAME_LAP("r3d.transform.project");
-        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded);
+    if (v < end) {
+        transform_unpaired(lens, screen, mesh->positions[v], &cs[v], boxed, &x0, &x1, &y0, &y1, &iz, &unbounded);
     }
     FRAME_LAP("r3d.transform.cluster");
     return (r3d_pipeline_rows_t){
@@ -555,15 +561,15 @@ transform_clusters(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d
     }
 }
 
-/* The transform of a view that skips hidden clusters, boxing each one.
- * Library call: one matrix copy per transform call, inlined from the cluster transform, never per vertex. */
-static RENDER_SKIP_ATTR __attribute__((noinline)) void
+/* The transform of a view that skips hidden clusters,
+ * boxing each one. */
+static RENDER_SKIP_ATTR RENDER_SIZE_OPT __attribute__((noinline)) void
 transform_boxed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                 r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows) {
     transform_clusters(mesh, lens, NULL, clusters, count, cs, rows, true);
 }
 
-void RENDER_IRAM_ATTR
+void RENDER_IRAM_ATTR RENDER_SIZE_OPT
 r3d_pipeline_transform(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                        r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
     if (boxed) {

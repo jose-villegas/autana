@@ -1,6 +1,7 @@
 /* suites: engine selection, filters and asset-pack requirements. */
 #include "suites.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -94,9 +95,12 @@ void
 suites_run_all(void) {
     for (size_t i = 0; i < suites_count(); i++) {
         const suite_entry_t* suite = suites_at(i);
+        if (suite->on_request) {
+            continue;
+        }
         if (suite->skipped) {
             suite_run_entry(suite);
-        } else if (!suite->on_request && !suite_waits(suite->name)) {
+        } else if (!suite_waits(suite->name)) {
             current = suite->name;
             suite_run_entry(suite);
 #ifdef DEVICE_BUILD
@@ -108,10 +112,19 @@ suites_run_all(void) {
 }
 
 typedef struct {
-    char patterns[SUITE_FILTER_MAX][SUITE_FILTER_LEN];
-    int pattern_count;
-    int pattern_hits[SUITE_FILTER_MAX];
+    uint8_t length;
+    bool matched;
+} suite_filter_pattern_t;
+
+_Static_assert(SUITE_FILTER_LEN - 1 <= UINT8_MAX, "a filter pattern length fits in one byte");
+_Static_assert(SUITE_FILTER_MAX <= UINT8_MAX, "the filter pattern count fits in one byte");
+
+typedef struct {
+    /* The request outlives the run, including any nested selections. */
+    const char* list;
     int selected_count;
+    suite_filter_pattern_t patterns[SUITE_FILTER_MAX];
+    uint8_t pattern_count;
     bool report;
 } suite_selection_t;
 
@@ -131,9 +144,7 @@ parse_patterns(suite_selection_t* state, const char* list) {
             }
             return false;
         }
-        memcpy(state->patterns[state->pattern_count], list, length);
-        state->patterns[state->pattern_count][length] = '\0';
-        state->pattern_count++;
+        state->patterns[state->pattern_count++].length = (uint8_t)length;
         list += length + (comma != NULL ? 1 : 0);
     }
     return true;
@@ -141,9 +152,9 @@ parse_patterns(suite_selection_t* state, const char* list) {
 
 /* The length of the segment starting at `at`, up to the next separator. */
 static size_t
-segment_length(const char* at) {
-    const char* separator = strchr(at, SUITE_TEST_SEPARATOR);
-    return separator != NULL ? (size_t)(separator - at) : strlen(at);
+segment_length(const char* at, size_t remaining) {
+    const char* separator = memchr(at, SUITE_TEST_SEPARATOR, remaining);
+    return separator != NULL ? (size_t)(separator - at) : remaining;
 }
 
 static bool
@@ -158,25 +169,32 @@ span_contains(const char* span, size_t span_length, const char* part, size_t par
 
 /* Matches the pattern's segments greedily, each at the earliest name segment
  * it can take, which finds an in-order match whenever there is one. */
-bool
-suite_test_matches(const char* pattern, const char* name) {
-    size_t wanted = segment_length(pattern);
+static bool
+pattern_matches(const char* pattern, size_t pattern_length, const char* name) {
+    const char* end = name + strlen(name);
+    size_t wanted = segment_length(pattern, pattern_length);
     for (const char* at = name;; at++) {
-        const size_t length = segment_length(at);
+        const size_t length = segment_length(at, (size_t)(end - at));
         const bool hit = at == name ? span_contains(at, length, pattern, wanted)
                                     : wanted > 0 && wanted == length && memcmp(at, pattern, length) == 0;
-        if (hit && pattern[wanted] == '\0') {
+        if (hit && wanted == pattern_length) {
             return true;
         }
         if (hit) {
             pattern += wanted + 1;
-            wanted = segment_length(pattern);
+            pattern_length -= wanted + 1;
+            wanted = segment_length(pattern, pattern_length);
         }
         at += length;
-        if (*at == '\0') {
+        if (at == end) {
             return false;
         }
     }
+}
+
+bool
+suite_test_matches(const char* pattern, const char* name) {
+    return pattern_matches(pattern, strlen(pattern), name);
 }
 
 bool
@@ -189,11 +207,14 @@ suites_test_runs(const char* test_name) {
         return true;
     }
     bool matches = false;
+    const char* text = selection->list;
     for (int i = 0; i < selection->pattern_count; i++) {
-        if (suite_test_matches(selection->patterns[i], test_name)) {
-            selection->pattern_hits[i]++;
+        suite_filter_pattern_t* pattern = &selection->patterns[i];
+        if (pattern_matches(text, pattern->length, test_name)) {
+            pattern->matched = true;
             matches = true;
         }
+        text += pattern->length + 1;
     }
     if (selection->report) {
         printf("SUITE_TEST name=%s selected=%d\n", test_name, matches ? 1 : 0);
@@ -206,7 +227,7 @@ static int
 unmatched_patterns(const suite_selection_t* state) {
     int unmatched = 0;
     for (int i = 0; i < state->pattern_count; i++) {
-        unmatched += state->pattern_hits[i] == 0;
+        unmatched += !state->patterns[i].matched;
     }
     return unmatched;
 }
@@ -231,7 +252,7 @@ suites_run_request(const char* request, suite_run_t* run) {
             suite_run_entry(suite);
             return;
         }
-        suite_selection_t state = {.report = current == NULL};
+        suite_selection_t state = {.list = list, .report = current == NULL};
         if (list[0] != '\0' && !parse_patterns(&state, list)) {
             run->refused = true;
             return;

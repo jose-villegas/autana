@@ -24,6 +24,8 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAUNCHER = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(LAUNCHER, "tools"))
+sys.path.insert(0, str(Path(LAUNCHER).parent / "scripts" / "gates"))
+from check_suite_guards import clean_source, registrations
 from build.c_header import read_define
 from build.compile_db import compile_flags
 
@@ -227,8 +229,8 @@ def check_app(name, spec_path, ci_paths, stack_bytes, reserve, context=0, runner
         titles_by_name[source_name(title)].append(title)
 
     declared, covered, problems, skipped = bind_dispatchers(
-        declared, titles_by_name, frame, calls, pointer_callers, bad, uncompiled)
-    for caller, callee in declared + list(runner_edges):
+        (*declared, *runner_edges), titles_by_name, frame, calls, pointer_callers, bad, uncompiled)
+    for caller, callee in declared:
         callers = resolve(caller, titles_by_name[caller.rsplit(":", 1)[-1]])
         callees = resolve(callee, titles_by_name[callee.rsplit(":", 1)[-1]])
         # A left-out caller never runs; a left-out callee is never reached
@@ -381,7 +383,8 @@ def runner_registrations(jobs):
         edges.extend(("UnityDefaultTestRun", target) for target in
                      re.findall(r"UnityDefaultTestRun\(\s*(\w+)\s*,", text)
                      if target != "func")
-        suites = re.findall(r"(?m)^\s*SUITE_REGISTER(_ON_REQUEST)?\s*\(\s*(\w+)\s*\)", text)
+        suites = [(match[1].endswith("_ON_REQUEST"), match[2])
+                  for match in registrations(clean_source(text)) if not match[1].startswith("HOST_ONLY")]
         if not suites:
             continue
         expanded = subprocess.run([*argv, "-E", "-P", source], cwd=cwd,
@@ -393,9 +396,9 @@ def runner_registrations(jobs):
         if not suites:
             continue
         for on_request, suite in suites:
-            edges.append(("suites_run_request", suite))
+            edges.append(("suites_run_request>suite_run_entry", suite))
             if not on_request:
-                edges.append(("suites_run_all", suite))
+                edges.append(("suites_run_all>suite_run_entry", suite))
         tests = set(re.findall(r"\bsuite_run_test_timed\s*\(\s*(\w+)\s*,", expanded.stdout))
         path = Path(source)
         qualifier = path.relative_to(LAUNCHER).as_posix() if path.is_relative_to(LAUNCHER) else path.name

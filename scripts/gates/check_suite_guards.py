@@ -10,7 +10,11 @@ from c_comments import blank_comments
 
 DEVICE = r"(?:DEVICE_BUILD|ESP_PLATFORM)"
 DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*(\w+)\b((?:[^\n]*\\\n)*[^\n]*)", re.M)
-REGISTRATION = re.compile(r"^[ \t]*SUITE_(REGISTER(?:_ON_REQUEST)?|(?:HOST_ONLY|DEVICE_ONLY)(?:_ON_REQUEST)?)\s*\(\s*([A-Za-z_]\w*)\b", re.M)
+REGISTRATION_KINDS = "|".join(kind + suffix
+                              for kind in ("REGISTER", "HOST_ONLY", "DEVICE_ONLY")
+                              for suffix in ("", "_ON_REQUEST"))
+REGISTRATION_CANDIDATE = rf"SUITE_({REGISTRATION_KINDS})([^[:alnum:]_]|$)"
+REGISTRATION = re.compile(rf"^[ \t]*SUITE_({REGISTRATION_KINDS})\s*\(\s*([A-Za-z_]\w*)\s*[,)]", re.M)
 TEST_CALL = re.compile(r"\bRUN_TEST(?:_CASE)?\s*\(")
 BRACE = re.compile(r"[{}]")
 
@@ -22,6 +26,11 @@ def clean_source(text):
 def registrations(code):
     """Yield registrations from source with comments and literals blanked."""
     return REGISTRATION.finditer(code.replace("\\\n", " \n"))
+
+
+def registers(text, suite):
+    """Whether the named suite is registered by this source."""
+    return any(match[2] == suite for match in registrations(platform_source(clean_source(text), None)))
 
 
 def platform_truth(expression, device):

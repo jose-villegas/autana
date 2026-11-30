@@ -425,6 +425,17 @@ def sand_budget_section(capture_text, **reporter):
 
 
 class DiscoverReportersTests(unittest.TestCase):
+    def test_every_registration_macro_discovers_the_reporter(self):
+        for kind in ("REGISTER", "REGISTER_ON_REQUEST", "HOST_ONLY", "HOST_ONLY_ON_REQUEST",
+                     "DEVICE_ONLY", "DEVICE_ONLY_ON_REQUEST"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                make_app(directory, "probe", "suite_probe.c", "run_probe")
+                source = Path(directory) / "launcher/main/apps/probe/tests/suite_probe.c"
+                reason = ', "fixture"' if "ONLY" in kind else ""
+                source.write_text(f"/*\nSUITE_REGISTER(run_other);\n*/\nSUITE_{kind}\n(run_probe{reason});\n")
+                self.assertEqual(["probe"], [item["app"] for item in device_report.discover_reporters(directory, "run_probe")])
+                self.assertEqual([], device_report.discover_reporters(directory, "run_other"))
+
     def test_zero_candidates_when_no_app_registers_the_suite(self):
         with tempfile.TemporaryDirectory() as directory:
             make_app(directory, "sand", "suite_sand_perf.c", "run_sand_perf_suite")

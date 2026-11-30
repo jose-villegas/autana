@@ -268,4 +268,4 @@ run_draw_palette_suite(void) {
 
 #endif
 
-SUITE_HOST_ONLY(run_draw_palette_suite, "Uses the host palette generator and standard palette data");
+SUITE_HOST_ONLY(run_draw_palette_suite, "uses the host palette generator and standard palette data");
