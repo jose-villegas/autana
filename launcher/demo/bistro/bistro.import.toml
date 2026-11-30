@@ -20,6 +20,7 @@ probes = {}
 
 [[variants]]
 name = "bistro_fitted_full"
-triangles = 55800
+# The floors fit the 0.75 reserve with a 1% margin.
+triangles = 77117
 split_reserve = 3117
-ceiling = 57122
+ceiling = 71300

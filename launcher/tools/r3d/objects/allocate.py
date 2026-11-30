@@ -28,9 +28,9 @@ FLOOR_SHARE = 0.05
 # A 488-triangle cafe chair held its shape at 0.2 of its diagonal
 # and broke into eight shards at 0.4.
 MAX_FLOOR_SHARE = 0.2
-# At 64 pixels the lamp loses its outline at 0.43 IoU and the imported chair floor clears 0.72.
 OUTLINE_SIDE = 64
-OUTLINE_IOU = 0.60
+# At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
+OUTLINE_IOU = 0.45
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
