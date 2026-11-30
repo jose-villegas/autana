@@ -537,7 +537,7 @@ extern unsigned sand_reactions_defer_queued[SAND_LANE_COUNT];
 extern unsigned sand_reactions_defer_applied;
 extern unsigned sand_reactions_defer_peak_q8;
 
-#ifndef DEVICE_BUILD
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
 /* Counts entry comparisons in the queue and flight lookups for host cost tests. */
 extern unsigned sand_impulse_index_checks;
 #endif

@@ -137,7 +137,7 @@ static_source_holds(sand_t* s, cell_t cell, bool allow_dislodge_static, bool gua
     return (int)(rng_next(&s->rng) & 0xFF) >= chance; /* a failed roll means the wall holds, same as always */
 }
 
-#ifndef DEVICE_BUILD
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
 unsigned sand_impulse_index_checks;
 #endif
 
@@ -177,7 +177,7 @@ impulse_already_queued(const sand_t* s, const uint8_t* map, uint16_t index, cell
         return false;
     }
     for (int existing = 0; existing < s->impulse_count; existing++) {
-#ifndef DEVICE_BUILD
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
         sand_impulse_index_checks++;
 #endif
         if (s->impulse_buf[existing].index == index && s->impulse_buf[existing].cell == cell) {
@@ -458,7 +458,7 @@ impulse_index_still_tracked(const sand_t* s, int kept, int self_i, uint16_t inde
         return false;
     }
     for (int j = 0; j < kept; j++) {
-#ifndef DEVICE_BUILD
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
         sand_impulse_index_checks++;
 #endif
         if (s->impulse_buf[j].index == index) {
@@ -466,7 +466,7 @@ impulse_index_still_tracked(const sand_t* s, int kept, int self_i, uint16_t inde
         }
     }
     for (int j = self_i + 1; j < s->impulse_count; j++) {
-#ifndef DEVICE_BUILD
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
         sand_impulse_index_checks++;
 #endif
         if (s->impulse_buf[j].index == index) {
