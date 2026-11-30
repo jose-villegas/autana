@@ -558,7 +558,6 @@ aim_raster(render_context_t* c, const r3d_instance_t* instances, int count, cons
     raster_t* r = &c->raster;
     r->split = &c->split;
     r->curve_storage = &c->curve_storage;
-    c->curve_storage.take = c->take;
     r->steer = &c->steer;
     r->picks_levels = true;
     c->drawn_settings = render_settings_tuned(&c->settings);

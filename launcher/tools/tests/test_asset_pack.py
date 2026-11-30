@@ -292,7 +292,7 @@ class RenderSettingsPackTests(unittest.TestCase):
             write(root / "app" / "app.pack.toml", 'render = "fast.render.toml"\n')
             kind, data = parse_pack(build_pack.pack_bytes([root])["app"])[render_asset.ENTRY]
             self.assertEqual(kind, render_asset.TYPE)
-            self.assertEqual(table_asset.decode(data), ({"cull": [0], "depth_fit": [1], "batched": [1],
+            self.assertEqual(table_asset.decode(data), ({"cull": [0], "depth_fit": [1], "curves": [0], "batched": [1],
                                                     "partial_redraw": [1],
                                                     "lod.tolerance_px": [32],
                                                     "lod.hysteresis_px": [8], "lod.coverage_permille": [250],

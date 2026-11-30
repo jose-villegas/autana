@@ -1034,9 +1034,7 @@ curve_setup_slice(void* ctx) {
 
 void
 raster_curve_storage_free(raster_curve_storage_t* storage) {
-    if (storage->take == NULL) {
-        memory_free(storage->segments);
-    }
+    memory_free(storage->segments);
     for (size_t half = 0; half < sizeof(storage->clipped) / sizeof(storage->clipped[0]); half++) {
         r3d_curve_clip_page_t* page = storage->clipped[half];
         while (page != NULL) {
@@ -1054,12 +1052,10 @@ grow_curve_storage(raster_curve_storage_t* storage, int needed) {
         return;
     }
     const int capacity = mathi_min(R3D_CURVE_SEGMENT_CAP, mathi_max(needed, 2 * storage->capacity));
-    const size_t bytes = (size_t)capacity * (sizeof(r3d_curve_segment_t) + sizeof(uint16_t));
-    void* grown = storage->take != NULL ? storage->take(bytes, _Alignof(max_align_t)) : memory_alloc(bytes, MEMORY_APP);
+    /* Not the context's take: a taken block outlives the frames that grow it. */
+    void* grown = memory_alloc((size_t)capacity * (sizeof(r3d_curve_segment_t) + sizeof(uint16_t)), MEMORY_APP);
     if (grown != NULL) {
-        if (storage->take == NULL) {
-            memory_free(storage->segments);
-        }
+        memory_free(storage->segments);
         storage->segments = grown;
         storage->capacity = capacity;
     }
