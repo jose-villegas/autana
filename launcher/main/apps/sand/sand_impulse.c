@@ -138,7 +138,7 @@ static_source_holds(sand_t* s, cell_t cell, bool allow_dislodge_static, bool gua
 }
 
 #ifndef DEVICE_BUILD
-unsigned sand_impulse_duplicate_checks;
+unsigned sand_impulse_index_checks;
 #endif
 
 /* Crossing stamps leave the buffer clear when they release it. */
@@ -169,7 +169,7 @@ impulse_already_queued(const sand_t* s, const uint8_t* map, uint16_t index, cell
     }
     for (int existing = 0; existing < s->impulse_count; existing++) {
 #ifndef DEVICE_BUILD
-        sand_impulse_duplicate_checks++;
+        sand_impulse_index_checks++;
 #endif
         if (s->impulse_buf[existing].index == index && s->impulse_buf[existing].cell == cell) {
             return true;
@@ -449,11 +449,17 @@ impulse_index_still_tracked(const sand_t* s, int kept, int self_i, uint16_t inde
         return false;
     }
     for (int j = 0; j < kept; j++) {
+#ifndef DEVICE_BUILD
+        sand_impulse_index_checks++;
+#endif
         if (s->impulse_buf[j].index == index) {
             return true;
         }
     }
     for (int j = self_i + 1; j < s->impulse_count; j++) {
+#ifndef DEVICE_BUILD
+        sand_impulse_index_checks++;
+#endif
         if (s->impulse_buf[j].index == index) {
             return true;
         }
@@ -945,7 +951,7 @@ step_impulses(sand_t* s, int dx, int dy) {
 
     const int w = s->w;
     int kept = 0;
-    uint8_t* const map = impulse_index_map(s);
+    uint8_t* const map = s->impulse_stamps_valid ? s->step_stamps : NULL;
 
     /* DEFERRED follow-up entries (CASCADE relays and TRANSFER hits alike),
      * appended only after the main loop finishes: queuing mid-loop would

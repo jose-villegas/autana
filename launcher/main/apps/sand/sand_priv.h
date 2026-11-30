@@ -152,6 +152,11 @@ sand_stamp_crossing(sand_t* s, int x0, int y0, int x1, int y1) {
     s->stamped = true;
 }
 
+#ifndef DEVICE_BUILD
+/* Lets a reference step keep chunk crossing rules with its impulse bitmap disabled. */
+extern uint8_t* sand_crossing_stamps_for_test;
+#endif
+
 static inline void
 sand_impulse_stamps_clear(sand_t* s) {
     if (s->impulse_stamps_valid) {
@@ -169,6 +174,11 @@ static inline void
 sand_stamps_arm(sand_t* s, int side_x, int side_y) {
     sand_impulse_stamps_clear(s);
     s->stamps_live = s->step_stamps;
+#ifndef DEVICE_BUILD
+    if (s->stamps_live == NULL) {
+        s->stamps_live = sand_crossing_stamps_for_test;
+    }
+#endif
     s->stamp_side_x = side_x;
     s->stamp_side_y = side_y;
 }
@@ -176,7 +186,12 @@ sand_stamps_arm(sand_t* s, int side_x, int side_y) {
 static inline void
 sand_stamps_disarm(sand_t* s) {
     if (s->stamped) {
-        memset(s->step_stamps, 0, sand_step_stamp_bytes(s->w, s->h));
+#ifdef DEVICE_BUILD
+        uint8_t* const stamps = s->step_stamps;
+#else
+        uint8_t* const stamps = s->stamps_live;
+#endif
+        memset(stamps, 0, sand_step_stamp_bytes(s->w, s->h));
         s->stamped = false;
     }
     s->stamps_live = NULL;
@@ -537,8 +552,8 @@ extern unsigned sand_reactions_defer_applied;
 extern unsigned sand_reactions_defer_peak_q8;
 
 #ifndef DEVICE_BUILD
-/* Counts entries examined by the duplicate check for the host cost test. */
-extern unsigned sand_impulse_duplicate_checks;
+/* Counts entry comparisons in the queue and flight lookups for host cost tests. */
+extern unsigned sand_impulse_index_checks;
 #endif
 
 /* Test-only override: on, forces every pass to walk the full board even

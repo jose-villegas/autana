@@ -291,6 +291,10 @@ sand_step_stamp_bytes(int w, int h) {
     return (size_t)h * sand_stamp_stride(w);
 }
 
+#ifndef DEVICE_BUILD
+uint8_t* sand_crossing_stamps_for_test;
+#endif
+
 void
 sand_enable_step_stamps(sand_t* s, uint8_t* bits) {
     s->step_stamps = bits;
