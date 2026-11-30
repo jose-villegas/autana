@@ -1,0 +1,98 @@
+"""Propose crossed card planes and compare their silhouettes with the source."""
+
+import numpy as np
+
+from r3d.cards import CARD_RING_VIEWS
+from r3d.cards.pages import PAGE_SIDE
+from r3d.light import AlphaTest
+from r3d.mesh_source import with_triangles
+from r3d.obj import Texture
+from r3d.objects.instances import place, place_triangles
+from r3d.poses import camera_rays
+from r3d.ray_query import RayQuery
+from r3d.texture.uv_transfer import UV_SHIFT
+from r3d.views import probes
+
+
+def crossed_planes(points, area):
+    """Planes through the area centroid, normal to the three principal axes in both signs."""
+    if not area.sum():
+        return []
+    centre = np.average(points, weights=area, axis=0)
+    offset = points - centre
+    _, axes = np.linalg.eigh(offset.T @ (offset * area[:, None]))
+    return [(centre, sign * axis) for axis in axes.T for sign in (1, -1)]
+
+
+def ring_views(points, area, copies, training, camera_floor):
+    """Face the first copy from a ring at the camera floor, raised to the group's lower edge."""
+    if camera_floor is None or not len(training) or not area.sum():
+        return []
+    centre = np.average(points, weights=area, axis=0)
+    first = copies[0]
+    local = place(centre[None] - first.position, first.linear.T, 0.)
+    centres = np.concatenate([place(local, copy.linear, copy.position) for copy in copies])
+    eyes = np.asarray(training)[:, :3]
+    radius = np.median(np.linalg.norm(eyes[:, None] - centres, axis=2).min(axis=1))
+    if not radius:
+        return []
+    azimuths = np.linspace(0., 2 * np.pi, CARD_RING_VIEWS, endpoint=False)
+    eyes = centre + radius * np.column_stack([np.cos(azimuths), np.zeros_like(azimuths), np.sin(azimuths)])
+    eyes[:, 1] = max(camera_floor, points[:, 1].min())
+    return np.column_stack([eyes, centre - eyes])
+
+
+def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens):
+    """Mean silhouette overlap over faces where either mesh shows the group."""
+    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens)
+    return None if report is None else report['iou']
+
+
+def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
+    """Silhouette IoU by view, plus pooled hit counts, precision and recall."""
+    if not len(faces):
+        return None
+    textures = list(src.textures)
+    for page in shape['pages']:
+        rgba = np.ones((PAGE_SIDE, PAGE_SIDE, 4))
+        rgba[..., 3] = page.levels[0]
+        textures.append(Texture.from_levels([rgba]))
+    placed = [place_triangles(shape['positions'], shape['tris'], copy) for copy in group.copies]
+    stride = len(shape['positions'])
+    positions = np.concatenate([points for points, _ in placed])
+    tris = np.concatenate([triangles + k * stride for k, (_, triangles) in enumerate(placed)])
+    other = np.ones(len(src.tri_v), bool)
+    other[group.triangle_ids(src)] = False
+    uvs = shape['vertex_uvs'] / ((1 << UV_SHIFT) * PAGE_SIDE)
+    faces_per_card = len(shape['tris']) // len(shape['page_of_card'])
+    uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])
+    candidate = with_triangles(src, p=np.concatenate([src.p, positions]),
+                                uv=np.concatenate([src.uv, np.tile(uvs, (len(group.copies), 1))]), textures=textures,
+                                tri_v=np.concatenate([src.tri_v[other], tris + len(src.p)]),
+                                tri_t=np.concatenate([src.tri_t[other], tris + len(src.uv)]),
+                                tri_m=np.concatenate([src.tri_m[other],
+                                                      np.tile(np.repeat(shape['page_of_card'], faces_per_card),
+                                                              len(group.copies)) +
+                                                      len(src.textures)]))
+    predicted = RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
+    intersection = union = expected_count = predicted_count = 0
+    by_view = []
+    for pose in faces:
+        origins, directions = camera_rays(probes.SELECT_SIZE, probes.SELECT_SIZE, face_lens, pose[:3], pose[3:], 1)
+        hit, _, tri = query.first_hits(origins, directions)
+        expected = hit & ~other[np.where(hit, tri, 0)]
+        hit, _, tri = predicted.first_hits(origins, directions)
+        actual = hit & (candidate.tri_m[np.where(hit, tri, 0)] >= len(src.textures))
+        common = int(np.count_nonzero(expected & actual))
+        either = int(np.count_nonzero(expected | actual))
+        if either:
+            by_view.append(common / either)
+        intersection += common
+        union += either
+        expected_count += int(np.count_nonzero(expected))
+        predicted_count += int(np.count_nonzero(actual))
+    return dict(faces=len(faces), intersection=intersection, union=union,
+                expected=expected_count, predicted=predicted_count,
+                iou=sum(by_view) / len(by_view) if by_view else None,
+                precision=intersection / predicted_count if predicted_count else None,
+                recall=intersection / expected_count if expected_count else None)

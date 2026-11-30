@@ -1,10 +1,11 @@
-"""Select cut-out materials by their alpha-cut surface samples and their baked cards' opaque-area coverage."""
+"""Select cut-out materials by alpha cut, then accept cards by coverage and silhouette."""
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN, HiddenCardSelector
+from r3d.cards import (CARD_COVERED_MIN, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN,
+                       HiddenCardSelector)
 from r3d.import_settings import SettingsError
 from r3d.cards.choose import material_samples
 from r3d.geometry import grouped_indices
@@ -84,13 +85,19 @@ def coverage_passes(covered):
     return covered >= CARD_COVERED_MIN
 
 
+def fit_passes(covered, silhouette, ring_iou=None):
+    """Whether the masks cover enough samples and match the training and visible ring silhouettes."""
+    return (coverage_passes(covered) and silhouette is not None and silhouette >= CARD_SILHOUETTE_MIN
+            and (ring_iou is None or ring_iou >= CARD_RING_SILHOUETTE_MIN))
+
+
 def carded(src, settings, rules, make):
     """Accepted (group, shape, report) rows and one report per candidate material."""
     accepted, by_material = [], {}
     for group in candidates(src, settings, rules):
         shape, report = make(group)
         forced = group.share is None
-        passed = shape is not None and (forced or coverage_passes(report['covered']))
+        passed = shape is not None and fit_passes(report['covered'], report['silhouette'], report.get('ring_iou'))
         prototypes = 0
         if passed:
             # MASK1 cards use the same sidedness for every placement.
@@ -117,6 +124,9 @@ def material_report(rows):
     for share, area in (('covered', 'seen_area'), ('covered_area', 'opaque_area')):
         total = sum(row[area] for row in rows)
         totals[share] = sum(row[share] * row[area] for row in rows) / total if total else 0.0
+    measured = [row for row in rows if row['silhouette'] is not None]
+    area = sum(row['opaque_area'] for row in measured)
+    totals['silhouette'] = sum(row['silhouette'] * row['opaque_area'] for row in measured) / area if area else None
     return dict(totals, see_through=rows[0]['see_through'], forced=rows[0]['forced'],
                 accepted=any(row['accepted'] for row in rows), epsilon=max(row['epsilon'] for row in rows),
                 groups=rows)

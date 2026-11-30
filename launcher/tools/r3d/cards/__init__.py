@@ -4,7 +4,7 @@ HiddenCardSelector = tuple[str, str | None]
 
 # Starting slab half-depth in source units.
 CARD_EPSILON = 5.0
-# Maximum slab doublings for materials whose baked masks miss the coverage target.
+# Maximum slab doublings for groups whose baked masks miss either acceptance threshold.
 CARD_SLAB_DOUBLINGS = 3
 # Score penalty per square source unit of card area.
 CARD_AREA_COST = 0.03
@@ -30,6 +30,12 @@ CARD_SEE_THROUGH_MIN = 1 / 3
 PROBE_WEIGHT_FLOOR = 0.5
 # Minimum share of probe-weighted opaque area for plane selection and baked-mask acceptance.
 CARD_COVERED_MIN = 2 / 3
+# Minimum mean silhouette overlap across training views for baked-mask acceptance.
+CARD_SILHOUETTE_MIN = 0.40
+# Number of evenly spaced azimuths in the camera-floor silhouette ring.
+CARD_RING_VIEWS = 8
+# Minimum mean silhouette overlap across the camera-floor ring.
+CARD_RING_SILHOUETTE_MIN = 0.25
 # Texels along the median parent card's long side in the first batch, setting the fit's texel size.
 CARD_MASK_TEXELS = 32
 # Stored MASK1 levels, including level zero.

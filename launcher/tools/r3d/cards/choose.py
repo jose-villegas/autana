@@ -134,7 +134,8 @@ def card_from(centre, normal, points, epsilon):
     return dict(c=c, a=a, b=b, n=normal, lo=xy.min(axis=0), hi=xy.max(axis=0), depth=(-epsilon, epsilon))
 
 
-def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST):
+def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST,
+                 extra_planes=()):
     """Yield greedy plane batches by probe-weighted area. Use `send` to raise the coverage target.
     A refit plane is centred on the raw area."""
     points, normals, area = sampled
@@ -143,7 +144,7 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         return
     weighted_area = area * weights
     tree = cKDTree(points)
-    base = dict(enumerate(candidates(points, normals, rng)))
+    base = dict(enumerate([*candidates(points, normals, rng), *extra_planes]))
     near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64)
             for c in dict.fromkeys(tuple(centre) for centre, _ in base.values())}
     covered = np.zeros(len(points), bool)

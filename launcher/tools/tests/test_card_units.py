@@ -14,7 +14,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import PackError
 from r3d import lcol_asset, mesh_asset, mesh_bundle, mesh_source, ray_query, reference_render
 from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS,
-                       CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, choose, decide, emit)
+                       CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR,
+                       choose, decide, emit)
 from r3d.cards.choose import CANDIDATE_SEED_LIMIT, card_from, probe_weights, split_cards, VISIBILITY_MARGIN
 from r3d.cards.pages import pack_pages, PAGE_SIDE
 from r3d.fit.copies import hidden_materials
@@ -101,12 +102,13 @@ class SharedOwnerTests(unittest.TestCase):
     def test_rejected_fit_keeps_the_first_highest_coverage(self):
         views = ProbeViews([], [], {'spacing': 1.})
         settings = NS(epsilon=CARD_EPSILON, area_cost=0.)
-        first, best, last = ({'positions': np.eye(3)} for _ in range(3))
+        first, best, last = ({'positions': np.eye(3), 'normals': np.eye(3)} for _ in range(3))
         held_out = {'iou': 1.}
         for fits, best_step in (
                 ([(first, .25), (best, .5), (last, .5), (last, .125)], 1),
                 ([(None, 0.), (first, 0.), (best, 0.), (last, 0.)], 0)):
-            reports = [(shape, dict(covered=covered, epsilon=settings.epsilon * 2 ** step))
+            reports = [(shape, dict(covered=covered, silhouette=None, ring_iou=None, cards=0,
+                                    epsilon=settings.epsilon * 2 ** step))
                        for step, (shape, covered) in enumerate(fits)]
             with self.subTest(best_step=best_step), patch.object(emit, 'RayQuery'), \
                     patch.object(emit, 'bake_shape', side_effect=reports) as bake, \
@@ -235,6 +237,7 @@ class CardContractTests(unittest.TestCase):
             sends.append(epsilon)
         views = ProbeViews([np.array([0, 0, 3, 0, 0, -1])], [], {'spacing': 1.})
         with patch.object(emit, 'card_batches', side_effect=plane) as choose, \
+                patch.object(emit, 'silhouette_iou', return_value=CARD_SILHOUETTE_MIN), \
                 patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
             query = emit.RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, .5))
             for epsilon, passing_step in ((CARD_EPSILON, 0), (.5, 2), (1., 1)):
@@ -286,7 +289,8 @@ class CardContractTests(unittest.TestCase):
             tracked.send.side_effect = batches.send
             with self.subTest(seed=seed), patch.object(choose, 'candidates', return_value=candidates), \
                     patch.object(emit, 'bake_card', side_effect=bake_mask) as bake:
-                shape, report = emit.bake_shape(source, 0, sampled, weights, tracked, None, CARD_EPSILON)
+                shape, report = emit.bake_shape(source, 0, sampled, weights, tracked, None, CARD_EPSILON,
+                                                measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None))
                 self.assertIsNotNone(shape)
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
                 self.assertGreater(report['candidates'], int(np.ceil(CARD_COVERED_MIN * len(planes))))
@@ -354,7 +358,7 @@ class CardContractTests(unittest.TestCase):
             self.assertEqual((group.material, group.share), (0, CARD_SEE_THROUGH_MIN))
             accepted, _ = decide.carded(source, settings, {}, lambda group: (
                 dict(tris=emit.QUAD_TRIANGLES, labels=np.zeros(len(emit.QUAD_TRIANGLES), int)),
-                {'covered': CARD_COVERED_MIN}))
+                {'covered': CARD_COVERED_MIN, 'silhouette': CARD_SILHOUETTE_MIN}))
             self.assertEqual(len(accepted), 1)
             settings.cards.never = ['leaf']
             self.assertEqual(decide.candidates(source, settings, {}), [])

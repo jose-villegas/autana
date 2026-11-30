@@ -30,7 +30,7 @@ from r3d.geometry import (  # noqa: E402
     closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
-    SettingsError, active_mesh_rules, albedo_jobs, far_skin_region, load_import_settings, load_scene,
+    SettingsError, active_mesh_rules, albedo_jobs, far_skin_region, load_import_settings, load_scene, scale_card_mesh_rules,
     seal_camera,
 )
 from r3d.light import (  # noqa: E402
@@ -299,6 +299,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         selected_cards = np.zeros(len(src.tri_v), bool)
         for group, _, _ in accepted_cards:
             selected_cards[group.triangle_ids(src)] = True
+        if selected and accepted_cards:
+            selected = scale_card_mesh_rules(src, selected, selected_cards)
         selected_cards = selected_cards[keep]
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]

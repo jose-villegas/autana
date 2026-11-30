@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from r3d.cards import CARD_EPSILON, cards_report, decide
+from r3d.cards import CARD_EPSILON, CARD_SILHOUETTE_MIN, cards_report, decide
 from r3d.import_settings import albedo_jobs, load_import_settings
 from r3d.light import drop_masked
 from r3d.mesh_source import load_source
@@ -44,8 +44,9 @@ class CardsReportTests(unittest.TestCase):
         shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.zeros(faces, int))
         reports = iter([
             dict(covered=CARD_COVERED_MIN, covered_area=.25, seen_area=4., opaque_area=2., epsilon=CARD_EPSILON,
+                 silhouette=CARD_SILHOUETTE_MIN,
                  triangles=faces, pages=1, texture_bytes=16),
-            dict(covered=1., covered_area=1., seen_area=1., opaque_area=2., epsilon=2 * CARD_EPSILON,
+            dict(covered=1., covered_area=1., seen_area=1., opaque_area=2., epsilon=2 * CARD_EPSILON, silhouette=1.,
                  triangles=faces, pages=2, texture_bytes=32),
         ])
         with patch.object(decide, 'candidates', return_value=groups):
@@ -53,6 +54,7 @@ class CardsReportTests(unittest.TestCase):
         report = by_material['leaf']
         self.assertAlmostEqual(report['covered'], (4 * CARD_COVERED_MIN + 1) / 5)
         self.assertAlmostEqual(report['covered_area'], (6 * .25 + 2) / 8)
+        self.assertAlmostEqual(report['silhouette'], (6 * CARD_SILHOUETTE_MIN + 2) / 8)
         self.assertEqual(report['epsilon'], 2 * CARD_EPSILON)
         self.assertEqual((report['pages'], report['texture_bytes']), (4, 64))
         self.assertEqual((report['triangles'], report['drawn'], report['copies']), (3 * faces, 4 * faces, 4))
@@ -75,12 +77,14 @@ class CardsReportTests(unittest.TestCase):
                     assert cards_report.main([str(scene), '--object', job.object.name, '--docs']) == 0
                 with (data / 'leaves-fitted-full-cards.csv').open(newline='') as stream:
                     reader = csv.DictReader(stream)
-                    assert reader.fieldnames == ['material', 'see_through', 'covered', 'covered_area', 'epsilon', 'copies', 'drawn', 'accepted',
+                    assert reader.fieldnames == ['material', 'see_through', 'covered', 'covered_area', 'silhouette', 'epsilon',
+                                                 'copies', 'drawn', 'accepted',
                                                  'replaced', 'cards',
                                                  'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total']
                     leaf, total = list(reader)
                 assert leaf['material'] == 'leaf'
                 assert float(leaf['epsilon']) == CARD_EPSILON
+                assert float(leaf['silhouette']) >= CARD_SILHOUETTE_MIN
                 assert leaf['accepted'] == str(True)
                 assert int(leaf['cards']) > 0
                 assert leaf['copies'] == '1'
@@ -103,8 +107,10 @@ class CardsReportTests(unittest.TestCase):
             assert cards_report.main([str(data), '--table', str(output)]) == 0
             text = output.read_text()
             leaf, total = rows
-            assert '| Material | See-through | Covered (seen) | Covered (all area) | Epsilon | Copies | Drawn | Carded | Triangles without cards | Card triangles | Pages | Texture bytes |' in text
-            assert (f"| leaf\\|branch | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | {leaf['epsilon']:g} | {leaf['copies']} | {leaf['drawn']} | yes | {leaf['replaced']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
+            assert '| Material | See-through | Covered (seen) | Covered (all area) | Silhouette | Epsilon | Copies | Drawn | Carded | Triangles without cards | Card triangles | Pages | Texture bytes |' in text
+            assert (f"| leaf\\|branch | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | "
+                    f"{leaf['silhouette']:.1%} | {leaf['epsilon']:g} | {leaf['copies']} | {leaf['drawn']} | yes | "
+                    f"{leaf['replaced']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
                     f"rest budget {total['budget']}, emitted by the unlit import {total['scene_total']}") in text
 
@@ -123,7 +129,7 @@ class CardsReportTests(unittest.TestCase):
             cards_report.write(data, [row, {}])
             lines = cards_report.table(data).splitlines()
             self.assertIn('| Epsilon | Copies | Drawn |', lines[0])
-            self.assertEqual(lines[2].split('|')[6:8], [' 3 ', ' 6 '])
+            self.assertEqual(lines[2].split('|')[7:9], [' 3 ', ' 6 '])
 
     def test_table_preserves_trailing_zeroes_in_epsilon(self):
         from r3d.cards import CARD_SLAB_DOUBLINGS
@@ -135,7 +141,7 @@ class CardsReportTests(unittest.TestCase):
                     for step in range(1, CARD_SLAB_DOUBLINGS)]
             cards_report.write(data, [*rows, {}])
             for row, line in zip(rows, cards_report.table(data).splitlines()[2:2 + len(rows)], strict=True):
-                self.assertEqual(line.split('|')[5].strip(), str(int(row['epsilon'])))
+                self.assertEqual(line.split('|')[6].strip(), str(int(row['epsilon'])))
 
     @needs_llvm
     def test_cards_report_rejected_candidate(self):

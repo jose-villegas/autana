@@ -229,16 +229,17 @@ group becomes a double-sided shape with vertex colours,
 |---|---|
 | Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. Separately, `alpha_mask` drops triangles by their mean alpha. |
 | Group | An uncarved material fits as one group. When an `objects.meshes` rule carves the material, its triangles are split by source object and matched by rigid shape. Each shape fits from its first copy. |
-| Accepted | The baked masks must cover at least `CARD_COVERED_MIN` of the opaque samples, weighted by area and by the probes that see each copy. Each accepted group draws the same cards on all its copies, with light baked per placement. |
+| Accepted | Baked masks must meet `CARD_COVERED_MIN` for probe-weighted opaque area and `CARD_SILHOUETTE_MIN` for mean training-view IoU. Each accepted group draws the same cards on all its copies, with light baked per placement. |
 | Fallback | Rejected groups and excluded materials keep their geometry and follow any mesh or [thin](#thin) rule. A mesh rule still applies to the other triangles of an object that draws cards. |
-| Overrides | `never` excludes a material. `always` bypasses the thresholds and still requires a baked shape. Unknown names and overlapping overrides are errors. |
+| Overrides | `never` excludes a material. `always` makes a material eligible for fitting. Unknown names and overlapping overrides are errors. |
 
-1. Selection may take non-positive scores to reach `CARD_COVERED_MIN`.
-   If the baked masks fall short, raise the selection target by the
-   shortfall and resume baking planes from the same fit.
-2. If selection runs out below the gate, double the slab half-depth and
+1. Local candidates are joined by planes through the opaque samples' area
+   centroid, normal to their principal axes.
+2. Resume selecting planes while either threshold fails. Raise the
+   selection target by the shortfall in baked-mask coverage.
+3. If selection runs out before both thresholds pass, double the slab half-depth and
    search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
-3. Keep the first passing half-depth, or the earliest fit with the most
+4. Keep the first passing half-depth, or the earliest fit with the most
    coverage when none passes. The `epsilon` column shows the largest
    half-depth kept across the material's groups.
 
@@ -255,10 +256,20 @@ uses the seed in `reference_set.py` and does not read a camera path.
 Seen weights average one per copy and are summed across copies. Unseen samples weigh zero. Rays use
 [per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
 
+Silhouette IoU counts views equally wherever the source or cards show the
+group. The comparison places all copies and preserves occlusion from the
+rest of the source. Held-out IoU is recorded separately.
+
+A scene camera region also sets the floor for a ring of
+`CARD_RING_VIEWS` azimuths about the group's first copy. The ring rises
+to the group's lower edge if needed and uses the median training
+distance to the nearest copy as its radius. Its visible-view IoU must
+reach `CARD_RING_SILHOUETTE_MIN`.
+
 | Key | Meaning | Default |
 |---|---|---|
 | `never` | Material names kept as geometry. | `[]` |
-| `always` | Material names forced into cards. | `[]` |
+| `always` | Material names eligible even without enough see-through samples. | `[]` |
 | `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
@@ -282,7 +293,8 @@ chart. No `textures.toml` entry is needed.
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
 The report totals stored triangles, carded copies and drawn card triangles
-per material. Generate it with `cards_report.py SCENE --object NAME --docs`.
+per material. Its silhouette column weights training IoU by each group's
+opaque area. Generate it with `cards_report.py SCENE --object NAME --docs`.
 `render_doc_images.sh` turns the CSV into a table.
 
 <!-- generated: sponza-atrium-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
@@ -337,6 +349,10 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 A pinned rule uses its entry in `variants`, or round(`triangles` ×
 `objects_scale`), never below `min_triangles`.
 `import_settings.variant_meshes()` owns this scaling.
+
+For an object that draws cards, the resolved pin scales by the share of its
+source triangles outside the carded groups, rounded to the nearest integer.
+The pin stays at or above `min_triangles`, defaulting to one.
 
 The ceiling counts stored triangles: the rest and every copy prototype.
 Mirroring or a different per-face sidedness mask emits another prototype.
