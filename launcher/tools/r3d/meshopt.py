@@ -85,6 +85,23 @@ def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE):
     return out[:n].reshape(-1, 3).astype(np.int64)
 
 
+def simplify_sloppy(positions, triangles, target_triangles):
+    """Cluster vertices spatially to simplify unlocked geometry, returning source vertex indices."""
+    if target_triangles <= 0 or not len(triangles):
+        return triangles[:0].astype(np.int64)
+    fn = load_library().meshopt_simplifySloppy
+    fn.restype = ctypes.c_size_t
+    p = np.ascontiguousarray(positions, dtype=np.float32)
+    indices = np.ascontiguousarray(triangles, dtype=np.uint32)
+    out = np.empty_like(indices)
+    count = min(target_triangles, len(triangles)) * indices.shape[1]
+    c = ctypes.c_void_p
+    n = fn(c(out.ctypes.data), c(indices.ctypes.data), ctypes.c_size_t(indices.size), c(p.ctypes.data),
+           ctypes.c_size_t(len(p)), ctypes.c_size_t(p.strides[0]), None, ctypes.c_size_t(count),
+           ctypes.c_float(UNLIMITED_ERROR), None)
+    return out.reshape(-1)[:n].reshape(-1, indices.shape[1]).astype(np.int64)
+
+
 class _Meshlet(ctypes.Structure):
     _fields_ = [("vertex_offset", ctypes.c_uint), ("triangle_offset", ctypes.c_uint), ("vertex_count", ctypes.c_uint),
                 ("triangle_count", ctypes.c_uint)]

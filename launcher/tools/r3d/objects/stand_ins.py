@@ -9,9 +9,10 @@ from scipy.sparse.csgraph import connected_components
 
 from render.colour_maths import lab
 from r3d import log
-from r3d.geometry import bounds_diagonal, closest_point_on_triangles, face_normals, triangle_areas
+from r3d.geometry import (bounds_diagonal, closest_point_on_triangles, face_normals, nearest_triangles,
+                          triangle_areas, triangle_search)
 from r3d.lit_mesh import RGB_CHANNELS
-from r3d.meshopt import PRUNE, simplify_with_update
+from r3d.meshopt import PRUNE, simplify_sloppy, simplify_with_update
 from r3d.objects.contact import surface_border
 from r3d.ray_query import RayQuery
 from r3d.simplify import _label_after, object_groups
@@ -107,16 +108,35 @@ def shape_at_floor(positions, rgb, tris, materials, weight, options, lock=None):
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     if floor == len(tris) or (lock is not None and np.any(lock)):
         return source
-    stand = regular(positions, rgb, tris, materials, floor, weight, options & ~PRUNE, lock)
+    stand = regular(positions, rgb, tris, materials, floor, weight, options & ~PRUNE, None)
     if len(stand.tris) == floor:
         return stand
-    if len(stand.tris) < floor:
+    if len(stand.tris) > floor:
+        faces = simplify_sloppy(positions, tris, floor)
+        if len(faces):
+            faces, labels = _fill_sloppy_floor(positions, tris, materials, faces, floor)
+            if len(faces) == floor:
+                used, local = np.unique(faces, return_inverse=True)
+                return StandIn('regular', positions[used], rgb[used], local.reshape(-1, 3), labels, used)
+    else:
         stand = source
     area = triangle_areas(stand.positions, stand.tris)
     rows = np.sort(np.argsort(-area, kind='stable')[:floor])
     used, faces = np.unique(stand.tris[rows], return_inverse=True)
     return StandIn('regular', stand.positions[used], stand.rgb[used], faces.reshape(-1, 3), stand.materials[rows],
                    stand.kept[used])
+
+
+def _fill_sloppy_floor(positions, tris, materials, faces, floor):
+    labels = _label_after(tris, materials, np.arange(len(positions)), faces)
+    if len(faces) == floor:
+        return faces, labels
+    already_kept = (np.sort(tris)[:, None] == np.sort(faces)[None, :]).all(axis=2).any(axis=1)
+    rows = np.flatnonzero(~already_kept)
+    corners = positions[tris[rows]]
+    distances = nearest_triangles(corners.mean(axis=1), triangle_search(positions[faces]))[2]
+    rows = rows[np.argsort(-distances, kind='stable')[:floor - len(faces)]]
+    return np.concatenate([faces, tris[rows]]), np.concatenate([labels, materials[rows]])
 
 
 def plane(positions, rgb, tris, materials, budget, weight, options, lock):
