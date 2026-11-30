@@ -18,6 +18,19 @@
 #define CHARGING_LOW_THRESHOLD 10
 #define CHARGING_FULL          97
 
+/* Pixel contract for the packed artwork and its native-size placement. */
+#define OUTLINE_WIDTH          43
+#define OUTLINE_HEIGHT         24
+#define RIM                    2
+#define RIGHT_BORDER           5
+#define FILL_INSET             4
+#define FULL_FILL_WIDTH        32
+#define FILL_HEIGHT            16
+#define BOLT_SIDE              16
+#define KNOCKOUT_RADIUS        1
+
+static const ui_theme_t STATUS_THEME = {.text = TEST_INK, .text_scale = DRAW_GLYPH_SCALE};
+
 static void
 fixture(void) {
     ui_init();
@@ -44,17 +57,19 @@ test_status_charge_done_and_absent(void) {
     TEST_ASSERT_EQUAL_INT(UI_BATTERY_LOW, ui_status_battery_band(&status));
     status.percent = MID_PERCENT;
     TEST_ASSERT_EQUAL_INT(UI_BATTERY_FULL, ui_status_battery_band(&status));
+    status.percent = 0;
+    status.low_percent = 0;
+    TEST_ASSERT_EQUAL_INT(UI_BATTERY_LOW, ui_status_battery_band(&status));
     status.battery_present = false;
     TEST_ASSERT_EQUAL_INT(UI_BATTERY_NONE, ui_status_battery_band(&status));
 }
 
 static void
-draw_status(const ui_status_t* status) {
+draw_status(recti_t strip, const ui_status_t* status) {
     ui_begin(NULL);
     ui_screen();
-    ui_color_begin(UI_COLOR_TEXT, TEST_INK);
-    ui_status_bar((recti_t){0, 0, ui_width(), UI_STATUS_BAR_HEIGHT}, status);
-    ui_color_end();
+    ui_theme(&STATUS_THEME);
+    ui_status_bar(strip, status);
     ui_probe_end_frame();
 }
 
@@ -106,12 +121,12 @@ status_commands(void) {
             case UI_COMMAND_SPRITE: {
                 const ui_sprite_command_t* outline = (const ui_sprite_command_t*)cmd;
                 const sprite_t* sprite = outline->sprite;
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_RIM, sprite->border.left);
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_RIM, sprite->border.top);
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_RIM + STATUS_BATTERY_TERMINAL_WIDTH, sprite->border.right);
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_RIM, sprite->border.bottom);
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_WIDTH, sprite->color.width);
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_HEIGHT, sprite->color.height);
+                TEST_ASSERT_EQUAL_INT(RIM, sprite->border.left);
+                TEST_ASSERT_EQUAL_INT(RIM, sprite->border.top);
+                TEST_ASSERT_EQUAL_INT(RIGHT_BORDER, sprite->border.right);
+                TEST_ASSERT_EQUAL_INT(RIM, sprite->border.bottom);
+                TEST_ASSERT_EQUAL_INT(OUTLINE_WIDTH, sprite->color.width);
+                TEST_ASSERT_EQUAL_INT(OUTLINE_HEIGHT, sprite->color.height);
                 out.outline = ui_recti_from_mu(outline->rect);
                 out.outlines++;
                 break;
@@ -121,8 +136,8 @@ status_commands(void) {
                 TEST_ASSERT_EQUAL_PTR(ui_icon_image(UI_ICON_BOLT), image->image);
                 TEST_ASSERT_EQUAL_INT(1, out.outlines);
                 TEST_ASSERT_EQUAL_INT(1, out.fills);
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_BOLT_SIDE, image->image->width);
-                TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_BOLT_SIDE, image->image->height);
+                TEST_ASSERT_EQUAL_INT(BOLT_SIDE, image->image->width);
+                TEST_ASSERT_EQUAL_INT(BOLT_SIDE, image->image->height);
                 TEST_ASSERT_LESS_THAN_INT(UI_TEXT_MAX_PASSES, out.bolts);
                 out.bolt[out.bolts].rect = ui_recti_from_mu(image->rect);
                 out.bolt[out.bolts].rgb = ui_rgb_value(image->color);
@@ -148,33 +163,31 @@ test_status_bar_draws_each_state(void) {
         {{CLOCK_MINUTE, true, UI_STATUS_BATTERY_FULL_PERCENT, LOW_THRESHOLD, false, false},
          "14:07",
          "95%",
-         UI_STATUS_FULL_RGB},
-        {{CLOCK_MINUTE, true, LOW_THRESHOLD, LOW_THRESHOLD, false, false}, "14:07", "15%", UI_STATUS_LOW_RGB},
-        {{CLOCK_MINUTE, true, CHARGING_LOW, CHARGING_LOW_THRESHOLD, true, false}, "14:07", "8%", UI_STATUS_LOW_RGB},
+         UI_STATUS_FEEDBACK_SUCCESS_RGB},
+        {{CLOCK_MINUTE, true, LOW_THRESHOLD, LOW_THRESHOLD, false, false},
+         "14:07",
+         "15%",
+         UI_STATUS_FEEDBACK_WARNING_RGB},
+        {{CLOCK_MINUTE, true, CHARGING_LOW, CHARGING_LOW_THRESHOLD, true, false},
+         "14:07",
+         "8%",
+         UI_STATUS_FEEDBACK_WARNING_RGB},
         {{CLOCK_MINUTE, true, MID_PERCENT, LOW_THRESHOLD, true, false}, "14:07", "62%", TEST_INK},
-        {{CLOCK_MINUTE, true, CHARGING_FULL, LOW_THRESHOLD, true, false}, "14:07", "97%", UI_STATUS_FULL_RGB},
+        {{CLOCK_MINUTE, true, CHARGING_FULL, LOW_THRESHOLD, true, false},
+         "14:07",
+         "97%",
+         UI_STATUS_FEEDBACK_SUCCESS_RGB},
         {{CLOCK_MINUTE, false, MID_PERCENT, LOW_THRESHOLD, true, true}, "14:07", "--%", TEST_INK},
         {{UI_STATUS_TIME_UNSET, true, MID_PERCENT, LOW_THRESHOLD, false, false}, "--:--", "62%", TEST_INK},
-        {{CLOCK_MINUTE, true, MID_PERCENT, LOW_THRESHOLD, true, true}, "14:07", "62%", UI_STATUS_FULL_RGB},
+        {{CLOCK_MINUTE, true, MID_PERCENT, LOW_THRESHOLD, true, true}, "14:07", "62%", UI_STATUS_FEEDBACK_SUCCESS_RGB},
     };
 
-    draw_status(&(ui_status_t){.battery_present = true, .percent = PERCENT_MAX, .charge_done = true});
-    const status_commands_t maximum = status_commands();
-    TEST_ASSERT_EQUAL_INT(1, maximum.fills);
-    TEST_ASSERT_EQUAL_INT(1, maximum.outlines);
-    TEST_ASSERT_EQUAL_INT(0, maximum.bolts);
-    TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_WIDTH, maximum.outline.w);
-    TEST_ASSERT_EQUAL_INT(STATUS_BATTERY_HEIGHT, maximum.outline.h);
-    const recti_t inner = {maximum.outline.x + STATUS_BATTERY_INSET, maximum.outline.y + STATUS_BATTERY_INSET,
-                           STATUS_BATTERY_INNER_WIDTH, STATUS_BATTERY_INNER_HEIGHT};
-    TEST_ASSERT_EQUAL_MEMORY(&inner, &maximum.fill, sizeof inner);
-    const recti_t maximum_percent = assert_status_text("100%", UI_STATUS_FULL_RGB);
-    ui_text_pass_t passes[UI_TEXT_MAX_PASSES];
-    const int pass_count = ui_text_passes(UI_TEXT_OUTLINED, passes, UI_TEXT_MAX_PASSES);
+    const recti_t strip = {0, 0, ui_width(), UI_STATUS_BAR_HEIGHT};
+    int percent_right = 0;
 
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         const ui_status_t* status = &cases[i].status;
-        draw_status(status);
+        draw_status(strip, status);
         const recti_t clock = assert_status_text(cases[i].time, TEST_INK);
         const recti_t percent = assert_status_text(cases[i].percent, cases[i].ink);
         const status_commands_t commands = status_commands();
@@ -183,24 +196,156 @@ test_status_bar_draws_each_state(void) {
         assert_in_strip(commands.outline);
         TEST_ASSERT_EQUAL_INT(ui_width() - UI_STATUS_BAR_SIDE_INSET, recti_right(commands.outline));
         TEST_ASSERT_LESS_THAN_INT(commands.outline.x, recti_right(percent));
-        TEST_ASSERT_EQUAL_INT(recti_right(maximum_percent), recti_right(percent));
+        if (i == 0) {
+            percent_right = recti_right(percent);
+        }
+        TEST_ASSERT_EQUAL_INT(percent_right, recti_right(percent));
         TEST_ASSERT_EQUAL_INT(status->battery_present, commands.fills);
         if (status->battery_present) {
             assert_in_strip(commands.fill);
-            const recti_t fill = {inner.x, inner.y, inner.w * status->percent / PERCENT_MAX, inner.h};
-            TEST_ASSERT_EQUAL_MEMORY(&fill, &commands.fill, sizeof fill);
             TEST_ASSERT_EQUAL_HEX32(cases[i].ink, commands.fill_rgb);
         }
-        const bool charging = status->battery_present && status->charging;
-        TEST_ASSERT_EQUAL_INT(charging ? pass_count : 0, commands.bolts);
-        const int side = STATUS_BATTERY_BOLT_SIDE;
-        for (int j = 0; j < commands.bolts; j++) {
-            const recti_t bolt = {inner.x + (inner.w - side) / 2 + passes[j].dx,
-                                  inner.y + (inner.h - side) / 2 + passes[j].dy, side, side};
-            TEST_ASSERT_EQUAL_MEMORY(&bolt, &commands.bolt[j].rect, sizeof bolt);
-            TEST_ASSERT_EQUAL_HEX32(passes[j].ink ? TEST_INK : UI_BACKGROUND, commands.bolt[j].rgb);
+        TEST_ASSERT_EQUAL_INT(status->battery_present && status->charging, commands.bolts > 0);
+    }
+}
+
+static void
+test_status_fill_widths(void) {
+    fixture();
+
+    static const struct {
+        uint8_t percent;
+        int width;
+        const char* label;
+    } cases[] = {{0, 0, "0%"}, {50, 16, "50%"}, {PERCENT_MAX, 32, "100%"}, {150, 32, "100%"}};
+
+    const recti_t strip = {0, 0, ui_width(), UI_STATUS_BAR_HEIGHT};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        draw_status(strip, &(ui_status_t){.battery_present = true, .percent = cases[i].percent});
+        const status_commands_t commands = status_commands();
+        TEST_ASSERT_EQUAL_INT(1, commands.outlines);
+        TEST_ASSERT_EQUAL_INT(cases[i].width > 0, commands.fills);
+        TEST_ASSERT_EQUAL_INT(cases[i].width, commands.fill.w);
+        if (commands.fills) {
+            const recti_t fill = {commands.outline.x + FILL_INSET, commands.outline.y + FILL_INSET, cases[i].width,
+                                  FILL_HEIGHT};
+            TEST_ASSERT_EQUAL_MEMORY(&fill, &commands.fill, sizeof fill);
+        }
+        TEST_ASSERT_EQUAL_INT(1, ui_probe_text_count(cases[i].label));
+    }
+}
+
+static void
+test_status_clock_limits(void) {
+    fixture();
+
+    static const struct {
+        int minute;
+        const char* clock;
+    } cases[] = {{0, "00:00"}, {545, "09:05"}, {1439, "23:59"}, {1440, "--:--"}, {-5, "--:--"}};
+
+    const recti_t strip = {0, 0, ui_width(), UI_STATUS_BAR_HEIGHT};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        draw_status(strip, &(ui_status_t){.minute_of_day = cases[i].minute});
+        assert_status_text(cases[i].clock, TEST_INK);
+    }
+}
+
+static void
+test_status_small_strips(void) {
+    fixture();
+    const ui_status_t status = {.battery_present = true, .percent = PERCENT_MAX, .charging = true};
+    const recti_t strip = {0, 0, 2 * UI_STATUS_BAR_SIDE_INSET + 3 * OUTLINE_WIDTH, UI_STATUS_BAR_HEIGHT};
+    draw_status(strip, &status);
+    const recti_t clock = assert_status_text("00:00", TEST_INK);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(recti_right(strip) - UI_STATUS_BAR_SIDE_INSET, recti_right(clock));
+    TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("100%"));
+    status_commands_t commands = status_commands();
+    TEST_ASSERT_EQUAL_INT(0, commands.outlines);
+    TEST_ASSERT_EQUAL_INT(0, commands.fills);
+    TEST_ASSERT_EQUAL_INT(0, commands.bolts);
+
+    draw_status((recti_t){0, 0, 2 * UI_STATUS_BAR_SIDE_INSET + OUTLINE_WIDTH - 1, strip.h}, &status);
+    recti_t clip;
+    TEST_ASSERT_TRUE(ui_probe_text_clip("00:00", &clip));
+    TEST_ASSERT_EQUAL_INT(UI_STATUS_BAR_SIDE_INSET, clip.x);
+    TEST_ASSERT_EQUAL_INT(OUTLINE_WIDTH - 1, clip.w);
+    TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("100%"));
+    commands = status_commands();
+    TEST_ASSERT_EQUAL_INT(0, commands.outlines);
+    TEST_ASSERT_EQUAL_INT(0, commands.fills);
+    TEST_ASSERT_EQUAL_INT(0, commands.bolts);
+
+    draw_status((recti_t){0, 0, ui_width(), OUTLINE_HEIGHT - 1}, &status);
+    TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("00:00"));
+    TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("100%"));
+    commands = status_commands();
+    TEST_ASSERT_EQUAL_INT(0, commands.outlines);
+    TEST_ASSERT_EQUAL_INT(0, commands.fills);
+    TEST_ASSERT_EQUAL_INT(0, commands.bolts);
+}
+
+static bool
+bolt_pixel(const image_t* icon, int x, int y) {
+    return x >= 0 && x < icon->width && y >= 0 && y < icon->height && image_mono1_ink(image_row(icon, y), x);
+}
+
+static void
+test_status_bolt_knockout(void) {
+    fixture();
+    draw_status((recti_t){0, 0, ui_width(), UI_STATUS_BAR_HEIGHT},
+                &(ui_status_t){.battery_present = true, .percent = PERCENT_MAX, .charging = true});
+    const status_commands_t commands = status_commands();
+    TEST_ASSERT_GREATER_THAN_INT(1, commands.bolts);
+    const recti_t ink = commands.bolt[commands.bolts - 1].rect;
+    TEST_ASSERT_EQUAL_HEX32(TEST_INK, commands.bolt[commands.bolts - 1].rgb);
+    TEST_ASSERT_EQUAL_INT(commands.fill.x + (FULL_FILL_WIDTH - BOLT_SIDE) / 2, ink.x);
+    TEST_ASSERT_EQUAL_INT(commands.fill.y, ink.y);
+    TEST_ASSERT_EQUAL_INT(BOLT_SIDE, ink.w);
+    TEST_ASSERT_EQUAL_INT(BOLT_SIDE, ink.h);
+    for (int i = 0; i < commands.bolts - 1; i++) {
+        TEST_ASSERT_EQUAL_HEX32(UI_BACKGROUND, commands.bolt[i].rgb);
+        TEST_ASSERT_INT_WITHIN(KNOCKOUT_RADIUS, ink.x, commands.bolt[i].rect.x);
+        TEST_ASSERT_INT_WITHIN(KNOCKOUT_RADIUS, ink.y, commands.bolt[i].rect.y);
+        TEST_ASSERT_EQUAL_INT(BOLT_SIDE, commands.bolt[i].rect.w);
+        TEST_ASSERT_EQUAL_INT(BOLT_SIDE, commands.bolt[i].rect.h);
+    }
+
+    const image_t* icon = ui_icon_image(UI_ICON_BOLT);
+    for (int y = -KNOCKOUT_RADIUS; y < ink.h + KNOCKOUT_RADIUS; y++) {
+        for (int x = -KNOCKOUT_RADIUS; x < ink.w + KNOCKOUT_RADIUS; x++) {
+            if (bolt_pixel(icon, x, y)) {
+                continue;
+            }
+            bool ring = false;
+            for (int dy = -KNOCKOUT_RADIUS; dy <= KNOCKOUT_RADIUS; dy++) {
+                for (int dx = -KNOCKOUT_RADIUS; dx <= KNOCKOUT_RADIUS; dx++) {
+                    ring |= bolt_pixel(icon, x + dx, y + dy);
+                }
+            }
+            bool knockout = false;
+            for (int i = 0; i < commands.bolts - 1; i++) {
+                const recti_t pass = commands.bolt[i].rect;
+                knockout |= bolt_pixel(icon, x + ink.x - pass.x, y + ink.y - pass.y);
+            }
+            TEST_ASSERT_EQUAL_INT(ring, knockout);
         }
     }
+}
+
+static void
+test_status_no_pack_keeps_text(void) {
+    fixture();
+    TEST_ASSERT_EQUAL_INT(0, asset_store_mounted());
+    draw_status((recti_t){0, 0, ui_width(), UI_STATUS_BAR_HEIGHT},
+                &(ui_status_t){.battery_present = true, .percent = MID_PERCENT, .charging = true});
+    assert_status_text("00:00", TEST_INK);
+    assert_status_text("62%", TEST_INK);
+    TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count(ui_icon_text(UI_ICON_BOLT)));
+    const status_commands_t commands = status_commands();
+    TEST_ASSERT_EQUAL_INT(0, commands.outlines);
+    TEST_ASSERT_EQUAL_INT(0, commands.fills);
+    TEST_ASSERT_EQUAL_INT(0, commands.bolts);
 }
 
 static void
@@ -208,8 +353,19 @@ run_ui_status_bar_suite(void) {
     RUN_TEST(test_status_battery_bands);
     RUN_TEST(test_status_charge_done_and_absent);
     RUN_TEST(test_status_bar_draws_each_state);
+    RUN_TEST(test_status_fill_widths);
+    RUN_TEST(test_status_clock_limits);
+    RUN_TEST(test_status_small_strips);
+    RUN_TEST(test_status_bolt_knockout);
+}
+
+static void
+suite_ui_status_bar_no_pack(void) {
+    RUN_TEST(test_status_no_pack_keeps_text);
 }
 
 SUITE_REGISTER(run_ui_status_bar_suite);
 SUITE_READS(run_ui_status_bar_suite, ASSET_ENGINE_PACK);
+SUITE_REGISTER_ON_REQUEST(suite_ui_status_bar_no_pack);
+SUITE_READS(suite_ui_status_bar_no_pack, ASSET_ENGINE_PACK);
 #endif

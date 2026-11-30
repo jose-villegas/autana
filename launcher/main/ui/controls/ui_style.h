@@ -27,20 +27,10 @@
 #define UI_SHELL_PANEL_FACE            0x10141F
 #define UI_SHELL_CAPTION               0x8C96AA
 #define UI_SHELL_MUTED                 0x4B5266
-#define UI_STATUS_FULL_RGB             0x3DDC97
-#define UI_STATUS_LOW_RGB              0xFF6472
 
-/* Geometry shared with the battery outline art generator. */
-#define STATUS_BATTERY_BOLT_SIDE       16
-#define STATUS_BATTERY_INNER_WIDTH     32
-#define STATUS_BATTERY_RIM             2
-#define STATUS_BATTERY_FILL_GAP        2
-#define STATUS_BATTERY_TERMINAL_WIDTH  3
-#define STATUS_BATTERY_TERMINAL_HEIGHT 4
-#define STATUS_BATTERY_INNER_HEIGHT    STATUS_BATTERY_BOLT_SIDE
-#define STATUS_BATTERY_INSET           (STATUS_BATTERY_RIM + STATUS_BATTERY_FILL_GAP)
-#define STATUS_BATTERY_WIDTH           (STATUS_BATTERY_INNER_WIDTH + 2 * STATUS_BATTERY_INSET + STATUS_BATTERY_TERMINAL_WIDTH)
-#define STATUS_BATTERY_HEIGHT          (STATUS_BATTERY_INNER_HEIGHT + 2 * STATUS_BATTERY_INSET)
+/* Feedback for a good or warning status. */
+#define UI_STATUS_FEEDBACK_SUCCESS_RGB UI_SHELL_ACCENT
+#define UI_STATUS_FEEDBACK_WARNING_RGB 0xFF6472
 
 /* An icon beside a label, in pixels: half again the label's line. */
 #define UI_SHELL_ICON_SIDE             24

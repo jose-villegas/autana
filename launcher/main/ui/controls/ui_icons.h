@@ -64,4 +64,5 @@ void ui_icons_init(void);
 
 /* System icon `id`, or NULL when the engine pack does not hold it. */
 const image_t* ui_icon_image(ui_icon_id_t id);
+/* Text fallback for a system icon. */
 const char* ui_icon_text(ui_icon_id_t id);

@@ -90,25 +90,33 @@ Fires records whether a tap made the example return true.
 | no-pack | ![status_bar, no-pack](../images/ui/status_bar-no-pack.png) | no |
 <!-- /generated: ui-status-bar-states -->
 
+## `ui_status_t` fields
+
+| Field | Meaning |
+|---|---|
+| `minute_of_day` | Minutes since midnight, from 0 through 1439. Pass `UI_STATUS_TIME_UNSET` to show `--:--`. |
+| `battery_present` | True for a valid reading from a present battery. |
+| `percent` | Battery charge from 0 through 100. Higher readings display as 100. |
+| `low_percent` | Inclusive threshold for the low battery warning. |
+| `charging` | The battery is charging. |
+| `charge_done` | Charging has completed. |
+
 ## Battery states
 
 | State | Input | Colour | Glyph |
 |---|---|---|---|
-| Neutral | Present, above `low_percent`, below the full threshold, and `charge_done` is false | Theme text | `NN%` and proportional fill |
-| Full | Present and above `low_percent`. Either `charge_done` is true or percent reaches `UI_STATUS_BATTERY_FULL_PERCENT`. | `UI_STATUS_FULL_RGB` | `NN%` and proportional fill |
-| Almost out | Percent at or below `low_percent`, including when charge is complete | `UI_STATUS_LOW_RGB` | `NN%` and proportional fill |
+| Neutral | Present, above `low_percent`, below `UI_STATUS_BATTERY_FULL_PERCENT`, and `charge_done` is false | Theme text | `NN%` and proportional fill |
+| Full | Present and above `low_percent`. Either `charge_done` is true or percent reaches `UI_STATUS_BATTERY_FULL_PERCENT`. | `UI_STATUS_FEEDBACK_SUCCESS_RGB` | `NN%` and proportional fill |
+| Almost out | Percent at or below `low_percent`, including when charge is complete | `UI_STATUS_FEEDBACK_WARNING_RGB` | `NN%` and proportional fill |
 | Charging | A present battery is charging in any band | Theme text ink with a dark edge | Bolt centred on the battery |
 | Absent | Battery absent or snapshot invalid | Theme text | `--%` and empty outline |
 
-Pass `UI_STATUS_TIME_UNSET` to show `--:--`.
-
-## Interactions
+## Behaviour
 
 - The bar takes no tap.
-- At the shell’s text scale, body-text glyphs are 16 px high. The bar holds one
-  such line with `UI_MARGIN / 2` above and below.
-- Without the engine pack, the battery has a rectangular outline and the bolt
-  uses its text fallback.
+- The bar needs at least the battery sprite's height when the sprite is available.
+- When the percentage would reach the clock, only the clock is drawn.
+- Without the engine pack, the bar draws the clock and percentage. The battery graphic and bolt require the pack.
 
 ## See also
 

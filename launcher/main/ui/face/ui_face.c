@@ -19,9 +19,9 @@
 
 static ui_mu_theme_t theme;
 
-const ui_mu_theme_t*
-ui_face_theme(void) {
-    return &theme;
+uint32_t
+ui_text_rgb(void) {
+    return ui_rgb_value(theme.text);
 }
 
 /* ui_skin()'s copy, which theme.skin points at while a skin is set. */

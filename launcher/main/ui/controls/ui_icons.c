@@ -79,9 +79,7 @@ ui_icon_set_get(const ui_icon_set_t* set, int i) {
 
 void
 ui_icons_init(void) {
-    if (ui_icon_set_load(&system_set)) {
-        ui_status_bar_init(asset_store_loaded(system_set.load));
-    }
+    (void)ui_icon_set_load(&system_set);
 }
 
 const image_t*

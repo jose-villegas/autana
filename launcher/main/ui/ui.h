@@ -330,7 +330,9 @@ void ui_caption(recti_t r, const char* s);
 void ui_caption_centre(recti_t r, const char* s);
 void ui_header(recti_t r, const char* title);
 
+/* Screen-edge status bar defaults and reading limits. */
 #define UI_STATUS_BAR_HEIGHT           (2 * UI_MARGIN)
+/* The panel corner radius keeps the content clear of the rounded corners. */
 #define UI_STATUS_BAR_SIDE_INSET       DISPLAY_PANEL_CORNER_RADIUS
 #define UI_STATUS_TIME_UNSET           (-1)
 #define UI_STATUS_BATTERY_FULL_PERCENT 95
