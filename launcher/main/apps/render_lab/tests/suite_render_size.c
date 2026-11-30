@@ -25,7 +25,8 @@ fixture(void) {
                                         TUNE_NAME(render_lab, small_fill_style),
                                         TUNE_NAME(render_lab, budget),
                                         TUNE_NAME(render_lab, framegen),
-                                        TUNE_NAME(render_lab, upscale)};
+                                        TUNE_NAME(render_lab, upscale),
+                                        TUNE_NAME(render_lab, curves)};
     for (size_t i = 0; i < sizeof tuned / sizeof tuned[0]; i++) {
         TEST_ASSERT_TRUE(tune_reset(tune_shared(), tuned[i]));
     }
@@ -47,6 +48,12 @@ test_render_size_and_percent_follow_and_clamp(void) {
     TEST_ASSERT_EQUAL_INT(CAMERA_PRESENT_DOUBLE, lab_view_present(&render_lab_view_tunables));
     TEST_ASSERT_FALSE(tune_set(tune_shared(), TUNE_NAME(render_lab, present), 3));
     fixture();
+}
+
+static void
+test_curves_default_off(void) {
+    fixture();
+    TEST_ASSERT_FALSE(render_lab_curves_on());
 }
 
 static void
@@ -314,6 +321,7 @@ run_render_size_suite(void) {
     RUN_TEST(test_frame_gen_row_shows_and_toggles_for_a_generating_scene);
 #endif
     RUN_TEST(test_small_fill_ceiling_range);
+    RUN_TEST(test_curves_default_off);
     RUN_TEST(test_render_size_and_percent_follow_and_clamp);
 }
 

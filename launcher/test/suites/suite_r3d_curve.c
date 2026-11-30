@@ -656,6 +656,105 @@ test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent(void
     TEST_ASSERT_TRUE(bits32_get(far, INNER_BIT));
 }
 
+/* One curve of three knots seen head-on from NEAREST ticks off its box, so
+ * a size or error meets a limit with no rounding: NEAREST is a power of two,
+ * and a curve of half-length R is R + NEAREST from the eye. enter is 3 px and
+ * leave 5 px (tolerance 4, hysteresis 1). */
+enum {
+    PICK_NEAREST = 4,
+    PICK_TOLERANCE = 4,
+    PICK_HYSTERESIS = 1,
+    PICK_ENTER = PICK_TOLERANCE - PICK_HYSTERESIS,
+    PICK_LEAVE = PICK_TOLERANCE + PICK_HYSTERESIS,
+    PICK_KNOTS = 3,
+    PICK_DROP_BIT = 0,
+    PICK_SKIP_BIT = 1 + 1,
+    PICK_BIG_HALF = 60,
+};
+
+/* One pick of a mesh with a single curve of half-length `half` and inner
+ * error `error`, from the state bits `before`; the bits after. */
+static uint32_t
+pick_one(int half, uint16_t error, uint32_t before) {
+    const r3d_curve_t curve = {.count = PICK_KNOTS, .lo = {(int16_t)-half, 0, 0}, .hi = {(int16_t)half, 0, 0}};
+    const uint16_t errors[PICK_KNOTS] = {R3D_CURVE_ERROR_KEEP, error, R3D_CURVE_ERROR_KEEP};
+    const r3d_lit_mesh_t mesh = {.curves = &curve, .curve_count = 1, .curve_errors = errors};
+    r3d_lens_t camera = lens();
+    camera.m = mat4f_identity();
+    camera.focal_x = camera.focal_y = 1.0F;
+    camera.m.m[2][3] = (float)(half + PICK_NEAREST);
+    const render_lod_settings_t lod = {.tolerance_px = PICK_TOLERANCE, .hysteresis_px = PICK_HYSTERESIS};
+    uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {before};
+    r3d_lod_pick_curves(&mesh, &camera, &lod, state);
+    return state[0];
+}
+
+/* A size or error s px at PICK_NEAREST ticks is s / PICK_NEAREST px per tick. */
+static int
+ticks_at(int pixels) {
+    return pixels * PICK_NEAREST;
+}
+
+static void
+test_curve_drop_limit_is_enter_when_clear_and_leave_when_set_and_inclusive(void) {
+    const uint32_t dropped = 1U << PICK_DROP_BIT;
+    /* size = 2 * half / PICK_NEAREST px; half = size * PICK_NEAREST / 2 */
+    const int on_enter = ticks_at(PICK_ENTER) / 2;
+    const int on_leave = ticks_at(PICK_LEAVE) / 2;
+    TEST_ASSERT_BITS(dropped, dropped, pick_one(on_enter, R3D_CURVE_ERROR_KEEP, 0));
+    TEST_ASSERT_BITS(dropped, 0, pick_one(on_enter + 1, R3D_CURVE_ERROR_KEEP, 0));
+    TEST_ASSERT_BITS(dropped, 0, pick_one(on_leave, R3D_CURVE_ERROR_KEEP, 0));
+    TEST_ASSERT_BITS(dropped, dropped, pick_one(on_leave, R3D_CURVE_ERROR_KEEP, dropped));
+    TEST_ASSERT_BITS(dropped, 0, pick_one(on_leave + 1, R3D_CURVE_ERROR_KEEP, dropped));
+}
+
+static void
+test_knot_skip_limit_is_enter_when_clear_and_leave_when_set_and_inclusive(void) {
+    const uint32_t skipped = 1U << PICK_SKIP_BIT;
+    const int on_enter = ticks_at(PICK_ENTER);
+    const int on_leave = ticks_at(PICK_LEAVE);
+    TEST_ASSERT_BITS(skipped, skipped, pick_one(PICK_BIG_HALF, (uint16_t)on_enter, 0));
+    TEST_ASSERT_BITS(skipped, 0, pick_one(PICK_BIG_HALF, (uint16_t)(on_enter + 1), 0));
+    TEST_ASSERT_BITS(skipped, 0, pick_one(PICK_BIG_HALF, (uint16_t)on_leave, 0));
+    TEST_ASSERT_BITS(skipped, skipped, pick_one(PICK_BIG_HALF, (uint16_t)on_leave, skipped));
+    TEST_ASSERT_BITS(skipped, 0, pick_one(PICK_BIG_HALF, (uint16_t)(on_leave + 1), skipped));
+}
+
+/* A box the int16 corners make as large as a curve gets, so its size in ticks
+ * (twice the half-diagonal) is above KEEP, and a view that scales ticks to
+ * KEEP * px_per_tick under the leave limit but the curve's size over the
+ * enter limit: were KEEP not special-cased, its knot would be skipped. */
+static void
+test_knot_marked_keep_is_never_skipped_even_when_set(void) {
+    enum { HALF = INT16_MAX, KEEP_NEAREST = 4096, BIG_TOLERANCE = 10, BIG_HYSTERESIS = 9 };
+
+    const r3d_curve_t curve = {.count = PICK_KNOTS, .lo = {-HALF, -HALF, -HALF}, .hi = {HALF, HALF, HALF}};
+    const uint16_t errors[PICK_KNOTS] = {R3D_CURVE_ERROR_KEEP, R3D_CURVE_ERROR_KEEP, R3D_CURVE_ERROR_KEEP};
+    const r3d_lit_mesh_t mesh = {.curves = &curve, .curve_count = 1, .curve_errors = errors};
+    const float radius = mathf_sqrt(3.0F) * (float)HALF;
+    r3d_lens_t camera = lens();
+    camera.m = mat4f_identity();
+    camera.focal_x = camera.focal_y = 1.0F;
+    camera.m.m[2][3] = radius + (float)KEEP_NEAREST;
+    const render_lod_settings_t lod = {.tolerance_px = BIG_TOLERANCE, .hysteresis_px = BIG_HYSTERESIS};
+    const float leave = BIG_TOLERANCE + BIG_HYSTERESIS;
+    const float enter = BIG_TOLERANCE - BIG_HYSTERESIS;
+    TEST_ASSERT_TRUE((float)R3D_CURVE_ERROR_KEEP / (float)KEEP_NEAREST <= leave);
+    TEST_ASSERT_TRUE(2.0F * radius / (float)KEEP_NEAREST > enter);
+    uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {1U << PICK_SKIP_BIT};
+    r3d_lod_pick_curves(&mesh, &camera, &lod, state);
+    TEST_ASSERT_EQUAL_UINT32(0, state[0]);
+}
+
+static void
+test_curve_returning_from_dropped_recomputes_its_knot_bits_in_the_same_pick(void) {
+    const uint32_t dropped = 1U << PICK_DROP_BIT;
+    const uint32_t skipped = 1U << PICK_SKIP_BIT;
+    /* Dropped, with a stale skip bit; now big and the error above the limit. */
+    const uint32_t after = pick_one(PICK_BIG_HALF, (uint16_t)ticks_at(PICK_LEAVE + 1), dropped | skipped);
+    TEST_ASSERT_EQUAL_UINT32(0, after);
+}
+
 #undef RUN_TEST
 #define RUN_TEST(test)                                                                                                 \
     do {                                                                                                               \
@@ -671,6 +770,10 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_knot_errors_preserve_endpoints_and_clamp_a_child);
     RUN_TEST(test_knot_errors_keep_every_split_ancestor_on_random_radius_runs);
     RUN_TEST(test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent);
+    RUN_TEST(test_curve_drop_limit_is_enter_when_clear_and_leave_when_set_and_inclusive);
+    RUN_TEST(test_knot_skip_limit_is_enter_when_clear_and_leave_when_set_and_inclusive);
+    RUN_TEST(test_knot_marked_keep_is_never_skipped_even_when_set);
+    RUN_TEST(test_curve_returning_from_dropped_recomputes_its_knot_bits_in_the_same_pick);
     RUN_TEST(test_curve_subpixel_fade);
     RUN_TEST(test_curve_wide_segment);
     RUN_TEST(test_curve_occlusion);
