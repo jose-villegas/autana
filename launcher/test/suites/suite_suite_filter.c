@@ -30,7 +30,7 @@ test_unselected_probe(void) {
 static void
 gate_fixture_suite(void) {
     if (!selection_probe_active) {
-        RUN_TEST(test_a_plain_request_runs_every_test);
+        RUN_TEST_CASE(test_a_plain_request_runs_every_test, "probe");
         return;
     }
     for (int i = 0; i < GATE_TESTS; i++) {
