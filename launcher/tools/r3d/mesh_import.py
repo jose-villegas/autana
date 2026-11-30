@@ -285,6 +285,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     # source hold it, so the surfaces the cards are drawn over keep its shadows.
     light_only = None
     if settings.cards is not None:
+        card_source = src
         # Card silhouette sampling needs the full source and its per-hit alpha test.
         with recorder.step("cards", len(src.tri_v)) as step:
             accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
@@ -296,12 +297,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), "
                 f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
-        selected_cards = np.zeros(len(src.tri_v), bool)
+        carded = np.zeros(len(src.tri_v), bool)
         for group, _, _ in accepted_cards:
-            selected_cards[group.triangle_ids(src)] = True
-        if selected and accepted_cards:
-            selected = scale_card_mesh_rules(src, selected, selected_cards)
-        selected_cards = selected_cards[keep]
+            carded[group.triangle_ids(src)] = True
+        selected_cards = carded[keep]
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
@@ -377,7 +376,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     remaining = set(shown_o)
     selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
-    mesh_report = {}
+    freed = 0
+    if selected and accepted_cards:
+        selected, freed = scale_card_mesh_rules(card_source, selected, carded)
+    if card_report is not None:
+        log(f"cards: freed {freed} carved rule triangles")
+    mesh_report = {'freed': freed}
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
@@ -422,11 +426,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     check_ceiling(card_triangles, ceiling)
     # Cards are paid first: the rest and the carved copies share what they leave.
     available = None if ceiling is None else ceiling - card_triangles
-    split = (available, None if room is None else room - card_triangles, floor)
     with recorder.step("simplify", len(tris)) as step:
         if settings.simplify and len(tris):
             steps = settings.simplify
-            budget = start_budget(renderer.variant)
+            split = (available, None if room is None else room - card_triangles - freed, floor + freed)
+            budget = start_budget(renderer.variant) + freed
             if available is not None:
                 budget = min(budget, available)
             mesh_report['rest_budget'] = budget

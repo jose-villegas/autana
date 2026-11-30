@@ -672,7 +672,7 @@ class CardTests(unittest.TestCase):
         group, = candidates(src, settings, dict.fromkeys(src.tri_o, settings.meshes[0]))
         self.assertIsNone(group.share)
 
-    def bake_repeated_cards(self, settings, src, covered, *, reject_single=False, check_hidden=None):
+    def bake_repeated_cards(self, settings, src, covered, *, reject_single=False, check_hidden=None, ceiling=None):
         from r3d import mesh_source
         from r3d.cards import CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN, decide, emit
         from r3d.cards.pages import PAGE_SIDE
@@ -696,6 +696,7 @@ class CardTests(unittest.TestCase):
         job = albedo_jobs(settings)[0]
         job.renderer.variant.objects_scale = 1.
         job.renderer.variant.triangles = len(src.tri_v)
+        job.renderer.variant.ceiling = ceiling
         with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', make), \
                 patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN), \
@@ -785,14 +786,35 @@ class CardTests(unittest.TestCase):
         settings.meshes[0]['triangles'] = scaled * owner_count
         for minimum in (1, scaled + 1):
             with self.subTest(minimum=minimum), patch.object(
+                    mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), patch.object(
                     mesh_import, 'simplify', side_effect=lambda p, rgb, t, m, *_args, **_kw: (p, rgb, t, m)) as simplify:
                 rule = settings.meshes[0]
                 rule['min_triangles'] = minimum
-                geometry, _ = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
+                geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
+                budget = job.renderer.variant.triangles
+                pinned = max(minimum, scaled)
+                freed = rule['triangles'] - pinned
                 self.assertEqual(simplify.call_args.kwargs['allocation'].selection,
-                                 {0: rule | {'triangles': max(minimum, scaled)}, solid_object: rule})
+                                 {0: rule | {'triangles': pinned}, solid_object: rule})
                 self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
                 np.testing.assert_array_equal(geometry.src.tri_m, [src.names.index('solid')] * 2)
+                with self.subTest(case='freed'):
+                    self.assertEqual(geometry.mesh_report.get('freed'), freed)
+                with self.subTest(case='rest budget'):
+                    self.assertEqual(simplify.call_args.args[4], budget + freed)
+                with self.subTest(case='rest floor'):
+                    self.assertEqual(simplify.call_args.kwargs['allocation'].split, (None, None, budget + freed))
+                cards = geometry.mesh_report['cards']['leaf']['triangles']
+                available = budget + 1
+                with self.subTest(case='ceiling'):
+                    self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, ceiling=available + cards)
+                    self.assertEqual(simplify.call_args.args[4], available)
+                    self.assertEqual(simplify.call_args.kwargs['allocation'].split,
+                                     (available, available - budget - freed, budget + freed))
+                with self.subTest(case='no carded objects'):
+                    geometry, _ = self.bake_repeated_cards(settings, src, covered=0.)
+                    self.assertEqual(simplify.call_args.args[4], budget)
+                    self.assertEqual(geometry.mesh_report.get('freed'), 0)
 
     def test_mesh_rule_eligibility_uses_alpha_kept_faces(self):
         from r3d import reference_render

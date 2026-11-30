@@ -85,7 +85,7 @@ class CardsReportTests(unittest.TestCase):
                                                  'copies', 'drawn', 'accepted',
                                                  'replaced', 'cards',
                                                  'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total',
-                                                 'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count']
+                                                 'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count', 'freed']
                     leaf, total = list(reader)
                 assert leaf['material'] == leaf['group'] == 'leaf'
                 assert leaf['kind'] == 'fit'
@@ -98,6 +98,8 @@ class CardsReportTests(unittest.TestCase):
                 assert leaf['drawn'] == leaf['cards']
                 assert int(leaf['replaced']) == sum(materials == src.names.index('leaf'))
                 assert total['material'] == ''
+                assert leaf['freed'] == ''
+                assert total['freed'] == '0'
                 assert int(total['scene_total']) > int(leaf['cards'])
                 assert job.bake is not None
 
@@ -121,7 +123,8 @@ class CardsReportTests(unittest.TestCase):
                     f"{leaf['copies']} | {leaf['drawn']} | yes | "
                     f"{leaf['replaced']} | {leaf['card_count']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
-                    f"rest budget {total['budget']}, emitted by the unlit import {total['scene_total']}") in text
+                    f"freed {total['freed']}, rest budget {total['budget']}, "
+                    f"emitted by the unlit import {total['scene_total']}") in text
 
     def test_write_creates_missing_parent_directories(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -424,20 +424,23 @@ def active_mesh_rules(src, settings, variant, *, carve, scene):
 
 
 def scale_card_mesh_rules(src, selected, carded):
-    """Scale each pinned rule by its object's source triangle share left after card replacement."""
+    """Return scaled pins for the still-drawn objects and the triangles freed by their cards."""
     count = Counter(src.tri_o)
     removed = Counter(src.tri_o[carded])
     scaled = dict(selected)
+    freed = 0
     for obj, rule in selected.items():
-        if 'triangles' not in rule:
+        if 'triangles' not in rule or not removed[obj]:
             continue
         original = rule['triangles']
         remaining = count[obj] - removed[obj]
-        triangles = (max(rule.get('min_triangles', 1), round(original * remaining / count[obj]))
-                     if removed[obj] else original)
+        if not remaining:
+            continue
+        triangles = max(rule.get('min_triangles', 1), round(original * remaining / count[obj]))
         log(f"mesh rule: {src.object_names[obj]} {rule['match']}: triangles {original} -> {triangles}")
         scaled[obj] = rule | {'triangles': triangles}
-    return scaled
+        freed += original - triangles
+    return scaled, freed
 
 
 def load_import_settings(path):

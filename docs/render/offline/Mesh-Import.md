@@ -304,7 +304,7 @@ ring and held-out IoU, and stored and drawn triangle costs. Generate the CSV
 with `cards_report.py SCENE --object NAME --docs`.
 `render_doc_images.sh` turns it into a table.
 
-<!-- generated: sponza-atrium-fitted-full-cards sha256=38e8d513584f409a93bcf3b2d22fc817dc2738f7e5d988e6808d0eb3f359fa81 -->
+<!-- generated: sponza-atrium-fitted-full-cards sha256=be816cd8d7f24c9f3c07274c8fd1d2036dbd995da68133b810879c079cf91473 -->
 | Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Triangles without cards | Baked cards | Stored card triangles | Pages | Texture bytes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
 | leaf | leaf | fit | 50.6% | 67.9% | 59.8% | 48.7% | 57.2% | 51.6% | 5 | 1 | 130 | yes | 16435 | 65 | 130 | 2 | 21560 |
@@ -312,7 +312,7 @@ with `cards_report.py SCENE --object NAME --docs`.
 | Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 800 | 4 | 8 | 1 | 10780 |
 | chain | sponza_330 | fit | 50.5% | 74.0% | 80.0% | 60.7% | 39.3% | 54.9% | 5 | 16 | 32 | yes | 16 | 1 | 2 | 1 | 10780 |
 
-requested 13313, ceiling 30000, rest budget 12725, emitted by the unlit import 32335
+requested 13313, ceiling 30000, freed 188, rest budget 12913, emitted by the unlit import 32522
 <!-- /generated: sponza-atrium-fitted-full-cards -->
 
 <!-- generated: bistro-street-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
@@ -369,11 +369,15 @@ For an object that draws cards, the resolved pin scales by the share of its
 source triangles outside the carded groups, rounded to the nearest integer.
 The pin stays at or above `min_triangles`, defaulting to one.
 
+The reductions from objects still drawn as meshes raise the simplify budget
+and the rest floor while reducing the copies' room. Allocation distributes
+the extra triangles within the ceiling after paying for cards and copies.
+
 The ceiling counts stored triangles: the rest and every copy prototype.
 Mirroring or a different per-face sidedness mask emits another prototype.
 `objects/budget.py` owns the split. The ceiling is hard; the rest floor is soft.
 
-| Renderer | The ceiling caps | Copies' room | Rest floor | Rest target |
+| Renderer | The ceiling caps | Copies' room before cards | Rest floor before cards | Rest target before cards |
 |---|---|---|---|---|
 | no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
 | with `fit` | the fitted bundle | `ceiling` − `triangles` | `triangles` | start at most `triangles - split_reserve`, fitted rest at most `triangles` |
