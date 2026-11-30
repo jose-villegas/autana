@@ -1137,6 +1137,8 @@ def main(argv=None):
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
     parser.add_argument("--hidden-materials", nargs="*",
                         help="source materials hidden by cards in the full bundle; defaults to the start's cards")
+    parser.add_argument("--hidden-card-object", nargs=2, action="append", default=[], metavar=("material", "index"),
+                        help="hide a card material on a single source object by its index")
     parser.add_argument("--copies", help="a carved start bundle: its copies are drawn with the start, unchanged")
     parser.add_argument("--copy-poses", help="with --copies, the poses the copy-coverage gate checks the fit over")
     parser.add_argument("--front-weight", type=float, default=0.0,
@@ -1180,9 +1182,9 @@ def main(argv=None):
     if not args.score:
         from r3d.reference_render import source_for
 
-        source, job = source_for(scene, args.object, lit=False, hide_cards=True,
-                                 hidden_materials=(mesh.hidden_materials if args.hidden_materials is None
-                                                   else set(args.hidden_materials)))
+        hidden = mesh.hidden_materials if args.hidden_materials is None else set(args.hidden_materials)
+        hidden = hidden | {(material, int(obj)) for material, obj in args.hidden_card_object}
+        source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_materials=hidden)
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
     for index, shot in enumerate(shots):

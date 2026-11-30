@@ -285,11 +285,17 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, va
 
 
 def camera_hidden(source, settings, scene=None, hidden_materials=None):
-    """Per source triangle, whether an accepted card material hides it on camera rays."""
+    """Per source triangle, whether a baked card hides it on camera rays."""
     if hidden_materials is None:
         accepted, _ = card_emit.carded(source, settings, scene)
-        hidden_materials = [source.names[material] for material, _, _ in accepted]
-    return np.isin(source.tri_m, [source.names.index(name) for name in hidden_materials])
+        hidden = np.zeros(len(source.tri_m), bool)
+        for group, _, _ in accepted:
+            hidden[group.triangle_ids(source)] = True
+        return hidden
+    hidden = np.isin(source.tri_m, [source.names.index(name) for name in hidden_materials if isinstance(name, str)])
+    for material, obj in (key for key in hidden_materials if isinstance(key, tuple)):
+        hidden |= (source.tri_m == source.names.index(material)) & (source.tri_o == obj)
+    return hidden
 
 
 @functools.cache

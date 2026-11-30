@@ -18,6 +18,7 @@ from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_MAX
 from r3d.cards.choose import CANDIDATE_SEED_LIMIT, card_from, probe_weights, split_cards, VISIBILITY_MARGIN
 from r3d.cards.pages import pack_pages, PAGE_SIDE
 from r3d.fit.copies import hidden_materials
+from r3d.objects.instances import Instance
 from r3d.import_settings import load_geometry, SettingsError
 from r3d.light import AlphaTest, triangle_alpha
 from r3d.lit_mesh import bake_lit_mesh, build_lit_mesh, bundle_entries
@@ -35,6 +36,11 @@ from tests.test_cards import SEEDS
 # A probe 10 above the origin looking down -z, and a ray query in which nothing blocks.
 PROBE_FACE = np.array([0., 0., 10., 0., 0., -1.])
 CLEAR = NS(first_hits=lambda o, d: (np.zeros(len(o), bool), np.zeros(len(o)), np.zeros(len(o), int)))
+
+def single_group(src):
+    return decide.CardGroup(0, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
+                            np.arange(len(src.tri_v)))
+
 
 class SharedOwnerTests(unittest.TestCase):
     def setUp(self):
@@ -55,7 +61,7 @@ class SharedOwnerTests(unittest.TestCase):
         settings = NS(cards=NS(), alpha_keep=0.5, seed=0)
         views = NS(training=[], held_out=[], record={})
         def decide(src, options, make):
-            return [make(0), make(0)], {}
+            return [make(single_group(src)), make(single_group(src))], {}
         with patch.object(emit, 'RayQuery') as query, patch.object(emit, 'material_views', return_value=(views, None)), \
                 patch.object(emit, 'make_shape', return_value=(None, {})), \
                 patch('r3d.cards.decide.carded', side_effect=decide):
@@ -83,7 +89,7 @@ class SharedOwnerTests(unittest.TestCase):
         with patch.object(emit, 'material_samples', return_value=(source, rng, drawn)) as sample, \
                 patch.object(emit, 'card_batches', wraps=emit.card_batches) as choose, patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'probe_weights', return_value=np.ones(3)) as weigh:
-            emit.make_shape(source, 0, NS(epsilon=1., area_cost=0.), 0, .5, views=views, query=None)
+            emit.make_shape(source, single_group(source), NS(epsilon=1., area_cost=0.), 0, .5, views=views, query=None)
         sample.assert_called_once()
         for chosen, sampled in zip(choose.call_args.args[0], drawn):
             np.testing.assert_array_equal(chosen, sampled)
@@ -95,7 +101,7 @@ class SharedOwnerTests(unittest.TestCase):
     def test_rejected_fit_keeps_the_first_highest_coverage(self):
         views = ProbeViews([], [], {'spacing': 1.})
         settings = NS(epsilon=CARD_EPSILON, area_cost=0.)
-        first, best, last = {}, {}, {}
+        first, best, last = ({'positions': np.eye(3)} for _ in range(3))
         held_out = {'iou': 1.}
         for fits, best_step in (
                 ([(first, .25), (best, .5), (last, .5), (last, .125)], 1),
@@ -105,7 +111,7 @@ class SharedOwnerTests(unittest.TestCase):
             with self.subTest(best_step=best_step), patch.object(emit, 'RayQuery'), \
                     patch.object(emit, 'bake_shape', side_effect=reports) as bake, \
                     patch.object(emit, 'score_views', return_value=held_out) as score:
-                shape, report = emit.make_shape(self.source, 0, settings, 0, .5, views=views, query=None)
+                shape, report = emit.make_shape(self.source, single_group(self.source), settings, 0, .5, views=views, query=None)
                 self.assertEqual(bake.call_count, CARD_SLAB_DOUBLINGS + 1)
                 self.assertEqual(report['epsilon'], settings.epsilon * 2 ** best_step)
                 self.assertIs(shape, fits[best_step][0])
@@ -129,7 +135,7 @@ class SharedOwnerTests(unittest.TestCase):
                 patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'path_light_for'), \
                 patch.object(reference_render, 'read_poses', return_value=(1, 1, 1., .01, [[0.] * 6])), \
                 patch.object(reference_render, 'render_poses', return_value=0) as render, \
-                patch.object(emit, 'carded', return_value=([(0, {}, {})], {})) as accepted:
+                patch.object(emit, 'carded', return_value=([(single_group(source), {}, {})], {})) as accepted:
             reference_render.render_sets(inputs, [('one', pathlib.Path(folder)/'one'),
                                                    ('two', pathlib.Path(folder)/'two')])
         accepted.assert_called_once()
@@ -234,7 +240,7 @@ class CardContractTests(unittest.TestCase):
             for epsilon, passing_step in ((CARD_EPSILON, 0), (.5, 2), (1., 1)):
                 choose.reset_mock()
                 draws, sends = [], []
-                shape, report = emit.make_shape(source, 0, NS(epsilon=epsilon, area_cost=0.), 0, .5,
+                shape, report = emit.make_shape(source, single_group(source), NS(epsilon=epsilon, area_cost=0.), 0, .5,
                                                 views=views, query=query)
                 self.assertIsNotNone(shape)
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
@@ -280,7 +286,7 @@ class CardContractTests(unittest.TestCase):
             tracked.send.side_effect = batches.send
             with self.subTest(seed=seed), patch.object(choose, 'candidates', return_value=candidates), \
                     patch.object(emit, 'bake_card', side_effect=bake_mask) as bake:
-                shape, report = emit.bake_shape(source, 0, np.array([0]), sampled, weights, tracked, None, CARD_EPSILON)
+                shape, report = emit.bake_shape(source, 0, sampled, weights, tracked, None, CARD_EPSILON)
                 self.assertIsNotNone(shape)
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
                 self.assertGreater(report['candidates'], int(np.ceil(CARD_COVERED_MIN * len(planes))))
@@ -333,23 +339,25 @@ class CardContractTests(unittest.TestCase):
                 means = triangle_alpha(source.uv, source.tri_t, source.textures[0])
                 self.assertTrue((means >= settings.alpha_keep).all(), "every triangle is opaque on average")
                 found = decide.candidates(source, settings)
-                self.assertEqual([material for material, _ in found], [0] if candidate else [])
+                self.assertEqual([group.material for group in found], [0] if candidate else [])
                 if candidate:
-                    self.assertAlmostEqual(found[0][1], cut, delta=.1)
+                    self.assertAlmostEqual(found[0].share, cut, delta=.1)
 
     def test_candidate_exclusions_and_inclusive_thresholds(self):
         source = NS(names=['leaf'], tri_m=np.array([0]), tri_o=np.array([0]), object_names=['leaf_object'],
                     textures=[Texture.from_levels([np.zeros((1, 1, 4))])])
         settings = NS(cards=NS(never=[], always=[]), meshes=[], thin=None, alpha_keep=.5, seed=1)
         with patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN):
-            self.assertEqual(decide.candidates(source, settings), [(0, CARD_SEE_THROUGH_MIN)])
+            group, = decide.candidates(source, settings)
+            self.assertEqual((group.material, group.share), (0, CARD_SEE_THROUGH_MIN))
             accepted, _ = decide.carded(source, settings, lambda m: ({}, {'covered': CARD_COVERED_MIN}))
             self.assertEqual(len(accepted), 1)
-            settings.meshes = [dict(match=dict(material='leaf'))]
+            settings.cards.never = ['leaf']
             self.assertEqual(decide.candidates(source, settings), [])
-            settings.meshes = []
+            settings.cards.never = []
             settings.thin = NS(material='leaf', keep=.5)
-            self.assertEqual(decide.candidates(source, settings), [(0, CARD_SEE_THROUGH_MIN)])
+            group, = decide.candidates(source, settings)
+            self.assertEqual((group.material, group.share), (0, CARD_SEE_THROUGH_MIN))
         settings.thin = None
         settings.cards.always = ['leaf']
         accepted, report = decide.carded(source, settings, lambda m: (None, {'covered': 1.}))

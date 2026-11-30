@@ -222,24 +222,25 @@ alpha cutout that stand in for geometry, chosen greedily after Décoret et
 al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
 
 `geometry.alpha_mask` enables automatic billboard clouds. Each accepted
-material becomes a double-sided shape with vertex colours,
+group becomes a double-sided shape with vertex colours,
 [LUVS](../../assets/formats/LUVS.md) and [MASK1 LTEX](../../assets/formats/LTEX.md) pages.
 
 | Decision | Rule |
 |---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, so leaves cut tight around each triangle count. This asks whether the material is a cut-out; `alpha_mask` still drops single triangles by their mean alpha. Materials carved by an `objects.meshes` rule are not candidates; a `thin` rule does not exclude its material, and one the card baker rejects or `never` names is left to [thin](#thin). |
-| Accepted | Cards cover at least `CARD_COVERED_MIN` of the opaque surface's samples within their slabs, rectangles and kept texels, each weighted by area and by the probe weight the plane choice used. Samples no probe sees do not count. |
-| Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
-| Overrides | `never` excludes a material. `always` runs the same fitting steps and bypasses the thresholds. A replacement still requires a baked shape. Forcing a carved material, unknown names, or overlapping overrides is an error. |
+| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. Separately, `alpha_mask` drops triangles by their mean alpha. |
+| Group | An uncarved material fits as one group. When an `objects.meshes` rule carves the material, its triangles are split by source object and matched by rigid shape. Each shape fits from its first copy. |
+| Accepted | The baked masks must cover at least `CARD_COVERED_MIN` of the opaque samples, weighted by area and by the probes that see each copy. Each accepted group draws the same cards on all its copies, with light baked per placement. |
+| Fallback | Rejected groups and excluded materials keep their geometry and follow any mesh or [thin](#thin) rule. A mesh rule still applies to the other triangles of an object that draws cards. |
+| Overrides | `never` excludes a material. `always` bypasses the thresholds and still requires a baked shape. Unknown names and overlapping overrides are errors. |
 
 1. Selection may take non-positive scores to reach `CARD_COVERED_MIN`.
    If the baked masks fall short, raise the selection target by the
    shortfall and resume baking planes from the same fit.
 2. If selection runs out below the gate, double the slab half-depth and
    search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
-3. Report the first passing half-depth in the `epsilon` column. If none
-   passes, report the half-depth with the most coverage, keeping the earlier
-   fit on a tie.
+3. Keep the first passing half-depth, or the earliest fit with the most
+   coverage when none passes. The `epsilon` column shows the largest
+   half-depth kept across the material's groups.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -251,7 +252,7 @@ The near plane comes from the scene camera, else `PROBE_NEAR_SHARE` of the
 source diagonal. `geometry.probes.spacing` overrides spacing. Selection
 uses the seed in `reference_set.py` and does not read a camera path.
 
-Seen weights average one; unseen samples weigh zero. Rays use
+Seen weights average one per copy and are summed across copies. Unseen samples weigh zero. Rays use
 [per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
 
 | Key | Meaning | Default |
@@ -269,19 +270,20 @@ Seen weights average one; unseen samples weigh zero. Rays use
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
 | Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |
 
-Cards keep their own `<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
+Copies share a mesh and pages per handedness. Each prototype has its own
+`<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
 Each cluster uses one page on chart zero; every triangle draws with that
 chart. No `textures.toml` entry is needed.
 
 | Budget | Rule |
 |---|---|
-| Ceiling | Card triangles are paid first; the rest gets `min(triangles, ceiling - card triangles)`. |
-| Fit | Accepted materials leave camera references and the fit; they remain in the light bake as occluders and bounce sources. |
+| Ceiling | Stored card triangles are paid first. The rest gets `min(triangles, ceiling - stored card triangles)`. |
+| Fit | Accepted groups leave camera references and the fit. They remain in the light bake as occluders and bounce sources. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
-The candidate and budget tables are generated from each scene's import
-record. Generate the CSV with `cards_report.py SCENE --object NAME --docs`;
-`render_doc_images.sh` renders it to a Markdown table.
+The report totals stored triangles, carded copies and drawn card triangles
+per material. Generate it with `cards_report.py SCENE --object NAME --docs`.
+`render_doc_images.sh` turns the CSV into a table.
 
 <!-- generated: sponza-atrium-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
 <!-- /generated: sponza-atrium-fitted-full-cards -->

@@ -30,6 +30,7 @@ match = { material = "vase" }
 triangles = 235
 seam = "free"
 
+# This rule supplies the fallback for shapes the card baker rejects.
 [[objects.meshes]]
 match = { material = "Material__57" }
 triangles = 155

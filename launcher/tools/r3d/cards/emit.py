@@ -9,6 +9,7 @@ from r3d.cards import decide
 from r3d.cards.pages import PAGE_SIDE
 from r3d.mesh_source import with_triangles
 from r3d.obj import Texture
+from r3d.objects.instances import place
 from r3d.poses import camera_rays
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
@@ -32,12 +33,17 @@ def share(weight, chosen):
     return float(weight[chosen].sum() / total) if total else 0.0
 
 
-def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
-    ids = np.flatnonzero(src.tri_m == material)
+def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
+    ids = group.triangles
     sub, rng, (points, normals, area, opaque) = material_samples(src, ids, keep_alpha, seed)
     sampled = points[opaque], normals[opaque], area[opaque]
+    first = group.copies[0]
     weights = probe_weights(sampled[0], views.training, query, views.face_lens,
                             near_floor=PROBE_WEIGHT_FLOOR * views.record['spacing'])
+    local = place(sampled[0] - first.position, first.linear.T, 0.0)
+    for copy in group.copies[1:]:
+        weights += probe_weights(place(local, copy.linear, copy.position), views.training, query, views.face_lens,
+                                 near_floor=PROBE_WEIGHT_FLOOR * views.record['spacing'])
     card_query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, keep_alpha))
     # Reuse the candidate draw across doubling steps so they compare the same planes.
     state = rng.bit_generator.state
@@ -48,19 +54,20 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
         rng.bit_generator.state = state
         batches = card_batches(sampled, rng, weights=weights, epsilon=epsilon,
                                radius=CARD_RADIUS * scale, area_cost=settings.area_cost)
-        shape, report = bake_shape(src, material, ids, sampled, weights, batches, card_query, epsilon)
+        shape, report = bake_shape(src, group.material, sampled, weights, batches, card_query, epsilon)
         if best is None or report['covered'] > best[1]['covered']:
             best = shape, report
         if decide.coverage_passes(report['covered']):
             break
     shape, report = best
     if shape is not None:
-        report['held_out'] = score_views(src, material, shape, query, views.held_out, keep_alpha, views.face_lens)
+        shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
+        report['held_out'] = score_views(src, group, shape, query, views.held_out, keep_alpha, views.face_lens)
     report['probes'] = views.record
     return shape, report
 
 
-def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon):
+def bake_shape(src, material, sampled, weights, batches, query, epsilon):
     """Bake batch by batch until the masks pass the coverage gate or selection is exhausted."""
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
@@ -123,6 +130,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon):
     report = dict(candidates=len(long_sides), split_cards=split_count, cards=count,
                   triangles=count * len(QUAD_TRIANGLES), splits=splits, long_sides=distribution,
                   covered=covered, covered_area=share(area, represented), epsilon=epsilon,
+                  seen_area=float(weighted_area.sum()), opaque_area=float(area.sum()),
                   pages=len(pages), texture_bytes=sum(len(pack_ltex(texture)) for texture in textures),
                   texel_size=texel_size)
     log(f"cards: epsilon={epsilon:g}, covered={report['covered']:.3f}, "
@@ -138,20 +146,23 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon):
     shape = dict(positions=p, tris=t, materials=labels, normals=normal, albedo=np.concatenate(colours),
                  vertex_uvs=np.asarray(uvs), pages=textures, page_of_card=[r[0] for r in rects],
                  name=name, rule=dict(match=dict(material=name)),
-                 owner=str(src.tri_o[ids[0]]), labels=labels)
+                 labels=labels)
     return shape, report
 
 
 def carded(src, settings, scene):
-    """Accepted (material, shape, report) rows and reports, sharing the full-source alpha query."""
+    """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
     query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
 
-    def make(material):
-        views, _ = material_views(src, material, settings, scene, query=query)
-        return make_shape(src, material, settings.cards, settings.seed, settings.alpha_keep,
-                          views=views, query=query)
+    material_probes = {}
+
+    def make(group):
+        if group.material not in material_probes:
+            material_probes[group.material], _ = material_views(src, group.material, settings, scene, query=query)
+        return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
+                          views=material_probes[group.material], query=query)
 
     return decide.carded(src, settings, make)
 
@@ -170,7 +181,7 @@ def material_views(src, material, settings, scene, *, query=None):
     return views, query
 
 
-def score_views(src, material, shape, query, faces, keep_alpha, face_lens):
+def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
     """Held-out silhouette IoU, precision and recall, with other source materials still occluding the cards."""
     if not faces:
         return None
@@ -179,23 +190,29 @@ def score_views(src, material, shape, query, faces, keep_alpha, face_lens):
         rgba = np.ones((PAGE_SIDE, PAGE_SIDE, 4))
         rgba[..., 3] = page.levels[0]
         textures.append(Texture.from_levels([rgba]))
-    tris = np.concatenate([QUAD_TRIANGLES + k * len(QUAD_CORNERS) for k in range(len(shape['page_of_card']))])
-    other = src.tri_m != material
+    positions = np.concatenate([place(shape['positions'], copy.linear, copy.position) for copy in group.copies])
+    faces_per_copy = shape['tris']
+    stride = len(shape['positions'])
+    tris = np.concatenate([(faces_per_copy[:, ::-1] if copy.mirrored else faces_per_copy) + k * stride
+                           for k, copy in enumerate(group.copies)])
+    other = np.ones(len(src.tri_v), bool)
+    other[group.triangle_ids(src)] = False
     uvs = shape['vertex_uvs'] / (UV_SCALE * PAGE_SIDE)
     uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])
-    candidate = with_triangles(src, p=np.concatenate([src.p, shape['positions']]),
-                                uv=np.concatenate([src.uv, uvs]), textures=textures,
+    candidate = with_triangles(src, p=np.concatenate([src.p, positions]),
+                                uv=np.concatenate([src.uv, np.tile(uvs, (len(group.copies), 1))]), textures=textures,
                                 tri_v=np.concatenate([src.tri_v[other], tris + len(src.p)]),
                                 tri_t=np.concatenate([src.tri_t[other], tris + len(src.uv)]),
                                 tri_m=np.concatenate([src.tri_m[other],
-                                                      np.repeat(shape['page_of_card'], len(QUAD_TRIANGLES)) +
+                                                      np.tile(np.repeat(shape['page_of_card'], len(QUAD_TRIANGLES)),
+                                                              len(group.copies)) +
                                                       len(src.textures)]))
     predicted = RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
     intersection = union = expected_count = predicted_count = 0
     for pose in faces:
         origins, directions = camera_rays(probes.SELECT_SIZE, probes.SELECT_SIZE, face_lens, pose[:3], pose[3:], 1)
         hit, _, tri = query.first_hits(origins, directions)
-        expected = hit & (src.tri_m[np.where(hit, tri, 0)] == material)
+        expected = hit & ~other[np.where(hit, tri, 0)]
         hit, _, tri = predicted.first_hits(origins, directions)
         actual = hit & (candidate.tri_m[np.where(hit, tri, 0)] >= len(src.textures))
         intersection += int(np.count_nonzero(expected & actual))

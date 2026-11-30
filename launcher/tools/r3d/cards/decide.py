@@ -1,11 +1,30 @@
 """Select cut-out materials by their alpha-cut surface samples and their baked cards' opaque-area coverage."""
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN
 from r3d.import_settings import SettingsError, match_meshes
 from r3d.cards.choose import material_samples
+from r3d.geometry import grouped_indices
 from r3d.obj import alpha_tested
+from r3d.objects.instances import Instance, match_instances, source_objects
+
+
+@dataclass(frozen=True)
+class CardGroup:
+    material: int
+    share: float | None
+    copies: tuple[Instance, ...]
+    triangles: np.ndarray
+
+    def triangle_ids(self, src):
+        """Source triangles of all copies, in addition to the first copy's fitting triangles."""
+        if len(self.copies) == 1:
+            return self.triangles
+        objects = [int(copy.object_name) for copy in self.copies]
+        return np.flatnonzero((src.tri_m == self.material) & np.isin(src.tri_o, objects))
 
 
 def see_through_share(src, ids, keep_alpha, seed):
@@ -15,10 +34,8 @@ def see_through_share(src, ids, keep_alpha, seed):
     return float(1 - opaque.mean()) if len(opaque) else 0.0
 
 
-def candidates(src, settings):
-    """(material, see-through share) for each material the cards may replace: one with a cut-out texture, not
-    carved by an objects.meshes rule, see-through enough (`see_through_share`); or named by `always`, its share
-    None."""
+def candidates(src, settings) -> list[CardGroup]:
+    """Eligible cut-out materials, split into rigid shapes when their objects are carved."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
@@ -30,15 +47,24 @@ def candidates(src, settings):
         ids = np.flatnonzero(src.tri_m == material)
         if name in cards.never or not len(ids):
             continue
-        drawn_apart = any(obj in rules for obj in src.tri_o[ids])
-        if name in cards.always:
-            if drawn_apart:
-                raise SettingsError(f"material {name} is carved by an objects.meshes rule")
-            out.append((material, None))
-        elif not drawn_apart and tested[material]:
+        share = None
+        if name not in cards.always:
+            if not tested[material]:
+                continue
             share = see_through_share(src, ids, settings.alpha_keep, settings.seed)
-            if share >= CARD_SEE_THROUGH_MIN:
-                out.append((material, share))
+            if share < CARD_SEE_THROUGH_MIN:
+                continue
+        owners = src.tri_o[ids]
+        if any(obj in rules for obj in owners):
+            by_object = grouped_indices(owners)
+            objects = source_objects(src.p, src.tri_v[ids], src.tri_m[ids], owners,
+                                     [str(i) for i in range(len(src.object_names))])
+            for shape in match_instances(objects):
+                first = int(shape.instances[0].object_name)
+                out.append(CardGroup(material, share, shape.instances, ids[by_object[first]]))
+        else:
+            identity = Instance(str(owners[0]), np.eye(3), np.zeros(3), False, 0.0)
+            out.append(CardGroup(material, share, (identity,), ids))
     return out
 
 
@@ -48,15 +74,34 @@ def coverage_passes(covered):
 
 
 def carded(src, settings, make):
-    """[(material, shape, report)] for the materials cards replace, and every candidate's report keyed by its
-    name; `make(material)` builds a candidate's (shape, report) (cards.emit.make_shape)."""
-    accepted, reports = [], {}
-    for material, share in candidates(src, settings):
-        shape, report = make(material)
-        forced = share is None
-        report = dict(report, see_through=share, forced=forced,
-                      accepted=shape is not None and (forced or coverage_passes(report['covered'])))
-        reports[src.names[material]] = report
-        if report['accepted']:
-            accepted.append((material, shape, report))
-    return accepted, reports
+    """Accepted (group, shape, report) rows and one report per candidate material."""
+    accepted, by_material = [], {}
+    for group in candidates(src, settings):
+        shape, report = make(group)
+        forced = group.share is None
+        passed = shape is not None and (forced or coverage_passes(report['covered']))
+        prototypes = len({copy.mirrored for copy in group.copies}) if passed else 0
+        report = dict(report, see_through=group.share, forced=forced, accepted=passed,
+                      copies=len(group.copies) if passed else 0,
+                      drawn=report.get('triangles', 0) * len(group.copies) if passed else 0)
+        for key in ('triangles', 'pages', 'texture_bytes'):
+            report[key] = report.get(key, 0) * prototypes
+        if 'opaque_area' in report:
+            report['opaque_area'] *= len(group.copies)
+        by_material.setdefault(src.names[group.material], []).append(report)
+        if passed:
+            accepted.append((group, shape, report))
+    return accepted, {name: material_report(rows) for name, rows in by_material.items()}
+
+
+def material_report(rows):
+    """Sum stored and drawn costs, and combine coverage by the area each group sampled."""
+    if len(rows) == 1:
+        return rows[0]
+    totals = {key: sum(row[key] for row in rows) for key in ('triangles', 'pages', 'texture_bytes', 'copies', 'drawn')}
+    for share, area in (('covered', 'seen_area'), ('covered_area', 'opaque_area')):
+        total = sum(row[area] for row in rows)
+        totals[share] = sum(row[share] * row[area] for row in rows) / total if total else 0.0
+    return dict(totals, see_through=rows[0]['see_through'], forced=rows[0]['forced'],
+                accepted=any(row['accepted'] for row in rows), epsilon=max(row['epsilon'] for row in rows),
+                groups=rows)

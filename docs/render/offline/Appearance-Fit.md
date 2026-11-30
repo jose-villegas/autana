@@ -66,8 +66,8 @@ The depth and copy G-buffers preserve source triangle and carved flags.
 Probe fits add independent, finer-spaced geometry views to front and depth
 losses, so close copies constrain rest movement without colour references.
 
-Materials accepted by the card baker are hidden from camera references and
-the fit, while remaining in the light bake. MASK1 card copies are excluded
+Source triangles replaced by cards stay in the light bake and are hidden
+from camera references and the fit. MASK1 card copies are excluded
 from the fit's frozen-copy draw and copy-coverage gate.
 
 The fitted candidate carries baked colours, with no texture alpha to test.
