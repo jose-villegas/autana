@@ -471,17 +471,25 @@ report_mode(const frame_profile_t* p) {
     lab_perf_named_budget(row, p->frame_us.avg, p->frame_us.p95, &goal, true);
 }
 
+/* The path returned by enter_path() is only needed before playback. */
+static __attribute__((noinline)) frame_profile_scenario_t*
+mode_playback(void) {
+    const scenario_path_t path = enter_path();
+    frame_profile_scenario_t* playback = suite_test_calloc(1, sizeof(*playback));
+    *playback = (frame_profile_scenario_t){scenario->scene->key, (int64_t)path.duration_ms * MATH_US_PER_MS};
+    return playback;
+}
+
 static void
 test_mode(void) {
-    const scenario_path_t path = enter_path();
+    frame_profile_scenario_t* playback = mode_playback();
     TEST_ASSERT_TRUE(render_lab_framegen_set_on(mode->generating));
     TEST_ASSERT_TRUE(render_lab_budget_set_ms(mode->budget_ms));
     (void)lab_test_frame_dt(0, false, NULL); /* warm-up, not counted */
-    const frame_profile_scenario_t playback = {scenario->scene->key, (int64_t)path.duration_ms * MATH_US_PER_MS};
-    frame_cost_take_clear(); /* each frame's stages, from this path alone */
+    frame_cost_take_clear();                 /* each frame's stages, from this path alone */
     frame_profile_t* const profile = memory_alloc(sizeof *profile, MEMORY_APP);
     TEST_ASSERT_NOT_NULL(profile);
-    *profile = frame_profile_play(&playback, shown_frame, &played, NULL);
+    *profile = frame_profile_play(playback, shown_frame, &played, NULL);
     report_mode(profile);
     memory_free(profile);
     TEST_ASSERT_TRUE(render_lab_framegen_set_on(false));

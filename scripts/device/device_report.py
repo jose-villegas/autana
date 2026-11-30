@@ -25,7 +25,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from check_suite_guards import registers
 import autana_config
 from device_lock import board_label
 from device_capture import (BOOTS_FROM_RESET, BOOTS_ON_RUNNING, ERROR_LINE_RE, RESULT_RE, SELFTEST_COMPLETE_RE,
@@ -293,6 +292,9 @@ def discover_reporters(worktree, suite):
     AND whose own tests/suite_*.c registers `suite`. Reads only file names and
     grep-shaped text, never anything sand- or cube-specific, so a new app
     following the same convention needs no change here."""
+    # A flash snapshot can import this module without a source checkout.
+    from check_suite_guards import registers
+
     matches = []
     apps_root = Path(worktree) / "launcher" / "main" / "apps"
     if not apps_root.is_dir():

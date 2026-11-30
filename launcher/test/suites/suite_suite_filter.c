@@ -11,6 +11,7 @@
 
 #include "collections/strbuf.h"
 
+#ifndef DEVICE_BUILD
 #define GATE_TESTS 4
 
 static const char* const gate_names[GATE_TESTS] = {"test_fire_fits", "test_gas_fits", "test_fire_and_gas_fit",
@@ -42,6 +43,11 @@ static void
 timed_probe_suite(void) {
     RUN_TEST(test_unselected_probe);
 }
+
+#endif
+
+SUITE_HOST_ONLY_ON_REQUEST(gate_fixture_suite, "supports nested host request tests");
+SUITE_HOST_ONLY_ON_REQUEST(timed_probe_suite, "supports nested host request tests");
 
 static void
 test_fire_fits(void) {
@@ -100,12 +106,11 @@ case_limit_suite(void) {
     RUN_TEST_CASE(test_case, "front", "a:b");
 }
 
-SUITE_REGISTER_ON_REQUEST(gate_fixture_suite);
-SUITE_REGISTER_ON_REQUEST(timed_probe_suite);
 SUITE_REGISTER_ON_REQUEST(filter_fixture_suite);
 SUITE_REGISTER_ON_REQUEST(case_fixture_suite);
 SUITE_REGISTER_ON_REQUEST(case_limit_suite);
 
+#ifndef DEVICE_BUILD
 static void
 fixture(void) {
     memset(ran, 0, sizeof ran);
@@ -258,6 +263,24 @@ test_an_unknown_or_overlong_suite_is_not_found(void) {
     TEST_ASSERT_EQUAL_STRING_LEN(name, overlong.name, overlong.name_length);
 }
 
+void
+run_suite_filter_requests_suite(void) {
+    RUN_TEST(test_a_plain_request_runs_every_test);
+    RUN_TEST(test_a_pattern_runs_only_the_tests_whose_name_contains_it);
+    RUN_TEST(test_several_patterns_select_the_union);
+    RUN_TEST(test_a_lone_pattern_matching_nothing_runs_no_test);
+    RUN_TEST(test_a_miss_beside_a_hit_still_runs_the_hit_and_is_counted);
+    RUN_TEST(test_a_plain_request_after_a_filtered_one_runs_every_test);
+    RUN_TEST(test_a_pattern_at_the_length_limit_is_accepted_and_one_more_is_refused);
+    RUN_TEST(test_the_pattern_count_at_the_limit_is_accepted_and_one_more_is_refused);
+    RUN_TEST(test_an_empty_pattern_is_refused);
+    RUN_TEST(test_an_unknown_or_overlong_suite_is_not_found);
+    RUN_TEST(test_the_timed_runner_skips_a_test_the_filter_does_not_select);
+}
+#endif
+
+SUITE_HOST_ONLY(run_suite_filter_requests_suite, "exercises requests inside an active Unity test");
+
 typedef struct {
     const char* pattern;
     const char* name;
@@ -309,17 +332,6 @@ test_the_listing_names_every_suite_in_order_with_its_on_request_mark(void) {
 
 void
 run_suite_filter_suite(void) {
-    RUN_TEST(test_a_plain_request_runs_every_test);
-    RUN_TEST(test_a_pattern_runs_only_the_tests_whose_name_contains_it);
-    RUN_TEST(test_several_patterns_select_the_union);
-    RUN_TEST(test_a_lone_pattern_matching_nothing_runs_no_test);
-    RUN_TEST(test_a_miss_beside_a_hit_still_runs_the_hit_and_is_counted);
-    RUN_TEST(test_a_plain_request_after_a_filtered_one_runs_every_test);
-    RUN_TEST(test_the_timed_runner_skips_a_test_the_filter_does_not_select);
-    RUN_TEST(test_a_pattern_at_the_length_limit_is_accepted_and_one_more_is_refused);
-    RUN_TEST(test_the_pattern_count_at_the_limit_is_accepted_and_one_more_is_refused);
-    RUN_TEST(test_an_empty_pattern_is_refused);
-    RUN_TEST(test_an_unknown_or_overlong_suite_is_not_found);
     RUN_TEST(test_each_pattern_picks_exactly_the_names_its_case_says);
     RUN_TEST(test_the_listing_names_every_suite_in_order_with_its_on_request_mark);
 }

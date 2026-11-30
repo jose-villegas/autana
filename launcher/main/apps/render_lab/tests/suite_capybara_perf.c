@@ -191,7 +191,7 @@ report_stage(fixture_t* f, const char* stage, job_fn_t fn, int count, bool split
              (double)cycles.avg / vertices);
 }
 
-static bench_stats_t
+static void
 frame_cost(fixture_t* f, bool paused, bench_stats_t* render_stats, const char* quarter) {
     const int joints = f->columns->animators[f->subject_row].skeleton.joint_count;
     (void)animator_set_paused(f->subject, ANIMATOR_CURRENT, paused);
@@ -209,13 +209,13 @@ frame_cost(fixture_t* f, bool paused, bench_stats_t* render_stats, const char* q
              SKIN_PERF_PREFIX " stage=" SKIN_PERF_STAGE_RENDER
                               " paused=%d samples=%d joints=%d mean_us=%lld p95_us=%lld" LAB_PERF_QUARTER_FORMAT,
              paused, PERF_SAMPLES, joints, (long long)render_stats->avg, (long long)render_stats->p95, quarter);
-    const bench_stats_t stats = bench_stats_compute(f->elapsed_us, PERF_SAMPLES);
-    TEST_ASSERT_GREATER_THAN_INT64(0, stats.avg);
+    bench_stats_t* stats = paused ? &f->paused : &f->playing;
+    *stats = bench_stats_compute(f->elapsed_us, PERF_SAMPLES);
+    TEST_ASSERT_GREATER_THAN_INT64(0, stats->avg);
     ESP_LOGI(TAG,
              SKIN_PERF_PREFIX " stage=" SKIN_PERF_STAGE_FRAME
                               " paused=%d samples=%d joints=%d mean_us=%lld p95_us=%lld" LAB_PERF_QUARTER_FORMAT,
-             paused, PERF_SAMPLES, joints, (long long)stats.avg, (long long)stats.p95, quarter);
-    return stats;
+             paused, PERF_SAMPLES, joints, (long long)stats->avg, (long long)stats->p95, quarter);
 }
 
 static __attribute__((noinline)) void
@@ -282,8 +282,8 @@ test_animation_and_frame_cost(void) {
         ESP_LOGI(TAG, "raster=%dx%d present=%d" LAB_PERF_QUARTER_FORMAT, size.width, size.height,
                  lab_view_present(&render_lab_view_tunables), quarter->name);
         test_hold_quarter(quarter->quarter);
-        f->playing = frame_cost(f, false, &f->playing_render, quarter->name);
-        f->paused = frame_cost(f, true, &f->paused_render, quarter->name);
+        frame_cost(f, false, &f->playing_render, quarter->name);
+        frame_cost(f, true, &f->paused_render, quarter->name);
         report_stage_split(f, quarter->name);
         const int joints = f->columns->animators[f->subject_row].skeleton.joint_count;
         ESP_LOGI(TAG,

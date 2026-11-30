@@ -229,8 +229,8 @@ def check_app(name, spec_path, ci_paths, stack_bytes, reserve, context=0, runner
         titles_by_name[source_name(title)].append(title)
 
     declared, covered, problems, skipped = bind_dispatchers(
-        (*declared, *runner_edges), titles_by_name, frame, calls, pointer_callers, bad, uncompiled)
-    for caller, callee in declared:
+        declared, titles_by_name, frame, calls, pointer_callers, bad, uncompiled)
+    for caller, callee in declared + list(runner_edges):
         callers = resolve(caller, titles_by_name[caller.rsplit(":", 1)[-1]])
         callees = resolve(callee, titles_by_name[callee.rsplit(":", 1)[-1]])
         # A left-out caller never runs; a left-out callee is never reached
@@ -396,9 +396,9 @@ def runner_registrations(jobs):
         if not suites:
             continue
         for on_request, suite in suites:
-            edges.append(("suites_run_request>suite_run_entry", suite))
+            edges.append(("suites_run_request", suite))
             if not on_request:
-                edges.append(("suites_run_all>suite_run_entry", suite))
+                edges.append(("suites_run_all", suite))
         tests = set(re.findall(r"\bsuite_run_test_timed\s*\(\s*(\w+)\s*,", expanded.stdout))
         path = Path(source)
         qualifier = path.relative_to(LAUNCHER).as_posix() if path.is_relative_to(LAUNCHER) else path.name

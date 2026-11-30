@@ -53,15 +53,6 @@ suites_dropped(void) {
     return dropped;
 }
 
-void
-suite_run_entry(const suite_entry_t* entry) {
-    if (entry->skipped) {
-        printf("SUITE_SKIP name=%s reason=%s\n", entry->name, entry->skip_reason);
-    } else {
-        entry->fn();
-    }
-}
-
 int
 suites_run(bool on_request) {
     for (size_t i = 0; i < suites_count(); i++) {

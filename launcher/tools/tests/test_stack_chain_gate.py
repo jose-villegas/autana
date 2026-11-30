@@ -53,9 +53,9 @@ class StackChainTests(unittest.TestCase):
                 self.assertEqual(({}, []), (roots, edges))
             else:
                 self.assertEqual({f"{source.name}:test_frame": ("run_example",)}, roots)
-                wanted = [("suites_run_request>suite_run_entry", "run_example")]
+                wanted = [("suites_run_request", "run_example")]
                 if not kind.endswith("_ON_REQUEST"):
-                    wanted.append(("suites_run_all>suite_run_entry", "run_example"))
+                    wanted.append(("suites_run_all", "run_example"))
                 self.assertEqual(wanted, edges)
 
     def test_derived_harness_and_interrupt_cannot_overbook_the_main_task(self):

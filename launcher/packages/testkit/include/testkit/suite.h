@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 
 /* The longest suite name a RUNSUITE request can carry; a longer one is refused at compile time. */
 #define SUITE_NAME_MAX        38
@@ -34,7 +35,16 @@ void suites_record_drop(void);
 
 /* Each SUITE_REGISTER owns its entry, so the registry is as large as the set registered: there is no cap to raise. */
 void suite_link(suite_entry_t* entry);
-void suite_run_entry(const suite_entry_t* entry);
+
+/* Keep the test stack for the suite body and the Unity harness. */
+static inline __attribute__((always_inline)) void
+suite_run_entry(const suite_entry_t* entry) {
+    if (entry->skipped) {
+        printf("SUITE_SKIP name=%s reason=%s\n", entry->name, entry->skip_reason);
+    } else {
+        entry->fn();
+    }
+}
 
 #define SUITE_ENTRY(runner, ...)                                                                                       \
     _Static_assert(sizeof #runner <= SUITE_NAME_MAX + 1, #runner " is over SUITE_NAME_MAX");                           \
