@@ -69,6 +69,10 @@
  * UI. The one spelling of this colour. */
 #define UI_BACKGROUND      0x0A0C14
 
+/* Feedback colours: a good and a bad reading. */
+#define UI_GOOD_RGB        0x3DDC97
+#define UI_BAD_RGB         0xFF6472
+
 /* Pass as ui_end()'s background to draw without clearing first, for a UI laid
  * over an app's own output rather than replacing it. */
 #define UI_NO_BACKGROUND   0xFFFFFFFFu

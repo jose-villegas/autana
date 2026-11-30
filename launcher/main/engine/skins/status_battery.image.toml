@@ -7,4 +7,5 @@ inner_size = [32, 16]
 rim = 2
 fill_gap = 2
 terminal_size = [3, 4]
+# The shell's text ink (UI_SHELL_TEXT).
 ink = "#e6eaf2"

@@ -106,8 +106,8 @@ Fires records whether a tap made the example return true.
 | State | Input | Colour | Glyph |
 |---|---|---|---|
 | Neutral | Present, above `low_percent`, below `UI_STATUS_BATTERY_FULL_PERCENT`, and `charge_done` is false | Theme text | `NN%` and proportional fill |
-| Full | Present and above `low_percent`. Either `charge_done` is true or percent reaches `UI_STATUS_BATTERY_FULL_PERCENT`. | `UI_STATUS_FEEDBACK_SUCCESS_RGB` | `NN%` and proportional fill |
-| Almost out | Percent at or below `low_percent`, including when charge is complete | `UI_STATUS_FEEDBACK_WARNING_RGB` | `NN%` and proportional fill |
+| Full | Present and above `low_percent`. Either `charge_done` is true or percent reaches `UI_STATUS_BATTERY_FULL_PERCENT`. | `UI_GOOD_RGB` | `NN%` and proportional fill |
+| Almost out | Percent at or below `low_percent`, including when charge is complete | `UI_BAD_RGB` | `NN%` and proportional fill |
 | Charging | A present battery is charging in any band | Theme text ink with a dark edge | Bolt centred on the battery |
 | Absent | Battery absent or snapshot invalid | Theme text | `--%` and empty outline |
 

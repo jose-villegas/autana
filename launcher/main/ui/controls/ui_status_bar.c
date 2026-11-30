@@ -125,7 +125,7 @@ ui_status_bar(recti_t r, const ui_status_t* s) {
     const bool coloured = band == UI_BATTERY_LOW || band == UI_BATTERY_FULL;
     uint32_t ink = ui_text_rgb();
     if (coloured) {
-        ink = band == UI_BATTERY_LOW ? UI_STATUS_FEEDBACK_WARNING_RGB : UI_STATUS_FEEDBACK_SUCCESS_RGB;
+        ink = band == UI_BATTERY_LOW ? UI_BAD_RGB : UI_GOOD_RGB;
         ui_color_begin(UI_COLOR_TEXT, ink);
     }
     ui_text_right(label, charge);
