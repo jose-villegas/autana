@@ -20,6 +20,7 @@ try:
     from r3d.import_settings import SettingsError
     from r3d.obj import Texture
     from r3d.objects import stand_ins
+    from r3d.objects.allocate import Piece
     from r3d.objects.stand_ins import box_minimum, oriented_box, shape_at_floor
 except ImportError:
     np = None
@@ -55,6 +56,45 @@ class CoincidentFaceTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ImportWiringTests(unittest.TestCase):
+    def emit_unseen_floor(self, triangle_count):
+        first = soup.box((2, 3, 4))
+        second = soup.box((2, 3, 4))
+        second.apply_translation([3, 0, 0])
+        mesh = soup.concatenate([first, second])
+        # Start with faces in two planes so even the two-triangle source has a 3D box.
+        mesh.faces[:len(first.faces)] = np.roll(first.faces, 1, axis=0)
+        faces = mesh.faces[:triangle_count]
+        owners = np.zeros(len(faces), dtype=int)
+        source = SimpleNamespace(p=mesh.vertices, tri_v=faces, tri_o=owners, tri_m=np.zeros_like(owners),
+                                 object_names=["hidden"], two_sided=False, names=["m"], materials={},
+                                 textures=[None], colors=None, uv=None, tri_t=None)
+        job = SimpleNamespace(bake=None, settings=SimpleNamespace(double_sided=set()))
+        boxes = []
+        emitted = mesh_import._missing_stand_ins(source, np.array([0]), {0}, boxes, job, None, None, None)
+        return source, emitted[0], boxes
+
+    def test_unseen_object_emits_its_source_or_smaller_box(self):
+        for count in (2, stand_ins.BOX_TRIANGLES - 1, 19):
+            with self.subTest(source_triangles=count):
+                source, (points, _, faces, _), boxes = self.emit_unseen_floor(count)
+                if count < stand_ins.BOX_TRIANGLES:
+                    self.assertEqual(len(faces), count)
+                    np.testing.assert_array_equal(points[faces], source.p[source.tri_v])
+                    self.assertEqual(boxes, [])
+                else:
+                    corners, box_faces = oriented_box(source.p[np.unique(source.tri_v)])
+                    self.assertEqual(len(faces), stand_ins.BOX_TRIANGLES)
+                    np.testing.assert_array_equal(points[faces], corners[box_faces])
+                    self.assertEqual(boxes, source.object_names)
+
+    def test_unseen_allocation_floor_matches_emitted_triangle_count(self):
+        for count in (2, stand_ins.BOX_TRIANGLES - 1, stand_ins.BOX_TRIANGLES, 19):
+            with self.subTest(source_triangles=count):
+                source, (_, _, faces, _), _ = self.emit_unseen_floor(count)
+                piece = Piece(source.object_names[0], source.p, source.tri_v, copies=1)
+                self.assertEqual(piece.minimum, len(faces))
+                self.assertEqual(piece.minimum, min(count, stand_ins.BOX_TRIANGLES))
+
     def test_floor_count_on_disconnected_triangles(self):
         points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
         points = np.concatenate([points + [2 * x, 0, 0] for x in range(6)])
