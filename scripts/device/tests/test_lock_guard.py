@@ -1084,20 +1084,29 @@ class FlashTests(Store):
             finally:
                 self.output = output.getvalue()
 
-    def test_flash_waits_for_console_under_lock_except_release(self):
+    def test_flash_waits_for_console_then_syncs_clock_under_lock_except_release(self):
         for variant in ("dev", "diag", "release"):
             with self.subTest(variant=variant):
                 args = self.args(variant)
+                events = []
+
                 def console(args, board, build_id, acquired_at, connection):
                     self.assertEqual(build_id, "abc")
                     self.assertTrue(self.store.check_token(board, device.ACTIVE_LOCK.held.held["token"]))
                     connection.close()
+                    events.append("console")
+
+                def sync():
+                    self.assertTrue(self.store.check_token(BOARD_A, device.ACTIVE_LOCK.held.held["token"]))
+                    events.append("sync")
+
                 with self.scripts(), mock.patch.object(device.device_lock, "LockStore", return_value=self.store), \
                         mock.patch.object(device, "board_for_lock", return_value=(BOARD_A, None)), \
-                        mock.patch.object(device, "await_console", side_effect=console) as awaited:
+                        mock.patch.object(device, "await_console", side_effect=console), \
+                        mock.patch.object(device, "sync_clock_after_flash", side_effect=sync):
                     self.assertEqual(device.main(["--board", BOARD_A, "flash", "--variant", variant,
                                                   "--worktree", args.worktree]), 0)
-                self.assertEqual(awaited.call_count, int(variant != "release"))
+                self.assertEqual(events, [] if variant == "release" else ["console", "sync"])
                 self.assertIsNone(self.store.status(BOARD_A)["lock"])
 
     def flash(self, store=None, variant="dev", out=None, **fakes):

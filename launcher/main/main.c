@@ -32,6 +32,7 @@
 #include "ui/ui.h"
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
+#include "clock/clock.h"
 #include "console/console.h"
 #endif
 
@@ -120,6 +121,7 @@ app_boot_init(void) {
 
     heap_mark("after gfx_init");
     display_load_panel_clock();
+    clock_start();
     (void)sound_init();
 
     if (!post_run_after_display()) {

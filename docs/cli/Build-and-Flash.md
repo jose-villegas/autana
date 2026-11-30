@@ -16,6 +16,10 @@ Every compile holds the host-wide heavy lock; flash writes and captures do not.
 The wait uses `--wait` or the board lock's default, and a timeout exits 75
 ([Device-Lock.md](Device-Lock.md#heavy-host-work)).
 
+After a `dev` or `diag` flash, autana waits for the console and
+synchronizes the board clock to the host under the flash lock. A clock sync
+failure prints a warning. [Wall clock commands](Watch.md)
+
 `BUILD_ID` is the image's ELF hash and proves the write, not the boot
 ([what a flash proves](Flash-and-Captures.md#what-a-flash-proves)). Which
 ESP-IDF is used and where builds live: [Build-Environment.md](../tools/Build-Environment.md).

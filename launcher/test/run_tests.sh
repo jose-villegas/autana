@@ -133,6 +133,7 @@ $TEST_DIR/test_asset_dir.c
 $TEST_DIR/test_fence.c
 $MAIN_DIR/sound/sound_mixer.c
 $MAIN_DIR/power/axp2101/axp2101_decode.c
+$MAIN_DIR/clock/clock_decode.c
 $MAIN_DIR/power/power_names.c
 $MAIN_DIR/power/power_cache.c
 $MAIN_DIR/power/power_log.c

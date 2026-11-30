@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import autana_config  # noqa: E402
 from native_path import git_bash  # noqa: E402,F401  (callers and tests reach it as device.git_bash)
 import board_serial
+import rtc_time
 from console_protocol import (ERR_SUFFIX, FRAMED_ENDINGS, TUNE_LIST, TUNE_OK, TUNE_REPLY_ENDS, TUNE_SET,
                               parse_assignment, replies_to, reply_endings, reply_prefix,
                               require_development, require_setup_line)
@@ -1834,6 +1835,37 @@ class TuneRefused(BatchEnding):
     """A --set the board refused or did not echo."""
 
 
+def exchange_time(connection, read=False):
+    """Run TIME on a port already protected by the caller's lock."""
+    line = rtc_time.TIME_VERB if read else rtc_time.time_set_line(rtc_time.host_posix_tz())
+    require_unlost()
+    replies, complete, _ = exchange(connection, line, rtc_time.TIME_VERB, (rtc_time.TIME_VERB,), EXCHANGE_SECONDS)
+    if not complete:
+        raise RuntimeError("no TIME reply - is a development build running?")
+    rtc_time.parse_time_reply(replies[-1])
+    return replies[-1]
+
+
+def board_time(args, store, board):
+    with HeldLock(store, board, args.owner, "time", args.wait):
+        with open_when_free() as connection:
+            try:
+                print(exchange_time(connection, args.read))
+            except ValueError as error:
+                raise RuntimeError(str(error)) from error
+    return 0
+
+
+def sync_clock_after_flash():
+    try:
+        with open_when_free(seconds=EXCHANGE_SECONDS) as connection:
+            exchange_time(connection)
+    except (LockBusy, LockLost):
+        raise
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"warning: could not synchronize board clock: {error}", file=sys.stderr)
+
+
 def exchange_retrying(connection, requests):
     """Retry an idempotent sequence only on silence; partial replies stop it."""
     for _ in range(EXCHANGE_ATTEMPTS):
@@ -2526,6 +2558,8 @@ def main(argv=None):
     # launcher/tools/quality/report_test_results.sh.
     selftest_parser.add_argument("--max-seconds", type=float, default=3000)
     selftest_parser.add_argument("--idle-seconds", type=float, default=300)
+    time_parser = subparsers.add_parser("time", help="read the board clock or synchronize it to the host")
+    time_parser.add_argument("--read", action="store_true")
     send_parser = subparsers.add_parser(
         "send", help="write one console line and print the device's replies to it")
     send_parser.add_argument("line")
@@ -2766,6 +2800,7 @@ def main(argv=None):
                 build_id, connection = write_image(built, store, board, held)
                 if VARIANT_CONSOLE[args.variant]:
                     await_console(args, board, build_id, held.held["acquired_at"], connection)
+                    sync_clock_after_flash()
                 else:
                     connection.close()
         elif args.command == "send":
@@ -2777,6 +2812,7 @@ def main(argv=None):
             # Looked up per call, so a test's patch of one of them is the one run.
             board_commands = {"run-suite": run_suite, "selftest": selftest, "coredump": coredump,
                               "reset": reset_device, "batch": batch, "screenshot": screenshot, "mic-record": mic_record,
+                              "time": board_time,
                               "stream": stream, "record": record_frames, "video": video}
             result = board_commands.get(args.command, listen)(args, store, board)
             return result

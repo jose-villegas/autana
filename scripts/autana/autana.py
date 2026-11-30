@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 from process_tree import launch_process_tree, close_process_tree, install_console_interrupt_handler  # noqa: E402
 from console_protocol import parse_assignment, reply_prefix
+import rtc_time  # noqa: E402
 import device_lock  # noqa: E402  (path must be set up first)
 import autana_config  # noqa: E402  (path must be set up first)
 from espressif import idf_note_lines, require_idf  # noqa: E402
@@ -495,6 +496,28 @@ def buildid(args):
         print(json.dumps(parse_buildid(replies[-1])))
     else:
         print(replies[-1])
+    return 0
+
+
+def board_time(args):
+    usage = "usage: autana time [--read] [--json]"
+    reject_unknown("time", args, ("--read", "--json"))
+    if len(args) != len(set(args)):
+        sys.exit(usage)
+    if refused_as_busy():
+        return EXIT_BUSY
+    result = read_device("time", *(["--read"] if "--read" in args else []))
+    if result.stderr.strip():
+        print(result.stderr.strip(), file=sys.stderr)
+    if result.returncode:
+        return result.returncode
+    reply = result.stdout.strip()
+    try:
+        fields = rtc_time.parse_time_reply(reply)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(json.dumps(fields) if "--json" in args else reply)
     return 0
 
 
@@ -1983,6 +2006,8 @@ COMMAND_GROUPS = (
             "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds"),
         one("record", record, "record [-o PATH] [--seconds S]",
             "each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds"),
+        one("time", board_time, "time [--read] [--json]",
+            "synchronize the wall clock to the host; --read only queries it; development builds"),
         Command("battery", battery, (
             ("battery [--json]", "fresh voltage, percentage, USB, charge phase and flow, plus raw PMU status bytes; development builds"),
             ("battery --log [--json]", "persistent battery records oldest first (JSON is an array); reasons: periodic, transition, boot, shutdown-warning; development builds"),
@@ -2173,9 +2198,12 @@ def completion_candidates(line, prefix):
         parts = line.split()
         if line and line[-1].isspace():
             parts.append("")
-        if len(parts) != 2 or parts[0] not in ("build", "flash", "help"):
+        if parts[0] == "time":
+            words = {"--read", "--json"} - set(parts[1:-1])
+        elif len(parts) == 2 and parts[0] in ("build", "flash", "help"):
+            words = VARIANTS if parts[0] in ("build", "flash") else HELP_TOPICS
+        else:
             return []
-        words = VARIANTS if parts[0] in ("build", "flash") else HELP_TOPICS
     return sorted(word for word in words if word.startswith(prefix))
 
 
