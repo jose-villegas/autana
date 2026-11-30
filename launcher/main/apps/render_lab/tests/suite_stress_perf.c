@@ -175,6 +175,8 @@ static const stress_goal_t stress_goals[] = {
     {"stress-small-off", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-stack-skip", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-stack-skip", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-sliver-skip", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-sliver-skip", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-settle", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-settle", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-carved-blend", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},

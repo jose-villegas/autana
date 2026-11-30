@@ -397,15 +397,16 @@ run "$PYTHON" launcher/tools/render/frame_stages.py --present docs/render/data/p
 
 # What the cull keeps along each scene's camera path, from the cull view, and
 # what a cluster and a triangle cost, from the board capture beside the page.
-# A fifth word also draws that scene's overdraw sheet under that stem.
-for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro overdraw-bistro" \
+for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro --overdraw overdraw-bistro" \
     "$DEMO_SCENE atrium_fitted_full cull-sponza Sponza"; do
-    # shellcheck disable=SC2086 # four or five words: scene, object, stem, label, overdraw stem
+    # shellcheck disable=SC2086 # scene, object, stem, label and optional flags
     set -- $cull
-    run "$PYTHON" launcher/tools/render/cull_figures.py --scene "$1" --object "$2" --camera camera --stem "$3" \
-        --label "$4" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
-        ${5:+--overdraw "$5"} > "$WORK/$3.log"
-    run "$PYTHON" launcher/tools/docs/figures.py gif "$WORK/cull/$3-chase.avi" "$OUT/render/$3-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
+    scene=$1 object=$2 stem=$3 label=$4
+    shift 4
+    run "$PYTHON" launcher/tools/render/cull_figures.py --scene "$scene" --object "$object" --camera camera --stem "$stem" \
+        --label "$label" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
+        "$@" > "$WORK/$stem.log"
+    run "$PYTHON" launcher/tools/docs/figures.py gif "$WORK/cull/$stem-chase.avi" "$OUT/render/$stem-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
 done
 # --orphans scans this runner: cull-bistro-sheet.png, cull-bistro-counts.png, cull-bistro-chase.gif,
 # overdraw-bistro-sheet.png, cull-sponza-sheet.png, cull-sponza-counts.png, cull-sponza-chase.gif

@@ -27,10 +27,11 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE.parents[1] / "render"))
 from check_avi import read_video  # noqa: E402
-from coverage_table import ROOT, build  # noqa: E402
+from coverage_table import ROOT  # noqa: E402
 from docs.figures import save_gif, save_png  # noqa: E402
 from morph_packs import morph_packs  # noqa: E402
 from morph_table import AVERAGED, FINEST, POP_SQUARE, SWITCHES, blended, worst_pop  # noqa: E402
+from render.host_build import build_host  # noqa: E402
 from render_compare import captioned  # noqa: E402
 
 ARMS = (("finest", FINEST, False), ("switch", SWITCHES, False), ("dither", blended("on", None), False),
@@ -102,7 +103,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as scratch:
         work = args.work or pathlib.Path(scratch)
-        renderer = build(args.script, work)
+        renderer = str(build_host(args.script, work, cwd=ROOT))
         packs = morph_packs(args.morph, work / "morph-packs")
         videos = {name: render(renderer, args.render, sets, work / name, packs if morph else None)
                   for name, sets, morph in ARMS}
