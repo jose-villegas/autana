@@ -140,7 +140,8 @@ class StackChainTests(unittest.TestCase):
             compiled, left_out = root / "main" / "kept.c", root / "main" / "scoped.c"
             compiled.parent.mkdir()
             compiled.write_text("void kept(void) {\n}\n")
-            left_out.write_text("static void\nscoped(int x) {\n    if (only_called(x)) {\n"
+            left_out.write_text("#define kept renamed_kept\n"
+                                "static void\nscoped(int x) {\n    if (only_called(x)) {\n"
                                 "        kept();\n    }\n}\n")
             db = root / "compile_commands.json"
             db.write_text(json.dumps([{"file": str(compiled)}]))
@@ -155,6 +156,13 @@ class StackChainTests(unittest.TestCase):
             self.assertFalse(uncompiled("kept"))
             self.assertFalse(uncompiled("only_called"))
             self.assertFalse(uncompiled("never_written"))
+            spec = "indirect renamed_kept : target\n"
+            self.assertEqual([], check(spec, ({"target": 32}, {}, set(), []),
+                                       uncompiled=uncompiled))
+            self.assertEqual(["declared edge renamed_kept > target names a function "
+                              "that is not in the graph"],
+                             check(spec, ({"renamed_kept": 32}, {}, {"renamed_kept"}, []),
+                                   uncompiled=uncompiled))
 
     def test_harness_follows_the_deepest_live_path_only(self):
         frames = {"main_task": 48, "a": 80, "b": 160,

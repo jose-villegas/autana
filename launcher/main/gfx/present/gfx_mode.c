@@ -55,7 +55,7 @@ static recti_t clip;
 void
 gfx_band_begin_for_test(int row) {
     band_render_active = true;
-    gfx_target_of_color(&strip_target.target, fb + row * GFX_WIDTH, GFX_WIDTH, GFX_BAND_HEIGHT, row);
+    gfx_target_of_color(&strip_target.target, fb + (row * GFX_WIDTH), GFX_WIDTH, GFX_BAND_HEIGHT, row);
 }
 
 void

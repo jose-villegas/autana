@@ -27,7 +27,7 @@ static test_allocation_t* allocations;
 void*
 suite_test_calloc(size_t count, size_t size) {
     TEST_ASSERT_TRUE(size == 0 || count <= (SIZE_MAX - sizeof(test_allocation_t)) / size);
-    test_allocation_t* allocation = calloc(1, sizeof(*allocation) + count * size);
+    test_allocation_t* allocation = calloc(1, sizeof(*allocation) + (count * size));
     TEST_ASSERT_NOT_NULL(allocation);
     allocation->next = allocations;
     allocations = allocation;

@@ -319,9 +319,9 @@ def definition_re(names):
 
 def uncompiled_definitions(db_path):
     """A test of whether a function is defined in a first-party source the build
-    did not compile; a misspelt name is defined nowhere and still fails. A name
-    qualified by a left-out source is left out whatever it names, since an
-    inlined copy or a macro-made function has no definition of its own there."""
+    did not compile, including macro-renamed private copies. A name qualified
+    by a left-out source is left out whatever it names, since an inlined copy
+    or a macro-made function has no definition of its own there."""
     with open(db_path, "r", encoding="utf-8") as fh:
         compiled = {os.path.normcase(os.path.realpath(e["file"])) for e in json.load(fh)}
     sources = [path for top in (MAIN_DIR, os.path.join(LAUNCHER, "test"),
@@ -335,10 +335,12 @@ def uncompiled_definitions(db_path):
         if qualifier:
             return any(path.as_posix().endswith("/" + qualifier) for path in sources)
         definition = definition_re([function])
+        rename = re.compile(r"(?m)^[ \t]*#[ \t]*define[ \t]+\w+[ \t]+"
+                            + re.escape(function) + r"[ \t]*$")
         for path in sources:
             if path not in texts:
                 texts[path] = path.read_text(encoding="utf-8", errors="replace")
-            if definition.search(texts[path]):
+            if definition.search(texts[path]) or rename.search(texts[path]):
                 return True
         return False
 
