@@ -15,6 +15,8 @@ seed = 1
 alpha_mask = { keep_alpha = 0.5 }
 # The leaves are drawn as cards when the card baker accepts them; thin is their fallback.
 thin = { material = "leaf", keep = 0.35 }
+# The chains stay carved: whether a curve or a card draws them better is not settled.
+cards = { never = ["chain"] }
 simplify = { dense_edge = 45.0, props = [], props_share = 0.0, seal_seams = true, colour_deviation = 1.0 }
 # The fits train on probes over the whole atrium (the scene camera has no path).
 probes = {}
