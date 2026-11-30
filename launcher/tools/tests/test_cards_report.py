@@ -32,6 +32,31 @@ def report_job(root):
 
 
 class CardsReportTests(unittest.TestCase):
+    def test_material_report_weights_coverage_and_scales_cost_by_prototypes(self):
+        import numpy as np
+        from r3d.cards import CARD_COVERED_MIN, emit
+        from r3d.objects.instances import Instance
+
+        copies = tuple(Instance(str(i), np.eye(3), np.zeros(3), i == 2, 0.) for i in range(3))
+        groups = [decide.CardGroup(0, None, copies, np.array([0])),
+                  decide.CardGroup(0, None, copies[:1], np.array([1]))]
+        faces = len(emit.QUAD_TRIANGLES)
+        shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.zeros(faces, int))
+        reports = iter([
+            dict(covered=CARD_COVERED_MIN, covered_area=.25, seen_area=4., opaque_area=2., epsilon=CARD_EPSILON,
+                 triangles=faces, pages=1, texture_bytes=16),
+            dict(covered=1., covered_area=1., seen_area=1., opaque_area=2., epsilon=2 * CARD_EPSILON,
+                 triangles=faces, pages=2, texture_bytes=32),
+        ])
+        with patch.object(decide, 'candidates', return_value=groups):
+            _, by_material = decide.carded(SimpleNamespace(names=['leaf']), None, {}, lambda _: (shape, next(reports)))
+        report = by_material['leaf']
+        self.assertAlmostEqual(report['covered'], (4 * CARD_COVERED_MIN + 1) / 5)
+        self.assertAlmostEqual(report['covered_area'], (6 * .25 + 2) / 8)
+        self.assertEqual(report['epsilon'], 2 * CARD_EPSILON)
+        self.assertEqual((report['pages'], report['texture_bytes']), (4, 64))
+        self.assertEqual((report['triangles'], report['drawn'], report['copies']), (3 * faces, 4 * faces, 4))
+
     @needs_llvm
     def test_cards_report_csv_fields_and_accepted(self):
         with tempfile.TemporaryDirectory() as directory:

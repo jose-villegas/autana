@@ -1,5 +1,7 @@
 """Billboard-cloud import settings and limits."""
 
+HiddenCardSelector = tuple[str, str | None]
+
 # Starting slab half-depth in source units.
 CARD_EPSILON = 5.0
 # Maximum slab doublings for materials whose baked masks miss the coverage target.

@@ -281,13 +281,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
     # source hold it, so the surfaces the cards are drawn over keep its shadows.
     light_only = None
-    card_owners = card_materials = None
     meshes = variant_meshes(settings.meshes, renderer.variant)
     if not carve or scene is None:
         meshes = tuple(rule for rule in meshes if "triangles" in rule)
+    selected = match_meshes(src.tri_o, tri_m, src.object_names, src.names, meshes)
     if settings.cards is not None:
         with recorder.step("cards", len(tri_v)) as step:
-            accepted_cards, card_report = card_emit.carded(src, settings, scene)
+            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
             share = "always" if report['forced'] else f"{report['see_through']:.3f}"
@@ -297,12 +297,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                 f"(all area {report['covered_area']:.3f}), "
                 f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
         selected_cards = np.zeros(len(tri_v), bool)
-        for group, shape, _ in accepted_cards:
-            ids = group.triangle_ids(src)
-            selected_cards[ids] = True
-            shape['by_object'] = len(ids) != np.count_nonzero(tri_m == group.material)
+        for group, _, _ in accepted_cards:
+            selected_cards[group.triangle_ids(src)] = True
         if selected_cards.any():
-            card_owners, card_materials = src.tri_o[selected_cards], tri_m[selected_cards]
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             src.tri_o = src.tri_o[~selected_cards]
@@ -349,17 +346,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
-    owners = src.tri_o
-    if meshes and card_owners is not None:
-        # A rule naming a card material still owns the parts of those objects left in the mesh.
-        owners = np.concatenate([owners, card_owners])
-        materials = np.concatenate([tri_m, card_materials])
-        remaining = set(src.tri_o)
-        matched = match_meshes(owners, materials, src.object_names, src.names, meshes)
-        selected = {obj: rule for obj, rule in matched.items() if obj in remaining}
-        meshes = tuple(rule for rule in meshes if rule in selected.values())
-    else:
-        selected = match_meshes(owners, tri_m, src.object_names, src.names, meshes) if meshes else {}
+    remaining = set(src.tri_o)
+    selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
     derived = None
     if carve and scene is not None:
         selected, derived = carve_selection(src, tri_v, tri_m, selected, settings, job, scene)
@@ -391,6 +379,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             seen[carved] = carved_keep[carved]
         step["triangles_out"] = int(seen.sum())
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
+    remaining = set(shown_o)
+    selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
+    meshes = tuple(rule for rule in meshes if rule in selected.values())
     mesh_report = {}
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
@@ -466,6 +457,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = len(tris)
     for group, card_shape, _ in accepted_cards:
         shade_cards(src, job, scene, group, card_shape, occluder, bounce)
+        if group.per_object:
+            card_shape['rule'] = dict(match=dict(card_shape['rule']['match'], per_object=True))
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
     if card_report is not None:
@@ -604,8 +597,7 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     for (mirrored, _), copies in sorted(groups.items(), key=lambda group: group[0][0]):
         first, lit = copies[0]
         first_name = geometry.src.object_names[int(first.object_name)]
-        shape_key = first.object_name if shape.get('by_object') else first_name
-        mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], shape_key)
+        mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name)
         reflect = np.diag([-1 if mirrored else 1, 1, 1])
         p, _, t, labels = lit
         local = place(p[t].reshape(-1, 3) - first.position, first.linear.T, 0.0) * np.diag(reflect)
@@ -658,13 +650,10 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
         entries.append((lcol_asset.name_for_mesh(mesh_id), lcol_asset.TYPE,
                         lcol_asset.encode(encoding, len(keys), back_count, sets)))
         for index, (instance, _) in enumerate(copies):
-            match = shape["rule"]["match"]
-            if shape.get("by_object"):
-                match = dict(match, object_index=int(instance.object_name))
             rows.append(dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index), mesh=mesh_id,
                              matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
                              colour_set=index, owner=job.object.name if job.object else name,
-                             match=match, first=first_name,
+                             match=shape["rule"]["match"], first=first_name,
                              source=geometry.src.object_names[int(instance.object_name)]))
     return entries, rows
 

@@ -10,7 +10,7 @@ import pathlib
 
 from r3d import mesh_bundle, mesh_asset, log
 from r3d.reference_set import fit_sets
-from r3d.fit.copies import drawn_copies, hidden_materials
+from r3d.fit.copies import drawn_copies
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
 # use independent close geometry views: colour training views alone can miss rest movement over a nearby copy.
@@ -34,22 +34,19 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     variant, recipe = renderer.variant, renderer.fit
     inputs = pathlib.Path(work) if inputs is None else pathlib.Path(inputs)
     start = mesh_bundle.start_file(job, inputs) if start is None else pathlib.Path(start)
-    bundle = start
     bundle_entries, copies = mesh_bundle.decode(start.read_bytes())
-    bundle_entries = mesh_bundle.rename_rest(bundle_entries, copies, job.asset_name)
-    rest = next(data for name, kind, data in bundle_entries if name == job.asset_name)
+    rest_name = mesh_bundle.rest_name(bundle_entries, copies)
+    rest = next(data for name, kind, data in bundle_entries if name == rest_name)
     shapes = [row["mesh"] for row in copies]
     ceiling = getattr(variant, "ceiling", None)
     reserve = variant.split_reserve
-    start = pathlib.Path(work) / f"{job.asset_name}{mesh_bundle.SUFFIX}"
-    start.write_bytes(mesh_bundle.encode([(job.asset_name, mesh_asset.TYPE, rest)], []))
+    if start.name != f"{job.asset_name}{mesh_bundle.SUFFIX}" or rest_name != job.asset_name:
+        bundle_entries = mesh_bundle.rename_rest(bundle_entries, copies, job.asset_name)
+        start = mesh_bundle.start_file(job, work)
+        start.write_bytes(mesh_bundle.encode(bundle_entries, copies))
     out = work / "fitted"
     steps = min(recipe.steps, 8) if smoke else recipe.steps
-    hidden = hidden_materials(bundle_entries, copies)
-    command = ["--scene", str(scene_path), "--start", str(start),
-               "--hidden-materials", *sorted(key for key in hidden if isinstance(key, str))]
-    for material, obj in sorted(key for key in hidden if isinstance(key, tuple)):
-        command += ["--hidden-card-object", material, str(obj)]
+    command = ["--scene", str(scene_path), "--start", str(start)]
     sets = fit_sets()
     for poses, reference in sets.training:
         command += ["--poses", str(inputs / poses), "--reference", str(inputs / reference)]
@@ -63,7 +60,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                 "--surface-margin", str(recipe.surface_margin)]
     if drawn_copies(bundle_entries, copies):
         # Each fit checks copies in its own held-out views.
-        command += ["--copies", str(bundle), "--copy-poses", str(inputs / sets.held_out[0][0]),
+        command += ["--copies", str(start), "--copy-poses", str(inputs / sets.held_out[0][0]),
                     "--front-weight", str(FRONT_WEIGHT), "--depth-weight", str(DEPTH_WEIGHT)]
     if cost_weight:
         command += ["--cost-model", str(pathlib.Path(__file__).parents[1] / "board_cost_weights.txt"),

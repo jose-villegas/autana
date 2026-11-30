@@ -4,11 +4,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN
-from r3d.import_settings import SettingsError, match_meshes
+from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN, HiddenCardSelector
+from r3d.import_settings import SettingsError
 from r3d.cards.choose import material_samples
 from r3d.geometry import grouped_indices
 from r3d.obj import alpha_tested
+from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import Instance, match_instances, source_objects
 
 
@@ -18,6 +19,14 @@ class CardGroup:
     share: float | None
     copies: tuple[Instance, ...]
     triangles: np.ndarray
+    per_object: bool = False
+
+    def hidden_selectors(self, src) -> set[HiddenCardSelector]:
+        """The material and source names the accepted shape hides."""
+        material = src.names[self.material]
+        if not self.per_object:
+            return {(material, None)}
+        return {(material, src.object_names[int(copy.object_name)]) for copy in self.copies}
 
     def triangle_ids(self, src):
         """Source triangles of all copies, in addition to the first copy's fitting triangles."""
@@ -34,13 +43,12 @@ def see_through_share(src, ids, keep_alpha, seed):
     return float(1 - opaque.mean()) if len(opaque) else 0.0
 
 
-def candidates(src, settings) -> list[CardGroup]:
+def candidates(src, settings, rules) -> list[CardGroup]:
     """Eligible cut-out materials, split into rigid shapes when their objects are carved."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
         raise SettingsError(f"geometry.cards names materials the source lacks: {', '.join(unknown)}")
-    rules = match_meshes(src.tri_o, src.tri_m, src.object_names, src.names, settings.meshes) if settings.meshes else {}
     tested = alpha_tested(src.textures)
     out = []
     for material, name in enumerate(src.names):
@@ -61,7 +69,7 @@ def candidates(src, settings) -> list[CardGroup]:
                                      [str(i) for i in range(len(src.object_names))])
             for shape in match_instances(objects):
                 first = int(shape.instances[0].object_name)
-                out.append(CardGroup(material, share, shape.instances, ids[by_object[first]]))
+                out.append(CardGroup(material, share, shape.instances, ids[by_object[first]], per_object=True))
         else:
             identity = Instance(str(owners[0]), np.eye(3), np.zeros(3), False, 0.0)
             out.append(CardGroup(material, share, (identity,), ids))
@@ -73,14 +81,18 @@ def coverage_passes(covered):
     return covered >= CARD_COVERED_MIN
 
 
-def carded(src, settings, make):
+def carded(src, settings, rules, make):
     """Accepted (group, shape, report) rows and one report per candidate material."""
     accepted, by_material = [], {}
-    for group in candidates(src, settings):
+    for group in candidates(src, settings, rules):
         shape, report = make(group)
         forced = group.share is None
         passed = shape is not None and (forced or coverage_passes(report['covered']))
-        prototypes = len({copy.mirrored for copy in group.copies}) if passed else 0
+        prototypes = 0
+        if passed:
+            # MASK1 cards use the same sidedness for every placement.
+            lit = None, None, shape['tris'], shape['labels']
+            prototypes = len(prototype_groups({'copies': [(copy, lit) for copy in group.copies]}, (group.material,)))
         report = dict(report, see_through=group.share, forced=forced, accepted=passed,
                       copies=len(group.copies) if passed else 0,
                       drawn=report.get('triangles', 0) * len(group.copies) if passed else 0)

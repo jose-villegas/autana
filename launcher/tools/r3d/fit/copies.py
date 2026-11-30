@@ -11,6 +11,7 @@ import pathlib
 import numpy as np
 
 from r3d import lcol_asset, mesh_bundle
+from r3d.cards import HiddenCardSelector
 from r3d.texture import texture_asset, uv_transfer
 from r3d.fit.gbuffer import IN_FRONT, distance, reference_buffers
 from r3d.lit_mesh import RGB_CHANNELS, both_sides, filled_back, finest, read_bundle_mesh, rgb888
@@ -31,7 +32,7 @@ def drawn_copies(entries, rows):
 
 
 def masked_copies(entries, rows):
-    """Copy rows whose shape draws MASK1 pages; their material match records the hidden source material."""
+    """Copy rows whose shape draws MASK1 pages."""
     data = {name: (kind, blob) for name, kind, blob in entries}
 
     def masked(mesh):
@@ -44,10 +45,10 @@ def masked_copies(entries, rows):
     return [row for row in rows if masked(row["mesh"])]
 
 
-def hidden_materials(entries, rows):
-    """Hidden card materials or (material, source object index) selectors from a bundle."""
-    return {(match["material"], match["object_index"]) if "object_index" in match else match["material"]
-            for row in masked_copies(entries, rows) for match in (row["match"],)}
+def hidden_materials(entries, rows) -> set[HiddenCardSelector]:
+    """Hidden (material, source name or None) selectors from the card rows."""
+    return {(row["match"]["material"], row["source"] if row["match"].get("per_object") else None)
+            for row in masked_copies(entries, rows)}
 
 
 def placed_copies(bundle, flat):

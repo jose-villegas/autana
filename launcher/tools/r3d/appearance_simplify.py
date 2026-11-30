@@ -37,6 +37,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import log, mesh_bundle  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, triangle_areas  # noqa: E402
+from r3d.cards import HiddenCardSelector  # noqa: E402
 from r3d.fit.copies import hidden_materials, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copies  # noqa: E402
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera  # noqa: E402
@@ -129,7 +130,7 @@ class FitMesh(NamedTuple):
     model units; vertex_point maps each vertex to its position, so a colour
     seam cannot open into a crack when positions move. rgb (0..1) is one
     colour per vertex, or per triangle when the mesh is flat. hidden_materials carries
-    the bundle's card materials excluded from camera references."""
+    the bundle's card selectors excluded from camera references."""
     points: np.ndarray
     rgb: np.ndarray
     tris: np.ndarray
@@ -137,7 +138,7 @@ class FitMesh(NamedTuple):
     scale: int
     vertex_point: np.ndarray
     flat: bool = False
-    hidden_materials: frozenset = frozenset()
+    hidden_materials: frozenset[HiddenCardSelector] = frozenset()
 
 
 def start_mesh(path):
@@ -1135,10 +1136,6 @@ def main(argv=None):
     parser.add_argument("--surface-weight", type=float, default=0.0, help="weight of the source-surface envelope")
     parser.add_argument("--surface-margin", type=float, default=0.0, help="source envelope margin in local start edge scales")
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
-    parser.add_argument("--hidden-materials", nargs="*",
-                        help="source materials hidden by cards in the full bundle; defaults to the start's cards")
-    parser.add_argument("--hidden-card-object", nargs=2, action="append", default=[], metavar=("material", "index"),
-                        help="hide a card material on a single source object by its index")
     parser.add_argument("--copies", help="a carved start bundle: its copies are drawn with the start, unchanged")
     parser.add_argument("--copy-poses", help="with --copies, the poses the copy-coverage gate checks the fit over")
     parser.add_argument("--front-weight", type=float, default=0.0,
@@ -1182,9 +1179,7 @@ def main(argv=None):
     if not args.score:
         from r3d.reference_render import source_for
 
-        hidden = mesh.hidden_materials if args.hidden_materials is None else set(args.hidden_materials)
-        hidden = hidden | {(material, int(obj)) for material, obj in args.hidden_card_object}
-        source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_materials=hidden)
+        source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_materials=mesh.hidden_materials)
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
     for index, shot in enumerate(shots):

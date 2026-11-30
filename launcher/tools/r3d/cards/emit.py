@@ -150,7 +150,7 @@ def bake_shape(src, material, sampled, weights, batches, query, epsilon):
     return shape, report
 
 
-def carded(src, settings, scene):
+def carded(src, settings, scene, rules):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -164,7 +164,7 @@ def carded(src, settings, scene):
         return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
                           views=material_probes[group.material], query=query)
 
-    return decide.carded(src, settings, make)
+    return decide.carded(src, settings, rules, make)
 
 
 def material_views(src, material, settings, scene, *, query=None):
@@ -182,7 +182,7 @@ def material_views(src, material, settings, scene, *, query=None):
 
 
 def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
-    """Held-out silhouette IoU, precision and recall, with other source materials still occluding the cards."""
+    """Held-out silhouette IoU, precision and recall, with source geometry outside the group still occluding the cards."""
     if not faces:
         return None
     textures = list(src.textures)
