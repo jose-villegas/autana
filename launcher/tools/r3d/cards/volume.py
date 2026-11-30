@@ -3,15 +3,19 @@
 import numpy as np
 
 from r3d.cards import CARD_RING_VIEWS
+from r3d.cards.choose import card_from
 from r3d.cards.pages import PAGE_SIDE
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
 from r3d.obj import Texture
 from r3d.objects.instances import place, place_triangles
-from r3d.poses import camera_rays
+from r3d.poses import WORLD_UP, camera_rays
 from r3d.ray_query import RayQuery
 from r3d.texture.uv_transfer import UV_SHIFT
 from r3d.views import probes
+
+
+CROSSED_VERTICAL_CARDS = 3
 
 
 def crossed_planes(points, area):
@@ -22,6 +26,33 @@ def crossed_planes(points, area):
     offset = points - centre
     _, axes = np.linalg.eigh(offset.T @ (offset * area[:, None]))
     return [(centre, sign * axis) for axis in axes.T for sign in (1, -1)]
+
+
+def crossed_cards(points, area, bounds):
+    """Silhouette cards through the opaque centroid, with depth reaching the source vertices."""
+    if not area.sum():
+        return []
+    centre = np.average(points, weights=area, axis=0)
+    up = np.asarray(WORLD_UP)
+    offset = points - centre
+    horizontal = offset - np.outer(offset @ up, up)
+    _, axes = np.linalg.eigh(horizontal.T @ (horizontal * area[:, None]))
+    principal = axes[:, -1]
+    if not np.any(horizontal):
+        principal = np.eye(len(up))[np.argmin(np.abs(up))]
+    tangent = np.cross(up, principal)
+    angles = np.linspace(0., np.pi, CROSSED_VERTICAL_CARDS, endpoint=False)
+    normals = np.outer(np.cos(angles), principal) + np.outer(np.sin(angles), tangent)
+    # Ray origins and mesh vertices are stored as float32 by the tracer.
+    padding = np.spacing(np.float32(np.abs(bounds).max()))
+    cards = []
+    for normal in (*normals, up):
+        card = card_from(centre, normal, points, epsilon=0.)
+        if not (card['hi'] > card['lo']).all():
+            continue
+        depth = (bounds - card['c']) @ normal
+        cards.append(dict(card, depth=(depth.min() - padding, depth.max() + padding), silhouette=True))
+    return cards
 
 
 def ring_views(points, area, copies, training, camera_floor):

@@ -87,7 +87,12 @@ def coverage_passes(covered):
 
 def fit_passes(covered, silhouette, ring_iou=None):
     """Whether the masks cover enough samples and match the training and visible ring silhouettes."""
-    return (coverage_passes(covered) and silhouette is not None and silhouette >= CARD_SILHOUETTE_MIN
+    return coverage_passes(covered) and volume_passes(silhouette, ring_iou)
+
+
+def volume_passes(silhouette, ring_iou):
+    """Whether the training and available ring silhouettes meet their thresholds."""
+    return (silhouette is not None and silhouette >= CARD_SILHOUETTE_MIN
             and (ring_iou is None or ring_iou >= CARD_RING_SILHOUETTE_MIN))
 
 
@@ -127,6 +132,7 @@ def material_report(rows):
     measured = [row for row in rows if row['silhouette'] is not None]
     area = sum(row['opaque_area'] for row in measured)
     totals['silhouette'] = sum(row['silhouette'] * row['opaque_area'] for row in measured) / area if area else None
+    half_depths = [row['epsilon'] for row in rows if row['epsilon'] is not None]
     return dict(totals, see_through=rows[0]['see_through'], forced=rows[0]['forced'],
-                accepted=any(row['accepted'] for row in rows), epsilon=max(row['epsilon'] for row in rows),
+                accepted=any(row['accepted'] for row in rows), epsilon=max(half_depths, default=None),
                 groups=rows)

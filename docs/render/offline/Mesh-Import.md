@@ -235,13 +235,12 @@ group becomes a double-sided shape with vertex colours,
 
 1. Local candidates are joined by planes through the opaque samples' area
    centroid, normal to their principal axes.
-2. Resume selecting planes while either threshold fails. Raise the
-   selection target by the shortfall in baked-mask coverage.
-3. If selection runs out before both thresholds pass, double the slab half-depth and
-   search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
-4. Keep the first passing half-depth, or the earliest fit with the most
-   coverage when none passes. The `epsilon` column shows the largest
-   half-depth kept across the material's groups.
+2. Resume selecting planes while any gate fails. Raise the selection
+   target by the shortfall in baked-mask coverage.
+3. If selection runs out before the gates pass, double the slab half-depth
+   and search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
+4. Keep the first passing fit. If the fit with the most coverage fails a
+   silhouette gate, test a crossed set against the same gates.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -266,6 +265,14 @@ to the group's lower edge if needed and uses the median training
 distance to the nearest copy as its radius. Its visible-view IoU must
 reach `CARD_RING_SILHOUETTE_MIN`.
 
+Crossed cards share the opaque samples' area centroid. Their vertical planes
+are spaced evenly around world up, starting with the horizontal principal
+axis as a normal. A horizontal card completes the set.
+
+Each crossed mask projects the group's full depth onto the plane. An opaque
+sample counts toward coverage when its projection lands on a kept texel.
+The seen-area weights and coverage threshold apply to both card kinds.
+
 | Key | Meaning | Default |
 |---|---|---|
 | `never` | Material names kept as geometry. | `[]` |
@@ -276,7 +283,7 @@ reach `CARD_RING_SILHOUETTE_MIN`.
 | Sampling | Rule |
 |---|---|
 | Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
-| Slab hits | Only hits within the fit's final slab half-depth (`epsilon`) on either side of the plane set texels. |
+| Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
 | Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |
@@ -292,10 +299,10 @@ chart. No `textures.toml` entry is needed.
 | Fit | Accepted groups leave camera references and the fit. They remain in the light bake as occluders and bounce sources. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
-The report totals stored triangles, carded copies and drawn card triangles
-per material. Its silhouette column weights training IoU by each group's
-opaque area. Generate it with `cards_report.py SCENE --object NAME --docs`.
-`render_doc_images.sh` turns the CSV into a table.
+The report gives each group's accepted kind, baked card count, training,
+ring and held-out IoU, and stored and drawn triangle costs. Generate the CSV
+with `cards_report.py SCENE --object NAME --docs`.
+`render_doc_images.sh` turns it into a table.
 
 <!-- generated: sponza-atrium-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
 <!-- /generated: sponza-atrium-fitted-full-cards -->

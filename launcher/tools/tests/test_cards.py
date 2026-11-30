@@ -36,6 +36,8 @@ MIN_REFERENCE_LIGHT = 0.9
 DOME_VERTICAL_NORMAL = 0.9
 # Minimum overlap in the eye-level validation view of the dome.
 DOME_SIDE_IOU = 0.25
+# Ring threshold that separates the dome fits from its crossed silhouettes.
+DOME_RING_IOU_MIN = 0.55
 # Dome radius in source units.
 DOME_RADIUS = 16.
 # Leaf width as a multiple of the half-equator spacing.
@@ -219,6 +221,49 @@ class CardTests(unittest.TestCase):
                 self.assertGreaterEqual(report['silhouette'], CARD_SILHOUETTE_MIN)
                 self.assertLess(report['ring_iou'], perfect_iou)
                 self.assertFalse(accepted, report)
+
+    def test_crossed_cards_follow_horizontal_spread_and_span_depth(self):
+        from r3d.cards.volume import crossed_cards
+
+        points = np.array([[6., 1., 0.], [-6., 1., 0.], [0., 8., 2.], [0., 0., -2.]])
+        area = np.array([2., 2., 1., 1.])
+        centre = np.average(points, axis=0, weights=area)
+        cards = crossed_cards(points, area, points)
+        normals = np.array([card['n'] for card in cards])
+        vertical = normals[:-1]
+        np.testing.assert_allclose(vertical[:, 1], 0.)
+        np.testing.assert_allclose(np.abs(vertical[0]), [1., 0., 0.])
+        np.testing.assert_allclose(np.abs(vertical @ vertical.T)[np.triu_indices(len(vertical), 1)],
+                                   np.cos(np.pi / len(vertical)))
+        np.testing.assert_allclose(normals[-1], [0., 1., 0.])
+        for card in cards:
+            self.assertAlmostEqual((centre - card['c']) @ card['n'], 0.)
+            offset = points - card['c']
+            depth = offset @ card['n']
+            self.assertLessEqual(card['depth'][0], depth.min())
+            self.assertGreaterEqual(card['depth'][1], depth.max())
+            np.testing.assert_allclose(card['lo'], [min(offset @ card['a']), min(offset @ card['b'])])
+            np.testing.assert_allclose(card['hi'], [max(offset @ card['a']), max(offset @ card['b'])])
+
+    @needs_llvm
+    def test_dome_uses_crossed_cards_when_fit_fails_the_ring(self):
+        from r3d.cards import decide, emit
+
+        settings, src, views, query = self.dome_fixture()
+        views = views._replace(training=views.training[:1], record=views.record | {'camera_floor': 0.})
+        for seed in SEEDS:
+            with self.subTest(seed=seed), patch.object(decide, 'CARD_RING_SILHOUETTE_MIN', DOME_RING_IOU_MIN):
+                settings.seed = seed
+                accepted, reports = decide.carded(src, settings, {}, lambda group: emit.make_shape(
+                    src, group, settings.cards, seed, settings.alpha_keep, views=views, query=query))
+                report = reports['leaf']
+                self.assertTrue(accepted, report)
+                self.assertEqual(report['kind'], 'crossed')
+                self.assertGreaterEqual(report['ring_iou'], DOME_RING_IOU_MIN)
+                normals = accepted[0][1]['normals'][::len(emit.QUAD_CORNERS)]
+                horizontal = np.linalg.norm(normals[:, [0, 2]], axis=1)
+                self.assertEqual(np.count_nonzero(horizontal >= DOME_VERTICAL_NORMAL), 3)
+                self.assertEqual(np.count_nonzero(horizontal < NORMAL_TOLERANCE), 1)
 
     @needs_llvm
     def test_small_cutout_bed_is_accepted(self):

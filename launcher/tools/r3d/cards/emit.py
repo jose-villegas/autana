@@ -12,7 +12,7 @@ from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
                        PROBE_WEIGHT_FLOOR)
 from r3d.cards.pages import pack_pages
-from r3d.cards.volume import crossed_planes, ring_views, score_views, silhouette_iou
+from r3d.cards.volume import crossed_cards, crossed_planes, ring_views, score_views, silhouette_iou
 from r3d.texture.texture_asset import mask_texture, pack_ltex
 from r3d.texture.uv_transfer import UV_SHIFT
 from r3d.light import AlphaTest, albedo_from_uv
@@ -68,6 +68,18 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
         if best is None or report['covered'] > best[1]['covered']:
             best = shape, report
     shape, report = best
+    kind = 'fit' if decide.fit_passes(report['covered'], report['silhouette'], report['ring_iou']) else None
+    if not decide.volume_passes(report['silhouette'], report['ring_iou']):
+        cards = crossed_cards(sampled[0], sampled[2], sub.p[sub.tri_v].reshape(-1, 3))
+        if cards:
+            crossed_shape, crossed_report = bake_shape(src, group.material, sampled, weights,
+                                                       (batch for batch in (cards,)), card_query, None,
+                                                       measure_silhouettes=measure_silhouettes)
+            log(f"cards: crossed coverage={crossed_report['covered']:.3f}, "
+                f"training={crossed_report['silhouette']} ring={crossed_report['ring_iou']}, "
+                f"cards={crossed_report['cards']}")
+            if decide.fit_passes(crossed_report['covered'], crossed_report['silhouette'], crossed_report['ring_iou']):
+                shape, report, kind = crossed_shape, crossed_report, 'crossed'
     if shape is not None:
         shape['per_object'] = group.per_object
         shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
@@ -76,8 +88,11 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
     held_out = report.get('held_out') or {}
     label = src.object_names[int(first.object_name)] if group.per_object else src.names[group.material]
     log(f"cards: {src.names[group.material]} ({label}, {len(group.copies)} copies): "
-        f"silhouette training={report['silhouette']} ring={report['ring_iou']} held-out={held_out.get('iou')}, "
-        f"cards={report['cards']}, max horizontal normal={report.get('max_horizontal_normal')}")
+        f"kind={kind or 'rejected'}, training={report['silhouette']} ring={report['ring_iou']} "
+        f"held-out={held_out.get('iou')}, cards={report['cards']}, "
+        f"max horizontal normal={report.get('max_horizontal_normal')}")
+    report.update(kind=kind, group=label,
+                  source_objects=tuple(int(copy.object_name) for copy in group.copies) if group.per_object else ())
     report['probes'] = views.record
     return shape, report
 
@@ -109,11 +124,11 @@ def bake_shape(src, material, sampled, weights, batches, query, epsilon, *, meas
                 continue
             card, mask, albedo, coverage = baked
             relative = points - card['c']
-            depth = relative @ card['n']
             projected = np.column_stack([relative @ card['a'], relative @ card['b']])
-            inside = ((depth >= card['depth'][0]) &
-                      (depth <= card['depth'][1]) &
-                      (projected >= card['lo']).all(axis=1) & (projected <= card['hi']).all(axis=1))
+            inside = (projected >= card['lo']).all(axis=1) & (projected <= card['hi']).all(axis=1)
+            if not card.get('silhouette'):
+                depth = relative @ card['n']
+                inside &= (depth >= card['depth'][0]) & (depth <= card['depth'][1])
             mask_size = np.array(mask.shape[::-1])
             texels = ((projected[inside] - card['lo']) / (card['hi'] - card['lo']) * mask_size).astype(int)
             texels = np.minimum(texels, mask_size - 1)
@@ -154,7 +169,7 @@ def bake_shape(src, material, sampled, weights, batches, query, epsilon, *, meas
                   seen_area=float(weighted_area.sum()), opaque_area=float(area.sum()),
                   pages=len(textures), texture_bytes=sum(len(pack_ltex(texture)) for texture in textures),
                   texel_size=texel_size)
-    log(f"cards: epsilon={epsilon:g}, covered={report['covered']:.3f}, "
+    log(f"cards: epsilon={epsilon}, covered={report['covered']:.3f}, "
         f"{len(long_sides)} selected, {split_count} after splitting, {count} baked, "
         f"{report['triangles']} triangles, {splits} splits, "
         f"{len(textures)} MASK1 pages, {report['texture_bytes']} texture bytes")

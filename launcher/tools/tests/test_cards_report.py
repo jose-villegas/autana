@@ -56,6 +56,10 @@ class CardsReportTests(unittest.TestCase):
         self.assertAlmostEqual(report['covered_area'], (6 * .25 + 2) / 8)
         self.assertAlmostEqual(report['silhouette'], (6 * CARD_SILHOUETTE_MIN + 2) / 8)
         self.assertEqual(report['epsilon'], 2 * CARD_EPSILON)
+        fit, crossed = report['groups']
+        crossed = dict(crossed, epsilon=None, kind='crossed')
+        self.assertEqual(decide.material_report([fit, crossed])['epsilon'], CARD_EPSILON)
+        self.assertIsNone(decide.material_report([crossed, crossed])['epsilon'])
         self.assertEqual((report['pages'], report['texture_bytes']), (4, 64))
         self.assertEqual((report['triangles'], report['drawn'], report['copies']), (3 * faces, 4 * faces, 4))
 
@@ -80,9 +84,12 @@ class CardsReportTests(unittest.TestCase):
                     assert reader.fieldnames == ['material', 'see_through', 'covered', 'covered_area', 'silhouette', 'epsilon',
                                                  'copies', 'drawn', 'accepted',
                                                  'replaced', 'cards',
-                                                 'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total']
+                                                 'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total',
+                                                 'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count']
                     leaf, total = list(reader)
-                assert leaf['material'] == 'leaf'
+                assert leaf['material'] == leaf['group'] == 'leaf'
+                assert leaf['kind'] == 'fit'
+                assert int(leaf['card_count']) > 0
                 assert float(leaf['epsilon']) == CARD_EPSILON
                 assert float(leaf['silhouette']) >= CARD_SILHOUETTE_MIN
                 assert leaf['accepted'] == str(True)
@@ -107,10 +114,12 @@ class CardsReportTests(unittest.TestCase):
             assert cards_report.main([str(data), '--table', str(output)]) == 0
             text = output.read_text()
             leaf, total = rows
-            assert '| Material | See-through | Covered (seen) | Covered (all area) | Silhouette | Epsilon | Copies | Drawn | Carded | Triangles without cards | Card triangles | Pages | Texture bytes |' in text
-            assert (f"| leaf\\|branch | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | "
-                    f"{leaf['silhouette']:.1%} | {leaf['epsilon']:g} | {leaf['copies']} | {leaf['drawn']} | yes | "
-                    f"{leaf['replaced']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
+            assert '| Material | Group | Kind |' in text
+            assert '| Training IoU | Ring IoU | Held-out IoU |' in text
+            assert (f"| leaf\\|branch | leaf | fit | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | "
+                    f"{leaf['silhouette']:.1%} |  | {leaf['held_out_iou']:.1%} | {leaf['epsilon']:g} | "
+                    f"{leaf['copies']} | {leaf['drawn']} | yes | "
+                    f"{leaf['replaced']} | {leaf['card_count']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
                     f"rest budget {total['budget']}, emitted by the unlit import {total['scene_total']}") in text
 
@@ -129,7 +138,7 @@ class CardsReportTests(unittest.TestCase):
             cards_report.write(data, [row, {}])
             lines = cards_report.table(data).splitlines()
             self.assertIn('| Epsilon | Copies | Drawn |', lines[0])
-            self.assertEqual(lines[2].split('|')[7:9], [' 3 ', ' 6 '])
+            self.assertEqual(lines[2].split('|')[11:13], [' 3 ', ' 6 '])
 
     def test_table_preserves_trailing_zeroes_in_epsilon(self):
         from r3d.cards import CARD_SLAB_DOUBLINGS
@@ -141,7 +150,7 @@ class CardsReportTests(unittest.TestCase):
                     for step in range(1, CARD_SLAB_DOUBLINGS)]
             cards_report.write(data, [*rows, {}])
             for row, line in zip(rows, cards_report.table(data).splitlines()[2:2 + len(rows)], strict=True):
-                self.assertEqual(line.split('|')[6].strip(), str(int(row['epsilon'])))
+                self.assertEqual(line.split('|')[10].strip(), str(int(row['epsilon'])))
 
     @needs_llvm
     def test_cards_report_rejected_candidate(self):

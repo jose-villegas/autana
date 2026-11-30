@@ -12,34 +12,36 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from r3d.import_settings import load_scene  # noqa: E402
-from r3d.light import drop_masked  # noqa: E402
 from r3d.mesh_import import bake_geometry, load_source  # noqa: E402
+from r3d.mesh_source import alpha_kept_source  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[4]
 FIELDS = ('material', 'see_through', 'covered', 'covered_area', 'silhouette', 'epsilon', 'copies', 'drawn',
-          'accepted', 'replaced', 'cards', 'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total')
+          'accepted', 'replaced', 'cards', 'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total',
+          'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count')
 
 
 def rows_for(job, scene):
     job = copy(job)
     job.bake = None
     src = load_source(job.settings)
-    materials = src.tri_m
-    if job.settings.alpha_keep is not None:
-        _, _, materials, _ = drop_masked(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m,
-                                          src.textures, job.settings.alpha_keep)
+    kept, _ = alpha_kept_source(src, job.settings.alpha_keep)
     geometry = bake_geometry(job, scene, carve=True)
     rows = []
-    for name, report in geometry.mesh_report.get('cards', {}).items():
-        rows.append(dict(material=name, see_through='always' if report['forced'] else report['see_through'],
-                         covered=report['covered'], covered_area=report['covered_area'], epsilon=report['epsilon'],
-                         silhouette=report['silhouette'],
-                         copies=report['copies'], drawn=report['drawn'], accepted=report['accepted'],
-                         replaced=int(np.count_nonzero(materials == src.names.index(name))),
-                         cards=report['triangles'] if report['accepted'] else 0,
-                         pages=report['pages'] if report['accepted'] else 0,
-                         texture_bytes=report['texture_bytes'] if report['accepted'] else 0))
+    for name, material in geometry.mesh_report.get('cards', {}).items():
+        matching = kept.tri_m == src.names.index(name)
+        for report in material.get('groups', [material]):
+            owners = report.get('source_objects')
+            group_faces = matching & np.isin(kept.tri_o, owners) if owners else matching
+            rows.append(dict(material=name, group=report.get('group', name), kind=report.get('kind'),
+                             see_through='always' if report['forced'] else report['see_through'],
+                             **{key: report.get(key) for key in ('covered', 'covered_area', 'epsilon', 'silhouette',
+                                                                'ring_iou', 'copies', 'drawn', 'accepted', 'pages',
+                                                                'texture_bytes')},
+                             held_out_iou=(report.get('held_out') or {}).get('iou'),
+                             replaced=int(np.count_nonzero(group_faces)), card_count=report['cards'],
+                             cards=report['triangles']))
     requested = job.renderer.variant.triangles
     ceiling = getattr(job.renderer.variant, 'ceiling', None)
     rows.append(dict(triangles=requested, ceiling='' if ceiling is None else ceiling,
@@ -62,15 +64,20 @@ def table(data):
         if tuple(reader.fieldnames or ()) != FIELDS:
             raise ValueError(f'{data}: expected fields {FIELDS}')
         rows = list(reader)
-    lines = ['| Material | See-through | Covered (seen) | Covered (all area) | Silhouette | Epsilon | Copies | Drawn | Carded | Triangles without cards | Card triangles | Pages | Texture bytes |',
-             '|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|']
+    lines = ['| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Triangles without cards | Baked cards | Stored card triangles | Pages | Texture bytes |',
+             '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|']
     for row in rows[:-1]:
-        name = row['material'].replace('|', '\\|').replace('\n', ' ')
+        material, group = (row[key].replace('|', '\\|').replace('\n', ' ') for key in ('material', 'group'))
         share = row['see_through']
         see_through = share if share == 'always' else f'{float(share):.1%}'
-        silhouette = f"{float(row['silhouette']):.1%}" if row['silhouette'] else ''
-        lines.append(f"| {name} | {see_through} | {float(row['covered']):.1%} | {float(row['covered_area']):.1%} | {silhouette} | {float(row['epsilon']):g} | "
-                     f"{row['copies']} | {row['drawn']} | {'yes' if row['accepted'] == str(True) else 'no'} | {row['replaced']} | {row['cards']} | {row['pages']} | {row['texture_bytes']} |")
+        training, ring, held_out = (f"{float(row[key]):.1%}" if row[key] else ''
+                                    for key in ('silhouette', 'ring_iou', 'held_out_iou'))
+        epsilon = f"{float(row['epsilon']):g}" if row['epsilon'] else ''
+        accepted = 'yes' if row['accepted'] == str(True) else 'no'
+        lines.append(f"| {material} | {group} | {row['kind']} | {see_through} | {float(row['covered']):.1%} | "
+                     f"{float(row['covered_area']):.1%} | {training} | {ring} | {held_out} | {epsilon} | "
+                     f"{row['copies']} | {row['drawn']} | {accepted} | {row['replaced']} | {row['card_count']} | "
+                     f"{row['cards']} | {row['pages']} | {row['texture_bytes']} |")
     scene = rows[-1]
     lines += ['', f"requested {scene['triangles']}, ceiling {scene['ceiling'] or 'none'}, "
                   f"rest budget {scene['budget']}, emitted by the unlit import {scene['scene_total']}", '']
