@@ -86,7 +86,6 @@ typedef struct {
     bool placed;                         /* false while the transform is the identity: drawn as it is */
     bool changed;                        /* its mesh or model changed since it was last drawn (render/partial) */
     uint32_t lod_words;                  /* capacity in the scene's shared allocation */
-    uint32_t lod_group_words;            /* capacity for groups on mesh swaps */
     const uint16_t* opened_curve_errors; /* survives replacing the mesh descriptor */
     uint32_t* lod_coarse; /* into the scene's lod_bits, or NULL without levels; a batch's are its copies' */
     r3d_batch_t* batch;   /* its copies, or NULL: it draws its mesh once */

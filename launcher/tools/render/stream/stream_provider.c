@@ -631,9 +631,8 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
 }
 
 static bool
-mesh_lod(stream_mesh_t* m, bool changed) {
-    const size_t words =
-        m->mesh.curve_errors != NULL ? r3d_lod_instance_words(&m->mesh) : R3D_LOD_STATE_WORDS(m->mesh.lod_group_count);
+mesh_lod(stream_mesh_t* m, frame_record_kind_t kind, bool changed) {
+    const size_t words = frame_record_lod_words(kind, &m->mesh);
     const size_t total = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
     if (total != m->lod_words) {
         free(m->lod);
@@ -670,7 +669,7 @@ resolve_mesh(stream_mesh_t* m) {
         r3d_mesh_textures_t* block = m->textures;
         block->texturing = (r3d_mesh_texturing_t){0};
     }
-    if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, changed)) {
+    if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, row.kind, changed)) {
         return false;
     }
     m->identity = row.positions;
@@ -928,19 +927,8 @@ restore_lod(int count) {
         memcpy(&words, body + at, sizeof words);
         at += sizeof words;
         stream_mesh_t* mesh = &stream.meshes[i];
-        if (words > (stream.lod_bytes - at) / sizeof(uint32_t)) {
+        if (words != mesh->lod_words || words > (stream.lod_bytes - at) / sizeof(uint32_t)) {
             return refuse("LODSTATE mesh size differs");
-        }
-        if (words != mesh->lod_words) {
-            const size_t groups = R3D_LOD_STATE_WORDS(mesh->mesh.lod_group_count);
-            const size_t copies = mesh->batch.copy_count > 0 ? mesh->batch.copy_count : 1;
-            if (mesh->mesh.curve_errors == NULL || words != groups * copies) {
-                return refuse("LODSTATE mesh size differs");
-            }
-            free((void*)mesh->mesh.curve_errors);
-            mesh->mesh.curve_errors = NULL;
-            mesh->lod_words = words;
-            mesh->batch.lod_words = (uint16_t)groups;
         }
         if (words > 0) {
             memcpy(mesh->lod, body + at, (size_t)words * sizeof(uint32_t));

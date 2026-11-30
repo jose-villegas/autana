@@ -522,7 +522,7 @@ record_frame_head(const frame_record_context_t* context, const raster_t* raster,
         record(FRAME_RECORD_CHECK, &rec->check, sizeof rec->check);
     }
     const render_settings_t* settings = context->settings;
-    if (keyframe || memcmp(settings, &rec->settings, sizeof *settings) != 0) {
+    if (keyframe || !render_settings_equal(settings, &rec->settings)) {
         record(FRAME_RECORD_SETTINGS, settings, sizeof *settings);
         rec->settings = *settings;
     }
@@ -556,9 +556,9 @@ settle(bool taken, bool keyframe_due, bool keyframe) {
 static size_t
 snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_t* batch) {
     const r3d_lit_mesh_t* mesh = instance->mesh;
-    asset_location_t entry;
-    const bool packed_curves = batch == NULL && mesh->curve_errors != NULL && asset_store_locate(mesh->curves, &entry);
-    const size_t each = packed_curves ? r3d_lod_instance_words(mesh) : R3D_LOD_STATE_WORDS(mesh->lod_group_count);
+    const bool skinned = batch == NULL && skin_of(mesh) != NULL;
+    const bool built = batch == NULL && !skinned && built_of(mesh) != NULL;
+    const size_t each = frame_record_lod_words(mesh_kind(batch != NULL, skinned, built), mesh);
     const size_t copies = batch != NULL ? batch->copy_count : 1;
     const uint32_t words = (uint32_t)(each * copies);
     if (out != NULL) {

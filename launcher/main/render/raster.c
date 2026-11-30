@@ -187,6 +187,7 @@ typedef struct {
     r3d_span_target_t targets[2];
     r3d_span_small_fill_t small_fill;
     bool skip_hidden; /* the view's */
+    bool draw_curves;
     r3d_curve_draw_list_t curves;
     raster_curve_storage_t temporary_curves;
     render_texture_settings_t texture;
@@ -819,7 +820,7 @@ cull_slice(void* ctx, int from, int to) {
         const r3d_batch_draw_t* copy = raster_census_copy(raster, i);
         const r3d_instance_t* instance = copy == NULL ? &raster->instances[i] : &copy->instance;
         const bool has_curves = copy == NULL && instance->mesh->curve_count != 0;
-        const bool curves = job->view->curves && has_curves;
+        const bool curves = job->settings.curves && has_curves;
         const bool skip = world_cull_skips(&job->world, instance);
         if (has_curves) {
             visible->index = 0;
@@ -899,6 +900,7 @@ cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view)
     picture_lens_t* picture = &work->picture;
     picture_lens_init(picture, raster, view, false);
     world_cull_init(&job->world, picture, view, job->settings.cull);
+    job->shared_visible = NULL;
     raster_census_head(raster)->copy_count = 0;
     if (raster->batch_count != 0) { /* placing the copies walks every instance */
         expand_batches(raster, &job->world, &work->buffers);
@@ -946,8 +948,7 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
     FRAME_LAP("r3d.cull.split");
     raster_census_head(raster)->curve_levels = raster->picks_levels && !raster->finest_levels;
     cull_begin(work, raster, view);
-    work->cull.shared_curves = view->curves ? shared_curve_instance(raster) : -1;
-    work->cull.shared_visible = NULL;
+    work->cull.shared_curves = work->cull.settings.curves ? shared_curve_instance(raster) : -1;
     int16_t* share = raster->split != NULL ? &raster->split->cull_offset : NULL;
     (void)job_run_range_in(share, cull_slice, &work->cull, work->cull.drawn_count, work->cull.ranges);
     FRAME_LAP_SINCE("r3d.cull.wait");
@@ -1033,7 +1034,9 @@ curve_setup_slice(void* ctx) {
 
 void
 raster_curve_storage_free(raster_curve_storage_t* storage) {
-    memory_free(storage->segments);
+    if (storage->take == NULL) {
+        memory_free(storage->segments);
+    }
     for (size_t half = 0; half < sizeof(storage->clipped) / sizeof(storage->clipped[0]); half++) {
         r3d_curve_clip_page_t* page = storage->clipped[half];
         while (page != NULL) {
@@ -1051,9 +1054,12 @@ grow_curve_storage(raster_curve_storage_t* storage, int needed) {
         return;
     }
     const int capacity = mathi_min(R3D_CURVE_SEGMENT_CAP, mathi_max(needed, 2 * storage->capacity));
-    void* grown = memory_alloc((size_t)capacity * (sizeof(r3d_curve_segment_t) + sizeof(uint16_t)), MEMORY_APP);
+    const size_t bytes = (size_t)capacity * (sizeof(r3d_curve_segment_t) + sizeof(uint16_t));
+    void* grown = storage->take != NULL ? storage->take(bytes, _Alignof(max_align_t)) : memory_alloc(bytes, MEMORY_APP);
     if (grown != NULL) {
-        memory_free(storage->segments);
+        if (storage->take == NULL) {
+            memory_free(storage->segments);
+        }
         storage->segments = grown;
         storage->capacity = capacity;
     }
@@ -1063,7 +1069,7 @@ static __attribute__((noinline)) void
 prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats) {
     work->curves.count = 0;
     const size_t visible = raster_census_head(raster)->curve_segments;
-    if (!view->curves || visible == 0) {
+    if (!work->draw_curves || visible == 0) {
         return;
     }
     raster_curve_storage_t* storage = raster->curve_storage;
@@ -1351,6 +1357,7 @@ draw_settings(const raster_t* raster, const render_view_t* view, draw_work_t* wo
     const render_settings_t settings = raster_settings(raster);
     r3d_span_small_fill_resolve(&work->small_fill, settings.small_fill);
     work->skip_hidden = view->skip_hidden;
+    work->draw_curves = settings.curves;
     work->texture = settings.texture;
 }
 
@@ -1394,7 +1401,7 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
         draw_batch(raster, index, first >= raster_census_count(raster), work);
         index++;
     } while (first < raster_census_count(raster));
-    if (view->curves && raster->curve_storage == NULL && raster_census_head(raster)->curve_segments != 0) {
+    if (work->draw_curves && raster->curve_storage == NULL && raster_census_head(raster)->curve_segments != 0) {
         raster_curve_storage_free(&work->temporary_curves);
     }
     draw_post(raster, view, work);

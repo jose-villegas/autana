@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/tune.h"
 #include "gfx/gfx.h"
 #include "math/text/math_text.h"
 #include "render/context/render_context.h"
@@ -21,7 +22,8 @@ static const char* textured_name; /* the renderer drawn with its textures, or NU
 static bool generating;
 static recti_t size_rect;
 static camera_present_t present;
-static bool curves;
+static int32_t curves, curves_before;
+static bool curves_overridden;
 static int view = RENDER_DEBUG_VIEW_SHADED;
 static const char* counts_path;
 static FILE* counts;
@@ -39,7 +41,7 @@ reset_options(void) {
     textured_name = NULL;
     size_rect = recti_empty();
     present = CAMERA_PRESENT_NEAREST;
-    curves = false;
+    curves = TUNE_UNSET;
     view = RENDER_DEBUG_VIEW_SHADED;
     counts_path = NULL;
 }
@@ -211,7 +213,9 @@ setup(int quarter) {
             return false;
         }
         const render_debug_view_t* debug = render_context_debug_view(view);
-        curves |= debug->needs_curves;
+        if (debug->needs_curves) {
+            curves = true;
+        }
         const char* missing = NULL;
         if (debug->needs_probes && scene_probes(scene) == NULL) {
             missing = "probe grid";
@@ -226,7 +230,6 @@ setup(int quarter) {
     }
     for (entity_t e = entity_next(scene, ENTITY_NONE); !handle_is_none(e); e = entity_next(scene, e)) {
         (void)camera_set_present(e, present);
-        (void)camera_set_curves(e, curves);
     }
     shown = scene;
     camera = camera_active(); /* the one chosen_camera() found above */
@@ -242,6 +245,12 @@ setup(int quarter) {
         const resolution_config_t one = resolution_config(&size, 1, 1, INT32_MAX);
         render_context_set_dynamic_resolution(context, &one, NULL, 0);
     }
+    /* The host applies its --set render fields after this setup. */
+    const tune_entry_t* entry = tune_find(tune_shared(), TUNE_NAME(render, curves));
+    if (curves != TUNE_UNSET && entry != NULL) {
+        curves_before = *entry->value;
+        curves_overridden = tune_set(tune_shared(), entry->name, curves);
+    }
     return true;
 }
 
@@ -256,6 +265,10 @@ draw(const provider_frame_t* frame) {
 /* The rows a run that stopped early left open closed; render_host_close unloads the scene. */
 static void
 teardown(void) {
+    if (curves_overridden) {
+        (void)tune_set(tune_shared(), TUNE_NAME(render, curves), curves_before);
+        curves_overridden = false;
+    }
     if (counts != NULL) {
         fclose(counts);
         counts = NULL;

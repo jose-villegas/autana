@@ -187,12 +187,15 @@ scene_raster(scene_t* s, int count, bool upscaled) {
     TEST_ASSERT_NOT_NULL(s->raster.scratch);
 }
 
-/* A frame through a view that has its curves on, or off. */
 static void
 draw_with_curves(scene_t* s, bool curves) {
     s->view = render_view_fixture(&CAMERA, &s->raster, 0);
-    s->view.curves = curves;
+    const render_settings_t* original = s->raster.settings;
+    render_settings_t settings = raster_settings(&s->raster);
+    settings.curves = curves;
+    s->raster.settings = &settings;
     (void)raster_draw(&s->raster, &s->view);
+    s->raster.settings = original;
 }
 
 static void
@@ -570,7 +573,7 @@ test_with_the_depth_fit_off_a_nearer_curve_leaves_the_unfitted_scale(void) {
 }
 
 static void
-test_with_the_view_s_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit(void) {
+test_with_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit(void) {
     scene_t* s = scene_open();
     const float alone = wall_alone_depth_near(s);
     TEST_ASSERT_TRUE(depth_fit_with_near_line_at(s, 0, NEAR_LINE_Z) < alone);
@@ -897,7 +900,9 @@ test_segment_cap_keeps_cursor_order_inside_a_curve(void) {
     TEST_ASSERT_NOT_NULL(scratch);
     memset(scratch + bytes, CANARY, GUARD);
     s->view = render_view_fixture(&CAMERA, &s->raster, 0);
-    s->view.curves = true;
+    render_settings_t settings = raster_settings(&s->raster);
+    settings.curves = true;
+    s->raster.settings = &settings;
     r3d_path_forget();
     const raster_stats_t stats = raster_draw(&s->raster, &s->view);
     for (int i = 0; i < GUARD; i++) {
@@ -937,7 +942,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_a_curve_box_outside_the_view_leaves_the_depth_fit_to_the_clusters);
     RUN_TEST(test_a_curve_box_across_a_side_plane_lowers_the_fit_only_as_far_as_its_visible_part);
     RUN_TEST(test_with_the_depth_fit_off_a_nearer_curve_leaves_the_unfitted_scale);
-    RUN_TEST(test_with_the_view_s_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit);
+    RUN_TEST(test_with_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit);
 #if R3D_PATHS
     RUN_TEST(test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve);
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);

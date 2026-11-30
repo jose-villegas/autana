@@ -99,7 +99,7 @@ capture_pixels(FILE* output, const raster_t* raster) {
 
 raster_stats_t
 __wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
-    if (!view->curves || captured) {
+    if (!raster_settings(raster).curves || captured) {
         return __real_raster_draw(raster, view);
     }
     captured = true;
@@ -139,11 +139,13 @@ __wrap_raster_draw(const raster_t* raster, const render_view_t* view) {
         } else {
             capture_ok =
                 fprintf(output, "%d %d\n", raster->width, raster->height) > 0 && capture_pixels(output, raster);
-            render_view_t background = *view;
+            render_settings_t background = raster_settings(raster);
             background.curves = false;
-            (void)__real_raster_draw(&replay, &background);
+            replay.settings = &background;
+            (void)__real_raster_draw(&replay, view);
             capture_ok = capture_pixels(output, raster) && capture_ok;
             capture_ok = fclose(output) == 0 && capture_ok;
+            replay.settings = raster->settings;
             stats = __real_raster_draw(&replay, view);
         }
     }

@@ -97,9 +97,9 @@ bool
 render_lab_apply_camera_settings(entity_t camera) {
     render_settings_t settings = *render_context_settings(render_context_main());
     settings.small_fill = render_lab_small_fill();
+    settings.curves = render_lab_curves_on();
     render_context_set_settings(render_context_main(), &settings);
-    return camera_set_present(camera, lab_view_present(&render_lab_view_tunables))
-           && camera_set_curves(camera, render_lab_curves_on());
+    return camera_set_present(camera, lab_view_present(&render_lab_view_tunables));
 }
 
 resolution_step_t

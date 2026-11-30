@@ -184,6 +184,7 @@ static r3d_span_ribbon_vertex_t*
 take_clip_corners(r3d_curve_clip_t* clip, size_t count) {
     if (clip->page == NULL || clip->used + count > R3D_CURVE_CLIP_PAGE_CORNERS) {
         if (*clip->next == NULL) {
+            /* The scene scratch allocator may run only on the caller core. */
             r3d_curve_clip_page_t* page = memory_alloc(sizeof(*page), MEMORY_PSRAM);
             if (page == NULL) {
                 return NULL;

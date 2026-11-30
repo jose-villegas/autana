@@ -4317,18 +4317,6 @@ test_camera_skip_hidden_setter_changes_no_pixel(void) {
     TEST_ASSERT_EQUAL_MEMORY(fx.held, raster_color(&context->raster), SIZE * SIZE * sizeof(*fx.held));
 }
 
-/* Off by default; only a camera takes it, and its views carry it to the raster. */
-static void
-test_camera_curves_setter(void) {
-    const entity_t camera = camera_flag_off_by_default(camera_set_curves, offsetof(lens_t, curves));
-    const lens_t* lens = camera_lens(camera);
-    const transformf_t pose = transformf_identity();
-    TEST_ASSERT_TRUE(camera_set_curves(camera, true));
-    TEST_ASSERT_TRUE(lens_view(lens, &pose, (viewport_t){SIZE, SIZE, 0}).curves);
-    TEST_ASSERT_TRUE(camera_set_curves(camera, false));
-    TEST_ASSERT_FALSE(lens_view(lens, &pose, (viewport_t){SIZE, SIZE, 0}).curves);
-}
-
 static void
 test_non_half_compose_upscales_to_the_full_destination(void) {
     expanded_fixture();
@@ -9442,7 +9430,6 @@ run_scene_suite(void) {
     RUN_TEST(test_camera_present_default_setter_and_dynamic_size);
     RUN_TEST(test_camera_skip_hidden_setter_changes_no_pixel);
     RUN_TEST(test_render_settings_small_fill_changes_scene_pixels);
-    RUN_TEST(test_camera_curves_setter);
     RUN_TEST(test_non_half_compose_upscales_to_the_full_destination);
     RUN_TEST(test_failed_half_allocation_keeps_full_upscale_unexpanded);
     RUN_TEST(test_expanded_frame_without_ui_does_not_replay_the_previous_hud);

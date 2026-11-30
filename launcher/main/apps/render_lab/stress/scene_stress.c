@@ -401,7 +401,6 @@ apply_settings(void) {
     render_lab_apply_raster_settings();
     if (!handle_is_none(loaded)) {
         (void)render_lab_apply_camera_settings(viewer);
-        (void)camera_set_curves(viewer, stress_draws_curves(shown) && render_lab_curves_on());
     }
 #if TUNE_ENABLED
     render_context_set_debug_view(render_context_main(), render_lab_debug_view());

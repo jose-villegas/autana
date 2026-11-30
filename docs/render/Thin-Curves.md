@@ -29,7 +29,7 @@ stays in the mesh, and so does the material that
 
 | Stage | Behaviour |
 |---|---|
-| Switch | A view draws curves only with `render_view_t.curves` on (`camera_set_curves()`); off, the default, skips their draw and their depth fit |
+| Switch | The `curves` render setting enables drawing and depth fit for curves. It defaults to off |
 | Cull | Test each curve box once and use its bounds for depth fit. The cores share the largest curve set when it dominates the frame |
 | Setup | Split visible curves between the cores to project knots and prepare ribbons in draw-time scratch. Clipped polygons use overflow corners. The [frame cap](../../launcher/main/render/curve/r3d_curve.h) bounds setup |
 | Draw | After the mesh, each band fills its intersecting ribbons, opaque first. Ribbon row ranges help balance the bands. Interior quads walk rows with two edge steppers and write one span per row |

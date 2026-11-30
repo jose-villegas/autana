@@ -114,11 +114,13 @@ r3d_span_depth_limit(float iz) {
     return (uint16_t)(depth < R3D_DEPTH_NEAREST ? depth : R3D_DEPTH_NEAREST);
 }
 
-/* Added before truncating, so the sum is positive and truncating floors. */
-#define R3D_SNAP_BIAS ((float)R3D_SPAN_RANGE + 0.5F)
+#define R3D_SNAP_HALF_STEP 0.5F
 
-/* A subpixel position plus R3D_SNAP_BIAS, as a float, to the nearest
- * subpixel. `biased` must lie in (0, 2 R3D_SPAN_RANGE). */
+/* Added before truncating, so the sum is positive and truncating floors. */
+#define R3D_SNAP_BIAS      ((float)R3D_SPAN_RANGE + R3D_SNAP_HALF_STEP)
+
+/* A subpixel position plus R3D_SNAP_BIAS to the nearest subpixel.
+ * `biased` must lie in (0, 2 R3D_SPAN_RANGE). */
 static inline int32_t
 r3d_span_unbias(float biased) {
     return (int32_t)biased - R3D_SPAN_RANGE;
@@ -128,9 +130,9 @@ r3d_span_unbias(float biased) {
 static inline int32_t
 r3d_span_snap(float pixels) {
     const float subpixels = pixels * (float)R3D_SUBPIXEL;
-    const int32_t whole = (int32_t)subpixels;
-    const float fraction = subpixels - (float)whole;
-    return whole + (fraction >= 0.5F) - (fraction < -0.5F);
+    const int32_t snapped = r3d_span_unbias(subpixels + R3D_SNAP_BIAS);
+    /* Adding the bias can round a value just below a half-step up to the tie. */
+    return snapped - (subpixels < (float)snapped - R3D_SNAP_HALF_STEP);
 }
 
 /* The first pixel whose centre is at or past subpixel position v. */

@@ -199,6 +199,9 @@ sequenceDiagram
     C0->>J: cull the instances past the cull share
     Note over C0: cull the instances before it
     J-->>C0: job_wait()
+    C0->>J: cull the dominant curve set's boxes, then set up visible ribbons, past each share
+    Note over C0: the same before each share
+    J-->>C0: job_wait() after each, the last before the first batch
     C0->>J: transform the clusters past the instance's transform share
     Note over C0: transform the clusters before it
     J-->>C0: job_wait()

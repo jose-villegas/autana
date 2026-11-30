@@ -33,14 +33,7 @@ same_view(const render_view_t* a, const render_view_t* b) {
     return SAME_BYTES(position) && SAME_BYTES(screen_x) && SAME_BYTES(screen_y) && SAME_BYTES(forward)
            && SAME_BYTES(lens) && a->viewport.width == b->viewport.width && a->viewport.height == b->viewport.height
            && a->viewport.quarter == b->viewport.quarter && a->present == b->present && a->skip_hidden == b->skip_hidden
-           && a->curves == b->curves && SAME_BYTES(shift);
-}
-
-#define SAME_FIELD(field, type, valid) &&a.field == b.field
-
-static bool
-same_settings(render_settings_t a, render_settings_t b) {
-    return true RENDER_SETTINGS_FIELDS(SAME_FIELD);
+           && SAME_BYTES(shift);
 }
 
 bool
@@ -50,9 +43,10 @@ render_partial_same_view(const render_partial_t* p, const render_view_t* view) {
 
 bool
 render_partial_still(const render_partial_t* p, const raster_t* raster, const render_view_t* view) {
-    return raster_settings(raster).partial_redraw && p->kept && p->composed && p->changed_count >= 0
-           && raster->attachment_count == 0 && raster->instance_count == p->instance_count && raster->clear == p->clear
-           && raster->upscale.filter == p->filter && same_settings(raster_settings(raster), p->settings)
+    const render_settings_t settings = raster_settings(raster);
+    return settings.partial_redraw && p->kept && p->composed && p->changed_count >= 0 && raster->attachment_count == 0
+           && raster->instance_count == p->instance_count && raster->clear == p->clear
+           && raster->upscale.filter == p->filter && render_settings_equal(&settings, &p->settings)
            && same_view(view, &p->view);
 }
 

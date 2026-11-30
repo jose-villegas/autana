@@ -313,7 +313,7 @@ curves = true
 
 ![the same Bistro bake without its curves and with them: the cables over the street come back](../../images/render/import-curves.png)
 
-A view draws them only when its camera turns curves on; they are off by default.
+The `curves` render setting enables drawing them. It defaults to off.
 
 Detection measures parts against the start's triangle budget, so every
 variant needs `triangles`. The material that [`thin`](#thin) thins out is

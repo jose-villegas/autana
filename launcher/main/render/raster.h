@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/memory.h"
 #include "gfx/target/gfx_target.h"
 #include "render/batch/r3d_batch.h"
 #include "render/r3d_instance.h"
@@ -35,6 +36,7 @@ typedef struct {
     void* segments;
     int capacity;
     struct r3d_curve_clip_page* clipped[2];
+    memory_take_fn take;
 } raster_curve_storage_t;
 
 /* Releases the reusable storage first allocated when visible curves draw. */
@@ -98,7 +100,8 @@ struct raster {
 /* What a draw uses: the raster's settings. */
 static inline render_settings_t
 raster_settings(const raster_t* raster) {
-    return raster->settings != NULL ? *raster->settings : RENDER_SETTINGS_DEFAULT;
+    static const render_settings_t defaults = RENDER_SETTINGS_DEFAULT;
+    return *(raster->settings != NULL ? raster->settings : &defaults);
 }
 
 /* The viewport a view frames: destination size when upscaled, otherwise drawn size. */
