@@ -281,6 +281,19 @@ class RegionTests(unittest.TestCase):
                 self.assertEqual(bool(kept[-2:].all() if seen else kept[-2:].any()), seen,
                                  f"seed {seed}, {'no ' if seen else ''}shell: the ground's visibility")
 
+    def test_a_face_seen_only_from_a_thin_free_part_of_the_region_is_kept_every_time(self):
+        # A solid block fills 19/20 of the box; only a slab at +x is free, and a card beyond it faces the slab. An
+        # eye inside the block sees nothing, so tries spent there are lost; drawn only from eyes outside geometry,
+        # four tries keep the card every time.
+        corners, faces = oriented_box(np.array(list(np.ndindex(2, 2, 2)), dtype=float) * [20, 22, 22] - [11, 11, 1])
+        box = ([-10.0, -10.0, 0.0], [10.0, 10.0, 20.0])
+        facing_slab = [[30, -5, 5], [30, 5, 5], [30, 5, 15], [30, -5, 15]], [[0, 2, 1], [0, 3, 2]]
+        positions, tris, intersector = scene((corners.tolist(), faces.tolist()), facing_slab)
+        for seed in range(8):
+            kept = visible_from_region(positions, tris, np.zeros(len(tris), dtype=bool), intersector, 4,
+                                       np.random.default_rng(seed), *box)
+            self.assertTrue(kept[-2:].all(), f"seed {seed}: the card seen from the free slab was dropped")
+
     def test_a_round_casts_at_most_twice_as_many_rays_as_triangles(self):
         # Many small cards and one huge one: the huge one's share of the rays is bounded by the mean, not by its
         # area over the smallest or the median card.
@@ -307,8 +320,9 @@ class RegionTests(unittest.TestCase):
 @needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ExactRegionTests(unittest.TestCase):
-    # Output digest from main e9dc4d138f, including the generator state after every call.
-    REGION_DIGEST = "da968db2e185065b4675f746f9cafa852dd2926702c09c9c14154f5f8dfbc082"
+    # Output digest with eyes drawn from the outside-geometry pool (region_eyes), including the generator state after
+    # every call.
+    REGION_DIGEST = "dfc403ad17612df56e1ce30b3c6070cac00c138409a169cb50d91a82d7fc83a3"
 
     def test_region_preserves_mask_and_rng_with_unseen_faces(self):
         from tests.test_r3d_bake import exact_output_digest

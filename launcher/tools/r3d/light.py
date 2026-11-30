@@ -226,12 +226,31 @@ class AlphaTest:
         return solid
 
 
+# Eyes a region visibility test draws from, and how many batches of that many box points it tries to fill them.
+REGION_EYES = 4096
+REGION_EYE_BATCHES = 64
+
+
+def region_eyes(intersector, normal, lo, hi, rng):
+    """Up to REGION_EYES random points of the box lo..hi that are outside geometry by the probes' own test
+    (views/probes.py inside()): the camera cannot stand inside a wall, from where open shells show what no camera can
+    see, such as a ground plane under the floor."""
+    eyes, found = [], 0
+    for _ in range(REGION_EYE_BATCHES):
+        points = lo + rng.random((REGION_EYES, 3)) * (hi - lo)
+        points = points[outside(intersector, normal, points)]
+        eyes.append(points)
+        found += len(points)
+        if found >= REGION_EYES:
+            break
+    return np.concatenate(eyes)[:REGION_EYES]
+
+
 def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
     """A triangle is kept if, in any of `rounds` tries, a random point on it
-    sees a random point of the box lo..hi from its front side, and that point
-    is outside geometry by the probes' own test (views/probes.py inside()):
-    the camera cannot stand inside a wall, from where open shells show what
-    no camera can see, such as a ground plane under the floor. A try tests
+    sees one of region_eyes() from its front side. Drawing every try's eye
+    from points already outside geometry spends no try on an eye inside a
+    wall, which in a box mostly filled by buildings is most of them. A try tests
     one point plus one for each whole multiple of the mean triangle area, so a
     large face is kept by how much of it shows, not by where a single point
     lands; with the mean as the unit a round never casts more than twice as
@@ -247,6 +266,9 @@ def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
     todo = np.repeat(np.arange(len(tri_v)), points)
     gathered = packed[todo].transpose(1, 0, 2).copy()
     gathered_double = double[todo]
+    eyes = region_eyes(intersector, normal, lo, hi, rng) if rounds and len(todo) else np.zeros((0, 3))
+    if not len(eyes):
+        todo = todo[:0]
     for _ in range(rounds):
         if len(todo) == 0:
             break
@@ -255,7 +277,7 @@ def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
         on = (1 - r1) * gathered_a
         on += r1 * (1 - r2) * gathered_b
         on += r1 * r2 * gathered_c
-        eye = lo + rng.random((len(todo), 3)) * (hi - lo)
+        eye = eyes[rng.integers(len(eyes), size=len(todo))]
         d = eye - on
         dist = np.linalg.norm(d, axis=1)
         d /= dist[:, None]
@@ -270,9 +292,6 @@ def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
             hit_dist[index_ray] = np.linalg.norm(locations - origin[f][index_ray], axis=1)
             hit[f] = hit_dist < dist[f] - 1.0
         visible = facing & ~hit
-        if np.any(visible):
-            through = np.flatnonzero(visible)
-            visible[through] = outside(intersector, normal, eye[through])
         seen[todo[visible]] = True
         if np.any(visible):
             keep = ~seen[todo]

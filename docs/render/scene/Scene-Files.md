@@ -49,7 +49,7 @@ name = "hall"
 mesh = "hall.import.toml"
 variant = "hall_fitted_full"     # a variant with `triangles`, the fit's start
 bake = true
-visibility = { source = "camera_region", rounds = 160 }
+visibility = { source = "camera_region", rounds = 640 }
 
 [objects.mesh_renderer.fit]      # fitted to reference renders of the source
 poses = { samples = 4, denoise = true }
@@ -248,9 +248,10 @@ validation checks ownership, set range, encoding and element count.
 `source` defaults to `"camera_region"`. The region source casts from points in
 the camera's `region`. It is the visibility source for probe-fit starts.
 
-A point counts only if it is outside geometry, judged by the probes' inside
-test. A camera cannot stand inside a wall. From inside an open shell, rays
-reach surfaces no camera sees, such as a ground plane under the floor.
+Each try's eye comes from a fixed pool of region points outside geometry, judged
+by the probes' inside test. A camera cannot stand inside a wall. From inside an
+open shell, rays reach surfaces no camera sees, such as a ground plane under the
+floor.
 
 `rounds` is how many random tries each triangle gets. A try tests
 one point of the triangle plus one for each whole multiple of the mean triangle area,
