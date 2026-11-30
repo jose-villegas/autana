@@ -810,7 +810,7 @@ class AuthoredImportTests(unittest.TestCase):
         self.assertEqual(len(mesh.tris), 12)
 
     def test_an_albedo_bake_runs_no_step(self):
-        steps = ("drop_masked", "visible_from_region", "light", "simplify", "densify", "face_colours",
+        steps = ("triangle_mask", "visible_from_region", "light", "simplify", "densify", "face_colours",
                  "merge_matching_colours")
         for scene in (None, renderer()):
             with self.subTest(scene=bool(scene)), tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:

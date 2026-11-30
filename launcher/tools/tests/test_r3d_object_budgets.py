@@ -43,7 +43,8 @@ class ObjectBudgetTests(unittest.TestCase):
         p, t, o = props()
         uv = np.array([[0., 0.], [1., 0.]])
         tt = np.ones_like(t)
-        tt[:10] = 0
+        masked_rows = 10
+        tt[:masked_rows] = 0
         texture = NS(levels=[np.zeros((1, 1, 4))],
                      sample=lambda coords, lod: np.column_stack([np.ones((len(coords), 3)), coords[:, 0]]))
         src = NS(p=p, uv=uv, tri_v=t, tri_t=tt, tri_m=o.copy(), tri_o=o.copy(),
@@ -57,11 +58,11 @@ class ObjectBudgetTests(unittest.TestCase):
         stages = []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
-            self.assertEqual(len(result[0]), np.count_nonzero(result[3]))
             stages.append('alpha')
             return result
         def visible(v, scene, p, triangles, *args):
-            self.assertEqual(len(src.tri_o), len(triangles))
+            np.testing.assert_array_equal(triangles, t[masked_rows:])
+            np.testing.assert_array_equal(src.tri_o, o[masked_rows:])
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
             stages.append('visibility')
@@ -79,11 +80,11 @@ class ObjectBudgetTests(unittest.TestCase):
             self.assertEqual(len(result[2]), len(result[3]))
             stages.append('seal')
             return result
-        original_mask = importer.drop_masked
+        original_mask = importer.triangle_mask
         with patch.object(importer, 'load_source', return_value=src), \
                 patch.object(importer, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
-                patch.object(importer, 'drop_masked', side_effect=mask), \
+                patch.object(importer, 'triangle_mask', side_effect=mask), \
                 patch.object(importer, 'visible_triangles', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \
