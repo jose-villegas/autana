@@ -304,7 +304,15 @@ ring and held-out IoU, and stored and drawn triangle costs. Generate the CSV
 with `cards_report.py SCENE --object NAME --docs`.
 `render_doc_images.sh` turns it into a table.
 
-<!-- generated: sponza-atrium-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
+<!-- generated: sponza-atrium-fitted-full-cards sha256=38e8d513584f409a93bcf3b2d22fc817dc2738f7e5d988e6808d0eb3f359fa81 -->
+| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Triangles without cards | Baked cards | Stored card triangles | Pages | Texture bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| leaf | leaf | fit | 50.6% | 67.9% | 59.8% | 48.7% | 57.2% | 51.6% | 5 | 1 | 130 | yes | 16435 | 65 | 130 | 2 | 21560 |
+| Material__57 | sponza_01 | crossed | 57.0% | 100.0% | 100.0% | 67.3% | 63.0% | 77.4% |  | 4 | 32 | yes | 888 | 4 | 8 | 1 | 10780 |
+| Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 800 | 4 | 8 | 1 | 10780 |
+| chain | sponza_330 | fit | 50.5% | 74.0% | 80.0% | 60.7% | 39.3% | 54.9% | 5 | 16 | 32 | yes | 16 | 1 | 2 | 1 | 10780 |
+
+requested 13313, ceiling 30000, rest budget 12725, emitted by the unlit import 32335
 <!-- /generated: sponza-atrium-fitted-full-cards -->
 
 <!-- generated: bistro-street-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
