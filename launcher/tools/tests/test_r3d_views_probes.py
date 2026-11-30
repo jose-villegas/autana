@@ -85,6 +85,14 @@ class ProbeInsideTests(unittest.TestCase):
         self.assertGreater(moved[1, 0], points[1, 0] + near, "the probe near the wall did not move off it")
         np.testing.assert_array_equal(moved[2], points[2])
 
+    def test_a_point_in_a_closed_box_is_not_outside_and_one_beside_it_is(self):
+        from r3d.ray_query import RayQuery
+
+        positions, tris = closed_box(1.0)
+        query, normals = RayQuery(positions, tris, "llvm_ad_rgb"), face_normals(positions, tris)[0]
+        points = np.array([[0.0, 0.0, 0.0], [0.9, 0.9, -0.9], [3.0, 0.0, 0.0], [1.05, 0.0, 0.0]])
+        self.assertEqual(probes.outside(query, normals, points).tolist(), [False, False, True, True])
+
     def test_a_cube_face_shows_the_wall_it_faces(self):
         from r3d.ray_query import RayQuery
 

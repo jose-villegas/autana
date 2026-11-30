@@ -16,6 +16,7 @@ from .geometry import distinct_corners, hit_barycentrics, nearest_triangles, tri
 from .import_settings import LIGHT_FIELDS, LIGHT_MODE_BAKED, LOCAL_LIGHTS
 from .obj import alpha_tested
 from .ray_query import VARIANT, is_jit, rows, vectors
+from .views.probes import outside
 
 
 # Where a triangle's alpha is sampled: its centre and three points towards its corners, as barycentric weights.
@@ -227,7 +228,10 @@ class AlphaTest:
 
 def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
     """A triangle is kept if, in any of `rounds` tries, a random point on it
-    sees a random point of the box lo..hi from its front side. A try tests
+    sees a random point of the box lo..hi from its front side, and that point
+    is outside geometry by the probes' own test (views/probes.py inside()):
+    the camera cannot stand inside a wall, from where open shells show what
+    no camera can see, such as a ground plane under the floor. A try tests
     one point plus one for each whole multiple of the mean triangle area, so a
     large face is kept by how much of it shows, not by where a single point
     lands; with the mean as the unit a round never casts more than twice as
@@ -266,6 +270,9 @@ def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
             hit_dist[index_ray] = np.linalg.norm(locations - origin[f][index_ray], axis=1)
             hit[f] = hit_dist < dist[f] - 1.0
         visible = facing & ~hit
+        if np.any(visible):
+            through = np.flatnonzero(visible)
+            visible[through] = outside(intersector, normal, eye[through])
         seen[todo[visible]] = True
         if np.any(visible):
             keep = ~seen[todo]

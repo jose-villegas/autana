@@ -263,6 +263,24 @@ class RegionTests(unittest.TestCase):
         for seed in range(8):
             self.assertTrue(self.kept(positions, tris, intersector, seed, double=np.ones(2, dtype=bool)).all())
 
+    def test_a_face_seen_only_from_inside_an_open_shell_is_dropped(self):
+        # A hollow wall: a closed shell open at the bottom, standing over a gap in the floor, with a ground card
+        # under the gap. The box lies inside the shell, from where rays fall through the gap onto the ground; those
+        # eyes are inside geometry, where no camera stands, so the ground counts as unseen. Without the shell the
+        # same box sees the ground through the gap.
+        corners, faces = oriented_box(np.array(list(np.ndindex(2, 2, 2)), dtype=float) * 20 - [10, 10, 0])
+        shell = corners.tolist(), [face for face in faces.tolist() if not np.all(corners[face][:, 2] == 0)]
+        floor = [card([x, y, 0], half=10.0) for x in range(-60, 61, 20) for y in range(-60, 61, 20) if (x, y) != (0, 0)]
+        ground = card([0, 0, -20], half=10.0)
+        box = ([-5.0, -5.0, 5.0], [5.0, 5.0, 15.0])
+        for parts, seen in (((shell, *floor, ground), False), ((*floor, ground), True)):
+            positions, tris, intersector = scene(*parts)
+            for seed in range(8):
+                kept = visible_from_region(positions, tris, np.zeros(len(tris), dtype=bool), intersector, 16,
+                                           np.random.default_rng(seed), *box)
+                self.assertEqual(bool(kept[-2:].all() if seen else kept[-2:].any()), seen,
+                                 f"seed {seed}, {'no ' if seen else ''}shell: the ground's visibility")
+
     def test_a_round_casts_at_most_twice_as_many_rays_as_triangles(self):
         # Many small cards and one huge one: the huge one's share of the rays is bounded by the mean, not by its
         # area over the smallest or the median card.
@@ -274,6 +292,10 @@ class RegionTests(unittest.TestCase):
             def first_hit(self, origin, direction):
                 counted.append(len(origin))
                 return intersector.first_hit(origin, direction)
+
+            def first_hits(self, origin, direction):
+                # The inside test of each try that sees the box; not a visibility ray.
+                return intersector.first_hits(origin, direction)
 
         visible_from_region(positions, tris, np.ones(len(tris), dtype=bool), Counting(), 1, np.random.default_rng(0),
                             *self.BOX)

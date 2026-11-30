@@ -248,6 +248,10 @@ validation checks ownership, set range, encoding and element count.
 `source` defaults to `"camera_region"`. The region source casts from points in
 the camera's `region`. It is the visibility source for probe-fit starts.
 
+A point counts only if it is outside geometry, judged by the probes' inside
+test. A camera cannot stand inside a wall. From inside an open shell, rays
+reach surfaces no camera sees, such as a ground plane under the floor.
+
 `rounds` is how many random tries each triangle gets. A try tests
 one point of the triangle plus one for each whole multiple of the mean triangle area,
 so a large face is kept by how much of it shows, not by where a single point

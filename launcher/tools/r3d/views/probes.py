@@ -90,6 +90,17 @@ def probe_hits(query, normals, points):
     return hit.reshape(shape), np.where(hit, distance, np.inf).reshape(shape), back.reshape(shape), directions
 
 
+def inside(back):
+    """Whether each point of probe_hits' `back` rows is inside geometry: more than BACKFACE of its rays meet back
+    faces."""
+    return back.mean(axis=1) > BACKFACE
+
+
+def outside(query, normals, points):
+    """Whether each point is outside geometry, by the probes' own test (inside())."""
+    return ~inside(probe_hits(query, normals, points)[2])
+
+
 def classify(query, normals, points, cell, near):
     """(moved points, state per probe: "kept", "inside" or "near"), moving each probe at most RELOCATE * cell
     through its nearest back face, or away from a front face nearer than MIN_FRONT_NEARS near planes, then testing
@@ -97,8 +108,8 @@ def classify(query, normals, points, cell, near):
     min_front = MIN_FRONT_NEARS * near
     moved = np.array(points, dtype=float)
     hit, distance, back, directions = probe_hits(query, normals, moved)
-    for i in range(len(moved)):
-        if back[i].mean() > BACKFACE:
+    for i, within in enumerate(inside(back)):
+        if within:
             ray = np.argmin(np.where(back[i], distance[i], np.inf))
             moved[i] += directions[ray] * min(distance[i, ray] + min_front, RELOCATE * cell)
             continue
@@ -108,7 +119,7 @@ def classify(query, normals, points, cell, near):
             moved[i] -= directions[ray] * min(min_front - front[ray], RELOCATE * cell)
     hit, distance, back, _ = probe_hits(query, normals, moved)
     front = np.where(hit & ~back, distance, np.inf).min(axis=1)
-    state = np.where(back.mean(axis=1) > BACKFACE, "inside", np.where(front < min_front, "near", "kept"))
+    state = np.where(inside(back), "inside", np.where(front < min_front, "near", "kept"))
     return moved, state
 
 
