@@ -30,7 +30,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import mesh_source, mitsuba_reference, ray_query
 from r3d.cards import emit as card_emit
 from r3d.geometry import corner_normals
-from r3d.import_settings import load_scene, match_meshes, variant_meshes
+from r3d.import_settings import SettingsError, active_mesh_rules, load_scene
 from r3d.light import (AlphaTest, coincident_faces, device_light, device_occlusion, surface_table, to_srgb8,
                        turned_frame)
 from r3d.mesh_source import load_source, path_light_for, camera_filter
@@ -272,8 +272,9 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, va
     settings = job.settings
     selecting_cards = hide_cards and hidden_materials is None and settings.cards is not None
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
-    meshes = variant_meshes(settings.meshes, job.renderer.variant) if selecting_cards and settings.meshes else ()
-    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_materials, meshes=meshes)
+    rules = (active_mesh_rules(source, settings, job.renderer.variant, carve=True, scene=scene)
+             if selecting_cards and settings.meshes else {})
+    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_materials, rules=rules)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     source.corner_normals = corner_normals(source.p, source.tri_v)
@@ -285,21 +286,19 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, va
     return source
 
 
-def camera_hidden(source, settings, scene=None, hidden_materials=None, *, meshes=None):
+def camera_hidden(source, settings, scene=None, hidden_materials=None, *, rules=None):
     """Per source triangle, whether a baked card hides it on camera rays."""
     if hidden_materials is None:
         if settings.cards is None:
             return np.zeros(len(source.tri_m), bool)
-        meshes = settings.meshes if meshes is None else meshes
-        if scene is None:
-            meshes = [rule for rule in meshes if "triangles" in rule]
-        rules = match_meshes(source.tri_o, source.tri_m, source.object_names, source.names, meshes) if meshes else {}
-        accepted, _ = card_emit.carded(source, settings, scene, rules)
+        accepted, _ = card_emit.carded(source, settings, scene, rules or {})
         hidden_materials = {selector for group, _, _ in accepted for selector in group.hidden_selectors(source)}
     hidden = np.zeros(len(source.tri_m), bool)
     for material, name in hidden_materials:
         faces = source.tri_m == source.names.index(material)
         if name is not None:
+            if source.object_names.count(name) > 1:
+                raise SettingsError(f"duplicate source object name {name!r} in card selector")
             faces &= source.tri_o == source.object_names.index(name)
         hidden |= faces
     return hidden

@@ -30,7 +30,7 @@ from r3d.geometry import (  # noqa: E402
     closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
-    SettingsError, albedo_jobs, far_skin_region, match_meshes, variant_meshes, load_import_settings, load_scene,
+    SettingsError, active_mesh_rules, albedo_jobs, far_skin_region, load_import_settings, load_scene,
     seal_camera,
 )
 from r3d.light import (  # noqa: E402
@@ -281,11 +281,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
     # source hold it, so the surfaces the cards are drawn over keep its shadows.
     light_only = None
-    meshes = variant_meshes(settings.meshes, renderer.variant)
-    if not carve or scene is None:
-        meshes = tuple(rule for rule in meshes if "triangles" in rule)
-    selected = match_meshes(src.tri_o, tri_m, src.object_names, src.names, meshes)
     if settings.cards is not None:
+        selected = active_mesh_rules(src, settings, renderer.variant, carve=carve, scene=scene)
         with recorder.step("cards", len(tri_v)) as step:
             accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
@@ -346,8 +343,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
-    remaining = set(src.tri_o)
-    selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
+    if settings.cards is None:
+        selected = active_mesh_rules(src, settings, renderer.variant, carve=carve, scene=scene)
+    else:
+        remaining = set(src.tri_o)
+        selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
     derived = None
     if carve and scene is not None:
         selected, derived = carve_selection(src, tri_v, tri_m, selected, settings, job, scene)
@@ -381,7 +381,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     remaining = set(shown_o)
     selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
-    meshes = tuple(rule for rule in meshes if rule in selected.values())
     mesh_report = {}
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
@@ -437,7 +436,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             mesh_report['rest_budget'] = budget
             positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, budget,
                                                    allocation=Allocation(tri_o=np.concatenate(all_obj), object_names=src.object_names,
-                                                                         material_names=src.names, meshes=meshes, selection=selected,
+                                                                         material_names=src.names, selection=selected,
                                                                          detail=derived, split=split if carve else None,
                                                                          double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
                                                                          ceiling=available,
@@ -457,8 +456,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = len(tris)
     for group, card_shape, _ in accepted_cards:
         shade_cards(src, job, scene, group, card_shape, occluder, bounce)
-        if group.per_object:
-            card_shape['rule'] = dict(match=dict(card_shape['rule']['match'], per_object=True))
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
     if card_report is not None:
@@ -655,6 +652,8 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
                              colour_set=index, owner=job.object.name if job.object else name,
                              match=shape["rule"]["match"], first=first_name,
                              source=geometry.src.object_names[int(instance.object_name)]))
+            if shape.get("per_object"):
+                rows[-1]["per_object"] = True
     return entries, rows
 
 

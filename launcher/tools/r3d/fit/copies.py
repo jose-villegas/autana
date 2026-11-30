@@ -47,7 +47,7 @@ def masked_copies(entries, rows):
 
 def hidden_materials(entries, rows) -> set[HiddenCardSelector]:
     """Hidden (material, source name or None) selectors from the card rows."""
-    return {(row["match"]["material"], row["source"] if row["match"].get("per_object") else None)
+    return {(row["match"]["material"], row["source"] if row.get("per_object") else None)
             for row in masked_copies(entries, rows)}
 
 

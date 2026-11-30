@@ -61,6 +61,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
             break
     shape, report = best
     if shape is not None:
+        shape['per_object'] = group.per_object
         shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
         report['held_out'] = score_views(src, group, shape, query, views.held_out, keep_alpha, views.face_lens)
     report['probes'] = views.record

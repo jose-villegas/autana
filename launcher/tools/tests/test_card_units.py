@@ -460,7 +460,7 @@ class CardFormatTests(unittest.TestCase):
                    (self.luvs.name_for_mesh('card'), self.luvs.TYPE, self.uvs),
                    (self.luvs.texture_name('card', 0), self.ltex.TYPE, self.ltex.pack_ltex(self.texture))]
         row = dict(name='copy', mesh='card', colour_set=0, matrix=np.eye(3).tolist(), position=[0., 0., 0.],
-                   owner='mesh', first='leaf_object', source='leaf_object', match=dict(material='leaf', per_object=True))
+                   owner='mesh', first='leaf_object', source='leaf_object', match=dict(material='leaf'), per_object=True)
         p = np.array([[0., 0., 0.], [2., 0., 0.], [0., 2., 0.]])
         mesh = build_lit_mesh(p, np.full((3, 3), 128), np.array([[0, 1, 2]]), np.ones(1), colourless=True)
         entries[0:1] = bundle_entries('card', mesh)
@@ -495,7 +495,7 @@ class CardFormatTests(unittest.TestCase):
                 source = NS(names=['leaf', 'wall'], object_names=['other_leaf', 'leaf_object'],
                             tri_m=np.array([0, 0, 1]), tri_o=np.array([0, 1, 1]))
                 np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_materials=materials), [False, True, False])
-                row['match'].pop('per_object')
+                row.pop('per_object')
                 whole = hidden_materials(*mesh_bundle.decode(mesh_bundle.encode(entries, [row])))
                 self.assertEqual(whole, {('leaf', None)})
                 np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_materials=whole), [True, True, False])

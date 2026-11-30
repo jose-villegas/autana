@@ -509,6 +509,18 @@ class CardTests(unittest.TestCase):
         self.assertEqual(sum(copy.mirrored for copy in group.copies), 1)
         np.testing.assert_array_equal(group.triangles, np.flatnonzero(src.tri_o == 0))
 
+    def test_carved_and_uncarved_copies_form_separate_card_groups(self):
+        from r3d.cards.decide import candidates
+
+        settings, src, transforms = self.repeated_card_fixture()
+        settings.cards.always = ['leaf']
+        carved = {0, 1}
+        rules = dict.fromkeys(carved, settings.meshes[0])
+        groups = candidates(src, settings, rules)
+        self.assertEqual({frozenset(src.tri_o[group.triangle_ids(src)]) for group in groups},
+                         {frozenset(carved), frozenset(set(range(len(transforms))) - carved)})
+        self.assertTrue(all(group.per_object for group in groups))
+
     def test_always_accepts_a_carved_candidate(self):
         from r3d.cards.decide import candidates
 
@@ -529,6 +541,7 @@ class CardTests(unittest.TestCase):
             shape = dict(positions=corners - group.copies[0].position, tris=emit.QUAD_TRIANGLES,
                          labels=labels, normals=np.tile([0, 0, 1], (len(corners), 1)), albedo=np.ones_like(corners),
                          name='leaf', rule=dict(match=dict(material='leaf')), vertex_uvs=emit.QUAD_CORNERS,
+                         per_object=group.per_object,
                          page_of_card=[0], pages=[texture_asset.mask_texture(np.ones((emit.PAGE_SIDE, emit.PAGE_SIDE), bool), 1)])
             share = 0.0 if reject_single and len(group.copies) == 1 else covered
             report = dict(covered=share, covered_area=share, seen_area=1., opaque_area=1.,
@@ -626,6 +639,7 @@ class CardTests(unittest.TestCase):
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
         from r3d.fit.copies import hidden_materials
+        from r3d.import_settings import active_mesh_rules, albedo_jobs
         from r3d.process_budget import NULL_RECORDER
         from r3d.reference_render import camera_hidden
 
@@ -634,7 +648,9 @@ class CardTests(unittest.TestCase):
         original = with_triangles(src, src.tri_v, src.tri_t, src.tri_m)
 
         def default_hidden(source, settings):
-            np.testing.assert_array_equal(camera_hidden(source, settings), source.tri_o != fallback)
+            variant = albedo_jobs(settings)[0].renderer.variant
+            rules = active_mesh_rules(source, settings, variant, carve=True, scene=None)
+            np.testing.assert_array_equal(camera_hidden(source, settings, rules=rules), source.tri_o != fallback)
 
         geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, reject_single=True,
                                                  check_hidden=default_hidden)
@@ -648,6 +664,14 @@ class CardTests(unittest.TestCase):
         self.assertEqual(hidden, {('leaf', name) for name in original.object_names[:-1]})
         np.testing.assert_array_equal(camera_hidden(original, settings, hidden_materials=hidden), original.tri_o != fallback)
 
+    def test_camera_hidden_rejects_duplicate_object_names(self):
+        from r3d.reference_render import camera_hidden
+
+        source = SimpleNamespace(names=['leaf'], object_names=['leaf_copy', 'leaf_copy'],
+                                 tri_m=np.array([0, 0]), tri_o=np.array([0, 1]))
+        with self.assertRaisesRegex(ValueError, "duplicate.*leaf_copy"):
+            camera_hidden(source, None, hidden_materials={('leaf', 'leaf_copy')})
+
     def test_sponza_leaves_are_thinned_but_carved_by_no_rule(self):
         from r3d.import_settings import load_import_settings
         settings = load_import_settings(pathlib.Path(__file__).resolve().parents[2] / 'demo/sponza/sponza.import.toml')
@@ -657,13 +681,14 @@ class CardTests(unittest.TestCase):
     @needs_llvm
     def test_camera_hidden_is_exactly_accepted_materials(self):
         from r3d.cards import CARD_COVERED_MIN, decide
+        from r3d.import_settings import albedo_jobs
         from r3d.reference_render import camera_hidden
         settings, src = self.import_fixture()
         leaf = src.tri_m == src.names.index('leaf')
         np.testing.assert_array_equal(camera_hidden(src, settings), leaf)
         from r3d import reference_render
         with patch.object(reference_render, 'load_source', return_value=src) as load:
-            source = reference_render.lit_source(SimpleNamespace(settings=settings), None, lit=False, hide_cards=True)
+            source = reference_render.lit_source(albedo_jobs(settings)[0], None, lit=False, hide_cards=True)
         load.assert_called_once_with(settings, np.float64)
         np.testing.assert_array_equal(source.camera_hidden, leaf)
         with patch.object(decide, 'CARD_COVERED_MIN', 1 + CARD_COVERED_MIN):

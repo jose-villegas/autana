@@ -44,7 +44,7 @@ def see_through_share(src, ids, keep_alpha, seed):
 
 
 def candidates(src, settings, rules) -> list[CardGroup]:
-    """Eligible cut-out materials, split into rigid shapes when their objects are carved."""
+    """Eligible cut-out materials, with carved and uncarved objects matched separately."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
@@ -63,13 +63,16 @@ def candidates(src, settings, rules) -> list[CardGroup]:
             if share < CARD_SEE_THROUGH_MIN:
                 continue
         owners = src.tri_o[ids]
-        if any(obj in rules for obj in owners):
-            by_object = grouped_indices(owners)
-            objects = source_objects(src.p, src.tri_v[ids], src.tri_m[ids], owners,
-                                     [str(i) for i in range(len(src.object_names))])
-            for shape in match_instances(objects):
-                first = int(shape.instances[0].object_name)
-                out.append(CardGroup(material, share, shape.instances, ids[by_object[first]], per_object=True))
+        carved = np.isin(owners, list(rules))
+        if carved.any():
+            names = [str(i) for i in range(len(src.object_names))]
+            for partition in (ids[carved], ids[~carved]):
+                partition_owners = src.tri_o[partition]
+                by_object = grouped_indices(partition_owners)
+                objects = source_objects(src.p, src.tri_v[partition], src.tri_m[partition], partition_owners, names)
+                for shape in match_instances(objects):
+                    first = int(shape.instances[0].object_name)
+                    out.append(CardGroup(material, share, shape.instances, partition[by_object[first]], per_object=True))
         else:
             identity = Instance(str(owners[0]), np.eye(3), np.zeros(3), False, 0.0)
             out.append(CardGroup(material, share, (identity,), ids))

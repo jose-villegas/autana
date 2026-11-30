@@ -413,6 +413,14 @@ def match_meshes(tri_o, labels, object_names, material_names, rules):
     return selected
 
 
+def active_mesh_rules(src, settings, variant, *, carve, scene):
+    """Resolve the mesh rules that can run with this variant and scene."""
+    rules = variant_meshes(settings.meshes, variant)
+    if not carve or scene is None:
+        rules = [rule for rule in rules if "triangles" in rule]
+    return match_meshes(src.tri_o, src.tri_m, src.object_names, src.names, rules)
+
+
 def load_import_settings(path):
     """One mesh asset: its source, output and opt-in processing. With only
     those, the mesh is imported as authored."""

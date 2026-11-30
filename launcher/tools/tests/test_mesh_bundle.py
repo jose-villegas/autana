@@ -319,19 +319,20 @@ class MeshBundleTests(unittest.TestCase):
     def test_fit_changes_only_the_rest_of_a_start_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
-            fixture_job = bundle_fixture(directory)[3]
 
             def fit_main(args):
                 raw = pathlib.Path(args[args.index('--start') + 1])
-                self.assertEqual(raw.suffix, '.bundle')
-                self.assertEqual(args[args.index('--copies') + 1], str(start_path(work, fixture_job)))
+                self.assertEqual(raw.suffix, mesh_bundle.SUFFIX)
+                self.assertEqual(args[args.index('--copies') + 1], str(raw))
                 self.assertEqual(args[args.index('--copy-poses') + 1], str(work / 'probes_held_out.txt'))
-                products, copied = mesh_bundle.decode(raw.read_bytes())
-                blob = bytearray(products[0][2])
+                products, copies = mesh_bundle.decode(raw.read_bytes())
+                self.assertTrue(copies)
+                rest = mesh_bundle.rest_name(products, copies)
+                blob = bytearray(next(data for name, _, data in products if name == rest))
                 blob[mesh_asset.read_mesh_header(blob).colors_at] ^= 1
                 out = pathlib.Path(args[args.index('--out') + 1])
                 out.mkdir()
-                (out / raw.name).write_bytes(mesh_bundle.encode([(products[0][0], mesh_asset.TYPE, blob)], copied))
+                (out / raw.name).write_bytes(mesh_bundle.encode([(rest, mesh_asset.TYPE, blob)], []))
             data, job, target = run_fit(directory, fit_main)
             before, after = parse_pack(data), parse_pack(target.read_bytes())
             self.assertNotEqual(before.pop(job.asset_name), after.pop(job.asset_name))
