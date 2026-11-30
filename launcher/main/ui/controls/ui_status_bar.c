@@ -7,15 +7,11 @@
 #include "ui/controls/ui_style.h"
 #include "ui/controls/ui_widgets.h"
 
-#define STATUS_BATTERY_ENTRY          "status_battery"
-#define STATUS_BATTERY_WIDTH          34
-#define STATUS_BATTERY_HEIGHT         16
-#define STATUS_BATTERY_TERMINAL_WIDTH 4
-#define STATUS_FILL_INSET             3
-#define STATUS_CONTENT_GAP            (UI_MARGIN / 4)
-#define STATUS_PERCENT_MAX            100
-#define STATUS_MINUTES_PER_HOUR       60
-#define STATUS_HOURS_PER_DAY          24
+#define STATUS_BATTERY_ENTRY    "status_battery"
+#define STATUS_CONTENT_GAP      (UI_MARGIN / 4)
+#define STATUS_PERCENT_MAX      100
+#define STATUS_MINUTES_PER_HOUR 60
+#define STATUS_HOURS_PER_DAY    24
 
 static sprite_t battery_outline;
 
@@ -41,6 +37,23 @@ ui_status_battery_band(const ui_status_t* s) {
 }
 
 static void
+draw_battery_bolt(recti_t inner) {
+    const int side = STATUS_BATTERY_BOLT_SIDE;
+    const recti_t bolt = {inner.x + (inner.w - side) / 2, inner.y + (inner.h - side) / 2, side, side};
+    const image_t* icon = ui_icon_image(UI_ICON_BOLT);
+    const char* fallback = ui_icon_text(UI_ICON_BOLT);
+    ui_text_pass_t passes[UI_TEXT_MAX_PASSES];
+    const int count = ui_text_passes(UI_TEXT_OUTLINED, passes, UI_TEXT_MAX_PASSES);
+
+    ui_color_begin(UI_COLOR_TEXT, UI_BACKGROUND);
+    for (int i = 0; i < count - 1; i++) {
+        ui_icon((recti_t){bolt.x + passes[i].dx, bolt.y + passes[i].dy, bolt.w, bolt.h}, icon, fallback);
+    }
+    ui_color_end();
+    ui_icon(bolt, icon, fallback);
+}
+
+static void
 draw_battery(recti_t r, const ui_status_t* s, uint32_t ink) {
     if (battery_outline.color.pixels != NULL) {
         ui_draw_sprite_face(ui_context(), ui_mu_from_recti(r), &battery_outline);
@@ -49,10 +62,12 @@ draw_battery(recti_t r, const ui_status_t* s, uint32_t ink) {
     }
 
     if (s->battery_present) {
-        const int inner_width = r.w - (2 * STATUS_FILL_INSET) - STATUS_BATTERY_TERMINAL_WIDTH;
-        const recti_t fill = {r.x + STATUS_FILL_INSET, r.y + STATUS_FILL_INSET,
-                              inner_width * s->percent / STATUS_PERCENT_MAX, r.h - (2 * STATUS_FILL_INSET)};
-        ui_fill(fill, ink);
+        const recti_t inner = {r.x + STATUS_BATTERY_INSET, r.y + STATUS_BATTERY_INSET, STATUS_BATTERY_INNER_WIDTH,
+                               STATUS_BATTERY_INNER_HEIGHT};
+        ui_fill((recti_t){inner.x, inner.y, inner.w * s->percent / STATUS_PERCENT_MAX, inner.h}, ink);
+        if (s->charging) {
+            draw_battery_bolt(inner);
+        }
     }
 }
 
@@ -75,17 +90,14 @@ ui_status_bar(recti_t r, const ui_status_t* s) {
 
     const ui_mu_theme_t* theme = ui_face_theme();
     const int percent_width = draw_font_text_width(draw_font_ui(), percent, -1, theme->text_scale);
-    const bool charging = s->battery_present && s->charging;
-    const int bolt_width = charging ? UI_SHELL_ICON_SIDE : 0;
     const recti_t battery = {recti_right(content) - STATUS_BATTERY_WIDTH, r.y + ((r.h - STATUS_BATTERY_HEIGHT) / 2),
                              STATUS_BATTERY_WIDTH, STATUS_BATTERY_HEIGHT};
     const recti_t label = {battery.x - STATUS_CONTENT_GAP - percent_width, r.y, percent_width, r.h};
-    const recti_t bolt = {label.x - (charging ? STATUS_CONTENT_GAP : 0) - bolt_width, r.y, bolt_width, r.h};
-    if (bolt.x < content.x) {
+    if (label.x < content.x) {
         ui_text(content, time);
         return;
     }
-    const int time_width = bolt.x - STATUS_CONTENT_GAP - content.x;
+    const int time_width = label.x - STATUS_CONTENT_GAP - content.x;
     if (time_width > 0) {
         ui_text((recti_t){content.x, r.y, time_width, r.h}, time);
     }
@@ -98,9 +110,6 @@ ui_status_bar(recti_t r, const ui_status_t* s) {
         ui_color_begin(UI_COLOR_TEXT, ink);
     }
     ui_text_right(label, percent);
-    if (charging) {
-        ui_icon(bolt, ui_icon_image(UI_ICON_BOLT), ui_icon_text(UI_ICON_BOLT));
-    }
     if (coloured) {
         ui_color_end();
     }
