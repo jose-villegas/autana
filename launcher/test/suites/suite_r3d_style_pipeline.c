@@ -139,7 +139,7 @@ test_styles_match_pipeline_colours(void) {
     pixels = calloc(TEST_PIXELS * 4, sizeof(*pixels));
     suite_set_test_cleanup(cleanup);
     TEST_ASSERT_NOT_NULL(pixels);
-    work = malloc(r3d_pipeline_work_bytes());
+    work = calloc(1, r3d_pipeline_work_bytes());
     TEST_ASSERT_NOT_NULL(work);
     TEST_ASSERT_EQUAL_UINT(8, sizeof(r3d_pipeline_vertex_t));
     static const int16_t positions[3][3] = {{0, 0, 2}, {1, 0, 2}, {0, 1, 2}};
@@ -187,7 +187,7 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
     pixels = calloc(TEST_PIXELS * 4, sizeof(*pixels));
     suite_set_test_cleanup(cleanup);
     TEST_ASSERT_NOT_NULL(pixels);
-    work = malloc(r3d_pipeline_work_bytes());
+    work = calloc(1, r3d_pipeline_work_bytes());
     TEST_ASSERT_NOT_NULL(work);
     static const int16_t positions[6][3] = {{1, 1, 0}, {32, 0, 4}, {0, 32, 4}, {0, 0, 4}, {24, 0, 4}, {0, 24, 4}};
     static const uint8_t colors[6][3] = {{255, 0, 0},  {0, 255, 0},    {0, 0, 255},
@@ -293,7 +293,7 @@ scene_open(void) {
     suite_set_test_cleanup(cleanup);
     scene = calloc(1, sizeof(*scene));
     planes = calloc((size_t)PLANES_PER_DRAW * SCENE_DRAWS * SCENE_W * SCENE_H, sizeof(*planes));
-    work = malloc(r3d_pipeline_work_bytes());
+    work = calloc(1, r3d_pipeline_work_bytes());
     TEST_ASSERT_NOT_NULL(scene);
     TEST_ASSERT_NOT_NULL(planes);
     TEST_ASSERT_NOT_NULL(work);
@@ -505,9 +505,62 @@ pixel_index(int x, int y) {
     return (y * SCENE_W) + x;
 }
 
-/* The scene drawn with the hidden test on, and again with it off, ends the
- * same in every plane; with it on, the clusters wholly behind the wall were
- * skipped and the one partly behind it was drawn. */
+static void
+test_depth_step_limit_caps_at_the_boundary(void) {
+    const r3d_span_vertex_t a = {.z = 0.125F}, b = {.x = R3D_SUBPIXEL, .z = 0.25F},
+                            c = {.y = R3D_SUBPIXEL, .z = 0.125F};
+    const recti_t box = {0, 0, 2, 2};
+    const uint16_t limit = r3d_span_depth_limit(b.z);
+    const int32_t cap = r3d_span_depth_cap_max(limit);
+    const int32_t threshold = R3D_SPAN_DEPTH_STEPS_EXACT;
+    for (int sign = -1; sign <= 1; sign += 2) {
+        for (int offset = -1; offset <= 1; offset++) {
+            const int32_t step = sign * (threshold + offset);
+            TEST_ASSERT_EQUAL(offset >= 0, r3d_span_depth_is_steep(mathi_abs(step)));
+            TEST_ASSERT_EQUAL(offset >= 0, r3d_span_depth_is_steep(mathi_abs(step / 2) + mathi_abs(step / 2 - step)));
+        }
+    }
+    for (int over = 0; over <= 1; over++) {
+        const int32_t step = threshold + 1;
+        const int32_t below = cap - ((step + 1) / 2);
+        gradients_t g = {.base = {over ? cap + threshold : below}, .dx = {step}, .in_range = true};
+        int64_t low, high;
+        plane_limits(g.base[0], g.dx[0], g.dy[0], box, &low, &high);
+        TEST_ASSERT_GREATER_THAN_INT64(cap, high);
+        TEST_ASSERT_EQUAL(over, depth_at(&g, box, &b) > cap);
+        cap_depth(&a, &b, &c, box, &g);
+        TEST_ASSERT_EQUAL_UINT16(over ? limit : 0, g.depth_cap);
+        TEST_ASSERT_EQUAL(!over, g.in_range);
+    }
+}
+
+static void
+test_flat_fill_keeps_the_uncapped_walk(void) {
+    scene_open();
+    r3d_span_target_t target = scene_target(0, SCENE_H, NULL);
+    const r3d_span_vertex_t a = {0, 0, 0.5F, 1, 2, 3};
+    const r3d_span_vertex_t b = {R3D_SUBPIXEL, 0, 0.25F, 1, 2, 3};
+    const r3d_span_vertex_t c = {0, R3D_SUBPIXEL * flat_max_rows, 0.75F, 1, 2, 3};
+    const r3d_span_extent_t extent = r3d_span_extent_limits(&a, &b, &c, flat_max_rows, flat_max_width);
+    TEST_ASSERT_TRUE(extent.flat);
+    const r3d_span_small_fill_t walk_only = {0};
+    target.small_fill = &walk_only;
+    const uint64_t before = r3d_path_walk_capped.hits;
+    const uint64_t flat_before = r3d_path_walk_flat.hits;
+    r3d_span_capped_triangle(&target, &a, &b, &c, R3D_SPAN_FACE_NONE);
+    TEST_ASSERT_GREATER_THAN_UINT64(flat_before, r3d_path_walk_flat.hits);
+    TEST_ASSERT_EQUAL_UINT64(before, r3d_path_walk_capped.hits);
+    /* The constant depth is the mean of the corners, under their maximum. */
+    const uint16_t limit = r3d_span_depth_cap(&a, &b, &c);
+    int covered = 0;
+    for (int i = 0; i < SCENE_W * SCENE_H; i++) {
+        const uint16_t z = plane(0, PLANE_DEPTH)[i];
+        TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
+        covered += z != R3D_DEPTH_EMPTY;
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, covered);
+}
+
 static void
 scene_draws_alike_with_the_hidden_test_on_and_off(bool writes) {
     scene_open();
@@ -521,9 +574,9 @@ scene_draws_alike_with_the_hidden_test_on_and_off(bool writes) {
         target.skip_hidden = run == 0;
         r3d_pipeline_draw(&mesh, &lens, NEAREST_FIRST, SCENE_CLUSTERS, scene->cs, scene->rows, &target, work);
         if (run == 0) {
-            TEST_ASSERT_TRUE(cluster_skipped(&scene->rows[BEHIND_WALL_NEAR], &target, DRAW_SKIPPING));
-            TEST_ASSERT_TRUE(cluster_skipped(&scene->rows[BEHIND_WALL_FAR], &target, DRAW_SKIPPING));
-            TEST_ASSERT_FALSE(cluster_skipped(&scene->rows[PARTLY_BEHIND], &target, DRAW_SKIPPING));
+            TEST_ASSERT_TRUE(cluster_skipped(scene->rows, BEHIND_WALL_NEAR, &target, DRAW_SKIPPING));
+            TEST_ASSERT_TRUE(cluster_skipped(scene->rows, BEHIND_WALL_FAR, &target, DRAW_SKIPPING));
+            TEST_ASSERT_FALSE(cluster_skipped(scene->rows, PARTLY_BEHIND, &target, DRAW_SKIPPING));
         }
     }
     const size_t bytes = (size_t)SCENE_W * SCENE_H * sizeof(uint16_t);
@@ -641,8 +694,7 @@ fills_total(void) {
 #define WALL_SCENE_HIDDEN_FILLS 2
 
 /* With the hidden test on, a draw never reaches a fill for a cluster wholly
- * behind the wall, and every fill it does reach is the capped one; with it
- * off every triangle is filled, none capped. */
+ * behind the wall. */
 static void
 hidden_clusters_reach_no_fill(bool writes) {
     for (int skipping = 0; skipping <= 1; skipping++) {
@@ -659,10 +711,8 @@ hidden_clusters_reach_no_fill(bool writes) {
         r3d_pipeline_draw(&mesh, &lens, NEAREST_FIRST, SCENE_CLUSTERS, scene->cs, scene->rows, &target, work);
         if (skipping) {
             TEST_ASSERT_EQUAL_INT(WALL_SCENE_FILLS - WALL_SCENE_HIDDEN_FILLS, fills_total());
-            TEST_ASSERT_EQUAL_INT(fills_total(), fills.capped);
         } else {
             TEST_ASSERT_EQUAL_INT(WALL_SCENE_FILLS, fills_total());
-            TEST_ASSERT_EQUAL_INT(0, fills.capped);
         }
     }
 }
@@ -677,39 +727,116 @@ test_a_writing_draw_reaches_no_fill_for_a_hidden_cluster_only_when_skipping(void
     hidden_clusters_reach_no_fill(true);
 }
 
-/* One cluster of the bounded scene drawn alone, with no rows so none is
- * skipped. */
+/* Projected corners of a sliver at frame 44 of Bistro's camera path,
+ * placed outside the wall so its depth is visible. */
+static const r3d_pipeline_vertex_t SLIVER[R3D_SPAN_CORNERS] = {
+    {.sx = 253 + (32 * R3D_SUBPIXEL), .sy = 1752 - (100 * R3D_SUBPIXEL), .iz = 0x1.604ae6p-2F},
+    {.sx = 635 + (32 * R3D_SUBPIXEL), .sy = 1783 - (100 * R3D_SUBPIXEL), .iz = 0x1.914de6p-2F},
+    {.sx = 207 + (32 * R3D_SUBPIXEL), .sy = 1743 - (100 * R3D_SUBPIXEL), .iz = 0x1.cae93ep-2F},
+};
+
 static void
-draw_one_cluster_counting_fills(int cluster, bool writes, bool skipping) {
-    cleanup();
+test_only_the_capped_sliver_changes_after_a_depth_skip(void) {
+    enum { HIDDEN = BOUNDED_SCENE_CLUSTERS, STEEP, CLUSTERS };
+
+    static const uint16_t order[CLUSTERS] = {BOUNDED_QUAD, HIDDEN, STEEP, ACROSS_NEAR, OFF_RANGE};
+    static const float hidden[3][2] = {{4, 4}, {16, 4}, {4, 28}};
+    static const uint8_t white[3] = {255, 255, 255};
     scene_open();
     build_bounded_scene();
+    scene_add(hidden, 3, 4, white);
+    scene_add(hidden, 3, 4, white);
     const r3d_lit_mesh_t mesh = scene_mesh();
     const r3d_lens_t lens = r3d_pixel_lens(SCENE_W, SCENE_H);
-    const uint16_t only = (uint16_t)cluster;
-    r3d_pipeline_transform(&mesh, &lens, &only, 1, scene->cs, scene->rows, true);
-    r3d_span_writer_t writer;
-    r3d_span_target_t target = scene_target(0, SCENE_H, writes ? &writer : NULL);
-    target.skip_hidden = skipping;
-    memset(&fills, 0, sizeof fills);
-    r3d_pipeline_draw(&mesh, &lens, &only, 1, scene->cs, NULL, &target, work);
-}
+    r3d_pipeline_transform(&mesh, &lens, order, CLUSTERS, scene->cs, scene->rows, true);
+    memcpy(scene->cs + scene->clusters[STEEP].vertex_first, SLIVER, sizeof SLIVER);
+    scene->rows[STEEP] = (r3d_pipeline_rows_t){.x0 = SLIVER[2].sx,
+                                               .x1 = SLIVER[1].sx,
+                                               .y0 = SLIVER[2].sy,
+                                               .y1 = SLIVER[1].sy,
+                                               .depth = r3d_span_depth_limit(SLIVER[2].iz)};
+    TEST_ASSERT_TRUE(scene->rows[ACROSS_NEAR].unbounded);
 
-/* The capped fill runs for every triangle when skipping, the plain one when
- * not, on the in-front path and on the clipped one alike. */
-static void
-test_skipping_selects_the_capped_fill_in_front_and_clipped(void) {
-    static const int clusters[] = {BOUNDED_QUAD, ACROSS_NEAR, OFF_RANGE};
-    for (size_t k = 0; k < sizeof clusters / sizeof clusters[0]; k++) {
-        for (int writes = 0; writes <= 1; writes++) {
-            draw_one_cluster_counting_fills(clusters[k], writes, true);
-            TEST_ASSERT_GREATER_THAN(0, fills.capped);
-            TEST_ASSERT_EQUAL_INT(fills.capped, fills_total());
-            draw_one_cluster_counting_fills(clusters[k], writes, false);
-            TEST_ASSERT_GREATER_THAN(0, fills.plain);
-            TEST_ASSERT_EQUAL_INT(fills.plain, fills_total());
+    for (int writes = 0; writes <= 1; writes++) {
+        memset(planes, 0, SCENE_DRAWS * PLANES_PER_DRAW * SCENE_W * SCENE_H * sizeof(*planes));
+        int fill_count[SCENE_DRAWS];
+        for (int skip = 0; skip < SCENE_DRAWS; skip++) {
+            r3d_span_writer_t writer;
+            r3d_span_target_t target = scene_target(skip, SCENE_H, writes ? &writer : NULL);
+            target.skip_hidden = skip != 0;
+            fills = (fill_counts_t){0};
+            r3d_pipeline_draw(&mesh, &lens, order, CLUSTERS, scene->cs, scene->rows, &target, work);
+            fill_count[skip] = fills_total();
+        }
+        TEST_ASSERT_EQUAL_INT(fill_count[0] - 1, fill_count[1]);
+        const int clipped_probe = pixel_index(ACROSS_PROBE_X, ACROSS_PROBE_Y);
+        TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[clipped_probe]);
+        int clamped = 0;
+        for (int i = 0; i < SCENE_W * SCENE_H; i++) {
+            TEST_ASSERT_EQUAL_HEX16(plane(0, PLANE_COLOUR)[i], plane(1, PLANE_COLOUR)[i]);
+            TEST_ASSERT_EQUAL_UINT16(plane(0, PLANE_TAG)[i], plane(1, PLANE_TAG)[i]);
+            const uint16_t off = plane(0, PLANE_DEPTH)[i], on = plane(1, PLANE_DEPTH)[i];
+            if (off != on) {
+                const uint16_t limit = scene->rows[STEEP].depth;
+                TEST_ASSERT_GREATER_THAN_UINT16(limit, off);
+                TEST_ASSERT_EQUAL_UINT16(limit, on);
+                if (writes) {
+                    TEST_ASSERT_EQUAL_UINT16(TAG_BASE + STEEP, plane(1, PLANE_TAG)[i]);
+                }
+                clamped++;
+            }
+        }
+        TEST_ASSERT_GREATER_THAN_INT(0, clamped);
+        if (writes) {
+            TEST_ASSERT_EQUAL_UINT16(TAG_BASE + ACROSS_NEAR, plane(0, PLANE_TAG)[clipped_probe]);
         }
     }
+}
+
+static void
+test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit(void) {
+    scene_open();
+    r3d_lens_t lens = r3d_pixel_lens(SCENE_W, SCENE_H);
+    const float clipped_inverse_depth = 0.44F;
+    lens.depth_near = lens.project.near_z * clipped_inverse_depth;
+    build_guard_planes(&lens, work);
+    clip_vertex_t raw[R3D_SPAN_CORNERS];
+    for (int i = 0; i < R3D_SPAN_CORNERS; i++) {
+        const float z = lens.depth_near / SLIVER[i].iz;
+        raw[i] =
+            (clip_vertex_t){.x = r3d_span_pixels(SLIVER[i].sx) * z, .y = r3d_span_pixels(SLIVER[i].sy) * z, .z = z};
+    }
+    memcpy(work->clip.poly, raw, sizeof raw);
+    bool back;
+    const int corners = projected_polygon(&lens, true, work, &back);
+    TEST_ASSERT_EQUAL_INT(R3D_SPAN_CORNERS + 1, corners);
+    const r3d_span_vertex_t* v = work->clip.projected;
+    bool steep = false;
+    for (int i = 1; i + 1 < corners; i++) {
+        r3d_span_frame_t frame;
+        if (r3d_span_frame_of(v, v + i, v + i + 1, 0, 0, &frame)) {
+            const r3d_span_plane_t z =
+                r3d_span_plane_of(&frame, v[0].z * DEPTH_SCALE, v[i].z * DEPTH_SCALE, v[i + 1].z * DEPTH_SCALE);
+            steep |= mathf_abs(z.dx) + mathf_abs(z.dy) >= (float)R3D_SPAN_DEPTH_STEPS_EXACT;
+        }
+    }
+    TEST_ASSERT_TRUE(steep);
+
+    const uint16_t colour = RGB565BE(0xa04020);
+    const uint16_t limit = r3d_span_depth_limit(lens.depth_near / lens.project.near_z);
+    r3d_span_writer_t writer;
+    r3d_span_target_t target = scene_target(0, SCENE_H, &writer);
+    target.skip_hidden = true;
+    draw_clipped(corners, colour, &target, work, 0U);
+    int drawn = 0;
+    for (int i = 0; i < SCENE_W * SCENE_H; i++) {
+        const uint16_t z = plane(0, PLANE_DEPTH)[i];
+        TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
+        TEST_ASSERT_EQUAL_HEX16(z == R3D_DEPTH_EMPTY ? 0 : colour, plane(0, PLANE_COLOUR)[i]);
+        TEST_ASSERT_EQUAL_UINT16(z == R3D_DEPTH_EMPTY ? 0 : TAG_BASE, plane(0, PLANE_TAG)[i]);
+        drawn += z != R3D_DEPTH_EMPTY;
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, drawn);
 }
 
 /* A cluster the rows call bounded is drawn from its vertices as given, so a
@@ -840,13 +967,16 @@ run_r3d_style_pipeline_suite(void) {
     RUN_TEST(test_transform_fast_range_bits);
     RUN_TEST(test_clipped_and_mixed_clusters_keep_the_target_style);
     RUN_TEST(test_styles_match_pipeline_colours);
+    RUN_TEST(test_depth_step_limit_caps_at_the_boundary);
+    RUN_TEST(test_flat_fill_keeps_the_uncapped_walk);
     RUN_TEST(test_the_hidden_test_changes_no_pixel_of_a_reading_draw);
     RUN_TEST(test_the_hidden_test_changes_no_pixel_of_a_writing_draw);
     RUN_TEST(test_rows_change_no_pixel_of_a_draw);
     RUN_TEST(test_infinite_depth_bounded_cluster_draws_nothing);
     RUN_TEST(test_a_reading_draw_reaches_no_fill_for_a_hidden_cluster_only_when_skipping);
     RUN_TEST(test_a_writing_draw_reaches_no_fill_for_a_hidden_cluster_only_when_skipping);
-    RUN_TEST(test_skipping_selects_the_capped_fill_in_front_and_clipped);
+    RUN_TEST(test_only_the_capped_sliver_changes_after_a_depth_skip);
+    RUN_TEST(test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit);
     RUN_TEST(test_bounded_rows_skip_the_per_triangle_depth_test);
 }
 

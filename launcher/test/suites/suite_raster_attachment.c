@@ -499,9 +499,10 @@ test_copies_share_a_hue_and_a_shape_drawn_once_is_grey(void) {
     TEST_ASSERT_NOT_NULL(copy);
     *copy = *r->instance[1].mesh;
     copy->colors = red;
-    mat4f_t shifted = mat4f_identity();
-    shifted.m[0][MAT3F_AXES] = COPY_SHIFT;
-    const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, &shifted, NULL, NULL}};
+    mat4f_t* shifted = &r->model[1];
+    *shifted = mat4f_identity();
+    shifted->m[0][MAT3F_AXES] = COPY_SHIFT;
+    const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, shifted, NULL, NULL}};
     r->raster.instances = three;
     r->raster.instance_count = 3;
     raster_rig_attach(r, one, 1);

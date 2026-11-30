@@ -24,10 +24,8 @@ TUNE(cullview, level, 0, 0, R3D_LIT_TREE_DEPTH_MAX);
 
 /* Fates as the view paints them. */
 static const uint32_t FATE_RGB[RASTER_FATE_COUNT] = {
-    [RASTER_FATE_CULLED] = 0x505050,
-    [RASTER_FATE_NOT_SET_UP] = 0x2F6FE0,
-    [RASTER_FATE_HIDDEN] = 0xE03C2F,
-    [RASTER_FATE_DRAWN] = 0x3CC850,
+    [RASTER_FATE_CULLED] = 0x505050,  [RASTER_FATE_NOT_SET_UP] = 0x2F6FE0, [RASTER_FATE_HIDDEN] = 0xE03C2F,
+    [RASTER_FATE_SKIPPED] = 0xAA63EE, [RASTER_FATE_DRAWN] = 0x3CC850,
 };
 #define FRUSTUM_RGB 0xFFFFFF
 /* A culled cluster is a screen door: one pixel of each square this many on a
@@ -41,6 +39,7 @@ static const unsigned FATE_KEEP[RASTER_FATE_COUNT] = {
     [RASTER_FATE_CULLED] = RGB565_SCALE_UNIT * 3 / KEEP_STEPS,
     [RASTER_FATE_NOT_SET_UP] = RGB565_SCALE_UNIT * 7 / KEEP_STEPS,
     [RASTER_FATE_HIDDEN] = RGB565_SCALE_UNIT * 11 / KEEP_STEPS,
+    [RASTER_FATE_SKIPPED] = RGB565_SCALE_UNIT * 9 / KEEP_STEPS,
     [RASTER_FATE_DRAWN] = RGB565_SCALE_UNIT,
 };
 
@@ -66,6 +65,7 @@ list_drawn(raster_cull_t* s, const raster_t* raster) {
         const r3d_lit_mesh_t* mesh = instance->mesh;
         assert(at < RASTER_CULL_CLUSTERS_MAX);
         const int head = at++;
+        s->drawn_head[i] = (uint16_t)head;
         const int count = r3d_lod_list_drawn(mesh, instance->lod_coarse, raster_lod_dithering(raster, instance),
                                              &s->drawn[at], RASTER_CULL_CLUSTERS_MAX - at);
         for (int k = 0; k < count; k++) {
@@ -134,6 +134,26 @@ begin(const raster_attachment_t* self, const raster_t* raster, const render_view
     s->from = (raster_cull_from_t)from;
     memset(&s->frame, 0, sizeof s->frame);
     memset(s->covered, 0, sizeof s->covered);
+    /* The spectator paints the live level picks. A refinement may draw a different cut. */
+    if (!raster->finest_levels) {
+        memset(s->skipped, 0, sizeof s->skipped);
+        if (view->skip_hidden) {
+            list_drawn(s, raster);
+        }
+    }
+}
+
+static void
+hidden_skipped(void* state, int entry, int cluster, unsigned slice) {
+    raster_cull_t* s = state;
+    if (s->spectating || s->raster->finest_levels) {
+        return;
+    }
+    const int head = s->drawn_head[entry];
+    const int j = index_in(s, head, cluster);
+    assert(j >= 0);
+    /* Each preceding entry has one header ahead of its cluster slots. */
+    bits32_set(s->skipped[slice], (size_t)(head - entry + j));
 }
 
 /* The camera's draw tags each pixel with its triangle, a spectator's with
@@ -184,14 +204,18 @@ count_vertices(r3d_pipeline_counts_t* counts, const r3d_lod_morph_t* morph, cons
     }
 }
 
-/* The fates of the instance at `w`'s `count` kept clusters: hidden where set
- * up, else not set up. */
+/* Depth skips take precedence over the replay until pixel tags establish coverage. */
 static void
 mark_set_up(raster_cull_t* s, const drawn_at_t* w, const uint16_t* kept, int count) {
     for (int k = 0; k < count; k++) {
         const int j = index_in(s, w->at, kept[k]);
         assert(j >= 0);
-        s->fate[w->base + j] = s->set_up[k] != 0 ? RASTER_FATE_HIDDEN : RASTER_FATE_NOT_SET_UP;
+        const size_t slot = (size_t)(w->base + j);
+        if (bits32_get(s->skipped[0], slot) || bits32_get(s->skipped[1], slot)) {
+            s->fate[slot] = RASTER_FATE_SKIPPED;
+        } else {
+            s->fate[slot] = s->set_up[k] != 0 ? RASTER_FATE_HIDDEN : RASTER_FATE_NOT_SET_UP;
+        }
     }
 }
 
@@ -681,8 +705,13 @@ show(const raster_attachment_t* self, const raster_t* raster, const gfx_target_t
 
 raster_attachment_t
 raster_cull_view(void* state) {
-    return (raster_attachment_t){
-        .format = IMAGE_U32, .clear = clear, .begin = begin, .writer = writer, .show = show, .state = state};
+    return (raster_attachment_t){.format = IMAGE_U32,
+                                 .clear = clear,
+                                 .begin = begin,
+                                 .writer = writer,
+                                 .show = show,
+                                 .hidden_skipped = hidden_skipped,
+                                 .state = state};
 }
 
 /* The camera's frustum to `depth` world units, its apex at the camera. */

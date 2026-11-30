@@ -128,8 +128,9 @@ span_checksum(bool dither) {
     return checksum;
 }
 
+/* Steep slivers pin the uncapped depth test and its colour winners. */
 static void
-test_ceiling_four_flat_is_bit_identical(void) {
+test_ceiling_four_flat_matches_the_uncapped_oracle(void) {
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.ceiling, hot_default.ceiling);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.style, hot_default.style);
     TEST_ASSERT_EQUAL_HEX32(CEILING_FOUR_FLAT_CHECKSUM, span_checksum(false));
@@ -456,7 +457,7 @@ run_r3d_small_suite(void) {
     RUN_TEST(test_grain_screen_phase_with_odd_window_and_known_shades);
     RUN_TEST(test_dither_equal_packed_colours_and_equal_edges_use_flat);
     RUN_TEST(test_writer_and_draw_select_the_same_depth_under_every_style);
-    RUN_TEST(test_ceiling_four_flat_is_bit_identical);
+    RUN_TEST(test_ceiling_four_flat_matches_the_uncapped_oracle);
     RUN_TEST(test_whole_triangle_dither_is_bit_identical);
     RUN_TEST(test_selector_random_triangles_and_gate_boundaries);
     RUN_TEST(test_grain_shade_preserves_channel_direction_without_overflow);
