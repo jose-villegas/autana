@@ -388,7 +388,7 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     const float depth_scale = (float)R3D_SPAN_DEPTH_MAX;
     su->z = r3d_span_plane_of(&f, v[0]->z * depth_scale, v[1]->z * depth_scale, v[2]->z * depth_scale);
     su->depth_max = R3D_SPAN_DEPTH_MAX;
-    if (r3d_span_depth_is_steep(r3d_span_depth_float_steps(su->z.dx, su->z.dy))) {
+    if (target->skip_hidden) {
         su->depth_max = r3d_span_depth_cap_max(r3d_span_depth_cap(v[0], v[1], v[2]));
     }
     const float scale = 1.0F / (float)(1U << level);

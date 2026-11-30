@@ -286,7 +286,8 @@ drops a triangle hidden behind what was already drawn
 
 A scene can also have its camera drop each cluster wholly behind what was
 already drawn, before any of its triangles is set up:
-`camera_set_skip_hidden()`, off by default. Pixels do not change.
+`camera_set_skip_hidden()`, off by default. Enabling it can change pixels
+where a steep triangle reaches its [vertex depth limit](frame/Culling.md#hidden-cluster-skipping).
 
 - **Use** it where most clusters hide behind nearer ones. Elsewhere the test
   can cost more than the work it skips.

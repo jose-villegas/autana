@@ -15,13 +15,12 @@
     __attribute__((aligned(CONFIG_ESP32S3_INSTRUCTION_CACHE_LINE_SIZE), patchable_function_entry(slots, slots)))
 /* IRAM saves about a tenth of draw cycles in dense scenes and avoids
  * instruction cache misses in cull setup. Entries need 4-byte alignment.
- * IRAM budget: release 7377 B, dev 7369 B, diag 7369 B */
+ * IRAM budget: 7396 B (includes 4 B of Xtensa branch-target alignment padding) */
 #define RENDER_IRAM_ATTR   IRAM_ATTR __attribute__((aligned(4)))
-/* The boxed cluster transform and read-only draw for a view that skips
- * clusters behind drawn depth (render_view_t.skip_hidden), placed with the
- * draw path. IRAM is granted per measured ms saved per KB, the largest free
- * internal block noted with it.
- * IRAM budget: release 1941 B, dev 1994 B, diag 1994 B */
+/* The draw path's copies for a view that skips clusters behind drawn depth
+ * (render_view_t.skip_hidden), placed with the draw path. IRAM is granted per
+ * measured ms saved per KB, the largest free internal block noted with it.
+ * IRAM budget: release 3335 B, dev 3388 B, diag 3388 B */
 #define RENDER_SKIP_ATTR   RENDER_IRAM_ATTR
 /* The fill and row walk of a textured triangle that divides u and v by
  * depth, placed with the draw path as RENDER_SKIP_ATTR is: in IRAM they take

@@ -48,7 +48,7 @@ typedef struct r3d_hidden_slice r3d_hidden_slice_t;
 typedef struct r3d_span_target {
     const r3d_span_writer_t* writers; /* writer_count of them; none: colour and depth only */
     int writer_count;
-    bool skip_hidden; /* enable hidden-cluster tests */
+    bool skip_hidden; /* enable hidden-cluster tests and bound fill and writer depth */
     /* The draw's render_texture_settings_t: divide_px, affine_bend in
      * 1/RENDER_TEXTURE_BEND_STEPS texel, affine_level and far_level, the two levels
      * sharing a byte so the target keeps its size. */
@@ -143,14 +143,22 @@ void r3d_span_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t*
 void r3d_span_triangle_solid(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                              const r3d_span_vertex_t* c, uint16_t color);
 
-/* The solid fill in the corners' mean colour, then the target's writers. */
+/* The solid fill in one colour, the corners' mean, capped as
+ * r3d_span_capped_triangle() when target->skip_hidden, then the target's
+ * writers over it. */
 void r3d_span_triangle_mean(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                             const r3d_span_vertex_t* c);
+
+/* Either fill, `face` R3D_SPAN_FACE_NONE or its colour, writing no depth nearer than
+ * r3d_span_depth_limit() of the nearest vertex: what a skip of whole clusters
+ * behind drawn depth relies on. */
+void r3d_span_capped_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                              const r3d_span_vertex_t* c, uint32_t face);
 
 /* Right after either fill of the same triangle into the same target: its
  * writers over the pixels it covers. `solid` must say whether that fill used a
  * face colour: the small-triangle choice depends on it, and the writers must
- * take the same path as the fill, including its depth limit for steep slivers.
+ * take the same path as the fill, including the vertex limit when target->skip_hidden.
  * A caller with no writers never calls it, so the fill itself carries none
  * of their cost. */
 void r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
@@ -158,7 +166,7 @@ void r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_ver
 
 /* Either fill, or with `write` the target's writers, through a screen mask:
  * bit R3D_SPAN_SCREEN_BIT(x, y) set draws that pixel, a clear bit skips it.
- * The depth of a steep sliver is bounded by its vertices in either mode.
+ * With target->skip_hidden, steep slivers respect their vertex limit.
  * The fast fills test no mask. */
 void r3d_span_screen_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                               const r3d_span_vertex_t* c, uint32_t face, uint16_t mask, bool write);

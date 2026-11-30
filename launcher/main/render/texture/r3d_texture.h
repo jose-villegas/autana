@@ -104,7 +104,7 @@ r3d_texture_level_bytes(unsigned format, int side_log2) {
 }
 
 /* r3d_span_triangle() with a texture: the same coverage and depth test,
- * corrected to the nearest-vertex depth limit for steep slivers. The level
+ * capped at the nearest-vertex depth limit when target->skip_hidden. The level
  * is chosen once per triangle from the texels a pixel steps. A MASK1 texel 0
  * leaves its pixel. The target's writers follow each span it drew. Returns
  * false, drawing nothing, for an INDEX4 level from

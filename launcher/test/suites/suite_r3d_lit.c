@@ -406,17 +406,18 @@ test_bistro_sliver_writer_matches_fill_coverage(void) {
         canvases_clear();
         r3d_span_target_t target = canvas_target(CANVAS_PLAIN);
         uint16_t* const tags = canvases[CANVAS_REST].depth;
+        target.skip_hidden = true;
         target.writers = &writer;
         target.writer_count = 1;
         target.rows.count++;
         target.rows.attachment[GFX_ATTACHMENT_FURTHER] = (image_t){tags, IMAGE_U16, W, H, IMAGE_PITCH(IMAGE_U16, W)};
         switch (kind) {
             case SHADED:
-                r3d_span_triangle(&target, a, b, c);
+                r3d_span_capped_triangle(&target, a, b, c, R3D_SPAN_FACE_NONE);
                 r3d_span_triangle_write(&target, a, b, c, false);
                 break;
             case SOLID:
-                r3d_span_triangle_solid(&target, a, b, c, face);
+                r3d_span_capped_triangle(&target, a, b, c, face);
                 r3d_span_triangle_write(&target, a, b, c, true);
                 break;
             case MEAN: r3d_span_triangle_mean(&target, a, b, c); break;
@@ -1579,7 +1580,8 @@ test_a_cluster_writes_no_depth_nearer_than_its_limit(void) {
     r3d_pipeline_vertex_t cs[4];
     r3d_pipeline_rows_t rows;
     const r3d_lit_mesh_t mesh = slanted_quad(&m, cs, &rows);
-    const r3d_span_target_t target = fixture();
+    r3d_span_target_t target = fixture();
+    target.skip_hidden = true;
     const uint16_t visible[1] = {0};
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
     r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, &rows, &target, pipeline_work());
@@ -1650,14 +1652,13 @@ release_tall(void) {
     tall_depth = NULL;
 }
 
-/* The sliver whose fill once carried its depth plane far past its nearest
- * vertex's: (x, y) in pixels and inverse depth, 1/16 pixel steps. */
+/* This sliver saturates its depth step. */
 #define SLIVER_BOTTOM_ROW 400
 #define SLIVER_NEAR_Z     0.25F
 #define SLIVER_FAR_Z      0.125F
 #define SLIVER_RIGHT_X    (22.0F + (1.0F / R3D_SUBPIXEL))
 
-/* The pixel the old fill wrote R3D_DEPTH_NEAREST at. */
+/* The uncapped plane reaches R3D_DEPTH_NEAREST at this pixel. */
 #define SLIVER_WITNESS_X  21
 #define SLIVER_WITNESS_Y  299
 
@@ -1679,8 +1680,9 @@ test_a_sliver_over_depth_above_its_limit_draws_nothing(void) {
     const r3d_span_vertex_t v[3] = {sv(20.0F, 0.0F, SLIVER_FAR_Z, 9, 9, 9),
                                     sv(22.0F, (float)SLIVER_BOTTOM_ROW, SLIVER_NEAR_Z, 9, 9, 9),
                                     sv(SLIVER_RIGHT_X, (float)SLIVER_BOTTOM_ROW, SLIVER_FAR_Z, 9, 9, 9)};
-    const r3d_span_target_t target = r3d_span_target(tall_color, tall_depth, W, 0, rows);
-    r3d_span_triangle(&target, &v[0], &v[1], &v[2]);
+    r3d_span_target_t target = r3d_span_target(tall_color, tall_depth, W, 0, rows);
+    target.skip_hidden = true;
+    r3d_span_capped_triangle(&target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE);
     TEST_ASSERT_EQUAL_HEX16_MESSAGE(above, tall_depth[(SLIVER_WITNESS_Y * W) + SLIVER_WITNESS_X],
                                     "the sliver wrote depth past its limit");
     TEST_ASSERT_EACH_EQUAL_HEX16_MESSAGE(above, tall_depth, W * rows, "the sliver changed a depth");
@@ -1819,9 +1821,10 @@ test_large_steep_triangles_write_no_depth_past_their_limit(void) {
         saturated += limit == R3D_DEPTH_NEAREST;
         const int row0 = random_within(&state, 0, H / 2);
         (void)fixture();
-        const r3d_span_target_t window = fixture_rows(row0, row0 + (H / 2));
-        r3d_span_triangle(&window, &v[0], &v[1], &v[2]);
-        r3d_span_triangle(&window, &v[0], &v[2], &v[1]);
+        r3d_span_target_t window = fixture_rows(row0, row0 + (H / 2));
+        window.skip_hidden = true;
+        r3d_span_capped_triangle(&window, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE);
+        r3d_span_capped_triangle(&window, &v[0], &v[2], &v[1], R3D_SPAN_FACE_NONE);
         for (int i = 0; i < W * H; i++) {
             TEST_ASSERT_LESS_OR_EQUAL_UINT16_MESSAGE(limit, depth[i], "a fill wrote depth past its limit");
             written += depth[i] != R3D_DEPTH_EMPTY;

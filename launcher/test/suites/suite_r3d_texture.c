@@ -311,6 +311,7 @@ test_a_far_level_sliver_is_capped(void) {
     }
     r3d_span_target_t target = r3d_span_target(color, depth, FAR_SLIVER_COLS, 0, FAR_SLIVER_ROWS);
     target.texture_far_level = LEVEL_2;
+    target.skip_hidden = true;
     const float bottom = (float)(FAR_SLIVER_ROWS - 1);
     const r3d_span_vertex_t a = vertex(20.0F, 0.0F, FAR_SLIVER_FAR_Z, FAR_GREY),
                             b = vertex(22.0F, bottom, FAR_SLIVER_NEAR_Z, FAR_GREY),
@@ -724,12 +725,14 @@ test_a_steep_screen_sliver_respects_the_mask_and_depth_limit(void) {
         const r3d_span_vertex_t* b = &STEEP_SLIVER[1 + winding];
         const r3d_span_vertex_t* c = &STEEP_SLIVER[2 - winding];
         clear();
-        const r3d_span_target_t full = target_at(1);
+        r3d_span_target_t full = target_at(1);
+        full.skip_hidden = true;
         r3d_span_screen_triangle(&full, a, b, c, R3D_SPAN_FACE_NONE, UINT16_MAX, false);
         int kept = 0, cut = 0;
         for (int inverse = 0; inverse < 2; inverse++) {
             memset(buffers, 0, 2 * PIXELS * sizeof(*buffers));
             r3d_span_target_t masked = target_at(0);
+            masked.skip_hidden = true;
             const uint16_t mask = inverse ? (uint16_t)~checkerboard : checkerboard;
             r3d_span_screen_triangle(&masked, a, b, c, R3D_SPAN_FACE_NONE, mask, false);
             r3d_span_writer_t writer;
@@ -766,6 +769,7 @@ test_steep_texture_walkers_and_writers_respect_the_depth_limit(void) {
         for (int mode = AFFINE; mode < TEXTURE_MODES; mode++) {
             clear();
             r3d_span_target_t target = target_at(0);
+            target.skip_hidden = true;
             r3d_span_writer_t writer;
             with_marking_writer(&target, &writer);
             const float extent = mode == LEVELLED ? TEX_SIDE : 1.0F / (float)R3D_SPAN_RANGE;

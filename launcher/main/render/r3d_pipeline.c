@@ -711,7 +711,7 @@ clip_to_guard(r3d_pipeline_work_t* work, int n) {
 enum {
     DRAW_BOUNDED = 1U << 0,  /* every vertex passed the near and range tests: no iz tests */
     DRAW_WRITES = 1U << 1,   /* the target's writers follow each fill */
-    DRAW_SKIPPING = 1U << 2, /* clusters behind drawn depth are skipped */
+    DRAW_SKIPPING = 1U << 2, /* clusters behind drawn depth are skipped; fills cap depth */
     DRAW_TEXTURED = 1U << 3, /* the mesh's marked triangles of a cluster with a material draw textured */
 };
 
@@ -731,7 +731,9 @@ fill_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const
         }
         return;
     }
-    if (face == R3D_SPAN_FACE_NONE) {
+    if ((mode & DRAW_SKIPPING) != 0) {
+        r3d_span_capped_triangle(target, a, b, c, face);
+    } else if (face == R3D_SPAN_FACE_NONE) {
         r3d_span_triangle(target, a, b, c);
     } else {
         r3d_span_triangle_solid(target, a, b, c, (uint16_t)face);
@@ -966,7 +968,9 @@ static inline __attribute__((always_inline)) void
 draw_clipped(int n, uint32_t face, const r3d_span_target_t* target, r3d_pipeline_work_t* work, uint16_t screen) {
     const r3d_span_vertex_t* s = work->clip.projected;
     for (int i = 1; i + 1 < n; i++) {
-        fill_triangle(target, &s[0], &s[i], &s[i + 1], face, target->writer_count != 0 ? DRAW_WRITES : 0U, screen);
+        fill_triangle(target, &s[0], &s[i], &s[i + 1], face,
+                      (target->writer_count != 0 ? DRAW_WRITES : 0U) | (target->skip_hidden ? DRAW_SKIPPING : 0U),
+                      screen);
     }
 }
 
@@ -1049,6 +1053,12 @@ fill_back_reading(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const
     fill_side(mesh, v, t, face, c, target, 0U, 0, 0U);
 }
 
+static __attribute__((noinline)) void
+fill_back_skipping(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], int t, uint32_t face,
+                   const r3d_lit_cluster_t* c, const r3d_span_target_t* target) {
+    fill_side(mesh, v, t, face, c, target, DRAW_SKIPPING, 0, 0U);
+}
+
 /* Triangle `t` of cluster `c`, wholly in front of the near plane: seen from
  * behind, a double-sided one shows its back colours when the mesh has them,
  * picked here once a triangle by the winding, the side a fragment shader
@@ -1077,6 +1087,8 @@ draw_in_front(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3
     if (area2 >= 0 && mesh->back_count != 0) {
         if (weight != 0 || screen != 0 || (mode & DRAW_WRITES) != 0) {
             fill_back(mesh, v, t, face, c, target, mode, weight, screen);
+        } else if ((mode & DRAW_SKIPPING) != 0) {
+            fill_back_skipping(mesh, v, t, face, c, target);
         } else {
             fill_back_reading(mesh, v, t, face, c, target);
         }

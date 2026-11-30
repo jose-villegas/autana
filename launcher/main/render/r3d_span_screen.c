@@ -108,11 +108,7 @@ r3d_span_screen_triangle(const r3d_span_target_t* target, const r3d_span_vertex_
     const r3d_span_edge_t e[] = {r3d_span_edge(a, p), r3d_span_edge(p, q), r3d_span_edge(q, a)};
     const float area = (float)area2;
     const screen_plane_t depth = screen_plane(a, b, c, area, a->z, b->z, c->z);
-    const float fixed_per_pixel = R3D_SUBPIXEL * (float)R3D_SPAN_DEPTH_MAX;
-    uint16_t cap = R3D_DEPTH_NEAREST;
-    if (r3d_span_depth_is_steep(r3d_span_depth_float_steps(depth.dx * fixed_per_pixel, depth.dy * fixed_per_pixel))) {
-        cap = r3d_span_depth_cap(a, b, c);
-    }
+    const uint16_t cap = target->skip_hidden ? r3d_span_depth_cap(a, b, c) : R3D_DEPTH_NEAREST;
     const screen_fill_t fill = {a,
                                 depth,
                                 screen_plane(a, b, c, area, a->r, b->r, c->r),

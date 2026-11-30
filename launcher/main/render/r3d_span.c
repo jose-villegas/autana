@@ -110,9 +110,11 @@ depth_at(const gradients_t* g, recti_t box, const r3d_span_vertex_t* v) {
  * within their depth limit needs no clamp in the row walk. */
 static __attribute__((noinline)) void
 cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
-                int64_t high, gradients_t* g) {
+                gradients_t* g) {
     const uint16_t limit = r3d_span_depth_cap(a, b, c);
     if (limit < R3D_DEPTH_NEAREST) {
+        int64_t low, high;
+        plane_limits(g->base[0], g->dx[0], g->dy[0], box, &low, &high);
         const int32_t max = r3d_span_depth_cap_max(limit);
         if (high > max && (depth_at(g, box, a) > max || depth_at(g, box, b) > max || depth_at(g, box, c) > max)) {
             g->depth_cap = limit;
@@ -122,10 +124,10 @@ cap_steep_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3
 }
 
 static inline void
-cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box, int64_t high,
+cap_depth(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, recti_t box,
           gradients_t* g) {
     if (r3d_span_depth_is_steep(mathi_abs(g->dx[0]) + mathi_abs(g->dy[0]))) {
-        cap_steep_depth(a, b, c, box, high, g);
+        cap_steep_depth(a, b, c, box, g);
     }
 }
 
@@ -359,17 +361,19 @@ walk_rows_of(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
     *right_edge = right;
 }
 
+static RENDER_IRAM_ATTR void
+walk_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
+          r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
+    walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, false);
+}
+
+/* The walk of a steep triangle in a view that skips hidden clusters, its
+ * depth capped: rare, so in flash. */
 static __attribute__((noinline)) void
 walk_capped_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
                  r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
     R3D_PATH_HIT(walk_capped);
     walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, true);
-}
-
-static RENDER_IRAM_ATTR void
-walk_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTRIBUTES], int y0, int y1,
-          r3d_span_walk_edge_t* left_edge, r3d_span_walk_edge_t* right_edge) {
-    walk_rows_of(target, f, row, y0, y1, left_edge, right_edge, false);
 }
 
 /* Every writer of the target over one span. */
@@ -431,8 +435,8 @@ shift_carry(const fill_t* f, uint32_t carry[ATTRIBUTES], int attributes, int col
 /* The long edge v0-v2 runs the whole height on one side; the short side is
  * v0-v1 above the split and v1-v2 below it. */
 static inline __attribute__((always_inline)) void
-walk(const r3d_span_target_t* target, const fill_t* f, const walk_t* w, bool writing) {
-    const bool capped = f->g->depth_cap != 0;
+walk(const r3d_span_target_t* target, const fill_t* f, const walk_t* w, bool writing, bool capped) {
+    capped = capped && f->g->depth_cap != 0;
     r3d_span_walk_edge_t long_edge = r3d_span_walk_edge_at(w->v0, w->v2, w->y_first);
     uint32_t* carry = (uint32_t*)f->g->base;
     const int attributes = carried_attributes(f, writing);
@@ -687,18 +691,13 @@ fill_small_styled(const r3d_span_target_t* target, const r3d_span_vertex_t* a, c
  * at centres in `box`, so the largest corner bounds it; a start clamped up
  * from below zero lifts the span by at most the lowest corner's shortfall.
  * The corners lie past where the walk steps, so the sums need 64 bits. */
-static inline int32_t
-depth_bound(int64_t low, int64_t high) {
-    const int64_t lifted = high - (low < 0 ? low : 0);
-    return (int32_t)((lifted < value_max[0] ? lifted : value_max[0]) >> R3D_DEPTH_SHIFT);
-}
-
 int32_t
 r3d_span_plane_bound(int32_t top, int32_t dx, int32_t dy, recti_t box) {
     int64_t low;
     int64_t high;
     plane_limits(top, dx, dy, box, &low, &high);
-    return depth_bound(low, high);
+    const int64_t lifted = high - (low < 0 ? low : 0);
+    return (int32_t)((lifted < value_max[0] ? lifted : value_max[0]) >> R3D_DEPTH_SHIFT);
 }
 
 bool
@@ -746,6 +745,7 @@ r3d_span_uniform(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r
 static void
 set_up_planes(fill_t* f, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], const r3d_span_frame_t* p, recti_t box,
               int y_anchor, gradients_t* g) {
+    g->in_range = r3d_span_plane_in_range(g->base[0], g->dx[0], g->dy[0], value_max[0], box);
     if (f->shading == FILL_FACE) {
         return;
     }
@@ -784,27 +784,33 @@ set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3
     if (face != R3D_SPAN_FACE_NONE) {
         f->flat_color = (uint16_t)face;
     }
-    int32_t bound = f->flat_z;
-    int64_t low = 0;
-    int64_t high = 0;
-    if (f->shading != FILL_FLAT) {
-        plane_limits(g->base[0], g->dx[0], g->dy[0], box, &low, &high);
-        bound = depth_bound(low, high);
-    }
+    const int32_t bound =
+        f->shading == FILL_FLAT ? f->flat_z : r3d_span_plane_bound(g->base[0], g->dx[0], g->dy[0], box);
     if (r3d_span_hidden(target, bound, box)) {
         return false;
     }
     if (f->shading != FILL_FLAT) {
-        g->in_range = low >= 0 && high <= value_max[0];
-        cap_depth(v[0], v[1], v[2], box, high, g);
         set_up_planes(f, v, &p, box, y_anchor, g);
     }
     return true;
 }
 
-static RENDER_IRAM_ATTR void
-r3d_span_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
-                       const r3d_span_vertex_t* c, uint32_t face) {
+/* Keep vertex-limit work outside the ordinary fill setup. */
+static RENDER_SKIP_ATTR bool
+set_up_capped_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], recti_t box,
+                   int y_anchor, uint32_t face, fill_t* f, gradients_t* g) {
+    if (!set_up_fill(target, v, box, y_anchor, face, f, g)) {
+        return false;
+    }
+    if (f->shading != FILL_FLAT) {
+        cap_depth(v[0], v[1], v[2], box, g);
+    }
+    return true;
+}
+
+static inline __attribute__((always_inline)) void
+triangle_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+            const r3d_span_vertex_t* c, uint32_t face, bool capped) {
     const r3d_span_extent_t e = r3d_span_extent_limits(a, b, c, flat_max_rows, flat_max_width);
     const recti_t box = r3d_span_window_box(target, e.centres);
     if (recti_is_empty(box)) {
@@ -835,8 +841,8 @@ r3d_span_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t*
     const int y_anchor = mathi_clamp(e.centres.y, -1, gfx_target_end_row(&target->rows) + 1);
     gradients_t g = {0};
     f.g = &g;
-    if (!set_up_fill(target, (const r3d_span_vertex_t* const[R3D_SPAN_CORNERS]){a, b, c}, box, y_anchor, face, &f,
-                     &g)) {
+    if (!(capped ? set_up_capped_fill : set_up_fill)(
+            target, (const r3d_span_vertex_t* const[R3D_SPAN_CORNERS]){a, b, c}, box, y_anchor, face, &f, &g)) {
         return;
     }
     if (r3d_span_stop_after == 1) {
@@ -855,15 +861,30 @@ r3d_span_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t*
                       recti_bottom(box),
                       (area2 > 0) != odd};
     FRAME_LAP("r3d.draw.fill");
-    walk(target, &f, &w, false);
+    walk(target, &f, &w, false, capped);
+}
+
+static RENDER_IRAM_ATTR void
+r3d_span_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                       const r3d_span_vertex_t* c, uint32_t face) {
+    triangle_of(target, a, b, c, face, false);
+}
+
+/* The fill of a view that skips hidden clusters, its depth capped. Noinline:
+ * an inlined copy would land in its flash wrapper r3d_span_capped_triangle,
+ * outside IRAM. */
+static RENDER_SKIP_ATTR __attribute__((noinline)) void
+r3d_span_capped_triangle_impl(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                              const r3d_span_vertex_t* c, uint32_t face) {
+    triangle_of(target, a, b, c, face, true);
 }
 
 /* The fill's own setup, depth plane only: the same path, box, plane and
  * edges, so each writer sees the depth each pixel was tested with. Not
  * skipped when hidden: the fill has already written its depth. */
-void
-r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
-                        const r3d_span_vertex_t* c, bool solid) {
+static inline __attribute__((always_inline)) void
+triangle_write_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                  const r3d_span_vertex_t* c, bool solid, bool capped) {
     const r3d_span_vertex_t* v0 = a;
     const r3d_span_vertex_t* v1 = b;
     const r3d_span_vertex_t* v2 = c;
@@ -893,11 +914,10 @@ r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t
     } else if (r3d_span_frame_of(a, b, c, box.x, y_anchor, &p)) {
         gradient(&p, a->z * DEPTH_SCALE, b->z * DEPTH_SCALE, c->z * DEPTH_SCALE, 0, &g);
         g.base[0] = first_row_value(&g, 0, box.y, y_anchor);
-        int64_t low;
-        int64_t high;
-        plane_limits(g.base[0], g.dx[0], g.dy[0], box, &low, &high);
-        g.in_range = low >= 0 && high <= value_max[0];
-        cap_depth(a, b, c, box, high, &g);
+        g.in_range = r3d_span_plane_in_range(g.base[0], g.dx[0], g.dy[0], value_max[0], box);
+        if (capped) {
+            cap_depth(a, b, c, box, &g);
+        }
     } else {
         return;
     }
@@ -908,7 +928,17 @@ r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t
                       mathi_clamp(r3d_span_first_centre(v1->y), box.y, recti_bottom(box)),
                       recti_bottom(box),
                       (area2 > 0) != odd};
-    walk(target, &f, &w, true);
+    walk(target, &f, &w, true, capped);
+}
+
+void
+r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                        const r3d_span_vertex_t* c, bool solid) {
+    if (target->skip_hidden) {
+        triangle_write_of(target, a, b, c, solid, true);
+    } else {
+        triangle_write_of(target, a, b, c, solid, false);
+    }
 }
 
 void
@@ -924,10 +954,20 @@ r3d_span_triangle_solid(const r3d_span_target_t* target, const r3d_span_vertex_t
 }
 
 void
+r3d_span_capped_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                         const r3d_span_vertex_t* c, uint32_t face) {
+    r3d_span_capped_triangle_impl(target, a, b, c, face);
+}
+
+void
 r3d_span_triangle_mean(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                        const r3d_span_vertex_t* c) {
     const uint16_t face = r3d_span_mean_rgb(a, b, c);
-    r3d_span_triangle_impl(target, a, b, c, face);
+    if (target->skip_hidden) {
+        r3d_span_capped_triangle_impl(target, a, b, c, face);
+    } else {
+        r3d_span_triangle_impl(target, a, b, c, face);
+    }
     if (target->writer_count != 0) {
         r3d_span_triangle_write(target, a, b, c, true);
     }

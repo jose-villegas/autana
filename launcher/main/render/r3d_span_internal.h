@@ -112,12 +112,6 @@ r3d_span_depth_is_steep(int32_t steps) {
     return steps >= R3D_SPAN_DEPTH_STEPS_EXACT;
 }
 
-/* The threshold is integral. Truncating the sum preserves the comparison. */
-static inline int32_t
-r3d_span_depth_float_steps(float dx, float dy) {
-    return (int32_t)mathf_min(mathf_abs(dx) + mathf_abs(dy), (float)R3D_SPAN_DEPTH_STEPS_EXACT);
-}
-
 /* The nearest 16-bit depth a fill from vertices no nearer than `iz` writes.
  * The drift covers a plane set up from a triangle of real area; a sliver's
  * float set-up can stray past it, so the fill clamps every depth it writes

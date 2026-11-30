@@ -5,6 +5,7 @@
 #define r3d_span_triangle_solid        constant_r3d_span_triangle_solid
 #define r3d_span_triangle_mean         constant_r3d_span_triangle_mean
 #define r3d_span_triangle_write        constant_r3d_span_triangle_write
+#define r3d_span_capped_triangle       constant_r3d_span_capped_triangle
 #define r3d_span_hidden                constant_r3d_span_hidden
 #define r3d_span_plane_bound           constant_r3d_span_plane_bound
 #define r3d_span_plane_in_range        constant_r3d_span_plane_in_range
@@ -34,7 +35,7 @@
 
 /* Fills the pipeline asked for, counted on their way to the real ones. */
 typedef struct {
-    int plain, solid;
+    int plain, solid, capped;
 } fill_counts_t;
 
 static fill_counts_t fills;
@@ -53,16 +54,27 @@ counted_triangle_solid(const r3d_span_target_t* target, const r3d_span_vertex_t*
     constant_r3d_span_triangle_solid(target, a, b, c, color);
 }
 
+static void
+counted_capped_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                        const r3d_span_vertex_t* c, uint32_t face) {
+    fills.capped++;
+    constant_r3d_span_capped_triangle(target, a, b, c, face);
+}
+
 /* The pipeline calls the counting fills; the suite's own calls reach the real ones. */
 #undef r3d_span_triangle
 #undef r3d_span_triangle_solid
-#define r3d_span_triangle       counted_triangle
-#define r3d_span_triangle_solid counted_triangle_solid
+#undef r3d_span_capped_triangle
+#define r3d_span_triangle        counted_triangle
+#define r3d_span_triangle_solid  counted_triangle_solid
+#define r3d_span_capped_triangle counted_capped_triangle
 #include "render/r3d_pipeline.c"
 #undef r3d_span_triangle
 #undef r3d_span_triangle_solid
-#define r3d_span_triangle       constant_r3d_span_triangle
-#define r3d_span_triangle_solid constant_r3d_span_triangle_solid
+#undef r3d_span_capped_triangle
+#define r3d_span_triangle        constant_r3d_span_triangle
+#define r3d_span_triangle_solid  constant_r3d_span_triangle_solid
+#define r3d_span_capped_triangle constant_r3d_span_capped_triangle
 #include "r3d_pixel_lens.h"
 #include "render/r3d_span.c"
 #include "suites.h"
@@ -504,10 +516,8 @@ test_depth_step_limit_caps_at_the_boundary(void) {
     for (int sign = -1; sign <= 1; sign += 2) {
         for (int offset = -1; offset <= 1; offset++) {
             const int32_t step = sign * (threshold + offset);
-            TEST_ASSERT_EQUAL(offset >= 0, r3d_span_depth_is_steep(r3d_span_depth_float_steps((float)step, 0.0F)));
-            TEST_ASSERT_EQUAL(offset >= 0, r3d_span_depth_is_steep(r3d_span_depth_float_steps(0.0F, (float)step)));
-            TEST_ASSERT_EQUAL(offset >= 0, r3d_span_depth_is_steep(r3d_span_depth_float_steps(
-                                               (float)(step / 2), (float)(step / 2 - step))));
+            TEST_ASSERT_EQUAL(offset >= 0, r3d_span_depth_is_steep(mathi_abs(step)));
+            TEST_ASSERT_EQUAL(offset >= 0, r3d_span_depth_is_steep(mathi_abs(step / 2) + mathi_abs(step / 2 - step)));
         }
     }
     for (int over = 0; over <= 1; over++) {
@@ -518,7 +528,7 @@ test_depth_step_limit_caps_at_the_boundary(void) {
         plane_limits(g.base[0], g.dx[0], g.dy[0], box, &low, &high);
         TEST_ASSERT_GREATER_THAN_INT64(cap, high);
         TEST_ASSERT_EQUAL(over, depth_at(&g, box, &b) > cap);
-        cap_depth(&a, &b, &c, box, high, &g);
+        cap_depth(&a, &b, &c, box, &g);
         TEST_ASSERT_EQUAL_UINT16(over ? limit : 0, g.depth_cap);
         TEST_ASSERT_EQUAL(!over, g.in_range);
     }
@@ -537,7 +547,7 @@ test_flat_fill_keeps_the_uncapped_walk(void) {
     target.small_fill = &walk_only;
     const uint64_t before = r3d_path_walk_capped.hits;
     const uint64_t flat_before = r3d_path_walk_flat.hits;
-    r3d_span_triangle(&target, &a, &b, &c);
+    r3d_span_capped_triangle(&target, &a, &b, &c, R3D_SPAN_FACE_NONE);
     TEST_ASSERT_GREATER_THAN_UINT64(flat_before, r3d_path_walk_flat.hits);
     TEST_ASSERT_EQUAL_UINT64(before, r3d_path_walk_capped.hits);
     /* The constant depth is the mean of the corners, under their maximum. */
@@ -675,7 +685,7 @@ test_rows_change_no_pixel_of_a_draw(void) {
 /* Every fill the draw asked for, whichever kind. */
 static int
 fills_total(void) {
-    return fills.plain + fills.solid;
+    return fills.plain + fills.solid + fills.capped;
 }
 
 /* The wall scene's triangles: the wall has two, the clear cluster two, the
@@ -726,7 +736,7 @@ static const r3d_pipeline_vertex_t SLIVER[R3D_SPAN_CORNERS] = {
 };
 
 static void
-test_a_steep_sliver_after_a_depth_skip_draws_identically(void) {
+test_only_the_capped_sliver_changes_after_a_depth_skip(void) {
     enum { HIDDEN = BOUNDED_SCENE_CLUSTERS, STEEP, CLUSTERS };
 
     static const uint16_t order[CLUSTERS] = {BOUNDED_QUAD, HIDDEN, STEEP, ACROSS_NEAR, OFF_RANGE};
@@ -759,15 +769,22 @@ test_a_steep_sliver_after_a_depth_skip_draws_identically(void) {
             fill_count[skip] = fills_total();
         }
         TEST_ASSERT_EQUAL_INT(fill_count[0] - 1, fill_count[1]);
-        const size_t bytes = SCENE_W * SCENE_H * sizeof(*planes);
-        for (int kind = PLANE_COLOUR; kind <= PLANE_TAG; kind++) {
-            TEST_ASSERT_EQUAL_MEMORY(plane(0, kind), plane(1, kind), bytes);
-        }
         const int clipped_probe = pixel_index(ACROSS_PROBE_X, ACROSS_PROBE_Y);
         TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[clipped_probe]);
         int clamped = 0;
         for (int i = 0; i < SCENE_W * SCENE_H; i++) {
-            clamped += plane(0, PLANE_DEPTH)[i] == scene->rows[STEEP].depth;
+            TEST_ASSERT_EQUAL_HEX16(plane(0, PLANE_COLOUR)[i], plane(1, PLANE_COLOUR)[i]);
+            TEST_ASSERT_EQUAL_UINT16(plane(0, PLANE_TAG)[i], plane(1, PLANE_TAG)[i]);
+            const uint16_t off = plane(0, PLANE_DEPTH)[i], on = plane(1, PLANE_DEPTH)[i];
+            if (off != on) {
+                const uint16_t limit = scene->rows[STEEP].depth;
+                TEST_ASSERT_GREATER_THAN_UINT16(limit, off);
+                TEST_ASSERT_EQUAL_UINT16(limit, on);
+                if (writes) {
+                    TEST_ASSERT_EQUAL_UINT16(TAG_BASE + STEEP, plane(1, PLANE_TAG)[i]);
+                }
+                clamped++;
+            }
         }
         TEST_ASSERT_GREATER_THAN_INT(0, clamped);
         if (writes) {
@@ -800,7 +817,7 @@ test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit(void) {
         if (r3d_span_frame_of(v, v + i, v + i + 1, 0, 0, &frame)) {
             const r3d_span_plane_t z =
                 r3d_span_plane_of(&frame, v[0].z * DEPTH_SCALE, v[i].z * DEPTH_SCALE, v[i + 1].z * DEPTH_SCALE);
-            steep |= r3d_span_depth_is_steep(r3d_span_depth_float_steps(z.dx, z.dy));
+            steep |= mathf_abs(z.dx) + mathf_abs(z.dy) >= (float)R3D_SPAN_DEPTH_STEPS_EXACT;
         }
     }
     TEST_ASSERT_TRUE(steep);
@@ -808,7 +825,8 @@ test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit(void) {
     const uint16_t colour = RGB565BE(0xa04020);
     const uint16_t limit = r3d_span_depth_limit(lens.depth_near / lens.project.near_z);
     r3d_span_writer_t writer;
-    const r3d_span_target_t target = scene_target(0, SCENE_H, &writer);
+    r3d_span_target_t target = scene_target(0, SCENE_H, &writer);
+    target.skip_hidden = true;
     draw_clipped(corners, colour, &target, work, 0U);
     int drawn = 0;
     for (int i = 0; i < SCENE_W * SCENE_H; i++) {
@@ -957,7 +975,7 @@ run_r3d_style_pipeline_suite(void) {
     RUN_TEST(test_infinite_depth_bounded_cluster_draws_nothing);
     RUN_TEST(test_a_reading_draw_reaches_no_fill_for_a_hidden_cluster_only_when_skipping);
     RUN_TEST(test_a_writing_draw_reaches_no_fill_for_a_hidden_cluster_only_when_skipping);
-    RUN_TEST(test_a_steep_sliver_after_a_depth_skip_draws_identically);
+    RUN_TEST(test_only_the_capped_sliver_changes_after_a_depth_skip);
     RUN_TEST(test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit);
     RUN_TEST(test_bounded_rows_skip_the_per_triangle_depth_test);
 }

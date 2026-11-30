@@ -113,10 +113,9 @@ A scene opts in through its camera's
 transformed cluster's box in its own rows. A skip requires strictly nearer
 depth at every pixel, so pixels and attachment writers agree at depth ties.
 
-Steep triangles can round their interpolated depth past the vertex limit.
-Setup derives the limit from the nearest vertex plus fixed-point drift, and
-the span walk clamps to it when needed. This correction applies with either
-skip setting so toggling the scan preserves depth and colour.
+A skipping view caps depth at the nearest vertex plus fixed-point drift.
+Only steep triangles whose interpolation passes that limit can change a
+pixel. A view with skipping off uses the uncapped fill and writer paths.
 
 ## Per triangle
 
