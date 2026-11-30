@@ -54,8 +54,12 @@ suites_dropped(void) {
 }
 
 void
-suite_print_skip(const suite_entry_t* entry) {
-    printf("SUITE_SKIP name=%s reason=%s\n", entry->name, entry->skip_reason);
+suite_run_entry(const suite_entry_t* entry) {
+    if (entry->skipped) {
+        printf("SUITE_SKIP name=%s reason=%s\n", entry->name, entry->skip_reason);
+    } else {
+        entry->fn();
+    }
 }
 
 int
@@ -63,11 +67,7 @@ suites_run(bool on_request) {
     for (size_t i = 0; i < suites_count(); i++) {
         const suite_entry_t* suite = suites_at(i);
         if (suite->on_request == on_request) {
-            if (suite->skipped) {
-                suite_print_skip(suite);
-            } else {
-                suite->fn();
-            }
+            suite_run_entry(suite);
         }
     }
     return suites_dropped() + (suites_count() == 0);

@@ -119,6 +119,11 @@ A suite starts from home. The shell leaves an open app first and logs
 `RUNSUITE left <app> first`. A suite that ends with a scene still held fails
 `test_a_suite_releases_every_scene_it_loads`, and the scene is unloaded.
 
+Full runs report declared skips as `SUITE_SKIP name=<suite> reason=<reason>`.
+A named skip reports `skipped=1` and fails the request. A full device run
+prints `SUITE_DONE name=<suite>` after each runner. The suite listing appends
+`skip_reason=<reason>` to skipped entries.
+
 A suite capture stops at the shell's `RUNSUITE_COMPLETE name=<suite>` line
 or after its non-`shell:` output is idle. A capture without its completion
 line is recorded as a run error. A port that

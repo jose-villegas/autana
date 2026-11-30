@@ -39,11 +39,11 @@ test_every_app_returns_heap_memory(void) {
 
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_app_memory_device_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_every_app_returns_heap_memory);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_app_memory_device_suite);
+SUITE_DEVICE_ONLY(run_app_memory_device_suite, "measures device heap capability pools");

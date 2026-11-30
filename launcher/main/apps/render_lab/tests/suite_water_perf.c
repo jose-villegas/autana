@@ -244,11 +244,11 @@ test_water_tour_stages(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_water_perf_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_water_tour_stages);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_water_perf_suite);
+SUITE_DEVICE_ONLY(run_water_perf_suite, "measures device water-tour frame stages");

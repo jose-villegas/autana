@@ -1577,11 +1577,17 @@ def run_suite(args, store, board, held_lock=None, worktree=None, commit=None):
             test_filter=patterns or None,
             console_send=getattr(args, "console_send", None))
         report_path = report_recorded_capture(final_path)
+    text = data.decode("utf-8", errors="replace")
+    skipped_names = {name for name, _ in device_report.SUITE_SKIP_RE.findall(text)}
+    skipped = any(complete.group("name") == args.suite and device_report.suite_was_skipped(complete, skipped_names)
+                  for complete in device_report.SUITE_COMPLETE_RE.finditer(text))
+    if skipped:
+        print(f"suite {args.suite}: skipped on this platform")
     failed = print_suite_output(data, final_path, "suite", reason, getattr(args, "verbose", False), BOOTS_ON_RUNNING,
                                 report_path)
-    if patterns:
+    if patterns and not skipped:
         check_test_filter(data, args.suite, patterns)
-    return 1 if failed else 0
+    return 1 if failed or skipped else 0
 
 
 def selftest(args, store, board):

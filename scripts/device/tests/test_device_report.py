@@ -1,5 +1,6 @@
 """Device reports parse suite results and perf targets from a console capture."""
 import isolation  # noqa: F401  (first: keeps the suite out of real records)
+from datetime import datetime
 import json
 import tempfile
 import unittest
@@ -28,6 +29,20 @@ PERF_TARGET_CAPTURE = """I (13050) screenshot: RUNSUITE run_sand_perf_suite
 PERF TARGET test_a_full_size_step_fits_in_the_frame_budget: measured 7184 us, goal 5800 us, distance +23.9%
 PERF TARGET SUMMARY: 1 unmet
 """
+
+class SuiteSkipReportTests(unittest.TestCase):
+    def test_skip_capture_starts_on_its_own_line_and_preserves_the_reason(self):
+        capture = ("SUITE_SKIP name=host_runner reason=fixture uses host precision = reference input\r\n"
+                   "I (42) console: SUITE_SKIP name=decoy reason=not a record\r\n"
+                   "SUITE_DONE name=device_runner\r\n")
+        self.assertEqual(device_report.SUITE_SKIP_RE.findall(capture),
+                         [("host_runner", "fixture uses host precision = reference input")])
+        self.assertEqual(device_report.SUITE_DONE_RE.findall(capture), ["device_runner"])
+        markdown, _, _ = device_report.selftest_markdown([], capture, "console.log", datetime(2026, 1, 1))
+        self.assertIn("## Skipped suites", markdown)
+        self.assertIn("host_runner", markdown)
+        self.assertIn("fixture uses host precision = reference input", markdown)
+        self.assertNotIn("decoy", markdown)
 
 
 def write_index(directory, entries):

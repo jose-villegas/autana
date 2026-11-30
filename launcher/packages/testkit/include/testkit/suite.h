@@ -34,21 +34,47 @@ void suites_record_drop(void);
 
 /* Each SUITE_REGISTER owns its entry, so the registry is as large as the set registered: there is no cap to raise. */
 void suite_link(suite_entry_t* entry);
-void suite_print_skip(const suite_entry_t* entry);
+void suite_run_entry(const suite_entry_t* entry);
 
-#define SUITE_ENTRY(fn, ...)                                                                                           \
-    _Static_assert(sizeof #fn <= SUITE_NAME_MAX + 1, #fn " is over SUITE_NAME_MAX");                                   \
-    static suite_entry_t fn##_entry = {.name = #fn, __VA_ARGS__};                                                      \
-    __attribute__((constructor)) static void fn##_register(void) { suite_link(&fn##_entry); }
+#define SUITE_ENTRY(runner, ...)                                                                                       \
+    _Static_assert(sizeof #runner <= SUITE_NAME_MAX + 1, #runner " is over SUITE_NAME_MAX");                           \
+    static suite_entry_t runner##_entry = {.name = #runner, __VA_ARGS__};                                              \
+    __attribute__((constructor)) static void runner##_register(void) { suite_link(&runner##_entry); }
 
 /* SUITE_REGISTER_ON_REQUEST suites run only when the caller explicitly selects them. */
 #define SUITE_REGISTER(runner)            SUITE_ENTRY(runner, .fn = runner)
 #define SUITE_REGISTER_ON_REQUEST(runner) SUITE_ENTRY(runner, .fn = runner, .on_request = true)
 
+#define SUITE_SKIP_ENTRY(runner, reason, requested)                                                                    \
+    SUITE_ENTRY(runner, .skip_reason = reason, .skipped = true, .on_request = requested)
+
 #if defined(DEVICE_BUILD) || defined(ESP_PLATFORM)
-#define SUITE_HOST_ONLY(fn, reason)                                                                                    \
-    _Static_assert(sizeof(reason) > 1 && sizeof(reason) <= SUITE_SKIP_REASON_MAX + 1, "invalid suite skip reason");    \
-    SUITE_ENTRY(fn, .skip_reason = reason, .skipped = true)
+#define SUITE_HOST_ENTRY(runner, reason)           SUITE_SKIP_ENTRY(runner, reason, false)
+#define SUITE_HOST_REQUEST_ENTRY(runner, reason)   SUITE_SKIP_ENTRY(runner, reason, true)
+#define SUITE_DEVICE_ENTRY(runner, reason)         SUITE_REGISTER(runner)
+#define SUITE_DEVICE_REQUEST_ENTRY(runner, reason) SUITE_REGISTER_ON_REQUEST(runner)
 #else
-#define SUITE_HOST_ONLY(fn, reason) SUITE_REGISTER(fn)
+#define SUITE_HOST_ENTRY(runner, reason)           SUITE_REGISTER(runner)
+#define SUITE_HOST_REQUEST_ENTRY(runner, reason)   SUITE_REGISTER_ON_REQUEST(runner)
+#define SUITE_DEVICE_ENTRY(runner, reason)         SUITE_SKIP_ENTRY(runner, reason, false)
+#define SUITE_DEVICE_REQUEST_ENTRY(runner, reason) SUITE_SKIP_ENTRY(runner, reason, true)
 #endif
+
+#define SUITE_CHECK_REASON(reason)                                                                                     \
+    _Static_assert(sizeof("" reason) > 1 && sizeof(reason) <= SUITE_SKIP_REASON_MAX + 1, "invalid suite skip reason")
+
+#define SUITE_HOST_ONLY(runner, reason)                                                                                \
+    SUITE_CHECK_REASON(reason);                                                                                        \
+    SUITE_HOST_ENTRY(runner, reason)
+
+#define SUITE_DEVICE_ONLY(runner, reason)                                                                              \
+    SUITE_CHECK_REASON(reason);                                                                                        \
+    SUITE_DEVICE_ENTRY(runner, reason)
+
+#define SUITE_DEVICE_ONLY_ON_REQUEST(runner, reason)                                                                   \
+    SUITE_CHECK_REASON(reason);                                                                                        \
+    SUITE_DEVICE_REQUEST_ENTRY(runner, reason)
+
+#define SUITE_HOST_ONLY_ON_REQUEST(runner, reason)                                                                     \
+    SUITE_CHECK_REASON(reason);                                                                                        \
+    SUITE_HOST_REQUEST_ENTRY(runner, reason)

@@ -1,24 +1,9 @@
-#ifdef ESP_PLATFORM
-#include "sdkconfig.h"
-
-/* The recorded bit-exact oracle uses separate multiplies and adds and scalar division. */
-#pragma GCC optimize("fp-contract=off")
-#pragma push_macro("CONFIG_MATH_FPU_RECIP")
-#undef CONFIG_MATH_FPU_RECIP
-#define CONFIG_MATH_FPU_RECIP 0
-#include "math/scalar/mathf.h"
-#pragma pop_macro("CONFIG_MATH_FPU_RECIP")
-#endif
-
+#define RENDER_PRIVATE_COPY
 #define r3d_span_small_fill_resolve hot_resolve
 #define r3d_span_small_fill_default hot_default
 #include "render/r3d_span.h"
 
 #include "render/code_layout.h"
-
-/* The private renderer copy shares the production code without claiming its IRAM budget. */
-#undef RENDER_IRAM_ATTR
-#define RENDER_IRAM_ATTR
 
 /* A private copy exposes selection and kernel invariants without a public test API. */
 #define r3d_span_triangle        hot_triangle
@@ -46,19 +31,17 @@
 #include "suites.h"
 #include "unity.h"
 
-#define TEST_SIDE                  24
-#define TEST_PIXELS                (TEST_SIDE * TEST_SIDE)
+#define TEST_SIDE        24
+#define TEST_PIXELS      (TEST_SIDE * TEST_SIDE)
 
-#define ORACLE_SEED                937U
-#define ORACLE_SAMPLES             32
-#define ORACLE_MAX_SIDE            SMALL_FILL_CEILING_MAX
-#define CEILING_FOUR_FLAT_CHECKSUM 0x57208113U
-#define VERTEX_DITHER_CHECKSUM     0xDA4716C8U
-#define TEST_SOLID_COLOR           RGB565BE(0x123456)
-#define TEST_CHANNELS              3
-#define TEST_RB_MAX                ((int)RGB565_G6_MAX >> 1)
-#define TEST_GREEN_STEP            2
-#define TEST_GREEN_SCALE           ((UINT8_MAX + 1) / (RGB565_G6_MAX + 1))
+#define ORACLE_SEED      937U
+#define ORACLE_SAMPLES   32
+#define ORACLE_MAX_SIDE  SMALL_FILL_CEILING_MAX
+#define TEST_SOLID_COLOR RGB565BE(0x123456)
+#define TEST_CHANNELS    3
+#define TEST_RB_MAX      ((int)RGB565_G6_MAX >> 1)
+#define TEST_GREEN_STEP  2
+#define TEST_GREEN_SCALE ((UINT8_MAX + 1) / (RGB565_G6_MAX + 1))
 
 static uint16_t* pixels;
 static r3d_span_small_fill_t* resolved;
@@ -115,6 +98,10 @@ draw_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t v[R3D_SPA
     }
 }
 
+#ifndef DEVICE_BUILD
+#define CEILING_FOUR_FLAT_CHECKSUM 0x57208113U
+#define VERTEX_DITHER_CHECKSUM     0xDA4716C8U
+
 /* Checksums pin colour and depth from the source revision recorded by record_span_oracle.sh. */
 static uint32_t
 span_checksum(bool dither) {
@@ -156,6 +143,15 @@ static void
 test_whole_triangle_dither_is_bit_identical(void) {
     TEST_ASSERT_EQUAL_HEX32(VERTEX_DITHER_CHECKSUM, span_checksum(true));
 }
+
+void
+run_r3d_small_checksums_suite(void) {
+    RUN_TEST(test_ceiling_four_flat_is_bit_identical);
+    RUN_TEST(test_whole_triangle_dither_is_bit_identical);
+}
+#endif
+
+SUITE_HOST_ONLY(run_r3d_small_checksums_suite, "checksums recorded with host float semantics");
 
 static int
 reference_selector(const r3d_span_vertex_t v[R3D_SPAN_CORNERS], int side, bool solid,
@@ -473,8 +469,6 @@ run_r3d_small_suite(void) {
     RUN_TEST(test_grain_screen_phase_with_odd_window_and_known_shades);
     RUN_TEST(test_dither_equal_packed_colours_and_equal_edges_use_flat);
     RUN_TEST(test_writer_and_draw_select_the_same_depth_under_every_style);
-    RUN_TEST(test_ceiling_four_flat_is_bit_identical);
-    RUN_TEST(test_whole_triangle_dither_is_bit_identical);
     RUN_TEST(test_selector_random_triangles_and_gate_boundaries);
     RUN_TEST(test_grain_shade_preserves_channel_direction_without_overflow);
     RUN_TEST(test_style_kernels_randomized_reference);

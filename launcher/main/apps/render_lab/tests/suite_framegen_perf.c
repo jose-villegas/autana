@@ -492,9 +492,9 @@ test_mode(void) {
 #endif
 
 /* Every scenario at every half-picture ladder step, portrait. */
+#ifdef DEVICE_BUILD
 void
 run_framegen_perf_suite(void) {
-#ifdef DEVICE_BUILD
     for (size_t i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
         scenario = &scenarios[i];
         const bool camera_path = own_path().seek == NULL;
@@ -504,15 +504,15 @@ run_framegen_perf_suite(void) {
             }
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_framegen_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_framegen_perf_suite, "measures device frame generation");
 
 /* On request: each scenario's path in real time in every mode, portrait. */
+#ifdef DEVICE_BUILD
 void
 run_framegen_modes_suite(void) {
-#ifdef DEVICE_BUILD
     for (size_t i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
         scenario = &scenarios[i];
         for (size_t m = 0; m < sizeof modes / sizeof modes[0]; m++) {
@@ -520,7 +520,7 @@ run_framegen_modes_suite(void) {
             RUN_TEST_CASE(test_mode, scenario->scene->key, mode->name);
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_framegen_modes_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_framegen_modes_suite, "measures device frame generation");

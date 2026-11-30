@@ -47,7 +47,7 @@ to the unlocked framebuffer would corrupt the panel. A request sent before the
 last finished is refused. On completion the shell prints one line:
 
 ```
-RUNSUITE_COMPLETE name=<suite> found=<0|1> selected=<n> unmatched=<n>
+RUNSUITE_COMPLETE name=<suite> found=<0|1> selected=<n> unmatched=<n> skipped=<0|1>
 ```
 
 so a harness never has to guess from a quiet console.

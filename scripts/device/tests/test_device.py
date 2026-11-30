@@ -1738,6 +1738,27 @@ class RunSuiteReportGenerationTests(unittest.TestCase):
                 self.assertEqual(device.run_suite(args, store, BOARD), 0)
 
 
+class SuiteSkipOutputTests(unittest.TestCase):
+    def test_full_capture_prints_the_skip_once_in_each_output_mode(self):
+        capture = b"SUITE_SKIP name=host_runner reason=fixture uses host precision = reference input\r\n"
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose), contextlib.redirect_stdout(io.StringIO()) as out:
+                device.print_suite_output(capture, Path("console.log"), "selftest", "complete",
+                                          verbose, device.BOOTS_FROM_RESET)
+                self.assertEqual(out.getvalue().count("fixture uses host precision = reference input"), 1)
+
+    def test_explicit_skip_is_a_non_success_with_its_own_verdict(self):
+        connection = FakeConnection([
+            b"SUITE_SKIP name=sand reason=fixture uses host precision = reference input\r\n"
+            b"RUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0 skipped=1\r\n",
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "records"
+            with recorded_serial(connection, root), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(device.run_suite(suite_args(), mock_store(), BOARD), 1)
+                self.assertIn("suite sand: skipped on this platform", out.getvalue())
+
+
 class RunSuiteRecordsWorktreeTests(unittest.TestCase):
     """The manifest documents 'the worktree and commit involved' for every
     invocation (Device-Lock.md); run-suite used to leave worktree null."""

@@ -300,12 +300,12 @@ test_animation_and_frame_cost(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_capybara_perf_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_console_gallop_blends_and_skins);
     RUN_TEST(test_animation_and_frame_cost);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_capybara_perf_suite);
+SUITE_DEVICE_ONLY(run_capybara_perf_suite, "measures animation and frame time on device");

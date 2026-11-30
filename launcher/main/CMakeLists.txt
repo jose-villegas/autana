@@ -274,12 +274,11 @@ if(CONFIG_LAUNCHER_SELFTEST)
         endforeach()
         set(app_suites ${perf_scope_srcs})
         set(suite_srcs "")
-    else()
-        list(APPEND app_srcs "../test/clock_fake.c")
     endif()
 
     list(APPEND app_srcs
         "selftest/selftest.c"
+        "../test/clock_fake.c"
         "../test/suites.c"
         "../test/timing.c"
         "../test/bench_env.c"

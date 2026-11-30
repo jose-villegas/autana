@@ -4,7 +4,9 @@
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "unity.h"
@@ -12,6 +14,25 @@
 static void (*cleanups[TEST_CLEANUP_MAX])(void);
 static size_t cleanup_count;
 static char deferred[TEST_DEFERRED_FAILURE_MAX];
+
+typedef union test_allocation test_allocation_t;
+
+union test_allocation {
+    max_align_t alignment;
+    test_allocation_t* next;
+};
+
+static test_allocation_t* allocations;
+
+void*
+suite_test_calloc(size_t count, size_t size) {
+    TEST_ASSERT_TRUE(size == 0 || count <= (SIZE_MAX - sizeof(test_allocation_t)) / size);
+    test_allocation_t* allocation = calloc(1, sizeof(*allocation) + count * size);
+    TEST_ASSERT_NOT_NULL(allocation);
+    allocation->next = allocations;
+    allocations = allocation;
+    return allocation + 1;
+}
 
 #define DEFERRED_SEPARATOR ", "
 
@@ -68,6 +89,11 @@ suite_run_test_cleanup(void) {
         } else {
             failed = true;
         }
+    }
+    while (allocations != NULL) {
+        test_allocation_t* allocation = allocations;
+        allocations = allocation->next;
+        free(allocation);
     }
     memcpy(Unity.AbortFrame, outer, sizeof outer);
     const char* const deferred_failure = suite_take_deferred_failure();

@@ -7,7 +7,7 @@
  * owner's code_layout.txt; measure and retune changed layouts on the board
  * before regenerating it. */
 
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(RENDER_PRIVATE_COPY)
 #include "esp_attr.h"
 #include "sdkconfig.h"
 

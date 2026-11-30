@@ -25,18 +25,8 @@
 static frame_watch_t* watch;
 
 static void
-release_watch(void) {
-    free(watch);
-    watch = NULL;
-}
-
-static void
 fixture(void) {
-    if (watch == NULL) {
-        watch = malloc(sizeof *watch);
-        TEST_ASSERT_NOT_NULL(watch);
-        suite_set_test_cleanup(release_watch);
-    }
+    watch = suite_test_calloc(1, sizeof *watch);
     frame_watch_reset(watch);
 }
 

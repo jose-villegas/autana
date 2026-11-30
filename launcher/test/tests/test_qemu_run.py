@@ -339,6 +339,12 @@ class RunSuiteTest(unittest.TestCase):
         self.assertFalse(self.run_suite(
             "RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=0 unmatched=1"))
 
+    def test_requested_skip_is_not_a_success(self):
+        complete = "RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=0 unmatched=0"
+        self.assertFalse(self.run_suite(complete + " skipped=1"))
+        self.assertFalse(self.run_suite(
+            "SUITE_SKIP name=run_sand_suite reason=requires the host = reference", complete))
+
     def test_tests_narrow_the_suite_on_the_console(self):
         console = FakeConsole(["RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=1 unmatched=0"])
         self.assertTrue(qemu_run.run_suite(console, "run_sand_suite", "bistro/portrait,quiet"))

@@ -38,8 +38,15 @@ from perf.perf_targets import parse_perf_targets, parse_unpegged_targets  # noqa
 # selected=/unmatched=, and echoes a filtered request whole as the name
 # ("name=sand fire found=0"), so the name runs to the first " found=".
 SUITE_COMPLETE_RE = re.compile(r"RUNSUITE_COMPLETE name=(?P<name>.+?) found=(?P<found>\d)"
-                               r"(?: selected=(?P<selected>\d+) unmatched=(?P<unmatched>\d+))?")
+                               r"(?: selected=(?P<selected>\d+) unmatched=(?P<unmatched>\d+)(?: skipped=(?P<skipped>[01]))?)?")
+SUITE_DONE_RE = re.compile(r"^SUITE_DONE name=(\w+)\r?$", re.M)
 SUITE_SKIP_RE = re.compile(r"^SUITE_SKIP name=(?P<name>\w+) reason=(?P<reason>[^\r\n]+)", re.M)
+
+
+def suite_was_skipped(complete, skipped_names):
+    """Recognize a declared skip, including captures without the completion flag."""
+    return complete.group("skipped") == "1" or complete.group("name") in skipped_names
+
 
 # A measurement a perf test logs before its own result line, e.g.
 # "I (32138) device_tests: sand_step on 184x224 with 10304 grains: 7159 us".

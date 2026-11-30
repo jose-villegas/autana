@@ -868,18 +868,8 @@ perf_post(int name_index, int event_index) {
 }
 
 static void
-release_perf_replies(void) {
-    free(perf_lines);
-    perf_lines = NULL;
-}
-
-static void
 perf_fixture(void) {
-    if (perf_lines == NULL) {
-        perf_lines = malloc(PERF_REPLY_COUNT * sizeof *perf_lines);
-        TEST_ASSERT_NOT_NULL(perf_lines);
-        suite_add_test_cleanup(release_perf_replies);
-    }
+    perf_lines = suite_test_calloc(PERF_REPLY_COUNT, sizeof *perf_lines);
     perf_line_count = 0;
 }
 

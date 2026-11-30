@@ -43,16 +43,8 @@ static tune_entry_t other_entry;
 static tune_registry_t registry;
 
 static void
-release_replies(void) {
-    free(replies);
-    replies = NULL;
-}
-
-static void
 reply_fixture(void) {
-    replies = malloc(REPLIES_MAX * sizeof *replies);
-    TEST_ASSERT_NOT_NULL(replies);
-    suite_add_test_cleanup(release_replies);
+    replies = suite_test_calloc(REPLIES_MAX, sizeof *replies);
     reply_count = 0;
 }
 

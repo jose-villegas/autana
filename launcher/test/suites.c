@@ -95,10 +95,10 @@ suites_run_all(void) {
     for (size_t i = 0; i < suites_count(); i++) {
         const suite_entry_t* suite = suites_at(i);
         if (suite->skipped) {
-            suite_print_skip(suite);
+            suite_run_entry(suite);
         } else if (!suite->on_request && !suite_waits(suite->name)) {
             current = suite->name;
-            suite->fn();
+            suite_run_entry(suite);
 #ifdef DEVICE_BUILD
             printf("SUITE_DONE name=%s\n", suite->name);
 #endif
@@ -227,7 +227,8 @@ suites_run_request(const char* request, suite_run_t* run) {
         }
         run->found = true;
         if (suite->skipped) {
-            suite_print_skip(suite);
+            run->skipped = true;
+            suite_run_entry(suite);
             return;
         }
         suite_selection_t state = {.report = current == NULL};
@@ -239,7 +240,7 @@ suites_run_request(const char* request, suite_run_t* run) {
         suite_selection_t* previous_selection = selection;
         current = suite->name;
         selection = &state;
-        suite->fn();
+        suite_run_entry(suite);
         selection = previous_selection;
         current = previous_suite;
         run->selected = state.selected_count;
@@ -250,6 +251,6 @@ suites_run_request(const char* request, suite_run_t* run) {
 
 void
 suites_print_run(const suite_run_t* run) {
-    printf("\nRUNSUITE_COMPLETE name=%.*s found=%d selected=%d unmatched=%d\n", run->name_length, run->name,
-           run->found ? 1 : 0, run->selected, run->unmatched);
+    printf("\nRUNSUITE_COMPLETE name=%.*s found=%d selected=%d unmatched=%d skipped=%d\n", run->name_length, run->name,
+           run->found ? 1 : 0, run->selected, run->unmatched, run->skipped ? 1 : 0);
 }

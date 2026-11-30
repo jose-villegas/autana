@@ -47,15 +47,13 @@ haptic_cleanup(void) {
 #ifdef DEVICE_BUILD
     atomic_store(&haptic_test_task, NULL);
 #endif
-    free(haptic_rig);
     haptic_rig = NULL;
 }
 
 static void
 haptic_fixture(void) {
-    haptic_rig = calloc(1, sizeof *haptic_rig);
-    TEST_ASSERT_NOT_NULL(haptic_rig);
-    suite_set_test_cleanup(haptic_cleanup);
+    haptic_rig = suite_test_calloc(1, sizeof *haptic_rig);
+    suite_add_test_cleanup(haptic_cleanup);
     sound_control_init(&haptic_rig->control, true);
     sound_mixer_init(&haptic_rig->mixer);
 #ifdef DEVICE_BUILD

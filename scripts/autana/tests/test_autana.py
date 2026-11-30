@@ -46,6 +46,34 @@ def setUpModule():
     unittest.addModuleCleanup(patcher.stop)
 
 
+class SuiteListTests(unittest.TestCase):
+    REPLIES = [
+        "RUNSUITE_SUITE name=host_runner on_request=1 skip_reason=fixture uses host precision = reference input",
+        "RUNSUITE_SUITE name=device_runner on_request=0",
+        "RUNSUITE_END count=2",
+    ]
+    ROWS = [
+        {"name": "device_runner", "on_request": False},
+        {"name": "host_runner", "on_request": True, "skip_reason": "fixture uses host precision = reference input"},
+    ]
+
+    def test_parses_entries_with_and_without_a_skip_reason(self):
+        self.assertEqual(autana.parse_suite_list(self.REPLIES), self.ROWS)
+
+    def test_suite_list_text_and_json(self):
+        for args in ([], ["--json"]):
+            with self.subTest(args=args), mock.patch.object(autana, "send", return_value=(0, self.REPLIES)) as send:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(autana.suite_list(args), 0)
+                if args:
+                    self.assertEqual(json.loads(out.getvalue()), {"suites": self.ROWS})
+                else:
+                    self.assertIn("  device_runner\n", out.getvalue())
+                    self.assertIn("  host_runner [skipped: fixture uses host precision = reference input]\n",
+                                  out.getvalue())
+                send.assert_called_once_with("RUNSUITE ?", reply="RUNSUITE_", until=["RUNSUITE_END"])
+
+
 def busy_status(owner="someone-else@0001", port="COM3"):
     """`device.py status --json` with one board that `owner` holds."""
     return json.dumps({"boards": [{

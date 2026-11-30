@@ -301,7 +301,6 @@ if [ -n "${HOST_TESTS_HOLD:-}" ]; then
     HELD_DIR=$(CDPATH= cd -- "$HOST_TESTS_HOLD" 2>/dev/null && pwd) || HELD_DIR=""
 fi
 if [ "$HELD_DIR" != "$BUILD_DIR" ]; then
-    "$PYTHON" "$TEST_DIR/check_suite_guards.py"
     exec "$PYTHON" "$TEST_DIR/../tools/build/build_lock.py" "$BUILD_DIR" \
         env HOST_TESTS_HOLD="$BUILD_DIR" sh "$0" "$@"
 fi
@@ -567,13 +566,14 @@ host_run() {
 
 if [ "$SANITIZE" = 1 ] && [ "$(uname -s)" = Linux ]; then
     # Control ids are value addresses and must stay stable across frames, as on the device.
-    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=0"
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=0:detect_leaks=1"
     export ASAN_OPTIONS
 fi
 # The run's output is also kept, so it fails on the same signs a board capture
 # fails on, a test name reported twice among them (RUN_TEST_CASE in suites.h).
 # shellcheck source=../../scripts/quiet.sh
 . "$TEST_DIR/../../scripts/quiet.sh"
+SUITE_TEST_CC="$CC_BIN" "$PYTHON" "$TEST_DIR/tests/test_suite_runner.py"
 HOST_LOG="$BUILD_DIR/host_run.log"
 : >"$HOST_LOG"
 quiet_tee "$HOST_LOG" host_run "$OUT"

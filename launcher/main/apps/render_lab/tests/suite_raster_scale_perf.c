@@ -582,11 +582,6 @@ run_raster_scale_perf_suite(void) {
     lens = NULL;
 }
 
-#else /* !DEVICE_BUILD */
-
-void
-run_raster_scale_perf_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER_ON_REQUEST(run_raster_scale_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_raster_scale_perf_suite, "measures device raster performance");

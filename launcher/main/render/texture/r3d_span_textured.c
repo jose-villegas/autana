@@ -11,6 +11,7 @@
  */
 #include "render/texture/r3d_texture.h"
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -373,7 +374,7 @@ static __attribute__((noinline)) set_up_result_t
 set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS],
        const vec2f_t uv[R3D_SPAN_CORNERS], const r3d_texture_t* texture, recti_t whole, r3d_span_texture_setup_t* su) {
     const int x0 = mathi_max(whole.x, 0);
-    const int y0 = mathi_max(whole.y, 0);
+    const int y0 = r3d_span_plane_anchor(whole.y, INT_MAX, 0);
     r3d_span_frame_t f;
     if (!r3d_span_frame_of(v[0], v[1], v[2], x0, y0, &f)) {
         return SET_UP_EMPTY;

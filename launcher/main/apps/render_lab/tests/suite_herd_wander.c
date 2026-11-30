@@ -53,8 +53,6 @@ static const herd_wander_config_t CONFIG = {
     .gait = &GAIT,
 };
 
-static herd_wander_t* herds;
-
 static void
 starts(steer2f_agent_t* out, int count) {
     for (int i = 0; i < count; i++) {
@@ -63,17 +61,9 @@ starts(steer2f_agent_t* out, int count) {
     }
 }
 
-static void
-release_herds(void) {
-    free(herds);
-    herds = NULL;
-}
-
 static herd_wander_t*
 fixture(size_t herd_count) {
-    herds = calloc(herd_count, sizeof *herds);
-    TEST_ASSERT_NOT_NULL(herds);
-    suite_set_test_cleanup(release_herds);
+    herd_wander_t* herds = suite_test_calloc(herd_count, sizeof *herds);
     steer2f_agent_t agents[HERD_WANDER_MAX];
     starts(agents, HERD_WANDER_MAX);
     for (size_t i = 0; i < herd_count; i++) {

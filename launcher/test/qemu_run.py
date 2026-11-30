@@ -78,10 +78,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "gates"))
-from c_lexer import tokens  # noqa: E402
+from check_suite_guards import clean_source, platform_source, registrations  # noqa: E402
 import device_profile  # noqa: E402  (path must be set up first)
 from espressif import espressif_tools_root, idf_python, idf_path  # noqa: E402  (path must be set up first)
-from device_report import SUITE_COMPLETE_RE, SUITE_SKIP_RE  # noqa: E402  (the board tool's own reading)
+from device_report import SUITE_COMPLETE_RE, SUITE_DONE_RE, SUITE_SKIP_RE, suite_was_skipped  # noqa: E402  (the board tool's own reading)
 from device_capture import (BOOTS_FROM_RESET, BUILD_ID_RE, BUILD_ID_REQUEST,  # noqa: E402
                             crash_signs, results, suite_failure_signs)  # (the board tool's own verdict)
 from console_protocol import ANSI  # noqa: E402
@@ -99,9 +99,6 @@ SENTINEL = "SELFTEST_COMPLETE"
 LISTENING = "listening for 'screenshot'"
 
 
-SUITE_REGISTRATION = re.compile(r"^[ \t]*SUITE_REGISTER(_ON_REQUEST)?\(\s*([A-Za-z_]\w*)\s*\)", re.M)
-
-
 def registered_suites(root):
     """{name: on request} for every SUITE_REGISTER line under launcher/, build output aside."""
     found = {}
@@ -112,11 +109,12 @@ def registered_suites(root):
             if source.suffix != ".c":
                 continue
             text = source.read_text(encoding="utf-8", errors="replace")
-            matches = list(SUITE_REGISTRATION.finditer(text))
-            spans = list(tokens(text)) if matches else []
-            for match in matches:
-                if not any(start <= match.start(2) < end for _, start, end in spans):
-                    found[match[2]] = bool(match[1])
+            if "SUITE_" not in text:
+                continue
+            for registration in registrations(platform_source(clean_source(text), True)):
+                kind, name = registration.groups()
+                if not kind.startswith("HOST_ONLY"):
+                    found[name] = kind.endswith("_ON_REQUEST")
     return found
 
 
@@ -303,12 +301,19 @@ TOUCH_SETTLE_S = 0.6
 
 def run_suite(console, name, tests=None):
     console.send("RUNSUITE %s %s" % (name, tests) if tests else "RUNSUITE %s" % name)
+    skipped_names = set()
     for line in console.lines():
+        skipped = SUITE_SKIP_RE.match(line)
+        if skipped:
+            skipped_names.add(skipped["name"])
         complete = SUITE_COMPLETE_RE.search(line)
         if complete is None or complete.group("name") != name:
             continue
         if complete.group("found") != "1":
             print("suite %s: not registered in this image" % name)
+            return False
+        if suite_was_skipped(complete, skipped_names):
+            print("suite %s: skipped on this platform" % name)
             return False
         if int(complete.group("unmatched") or 0):
             print("suite %s: selected no test" % name)
@@ -418,7 +423,7 @@ def summarise(log_path):
     with open(log_path, "rb") as fh:
         text = ANSI.sub("", fh.read().decode("utf-8", errors="replace"))
     text = text.replace("\r", "")
-    completed = re.findall(r"^SUITE_DONE name=(\w+)$", text, flags=re.M)
+    completed = SUITE_DONE_RE.findall(text)
     if completed:
         print("Suites completed: " + ", ".join(completed))
     for name, why in SUITE_SKIP_RE.findall(text):

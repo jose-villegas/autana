@@ -318,9 +318,9 @@ test_dynres_steps(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_render_lab_frame_profile_suite(void) {
-#ifdef DEVICE_BUILD
     for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
         for (quarter_index = 0; quarter_index < LAB_PERF_QUARTER_COUNT; quarter_index++) {
             scenario = &profile_scenarios[i];
@@ -328,15 +328,15 @@ run_render_lab_frame_profile_suite(void) {
                           lab_perf_quarters[quarter_index].name);
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_render_lab_frame_profile_suite);
+SUITE_DEVICE_ONLY(run_render_lab_frame_profile_suite, "profiles device frame cost and dynamic resolution");
 
 /* On request: every scenario at every ladder step, portrait only. */
+#ifdef DEVICE_BUILD
 void
 run_render_lab_dynres_steps_suite(void) {
-#ifdef DEVICE_BUILD
     quarter_index = 0;
     for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
         scenario = &profile_scenarios[i];
@@ -345,7 +345,7 @@ run_render_lab_dynres_steps_suite(void) {
                           render_lab_test_step_name(ladder_step));
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_render_lab_dynres_steps_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_render_lab_dynres_steps_suite, "profiles device frame cost and dynamic resolution");
