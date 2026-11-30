@@ -51,9 +51,9 @@ test_render_size_and_percent_follow_and_clamp(void) {
 }
 
 static void
-test_curves_default_off(void) {
+test_curves_default_on(void) {
     fixture();
-    TEST_ASSERT_FALSE(render_lab_curves_on());
+    TEST_ASSERT_TRUE(render_lab_curves_on());
 }
 
 static void
@@ -321,7 +321,7 @@ run_render_size_suite(void) {
     RUN_TEST(test_frame_gen_row_shows_and_toggles_for_a_generating_scene);
 #endif
     RUN_TEST(test_small_fill_ceiling_range);
-    RUN_TEST(test_curves_default_off);
+    RUN_TEST(test_curves_default_on);
     RUN_TEST(test_render_size_and_percent_follow_and_clamp);
 }
 

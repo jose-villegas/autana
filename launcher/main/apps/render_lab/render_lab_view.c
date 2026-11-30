@@ -13,7 +13,7 @@ TUNE_SETTING(render_lab, small_fill_style, SMALL_FILL_FLAT, SMALL_FILL_FLAT, SMA
 TUNE_SETTING(render_lab, budget, 0, 0, RENDER_LAB_BUDGET_MAX_MS);
 TUNE_SETTING(render_lab, upscale, UPSCALE_FILTER_NEAREST, UPSCALE_FILTER_NEAREST, UPSCALE_FILTER_SURFACE);
 TUNE_SETTING(render_lab, framegen, 0, 0, 1);
-TUNE_SETTING(render_lab, curves, 0, 0, 1);
+TUNE_SETTING(render_lab, curves, 1, 0, 1);
 TUNE_SETTING(render_lab, textures, 0, 0, 1);
 
 int
