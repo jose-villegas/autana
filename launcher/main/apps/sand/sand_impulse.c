@@ -139,13 +139,16 @@ static_source_holds(sand_t* s, cell_t cell, bool allow_dislodge_static, bool gua
 
 #ifndef DEVICE_BUILD
 unsigned sand_impulse_index_checks;
+#endif
+
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
 bool sand_impulse_map_off_for_test;
 #endif
 
 /* Crossing stamps leave the buffer clear when they release it. */
 static uint8_t*
 impulse_index_map(sand_t* s) {
-#ifndef DEVICE_BUILD
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
     if (sand_impulse_map_off_for_test) {
         return NULL;
     }

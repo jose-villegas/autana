@@ -540,7 +540,9 @@ extern unsigned sand_reactions_defer_peak_q8;
 #ifndef DEVICE_BUILD
 /* Counts entry comparisons in the queue and flight lookups for host cost tests. */
 extern unsigned sand_impulse_index_checks;
+#endif
 
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
 /* Test-only override: lets the reference arm scan for impulses while using chunk crossing stamps. */
 extern bool sand_impulse_map_off_for_test;
 #endif
