@@ -8,7 +8,7 @@ invalid calendar leaves the clock unset at boot.
 |---|---|---|
 | `clock_start()` | Boot, after board bus setup | Opens the RTC and reads UTC once |
 | `clock_now_local()` | Any task | None |
-| `clock_set()` | Console task | Stops, writes and restarts the RTC |
+| `clock_set()` | Console task | Stops, writes and restarts the RTC in phase with system time |
 | `clock_probe()` | Console task | Polls until the next RTC second edge |
 | `clock_snapshot()` and `clock_timezone()` | Console reply | None |
 
@@ -34,8 +34,9 @@ sync time are also zero when the system clock is unset. Use
 
 `drift_ms` is system time minus RTC time at a detected RTC second edge.
 `synced_s` is elapsed monotonic time since boot sync or SET. An initial
-boot sample can fall anywhere in the RTC second. After SET, the RTC first
-increments about 508 ms after STOP clears, which contributes a fixed
-phase offset. [PCF85063A datasheet, p. 11](../../../docs/Citations.md#nxp-pcf85063a)
+boot sample can be up to one second out of phase.
 
-Drift is measured in a board job. The result is added at review.
+SET clears STOP about 508 ms before the next system second. The first RTC
+increment then lands on that second. [PCF85063A datasheet, p. 11](../../../docs/Citations.md#nxp-pcf85063a)
+
+The board job measures drift after SET. The result is added at review.

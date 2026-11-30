@@ -1,6 +1,10 @@
 /* pcf85063: UTC calendar transfers on the shared I2C bus. */
+#include <sys/time.h>
+
 #include "clock/clock_rtc.h"
 #include "clock/pcf85063/pcf85063_regs.h"
+#include "core/timing.h"
+#include "math/scalar/units.h"
 
 enum {
     PCF85063_I2C_HZ = 400000,
@@ -43,6 +47,19 @@ pcf85063_read_second(i2c_master_dev_handle_t rtc, uint8_t* second) {
 }
 
 static bool
+restart_at_edge(i2c_master_dev_handle_t rtc, uint8_t control, int64_t utc_s) {
+    struct timeval now;
+    if (gettimeofday(&now, NULL) != 0 || (int64_t)now.tv_sec != utc_s) {
+        return false;
+    }
+    const int64_t wait_us = MATH_US_PER_S - PCF85063_FIRST_TICK_US - (int64_t)now.tv_usec;
+    if (wait_us > 0) {
+        timing_sleep_ms((uint32_t)((wait_us + MATH_US_PER_MS - 1) / MATH_US_PER_MS));
+    }
+    return write_control(rtc, control);
+}
+
+static bool
 pcf85063_write(i2c_master_dev_handle_t rtc, int64_t utc_s) {
     uint8_t control;
     uint8_t bytes[1 + CLOCK_RTC_REG_COUNT] = {PCF85063_REG_SECONDS};
@@ -53,7 +70,7 @@ pcf85063_write(i2c_master_dev_handle_t rtc, int64_t utc_s) {
     /* Preserve the crystal load selection. A failed calendar burst must stay stopped. */
     return write_control(rtc, running | PCF85063_STOP)
            && i2c_master_transmit(rtc, bytes, sizeof bytes, PCF85063_TIMEOUT_MS) == ESP_OK
-           && write_control(rtc, running);
+           && restart_at_edge(rtc, running, utc_s);
 }
 
 const clock_rtc_t clock_rtc_pcf85063 = {

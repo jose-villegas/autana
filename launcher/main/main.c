@@ -12,6 +12,7 @@
 #include "boot/boot_anim.h"
 #include "boot/boot_report.h"
 #include "build/build_variant.h"
+#include "clock/clock.h"
 #include "core/memory.h"
 #include "core/timing.h"
 #include "display/display.h"
@@ -32,7 +33,6 @@
 #include "ui/ui.h"
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
-#include "clock/clock.h"
 #include "console/console.h"
 #endif
 

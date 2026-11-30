@@ -37,14 +37,19 @@ apply_timezone(const char* tz) {
 }
 
 static bool
-sync_system(int64_t utc_s) {
+set_system_time(int64_t utc_s, int64_t* out_sync_us) {
     const struct timeval value = {.tv_sec = (time_t)utc_s};
     if (settimeofday(&value, NULL) != 0) {
         return false;
     }
-    synced_us = timing_now_us();
-    atomic_store(&clock_synced, true);
+    *out_sync_us = timing_now_us();
     return true;
+}
+
+static void
+mark_synced(int64_t sync_us) {
+    synced_us = sync_us;
+    atomic_store(&clock_synced, true);
 }
 
 void
@@ -60,9 +65,12 @@ clock_start(void) {
         rtc = NULL;
     }
     int64_t utc_s;
-    if (!rtc || !BOARD_RTC_CHIP.read(rtc, &utc_s) || !sync_system(utc_s)) {
+    int64_t sync_us;
+    if (!rtc || !BOARD_RTC_CHIP.read(rtc, &utc_s) || !set_system_time(utc_s, &sync_us)) {
         ESP_LOGW(TAG, "RTC time unavailable");
+        return;
     }
+    mark_synced(sync_us);
 }
 
 bool
@@ -91,8 +99,13 @@ clock_timezone(void) {
 
 bool
 clock_set(int64_t utc_s, const char* posix_tz) {
-    return clock_tz_valid(posix_tz) && rtc && BOARD_RTC_CHIP.write(rtc, utc_s) && sync_system(utc_s)
-           && settings_write_str(clock_space, tz_key, posix_tz) && apply_timezone(posix_tz);
+    int64_t sync_us;
+    if (!clock_tz_valid(posix_tz) || !rtc || utc_s < CLOCK_UTC_FIRST || utc_s > CLOCK_UTC_LAST
+        || !set_system_time(utc_s, &sync_us) || !BOARD_RTC_CHIP.write(rtc, utc_s)) {
+        return false;
+    }
+    mark_synced(sync_us);
+    return settings_write_str(clock_space, tz_key, posix_tz) && apply_timezone(posix_tz);
 }
 
 bool
