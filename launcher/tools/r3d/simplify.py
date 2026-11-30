@@ -188,7 +188,7 @@ class _Collapse:
             minimums[owner] = used, source, box_minimum(self.points[used], faces), None
         return minimums
 
-    def keep_objects(self, result, owners, held):
+    def keep_objects(self, result, owners, held, on_floor):
         from .objects.stand_ins import BOX_TRIANGLES, shape_at_floor
 
         counts = np.bincount(owners, minlength=int(self.owners.max()) + 1)
@@ -200,6 +200,8 @@ class _Collapse:
         for owner in small:
             used, source, minimum, floor_shape = self.minimums[owner]
             if counts[owner] < minimum:
+                if on_floor is not None:
+                    on_floor(source[3][0])
                 keep[owners == owner] = False
                 if held is not None and np.any(held[used]):
                     restored.append(source)
@@ -214,7 +216,7 @@ class _Collapse:
         p, c, t, m = _join_passes([(p, c, t[keep], m[keep]), *restored])
         return p, t, (c, m)
 
-    def run(self, error, held, accepts=None):
+    def run(self, error, held, on_floor=None):
         points, triangles = self.points, self.triangles
         whole = points, triangles, (self.colours, self.labels)
         if self.target is None and error == 0:
@@ -242,9 +244,9 @@ class _Collapse:
                 owners = np.zeros(len(t), dtype=int)
             else:
                 owners, labels = lookup[labels].T
-            return self.keep_objects((p, t, (c, labels)), owners, held)
+            return self.keep_objects((p, t, (c, labels)), owners, held, on_floor)
 
-        if error >= UNLIMITED_ERROR or accepts is not None:
+        if error >= UNLIMITED_ERROR or on_floor is not None:
             return collapse(error)
         return self.surface.measured(error, collapse, whole)[0]
 
@@ -261,7 +263,7 @@ def _prepare_pass(pos, rgb, tris, labels, deviation, options, target, owners=Non
 
 
 def _run_pass(pos, rgb, tris, labels, budget, deviation, options, locks=None, *,
-              target_error=UNLIMITED_ERROR, accepts=None, prepared=None, pins=()):
+              target_error=UNLIMITED_ERROR, on_floor=None, prepared=None, pins=()):
     used, collapse = (_prepare_pass(pos, rgb, tris, labels, deviation, options, budget)
                       if prepared is None else prepared)
     held = None if locks is None else locks[used]
@@ -269,7 +271,7 @@ def _run_pass(pos, rgb, tris, labels, budget, deviation, options, locks=None, *,
         if held is None:
             held = np.zeros(len(used), dtype=bool)
         held[np.searchsorted(used, pins)] = True
-    p, t, (c, m) = collapse.run(target_error, held, accepts)
+    p, t, (c, m) = collapse.run(target_error, held, on_floor)
     log(f"  simplified {len(tris)} -> {len(t)} triangles (budget {budget}, colour weight {collapse.weight:.3g})")
     return p, c, t, m
 
@@ -599,11 +601,15 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
             collapse = _prepare_pass(pos, rgb, source, material, deviation, options, target, tri_o[rows])
 
         def run(pins):
+            floor_labels = set()
             p, c, t, m = _run_pass(pos, rgb, source, material, target, deviation, options, locks,
-                                   target_error=target_error, accepts=accepts, prepared=collapse, pins=pins)
+                                   target_error=target_error, on_floor=floor_labels.add if accepts is not None else None,
+                                   prepared=collapse, pins=pins)
             owners, materials = owner_material[m].T
-            if accepts is not None and not accepts(p, t, owner_groups[owners]) and len(pins):
-                return None
+            if accepts is not None:
+                floor_groups = set(owner_groups[owner_material[list(floor_labels), 0]])
+                if not accepts(p, t, owner_groups[owners], floor_groups, target) and len(pins):
+                    return None
             ids, counts = np.unique(owners, return_counts=True)
             row = dict(objects=[name for group in groups for name in names[group]], copies=1, budget=target, error=error,
                        output_triangles=len(t), locked_vertices=int(locks[collapse[0]].sum()),
@@ -622,12 +628,16 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
             break
         rejected = None
 
-        def accepts(p, t, groups, pooled=pooled):
+        def accepts(p, t, groups, floor_groups, target, pooled=pooled):
             nonlocal rejected
             over = set()
             for group in pooled:
                 source, faces = tris[rows_by_group[group]], t[groups == group]
-                if not np.array_equal(pos[source], p[faces]) and detail.surface_error(
+                count = budget.counts[str(group)] + pieces[group].fixed
+                # A floor restored after the pooled collapse can spend triangles the pool already used.
+                if group in floor_groups and (len(t) > target or len(faces) != count):
+                    over.add(group)
+                elif not np.array_equal(pos[source], p[faces]) and detail.surface_error(
                         pos, source, p, faces) > caps[group]:
                     over.add(group)
             if rejected is None:

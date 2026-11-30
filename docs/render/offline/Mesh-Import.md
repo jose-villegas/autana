@@ -352,9 +352,9 @@ The importer chooses the smallest grid share whose floors fit both floor budgets
 It adds geometric midpoints only for pieces whose count changes across the
 bisection bracket, then bisects again.
 
-The rest shares a colour-aware pass. Groups with a lower cap or excessive
-measured error get their own pass. Each pass measures error in both directions,
-including after leak locks.
+Rest groups share a colour-aware pass. A lower cap, excessive error, or a
+floor restoration that changes the group's count or overruns the target
+requires its own pass. Error is measured both ways, including after leak locks.
 
 Each source object has a floor at the smaller of its source triangle count and
 its oriented box's count. A partially masked object keeps its floor on the

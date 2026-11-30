@@ -139,6 +139,45 @@ class ImportWiringTests(unittest.TestCase):
         self.assertEqual(geometry.mesh_report['box_objects'], ['1'])
         self.assertEqual(sum(row['triangles'] for row in geometry.mesh_report['object_triangles']), len(geometry.tris))
 
+    def test_seen_floor_count_matches_each_emitted_piece(self):
+        left, right = card([0, 0, 0]), card([5, 0, 0])
+        copies = 4
+        source = [(points, faces * copies) for points, faces in (left, right)]
+        floor = box_minimum(np.asarray(left[0], dtype=float), np.asarray(source[0][1]))
+        limit = 3 * floor
+        measure = simplifier.allocate._measure
+        trials = []
+
+        def collapse(points, colours, faces, target, *args, **kwargs):
+            if not target:
+                faces = faces[:len(left[1])]
+            else:
+                faces = faces[points[faces[:, 0], 0] > max(x for x, _, _ in left[0])][:target]
+            return points.copy(), colours.copy(), faces, np.arange(len(points))
+
+        def stalled(points, colours, faces, materials, target, *args):
+            self.assertGreater(len(faces), target)
+            return stand_ins.StandIn('regular', points, colours, faces, materials, np.arange(len(points)))
+
+        rest = simplifier._rest_pass
+
+        def record(*args, **kwargs):
+            passes = rest(*args, **kwargs)
+            budget = args[9]
+            actual = {str(obj): count for run in passes for obj, count in run.row['object_triangles'].items()}
+            trials.append((budget.counts, actual))
+            return passes
+
+        with mock.patch.object(simplifier, 'simplify_with_update', side_effect=collapse), \
+                mock.patch.object(stand_ins, 'regular', side_effect=stalled), \
+                mock.patch.object(simplifier.allocate, '_measure', side_effect=lambda p, limits, pool=None: measure(p, limits)), \
+                mock.patch.object(simplifier, '_rest_pass', side_effect=record):
+            geometry = self.import_cards(source, [0, 1], budget=limit)
+
+        for counts, emitted in trials:
+            self.assertEqual(counts, emitted)
+        self.assertEqual(geometry.mesh_report['allocation_trials'], 1)
+
     def test_the_import_step_uses_the_camera_region(self):
         scene = SimpleNamespace(region=((-1, -1, -1), (1, 1, 1)))
         visibility = SimpleNamespace(rounds=2)
