@@ -26,6 +26,7 @@ static const ui_icon_name_t SYSTEM_NAMES[UI_ICON_COUNT] = {
     [UI_ICON_WIFI] = {"wifi", "W"},
     [UI_ICON_GAMEPAD] = {"gamepad", "G"},
     [UI_ICON_MONITOR] = {"monitor", "M"},
+    [UI_ICON_BOLT] = {"bolt", "+"},
 };
 
 static image_t system_icons[UI_ICON_COUNT];
@@ -78,7 +79,9 @@ ui_icon_set_get(const ui_icon_set_t* set, int i) {
 
 void
 ui_icons_init(void) {
-    (void)ui_icon_set_load(&system_set);
+    if (ui_icon_set_load(&system_set)) {
+        ui_status_bar_init(asset_store_loaded(system_set.load));
+    }
 }
 
 const image_t*
@@ -86,7 +89,12 @@ ui_icon_image(ui_icon_id_t id) {
     return ui_icon_set_get(&system_set, (int)id);
 }
 
+const char*
+ui_icon_text(ui_icon_id_t id) {
+    return SYSTEM_NAMES[id].text;
+}
+
 void
 ui_draw_system_icon(mu_Context* ctx, mu_Rect r, ui_icon_id_t id, mu_Color color) {
-    ui_draw_icon(ctx, r, ui_icon_image(id), SYSTEM_NAMES[id].text, color);
+    ui_draw_icon(ctx, r, ui_icon_image(id), ui_icon_text(id), color);
 }

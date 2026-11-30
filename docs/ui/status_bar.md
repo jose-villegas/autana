@@ -1,0 +1,90 @@
+# Status bar
+
+`void ui_status_bar(recti_t r, const ui_status_t* s)` draws a 24-hour clock
+at the left and the battery readout at the right. The panel corner radius
+sets the inset on each side.
+
+## Example
+
+<!-- generated: ui-status-bar-example check: python launcher/tools/gen/examples_doc.py --check -->
+```c
+#include "ui/ui.h"
+
+typedef struct {
+    bool unused;
+} status_bar_example_t;
+
+#define EXAMPLE_TIME (14 * 60 + 7)
+#define EXAMPLE_LOW  15
+#define EXAMPLE_MID  62
+#define EXAMPLE_GAP  (UI_MARGIN / 2)
+
+static const ui_status_t STATES[] = {
+    {EXAMPLE_TIME, true, EXAMPLE_MID, EXAMPLE_LOW, false, false},
+    {EXAMPLE_TIME, true, UI_STATUS_BATTERY_FULL_PERCENT, EXAMPLE_LOW, false, false},
+    {EXAMPLE_TIME, true, EXAMPLE_LOW, EXAMPLE_LOW, false, false},
+    {EXAMPLE_TIME, true, EXAMPLE_MID, EXAMPLE_LOW, true, false},
+    {.minute_of_day = EXAMPLE_TIME},
+    {UI_STATUS_TIME_UNSET, true, EXAMPLE_MID, EXAMPLE_LOW, false, false},
+};
+
+bool
+status_bar_example(status_bar_example_t* s) {
+    (void)s;
+    int y = UI_MARGIN;
+    for (size_t i = 0; i < sizeof STATES / sizeof STATES[0]; i++) {
+        ui_status_bar((recti_t){0, y, ui_width(), UI_STATUS_BAR_HEIGHT}, &STATES[i]);
+        y += UI_STATUS_BAR_HEIGHT + EXAMPLE_GAP;
+    }
+    return false;
+}
+```
+<!-- /generated: ui-status-bar-example -->
+
+## Renders
+
+<!-- generated: ui-status-bar-renders sha256=82bbae203f87b94f883a175df8f941b1368c62d70ca5928e401af779f192f07e -->
+| Portrait | Landscape |
+|---|---|
+| ![status_bar, portrait](../images/ui/status_bar.png) | ![status_bar, landscape](../images/ui/status_bar-landscape.png) |
+<!-- /generated: ui-status-bar-renders -->
+
+## States
+
+Each row shows the example in one of the [interaction states](README.md#states).
+Fires records whether a tap made the example return true.
+
+<!-- generated: ui-status-bar-states sha256=0b185f4e7d549d7e73693cf6cb2dc8db25f4040294a10089b8000d844e6b4480 -->
+| State | Render | Fires |
+|---|---|---|
+| rest | ![status_bar, rest](../images/ui/status_bar.png) | no |
+| pressed | looks like rest | no |
+| tapped | looks like rest | no |
+| disabled | looks like rest | no |
+| no-pack | ![status_bar, no-pack](../images/ui/status_bar-no-pack.png) | no |
+<!-- /generated: ui-status-bar-states -->
+
+## Battery states
+
+| State | Input | Colour | Glyph |
+|---|---|---|---|
+| Neutral | Present, above `low_percent`, below the full threshold, and `charge_done` is false | Theme text | `NN%` and proportional fill |
+| Full | Present and above `low_percent`. Either `charge_done` is true or percent reaches `UI_STATUS_BATTERY_FULL_PERCENT`. | `UI_STATUS_FULL_RGB` | `NN%` and proportional fill |
+| Almost out | Percent at or below `low_percent`, including when charge is complete | `UI_STATUS_LOW_RGB` | `NN%` and proportional fill |
+| Charging | A present battery is charging | Current band colour | Bolt before `NN%` |
+| Absent | Battery absent or snapshot invalid | Theme text | `--%` and empty outline |
+
+Pass `UI_STATUS_TIME_UNSET` to show `--:--`.
+
+## Interactions
+
+- The bar takes no tap.
+- `UI_STATUS_BAR_HEIGHT` holds one body-text line with padding above and below.
+- Without the engine pack, the battery has a rectangular outline and the bolt
+  uses its text fallback.
+
+## See also
+
+- [Header](header.md)
+- [Text](text.md)
+- [UI Toolkit](README.md)

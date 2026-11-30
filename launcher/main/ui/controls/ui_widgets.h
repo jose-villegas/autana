@@ -27,6 +27,10 @@ typedef struct {
 } ui_mu_theme_t;
 
 ui_mu_theme_t ui_theme_from_style(const mu_Style* style);
+const ui_mu_theme_t* ui_face_theme(void);
+
+void ui_status_bar_init(const asset_pack_t* pack);
+void ui_draw_sprite_face(mu_Context* ctx, mu_Rect r, const sprite_t* sprite);
 
 /* ui_theme_t `t` as an ui_mu_theme_t literal: assigned straight into its
  * destination, so ui_theme() builds the face's theme in place each frame. */

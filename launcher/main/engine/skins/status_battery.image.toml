@@ -1,0 +1,3 @@
+# The right slice holds the battery rim and terminal.
+source = "status_battery.png"
+border = [2, 2, 6, 2]

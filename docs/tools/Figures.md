@@ -19,7 +19,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
 | [render](#render) | 136 | 31 | 0 |
-| [ui](#ui) | 62 | 0 | 0 |
+| [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
 
@@ -392,6 +392,9 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/ui/slider-pressed.png"><img src="../images/ui/slider-pressed.png" width="160" alt=""></a> | slider, pressed | [ui/slider](../ui/slider.md) | not declared yet |
 | <a href="../images/ui/slider-tapped.png"><img src="../images/ui/slider-tapped.png" width="160" alt=""></a> | slider, tapped | [ui/slider](../ui/slider.md) | not declared yet |
 | <a href="../images/ui/slider.png"><img src="../images/ui/slider.png" width="160" alt=""></a> | slider, portrait | [ui/slider](../ui/slider.md) | not declared yet |
+| <a href="../images/ui/status_bar-landscape.png"><img src="../images/ui/status_bar-landscape.png" width="160" alt=""></a> | status_bar, landscape | [ui/status_bar](../ui/status_bar.md) | not declared yet |
+| <a href="../images/ui/status_bar-no-pack.png"><img src="../images/ui/status_bar-no-pack.png" width="160" alt=""></a> | status_bar, no-pack | [ui/status_bar](../ui/status_bar.md) | not declared yet |
+| <a href="../images/ui/status_bar.png"><img src="../images/ui/status_bar.png" width="160" alt=""></a> | status_bar, portrait | [ui/status_bar](../ui/status_bar.md) | not declared yet |
 | <a href="../images/ui/swatches-landscape.png"><img src="../images/ui/swatches-landscape.png" width="160" alt=""></a> | swatches, landscape | [ui/swatches](../ui/swatches.md) | not declared yet |
 | <a href="../images/ui/swatches.png"><img src="../images/ui/swatches.png" width="160" alt=""></a> | swatches, portrait | [ui/swatches](../ui/swatches.md) | not declared yet |
 | <a href="../images/ui/text-landscape.png"><img src="../images/ui/text-landscape.png" width="160" alt=""></a> | text, landscape | [ui/text](../ui/text.md) | not declared yet |
