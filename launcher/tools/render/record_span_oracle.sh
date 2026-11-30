@@ -40,4 +40,8 @@ elif grep -q test_old_look_flat_is_bit_identical "$SCRATCH/oracle-suite.c"; then
 else
     pattern=defaults
 fi
-"$SCRATCH/host_tests" --run "run_r3d_small_suite $pattern"
+suite=run_r3d_small_suite
+if grep -q 'SUITE_HOST_ONLY(run_r3d_small_checksums_suite' "$SCRATCH/oracle-suite.c"; then
+    suite=run_r3d_small_checksums_suite
+fi
+"$SCRATCH/host_tests" --run "$suite $pattern"

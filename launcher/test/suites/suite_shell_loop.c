@@ -67,12 +67,12 @@ test_a_system_asking_for_an_overlapped_present_gets_the_overlap_path(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_shell_loop_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_the_scene_manager_is_registered_with_its_own_function_in_each_phase);
     RUN_TEST(test_a_system_asking_for_an_overlapped_present_gets_the_overlap_path);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_shell_loop_suite);
+SUITE_DEVICE_ONLY(run_shell_loop_suite, "drives the live device shell frame loop");

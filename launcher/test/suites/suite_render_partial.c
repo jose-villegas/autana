@@ -16,6 +16,7 @@
 #include "raster_rig.h"
 #include "render_view_fixture.h"
 #include "suites.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "image/pixel/rgb565_layout.h"
@@ -324,24 +325,32 @@ open_over_budget(bool generating) {
 
 /* A partial frame at the top that costs more than the budget hands the still
  * camera back to dynamic resolution: the next frame is the controller's. */
+/* Keep the camera fixture off the draw chain. */
+static __attribute__((noinline)) const render_view_t*
+shifted_dynres_view(void) {
+    fixture_camera_t moved = raster_rig_camera;
+    moved.eye.x += 1.0F;
+    render_view_t* view = suite_test_calloc(1, sizeof(*view));
+    *view = render_view_fixture_at(&moved, (viewport_t){W, H, 0});
+    return view;
+}
+
 static void
 test_dynres_still_view_over_budget_returns_to_the_controller(void) {
     raster_rig_t* r = open_over_budget(false);
     const render_view_t* view = &r->view;
     box3f_t changed = slide_card(r, 18.0F);
-    const render_context_frame_t f = *dynres_frame(r, view, &changed, 1);
-    TEST_ASSERT_EQUAL_INT(W / 2, f.width);
-    TEST_ASSERT_EQUAL_INT(H, rows(&f));
+    const render_context_frame_t* f = dynres_frame(r, view, &changed, 1);
+    TEST_ASSERT_EQUAL_INT(W / 2, f->width);
+    TEST_ASSERT_EQUAL_INT(H, rows(f));
     for (int i = 0; i < DYNRES_HANDED_BACK; i++) {
         changed = slide_card(r, (float)(i % 2 + 1) * 6.0F);
         TEST_ASSERT_EQUAL_INT(W / 2, dynres_frame(r, view, &changed, 1)->width); /* held, still the policy's */
     }
-    fixture_camera_t moved = raster_rig_camera;
-    moved.eye.x += 1.0F;
-    const render_view_t next = render_view_fixture_at(&moved, (viewport_t){W, H, 0});
-    TEST_ASSERT_EQUAL_INT(W / 2, dynres_frame(r, &next, NULL, -1)->width); /* a new view: the policy's */
+    const render_view_t* next = shifted_dynres_view();
+    TEST_ASSERT_EQUAL_INT(W / 2, dynres_frame(r, next, NULL, -1)->width); /* a new view: the policy's */
     changed = slide_card(r, 6.0F);
-    TEST_ASSERT_EQUAL_INT(W, dynres_frame(r, &next, &changed, 1)->width); /* held again: the top */
+    TEST_ASSERT_EQUAL_INT(W, dynres_frame(r, next, &changed, 1)->width); /* held again: the top */
 }
 
 /* A hold is not time the predictor's choice settled in: the first frame the

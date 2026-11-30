@@ -586,11 +586,11 @@ test_invalidate_alone_forces_one_full_band_frame(void) {
 
 #endif
 
+#ifndef DEVICE_BUILD
 void
 run_gfx_shared_state_suite(void) {
     gfx_shared_state_t saved;
     gfx_shared_state_save(&saved);
-#ifndef DEVICE_BUILD
     RUN_TEST(test_the_index_image_is_the_granted_grid);
     RUN_TEST(test_the_installed_palette_is_what_indices_expand_through);
     RUN_TEST(test_text_turns_wrap_to_equivalent_quarter_turn);
@@ -619,8 +619,8 @@ run_gfx_shared_state_suite(void) {
     RUN_TEST(test_a_refused_layout_counts_once_and_a_granted_one_not_at_all);
     RUN_TEST(test_draw_between_present_begin_and_wait_trips_the_present_guard);
     RUN_TEST(test_invalidate_alone_forces_one_full_band_frame);
-#endif
     gfx_shared_state_restore(&saved);
 }
+#endif
 
-SUITE_REGISTER(run_gfx_shared_state_suite);
+SUITE_HOST_ONLY(run_gfx_shared_state_suite, "inspects framebuffer state through the host graphics harness");

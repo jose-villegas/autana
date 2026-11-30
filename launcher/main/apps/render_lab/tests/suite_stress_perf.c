@@ -318,9 +318,9 @@ test_stress_stages(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_stress_perf_suite(void) {
-#ifdef DEVICE_BUILD
     for (int i = 0; i < STRESS_PRESET_COUNT; i++) {
         preset = &scene_stress[i];
         const stress_params_t* params = preset->data;
@@ -334,7 +334,7 @@ run_stress_perf_suite(void) {
             }
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_stress_perf_suite);
+SUITE_DEVICE_ONLY(run_stress_perf_suite, "measures device stress-scene frame stages");
