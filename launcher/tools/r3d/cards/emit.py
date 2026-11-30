@@ -9,7 +9,7 @@ from r3d.cards import decide
 from r3d.cards.pages import PAGE_SIDE
 from r3d.mesh_source import with_triangles
 from r3d.obj import Texture
-from r3d.objects.instances import place
+from r3d.objects.instances import place, place_triangles
 from r3d.poses import camera_rays
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
@@ -191,11 +191,10 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
         rgba = np.ones((PAGE_SIDE, PAGE_SIDE, 4))
         rgba[..., 3] = page.levels[0]
         textures.append(Texture.from_levels([rgba]))
-    positions = np.concatenate([place(shape['positions'], copy.linear, copy.position) for copy in group.copies])
-    faces_per_copy = shape['tris']
+    placed = [place_triangles(shape['positions'], shape['tris'], copy) for copy in group.copies]
     stride = len(shape['positions'])
-    tris = np.concatenate([(faces_per_copy[:, ::-1] if copy.mirrored else faces_per_copy) + k * stride
-                           for k, copy in enumerate(group.copies)])
+    positions = np.concatenate([points for points, _ in placed])
+    tris = np.concatenate([triangles + k * stride for k, (_, triangles) in enumerate(placed)])
     other = np.ones(len(src.tri_v), bool)
     other[group.triangle_ids(src)] = False
     uvs = shape['vertex_uvs'] / (UV_SCALE * PAGE_SIDE)

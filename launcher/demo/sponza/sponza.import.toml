@@ -30,9 +30,8 @@ match = { material = "vase" }
 triangles = 235
 seam = "free"
 
-# This rule carves plants whose shapes the card baker rejects. A carded shape's objects
-# have no other triangles, so the rule matches nothing for those objects and is dropped
-# when no objects remain.
+# For a carded plant, this rule carves its vase_round pot alone.
+# If the card baker rejects the shape, it carves the plant and pot at the same budget.
 [[objects.meshes]]
 match = { material = "Material__57" }
 triangles = 155

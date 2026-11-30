@@ -272,8 +272,10 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, va
     settings = job.settings
     selecting_cards = hide_cards and hidden_materials is None and settings.cards is not None
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
-    rules = (active_mesh_rules(source, settings, job.renderer.variant, carve=True, scene=scene)
-             if selecting_cards and settings.meshes else {})
+    rules = {}
+    if selecting_cards and settings.meshes:
+        kept_src, _ = mesh_source.alpha_kept_source(source, settings.alpha_keep)
+        rules = active_mesh_rules(kept_src, settings, job.renderer.variant, carve=True, scene=scene)
     source.camera_hidden = (camera_hidden(source, settings, scene, hidden_materials, rules=rules)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None

@@ -34,7 +34,6 @@ from r3d.import_settings import (  # noqa: E402
     seal_camera,
 )
 from r3d.light import (  # noqa: E402
-    drop_masked,
     encode_srgb8,
     face_colours,
     light,
@@ -48,11 +47,11 @@ from r3d.lod.morph import morph_blob
 from r3d.lit_mesh import (  # noqa: E402
     POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, panel_colour, build_lit_mesh,
 )
-from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
+from r3d.mesh_source import alpha_kept_source, load_source, load_glb_source, path_light_for, with_triangles
 from r3d.obj import alpha_tested
 from r3d.objects.budget import ceiling_split, prototype_groups, start_budget
 from r3d.objects.carve import derived_budgets, detail_report, free_repeats, views
-from r3d.objects.instances import place
+from r3d.objects.instances import place, place_triangles
 from r3d.cards import emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
@@ -276,14 +275,18 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
-    tri_v, tri_t, tri_m = src.tri_v, src.tri_t, src.tri_m
+    with recorder.step("alpha mask", len(src.tri_v)) as step:
+        kept_src, keep = alpha_kept_source(src, settings.alpha_keep)
+        step["triangles_out"] = len(kept_src.tri_v)
+    selected = active_mesh_rules(kept_src, settings, renderer.variant, carve=carve, scene=scene)
+    tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
     accepted_cards, card_report = [], None
     # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
     # source hold it, so the surfaces the cards are drawn over keep its shadows.
     light_only = None
     if settings.cards is not None:
-        selected = active_mesh_rules(src, settings, renderer.variant, carve=carve, scene=scene)
-        with recorder.step("cards", len(tri_v)) as step:
+        # Card silhouette sampling needs the full source and its per-hit alpha test.
+        with recorder.step("cards", len(src.tri_v)) as step:
             accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
@@ -293,22 +296,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), "
                 f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
-        selected_cards = np.zeros(len(tri_v), bool)
+        selected_cards = np.zeros(len(src.tri_v), bool)
         for group, _, _ in accepted_cards:
             selected_cards[group.triangle_ids(src)] = True
+        selected_cards = selected_cards[keep]
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
-            src.tri_o = src.tri_o[~selected_cards]
-            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
-    with recorder.step("alpha mask", len(tri_v)) as step:
-        if settings.alpha_keep is not None:
-            tri_v, tri_t, tri_m, keep = drop_masked(src.p, src.uv, tri_v, tri_t, tri_m, src.textures, settings.alpha_keep)
-            if light_only is not None:
-                light_only = drop_masked(src.p, src.uv, *light_only, src.textures, settings.alpha_keep)[:3]
-            src.tri_o = src.tri_o[keep]
-            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
-        step["triangles_out"] = len(tri_v)
+            kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
+    src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
     # leave the geometry, and the far skin stays what the sheet shows from behind.
@@ -343,9 +339,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
-    if settings.cards is None:
-        selected = active_mesh_rules(src, settings, renderer.variant, carve=carve, scene=scene)
-    else:
+    if selected:
         remaining = set(src.tri_o)
         selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
     derived = None
@@ -481,7 +475,7 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
     albedo = shape['albedo']
     copies = []
     for instance in group.copies:
-        p = place(shape['positions'], instance.linear, instance.position)
+        p, faces = place_triangles(shape['positions'], shape['tris'], instance)
         normals = place(shape['normals'], instance.linear, 0.0)
         if not job.bake:
             colours = np.tile(encode_srgb8(albedo), 2)
@@ -494,7 +488,6 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
         else:
             colours = sided_light(p, normals, np.ones(len(p), bool), albedo, albedo, occluder,
                                   scene, job, bounce=bounce)
-        faces = shape['tris'][:, ::-1] if instance.mirrored else shape['tris']
         copies.append((instance, (p, colours, faces, shape['labels'])))
     shape['copies'] = copies
 

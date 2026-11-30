@@ -530,6 +530,7 @@ class CardTests(unittest.TestCase):
         self.assertIsNone(group.share)
 
     def bake_repeated_cards(self, settings, src, covered, *, reject_single=False, check_hidden=None):
+        from r3d import mesh_source
         from r3d.cards import CARD_SEE_THROUGH_MIN, decide, emit
         from r3d.import_settings import albedo_jobs
 
@@ -554,7 +555,7 @@ class CardTests(unittest.TestCase):
         with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', make), \
                 patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN), \
-                patch.object(mesh_import, 'drop_masked', side_effect=lambda _p, _uv, v, t, m, *_:
+                patch.object(mesh_source, 'drop_masked', side_effect=lambda _p, _uv, v, t, m, *_:
                              (v, t, m, np.ones(len(v), bool))):
             if check_hidden is not None:
                 check_hidden(src, settings)
@@ -635,6 +636,39 @@ class CardTests(unittest.TestCase):
         self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
         self.assertEqual(len(geometry.src.tri_m), 1)
         self.assertEqual(geometry.src.tri_m[0], src.names.index('solid'))
+
+    def test_mesh_rule_eligibility_uses_alpha_kept_faces(self):
+        from r3d import reference_render
+        from r3d.cards import emit
+        from r3d.import_settings import albedo_jobs
+
+        settings, src, transforms = self.repeated_card_fixture(mixed=True)
+        leaf = src.names.index('leaf')
+        src.uv = np.array([[0.25, 0.5], [0.75, 0.5]])
+        src.tri_t = np.broadcast_to((src.tri_o != 0)[:, None], src.tri_t.shape).astype(int)
+        texture = np.ones((1, len(src.uv), 4))
+        texture[0, 0, 3] = 0
+        src.textures[leaf] = Texture.from_levels([texture])
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
+                                            colour_deviation=1., seal_seams=False)
+        expected = dict.fromkeys(range(1, len(transforms)), settings.meshes[0])
+        cards = settings.cards
+        job = albedo_jobs(settings)[0]
+        job.renderer.variant.objects_scale = 1.
+        job.renderer.variant.triangles = len(src.tri_v)
+        with patch.object(emit, 'carded', return_value=([], {})) as carded:
+            for options in (None, cards):
+                with self.subTest(cards=options is not None):
+                    settings.cards = options
+                    source = with_triangles(src, src.tri_v, src.tri_t, src.tri_m)
+                    with patch.object(mesh_import, 'load_source', return_value=source), patch.object(
+                        mesh_import, 'simplify', side_effect=lambda p, rgb, t, m, *_args, **_kw: (p, rgb, t, m)
+                    ) as simplify:
+                        mesh_import.bake_geometry(job, None, carve=True)
+                    self.assertEqual(simplify.call_args.kwargs['allocation'].selection, expected)
+            with self.subTest(reference=True), patch.object(reference_render, 'load_source', return_value=src):
+                reference_render.lit_source(job, None, lit=False, hide_cards=True)
+                self.assertEqual(carded.call_args.args[-1], expected)
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
