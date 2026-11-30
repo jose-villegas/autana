@@ -1,6 +1,6 @@
 source = "status_battery.png"
 # Recomputed by status_battery_art.py from the artwork geometry below.
-border = [2, 2, 5, 2]
+border = [4, 4, 7, 4]
 
 [art]
 inner_size = [32, 16]

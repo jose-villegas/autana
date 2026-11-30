@@ -13,6 +13,8 @@
 #define LOW_THRESHOLD          15
 #define MID_PERCENT            62
 #define PERCENT_MAX            100
+#define OVER_PERCENT           150
+#define TALL_TEXT_SCALE        (2 * DRAW_GLYPH_SCALE)
 #define TEST_INK               0xABCDEF
 #define CHARGING_LOW           8
 #define CHARGING_LOW_THRESHOLD 10
@@ -21,12 +23,10 @@
 /* Pixel contract for the packed artwork and its native-size placement. */
 #define OUTLINE_WIDTH          43
 #define OUTLINE_HEIGHT         24
-#define RIM                    2
-#define RIGHT_BORDER           5
+#define RIGHT_BORDER           7
 #define FILL_INSET             4
 #define FULL_FILL_WIDTH        32
 #define FILL_HEIGHT            16
-#define BOLT_SIDE              16
 #define KNOCKOUT_RADIUS        1
 
 static const ui_theme_t STATUS_THEME = {.text = TEST_INK, .text_scale = DRAW_GLYPH_SCALE};
@@ -47,6 +47,13 @@ test_status_battery_bands(void) {
     status.percent++;
     TEST_ASSERT_EQUAL_INT(UI_BATTERY_FULL, ui_status_battery_band(&status));
     status.low_percent = ++status.percent;
+    TEST_ASSERT_EQUAL_INT(UI_BATTERY_LOW, ui_status_battery_band(&status));
+}
+
+static void
+test_status_overcharge_is_low_at_max_threshold(void) {
+    fixture();
+    const ui_status_t status = {.battery_present = true, .percent = OVER_PERCENT, .low_percent = PERCENT_MAX};
     TEST_ASSERT_EQUAL_INT(UI_BATTERY_LOW, ui_status_battery_band(&status));
 }
 
@@ -121,10 +128,10 @@ status_commands(void) {
             case UI_COMMAND_SPRITE: {
                 const ui_sprite_command_t* outline = (const ui_sprite_command_t*)cmd;
                 const sprite_t* sprite = outline->sprite;
-                TEST_ASSERT_EQUAL_INT(RIM, sprite->border.left);
-                TEST_ASSERT_EQUAL_INT(RIM, sprite->border.top);
+                TEST_ASSERT_EQUAL_INT(FILL_INSET, sprite->border.left);
+                TEST_ASSERT_EQUAL_INT(FILL_INSET, sprite->border.top);
                 TEST_ASSERT_EQUAL_INT(RIGHT_BORDER, sprite->border.right);
-                TEST_ASSERT_EQUAL_INT(RIM, sprite->border.bottom);
+                TEST_ASSERT_EQUAL_INT(FILL_INSET, sprite->border.bottom);
                 TEST_ASSERT_EQUAL_INT(OUTLINE_WIDTH, sprite->color.width);
                 TEST_ASSERT_EQUAL_INT(OUTLINE_HEIGHT, sprite->color.height);
                 out.outline = ui_recti_from_mu(outline->rect);
@@ -136,8 +143,6 @@ status_commands(void) {
                 TEST_ASSERT_EQUAL_PTR(ui_icon_image(UI_ICON_BOLT), image->image);
                 TEST_ASSERT_EQUAL_INT(1, out.outlines);
                 TEST_ASSERT_EQUAL_INT(1, out.fills);
-                TEST_ASSERT_EQUAL_INT(BOLT_SIDE, image->image->width);
-                TEST_ASSERT_EQUAL_INT(BOLT_SIDE, image->image->height);
                 TEST_ASSERT_LESS_THAN_INT(UI_TEXT_MAX_PASSES, out.bolts);
                 out.bolt[out.bolts].rect = ui_recti_from_mu(image->rect);
                 out.bolt[out.bolts].rgb = ui_rgb_value(image->color);
@@ -164,6 +169,7 @@ test_status_bar_draws_each_state(void) {
          "14:07",
          "95%",
          UI_GOOD_RGB},
+        {{CLOCK_MINUTE, true, OVER_PERCENT, PERCENT_MAX, false, false}, "14:07", "100%", UI_BAD_RGB},
         {{CLOCK_MINUTE, true, LOW_THRESHOLD, LOW_THRESHOLD, false, false}, "14:07", "15%", UI_BAD_RGB},
         {{CLOCK_MINUTE, true, CHARGING_LOW, CHARGING_LOW_THRESHOLD, true, false}, "14:07", "8%", UI_BAD_RGB},
         {{CLOCK_MINUTE, true, MID_PERCENT, LOW_THRESHOLD, true, false}, "14:07", "62%", TEST_INK},
@@ -208,7 +214,12 @@ test_status_fill_widths(void) {
         uint8_t percent;
         int width;
         const char* label;
-    } cases[] = {{0, 0, "0%"}, {50, 16, "50%"}, {PERCENT_MAX, 32, "100%"}, {150, 32, "100%"}};
+    } cases[] = {
+        {0, 0, "0%"},
+        {50, FULL_FILL_WIDTH / 2, "50%"},
+        {PERCENT_MAX, FULL_FILL_WIDTH, "100%"},
+        {OVER_PERCENT, FULL_FILL_WIDTH, "100%"},
+    };
 
     const recti_t strip = {0, 0, ui_width(), UI_STATUS_BAR_HEIGHT};
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -276,6 +287,27 @@ test_status_small_strips(void) {
     TEST_ASSERT_EQUAL_INT(0, commands.bolts);
 }
 
+static void
+test_status_strip_shorter_than_text(void) {
+    fixture();
+    const ui_status_t status = {.battery_present = true, .percent = PERCENT_MAX, .charging = true};
+    const ui_theme_t theme = {.text = TEST_INK, .text_scale = TALL_TEXT_SCALE};
+    const recti_t strip = {0, 0, ui_width(), OUTLINE_HEIGHT + 1};
+    ui_begin(NULL);
+    ui_screen();
+    ui_theme(&theme);
+    TEST_ASSERT_GREATER_THAN_INT(strip.h, ui_text_height());
+    ui_status_bar(strip, &status);
+    ui_probe_end_frame();
+
+    TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("00:00"));
+    TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("100%"));
+    const status_commands_t commands = status_commands();
+    TEST_ASSERT_EQUAL_INT(0, commands.outlines);
+    TEST_ASSERT_EQUAL_INT(0, commands.fills);
+    TEST_ASSERT_EQUAL_INT(0, commands.bolts);
+}
+
 static bool
 bolt_pixel(const image_t* icon, int x, int y) {
     return x >= 0 && x < icon->width && y >= 0 && y < icon->height && image_mono1_ink(image_row(icon, y), x);
@@ -288,26 +320,24 @@ test_status_bolt_knockout(void) {
                 &(ui_status_t){.battery_present = true, .percent = PERCENT_MAX, .charging = true});
     const status_commands_t commands = status_commands();
     TEST_ASSERT_GREATER_THAN_INT(1, commands.bolts);
+    const image_t* icon = ui_icon_image(UI_ICON_BOLT);
     const recti_t ink = commands.bolt[commands.bolts - 1].rect;
     TEST_ASSERT_EQUAL_HEX32(TEST_INK, commands.bolt[commands.bolts - 1].rgb);
-    TEST_ASSERT_EQUAL_INT(commands.fill.x + (FULL_FILL_WIDTH - BOLT_SIDE) / 2, ink.x);
-    TEST_ASSERT_EQUAL_INT(commands.fill.y, ink.y);
-    TEST_ASSERT_EQUAL_INT(BOLT_SIDE, ink.w);
-    TEST_ASSERT_EQUAL_INT(BOLT_SIDE, ink.h);
+    TEST_ASSERT_EQUAL_INT(commands.fill.x + (commands.fill.w - icon->width) / 2, ink.x);
+    TEST_ASSERT_EQUAL_INT(commands.fill.y + (commands.fill.h - icon->height) / 2, ink.y);
+    TEST_ASSERT_EQUAL_INT(icon->width, ink.w);
+    TEST_ASSERT_EQUAL_INT(icon->height, ink.h);
     for (int i = 0; i < commands.bolts - 1; i++) {
         TEST_ASSERT_EQUAL_HEX32(UI_BACKGROUND, commands.bolt[i].rgb);
         TEST_ASSERT_INT_WITHIN(KNOCKOUT_RADIUS, ink.x, commands.bolt[i].rect.x);
         TEST_ASSERT_INT_WITHIN(KNOCKOUT_RADIUS, ink.y, commands.bolt[i].rect.y);
-        TEST_ASSERT_EQUAL_INT(BOLT_SIDE, commands.bolt[i].rect.w);
-        TEST_ASSERT_EQUAL_INT(BOLT_SIDE, commands.bolt[i].rect.h);
+        TEST_ASSERT_EQUAL_INT(icon->width, commands.bolt[i].rect.w);
+        TEST_ASSERT_EQUAL_INT(icon->height, commands.bolt[i].rect.h);
     }
 
-    const image_t* icon = ui_icon_image(UI_ICON_BOLT);
     for (int y = -KNOCKOUT_RADIUS; y < ink.h + KNOCKOUT_RADIUS; y++) {
         for (int x = -KNOCKOUT_RADIUS; x < ink.w + KNOCKOUT_RADIUS; x++) {
-            if (bolt_pixel(icon, x, y)) {
-                continue;
-            }
+            const bool painted = bolt_pixel(icon, x, y);
             bool ring = false;
             for (int dy = -KNOCKOUT_RADIUS; dy <= KNOCKOUT_RADIUS; dy++) {
                 for (int dx = -KNOCKOUT_RADIUS; dx <= KNOCKOUT_RADIUS; dx++) {
@@ -319,7 +349,12 @@ test_status_bolt_knockout(void) {
                 const recti_t pass = commands.bolt[i].rect;
                 knockout |= bolt_pixel(icon, x + ink.x - pass.x, y + ink.y - pass.y);
             }
-            TEST_ASSERT_EQUAL_INT(ring, knockout);
+            if (painted || knockout) {
+                TEST_ASSERT_TRUE(recti_contains(commands.fill, ink.x + x, ink.y + y));
+            }
+            if (!painted) {
+                TEST_ASSERT_EQUAL_INT(ring, knockout);
+            }
         }
     }
 }
@@ -342,17 +377,20 @@ test_status_no_pack_keeps_text(void) {
 static void
 run_ui_status_bar_suite(void) {
     RUN_TEST(test_status_battery_bands);
+    RUN_TEST(test_status_overcharge_is_low_at_max_threshold);
     RUN_TEST(test_status_charge_done_and_absent);
     RUN_TEST(test_status_bar_draws_each_state);
     RUN_TEST(test_status_fill_widths);
     RUN_TEST(test_status_clock_limits);
     RUN_TEST(test_status_small_strips);
+    RUN_TEST(test_status_strip_shorter_than_text);
     RUN_TEST(test_status_bolt_knockout);
 }
 
 static void
 suite_ui_status_bar_no_pack(void) {
     RUN_TEST(test_status_no_pack_keeps_text);
+    RUN_TEST(test_status_strip_shorter_than_text);
 }
 
 SUITE_REGISTER(run_ui_status_bar_suite);

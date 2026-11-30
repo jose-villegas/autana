@@ -96,7 +96,7 @@ Fires records whether a tap made the example return true.
 |---|---|
 | `minute_of_day` | Minutes since midnight, from 0 through 1439. Pass `UI_STATUS_TIME_UNSET` to show `--:--`. |
 | `battery_present` | True for a valid reading from a present battery. |
-| `percent` | Battery charge from 0 through 100. Higher readings display as 100. |
+| `percent` | Battery charge. Values above 100 are treated as 100. |
 | `low_percent` | Inclusive threshold for the low battery warning. |
 | `charging` | The battery is charging. |
 | `charge_done` | Charging has completed. |
@@ -108,13 +108,13 @@ Fires records whether a tap made the example return true.
 | Neutral | Present, above `low_percent`, below `UI_STATUS_BATTERY_FULL_PERCENT`, and `charge_done` is false | Theme text | `NN%` and proportional fill |
 | Full | Present and above `low_percent`. Either `charge_done` is true or percent reaches `UI_STATUS_BATTERY_FULL_PERCENT`. | `UI_GOOD_RGB` | `NN%` and proportional fill |
 | Almost out | Percent at or below `low_percent`, including when charge is complete | `UI_BAD_RGB` | `NN%` and proportional fill |
-| Charging | A present battery is charging in any band | Theme text ink with a dark edge | Bolt centred on the battery |
+| Charging | A present battery is charging in any band | Theme text ink with a dark edge | Bolt centred in the battery cavity when the icon fits |
 | Absent | Battery absent or snapshot invalid | Theme text | `--%` and empty outline |
 
 ## Behaviour
 
 - The bar takes no tap.
-- The bar needs at least the battery sprite's height when the sprite is available.
+- The bar needs room for a full line of text and, when available, the battery sprite's full height.
 - When the percentage would reach the clock, only the clock is drawn.
 - Without the engine pack, the bar draws the clock and percentage. The battery graphic and bolt require the pack.
 

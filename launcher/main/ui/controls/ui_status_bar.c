@@ -7,14 +7,13 @@
 #include "math/scalar/mathi.h"
 #include "ui/controls/ui_style.h"
 #include "ui/controls/ui_widgets.h"
+#include "ui/layout/ui_anchor.h"
 
-#define STATUS_BATTERY_ENTRY     "status_battery"
-#define STATUS_BATTERY_FILL_GAP  2
-#define STATUS_BATTERY_BOLT_SIDE 16
-#define STATUS_CONTENT_GAP       (UI_MARGIN / 4)
-#define STATUS_PERCENT_MAX       100
-#define STATUS_MINUTES_PER_HOUR  60
-#define STATUS_HOURS_PER_DAY     24
+#define STATUS_BATTERY_ENTRY    "status_battery"
+#define STATUS_CONTENT_GAP      (UI_MARGIN / 4)
+#define STATUS_PERCENT_MAX      100
+#define STATUS_MINUTES_PER_HOUR 60
+#define STATUS_HOURS_PER_DAY    24
 
 static sprite_t battery_outline;
 
@@ -34,15 +33,21 @@ open_battery_outline(void) {
     }
 }
 
+static uint8_t
+status_clamped_percent(uint8_t percent) {
+    return (uint8_t)mathi_min(percent, STATUS_PERCENT_MAX);
+}
+
 ui_battery_band_t
 ui_status_battery_band(const ui_status_t* s) {
     if (!s->battery_present) {
         return UI_BATTERY_NONE;
     }
-    if (s->percent <= s->low_percent) {
+    const uint8_t percent = status_clamped_percent(s->percent);
+    if (percent <= s->low_percent) {
         return UI_BATTERY_LOW;
     }
-    if (s->charge_done || s->percent >= UI_STATUS_BATTERY_FULL_PERCENT) {
+    if (s->charge_done || percent >= UI_STATUS_BATTERY_FULL_PERCENT) {
         return UI_BATTERY_FULL;
     }
     return UI_BATTERY_NEUTRAL;
@@ -50,20 +55,25 @@ ui_status_battery_band(const ui_status_t* s) {
 
 static void
 draw_battery_bolt(recti_t inner) {
-    const int side = STATUS_BATTERY_BOLT_SIDE;
-    const recti_t bolt = {inner.x + ((inner.w - side) / 2), inner.y + ((inner.h - side) / 2), side, side};
     const image_t* icon = ui_icon_image(UI_ICON_BOLT);
-    const char* fallback = ui_icon_text(UI_ICON_BOLT);
+    if (icon == NULL || icon->width > inner.w || icon->height > inner.h) {
+        return;
+    }
+    const recti_t bolt = {inner.x + ((inner.w - icon->width) / 2), inner.y + ((inner.h - icon->height) / 2),
+                          icon->width, icon->height};
     ui_text_pass_t passes[UI_TEXT_MAX_PASSES];
     const int count = ui_text_passes(UI_TEXT_OUTLINED, passes, UI_TEXT_MAX_PASSES);
 
+    mu_Context* ctx = ui_context();
+    mu_push_clip_rect(ctx, ui_mu_from_recti(inner));
     /* The knockout matches the unfilled cavity even when ui_text_halo() picks a different shade. */
     ui_color_begin(UI_COLOR_TEXT, UI_BACKGROUND);
     for (int i = 0; i < count - 1; i++) {
-        ui_icon((recti_t){bolt.x + passes[i].dx, bolt.y + passes[i].dy, bolt.w, bolt.h}, icon, fallback);
+        ui_icon((recti_t){bolt.x + passes[i].dx, bolt.y + passes[i].dy, bolt.w, bolt.h}, icon, NULL);
     }
     ui_color_end();
-    ui_icon(bolt, icon, fallback);
+    ui_icon(bolt, icon, NULL);
+    mu_pop_clip_rect(ctx);
 }
 
 static void
@@ -71,9 +81,7 @@ draw_battery(recti_t r, const ui_status_t* s, uint32_t ink) {
     ui_draw_sprite_face(ui_context(), ui_mu_from_recti(r), &battery_outline);
     if (s->battery_present) {
         const sprite_border_t border = battery_outline.border;
-        const recti_t inner = {r.x + border.left + STATUS_BATTERY_FILL_GAP, r.y + border.top + STATUS_BATTERY_FILL_GAP,
-                               r.w - border.left - border.right - (2 * STATUS_BATTERY_FILL_GAP),
-                               r.h - border.top - border.bottom - (2 * STATUS_BATTERY_FILL_GAP)};
+        const recti_t inner = ui_rect_inset(r, border.left, border.top, border.right, border.bottom);
         ui_fill((recti_t){inner.x, inner.y, (inner.w * s->percent) / STATUS_PERCENT_MAX, inner.h}, ink);
         if (s->charging) {
             draw_battery_bolt(inner);
@@ -84,12 +92,12 @@ draw_battery(recti_t r, const ui_status_t* s, uint32_t ink) {
 void
 ui_status_bar(recti_t r, const ui_status_t* s) {
     ui_status_t status = *s;
-    status.percent = (uint8_t)mathi_min(status.percent, STATUS_PERCENT_MAX);
+    status.percent = status_clamped_percent(status.percent);
 
     open_battery_outline();
     const bool has_outline = battery_outline.color.pixels != NULL;
-    const int min_height = has_outline ? battery_outline.color.height : ui_text_height();
-    const recti_t content = {r.x + UI_STATUS_BAR_SIDE_INSET, r.y, r.w - (2 * UI_STATUS_BAR_SIDE_INSET), r.h};
+    const int min_height = mathi_max(battery_outline.color.height, ui_text_height());
+    const recti_t content = ui_rect_inset(r, UI_STATUS_BAR_SIDE_INSET, 0, UI_STATUS_BAR_SIDE_INSET, 0);
     if (content.w <= 0 || content.h < min_height) {
         return;
     }

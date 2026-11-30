@@ -35,7 +35,7 @@ def main():
 
     lines = text.splitlines()
     border_line = next(i for i, line in enumerate(lines) if line.partition("=")[0].strip() == "border")
-    lines[border_line] = f"border = [{rim}, {rim}, {rim + terminal_width}, {rim}]"
+    lines[border_line] = f"border = [{inset}, {inset}, {inset + terminal_width}, {inset}]"
     ART.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
