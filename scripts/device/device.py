@@ -31,7 +31,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import autana_config  # noqa: E402
 from native_path import git_bash  # noqa: E402,F401  (callers and tests reach it as device.git_bash)
 import board_serial
-import rtc_time
 from console_protocol import (ERR_SUFFIX, FRAMED_ENDINGS, TUNE_LIST, TUNE_OK, TUNE_REPLY_ENDS, TUNE_SET,
                               parse_assignment, replies_to, reply_endings, reply_prefix,
                               require_development, require_setup_line)
@@ -1837,6 +1836,8 @@ class TuneRefused(BatchEnding):
 
 def exchange_time(connection, read=False):
     """Run TIME on a port already protected by the caller's lock."""
+    import rtc_time
+
     line = rtc_time.TIME_VERB if read else rtc_time.time_set_line(rtc_time.host_posix_tz())
     require_unlost()
     replies, complete, _ = exchange(connection, line, rtc_time.TIME_VERB, (rtc_time.TIME_VERB,), EXCHANGE_SECONDS)

@@ -36,7 +36,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 from process_tree import launch_process_tree, close_process_tree, install_console_interrupt_handler  # noqa: E402
 from console_protocol import parse_assignment, reply_prefix
-import rtc_time  # noqa: E402
 import device_lock  # noqa: E402  (path must be set up first)
 import autana_config  # noqa: E402  (path must be set up first)
 from espressif import idf_note_lines, require_idf  # noqa: E402
@@ -500,6 +499,8 @@ def buildid(args):
 
 
 def board_time(args):
+    import rtc_time
+
     usage = "usage: autana time [--read] [--json]"
     reject_unknown("time", args, ("--read", "--json"))
     if len(args) != len(set(args)):
