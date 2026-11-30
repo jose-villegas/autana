@@ -559,11 +559,18 @@ transform_boxed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_
     transform_clusters(mesh, lens, screen, NULL, clusters, count, cs, rows, true, false);
 }
 
-/* Blended transforms and depth rows that may produce +infinity. */
+/* Keep the plain recovery stack independent of the morph stack. */
 static __attribute__((noinline, cold)) void
-transform_exceptional(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lod_morph_t* morph,
-                      const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
-                      bool boxed) {
+transform_nonfinite(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen, const uint16_t* clusters,
+                    int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
+    transform_clusters(mesh, lens, screen, NULL, clusters, count, cs, rows, boxed, true);
+}
+
+/* The transform of an instance in a blend, kept out of the plain one's code. */
+static __attribute__((noinline, cold)) void
+transform_blending(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lod_morph_t* morph,
+                   const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
+                   bool boxed) {
     const mat4f_t screen = mat4f_scale_rows(lens->m, (vec3f_t){R3D_SUBPIXEL, R3D_SUBPIXEL, 1});
     transform_clusters(mesh, lens, &screen, morph, clusters, count, cs, rows, boxed, true);
 }
@@ -584,7 +591,7 @@ r3d_pipeline_transform(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const
                        r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
     mat4f_t screen;
     if (!prepare_transform_screen(&screen, lens)) {
-        transform_exceptional(mesh, lens, NULL, clusters, count, cs, rows, boxed);
+        transform_nonfinite(mesh, lens, &screen, clusters, count, cs, rows, boxed);
     } else if (boxed) {
         transform_boxed(mesh, lens, &screen, clusters, count, cs, rows);
     } else {
@@ -599,7 +606,7 @@ r3d_pipeline_transform_morphed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* len
     if (morph == NULL || !morph->enabled) {
         r3d_pipeline_transform(mesh, lens, clusters, count, cs, rows, boxed);
     } else {
-        transform_exceptional(mesh, lens, morph, clusters, count, cs, rows, boxed);
+        transform_blending(mesh, lens, morph, clusters, count, cs, rows, boxed);
     }
 }
 
