@@ -69,6 +69,8 @@ COMPRESS_ABOVE_BYTES = 200_000
 SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 BOOT_ERROR = ERROR_LINE_RE
 MAX_PRINTED_FAILURES = 10
+SELFTEST_MAX_SECONDS = 120 * 60
+SELFTEST_IDLE_SECONDS = 5 * 60
 
 
 def python_with_pyserial():
@@ -838,43 +840,44 @@ def capture(connection, output, max_seconds, idle_seconds, expected_build_id=Non
                 # then; what was read is still a capture worth reporting.
                 return bytes(data), "port lost"
             if not chunk:
-                quiet = time.monotonic() - last_non_shell
-                if not data and first_byte_seconds is not None and quiet >= first_byte_seconds:
+                if not data and first_byte_seconds is not None and time.monotonic() - last_non_shell >= first_byte_seconds:
                     return bytes(data), "silent"
-                if idle_seconds is not None and quiet >= idle_seconds:
-                    return bytes(data), "idle"
-                continue
-            data.extend(chunk)
-            stream.write(chunk)
-            stream.flush()
-            if echo is not None:
-                echo.write(chunk)
-                echo.flush()
-            pending += chunk
-            lines = pending.split(b"\n")
-            pending = lines.pop()
-            for line in lines:
-                line_build_id = build_id_from_bytes(line)
-                if line_build_id:
-                    seen_build_id = line_build_id
-                    if expected_build_id and seen_build_id != expected_build_id:
-                        raise RuntimeError("device changed build during capture: expected " +
-                                           expected_build_id + ", got " + seen_build_id)
-                if line.strip() and b"shell:" not in line:
-                    last_non_shell = time.monotonic()
-                text = line.strip()
-                if suite_name:
-                    if b"ignoring line: 'RUNSUITE" in text:
-                        raise RuntimeError("this build has no test suites - autana flash diag")
-                    if b"console line too long" in text:
-                        raise TestFilterError("the device dropped the request as too long for its "
-                                              "console line: " + text.decode("ascii", "replace"))
-                    if (b"no suite named '" + suite_name.encode("ascii") + b"'") in text:
-                        raise RuntimeError("no suite named " + suite_name + " on this build")
-                    if text.startswith(suite_complete):
+            else:
+                data.extend(chunk)
+                stream.write(chunk)
+                stream.flush()
+                if echo is not None:
+                    echo.write(chunk)
+                    echo.flush()
+                pending += chunk
+                lines = pending.split(b"\n")
+                pending = lines.pop()
+                for line in lines:
+                    line_build_id = build_id_from_bytes(line)
+                    if line_build_id:
+                        seen_build_id = line_build_id
+                        if expected_build_id and seen_build_id != expected_build_id:
+                            raise RuntimeError("device changed build during capture: expected " +
+                                               expected_build_id + ", got " + seen_build_id)
+                    if line.strip() and b"shell:" not in line:
+                        last_non_shell = time.monotonic()
+                    text = line.strip()
+                    if suite_name:
+                        if b"ignoring line: 'RUNSUITE" in text:
+                            raise RuntimeError("this build has no test suites - autana flash diag")
+                        if b"console line too long" in text:
+                            raise TestFilterError("the device dropped the request as too long for its "
+                                                  "console line: " + text.decode("ascii", "replace"))
+                        if (b"no suite named '" + suite_name.encode("ascii") + b"'") in text:
+                            raise RuntimeError("no suite named " + suite_name + " on this build")
+                        if text.startswith(suite_complete):
+                            return bytes(data), CAPTURE_COMPLETE
+                    if complete is tests_done and tests_done(line):
                         return bytes(data), CAPTURE_COMPLETE
-            if complete is not None and complete(data):
-                return bytes(data), CAPTURE_COMPLETE
+                if complete is not None and complete is not tests_done and complete(data):
+                    return bytes(data), CAPTURE_COMPLETE
+            if idle_seconds is not None and time.monotonic() - last_non_shell >= idle_seconds:
+                return bytes(data), "idle"
     return bytes(data), "timeout"
 
 
@@ -2533,8 +2536,8 @@ def main(argv=None):
                                  help="build the perf-scoped image")
     # 3000 s leaves headroom over a full run's measured time, see
     # launcher/tools/quality/report_test_results.sh.
-    selftest_parser.add_argument("--max-seconds", type=float, default=3000)
-    selftest_parser.add_argument("--idle-seconds", type=float, default=300)
+    selftest_parser.add_argument("--max-seconds", type=float, default=SELFTEST_MAX_SECONDS)
+    selftest_parser.add_argument("--idle-seconds", type=float, default=SELFTEST_IDLE_SECONDS)
     send_parser = subparsers.add_parser(
         "send", help="write one console line and print the device's replies to it")
     send_parser.add_argument("line")

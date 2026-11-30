@@ -713,6 +713,18 @@ class DeviceTests(unittest.TestCase):
                 self.assertEqual(reason, ending)
                 self.assertEqual(marker in data, ending == "complete")
 
+    def test_shell_chatter_does_not_hide_a_stalled_selftest(self):
+        marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
+        shell = b"I (1) shell: 12.0 fps\n"
+        connection = FakeConnection([b"SUITE_DONE name=run_first_suite\n", *([shell] * 8), marker])
+        ticks = itertools.count()
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(device.time, "monotonic", side_effect=lambda: next(ticks)):
+            data, reason = device.capture(connection, Path(directory) / "capture.log", 60, 3)
+        self.assertEqual(reason, "idle")
+        self.assertIn(shell, data)
+        self.assertNotIn(marker, data)
+
     def test_capture_rejects_build_id_seen_after_expected_id(self):
         connection = FakeConnection([
             b"BUILD_ID=expected\n",

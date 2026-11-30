@@ -1131,7 +1131,7 @@ class SelftestCommandTests(unittest.TestCase):
         command = called.call_args[0][0]
         self.assertIn("selftest", command)
         self.assertEqual(command[command.index("--worktree") + 1], "C:/wt")
-        self.assertEqual(command[command.index("--max-seconds") + 1], "3000.0")
+        self.assertNotIn("--max-seconds", command)
 
     def test_a_seconds_argument_is_forwarded(self):
         with project_call() as called:

@@ -1,8 +1,7 @@
 /*
  * Portable suite: narrowing a suite's run to the tests a pattern picks
- * (suites.h). gate_fixture_suite asks the gate directly, since a
- * real RUN_TEST would nest one Unity run in another; the other fixtures run
- * real ones for launcher/test/tests/test_suite_filter_output.py.
+ * (suites.h). A selection probe inside a Unity test queries the gate
+ * directly to avoid nesting Unity runs.
  */
 #include <stdio.h>
 #include <string.h>
@@ -19,14 +18,21 @@ static const char* const gate_names[GATE_TESTS] = {"test_fire_fits", "test_gas_f
 
 static int ran[GATE_TESTS];
 static int probe_calls;
+static bool selection_probe_active;
+
+static void test_a_plain_request_runs_every_test(void);
 
 static void
-probe(void) {
+test_unselected_probe(void) {
     probe_calls++;
 }
 
 static void
 gate_fixture_suite(void) {
+    if (!selection_probe_active) {
+        RUN_TEST(test_a_plain_request_runs_every_test);
+        return;
+    }
     for (int i = 0; i < GATE_TESTS; i++) {
         ran[i] += suites_test_runs(gate_names[i]) ? 1 : 0;
     }
@@ -34,7 +40,7 @@ gate_fixture_suite(void) {
 
 static void
 timed_probe_suite(void) {
-    suite_run_test_timed(probe, "test_unselected_probe", 0);
+    RUN_TEST(test_unselected_probe);
 }
 
 static void
@@ -109,7 +115,10 @@ fixture(void) {
 static suite_run_t
 request(const char* text) {
     suite_run_t run;
+    const bool previous_probe = selection_probe_active;
+    selection_probe_active = true;
     suites_run_request(text, &run);
+    selection_probe_active = previous_probe;
     return run;
 }
 

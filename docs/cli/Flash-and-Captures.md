@@ -113,7 +113,8 @@ way: a refused `--test` filter or tunable, or a board that stopped reading
 its console. `--perf-scope` builds the perf-scoped image. `--out PATH`
 writes the one raw capture to `PATH`, only with exactly one suite and
 `--runs 1`. `selftest` builds the autorun diagnostics image and captures the
-boot-time run until `SELFTEST_COMPLETE`.
+boot-time run until `SELFTEST_COMPLETE`. Five minutes without non-shell output
+ends the capture as idle. The two-hour cap can be set with `selftest [seconds]`.
 
 A suite starts from home. The shell leaves an open app first and logs
 `RUNSUITE left <app> first`. A suite that ends with a scene still held fails

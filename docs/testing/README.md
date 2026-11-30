@@ -83,7 +83,7 @@ flowchart LR
 |---|---|---|---|
 | Host | portable and host-only suites | the logic is right on x86 | seconds once built |
 | QEMU | portable and device-only suites | the Xtensa build behaves; no timing | minutes, no board |
-| Board | portable and device-only suites | the same source works on this chip | `runsuite` seconds; full run about 18 minutes |
+| Board | portable and device-only suites | the same source works on this chip | varies with the suites selected |
 
 POST is a third thing, a boot-time hardware check rather than a Unity suite:
 [Device tests: POST](Device-Tests.md#post-is-a-third-thing).

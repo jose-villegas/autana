@@ -781,6 +781,27 @@ test_infinite_depth_bounded_cluster_draws_nothing(void) {
 }
 
 static void
+test_infinite_depth_with_an_invalid_reciprocal_seed(void) {
+    const r3d_lens_t lens = {.project.near_z = 1.0F, .snap_cx = R3D_SNAP_BIAS, .snap_cy = R3D_SNAP_BIAS};
+    const vec3f_t point = {1.0F, 1.0F, INFINITY};
+    const transform_projection_t projected =
+        transform_project(&lens, point, NAN, mathf_bits(FAST_LO), mathf_bits(FAST_HI));
+    r3d_pipeline_vertex_t out = {.sx = INT16_MIN, .sy = INT16_MIN};
+    int x0 = INT16_MAX;
+    int x1 = INT16_MIN;
+    int y0 = INT16_MAX;
+    int y1 = INT16_MIN;
+    float nearest = 0.0F;
+    bool unbounded = false;
+    transform_store(&lens, &out, point, projected.b, projected.inside_x, projected.inside_y, projected.iz, &y0, &y1,
+                    &unbounded, true, &x0, &x1, &nearest);
+    TEST_ASSERT_FALSE(unbounded);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, out.iz);
+    TEST_ASSERT_EQUAL_INT16(0, out.sx);
+    TEST_ASSERT_EQUAL_INT16(0, out.sy);
+}
+
+static void
 test_transform_nonfinite_paths(void) {
     static const int16_t positions[1][3] = {{1, 1, 2}};
     static const float nonfinite[] = {INFINITY, -INFINITY, NAN};
@@ -840,6 +861,7 @@ run_r3d_style_pipeline_suite(void) {
     RUN_TEST(test_transform_matches_lens_projection_bits);
     RUN_TEST(test_transform_pairs_and_odd_tail);
     RUN_TEST(test_transform_nonfinite_paths);
+    RUN_TEST(test_infinite_depth_with_an_invalid_reciprocal_seed);
     RUN_TEST(test_transform_fast_range_bits);
     RUN_TEST(test_clipped_and_mixed_clusters_keep_the_target_style);
     RUN_TEST(test_styles_match_pipeline_colours);

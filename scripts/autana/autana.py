@@ -940,12 +940,12 @@ def selftest(args):
     out, rest = pop_value(rest, "--out")
     usage = "usage: autana selftest [seconds] [--verbose] [--perf-scope] [--hot-tunables] [--out PATH]"
     reject_unknown("selftest", rest)
-    seconds = seconds_argument(rest, 3000.0, usage)
+    seconds = seconds_argument(rest, None, usage)
     project = resolve_project()
     print(f"autana selftest: every suite, {project}", flush=True)
-    command = device_command(
-        "selftest", "--worktree", project, "--max-seconds", str(seconds),
-    )
+    command = device_command("selftest", "--worktree", project)
+    if seconds is not None:
+        command += ["--max-seconds", str(seconds)]
     if verbose:
         command.append("--verbose")
     if perf_scope:
@@ -1966,7 +1966,7 @@ COMMAND_GROUPS = (
              "set a tunable before each capture; --set repeats"),
             ("suite list [text] [--json]", "the registered suites; [on request] ones run only by name"))),
         one("selftest", selftest, "selftest [seconds] [--verbose]",
-            "build the autorun diagnostics image, flash, run every suite; 3000 s when omitted"),
+            "build the autorun diagnostics image, flash, run every suite to SELFTEST_COMPLETE or a capture deadline"),
         one("melody", melody, "melody [volume] [--check] [--internal] [--json]",
             "development builds: play the phrase, or check every note with --check; --internal selects silent codec feedback"),
         one("tone", tone, "tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]",

@@ -11,7 +11,7 @@ from c_comments import blank_comments
 DEVICE = r"(?:DEVICE_BUILD|ESP_PLATFORM)"
 DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*(\w+)\b((?:[^\n]*\\\n)*[^\n]*)", re.M)
 REGISTRATION = re.compile(r"^[ \t]*SUITE_(REGISTER(?:_ON_REQUEST)?|(?:HOST_ONLY|DEVICE_ONLY)(?:_ON_REQUEST)?)\s*\(\s*([A-Za-z_]\w*)\b", re.M)
-TEST_CALL = re.compile(r"\b(?:RUN_TEST(?:_CASE)?|suite_run_test_timed|suites_test_runs)\s*\(")
+TEST_CALL = re.compile(r"\bRUN_TEST(?:_CASE)?\s*\(")
 BRACE = re.compile(r"[{}]")
 
 

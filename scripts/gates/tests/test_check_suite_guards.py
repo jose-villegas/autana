@@ -48,7 +48,8 @@ class SuiteGuardTest(unittest.TestCase):
     def test_empty_and_missing_runners(self):
         for condition, target in (("DEVICE_BUILD", "host"), ("!DEVICE_BUILD", "device")):
             for body in ("", "void run_probe(void) {}\n",
-                         "void run_probe(void) { /* RUN_TEST(test_probe); */ }\n"):
+                         "void run_probe(void) { /* RUN_TEST(test_probe); */ }\n",
+                         'void run_probe(void) { suites_test_runs("test_probe"); }\n'):
                 with self.subTest(condition=condition, body=body):
                     self.check_gate(f"#if {condition}\n{RUNNER}#else\n{body}#endif\n{REGISTER}",
                                     [(5 + bool(body), f"suite runner has no tests on {target}")])

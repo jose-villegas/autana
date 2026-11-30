@@ -370,9 +370,20 @@ transform_store(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, b
         return;
     }
     if (!(inside_x && inside_y)) {
-        out->iz = -1.0F;
-        *unbounded = true;
-        return;
+        /* The reciprocal seed's Newton correction can turn +infinity into NaN. */
+        if (mathf_bits(l.z) == mathf_bits(INFINITY) && isfinite(l.x) && isfinite(l.y)) {
+            b = (biased_t){lens->snap_cx, lens->snap_cy};
+            const uint32_t lo = mathf_bits(FAST_LO);
+            const uint32_t hi = mathf_bits(FAST_HI);
+            inside_x = biased_inside_fast(mathf_bits(b.x), lo, hi);
+            inside_y = biased_inside_fast(mathf_bits(b.y), lo, hi);
+            iz = 0.0F;
+        }
+        if (!(inside_x && inside_y)) {
+            out->iz = -1.0F;
+            *unbounded = true;
+            return;
+        }
     }
     out->sx = (int16_t)r3d_span_unbias(b.x);
     out->sy = (int16_t)r3d_span_unbias(b.y);
