@@ -12,8 +12,8 @@ def start_budget(variant):
 
 
 def ceiling_split(renderer):
-    """(start ceiling, copies' room, rest floor); a fitted start has no ceiling. A fit keeps its start's
-    triangles and can grow to the variant's full budget, which sets its floor."""
+    """(unfitted ceiling, copies' room, rest floor). The importer sets a fitted start's ceiling and floor
+    with the split reserve held back. The fit keeps its start's triangles and uses the full variant budget."""
     ceiling = getattr(renderer.variant, 'ceiling', None)
     fit = getattr(renderer, 'fit', None)
     floor = renderer.variant.triangles

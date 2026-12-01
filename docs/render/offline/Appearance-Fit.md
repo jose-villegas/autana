@@ -84,8 +84,11 @@ time zero. `size = [width, height]` sets the reference resolution.
 
 Fits require [`geometry.probes`](Mesh-Import.md#probes). An independent set of probe faces supplies the closure and copy-coverage gates.
 
-The fit keeps every start triangle. The start simplifies to
-[`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve) using quadric
+The fit keeps every start triangle. The start targets a soft rest floor of
+[`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve). Cards and
+copies can lower it when `ceiling - split_reserve` binds.
+
+The start simplifies the rest using quadric
 error<sup>[[12]](../../Citations.md#garland-1997)</sup> with baked colour as an
 appearance attribute<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
 
