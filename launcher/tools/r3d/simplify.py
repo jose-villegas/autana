@@ -26,6 +26,7 @@ import gfx_color  # noqa: E402  (path must be set up first)
 # vertices on the meshes measured: one step leaves the larger of them with
 # more vertices than triangles.
 SEAM_COLOUR_TOLERANCE = 1.5 * np.array(gfx_color.STEP)
+COLOUR_WEIGHT_SCALE = 1.0
 REST_OPTIONS = ERROR_ABSOLUTE | PRUNE
 
 
@@ -50,7 +51,7 @@ def colour_weight(pos, tris, budget, deviation):
     """Price one panel colour step against surface deviation, using the side of
     the surface area per budgeted triangle as meshoptimizer's attribute scale."""
     side = np.sqrt(triangle_areas(pos, tris).sum() / max(budget, 1))
-    return deviation / (side * max(gfx_color.STEP)) if side > 0 else 0.0
+    return COLOUR_WEIGHT_SCALE * deviation / (side * max(gfx_color.STEP)) if side > 0 else 0.0
 
 
 def _label_after(tris_in, labels_in, kept, tris_out):

@@ -83,7 +83,9 @@ class Piece:
         points = self.positions[np.unique(self.triangles)]
         low = points.min(axis=0)
         extent = points.max(axis=0) - low
-        return low, np.maximum(extent, self.diagonal * ERROR_RESOLUTION)
+        # A shared scale keeps thin features from filling the view along their short axes.
+        scale = extent.max() or self.diagonal * ERROR_RESOLUTION
+        return low - (scale - extent) / 2, scale
 
     def _view_triangles(self, positions, triangles):
         low, extent = self._outline_frame
@@ -109,7 +111,7 @@ class Piece:
         depth_scale = self._outline_frame[1] / self.diagonal
         for axis, plane in enumerate(OUTLINE_VIEWS):
             pixels = corners[:, :, plane] * (OUTLINE_SIDE - 1)
-            depths = corners[:, :, axis] * depth_scale[axis]
+            depths = corners[:, :, axis] * depth_scale
             yield from polygon_depth(pixels, depths, OUTLINE_SIDE)
 
     @cached_property

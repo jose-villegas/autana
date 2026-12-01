@@ -188,6 +188,16 @@ class SharedErrorTests(unittest.TestCase):
             with self.subTest(view=view):
                 self.assertGreaterEqual(iou, owner.OUTLINE_IOU)
 
+    def test_thin_band_outline_allows_a_subpixel_collapse(self):
+        length, half_width = 10., .05
+        points = np.array([[-length / 2, -half_width, 0.], [length / 2, -half_width, 0.],
+                           [length / 2, half_width, 0.], [-length / 2, half_width, 0.], [0., 0., 0.]])
+        faces = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+        collapsed = points[:4] * [1., .2, 1.], np.array([[0, 1, 2], [0, 2, 3]]), None
+        piece = owner.Piece("band", points, faces, 1, lambda error: collapsed)
+        self.assertGreater(piece.outline_limit, 0.)
+        self.assertLess(owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE), len(faces))
+
     def test_relief_floor_keeps_bump_inside_matching_outlines(self):
         slab = box((1, 1, .2))
         top = slab.vertices[:, 2].max()
