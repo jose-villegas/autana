@@ -13,6 +13,7 @@ TUNE_SETTING(render_lab, small_fill_style, SMALL_FILL_FLAT, SMALL_FILL_FLAT, SMA
 TUNE_SETTING(render_lab, budget, 0, 0, RENDER_LAB_BUDGET_MAX_MS);
 TUNE_SETTING(render_lab, upscale, UPSCALE_FILTER_NEAREST, UPSCALE_FILTER_NEAREST, UPSCALE_FILTER_SURFACE);
 TUNE_SETTING(render_lab, framegen, 0, 0, 1);
+TUNE_SETTING(render_lab, curves, 1, 0, 1);
 TUNE_SETTING(render_lab, textures, 0, 0, 1);
 
 int
@@ -96,6 +97,7 @@ bool
 render_lab_apply_camera_settings(entity_t camera) {
     render_settings_t settings = *render_context_settings(render_context_main());
     settings.small_fill = render_lab_small_fill();
+    settings.curves = render_lab_curves_on();
     render_context_set_settings(render_context_main(), &settings);
     return camera_set_present(camera, lab_view_present(&render_lab_view_tunables));
 }
@@ -132,6 +134,16 @@ render_lab_textures_on(void) {
 bool
 render_lab_textures_set_on(bool on) {
     return TUNE_SETTING_SET(textures, on ? 1 : 0);
+}
+
+bool
+render_lab_curves_on(void) {
+    return curves != 0;
+}
+
+bool
+render_lab_curves_set_on(bool on) {
+    return TUNE_SETTING_SET(curves, on ? 1 : 0);
 }
 
 int

@@ -88,9 +88,9 @@ test_restoring_returns_the_panel_to_the_system_rate(void) {
 
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_settings_device_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_a_key_never_written_is_missing_and_leaves_the_output_alone);
     RUN_TEST(test_a_written_value_reads_back_and_a_rewrite_replaces_it);
 
@@ -105,7 +105,7 @@ run_settings_device_suite(void) {
     display_set_system_panel_clock_hz(original_hz);
     settings_write_i32(DISPLAY_PANEL_CLOCK_SETTINGS_SPACE, DISPLAY_PANEL_CLOCK_SETTINGS_KEY,
                        had_raw ? original_raw : original_hz);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_settings_device_suite);
+SUITE_DEVICE_ONLY(run_settings_device_suite, "uses device NVS and the panel clock");

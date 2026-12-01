@@ -282,9 +282,9 @@ test_a_steep_edge_is_hidden_where_a_near_card_covers_its_near_end(void) {
 }
 #endif
 
+#ifndef DEVICE_BUILD
 void
 run_raster_boxes_suite(void) {
-#ifndef DEVICE_BUILD
     RUN_TEST(test_boxes_view_leaves_the_shaded_picture_as_drawn);
     RUN_TEST(test_an_instance_before_the_wall_is_drawn_at_full_colour);
     RUN_TEST(test_an_instance_behind_the_wall_is_hidden_by_default);
@@ -293,7 +293,7 @@ run_raster_boxes_suite(void) {
     RUN_TEST(test_instances_of_one_mesh_share_a_colour);
     RUN_TEST(test_meshes_drawn_fewer_times_than_boxview_copies_are_left_out);
     RUN_TEST(test_a_steep_edge_is_hidden_where_a_near_card_covers_its_near_end);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_raster_boxes_suite);
+SUITE_HOST_ONLY(run_raster_boxes_suite, "uses the host raster rig and graphics harness");

@@ -1,9 +1,13 @@
 #include "render/r3d_pipeline.h"
+#include "render/curve/r3d_curve_draw.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/texture/r3d_span_textured_internal.h"
 
+#include "render/path/r3d_path.h"
 #include "render/r3d_span_internal.h"
 
 #include <assert.h>
+#include <float.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -26,6 +30,8 @@
 #include "render/lod/r3d_lod.h"
 #include "render/r3d_triangle_tests.h"
 
+R3D_PATH(curve_boxes, "curve.boxes");
+
 RENDER_IRAM_ATTR __attribute__((noinline)) void
 r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_scale) {
     /* Library call: one position scale divide, once per lens setup. */
@@ -45,13 +51,11 @@ r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_scale) {
     lens->height = view->viewport.height;
 }
 
-RENDER_IRAM_ATTR __attribute__((noinline)) void
+/* A lens refit runs outside the vertex loops. */
+__attribute__((noinline)) void
 r3d_lens_fit(r3d_lens_t* lens, int width, int height) {
-    /* Library call: one horizontal scale divide, once per refit. */
     const float scale_x = (float)width / (float)lens->width;
-    /* Library call: one vertical scale divide, once per refit. */
     const float scale_y = (float)height / (float)lens->height;
-    /* Library call: one matrix copy for row scaling, once per refit. */
     lens->m = mat4f_scale_rows(lens->m, (vec3f_t){scale_x, scale_y, 1.0F});
     lens->focal_x *= scale_x;
     lens->focal_y *= scale_y;
@@ -73,8 +77,6 @@ r3d_lens_place(r3d_lens_t* lens, const mat4f_t* model, int position_scale) {
     }
     mat4f_post_mul_affine(&lens->m, &placed);
 }
-
-#define ALL_PLANES ((1u << PLANE_FRUSTUM_COUNT) - 1u)
 
 typedef struct {
     uint16_t node;
@@ -249,10 +251,56 @@ cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse, const uint32_t*
                 const uint16_t parent = mesh->cluster_lod[c].parent;
                 if (parent == R3D_LOD_NONE || !bits32_get(lod_coarse, parent)) {
                     *tested += 1;
-                    count = cull_cluster(mesh, c, ALL_PLANES, planes, depth, out, count, fit);
+                    count = cull_cluster(mesh, c, PLANE_FRUSTUM_ALL, planes, depth, out, count, fit);
                 }
             }
             from = c;
+        }
+    }
+    return count;
+}
+
+/* A widened ribbon can reach the first or last row from outside the depth-fit frustum. */
+static bool
+curve_rows_visible(box3f_t box, const planef_t* planes, planef_t depth, float padding, unsigned* crossing, bool* fits) {
+    for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
+        const float reach = box3f_plane_distance_max(box, planes[p]);
+        if (reach < 0.0F) {
+            if (reach + (padding * box3f_plane_distance_max(box, depth)) < 0.0F) {
+                return false;
+            }
+            *fits = false;
+        } else if (*fits && box3f_plane_distance_min(box, planes[p]) >= 0.0F) {
+            *crossing &= ~(1U << p);
+        }
+    }
+    return true;
+}
+
+int
+r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit,
+                        float row_padding, r3d_pipeline_curve_row_t* visible, size_t* segments,
+                        const uint32_t* curve_state, int first, int end) {
+    planef_t* planes = work->cull.planes;
+    r3d_lens_frustum(lens, planes);
+    const planef_t depth = lens_depth_plane(lens);
+    int count = 0;
+    for (int i = first; i < end; i++) {
+        if (set.curves[i].count < 2 || (curve_state != NULL && bits32_get(curve_state, i))) {
+            continue;
+        }
+        R3D_PATH_ADD(curve_boxes, 1);
+        const box3f_t box = box3f_from_box3s(r3d_curve_box(&set.curves[i]), 1.0F);
+        unsigned mask = PLANE_FRUSTUM_ALL;
+        bool fits = fit != NULL && fit->depth_near > fit->near_z;
+        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_TOP, &mask)
+            && curve_rows_visible(box, planes, depth, row_padding, &mask, &fits)) {
+            const uint16_t kept = (uint16_t)(r3d_curve_kept_knots(set, i, curve_state) - 1);
+            visible[count++] = (r3d_pipeline_curve_row_t){(uint16_t)i, kept};
+            *segments += kept;
+            if (fits) {
+                fit_inside(box, planes, mask, depth, fit);
+            }
         }
     }
     return count;
@@ -285,7 +333,7 @@ cull_walk(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lo
                      && (r3d_lod_any(lod_coarse, mesh->lod_group_count)
                          || (blending != NULL && r3d_lod_any(blending, mesh->lod_group_count)));
     const bool every = r3d_lod_finest_untested(mesh, cut);
-    stack[top++] = (walk_entry_t){(uint16_t)start, ALL_PLANES};
+    stack[top++] = (walk_entry_t){(uint16_t)start, PLANE_FRUSTUM_ALL};
     int count = 0;
     while (top > 0) {
         const walk_entry_t entry = stack[--top];
@@ -361,18 +409,29 @@ transform_position(const mat4f_t* screen, const int16_t p[3]) {
     return mat4f_apply(screen, (vec3f_t){(float)p[0], (float)p[1], (float)p[2]});
 }
 
+/* The reciprocal seed's Newton correction can turn +infinity into NaN. */
+static __attribute__((noinline, cold, const)) bool
+recover_projection(float z, float x, float y) {
+    return mathf_bits(z) == mathf_bits(INFINITY) && isfinite(x) && isfinite(y);
+}
+
 static inline __attribute__((always_inline)) void
 transform_store(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, biased_t b, bool inside_x, bool inside_y,
-                float iz, int* y0, int* y1, bool* unbounded, bool boxed, int* x0, int* x1, float* nearest) {
+                float iz, int* y0, int* y1, bool* unbounded, bool boxed, int* x0, int* x1, float* nearest,
+                bool recover) {
     if (l.z <= lens->project.near_z) {
         out->iz = 0.0F;
         *unbounded = true;
         return;
     }
     if (!(inside_x && inside_y)) {
-        out->iz = -1.0F;
-        *unbounded = true;
-        return;
+        if (!recover || !recover_projection(l.z, l.x, l.y)) {
+            out->iz = -1.0F;
+            *unbounded = true;
+            return;
+        }
+        b = (biased_t){lens->snap_cx, lens->snap_cy};
+        iz = 0.0F;
     }
     out->sx = (int16_t)r3d_span_unbias(b.x);
     out->sy = (int16_t)r3d_span_unbias(b.y);
@@ -403,14 +462,14 @@ transform_project(const r3d_lens_t* lens, vec3f_t l, float r, uint32_t lo_bits, 
  * cluster's rows, columns and depth. */
 static inline __attribute__((always_inline)) void
 transform_vertex(const r3d_lens_t* lens, r3d_pipeline_vertex_t* out, vec3f_t l, uint32_t lo_bits, uint32_t hi_bits,
-                 bool boxed, int* x0, int* x1, int* y0, int* y1, float* iz, bool* unbounded) {
+                 bool boxed, int* x0, int* x1, int* y0, int* y1, float* iz, bool* unbounded, bool recover) {
     const transform_projection_t p = transform_project(lens, l, mathf_recip(l.z), lo_bits, hi_bits);
-    transform_store(lens, out, l, p.b, p.inside_x, p.inside_y, p.iz, y0, y1, unbounded, boxed, x0, x1, iz);
+    transform_store(lens, out, l, p.b, p.inside_x, p.inside_y, p.iz, y0, y1, unbounded, boxed, x0, x1, iz, recover);
 }
 
 static inline __attribute__((always_inline)) r3d_pipeline_rows_t
 transform_cluster(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen, const r3d_lit_cluster_t* c,
-                  r3d_pipeline_vertex_t* cs, uint32_t lo_bits, uint32_t hi_bits, bool boxed) {
+                  r3d_pipeline_vertex_t* cs, uint32_t lo_bits, uint32_t hi_bits, bool boxed, bool recover) {
     const int end = c->vertex_first + c->vertex_count;
     int x0 = INT16_MAX;
     int x1 = INT16_MIN;
@@ -429,15 +488,15 @@ transform_cluster(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4
         const transform_projection_t p0 = transform_project(lens, l0, r0, lo_bits, hi_bits);
         const transform_projection_t p1 = transform_project(lens, l1, r1, lo_bits, hi_bits);
         transform_store(lens, &cs[v], l0, p0.b, p0.inside_x, p0.inside_y, p0.iz, &y0, &y1, &unbounded, boxed, &x0, &x1,
-                        &iz);
+                        &iz, recover);
         transform_store(lens, &cs[v + 1], l1, p1.b, p1.inside_x, p1.inside_y, p1.iz, &y0, &y1, &unbounded, boxed, &x0,
-                        &x1, &iz);
+                        &x1, &iz, recover);
     }
     for (; v < end; v++) {
         FRAME_LAP("r3d.transform.apply");
         const vec3f_t l = transform_position(screen, mesh->positions[v]);
         FRAME_LAP("r3d.transform.project");
-        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded);
+        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded, recover);
     }
     FRAME_LAP("r3d.transform.cluster");
     return (r3d_pipeline_rows_t){
@@ -477,7 +536,7 @@ transform_morphed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4
     bool unbounded = false;
     for (int v = c->vertex_first; v < c->vertex_first + c->vertex_count; v++) {
         const vec3f_t l = mat4f_apply(&fixed, morphed_position(mesh->positions[v], mesh->morph_delta[v], step));
-        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded);
+        transform_vertex(lens, &cs[v], l, lo_bits, hi_bits, boxed, &x0, &x1, &y0, &y1, &iz, &unbounded, true);
     }
     return (r3d_pipeline_rows_t){
         (int16_t)x0, (int16_t)y0,    (int16_t)x1, (int16_t)y1, boxed ? r3d_span_depth_limit(iz) : 0,
@@ -516,50 +575,44 @@ blend_cluster(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t*
         rows[c].blend = band;
         return true;
     }
-    rows[c] = transform_cluster(mesh, lens, screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed);
+    rows[c] = transform_cluster(mesh, lens, screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed, true);
     rows[c].blend = band;
     return true;
 }
 
 static inline __attribute__((always_inline)) void
-transform_clusters(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lod_morph_t* morph,
-                   const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
-                   bool boxed) {
-    /* Library call: one matrix copy per transform call, never per vertex. */
-    const mat4f_t screen = mat4f_scale_rows(lens->m, (vec3f_t){R3D_SUBPIXEL, R3D_SUBPIXEL, 1});
+transform_clusters(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen,
+                   const r3d_lod_morph_t* morph, const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs,
+                   r3d_pipeline_rows_t* rows, bool boxed, bool recover) {
     const uint32_t lo_bits = mathf_bits(FAST_LO);
     const uint32_t hi_bits = mathf_bits(FAST_HI);
     for (int i = 0; i < count; i++) {
         const int c = clusters[i];
         if (morph != NULL && r3d_lod_cluster_blends(morph, mesh, c)) {
-            if (blend_cluster(mesh, lens, &screen, morph, c, cs, rows, lo_bits, hi_bits, boxed)) {
+            if (blend_cluster(mesh, lens, screen, morph, c, cs, rows, lo_bits, hi_bits, boxed)) {
                 continue;
             }
         }
         const r3d_pipeline_rows_t r =
-            transform_cluster(mesh, lens, &screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed);
+            transform_cluster(mesh, lens, screen, &mesh->clusters[c], cs, lo_bits, hi_bits, boxed, recover);
         if (rows != NULL) {
             rows[c] = r;
         }
     }
 }
 
-/* The transform of a view that skips hidden clusters, boxing each one.
- * Library call: one matrix copy per transform call, inlined from the cluster transform, never per vertex. */
+/* The transform of a view that skips hidden clusters, boxing each one. */
 static RENDER_SKIP_ATTR __attribute__((noinline)) void
-transform_boxed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows) {
-    transform_clusters(mesh, lens, NULL, clusters, count, cs, rows, true);
+transform_boxed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen, const uint16_t* clusters,
+                int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows) {
+    transform_clusters(mesh, lens, screen, NULL, clusters, count, cs, rows, true, false);
 }
 
-void RENDER_IRAM_ATTR
-r3d_pipeline_transform(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                       r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
-    if (boxed) {
-        transform_boxed(mesh, lens, clusters, count, cs, rows);
-    } else {
-        transform_clusters(mesh, lens, NULL, clusters, count, cs, rows, false);
-    }
+/* Keep the plain recovery stack independent of the morph stack. */
+static __attribute__((noinline, cold)) void
+transform_nonfinite(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const mat4f_t* screen, const uint16_t* clusters,
+                    int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
+    transform_clusters(mesh, lens, screen, NULL, clusters, count, cs, rows, boxed, true);
 }
 
 /* The transform of an instance in a blend, kept out of the plain one's code. */
@@ -567,7 +620,32 @@ static __attribute__((noinline, cold)) void
 transform_blending(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lod_morph_t* morph,
                    const uint16_t* clusters, int count, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
                    bool boxed) {
-    transform_clusters(mesh, lens, morph, clusters, count, cs, rows, boxed);
+    const mat4f_t screen = mat4f_scale_rows(lens->m, (vec3f_t){R3D_SUBPIXEL, R3D_SUBPIXEL, 1});
+    transform_clusters(mesh, lens, &screen, morph, clusters, count, cs, rows, boxed, true);
+}
+
+/* Bound the absolute depth terms over the signed position ticks, leaving
+ * room for rounding so the ordinary vertex loops can omit recovery. */
+static __attribute__((noinline)) bool
+prepare_transform_screen(mat4f_t* screen, const r3d_lens_t* lens) {
+    *screen = mat4f_scale_rows(lens->m, (vec3f_t){R3D_SUBPIXEL, R3D_SUBPIXEL, 1});
+    const float limit = (FLT_MAX / 2.0F) / ((float)(MAT3F_AXES + 1) * -(float)INT16_MIN);
+    const float* depth = screen->m[MAT3F_AXES - 1];
+    return fabsf(depth[0]) <= limit && fabsf(depth[1]) <= limit && fabsf(depth[2]) <= limit
+           && fabsf(depth[MAT3F_AXES]) <= limit;
+}
+
+void RENDER_IRAM_ATTR
+r3d_pipeline_transform(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
+                       r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed) {
+    mat4f_t screen;
+    if (!prepare_transform_screen(&screen, lens)) {
+        transform_nonfinite(mesh, lens, &screen, clusters, count, cs, rows, boxed);
+    } else if (boxed) {
+        transform_boxed(mesh, lens, &screen, clusters, count, cs, rows);
+    } else {
+        transform_clusters(mesh, lens, &screen, NULL, clusters, count, cs, rows, false, false);
+    }
 }
 
 void
@@ -606,6 +684,14 @@ r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, i
 #define DRAW_SPLIT_BUCKETS 64
 
 static void
+draw_split_add(int* weight, int height, int first, int last, int cost) {
+    const int bucket_first = first * DRAW_SPLIT_BUCKETS / height;
+    const int bucket_last = last * DRAW_SPLIT_BUCKETS / height;
+    weight[bucket_first] += cost;
+    weight[bucket_last + 1] -= cost;
+}
+
+static void
 draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
     const r3d_lit_mesh_t* mesh = part->mesh;
     const uint16_t* clusters = part->clusters;
@@ -614,10 +700,7 @@ draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
         const int first = mathi_clamp(r->unbounded ? 0 : r->y0 / R3D_SUBPIXEL, 0, height - 1);
         const int last = mathi_clamp(r->unbounded ? height - 1 : r->y1 / R3D_SUBPIXEL, 0, height - 1);
         const int cost = mesh->clusters[clusters[i]].triangle_count;
-        const int bucket_first = first * DRAW_SPLIT_BUCKETS / height;
-        const int bucket_last = last * DRAW_SPLIT_BUCKETS / height;
-        weight[bucket_first] += cost;
-        weight[bucket_last + 1] -= cost;
+        draw_split_add(weight, height, first, last, cost);
     }
 }
 
@@ -648,11 +731,18 @@ draw_split_row(const int* weight, int height, int top_permille) {
 }
 
 int
-r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, int height, int top_permille) {
+r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+                        int height, int top_permille) {
     assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
     int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
     for (int p = 0; p < part_count; p++) {
         draw_split_histogram(weight, &parts[p], height);
+    }
+    if (curves != NULL) {
+        for (int i = 0; i < curves->count; i++) {
+            const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
+            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, 1);
+        }
     }
     return draw_split_row(weight, height, top_permille);
 }
@@ -788,11 +878,32 @@ r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* r, const r3d_span_target_
                            r3d_span_window_box(target, r3d_span_centres(r->x0, r->y0, r->x1, r->y1)));
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static __attribute__((noinline)) void
+report_hidden_skip(const r3d_pipeline_rows_t* rows, unsigned cluster, const r3d_span_target_t* target,
+                   const r3d_hidden_slice_t* slice) {
+    const recti_t box = r3d_span_window_box(target, r3d_span_centres(rows->x0, rows->y0, rows->x1, rows->y1));
+    if (!recti_is_empty(box)) {
+        slice->report(slice->report_state, slice->entry, (int)cluster, slice->slice);
+    }
+}
+#endif
+
 /* Rows outside the target's skip a cluster always; with DRAW_SKIPPING, so
  * does depth already drawn over its box. */
 static inline __attribute__((always_inline)) bool
-cluster_skipped(const r3d_pipeline_rows_t* r, const r3d_span_target_t* target, draw_mode_t mode) {
-    return rows_miss_target(r, target) || ((mode & DRAW_SKIPPING) != 0 && r3d_pipeline_cluster_hidden(r, target));
+cluster_skipped(const r3d_pipeline_rows_t* rows, unsigned cluster, const r3d_span_target_t* target, draw_mode_t mode) {
+    const r3d_pipeline_rows_t* r = &rows[cluster];
+    if (rows_miss_target(r, target)) {
+        return true;
+    }
+    const bool hidden = (mode & DRAW_SKIPPING) != 0 && r3d_pipeline_cluster_hidden(r, target);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    if (hidden && target->hidden != NULL) {
+        report_hidden_skip(r, cluster, target, target->hidden);
+    }
+#endif
+    return hidden;
 }
 
 /* Whether the triangles of cluster `c` seen from behind show its back colours
@@ -834,13 +945,9 @@ cluster_of_triangle(const r3d_lit_mesh_t* mesh, int t) {
     return &mesh->clusters[lo];
 }
 
-/* A triangle with a corner behind the near plane or too far off screen to
- * snap is rebuilt from the mesh and clipped. */
-/* Vertex `v`'s colour on the side `back` names (side_colour()), blended
- * `weight` of R3D_LOD_MORPH_ONE toward the same side's colours where it lands
- * on the coarse level, when it has landing points: from whichever colours the
- * mesh draws with, a copy's set included. Its own frame, so its maths is off
- * the stack before a blended fill. */
+/* Vertex `v`'s colour on the selected side, blended toward its coarse
+ * landing by `weight` / R3D_LOD_MORPH_ONE. Its own frame keeps the blend's
+ * scratch space off the stack before fill. */
 static __attribute__((noinline)) void
 morphed_colour(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* back, int v, int weight, uint8_t out[3]) {
     const uint8_t* from = side_colour(mesh, back, v);
@@ -922,11 +1029,10 @@ side_corners(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t
     }
 }
 
-/* Triangle `t` of cluster `c` rebuilt (side_corners()), cut to the guard
- * planes and projected into work->clip.projected: its corner count, 0 when
- * nothing is left or it faces away. The cut learns which way it faces only
- * once projected, so one seen from behind that shows back colours is rebuilt
- * again from them, or, flat, `face` becomes its back face colour. */
+/* Rebuild a triangle that needs clipping, then return its projected
+ * corner count, or 0 when clipped away or culled. Projection determines
+ * its facing. A back with separate colours is rebuilt with its own vertex
+ * colours or selects its own flat colour. */
 static inline __attribute__((always_inline)) int
 rebuilt_polygon(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t* face, const r3d_lit_cluster_t* c,
                 r3d_pipeline_work_t* work, int cluster, int weight, int chart) {
@@ -1286,7 +1392,7 @@ draw_writing_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16
     }
     for (int i = 0; i < count; i++) {
         const r3d_lit_cluster_t* c = &mesh->clusters[clusters[i]];
-        if (rows != NULL && cluster_skipped(&rows[clusters[i]], target, mode)) {
+        if (rows != NULL && cluster_skipped(rows, clusters[i], target, mode)) {
             continue;
         }
         /* Whole clusters, or one triangle at a time when a writer steps per
@@ -1330,7 +1436,7 @@ draw_reading_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16
                 const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                 draw_mode_t mode, r3d_pipeline_work_t* work, blend_t blend) {
     for (int i = 0; i < count; i++) {
-        if (rows != NULL && cluster_skipped(&rows[clusters[i]], target, mode)) {
+        if (rows != NULL && cluster_skipped(rows, clusters[i], target, mode)) {
             continue;
         }
         const r3d_lit_cluster_t* c = &mesh->clusters[clusters[i]];
@@ -1366,7 +1472,8 @@ draw_reading_skipping(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
 static __attribute__((noinline, cold)) void
 draw_reading_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                       const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
-                      draw_mode_t skipping, r3d_pipeline_work_t* work) {
+                      r3d_pipeline_work_t* work) {
+    const draw_mode_t skipping = target->skip_hidden ? DRAW_SKIPPING : 0U;
     draw_reading_of(mesh, lens, clusters, count, cs, rows, target, DRAW_TEXTURED | skipping, work, BLEND_NONE);
 }
 
@@ -1378,16 +1485,19 @@ r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint
                   const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                   r3d_pipeline_work_t* work) {
     build_guard_planes(lens, work);
-    if (mesh->texturing != NULL && target->writer_count == 0) {
-        draw_reading_textured(mesh, lens, clusters, count, cs, rows, target, target->skip_hidden ? DRAW_SKIPPING : 0U,
-                              work);
-    } else if (target->writer_count != 0) {
+    if (target->writer_count != 0) {
         draw_writing(mesh, lens, clusters, count, cs, rows, target, work);
-    } else if (target->skip_hidden) {
-        draw_reading_skipping(mesh, lens, clusters, count, cs, rows, target, work);
-    } else {
-        draw_reading(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
     }
+    if (mesh->texturing != NULL) {
+        draw_reading_textured(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
+    }
+    if (target->skip_hidden) {
+        draw_reading_skipping(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
+    }
+    draw_reading(mesh, lens, clusters, count, cs, rows, target, work);
 }
 
 static __attribute__((noinline, cold)) void

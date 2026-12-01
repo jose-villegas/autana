@@ -11,11 +11,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from render_host_build import SCRIPT, build_render_lab_host
 
 
-def run(out):
+def run(out, *args, overrides=None):
     """Render the fixture views without checking compiler-specific pixel pins."""
     env = dict(os.environ, scene_baseline=str(out / "no-baseline.txt"))
+    env.update(overrides or {})
     shell = shutil.which("sh") or shutil.which("bash")
-    result = subprocess.run([shell, SCRIPT, "-o", out], capture_output=True, text=True, timeout=900, env=env)
+    result = subprocess.run([shell, SCRIPT, "-o", out, *args], capture_output=True, text=True, timeout=900, env=env)
     return result, out / ("render_lab_render.exe" if os.name == "nt" else "render_lab_render")
 
 

@@ -111,11 +111,6 @@ run_upscale_perf_suite(void) {
     RUN_TEST(test_upscale_cost_to_the_panel);
 }
 
-#else
-
-void
-run_upscale_perf_suite(void) {}
-
 #endif
 
-SUITE_REGISTER_ON_REQUEST(run_upscale_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_upscale_perf_suite, "measures upscale and panel transfer on device");

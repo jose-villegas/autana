@@ -67,7 +67,7 @@ class WiringTests(unittest.TestCase):
         camera = SimpleNamespace(background=0, region="region", near_z=0.1)
         selected = object()
         for shaping in (None, SimpleNamespace(spacing=2.0)):
-            job = SimpleNamespace(settings=SimpleNamespace(meshes=[], fit=SimpleNamespace(probes=shaping)))
+            job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=shaping)))
             with self.subTest(probes=shaping), mock.patch.multiple(appearance_simplify,
                     load_scene=mock.DEFAULT, start_mesh=mock.DEFAULT, placed_copy_cuts=mock.DEFAULT,
                     load_views=mock.DEFAULT, match_meshes=mock.DEFAULT, optimise=mock.DEFAULT) as patches, \

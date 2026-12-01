@@ -54,6 +54,38 @@ and status lines are development builds' alone.
 enters; repeat it for more settings. `--live-tune NAME=VALUE` applies it after
 entry, so the frame hook changes the next frame without reloading the scene.
 
+### Curve draw profile
+
+The host benchmark replays the preset's first raster draw at its held camera.
+Each replay culls, sets up and draws the meshes and ribbons with split feedback off.
+
+```sh
+tool=launcher/main/apps/render_lab/tools
+out=$tool/results/render/curve-profile
+AUTANA_CURVE_BENCH=profile sh "$tool/render_lab_render_host.sh" --build-only
+AUTANA_CURVE_FRAMES=6000 perf record --user-callchains -e cpu-clock:u -F 997 --call-graph fp -o "$out/perf.data" -- \
+    "$out/render_lab_render" --scene stress-curve-cables --quarter 0 --no-hud --frames 1 -o "$out/frame.bmp"
+perf report -i "$out/perf.data" --stdio --no-children
+```
+
+Use quarter 1 for landscape. The other presets are `stress-curve-hairs`,
+`stress-curve-far`, `stress-curve-distant` and `stress-curve-instances`. Build with `AUTANA_CURVE_BENCH=counts`
+and run from `results/render/curve-counts` with `AUTANA_CURVE_FRAMES=1`.
+
+Counts cover curve boxes, projection divides, segment setup, ribbon rows and pixel writes across both slices.
+Filled pixels pass the opaque depth test. Mixed pixels are coverage writes.
+The x86-64 profile build reports timestamp-counter ticks for preparation and the ribbon walker.
+Use `curve.ribbon_rows` and `curve.ribbon_pixels` from the counts build to normalize the walker timing.
+
+The curve LOD sheet shows the kept knot share for the cable workload and
+its distant copy in portrait.
+
+```sh
+python launcher/main/apps/render_lab/tools/curve_lod_figures.py \
+    --scene Cables=stress-curve-cables --scene Distant=stress-curve-distant \
+    --out docs/images/render/curves-lod.png
+```
+
 ### Menu
 
 The BOOT menu has a SCENE dropdown of scene families (`family` in
@@ -217,7 +249,8 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-small-grain` | ![Stress small grain: a wall of coarse planes drawn in grain](../../../../../docs/images/overview/render-lab-stress-small-grain.png) | a wall of banded planes, each triangle a few pixels past the always-flat side, under the SMALL FILL menu's largest ceiling and the grain style, no colour gate | the small fill's grain kernel, which only that setting selects |
 | `stress-small-dither` | ![Stress small dither: a wall of coarse noisy planes, dithered](../../../../../docs/images/overview/render-lab-stress-small-dither.png) | the same wall, its corners far apart in colour, under the dither style | the small fill's dither kernel, which only that setting selects |
 | `stress-small-off` | ![Stress small off: many small spheres, the small fill off](../../../../../docs/images/overview/render-lab-stress-small-off.png) | `stress-tiny-copies` with the small fill off | the row walk's flat fill, which the small fill otherwise takes first |
-| `stress-stack-skip` | ![Stress stack skip: planes one behind another, hidden clusters skipped](../../../../../docs/images/overview/render-lab-stress-stack-skip.png) | `stress-stack`, its camera skipping clusters behind drawn depth as Bistro's does | the capped row walk, every fill's depth held under its cluster's |
+| `stress-stack-skip` | ![Stress stack skip: planes one behind another, hidden clusters skipped](../../../../../docs/images/overview/render-lab-stress-stack-skip.png) | `stress-stack`, its camera skipping clusters behind drawn depth as Bistro's does | the hidden-cluster test and the fills of a view that skips |
+| `stress-sliver-skip` | ![Stress sliver skip: one coarse sphere, its outline slivers capped](../../../../../docs/images/overview/render-lab-stress-sliver-skip.png) | one coarse sphere, its camera skipping clusters behind drawn depth | the capped row walk: outline slivers whose saturated depth plane is held at their vertex limit |
 | `stress-settle` | ![Live and settled comparison](../../../../../docs/images/render/settle.png) | a held wall of tessellated textured planes | quiet-band refinement, with partial redraw enabled by the preset |
 | `stress-carved-blend` | ![Stress carved blend: bumpy balls close up, changing level through dither masks](../../../../../docs/images/overview/render-lab-stress-carved-blend.png) | `stress-carved-near` with `lod.blend` on | the dithered blend's masked fill as a group moves between levels |
 

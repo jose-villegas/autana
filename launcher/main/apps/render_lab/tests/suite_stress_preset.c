@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "suites.h"
+#include "test_pack.h"
 #include "testkit/cleanup.h"
 #include "testkit/suite.h"
 #include "unity.h"
@@ -31,6 +32,7 @@
 #include "lab/lab_view.h"
 #include "lab/test/lab_perf_quarters.h"
 #include "math/scalar/math_const.h"
+#include "render/curve/r3d_curve.h"
 #include "render/dynamic/r3d_dynamic_mesh.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
@@ -1003,6 +1005,162 @@ test_contact_blob_preset_is_static_floor_work(void) {
     TEST_ASSERT_TRUE(found);
 }
 
+/* Curves: the set an LCRV entry would carry, so r3d_curve_set_from_asset()
+ * takes it whole; on the plane and toward the camera; and at the default
+ * size some ribbons under R3D_CURVE_MIN_WIDTH_PX, which fade, and some over. */
+static void
+test_curves_are_a_whole_set_near_and_far_faded_and_opaque(void) {
+    const stress_params_t* p = &stress_presets[STRESS_CURVES];
+    TEST_ASSERT_TRUE(stress_draws_curves(p));
+    const size_t bytes = R3D_CURVE_HEADER_SIZE + stress_curve_bytes(p);
+    uint8_t* entry = calloc(1, bytes);
+    TEST_ASSERT_NOT_NULL(entry);
+    const r3d_curve_set_t made = stress_curves(p, entry + R3D_CURVE_HEADER_SIZE);
+    TEST_ASSERT_EQUAL_INT(STRESS_CURVE_COUNT, made.curve_count);
+    test_pack_put16(entry + R3D_CURVE_AT_COUNT, STRESS_CURVE_COUNT);
+    test_pack_put16(entry + R3D_CURVE_AT_KNOT_COUNT, STRESS_CURVE_COUNT * STRESS_CURVE_KNOTS);
+    test_pack_put16(entry + R3D_CURVE_AT_VERSION, R3D_CURVE_VERSION);
+    r3d_curve_set_t read;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_curve_set_from_asset((asset_view_t){entry, (uint32_t)bytes}, &read));
+    const float px_per_tick = stress_cut_px(p, DEFAULT_SHORT_PX) * (float)p->cuts / (float)STRESS_TICKS_PER_UNIT;
+    int z_lo = INT16_MAX;
+    int z_hi = INT16_MIN;
+    float width_lo = FLT_MAX;
+    float width_hi = 0.0F;
+    for (int k = 0; k < STRESS_CURVE_COUNT * STRESS_CURVE_KNOTS; k++) {
+        const r3d_curve_knot_t* knot = &read.knots[k];
+        z_lo = z_lo < knot->z ? z_lo : knot->z;
+        z_hi = z_hi > knot->z ? z_hi : knot->z;
+        width_lo = fminf(width_lo, 2.0F * (float)knot->radius * px_per_tick);
+        width_hi = fmaxf(width_hi, 2.0F * (float)knot->radius * px_per_tick);
+    }
+    free(entry);
+    TEST_ASSERT_GREATER_THAN_INT(0, z_lo);
+    TEST_ASSERT_GREATER_THAN_INT(STRESS_TICKS_PER_UNIT / 4, z_hi);
+    TEST_ASSERT_LESS_THAN_FLOAT(R3D_CURVE_MIN_WIDTH_PX, width_lo);
+    TEST_ASSERT_GREATER_THAN_FLOAT(R3D_CURVE_MIN_WIDTH_PX, width_hi);
+}
+
+#define STRESS_CURVE_TEST_ROW(id_, key_, surface_) [STRESS_##id_] = (key_),
+
+static const stress_params_t*
+curve_preset_named(const char* key) {
+    static const char* const keys[] = {STRESS_PRESETS(STRESS_CURVE_TEST_ROW)};
+    for (int i = 0; i < STRESS_PRESET_COUNT; i++) {
+        if (strcmp(keys[i], key) == 0) {
+            return &stress_presets[i];
+        }
+    }
+    return NULL;
+}
+
+#define CURVE_WIDTH_TOLERANCE    0.06F
+#define CURVE_FAR_AREA_SHARE     (1.0F / 8.0F)
+#define CURVE_DISTANT_AREA_SHARE (1.0F / 64.0F)
+#define CURVE_AREA_TOLERANCE     0.005F
+#define CURVE_TEST_KNOTS         3
+
+typedef struct {
+    const char* key;
+    int curves, copies, coverage;
+    stress_layout_t layout;
+    float width_px;
+    int offscreen;
+    float area_share;
+} curve_workload_t;
+
+static void
+check_curve_carriers(const stress_params_t* p, transformf_t place) {
+    int carriers = 0;
+    for (int copy = 0; copy < p->copies; copy++) {
+        carriers += stress_copy_mesh(p, copy) == 0 ? 1 : 0;
+        if (copy > 0) {
+            TEST_ASSERT_TRUE(stress_copy_place(p, copy, framing).position.z < place.position.z);
+        }
+    }
+    TEST_ASSERT_TRUE(carriers == 1);
+}
+
+static void
+check_curve_knots(const stress_params_t* p, r3d_curve_set_t set, transformf_t place, const curve_workload_t* expected) {
+    int offscreen = 0;
+    for (int c = 0; c < set.curve_count; c++) {
+        const r3d_curve_t* row = &set.curves[c];
+        const r3d_curve_knot_t* knots = &set.knots[row->first];
+        TEST_ASSERT_TRUE(row->count == CURVE_TEST_KNOTS && row->first == c * CURVE_TEST_KNOTS);
+        TEST_ASSERT_TRUE(knots[1].y < knots[0].y && knots[1].y < knots[2].y);
+        const float unit = place.scale.x / STRESS_TICKS_PER_UNIT;
+        const float depth = framing.distance - place.position.z - (unit * (float)knots[1].z);
+        const float half_view = framing.half_fov_short_tan * depth;
+        const float width = (float)knots[1].radius * unit * DEFAULT_SHORT_PX / half_view;
+        TEST_ASSERT_TRUE(fabsf(width - expected->width_px) < CURVE_WIDTH_TOLERANCE);
+        offscreen += (unit * (float)row->lo[0]) > half_view || (unit * (float)row->hi[0]) < -half_view
+                     || (unit * (float)row->lo[1]) > half_view || (unit * (float)row->hi[1]) < -half_view;
+    }
+    TEST_ASSERT_TRUE(offscreen == expected->offscreen);
+    if (p == &stress_presets[STRESS_CURVE_DEPTH_FIT]) {
+        TEST_ASSERT_TRUE(set.curves[0].hi[2] < -(STRESS_TICKS_PER_UNIT / 2));
+    }
+}
+
+static void
+test_curve_presets_build_their_target_workloads(void) {
+    static const curve_workload_t expected[] = {
+        {"curve-cables", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F, 0, 0.0F},
+        {"curve-hairs", 300, 1, 80, STRESS_LAYOUT_WALL, 0.5F, 0, 0.0F},
+        {"curve-far", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F * 0.35355339F, 0, CURVE_FAR_AREA_SHARE},
+        {"curve-distant", 300, 1, 80, STRESS_LAYOUT_WALL, 2.0F / 8.0F, 0, CURVE_DISTANT_AREA_SHARE},
+        {"curve-instances", 300, 64, 60, STRESS_LAYOUT_WALL, 2.0F, 0, 0.0F},
+        {"curve-depth-fit", 32, 1, 90, STRESS_LAYOUT_STACK, 1.0F, 0, 0.0F},
+        {"curve-offscreen", 300, 1, 300, STRESS_LAYOUT_WALL, 2.0F, 225, 0.0F},
+    };
+
+    const stress_params_t* cables = curve_preset_named(expected[0].key);
+    TEST_ASSERT_NOT_NULL_MESSAGE(cables, expected[0].key);
+    const size_t cable_bytes = stress_curve_bytes(cables);
+    void* cable_block = memory_alloc(cable_bytes, MEMORY_PSRAM);
+    TEST_ASSERT_NOT_NULL_MESSAGE(cable_block, expected[0].key);
+    (void)stress_curves(cables, cable_block);
+    const transformf_t cable_place = stress_copy_place(cables, 0, framing);
+    for (size_t i = 0; i < sizeof expected / sizeof expected[0]; i++) {
+        const stress_params_t* p = curve_preset_named(expected[i].key);
+        TEST_ASSERT_NOT_NULL_MESSAGE(p, expected[i].key);
+        TEST_ASSERT_TRUE(stress_draws_curves(p));
+        TEST_ASSERT_TRUE(p->copies == expected[i].copies);
+        TEST_ASSERT_TRUE(p->coverage_percent == expected[i].coverage);
+        TEST_ASSERT_TRUE(p->layout == expected[i].layout);
+        TEST_ASSERT_TRUE(p->shape == STRESS_SHAPE_PLANE);
+        TEST_ASSERT_TRUE(p->hold_camera);
+        TEST_ASSERT_TRUE(stress_pose_ms(p, 1000, 0) == 0);
+
+        const transformf_t place = stress_copy_place(p, 0, framing);
+        check_curve_carriers(p, place);
+
+        void* block = memory_alloc(stress_curve_bytes(p), MEMORY_PSRAM);
+        TEST_ASSERT_NOT_NULL_MESSAGE(block, expected[i].key);
+        const r3d_curve_set_t set = stress_curves(p, block);
+        TEST_ASSERT_TRUE(set.curve_count == expected[i].curves);
+        check_curve_knots(p, set, place, &expected[i]);
+        if (expected[i].area_share > 0.0F) {
+            TEST_ASSERT_TRUE(place.scale.x == cable_place.scale.x);
+            TEST_ASSERT_TRUE(place.position.z < cable_place.position.z);
+            TEST_ASSERT_TRUE(stress_curve_bytes(p) == cable_bytes);
+            TEST_ASSERT_TRUE(memcmp(cable_block, block, cable_bytes) == 0);
+            const float ratio = stress_cut_px(p, DEFAULT_SHORT_PX) / stress_cut_px(cables, DEFAULT_SHORT_PX);
+            TEST_ASSERT_TRUE(fabsf((ratio * ratio) - expected[i].area_share) < CURVE_AREA_TOLERANCE);
+        }
+        memory_free(block);
+    }
+    memory_free(cable_block);
+}
+
+static void
+run_stress_curve_suite(void) {
+    RUN_TEST(test_curve_presets_build_their_target_workloads);
+}
+
+SUITE_REGISTER(run_stress_curve_suite);
+
 void
 run_stress_preset_suite(void) {
     RUN_TEST(test_contact_blob_preset_is_static_floor_work);
@@ -1034,6 +1192,7 @@ run_stress_preset_suite(void) {
     RUN_TEST(test_the_textured_far_twin_differs_by_its_copies_and_size_alone);
     RUN_TEST(test_foliage_cards_overlap_and_span_their_texture_corner_to_corner);
     RUN_TEST(test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card);
+    RUN_TEST(test_curves_are_a_whole_set_near_and_far_faded_and_opaque);
 }
 
 SUITE_REGISTER(run_stress_preset_suite);

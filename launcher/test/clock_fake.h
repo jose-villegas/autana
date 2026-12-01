@@ -1,4 +1,4 @@
-/* clock_fake: deterministic host wall clock shared by tests and render tools. */
+/* clock_fake: deterministic wall clock shared by tests and render tools. */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

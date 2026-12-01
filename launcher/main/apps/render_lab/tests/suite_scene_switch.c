@@ -139,15 +139,15 @@ test_dynamic_resolution_toggle_follows_the_showing_scene(void) {
 
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_render_lab_scene_switch_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_console_scene_requests_survive_expanded_frames);
     RUN_TEST(test_scene_switches_keep_the_arena_flat);
 #if TUNE_ENABLED
     RUN_TEST(test_dynamic_resolution_toggle_follows_the_showing_scene);
 #endif
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_render_lab_scene_switch_suite);
+SUITE_DEVICE_ONLY(run_render_lab_scene_switch_suite, "drives the live render lab scene and device framebuffer");

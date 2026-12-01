@@ -40,11 +40,11 @@ test_running_then_reentering_returns_internal_memory(void) {
 
 #endif /* DEVICE_BUILD */
 
+#ifdef DEVICE_BUILD
 void
 run_sand_app_memory_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_running_then_reentering_returns_internal_memory);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_sand_app_memory_suite);
+SUITE_DEVICE_ONLY(run_sand_app_memory_suite, "measures internal memory while the device app runs");

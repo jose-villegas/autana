@@ -124,11 +124,6 @@ run_draw_blend_suite(void) {
     RUN_TEST(test_the_vector_body_at_any_length_matches_the_scalar_blend);
 }
 
-#else
-
-void
-run_draw_blend_suite(void) {}
-
 #endif
 
-SUITE_REGISTER_ON_REQUEST(run_draw_blend_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_draw_blend_suite, "compares the Xtensa vector blend against scalar");

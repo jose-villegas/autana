@@ -414,11 +414,6 @@ run_boot_anim_perf_suite(void) {
     RUN_TEST(test_boot_anim_performance_by_checkpoint);
 }
 
-#else /* !DEVICE_BUILD */
-
-void
-run_boot_anim_perf_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_boot_anim_perf_suite);
+SUITE_DEVICE_ONLY(run_boot_anim_perf_suite, "measures boot animation on the device display");

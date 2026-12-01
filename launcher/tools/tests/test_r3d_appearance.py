@@ -723,7 +723,7 @@ class FitAndCostTests(unittest.TestCase):
         calls.hidden_copy_pixels.return_value = (np.zeros(1), np.zeros(1))
         copies = start
         source = SimpleNamespace(object_names=["copy"], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
-        job = SimpleNamespace(settings=SimpleNamespace(meshes=[], fit=SimpleNamespace(probes=None)))
+        job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None)))
         reference_render = SimpleNamespace(source_for=mock.Mock(return_value=(source, job)))
         seal_stub = stub_seal(mock.Mock())
         seal_stub.split_t_junctions.side_effect = seal.split_t_junctions

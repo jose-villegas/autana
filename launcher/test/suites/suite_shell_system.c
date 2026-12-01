@@ -260,11 +260,6 @@ run_shell_system_suite(void) {
     RUN_TEST(test_the_present_overlaps_when_any_system_asks_and_never_by_default);
 }
 
-#else
-
-void
-run_shell_system_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_shell_system_suite);
+SUITE_HOST_ONLY(run_shell_system_suite, "injects synthetic systems into the host shell");
