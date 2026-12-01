@@ -129,7 +129,7 @@ class FitMesh(NamedTuple):
     model units; vertex_point maps each vertex to its position, so a colour
     seam cannot open into a crack when positions move. rgb (0..1) is one
     colour per vertex, or per triangle when the mesh is flat. hidden_materials carries
-    the bundle's card materials excluded from camera references."""
+    the bundle's card matches excluded from camera references."""
     points: np.ndarray
     rgb: np.ndarray
     tris: np.ndarray
@@ -1141,6 +1141,8 @@ def main(argv=None):
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
     parser.add_argument("--hidden-materials", nargs="*",
                         help="source materials hidden by cards in the full bundle; defaults to the start's cards")
+    parser.add_argument("--hidden-card-objects", type=json.loads, default=(),
+                        help="JSON pairs of material name and source object ids hidden by partial cards")
     parser.add_argument("--copies", help="a carved start bundle: its copies are drawn with the start, unchanged")
     parser.add_argument("--copy-poses", help="with --copies, the poses the copy-coverage gate checks the fit over")
     parser.add_argument("--front-weight", type=float, default=0.0,
@@ -1185,9 +1187,9 @@ def main(argv=None):
     if not args.score:
         from r3d.reference_render import source_for
 
-        source, job = source_for(scene, args.object, lit=False, hide_cards=True,
-                                 hidden_materials=(mesh.hidden_materials if args.hidden_materials is None
-                                                   else set(args.hidden_materials)))
+        hidden = mesh.hidden_materials if args.hidden_materials is None else set(args.hidden_materials)
+        hidden = hidden | {(name, tuple(objects)) for name, objects in args.hidden_card_objects}
+        source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_materials=hidden)
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
     for index, shot in enumerate(shots):

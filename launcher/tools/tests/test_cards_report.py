@@ -50,13 +50,14 @@ class CardsReportTests(unittest.TestCase):
                     assert cards_report.main([str(scene), '--object', job.object.name, '--docs']) == 0
                 with (data / 'leaves-fitted-full-cards.csv').open(newline='') as stream:
                     reader = csv.DictReader(stream)
-                    assert reader.fieldnames == ['material', 'see_through', 'covered', 'covered_area', 'epsilon', 'accepted',
-                                                 'replaced', 'cards',
+                    assert reader.fieldnames == ['material', 'see_through', 'covered', 'covered_area', 'epsilon', 'spill',
+                                                 'accepted', 'objects_kept', 'replaced', 'cards',
                                                  'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total']
                     leaf, total = list(reader)
                 assert leaf['material'] == 'leaf'
                 assert float(leaf['epsilon']) == CARD_EPSILON
                 assert leaf['accepted'] == str(True)
+                assert int(leaf['objects_kept']) == 1
                 assert int(leaf['cards']) > 0
                 assert int(leaf['replaced']) == sum(materials == src.names.index('leaf'))
                 assert total['material'] == ''
@@ -76,8 +77,10 @@ class CardsReportTests(unittest.TestCase):
             assert cards_report.main([str(data), '--table', str(output)]) == 0
             text = output.read_text()
             leaf, total = rows
-            assert '| Material | See-through | Covered (seen) | Covered (all area) | Epsilon | Carded | Triangles without cards | Card triangles | Pages | Texture bytes |' in text
-            assert (f"| leaf\\|branch | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | {leaf['epsilon']:g} | yes | {leaf['replaced']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
+            assert '| Epsilon | Spill | Carded | Objects kept |' in text
+            assert (f"| leaf\\|branch | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | {leaf['epsilon']:g} | "
+                    f"{leaf['spill']:.1%} | yes | {leaf['objects_kept']} | {leaf['replaced']} | {leaf['cards']} | "
+                    f"{leaf['pages']} | {leaf['texture_bytes']} |") in text
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
                     f"rest budget {total['budget']}, emitted by the unlit import {total['scene_total']}") in text
 
@@ -86,7 +89,7 @@ class CardsReportTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory) / 'cards.csv'
-            row = dict(see_through=.5, covered=.5, covered_area=.5, accepted=False)
+            row = dict(see_through=.5, covered=.5, covered_area=.5, spill=.5, objects_kept=0, accepted=False)
             rows = [dict(row, material=f'depth {step}', epsilon=CARD_EPSILON * 2 ** step)
                     for step in range(1, CARD_SLAB_DOUBLINGS)]
             cards_report.write(data, [*rows, {}])

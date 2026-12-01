@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN
+from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN, CARD_SPILL_MAX
 from r3d.import_settings import SettingsError, match_meshes
 from r3d.cards.choose import material_samples
 from r3d.obj import alpha_tested
@@ -11,7 +11,7 @@ from r3d.obj import alpha_tested
 def see_through_share(src, ids, keep_alpha, seed):
     """The share of surface samples on triangles `ids` that the alpha test cuts: leaves cut tight around each
     triangle count as see-through, though no triangle's mean alpha is under keep_alpha."""
-    _, _, (_, _, _, opaque) = material_samples(src, ids, keep_alpha, seed)
+    _, _, (_, _, _, opaque, _) = material_samples(src, ids, keep_alpha, seed)
     return float(1 - opaque.mean()) if len(opaque) else 0.0
 
 
@@ -47,15 +47,37 @@ def coverage_passes(covered):
     return covered >= CARD_COVERED_MIN
 
 
+def slab_passes(report):
+    """Whether the baked masks cover enough source area without hiding too much background."""
+    return coverage_passes(report['covered']) and report['spill'] <= CARD_SPILL_MAX
+
+
+def covered_objects(object_coverage):
+    """Source objects whose own opaque samples pass the coverage gate."""
+    return [obj for obj, covered in object_coverage.items() if coverage_passes(covered)]
+
+
+def replaced_triangles(src, accepted):
+    """Source triangles drawn by the accepted shapes, restricted to the objects they represent."""
+    replaced = np.zeros(len(src.tri_m), bool)
+    for material, _, report in accepted:
+        rows = src.tri_m == material
+        objects = report['objects_kept']
+        replaced |= rows if objects is None else rows & np.isin(src.tri_o, objects)
+    return replaced
+
+
 def carded(src, settings, make):
-    """[(material, shape, report)] for the materials cards replace, and every candidate's report keyed by its
-    name; `make(material)` builds a candidate's (shape, report) (cards.emit.make_shape)."""
+    """Accepted (material, shape, report) rows and every candidate's report by name.
+    The report lists the source object ids replaced by the shape."""
     accepted, reports = [], {}
     for material, share in candidates(src, settings):
         shape, report = make(material)
         forced = share is None
         report = dict(report, see_through=share, forced=forced,
-                      accepted=shape is not None and (forced or coverage_passes(report['covered'])))
+                      accepted=shape is not None and slab_passes(report))
+        if not report['accepted']:
+            report['objects_kept'] = []
         reports[src.names[material]] = report
         if report['accepted']:
             accepted.append((material, shape, report))

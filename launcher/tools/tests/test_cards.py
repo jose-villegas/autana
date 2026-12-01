@@ -133,11 +133,11 @@ class CardTests(unittest.TestCase):
         return self.fit_fixture(settings, src, training)
 
     @needs_llvm
-    def test_volumetric_cutout_canopy_is_accepted(self):
-        from r3d.cards import CARD_COVERED_MIN
+    def test_volumetric_cutout_canopy_passes_coverage(self):
+        from r3d.cards import CARD_COVERED_MIN, decide
 
         for seed in SEEDS:
-            with self.subTest(seed=seed):
+            with self.subTest(seed=seed), patch.object(decide, 'CARD_SPILL_MAX', 1.):
                 accepted, reports = self.fit_canopy(leaves_across=8, seed=seed)
                 self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
                 self.assertTrue(accepted)
@@ -160,8 +160,59 @@ class CardTests(unittest.TestCase):
                 self.assertTrue(accepted)
 
     @needs_llvm
+    def test_disjoint_leaf_stays_in_rest(self):
+        from r3d.cards import emit
+        from r3d.import_settings import albedo_jobs
+
+        settings, src = self.import_fixture()
+        leaf = src.tri_m == src.names.index('leaf')
+        t, uv = src.tri_v[leaf] + len(src.p), src.tri_t[leaf] + len(src.uv)
+        far = len(src.object_names)
+        src.object_names = [*src.object_names, 'off_plane']
+        src.tri_v = np.concatenate([src.tri_v, t])
+        src.tri_t = np.concatenate([src.tri_t, uv])
+        src.tri_m = np.concatenate([src.tri_m, src.tri_m[leaf]])
+        src.tri_o = np.concatenate([src.tri_o, np.full(len(t), far)])
+        src.p = np.concatenate([src.p, src.p + [8 * SIDE, 0, 0]])
+        src.uv = np.concatenate([src.uv, src.uv])
+        views = SimpleNamespace(training=[[0, 0, SIDE, 0, 0, -1]], held_out=[], face_lens=FACE_LENS,
+                                record={'spacing': SIDE / 2})
+        with patch.object(mesh_import, 'load_source', return_value=src), \
+                patch.object(emit, 'material_views', return_value=(views, None)):
+            geometry = mesh_import.bake_geometry(albedo_jobs(settings)[0], None, carve=True)
+        self.assertIn(far, geometry.src.tri_o, 'the off-plane leaf must retain rest geometry')
+        self.assertIn(src.names.index('leaf'), geometry.tri_mat)
+        self.assertEqual(len(geometry.shapes), 1)
+        self.assertEqual(geometry.shapes[0]['name'], 'leaf')
+        self.assertFalse(np.any(geometry.src.tri_o == src.object_names.index('leaf_object')))
+
+    @needs_llvm
+    def test_sparse_canopy_rejects_spilling_depth(self):
+        from r3d.cards import CARD_COVERED_MIN, CARD_SPILL_MAX, emit
+
+        p, t = quads()
+        gap = 3 * CARD_EPSILON
+        uv = np.tile(p[:, :2] / SIDE + .5, (2, 1))
+        settings, src = self.import_fixture(np.concatenate([p, p + [0, 0, gap]]),
+                                            np.concatenate([t, t + len(p)]), uv)
+        middle = np.array([0., 0., gap / 2])
+        training = [[2 * SIDE, 0, middle[2], -1, 0, 0]]
+        card = card_from(middle, np.array([0., 0., 1.]), p, CARD_EPSILON)
+
+        def depth_batches(*args, epsilon, **kwargs):
+            yield [dict(card, depth=(-epsilon, epsilon))]
+
+        with patch.object(emit, 'card_batches', side_effect=depth_batches):
+            accepted, reports = self.fit_fixture(settings, src, training)
+        thick = 2 * CARD_EPSILON
+        self.assertFalse(accepted and reports['leaf']['epsilon'] >= thick,
+                         'a thick mask seen edge-on to its source must fail the spill gate')
+        self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
+        self.assertGreater(reports['leaf']['spill'], CARD_SPILL_MAX)
+
+    @needs_llvm
     def test_planar_leaf_preserves_positive_score_fit(self):
-        from r3d.cards import choose
+        from r3d.cards import CARD_SPILL_MAX, choose
 
         settings, src = self.import_fixture()
         training = [[0, 0, SIDE, 0, 0, -1]]
@@ -181,6 +232,8 @@ class CardTests(unittest.TestCase):
                 self.assertEqual(len(accepted), 1)
                 self.assertEqual(len(reference), 1)
                 self.assertEqual(reports['leaf']['epsilon'], settings.cards.epsilon)
+                self.assertIn('spill', reports['leaf'])
+                self.assertLessEqual(reports['leaf']['spill'], CARD_SPILL_MAX)
                 for key in ('positions', 'tris', 'normals', 'albedo', 'vertex_uvs'):
                     np.testing.assert_array_equal(accepted[0][1][key], reference[0][1][key])
 
@@ -206,7 +259,7 @@ class CardTests(unittest.TestCase):
                 settings.double_sided = ('leaf',) if double_sided else ()
                 shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
                              owner='leaf_object', labels=np.full(len(QUAD_TRIANGLES), material))
-                accepted = [(material, shape, dict(triangles=len(QUAD_TRIANGLES)))]
+                accepted = [(material, shape, dict(triangles=len(QUAD_TRIANGLES), objects_kept=[0]))]
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
                     geometry = mesh_import.bake_geometry(job, scene)
                 _, colours, _, _ = geometry.shapes[0]['copies'][0][1]
@@ -308,7 +361,7 @@ class CardTests(unittest.TestCase):
         cards = len(QUAD_TRIANGLES)
         shape = dict(positions=points, albedo=np.ones_like(points), tris=QUAD_TRIANGLES,
                      owner='leaf_object', labels=np.full(cards, leaf))
-        accepted = [(leaf, shape, dict(triangles=cards))]
+        accepted = [(leaf, shape, dict(triangles=cards, objects_kept=[0]))]
         settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
                                            colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
@@ -342,14 +395,14 @@ class CardTests(unittest.TestCase):
         self.assertIn(geometry.src.names.index('leaf'), geometry.tri_mat)
 
     @needs_llvm
-    def test_always_overrides_failed_coverage(self):
+    def test_always_still_requires_coverage(self):
         from r3d.cards import CARD_COVERED_MIN, decide
         from r3d.import_settings import albedo_jobs
         settings, _ = self.import_fixture()
         settings.cards.always = ['leaf']
         with patch.object(decide, 'CARD_COVERED_MIN', 1 + CARD_COVERED_MIN):
             geometry = mesh_import.bake_geometry(albedo_jobs(settings)[0], None, carve=True)
-        self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+        self.assertFalse(geometry.mesh_report['cards']['leaf']['accepted'])
         self.assertTrue(geometry.mesh_report['cards']['leaf']['forced'])
 
     def test_unknown_override_is_an_error(self):

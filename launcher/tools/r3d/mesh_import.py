@@ -52,7 +52,7 @@ from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_t
 from r3d.obj import alpha_tested
 from r3d.objects.budget import ceiling_split, prototype_groups
 from r3d.objects.carve import derived_budgets, detail_report, free_repeats, views
-from r3d.cards import emit as card_emit
+from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
@@ -281,8 +281,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     tri_v, tri_t, tri_m = src.tri_v, src.tri_t, src.tri_m
     accepted_cards, card_report = [], None
-    # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
-    # source hold it, so the surfaces the cards are drawn over keep its shadows.
+    # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
     if settings.cards is not None:
         with recorder.step("cards", len(tri_v)) as step:
@@ -290,12 +289,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             step["triangles_out"] = sum(report['triangles'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
             share = "always" if report['forced'] else f"{report['see_through']:.3f}"
-            unused = report['accepted'] and settings.thin is not None and settings.thin.material == name
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
-                f"(all area {report['covered_area']:.3f}), "
-                f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
-        selected_cards = np.isin(tri_m, [material for material, _, _ in accepted_cards])
+                f"(all area {report['covered_area']:.3f}), spill={report['spill']:.3f}, "
+                f"objects kept={len(report['objects_kept'])}, accepted={report['accepted']}")
+        selected_cards = card_decide.replaced_triangles(src, accepted_cards)
         if selected_cards.any():
+            assert set(src.tri_o[selected_cards]) == {obj for _, _, report in accepted_cards
+                                                      for obj in report['objects_kept']}
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             src.tri_o = src.tri_o[~selected_cards]

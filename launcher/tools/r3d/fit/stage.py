@@ -46,8 +46,12 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     start.write_bytes(mesh_bundle.encode([(job.asset_name, mesh_asset.TYPE, rest)], []))
     out = work / "fitted"
     steps = min(recipe.steps, 8) if smoke else recipe.steps
+    hidden = hidden_materials(bundle_entries, copies)
     command = ["--scene", str(scene_path), "--start", str(start),
-               "--hidden-materials", *sorted(hidden_materials(bundle_entries, copies))]
+               "--hidden-materials", *sorted(match for match in hidden if isinstance(match, str))]
+    partial = sorted(match for match in hidden if isinstance(match, tuple))
+    if partial:
+        command += ["--hidden-card-objects", json.dumps(partial)]
     sets = fit_sets()
     for poses, reference in sets.training:
         command += ["--poses", str(inputs / poses), "--reference", str(inputs / reference)]

@@ -229,16 +229,19 @@ material becomes a double-sided shape with vertex colours,
 | Decision | Rule |
 |---|---|
 | Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, so leaves cut tight around each triangle count. This asks whether the material is a cut-out; `alpha_mask` still drops single triangles by their mean alpha. Materials carved by an `objects.meshes` rule are not candidates; a `thin` rule does not exclude its material, and one the card baker rejects or `never` names is left to [thin](#thin). |
-| Accepted | Cards cover at least `CARD_COVERED_MIN` of the opaque surface's samples within their slabs, rectangles and kept texels, each weighted by area and by the probe weight the plane choice used. Samples no probe sees do not count. |
+| Accepted | Cards cover at least `CARD_COVERED_MIN` of the probe-weighted opaque source area and spill at most `CARD_SPILL_MAX` of the probe-weighted opaque mask area. |
 | Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
-| Overrides | `never` excludes a material. `always` runs the same fitting steps and bypasses the thresholds. A replacement still requires a baked shape. Forcing a carved material, unknown names, or overlapping overrides is an error. |
+| Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. Objects still need coverage and the final masks must pass the spill gate. Forcing a carved material, unknown names, or overlapping overrides is an error. |
 
 1. Selection may take non-positive scores to reach `CARD_COVERED_MIN`.
    If the baked masks fall short, raise the selection target by the
    shortfall and resume baking planes from the same fit.
-2. If selection runs out below the gate, double the slab half-depth and
-   search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
-3. Report the first passing half-depth in the `epsilon` column. If none
+2. Leave any object below `CARD_COVERED_MIN` in the rest geometry and refit
+   the surviving objects without its samples.
+3. Spill counts probe rays that cross an opaque mask texel and see through
+   the alpha-tested source. If either gate fails, double the slab half-depth
+   and search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
+4. Report the first passing half-depth in the `epsilon` column. If none
    passes, report the half-depth with the most coverage, keeping the earlier
    fit on a tie.
 
@@ -258,7 +261,7 @@ Seen weights average one; unseen samples weigh zero. Rays use
 | Key | Meaning | Default |
 |---|---|---|
 | `never` | Material names kept as geometry. | `[]` |
-| `always` | Material names forced into cards. | `[]` |
+| `always` | Material names tried regardless of cut-out candidacy. | `[]` |
 | `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
@@ -277,7 +280,7 @@ chart. No `textures.toml` entry is needed.
 | Budget | Rule |
 |---|---|
 | Ceiling | Card triangles are paid first; the rest gets `min(triangles, ceiling - card triangles)`. |
-| Fit | Accepted materials leave camera references and the fit; they remain in the light bake as occluders and bounce sources. |
+| Fit | Source triangles replaced by cards leave camera references and the fit. They remain in the light bake as occluders and bounce sources. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
 The candidate and budget tables are generated from each scene's import
