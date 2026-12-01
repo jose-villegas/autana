@@ -407,8 +407,9 @@ suite_ui_status_bar_no_pack(void) {
     RUN_TEST(test_status_strip_shorter_than_text);
 }
 
-SUITE_REGISTER(run_ui_status_bar_suite);
 SUITE_READS(run_ui_status_bar_suite, ASSET_ENGINE_PACK);
-SUITE_REGISTER_ON_REQUEST(suite_ui_status_bar_no_pack);
 SUITE_READS(suite_ui_status_bar_no_pack, ASSET_ENGINE_PACK);
 #endif
+
+SUITE_HOST_ONLY(run_ui_status_bar_suite, "draws the status bar through the host UI and engine pack");
+SUITE_HOST_ONLY_ON_REQUEST(suite_ui_status_bar_no_pack, "runs against an empty host asset folder");
