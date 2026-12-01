@@ -21,7 +21,7 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
-from r3d.objects.part_shape import mask_iou, polygon_mask
+from r3d.objects.part_shape import mask_iou, polygon_depth, polygon_mask
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
@@ -32,6 +32,10 @@ OUTLINE_SIDE = 64
 # At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
 OUTLINE_IOU = 0.45
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
+# At 5% of the view depth, the vase scores 0.90 with its profile and 0.32 after it collapses.
+INSIDE_DEPTH = 0.05
+# At 0.70 the lion's 251-triangle relief passes (0.76) and the flattened 142-triangle level fails (0.59).
+INSIDE_AGREEMENT = 0.70
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
@@ -81,9 +85,12 @@ class Piece:
         extent = points.max(axis=0) - low
         return low, np.maximum(extent, self.diagonal * ERROR_RESOLUTION)
 
-    def _outline_masks(self, positions, triangles):
+    def _view_triangles(self, positions, triangles):
         low, extent = self._outline_frame
-        pixels = (positions[triangles] - low) / extent * (OUTLINE_SIDE - 1)
+        return (positions[triangles] - low) / extent
+
+    def _outline_masks(self, positions, triangles):
+        pixels = self._view_triangles(positions, triangles) * (OUTLINE_SIDE - 1)
         for axes in OUTLINE_VIEWS:
             view = pixels[:, :, axes]
             a, b = np.moveaxis(view[:, 1:] - view[:, :1], 1, 0)
@@ -97,13 +104,31 @@ class Piece:
     def outline_iou(self, positions, triangles):
         return tuple(map(mask_iou, self._source_outline, self._outline_masks(positions, triangles)))
 
+    def _depth_views(self, positions, triangles):
+        corners = self._view_triangles(positions, triangles)
+        for axis, plane in enumerate(OUTLINE_VIEWS):
+            pixels = corners[:, :, plane] * (OUTLINE_SIDE - 1)
+            yield from polygon_depth(pixels, corners[:, :, axis], OUTLINE_SIDE)
+
+    @cached_property
+    def _source_depth(self):
+        return tuple(self._depth_views(self.positions, self.triangles))
+
+    def _inside_matches(self, positions, triangles):
+        for source, drawn in zip(self._source_depth, self._depth_views(positions, triangles), strict=True):
+            covered = np.isfinite(source)
+            agree = np.abs(drawn[covered] - source[covered]) <= INSIDE_DEPTH
+            if np.count_nonzero(agree) < INSIDE_AGREEMENT * len(agree):
+                return False
+        return True
+
     def _sample(self, error):
         positions, triangles, count = self._candidate(error)
         if (self.constant or not len(self.triangles) or not self.diagonal
                 or (positions is self.positions and triangles is self.triangles)):
             return count, True
         matches = all(score >= OUTLINE_IOU for score in self.outline_iou(positions, triangles))
-        return count, matches
+        return count, matches and self._inside_matches(positions, triangles)
 
     @cached_property
     def _outline_floor(self):

@@ -1,5 +1,6 @@
 """Shape error allocation for prototypes and whole source objects."""
 
+import math
 import pathlib
 import sys
 from functools import partial
@@ -29,6 +30,7 @@ ERROR_SAMPLES = 49
 POOLED_ERROR = 0.12
 FLOORED_RADIUS = 0.1
 TOUCHING_RADIUS = 0.2
+POST_FLOOR_TRIANGLES = 36
 SPLIT_POLE_GAP = 0.00035
 FRACTIONAL_PLACEMENT = 128.00025
 
@@ -54,8 +56,10 @@ class CurveTests(unittest.TestCase):
         with patch.object(detail, "triangle_search", side_effect=record):
             owner._measure(pieces, [owner.cap(piece, owner.MAX_FLOOR_SHARE) for piece in pieces])
             budget = owner.allocate(pieces, 180, 110, costs={})
-        self.assertEqual(budget, owner.SharedError(0.6928203230275509, {"prototype": 14, "rest": 94},
-                                                  owner.MAX_FLOOR_SHARE))
+        for piece in pieces:
+            cap = owner.piece_error(piece, budget.error, budget.floor_share)
+            samples = [piece._sample(error) for error in piece._measured_curve[0] if error <= cap]
+            self.assertEqual(budget.counts[piece.name], min(count for count, matches in samples if matches))
         self.assertEqual(builds, [1, 1])
 
     def test_allocation_matches_eager_curves(self):
@@ -170,6 +174,7 @@ class SharedErrorTests(unittest.TestCase):
                                              simplify.REST_OPTIONS, None, owners)
         piece = owner.Piece("0", collapse.points, collapse.triangles, 1, partial(collapse.run, held=None))
         count = owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE)
+        self.assertEqual(count, POST_FLOOR_TRIANGLES)
         nominal = owner.SharedError(piece.diagonal, {"0": count}, owner.MAX_FLOOR_SHARE)
         with patch.object(owner, "allocate", return_value=nominal):
             (positions, _, emitted, _), _ = self.emit_scene(points, faces, owners, ("post",), len(faces))
@@ -183,6 +188,28 @@ class SharedErrorTests(unittest.TestCase):
             with self.subTest(view=view):
                 self.assertGreaterEqual(iou, owner.OUTLINE_IOU)
 
+    def test_relief_floor_keeps_bump_inside_matching_outlines(self):
+        slab = box((1, 1, .2))
+        top = slab.vertices[:, 2].max()
+        slab.faces = slab.faces[~np.all(slab.vertices[slab.faces, 2] == top, axis=1)]
+        bump = box((.7, .7, top))
+        bump.apply_translation((0, 0, -top / 2))
+        mesh = concatenate([slab, bump])
+        points, faces = mesh.vertices, mesh.faces
+        flat = (points, slab.faces, None)
+        full = (points, faces, None)
+        removal_error = owner.FLOOR_SHARE * bounds_diagonal(points)
+
+        def measure(error):
+            return flat if error >= removal_error else full
+
+        piece = owner.Piece("relief", points, faces, 1, measure)
+        for iou in piece.outline_iou(*flat[:2]):
+            self.assertEqual(iou, 1.0)
+        floor = owner.cap(piece, owner.MAX_FLOOR_SHARE)
+        self.assertLess(floor, removal_error, "the matching outlines hid the loss of the bump")
+        self.assertEqual(owner.piece_count(piece, floor), len(faces))
+
     def test_compact_cube_keeps_its_bounds_cap(self):
         cube = box((1, 1, 1))
         piece = owner.Piece("cube", cube.vertices, cube.faces, 1)
@@ -191,6 +218,7 @@ class SharedErrorTests(unittest.TestCase):
     def test_floor_share_solves_both_budgets_and_names_impossible_sums(self):
         piece = owner.Piece("floor", self.positions, self.tris, 2)
         diagonal = piece.diagonal
+        piece.__dict__["_outline_floor"] = (np.inf, None)
         piece.__dict__["_measured_curve"] = ([0, .05 * diagonal, .1 * diagonal, .2 * diagonal], [112, 30, 20, 12])
         for drawn, stored, share in ((224, 40, .05), (224, 32, .1), (64, 112, .1)):
             with self.subTest(drawn=drawn, stored=stored):
@@ -234,7 +262,8 @@ class SharedErrorTests(unittest.TestCase):
             self.assertEqual(len(triangles), len(self.tris))
             return triangles[:80 if error >= np.nextafter(threshold, 0) else 100]
 
-        with patch.object(owner, "level", side_effect=measure) as level:
+        with patch.object(owner, "level", side_effect=measure) as level, \
+                patch.object(owner.Piece, "_inside_matches", return_value=True):
             result = owner.allocate([large, other], 81, None)
         self.assertLessEqual(sum(result.counts.values()), 81)
         self.assertLessEqual(81 - sum(result.counts.values()), 81 * owner.REFINE_SLACK)
@@ -257,8 +286,10 @@ class SharedErrorTests(unittest.TestCase):
     def test_drawn_and_stored_each_bind(self):
         large, small = self.coarse
         fixed = 7
-        for drawn, stored in ((3 * large + small + fixed, None),
-                              (4 * len(self.tris) + fixed, large + small + fixed)):
+        drawn_floor = math.ceil((3 * large + small) / owner.FLOOR_BUDGET_SHARE)
+        stored_floor = math.ceil((large + small) / owner.FLOOR_BUDGET_SHARE)
+        for drawn, stored in ((drawn_floor + fixed, None),
+                              (4 * len(self.tris) + fixed, stored_floor + fixed)):
             with self.subTest(drawn=drawn, stored=stored):
                 result = owner.allocate([self.large, self.small], drawn, stored, fixed)
                 counts = result.counts
@@ -269,7 +300,8 @@ class SharedErrorTests(unittest.TestCase):
 
     def test_tightening_never_raises_a_count(self):
         pieces = [self.large, self.small]
-        tight = owner.allocate(pieces, 4 * len(self.tris), sum(self.coarse))
+        ceiling = math.ceil(sum(self.coarse) / owner.FLOOR_BUDGET_SHARE)
+        tight = owner.allocate(pieces, 4 * len(self.tris), ceiling)
         loose = owner.allocate(pieces, 4 * len(self.tris), 2 * len(self.tris))
         self.assertLess(loose.error, tight.error)
         for name, count in tight.counts.items():
@@ -278,14 +310,15 @@ class SharedErrorTests(unittest.TestCase):
     def test_identical_pieces_keep_equal_counts_after_translation(self):
         pieces = [owner.Piece(name, self.small.positions + shift, self.tris, 1)
                   for name, shift in (("local", 0), ("distant", COPY_SHIFT))]
-        budget = 2 * owner.piece_count(pieces[0], self.maximum)
+        budget = math.ceil(2 * owner.piece_count(pieces[0], self.maximum) / owner.FLOOR_BUDGET_SHARE)
         self.assertLess(budget, 2 * len(self.tris))
         result = owner.allocate(pieces, budget, None)
         self.assertEqual(result.counts["local"], result.counts["distant"])
 
     def test_measured_small_piece_stays_at_its_floor(self):
         small = owner.Piece("small", self.small.positions, self.tris, 1)
-        result = owner.allocate([self.large, small], 3 * self.coarse[0] + self.coarse[1], None)
+        drawn = math.ceil((3 * self.coarse[0] + self.coarse[1]) / owner.FLOOR_BUDGET_SHARE)
+        result = owner.allocate([self.large, small], drawn, None)
         floor = owner.cap(small, result.floor_share)
         self.assertGreater(result.error, floor)
         self.assertEqual(owner.piece_error(small, result.error, result.floor_share), floor)
@@ -471,7 +504,8 @@ class SharedErrorTests(unittest.TestCase):
         p, t, owners = self.two_objects()
         large = owner.Piece("large", self.positions, self.tris, 1)
         small = owner.Piece("small", self.small.positions, self.tris, 1)
-        limit = sum(owner.piece_count(piece, self.maximum) for piece in (large, small)) + 16
+        floor = sum(owner.piece_count(piece, self.maximum) for piece in (large, small))
+        limit = math.ceil(floor / owner.FLOOR_BUDGET_SHARE)
         (q, _, faces, labels), report = self.emit_scene(p, t, owners, ("large", "small"), limit)
         self.assertGreater(report["error"], owner.piece_error(small, np.inf))
         for index, piece in enumerate((large, small)):
@@ -556,9 +590,10 @@ class SharedErrorTests(unittest.TestCase):
         owners = np.zeros(len(t), dtype=int)
         limit = 2 * len(t) // 3
         counts = []
-        for offset in (0, FRACTIONAL_PLACEMENT):
-            (_, _, faces, _), report = self.emit_scene(p + offset, t, owners, ("rest",), limit)
-            counts.append((report["rest_budget"], len(faces)))
+        with patch.object(owner.Piece, "_inside_matches", return_value=True):
+            for offset in (0, FRACTIONAL_PLACEMENT):
+                (_, _, faces, _), report = self.emit_scene(p + offset, t, owners, ("rest",), limit)
+                counts.append((report["rest_budget"], len(faces)))
         local, distant = counts
         self.assertLess(local[1], len(t))
         self.assertEqual(distant, local)
@@ -677,7 +712,8 @@ class SharedErrorTests(unittest.TestCase):
             held = np.arange(len(t)) == face
             hold_tiny = face == len(t) - 1
             with self.subTest(hold_tiny=hold_tiny):
-                with patch.object(simplify, "simplify_with_update", wraps=simplify.simplify_with_update) as run:
+                with patch.object(simplify, "simplify_with_update", wraps=simplify.simplify_with_update) as run, \
+                        patch.object(owner.Piece, "_inside_matches", return_value=True):
                     (q, _, faces, _), report = self.emit_scene(p, t, owners, ("rest",), limit, held=held)
                 options = [call.args[5] & (ERROR_ABSOLUTE | PRUNE) for call in run.call_args_list]
                 per_trial = [ERROR_ABSOLUTE | PRUNE, ERROR_ABSOLUTE] if hold_tiny else [ERROR_ABSOLUTE | PRUNE]
