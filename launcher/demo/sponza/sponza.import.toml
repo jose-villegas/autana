@@ -48,6 +48,6 @@ seam = "free"
 [[variants]]
 name = "sponza_fitted_full"
 # The floors fit the 0.75 reserve with a 1% margin.
-triangles = 42988
+triangles = 37988
 split_reserve = 588
-ceiling = 39200
+ceiling = 35500
