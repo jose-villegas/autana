@@ -1223,7 +1223,7 @@ class AppearanceFitTests(unittest.TestCase):
         matrices = [projection([x, 0, 3], [0, 0, -1], *size, 0.62, 0.5) for x in (0.0, 0.1)]
         views = [(matrix, draw(renderer, rest.points, np.full_like(rest.rgb, bright), matrix)) for matrix in matrices]
         source = SimpleNamespace(object_names=[copy_name], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
-        job = SimpleNamespace(settings=SimpleNamespace(meshes=[], fit=SimpleNamespace(probes=None)))
+        job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None)))
         write = mock.Mock(return_value=len(rest.tris))
         with tempfile.TemporaryDirectory() as folder:
             bundle = pathlib.Path(folder) / "copy.bundle"
