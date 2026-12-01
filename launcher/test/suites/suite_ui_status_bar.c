@@ -1,7 +1,8 @@
+#include "suites.h"
+
 #ifndef DEVICE_BUILD
 #include "asset/asset_store.h"
 #include "draw/draw.h"
-#include "suites.h"
 #include "ui/controls/ui_icons.h"
 #include "ui/controls/ui_style.h"
 #include "ui/ui.h"
