@@ -32,9 +32,9 @@ OUTLINE_SIDE = 64
 # At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
 OUTLINE_IOU = 0.45
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
-# At 5% of the view depth, the vase scores 0.90 with its profile and 0.32 after it collapses.
-INSIDE_DEPTH = 0.05
-# At 0.70 the lion's 251-triangle relief passes (0.76) and the flattened 142-triangle level fails (0.59).
+# Using the piece diagonal keeps the depth tolerance from vanishing along thin axes.
+INSIDE_DEPTH = 0.04
+# At 0.70 the lion's 251-triangle relief passes (0.80) and the flattened 142-triangle level fails (0.65).
 INSIDE_AGREEMENT = 0.70
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
@@ -106,9 +106,11 @@ class Piece:
 
     def _depth_views(self, positions, triangles):
         corners = self._view_triangles(positions, triangles)
+        depth_scale = self._outline_frame[1] / self.diagonal
         for axis, plane in enumerate(OUTLINE_VIEWS):
             pixels = corners[:, :, plane] * (OUTLINE_SIDE - 1)
-            yield from polygon_depth(pixels, corners[:, :, axis], OUTLINE_SIDE)
+            depths = corners[:, :, axis] * depth_scale[axis]
+            yield from polygon_depth(pixels, depths, OUTLINE_SIDE)
 
     @cached_property
     def _source_depth(self):

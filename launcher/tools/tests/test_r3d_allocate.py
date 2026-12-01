@@ -210,6 +210,14 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLess(floor, removal_error, "the matching outlines hid the loss of the bump")
         self.assertEqual(owner.piece_count(piece, floor), len(faces))
 
+    def test_inside_matches_depth_shift_on_thin_piece(self):
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+        shift = np.array([0., 0., SMALL_SCALE])
+        triangles = np.array([[0, 1, 2]])
+        piece = owner.Piece("thin", np.concatenate((points, points + shift)),
+                            np.concatenate((triangles, triangles + len(points))), 1)
+        self.assertTrue(piece._inside_matches(points, triangles))
+
     def test_compact_cube_keeps_its_bounds_cap(self):
         cube = box((1, 1, 1))
         piece = owner.Piece("cube", cube.vertices, cube.faces, 1)
