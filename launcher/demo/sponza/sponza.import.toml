@@ -12,6 +12,7 @@ double_sided = ["fabric_a", "fabric_c", "fabric_d", "fabric_e", "fabric_f", "fab
 seed = 1
 
 [geometry]
+curves = true
 alpha_mask = { keep_alpha = 0.5 }
 # The leaves are drawn as cards when the card baker accepts them; thin is their fallback.
 thin = { material = "leaf", keep = 0.35 }
