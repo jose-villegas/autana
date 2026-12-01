@@ -26,7 +26,9 @@ import gfx_color  # noqa: E402  (path must be set up first)
 # vertices on the meshes measured: one step leaves the larger of them with
 # more vertices than triangles.
 SEAM_COLOUR_TOLERANCE = 1.5 * np.array(gfx_color.STEP)
-COLOUR_WEIGHT_SCALE = 1.0
+# At half the colour weight both measured dense scenes fit their budgets with an unchanged lit look; at the full
+# weight one does not, and at a quarter cloth folds smooth out.
+COLOUR_WEIGHT_SCALE = 0.5
 REST_OPTIONS = ERROR_ABSOLUTE | PRUNE
 
 
