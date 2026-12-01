@@ -1,6 +1,9 @@
 #include "render/r3d_pipeline.h"
+#include "render/curve/r3d_curve_draw.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/texture/r3d_span_textured_internal.h"
 
+#include "render/path/r3d_path.h"
 #include "render/r3d_span_internal.h"
 
 #include <assert.h>
@@ -26,6 +29,8 @@
 #include "render/lmor_format.h"
 #include "render/lod/r3d_lod.h"
 #include "render/r3d_triangle_tests.h"
+
+R3D_PATH(curve_boxes, "curve.boxes");
 
 RENDER_IRAM_ATTR __attribute__((noinline)) void
 r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_scale) {
@@ -72,8 +77,6 @@ r3d_lens_place(r3d_lens_t* lens, const mat4f_t* model, int position_scale) {
     }
     mat4f_post_mul_affine(&lens->m, &placed);
 }
-
-#define ALL_PLANES ((1u << PLANE_FRUSTUM_COUNT) - 1u)
 
 typedef struct {
     uint16_t node;
@@ -248,10 +251,56 @@ cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse, const uint32_t*
                 const uint16_t parent = mesh->cluster_lod[c].parent;
                 if (parent == R3D_LOD_NONE || !bits32_get(lod_coarse, parent)) {
                     *tested += 1;
-                    count = cull_cluster(mesh, c, ALL_PLANES, planes, depth, out, count, fit);
+                    count = cull_cluster(mesh, c, PLANE_FRUSTUM_ALL, planes, depth, out, count, fit);
                 }
             }
             from = c;
+        }
+    }
+    return count;
+}
+
+/* A widened ribbon can reach the first or last row from outside the depth-fit frustum. */
+static bool
+curve_rows_visible(box3f_t box, const planef_t* planes, planef_t depth, float padding, unsigned* crossing, bool* fits) {
+    for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
+        const float reach = box3f_plane_distance_max(box, planes[p]);
+        if (reach < 0.0F) {
+            if (reach + (padding * box3f_plane_distance_max(box, depth)) < 0.0F) {
+                return false;
+            }
+            *fits = false;
+        } else if (*fits && box3f_plane_distance_min(box, planes[p]) >= 0.0F) {
+            *crossing &= ~(1U << p);
+        }
+    }
+    return true;
+}
+
+int
+r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit,
+                        float row_padding, r3d_pipeline_curve_row_t* visible, size_t* segments,
+                        const uint32_t* curve_state, int first, int end) {
+    planef_t* planes = work->cull.planes;
+    r3d_lens_frustum(lens, planes);
+    const planef_t depth = lens_depth_plane(lens);
+    int count = 0;
+    for (int i = first; i < end; i++) {
+        if (set.curves[i].count < 2 || (curve_state != NULL && bits32_get(curve_state, i))) {
+            continue;
+        }
+        R3D_PATH_ADD(curve_boxes, 1);
+        const box3f_t box = box3f_from_box3s(r3d_curve_box(&set.curves[i]), 1.0F);
+        unsigned mask = PLANE_FRUSTUM_ALL;
+        bool fits = fit != NULL && fit->depth_near > fit->near_z;
+        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_TOP, &mask)
+            && curve_rows_visible(box, planes, depth, row_padding, &mask, &fits)) {
+            const uint16_t kept = (uint16_t)(r3d_curve_kept_knots(set, i, curve_state) - 1);
+            visible[count++] = (r3d_pipeline_curve_row_t){(uint16_t)i, kept};
+            *segments += kept;
+            if (fits) {
+                fit_inside(box, planes, mask, depth, fit);
+            }
         }
     }
     return count;
@@ -284,7 +333,7 @@ cull_walk(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lo
                      && (r3d_lod_any(lod_coarse, mesh->lod_group_count)
                          || (blending != NULL && r3d_lod_any(blending, mesh->lod_group_count)));
     const bool every = r3d_lod_finest_untested(mesh, cut);
-    stack[top++] = (walk_entry_t){(uint16_t)start, ALL_PLANES};
+    stack[top++] = (walk_entry_t){(uint16_t)start, PLANE_FRUSTUM_ALL};
     int count = 0;
     while (top > 0) {
         const walk_entry_t entry = stack[--top];
@@ -635,6 +684,14 @@ r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, i
 #define DRAW_SPLIT_BUCKETS 64
 
 static void
+draw_split_add(int* weight, int height, int first, int last, int cost) {
+    const int bucket_first = first * DRAW_SPLIT_BUCKETS / height;
+    const int bucket_last = last * DRAW_SPLIT_BUCKETS / height;
+    weight[bucket_first] += cost;
+    weight[bucket_last + 1] -= cost;
+}
+
+static void
 draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
     const r3d_lit_mesh_t* mesh = part->mesh;
     const uint16_t* clusters = part->clusters;
@@ -643,10 +700,7 @@ draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
         const int first = mathi_clamp(r->unbounded ? 0 : r->y0 / R3D_SUBPIXEL, 0, height - 1);
         const int last = mathi_clamp(r->unbounded ? height - 1 : r->y1 / R3D_SUBPIXEL, 0, height - 1);
         const int cost = mesh->clusters[clusters[i]].triangle_count;
-        const int bucket_first = first * DRAW_SPLIT_BUCKETS / height;
-        const int bucket_last = last * DRAW_SPLIT_BUCKETS / height;
-        weight[bucket_first] += cost;
-        weight[bucket_last + 1] -= cost;
+        draw_split_add(weight, height, first, last, cost);
     }
 }
 
@@ -677,11 +731,18 @@ draw_split_row(const int* weight, int height, int top_permille) {
 }
 
 int
-r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, int height, int top_permille) {
+r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+                        int height, int top_permille) {
     assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
     int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
     for (int p = 0; p < part_count; p++) {
         draw_split_histogram(weight, &parts[p], height);
+    }
+    if (curves != NULL) {
+        for (int i = 0; i < curves->count; i++) {
+            const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
+            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, 1);
+        }
     }
     return draw_split_row(weight, height, top_permille);
 }
@@ -884,11 +945,9 @@ cluster_of_triangle(const r3d_lit_mesh_t* mesh, int t) {
     return &mesh->clusters[lo];
 }
 
-/* Vertex `v`'s colour on the side `back` names (side_colour()), blended
- * `weight` of R3D_LOD_MORPH_ONE toward the same side's colours where it lands
- * on the coarse level, when it has landing points: from whichever colours the
- * mesh draws with, a copy's set included. Its own frame, so its maths is off
- * the stack before a blended fill. */
+/* Vertex `v`'s colour on the selected side, blended toward its coarse
+ * landing by `weight` / R3D_LOD_MORPH_ONE. Its own frame keeps the blend's
+ * scratch space off the stack before fill. */
 static __attribute__((noinline)) void
 morphed_colour(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* back, int v, int weight, uint8_t out[3]) {
     const uint8_t* from = side_colour(mesh, back, v);
@@ -970,11 +1029,10 @@ side_corners(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t
     }
 }
 
-/* Triangle `t` of cluster `c` rebuilt (side_corners()), cut to the guard
- * planes and projected into work->clip.projected: its corner count, 0 when
- * nothing is left or it faces away. The cut learns which way it faces only
- * once projected, so one seen from behind that shows back colours is rebuilt
- * again from them, or, flat, `face` becomes its back face colour. */
+/* Rebuild a triangle that needs clipping, then return its projected
+ * corner count, or 0 when clipped away or culled. Projection determines
+ * its facing. A back with separate colours is rebuilt with its own vertex
+ * colours or selects its own flat colour. */
 static inline __attribute__((always_inline)) int
 rebuilt_polygon(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t* face, const r3d_lit_cluster_t* c,
                 r3d_pipeline_work_t* work, int cluster, int weight, int chart) {
@@ -1414,7 +1472,8 @@ draw_reading_skipping(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
 static __attribute__((noinline, cold)) void
 draw_reading_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                       const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
-                      draw_mode_t skipping, r3d_pipeline_work_t* work) {
+                      r3d_pipeline_work_t* work) {
+    const draw_mode_t skipping = target->skip_hidden ? DRAW_SKIPPING : 0U;
     draw_reading_of(mesh, lens, clusters, count, cs, rows, target, DRAW_TEXTURED | skipping, work, BLEND_NONE);
 }
 
@@ -1426,16 +1485,19 @@ r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint
                   const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                   r3d_pipeline_work_t* work) {
     build_guard_planes(lens, work);
-    if (mesh->texturing != NULL && target->writer_count == 0) {
-        draw_reading_textured(mesh, lens, clusters, count, cs, rows, target, target->skip_hidden ? DRAW_SKIPPING : 0U,
-                              work);
-    } else if (target->writer_count != 0) {
+    if (target->writer_count != 0) {
         draw_writing(mesh, lens, clusters, count, cs, rows, target, work);
-    } else if (target->skip_hidden) {
-        draw_reading_skipping(mesh, lens, clusters, count, cs, rows, target, work);
-    } else {
-        draw_reading(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
     }
+    if (mesh->texturing != NULL) {
+        draw_reading_textured(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
+    }
+    if (target->skip_hidden) {
+        draw_reading_skipping(mesh, lens, clusters, count, cs, rows, target, work);
+        return;
+    }
+    draw_reading(mesh, lens, clusters, count, cs, rows, target, work);
 }
 
 static __attribute__((noinline, cold)) void

@@ -3,6 +3,7 @@
 # NAME.render.toml lists only the values it changes.
 cull = true
 depth_fit = true
+curves = false
 batched = true
 partial_redraw = true
 

@@ -565,7 +565,7 @@ run_raster_scale_perf_suite(void) {
     if (!handle_is_none(scene)) {
         const entity_t bake = entity_find(scene, name_hash(baked_sponza.bake));
         const char* id = handle_is_none(bake) ? NULL : renderer_mesh_id(bake);
-        if (id == NULL || r3d_lit_mesh_open(pack, id, &mesh) != ASSET_OK) {
+        if (id == NULL || r3d_lit_mesh_open(pack, id, &mesh, NULL) != ASSET_OK) {
             ESP_LOGE(TAG, "the scene's bake did not open");
             scene_release(scene);
             scene = loaded.base.scene = ENTITY_NONE;

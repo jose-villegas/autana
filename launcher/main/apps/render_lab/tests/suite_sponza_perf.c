@@ -231,7 +231,7 @@ open_the_meshes(void) {
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(bake), baked_sponza.bake);
     const char* id = renderer_mesh_id(bake);
     TEST_ASSERT_NOT_NULL_MESSAGE(id, baked_sponza.bake);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, &bake_mesh), id);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, &bake_mesh, NULL), id);
 }
 
 /* The bake's draw split into its stages, one core, as the mean over the

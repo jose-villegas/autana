@@ -36,6 +36,9 @@ struct raster_attachment {
     raster_hidden_report_t hidden_skipped;
 #endif
     void* state; /* the attachment's own */
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    bool curve_lod_tint; /* colour curve ribbons by their kept share */
+#endif
 };
 
 /* A clear hook zeroing every byte of the attachment's pixels. */

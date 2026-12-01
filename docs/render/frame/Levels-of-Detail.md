@@ -88,6 +88,17 @@ python launcher/tools/r3d/lod/coverage_table.py --script HOST_RENDER.sh \
 **Gate:** at the levels a pose picks, no more hidden surface shows and the
 sky-through-walls test finds no more holed frames than at the finest level.
 
+## Curves
+
+The same pick schedule and hysteresis apply to [thin curves](../Thin-Curves.md#levels-of-detail).
+At the nearest point of a curve's bounding sphere, project the box's diagonal
+and each knot's load-time error. Below the threshold the curve drops or the
+knot is skipped, respectively.
+
+The flags live with each instance after its group state. Clear flags keep all
+curves and knots. The finest draw uses the full curves. A budget-steered
+tolerance applies to curves while the budget counts triangles alone.
+
 ## The budget
 
 One tolerance per frame is also the cut that meets a triangle budget at the

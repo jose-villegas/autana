@@ -38,6 +38,7 @@ that field's table in the asset.
 |---|---|---|---|---|
 | `cull` | `true` | `any` | basic | skips clusters and world boxes outside the picture |
 | `depth_fit` | `true` | `any` | advanced | depth steps go where the kept scene is, not to near_z; needs cull |
+| `curves` | `false` | `any` | basic | draws thin curves and fits their depth |
 | `batched` | `true` | `any` | advanced | one transform and one draw fork/join a batch, not an instance |
 | `partial_redraw` | `true` | `any` | basic | a still camera redraws only the rows that moved; the picture is the same |
 | `lod.tolerance_px` | `2.0` | `any` | basic | the projected error a group may have and still draw coarse; more saves, pops more |
@@ -105,7 +106,8 @@ The artefact moves from frame to frame:
 ![Consecutive frames of one window, near_z on top and the fit below](../images/render/depth-fit-bistro.gif)
 
 The fit adds no pass of its own: the cull's walk tracks the nearest bound it
-keeps. So `depth_fit` has an effect only with `cull` on.
+keeps, and a mesh's curve boxes join it. So `depth_fit` has an effect only
+with `cull` on.
 
 ## batched
 

@@ -126,6 +126,7 @@ render_path_hits_write(const char* path, const char* tool) {
     if (rows == NULL) {
         return false;
     }
+#if R3D_PATHS
     for (const r3d_path_t* p = r3d_path_first(); p != NULL;) {
         const char* name = p->name;
         uint64_t hits = 0;
@@ -134,6 +135,7 @@ render_path_hits_write(const char* path, const char* tool) {
         }
         fprintf(rows, "%s,%llu\n", name, (unsigned long long)hits);
     }
+#endif
     if (fclose(rows) != 0) {
         fprintf(stderr, "%s: cannot write %s\n", tool, path);
         return false;

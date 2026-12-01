@@ -785,8 +785,8 @@ test_view_table_and_context_ownership(void) {
     heap_arena_snapshot(&before_blocks, &before_bytes);
     const size_t app_before = app_heap_blocks();
 #endif
-    static const char* const names[] = {"depth",  "tiles",    "meshlets", "cull",     "boxes",
-                                        "probes", "overdraw", "copies",   "triangles"};
+    static const char* const names[] = {"depth",  "tiles",    "meshlets", "cull",      "boxes",
+                                        "probes", "overdraw", "copies",   "triangles", "curve-lod"};
     TEST_ASSERT_EQUAL_INT(sizeof names / sizeof names[0], RENDER_DEBUG_VIEW_COUNT);
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_SHADED, render_context_debug_view_named("shaded"));
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_UNKNOWN, render_context_debug_view_named("unknown"));
@@ -861,7 +861,8 @@ test_printed_views_match_the_declared_names(void) {
     char names[128] = {0};
     const size_t bytes = fread(names, 1, sizeof names - 1, out);
     fclose(out);
-    TEST_ASSERT_EQUAL_STRING("shaded, depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles", names);
+    TEST_ASSERT_EQUAL_STRING(
+        "shaded, depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles, curve-lod", names);
     int count = 1;
     for (size_t i = 0; i < bytes; i++) {
         count += names[i] == ',';
@@ -1031,7 +1032,7 @@ test_split_state_forgets_every_share(void) {
 static int
 first_instance_split(const r3d_lit_mesh_t* mesh, const raster_buffers_t* buffers, int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, buffers->culled + 1, buffers->culled[0], buffers->rows};
-    return r3d_pipeline_draw_split(&part, 1, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
 }
 
 typedef struct {
