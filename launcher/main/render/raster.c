@@ -403,9 +403,7 @@ draw_slice(void* ctx) {
         }
     }
     FRAME_LAP_END();
-    if (s->last && ((const draw_work_t*)b->draw)->curves.count > 0) {
-        curve_slice(s);
-    }
+    curve_slice(s);
 }
 
 /* An upscale job's rows: its own type, so the draw's slice_t stays small. */
@@ -543,6 +541,9 @@ static __attribute__((noinline)) void
 curve_slice(const slice_t* s) {
     const draw_work_t* work = s->buffers->draw;
     const r3d_curve_draw_list_t* list = &work->curves;
+    if (!s->last || list->count == 0) {
+        return;
+    }
     r3d_span_target_t* target = s->target;
     R3D_PATH_CURVES(true);
     target->skip_hidden = false;
