@@ -157,15 +157,15 @@ class DerivedDetailTests(unittest.TestCase):
         self.assertEqual(len(allocation.shapes[0]['copies']), 2)
 
     def test_authoring_split_counts_emitted_prototypes(self):
-        renderer = NS(variant=NS(triangles=10, ceiling=20), fit=NS(budget=10))
-        report = {'passes': [dict(stand_in='original', output_triangles=2, stored_triangles=4)]}
+        renderer = NS(variant=NS(triangles=10, ceiling=20, split_reserve=3), fit=NS(budget=10))
+        report = {'passes': [dict(stand_in='original', output_triangles=2, stored_triangles=12)]}
         split = objects_report.budget_split(renderer, report, [])
-        self.assertEqual((split['copies'], split['rest']), (4, 16))
+        self.assertEqual((split['floor'], split['copies'], split['rest']), (7, 12, 5))
         job = NS(renderer=renderer, object=NS(name='room'))
         with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, 'bake_geometry', return_value=NS(mesh_report=report)):
             out = pathlib.Path(directory)
             objects_report.write_authoring(None, job, out)
-            self.assertIn('| 20 | 10 | 4 | 16 | 0 |', (out / 'authoring.md').read_text())
+            self.assertIn('| 17 | 7 | 12 | 5 | 2 |', (out / 'authoring.md').read_text())
             self.assertEqual(json.loads((out / 'detail.json').read_text()), [])
 
 
@@ -302,7 +302,7 @@ class MeasuredBalanceTests(unittest.TestCase):
     def test_exhausted_rungs_allow_rest_below_floor_and_report_the_shortfall(self):
         allocation, info, _ = self.carve(2, [4, 3])
         self.assertEqual(info['pick'], 1)
-        renderer = NS(variant=NS(triangles=1, ceiling=3), fit=NS(budget=1))
+        renderer = NS(variant=NS(triangles=1, ceiling=3, split_reserve=0), fit=NS(budget=1))
         rows = [dict(shape='ball_0', rung=1, near_triangles=4, carved_triangles=3, coarsest=True)]
         split = objects_report.budget_split(renderer, allocation.report, rows)
         self.assertEqual((split['rest'], split['shortfall'], split['coarsest']), (0, 1, ['ball_0']))

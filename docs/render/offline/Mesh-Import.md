@@ -360,16 +360,16 @@ A pinned rule uses its entry in `variants`, or round(`triangles` ×
 
 The ceiling counts stored triangles across the rest, cards and copy prototypes.
 Mirroring or a different per-face sidedness mask emits another prototype.
-`objects/budget.py` defines the split. The ceiling is hard and the rest floor is soft.
+`objects/budget.py` defines the import split. The ceiling is hard and the rest floor is soft.
 
-| Renderer | The ceiling caps | Copies' room | Rest floor | Rest target |
-|---|---|---|---|---|
-| no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
-| with `fit` | the fitted bundle at `ceiling`, the start at `ceiling - split_reserve` | `ceiling` − `triangles` | `triangles - split_reserve` for the start, `triangles` for the fit | at most the corresponding rest floor, within the ceiling |
+| Renderer | Import ceiling | Copies' room before cards | Rest floor |
+|---|---|---|---|
+| no `fit` | `ceiling` | import ceiling − rest floor | `triangles - split_reserve` |
+| with `fit` | `ceiling - split_reserve` | `ceiling - triangles` | `triangles - split_reserve` |
 
-The importer pays for cards first. The fitted start targets a soft rest floor
-of `triangles - split_reserve` and reduces it only when cards and copies leave
-less room under the start ceiling.
+The importer pays for cards first and lowers the rest target below its floor
+when cards and copies leave less room under the import ceiling. The fit caps
+the split rest at `triangles` and the fitted bundle at `ceiling`.
 
 Overlapping rules are rejected.
 
