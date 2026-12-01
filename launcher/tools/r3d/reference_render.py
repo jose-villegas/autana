@@ -253,7 +253,7 @@ def device_picture(linear, covered, tonemap_white, background):
     return expand_565(np.round(lit).astype(np.uint8))
 
 
-def source_for(scene, name=None, lit=True, hide_cards=False, hidden_materials=None):
+def source_for(scene, name=None, lit=True, hide_cards=False, hidden_cards=None):
     """The full-detail source of the scene object `name` (the first mesh renderer
     when None), alpha-tested per hit with that renderer's bake lighting; returns it with
     the object's job. `lit=False` skips lighting queries and the bounced-light tracer,
@@ -262,17 +262,17 @@ def source_for(scene, name=None, lit=True, hide_cards=False, hidden_materials=No
     named = [item for item in scene.renderers if name in (None, item.object.name)]
     if not named:
         raise ValueError(f"the scene places no mesh renderer named {name!r}")
-    return lit_source(named[0], scene, lit, hide_cards=hide_cards, hidden_materials=hidden_materials), named[0]
+    return lit_source(named[0], scene, lit, hide_cards=hide_cards, hidden_cards=hidden_cards), named[0]
 
 
-def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, variant=None):
+def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, variant=None):
     """Full-detail alpha-tested source with bake lighting, its rays and bounced light traced on `variant`
     (`ray_query.VARIANT` when None). `hide_cards` passes replaced triangles on camera rays; they still shadow and
     bounce light onto the surfaces behind them."""
     settings = job.settings
-    selecting_cards = hide_cards and hidden_materials is None and settings.cards is not None
+    selecting_cards = hide_cards and hidden_cards is None and settings.cards is not None
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
-    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_materials)
+    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     source.corner_normals = corner_normals(source.p, source.tri_v)
@@ -284,14 +284,12 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, va
     return source
 
 
-def camera_hidden(source, settings, scene=None, hidden_materials=None):
+def camera_hidden(source, settings, scene=None, hidden_cards=None):
     """Source triangles hidden on camera rays, from the fit's card matches or card selection."""
-    if hidden_materials is None:
+    if hidden_cards is None:
         accepted, _ = card_emit.carded(source, settings, scene)
-    else:
-        matches = ((match, None) if isinstance(match, str) else match for match in hidden_materials)
-        accepted = [(source.names.index(name), None, dict(objects_kept=objects)) for name, objects in matches]
-    return card_decide.replaced_triangles(source, accepted)
+        hidden_cards = (shape['rule']['match'] for _, shape, _ in accepted)
+    return card_decide.replaced_triangles(source, hidden_cards)
 
 
 @functools.cache

@@ -34,5 +34,5 @@ CARD_SPILL_MAX = 0.22
 CARD_MASK_TEXELS = 32
 # Stored MASK1 levels, including level zero.
 CARD_MIP_LEVELS = 3
-# Copy match metadata for the represented source object ids of a partial material.
+# Copy match metadata for the represented source object names of a partial material.
 CARD_MATCH_OBJECTS = "objects"

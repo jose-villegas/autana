@@ -11,6 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from r3d.cards import decide  # noqa: E402
 from r3d.import_settings import load_scene  # noqa: E402
 from r3d.light import drop_masked  # noqa: E402
 from r3d.mesh_import import bake_geometry, load_source  # noqa: E402
@@ -30,15 +31,14 @@ def rows_for(job, scene):
         *_, kept = drop_masked(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m,
                                src.textures, job.settings.alpha_keep)
     geometry = bake_geometry(job, scene)
+    matches = {shape['name']: shape['rule']['match'] for shape in geometry.shapes or ()}
     rows = []
     for name, report in geometry.mesh_report.get('cards', {}).items():
-        objects = report['objects_kept']
-        replaced = kept & (src.tri_m == src.names.index(name))
-        if report['accepted']:
-            replaced &= np.isin(src.tri_o, objects)
+        match = matches[name] if report['accepted'] else dict(material=name)
+        replaced = kept & decide.replaced_triangles(src, [match])
         rows.append(dict(material=name, see_through='always' if report['forced'] else report['see_through'],
                          covered=report['covered'], covered_area=report['covered_area'], epsilon=report['epsilon'],
-                         accepted=report['accepted'], spill=report['spill'], objects_kept=len(objects),
+                         accepted=report['accepted'], spill=report['spill'], objects_kept=len(report['objects_kept']),
                          replaced=int(np.count_nonzero(replaced)),
                          cards=report['triangles'] if report['accepted'] else 0,
                          pages=report['pages'] if report['accepted'] else 0,

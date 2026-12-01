@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN, CARD_SPILL_MAX
+from r3d.cards import CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_SEE_THROUGH_MIN, CARD_SPILL_MAX
 from r3d.import_settings import SettingsError, match_meshes
 from r3d.cards.choose import material_samples
 from r3d.obj import alpha_tested
@@ -57,19 +57,21 @@ def covered_objects(object_coverage):
     return [obj for obj, covered in object_coverage.items() if coverage_passes(covered)]
 
 
-def replaced_triangles(src, accepted):
-    """Source triangles drawn by the accepted shapes, restricted to the objects they represent."""
+def replaced_triangles(src, matches):
+    """Source triangles for the card matches, resolving material and object names on this source."""
     replaced = np.zeros(len(src.tri_m), bool)
-    for material, _, report in accepted:
-        rows = src.tri_m == material
-        objects = report['objects_kept']
-        replaced |= rows if objects is None else rows & np.isin(src.tri_o, objects)
+    for match in matches:
+        rows = src.tri_m == src.names.index(match['material'])
+        if CARD_MATCH_OBJECTS in match:
+            objects = [src.object_names.index(name) for name in match[CARD_MATCH_OBJECTS]]
+            rows &= np.isin(src.tri_o, objects)
+        replaced |= rows
     return replaced
 
 
 def carded(src, settings, make):
     """Accepted (material, shape, report) rows and every candidate's report by name.
-    The report lists the source object ids replaced by the shape."""
+    The shape's match names the source material and, for partial cards, its represented objects."""
     accepted, reports = [], {}
     for material, share in candidates(src, settings):
         shape, report = make(material)

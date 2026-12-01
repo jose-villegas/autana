@@ -228,9 +228,9 @@ material becomes a double-sided shape with vertex colours,
 
 | Decision | Rule |
 |---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, so leaves cut tight around each triangle count. This asks whether the material is a cut-out; `alpha_mask` still drops single triangles by their mean alpha. Materials carved by an `objects.meshes` rule are not candidates; a `thin` rule does not exclude its material, and one the card baker rejects or `never` names is left to [thin](#thin). |
+| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, including cuts tight around individual triangles. `alpha_mask` separately drops triangles by mean alpha. Materials carved by an `objects.meshes` rule are excluded. [Thin](#thin) rules apply to the objects of their material that stay in the rest geometry. |
 | Accepted | Cards cover at least `CARD_COVERED_MIN` of the probe-weighted opaque source area and spill at most `CARD_SPILL_MAX` of the probe-weighted opaque mask area. |
-| Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
+| Ordinary geometry | Non-candidates, rejected candidates and objects below the coverage gate remain geometry. |
 | Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. Objects still need coverage and the final masks must pass the spill gate. Forcing a carved material, unknown names, or overlapping overrides is an error. |
 
 1. Selection may take non-positive scores to reach `CARD_COVERED_MIN`.
@@ -242,8 +242,8 @@ material becomes a double-sided shape with vertex colours,
    the alpha-tested source. If either gate fails, double the slab half-depth
    and search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
 4. Report the first passing half-depth in the `epsilon` column. If none
-   passes, report the half-depth with the most coverage, keeping the earlier
-   fit on a tie.
+   passes, prefer more covered objects, then higher coverage, then the
+   earlier fit.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -302,8 +302,8 @@ It is for material whose geometry occupies more of the budget than it shows; `pr
 With `simplify` on, thin also runs without a rule on foliage: any object holding at least
 `AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its share is the budget over the triangles seen.
 Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
-of the mesh pays the budget. A material the card baker accepts never reaches thin, so a `thin` rule on it takes effect
-only when the baker rejects it or `cards.never` names it; carved meshes keep their own per-shape thinning.
+of the mesh pays the budget. Thin applies to the parts of its material that remain geometry after card selection.
+Carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
 

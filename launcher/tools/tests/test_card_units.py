@@ -1,6 +1,7 @@
 """Unit contracts for card sampling, selection, page packing and camera filtering."""
 
 from dataclasses import replace
+import json
 import pathlib
 import sys
 import tempfile
@@ -17,7 +18,7 @@ from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_MAX
                        CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, choose, decide, emit)
 from r3d.cards.choose import CANDIDATE_SEED_LIMIT, card_from, probe_weights, split_cards, VISIBILITY_MARGIN
 from r3d.cards.pages import pack_pages, PAGE_SIDE
-from r3d.fit.copies import hidden_materials
+from r3d.fit.copies import hidden_cards
 from r3d.import_settings import load_geometry, SettingsError
 from r3d.light import AlphaTest, triangle_alpha
 from r3d.lit_mesh import bake_lit_mesh, build_lit_mesh, bundle_entries
@@ -93,15 +94,15 @@ class SharedOwnerTests(unittest.TestCase):
         self.assertEqual(weigh.call_args.kwargs['near_floor'], PROBE_WEIGHT_FLOOR * views.record['spacing'])
         self.assertIs(choose.call_args.kwargs['weights'], weigh.return_value)
 
-    def test_rejected_fit_keeps_the_first_highest_coverage(self):
+    def test_rejected_fit_prefers_objects_then_coverage(self):
         views = ProbeViews([], [], {'spacing': 1.})
         settings = NS(epsilon=CARD_EPSILON, area_cost=0.)
         first, best, last = {}, {}, {}
         held_out = {'iou': 1.}
         for fits, best_step in (
                 ([(first, .25), (best, .5), (last, .5), (last, .125)], 1),
-                ([(None, 0.), (first, 0.), (best, 0.), (last, 0.)], 0)):
-            reports = [(shape, dict(covered=covered, spill=0., object_coverage={0: 1.},
+                ([(None, .5), (first, .25), (best, .25), (last, .25)], 1)):
+            reports = [(shape, dict(covered=covered, spill=0., object_coverage={0: float(shape is not None)},
                                     epsilon=settings.epsilon * 2 ** step))
                        for step, (shape, covered) in enumerate(fits)]
             with self.subTest(best_step=best_step), patch.object(emit, 'RayQuery'), \
@@ -117,7 +118,7 @@ class SharedOwnerTests(unittest.TestCase):
                     self.assertNotIn('held_out', report)
                 else:
                     score.assert_called_once()
-                    self.assertIs(score.call_args.args[2], shape)
+                    self.assertIs(score.call_args.args[1], shape)
                     self.assertIs(report['held_out'], held_out)
 
 
@@ -131,7 +132,7 @@ class SharedOwnerTests(unittest.TestCase):
                 patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'path_light_for'), \
                 patch.object(reference_render, 'read_poses', return_value=(1, 1, 1., .01, [[0.] * 6])), \
                 patch.object(reference_render, 'render_poses', return_value=0) as render, \
-                patch.object(emit, 'carded', return_value=([(0, {}, dict(objects_kept=[0]))], {})) as accepted:
+                patch.object(emit, 'carded', return_value=([(0, dict(rule=dict(match=dict(material='leaf'))), {})], {})) as accepted:
             reference_render.render_sets(inputs, [('one', pathlib.Path(folder)/'one'),
                                                    ('two', pathlib.Path(folder)/'two')])
         accepted.assert_called_once()
@@ -391,6 +392,12 @@ class CardFormatTests(unittest.TestCase):
         self.uvs = luvs.pack_luvs(luvs.card_luvs(self.mesh, np.zeros((3, 2)), [0]))
         self.texture = ltex.mask_texture(np.ones((4, 4), bool), 1)
 
+    def test_partial_card_match_rejects_unknown_object(self):
+        source = NS(names=['leaf'], object_names=['leaf_object'], tri_m=np.array([0]), tri_o=np.array([0]))
+        match = dict(material='leaf', objects=['missing_leaf'])
+        with self.assertRaisesRegex(ValueError, 'missing_leaf'):
+            decide.replaced_triangles(source, [match])
+
     def test_bundle_requires_mesh_and_texture_siblings(self):
         entries = [(self.luvs.name_for_mesh('card'), self.luvs.TYPE, self.uvs)]
         with self.assertRaisesRegex(PackError, 'LUVS sibling has no LMSH'):
@@ -450,7 +457,7 @@ class CardFormatTests(unittest.TestCase):
             bake_lit_mesh(p, np.ones((3, 3)), np.array([[0, 1, 2]]), np.ones(1),
                           vertex_uvs=np.zeros((3, 2)), vertex_pages=np.array([0, 1, 0]))
 
-    def test_fit_reads_hidden_materials_without_card_bake(self):
+    def test_fit_reads_hidden_cards_without_card_bake(self):
         entries = [('card', mesh_asset.TYPE, b''),
                    (self.luvs.name_for_mesh('card'), self.luvs.TYPE, self.uvs),
                    (self.luvs.texture_name('card', 0), self.ltex.TYPE, self.ltex.pack_ltex(self.texture))]
@@ -467,14 +474,14 @@ class CardFormatTests(unittest.TestCase):
             bundle = pathlib.Path(folder) / 'start.bundle'
             bundle.write_bytes(mesh_bundle.encode(entries, [row]))
             with patch.object(emit, 'carded', side_effect=AssertionError('unexpected bake')):
-                materials = hidden_materials(*mesh_bundle.decode(bundle.read_bytes()))
-                self.assertEqual(materials, {'leaf'})
+                matches = hidden_cards(*mesh_bundle.decode(bundle.read_bytes()))
+                self.assertEqual(matches, (row['match'],))
                 from r3d.appearance_simplify import start_mesh
                 with patch.object(pathlib.Path, 'read_bytes', autospec=True,
                                   side_effect=pathlib.Path.read_bytes) as read:
                     fitted = start_mesh(bundle)
                 read.assert_called_once_with(bundle)
-                self.assertEqual(fitted.hidden_materials, frozenset({'leaf'}))
+                self.assertEqual(fitted.hidden_cards, matches)
                 from r3d.fit import stage
                 recipe = NS(steps=1, budget=1, batch=1, laplacian=0., normal_weight=0.,
                             surface_weight=1., surface_margin=0.)
@@ -482,25 +489,24 @@ class CardFormatTests(unittest.TestCase):
                          settings=NS(fit=NS(probes=None, budget=None)),
                          renderer=NS(variant=NS(name='rest', triangles=1, split_reserve=0), fit=recipe))
                 def fit_main(command):
-                    at = command.index('--hidden-materials')
-                    self.assertEqual(command[at + 1], 'leaf')
+                    at = command.index('--hidden-cards')
+                    self.assertEqual(json.loads(command[at + 1]), list(matches))
                     rest = pathlib.Path(command[command.index('--start') + 1])
                     rest_entries, rest_rows = mesh_bundle.decode(rest.read_bytes())
-                    self.assertEqual(hidden_materials(rest_entries, rest_rows), set())
+                    self.assertEqual(hidden_cards(rest_entries, rest_rows), ())
                     raise InterruptedError('checked stage inputs')
                 with patch('r3d.appearance_simplify.main', side_effect=fit_main), \
                         self.assertRaisesRegex(InterruptedError, 'checked stage inputs'):
                     stage.fit('scene', NS(camera=NS(component=NS(path=True))), job,
                               pathlib.Path(folder), start=bundle)
                 source = NS(names=['leaf', 'wall'], tri_m=np.array([0, 1]))
-                np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_materials=materials), [True, False])
+                np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_cards=matches), [True, False])
 
-                from r3d.cards import CARD_MATCH_OBJECTS
-
-                row['match'][CARD_MATCH_OBJECTS] = [1]
+                row['match']['objects'] = ['second_leaf']
                 bundle.write_bytes(mesh_bundle.encode(entries, [row]))
-                self.assertEqual(start_mesh(bundle).hidden_materials, frozenset({('leaf', (1,))}))
+                self.assertEqual(start_mesh(bundle).hidden_cards, (row['match'],))
                 source.tri_m = np.array([0, 0, 1])
                 source.tri_o = np.array([0, 1, 1])
-                partial = hidden_materials(*mesh_bundle.decode(bundle.read_bytes()))
-                np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_materials=partial), [False, True, False])
+                source.object_names = ['first_leaf', 'second_leaf']
+                partial = hidden_cards(*mesh_bundle.decode(bundle.read_bytes()))
+                np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_cards=partial), [False, True, False])

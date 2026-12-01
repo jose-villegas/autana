@@ -161,7 +161,7 @@ class CardTests(unittest.TestCase):
 
     @needs_llvm
     def test_disjoint_leaf_stays_in_rest(self):
-        from r3d.cards import emit
+        from r3d.cards import decide, emit
         from r3d.import_settings import albedo_jobs
 
         settings, src = self.import_fixture()
@@ -173,18 +173,30 @@ class CardTests(unittest.TestCase):
         src.tri_t = np.concatenate([src.tri_t, uv])
         src.tri_m = np.concatenate([src.tri_m, src.tri_m[leaf]])
         src.tri_o = np.concatenate([src.tri_o, np.full(len(t), far)])
+        original_materials, original_objects = src.tri_m, src.tri_o
         src.p = np.concatenate([src.p, src.p + [8 * SIDE, 0, 0]])
         src.uv = np.concatenate([src.uv, src.uv])
         views = SimpleNamespace(training=[[0, 0, SIDE, 0, 0, -1]], held_out=[], face_lens=FACE_LENS,
                                 record={'spacing': SIDE / 2})
         with patch.object(mesh_import, 'load_source', return_value=src), \
                 patch.object(emit, 'material_views', return_value=(views, None)):
-            geometry = mesh_import.bake_geometry(albedo_jobs(settings)[0], None, carve=True)
+            job = albedo_jobs(settings)[0]
+            geometry = mesh_import.bake_geometry(job, None, carve=True)
         self.assertIn(far, geometry.src.tri_o, 'the off-plane leaf must retain rest geometry')
         self.assertIn(src.names.index('leaf'), geometry.tri_mat)
         self.assertEqual(len(geometry.shapes), 1)
         self.assertEqual(geometry.shapes[0]['name'], 'leaf')
         self.assertFalse(np.any(geometry.src.tri_o == src.object_names.index('leaf_object')))
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            mesh_import.write_baked(job, None, root, job.asset_name, geometry)
+            _, copies = mesh_bundle.decode(mesh_bundle.start_file(job, root).read_bytes())
+        self.assertEqual(copies[0]['match'], dict(material='leaf', objects=['leaf_object']))
+        reordered = SimpleNamespace(names=src.names, tri_m=original_materials,
+                                    object_names=src.object_names[::-1], tri_o=far - original_objects)
+        expected = ((original_materials == src.names.index('leaf')) &
+                    (original_objects == src.object_names.index('leaf_object')))
+        np.testing.assert_array_equal(decide.replaced_triangles(reordered, [copies[0]['match']]), expected)
 
     @needs_llvm
     def test_sparse_canopy_rejects_spilling_depth(self):
@@ -258,6 +270,7 @@ class CardTests(unittest.TestCase):
             with self.subTest(double_sided=double_sided):
                 settings.double_sided = ('leaf',) if double_sided else ()
                 shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
+                             rule=dict(match=dict(material='leaf')),
                              owner='leaf_object', labels=np.full(len(QUAD_TRIANGLES), material))
                 accepted = [(material, shape, dict(triangles=len(QUAD_TRIANGLES), objects_kept=[0]))]
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
@@ -360,6 +373,7 @@ class CardTests(unittest.TestCase):
         points = src.p[:4]
         cards = len(QUAD_TRIANGLES)
         shape = dict(positions=points, albedo=np.ones_like(points), tris=QUAD_TRIANGLES,
+                     rule=dict(match=dict(material='leaf')),
                      owner='leaf_object', labels=np.full(cards, leaf))
         accepted = [(leaf, shape, dict(triangles=cards, objects_kept=[0]))]
         settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,

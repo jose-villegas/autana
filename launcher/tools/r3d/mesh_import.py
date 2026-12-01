@@ -292,10 +292,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), spill={report['spill']:.3f}, "
                 f"objects kept={len(report['objects_kept'])}, accepted={report['accepted']}")
-        selected_cards = card_decide.replaced_triangles(src, accepted_cards)
+        selected_cards = card_decide.replaced_triangles(src, (shape['rule']['match'] for _, shape, _ in accepted_cards))
         if selected_cards.any():
-            assert set(src.tri_o[selected_cards]) == {obj for _, _, report in accepted_cards
-                                                      for obj in report['objects_kept']}
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             src.tri_o = src.tri_o[~selected_cards]

@@ -43,7 +43,7 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
     material_query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, keep_alpha))
     # Reuse the candidate draw across doubling steps so they compare the same planes.
     state = rng.bit_generator.state
-    best = None
+    best_rank = ()
     for rung in range(CARD_SLAB_DOUBLINGS + 1):
         scale = 2 ** rung
         epsilon = settings.epsilon * scale
@@ -67,17 +67,17 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
         report['objects_kept'] = objects
         if not objects:
             shape = None
-        if best is None or report['covered'] > best[1]['covered']:
-            best = shape, report
         if shape is not None and decide.slab_passes(report):
             best = shape, report
             break
+        rank = (len(objects) if shape is not None else 0, report['covered'])
+        if rank > best_rank:
+            best, best_rank = (shape, report), rank
     shape, report = best
     if shape is not None:
         if len(report['objects_kept']) < len(np.unique(triangle_owners)):
-            shape['rule']['match'][CARD_MATCH_OBJECTS] = report['objects_kept']
-        report['held_out'] = score_views(src, material, shape, query, views.held_out, keep_alpha,
-                                         views.face_lens, objects=report['objects_kept'])
+            shape['rule']['match'][CARD_MATCH_OBJECTS] = sorted(src.object_names[obj] for obj in report['objects_kept'])
+        report['held_out'] = score_views(src, shape, query, views.held_out, keep_alpha, views.face_lens)
     report['probes'] = views.record
     return shape, report
 
@@ -214,7 +214,7 @@ def material_views(src, material, settings, scene, *, query=None):
     return views, query
 
 
-def score_views(src, material, shape, query, faces, keep_alpha, face_lens, *, objects):
+def score_views(src, shape, query, faces, keep_alpha, face_lens):
     """Held-out silhouette IoU, precision and recall, with the remaining source still occluding the cards."""
     if not faces:
         return None
@@ -224,7 +224,7 @@ def score_views(src, material, shape, query, faces, keep_alpha, face_lens, *, ob
         rgba[..., 3] = page.levels[0]
         textures.append(Texture.from_levels([rgba]))
     tris = np.concatenate([QUAD_TRIANGLES + k * len(QUAD_CORNERS) for k in range(len(shape['page_of_card']))])
-    other = (src.tri_m != material) | ~np.isin(src.tri_o, objects)
+    other = ~decide.replaced_triangles(src, [shape['rule']['match']])
     uvs = shape['vertex_uvs'] / (UV_SCALE * PAGE_SIDE)
     uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])
     candidate = with_triangles(src, p=np.concatenate([src.p, shape['positions']]),

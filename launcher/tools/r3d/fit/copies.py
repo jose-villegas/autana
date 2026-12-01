@@ -10,7 +10,6 @@ import pathlib
 import numpy as np
 
 from r3d import lcol_asset, mesh_bundle, mesh_asset
-from r3d.cards import CARD_MATCH_OBJECTS
 from r3d.texture import texture_asset, uv_transfer
 from r3d.fit.gbuffer import IN_FRONT, distance, reference_buffers
 from r3d.lit_mesh import RGB_CHANNELS, both_sides, filled_back, finest, object_cuts, read_bundle_mesh, rgb888
@@ -44,14 +43,9 @@ def masked_copies(entries, rows):
     return [row for row in rows if masked(row["mesh"])]
 
 
-def hidden_materials(entries, rows):
-    """Hidden material names or (name, object ids) for partial card shapes decoded from the bundle."""
-    hidden = set()
-    for row in masked_copies(entries, rows):
-        match = row["match"]
-        name = match["material"]
-        hidden.add((name, tuple(match[CARD_MATCH_OBJECTS])) if CARD_MATCH_OBJECTS in match else name)
-    return hidden
+def hidden_cards(entries, rows):
+    """The bundle's card matches excluded from camera references."""
+    return tuple(row["match"] for row in masked_copies(entries, rows))
 
 
 def placed_copies(bundle, flat):
