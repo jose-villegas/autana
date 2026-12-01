@@ -15,13 +15,14 @@ from time import perf_counter
 from typing import Callable
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
 from r3d import log
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
-from r3d.objects.view_raster import mask_iou, polygon_depth
+from r3d.objects.view_raster import mask_iou, outline_spill, outline_thickness, polygon_depth
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
@@ -32,6 +33,11 @@ OUTLINE_SIDE = 64
 # At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
 OUTLINE_IOU = 0.45
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
+# A collapse may draw outside each view's outline by this share of the outline's thickness, or one pixel:
+# a 548-triangle arch ring keeps its curve (1 px of 4.5 at 94 triangles) and loses its 62-triangle zigzag
+# stand-in (2 px). Drawing less, as pruning small separate parts does, spills nothing.
+OUTLINE_SPILL = 0.3
+OUTLINE_SPILL_PIXELS = 1.0
 # A 4% diagonal tolerance admits measured relief even along the thin axis.
 INSIDE_DEPTH = 0.04
 # The lowest measured agreement, 0.30, needs the smallest budgets in both dense scenes.
@@ -91,6 +97,17 @@ class Piece:
         low, extent = self._outline_frame
         return (positions[triangles] - low) / extent
 
+    @cached_property
+    def _source_outlines(self):
+        """Per view: each pixel's distance to the source mask, and how far a collapse may spill past it."""
+        masks = (np.isfinite(view) for view in self._source_depth[::2])
+        return tuple((distance_transform_edt(~mask), max(OUTLINE_SPILL * outline_thickness(mask), OUTLINE_SPILL_PIXELS))
+                     for mask in masks)
+
+    def _outlines_stay(self, views):
+        return all(outline_spill(away, np.isfinite(drawn)) <= limit
+                   for (away, limit), drawn in zip(self._source_outlines, views[::2], strict=True))
+
     def _outline_iou(self, views):
         return tuple(mask_iou(np.isfinite(source), np.isfinite(drawn))
                      for source, drawn in zip(self._source_depth[::2], views[::2], strict=True))
@@ -129,7 +146,7 @@ class Piece:
 
     def matches_shape(self, positions, triangles):
         views = tuple(self._depth_views(positions, triangles))
-        return (all(score >= OUTLINE_IOU for score in self._outline_iou(views))
+        return (all(score >= OUTLINE_IOU for score in self._outline_iou(views)) and self._outlines_stay(views)
                 and self._inside_matches(positions, triangles, views=views))
 
     @cached_property

@@ -201,6 +201,30 @@ class SharedErrorTests(unittest.TestCase):
                 self.assertGreater(piece.outline_limit, 0.)
                 self.assertLess(owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE), len(faces))
 
+    def test_arch_ring_floor_keeps_its_curve(self):
+        def ring(segments, outer=100., inner=85., depth=18.):
+            angles = np.linspace(0, np.pi, segments + 1)
+            rim = np.stack((np.cos(angles), np.sin(angles)), axis=1)
+            points = np.array([[x, *(radius * r)]
+                               for x in (-depth, depth) for radius in (outer, inner) for r in rim])
+            count = segments + 1
+            index = lambda side, layer, k: (2 * side + layer) * count + k
+            faces = []
+            for k in range(segments):
+                for side in (0, 1):  # the two faces of the ring
+                    a, b, c, d = (index(side, 0, k), index(side, 0, k + 1), index(side, 1, k + 1), index(side, 1, k))
+                    faces += [[a, b, c], [a, c, d]]
+                for layer in (0, 1):  # its outer and inner surfaces
+                    a, b, c, d = (index(0, layer, k), index(0, layer, k + 1),
+                                  index(1, layer, k + 1), index(1, layer, k))
+                    faces += [[a, b, c], [a, c, d]]
+            return points, np.array(faces)
+
+        piece = owner.Piece("arch", *ring(64), 1)
+        # Polygonised to quarter turns, the ring overlaps itself enough for the IoU but cuts across its opening.
+        self.assertTrue(piece.matches_shape(*ring(16)))
+        self.assertFalse(piece.matches_shape(*ring(4)))
+
     def test_long_sloped_band_allows_removing_interior_vertices(self):
         # The YZ projection goes from a subpixel strip to a line when the interior vertex moves.
         length, rise, run = 1871., 228., 445.
@@ -356,7 +380,8 @@ class SharedErrorTests(unittest.TestCase):
             return triangles[:80 if error >= np.nextafter(threshold, 0) else 100]
 
         with patch.object(owner, "level", side_effect=measure) as level, \
-                patch.object(owner.Piece, "_inside_matches", return_value=True):
+                patch.object(owner.Piece, "_inside_matches", return_value=True), \
+                patch.object(owner.Piece, "_outlines_stay", return_value=True):
             result = owner.allocate([large, other], 81, None)
         self.assertLessEqual(sum(result.counts.values()), 81)
         self.assertLessEqual(81 - sum(result.counts.values()), 81 * owner.REFINE_SLACK)

@@ -4,10 +4,14 @@ from itertools import batched
 
 import numpy as np
 from PIL import Image, ImageDraw
+from scipy.ndimage import distance_transform_edt
 
 DEPTH_BATCH = 128
 DEPTH_EDGE_TOLERANCE = 1e-6
 PIXEL_HALF = 0.5
+# A spill ignores its farthest 5% of pixels, and a thickness its thinnest 90%.
+SPILL_PERCENTILE = 95
+THICKNESS_PERCENTILE = 90
 
 
 def polygon_mask(pixels, side):
@@ -80,3 +84,16 @@ def _edge_depth(samples, corners, depths, dst, front, back):
 def mask_iou(source, drawn):
     union = np.count_nonzero(source | drawn)
     return float(np.count_nonzero(source & drawn) / union) if union else 1.0
+
+
+def outline_thickness(mask):
+    """Twice the distance from the inside to the outline that the thickest part of the mask reaches, in pixels."""
+    inside = distance_transform_edt(mask)[mask]
+    return 2 * float(np.percentile(inside, THICKNESS_PERCENTILE)) if len(inside) else 0.0
+
+
+def outline_spill(away, drawn):
+    """How far, in pixels, the drawn mask reaches outside the source mask; `away` is each pixel's distance
+    to the source mask. Drawing less than the source spills nothing."""
+    spill = away[drawn & (away > 0)]
+    return float(np.percentile(spill, SPILL_PERCENTILE)) if len(spill) else 0.0
