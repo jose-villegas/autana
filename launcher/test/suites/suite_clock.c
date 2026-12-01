@@ -177,6 +177,21 @@ test_set_rejects_invalid_input(void) {
     TEST_ASSERT_EQUAL_INT(CLOCK_SET_RANGE, clock_set(CLOCK_UTC_LAST + 1, dst_tz));
     TEST_ASSERT_EQUAL_STRING(old_tz, clock_timezone());
 }
+
+static void
+test_repeated_timezone_sets(void) {
+    static const char* const zones[] = {CLOCK_TZ_DEFAULT, dst_tz, CLOCK_TZ_DEFAULT, dst_tz};
+    char saved[CLOCK_TZ_MAX + 1];
+    strcpy(saved, clock_timezone());
+
+    bool applied = true;
+    for (size_t i = 0; i < sizeof zones / sizeof zones[0]; i++) {
+        applied &= clock_selftest_apply_timezone(zones[i]);
+    }
+    const bool restored = clock_selftest_apply_timezone(saved);
+    TEST_ASSERT_TRUE(applied);
+    TEST_ASSERT_TRUE(restored);
+}
 #endif
 
 #ifndef _WIN32
@@ -196,23 +211,33 @@ test_local_dst(void) {
     };
 
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+#ifdef DEVICE_BUILD
+        char saved[CLOCK_TZ_MAX + 1];
+        strcpy(saved, clock_timezone());
+        const bool applied = clock_selftest_apply_timezone(cases[i].tz);
+#else
         const char* current = getenv("TZ");
         char* saved = current ? strdup(current) : NULL;
         TEST_ASSERT_TRUE(!current || saved != NULL);
         char libc_tz[CLOCK_TZ_MAX + 1];
         TEST_ASSERT_TRUE(clock_tz_for_libc(cases[i].tz, libc_tz));
-        const int set_result = setenv("TZ", libc_tz, 1);
+        const bool applied = setenv("TZ", libc_tz, 1) == 0;
         tzset();
+#endif
         const time_t after = cases[i].boundary;
         const time_t before = after - 1;
         struct tm standard = {0};
         struct tm daylight = {0};
         const bool converted = localtime_r(&before, &standard) && localtime_r(&after, &daylight);
-        const int restore_result = saved ? setenv("TZ", saved, 1) : unsetenv("TZ");
+#ifdef DEVICE_BUILD
+        const bool restored = clock_selftest_apply_timezone(saved);
+#else
+        const bool restored = (saved ? setenv("TZ", saved, 1) : unsetenv("TZ")) == 0;
         free(saved);
         tzset();
-        TEST_ASSERT_EQUAL_INT(0, set_result);
-        TEST_ASSERT_EQUAL_INT(0, restore_result);
+#endif
+        TEST_ASSERT_TRUE(applied);
+        TEST_ASSERT_TRUE(restored);
         TEST_ASSERT_TRUE(converted);
         TEST_ASSERT_EQUAL_INT(cases[i].before_hour, standard.tm_hour);
         TEST_ASSERT_EQUAL_INT(cases[i].before_min, standard.tm_min);
@@ -234,6 +259,7 @@ run_clock_suite(void) {
     RUN_TEST(test_time_reply);
 #ifdef DEVICE_BUILD
     RUN_TEST(test_set_rejects_invalid_input);
+    RUN_TEST(test_repeated_timezone_sets);
 #endif
 #ifndef _WIN32
     RUN_TEST(test_local_dst);

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#include <unistd.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -25,24 +26,60 @@ enum {
 static const char* TAG = "clock";
 static const char clock_space[] = "clock";
 static const char tz_key[] = "tz";
+static const char timezone_env_key[] = "TZ";
 static char timezone_value[CLOCK_TZ_MAX + 1] = CLOCK_TZ_DEFAULT;
+static char* timezone_env_value;
 static StaticSemaphore_t timezone_mutex_storage;
 static SemaphoreHandle_t timezone_mutex;
 static atomic_bool clock_synced;
 static int64_t synced_us;
 static i2c_master_dev_handle_t rtc;
 
+/*
+ * Picolibc and Newlib keep the old entry when setenv() grows a value.
+ * The clock owns TZ and reserves room for its longest value once.
+ */
+static char*
+reserve_timezone_env(void) {
+    char capacity[CLOCK_TZ_MAX + 1];
+    memset(capacity, '0', CLOCK_TZ_MAX);
+    capacity[CLOCK_TZ_MAX] = '\0';
+    if (setenv(timezone_env_key, capacity, 1) != 0) {
+        return NULL;
+    }
+
+    const size_t key_len = sizeof timezone_env_key - 1;
+    for (char** entry = environ; *entry; entry++) {
+        if (strncmp(*entry, timezone_env_key, key_len) == 0 && (*entry)[key_len] == '=') {
+            return *entry + key_len + 1;
+        }
+    }
+    return NULL;
+}
+
 static bool
 apply_timezone(const char* tz, const char* libc_tz) {
     xSemaphoreTake(timezone_mutex, portMAX_DELAY);
-    const bool applied = setenv("TZ", libc_tz, 1) == 0;
+    if (!timezone_env_value) {
+        timezone_env_value = reserve_timezone_env();
+    }
+    const bool applied = timezone_env_value != NULL;
     if (applied) {
+        strcpy(timezone_env_value, libc_tz);
         tzset();
         strcpy(timezone_value, tz);
     }
     xSemaphoreGive(timezone_mutex);
     return applied;
 }
+
+#if CONFIG_LAUNCHER_SELFTEST
+bool
+clock_selftest_apply_timezone(const char* posix_tz) {
+    char libc_tz[CLOCK_TZ_MAX + 1];
+    return clock_tz_for_libc(posix_tz, libc_tz) && apply_timezone(posix_tz, libc_tz);
+}
+#endif
 
 static bool
 set_system_time(int64_t utc_s, int64_t* out_sync_us) {
@@ -142,9 +179,8 @@ clock_set(int64_t utc_s, const char* posix_tz) {
     return BOARD_RTC_CHIP.write(rtc, utc_s) ? CLOCK_SET_OK : CLOCK_SET_RTC;
 }
 
-bool
-clock_probe(clock_probe_t* out) {
-    *out = (clock_probe_t){0};
+static bool
+wait_for_rtc_second_edge(struct timeval* edge) {
     uint8_t first;
     if (!rtc || !BOARD_RTC_CHIP.read_second(rtc, &first)) {
         return false;
@@ -158,21 +194,27 @@ clock_probe(clock_probe_t* out) {
             return false;
         }
         if (second != first) {
-            struct timeval edge;
-            int64_t rtc_s;
-            if (gettimeofday(&edge, NULL) != 0 || !BOARD_RTC_CHIP.read(rtc, &rtc_s)) {
-                return false;
-            }
-            out->rtc_set = true;
-            out->rtc_utc_s = rtc_s;
-            if (!atomic_load(&clock_synced)) {
-                return true;
-            }
-            const int64_t drift = ((int64_t)edge.tv_sec - rtc_s) * MATH_MS_PER_S + edge.tv_usec / MATH_US_PER_MS;
-            out->drift_ms = drift > INT32_MAX ? INT32_MAX : drift < INT32_MIN ? INT32_MIN : (int32_t)drift;
-            out->synced_s = (timing_now_us() - synced_us) / MATH_US_PER_S;
-            return true;
+            return gettimeofday(edge, NULL) == 0;
         }
     }
     return false;
+}
+
+bool
+clock_probe(clock_probe_t* out) {
+    *out = (clock_probe_t){0};
+    struct timeval edge;
+    int64_t rtc_s;
+    if (!wait_for_rtc_second_edge(&edge) || !BOARD_RTC_CHIP.read(rtc, &rtc_s)) {
+        return false;
+    }
+
+    out->rtc_set = true;
+    out->rtc_utc_s = rtc_s;
+    if (atomic_load(&clock_synced)) {
+        const int64_t drift = ((int64_t)edge.tv_sec - rtc_s) * MATH_MS_PER_S + edge.tv_usec / MATH_US_PER_MS;
+        out->drift_ms = drift > INT32_MAX ? INT32_MAX : drift < INT32_MIN ? INT32_MIN : (int32_t)drift;
+        out->synced_s = (timing_now_us() - synced_us) / MATH_US_PER_S;
+    }
+    return true;
 }
