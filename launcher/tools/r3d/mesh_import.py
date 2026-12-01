@@ -372,6 +372,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
         excluded[part.triangles] = True
+    # An object drawn wholly as curves keeps its shape in those curves, not in the rest.
+    curve_only_owners = np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded])
     meshes = settings.meshes if carve and settings.simplify else ()
     selected = match_meshes(src.tri_o, tri_m, src.object_names, src.names, meshes) if meshes else {}
     if carve and settings.simplify and scene is not None:
@@ -412,8 +414,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     boxes = []
     mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes)
-    required_owners = np.setdiff1d(source_owners, np.union1d(masked_objects, card_only_owners),
-                                    assume_unique=True).astype(int)
+    required_owners = np.setdiff1d(source_owners, np.union1d(np.union1d(masked_objects, card_only_owners),
+                                                              curve_only_owners), assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)

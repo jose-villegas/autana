@@ -578,7 +578,7 @@ class SharedErrorTests(unittest.TestCase):
         source.tri_o = source.tri_m = np.zeros(len(self.tris), int)
         seen = np.arange(len(self.tris)) < len(self.tris) // 2
         steps = SimpleNamespace(dense_edge=self.maximum / owner.FLOOR_SHARE, seal_seams=False, colour_deviation=1)
-        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None,
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, curves=False,
                                    simplify=steps, double_sided=set(), meshes=[])
         renderer = SimpleNamespace(visibility=True, variant=SimpleNamespace(triangles=len(self.tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)

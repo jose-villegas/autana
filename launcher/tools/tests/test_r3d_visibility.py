@@ -124,7 +124,7 @@ class ImportWiringTests(unittest.TestCase):
         source = SimpleNamespace(p=points, colors=None, uv=uv, tri_v=tris, tri_t=tri_t, tri_o=tri_o,
                                  tri_m=materials, names=["m"], textures=textures, object_names=names, two_sided=False)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=0.5 if alpha is not None else None,
-                                   thin=None, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
+                                   thin=None, curves=False, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
                                                                        seal_seams=False), double_sided=set(), meshes=[])
         renderer = SimpleNamespace(visibility=None if seen is None else SimpleNamespace(rounds=1),
                                    variant=SimpleNamespace(triangles=budget or len(tris), split_reserve=0))
@@ -239,7 +239,7 @@ class RegionTests(unittest.TestCase):
                                  tri_m=np.zeros(len(tris), dtype=int), names=["m"], textures=[None],
                                  object_names=["outer", "inner"], two_sided=False)
         steps = SimpleNamespace(dense_edge=32.0, colour_deviation=1.0, seal_seams=False)
-        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None,
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, curves=False,
                                    simplify=steps, double_sided=set(), meshes=[])
         renderer = SimpleNamespace(visibility=SimpleNamespace(rounds=4),
                                    variant=SimpleNamespace(triangles=len(tris), split_reserve=0))
