@@ -9,6 +9,9 @@ from scipy.spatial import cKDTree
 
 # Positions closer than this (model units) are one point.
 WELD_TOLERANCE = 1e-3
+# A box's twelve outward triangles over its corners in x, y, z bit order (corner k is at the bits of k, x highest).
+BOX_FACES = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                      [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
 
 
 def grouped_indices(keys):

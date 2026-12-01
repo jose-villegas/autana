@@ -343,9 +343,9 @@ Overlapping rules are rejected. A carved bake also carves rigid repeats whose co
 
 ### Shared shape error
 
-Each carved prototype and each rest object contributes one piece. A piece's
-error cap is the smaller of the shared world-space error ε and its floor,
-a share of its bounds diagonal in source units.
+Each carved prototype and each rest object contributes one piece. A piece
+simplifies at the smaller of the shared world-space error ε and its cap. The cap
+is the smaller of a share of its bounds diagonal and its outline limit.
 
 ```mermaid
 flowchart LR
@@ -448,6 +448,22 @@ a host viewer. Its JSON reports contacts, budgets, copies and locked input
 vertices. Lock cost is emitted triangles above the pass target; locks can keep
 more than the target. Each affected contact gets a `free`/`lock` comparison
 and crops where pixels differ.
+
+#### Shape match
+
+A piece's outline limit is the coarsest grid error whose collapse still matches
+its shape. Its count there is the outline floor: no piece goes below it. The
+check renders orthographic depth views along the three axes at 64 pixels.
+
+| Check, per view | Passes when |
+|---|---|
+| Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
+| Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
+| Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
+| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels within one pixel of depth, so its relief survives. |
+
+Views rasterise conservatively: every pixel an edge crosses counts, so an
+edge-on strip keeps its outline.
 
 #### Stand-ins
 

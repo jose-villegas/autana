@@ -38,8 +38,7 @@ BUDGET = 24
 SHEET_ALONE_BUDGET = 24
 # Probe geometry for the targeted re-probe test.
 TARGETED_FACE, TARGETED_LENS, TARGETED_OFFSET = 192, 0.25, 150.0
-# The arch's pinned shape error, as a share of its diagonal: the plain collapse fits BUDGET and still leaks.
-ARCH_ERROR_SHARE = 0.015
+ARCH_ERROR_SHARE = 0.01
 SMALL_BATCH = 50000
 # Quantisation steps per source unit, which sets the join step's tolerance.
 POSITION_SCALE = 8

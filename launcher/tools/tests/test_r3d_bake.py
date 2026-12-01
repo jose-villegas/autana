@@ -35,7 +35,7 @@ try:
     from r3d.repair import _weld_borders, repair
     from r3d import simplify as simplify_module
     from r3d.meshopt import PERMISSIVE, REGULARIZE
-    from r3d.simplify import COLOUR_WEIGHT_SCALE, Allocation, SEAM_COLOUR_TOLERANCE, _label_after, _run_pass, colour_weight, merge_close_colours, simplify
+    from r3d.simplify import Allocation, SEAM_COLOUR_TOLERANCE, _label_after, _run_pass, colour_weight, merge_close_colours, simplify
     from r3d.tessellate import split_marked_edges
 except ImportError:
     np = None
@@ -343,8 +343,8 @@ class ColourDeviationTests(unittest.TestCase):
     def test_the_weight_follows_the_region_a_vertex_stands_for_in_the_model_s_own_units(self):
         p, tris = grid(4)
         weight = colour_weight(p, tris, 8, 1.0)
-        # Sixteen unit cells over eight triangles: a region side of sqrt(2), and an 8-level step priced at the scale.
-        self.assertAlmostEqual(weight, COLOUR_WEIGHT_SCALE / (np.sqrt(16 / 8) * 8))
+        # Sixteen unit cells over eight triangles: a region side of sqrt(2), and an 8-level step priced at 1 unit.
+        self.assertAlmostEqual(weight, 1.0 / (np.sqrt(16 / 8) * 8))
         self.assertAlmostEqual(colour_weight(p, tris, 32, 1.0), 2 * weight)  # a quarter of the area per triangle
         self.assertAlmostEqual(colour_weight(p * 10, tris, 8, 10.0), weight)  # the same model in other units
         self.assertAlmostEqual(colour_weight(p, tris, 8, 3.0), 3 * weight)

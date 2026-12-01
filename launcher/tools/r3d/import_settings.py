@@ -87,14 +87,6 @@ def check_keys(table, required, where, optional=()):
             raise SettingsError(f"{where}.{name} is not a known setting")
 
 
-def reject_count_keys(table, keys, where):
-    """Explain why the shared error owns a retired count setting."""
-    if isinstance(table, dict):
-        for key in keys:
-            if key in table:
-                raise SettingsError(f"{where}.{key} is unsupported; counts now come from the shared error")
-
-
 def load_fields(table, fields, where):
     """Read a closed table of required, typed fields as a namespace."""
     check_keys(table, tuple(fields), where)
@@ -239,7 +231,6 @@ def load_variant(value, steps, where):
         for name, home in homes.items():
             if name in value:
                 raise SettingsError(f"{where}.{name} moved to {home}")
-    reject_count_keys(value, ("objects_scale",), where)
     check_keys(value, ("name",), where, optional=("triangles", "split_reserve", "ceiling"))
     variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None, split_reserve=0,
                               ceiling=count(value["ceiling"], f"{where}.ceiling") if "ceiling" in value else None)
@@ -326,7 +317,6 @@ def load_geometry(table, steps):
     if "thin" in table:
         steps.thin = load_fields(table["thin"], {"material": text, "keep": number}, "geometry.thin")
     if "simplify" in table:
-        reject_count_keys(table["simplify"], ("props", "props_share"), "geometry.simplify")
         steps.simplify = load_fields(table["simplify"], {
             "dense_edge": number, "seal_seams": boolean, "colour_deviation": number}, "geometry.simplify")
         if steps.simplify.colour_deviation <= 0:
@@ -363,7 +353,6 @@ def load_object_meshes(table):
         raise SettingsError("objects.meshes must be an array of tables")
     for index, rule in enumerate(rules):
         where = f"objects.meshes[{index}]"
-        reject_count_keys(rule, ("triangles", "variants", "min_triangles"), where)
         check_keys(rule, ("match",), where, optional=("seam", "shape"))
         match = rule["match"]
         check_keys(match, (), f"{where}.match", optional=("material", "object"))

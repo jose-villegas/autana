@@ -202,7 +202,7 @@ class ImportTests(unittest.TestCase):
         }
         for key, body in cases.items():
             with self.subTest(key=key):
-                self.rejects(re.escape(key) + r".*shared error", body)
+                self.rejects(re.escape(key) + " is not a known setting", body)
 
     def test_probes_read_closed_and_need_a_fitted_import(self):
         geometry = SIMPLIFY.removeprefix("[geometry]\n")

@@ -1,8 +1,6 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
-import mmap
-import pickle
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
@@ -20,6 +18,7 @@ from scipy.ndimage import distance_transform_edt
 from r3d import log
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
+from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import mask_iou, outline_spill, outline_thickness, polygon_depth
@@ -42,6 +41,10 @@ OUTLINE_SPILL_PIXELS = 1.0
 INSIDE_DEPTH = 0.04
 # The lowest measured agreement, 0.30, needs the smallest budgets in both dense scenes.
 INSIDE_AGREEMENT = 0.3
+# A repeated shape is seen up close at each copy while runtime LOD thins it far away, so its relief keeps one
+# outline pixel of depth over most of it: a 3,207-triangle lion relief reads as a face at 409 triangles, as a
+# blob at 60.
+REPEAT_INSIDE_AGREEMENT = 0.6
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
@@ -54,8 +57,6 @@ GRID_COARSE_STEPS = math.floor(2 * math.log2(MAX_FLOOR_SHARE / FLOOR_SHARE))
 FLOOR_SHARES = tuple(FLOOR_SHARE * 2 ** (k / 2) for k in range(GRID_COARSE_STEPS + 1))
 REFINE_SLACK = 0.01
 REFINE_STEPS = 8
-# Keep mapped NumPy arrays aligned for their native kernels.
-BUFFER_ALIGNMENT = 64
 _worker_pieces = ()
 
 
@@ -130,10 +131,14 @@ class Piece:
     def _inside_matches(self, positions, triangles, *, views=None):
         if views is None:
             views = self._depth_views(positions, triangles)
+        if self.copies > 1:
+            tolerance, agreement = self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1), REPEAT_INSIDE_AGREEMENT
+        else:
+            tolerance, agreement = INSIDE_DEPTH, INSIDE_AGREEMENT
         for source, drawn in zip(self._source_depth, views, strict=True):
             covered = np.isfinite(source)
-            agree = np.abs(drawn[covered] - source[covered]) <= INSIDE_DEPTH
-            if np.count_nonzero(agree) < INSIDE_AGREEMENT * len(agree):
+            agree = np.abs(drawn[covered] - source[covered]) <= tolerance
+            if np.count_nonzero(agree) < agreement * len(agree):
                 return False
         return True
 
@@ -198,30 +203,9 @@ class SharedError:
     floor_share: float = FLOOR_SHARE
 
 
-def _init_worker(path, graph_offset, spans):
+def _init_worker(path, layout):
     global _worker_pieces
-    with path.open("rb") as stream:
-        # NumPy views keep the mapping alive for the worker's lifetime.
-        data = memoryview(mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_COPY))
-        stream.seek(graph_offset)
-        _worker_pieces = pickle.load(stream, buffers=(data[a:b] for a, b in spans))
-
-
-def _piece_file(path, pieces):
-    """Write the piece graph and its array buffers once for all worker processes."""
-    spans = []
-    with path.open("wb") as stream:
-        def buffer(array):
-            start = stream.tell()
-            stream.write(bytes(-start % BUFFER_ALIGNMENT))
-            start = stream.tell()
-            stream.write(array.raw())
-            spans.append((start, stream.tell()))
-
-        graph = pickle.dumps(pieces, protocol=pickle.HIGHEST_PROTOCOL, buffer_callback=buffer)
-        graph_offset = stream.tell()
-        stream.write(graph)
-    return graph_offset, spans
+    _worker_pieces = read_mapped(path, layout)
 
 
 def _count_point(task):
@@ -359,9 +343,8 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
                 set_forkserver_preload([__name__, "r3d.simplify"])
             directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
             path = Path(directory) / "pieces"
-            graph_offset, spans = _piece_file(path, pieces)
             return stack.enter_context(ProcessPoolExecutor(mp_context=get_context(method), initializer=_init_worker,
-                                                           initargs=(path, graph_offset, spans)))
+                                                           initargs=(path, write_mapped(path, pieces))))
 
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),

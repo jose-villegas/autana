@@ -13,7 +13,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import mesh_import, simplify
-from r3d.geometry import bounds_diagonal
+from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail, stand_ins
@@ -70,8 +70,12 @@ class CurveTests(unittest.TestCase):
             floor = owner.cap(piece, owner.FLOOR_SHARE)
             fine = [floor * owner.GRID_STEP ** k for k in range(-owner.GRID_FINE_STEPS, 0)]
             errors = [0.0, *fine, *(owner.cap(piece, share) for share in owner.FLOOR_SHARES)]
-            piece.__dict__["_measured_curve"] = (errors, np.minimum.accumulate(
-                [piece.count(error) for error in errors]).tolist())
+            counts = [piece.count(errors[0])]
+            for error in errors[1:]:
+                # A collapse that misses the source shape keeps the finer level's count.
+                count, matches = piece._sample(error)
+                counts.append(min(count, counts[-1]) if matches else counts[-1])
+            piece.__dict__["_measured_curve"] = (errors, counts)
         for drawn, stored in ((420, 200), (300, 160), (220, 110)):
             with self.subTest(drawn=drawn, stored=stored):
                 self.assertEqual(owner.allocate(lazy, drawn, stored, costs={}),
@@ -224,6 +228,33 @@ class SharedErrorTests(unittest.TestCase):
         # Polygonised to quarter turns, the ring overlaps itself enough for the IoU but cuts across its opening.
         self.assertTrue(piece.matches_shape(*ring(16)))
         self.assertFalse(piece.matches_shape(*ring(4)))
+
+    def test_a_repeated_relief_keeps_its_depth_where_one_object_may_flatten(self):
+        def plaque(cells, relief):
+            # A closed 200-unit plaque: a flat back, walls up to a rim, and a front whose bumps rise and sink by
+            # `relief` inside the rim, so every view keeps the same outline.
+            steps = np.linspace(0., 200., cells + 1)
+            y, z = np.meshgrid(steps, steps, indexing="ij")
+            rim = 24.
+            front = rim - relief + relief * np.sin(y / 200. * 3 * np.pi) * np.sin(z / 200. * 3 * np.pi)
+            front[(y == 0.) | (y == 200.) | (z == 0.) | (z == 200.)] = rim
+            corners = np.array([[0., 0.], [200., 0.], [200., 200.], [0., 200.]])
+            points = np.concatenate((np.stack((front, y, z), axis=-1).reshape(-1, 3),
+                                     np.column_stack((np.zeros(4), corners)), np.column_stack((np.full(4, rim), corners))))
+            grid = np.arange((cells + 1) ** 2).reshape(cells + 1, cells + 1)
+            a, b, c, d = grid[:-1, :-1].ravel(), grid[1:, :-1].ravel(), grid[1:, 1:].ravel(), grid[:-1, 1:].ravel()
+            back, top = len(points) - 8, len(points) - 4
+            walls = [[back + k, back + (k + 1) % 4, top + (k + 1) % 4] for k in range(4)] +                     [[back + k, top + (k + 1) % 4, top + k] for k in range(4)]
+            faces = np.concatenate((np.stack((a, b, c), axis=1), np.stack((a, c, d), axis=1),
+                                    [[back, back + 2, back + 1], [back, back + 3, back + 2]], walls))
+            return points, faces
+
+        flat = plaque(1, 0.)
+        for copies, flattens in ((1, True), (2, False)):
+            with self.subTest(copies=copies):
+                piece = owner.Piece("plaque", *plaque(48, 8.), copies)
+                self.assertEqual(piece.matches_shape(*flat), flattens)
+                self.assertTrue(piece.matches_shape(*plaque(24, 8.)))
 
     def test_long_sloped_band_allows_removing_interior_vertices(self):
         # The YZ projection goes from a subpixel strip to a line when the interior vertex moves.
@@ -434,9 +465,11 @@ class SharedErrorTests(unittest.TestCase):
         self.assertEqual(result.counts["local"], result.counts["distant"])
 
     def test_measured_small_piece_stays_at_its_floor(self):
+        # One large copy keeps its floor at its cap, so the floors exactly fill the reserve.
+        large = owner.Piece("large", self.positions, self.tris, 1)
         small = owner.Piece("small", self.small.positions, self.tris, 1)
-        drawn = math.ceil((3 * self.coarse[0] + self.coarse[1]) / owner.FLOOR_BUDGET_SHARE)
-        result = owner.allocate([self.large, small], drawn, None)
+        drawn = math.ceil((owner.piece_count(large, self.maximum) + self.coarse[1]) / owner.FLOOR_BUDGET_SHARE)
+        result = owner.allocate([large, small], drawn, None)
         floor = owner.cap(small, result.floor_share)
         self.assertGreater(result.error, floor)
         self.assertEqual(owner.piece_error(small, result.error, result.floor_share), floor)
@@ -518,7 +551,7 @@ class SharedErrorTests(unittest.TestCase):
         (_, _, faces, materials), _ = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)
         tiny = faces[materials == 1]
         self.assertEqual(len(tiny), stand_ins.BOX_TRIANGLES)
-        self.assertEqual(len(np.unique(tiny)), np.unique(stand_ins.BOX_TRIS).size)
+        self.assertEqual(len(np.unique(tiny)), np.unique(BOX_FACES).size)
         self.assertLessEqual(len(faces), TINY_OBJECT_BUDGET)
 
     def test_the_box_minimum_is_counted_in_the_rest_budget(self):
@@ -876,7 +909,8 @@ class SharedErrorTests(unittest.TestCase):
         names = ("original", "mirrored")
         selection = dict.fromkeys(range(len(names)), {"match": {"material": "shared"}})
         shapes = []
-        ceiling = len(self.tris)
+        # Two stored variants above the repeated shape's floor and below both at full detail.
+        ceiling = 3 * len(self.tris) // 2
         _, report = self.emit_scene(p, t, owners, names, len(t), ceiling=ceiling, shapes=shapes,
                                     selection=selection, materials=np.zeros(len(t), dtype=int))
         (shape,) = shapes

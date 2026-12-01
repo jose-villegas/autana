@@ -13,6 +13,7 @@ from docs.figures import probe_into_folder  # noqa: E402
 from docs.producer import Producer  # noqa: E402
 from docs.plot_style import FAINT, GIF_FPS, GIF_FRAMES, INK, LABEL_SIZE, SLOTS, save, save_gif, subplots  # noqa: E402
 from r3d.curves.thin_parts import budget_side, find_thin_parts, thin_parts_at  # noqa: E402
+from r3d.geometry import BOX_FACES  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 SOURCES = (pathlib.Path(__file__).with_name("thin_figures_probe.c"),
@@ -69,8 +70,7 @@ def ribbon_figure(data, output):
 def box(size, centre):
     corners = np.array([[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)])
     points = corners * size + centre
-    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-    return points, np.array([tri for a, b, c, d in faces for tri in ((a, b, c), (a, c, d))])
+    return points, BOX_FACES.copy()
 
 
 def tube(centres, radius):
