@@ -264,13 +264,21 @@ build_full_size_step_scene(sand_t* real, uint8_t* big) {
 #include "testkit/bench.h"
 #include "testkit/cleanup.h"
 
+/* What a timed row does to its scene before step i, if anything. */
+typedef void (*step_feed_fn)(sand_t* real, int i);
+
 /* Each pass's time for one step, summed over a window, and the split of the
  * window's dearest step. */
 typedef struct {
     int64_t totals[6];
     int64_t peak[6];
     int64_t peak_total;
+    int64_t reach_total;
+    int64_t peak_reach;
     int peak_impulses;
+    int end_of_step_impulses; /* Sampled after flight compacts the queue. */
+    unsigned explosions;
+    unsigned confined_blasts;
 } pass_split_t;
 
 static void log_pass_split(const char* name, int steps, int impulse_max, const pass_split_t* split, unsigned cap_hits);
@@ -286,11 +294,18 @@ pass_split_add(pass_split_t* split, const sand_t* real) {
         split->totals[j] += pass[j];
         total += pass[j];
     }
+    split->reach_total += real->pass_us.reach_us;
+    split->explosions += real->explosions_this_step;
+    split->confined_blasts += real->confined_blasts_this_step;
+    if (real->impulse_count > split->end_of_step_impulses) {
+        split->end_of_step_impulses = real->impulse_count;
+    }
     if (total <= split->peak_total) {
         return false;
     }
     memcpy(split->peak, pass, sizeof split->peak);
     split->peak_total = total;
+    split->peak_reach = real->pass_us.reach_us;
     split->peak_impulses = real->impulse_count;
     return true;
 }
@@ -315,11 +330,15 @@ log_step_time(const char* scene, int64_t per_step) {
 /* time_steps() under ordinary gravity that also sums each pass's own time
  * and keeps the dearest step's split, then logs both under `scene`. */
 static int64_t
-time_steps_split(sand_t* real, int steps, const char* scene) {
+time_steps_split(sand_t* real, int steps, const char* scene, step_feed_fn feed) {
     const two_core_scope_t core = two_core_scope_begin(true);
     const int64_t start = timing_now_us();
     pass_split_t split = {.peak_total = -1};
+    const unsigned cap_hits_before = real->impulse_cap_hits;
     for (int i = 0; i < steps; i++) {
+        if (feed != NULL) {
+            feed(real, i);
+        }
         sand_step(real, 0, SCENE_GRAVITY, 0);
         (void)pass_split_add(&split, real);
     }
@@ -328,11 +347,13 @@ time_steps_split(sand_t* real, int steps, const char* scene) {
 
     log_step_time(scene, per_step);
     log_pass_split(scene, steps, real->impulse_max, &split, real->impulse_cap_hits);
+    if (feed != NULL) {
+        ESP_LOGI("device_tests", "%s: explosions=%u confined_blasts=%u end_of_step_impulses=%d/%d window_cap_hits=%u",
+                 scene, split.explosions, split.confined_blasts, split.end_of_step_impulses, real->impulse_max,
+                 real->impulse_cap_hits - cap_hits_before);
+    }
     return per_step;
 }
-
-/* What a timed row does to its scene before step i, if anything. */
-typedef void (*step_feed_fn)(sand_t* real, int i);
 
 /* Untimed: feeds real, then steps it, `steps` times under (gx, gy). */
 static void
@@ -382,6 +403,13 @@ static void
 feed_filling_basin(sand_t* real, int i) {
     if (i % FILLING_BASIN_POUR_EVERY == 0) {
         filling_basin_pour(real);
+    }
+}
+
+static void
+feed_acid_on_lava(sand_t* real, int i) {
+    if (i % ACID_ON_LAVA_POUR_EVERY == 0) {
+        acid_on_lava_pour(real);
     }
 }
 
@@ -2166,7 +2194,7 @@ test_the_lava_stress_scene_fits_in_the_frame_budget(void) {
 
     run_steps(real, 30, 0, SCENE_GRAVITY);
 
-    const int64_t per_step = time_steps_split(real, 20, "lava stress scene");
+    const int64_t per_step = time_steps_split(real, 20, "lava stress scene", NULL);
 
     real_board_close(&b);
 
@@ -2295,11 +2323,12 @@ test_the_gas_ignition_vessel_logs_the_blast_stress(void) {
         if (step <= 50) {
             ESP_LOGI("device_tests",
                      "gas ignition vessel step=%d blasts=%u live=%d dropped=%u sweep=%lld liq=%lld "
-                     "flt=%lld gas=%lld react=%lld imp=%lld us",
+                     "flt=%lld gas=%lld react=%lld reach=%lld imp=%lld us",
                      step, real->explosions_this_step, real->impulse_count, real->impulse_cap_hits - cap_before,
                      (long long)real->pass_us.sweep_us, (long long)real->pass_us.liquid_us,
                      (long long)real->pass_us.float_us, (long long)real->pass_us.gas_us,
-                     (long long)real->pass_us.reactions_us, (long long)real->pass_us.impulses_us);
+                     (long long)real->pass_us.reactions_us, (long long)real->pass_us.reach_us,
+                     (long long)real->pass_us.impulses_us);
         } else {
             blasts_after_50 += real->explosions_this_step;
             cap_hits_after_50 += real->impulse_cap_hits - cap_before;
@@ -2336,7 +2365,7 @@ test_the_gunpowder_basin_scene_fits_in_the_frame_budget(void) {
 
     build_gunpowder_basin_scene(real);
 
-    const int64_t per_step = time_steps_split(real, GUNPOWDER_BASIN_MEASURED_STEPS, "gunpowder basin scene");
+    const int64_t per_step = time_steps_split(real, GUNPOWDER_BASIN_MEASURED_STEPS, "gunpowder basin scene", NULL);
 
     real_board_close(&b);
 
@@ -2414,6 +2443,25 @@ test_the_filling_basin_scene_fits_in_the_frame_budget(void) {
     const int64_t per_step =
         finish_fed_row(real, &b, FILLING_BASIN_MEASURED_STEPS, feed_filling_basin, "filling basin scene");
     perf_target("filling basin", per_step, FILLING_BASIN_BUDGET_US, 18100);
+}
+
+/* Perf-scoped goal and ceiling for the acid-on-lava row. */
+#define ACID_ON_LAVA_BUDGET_US  69546
+#define ACID_ON_LAVA_CEILING_US 79978
+
+static void
+test_acid_poured_on_a_lava_pool_fits_in_the_frame_budget(void) {
+    real_board_t b;
+    sand_t* const real = real_board_open_impulses(&b, ACID_ON_LAVA_IMPULSE_MAX, ACID_ON_LAVA_SEED);
+    board_bookkeeping_open(real);
+
+    build_acid_on_lava_scene(real);
+    run_fed_steps(real, ACID_ON_LAVA_SETTLE_STEPS, 0, SCENE_GRAVITY, feed_acid_on_lava);
+    const int64_t per_step =
+        time_steps_split(real, ACID_ON_LAVA_MEASURED_STEPS, "acid on a lava pool", feed_acid_on_lava);
+    real_board_close(&b);
+    free(real);
+    perf_target("acid on a lava pool", per_step, ACID_ON_LAVA_BUDGET_US, ACID_ON_LAVA_CEILING_US);
 }
 
 /* Snow falling onto a bank that has already crusted, over sand and dirt
@@ -3326,14 +3374,15 @@ log_pass_split(const char* name, int steps, int impulse_max, const pass_split_t*
     const int64_t* const peak = split->peak;
     const int peak_impulses = split->peak_impulses;
     ESP_LOGI("device_tests",
-             "%s: mean tot=%lld sweep=%lld liq=%lld flt=%lld gas=%lld react=%lld imp=%lld us, peak tot=%lld "
-             "sweep=%lld liq=%lld flt=%lld gas=%lld react=%lld imp=%lld us, impulse_peak=%d/%d cap=%s",
+             "%s: mean tot=%lld sweep=%lld liq=%lld flt=%lld gas=%lld react=%lld reach=%lld imp=%lld us, peak tot=%lld "
+             "sweep=%lld liq=%lld flt=%lld gas=%lld react=%lld reach=%lld imp=%lld us, impulse_peak=%d/%d cap=%s",
              name, (long long)((totals[0] + totals[1] + totals[2] + totals[3] + totals[4] + totals[5]) / steps),
              (long long)(totals[0] / steps), (long long)(totals[1] / steps), (long long)(totals[2] / steps),
-             (long long)(totals[3] / steps), (long long)(totals[4] / steps), (long long)(totals[5] / steps),
-             (long long)(peak[0] + peak[1] + peak[2] + peak[3] + peak[4] + peak[5]), (long long)peak[0],
-             (long long)peak[1], (long long)peak[2], (long long)peak[3], (long long)peak[4], (long long)peak[5],
-             peak_impulses, impulse_max, impulse_max == 0 ? "disabled" : (cap_hits != 0 ? "hit" : "not-hit"));
+             (long long)(totals[3] / steps), (long long)(totals[4] / steps), (long long)(split->reach_total / steps),
+             (long long)(totals[5] / steps), (long long)split->peak_total, (long long)peak[0], (long long)peak[1],
+             (long long)peak[2], (long long)peak[3], (long long)peak[4], (long long)split->peak_reach,
+             (long long)peak[5], peak_impulses, impulse_max,
+             impulse_max == 0 ? "disabled" : (cap_hits != 0 ? "hit" : "not-hit"));
 }
 
 /* THE PRIMARY REPRO: no tilt, no diagonal, just a plain landscape pile
@@ -3754,6 +3803,7 @@ run_sand_perf_suite(void) {
     RUN_TEST(test_the_gunpowder_basin_scene_fits_in_the_frame_budget);
     RUN_TEST(test_the_plant_ruin_scene_fits_in_the_frame_budget);
     RUN_TEST(test_the_filling_basin_scene_fits_in_the_frame_budget);
+    RUN_TEST(test_acid_poured_on_a_lava_pool_fits_in_the_frame_budget);
     RUN_TEST(test_the_snowfall_scene_fits_in_the_frame_budget);
     RUN_TEST(test_pouring_the_plant_brush_fits_in_the_frame_budget);
     RUN_TEST(test_a_settled_plant_garden_fits_in_the_frame_budget);
