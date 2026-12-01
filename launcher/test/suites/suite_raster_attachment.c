@@ -14,6 +14,7 @@
 #include "render_view_fixture.h"
 #include "suites.h"
 #include "test_alloc.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "core/memory.h"
@@ -499,9 +500,10 @@ test_copies_share_a_hue_and_a_shape_drawn_once_is_grey(void) {
     TEST_ASSERT_NOT_NULL(copy);
     *copy = *r->instance[1].mesh;
     copy->colors = red;
-    mat4f_t shifted = mat4f_identity();
-    shifted.m[0][MAT3F_AXES] = COPY_SHIFT;
-    const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, &shifted, NULL, NULL}};
+    mat4f_t* shifted = suite_test_calloc(1, sizeof(*shifted));
+    *shifted = mat4f_identity();
+    shifted->m[0][MAT3F_AXES] = COPY_SHIFT;
+    const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, shifted, NULL, NULL}};
     r->raster.instances = three;
     r->raster.instance_count = 3;
     raster_rig_attach(r, one, 1);
@@ -783,8 +785,8 @@ test_view_table_and_context_ownership(void) {
     heap_arena_snapshot(&before_blocks, &before_bytes);
     const size_t app_before = app_heap_blocks();
 #endif
-    static const char* const names[] = {"depth",  "tiles",    "meshlets", "cull",     "boxes",
-                                        "probes", "overdraw", "copies",   "triangles"};
+    static const char* const names[] = {"depth",  "tiles",    "meshlets", "cull",      "boxes",
+                                        "probes", "overdraw", "copies",   "triangles", "curve-lod"};
     TEST_ASSERT_EQUAL_INT(sizeof names / sizeof names[0], RENDER_DEBUG_VIEW_COUNT);
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_SHADED, render_context_debug_view_named("shaded"));
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_UNKNOWN, render_context_debug_view_named("unknown"));
@@ -859,7 +861,8 @@ test_printed_views_match_the_declared_names(void) {
     char names[128] = {0};
     const size_t bytes = fread(names, 1, sizeof names - 1, out);
     fclose(out);
-    TEST_ASSERT_EQUAL_STRING("shaded, depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles", names);
+    TEST_ASSERT_EQUAL_STRING(
+        "shaded, depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles, curve-lod", names);
     int count = 1;
     for (size_t i = 0; i < bytes; i++) {
         count += names[i] == ',';
@@ -1029,7 +1032,7 @@ test_split_state_forgets_every_share(void) {
 static int
 first_instance_split(const r3d_lit_mesh_t* mesh, const raster_buffers_t* buffers, int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, buffers->culled + 1, buffers->culled[0], buffers->rows};
-    return r3d_pipeline_draw_split(&part, 1, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
 }
 
 typedef struct {
@@ -1058,12 +1061,11 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
     raster_rig_t* r = rig_open(attached, 2);
     draw(r);
     TEST_ASSERT_EQUAL_INT(rows.even, rows.top);
-    const raster_buffers_t picture_buffers = raster_carve(&r->raster);
-    const gfx_target_t* picture = &picture_buffers.picture;
+    const gfx_color_t* picture = raster_color(&r->raster);
     const size_t bytes = gfx_attachment_bytes(IMAGE_U16, W, H);
     void* expected = malloc(2 * bytes);
     TEST_ASSERT_NOT_NULL(expected);
-    memcpy(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
+    memcpy(expected, picture, bytes);
     memcpy((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     raster_split_t split = {0};
     r->raster.split = &split;
@@ -1077,7 +1079,7 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
         TEST_ASSERT_TRUE(share < JOB_SHARE_EVEN    ? rows.top < rows.even
                          : share == JOB_SHARE_EVEN ? rows.top == rows.even
                                                    : rows.top > rows.even);
-        TEST_ASSERT_EQUAL_MEMORY(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
+        TEST_ASSERT_EQUAL_MEMORY(expected, picture, bytes);
         TEST_ASSERT_EQUAL_MEMORY((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     }
     free(expected);

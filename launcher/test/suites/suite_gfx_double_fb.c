@@ -278,9 +278,6 @@ run_gfx_double_fb_suite(void) {
     RUN_TEST(test_raw_framebuffer_access_forgets_the_fill);
     RUN_TEST(test_clear_on_send_ends_with_its_mode);
 }
-#else
-void
-run_gfx_double_fb_suite(void) {}
 #endif
 
-SUITE_REGISTER(run_gfx_double_fb_suite);
+SUITE_HOST_ONLY(run_gfx_double_fb_suite, "uses the host heap and presentation harness");

@@ -713,6 +713,37 @@ class DeviceTests(unittest.TestCase):
                 self.assertEqual(reason, ending)
                 self.assertEqual(marker in data, ending == "complete")
 
+    def test_shell_chatter_does_not_hide_a_stalled_selftest(self):
+        marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
+        shell = b"I (1) shell: 12.0 fps\n"
+        connection = FakeConnection([b"SUITE_DONE name=run_first_suite\n", *([shell] * 8), marker])
+        ticks = itertools.count()
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(device.time, "monotonic", side_effect=lambda: next(ticks)):
+            data, reason = device.capture(connection, Path(directory) / "capture.log", 60, 3)
+        self.assertEqual(reason, "idle")
+        self.assertIn(shell, data)
+        self.assertNotIn(marker, data)
+
+    def test_suite_progress_keeps_selftest_capture_alive(self):
+        progress = b"SUITE_DONE name=run_first_suite\n"
+        marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
+        shell = b"I (1) shell: 12.0 fps\n"
+        chunks = [progress, shell] * 4 + [marker]
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(device.time, "monotonic", side_effect=itertools.count()):
+            data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", 60, 5)
+        self.assertEqual(reason, "complete")
+        self.assertEqual(data, b"".join(chunks))
+
+    def test_console_ready_uses_complete_lines_across_chunks(self):
+        chunks = [b"BUILD_ID=expected\nlistening", b" for 'screenshot'\n", b"late output\n"]
+        with tempfile.TemporaryDirectory() as directory:
+            data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", 1, None,
+                                          "expected", complete=device.console_up("expected"))
+        self.assertEqual(reason, "complete")
+        self.assertEqual(data, b"".join(chunks[:2]))
+
     def test_capture_rejects_build_id_seen_after_expected_id(self):
         connection = FakeConnection([
             b"BUILD_ID=expected\n",
@@ -1738,6 +1769,45 @@ class RunSuiteReportGenerationTests(unittest.TestCase):
                  mock.patch.object(device_report, "write_report_for_capture",
                                    side_effect=RuntimeError("disk full")):
                 self.assertEqual(device.run_suite(args, store, BOARD), 0)
+
+
+class SuiteSkipOutputTests(unittest.TestCase):
+    def test_full_capture_prints_the_skip_once_in_each_output_mode(self):
+        capture = b"SUITE_SKIP name=host_runner reason=fixture uses host precision = reference input\r\n"
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose), contextlib.redirect_stdout(io.StringIO()) as out:
+                device.print_suite_output(capture, Path("console.log"), "selftest", "complete",
+                                          verbose, device.BOOTS_FROM_RESET)
+                self.assertEqual(out.getvalue().count("fixture uses host precision = reference input"), 1)
+
+    def test_explicit_skip_is_a_non_success_with_its_own_verdict(self):
+        connection = FakeConnection([
+            b"SUITE_SKIP name=sand reason=fixture uses host precision = reference input\r\n"
+            b"RUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0 skipped=1\r\n",
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "records"
+            with recorded_serial(connection, root), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(device.run_suite(suite_args(), mock_store(), BOARD), 1)
+                self.assertIn("suite sand: skipped on this platform", out.getvalue())
+
+
+    def test_explicit_skip_requires_only_the_completion_flag(self):
+        connection = FakeConnection([b"RUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0 skipped=1\n"])
+        with tempfile.TemporaryDirectory() as directory, \
+             recorded_serial(connection, Path(directory) / "records"), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(device.run_suite(suite_args(), mock_store(), BOARD), 1)
+        self.assertIn("suite sand: skipped on this platform", out.getvalue())
+
+    def test_incomplete_capture_names_the_last_finished_suite(self):
+        capture = b"SUITE_DONE name=run_first_suite\nSUITE_DONE name=run_second_suite\n"
+        for reason in ("idle", "timeout"):
+            with self.subTest(reason=reason), contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaisesRegex(RuntimeError, "no completion line"):
+                    device.print_suite_output(capture, Path("console.log"), "selftest", reason,
+                                              False, device.BOOTS_FROM_RESET)
+                self.assertIn("last finished: run_second_suite", out.getvalue())
 
 
 class RunSuiteRecordsWorktreeTests(unittest.TestCase):

@@ -1,11 +1,8 @@
 /*
  * Portable suite: narrowing a suite's run to the tests a pattern picks
- * (suites.h). Host only. gate_fixture_suite asks the gate directly, since a
- * real RUN_TEST would nest one Unity run in another; the other fixtures run
- * real ones for launcher/test/tests/test_suite_filter_output.py.
+ * (suites.h). A selection probe inside a Unity test queries the gate
+ * directly to avoid nesting Unity runs.
  */
-#ifndef DEVICE_BUILD
-
 #include <stdio.h>
 #include <string.h>
 
@@ -14,6 +11,7 @@
 
 #include "collections/strbuf.h"
 
+#ifndef DEVICE_BUILD
 #define GATE_TESTS 4
 
 static const char* const gate_names[GATE_TESTS] = {"test_fire_fits", "test_gas_fits", "test_fire_and_gas_fit",
@@ -21,14 +19,21 @@ static const char* const gate_names[GATE_TESTS] = {"test_fire_fits", "test_gas_f
 
 static int ran[GATE_TESTS];
 static int probe_calls;
+static bool selection_probe_active;
+
+static void test_a_plain_request_runs_every_test(void);
 
 static void
-probe(void) {
+test_unselected_probe(void) {
     probe_calls++;
 }
 
 static void
 gate_fixture_suite(void) {
+    if (!selection_probe_active) {
+        RUN_TEST_CASE(test_a_plain_request_runs_every_test, "probe");
+        return;
+    }
     for (int i = 0; i < GATE_TESTS; i++) {
         ran[i] += suites_test_runs(gate_names[i]) ? 1 : 0;
     }
@@ -36,8 +41,13 @@ gate_fixture_suite(void) {
 
 static void
 timed_probe_suite(void) {
-    suite_run_test_timed(probe, "test_unselected_probe", 0);
+    RUN_TEST(test_unselected_probe);
 }
+
+#endif
+
+SUITE_HOST_ONLY_ON_REQUEST(gate_fixture_suite, "supports nested host request tests");
+SUITE_HOST_ONLY_ON_REQUEST(timed_probe_suite, "supports nested host request tests");
 
 static void
 test_fire_fits(void) {
@@ -96,12 +106,11 @@ case_limit_suite(void) {
     RUN_TEST_CASE(test_case, "front", "a:b");
 }
 
-SUITE_REGISTER_ON_REQUEST(gate_fixture_suite);
-SUITE_REGISTER_ON_REQUEST(timed_probe_suite);
 SUITE_REGISTER_ON_REQUEST(filter_fixture_suite);
 SUITE_REGISTER_ON_REQUEST(case_fixture_suite);
 SUITE_REGISTER_ON_REQUEST(case_limit_suite);
 
+#ifndef DEVICE_BUILD
 static void
 fixture(void) {
     memset(ran, 0, sizeof ran);
@@ -111,7 +120,10 @@ fixture(void) {
 static suite_run_t
 request(const char* text) {
     suite_run_t run;
+    const bool previous_probe = selection_probe_active;
+    selection_probe_active = true;
     suites_run_request(text, &run);
+    selection_probe_active = previous_probe;
     return run;
 }
 
@@ -251,6 +263,24 @@ test_an_unknown_or_overlong_suite_is_not_found(void) {
     TEST_ASSERT_EQUAL_STRING_LEN(name, overlong.name, overlong.name_length);
 }
 
+void
+run_suite_filter_requests_suite(void) {
+    RUN_TEST(test_a_plain_request_runs_every_test);
+    RUN_TEST(test_a_pattern_runs_only_the_tests_whose_name_contains_it);
+    RUN_TEST(test_several_patterns_select_the_union);
+    RUN_TEST(test_a_lone_pattern_matching_nothing_runs_no_test);
+    RUN_TEST(test_a_miss_beside_a_hit_still_runs_the_hit_and_is_counted);
+    RUN_TEST(test_a_plain_request_after_a_filtered_one_runs_every_test);
+    RUN_TEST(test_a_pattern_at_the_length_limit_is_accepted_and_one_more_is_refused);
+    RUN_TEST(test_the_pattern_count_at_the_limit_is_accepted_and_one_more_is_refused);
+    RUN_TEST(test_an_empty_pattern_is_refused);
+    RUN_TEST(test_an_unknown_or_overlong_suite_is_not_found);
+    RUN_TEST(test_the_timed_runner_skips_a_test_the_filter_does_not_select);
+}
+#endif
+
+SUITE_HOST_ONLY(run_suite_filter_requests_suite, "exercises requests inside an active Unity test");
+
 typedef struct {
     const char* pattern;
     const char* name;
@@ -282,12 +312,13 @@ typedef struct {
 } listing_t;
 
 static void
-list_one(const char* name, bool on_request, void* context) {
+list_one(const suite_entry_t* suite, void* context) {
+    const char* name = suite->name;
     listing_t* listing = context;
     listing->seen++;
     listing->in_order &= listing->previous == NULL || strcmp(listing->previous, name) < 0;
     listing->previous = name;
-    listing->fixtures_on_request += on_request && strstr(name, "_fixture_suite") != NULL;
+    listing->fixtures_on_request += suite->on_request && strstr(name, "_fixture_suite") != NULL;
 }
 
 static void
@@ -301,21 +332,8 @@ test_the_listing_names_every_suite_in_order_with_its_on_request_mark(void) {
 
 void
 run_suite_filter_suite(void) {
-    RUN_TEST(test_a_plain_request_runs_every_test);
-    RUN_TEST(test_a_pattern_runs_only_the_tests_whose_name_contains_it);
-    RUN_TEST(test_several_patterns_select_the_union);
-    RUN_TEST(test_a_lone_pattern_matching_nothing_runs_no_test);
-    RUN_TEST(test_a_miss_beside_a_hit_still_runs_the_hit_and_is_counted);
-    RUN_TEST(test_a_plain_request_after_a_filtered_one_runs_every_test);
-    RUN_TEST(test_the_timed_runner_skips_a_test_the_filter_does_not_select);
-    RUN_TEST(test_a_pattern_at_the_length_limit_is_accepted_and_one_more_is_refused);
-    RUN_TEST(test_the_pattern_count_at_the_limit_is_accepted_and_one_more_is_refused);
-    RUN_TEST(test_an_empty_pattern_is_refused);
-    RUN_TEST(test_an_unknown_or_overlong_suite_is_not_found);
     RUN_TEST(test_each_pattern_picks_exactly_the_names_its_case_says);
     RUN_TEST(test_the_listing_names_every_suite_in_order_with_its_on_request_mark);
 }
 
-SUITE_REGISTER(run_suite_filter_suite)
-
-#endif /* DEVICE_BUILD */
+SUITE_REGISTER(run_suite_filter_suite);

@@ -164,11 +164,11 @@ title Content: back colour, a vertex's 3 bytes (or a triangle's 2) from back_col
 | Rule | Detail |
 |---|---|
 | Owners | the header's word order is the `enum` in `r3d_lit_mesh.c`; `VERTEX_LIMIT` (65535) there caps the four counts (`ASSET_ERR_BOUNDS`); `r3d_lit_cluster_t` and `r3d_lit_node_t` are `_Static_assert`ed to 24 and 16 bytes with the field offsets above, and `lit_mesh.py`'s `CLUSTER` and `NODE` write the same bytes |
-| Arrays | each offset a multiple of 4 and at least 48, the array inside the entry; the writer pads each array to 4 bytes and sets the offset of an empty one to 0 (`ASSET_ERR_BOUNDS`, also for a header shorter than 48 bytes); only colours, face colours and back colours may be 0 |
+| Arrays | Positions, triangles, clusters and nodes use offsets on a 4-byte boundary at or after byte 48. Colour arrays use the same alignment when present, or offset 0 when absent. Every referenced array fits the entry (`ASSET_ERR_BOUNDS`). |
 | Colour source | At most one of colours and face colours (`ASSET_ERR_FORMAT` for both) |
 | Back colours | in the mesh's own encoding, for every double-sided cluster or none: each cluster's run starts at its `back_first`, the runs tile the array in cluster order, and a single-sided cluster's `back_first` is 0 (`ASSET_ERR_FORMAT`, also for back colours on a mesh with no colours or no double-sided cluster); without them a double-sided cluster shows its front colours from both sides; a colourless prototype's come with its [LCOL](LCOL.md) set |
 | Scale | `position_scale` is ticks per model unit, in 1..`INT_MAX` (`ASSET_ERR_FORMAT`); positions are int16 ticks |
-| Counts | at least one cluster and one node (`ASSET_ERR_FORMAT`) |
+| Counts | At least one cluster and one node (`ASSET_ERR_FORMAT`); triangle count may be zero, including a mesh whose visible geometry is its LCRV sibling |
 | Clusters | vertex and triangle ranges each tile their array once and in order: the first starts at 0, each starts at the previous end, the last ends at the count (`ASSET_ERR_FORMAT`); each cluster's vertex and triangle ranges lie inside the mesh and its triangles index only its own vertices (`ASSET_ERR_BOUNDS`) |
 | Nodes | a leaf's children are clusters, an inner node's are nodes, `first + count` inside that array; an inner node's children come after it, so a walk down the tree ends, and number at most `R3D_LIT_NODE_CHILDREN_MAX` (8), the cluster tree's fanout (`ASSET_ERR_BOUNDS`); the writer limits `count` to `MAX_NODE_CHILDREN` and hangs every cluster off exactly one leaf, no deeper than `R3D_LIT_TREE_DEPTH_MAX` (10) below the root |
 | Order | header, then the arrays in the order of the Part table, each padded to 4; padding zero |

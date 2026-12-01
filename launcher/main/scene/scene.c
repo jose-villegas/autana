@@ -208,7 +208,8 @@ open_lod_bits(scene_t* scene) {
     size_t words = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
-        words += R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * (size_t)drawn_copies(r);
+        words += r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * drawn_copies(r)
+                                  : r3d_lod_instance_words(&r->mesh);
     }
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -222,7 +223,8 @@ open_lod_bits(scene_t* scene) {
     uint32_t* next = scene->lod_bits;
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
-        const size_t copy_words = R3D_LOD_STATE_WORDS(r->mesh.lod_group_count);
+        const size_t copy_words =
+            r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) : r3d_lod_instance_words(&r->mesh);
         r->lod_words = (uint32_t)copy_words * (uint32_t)drawn_copies(r);
         r->lod_coarse = r->lod_words > 0 ? next : NULL;
         if (r->batch != NULL) {
@@ -259,18 +261,24 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
         }
         /* The highest set opens only when every lower one is there too; the
          * sets' count fits the renderer's. */
-        const asset_status_t status = asset->renderers[row->renderer].colour_set != 0 || sets > UINT16_MAX
-                                          ? ASSET_ERR_FORMAT
-                                          : r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(sets - 1U), &r->mesh);
+        const asset_status_t status =
+            r->mesh.curve_count != 0 || asset->renderers[row->renderer].colour_set != 0 || sets > UINT16_MAX
+                ? ASSET_ERR_FORMAT
+                : r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(sets - 1U), &r->mesh);
         if (status != ASSET_OK) {
             return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
         }
         r3d_batch_t* batch = &scene->batches[i];
         *batch = scene_asset_batch(asset, i, &r->mesh, scene->chunks);
-        r->batch = batch;
         r->colour_sets = (uint16_t)sets;
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+static void*
+take_curve_errors(size_t bytes, size_t align) {
+    (void)align;
+    return scene_allocate_kept(bytes);
 }
 
 /* Opens renderer `i`'s mesh and its colours. */
@@ -280,7 +288,12 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
     const char* mesh =
         lit ? scene->asset.renderers[i].mesh : scene->asset.skinned_renderers[i - scene->asset.renderer_count].mesh;
     r3d_lit_mesh_t* view = &scene->renderers[i].mesh;
-    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view);
+    const memory_take_fn take = scene->renderers[i].batch == NULL ? take_curve_errors : NULL;
+    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view, take);
+    scene->renderers[i].opened_curve_errors = view->curve_errors;
+    if (status == ASSET_ERR_MEMORY) {
+        return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, mesh);
+    }
     if (status == ASSET_OK && lit && scene->asset.renderers[i].colour_set != SCENE_ASSET_COLOUR_SET_OWN) {
         status = r3d_lit_mesh_open_colours(pack, mesh, scene->asset.renderers[i].colour_set, view);
     }
@@ -297,6 +310,9 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
 /* Opens every renderer's mesh, then their coarse bits; stops at the first that fails. */
 static scene_failure_t
 open_meshes(scene_t* scene, const asset_pack_t* pack) {
+    for (int i = 0; i < scene->asset.batch_count; i++) {
+        scene->renderers[scene->asset.batches[i].renderer].batch = &scene->batches[i];
+    }
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_failure_t opened = open_mesh(scene, pack, i);
         if (opened.status != SCENE_OK) {
@@ -461,6 +477,7 @@ free_columns(scene_t* scene) {
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_texturing_free(&scene->renderers[i]);
         scene_mesh_release(&scene->renderers[i]);
+        scene_free_kept((void*)scene->renderers[i].opened_curve_errors);
     }
     scene_hierarchy_release(scene);
     scene_free_kept(scene);

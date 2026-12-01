@@ -43,9 +43,10 @@ sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE.parents[1] / "render"))
 from build.c_enum import read_enum  # noqa: E402
 from check_avi import read_video  # noqa: E402
-from coverage_table import ROOT, build, scored  # noqa: E402
+from coverage_table import ROOT, scored  # noqa: E402
 from generated_blocks import replace_block  # noqa: E402
 from morph_packs import morph_packs  # noqa: E402
+from render.host_build import build_host  # noqa: E402
 from render_compare import _box_mean  # noqa: E402
 from render_temporal import TEMPORAL_BLOCK_SIDE  # noqa: E402
 
@@ -217,7 +218,7 @@ def main():
         work = pathlib.Path(options.work or temporary)
         if options.morph:
             variants.append(("morph", morph_packs(options.morph, work / "morph-packs")))
-        renderer = options.renderer or build(options.script, work / "build")
+        renderer = options.renderer or str(build_host(options.script, work / "build", cwd=ROOT))
         body = table(renderer, options.render, variants, options.ramp or [None], work)
     print(body)
     if options.doc:

@@ -51,11 +51,11 @@ static GFX_TARGET_STORAGE(1) strip_target;
 static GFX_TARGET_STORAGE(1) frame_target = GFX_TARGET_COLOR_INIT(NULL, GFX_WIDTH, GFX_HEIGHT);
 static recti_t clip;
 
-#ifndef ESP_PLATFORM
+#if BUILD_VARIANT_SELFTEST_OR_HOST
 void
 gfx_band_begin_for_test(int row) {
     band_render_active = true;
-    gfx_target_of_color(&strip_target.target, fb + row * GFX_WIDTH, GFX_WIDTH, GFX_BAND_HEIGHT, row);
+    gfx_target_of_color(&strip_target.target, fb + (row * GFX_WIDTH), GFX_WIDTH, GFX_BAND_HEIGHT, row);
 }
 
 void
