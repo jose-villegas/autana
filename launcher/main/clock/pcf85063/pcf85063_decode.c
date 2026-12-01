@@ -30,7 +30,7 @@ static int
 from_bcd(uint8_t value, int min, int max) {
     const int high = value >> BCD_NIBBLE_BITS;
     const int low = value & BCD_DIGIT_MASK;
-    const int decoded = high * DECIMAL_BASE + low;
+    const int decoded = (high * DECIMAL_BASE) + low;
     return high < DECIMAL_BASE && low < DECIMAL_BASE && decoded >= min && decoded <= max ? decoded : -1;
 }
 
@@ -57,11 +57,12 @@ pcf85063_regs_to_utc(const uint8_t regs[PCF85063_REG_COUNT], int64_t* out) {
     }
 
     /* Year zero is 2000, so each preceding group starting at a multiple of four includes a leap day. */
-    int days = year * DAYS_PER_YEAR + (year + LEAP_PERIOD - 1) / LEAP_PERIOD + day - 1;
+    int days = (year * DAYS_PER_YEAR) + ((year + LEAP_PERIOD - 1) / LEAP_PERIOD) + day - 1;
     for (int m = 1; m < month; m++) {
         days += month_days(year, m);
     }
-    *out = CLOCK_UTC_FIRST + (int64_t)days * MATH_S_PER_DAY + hour * MATH_S_PER_HOUR + minute * MATH_S_PER_MIN + second;
+    *out = CLOCK_UTC_FIRST + ((int64_t)days * MATH_S_PER_DAY) + (hour * MATH_S_PER_HOUR) + (minute * MATH_S_PER_MIN)
+           + second;
     return true;
 }
 
