@@ -45,6 +45,10 @@ INSIDE_AGREEMENT = 0.3
 # outline pixel of depth over most of it: a 3,207-triangle lion relief reads as a face at 409 triangles, as a
 # blob at 60.
 REPEAT_INSIDE_AGREEMENT = 0.6
+# Its features are mostly turns of the surface that depth barely sees, so it also keeps each pixel's slope at
+# least as main's 444-triangle lion did (54% within 20 degrees); the lion's face is a blob at 358 (49%).
+REPEAT_SHADING_ANGLE = 20.0
+REPEAT_SHADING_AGREEMENT = 0.5
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
@@ -142,6 +146,28 @@ class Piece:
                 return False
         return True
 
+    def _view_normals(self, views):
+        """Each pixel's surface normal from its depth slope, NaN where a neighbour is uncovered."""
+        spacing = self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1)
+        for depth in views:
+            rows, columns = np.gradient(np.where(np.isfinite(depth), depth, np.nan), spacing)
+            normal = np.stack((-columns, -rows, np.ones_like(rows)), axis=-1)
+            yield normal / np.linalg.norm(normal, axis=-1, keepdims=True)
+
+    @cached_property
+    def _source_normals(self):
+        return tuple(self._view_normals(self._source_depth))
+
+    def _shading_matches(self, views):
+        least = math.cos(math.radians(REPEAT_SHADING_ANGLE))
+        for source, drawn in zip(self._source_normals, self._view_normals(views), strict=True):
+            covered = np.isfinite(source[..., 0])
+            # An uncovered drawn neighbour gives NaN, which never agrees.
+            agree = np.sum(source[covered] * drawn[covered], axis=-1) >= least
+            if np.count_nonzero(agree) < REPEAT_SHADING_AGREEMENT * len(agree):
+                return False
+        return True
+
     def _sample(self, error):
         positions, triangles, count = self._candidate(error)
         if (self.constant or not len(self.triangles) or not self.diagonal
@@ -152,7 +178,8 @@ class Piece:
     def matches_shape(self, positions, triangles):
         views = tuple(self._depth_views(positions, triangles))
         return (all(score >= OUTLINE_IOU for score in self._outline_iou(views)) and self._outlines_stay(views)
-                and self._inside_matches(positions, triangles, views=views))
+                and self._inside_matches(positions, triangles, views=views)
+                and (self.copies == 1 or self._shading_matches(views)))
 
     @cached_property
     def _outline_floor(self):

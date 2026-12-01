@@ -535,7 +535,8 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
     else:
         candidate, moved = detail.measured(positions, tris, error, run, whole)
     stand, candidates = candidate[2]
-    if floor is not None and (len(stand.tris) != budget or not floor.matches_shape(stand.positions, stand.tris)):
+    # A stand-in under its budget keeps its moved vertices; only one over it or off the shape takes the measured level.
+    if floor is not None and (len(stand.tris) > budget or not floor.matches_shape(stand.positions, stand.tris)):
         _, faces, count = floor._candidate(sample)
         if len(faces) == count == budget and floor.matches_shape(positions, faces):
             measured = detail.surface_error(positions, tris, positions, faces)

@@ -35,6 +35,27 @@ SPLIT_POLE_GAP = 0.00035
 FRACTIONAL_PLACEMENT = 128.00025
 
 
+
+def plaque(cells, relief, waves=3):
+    """A closed 200-unit plaque: a flat back, walls up to a rim, and a front whose `waves` half-waves per side rise
+    and sink by `relief` inside the rim, so every view keeps the same outline."""
+    steps = np.linspace(0., 200., cells + 1)
+    y, z = np.meshgrid(steps, steps, indexing="ij")
+    rim = 24.
+    front = rim - relief + relief * np.sin(y / 200. * waves * np.pi) * np.sin(z / 200. * waves * np.pi)
+    front[(y == 0.) | (y == 200.) | (z == 0.) | (z == 200.)] = rim
+    corners = np.array([[0., 0.], [200., 0.], [200., 200.], [0., 200.]])
+    points = np.concatenate((np.stack((front, y, z), axis=-1).reshape(-1, 3),
+                             np.column_stack((np.zeros(4), corners)), np.column_stack((np.full(4, rim), corners))))
+    grid = np.arange((cells + 1) ** 2).reshape(cells + 1, cells + 1)
+    a, b, c, d = grid[:-1, :-1].ravel(), grid[1:, :-1].ravel(), grid[1:, 1:].ravel(), grid[:-1, 1:].ravel()
+    back, top = len(points) - 8, len(points) - 4
+    walls = ([[back + k, back + (k + 1) % 4, top + (k + 1) % 4] for k in range(4)]
+             + [[back + k, top + (k + 1) % 4, top + k] for k in range(4)])
+    faces = np.concatenate((np.stack((a, b, c), axis=1), np.stack((a, c, d), axis=1),
+                            [[back, back + 2, back + 1], [back, back + 3, back + 2]], walls))
+    return points, faces
+
 class CurveTests(unittest.TestCase):
     def test_shared_error_matches_uncached_counts_with_one_search_per_piece(self):
         p, t = sphere(rings=SPHERE_RINGS)
@@ -230,31 +251,20 @@ class SharedErrorTests(unittest.TestCase):
         self.assertFalse(piece.matches_shape(*ring(4)))
 
     def test_a_repeated_relief_keeps_its_depth_where_one_object_may_flatten(self):
-        def plaque(cells, relief):
-            # A closed 200-unit plaque: a flat back, walls up to a rim, and a front whose bumps rise and sink by
-            # `relief` inside the rim, so every view keeps the same outline.
-            steps = np.linspace(0., 200., cells + 1)
-            y, z = np.meshgrid(steps, steps, indexing="ij")
-            rim = 24.
-            front = rim - relief + relief * np.sin(y / 200. * 3 * np.pi) * np.sin(z / 200. * 3 * np.pi)
-            front[(y == 0.) | (y == 200.) | (z == 0.) | (z == 200.)] = rim
-            corners = np.array([[0., 0.], [200., 0.], [200., 200.], [0., 200.]])
-            points = np.concatenate((np.stack((front, y, z), axis=-1).reshape(-1, 3),
-                                     np.column_stack((np.zeros(4), corners)), np.column_stack((np.full(4, rim), corners))))
-            grid = np.arange((cells + 1) ** 2).reshape(cells + 1, cells + 1)
-            a, b, c, d = grid[:-1, :-1].ravel(), grid[1:, :-1].ravel(), grid[1:, 1:].ravel(), grid[:-1, 1:].ravel()
-            back, top = len(points) - 8, len(points) - 4
-            walls = [[back + k, back + (k + 1) % 4, top + (k + 1) % 4] for k in range(4)] +                     [[back + k, top + (k + 1) % 4, top + k] for k in range(4)]
-            faces = np.concatenate((np.stack((a, b, c), axis=1), np.stack((a, c, d), axis=1),
-                                    [[back, back + 2, back + 1], [back, back + 3, back + 2]], walls))
-            return points, faces
-
         flat = plaque(1, 0.)
         for copies, flattens in ((1, True), (2, False)):
             with self.subTest(copies=copies):
                 piece = owner.Piece("plaque", *plaque(48, 8.), copies)
                 self.assertEqual(piece.matches_shape(*flat), flattens)
                 self.assertTrue(piece.matches_shape(*plaque(24, 8.)))
+
+    def test_a_repeated_relief_keeps_its_shading_where_its_depth_stays_within_a_pixel(self):
+        # Sixteen ripples 3 units deep, under one outline pixel of the 200-unit plaque, turn its face by up to 37 degrees.
+        piece = owner.Piece("plaque", *plaque(64, 3., waves=16), 2)
+        flat = plaque(1, 0.)
+        self.assertTrue(piece._inside_matches(*flat))
+        self.assertFalse(piece.matches_shape(*flat))
+        self.assertTrue(piece.matches_shape(*plaque(48, 3., waves=16)))
 
     def test_long_sloped_band_allows_removing_interior_vertices(self):
         # The YZ projection goes from a subpixel strip to a line when the interior vertex moves.
@@ -349,6 +359,24 @@ class SharedErrorTests(unittest.TestCase):
         bowl_piece = owner.Piece("bowl surface", bowl_points, bowl_faces, 1)
         with patch.object(owner, "INSIDE_AGREEMENT", .9):
             self.assertTrue(bowl_piece._inside_matches(emitted.positions, emitted.tris[emitted.materials == 0]))
+
+    def test_a_stand_in_under_its_budget_keeps_its_moved_vertices(self):
+        positions = self.positions * [1., 2., 3.]
+        piece = owner.Piece("ellipsoid", positions, self.tris, 1)
+        floor = owner.cap(piece, owner.MAX_FLOOR_SHARE)
+        count = owner.piece_count(piece, floor, owner.MAX_FLOOR_SHARE)
+        best = stand_ins.best_stand_in
+
+        def short(positions, rgb, tris, materials, budget, *rest, **kwargs):
+            # meshoptimizer may stop a triangle short of its target.
+            return best(positions, rgb, tris, materials, budget - 1, *rest, **kwargs)
+
+        with patch.object(stand_ins, "best_stand_in", side_effect=short):
+            emitted, _, _, _ = simplify.stand_in_within(
+                positions, np.full_like(positions, 128.), self.tris, np.zeros(len(self.tris), dtype=int), count, 1.,
+                simplify.PERMISSIVE, None, floor, owner.sample_error(piece, floor))
+        self.assertEqual(emitted.kind, "regular")
+        self.assertLess(len(emitted.tris), count)
 
     def test_inside_matches_depth_shift_on_thin_piece(self):
         points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
