@@ -9,7 +9,7 @@
 #include "unity.h"
 
 #ifdef DEVICE_BUILD
-#include "esp_heap_caps.h"
+#include "core/memory.h"
 #else
 #include "clock/clock_chip.h"
 #include "clock_fake.h"
@@ -440,14 +440,14 @@ test_repeated_timezone_sets(void) {
     strcpy(saved, clock_timezone());
 
     const char* const entry = getenv("TZ");
-    const size_t free_heap = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    const size_t free_heap = memory_free_bytes(MEMORY_8BIT);
     bool applied = true;
     bool same_entry = entry != NULL;
     bool same_heap = true;
     for (size_t i = 0; i < sizeof zones / sizeof zones[0]; i++) {
         applied &= clock_selftest_apply_timezone(zones[i]);
         same_entry &= getenv("TZ") == entry;
-        same_heap &= heap_caps_get_free_size(MALLOC_CAP_8BIT) == free_heap;
+        same_heap &= memory_free_bytes(MEMORY_8BIT) == free_heap;
     }
     const bool restored = clock_selftest_apply_timezone(saved);
     TEST_ASSERT_TRUE(applied);

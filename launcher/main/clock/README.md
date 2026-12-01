@@ -56,8 +56,11 @@ and names the zone in the error.
 ## Drift
 
 `drift_ms` is system time minus RTC time at a detected RTC second edge.
-`synced_s` is elapsed monotonic time since boot sync or SET. An initial
-boot sample can be up to one second out of phase.
+`synced_s` is elapsed monotonic time since boot sync or SET. A boot read can
+start up to a second out of phase.
 
 SET clears STOP about 508 ms early so the RTC's first tick lands on the
 next system second and drift starts near zero.<sup>[[108]](../../../docs/Citations.md#nxp-pcf85063a)</sup>
+
+After a SET, the system clock and the RTC moved apart by under half a second
+in an hour, so the clock does not re-read the RTC after boot.
