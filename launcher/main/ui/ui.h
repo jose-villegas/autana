@@ -71,7 +71,7 @@
 
 /* Feedback colours: a good and a bad reading. */
 #define UI_GOOD_RGB        0x3DDC97
-#define UI_BAD_RGB         0xFF6472
+#define UI_BAD_RGB         0xFF5C5C
 
 /* Pass as ui_end()'s background to draw without clearing first, for a UI laid
  * over an app's own output rather than replacing it. */
@@ -326,6 +326,8 @@ int ui_clipped_text(void);
 
 /* One line's height at the current theme's text scale. */
 int ui_text_height(void);
+/* The current text ink as 0xRRGGBB, including any colour override. */
+uint32_t ui_text_rgb(void);
 /* Text is clipped to its rectangle and centred vertically. */
 void ui_text(recti_t r, const char* s);
 void ui_text_right(recti_t r, const char* s);
@@ -345,7 +347,7 @@ typedef struct {
     int minute_of_day;    /* 0..1439, or UI_STATUS_TIME_UNSET */
     bool battery_present; /* false for an absent battery or an invalid snapshot */
     uint8_t percent;      /* 0..100 */
-    uint8_t low_percent;  /* The caller's battery warning threshold. */
+    uint8_t low_percent;  /* The caller supplies the warning threshold, e.g. from a setting. */
     bool charging;
     bool charge_done;
 } ui_status_t;

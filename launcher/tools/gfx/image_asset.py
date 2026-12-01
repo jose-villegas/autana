@@ -4,7 +4,7 @@ host; main/draw/draw_image.c and main/draw/draw_sprite.c are the firmware's.
 
 A NAME.image.toml names its source, a PNG in its own folder, how many quarter
 turns clockwise take the source to the stored pixels and, for a sprite, its
-nine-slice border. An optional `[art]` table holds generator settings.
+nine-slice border.
 The pack id is NAME. The layout is in
 docs/assets/formats/IMAG.md. Pixels are stored as the panel takes them
 (image/pixel/rgb565.h's byte-swapped RGB565), so drawing one is a copy. A
@@ -241,7 +241,7 @@ def bake(path):
     """(type, bytes) of the entry a .image.toml makes: an IMAG, or a SPRT
     when it names a border. The border is in the source's own frame and
     turns with it."""
-    source, turns = load_source(path, ("source", "quarter_turns", "border", "art"))
+    source, turns = load_source(path, ("source", "quarter_turns", "border"))
     border = load_border(path)
     try:
         image = read_png(source.read_bytes())

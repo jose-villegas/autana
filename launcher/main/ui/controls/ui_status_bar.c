@@ -9,7 +9,6 @@
 #include "ui/controls/ui_widgets.h"
 #include "ui/layout/ui_anchor.h"
 
-#define STATUS_BATTERY_ENTRY    "status_battery"
 #define STATUS_CONTENT_GAP      (UI_MARGIN / 4)
 #define STATUS_PERCENT_MAX      100
 #define STATUS_MINUTES_PER_HOUR 60
@@ -66,7 +65,7 @@ draw_battery_bolt(recti_t inner) {
 
     mu_Context* ctx = ui_context();
     mu_push_clip_rect(ctx, ui_mu_from_recti(inner));
-    /* The knockout matches the unfilled cavity even when ui_text_halo() picks a different shade. */
+    /* A fixed UI_BACKGROUND edge keeps the bolt readable on the fill and in the dark cavity. */
     ui_color_begin(UI_COLOR_TEXT, UI_BACKGROUND);
     for (int i = 0; i < count - 1; i++) {
         ui_icon((recti_t){bolt.x + passes[i].dx, bolt.y + passes[i].dy, bolt.w, bolt.h}, icon, NULL);

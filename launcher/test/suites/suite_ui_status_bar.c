@@ -20,13 +20,6 @@
 #define CHARGING_LOW_THRESHOLD 10
 #define CHARGING_FULL          97
 
-/* Pixel contract for the packed artwork and its native-size placement. */
-#define OUTLINE_WIDTH          43
-#define OUTLINE_HEIGHT         24
-#define RIGHT_BORDER           7
-#define FILL_INSET             4
-#define FULL_FILL_WIDTH        32
-#define FILL_HEIGHT            16
 #define KNOCKOUT_RADIUS        1
 
 static const ui_theme_t STATUS_THEME = {.text = TEST_INK, .text_scale = DRAW_GLYPH_SCALE};
@@ -34,6 +27,16 @@ static const ui_theme_t STATUS_THEME = {.text = TEST_INK, .text_scale = DRAW_GLY
 static void
 fixture(void) {
     ui_init();
+}
+
+static void
+open_battery_sprite(sprite_t* battery) {
+    const handle_t load = asset_store_load(ASSET_ENGINE_PACK);
+    const asset_pack_t* pack = asset_store_loaded(load);
+    const asset_status_t status =
+        pack == NULL ? ASSET_ERR_NOT_FOUND : draw_sprite_open(pack, STATUS_BATTERY_ENTRY, battery);
+    asset_store_release(load);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, status);
 }
 
 static void
@@ -128,12 +131,14 @@ status_commands(void) {
             case UI_COMMAND_SPRITE: {
                 const ui_sprite_command_t* outline = (const ui_sprite_command_t*)cmd;
                 const sprite_t* sprite = outline->sprite;
-                TEST_ASSERT_EQUAL_INT(FILL_INSET, sprite->border.left);
-                TEST_ASSERT_EQUAL_INT(FILL_INSET, sprite->border.top);
-                TEST_ASSERT_EQUAL_INT(RIGHT_BORDER, sprite->border.right);
-                TEST_ASSERT_EQUAL_INT(FILL_INSET, sprite->border.bottom);
-                TEST_ASSERT_EQUAL_INT(OUTLINE_WIDTH, sprite->color.width);
-                TEST_ASSERT_EQUAL_INT(OUTLINE_HEIGHT, sprite->color.height);
+                sprite_t battery;
+                open_battery_sprite(&battery);
+                TEST_ASSERT_EQUAL_INT(battery.border.left, sprite->border.left);
+                TEST_ASSERT_EQUAL_INT(battery.border.top, sprite->border.top);
+                TEST_ASSERT_EQUAL_INT(battery.border.right, sprite->border.right);
+                TEST_ASSERT_EQUAL_INT(battery.border.bottom, sprite->border.bottom);
+                TEST_ASSERT_EQUAL_INT(battery.color.width, sprite->color.width);
+                TEST_ASSERT_EQUAL_INT(battery.color.height, sprite->color.height);
                 out.outline = ui_recti_from_mu(outline->rect);
                 out.outlines++;
                 break;
@@ -210,15 +215,21 @@ static void
 test_status_fill_widths(void) {
     fixture();
 
-    static const struct {
+    sprite_t battery;
+    open_battery_sprite(&battery);
+    const sprite_border_t border = battery.border;
+    const int full_width = battery.color.width - border.left - border.right;
+    const int fill_height = battery.color.height - border.top - border.bottom;
+
+    const struct {
         uint8_t percent;
         int width;
         const char* label;
     } cases[] = {
         {0, 0, "0%"},
-        {50, FULL_FILL_WIDTH / 2, "50%"},
-        {PERCENT_MAX, FULL_FILL_WIDTH, "100%"},
-        {OVER_PERCENT, FULL_FILL_WIDTH, "100%"},
+        {50, full_width / 2, "50%"},
+        {PERCENT_MAX, full_width, "100%"},
+        {OVER_PERCENT, full_width, "100%"},
     };
 
     const recti_t strip = {0, 0, ui_width(), UI_STATUS_BAR_HEIGHT};
@@ -229,8 +240,8 @@ test_status_fill_widths(void) {
         TEST_ASSERT_EQUAL_INT(cases[i].width > 0, commands.fills);
         TEST_ASSERT_EQUAL_INT(cases[i].width, commands.fill.w);
         if (commands.fills) {
-            const recti_t fill = {commands.outline.x + FILL_INSET, commands.outline.y + FILL_INSET, cases[i].width,
-                                  FILL_HEIGHT};
+            const recti_t fill = {commands.outline.x + border.left, commands.outline.y + border.top, cases[i].width,
+                                  fill_height};
             TEST_ASSERT_EQUAL_MEMORY(&fill, &commands.fill, sizeof fill);
         }
         TEST_ASSERT_EQUAL_INT(1, ui_probe_text_count(cases[i].label));
@@ -257,7 +268,10 @@ static void
 test_status_small_strips(void) {
     fixture();
     const ui_status_t status = {.battery_present = true, .percent = PERCENT_MAX, .charging = true};
-    const recti_t strip = {0, 0, 2 * UI_STATUS_BAR_SIDE_INSET + 3 * OUTLINE_WIDTH, UI_STATUS_BAR_HEIGHT};
+    sprite_t battery;
+    open_battery_sprite(&battery);
+    const int outline_width = battery.color.width;
+    const recti_t strip = {0, 0, 2 * UI_STATUS_BAR_SIDE_INSET + 3 * outline_width, UI_STATUS_BAR_HEIGHT};
     draw_status(strip, &status);
     const recti_t clock = assert_status_text("00:00", TEST_INK);
     TEST_ASSERT_LESS_OR_EQUAL_INT(recti_right(strip) - UI_STATUS_BAR_SIDE_INSET, recti_right(clock));
@@ -267,18 +281,18 @@ test_status_small_strips(void) {
     TEST_ASSERT_EQUAL_INT(0, commands.fills);
     TEST_ASSERT_EQUAL_INT(0, commands.bolts);
 
-    draw_status((recti_t){0, 0, 2 * UI_STATUS_BAR_SIDE_INSET + OUTLINE_WIDTH - 1, strip.h}, &status);
+    draw_status((recti_t){0, 0, 2 * UI_STATUS_BAR_SIDE_INSET + outline_width - 1, strip.h}, &status);
     recti_t clip;
     TEST_ASSERT_TRUE(ui_probe_text_clip("00:00", &clip));
     TEST_ASSERT_EQUAL_INT(UI_STATUS_BAR_SIDE_INSET, clip.x);
-    TEST_ASSERT_EQUAL_INT(OUTLINE_WIDTH - 1, clip.w);
+    TEST_ASSERT_EQUAL_INT(outline_width - 1, clip.w);
     TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("100%"));
     commands = status_commands();
     TEST_ASSERT_EQUAL_INT(0, commands.outlines);
     TEST_ASSERT_EQUAL_INT(0, commands.fills);
     TEST_ASSERT_EQUAL_INT(0, commands.bolts);
 
-    draw_status((recti_t){0, 0, ui_width(), OUTLINE_HEIGHT - 1}, &status);
+    draw_status((recti_t){0, 0, ui_width(), battery.color.height - 1}, &status);
     TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("00:00"));
     TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count("100%"));
     commands = status_commands();
@@ -292,7 +306,7 @@ test_status_strip_shorter_than_text(void) {
     fixture();
     const ui_status_t status = {.battery_present = true, .percent = PERCENT_MAX, .charging = true};
     const ui_theme_t theme = {.text = TEST_INK, .text_scale = TALL_TEXT_SCALE};
-    const recti_t strip = {0, 0, ui_width(), OUTLINE_HEIGHT + 1};
+    const recti_t strip = {0, 0, ui_width(), UI_STATUS_BAR_HEIGHT - 1};
     ui_begin(NULL);
     ui_screen();
     ui_theme(&theme);

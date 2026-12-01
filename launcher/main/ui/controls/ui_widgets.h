@@ -27,8 +27,6 @@ typedef struct {
 } ui_mu_theme_t;
 
 ui_mu_theme_t ui_theme_from_style(const mu_Style* style);
-/* The current text ink as 0xRRGGBB, including any colour override. */
-uint32_t ui_text_rgb(void);
 
 /* Queue a nine-slice face to paint in command order. */
 void ui_draw_sprite_face(mu_Context* ctx, mu_Rect r, const sprite_t* sprite);

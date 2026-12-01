@@ -239,8 +239,6 @@ class BakeTests(unittest.TestCase):
         shell_text = read_define(main / "ui/controls/ui_style.h", "UI_SHELL_TEXT")
         root = main / "engine/skins/status_battery.image.toml"
         manifest = image_asset.read_toml(root)
-        self.assertEqual(manifest["art"]["ink"].lower(), f"#{shell_text:06x}")
-
         picture = read_png(root.with_name(manifest["source"]).read_bytes())
         opaque_colours = {picture.pixel(x, y) for y in range(picture.height) for x in range(picture.width)
                           if picture.coverage(x, y) == image_asset.OPAQUE}

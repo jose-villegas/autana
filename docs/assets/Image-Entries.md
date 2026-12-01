@@ -8,8 +8,6 @@ to 3; a picture drawn in a landscape frame is turned into the panel's portrait
 one once, here, so drawing it reads rows in order). An opaque source stores
 RGB565; a source with any alpha below 255 also stores its alpha (RGB565A8).
 
-An optional `[art]` table holds settings for the artwork generator.
-
 ## Example
 
 Find an image entry in an open pack and read one pixel. The pixels are the entry's own bytes, so nothing is copied.

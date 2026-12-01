@@ -97,7 +97,7 @@ Fires records whether a tap made the example return true.
 | `minute_of_day` | Minutes since midnight, from 0 through 1439. Pass `UI_STATUS_TIME_UNSET` to show `--:--`. |
 | `battery_present` | True for a valid reading from a present battery. |
 | `percent` | Battery charge. Values above 100 are treated as 100. |
-| `low_percent` | Inclusive threshold for the low battery warning. |
+| `low_percent` | Inclusive low battery threshold supplied by the caller, for example from a setting. |
 | `charging` | The battery is charging. |
 | `charge_done` | Charging has completed. |
 
