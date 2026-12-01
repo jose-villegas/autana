@@ -228,6 +228,22 @@ class NightlyTests(unittest.TestCase):
         ran = [command[command.index("suite") + 1] for command in replay.calls if "suite" in command]
         return ran, [result.outcome for result in results]
 
+    def test_registrations_at_each_revision_include_platform_macros(self):
+        kinds = ("REGISTER", "REGISTER_ON_REQUEST", "HOST_ONLY", "HOST_ONLY_ON_REQUEST",
+                 "DEVICE_ONLY", "DEVICE_ONLY_ON_REQUEST")
+        probe = self.repo / "launcher/test/suite_probe.c"
+        candidates = [(kind.lower(), "-", "-") for kind in kinds]
+        reason = ', "uses the fixture harness"'
+        probe.write_text("".join(f"/* probe */ SUITE_{kind}\n({name}{reason if 'ONLY' in kind else ''});\n"
+                                 for kind, (name, _, _) in zip(kinds, candidates)))
+        chain.git(self.repo, "add", str(probe))
+        chain.git(self.repo, "commit", "-qm", "register probe suites")
+        revision = chain.git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(candidates, chain.registered_suites(self.repo, candidates))
+        probe.write_text("/*\nSUITE_REGISTER(register);\n*/\n")
+        self.assertEqual([], chain.registered_suites(self.repo, candidates))
+        self.assertEqual(candidates, chain.registered_suites(self.repo, candidates, revision))
+
     def test_a_step_older_than_a_suite_measures_without_it(self):
         (self.repo / "launcher/test/suite_late.c").write_text("SUITE_REGISTER_ON_REQUEST(late);")
         chain.git(self.repo, "add", ".")

@@ -55,7 +55,16 @@ test_every_family_leaves_a_profiled_visit_its_room(void) {
 }
 
 static void
+test_only_the_bistro_family_skips_hidden_clusters(void) {
+    for (int f = 0; f < BAKED_FAMILY_COUNT; f++) {
+        const scene_baked_t* family = baked_families[f];
+        TEST_ASSERT_EQUAL_MESSAGE(family == &baked_bistro, family->skip_hidden, family->scene);
+    }
+}
+
+static void
 run_baked_families_suite(void) {
+    RUN_TEST(test_only_the_bistro_family_skips_hidden_clusters);
     RUN_TEST(test_every_family_places_its_bake_and_its_camera);
     RUN_TEST(test_every_family_leaves_a_profiled_visit_its_room);
 }

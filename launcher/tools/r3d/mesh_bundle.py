@@ -9,6 +9,7 @@ from asset.asset_pack import NAME_BYTES, PackError, build_pack, parse_pack
 from build.name_hash import name_hash
 from r3d import lcol_asset, lod_asset, mesh_asset, morph_asset
 from r3d.lcol_asset import NAME_SUFFIX
+from r3d.curves import curve_format
 from r3d.texture import luvs_layout, texture_asset
 
 SUFFIX = ".bundle"
@@ -196,7 +197,7 @@ def rename_rest(entries, copies, name):
     names = {old: name}
     for key, _, _ in entries:
         if key.startswith(old) and key[len(old):] in (lcol_asset.NAME_SUFFIX, lod_asset.NAME_SUFFIX,
-                                                         morph_asset.NAME_SUFFIX, luvs_layout.NAME_SUFFIX):
+                                                         morph_asset.NAME_SUFFIX, luvs_layout.NAME_SUFFIX, curve_format.NAME_SUFFIX):
             names[key] = lcol_asset.sibling_name(name, key[len(old):])
         if key.startswith(old + luvs_layout.TEXTURE_SUFFIX):
             names[key] = lcol_asset.sibling_name(name, key[len(old):])

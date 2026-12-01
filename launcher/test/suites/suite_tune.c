@@ -4,9 +4,11 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "suites.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "console/console_tune.h"
@@ -18,8 +20,9 @@
 #endif
 
 #define REPLIES_MAX 8
+#define REPLY_BYTES 96
 
-static char replies[REPLIES_MAX][96];
+static char (*replies)[REPLY_BYTES];
 static int reply_count;
 
 static void
@@ -40,11 +43,17 @@ static tune_entry_t other_entry;
 static tune_registry_t registry;
 
 static void
+reply_fixture(void) {
+    replies = suite_test_calloc(REPLIES_MAX, sizeof *replies);
+    reply_count = 0;
+}
+
+static void
 fixture(void) {
+    reply_fixture();
     registry = (tune_registry_t){0};
     first_owner = (tune_owner_t){0};
     second_owner = (tune_owner_t){0};
-    reply_count = 0;
     value = 226;
     other = 13;
     value_entry = (tune_entry_t){"tune.value", &value, 226, 0, 255, &first_owner, NULL};
@@ -210,7 +219,7 @@ TUNE(tune_suite, knob, 5, 0, 9);
 
 static void
 test_a_declared_tunable_is_in_the_shared_registry_before_anything_runs(void) {
-    reply_count = 0;
+    reply_fixture();
     const tune_entry_t* entry = tune_find(tune_shared(), "tune_suite.knob");
     TEST_ASSERT_NOT_NULL(entry);
     TEST_ASSERT_EQUAL_INT32(5, entry->initial);

@@ -70,6 +70,8 @@ Source triangles replaced by cards stay in the light bake and are hidden
 from camera references and the fit. MASK1 card copies are excluded
 from the fit's frozen-copy draw and copy-coverage gate.
 
+Training cycles through the frozen copies' object-space LOD cuts, using one uniform cut per copy mesh per step.
+
 The fitted candidate carries baked colours, with no texture alpha to test.
 The importer's `alpha_mask` triangle drop applies to its drawn geometry.
 

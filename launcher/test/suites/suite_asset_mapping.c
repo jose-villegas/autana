@@ -1,9 +1,10 @@
+#include "suites.h"
+
 /* Pack mapping lifetimes must be independent for every flashed pair. */
 #ifdef DEVICE_BUILD
 
 #include <stdio.h>
 
-#include "suites.h"
 #include "unity.h"
 
 #include "asset/asset_directory.h"
@@ -72,5 +73,6 @@ run_asset_mapping_suite(void) {
     RUN_TEST(test_releasing_any_pack_preserves_every_other_pack);
 }
 
-SUITE_REGISTER(run_asset_mapping_suite);
 #endif
+
+SUITE_DEVICE_ONLY(run_asset_mapping_suite, "maps flash through device MMU windows");

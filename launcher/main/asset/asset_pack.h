@@ -39,6 +39,7 @@ typedef enum {
     ASSET_ERR_FORMAT,    /* inside its range, an entry holds a value its reader does not accept */
     ASSET_ERR_DUPLICATE, /* two packs in a directory share a name */
     ASSET_ERR_FULL,      /* as many packs are mounted as the store holds */
+    ASSET_ERR_MEMORY,    /* a decoded entry could not get working storage */
 } asset_status_t;
 
 /* A validated pack. Holds no copy: `base` must outlive it. */

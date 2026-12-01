@@ -1941,8 +1941,10 @@ typedef struct {
     r3d_lit_mesh_t mesh;
     r3d_pipeline_vertex_t cs[DRAWN_VERTICES];
     r3d_pipeline_rows_t rows[DRAWN_CLUSTERS];
+    r3d_lod_morph_t morph;
     gfx_color_t color[2][W * H]; /* the whole list through the blend's copies, then split */
     uint16_t depth[2][W * H];
+    r3d_span_target_t target;
 } drawn_blend_t;
 
 static drawn_blend_t* drawn;
@@ -2019,31 +2021,30 @@ test_a_blending_instance_draws_the_same_pixels_with_its_plain_clusters_split_off
         drawn_blend_t* d = drawn_blend(morph_targets != 0);
         const r3d_lit_mesh_t* mesh = &d->mesh;
         const r3d_lens_t lens = lens_at(error_eye(mesh, leave_px() + (SHARE_HALF * LOD.blend_px)), NULL);
-        r3d_lod_morph_t morph;
+        r3d_lod_morph_t* const morph = &d->morph;
         uint32_t state_morph[R3D_LOD_STATE_WORDS(GROUPS)];
         blend_state_from_bits(state_morph, mesh, NULL, NULL);
-        r3d_lod_morph_init(&morph, mesh, &lens, &LOD, state_morph, RENDER_LOD_BLEND_ON);
-        TEST_ASSERT_TRUE(morph.enabled);
-        TEST_ASSERT_EQUAL(morph_targets == 0, morph.dither);
+        r3d_lod_morph_init(morph, mesh, &lens, &LOD, state_morph, RENDER_LOD_BLEND_ON);
+        TEST_ASSERT_TRUE(morph->enabled);
+        TEST_ASSERT_EQUAL(morph_targets == 0, morph->dither);
         static const uint16_t ORDER[DRAWN_CLUSTERS] = {0, DRAWN_PLAIN, 1};
 
-        r3d_span_target_t whole = r3d_span_target(d->color[0], d->depth[0], W, 0, H);
-        r3d_pipeline_transform_morphed(mesh, &lens, &morph, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, false);
-        r3d_pipeline_draw_blended(mesh, &lens, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, &whole, pipeline_work(),
-                                  morph.dither);
+        d->target = r3d_span_target(d->color[0], d->depth[0], W, 0, H);
+        r3d_pipeline_transform_morphed(mesh, &lens, morph, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, false);
+        r3d_pipeline_draw_blended(mesh, &lens, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, &d->target, pipeline_work(),
+                                  morph->dither);
 
         uint16_t list[DRAWN_CLUSTERS];
         memcpy(list, ORDER, sizeof list);
-        const int plain = r3d_lod_morph_partition(&morph, mesh, list, DRAWN_CLUSTERS);
+        const int plain = r3d_lod_morph_partition(morph, mesh, list, DRAWN_CLUSTERS);
         TEST_ASSERT_EQUAL_INT(1, plain);
         TEST_ASSERT_EQUAL_UINT16(DRAWN_PLAIN, list[0]);
-        r3d_span_target_t split = r3d_span_target(d->color[1], d->depth[1], W, 0, H);
+        d->target = r3d_span_target(d->color[1], d->depth[1], W, 0, H);
         r3d_pipeline_transform(mesh, &lens, list, plain, d->cs, d->rows, false);
-        r3d_pipeline_transform_morphed(mesh, &lens, &morph, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows,
-                                       false);
-        r3d_pipeline_draw(mesh, &lens, list, plain, d->cs, d->rows, &split, pipeline_work());
-        r3d_pipeline_draw_blended(mesh, &lens, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows, &split,
-                                  pipeline_work(), morph.dither);
+        r3d_pipeline_transform_morphed(mesh, &lens, morph, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows, false);
+        r3d_pipeline_draw(mesh, &lens, list, plain, d->cs, d->rows, &d->target, pipeline_work());
+        r3d_pipeline_draw_blended(mesh, &lens, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows, &d->target,
+                                  pipeline_work(), morph->dither);
 
         int covered = 0;
         for (int i = 0; i < W * H; i++) {
