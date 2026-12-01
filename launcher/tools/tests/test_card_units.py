@@ -112,6 +112,7 @@ class SharedOwnerTests(unittest.TestCase):
                        for step, (shape, covered) in enumerate(fits)]
             with self.subTest(best_step=best_step), patch.object(emit, 'RayQuery'), \
                     patch.object(emit, 'bake_shape', side_effect=reports) as bake, \
+                    patch.object(emit, 'crossed_cards', return_value=[]), \
                     patch.object(emit, 'score_views', return_value=held_out) as score:
                 shape, report = emit.make_shape(self.source, single_group(self.source), settings, 0, .5, views=views, query=None)
                 self.assertEqual(bake.call_count, CARD_SLAB_DOUBLINGS + 1)

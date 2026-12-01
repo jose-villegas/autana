@@ -85,7 +85,7 @@ class AlphaReferenceTests(unittest.TestCase):
                              cards=NS(never=[], always=[card],
                                       epsilon=CARD_Z, area_cost=0.0)))
         shape = dict(tris=self.source.tri_v[:2], labels=self.source.tri_m[:2])
-        report = dict(covered=1., covered_area=1.)
+        report = dict(covered=1., covered_area=1., silhouette=1., ring_iou=None)
         with patch.object(reference_render, 'load_source', return_value=self.source), \
                 patch.object(reference_render, 'path_light_for', return_value=None), \
                 patch('r3d.cards.emit.material_views', return_value=(None, None)), \
