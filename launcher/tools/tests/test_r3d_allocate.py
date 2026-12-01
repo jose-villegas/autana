@@ -193,10 +193,48 @@ class SharedErrorTests(unittest.TestCase):
         points = np.array([[-length / 2, -half_width, 0.], [length / 2, -half_width, 0.],
                            [length / 2, half_width, 0.], [-length / 2, half_width, 0.], [0., 0., 0.]])
         faces = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
-        collapsed = points[:4] * [1., .2, 1.], np.array([[0, 1, 2], [0, 2, 3]]), None
-        piece = owner.Piece("band", points, faces, 1, lambda error: collapsed)
+        faces_after = np.array([[0, 1, 2], [0, 2, 3]])
+        for offset in (0., length / (2 * (owner.OUTLINE_SIDE - 1))):
+            with self.subTest(offset=offset):
+                collapsed = points[:4] * [1., .2, 1.] + [0., offset, 0.], faces_after, None
+                piece = owner.Piece("band", points, faces, 1, lambda error: collapsed)
+                self.assertGreater(piece.outline_limit, 0.)
+                self.assertLess(owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE), len(faces))
+
+    def test_long_sloped_band_allows_removing_interior_vertices(self):
+        # The YZ projection goes from a subpixel strip to a line when the interior vertex moves.
+        length, rise, run = 1871., 228., 445.
+        corners = np.array([[x, y, z] for x in (0., length) for y, z in ((0., 0.), (rise, run))])
+        points = np.vstack((corners, corners.mean(axis=0) + [0., .01, 0.]))
+        faces = np.array([[0, 2, 4], [2, 3, 4], [3, 1, 4], [1, 0, 4]])
+        collapsed = corners, np.array([[0, 2, 3], [0, 3, 1]]), None
+        piece = owner.Piece("sloped band", points, faces, 1, lambda error: collapsed)
         self.assertGreater(piece.outline_limit, 0.)
-        self.assertLess(owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE), len(faces))
+        self.assertEqual(owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE), len(collapsed[1]))
+
+    def test_touching_band_collapses_while_keeping_its_contact_border(self):
+        length, rise, run = 1871., 228., 445.
+        band = np.array([[x, y, z] for x in np.linspace(0, length, 9) for y, z in ((0., 0.), (rise, run))])
+        band[2:-2:2, 1] += .01
+        band_faces = np.concatenate([np.array([[0, 2, 3], [0, 3, 1]]) + i for i in range(0, len(band) - 2, 2)])
+        neighbour = np.array([[0., 0., 0.], [0., rise, run], [-length, 0., 0.]])
+        points = np.vstack((band, neighbour))
+        faces = np.vstack((band_faces, np.arange(len(band), len(points))))
+        owners = np.repeat([0, 1], [len(band_faces), 1])
+        edges = contact.contact_graph(points, faces, owners)
+        locks = np.zeros(len(points), dtype=bool)
+        simplify._lock_contacts(locks, edges, {1: "free"})
+        self.assertTrue(np.all(locks[:2]))
+        used, collapse = simplify._prepare_pass(points, np.zeros_like(points), band_faces, owners[:-1], 1.,
+                                                simplify.REST_OPTIONS, None, owners[:-1])
+        piece = owner.Piece("contact band", collapse.points, collapse.triangles, 1,
+                            partial(collapse.run, held=locks[used]))
+        cap = owner.cap(piece, owner.MAX_FLOOR_SHARE)
+        self.assertGreater(cap, 0.)
+        count = owner.piece_count(piece, cap, owner.MAX_FLOOR_SHARE)
+        self.assertLess(count, len(band_faces))
+        p, t, _ = piece.measure(owner.sample_error(piece, cap))
+        self.assertTrue(any(np.all(np.any(np.all(face[:, None] == band[None, :2], axis=-1), axis=0)) for face in p[t]))
 
     def test_relief_floor_keeps_bump_inside_matching_outlines(self):
         slab = box((1, 1, .2))
@@ -221,10 +259,19 @@ class SharedErrorTests(unittest.TestCase):
         self.assertEqual(owner.piece_count(piece, floor), len(faces))
 
     def test_bowl_floor_keeps_depth_with_disconnected_leaves(self):
-        from trimesh.creation import revolve
-
-        bowl = revolve([[0, -1], [.12, -1], [.12, -.46], [.52, -.34], [.85, -.16],
-                        [1., .16], [.96, .16], [.79, -.14], [.47, -.29], [0, -.38]])
+        radius, height = np.array([[0, -1], [.12, -1], [.12, -.46], [.52, -.34], [.85, -.16],
+                                   [1., .16], [.96, .16], [.79, -.14], [.47, -.29], [0, -.38]]).T
+        sectors = 32
+        angles = np.linspace(0, 2 * np.pi, sectors, endpoint=False)
+        x, y = radius[:, None] * np.array([np.cos(angles), np.sin(angles)])[:, None, :]
+        z = np.broadcast_to(height[:, None], x.shape)
+        bowl_points, indices = np.unique(np.stack((x, y, z), axis=-1).reshape(-1, 3), axis=0, return_inverse=True)
+        a = indices.reshape(-1, sectors)[:-1]
+        b = np.roll(a, -1, axis=1)
+        c = indices.reshape(-1, sectors)[1:]
+        e = np.roll(c, -1, axis=1)
+        bowl_faces = np.stack((a, b, e, a, e, c), axis=-1).reshape(-1, 3)
+        bowl_faces = bowl_faces[np.all(bowl_faces != np.roll(bowl_faces, 1, axis=1), axis=1)]
         leaf_count, leaf_length = 128, .46
         angles = np.linspace(0, 2 * np.pi, leaf_count, endpoint=False)
         heights = .12 + leaf_length * (.2 + .2 * np.cos(37 * angles))
@@ -233,9 +280,9 @@ class SharedErrorTests(unittest.TestCase):
         leaves = np.stack((tips + leaf_length / 4 * tangents,
                            tips - leaf_length / 4 * tangents,
                            tips + np.array([0, 0, leaf_length])), axis=1)
-        points = np.concatenate((bowl.vertices, leaves.reshape(-1, 3)))
-        faces = np.concatenate((bowl.faces, len(bowl.vertices) + np.arange(leaves.size // 3).reshape(-1, 3)))
-        materials = np.repeat([0, 1], [len(bowl.faces), len(leaves)])
+        points = np.concatenate((bowl_points, leaves.reshape(-1, 3)))
+        faces = np.concatenate((bowl_faces, len(bowl_points) + np.arange(leaves.size // 3).reshape(-1, 3)))
+        materials = np.repeat([0, 1], [len(bowl_faces), len(leaves)])
         piece = owner.Piece("bowl", points, faces, 1)
         floor = owner.cap(piece, owner.MAX_FLOOR_SHARE)
         count = owner.piece_count(piece, floor, owner.MAX_FLOOR_SHARE)
@@ -244,7 +291,7 @@ class SharedErrorTests(unittest.TestCase):
             points, np.full_like(points, 128.), faces, materials, count, 1.,
             simplify.PERMISSIVE, None, floor, sample)
         self.assertEqual(len(emitted.tris), count)
-        bowl_piece = owner.Piece("bowl surface", bowl.vertices, bowl.faces, 1)
+        bowl_piece = owner.Piece("bowl surface", bowl_points, bowl_faces, 1)
         with patch.object(owner, "INSIDE_AGREEMENT", .9):
             self.assertTrue(bowl_piece._inside_matches(emitted.positions, emitted.tris[emitted.materials == 0]))
 

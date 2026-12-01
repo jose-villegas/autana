@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from r3d.objects import part_shape
+from r3d.objects import view_raster
 
 
 class PartShapeTests(unittest.TestCase):
@@ -16,6 +16,6 @@ class PartShapeTests(unittest.TestCase):
         triangle = [[0., 0.], [3., 0.], [0., 3.]]
         pixels = np.array([triangle, triangle[::-1], [[0., 0.], [1., 1.], [2., 2.]]])
         depths = np.array([[0., 3., 3.], [4., 4., 4.], [-1., -1., -1.]])
-        front, back = part_shape.polygon_depth(pixels, depths, 3)
+        front, back = view_raster.polygon_depth(pixels, depths, 3)
         np.testing.assert_array_equal(front, [[1., 2., 3.], [2., 3., np.inf], [3., np.inf, np.inf]])
         np.testing.assert_array_equal(back, [[4., 4., 4.], [4., 4., -np.inf], [4., -np.inf, -np.inf]])

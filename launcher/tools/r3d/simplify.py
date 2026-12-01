@@ -602,7 +602,8 @@ def _lock_contacts(locks, edges, policies):
 def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks, held, budget, deviation, options,
                names, *, owner_material, owner_groups, pieces, prepared):
     """Emit the pooled rest, moving groups that need their own error-controlled pass out of it."""
-    caps = {group: allocate.piece_error(piece, budget.error, budget.floor_share) for group, piece in pieces.items()}
+    caps = {group: allocate.piece_error(piece, budget.error, budget.floor_share) if budget.error else 0.0
+            for group, piece in pieces.items()}
     capped = dict(capped)
     emitted = []
 
@@ -744,7 +745,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     for trial in range(ALLOCATION_TRIALS):
         budget = allocate.allocate(pieces, triangles, allocation.ceiling, fixed + rest_excess, costs)
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
-                  if allocate.cap(piece, budget.floor_share) < budget.error}
+                  if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation,
                                        options, allocation.shapes is not None, prototypes, single, budget,
                                        allocation.double_sided)

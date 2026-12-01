@@ -16,11 +16,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
-from PIL import Image, ImageDraw
-
 from r3d.closest_point import ClosestPointQuery
 from r3d.geometry import bounds_diagonal, directed_distance, grouped_indices, triangle_areas
 from r3d.objects.object_error import main_materials, nearest_source, part_labels, part_names
+from r3d.objects.view_raster import mask_iou, polygon_mask
 from r3d.surface_samples import area_samples
 
 SAMPLE_COUNT = 256
@@ -28,59 +27,9 @@ SAMPLE_SEED = 42
 HAUSDORFF_PERCENTILE = 99
 MASK_SIDE = 64
 MASK_MARGIN = 1.05
-DEPTH_BATCH = 128
-DEPTH_EDGE_TOLERANCE = 1e-6
 MIN_EXTENT = 1e-9
 PARTS_PER_QUERY = 32
 BATCHES_PER_WORKER = 4
-
-
-def polygon_mask(pixels, side):
-    """Rasterise projected triangles into a square coverage mask."""
-    image = Image.new("1", (side, side))
-    draw = ImageDraw.Draw(image)
-    for triangle in pixels.reshape(-1, 6).tolist():
-        draw.polygon(triangle, fill=1)
-    return np.asarray(image)
-
-
-def polygon_depth(pixels, depths, side):
-    """Rasterise nearest depth from both directions, with inf and -inf for empty pixels."""
-    front = np.full(side * side, np.inf)
-    back = np.full(side * side, -np.inf)
-    a, b, c = np.moveaxis(pixels, 1, 0)
-    ab, ac = b - a, c - a
-    area = ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0]
-    low = np.maximum(np.ceil(pixels.min(axis=1) - 0.5), 0).astype(int)
-    high = np.minimum(np.floor(pixels.max(axis=1) - 0.5), side - 1).astype(int)
-    widths, heights = np.maximum(high - low + 1, 0).T
-    visible = np.flatnonzero((area != 0) & (widths > 0) & (heights > 0))
-    for batch in batched(visible, DEPTH_BATCH):
-        indices = np.asarray(batch)
-        sizes = widths[indices] * heights[indices]
-        starts = np.cumsum(sizes) - sizes
-        tri = np.repeat(indices, sizes)
-        offset = np.arange(len(tri)) - np.repeat(starts, sizes)
-        y, x = np.divmod(offset, widths[tri])
-        x += low[tri, 0]
-        y += low[tri, 1]
-
-        dx, dy = x + 0.5 - a[tri, 0], y + 0.5 - a[tri, 1]
-        u = (dx * ac[tri, 1] - dy * ac[tri, 0]) / area[tri]
-        v = (ab[tri, 0] * dy - ab[tri, 1] * dx) / area[tri]
-        w = 1 - u - v
-        inside = (u >= -DEPTH_EDGE_TOLERANCE) & (v >= -DEPTH_EDGE_TOLERANCE) & (w >= -DEPTH_EDGE_TOLERANCE)
-        dst = y[inside] * side + x[inside]
-        za, zb, zc = depths[tri[inside]].T
-        depth = w[inside] * za + u[inside] * zb + v[inside] * zc
-        np.minimum.at(front, dst, depth)
-        np.maximum.at(back, dst, depth)
-    return front.reshape(side, side), back.reshape(side, side)
-
-
-def mask_iou(source, drawn):
-    union = np.count_nonzero(source | drawn)
-    return float(np.count_nonzero(source & drawn) / union) if union else 1.0
 
 
 def front_iou(source, drawn):

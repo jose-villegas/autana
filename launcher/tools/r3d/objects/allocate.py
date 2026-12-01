@@ -21,7 +21,7 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
-from r3d.objects.part_shape import mask_iou, polygon_depth, polygon_mask
+from r3d.objects.view_raster import mask_iou, polygon_depth
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
@@ -91,20 +91,12 @@ class Piece:
         low, extent = self._outline_frame
         return (positions[triangles] - low) / extent
 
-    def _outline_masks(self, positions, triangles):
-        pixels = self._view_triangles(positions, triangles) * (OUTLINE_SIDE - 1)
-        for axes in OUTLINE_VIEWS:
-            view = pixels[:, :, axes]
-            a, b = np.moveaxis(view[:, 1:] - view[:, :1], 1, 0)
-            area = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
-            yield polygon_mask(view[area != 0], OUTLINE_SIDE)
-
-    @cached_property
-    def _source_outline(self):
-        return tuple(self._outline_masks(self.positions, self.triangles))
+    def _outline_iou(self, views):
+        return tuple(mask_iou(np.isfinite(source), np.isfinite(drawn))
+                     for source, drawn in zip(self._source_depth[::2], views[::2], strict=True))
 
     def outline_iou(self, positions, triangles):
-        return tuple(map(mask_iou, self._source_outline, self._outline_masks(positions, triangles)))
+        return self._outline_iou(tuple(self._depth_views(positions, triangles)))
 
     def _depth_views(self, positions, triangles):
         corners = self._view_triangles(positions, triangles)
@@ -112,14 +104,16 @@ class Piece:
         for axis, plane in enumerate(OUTLINE_VIEWS):
             pixels = corners[:, :, plane] * (OUTLINE_SIDE - 1)
             depths = corners[:, :, axis] * depth_scale
-            yield from polygon_depth(pixels, depths, OUTLINE_SIDE)
+            yield from polygon_depth(pixels, depths, OUTLINE_SIDE, conservative=True)
 
     @cached_property
     def _source_depth(self):
         return tuple(self._depth_views(self.positions, self.triangles))
 
-    def _inside_matches(self, positions, triangles):
-        for source, drawn in zip(self._source_depth, self._depth_views(positions, triangles), strict=True):
+    def _inside_matches(self, positions, triangles, *, views=None):
+        if views is None:
+            views = self._depth_views(positions, triangles)
+        for source, drawn in zip(self._source_depth, views, strict=True):
             covered = np.isfinite(source)
             agree = np.abs(drawn[covered] - source[covered]) <= INSIDE_DEPTH
             if np.count_nonzero(agree) < INSIDE_AGREEMENT * len(agree):
@@ -134,8 +128,9 @@ class Piece:
         return count, self.matches_shape(positions, triangles)
 
     def matches_shape(self, positions, triangles):
-        return (all(score >= OUTLINE_IOU for score in self.outline_iou(positions, triangles))
-                and self._inside_matches(positions, triangles))
+        views = tuple(self._depth_views(positions, triangles))
+        return (all(score >= OUTLINE_IOU for score in self._outline_iou(views))
+                and self._inside_matches(positions, triangles, views=views))
 
     @cached_property
     def _outline_floor(self):
