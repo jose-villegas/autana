@@ -15,7 +15,7 @@
 #
 #   report_name        file-name stem for the report and its raw capture
 #   report_dir         directory both land in (created if absent)
-#   report_timeout     seconds to capture for
+#   report_timeout     seconds to cap a capture; empty uses the selftest default
 #   report_suite       "" for a boot-time run of every compiled-in suite;
 #                      a registered suite name to send RUNSUITE instead.
 #                      This one choice decides the build too: a boot-time
@@ -180,7 +180,10 @@ device_report_capture() {
         set -- "$@" $report_build_flags
         autana ${_dr_board:+--board "$_dr_board"} --owner "$_dr_owner" --wait 3600 suite "$@"
     else
-        set -- "$report_timeout" --out "$_dr_raw" --project "$report_project"
+        set -- --out "$_dr_raw" --project "$report_project"
+        if [ -n "$report_timeout" ]; then
+            set -- "$report_timeout" "$@"
+        fi
         echo "=== Building and capturing the self-test run ==="
         # shellcheck disable=SC2086
         set -- "$@" $report_build_flags

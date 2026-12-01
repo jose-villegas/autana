@@ -206,14 +206,14 @@ test_cleanup_finishes_present_without_tripping_guard(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_clip_dispatch_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_boot_clip_opening_touch_does_not_select_overlay_row);
     RUN_TEST(test_boot_menu_draws_controls_only_for_animated_scene);
     RUN_TEST(test_scene_console_dispatch_and_repeated_exit_release_heap);
     RUN_TEST(test_cleanup_finishes_present_without_tripping_guard);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_clip_dispatch_suite);
+SUITE_DEVICE_ONLY(run_clip_dispatch_suite, "drives the device render lab console and presentation");

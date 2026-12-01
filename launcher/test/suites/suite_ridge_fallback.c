@@ -57,9 +57,9 @@ test_a_missing_curve_paints_a_level_nonblank_frame(void) {
 }
 #endif
 
+#ifndef DEVICE_BUILD
 void
 suite_ridge_fallback(void) {
-#ifndef DEVICE_BUILD
     /* The fallback log comes from the first load; building and repeated loads must not repeat it. */
     ui_ridge_reset_for_test();
     ui_ridge_load();
@@ -68,10 +68,10 @@ suite_ridge_fallback(void) {
     ui_ridge_set_ambient(false);
     ui_ridge_settle();
     RUN_TEST(test_a_missing_curve_paints_a_level_nonblank_frame);
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(suite_ridge_fallback);
+SUITE_HOST_ONLY_ON_REQUEST(suite_ridge_fallback, "loads a controlled pack through the host asset harness");
 #ifndef DEVICE_BUILD
 SUITE_READS(suite_ridge_fallback, ASSET_ENGINE_PACK);
 #endif

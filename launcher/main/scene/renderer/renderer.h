@@ -10,6 +10,9 @@
 const r3d_lit_mesh_t* renderer_mesh(entity_t entity);
 const char* renderer_mesh_id(entity_t entity);
 
+/* Reserve a slot's LOD capacity during scene setup, before replacing its mesh. */
+bool renderer_reserve_lod(entity_t entity, size_t words);
+
 /* The renderer draws `mesh` instead of the one it loaded: a run-time mesh
  * the caller keeps alive for the scene's life. It keeps a copy of the view:
  * call again when a rebuild changes its counts. A mesh with no nodes draws

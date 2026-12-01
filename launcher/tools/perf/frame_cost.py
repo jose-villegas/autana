@@ -101,10 +101,12 @@ def lap_window(line):
             for core, names in LAP_CORE.findall(laps)}
 
 
-def frame_laps_means(path):
+def frame_laps_means(path, *, row=None):
     """{core: {lap: (mean ms, mean laps' own ms)}} per frame over every lap
     window, a lap missing from a window counting as 0, so a core's laps keep
-    adding up."""
+    adding up. A row with its quarter selects a frame profile take."""
+    if row is not None:
+        return frame_laps_takes(path)[row]
     text = read_capture_text(path)
     windows = [window for line in text.splitlines() if (window := frame_laps_window(line)) is not None]
     if not windows:

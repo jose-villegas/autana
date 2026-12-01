@@ -371,7 +371,7 @@ settle_held(int budget, bool levels, bool coarse_near) {
             card_bands += memcmp(f->picture[1] + offset, f->picture[LIVE] + offset, bytes) != 0;
             clamped |= assert_band_depth(first, end, live_near);
         }
-        TEST_ASSERT_EQUAL_MEMORY(&f->c[0].drawn_settings, &f->c[0].partial.settings, sizeof f->settings);
+        TEST_ASSERT_TRUE(render_settings_equal(&f->c[0].drawn_settings, &f->c[0].partial.settings));
     }
     if (levels && budget == 1) {
         TEST_ASSERT_GREATER_THAN_INT(1, card_bands);

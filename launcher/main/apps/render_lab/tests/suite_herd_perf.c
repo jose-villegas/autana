@@ -391,16 +391,16 @@ test_a_sought_herd_holds_until_play(void) {
 
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_herd_perf_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_a_sought_herd_holds_until_play);
     RUN_TEST(test_herd_fixed_animation_rates);
     for (int i = 0; i < HERD_SIZE_COUNT; i++) {
         herd = &scene_herd[i];
         RUN_TEST_CASE(test_herd_turn_cost, herd->key);
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_herd_perf_suite);
+SUITE_DEVICE_ONLY(run_herd_perf_suite, "measures device herd animation and frame time");

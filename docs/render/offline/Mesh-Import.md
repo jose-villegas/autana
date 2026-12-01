@@ -145,6 +145,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
+| `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
 | `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
@@ -302,6 +303,27 @@ of the mesh pays the budget. A material the card baker accepts never reaches thi
 only when the baker rejects it or `cards.never` names it; carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
+
+#### curves
+
+`geometry.curves` takes long, thin connected parts such as poles and cables
+out of the start and stores them as lit curves beside the mesh, so
+simplification cannot drop or thicken them. How parts are chosen and drawn is
+[Thin-Curves.md](../Thin-Curves.md).
+
+```toml
+[geometry]
+curves = true
+```
+
+![the same Bistro bake without its curves and with them: the cables over the street come back](../../images/render/import-curves.png)
+
+The `curves` render setting enables drawing them. It defaults to off.
+
+Detection measures parts against the start's triangle budget, so every
+variant needs `triangles`. The material that [`thin`](#thin) thins out is
+never searched, so its parts stay triangles. An object whose shown triangles
+are all thin is refused: its curves need a mesh to belong to.
 
 #### simplify
 
