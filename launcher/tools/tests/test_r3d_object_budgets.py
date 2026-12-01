@@ -43,7 +43,8 @@ class ObjectBudgetTests(unittest.TestCase):
         p, t, o = props()
         uv = np.array([[0., 0.], [1., 0.]])
         tt = np.ones_like(t)
-        tt[:10] = 0
+        masked_rows = 10
+        tt[:masked_rows] = 0
         texture = NS(levels=[np.zeros((1, 1, 4))],
                      sample=lambda coords, lod: np.column_stack([np.ones((len(coords), 3)), coords[:, 0]]))
         src = NS(p=p, uv=uv, tri_v=t, tri_t=tt, tri_m=o.copy(), tri_o=o.copy(),
@@ -54,16 +55,20 @@ class ObjectBudgetTests(unittest.TestCase):
                       meshes=[{'match': {'object': 'far'}}])
         job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region'),
                                                 variant=NS(name='full', triangles=2000)), bake=None)
-        stages, masked = [], []
+        probe_source = NS(**vars(src))
+        stages = []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
-            self.assertEqual(len(result[0]), np.count_nonzero(result[3]))
-            masked.append(len(result[0]))
             stages.append('alpha')
             return result
-        def visible(v, scene, source, triangles, *args, alpha_keep):
-            self.assertIs(source, src)
-            self.assertEqual(masked[-1], len(triangles))
+        def visible(v, scene, source, p, triangles, *args, alpha_keep):
+            self.assertIs(source, probe_source)
+            self.assertEqual(alpha_keep, settings.alpha_keep)
+            np.testing.assert_array_equal(source.tri_v, t)
+            np.testing.assert_array_equal(source.tri_t, tt)
+            np.testing.assert_array_equal(source.tri_o, o)
+            np.testing.assert_array_equal(triangles, t[masked_rows:])
+            np.testing.assert_array_equal(src.tri_o, o[masked_rows:])
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
             stages.append('visibility')
@@ -81,16 +86,17 @@ class ObjectBudgetTests(unittest.TestCase):
             self.assertEqual(len(result[2]), len(result[3]))
             stages.append('seal')
             return result
-        original_mask = importer.drop_masked
-        with patch.object(importer, 'load_source', return_value=src), \
+        original_mask = importer.triangle_mask
+        with patch.object(importer, 'load_source', side_effect=[src, probe_source]) as load, \
                 patch.object(importer, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
-                patch.object(importer, 'drop_masked', side_effect=mask), \
+                patch.object(importer, 'triangle_mask', side_effect=mask), \
                 patch.object(importer, 'visible_triangles', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \
-                patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t: (p, np.full_like(p, 100), t)):
+                patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):
             result = importer.bake_geometry(job, None, carve=True)
+        self.assertEqual(load.call_args_list[-1].args, (settings, np.float32))
         self.assertEqual(stages, ['alpha', 'visibility', 'thin/dense', 'seal'])
         _, (positions, _, faces, materials) = result.shapes[0]["copies"][0]
         self.assertGreater(len(faces), 0)

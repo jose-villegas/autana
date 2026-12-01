@@ -22,6 +22,7 @@ try:
 except ImportError:
     np = None
 
+from tests.fit_stubs import stub_seal  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 
@@ -46,39 +47,49 @@ class ClosureTests(unittest.TestCase):
 
     def stub_fit(self, stack, mesh, views):
         """Stubs in `stack` what a fit of `mesh` over `views` reads, optimises and reports, each view 10 dE over 4
-        pixels; the tests stub its holes, coverage and output."""
+        pixels; the tests stub its holes and output."""
         for name, value in dict(load_scene=SimpleNamespace(camera=SimpleNamespace(
                 component=SimpleNamespace(background=0))), start_mesh=mesh,
                 load_views=(views, self.SIZE), pose_views=(views, self.SIZE),
                 optimise=(mesh.points, mesh.rgb, [1.0]), delta_e_total=(10.0, 4),
+                seal_camera=None,
                 stretch_report={
                     "small": dict(stretch=0, area_growth=0, moved=0),
                     "rest": dict(stretch=0, area_growth=0, moved=0),
                     "worst": dict(stretch=[], area_growth=[], moved=[])}).items():
             stack.enter_context(mock.patch.object(appearance_simplify, name, return_value=value))
+        stack.enter_context(mock.patch.object(appearance_simplify, "seal", stub_seal(mock.Mock())))
+        stack.enter_context(mock.patch("r3d.reference_render.source_for", return_value=(None, None)))
 
-    def test_main_checks_the_fitted_mesh_before_writing(self):
+    def test_main_checks_the_stored_fit_before_publishing(self):
         mesh = self.two_triangles()
         views = [object()]
         for fitted_holes in (self.START_HOLES, self.PIXELS):
             with self.subTest(fitted_holes=fitted_holes), tempfile.TemporaryDirectory() as directory:
                 out = pathlib.Path(directory)
-                def write_mesh(*args):
-                    (out / "mesh.bundle").touch()
-                    return len(mesh.tris)
+                staged = {}
+
+                def write_mesh(directory, name, fitted):
+                    path = directory / f"{name}.bundle"
+                    path.touch()
+                    staged[path] = fitted
+                    return len(fitted.tris)
+
                 with contextlib.ExitStack() as stack:
                     self.stub_fit(stack, mesh, views)
+                    appearance_simplify.start_mesh.side_effect = lambda path: staged[path] if path.is_absolute() else mesh
                     holes = stack.enter_context(mock.patch.object(appearance_simplify, "hole_pixels",
                                                                  side_effect=[self.START_HOLES, fitted_holes]))
                     stack.enter_context(mock.patch.object(appearance_simplify, "write_mesh", write_mesh))
                     args = [*FitArgumentTests.BASE[:-1], str(out), *FitArgumentTests.held(out), "--closure"]
+                    before = set(out.iterdir())
                     if fitted_holes == self.PIXELS:
                         with self.assertRaisesRegex(ValueError, "closure"):
                             appearance_simplify.main(args)
-                        self.assertFalse((out / "mesh.bundle").exists())
+                        self.assertEqual(set(out.iterdir()), before)
                     else:
                         self.assertEqual(appearance_simplify.main(args), 0)
-                        self.assertTrue((out / "mesh.bundle").exists())
+                        self.assertTrue((out / next(iter(staged)).name).exists())
                     self.assertEqual(holes.call_count, 2)
                     self.assertIs(holes.call_args_list[0].args[0], mesh)
                     self.assertEqual(len(holes.call_args_list[1].args[0].tris), len(mesh.tris))
@@ -104,44 +115,6 @@ class ClosureTests(unittest.TestCase):
                 self.assertIn("held-out dE76 (fit rasteriser): 2.500 over 2 views", lines)
                 self.assertFalse([line for line in lines if "not measured" in line])
                 self.assertEqual(holes.call_count, 2 if closure else 0)
-
-    def test_a_fit_with_held_out_poses_but_no_pictures_logs_its_de_as_not_measured(self):
-        # A path fit's packed set holds its held-out poses, not their pictures (reference_set.pack_references).
-        with tempfile.TemporaryDirectory() as directory:
-            out = pathlib.Path(directory)
-            lines, holes = self.logged_fit(out, *FitArgumentTests.HELD)
-            self.assertIn("held-out dE76 (fit rasteriser): not measured, no held-out pictures for h.txt", lines)
-            self.assertFalse([line for line in lines if line.startswith("held-out dE76") and "over" in line])
-            self.assertEqual(holes.call_count, 0)
-
-    def test_of_two_held_out_sets_only_the_pictured_one_is_scored_and_the_other_named_not_measured(self):
-        with tempfile.TemporaryDirectory() as directory:
-            out = pathlib.Path(directory)
-            lines, _ = self.logged_fit(out, *FitArgumentTests.held(out), *FitArgumentTests.HELD_UNPICTURED)
-            self.assertIn("held-out dE76 (fit rasteriser): 2.500 over 2 views", lines)
-            self.assertIn("held-out dE76 (fit rasteriser): not measured, no held-out pictures for g.txt", lines)
-
-    def test_closure_without_held_out_pictures_is_refused_before_the_fit(self):
-        with tempfile.TemporaryDirectory() as directory:
-            work = pathlib.Path(directory)
-            for held, named in ((FitArgumentTests.HELD, "h.txt"),
-                                ([*FitArgumentTests.held(work), *FitArgumentTests.HELD_UNPICTURED], "g.txt")):
-                with self.subTest(named=named):
-                    error = io.StringIO()
-                    with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
-                        appearance_simplify.main([*FitArgumentTests.BASE, *held, "--closure"])
-                    self.assertIn(f"--closure needs held-out pictures; none for {named}\n", error.getvalue())
-
-    def test_a_held_out_folder_is_pictured_only_with_a_png_in_it(self):
-        with tempfile.TemporaryDirectory() as directory:
-            folder = pathlib.Path(directory)
-            self.assertFalse(appearance_simplify.pictured(folder / "missing"))
-            self.assertFalse(appearance_simplify.pictured(folder))
-            (folder / "poses.txt").touch()
-            self.assertFalse(appearance_simplify.pictured(folder))
-            (folder / "0000.png").touch()
-            self.assertTrue(appearance_simplify.pictured(folder))
-
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class FitArgumentTests(unittest.TestCase):
@@ -173,21 +146,18 @@ class PrepareReferencesTests(unittest.TestCase):
     def prepare(self, settings, path=None):
         camera = SimpleNamespace(path=path, region=None, near_z=0.1)
         inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
-                                 poses=dict(train_every_ms=1, held_out_every_ms=2, coverage_every_ms=1), size=(4, 4),
-                                 probes=settings, job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None)),
-                                 sets=lambda: reference_set.fit_sets(path is not None, settings is not None),
+                                 probes=settings, job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=settings))),
+                                 sets=reference_set.fit_sets,
                                  samples=1, denoise=False)
         rendered = []
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory) / "work"
-            # Three path poses split into two training and one held out; three probe faces into one and two.
-            path_poses = (4, 4, 1.0, 0.1, [[0.0] * 6] * 3)
             with mock.patch("r3d.reference_render.render_sets", autospec=True,
                             side_effect=lambda _inputs, sets, store=None, progress=None: rendered.append(sets)), \
                  mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
                  mock.patch.object(probes, "source_query"), \
                  mock.patch("r3d.views.probes.select", lambda *a, **k: probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {})), \
-                 mock.patch("r3d.mesh_source.camera_path_poses", lambda *a, **k: path_poses):
+                 mock.patch("r3d.poses.sample_camera_rows", side_effect=AssertionError("fit sampled the path")):
                 count = reference_set.prepare_references(inputs, work)
             written = sorted(p.name for p in work.iterdir())
         return count, written, [[(p.name, r.name) for p, r in sets] for sets in rendered]
@@ -199,24 +169,21 @@ class PrepareReferencesTests(unittest.TestCase):
                                      ("probes_held_out.txt", "reference_probes_held_out")]])
         self.assertEqual(count, 1)
 
-    def test_with_a_path_and_probes_the_count_adds_both_training_sets(self):
-        count, written, rendered = self.prepare(self.PROBES, path=object())
-        self.assertEqual(count, 2 + 1)
-        self.assertEqual([name for name, _ in rendered[0]],
-                         ["train.txt", "train_landscape.txt", "probes.txt", "held_out.txt", "probes_held_out.txt"])
+    def test_the_fit_references_do_not_sample_the_camera_path(self):
+        self.assertEqual(self.prepare(self.PROBES, path=object()), self.prepare(self.PROBES))
 
     def test_the_probe_files_hold_the_faces_select_returns_at_its_face_lens(self):
         camera = SimpleNamespace(region=None, near_z=0.1)
         inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
                                  probes=self.PROBES,
-                                 job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None)))
+                                 job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=self.PROBES))))
         views = probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {"probes": 3}, probes.FACE_LENS / 2)
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
              mock.patch.object(probes, "source_query"), \
              mock.patch("r3d.views.probes.select", lambda *a, **k: views):
             work = pathlib.Path(directory)
-            count = reference_set.probe_poses(inputs, work, None)
+            count = reference_set.probe_poses(inputs, work)
             for (poses, _), faces in ((reference_set.PROBE_TRAINING, views.training),
                                       (reference_set.PROBE_HELD_OUT, views.held_out)):
                 self.assertEqual((work / poses).read_text(),
@@ -234,7 +201,7 @@ class PrepareReferencesTests(unittest.TestCase):
             camera = SimpleNamespace(region=None, near_z=0.1)
             inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
                                      probes=self.PROBES,
-                                     job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=keep_alpha)))
+                                     job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=keep_alpha, fit=SimpleNamespace(probes=self.PROBES))))
             selected = {}
 
             def select(*args, **kwargs):
@@ -245,7 +212,7 @@ class PrepareReferencesTests(unittest.TestCase):
                  mock.patch("r3d.mesh_source.load_source", return_value=source), \
                  mock.patch.object(probes, "RayQuery", lambda *a, **k: SimpleNamespace(args=a, **k)), \
                  mock.patch("r3d.views.probes.select", select):
-                reference_set.probe_poses(inputs, pathlib.Path(directory), None)
+                reference_set.probe_poses(inputs, pathlib.Path(directory))
                 self.assertEqual(selected["args"][:2], ("positions", "triangles"), "the source was masked first")
                 query = selected["query"]
                 self.assertEqual(query.args, ("positions", "triangles"))
@@ -276,9 +243,11 @@ class ProbeSourceTests(unittest.TestCase):
                                            "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
                                            "usemtl wall\nf 1/1 2/2 3/3 4/4\nusemtl leaf\nf 5/1 6/2 7/3 8/4\n")
             camera = SimpleNamespace(region=None, near_z=0.1)
-            settings = SimpleNamespace(source={"path": root / "card.obj"}, alpha_keep=0.5)
+            options = SimpleNamespace(face=8, spacing=1.0)
+            settings = SimpleNamespace(source={"path": root / "card.obj"}, alpha_keep=0.5, double_sided=(),
+                                       fit=SimpleNamespace(probes=options))
             inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
-                                     probes=SimpleNamespace(face=8, spacing=1.0),
+                                     probes=options,
                                      job=lambda: SimpleNamespace(settings=settings))
             selected = {}
 
@@ -287,7 +256,7 @@ class ProbeSourceTests(unittest.TestCase):
                 return probes.ProbeViews([], [], {})
 
             with mock.patch("r3d.views.probes.select", select):
-                reference_set.probe_poses(inputs, root, None)
+                reference_set.probe_poses(inputs, root)
         self.assertEqual(len(selected["tris"]), 4, "the probes' source lost the masked card")
         np.testing.assert_array_equal(selected["query"].hit_filter.tested, [False, True])
 

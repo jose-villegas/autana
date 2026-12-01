@@ -28,7 +28,8 @@ REGULARIZE_LIGHT = 1 << 6
 _lib = None
 
 
-def _library():
+def load_library():
+    """Load the pinned meshoptimizer library, building the shared cache if necessary."""
     global _lib
     if _lib is not None:
         return _lib
@@ -43,26 +44,27 @@ def _library():
 def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, options=REGULARIZE | PERMISSIVE, vertex_lock=None,
                          *, target_error=UNLIMITED_ERROR):
     """Simplifies to about target_triangles, keeping colour (0..255 per
-    channel, `colour_weight` per level) as an attribute and moving the
+    channel, any number of channels, `colour_weight` per level) as an attribute and moving the
     surviving vertices and colours to where they best preserve the appearance.
     Returns (pos, rgb, tris, kept): kept[i] is the input vertex output
     vertex i came from."""
     target_triangles = min(target_triangles, len(tris))
-    lib = _library()
+    lib = load_library()
     fn = lib.meshopt_simplifyWithUpdate
     fn.restype = ctypes.c_size_t
     p = np.ascontiguousarray(pos, dtype=np.float32).copy()
     a = np.ascontiguousarray(np.asarray(rgb, dtype=np.float64) / 255.0, dtype=np.float32).copy()
     i = np.ascontiguousarray(np.asarray(tris).reshape(-1), dtype=np.uint32).copy()
-    w = np.full(3, colour_weight * 255.0, dtype=np.float32)  # meshoptimizer sees colour as 0..1
+    channels = a.shape[1]
+    w = np.full(channels, colour_weight * 255.0, dtype=np.float32)  # meshoptimizer sees colour as 0..1
     locks = None if vertex_lock is None else np.ascontiguousarray(vertex_lock, dtype=np.uint8)
     if locks is not None and locks.shape != (len(p),):
         raise ValueError("vertex_lock must have one entry per vertex")
     c = ctypes.c_void_p
     n = fn(i.ctypes.data_as(c), ctypes.c_size_t(len(i)), p.ctypes.data_as(c), ctypes.c_size_t(len(p)),
-           ctypes.c_size_t(12), a.ctypes.data_as(c), ctypes.c_size_t(12), w.ctypes.data_as(c), ctypes.c_size_t(3),
-           None if locks is None else locks.ctypes.data_as(c), ctypes.c_size_t(3 * target_triangles), ctypes.c_float(target_error),
-           ctypes.c_uint(options), None)
+           ctypes.c_size_t(12), a.ctypes.data_as(c), ctypes.c_size_t(4 * channels), w.ctypes.data_as(c),
+           ctypes.c_size_t(channels),
+           None if locks is None else locks.ctypes.data_as(c), ctypes.c_size_t(3 * target_triangles), ctypes.c_float(target_error), ctypes.c_uint(options), None)
     out = i[:n].reshape(-1, 3).astype(np.int64)
     kept, local = np.unique(out, return_inverse=True)
     return (p[kept].astype(np.float64), np.clip(a[kept] * 255.0, 0.0, 255.0), local.reshape(-1, 3), kept)
@@ -71,7 +73,7 @@ def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, option
 def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE):
     """The triangles that remain once no vertex can go without moving the surface more than `error` model units:
     just enough triangles for that error, with no triangle target."""
-    fn = _library().meshopt_simplify
+    fn = load_library().meshopt_simplify
     fn.restype = ctypes.c_size_t
     p = np.ascontiguousarray(positions, dtype=np.float32)
     i = np.ascontiguousarray(np.asarray(triangles).reshape(-1), dtype=np.uint32)
@@ -81,6 +83,40 @@ def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE):
            ctypes.c_size_t(len(p)), ctypes.c_size_t(12), ctypes.c_size_t(0), ctypes.c_float(error),
            ctypes.c_uint(options), None)
     return out[:n].reshape(-1, 3).astype(np.int64)
+
+
+def prune_components(positions, triangles, error):
+    """Mask faces of welded components that survive meshoptimizer's absolute pruning error."""
+    scale = np.ptp(positions, axis=0).max(initial=0.0)
+    if not scale:
+        return np.ones(len(triangles), dtype=bool)
+    fn = load_library().meshopt_simplifyPrune
+    fn.restype = ctypes.c_size_t
+    points = np.ascontiguousarray(positions - positions[0], dtype=np.float32)
+    indices = np.ascontiguousarray(triangles, dtype=np.uint32)
+    out = np.empty_like(indices)
+    ptr = ctypes.c_void_p
+    size = fn(ptr(out.ctypes.data), ptr(indices.ctypes.data), ctypes.c_size_t(indices.size),
+              ptr(points.ctypes.data), ctypes.c_size_t(len(points)), ctypes.c_size_t(points.strides[0]),
+              ctypes.c_float(error / scale))
+    return np.isin(triangles[:, 0], out.reshape(-1)[:size])
+
+
+def simplify_sloppy(positions, triangles, target_triangles):
+    """Cluster vertices spatially to simplify unlocked geometry, returning source vertex indices."""
+    if target_triangles <= 0 or not len(triangles):
+        return triangles[:0].astype(np.int64)
+    fn = load_library().meshopt_simplifySloppy
+    fn.restype = ctypes.c_size_t
+    p = np.ascontiguousarray(positions, dtype=np.float32)
+    indices = np.ascontiguousarray(triangles, dtype=np.uint32)
+    out = np.empty_like(indices)
+    count = min(target_triangles, len(triangles)) * indices.shape[1]
+    c = ctypes.c_void_p
+    n = fn(c(out.ctypes.data), c(indices.ctypes.data), ctypes.c_size_t(indices.size), c(p.ctypes.data),
+           ctypes.c_size_t(len(p)), ctypes.c_size_t(p.strides[0]), None, ctypes.c_size_t(count),
+           ctypes.c_float(UNLIMITED_ERROR), None)
+    return out.reshape(-1)[:n].reshape(-1, indices.shape[1]).astype(np.int64)
 
 
 class _Meshlet(ctypes.Structure):
@@ -93,7 +129,7 @@ def build_meshlets(pos, tris, max_triangles):
     triangles and as many vertices, none under a third of that but the last
     few, and orders each meshlet's triangles for locality. Returns a list
     with one (n, 3) array of indices into pos per meshlet."""
-    lib = _library()
+    lib = load_library()
     flex = lib.meshopt_buildMeshletsFlex
     flex.restype = ctypes.c_size_t
     bound = lib.meshopt_buildMeshletsBound

@@ -12,13 +12,13 @@ is stale, so rerun it after changing an image or the pages that show one.
 |---|---|---|---|
 | [anim](#anim) | 5 | 0 | 0 |
 | [audio](#audio) | 40 | 0 | 0 |
-| [input](#input) | 11 | 0 | 0 |
+| [input](#input) | 15 | 0 | 0 |
 | [kinematics](#kinematics) | 8 | 4 | 0 |
 | [math](#math) | 25 | 25 | 0 |
 | [overview](#overview) | 49 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 132 | 27 | 0 |
+| [render](#render) | 136 | 31 | 0 |
 | [ui](#ui) | 62 | 0 | 0 |
 
 ## anim
@@ -80,17 +80,21 @@ is stale, so rerun it after changing an image or the pages that show one.
 
 | Picture | What it shows | Shown in | Made by |
 |---|---|---|---|
+| <a href="../images/input/button-timeline.png"><img src="../images/input/button-timeline.png" width="160" alt=""></a> | BOOT raw and debounced levels during a scripted tap and hold | [input/Buttons](../input/Buttons.md) | not declared yet |
 | <a href="../images/input/gravity-bias.gif"><img src="figure-thumbnails/input/gravity-bias.gif" width="160" alt=""></a> | The cased device rocks about flat while the estimate of down converges on true down and the gyro bias error decays | [input/Gravity](../input/Gravity.md) | not declared yet |
 | <a href="../images/input/gravity-motion.gif"><img src="figure-thumbnails/input/gravity-motion.gif" width="160" alt=""></a> | The pitched device rolls while carried sideways; the plots show acceleration magnitude deviation from 1 g and the acceleration angle from the estimate and the estimate angle from true down | [input/Gravity](../input/Gravity.md) | not declared yet |
 | <a href="../images/input/gravity-reader.gif"><img src="figure-thumbnails/input/gravity-reader.gif" width="160" alt=""></a> | The device tilts and rolls, then holds its pose in free fall; the plots show in-plane strength and acceleration magnitude with their direction and free-fall thresholds | [input/Gravity](../input/Gravity.md) | not declared yet |
 | <a href="../images/input/gravity-trust.png"><img src="../images/input/gravity-trust.png" width="160" alt=""></a> | Acceleration magnitude trust ramp | [input/Gravity](../input/Gravity.md) | not declared yet |
 | <a href="../images/input/motion-axes.png"><img src="../images/input/motion-axes.png" width="160" alt=""></a> | The cased device from the front and the back: chip axes X Y Z at the IMU behind the PCB, screen axes x y z at the glass centre | [input/Motion-Axes](../input/Motion-Axes.md) | not declared yet |
+| <a href="../images/input/motion-calibration-fit.png"><img src="../images/input/motion-calibration-fit.png" width="160" alt=""></a> | Number lines marking the two pose means, midpoint offset, and half-span scale for each axis, with fitted and scripted values side by side | [input/Motion-Calibration](../input/Motion-Calibration.md) | not declared yet |
+| <a href="../images/input/motion-calibration-round.gif"><img src="figure-thumbnails/input/motion-calibration-round.gif" width="160" alt=""></a> | Six accelerometer poses with true down, measured acceleration, and error arrows, next to traces of the rest windows and fitted offsets | [input/Motion-Calibration](../input/Motion-Calibration.md) | not declared yet |
 | <a href="../images/input/motion-page.png"><img src="../images/input/motion-page.png" width="160" alt=""></a> | Motion page: raw and filtered readings, stored offset and the tilt bubble | [input/Motion-Calibration](../input/Motion-Calibration.md) | not declared yet |
 | <a href="../images/input/motion-results.png"><img src="../images/input/motion-results.png" width="160" alt=""></a> | Results page: per-axis residual, scale and gyro offset with SAVE and CLEAR | [input/Motion-Calibration](../input/Motion-Calibration.md) | not declared yet |
 | <a href="../images/input/motion-rotation.gif"><img src="figure-thumbnails/input/motion-rotation.gif" width="160" alt=""></a> | The device turning out and back about rotation x, y and z, with its acceleration (the vector the code treats as down) and rotation axis, and the rotation and turn_speed it reports | [input/Motion-Axes](../input/Motion-Axes.md) | not declared yet |
 | <a href="../images/input/shake-level.png"><img src="../images/input/shake-level.png" width="160" alt=""></a> | Deliberate shake level from smoothed linear acceleration | [input/Shake](../input/Shake.md) | not declared yet |
 | <a href="../images/input/shake-motion.gif"><img src="figure-thumbnails/input/shake-motion.gif" width="160" alt=""></a> | The cased device posed from the capture's gravity, its acceleration beside it, while the smoothed size and the level follow | [input/Shake](../input/Shake.md) | not declared yet |
 | <a href="../images/input/shake-trace.png"><img src="../images/input/shake-trace.png" width="160" alt=""></a> | Size, smoothed size and level against START and FULL while walking, shaking gently and shaking hard | [input/Shake](../input/Shake.md) | not declared yet |
+| <a href="../images/input/touch-trace.png"><img src="../images/input/touch-trace.png" width="160" alt=""></a> | Touch sample positions and the timeline of a scripted tap and home swipe | [input/Touch](../input/Touch.md) | not declared yet |
 
 ## kinematics
 
@@ -230,6 +234,8 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/bistro-street_fitted_full-probes-3.png"><img src="../images/render/bistro-street_fitted_full-probes-3.png" width="160" alt=""></a> | Bistro probes from above the -x -z corner | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | [probe_figures.py](../../launcher/demo/probe_figures.py) |
 | <a href="../images/render/bistro-street_fitted_full-probes-4.png"><img src="../images/render/bistro-street_fitted_full-probes-4.png" width="160" alt=""></a> | Bistro probes from above the +x -z corner | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | [probe_figures.py](../../launcher/demo/probe_figures.py) |
 | <a href="../images/render/bistro-street_fitted_full-probes-orbit.gif"><img src="figure-thumbnails/render/bistro-street_fitted_full-probes-orbit.gif" width="160" alt=""></a> | Bistro probes, circling | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | [probe_figures.py](../../launcher/demo/probe_figures.py) |
+| <a href="../images/render/capybara-sponza-irradiance-sheet.png"><img src="../images/render/capybara-sponza-irradiance-sheet.png" width="160" alt=""></a> | Three host frames, then for each skin its sun-only, bounce-only and total host crops beside the path-traced crop, labelled with its mean dE76 | [render/frame/Light-Probes](../render/frame/Light-Probes.md) | [irradiance_figures.py](../../launcher/main/apps/render_lab/tools/irradiance_figures.py) |
+| <a href="../images/render/capybara-sponza-irradiance.gif"><img src="figure-thumbnails/render/capybara-sponza-irradiance.gif" width="160" alt=""></a> | Two white capybaras running through Sponza, lit by the probe grid | [render/frame/Light-Probes](../render/frame/Light-Probes.md) | [irradiance_figures.py](../../launcher/main/apps/render_lab/tools/irradiance_figures.py) |
 | <a href="../images/render/contact-blob-atrium.png"><img src="../images/render/contact-blob-atrium.png" width="160" alt=""></a> | A skinned mover with its contact blob on the floor of a baked atrium | [render/Lighting](../render/Lighting.md) | not declared yet |
 | <a href="../images/render/contact-blob-warp-0.gif"><img src="figure-thumbnails/render/contact-blob-warp-0.gif" width="160" alt=""></a> | BLOB with warp off | [render/frame/Contact-Shadows](../render/frame/Contact-Shadows.md) | not declared yet |
 | <a href="../images/render/contact-blob-warp-1.gif"><img src="figure-thumbnails/render/contact-blob-warp-1.gif" width="160" alt=""></a> | BLOB with warp on | [render/frame/Contact-Shadows](../render/frame/Contact-Shadows.md) | not declared yet |
@@ -333,6 +339,8 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/sponza-view-depth.png"><img src="../images/render/sponza-view-depth.png" width="160" alt=""></a> | The depth view | [render/frame/View-Modes](../render/frame/View-Modes.md) | not declared yet |
 | <a href="../images/render/sponza-view-meshlets.png"><img src="../images/render/sponza-view-meshlets.png" width="160" alt=""></a> | The meshlets view | [render/frame/View-Modes](../render/frame/View-Modes.md), [render/offline/Baked-Mesh](../render/offline/Baked-Mesh.md), [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/render/sponza-view-overdraw.png"><img src="../images/render/sponza-view-overdraw.png" width="160" alt=""></a> | The overdraw view | [render/frame/View-Modes](../render/frame/View-Modes.md) | not declared yet |
+| <a href="../images/render/sponza-view-probes-close.png"><img src="../images/render/sponza-view-probes-close.png" width="160" alt=""></a> | The upper gallery in the probes view, close: sunlit probes white toward the sun and black on the far side, the shaded ones grey | [render/frame/Light-Probes](../render/frame/Light-Probes.md) | [probe_view_figures.py](../../launcher/tools/render/probe_view_figures.py) |
+| <a href="../images/render/sponza-view-probes.png"><img src="../images/render/sponza-view-probes.png" width="160" alt=""></a> | Sponza's nave in the probes view: each baked probe a sphere lit by its own light, over the host render | [render/frame/Light-Probes](../render/frame/Light-Probes.md), [render/frame/View-Modes](../render/frame/View-Modes.md) | [probe_view_figures.py](../../launcher/tools/render/probe_view_figures.py) |
 | <a href="../images/render/sponza-view-shaded.png"><img src="../images/render/sponza-view-shaded.png" width="160" alt=""></a> | A baked atrium: the sun's hard shadow on the right, sky and bounce in the shade | [render/Lighting](../render/Lighting.md), [render/frame/View-Modes](../render/frame/View-Modes.md) | not declared yet |
 | <a href="../images/render/sponza-view-tiles.png"><img src="../images/render/sponza-view-tiles.png" width="160" alt=""></a> | The tiles view | [render/frame/View-Modes](../render/frame/View-Modes.md) | not declared yet |
 | <a href="../images/render/sponza-view-triangles.png"><img src="../images/render/sponza-view-triangles.png" width="160" alt=""></a> | The triangles view | [render/frame/View-Modes](../render/frame/View-Modes.md) | not declared yet |

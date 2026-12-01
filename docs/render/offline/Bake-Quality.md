@@ -34,7 +34,7 @@ The import and fit have the same triangles. Their ΔE heatmaps share one colour 
 
 The fit is appearance-driven simplification<sup>[[1]](../../Citations.md#hasselgren-2021)</sup>;
 [Against the paper](Appearance-Fit.md#against-the-paper) lists what it changes.
-The GPU stage rebuilds the fit's start, its path cull and the fit from the
+The GPU stage rebuilds the fit's start and the fit from the
 scene's recipe and scores them against held-out poses. These are scratch
 outputs; the board table measures the committed asset.
 
@@ -44,8 +44,8 @@ Run the documented stage to populate this comparison from current inputs.
 
 ### Cost and normal sweeps
 
-The cost sweep compares held-out error against predicted frame time as the fit's cost weight varies.
-Every point fits the same start. The predictions use the weights produced by the board stage.
+The cost sweep varies the cost weight and compares held-out error against
+predicted frame time. Predictions use the board's cost model.
 
 <!-- generated: sponza-budget sha256=004310de23d1d3ede4be5737fea3df96589330524e3c9e8b073803d2c099c13d -->
 Run the documented stage to populate this comparison from current inputs.

@@ -1,7 +1,5 @@
 """The engine viewer and this app draw the same authored scene at the same pose."""
-import os
 import pathlib
-import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -9,6 +7,7 @@ import unittest
 
 from PIL import Image
 import host_render
+from render.host_build import build_host
 
 ROOT = pathlib.Path(__file__).resolve().parents[6]
 VIEWER = ROOT / "launcher/tools/render/scenes/scene_viewer_render_host.sh"
@@ -25,12 +24,8 @@ class SceneViewerEquivalence(unittest.TestCase):
     def test_viewer_matches_the_app_pixel_for_pixel(self):
         with tempfile.TemporaryDirectory(prefix="viewer_equivalence_") as directory:
             out = pathlib.Path(directory)
-            built, app = host_render.run(out / "app", "--build-only")
-            self.assertEqual(built.returncode, 0, (built.stdout + built.stderr)[-3000:])
-            built = subprocess.run([shutil.which("sh"), str(VIEWER), "--build-only", "-o", str(out / "viewer"),
-                                    "--asset-file", str(SCENE)], capture_output=True, text=True, timeout=120)
-            self.assertEqual(built.returncode, 0, (built.stdout + built.stderr)[-3000:])
-            viewer = out / "viewer" / ("scene_viewer_render.exe" if os.name == "nt" else "scene_viewer_render")
+            app = host_render.build_render_lab_host(out / "app")
+            viewer = build_host(VIEWER, out / "viewer", "--asset-file", SCENE)
             for frames, dt, quarter, view in ((2, 16, 1, "shaded"), (5, 100, 0, "depth")):
                 with self.subTest(frames=frames, dt=dt, quarter=quarter, view=view):
                     common = ["--frames", str(frames), "--dt", str(dt), "--quarter", str(quarter), "--view", view]

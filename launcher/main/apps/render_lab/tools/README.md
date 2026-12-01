@@ -6,6 +6,8 @@ itself is [`docs/tools/Render-Harness.md`](../../../../../docs/tools/Render-Harn
 Before a source bake or reference render, pull the
 [mesh source files](../../../../tools/r3d/README.md).
 
+[Track scorecard](Track-Scorecard.md) compares fitted scenes across revisions.
+
 ## SH probes
 
 Sponza's scene requests an incident-radiance grid. Its sampling settings live
@@ -15,6 +17,24 @@ See [SH probe baking](../../../../../docs/render/offline/SH-Probes.md).
 ```sh
 python launcher/tools/bake/bake.py bake launcher/demo/sponza --kind sh_probes
 ```
+
+The capybara uses the packed grid when `sponza.shpr` is present. Without it,
+the scene uses its sun and ambient lighting.
+
+To compare sun, bounce and total probe lighting on white skins:
+
+```sh
+python launcher/main/apps/render_lab/tools/irradiance_figures.py \
+  --scene capybara-sponza --duration-ms 18500 --stem capybara-sponza-irradiance \
+  --reference-scene launcher/demo/sponza/sponza.scene.toml --glb-bake capybara.glb \
+  --entity capybara --times-ms 3000 6200 12000 --out "$OUT" --work "$WORK"
+```
+
+The sheet crops each skin four times: sun only, bounce only and total from
+the host, then the path-traced reference, labelled with its mean dE76 against
+the total. The work folder's `measurements.json` reports, for each still, the
+mean linear luminance over the eroded reference skin masks, the bounce share
+and the pixel differences.
 
 ## Host renders
 

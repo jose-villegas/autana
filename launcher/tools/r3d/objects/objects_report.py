@@ -3,7 +3,7 @@
 
     objects_report.py SCENE.scene.toml --object NAME --out DIR
         [--tolerance X] [--parts] [--surface-tolerance [X] [--surface-floor D]]
-        [--held-out [--fitted BUNDLE] [--cache DIR] [--docs]]
+        [--held-out [--fitted BUNDLE] [--cache DIR] [--docs]] [--authoring]
         [--carved BUNDLE]
 
 Reads source geometry after alpha masking. Writes only to --out, which must
@@ -25,14 +25,19 @@ error.md and error.png. --docs keeps error.csv and error.json as
 docs/render/data/SCENE-OBJECT-object-error.*, which render_doc_images.sh makes the
 page's figure and generated block from.
 
+--authoring runs the shared allocation unlit and writes detail.json and
+authoring.md. The report lists measured carved surface error in pixels at
+the camera's near plane and flags shapes above the LOD tolerance.
+
 --carved reads a baked bundle of the renderer (its start or a fit) and writes
 carved.md, one row per carved shape: copies, triangles of one source copy and
 of its baked finest level, triangles drawn by all copies, the share of its
 source triangles with an alpha-tested material, the measured surface error
-and the error floor. The sheet draws source beside baked from two sides.
+and the finest error floor. The sheet draws source beside baked from two sides.
 """
 
 import argparse
+import copy
 import json
 import pathlib
 import shutil
@@ -44,7 +49,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from docs import plot_style  # noqa: E402
-from r3d.import_settings import load_scene  # noqa: E402
+from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.light import AlphaTest  # noqa: E402
 from r3d.objects.instances import MATCH_TOLERANCE, bounds_diagonal, match_instances, place, source_objects  # noqa: E402
 from r3d.objects.object_error import part_labels, part_names  # noqa: E402
@@ -197,6 +202,7 @@ def main(argv=None):
     parser.add_argument('--fitted', type=pathlib.Path)
     parser.add_argument('--cache', type=pathlib.Path)
     parser.add_argument('--docs', action='store_true')
+    parser.add_argument('--authoring', action='store_true')
     parser.add_argument('--carved', type=pathlib.Path)
     args = parser.parse_args(argv)
     if args.surface_floor and args.surface_tolerance is None:
@@ -227,9 +233,39 @@ def main(argv=None):
         write_sheet(out / 'shapes.png', objects, shapes)
     if args.held_out:
         write_error_report(args, scene, job, out)
+    if args.authoring:
+        write_authoring(scene, job, out)
     if args.carved:
         write_carved(job, src, args.carved, out)
     return 0
+
+
+def write_authoring(scene, job, out):
+    """Report the shared allocation and its measured screen error at the near plane."""
+    from device.board import PANEL_HEIGHT, PANEL_WIDTH
+    from r3d.mesh_import import bake_geometry
+    from r3d.poses import focal_px
+    from render.settings import settings_toml
+
+    if scene.camera is None:
+        raise SettingsError("--authoring needs a scene camera")
+    camera = scene.camera.component
+    pixels_per_unit = focal_px(PANEL_WIDTH, PANEL_HEIGHT, camera.half_fov_short_tan) / camera.near_z
+    tolerance = settings_toml.default_value("lod.tolerance_px")
+    unlit = copy.copy(job)
+    unlit.bake = None
+    report = bake_geometry(unlit, scene, carve=True).mesh_report
+    rows = [dict(row, error_px=row['surface_error'] * pixels_per_unit) for row in report.get('meshes', [])]
+    stored_copies = sum(row['stored_triangles'] for row in rows)
+    (out / 'detail.json').write_text(json.dumps(rows, indent=2) + '\n', encoding='utf-8')
+    lines = [f'# {job.object.name}: shared allocation', '',
+             '| Drawn triangles | Stored triangles | Stored carved prototypes |', '|---:|---:|---:|',
+             f"| {report['scene_total']} | {report['stored_total']} | {stored_copies} |", '',
+             f'## Shapes above {tolerance:g} px at the near plane', '',
+             '| Shape | Error px | Stand-in |', '|---|---:|---|']
+    lines += [f"| {row['objects'][0]} | {row['error_px']:.2f} | {row['stand_in']} |"
+              for row in rows if row['error_px'] > tolerance]
+    (out / 'authoring.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
 def write_carved(job, src, bundle, out):
@@ -239,7 +275,7 @@ def write_carved(job, src, bundle, out):
     entries, copies = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
     shapes, rest = carved_shapes(src, entries, copies)
     lines = [f'# {job.object.name}: carved shapes', '',
-             '| Shape | Copies | Source tris | Baked tris | Drawn tris | Alpha-tested | Surface error | Error floor |',
+             '| Shape | Copies | Source tris | Baked tris | Drawn tris | Alpha-tested | Surface error | Finest floor |',
              '|---|---:|---:|---:|---:|---:|---:|---:|']
     lines += [f"| {s['shape']} | {s['copies']} | {s['source']} | {s['baked']} | {s['drawn']} | "
               f"{s['alpha_tested']:.0%} | {s['error']:.3g} | {s['floor']:.3g} |" for s in shapes]
@@ -255,10 +291,11 @@ def carved_shapes(src, entries, copies):
     triangles and its baked finest level placed by its first copy, both in source units; and the rest's finest
     triangle count."""
     from r3d import mesh_bundle
-    from r3d.lit_mesh import finest_count, finest_triangles, read_bundle_mesh
+    from r3d.lit_mesh import finest_triangles, read_bundle_mesh
     from r3d.obj import alpha_tested
     from r3d.geometry import compact
     from r3d.objects.allocate import Piece, piece_error
+    from r3d.objects.budget import bundle_count
     from r3d.objects.detail import surface_error
 
     tested = alpha_tested(src.textures)
@@ -274,7 +311,7 @@ def carved_shapes(src, entries, copies):
         points = [local @ np.asarray(row['matrix'], dtype=np.float64).T + np.asarray(row['position']) for row in rows]
         mine = src.tri_o == index[rows[0]['first']]
         source_positions, source = compact(src.p, src.tri_v[mine])
-        piece = Piece(rows[0]['first'], source_positions, source, len(rows), True)
+        piece = Piece(rows[0]['first'], source_positions, source, len(rows))
         shapes.append(dict(shape=piece.name, copies=len(rows), source=int(mine.sum()), baked=len(triangles),
                            drawn=len(triangles) * len(rows), alpha_tested=float(tested[src.tri_m[mine]].mean()),
                            error=surface_error(source_positions, source, points[0], triangles),
@@ -282,7 +319,8 @@ def carved_shapes(src, entries, copies):
                            source_positions=source_positions, source_triangles=source,
                            baked_positions=points[0], baked_triangles=triangles))
     shapes.sort(key=lambda s: s['drawn'], reverse=True)
-    return shapes, finest_count(read_bundle_mesh(entries, mesh_bundle.rest_name(entries, copies)))
+    rests = mesh_bundle.rest_parts(entries, copies, allow_empty=True)
+    return shapes, bundle_count(entries, rests[:1])
 
 
 def write_carved_sheet(path, shapes):
@@ -317,14 +355,15 @@ def write_error_report(args, scene, job, out):
     cache = args.cache or bake.default_cache()
     fit = bake.locked_fit(args.scene, job.object.name)
     bundle = args.fitted or bake.fetch(fit, cache)
-    inputs = produce.reference_set(fit.stages['reference'], job, scene, cache)
+    tools, poses = bake.tool_digests(), bake.Poses()
+    inputs = produce.held_out_set(job, scene, cache, tools, poses)
     work = out / 'held_out'
     work.mkdir(exist_ok=True)
     rows, score, unseen = object_error.held_out_error(args.scene.resolve(), scene, job,
                                                                      pathlib.Path(bundle), inputs, work)
     name = f'{scene_id(args.scene)}-{job.object.name}'.replace('_', '-')
     object_error.write(out, rows, score, unseen, f'{scene_id(args.scene)} {job.object.name}: held-out error by part',
-                       dict(fit=fit.key, reference=fit.stages['reference']))
+                       dict(fit=fit.key, held_out=bake.held_out_key(job, scene, tools, poses)))
     print(f'mean dE76 {score:.3f} over the parts, as the held-out score')
     if args.docs:
         for suffix in ('.csv', '.json'):

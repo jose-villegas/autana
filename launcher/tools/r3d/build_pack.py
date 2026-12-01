@@ -69,6 +69,7 @@ from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from r3d import mesh_bundle, mesh_asset, scene_asset, scene_name, skin_asset, skin_pack, lcol_asset  # noqa: E402
 from r3d.import_settings import SettingsError, albedo_jobs, load_demo_assets, load_import_settings, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
+from r3d.sh_probe_asset import TYPE as SH_PROBES  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -258,7 +259,8 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         if found.packed and found.output.removesuffix(found.suffix) not in replaced:
             # A texture bake joins the pack of the mesh it textures.
             entry = found.start if found.kind == "texture" else found
-            wanted.setdefault(owner[entry.tree.resolve()], []).append(found)
+            source = found.scene.path if found.kind == "sh_probes" else entry.tree
+            wanted.setdefault(owner[source.resolve()], []).append(found)
     lock, cache = bake.read_lock(), cache or bake.default_cache()
     fetched, errors = {}, []
     for name in sorted(packs):
@@ -303,13 +305,14 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                             raise SettingsError(f"{source}: camera clip {path.clip!r} selects different nodes")
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
                          for found in wanted.get(name, []) if found.kind == "texture"}
-        bundle_rows, bundle_copies, provenance = [], {}, []
+        bundle_rows, bundle_copies, rest_parts, provenance = [], {}, {}, []
         for key, source in sources.items():
             if source.suffix == mesh_bundle.SUFFIX:
                 data = source.read_bytes()
                 rows, bundle_copies[key] = mesh_bundle.decode(data)
                 if key in replaced:
                     rows = mesh_bundle.rename_rest(rows, bundle_copies[key], key)
+                rest_parts[key] = mesh_bundle.rest_parts(rows, bundle_copies[key], allow_empty=True)[1:]
                 bundle_rows.extend(rows)
                 if host_provenance:
                     texture = texture_packs.get(original_packs[name][key].resolve())
@@ -318,7 +321,8 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                     provenance.extend(mesh.encode("ascii").ljust(NAME_BYTES, b"\0") + bundle_hash + texture_hash
                                       for mesh, kind, _ in rows if kind == LIT_MESH)
         entry_rows = [pack_entry(key, source, engine_frame=False, camera_node=camera_nodes.get(source.resolve()),
-                                 cache=cache, offline=offline, copies=bundle_copies) for key, source in sorted(sources.items())
+                                 cache=cache, offline=offline, copies=bundle_copies, rest_parts=rest_parts)
+                      for key, source in sorted(sources.items())
                       if source.suffix != mesh_bundle.SUFFIX]
         entry_rows.extend(bundle_rows)
         for texture in texture_packs.values():
@@ -327,6 +331,9 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                      if kind == LIT_MESH and key in original_packs[name] and original_packs[name][key].resolve() in jobs]
         additions = skin_pack.entries(mesh_rows, jobs, cache or bake.default_cache(), offline, max_influences)
         skin_pack.append(entry_rows, additions, dict(original_packs[name]))
+        entry_rows.extend((found.output, SH_PROBES,
+                         fetched[found.tree.resolve()].read_bytes())
+                        for found in wanted.get(name, []) if found.kind == "sh_probes")
         mirrored = []
         for key, kind, data in entry_rows:
             try:
@@ -399,10 +406,17 @@ def batch_name(owner, mesh):
     return mesh_bundle.copy_name(owner, mesh, "copies")
 
 
-def expand_copies(scene, copies):
-    """`scene` with each renderer's bundle copies as batches: one child renderer a shape, at the owner's frame."""
+def expand_copies(scene, copies, rest_parts=None):
+    """The scene with one child for each rest part after the first, and one batch child per copy shape."""
     objects, renderers = list(scene.objects), list(scene.renderers)
+    rest_parts = {} if rest_parts is None else rest_parts
     for item in scene.renderers:
+        for index, mesh in enumerate(rest_parts.get(item.asset_name, ()), 1):
+            obj = SimpleNamespace(name=mesh_bundle.part_name(item.object.name, index), matrix=IDENTITY,
+                                  position=[0.0, 0.0, 0.0], parent=item.object.name, kind="mesh_renderer", animator=None)
+            objects.append(obj)
+            renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
+                                             renderer=SimpleNamespace(colour_set=getattr(item.renderer, "colour_set", None))))
         shapes = {}
         for row in copies.get(item.asset_name, ()):
             shapes.setdefault(row["mesh"], []).append(row)
@@ -414,7 +428,7 @@ def expand_copies(scene, copies):
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
 
 
-def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, offline=False, copies=None):
+def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, offline=False, copies=None, rest_parts=None):
     """The pack entry `key`: a scene, clip, picture, icon, sound, curve or render settings
     baked from its recipe, or cached mesh or sound bytes. A scene, clip or mesh is in the
     engine frame unless `engine_frame` is false (the skin step matches the
@@ -433,7 +447,7 @@ def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, off
         if source.name.endswith(ICONS):
             return key, image_asset.TYPE, icons_asset.bake(source, key)
         if source.name.endswith(SCENE):
-            scene = expand_copies(load_scene(source), copies or {})
+            scene = expand_copies(load_scene(source), copies or {}, rest_parts)
             kind, data = scene_asset.TYPE, scene_asset.encode(scene, cache, offline)
         elif source.name.endswith(CLIP):
             kind, data = tracks_asset.TYPE, tracks_asset.bake(source, camera_node)

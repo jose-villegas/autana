@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
 
+    from r3d import meshopt
     from r3d.objects import detail
 except ImportError:
     np = None
@@ -38,7 +39,14 @@ def sphere(radius=1.0, rings=RINGS):
 @unittest.skipIf(np is None, "needs the r3d environment")
 class LevelTest(unittest.TestCase):
 
-
+    def test_sloppy_simplification_returns_source_indices_within_the_target(self):
+        positions, tris = sphere(rings=8)
+        target = len(tris) // 4
+        faces = meshopt.simplify_sloppy(positions, tris, target)
+        self.assertGreater(len(faces), 0)
+        self.assertLessEqual(len(faces), target)
+        self.assertEqual(faces.shape[1], tris.shape[1])
+        self.assertTrue(np.all((faces >= 0) & (faces < len(positions))))
 
     def test_a_part_dropped_at_any_error_keeps_the_shape_whole(self):
         # A flat grid, and apart from it a zero-area sliver meshoptimizer drops even at error 0.

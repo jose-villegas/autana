@@ -108,10 +108,13 @@ class MeshPolicyTests(unittest.TestCase):
     def test_weld_adds_to_touched_rest_pass(self):
         report = {}
         p, t, _, allocation = split_sphere(11, 'weld', report)
-        with watched_simplify() as run:
+        from r3d import simplify as owner
+
+        with patch.object(owner, "_run_pass", wraps=owner._run_pass) as run:
             q, _, faces, _ = simplify(p, np.full_like(p, 100), t, np.zeros(len(t), dtype=int), len(t),
                                        colour_deviation=1, allocation=allocation)
-        self.assertEqual([call.args[3] for call in run.call_args_list], [report['rest_budget']])
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[4], report['rest_budget'])
         self.assertEqual(report['scene_total'], len(faces))
         counts = edge_counts(faces)
         np.testing.assert_array_equal(counts, np.full(len(counts), 2))
@@ -130,7 +133,7 @@ class MeshPolicyTests(unittest.TestCase):
                 q, _, out, labels = simplify(p, np.full_like(p, 100), t, owners, len(t),
                                              colour_deviation=1, allocation=allocation)
                 sides = [q[np.unique(out[labels == i])] for i in range(2)]
-                kept = [all(np.any(np.all(side == v.astype(np.float32), axis=1)) for v in p[border]) for side in sides]
+                kept = [all(np.any(np.all(side == v, axis=1)) for v in p[border]) for side in sides]
                 results[seam] = kept
                 if seam == 'lock':
                     _, inverse = np.unique(q, axis=0, return_inverse=True)
@@ -194,7 +197,7 @@ class MeshPolicyTests(unittest.TestCase):
         faces = np.concatenate([t, t[:, ::-1] + len(p)])
         src = SimpleNamespace(p=points, tri_v=faces, tri_t=None, uv=None, tri_m=np.zeros(len(faces), dtype=int),
                               tri_o=np.repeat([0, 1], len(t)), names=['plain'], object_names=['vase_a', 'vase_b'],
-                              textures=[None], materials={}, colors=None)
+                              textures=[None], materials={}, colors=None, two_sided=False, far_skin=None)
         settings = SimpleNamespace(seed=0, position_scale=None, alpha_keep=None, thin=None, double_sided=set(), cards=None,
                      meshes=[{'match': {'object': 'vase*'}}],
                      simplify=SimpleNamespace(dense_edge=10, seal_seams=False, colour_deviation=1))

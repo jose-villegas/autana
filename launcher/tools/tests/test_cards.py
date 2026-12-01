@@ -19,9 +19,9 @@ from r3d.texture import texture_asset, uv_transfer
 from r3d.cards import CARD_MASK_TEXELS
 from r3d.obj import Texture
 from r3d.mesh_source import with_triangles
-from r3d.light import AlphaTest
+from r3d.light import AlphaTest, light, to_srgb8
 from r3d.ray_query import RayQuery
-from tests import soup  # noqa: F401
+from tests import soup
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 SIDE = CARD_EPSILON * 12
@@ -30,6 +30,7 @@ SUBDIVISIONS = int(np.ceil(np.sqrt(CANDIDATE_MIN_SAMPLES)))
 NORMAL_TOLERANCE = 0.02
 CHECKER_TEXELS = CARD_MASK_TEXELS
 CHECKER_BLOCK = CHECKER_TEXELS // 2
+MIN_REFERENCE_LIGHT = 0.9
 
 
 def quads(crossed=False):
@@ -95,6 +96,46 @@ class CardTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         settings = card_settings(leaf_import(pathlib.Path(directory.name), *quads()))
         return settings, load_source(settings)
+
+    @needs_llvm
+    def test_card_lighting_uses_material_sidedness(self):
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+        from r3d.import_settings import albedo_jobs, load_bake
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        points = np.column_stack([(QUAD_CORNERS - 0.5) * SIDE, np.zeros(len(QUAD_CORNERS))])
+        settings = card_settings(leaf_import(pathlib.Path(directory.name), points, QUAD_TRIANGLES))
+        source = mesh_import.load_source(settings)
+        material = source.names.index('leaf')
+        owner = str(source.object_names.index('leaf_object'))
+        normals = np.tile([0., 0., 1.], (len(points), 1))
+        albedo = np.ones_like(points)
+        scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., -1.))], tonemap_white=1.,
+                                indirect=SimpleNamespace(intensity=1.))
+        job = albedo_jobs(settings)[0]
+        job.bake = load_bake(dict(ray_offset=0.001, colour_merge_step=1))
+
+        for double_sided in (False, True):
+            with self.subTest(double_sided=double_sided):
+                settings.double_sided = ('leaf',) if double_sided else ()
+                shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
+                             owner=owner, labels=np.full(len(QUAD_TRIANGLES), material))
+                accepted = [(material, shape, dict(triangles=len(QUAD_TRIANGLES)))]
+                with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
+                    geometry = mesh_import.bake_geometry(job, scene)
+                _, colours, _, _ = geometry.shapes[0]['copies'][0][1]
+                front, back = np.split(colours, 2, axis=1)
+
+                if double_sided:
+                    radiance = light(points, normals, np.ones(len(points), bool), geometry.intersector,
+                                     scene.lights, job.bake.ray_offset)
+                    reference = to_srgb8(albedo * radiance, scene.tonemap_white).max(axis=1)
+                    self.assertGreater(reference.min(), 0)
+                    self.assertGreaterEqual((front.max(axis=1) / reference).min(), MIN_REFERENCE_LIGHT)
+                    np.testing.assert_array_equal(front, back)
+                else:
+                    self.assertTrue(np.all(front.max(axis=1) < back.max(axis=1)))
 
     @needs_llvm
     def test_alpha_mask_alone_cards_leaf(self):
@@ -201,18 +242,60 @@ class CardTests(unittest.TestCase):
                 candidates(src, settings)
             setattr(settings.cards, key, [])
 
-    def test_always_carved_is_an_error(self):
+    def test_always_carved_is_an_error_but_always_thinned_is_not(self):
         from r3d.cards.decide import candidates
         from r3d.import_settings import SettingsError
         settings, src = self.import_fixture()
         settings.cards.always = ['leaf']
         settings.meshes = [dict(match=dict(material='leaf'))]
-        with self.assertRaisesRegex(SettingsError, 'drawn by cards'):
+        with self.assertRaisesRegex(SettingsError, 'carved by an objects.meshes rule'):
             candidates(src, settings)
         settings.meshes = []
-        settings.thin = SimpleNamespace(material='leaf')
-        with self.assertRaisesRegex(SettingsError, 'drawn by cards'):
-            candidates(src, settings)
+        settings.thin = SimpleNamespace(material='leaf', keep=.5)
+        self.assertEqual(candidates(src, settings), [(src.names.index('leaf'), None)])
+
+    @needs_llvm
+    def test_cards_override_the_thin_rule(self):
+        """A thinned material is a card candidate: accepted, none of its faces reach the baked geometry; rejected,
+        it bakes exactly as the thin rule alone bakes it, which differs from no rule at all."""
+        from r3d.cards import CARD_COVERED_MIN, decide
+        from r3d.import_settings import albedo_jobs
+        settings, src = self.import_fixture()
+        leaf = src.names.index('leaf')
+
+        def leaf_corners(floor=CARD_COVERED_MIN, thin=True, never=()):
+            settings.thin = SimpleNamespace(material='leaf', keep=.25) if thin else None
+            settings.cards.never = list(never)
+            with patch.object(decide, 'CARD_COVERED_MIN', floor):
+                geometry = mesh_import.bake_geometry(albedo_jobs(settings)[0], None, carve=True)
+            corners = geometry.positions[geometry.tris[geometry.tri_mat == leaf]].reshape(-1, 3)
+            return geometry, np.round(corners[np.lexsort(corners.T)], 6)
+
+        geometry, corners = leaf_corners()
+        self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+        self.assertEqual([shape['name'] for shape in geometry.shapes], ['leaf'])
+        self.assertEqual(len(corners), 0, "an accepted material leaves no face for the thin rule")
+        geometry, rejected = leaf_corners(floor=1 + CARD_COVERED_MIN)
+        self.assertFalse(geometry.mesh_report['cards']['leaf']['accepted'])
+        self.assertFalse(geometry.shapes)
+        np.testing.assert_array_equal(rejected, leaf_corners(never=['leaf'])[1])
+        unthinned = leaf_corners(floor=1 + CARD_COVERED_MIN, thin=False)[1]
+        self.assertFalse(rejected.shape == unthinned.shape and np.array_equal(rejected, unthinned),
+                         "a rejected material is thinned")
+
+    def test_a_carved_and_thinned_material_is_not_a_candidate(self):
+        from r3d.cards.decide import candidates
+        settings, src = self.import_fixture()
+        settings.thin = SimpleNamespace(material='leaf', keep=.5)
+        settings.meshes = [dict(match=dict(material='leaf'))]
+        self.assertEqual(candidates(src, settings), [])
+
+    def test_sponza_leaf_cards_keep_the_thin_fallback(self):
+        from r3d.import_settings import load_import_settings
+        settings = load_import_settings(pathlib.Path(__file__).resolve().parents[2] / 'demo/sponza/sponza.import.toml')
+        self.assertEqual((settings.thin.material, settings.thin.keep), ('leaf', .35))
+        leaves = [rule for rule in settings.meshes if rule['match'].get('material') == 'leaf']
+        self.assertEqual(leaves, [])
 
     @needs_llvm
     def test_camera_hidden_is_exactly_accepted_materials(self):
@@ -428,27 +511,15 @@ class CardTests(unittest.TestCase):
     @needs_llvm
     def test_the_replaced_material_still_casts_light_but_not_visibility(self):
         from unittest import mock
-        from r3d.import_settings import load_import_settings, albedo_jobs
+        from r3d.import_settings import albedo_jobs
+        from tests.bake_stubs import unlit_bake_geometry
         p, t = quads()
-        built, shaded, bounced = [], [], []
-
-        def ray_query(points, tris, *rest, **options):
-            built.append(len(tris))
-            return mock.Mock(name=f"query of {len(tris)}")
-
-        def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, **options):
-            shaded.append(intersector)
-            return (*mesh_import.shade_unlit(src, material, mp, mt), labels)
-
+        bounced = []
         with tempfile.TemporaryDirectory() as directory:
             settings = card_settings(leaf_import(pathlib.Path(directory), p, t))
-            job = albedo_jobs(settings)[0]
-            job = SimpleNamespace(settings=job.settings, renderer=job.renderer,
-                                  bake=SimpleNamespace(ray_offset=0.0, ao=None, indirect=None))
-            scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=1.0)
-            with mock.patch.object(mesh_import, 'RayQuery', side_effect=ray_query),                     mock.patch.object(mesh_import, 'shade_lit', side_effect=shade_lit),                     mock.patch.object(mesh_import, 'light', side_effect=lambda p, *rest, **kw: np.ones((len(p), 3))),                     mock.patch.object(mesh_import, 'path_light_for',
-                                      side_effect=lambda src, *rest: bounced.append(len(src.tri_v))):
-                geometry = mesh_import.bake_geometry(job, scene, carve=True)
+            geometry, built, shaded = unlit_bake_geometry(
+                albedo_jobs(settings)[0], {}, lambda points, tris, *rest, **kw: mock.Mock(name=f"query of {len(tris)}"),
+                path_light_for=lambda src, *rest: bounced.append(len(src.tri_v)), carve=True)
         from r3d.light import triangle_alpha
         from r3d.mesh_source import load_source
         with tempfile.TemporaryDirectory() as directory:
@@ -475,6 +546,9 @@ class CardTests(unittest.TestCase):
             root = pathlib.Path(directory)
             settings_path = leaf_import(root, p, t)
             settings = card_settings(settings_path)
+            sponza = mesh_import.REPO / 'launcher' / 'demo' / 'sponza' / 'sponza.import.toml'
+            rules = load_import_settings(sponza).meshes
+            settings.meshes = [rule for rule in rules if rule['match'].get('material') == 'leaf']
             src = load_source(settings)
             from r3d.cards.emit import material_views
             views, query = material_views(src, src.names.index('leaf'), settings, None)
@@ -482,8 +556,9 @@ class CardTests(unittest.TestCase):
                                        settings.alpha_keep, views=views, query=query)
             job = albedo_jobs(settings)[0]
             geometry = mesh_import.bake_geometry(job, None, carve=True)
-            self.assertEqual(report, {key: value for key, value in geometry.mesh_report['cards']['leaf'].items()
-                                      if key in report})
+            leaf = geometry.mesh_report['cards'].get('leaf', {})
+            self.assertTrue(leaf.get('accepted'), 'the import must accept leaf cards')
+            self.assertEqual(report, {key: value for key, value in leaf.items() if key in report})
             # A bundle name as long as a shape id can carry: the cards' id is named after their material instead.
             name = 'm' * (mesh_bundle.NAME_BYTES - len(mesh_bundle.NAME_SUFFIX) - mesh_bundle.HASH_HEX_DIGITS - 1)
             mesh_import.write_baked(job, None, root, name, geometry)
@@ -492,8 +567,12 @@ class CardTests(unittest.TestCase):
             self.assertTrue(copies[0]['mesh'].startswith('leaf.'))
             rest = read_bundle_mesh(entries, name)
             blobs = {name: blob for name, _, blob in entries}
+            kinds = {name: kind for name, kind, _ in entries}
             self.assertNotIn(uv_transfer.name_for_mesh(name), blobs)
             mesh_id = copies[0]['mesh']
+            self.assertEqual(kinds[uv_transfer.name_for_mesh(mesh_id)], uv_transfer.TYPE)
+            for page in range(report['pages']):
+                self.assertEqual(kinds[uv_transfer.texture_name(mesh_id, page)], texture_asset.TYPE)
             masked = read_bundle_mesh(entries, mesh_id)
             self.assertTrue(all(cluster[-1] for cluster in masked.clusters))
             self.assertIsNone(masked.lod)

@@ -25,9 +25,10 @@ class PinholeRays(unittest.TestCase):
         self.pose = [0, 0, 0, 0, 0, -1]
         camera = SimpleNamespace(background=0, path=SimpleNamespace(animation='camera.anim.toml', node='camera'),
                                  half_fov_short_tan=1.0, near_z=0.1)
-        fit = SimpleNamespace(size=(5, 3), coverage_every_ms=100)
-        job = SimpleNamespace(object=SimpleNamespace(name='wall'), renderer=SimpleNamespace(fit=fit))
-        self.scene = SimpleNamespace(objects=[SimpleNamespace(kind='camera', component=camera)], renderers=[job])
+        settings = SimpleNamespace(fit=SimpleNamespace(probes=SimpleNamespace(face=5)))
+        job = SimpleNamespace(object=SimpleNamespace(name='wall'), renderer=SimpleNamespace(fit=True), settings=settings)
+        camera_object = SimpleNamespace(kind='camera', component=camera)
+        self.scene = SimpleNamespace(camera=camera_object, objects=[camera_object], renderers=[job])
 
     def mesh(self, name, positions, double=None):
         np = self.np
@@ -62,9 +63,9 @@ class PinholeRays(unittest.TestCase):
         self.assertEqual(self.tool.count_shown(mesh, (5, 5, 1, 0.1, [self.pose]), (5, 5)), (1, 2))
 
     def first_hit(self, mesh):
-        query, normals, double = self.tool.mesh_query(mesh)
+        drawn = self.tool.mesh_query(mesh)
         origin, direction = self.tool.pose_rays(1, 1, 1, 0.1, self.pose)
-        tri, depth = self.tool.front_hits(query, normals, double, origin, direction)
+        tri, depth = self.tool.front_hits(drawn, self.pose[:3], origin, direction)
         self.assertGreaterEqual(tri[0], 0)
         return depth[0]
 
@@ -74,15 +75,14 @@ class PinholeRays(unittest.TestCase):
                                    [-4, -4, -2], [4, -4, -2], [0, 4, -2]])
         self.assertAlmostEqual(self.first_hit(mesh), 1.9, places=5)
 
-    def test_shown_uses_fit_spacing_and_square_coverage_view(self):
+    def test_shown_counts_training_probe_faces(self):
         output = io.StringIO()
-        with mock.patch.object(self.tool, 'sample_camera_rows', return_value=(5, 3, 1, 0.1, [self.pose])) as sample, \
+        with mock.patch("r3d.reference_set.probe_views", return_value=SimpleNamespace(face_lens=1, training=[self.pose])), \
              mock.patch.object(self.tool, 'count_shown', return_value=(1, 2)) as count, \
              mock.patch.object(self.tool, 'load_scene', return_value=self.scene), \
              contextlib.redirect_stdout(output):
             self.assertEqual(self.tool.main(['shown', 'scene.scene.toml', '--object', 'wall', 'start.bundle']), 0)
-        self.assertEqual(sample.call_args.args[2:5], (100, 5, 3))
-        self.assertEqual(count.call_args.args[1][:4], (5, 5, 5 / 3, 0.1))
+        self.assertEqual(count.call_args.args[1][:4], (5, 5, 1, 0.1))
         self.assertIn('triangles 2; shown 1', output.getvalue())
 
     def test_against_depth_categories(self):
