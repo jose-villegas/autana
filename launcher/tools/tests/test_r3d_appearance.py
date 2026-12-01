@@ -383,6 +383,34 @@ class GatherTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class AppearanceMeshTests(unittest.TestCase):
+    def test_copy_cuts_carry_the_curves_beside_every_level(self):
+        from r3d import mesh_asset, mesh_bundle
+        from r3d.curves import curve_format
+        from r3d.curves.curve_asset import write_curves
+        from r3d.curves.curve_fit import Curve
+        from r3d.fit.copies import placed_copy_cuts, placed_curves
+
+        cut_count = 3
+        knots = np.array([[2.0, 0, 0], [2.0, 0, 1]])
+        curve = Curve(knots, np.full(len(knots), 0.1), np.full(knots.shape, 0.5))
+        entries, rows = copy_level_bundle(cut_count)
+        mesh_blob = next(blob for name, _kind, blob in entries if name == COPY_NAME)
+        scale = mesh_asset.BLOB_HEADER.unpack_from(mesh_blob)[mesh_asset.POSITION_SCALE_INDEX]
+        entries.append((COPY_NAME + curve_format.NAME_SUFFIX, curve_format.TYPE, write_curves([curve], scale)))
+        tube = len(placed_curves([curve], False).tris)
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = pathlib.Path(folder) / "copy.bundle"
+            bundle.write_bytes(mesh_bundle.encode(entries, rows))
+            fine, cuts = placed_copy_cuts(bundle, False)
+            bundle.write_bytes(mesh_bundle.encode(entries, []))
+            alone, alone_cuts = placed_copy_cuts(bundle, False)
+        copy_tris = len(grid_mesh(1, 1.0)[1])
+        self.assertEqual(len(cuts), cut_count)
+        for placed in (fine, *cuts):
+            self.assertEqual(len(placed.tris), copy_tris + tube, "every cut draws its copy level and the curves")
+        self.assertEqual(len(alone.tris), tube)
+        self.assertEqual(alone_cuts, (alone,))
+
     def test_copy_cuts_keep_the_middle_level_when_group_errors_tie(self):
         from r3d import lod_asset
         from r3d.lit_mesh import object_cuts
@@ -864,6 +892,43 @@ def grid_mesh(count, half):
     return card.positions, card.tris
 
 
+COPY_NAME = "copy"
+COPY_BRIGHT = 0.8
+
+
+def copy_level_bundle(cut_count):
+    """(entries, rows) of a bundle placing one copy mesh with `cut_count` LOD levels: a unit grid at depth one
+    whose middle level (the coarsest when there are two) leaves the half x > 0 uncovered."""
+    from r3d import lcol_asset
+    from r3d.lit_mesh import assemble, bundle_entries
+    from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
+
+    position_scale = 64
+    copy_name, bright = COPY_NAME, COPY_BRIGHT
+    copy_points, copy_tris = grid_mesh(1, 1.0)
+    copy_points[:, 2] = 1.0
+    gap_points = copy_points.copy()
+    gap_points[:, 0] = (gap_points[:, 0] - 1.0) / 2.0
+    silhouettes = [copy_points, gap_points, copy_points][:cut_count]
+    entries = []
+    for index in range(cut_count):
+        entries.append(dict(double=0, tris=copy_tris + index * len(copy_points), face=None,
+                            own=LOD_NONE if index == 0 else index - 1,
+                            parent=LOD_NONE if index == cut_count - 1 else index))
+    groups = [(0, 0, position_scale, 2 * position_scale + index * LOD_ENCLOSE_MARGIN, index + 1)
+              for index in range(cut_count - 1)]
+    baked = assemble(np.rint(np.concatenate(silhouettes) * position_scale).astype(int), None,
+                     entries, position_scale, len(copy_tris), groups)
+    baked.back_rgb = baked.back_face_colors = None
+    colours = np.full(baked.pos.shape, round(bright * 255), dtype=np.uint8)
+    entries = bundle_entries(copy_name, baked)
+    entries.append((lcol_asset.name_for_mesh(copy_name), lcol_asset.TYPE,
+                    lcol_asset.encode(lcol_asset.RGB888, len(colours), 0, [colours.tobytes()])))
+    rows = [dict(name=copy_name, mesh=copy_name, colour_set=0, owner="rest", first=copy_name,
+                 source=copy_name, match={}, matrix=np.eye(3).tolist(), position=[0, 0, 0])]
+    return entries, rows
+
+
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class RefineTests(unittest.TestCase):
     def test_refining_splits_the_worst_triangles_and_leaves_no_crack(self):
@@ -1188,35 +1253,11 @@ class AppearanceFitTests(unittest.TestCase):
         np.testing.assert_array_equal(fits[False], rest.rgb, "a rest behind a copy is not fitted")
 
     def fit_copy_gap(self, cut_count):
-        from r3d import appearance_simplify as appearance, lcol_asset, mesh_bundle, reference_render
-        from r3d.lit_mesh import assemble, bundle_entries
-        from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
+        from r3d import appearance_simplify as appearance, mesh_bundle, reference_render
 
-        position_scale = 64
-        copy_name = "copy"
+        copy_name, bright = COPY_NAME, COPY_BRIGHT
         rest = self.card(0.0, half=0.5, rgb=0.0)
-        copy_points, copy_tris = grid_mesh(1, 1.0)
-        copy_points[:, 2] = 1.0
-        gap_points = copy_points.copy()
-        gap_points[:, 0] = (gap_points[:, 0] - 1.0) / 2.0
-        silhouettes = [copy_points, gap_points, copy_points][:cut_count]
-        entries = []
-        for index in range(cut_count):
-            entries.append(dict(double=0, tris=copy_tris + index * len(copy_points), face=None,
-                                own=LOD_NONE if index == 0 else index - 1,
-                                parent=LOD_NONE if index == cut_count - 1 else index))
-        groups = [(0, 0, position_scale, 2 * position_scale + index * LOD_ENCLOSE_MARGIN, index + 1)
-                  for index in range(cut_count - 1)]
-        baked = assemble(np.rint(np.concatenate(silhouettes) * position_scale).astype(int), None,
-                         entries, position_scale, len(copy_tris), groups)
-        baked.back_rgb = baked.back_face_colors = None
-        bright = 0.8
-        colours = np.full(baked.pos.shape, round(bright * 255), dtype=np.uint8)
-        entries = bundle_entries(copy_name, baked)
-        entries.append((lcol_asset.name_for_mesh(copy_name), lcol_asset.TYPE,
-                        lcol_asset.encode(lcol_asset.RGB888, len(colours), 0, [colours.tobytes()])))
-        rows = [dict(name=copy_name, mesh=copy_name, colour_set=0, owner="rest", first=copy_name,
-                     source=copy_name, match={}, matrix=np.eye(3).tolist(), position=[0, 0, 0])]
+        entries, rows = copy_level_bundle(cut_count)
 
         size = (48, 40)
         renderer = appearance.Renderer(rest.tris, rest.double, rest.vertex_point, size, "cuda")
