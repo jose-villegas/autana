@@ -61,6 +61,21 @@ class IcountDiscoveryTest(unittest.TestCase):
                 "SUITE_REGISTER_ON_REQUEST(run_stale_icount_suite);\n")
             self.assertEqual(["run_a_icount_suite", "run_z_icount_suite"], qemu_run.icount_suites(root))
 
+    def test_discovery_reads_each_registration_macro(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "launcher/suite_probe.c"
+            source.parent.mkdir()
+            source.write_text(
+                "SUITE_REGISTER(portable);\n"
+                "SUITE_REGISTER_ON_REQUEST(portable_manual);\n"
+                'SUITE_HOST_ONLY(host, "host harness");\n'
+                'SUITE_HOST_ONLY_ON_REQUEST(host_manual, "host harness");\n'
+                'SUITE_DEVICE_ONLY(device, "device harness");\n'
+                'SUITE_DEVICE_ONLY_ON_REQUEST\n(device_manual, "device harness");\n')
+            self.assertEqual({"portable": False, "portable_manual": True, "device": False, "device_manual": True},
+                             qemu_run.registered_suites(root))
+
     def test_ratchet_options_append_suites_and_enable_instruction_counting(self):
         with unittest.mock.patch.object(qemu_run, "icount_suites", return_value=["run_a_icount_suite", "run_z_icount_suite"]):
             with unittest.mock.patch.object(qemu_run.subprocess, "Popen") as start:
@@ -338,6 +353,12 @@ class RunSuiteTest(unittest.TestCase):
     def test_a_suite_that_selected_nothing_fails(self):
         self.assertFalse(self.run_suite(
             "RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=0 unmatched=1"))
+
+    def test_requested_skip_is_not_a_success(self):
+        complete = "RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=0 unmatched=0"
+        self.assertFalse(self.run_suite(complete + " skipped=1"))
+        self.assertFalse(self.run_suite(
+            "SUITE_SKIP name=run_sand_suite reason=requires the host = reference", complete + " skipped=1"))
 
     def test_tests_narrow_the_suite_on_the_console(self):
         console = FakeConsole(["RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=1 unmatched=0"])

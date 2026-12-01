@@ -76,11 +76,6 @@ run_app_registry_suite(void) {
     RUN_TEST(test_labs_come_first_then_apps_then_the_system);
 }
 
-#else
-
-void
-run_app_registry_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_app_registry_suite);
+SUITE_HOST_ONLY(run_app_registry_suite, "injects synthetic app constructors into the host registry");

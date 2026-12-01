@@ -20,6 +20,8 @@ add_subdirectory(.. render_host)
 add_executable(render_scene ${SCENE_SOURCES})
 target_include_directories(render_scene PRIVATE ${SCENE_INCLUDES})
 target_link_libraries(render_scene PRIVATE autana::${SCENE_TARGET})
+separate_arguments(scene_link_options NATIVE_COMMAND "${SCENE_LINK_OPTIONS}")
+target_link_options(render_scene PRIVATE ${scene_link_options})
 # The generator expression prevents multi-config generators adding a config subfolder.
 set_target_properties(render_scene PROPERTIES
     OUTPUT_NAME "${SCENE_NAME}_render"

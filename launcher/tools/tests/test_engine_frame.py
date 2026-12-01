@@ -15,6 +15,7 @@ from anim import tracks_asset
 from asset.engine_frame import INT16_MIN, POSITION, to_engine
 from gltf import gltf_write
 from r3d import build_pack, mesh_asset, scene_asset, sh_probe_asset as sh
+from r3d.curves import curve_format
 from r3d.import_settings import load_scene
 from r3d.gltf_skin import mat_from_trs, transform_vector
 from test_copy_batches import rotation
@@ -98,6 +99,18 @@ class EngineFrameTests(unittest.TestCase):
         raw = sh.HEADER.pack(sh.VERSION, 0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1, 1, 1) + sh.RECORD.pack(*values)
         with self.assertRaisesRegex(ValueError, "int16"):
             to_engine(sh.TYPE, raw)
+
+    def test_curve_knots_and_boxes_are_mirrored_without_reordering(self):
+        knots = [(*POINT, 4, 0x1234), (5, 6, 8, 2, 0x5678)]
+        box = (1, 2, -8, 6, 7, 9)
+        raw = (curve_format.HEADER.pack(1, len(knots), 0, 0) + curve_format.CURVE.pack(0, len(knots), *box)
+               + b"".join(curve_format.KNOT.pack(*knot) for knot in knots))
+        converted = build_pack.to_engine(curve_format.TYPE, raw)
+        at = curve_format.HEADER.size + curve_format.CURVE.size
+        self.assertEqual(curve_format.CURVE.unpack_from(converted, curve_format.HEADER.size), (0, 2, 1, 2, -9, 6, 7, 8))
+        self.assertEqual([curve_format.KNOT.unpack_from(converted, at + i * curve_format.KNOT.size) for i in range(2)],
+                         [(2, 3, 7, 4, 0x1234), (5, 6, -8, 2, 0x5678)])
+        self.assertEqual(build_pack.to_engine(curve_format.TYPE, converted), raw)
 
     def test_unrepresentable_mirror_is_rejected(self):
         source = self.root / "probe.mesh"
