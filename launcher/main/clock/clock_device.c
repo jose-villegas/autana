@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
+#include "board/board.h"
 #include "clock/clock_chip.h"
 #include "clock/clock_decode.h"
 #include "clock/clock_sync.h"
@@ -212,9 +213,8 @@ clock_probe(clock_probe_t* out) {
     out->rtc_set = true;
     out->rtc_utc_s = rtc_s;
     if (atomic_load(&clock_synced)) {
-        const int64_t drift = (((int64_t)edge.tv_sec - rtc_s) * MATH_MS_PER_S) + (edge.tv_usec / MATH_US_PER_MS);
-        out->drift_ms = drift > INT32_MAX ? INT32_MAX : drift < INT32_MIN ? INT32_MIN : (int32_t)drift;
-        out->synced_s = (timing_now_us() - synced_us) / MATH_US_PER_S;
+        out->drift_ms = clock_drift_ms((int64_t)edge.tv_sec, (int32_t)edge.tv_usec, rtc_s);
+        out->synced_s = clock_sync_age_s(timing_now_us(), synced_us);
     }
     return true;
 }

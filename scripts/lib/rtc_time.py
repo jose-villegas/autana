@@ -1,4 +1,4 @@
-"""Translate the host timezone into the wall clock's POSIX TZ format."""
+"""Host side of the TIME verb: the host timezone as a POSIX TZ, the SET line, and the reply parser."""
 
 import ctypes
 import os
@@ -13,15 +13,21 @@ from console_protocol import REPO, read_define
 REPLY_HEADER = REPO / "launcher/main/clock/console/console_time_reply.h"
 TIME_VERB = read_define(REPLY_HEADER, "CONSOLE_TIME_VERB")
 TIME_SET = read_define(REPLY_HEADER, "CONSOLE_TIME_SET_WORD")
+TIME_QUICK = read_define(REPLY_HEADER, "CONSOLE_TIME_QUICK_WORD")
 TIME_UNSET = read_define(REPLY_HEADER, "CONSOLE_TIME_UNSET")
-TZ_MAX = read_define(REPO / "launcher/main/clock/clock_decode.h", "CLOCK_TZ_MAX")
+CLOCK_HEADER = REPO / "launcher/main/clock/clock_decode.h"
+TZ_MAX = read_define(CLOCK_HEADER, "CLOCK_TZ_MAX")
+TZ_LIBC_NAME_MAX = read_define(CLOCK_HEADER, "CLOCK_TZ_LIBC_NAME_MAX")
 NANOSECONDS_PER_SECOND = 10**9
+NANOSECONDS_PER_MILLISECOND = 10**6
+MILLISECONDS_PER_SECOND = NANOSECONDS_PER_SECOND // NANOSECONDS_PER_MILLISECOND
 MINUTES_PER_HOUR = 60
 HOURS_PER_DAY = 24
 LAST_MILLISECOND = 999
+MAX_TRANSITION_HOUR = 167
 WIN_TZ_INVALID = 0xffffffff
 
-_NAME = r"(?:[A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)"
+_NAME = rf"(?:[A-Za-z]{{3,{TZ_LIBC_NAME_MAX}}}|<[A-Za-z0-9+-]+>)"
 _OFFSET = r"[+-]?\d{1,3}(?::\d{2}(?::\d{2})?)?"
 _RULE = rf"(?:M\d+\.\d+\.\d+|J?\d+)(?:/{_OFFSET})?"
 _POSIX_TZ = re.compile(rf"{_NAME}{_OFFSET}(?:{_NAME}(?:{_OFFSET})?(?:,{_RULE},{_RULE})?)?", re.ASCII)
@@ -72,10 +78,9 @@ def tzif_footer(data):
 def _check_transition_times(rule):
     for clock in _TRANSITION_TIME.findall(rule):
         hour, minute, second = (clock.split(":") + ["0", "0"])[:3]
-        magnitude = int(hour.lstrip("+-")) * MINUTES_PER_HOUR**2 + int(minute) * MINUTES_PER_HOUR + int(second)
-        if ((clock.startswith("-") and magnitude) or magnitude > HOURS_PER_DAY * MINUTES_PER_HOUR**2
-                or int(minute) >= MINUTES_PER_HOUR or int(second) >= MINUTES_PER_HOUR):
-            raise ValueError(f"POSIX TZ transition time {clock!r} is outside 0..24 hours")
+        if (clock.startswith("-") or int(hour) > MAX_TRANSITION_HOUR or
+                int(minute) >= MINUTES_PER_HOUR or int(second) >= MINUTES_PER_HOUR):
+            raise ValueError(f"POSIX TZ transition time {clock!r} is outside 0..{MAX_TRANSITION_HOUR} hours")
 
 
 def _zone_file(zone):
@@ -145,8 +150,10 @@ def host_posix_tz():
             raise ctypes.WinError(ctypes.get_last_error())
         rule = windows_posix_tz(info)
     elif sys.platform.startswith("linux"):
-        zone = os.environ.get("TZ", "")
-        if _POSIX_TZ.fullmatch(zone):
+        zone = os.environ.get("TZ")
+        if zone == "":
+            rule = "UTC0"
+        elif zone is not None and _POSIX_TZ.fullmatch(zone):
             rule = zone
             _check_transition_times(rule)
         else:
@@ -154,7 +161,7 @@ def host_posix_tz():
             try:
                 rule = tzif_footer(path.read_bytes())
             except (OSError, ValueError) as error:
-                raise ValueError(f"{path}: {error}") from error
+                raise ValueError(f"{zone or path.resolve()}: {error}") from error
     else:
         raise ValueError(f"host timezone discovery is unavailable on {sys.platform}")
     if len(rule) > TZ_MAX:
@@ -163,7 +170,7 @@ def host_posix_tz():
 
 
 def time_set_line(tz):
-    """Wait for the next host second and stamp the second that actually arrived."""
+    """Wait for the next host second, then return the TIME SET line stamped with it."""
     now = time.time_ns()
     time.sleep((NANOSECONDS_PER_SECOND - now % NANOSECONDS_PER_SECOND) / NANOSECONDS_PER_SECOND)
     return f"{TIME_VERB} {TIME_SET} {time.time_ns() // NANOSECONDS_PER_SECOND} {tz}"

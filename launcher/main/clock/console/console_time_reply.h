@@ -11,18 +11,20 @@
 #include "console/console_number.h"
 #include "console/console_words.h"
 
-#define CONSOLE_TIME_REPLY_MAX 192
-#define CONSOLE_TIME_VERB      "TIME"
-#define CONSOLE_TIME_SET_WORD  "SET"
-#define CONSOLE_TIME_ERROR     CONSOLE_TIME_VERB " error "
-#define CONSOLE_TIME_USAGE     "usage"
-#define CONSOLE_TIME_RANGE     "range"
-#define CONSOLE_TIME_RTC       "rtc"
-#define CONSOLE_TIME_TZ        "tz"
-#define CONSOLE_TIME_UNSET     "unset"
+#define CONSOLE_TIME_REPLY_MAX  192
+#define CONSOLE_TIME_VERB       "TIME"
+#define CONSOLE_TIME_SET_WORD   "SET"
+#define CONSOLE_TIME_QUICK_WORD "QUICK"
+#define CONSOLE_TIME_ERROR      CONSOLE_TIME_VERB " error "
+#define CONSOLE_TIME_USAGE      "usage"
+#define CONSOLE_TIME_RANGE      "range"
+#define CONSOLE_TIME_RTC        "rtc"
+#define CONSOLE_TIME_TZ         "tz"
+#define CONSOLE_TIME_UNSET      "unset"
 
 typedef enum {
     CONSOLE_TIME_READ,
+    CONSOLE_TIME_QUICK,
     CONSOLE_TIME_SET,
     CONSOLE_TIME_INVALID,
     CONSOLE_TIME_OUT_OF_RANGE,
@@ -34,6 +36,10 @@ console_time_parse(const char* args, int64_t* utc_s, char tz[CLOCK_TZ_MAX + 1]) 
     args = console_token_skip(args);
     if (!*args) {
         return CONSOLE_TIME_READ;
+    }
+    const size_t quick_n = sizeof CONSOLE_TIME_QUICK_WORD - 1;
+    if (strncasecmp(args, CONSOLE_TIME_QUICK_WORD, quick_n) == 0 && !*console_token_skip(args + quick_n)) {
+        return CONSOLE_TIME_QUICK;
     }
     const size_t verb_n = sizeof CONSOLE_TIME_SET_WORD - 1;
     if (strncasecmp(args, CONSOLE_TIME_SET_WORD, verb_n) != 0 || !console_token_done(&args, args + verb_n, true)) {

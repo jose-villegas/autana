@@ -116,12 +116,18 @@ class TimezoneTests(unittest.TestCase):
                 self.assertEqual(rtc_time.host_posix_tz(), expected)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
+    def test_empty_tz_is_utc_without_reading_localtime(self):
+        with mock.patch.dict(os.environ, {"TZ": ""}), mock.patch.object(rtc_time, "_zone_file") as zone_file:
+            self.assertEqual(rtc_time.host_posix_tz(), "UTC0")
+        zone_file.assert_not_called()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
     def test_linux_zone_files(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"TZDIR": root}):
             path = Path(root) / "Region"
             path.mkdir()
             for name, tz in (("Fixed", "<+0530>-5:30"), ("UTC", "UTC0"),
-                             ("Long", "A" * rtc_time.TZ_MAX + "0")):
+                             ("Long", "<" + "A" * rtc_time.TZ_MAX + ">0")):
                 (path / name).write_bytes(f"TZif2\0\n{tz}\n".encode("ascii"))
             for name, expected in (("Region/Fixed", "<+0530>-5:30"), (":Region/UTC", "UTC0")):
                 with self.subTest(name=name), mock.patch.dict(os.environ, {"TZ": name}):
@@ -147,11 +153,28 @@ class TimezoneTests(unittest.TestCase):
         self.assertTrue(rtc_time.windows_posix_tz(info).endswith("M10.5.0/24"))
 
     def test_tzif_transition_bounds(self):
-        for clock in ("-1", "25", "24:00:01", "+167"):
-            with self.subTest(clock=clock), self.assertRaisesRegex(ValueError, "transition time.*0.*24"):
+        for clock in ("-1", "168", "2:60", "2:00:60"):
+            with self.subTest(clock=clock), self.assertRaisesRegex(ValueError, "transition time"):
                 rtc_time.tzif_footer(f"TZif3\0\nCET-1CEST,M3.5.0/{clock},M10.5.0/3\n".encode("ascii"))
-        tz = "CET-1CEST,M3.5.0/0,M10.5.0/24"
+        tz = "CET-1CEST,M3.5.0/0,M10.5.0/+167:59:59"
         self.assertEqual(rtc_time.tzif_footer(f"TZif3\0\n{tz}\n".encode("ascii")), tz)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
+    def test_extended_transition_zone_files(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"TZDIR": root}):
+            for name, rule in (
+                ("Asia/Jerusalem", "IST-2IDT,M3.4.4/26,M10.5.0"),
+                ("America/Nuuk", "<-02>2<-01>,M3.5.0/-1,M10.5.0/0"),
+            ):
+                path = Path(root) / name
+                path.parent.mkdir()
+                path.write_bytes(f"TZif3\0\n{rule}\n".encode("ascii"))
+                with mock.patch.dict(os.environ, {"TZ": name}):
+                    if name == "America/Nuuk":
+                        with self.assertRaisesRegex(ValueError, r"America/Nuuk: .*transition time '-1'"):
+                            rtc_time.host_posix_tz()
+                    else:
+                        self.assertEqual(rtc_time.host_posix_tz(), rule)
 
     def test_time_line_uses_second_after_sleep(self):
         with mock.patch.object(rtc_time.time, "time_ns", side_effect=[1700000000125000000, 1700000001003000000]):
@@ -170,7 +193,7 @@ class TimeReplyTests(unittest.TestCase):
                          rtc=946684800, drift_ms=0, synced_s=10)),
             ("NEGATIVE", dict(utc=946684800, tz="UTC0", local="2000-01-01T00:00:00",
                               rtc=946684800, drift_ms=-42, synced_s=10)),
-            ("LONGEST", dict(utc=None, tz="A" * (rtc_time.TZ_MAX - 1) + "0", local=None,
+            ("LONGEST", dict(utc=None, tz="<" + "A" * (rtc_time.TZ_MAX - 3) + ">0", local=None,
                              rtc=None, drift_ms=0, synced_s=0)),
         ):
             with self.subTest(name=name):

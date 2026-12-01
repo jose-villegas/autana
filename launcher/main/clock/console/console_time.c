@@ -26,8 +26,10 @@ console_verb_time(const char* args, console_reply_fn reply) {
         return;
     }
 
-    clock_probe_t probe;
-    (void)clock_probe(&probe);
+    clock_probe_t probe = {0};
+    if (action != CONSOLE_TIME_QUICK) {
+        (void)clock_probe(&probe);
+    }
     struct tm local;
     const bool set = clock_snapshot(&utc_s, &local);
     char line[CONSOLE_TIME_REPLY_MAX];

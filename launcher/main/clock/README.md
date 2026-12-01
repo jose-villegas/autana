@@ -14,11 +14,15 @@ invalid calendar leaves the clock unset at boot.
 
 The settings service stores the POSIX timezone in space `clock`, key
 `tz`. The default is `UTC0`. The ESP system clock supplies local time
-between synchronizations. Newlib gets alphabetic abbreviations for
-numeric TZ names. Storage and replies use the submitted rule.
+between synchronizations. A bracketed name such as `<+03>` is replaced by
+`STD` or `DST` before it reaches the C library. Storage and replies keep the
+submitted rule.
 
-A release image cannot set the time: it has no console and there is no Settings screen yet.
-Its RTC keeps whatever a dev or diag image last set.
+Use `clock_now_local()` for local time. The TZ mutex guards clock callers
+while the console applies a timezone.
+
+A release image cannot set the time: it has no console and no on-device
+way to set it yet. Its RTC keeps whatever a dev or diag image last set.
 
 At boot, every image reads the RTC and applies the saved timezone.
 
@@ -27,6 +31,7 @@ At boot, every image reads the RTC and applies the saved timezone.
 | Request | Reply |
 |---|---|
 | `TIME` | `TIME utc=<s> tz=<posix> local=YYYY-MM-DDTHH:MM:SS rtc=<s> drift_ms=<n> synced_s=<n>` |
+| `TIME QUICK` | Same reply with RTC and drift fields unavailable |
 | `TIME SET <utc_s> <posix_tz>` | Same reply after synchronization, or `TIME error <reason>` |
 
 An unset system clock reports `utc=unset local=unset`. An unavailable
@@ -39,8 +44,14 @@ SET validates the request before changing state. It reports
 outside 2000 through 2099 UTC, or `TIME error rtc` if the RTC is unavailable.
 
 SET saves and applies the timezone before setting either clock.
-`TIME error tz` leaves both clocks alone. Once the system clock is set,
-an RTC write failure reports `TIME error rtc` and the system clock stays synced.
+`TIME error tz` leaves both clocks alone. `TIME error rtc` also covers a
+system clock write failure. If the RTC write misses its phase, the system
+clock is set and the RTC may be one second out. Repeat SET.
+
+Transition hours can run from 0 through 167, as in `Asia/Jerusalem`'s
+`/26`. The board's C library cannot interpret negative transition times.
+`autana time` refuses zones with such a footer, including `America/Nuuk`,
+and names the zone in the error.
 
 ## Drift
 

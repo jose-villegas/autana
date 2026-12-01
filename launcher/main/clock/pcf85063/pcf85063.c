@@ -1,5 +1,5 @@
 /* pcf85063: UTC calendar transfers on the shared I2C bus. */
-#include <sys/time.h>
+#include <time.h>
 
 #include "clock/clock_chip.h"
 #include "clock/pcf85063/pcf85063_decode.h"
@@ -9,6 +9,8 @@
 enum {
     PCF85063_I2C_HZ = 400000,
     PCF85063_TIMEOUT_MS = 20,
+    PCF85063_RESTART_TOLERANCE_US = 25 * MATH_US_PER_MS,
+    PCF85063_SET_ATTEMPTS = 2,
 };
 
 static bool
@@ -53,32 +55,63 @@ pcf85063_read_second(i2c_master_dev_handle_t rtc, uint8_t* second) {
 }
 
 static bool
-restart_at_edge(i2c_master_dev_handle_t rtc, uint8_t control, int64_t utc_s) {
-    struct timeval now;
-    if (gettimeofday(&now, NULL) != 0 || (int64_t)now.tv_sec != utc_s) {
-        (void)write_control(rtc, control);
-        return false;
+clear_stop(i2c_master_dev_handle_t rtc, uint8_t control) {
+    return write_control(rtc, control) || write_control(rtc, control);
+}
+
+static int64_t
+wall_time_us(void) {
+    struct timespec now;
+    if (timespec_get(&now, TIME_UTC) != TIME_UTC) {
+        return -1;
     }
-    const int64_t wait_us = MATH_US_PER_S - PCF85063_FIRST_TICK_US - (int64_t)now.tv_usec;
-    if (wait_us > 0) {
+    return ((int64_t)now.tv_sec * MATH_US_PER_S) + (now.tv_nsec / MATH_NS_PER_US);
+}
+
+static bool
+restart_at_edge(i2c_master_dev_handle_t rtc, uint8_t control, int64_t utc_s, bool* out_in_phase) {
+    const int64_t target_us = ((utc_s + 1) * MATH_US_PER_S) - PCF85063_FIRST_TICK_US;
+    const int64_t wait_us = target_us - wall_time_us();
+    if (wait_us > 0 && wait_us <= MATH_US_PER_S) {
         timing_sleep_ms((uint32_t)((wait_us + MATH_US_PER_MS - 1) / MATH_US_PER_MS));
     }
-    const bool in_phase = gettimeofday(&now, NULL) == 0 && (int64_t)now.tv_sec == utc_s;
-    return write_control(rtc, control) && in_phase;
+
+    const int64_t before_us = wall_time_us();
+    const bool running = clear_stop(rtc, control);
+    const int64_t after_us = wall_time_us();
+    *out_in_phase = before_us >= target_us - PCF85063_RESTART_TOLERANCE_US && after_us >= before_us
+                    && after_us <= target_us + PCF85063_RESTART_TOLERANCE_US;
+    return running;
 }
 
 static bool
 pcf85063_write(i2c_master_dev_handle_t rtc, int64_t utc_s) {
     uint8_t control;
-    uint8_t bytes[1 + PCF85063_REG_COUNT] = {PCF85063_REG_SECONDS};
-    if (!pcf85063_utc_to_regs(utc_s, bytes + 1) || !read_regs(rtc, PCF85063_REG_CONTROL_1, &control, sizeof control)) {
+    if (!read_regs(rtc, PCF85063_REG_CONTROL_1, &control, sizeof control)) {
         return false;
     }
     const uint8_t running = control & ~(PCF85063_STOP | PCF85063_12_HOUR);
-    /* Keep crystal load bits. Restart the RTC only after a complete burst. */
-    return write_control(rtc, running | PCF85063_STOP)
-           && i2c_master_transmit(rtc, bytes, sizeof bytes, PCF85063_TIMEOUT_MS) == ESP_OK
-           && restart_at_edge(rtc, running, utc_s);
+
+    for (int attempt = 0; attempt < PCF85063_SET_ATTEMPTS; attempt++, utc_s++) {
+        uint8_t bytes[1 + PCF85063_REG_COUNT] = {PCF85063_REG_SECONDS};
+        if (!pcf85063_utc_to_regs(utc_s, bytes + 1)) {
+            return false;
+        }
+        if (!write_control(rtc, running | PCF85063_STOP)
+            || i2c_master_transmit(rtc, bytes, sizeof bytes, PCF85063_TIMEOUT_MS) != ESP_OK) {
+            (void)clear_stop(rtc, running);
+            return false;
+        }
+        bool in_phase;
+        if (!restart_at_edge(rtc, running, utc_s, &in_phase)) {
+            return false;
+        }
+        if (in_phase) {
+            uint8_t second;
+            return pcf85063_read_second(rtc, &second);
+        }
+    }
+    return false;
 }
 
 const clock_chip_t clock_rtc_pcf85063 = {

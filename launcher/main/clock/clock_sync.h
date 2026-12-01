@@ -23,9 +23,8 @@ typedef enum {
 } clock_set_result_t;
 
 /*
- * Console task only. Clock changes require valid TZ, in-range UTC and a
- * present RTC. Persist and apply TZ first. An RTC write failure returns
- * CLOCK_SET_RTC and leaves system time synchronized.
+ * Console task only. After validating and checking the RTC, persist and apply TZ first.
+ * CLOCK_SET_RTC covers an unavailable RTC or a failure to set either clock.
  */
 clock_set_result_t clock_set(int64_t utc_s, const char* posix_tz);
 bool clock_probe(clock_probe_t* out);

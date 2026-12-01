@@ -4,9 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "board/board.h"
+#include "driver/i2c_master.h"
 
-/* read_second and write stay linked in release for a future Settings screen. */
+#include "board_config.h"
+
+/*
+ * The table carries every chip operation.
+ * read_second and write have no release caller; release uses open and read at boot.
+ */
 typedef struct {
     bool (*open)(i2c_master_bus_handle_t bus, uint8_t address, i2c_master_dev_handle_t* out);
     bool (*present)(i2c_master_dev_handle_t rtc);

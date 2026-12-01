@@ -6,7 +6,9 @@ enum {
     PCF85063_REG_SECONDS = 0x04,
     PCF85063_STOP = 1u << 5,
     PCF85063_12_HOUR = 1u << 1,
-    PCF85063_FIRST_TICK_US = 508000, /* NXP PCF85063A (2018), p. 11, citation 108 in docs/Citations.md. */
+    /* STOP release to first increment is 507.8 to 507.9 ms, rounded up to 508 ms.
+     * NXP PCF85063A (2018), p. 11, citation 108 in docs/Citations.md. */
+    PCF85063_FIRST_TICK_US = 508000,
 };
 
 /* Byte offsets within a burst starting at PCF85063_REG_SECONDS. */
