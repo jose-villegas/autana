@@ -152,7 +152,7 @@ measure_family(const scene_baked_t* family) {
     const char* bake = family->bake;
     const entity_t entity = entity_find(scene, name_hash(bake));
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(entity), bake);
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(pack, renderer_mesh_id(entity), &work->mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(pack, renderer_mesh_id(entity), &work->mesh, NULL));
     const entity_t camera = entity_find(scene, name_hash(family->camera));
     TEST_ASSERT_FALSE(handle_is_none(camera));
     const lens_t* lens_of = camera_lens(entity_find(scene, name_hash(family->camera)));
@@ -214,11 +214,6 @@ run_cull_cost_suite(void) {
     RUN_TEST(test_cull_cost_along_each_path);
 }
 
-#else /* !DEVICE_BUILD */
-
-void
-run_cull_cost_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER(run_cull_cost_suite);
+SUITE_DEVICE_ONLY(run_cull_cost_suite, "measures Xtensa culling paths");

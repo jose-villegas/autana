@@ -22,7 +22,7 @@ commands never fight for the board.
 
 1. **While developing:** `autana suite <name>` for the area you touched, on a normal diag build (SELFTEST on, AUTORUN off, full scope).
 2. **Perf captures only:** a [scoped build](../tools/Build-Variants.md#a-diagnostics-build-can-be-scoped), plus the capturing app's own docs.
-3. **Before a merge:** the full self-test, `autana selftest` or `report_test_results.sh`, autorun, unattended. About 18 minutes on this board: the gate, not the everyday loop.
+3. **Before a merge:** the full self-test, `autana selftest` or `report_test_results.sh`, autorun, unattended. The capture ends at `SELFTEST_COMPLETE` or a deadline.
 
 `autana selftest` builds, flashes and runs every suite under the device lock,
 from any shell including Git Bash.
@@ -47,7 +47,7 @@ to the unlocked framebuffer would corrupt the panel. A request sent before the
 last finished is refused. On completion the shell prints one line:
 
 ```
-RUNSUITE_COMPLETE name=<suite> found=<0|1> selected=<n> unmatched=<n>
+RUNSUITE_COMPLETE name=<suite> found=<0|1> selected=<n> unmatched=<n> skipped=<0|1>
 ```
 
 so a harness never has to guess from a quiet console.

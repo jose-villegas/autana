@@ -141,7 +141,7 @@ class BakeTests(unittest.TestCase):
                               materials={}, colors=None, two_sided=False, far_skin=None)
         budget = len(tri_v) // 2
         steps = SimpleNamespace(dense_edge=100.0, seal_seams=False, colour_deviation=1.0)
-        settings = SimpleNamespace(seed=3, position_scale=None, alpha_keep=None, thin=None, cards=None, double_sided=set(),
+        settings = SimpleNamespace(seed=3, position_scale=None, alpha_keep=None, thin=None, curves=False, cards=None, double_sided=set(),
                                    meshes=[], simplify=steps)
         job = SimpleNamespace(settings=settings, bake=None,
                               renderer=SimpleNamespace(visibility=None,

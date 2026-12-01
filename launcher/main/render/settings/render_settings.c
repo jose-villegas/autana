@@ -48,6 +48,7 @@ TUNE_OVERRIDE(render, cull, 1);
 /* 0 encodes depth with the clip plane's near_z: the depth-precision figures
  * render both. */
 TUNE_OVERRIDE(render, depth_fit, 1);
+TUNE_OVERRIDE(render, curves, 1);
 /* Off draws one instance a batch. */
 TUNE_OVERRIDE(render, batched, 1);
 /* Set, overrides the app's partial redraw setting either way: the board compares both. */
@@ -100,6 +101,7 @@ render_settings_tuned(const render_settings_t* set) {
     render_settings_t tuned = {
         tune_override(cull, s.cull) != 0,
         tune_override(depth_fit, s.depth_fit) != 0,
+        tune_override(curves, s.curves) != 0,
         tune_override(batched, s.batched) != 0,
         tune_override(partial_redraw, s.partial_redraw) != 0,
         {s.lod.tolerance_px, s.lod.hysteresis_px, tune_override(lod_coverage_permille, s.lod.coverage_permille),

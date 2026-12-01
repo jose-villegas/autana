@@ -186,7 +186,7 @@ main(int argc, char** argv) {
         return 1;
     }
     r3d_lit_mesh_t mesh_view;
-    status = r3d_lit_mesh_open(&pack, argv[2], &mesh_view);
+    status = r3d_lit_mesh_open(&pack, argv[2], &mesh_view, NULL);
     if (status != ASSET_OK) {
         (void)fprintf(stderr, "mesh %s: %s\n", argv[2], asset_status_text(status));
         camera_poses_free(poses);

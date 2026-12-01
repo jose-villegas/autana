@@ -1,3 +1,5 @@
+#include "suites.h"
+
 /* Fixed triangle rows isolate the span shading kernels: Gouraud, solid,
  * textured and masked. */
 #ifdef DEVICE_BUILD
@@ -6,7 +8,6 @@
 #include "core/timing.h"
 #include "render/r3d_span.h"
 #include "render/texture/r3d_texture.h"
-#include "suites.h"
 #include "testkit/bench.h"
 #include "unity.h"
 
@@ -140,5 +141,6 @@ run_span_icount_suite(void) {
     RUN_TEST(test_span_instruction_rows);
 }
 
-SUITE_REGISTER_ON_REQUEST(run_span_icount_suite);
 #endif
+
+SUITE_DEVICE_ONLY_ON_REQUEST(run_span_icount_suite, "counts Xtensa instructions under QEMU");

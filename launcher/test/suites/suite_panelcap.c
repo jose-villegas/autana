@@ -639,8 +639,6 @@ suite_panelcap_lifecycle(void) {
     RUN_TEST(test_app_switch_stops_capture);
 }
 
-SUITE_REGISTER_ON_REQUEST(suite_panelcap_lifecycle);
-
 #define PANELCAP_TEST_RED   0xf80000
 #define PANELCAP_TEST_GREEN 0x00fc00
 #define PANELCAP_TEST_BLUE  0x0000f8
@@ -683,5 +681,7 @@ suite_panelcap_pattern(void) {
     RUN_TEST(test_panelcap_partial_pattern);
 }
 
-SUITE_REGISTER_ON_REQUEST(suite_panelcap_pattern);
 #endif
+
+SUITE_DEVICE_ONLY_ON_REQUEST(suite_panelcap_lifecycle, "exercises the device panel capture lifecycle");
+SUITE_DEVICE_ONLY_ON_REQUEST(suite_panelcap_pattern, "exercises the device panel capture lifecycle");

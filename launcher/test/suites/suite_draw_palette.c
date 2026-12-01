@@ -1,6 +1,3 @@
-/* Host-only: no firmware image compiles draw_palette_standard.c; the
- * standard palettes and their generator are host-side data. */
-
 #include <math.h>
 
 #include "suites.h"
@@ -269,11 +266,6 @@ run_draw_palette_suite(void) {
     RUN_TEST(test_dither_checker2_is_deterministic);
 }
 
-#else
-
-void
-run_draw_palette_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_draw_palette_suite);
+SUITE_HOST_ONLY(run_draw_palette_suite, "uses the host palette generator and standard palette data");

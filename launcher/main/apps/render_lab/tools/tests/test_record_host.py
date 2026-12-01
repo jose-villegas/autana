@@ -65,10 +65,10 @@ class RecordHost(unittest.TestCase):
     def test_stream_replay_matches_every_check(self):
         script = ROOT / "launcher/tools/render/stream_render.sh"
         binary = build_host(script, self.out / "replay")
+        env = dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets"))
         for name in RECORDED:
             with self.subTest(scene=name):
                 stream = self.stream(name)
-                env = dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets"))
                 run = subprocess.run([str(binary), "--stream", str(self.out / (name + ".frec")),
                                       "--check", "--quarter", "0" if name == "water" else "1",
                                       "-o", str(self.out / (name + "-replay.bmp"))],
@@ -76,6 +76,19 @@ class RecordHost(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr[-4000:])
                 matched = re.findall(r"CHECK (\d+) SAME", run.stderr)
                 self.assertEqual([int(i) for i in matched], sorted(stream.checks), run.stderr[-4000:])
+
+        with self.subTest(scene="procedural curves"):
+            path = self.out / "curve-cables.frec"
+            captured = subprocess.run(
+                [str(self.binary), "--scene", "stress-curve-cables", "--no-hud", "--frames", "1",
+                 "--record", str(path), "-o", str(self.out / "curve-cables.bmp")],
+                capture_output=True, text=True, timeout=600, env=env)
+            self.assertEqual(captured.returncode, 0, captured.stderr[-4000:])
+            replayed = subprocess.run(
+                [str(binary), "--stream", str(path), "--frames", "1",
+                 "-o", str(self.out / "curve-cables-replay.bmp")],
+                capture_output=True, text=True, timeout=600, env=env)
+            self.assertEqual(replayed.returncode, 0, replayed.stderr[-4000:])
 
         data = bytearray((self.out / "herd.frec").read_bytes())
         at = 0

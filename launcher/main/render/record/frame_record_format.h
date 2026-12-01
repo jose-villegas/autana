@@ -53,6 +53,12 @@ typedef enum {
     FRAME_RECORD_BUILT = 3,   /* built at run time from the DYNMESH of the same index */
 } frame_record_kind_t;
 
+static inline size_t
+frame_record_lod_words(frame_record_kind_t kind, const r3d_lit_mesh_t* mesh) {
+    return kind == FRAME_RECORD_BATCH || kind == FRAME_RECORD_BUILT ? R3D_LOD_STATE_WORDS(mesh->lod_group_count)
+                                                                    : r3d_lod_instance_words(mesh);
+}
+
 typedef struct __attribute__((packed)) {
     uint16_t type;
     uint32_t length;

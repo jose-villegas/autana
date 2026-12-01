@@ -13,6 +13,7 @@ from r3d.reference_set import fit_sets
 from r3d.import_settings import SettingsError
 from r3d.objects import allocate
 from r3d.fit.copies import drawn_copies, hidden_materials
+from r3d.curves import curve_asset
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
 # use independent close geometry views: colour training views alone can miss rest movement over a nearby copy.
@@ -62,8 +63,10 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                 "--laplacian", str(recipe.laplacian), "--normal-weight", str(recipe.normal_weight),
                 "--object", job.object.name, "--surface-weight", str(recipe.surface_weight),
                 "--surface-margin", str(recipe.surface_margin)]
-    if drawn_copies(bundle_entries, copies):
-        # Each fit checks copies in its own held-out views.
+    frozen = bool(drawn_copies(bundle_entries, copies)) or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
+                                 for _name, kind, data in bundle_entries or ())
+    if frozen:
+        # Each fit checks its copies and curves in its own held-out views.
         command += ["--copies", str(bundle), "--copy-poses", str(inputs / sets.held_out[0][0]),
                     "--front-weight", str(FRONT_WEIGHT), "--depth-weight", str(DEPTH_WEIGHT)]
     if cost_weight:

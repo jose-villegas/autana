@@ -51,6 +51,7 @@ release_all(void) {
     release_contexts();
     (void)tune_reset(tune_shared(), TUNE_NAME(render, cull));
     (void)tune_reset(tune_shared(), TUNE_NAME(render, depth_fit));
+    (void)tune_reset(tune_shared(), TUNE_NAME(render, curves));
     (void)tune_reset(tune_shared(), TUNE_NAME(render, batched));
     (void)tune_reset(tune_shared(), TUNE_NAME(render, lod_coverage_permille));
     raster_rig_release();
@@ -207,7 +208,7 @@ test_an_override_beats_the_callers_value_until_a_reset_brings_it_back(void) {
 /* Whether every field of `s` is on but field `off`, which is off; SIZE_MAX for none. */
 static void
 assert_only_off(render_settings_t s, size_t off) {
-    const bool fields[] = {s.cull, s.depth_fit, s.batched};
+    const bool fields[] = {s.cull, s.depth_fit, s.curves, s.batched};
     for (size_t f = 0; f < sizeof fields / sizeof fields[0]; f++) {
         TEST_ASSERT_EQUAL(f != off, fields[f]);
     }
@@ -216,17 +217,19 @@ assert_only_off(render_settings_t s, size_t off) {
 static void
 test_each_field_and_each_knob_reach_only_their_own_slot(void) {
     static const char* const knobs[] = {TUNE_NAME(render, cull), TUNE_NAME(render, depth_fit),
-                                        TUNE_NAME(render, batched)};
+                                        TUNE_NAME(render, curves), TUNE_NAME(render, batched)};
     render_settings_t set;
-    bool* const fields[] = {&set.cull, &set.depth_fit, &set.batched};
+    bool* const fields[] = {&set.cull, &set.depth_fit, &set.curves, &set.batched};
     _Static_assert(sizeof fields / sizeof fields[0] == sizeof knobs / sizeof knobs[0], "a field per knob");
     for (size_t k = 0; k < sizeof knobs / sizeof knobs[0]; k++) {
         set = RENDER_SETTINGS_DEFAULT;
+        set.curves = true;
         *fields[k] = false;
         assert_only_off(render_settings_tuned(&set), k);
         TEST_ASSERT_TRUE(tune_set(tune_shared(), knobs[k], 1));
         assert_only_off(render_settings_tuned(&set), SIZE_MAX);
         set = RENDER_SETTINGS_DEFAULT;
+        set.curves = true;
         TEST_ASSERT_TRUE(tune_set(tune_shared(), knobs[k], 0));
         assert_only_off(render_settings_tuned(&set), k);
         TEST_ASSERT_TRUE(tune_reset(tune_shared(), knobs[k]));
@@ -381,6 +384,7 @@ static void
 test_a_packs_render_entry_reads_every_field(void) {
     const int16_t values[FIELDS] = {0,
                                     1,
+                                    1,
                                     0,
                                     1,
                                     (3 * STEP) + (STEP / 2),
@@ -408,6 +412,7 @@ test_a_packs_render_entry_reads_every_field(void) {
     TEST_ASSERT_EQUAL(ASSET_OK, read_entry(FIELDS, values, RENDER_SETTINGS_FRAC_BITS, &read));
     TEST_ASSERT_FALSE(read.cull);
     TEST_ASSERT_TRUE(read.depth_fit);
+    TEST_ASSERT_TRUE(read.curves);
     TEST_ASSERT_FALSE(read.batched);
     TEST_ASSERT_TRUE(read.partial_redraw);
     TEST_ASSERT_EQUAL_FLOAT(3.5F, read.lod.tolerance_px);

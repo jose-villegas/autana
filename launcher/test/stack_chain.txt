@@ -7,19 +7,24 @@ indirect text_in_clip ui_icon_button_id : measure_text_width
 indirect writer_rows r3d_span_triangle_write r3d_span_screen_triangle r3d_span_textured.c:r3d_span_write : raster_attachment_tag raster_overdraw.c:count_span
 indirect shell_systems_update : scene_shell_render
 indirect instance_writers : raster_meshlets.c:writer raster_cull_view.c:writer raster_overdraw.c:writer raster_copies.c:writer
+indirect report_hidden_skip : raster_cull_view.c:hidden_skipped
 indirect raster_draw raster_draw_culled : raster_meshlets.c:begin raster_cull_view.c:begin raster_copies.c:begin
 indirect raster_draw>job_run_steered : raster.c:transform_slice raster.c:draw_slice raster.c:job_range_run
 indirect raster_draw_culled>job_run_steered : raster.c:transform_slice raster.c:draw_slice
 indirect raster_census>job_run_steered : raster.c:job_range_run
 indirect scene_animation.c:scene_animation_repose>job_run_steered : scene_animation.c:job_range_run
 indirect test_a_null_share_splits_evenly_and_steers_nothing>job_run_steered test_a_steered_split_gives_the_slower_half_less>job_run_steered test_a_task_holding_core_1_steers_work_off_it>job_run_steered test_an_empty_core_1_half_wins_its_share_back>job_run_steered : job_test_spin
-indirect raster.c:job_range_run : cull_slice
+indirect raster.c:job_range_run : cull_slice cull_shared_curves
+indirect raster.c:join_shared_curves>job_run_steered : raster.c:job_range_run
+indirect raster.c:prepare_curves>job_run_steered : raster.c:curve_setup_slice
+indirect raster.c:prepare_curves : app_arena_take
+indirect r3d_lit_mesh.c:open_curves : scene.c:take_curve_errors
 indirect scene_animation.c:job_range_run : scene_animation.c:animate_slice scene_animation.c:skin_slice
 indirect raster_upscale_picture>job_run_steered : raster.c:upscale_slice
 indirect draw_slice : clear_color raster_attachment_clear_zero raster_cull_view.c:clear raster_overdraw.c:clear
 indirect raster_show : raster_meshlets.c:show depth_show tiles_show raster_cull_view.c:show raster_overdraw.c:show raster_copies.c:show
 indirect raster_show_map : raster_meshlets.c:pixel_color raster_overdraw.c:pixel_color raster_copies.c:pixel_color
-indirect render_context_set_debug_view render_context_debug_view_widest : raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view
+indirect render_context_set_debug_view render_context_debug_view_widest : render_context.c:curve_lod_view raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view
 indirect render_context_overlay : raster_cull_overlay raster_boxes_overlay
 indirect job_run_core1 : finalize_settling_worker mark_liquid_neighbourhoods_worker job_timeout_worker job_inline_worker job_test_increment job_test_count upscale_job
 indirect replay_overlay : shell_frame_overlay ui_replay_band
@@ -35,7 +40,7 @@ indirect render_context_draw : app_arena_take raster_cull_second_view
 
 # A recording's sink: the board's stream, the stress suite's and this suite's.
 indirect frame_record_frame : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
-indirect scene_allocate_kept scene_allocate_kept_optional : app_arena_take
+indirect scene_allocate_kept scene_allocate_kept_optional scene.c:take_curve_errors : app_arena_take
 
 indirect draw_post : scene_draw.c:post_draw
 
@@ -77,7 +82,7 @@ indirect suite_console.c:console_perf_dispatch : suite_console.c:perf_name_index
 indirect suite_draw_font.c:sim_walk_runs : draw_font_row_run_rect draw_font_row_run_rect_dilated
 indirect suite_draw_font.c:sim_walk_boxes : draw_font_run_box_rect draw_font_run_box_rect_dilated
 indirect suite_raster_attachment.c:test_depth_and_tiles_rows_use_no_scratch : raster_depth_view raster_depth_tiles_view raster_meshlets_view
-indirect suite_raster_attachment.c:test_view_table_and_context_ownership : raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view
+indirect suite_raster_attachment.c:test_view_table_and_context_ownership : render_context.c:curve_lod_view raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view
 indirect suite_ui_icount.c:test_ui_instruction_rows : suite_ui_icount.c:face_alpha suite_ui_icount.c:face_button suite_ui_icount.c:face_caption suite_ui_icount.c:face_color suite_ui_icount.c:face_disabled suite_ui_icount.c:face_dropdown suite_ui_icount.c:face_dropdown_icons suite_ui_icount.c:face_fill suite_ui_icount.c:face_header suite_ui_icount.c:face_icon suite_ui_icount.c:face_next suite_ui_icount.c:face_outline suite_ui_icount.c:face_panel suite_ui_icount.c:face_row suite_ui_icount.c:face_row_centre suite_ui_icount.c:face_scale suite_ui_icount.c:face_screen suite_ui_icount.c:face_scroll_window suite_ui_icount.c:face_slider suite_ui_icount.c:face_swatches suite_ui_icount.c:face_text suite_ui_icount.c:face_text_centre suite_ui_icount.c:face_text_height suite_ui_icount.c:face_text_right suite_ui_icount.c:face_theme suite_ui_icount.c:face_tile suite_ui_icount.c:face_toggle suite_ui_icount.c:face_window suite_ui_icount.c:legacy_button suite_ui_icount.c:legacy_caption suite_ui_icount.c:legacy_dropdown suite_ui_icount.c:legacy_dropdown_icons suite_ui_icount.c:legacy_fill suite_ui_icount.c:legacy_header suite_ui_icount.c:legacy_icon suite_ui_icount.c:legacy_next suite_ui_icount.c:legacy_outline suite_ui_icount.c:legacy_panel suite_ui_icount.c:legacy_row suite_ui_icount.c:legacy_screen suite_ui_icount.c:legacy_slider suite_ui_icount.c:legacy_swatches suite_ui_icount.c:legacy_text suite_ui_icount.c:legacy_text_centre suite_ui_icount.c:legacy_text_right suite_ui_icount.c:legacy_tile suite_ui_icount.c:legacy_toggle suite_ui_icount.c:legacy_window
 
 indirect console_registry_dispatch : suite_console.c:handle_alpha suite_console.c:handle_beta suite_console.c:handle_set suite_console.c:handle_settle suite_console.c:handle_tune suite_console.c:handle_tunes
@@ -93,3 +98,7 @@ indirect suite_sprite_perf.c:time_draws : suite_sprite_perf.c:draw_screen blend_
 indirect asset_store_step scene_step : -
 indirect console_sound.c:sound_run_parsed : console_reply_stdio
 indirect test_boundaries>frame_profile_play test_invalid_duration>frame_profile_play test_invalid_frame_times>frame_profile_play test_previous_frame_drives_duration_and_statistics>frame_profile_play test_sample_capacity_fails_without_overrun>frame_profile_play test_trace_is_empty_when_the_profile_fails>frame_profile_play : suite_frame_profile.c:scripted_frame
+
+indirect suite_r3d_style_pipeline.c:draw_rebuilt constant_r3d_span_triangle_write : suite_r3d_style_pipeline.c:tag_where_won
+indirect hot_triangle_write : raster_attachment_tag
+indirect test_the_listing_names_every_suite_in_order_with_its_on_request_mark>suites_each : suite_suite_filter.c:list_one

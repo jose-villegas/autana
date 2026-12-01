@@ -1,8 +1,5 @@
 /* Shared motion readers: defaults, sample caching and bounded time. */
-#include "suites.h"
-#ifndef DEVICE_BUILD
 #include <math.h>
-#include "../input_examples/gravity_shared.c"
 #include "clock_fake.h"
 #include "input/input_shell.h"
 #include "input/motion/gravity.h"
@@ -12,8 +9,46 @@
 #include "input/motion/shake.h"
 #include "input_fake.h"
 #include "math/scalar/math_const.h"
+#include "suites.h"
 #include "testkit/cleanup.h"
 #include "unity.h"
+
+#ifdef DEVICE_BUILD
+#include "build/build_variant.h"
+#include "core/timing.h"
+#include "input/input.h"
+#include "input/motion/imu.h"
+
+/* The scripted samples and clock belong to a private reader, isolated from the live IMU. */
+#define imu_ready                  test_imu_ready
+#define input_read_motion          test_input_read_motion
+#define input_read_motion_sequence test_input_read_motion_sequence
+#define input_read_motion_batch    test_input_read_motion_batch
+#define input_gyro_offset          test_input_gyro_offset
+#define input_learn_gyro_offset    test_input_learn_gyro_offset
+#define input_gravity              test_input_gravity
+#define input_shake                test_input_shake
+#define motion_reader_reset        test_motion_reader_reset
+
+static int64_t
+motion_test_now_us(void) {
+    struct timespec now;
+    TEST_ASSERT_TRUE(clock_fake_read(&now));
+    return ((int64_t)now.tv_sec * MATH_US_PER_S) + (now.tv_nsec / MATH_NS_PER_US);
+}
+
+#define timing_now_us motion_test_now_us
+#include "../input_fake.c"
+/* The live reader alone owns the motion tune and IMU pin state. */
+#pragma push_macro("CONFIG_LAUNCHER_DEVELOPMENT")
+#undef CONFIG_LAUNCHER_DEVELOPMENT
+#define CONFIG_LAUNCHER_DEVELOPMENT 0
+#include "input/motion/motion_reader.c"
+#pragma pop_macro("CONFIG_LAUNCHER_DEVELOPMENT")
+#undef timing_now_us
+#endif
+
+#include "../input_examples/gravity_shared.c"
 #define TEST_APP_STEPS   8
 #define TEST_TURN_DPS    90
 #define TEST_EPSILON     0.00001F
@@ -467,4 +502,3 @@ run_input_motion_suite(void) {
 }
 
 SUITE_REGISTER(run_input_motion_suite);
-#endif

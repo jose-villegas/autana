@@ -471,17 +471,25 @@ report_mode(const frame_profile_t* p) {
     lab_perf_named_budget(row, p->frame_us.avg, p->frame_us.p95, &goal, true);
 }
 
+/* The path returned by enter_path() is only needed before playback. */
+static __attribute__((noinline)) frame_profile_scenario_t*
+mode_playback(void) {
+    const scenario_path_t path = enter_path();
+    frame_profile_scenario_t* playback = suite_test_calloc(1, sizeof(*playback));
+    *playback = (frame_profile_scenario_t){scenario->scene->key, (int64_t)path.duration_ms * MATH_US_PER_MS};
+    return playback;
+}
+
 static void
 test_mode(void) {
-    const scenario_path_t path = enter_path();
+    frame_profile_scenario_t* playback = mode_playback();
     TEST_ASSERT_TRUE(render_lab_framegen_set_on(mode->generating));
     TEST_ASSERT_TRUE(render_lab_budget_set_ms(mode->budget_ms));
     (void)lab_test_frame_dt(0, false, NULL); /* warm-up, not counted */
-    const frame_profile_scenario_t playback = {scenario->scene->key, (int64_t)path.duration_ms * MATH_US_PER_MS};
-    frame_cost_take_clear(); /* each frame's stages, from this path alone */
+    frame_cost_take_clear();                 /* each frame's stages, from this path alone */
     frame_profile_t* const profile = memory_alloc(sizeof *profile, MEMORY_APP);
     TEST_ASSERT_NOT_NULL(profile);
-    *profile = frame_profile_play(&playback, shown_frame, &played, NULL);
+    *profile = frame_profile_play(playback, shown_frame, &played, NULL);
     report_mode(profile);
     memory_free(profile);
     TEST_ASSERT_TRUE(render_lab_framegen_set_on(false));
@@ -492,9 +500,9 @@ test_mode(void) {
 #endif
 
 /* Every scenario at every half-picture ladder step, portrait. */
+#ifdef DEVICE_BUILD
 void
 run_framegen_perf_suite(void) {
-#ifdef DEVICE_BUILD
     for (size_t i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
         scenario = &scenarios[i];
         const bool camera_path = own_path().seek == NULL;
@@ -504,15 +512,15 @@ run_framegen_perf_suite(void) {
             }
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_framegen_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_framegen_perf_suite, "measures device frame generation");
 
 /* On request: each scenario's path in real time in every mode, portrait. */
+#ifdef DEVICE_BUILD
 void
 run_framegen_modes_suite(void) {
-#ifdef DEVICE_BUILD
     for (size_t i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
         scenario = &scenarios[i];
         for (size_t m = 0; m < sizeof modes / sizeof modes[0]; m++) {
@@ -520,7 +528,7 @@ run_framegen_modes_suite(void) {
             RUN_TEST_CASE(test_mode, scenario->scene->key, mode->name);
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_framegen_modes_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_framegen_modes_suite, "measures device frame generation");

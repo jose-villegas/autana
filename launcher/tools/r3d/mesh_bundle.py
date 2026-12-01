@@ -9,6 +9,7 @@ from asset.asset_pack import NAME_BYTES, PackError, build_pack, parse_pack
 from build.name_hash import name_hash
 from r3d import lcol_asset, lod_asset, mesh_asset, morph_asset
 from r3d.lcol_asset import NAME_SUFFIX
+from r3d.curves import curve_format
 from r3d.texture import luvs_layout, texture_asset
 
 SUFFIX = ".bundle"
@@ -222,7 +223,8 @@ def rest_asset_names(entries, parts):
     parts = set(parts)
     names = {}
     suffixes = {lcol_asset.TYPE: lcol_asset.NAME_SUFFIX, lod_asset.TYPE: lod_asset.NAME_SUFFIX,
-                morph_asset.TYPE: morph_asset.NAME_SUFFIX, mesh_asset.TYPE: ""}
+                morph_asset.TYPE: morph_asset.NAME_SUFFIX, curve_format.TYPE: curve_format.NAME_SUFFIX,
+                mesh_asset.TYPE: ""}
     if any(kind in (texture_asset.UVS_TYPE, texture_asset.TYPE) for _, kind, _ in entries):
         from r3d.texture import uv_transfer
         suffixes[texture_asset.UVS_TYPE] = uv_transfer.NAME_SUFFIX
