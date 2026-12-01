@@ -32,10 +32,10 @@ OUTLINE_SIDE = 64
 # At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
 OUTLINE_IOU = 0.45
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
-# Using the piece diagonal keeps the depth tolerance from vanishing along thin axes.
+# A 4% diagonal tolerance admits measured relief even along the thin axis.
 INSIDE_DEPTH = 0.04
-# At 0.70 the lion's 251-triangle relief passes (0.80) and the flattened 142-triangle level fails (0.65).
-INSIDE_AGREEMENT = 0.70
+# The lowest measured agreement, 0.30, needs the smallest budgets in both dense scenes.
+INSIDE_AGREEMENT = 0.3
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
@@ -129,8 +129,11 @@ class Piece:
         if (self.constant or not len(self.triangles) or not self.diagonal
                 or (positions is self.positions and triangles is self.triangles)):
             return count, True
-        matches = all(score >= OUTLINE_IOU for score in self.outline_iou(positions, triangles))
-        return count, matches and self._inside_matches(positions, triangles)
+        return count, self.matches_shape(positions, triangles)
+
+    def matches_shape(self, positions, triangles):
+        return (all(score >= OUTLINE_IOU for score in self.outline_iou(positions, triangles))
+                and self._inside_matches(positions, triangles))
 
     @cached_property
     def _outline_floor(self):

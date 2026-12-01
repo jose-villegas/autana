@@ -242,10 +242,13 @@ def view_error(source, candidate):
 CANDIDATES = (regular, plane)
 
 
-def best_stand_in(positions, rgb, tris, materials, budget, weight, options, lock):
+def best_stand_in(positions, rgb, tris, materials, budget, weight, options, lock, *, accept=None):
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     candidates = [candidate for bake in CANDIDATES
-                  if (candidate := bake(positions, rgb, tris, materials, budget, weight, options, lock)) is not None]
+                  if (candidate := bake(positions, rgb, tris, materials, budget, weight, options, lock)) is not None
+                  and (accept is None or accept(candidate))]
+    if not candidates:
+        return None, []
     errors = [view_error(source, candidate) for candidate in candidates] if len(candidates) > 1 else [None]
     chosen = 0
     for i in range(1, len(candidates)):

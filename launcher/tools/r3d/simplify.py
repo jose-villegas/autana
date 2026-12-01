@@ -13,7 +13,8 @@ from . import log
 from .geometry import corner_edges, grouped_indices, triangle_areas, weld_keeping, weld_map
 from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
-from .meshopt import ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR, simplify_with_update
+from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
+                      prune_components, simplify_with_update)
 from .objects import allocate, detail
 from .repair import repair, seal_tolerance
 from .tessellate import split_marked_edges
@@ -502,6 +503,20 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
 
     current = budget
     options = _pass_options(options, error)
+    floor = allocate.Piece("", positions, tris, 1) if sample is not None and lock is None else None
+    if floor is not None and budget < len(tris):
+        keep = prune_components(positions, tris, error)
+        if budget <= np.count_nonzero(keep) < len(tris):
+            def fits(stand):
+                return (len(stand.tris) == budget and floor.matches_shape(stand.positions, stand.tris)
+                        and surface.error(stand.positions, stand.tris) <= error)
+
+            surface = detail.SourceSurface(positions, tris)
+            weight = colour_weight(positions, tris, budget, deviation)
+            pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget, weight,
+                                        options, None, accept=fits)
+            if pruned is not None:
+                return pruned, rows, budget, surface.error(pruned.positions, pruned.tris)
 
     def run(asked):
         nonlocal current
@@ -520,9 +535,9 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
     else:
         candidate, moved = detail.measured(positions, tris, error, run, whole)
     stand, candidates = candidate[2]
-    if sample is not None and len(stand.tris) != budget and lock is None:
-        faces = detail.level(positions - positions[0], tris, sample)
-        if len(faces) == budget:
+    if floor is not None and (len(stand.tris) != budget or not floor.matches_shape(stand.positions, stand.tris)):
+        _, faces, count = floor._candidate(sample)
+        if len(faces) == count == budget and floor.matches_shape(positions, faces):
             measured = detail.surface_error(positions, tris, positions, faces)
             if measured <= error:
                 kept = np.arange(len(positions))

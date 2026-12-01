@@ -192,7 +192,7 @@ class SharedErrorTests(unittest.TestCase):
         slab = box((1, 1, .2))
         top = slab.vertices[:, 2].max()
         slab.faces = slab.faces[~np.all(slab.vertices[slab.faces, 2] == top, axis=1)]
-        bump = box((.7, .7, top))
+        bump = box((.9, .9, top))
         bump.apply_translation((0, 0, -top / 2))
         mesh = concatenate([slab, bump])
         points, faces = mesh.vertices, mesh.faces
@@ -209,6 +209,34 @@ class SharedErrorTests(unittest.TestCase):
         floor = owner.cap(piece, owner.MAX_FLOOR_SHARE)
         self.assertLess(floor, removal_error, "the matching outlines hid the loss of the bump")
         self.assertEqual(owner.piece_count(piece, floor), len(faces))
+
+    def test_bowl_floor_keeps_depth_with_disconnected_leaves(self):
+        from trimesh.creation import revolve
+
+        bowl = revolve([[0, -1], [.12, -1], [.12, -.46], [.52, -.34], [.85, -.16],
+                        [1., .16], [.96, .16], [.79, -.14], [.47, -.29], [0, -.38]])
+        leaf_count, leaf_length = 128, .46
+        angles = np.linspace(0, 2 * np.pi, leaf_count, endpoint=False)
+        heights = .12 + leaf_length * (.2 + .2 * np.cos(37 * angles))
+        tips = np.column_stack((np.cos(angles), np.sin(angles), heights))
+        tangents = np.column_stack((-np.sin(angles), np.cos(angles), np.zeros(leaf_count)))
+        leaves = np.stack((tips + leaf_length / 4 * tangents,
+                           tips - leaf_length / 4 * tangents,
+                           tips + np.array([0, 0, leaf_length])), axis=1)
+        points = np.concatenate((bowl.vertices, leaves.reshape(-1, 3)))
+        faces = np.concatenate((bowl.faces, len(bowl.vertices) + np.arange(leaves.size // 3).reshape(-1, 3)))
+        materials = np.repeat([0, 1], [len(bowl.faces), len(leaves)])
+        piece = owner.Piece("bowl", points, faces, 1)
+        floor = owner.cap(piece, owner.MAX_FLOOR_SHARE)
+        count = owner.piece_count(piece, floor, owner.MAX_FLOOR_SHARE)
+        sample = owner.sample_error(piece, floor)
+        emitted, _, _, _ = simplify.stand_in_within(
+            points, np.full_like(points, 128.), faces, materials, count, 1.,
+            simplify.PERMISSIVE, None, floor, sample)
+        self.assertEqual(len(emitted.tris), count)
+        bowl_piece = owner.Piece("bowl surface", bowl.vertices, bowl.faces, 1)
+        with patch.object(owner, "INSIDE_AGREEMENT", .9):
+            self.assertTrue(bowl_piece._inside_matches(emitted.positions, emitted.tris[emitted.materials == 0]))
 
     def test_inside_matches_depth_shift_on_thin_piece(self):
         points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])

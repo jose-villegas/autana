@@ -22,6 +22,6 @@ probes = {}
 name = "bistro_fitted_full"
 # The floors fit the 0.75 reserve with a 1% margin.
 # Thinned cut-out triangles scale with the budget and count as fixed.
-triangles = 80517
+triangles = 94017
 split_reserve = 3117
-ceiling = 74800
+ceiling = 88300
