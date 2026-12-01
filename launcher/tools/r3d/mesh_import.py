@@ -444,6 +444,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
         step["triangles_out"] = len(tris)
     ceiling, room, floor = ceiling_split(renderer)
+    if ceiling is None and room is not None:
+        # A fitted start leaves the split reserve for the fit to spend.
+        floor = start_budget(renderer.variant)
+        ceiling = floor + room
     card_triangles = sum(report['triangles'] for _, _, report in accepted_cards)
     check_ceiling(card_triangles, ceiling)
     # Cards are paid first: the rest and the carved copies share what they leave.

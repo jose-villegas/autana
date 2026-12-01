@@ -423,6 +423,46 @@ class CardTests(unittest.TestCase):
         self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
 
     @needs_llvm
+    def test_a_fitted_start_pays_cards_and_reserves_room_for_splits(self):
+        from r3d.cards.emit import QUAD_TRIANGLES
+        from r3d.import_settings import albedo_jobs
+        from r3d.objects.budget import rest_target
+
+        settings, src = self.import_fixture()
+        leaf = src.names.index('leaf')
+        points = src.p[:4]
+        cards = len(QUAD_TRIANGLES)
+        from r3d.cards.decide import CardGroup
+        from r3d.objects.instances import Instance
+
+        shape = dict(positions=points, normals=np.tile([0., 0., 1.], (len(points), 1)), albedo=np.ones_like(points),
+                     tris=QUAD_TRIANGLES, labels=np.full(cards, leaf))
+        group = CardGroup(leaf, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
+                          np.flatnonzero(src.tri_m == leaf))
+        accepted = [(group, shape, dict(triangles=cards, drawn=cards))]
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
+                                           colour_deviation=1., seal_seams=False)
+        job = albedo_jobs(settings)[0]
+        job.renderer.fit = SimpleNamespace()
+        variant = job.renderer.variant
+        variant.triangles, variant.split_reserve = 12, 4
+        target = variant.triangles - variant.split_reserve
+        copies = 3
+
+        for case, spare, expected_rest in (('binding', 1, target + 1 - cards - copies),
+                                            ('nonbinding', cards + copies + 1, target)):
+            with self.subTest(case=case):
+                variant.ceiling = variant.triangles + spare
+                with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})), \
+                        patch.object(mesh_import, 'simplify', side_effect=lambda p, c, t, m, *args, **kw: (p, c, t, m)) as simplify:
+                    mesh_import.bake_geometry(job, None, carve=True)
+                budget = simplify.call_args.args[4]
+                allocation = simplify.call_args.kwargs['allocation']
+                available = variant.ceiling - variant.split_reserve - cards
+                self.assertEqual((budget, allocation.ceiling, rest_target(allocation.split, copies)),
+                                 (min(target, available), available, expected_rest))
+
+    @needs_llvm
     def test_never_keeps_passing_leaf(self):
         from r3d.import_settings import albedo_jobs
         settings, _ = self.import_fixture()

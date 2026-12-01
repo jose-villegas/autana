@@ -395,14 +395,18 @@ The reductions from objects still drawn as meshes raise the simplify budget
 and the rest floor while reducing the copies' room. Allocation distributes
 the extra triangles within the ceiling after paying for cards and copies.
 
-The ceiling counts stored triangles: the rest and every copy prototype.
+The ceiling counts stored triangles across the rest, cards and copy prototypes.
 Mirroring or a different per-face sidedness mask emits another prototype.
-`objects/budget.py` owns the split. The ceiling is hard; the rest floor is soft.
+`objects/budget.py` defines the split. The ceiling is hard and the rest floor is soft.
 
 | Renderer | The ceiling caps | Copies' room before cards | Rest floor before cards | Rest target before cards |
 |---|---|---|---|---|
 | no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
-| with `fit` | the fitted bundle | `ceiling` − `triangles` | `triangles` | start at most `triangles - split_reserve`, fitted rest at most `triangles` |
+| with `fit` | the fitted bundle at `ceiling`, the start at `ceiling - split_reserve` | `ceiling` − `triangles` | `triangles - split_reserve` for the start, `triangles` for the fit | at most the corresponding rest floor, within the ceiling |
+
+The importer pays for cards first. The fitted start targets a soft rest floor
+of `triangles - split_reserve` and reduces it only when cards and copies leave
+less room under the start ceiling.
 
 Overlapping rules are rejected.
 
@@ -594,9 +598,9 @@ triangle budget. Without variants, `output.name` names the single output.
 
 #### variants split_reserve
 
-`split_reserve` is a nonnegative integer below `triangles`. The start simplifies
-to at most `triangles - split_reserve`, leaving room for seam splits. Raise the
-reserve if the fit reports an overflow.
+`split_reserve` is a nonnegative integer below `triangles`. A fitted start holds
+it back from both the rest floor and any ceiling to leave room for seam splits.
+Raise the reserve if the fit reports an overflow.
 
 #### variants objects_scale
 
