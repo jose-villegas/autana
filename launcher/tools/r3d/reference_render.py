@@ -28,7 +28,7 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import mesh_source, mitsuba_reference, ray_query
-from r3d.cards import emit as card_emit
+from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.geometry import corner_normals
 from r3d.import_settings import load_scene
 from r3d.light import (AlphaTest, coincident_faces, device_light, device_occlusion, surface_table, to_srgb8,
@@ -253,26 +253,26 @@ def device_picture(linear, covered, tonemap_white, background):
     return expand_565(np.round(lit).astype(np.uint8))
 
 
-def source_for(scene, name=None, lit=True, hide_cards=False, hidden_materials=None):
+def source_for(scene, name=None, lit=True, hide_cards=False, hidden_cards=None):
     """The full-detail source of the scene object `name` (the first mesh renderer
     when None), alpha-tested per hit with that renderer's bake lighting; returns it with
     the object's job. `lit=False` skips lighting queries and the bounced-light tracer,
     which only the bake backend uses. Textures are float32 unless selecting cards, whose masks still need rays.
-    `hide_cards` hides the materials accepted by `geometry.cards` from camera rays only (see lit_source)."""
+    `hide_cards` hides the source triangles represented by `geometry.cards` from camera rays (see lit_source)."""
     named = [item for item in scene.renderers if name in (None, item.object.name)]
     if not named:
         raise ValueError(f"the scene places no mesh renderer named {name!r}")
-    return lit_source(named[0], scene, lit, hide_cards=hide_cards, hidden_materials=hidden_materials), named[0]
+    return lit_source(named[0], scene, lit, hide_cards=hide_cards, hidden_cards=hidden_cards), named[0]
 
 
-def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, variant=None):
+def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, variant=None):
     """Full-detail alpha-tested source with bake lighting, its rays and bounced light traced on `variant`
-    (`ray_query.VARIANT` when None). `hide_cards` passes accepted materials on camera rays; they still shadow and
+    (`ray_query.VARIANT` when None). `hide_cards` passes replaced triangles on camera rays; they still shadow and
     bounce light onto the surfaces behind them."""
     settings = job.settings
-    selecting_cards = hide_cards and hidden_materials is None and settings.cards is not None
+    selecting_cards = hide_cards and hidden_cards is None and settings.cards is not None
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
-    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_materials)
+    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     source.corner_normals = corner_normals(source.p, source.tri_v)
@@ -284,12 +284,12 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_materials=None, va
     return source
 
 
-def camera_hidden(source, settings, scene=None, hidden_materials=None):
-    """Per source triangle, whether an accepted card material hides it on camera rays."""
-    if hidden_materials is None:
+def camera_hidden(source, settings, scene=None, hidden_cards=None):
+    """Source triangles hidden on camera rays, from the fit's card matches or card selection."""
+    if hidden_cards is None:
         accepted, _ = card_emit.carded(source, settings, scene)
-        hidden_materials = [source.names[material] for material, _, _ in accepted]
-    return np.isin(source.tri_m, [source.names.index(name) for name in hidden_materials])
+        hidden_cards = (shape['rule']['match'] for _, shape, _ in accepted)
+    return card_decide.replaced_triangles(source, hidden_cards)
 
 
 @functools.cache

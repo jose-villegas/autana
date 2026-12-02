@@ -153,6 +153,23 @@ class SplitTJunctions(unittest.TestCase):
         self.assertEqual(splits, 0)
         self.assertIs(after, before)
 
+    def test_a_restored_point_off_its_fitted_edge_leaves_no_split_in_the_final_mesh(self):
+        points = list(self.points)
+        points[4] = (2, FAR, 0)
+        start = mesh(points, self.tris)
+        fitted = mesh(self.points, self.tris)
+
+        def restore(start, presplit, copies, probes):
+            self.assertEqual(len(presplit.tris), len(fitted.tris) + 1)
+            return presplit._replace(points=start.points), 1, 0, 1, 1, 0
+
+        with mock.patch.object(seal, "snap_back", side_effect=restore):
+            sealed, splits = seal.seal_fit(start, fitted, None, None)
+
+        self.assertEqual(splits, 0)
+        np.testing.assert_array_equal(sealed.tris, start.tris)
+        np.testing.assert_array_equal(sealed.points, start.points)
+
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class SnapBackCopyRows(unittest.TestCase):

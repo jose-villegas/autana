@@ -228,14 +228,22 @@ material becomes a double-sided shape with vertex colours,
 
 | Decision | Rule |
 |---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, so leaves cut tight around each triangle count. This asks whether the material is a cut-out; `alpha_mask` still drops single triangles by their mean alpha. Materials carved by an `objects.meshes` rule are not candidates; a `thin` rule does not exclude its material, and one the card baker rejects or `never` names is left to [thin](#thin). |
-| Accepted | Cards cover at least `CARD_COVERED_MIN` of the opaque surface's samples within their slabs, rectangles and kept texels, each weighted by area and by the probe weight the plane choice used. Samples no probe sees do not count. |
-| Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
-| Overrides | `never` excludes a material; `always` bypasses the thresholds. Forcing a carved material, unknown names, or overlapping overrides is an error. |
+| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, including cuts tight around individual triangles. `alpha_mask` separately drops triangles by mean alpha. Materials carved by an `objects.meshes` rule are excluded. [Thin](#thin) rules apply to the objects of their material that stay in the rest geometry. |
+| Accepted | Cards cover at least `CARD_COVERED_MIN` of the probe-weighted opaque source area and spill at most `CARD_SPILL_MAX` of the probe-weighted opaque mask area. |
+| Ordinary geometry | Non-candidates, rejected candidates and objects below the coverage gate remain geometry. |
+| Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. Objects still need coverage and the final masks must pass the spill gate. Forcing a carved material, unknown names, or overlapping overrides is an error. |
 
-The greedy plane score follows Décoret et al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>:
-projected sample area earns coverage; an area cost and a per-card floor stop
-selection when another plane would not pay for itself.
+1. Selection may take non-positive scores to reach `CARD_COVERED_MIN`.
+   Raise the selection target by the combined shortfall of individual
+   objects and resume baking planes from the same fit.
+2. Leave any object below `CARD_COVERED_MIN` in the rest geometry and refit
+   the surviving objects without its samples.
+3. Spill counts probe rays that cross an opaque mask texel and see through
+   the alpha-tested source. If either gate fails, double the slab half-depth
+   and search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
+4. Report the first passing half-depth in the `epsilon` column. If none
+   passes, prefer more covered objects, then higher coverage, then the
+   earlier fit.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -253,14 +261,14 @@ Seen weights average one; unseen samples weigh zero. Rays use
 | Key | Meaning | Default |
 |---|---|---|
 | `never` | Material names kept as geometry. | `[]` |
-| `always` | Material names forced into cards. | `[]` |
-| `epsilon` | Slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
+| `always` | Material names tried regardless of cut-out candidacy. | `[]` |
+| `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
 | Sampling | Rule |
 |---|---|
-| Texel size | The median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
-| Slab hits | Only hits within ±`epsilon` of the plane set texels. |
+| Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
+| Slab hits | Only hits within the fit's final slab half-depth (`epsilon`) on either side of the plane set texels. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
 | Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |
@@ -272,7 +280,7 @@ chart. No `textures.toml` entry is needed.
 | Budget | Rule |
 |---|---|
 | Ceiling | Card triangles are paid first; the rest gets `min(triangles, ceiling - card triangles)`. |
-| Fit | Accepted materials leave camera references and the fit; they remain in the light bake as occluders and bounce sources. |
+| Fit | Source triangles replaced by cards leave camera references and the fit. They remain in the light bake as occluders and bounce sources. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
 The candidate and budget tables are generated from each scene's import
@@ -294,8 +302,8 @@ It is for material whose geometry occupies more of the budget than it shows; `pr
 With `simplify` on, thin also runs without a rule on foliage: any object holding at least
 `AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its share is the budget over the triangles seen.
 Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
-of the mesh pays the budget. A material the card baker accepts never reaches thin, so a `thin` rule on it takes effect
-only when the baker rejects it or `cards.never` names it; carved meshes keep their own per-shape thinning.
+of the mesh pays the budget. Thin applies to the parts of its material that remain geometry after card selection.
+Carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
 
@@ -353,14 +361,18 @@ A pinned rule uses its entry in `variants`, or round(`triangles` ×
 `objects_scale`), never below `min_triangles`.
 `import_settings.variant_meshes()` owns this scaling.
 
-The ceiling counts stored triangles: the rest and every copy prototype.
+The ceiling counts stored triangles across the rest, cards and copy prototypes.
 Mirroring or a different per-face sidedness mask emits another prototype.
-`objects/budget.py` owns the split. The ceiling is hard; the rest floor is soft.
+`objects/budget.py` defines the import split. The ceiling is hard and the rest floor is soft.
 
-| Renderer | The ceiling caps | Copies' room | Rest floor | Rest target |
-|---|---|---|---|---|
-| no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
-| with `fit` | the fitted bundle | `ceiling` − `triangles` | `triangles` | start at most `triangles - split_reserve`, fitted rest at most `triangles` |
+| Renderer | Import ceiling | Copies' room before cards | Rest floor |
+|---|---|---|---|
+| no `fit` | `ceiling` | import ceiling − rest floor | `triangles - split_reserve` |
+| with `fit` | `ceiling - split_reserve` | `ceiling - triangles` | `triangles - split_reserve` |
+
+The importer pays for cards first and lowers the rest target below its floor
+when cards and copies leave less room under the import ceiling. The fit caps
+the split rest at `triangles` and the fitted bundle at `ceiling`.
 
 Overlapping rules are rejected.
 
@@ -552,9 +564,9 @@ triangle budget. Without variants, `output.name` names the single output.
 
 #### variants split_reserve
 
-`split_reserve` is a nonnegative integer below `triangles`. The start simplifies
-to at most `triangles - split_reserve`, leaving room for seam splits. Raise the
-reserve if the fit reports an overflow.
+`split_reserve` is a nonnegative integer below `triangles`. A fitted start holds
+it back from both the rest floor and any ceiling to leave room for seam splits.
+Raise the reserve if the fit reports an overflow.
 
 #### variants objects_scale
 

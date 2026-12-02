@@ -325,10 +325,12 @@ $PY tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work scratch prep
 
 `NAME` is the fitted scene object, or its variant when only one object fits that variant.
 
-`prepare` bakes the start at the variant's `triangles` minus `split_reserve`,
-lit by the scene's bake and flat when the renderer's shading is flat, and
-traces the training and closure faces from the import's required
-`geometry.probes`.
+`objects/budget.py` defines the start's soft rest floor of `triangles - split_reserve`
+and, for a fitted start, its hard cap of `ceiling - split_reserve` when set. The importer pays for
+cards first, then fits the rest and copies into the remaining room.
+
+The start uses the scene's bake and the renderer's shading. `prepare` traces
+the training and closure faces from the import's required `geometry.probes`.
 
 Scores use held-out samples from the first camera with a path. The
 scoring tools trace them on demand into a separate keyed cache folder.
