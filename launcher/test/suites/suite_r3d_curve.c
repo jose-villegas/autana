@@ -230,6 +230,92 @@ test_curve_cover_solid_parity(void) {
     free(expected_depth);
 }
 
+enum { LINE_CASES = 5 };
+
+/* Ends at pixel centres, so a line covers every major pixel from one end to the other. */
+static const int line_cases[LINE_CASES][4] = {
+    {4, 10, 24, 10}, {10, 4, 10, 24}, {4, 4, 20, 20}, {8, 26, 12, 6}, {26, 8, 6, 14}};
+
+static void
+line_ends(const int example[4], r3d_span_ribbon_vertex_t ends[2]) {
+    for (int i = 0; i < 2; i++) {
+        ends[i] =
+            (r3d_span_ribbon_vertex_t){(int16_t)((example[2 * i] * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2)),
+                                       (int16_t)((example[(2 * i) + 1] * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2)), 0.5F};
+    }
+}
+
+static void
+test_a_line_draws_one_pixel_per_step_of_its_major_axis(void) {
+    const gfx_color_t paint = rgb565be_mix(BACKGROUND, RED, FADE_SHARE);
+    for (int i = 0; i < LINE_CASES; i++) {
+        const int* example = line_cases[i];
+        const r3d_span_target_t target = fixture();
+        r3d_span_ribbon_vertex_t ends[2];
+        line_ends(example, ends);
+        r3d_span_line(&target, ends, RED, FADE_SHARE);
+        const int dx = abs(example[2] - example[0]);
+        const int dy = abs(example[3] - example[1]);
+        const bool steep = dy > dx;
+        TEST_ASSERT_EQUAL_INT((steep ? dy : dx) + 1, changed());
+        for (int major = 0; major < SIZE; major++) {
+            int drawn = 0;
+            for (int minor = 0; minor < SIZE; minor++) {
+                const gfx_color_t c = steep ? color[(major * SIZE) + minor] : color[(minor * SIZE) + major];
+                TEST_ASSERT_TRUE(c == BACKGROUND || c == paint);
+                drawn += c == paint;
+            }
+            const int lo = steep ? mathi_min(example[1], example[3]) : mathi_min(example[0], example[2]);
+            const int hi = steep ? mathi_max(example[1], example[3]) : mathi_max(example[0], example[2]);
+            TEST_ASSERT_EQUAL_INT(major >= lo && major <= hi, drawn);
+        }
+        TEST_ASSERT_EQUAL_UINT16(paint, color[(example[1] * SIZE) + example[0]]);
+        TEST_ASSERT_EQUAL_UINT16(paint, color[(example[3] * SIZE) + example[2]]);
+    }
+}
+
+static void
+test_a_line_drawn_in_two_bands_equals_the_whole_line(void) {
+    gfx_color_t* whole = malloc(PIXELS * sizeof(*whole));
+    uint16_t* whole_depth = malloc(PIXELS * sizeof(*whole_depth));
+    TEST_ASSERT_NOT_NULL(whole);
+    TEST_ASSERT_NOT_NULL(whole_depth);
+    for (int i = 0; i < LINE_CASES; i++) {
+        r3d_span_ribbon_vertex_t ends[2];
+        line_ends(line_cases[i], ends);
+        const r3d_span_target_t target = fixture();
+        r3d_span_line(&target, ends, RED, FADE_SHARE);
+        memcpy(whole, color, PIXELS * sizeof(*color));
+        memcpy(whole_depth, depth, PIXELS * sizeof(*depth));
+        (void)fixture();
+        for (int first = 0; first < SIZE; first += MID) {
+            r3d_span_target_t band =
+                r3d_span_target(color + (first * SIZE), depth + (first * SIZE), SIZE, first, first + MID);
+            band.clear = BACKGROUND;
+            r3d_span_line(&band, ends, RED, FADE_SHARE);
+        }
+        TEST_ASSERT_EQUAL_MEMORY(whole, color, PIXELS * sizeof(*color));
+        TEST_ASSERT_EQUAL_MEMORY(whole_depth, depth, PIXELS * sizeof(*depth));
+    }
+    free(whole);
+    free(whole_depth);
+}
+
+static void
+test_a_line_behind_nearer_depth_leaves_those_pixels(void) {
+    const r3d_span_target_t target = fixture();
+    for (int i = 0; i < MID * SIZE; i++) {
+        depth[i] = UINT16_MAX;
+    }
+    r3d_span_ribbon_vertex_t ends[2];
+    line_ends(line_cases[1], ends);
+    r3d_span_line(&target, ends, RED, R3D_SPAN_COVERAGE_OPAQUE);
+    TEST_ASSERT_EQUAL_INT(line_cases[1][3] - MID + 1, changed());
+    for (int y = 0; y < MID; y++) {
+        TEST_ASSERT_EQUAL_UINT16(BACKGROUND, color[(y * SIZE) + line_cases[1][0]]);
+    }
+}
+
 #if R3D_PATHS
 enum { RIBBON_CORNERS = 4 };
 
@@ -333,10 +419,6 @@ test_ribbon_quads_match_triangle_coverage(void) {
          {MID - THICK, MID - THICK, MID + THICK, MID + THICK},
          {cy + THICK, cy - THICK, cy - THICK, cy + THICK},
          R3D_SPAN_COVERAGE_FULL},
-        {{{-SEGMENT_HALF_LENGTH, 0, FAR_Z, FADE_RADIUS, RED}, {SEGMENT_HALF_LENGTH, 0, FAR_Z, FADE_RADIUS, RED}},
-         {MID - REACH - 0.5F, MID - REACH - 0.5F, MID + REACH + 0.5F, MID + REACH + 0.5F},
-         {cy + 0.5F, cy - 0.5F, cy - 0.5F, cy + 0.5F},
-         FADE_SHARE},
         {{{-20, 0, 0, FADE_RADIUS, RED}, {20, 0, FAR_Z, FADE_RADIUS, RED}},
          {MID - 13, MID - 13, MID + 4.5F, MID + 4.5F},
          {cy + 1, cy - 1, cy - 0.5F, cy + 0.5F},
@@ -349,6 +431,24 @@ test_ribbon_quads_match_triangle_coverage(void) {
         expect_ribbon_quad(&cases[i]);
     }
     TEST_ASSERT_GREATER_THAN_UINT(count, r3d_path_hits("curve.ribbon_quads"));
+}
+
+static void
+test_a_sub_pixel_segment_across_the_picture_draws_as_a_clipped_line(void) {
+    enum { BEYOND = 4 * SIZE * FAR_Z / SCALE };
+
+    const r3d_curve_knot_t knots[] = {{-BEYOND, 0, FAR_Z, FADE_RADIUS, RED}, {BEYOND, 0, FAR_Z, FADE_RADIUS, RED}};
+    const r3d_span_target_t target = fixture();
+    r3d_path_forget();
+    R3D_PATH_CURVES(true);
+    draw(&target, knots, 2);
+    R3D_PATH_CURVES(false);
+    TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("curve.lines"));
+    TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("curve.ribbon_quads"));
+    TEST_ASSERT_EQUAL_INT(SIZE, changed());
+    for (int x = 0; x < SIZE; x++) {
+        TEST_ASSERT_NOT_EQUAL(BACKGROUND, color[(MID * SIZE) + x]);
+    }
 }
 
 static void
@@ -832,7 +932,11 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_curve_near_crossing);
     RUN_TEST(test_curve_cover_solid_parity);
 #if R3D_PATHS
+    RUN_TEST(test_a_line_draws_one_pixel_per_step_of_its_major_axis);
+    RUN_TEST(test_a_line_drawn_in_two_bands_equals_the_whole_line);
+    RUN_TEST(test_a_line_behind_nearer_depth_leaves_those_pixels);
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);
+    RUN_TEST(test_a_sub_pixel_segment_across_the_picture_draws_as_a_clipped_line);
     RUN_TEST(test_shared_knot_projects_once);
 #endif
     RUN_TEST(test_curve_joint);

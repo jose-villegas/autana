@@ -380,7 +380,7 @@ test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
     raster_curve_storage_free(&storage);
 
     TEST_ASSERT_GREATER_THAN_INT(0, count_of(color, RED));
-    TEST_ASSERT_GREATER_THAN_INT(0, count_of(color, rgb565be_mix(CLEAR, FADED, faded_share(s, THIN, EYE_TO(LINE_Z)))));
+    TEST_ASSERT_GREATER_THAN_INT(0, count_of(color, rgb565be_mix(CLEAR, CARD, faded_share(s, THIN, EYE_TO(LINE_Z)))));
     TEST_ASSERT_EQUAL_HEX16_ARRAY(color, raster_color(&s->raster), PIXELS);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(depth, raster_depth(&s->raster), PIXELS);
     free(color);
@@ -760,7 +760,8 @@ test_widened_curves_reach_both_edge_rows(void) {
         ALIGN_CENTRE = FAR_DEPTH / (2 * SIZE),
         OUTSIDE = 2,
         OFFSET = 64,
-        BEYOND = 100
+        BEYOND = 100,
+        PIXEL_RADIUS = FAR_DEPTH / SIZE /* a pixel's radius at FAR_DEPTH: a ribbon, where a thinner one is a line */
     };
 
     scene_t* s = scene_open();
@@ -769,9 +770,13 @@ test_widened_curves_reach_both_edge_rows(void) {
         const int edge = side > 0 ? 0 : SIZE - 1;
         for (int n = 0; n < 2; n++) {
             const int y = VIEW_EDGE + OUTSIDE + n * BEYOND;
-            const line_t line = {
-                ALIGN_CENTRE, (int16_t)(side * y), ALIGN_CENTRE + OFFSET, (int16_t)(side * (y + OFFSET)), FAR_Z, THIN,
-                RED};
+            const line_t line = {ALIGN_CENTRE,
+                                 (int16_t)(side * y),
+                                 ALIGN_CENTRE + OFFSET,
+                                 (int16_t)(side * (y + OFFSET)),
+                                 FAR_Z,
+                                 PIXEL_RADIUS,
+                                 RED};
             part_lines(&s->curve[0], &line, 1);
             scene_raster(s, 1, false);
             count_curves(s);

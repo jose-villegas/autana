@@ -4,6 +4,7 @@
 #define r3d_span_small_fill_default    constant_default
 #define r3d_span_triangle              constant_r3d_span_triangle
 #define r3d_span_ribbon                constant_r3d_span_ribbon
+#define r3d_span_line                  constant_r3d_span_line
 #define r3d_span_triangle_solid        constant_r3d_span_triangle_solid
 #define r3d_span_triangle_mean         constant_r3d_span_triangle_mean
 

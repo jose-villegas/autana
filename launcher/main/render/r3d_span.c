@@ -22,6 +22,7 @@ R3D_PATH(curve_rows, "curve.rows");
 R3D_PATH(curve_ribbon_quads, "curve.ribbon_quads");
 R3D_PATH(curve_ribbon_rows, "curve.ribbon_rows");
 R3D_PATH(curve_ribbon_pixels, "curve.ribbon_pixels");
+R3D_PATH(curve_line_pixels, "curve.line_pixels");
 
 /* Attributes run in fixed point: depth as 16.8, colour channels as 8.8, whose
  * steepest real step (255 levels in one pixel) is far below the clamp. Only a
@@ -414,6 +415,64 @@ ribbon_sides(const ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS], int first, int 
         }
     }
     return end;
+}
+
+/* A line's pixel at (x, y) if the target holds it: column in the picture, row in the target's band. */
+static inline __attribute__((always_inline)) void
+line_pixel(const r3d_span_target_t* target, int x, int y, uint16_t z, uint16_t color, unsigned coverage,
+           uint16_t clear) {
+    if (x < 0 || x >= target->rows.attachment[GFX_ATTACHMENT_COLOR].width || y < target->rows.first_row
+        || y >= gfx_target_end_row(&target->rows)) {
+        return;
+    }
+    const r3d_span_row_t row = r3d_span_row(target, y);
+    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+        cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, clear);
+    } else {
+        solid_pixel(&row.depth[x], &row.color[x], z, color);
+    }
+}
+
+void
+r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[2], uint16_t color,
+              unsigned coverage) {
+    if (r3d_span_stop_after != 0) {
+        return;
+    }
+    const bool steep = mathi_abs(ends[1].y - ends[0].y) > mathi_abs(ends[1].x - ends[0].x);
+    const r3d_span_ribbon_vertex_t* a = &ends[0];
+    const r3d_span_ribbon_vertex_t* b = &ends[1];
+    if ((steep ? b->y < a->y : b->x < a->x)) {
+        a = &ends[1];
+        b = &ends[0];
+    }
+    /* Major and minor axes in pixels; centres from half a pixel before the first end to half past the last. */
+    const float major0 = r3d_span_pixels(steep ? a->y : a->x);
+    const float major1 = r3d_span_pixels(steep ? b->y : b->x);
+    const float minor0 = r3d_span_pixels(steep ? a->x : a->y);
+    const float minor1 = r3d_span_pixels(steep ? b->x : b->y);
+    const float length = major1 - major0;
+    const float slope = length > 0.0F ? (minor1 - minor0) / length : 0.0F;
+    const float z0 = a->z * DEPTH_SCALE;
+    const float z_slope = length > 0.0F ? ((b->z * DEPTH_SCALE) - z0) / length : 0.0F;
+    int first = (int)ceilf(major0 - 1.0F);
+    int end = (int)ceilf(major1);
+    if (steep) {
+        first = mathi_max(first, target->rows.first_row);
+        end = mathi_min(end, gfx_target_end_row(&target->rows));
+    }
+    const uint16_t clear = target->clear;
+    for (int m = first; m < end; m++) {
+        const float t = mathf_clamp((float)m + 0.5F - major0, 0.0F, length);
+        const int minor = (int)floorf(minor0 + (slope * t));
+        const uint16_t z = (uint16_t)((int32_t)(z0 + (z_slope * t)) >> R3D_DEPTH_SHIFT);
+        R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
+        if (steep) {
+            line_pixel(target, minor, m, z, color, coverage, clear);
+        } else {
+            line_pixel(target, m, minor, z, color, coverage, clear);
+        }
+    }
 }
 
 bool
