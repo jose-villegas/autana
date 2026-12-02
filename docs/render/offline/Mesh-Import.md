@@ -245,8 +245,6 @@ material becomes a double-sided shape with vertex colours,
    passes, prefer more covered objects, then higher coverage, then the
    earlier fit.
 
-![Start meshes with material and per-object selection targets, with see-through pixels in pink](../../images/render/cards-object-coverage.png)
-
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
 cannot outweigh the rest. The grid
@@ -545,11 +543,6 @@ off above on: a pixel-sized hole that shows the sky is sealed.
 Whether or not an import seals, the Bakes workflow's see-through test traces each
 scene's camera path through the source and the drawn bundles, and fails a scene
 whose bake lets the view past more of the source than its pegged ceiling.
-
-A depth gap can show the wall behind a column. The pink mask marks pixels
-where the drawn surface lies beyond the see-through depth threshold.
-
-![A column and the pixels that expose farther geometry](../../images/render/foreground-depth-gap.png)
 
 ### Geometry variants
 
