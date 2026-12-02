@@ -215,6 +215,54 @@ class SeamHoldTests(unittest.TestCase):
         np.testing.assert_allclose(result[holds.points],
                                    (start[holds.corners] * holds.barycentric[..., None]).sum(axis=1))
 
+    def limit_mesh_seams(self, mesh):
+        from r3d import appearance_simplify as appearance
+
+        start = torch.as_tensor(mesh.points)
+        edges = torch.as_tensor(point_edges(mesh.tris, mesh.vertex_point))
+        scale = appearance.vertex_scale(start, edges)
+        holds = appearance.seam_holds(mesh, appearance.SEAM_MARGIN * scale.numpy()[:, 0])
+        initial_reach = appearance.point_reach(start, edges)
+        before = initial_reach.clone()
+        limited, free_reach = appearance.limit_seam_reach(start, holds, initial_reach)
+        torch.testing.assert_close(initial_reach, before)
+        return holds, limited, initial_reach, free_reach
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    def test_seam_target_beyond_mean_edge_reach_pins_point(self):
+        from r3d import appearance_simplify as appearance
+
+        mesh = self.mesh()
+        points = mesh.points.copy()
+        mesh = mesh._replace(points=points)
+        edges = torch.as_tensor(point_edges(mesh.tris, mesh.vertex_point))
+        scale = appearance.vertex_scale(torch.as_tensor(points), edges)[0, 0].item()
+        offset = (appearance.MEAN_EDGE_REACH + appearance.SEAM_MARGIN) / 2
+        points[:3, 2] += offset * scale - points[0, 2]
+        self.assertGreater(points[0, 2], appearance.MEAN_EDGE_REACH * scale)
+        self.assertLessEqual(points[0, 2], appearance.SEAM_MARGIN * scale)
+
+        holds, limited, initial_reach, reach = self.limit_mesh_seams(mesh)
+        np.testing.assert_array_equal(holds.points, [0])
+        np.testing.assert_array_equal(limited.pinned, [0])
+        torch.testing.assert_close(reach[holds.corners[0]], initial_reach[holds.corners[0]])
+        start_points, _, fitted = self.held_after_moving(mesh, limited)
+        np.testing.assert_array_equal(fitted[0], start_points[0])
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    def test_small_seam_hold_preserves_large_target_corner_reach(self):
+        from r3d import appearance_simplify as appearance
+
+        mesh = self.mesh()
+        trim = np.array([[0.5, 0.5, 0.01], [0.6, 0.5, 0.01], [0.5, 0.6, 0.01]])
+        mesh = mesh._replace(points=np.vstack([trim, mesh.points[3:]]))
+        holds, limited, initial_reach, reach = self.limit_mesh_seams(mesh)
+        np.testing.assert_array_equal(np.sort(holds.points), [0, 1, 2])
+        self.assertLess(trim[0, 2], initial_reach[0, 0].item())
+        corners = np.unique(holds.corners)
+        self.assertTrue(torch.all(reach[corners] >= appearance.MIN_SEAM_CORNER_REACH * initial_reach[corners]).item())
+        np.testing.assert_array_equal(limited.pinned, holds.points)
+
     def test_welded_interior_point_is_not_a_border(self):
         from r3d.appearance_simplify import seam_holds
 
@@ -527,10 +575,10 @@ class AppearanceMeshTests(unittest.TestCase):
         scale = appearance.shortest_edge(start, torch.as_tensor(point_edges(tris, mesh.vertex_point))).numpy()[:, 0]
         reach = 0.1
         with mock.patch.object(appearance, "Renderer", return_value=render), \
-                mock.patch.object(appearance, "LOCAL_MOVE_REACH", np.inf):
-            with mock.patch.object(appearance, "MOVE_REACH", np.inf):
+                mock.patch.object(appearance, "MEAN_EDGE_REACH", np.inf):
+            with mock.patch.object(appearance, "SHORTEST_EDGE_REACH", np.inf):
                 free = np.linalg.norm(appearance.optimise(mesh, views, (1, 1), **options)[0] - points, axis=1)
-            with mock.patch.object(appearance, "MOVE_REACH", reach):
+            with mock.patch.object(appearance, "SHORTEST_EDGE_REACH", reach):
                 held = np.linalg.norm(appearance.optimise(mesh, views, (1, 1), **options)[0] - points, axis=1)
         self.assertGreater(free.min(), 2 * reach * scale.max())
         np.testing.assert_array_less(held, reach * scale * (1 + 1e-4))
@@ -572,7 +620,7 @@ class AppearanceMeshTests(unittest.TestCase):
         edges = torch.as_tensor(point_edges(tris, mesh.vertex_point))
         scale = appearance.vertex_scale(torch.as_tensor(points), edges).numpy()[:, 0]
         np.testing.assert_array_less(np.linalg.norm(fitted - points, axis=1),
-                                     appearance.LOCAL_MOVE_REACH * scale + np.finfo(np.float32).eps)
+                                     appearance.MEAN_EDGE_REACH * scale + np.finfo(np.float32).eps)
 
     @unittest.skipIf(torch is None, "needs PyTorch")
     def test_local_scale_holds_tiny_edges_against_image_pull(self):
@@ -1184,8 +1232,9 @@ class AppearanceFitTests(unittest.TestCase):
         # The target's colour boundary sits a third of a column to the right of the start's.
         shifted = mesh.points + np.where(np.abs(mesh.points[:, :1]) < 0.4, [[0.15, 0.0, 0.0]], 0.0)
         target = draw(truth, shifted, mesh.rgb, matrix)
-        points, rgb, history = optimise(mesh, [(matrix, target)], size, steps=150, batch=1, lr_position=0.005,
-                                        lr_colour=0.0, laplacian=0.0, report=0, seam_margin=0)
+        with mock.patch("r3d.appearance_simplify.MEAN_EDGE_REACH", np.inf):
+            points, rgb, history = optimise(mesh, [(matrix, target)], size, steps=150, batch=1, lr_position=0.005,
+                                            lr_colour=0.0, laplacian=0.0, report=0, seam_margin=0)
         self.assertEqual(rgb.shape, mesh.rgb.shape)
         self.assertLess(np.mean(history[-10:]), 0.5 * np.mean(history[:3]), "the colour edge did not move")
         self.assertGreater(points[np.abs(mesh.points[:, 0]) < 1e-9, 0].mean(), 0.05)
@@ -1265,8 +1314,9 @@ class AppearanceFitTests(unittest.TestCase):
         colour = draw(render, mesh[0], mesh[1], matrix)
         view = (matrix, colour, reference, eye)
         before = normal_error(mesh, [view], size)
-        points, _rgb, _history = optimise(mesh, [view], size, steps=200, batch=1, lr_position=0.02, lr_colour=0.0,
-                                          laplacian=0.0, report=0, normal_weight=1.0, seam_margin=0)
+        with mock.patch("r3d.appearance_simplify.MEAN_EDGE_REACH", np.inf):
+            points, _rgb, _history = optimise(mesh, [view], size, steps=200, batch=1, lr_position=0.02, lr_colour=0.0,
+                                              laplacian=0.0, report=0, normal_weight=1.0, seam_margin=0)
         after = normal_error(mesh._replace(points=points), [view], size)
         self.assertLess(after, 0.5 * before)
 
@@ -1398,6 +1448,7 @@ class AppearanceFitTests(unittest.TestCase):
                         laplacian=0.0, report=0, seam_margin=0, copies=copies, source=source, carved=carved,
                         **weights)[0]
 
+    @mock.patch("r3d.appearance_simplify.MEAN_EDGE_REACH", float("inf"))
     def test_the_front_term_pushes_the_rest_behind_the_copy(self):
         copy = self.card(0.0, half=1.0, rgb=0.2)
         source = SimpleNamespace(p=copy.points, tri_v=copy.tris)
@@ -1410,12 +1461,12 @@ class AppearanceFitTests(unittest.TestCase):
         self.assertGreater(points[0.0][:, 2].min(), 0.3, "the colour term alone leaves the rest in front")
         self.assertLess(points[10.0][:, 2].max(), 0.3)
 
+    @mock.patch("r3d.appearance_simplify.MEAN_EDGE_REACH", float("inf"))
     def test_the_depth_term_holds_the_rest_to_the_source_surface(self):
         surface = self.card(0.0, half=1.0)
         source = SimpleNamespace(p=surface.points, tri_v=surface.tris)
         carved = np.zeros(len(surface.tris), dtype=bool)
-        # A rest the clear colour shows nowhere, so the colour term alone has no reason to move it; half an edge
-        # off the surface, within the fit's MOVE_REACH.
+        # The clear colour gives the rest no image gradient toward the source.
         rest = self.card(0.25, half=0.5, rgb=0.0)
         points = {weight: self.gbuffer_fit(rest, rest, source, carved, depth_weight=weight) for weight in (0.0, 10.0)}
         np.testing.assert_allclose(points[0.0][:, 2], 0.25, err_msg="the colour term alone leaves the rest off the surface")
@@ -1433,6 +1484,7 @@ class AppearanceFitTests(unittest.TestCase):
         shifted, _ = delta_e_total(card._replace(rgb=card.rgb + 0.2), [(matrix, target)], size, (0.0, 0.0, 0.0))
         self.assertGreater(shifted / pixels, 1.0)
 
+    @mock.patch("r3d.appearance_simplify.MEAN_EDGE_REACH", float("inf"))
     def test_geometry_views_push_the_rest_behind_the_copy_beside_the_surface_term(self):
         import torch
 
