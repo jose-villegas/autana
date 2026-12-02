@@ -362,7 +362,7 @@ class PhysicalSceneTests(unittest.TestCase):
 
     def test_a_copy_in_another_folder_still_reaches_the_camera_animation(self):
         from r3d.import_settings import load_scene
-        from r3d.poses import flight_camera, flight_clip
+        from r3d.poses import flight_camera
         scene = DEMO_SCENE
         text = self.module.physical_scene(scene.read_text(encoding="utf-8"), scene.parent)
         with tempfile.TemporaryDirectory() as directory:
@@ -372,7 +372,7 @@ class PhysicalSceneTests(unittest.TestCase):
             (copy.parent / DEMO_IMPORT.name).write_text(
                 DEMO_IMPORT.read_text(encoding="utf-8"), encoding="utf-8")
             loaded = load_scene(copy)
-            self.assertIsNotNone(flight_clip(loaded, flight_camera(loaded)))
+            self.assertIsNotNone(flight_camera(loaded))
 
 
 if __name__ == "__main__":

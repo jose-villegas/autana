@@ -49,8 +49,8 @@ class PinholeRays(unittest.TestCase):
         poses = 'size 5 5\nlens 1 0.1\npose 0 0 0 0 0 1\npose 0 0 0 0 0 -1\n'
         output = io.StringIO()
         with mock.patch.object(self.tool, 'load_scene', return_value=self.scene), \
-             mock.patch.object(self.tool, 'flight_camera', return_value=self.scene.camera), \
-             mock.patch.object(self.tool, 'flight_clip', return_value=('camera.anim.toml', 'camera')), \
+             mock.patch.object(self.tool, 'flight_camera',
+                               return_value=(self.scene.camera, ('camera.anim.toml', 'camera'))), \
              mock.patch.object(self.tool, 'read_video', return_value=(30, iter([frame]))), \
              mock.patch.object(self.tool.track_host, 'poses', return_value=poses) as sample, \
              contextlib.redirect_stdout(output):

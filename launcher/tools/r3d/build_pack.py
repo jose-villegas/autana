@@ -405,7 +405,7 @@ def expand_copies(scene, copies):
             shapes.setdefault(row["mesh"], []).append(row)
         for mesh, rows in shapes.items():
             obj = SimpleNamespace(name=batch_name(item.object.name, mesh), matrix=IDENTITY, position=[0.0, 0.0, 0.0],
-                                  parent=item.object.name, components={"mesh_renderer": None})
+                                  parent=item.object.name, components={"mesh_renderer": {}})
             objects.append(obj)
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh, renderer=SimpleNamespace(copies=rows)))
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))

@@ -47,7 +47,7 @@ class IrradiancePipelineTests(unittest.TestCase):
             model.write_bytes(rig_glb())
             with patch("r3d.skin.skin_frame.program", return_value=None):
                 engine = EngineSkin(model, POSITION_SCALE, work)
-            subject = SimpleNamespace(name="subject", components={"mesh_renderer": None}, position=(0, 0, 0),
+            subject = SimpleNamespace(name="subject", components={"mesh_renderer": {}}, position=(0, 0, 0),
                                       matrix=np.eye(3).tolist())
             expected = np.diag([POSE_SCALE] * 3 + [1.])
             expected[:3, 3] = POSE_AT

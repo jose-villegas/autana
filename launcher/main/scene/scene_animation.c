@@ -216,15 +216,8 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
         const scene_row_t entity = location.target;
         if ((binding.component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding.curve))
             || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
-            scene_failure_t failure = {SCENE_ERR_ASSET, ASSET_ERR_FORMAT, ""};
-            const char* name = claims->asset->names[entity].name;
-            const size_t label_bytes = sizeof failure.what - sizeof ".";
-            const size_t field_bytes = mathi_clamp_u64(strlen(binding.field), 0, label_bytes);
-            const size_t name_bytes = mathi_clamp_u64(strlen(name), 0, label_bytes - field_bytes);
-            memcpy(failure.what, name, name_bytes);
-            failure.what[name_bytes] = '.';
-            memcpy(failure.what + name_bytes + 1, binding.field, field_bytes);
-            return failure;
+            return scene_failure_field(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, claims->asset->names[entity].name,
+                                       binding.field);
         }
         if (owned != NULL) {
             owned[entity] |= bit;

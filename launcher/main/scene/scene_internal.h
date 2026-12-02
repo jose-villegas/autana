@@ -434,6 +434,7 @@ void scene_skin_contacts_find(scene_t* scene, scene_row_t entity);
 void scene_skin_mask_refresh(scene_t* scene, const scene_renderer_t* renderer);
 
 scene_failure_t scene_failure_make(scene_status_t status, asset_status_t asset, const char* what);
+scene_failure_t scene_failure_field(scene_status_t status, asset_status_t asset, const char* name, const char* field);
 /* Entity `entity`'s memory for `doing` did not fit when it became ACTIVE: it
  * is not drawn, and scene_failure() names it, until scene_unstarve() as it
  * stops being ACTIVE. */

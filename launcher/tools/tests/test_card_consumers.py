@@ -76,11 +76,11 @@ class AlphaConsumerTests(unittest.TestCase):
             np.testing.assert_allclose(where[:, 2], [CARD_Z, PLANE_Z, PLANE_Z, CARD_Z], atol=1e-6)
             calls.append(query.hit_filter)
             return 0, np.zeros((0, 2, 2)), [], {}, (0, 0, 0)
-        with patch.object(figure, 'flight_clip', return_value=('unused', 'view')), \
-                patch.object(figure, 'load_source', return_value=self.source), \
+        with patch.object(figure, 'load_source', return_value=self.source), \
                 patch.object(figure, 'sample_camera_path', return_value=(*figure.DOC_SIZE, .4, .01, [np.zeros(6)])), \
                 patch.object(figure, 'choose_view', side_effect=choose):
-            figure.generate(NS(path=pathlib.Path('fixture.scene.toml')), job, [camera], 'host', self.root/'figure.png',
+            figure.generate(NS(path=pathlib.Path('fixture.scene.toml')), job, [(camera, ('unused', 'view'))], 'host',
+                            self.root/'figure.png',
                             1, host_render=lambda *args: Image.new('RGB', figure.DOC_SIZE))
         self.assertIsInstance(calls[0], AlphaTest)
 

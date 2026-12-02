@@ -88,11 +88,11 @@ def sample_camera_path(animation, node, every_ms, width, height, lens, near):
     return width, height, lens, near, [np.array(row, dtype=float) for row in rows]
 
 
-def path_poses(scene, camera, size, every_ms):
-    """The poses along `camera`'s path every `every_ms` at `size`."""
-    width, height = size
+def path_poses(camera_flight, size, every_ms):
+    """The poses along a camera's bound flight every `every_ms` at `size`."""
+    camera, flight = camera_flight
     lens = camera.components["camera"]
-    return sample_camera_path(*flight_clip(scene, camera), every_ms, width, height, lens.half_fov_short_tan, lens.near_z)
+    return sample_camera_path(*flight, every_ms, *size, lens.half_fov_short_tan, lens.near_z)
 
 
 def sample_camera_rows(animation, node, every_ms, width, height, lens, near):

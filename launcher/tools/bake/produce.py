@@ -262,24 +262,27 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
     return folder
 
 
-def held_out_set(job, scene, cache, tools=None, poses=None):
+def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
     """Trace the camera path's held-out rows into their scoring cache folder (bake.held_out_key under the tool
     digests `tools`, every stage's when None, with `poses` memoizing the sampled rows), each pose shared through
     the pose store of the job's reference poses. Returns the folder."""
     from process_tree import progressed
-    from r3d.import_settings import flight_camera, flight_clip
+    from r3d.import_settings import flight_camera
     from r3d.reference_render import render_sets
     from r3d.reference_set import HELD_OUT, held_out_rows, poses_text, reference_inputs
 
     tools = keys.tool_digests() if tools is None else tools
-    folder = reference_folder(cache, keys.held_out_key(job, scene, tools, poses))
+    camera_flight = flight_camera(scene) if camera_flight is None else camera_flight
+    if camera_flight is None:
+        raise keys.SettingsError("held-out scoring requires a fitted renderer and a camera path")
+    folder = reference_folder(cache, keys.held_out_key(job, scene, tools, poses, camera_flight=camera_flight))
     inputs = reference_inputs(job, scene)
     store = PoseStore(cache, keys.stage_keys(job, scene, tools)["reference_pose"])
 
     def render(partial):
         poses, reference = (partial / name for name in HELD_OUT)
-        camera = flight_camera(scene)
-        rows = held_out_rows(flight_clip(scene, camera), camera.components["camera"], job.renderer.fit.score)
+        camera, flight = camera_flight
+        rows = held_out_rows(flight, camera.components["camera"], job.renderer.fit.score)
         poses.write_text(poses_text(*rows))
         render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
 

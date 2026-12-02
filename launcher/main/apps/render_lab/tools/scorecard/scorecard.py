@@ -54,17 +54,17 @@ def parse_capture(spec):
     return label, pathlib.Path(path).resolve()
 
 
-def render_poses(scene, key, output, binary, assets):
+def render_poses(scene, key, output, binary, assets, camera_flight):
     import numpy as np
     from PIL import Image
 
     from check_avi import read_video
     from render.pinhole_rays import VIDEO_SCALE
-    from r3d.poses import flight_camera, path_poses
+    from r3d.poses import path_poses
     from r3d.reference_set import poses_text
     from see_through import LANDSCAPE_QUARTER, RENDER_SIZE
 
-    width, height, lens, near, path = path_poses(scene, flight_camera(scene), RENDER_SIZE, POSE_SAMPLE_MS)
+    width, height, lens, near, path = path_poses(camera_flight, RENDER_SIZE, POSE_SAMPLE_MS)
     # A loop's last pose can repeat its opening view.
     indices = np.linspace(0, len(path), min(POSE_COUNT, len(path)), endpoint=False, dtype=int)
     poses = [path[index] for index in indices]
@@ -116,7 +116,7 @@ def measure_scene(key, path, capture, output, viewer, sky_binary, assets, pack_s
 
     from bake import bake
     from r3d.fit.copies import drawn_mesh
-    from r3d.import_settings import content_checksum, load_scene
+    from r3d.import_settings import content_checksum, flight_camera, load_scene
     from held_out_reference import measure_held_out
     from r3d.objects.part_shape import measure_parts
     from see_through import SceneSources, measure_see_through, see_through_ceiling
@@ -125,6 +125,7 @@ def measure_scene(key, path, capture, output, viewer, sky_binary, assets, pack_s
 
     drjit.set_thread_count(ray_workers)
     scene = load_scene(path)
+    camera_flight = flight_camera(scene)
     sources = SceneSources(scene)
     job, = (job for job in scene.renderers if job.renderer.fit)
     folder = output / key
@@ -133,12 +134,13 @@ def measure_scene(key, path, capture, output, viewer, sky_binary, assets, pack_s
     drawn_bakes = {renderer.object.name: locked[renderer.object.name, "levels" if renderer.renderer.fit else "mesh"]
                    for renderer in scene.renderers if renderer.bake}
     with timed_row(key, "see-through"):
-        see_through = dict(pixels=sum(measure_see_through(scene, sources, drawn_bakes)),
+        see_through = dict(pixels=sum(measure_see_through(scene, sources, drawn_bakes, camera_flight=camera_flight)),
                            ceiling=see_through_ceiling(key))
     with timed_row(key, "sky holes"):
         try:
             with tempfile.TemporaryDirectory(dir=folder) as sky_work:
-                holed, frames = measure_sky(scene, key, pathlib.Path(sky_work), sky_binary, sources, assets=assets)
+                holed, frames = measure_sky(scene, key, pathlib.Path(sky_work), sky_binary, sources,
+                                          assets=assets, camera_flight=camera_flight)
             sky = dict(holed=len(holed), frames=frames, ceiling=MOST_HOLED_FRAMES.get(key))
         except SkyUnavailable as error:
             sky = dict(reason=str(error))
@@ -146,7 +148,8 @@ def measure_scene(key, path, capture, output, viewer, sky_binary, assets, pack_s
         fit = locked[job.object.name, "fit"]
         cache = bake.default_cache()
         with tempfile.TemporaryDirectory(dir=folder) as work:
-            held_out = measure_held_out(fit, cache, pathlib.Path(work), drawn_mesh(bake.fetch(fit, cache)))
+            held_out = measure_held_out(fit, cache, pathlib.Path(work), drawn_mesh(bake.fetch(fit, cache)),
+                                        camera_flight=camera_flight)
     with timed_row(key, "part shapes"):
         drawn = drawn_mesh(bake.fetch(drawn_bakes[job.object.name], cache))
         cache_dir = os.environ.get(SOURCE_SAMPLES_ENV)
@@ -158,7 +161,7 @@ def measure_scene(key, path, capture, output, viewer, sky_binary, assets, pack_s
             parts = measure_parts(source, drawn.points[drawn.vertex_point], drawn.tris,
                                   sample=sample, workers=part_workers)
     with timed_row(key, "comparison poses"):
-        images, poses, size = render_poses(scene, key, folder, viewer, assets)
+        images, poses, size = render_poses(scene, key, folder, viewer, assets, camera_flight)
     return dict(path=scene.path.relative_to(REPO).as_posix(), captures=captures,
                 pack_bytes=pack_size, see_through=see_through, sky=sky, held_out=held_out, parts=parts,
                 images=[p.relative_to(output.parent).as_posix() for p in images], poses=poses, size=size)

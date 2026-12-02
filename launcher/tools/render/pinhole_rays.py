@@ -28,7 +28,7 @@ from scipy import ndimage
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from anim import track_host
-from r3d.import_settings import flight_clip, load_scene
+from r3d.import_settings import load_scene
 from r3d.lit_mesh import finest_triangles, read_lit_mesh
 from r3d.poses import camera_basis, camera_rays, flight_camera, parse_poses
 from r3d.ray_query import RayQuery
@@ -139,17 +139,19 @@ def diagnose_frame(frame, sky, pose, lens, near, drawn, against, frame_index):
         print(f'  {name}: ' + '; '.join(f'{key} {value}' for key, value in counts.items()))
 
 
-def flythrough_poses(scene, camera, dt_ms, size, frames):
+def flythrough_poses(camera_flight, dt_ms, size, frames):
     """(width, height, lens, near, poses) of a `--quarter 1` video's first `frames` frames at render `size`:
     frame i is drawn at (i + 1) * dt_ms, so it takes poses[i + 1]."""
+    camera, flight = camera_flight
     lens = camera.components["camera"]
-    return parse_poses(track_host.poses(*flight_clip(scene, camera), dt_ms, *size,
+    return parse_poses(track_host.poses(*flight, dt_ms, *size,
                                         lens.half_fov_short_tan, lens.near_z, until_ms=(frames + 1) * dt_ms,
                                         number_format='.9g'))
 
 
 def rays(args, scene):
-    camera = flight_camera(scene)
+    camera_flight = flight_camera(scene)
+    camera, _ = camera_flight
     rgb = camera.components["camera"].background
     sky = expand_565((rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff))
     drawn = mesh_query(args.mesh)
@@ -165,7 +167,7 @@ def rays(args, scene):
         if wanted is None and not enclosed_sky(frame, sky)[1].any():
             continue
         height, width = frame.shape[:2]
-        _, _, lens, near, poses = flythrough_poses(scene, camera, args.dt, (width, height), index + 1)
+        _, _, lens, near, poses = flythrough_poses(camera_flight, args.dt, (width, height), index + 1)
         if len(poses) <= index + 1:
             raise ValueError(f'camera path has no pose for frame {index}')
         diagnose_frame(frame, sky, poses[index + 1], lens, near, drawn, against, index)

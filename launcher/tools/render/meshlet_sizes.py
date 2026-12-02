@@ -176,7 +176,7 @@ def table(scene_path, captures, bakes, chart_path, cull_table=None):
     from meshlet_capture import rebake_scene
     from showcase import showcase
     scene = load_scene(scene_path)
-    camera = flight_camera(scene)
+    camera_flight = flight_camera(scene)
     jobs = [job for job in scene.renderers if job.object.name == showcase(scene)]
     if any(not job.object.identity for job in jobs):
         raise ValueError("meshlet table requires unplaced mesh geometry")
@@ -186,7 +186,7 @@ def table(scene_path, captures, bakes, chart_path, cull_table=None):
         capture_viewport(captures / f"meshlets-{row}-board.log", (width, height))
     from doc_stages import capture_pose_every_ms
     every_ms = capture_pose_every_ms([captures / f"meshlets-{row}-board.log" for row in ROWS])
-    poses = path_poses(scene, camera, (width, height), every_ms)
+    poses = path_poses(camera_flight, (width, height), every_ms)
     from r3d.build_pack import pack_bytes
     from r3d.scene_name import scene_id
     packs = {}

@@ -175,10 +175,10 @@ def main(argv=None):
     job = next((j for j in scene.renderers if j.object.name == args.object), None)
     if job is None or job.renderer.fit is None:
         parser.error("--object must name a fitted mesh renderer")
-    camera = flight_camera(scene)
-    if camera is None:
+    camera_flight = flight_camera(scene)
+    if camera_flight is None:
         parser.error("scene needs a camera path")
-    width, height, lens, near, poses = path_poses(scene, camera, args.size or job.renderer.fit.score.size, args.every_ms)
+    width, height, lens, near, poses = path_poses(camera_flight, args.size or job.renderer.fit.score.size, args.every_ms)
     if args.bundle is None:
         from bake import bake
 

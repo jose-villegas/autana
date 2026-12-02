@@ -978,8 +978,11 @@ def flight_clip(scene, camera_obj):
 
 
 def flight_camera(scene):
-    """The first camera object with a bound flight."""
-    return next((obj for obj in scene.objects if "camera" in obj.components and flight_clip(scene, obj)), None)
+    """The first camera object and its bound flight, or None."""
+    for obj in scene.objects:
+        if "camera" in obj.components and (flight := flight_clip(scene, obj)) is not None:
+            return obj, flight
+    return None
 
 
 def seal_camera(scene):

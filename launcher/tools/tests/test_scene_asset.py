@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
@@ -85,6 +86,24 @@ class SceneDirectorTests(SceneFiles):
         scene = load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml", role="view")))
         clip = write_camera_clip(self.root / "clips", node="view")
         self.assertEqual(flight_clip(scene, scene.camera), (clip, "view"))
+
+    def test_flight_camera_reuses_the_selected_clip(self):
+        from r3d.import_settings import flight_camera
+        from r3d.poses import path_poses
+
+        scene = load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml")))
+        animation = write_camera_clip(self.root / "clips", node="camera")
+        size = (24, 32)
+        every_ms = 250
+        component = scene.camera.components["camera"]
+        with (patch.object(tracks_asset, "bake", wraps=tracks_asset.bake) as bake,
+              patch("r3d.poses.sample_camera_path") as sample):
+            selected = flight_camera(scene)
+            self.assertEqual(selected, (scene.camera, (animation, "camera")))
+            self.assertIs(path_poses(selected, size, every_ms), sample.return_value)
+        bake.assert_called_once_with(animation)
+        sample.assert_called_once_with(animation, "camera", every_ms, *size,
+                                       component.half_fov_short_tan, component.near_z)
 
     def test_flight_clip_refuses_two_directors_and_names_both(self):
         second = ('[[objects]]\nname = "other"\n[objects.director]\ntimeline = "clips/fly"\n'

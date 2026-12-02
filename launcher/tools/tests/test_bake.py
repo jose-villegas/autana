@@ -32,7 +32,7 @@ sys.path.insert(0, str(TOOLS / "tests"))
 from bake import bake, produce  # noqa: E402
 import http_get  # noqa: E402
 from r3d import build_pack  # noqa: E402
-from r3d.import_settings import flight_camera, flight_clip, load_scene  # noqa: E402
+from r3d.import_settings import flight_camera, load_scene  # noqa: E402
 from test_r3d_import import (FIT, HEAD, PROBES, REGION, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object,  # noqa: E402
                              write_import, write_scene)
 from anim_probe import build_sampler_once  # noqa: E402
@@ -1083,7 +1083,7 @@ class PosesTests(FittedBakeCase):
 
         scene = load_scene(TOOLS.parent / "demo/bistro/bistro.scene.toml")
         job = next(job for job in scene.renderers if job.renderer.fit is not None)
-        animation, _ = flight_clip(scene, flight_camera(scene))
+        _, (animation, _) = flight_camera(scene)
         clip = tracks_asset.bake(animation)
         encoded = clip
         rows = [(float(index),) * 6 for index in range(6)]
@@ -1167,7 +1167,7 @@ class PosesTests(FittedBakeCase):
                     load_scene(self.scene_path)
 
     def test_missing_clip_is_not_a_sampler_failure(self):
-        animation, _ = flight_clip(self.scene, flight_camera(self.scene))
+        _, (animation, _) = flight_camera(self.scene)
         animation.unlink()
         with self.assertRaises((FileNotFoundError, bake.SettingsError)):
             self.held_out(bake.Poses())

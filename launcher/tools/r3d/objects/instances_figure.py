@@ -191,7 +191,7 @@ def draw_figure(image, segments, owners, colours, rows):
     return canvas
 
 
-def generate(scene, job, cameras, host, out, every_ms, host_render=render_host):
+def generate(scene, job, camera_flights, host, out, every_ms, host_render=render_host):
     src = load_source(job.settings)
     objects, triangles = masked_objects(src, job.settings)
     shapes = match_instances(objects)
@@ -203,10 +203,10 @@ def generate(scene, job, cameras, host, out, every_ms, host_render=render_host):
     alpha = None if mask is None else AlphaTest(occluder, mask.keep_alpha)
     query = RayQuery(positions, triangles, hit_filter=alpha)
     best, chosen = (-1, -1, -1, -1), None
-    for camera in cameras:
+    for camera, flight in camera_flights:
         component = camera.components["camera"]
         _, _, lens, near, poses = sample_camera_path(
-            *flight_clip(scene, camera), every_ms, *DOC_SIZE,
+            *flight, every_ms, *DOC_SIZE,
             component.half_fov_short_tan, component.near_z)
         index, segments, segment_owners, lengths, score = choose_view(boxes, owners, poses, DOC_SIZE, lens, near, query)
         colours, rows = legend_rows(shapes, lengths, src.names)
@@ -240,15 +240,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     scene = load_scene(args.scene)
     job = next((job for job in scene.renderers if job.object.name == args.object), None)
-    cameras = [obj for obj in scene.objects if "camera" in obj.components and flight_clip(scene, obj) is not None
-               and (args.camera is None or obj.name == args.camera)]
+    camera_flights = [(obj, flight) for obj in scene.objects
+                      if "camera" in obj.components and (args.camera is None or obj.name == args.camera)
+                      and (flight := flight_clip(scene, obj)) is not None]
     if job is None or 'mesh_renderer' not in job.object.components:
         parser.error('--object must name a mesh renderer')
-    if not cameras:
+    if not camera_flights:
         parser.error('camera must have a path')
     if args.every_ms <= 0:
         parser.error('--every-ms must be positive')
-    generate(scene, job, cameras, args.host, args.out, args.every_ms)
+    generate(scene, job, camera_flights, args.host, args.out, args.every_ms)
     return 0
 
 

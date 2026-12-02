@@ -741,19 +741,19 @@ def stage_keys(job, scene, tools, starts=None):
     return keys
 
 
-def held_out_key(job, scene, tools, poses=None):
+def held_out_key(job, scene, tools, poses=None, *, camera_flight=None):
     """The scoring cache's key of the camera path views `job`'s fit is scored on; no locked stage reads it.
     `poses` (a Poses) memoizes the sampled rows. Raises SettingsError without a camera path, RowsUnavailable when
     its rows cannot be sampled on this host."""
-    from r3d.import_settings import flight_clip
     from r3d.reference_set import reference_inputs
 
-    camera = flight_camera(scene)
-    if job.renderer.fit is None or camera is None:
+    camera_flight = flight_camera(scene) if camera_flight is None else camera_flight
+    if job.renderer.fit is None or camera_flight is None:
         raise SettingsError("held-out scoring requires a fitted renderer and a camera path")
+    camera, flight = camera_flight
     missing = set()
     poses = Poses() if poses is None else poses
-    rows = poses.digest(flight_clip(scene, camera), camera.components["camera"], job.renderer.fit.score, tools, missing)
+    rows = poses.digest(flight, camera.components["camera"], job.renderer.fit.score, tools, missing)
     if missing:
         raise RowsUnavailable(poses.reason(missing))
     traced = pose_recipe(reference_recipe(reference_inputs(job, scene), tools))

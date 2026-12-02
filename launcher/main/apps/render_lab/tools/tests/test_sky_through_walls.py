@@ -156,8 +156,7 @@ class PixelSky(unittest.TestCase):
             frame = np.zeros((side, side, 3), dtype=np.uint8)
             frame[0] = frame[side // 2, side // 2] = sky
             video_frame = frame.repeat(VIDEO_SCALE, axis=0).repeat(VIDEO_SCALE, axis=1)
-            with (patch("sky_through_walls.flight_camera", return_value=camera),
-                  patch("sky_through_walls.flight_clip", return_value=("camera", "camera")),
+            with (patch("sky_through_walls.flight_camera", return_value=(camera, ("camera", "camera"))),
                   patch("sky_through_walls.sample_camera_rows", return_value=(side, side, 1.0, 0.1, [FORWARD])),
                   patch("sky_through_walls.flythrough_poses", return_value=(side, side, 1.0, 0.1, [FORWARD] * 2)),
                   patch("sky_through_walls.subprocess.run", return_value=SimpleNamespace(returncode=0)),

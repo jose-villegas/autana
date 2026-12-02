@@ -20,14 +20,14 @@ MEMINFO = Path("/proc/meminfo")
 POWERSHELL = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
 
 
-def flight_scene(renderer):
-    """A scene holding `renderer` whose scene camera has no path (its fits train on probes over its region)
-    and whose second camera flies tour.anim.toml, the flight the board flies."""
+def flight_scene(renderer, animation):
+    """A fixed camera for the fit's probes and a second camera flown by a director."""
     from types import SimpleNamespace as NS
-    lens = NS(path=None)
-    visitor = NS(component=lens, components={"camera": lens})
-    flight = NS(path=NS(animation="tour.anim.toml", node="camera"), half_fov_short_tan=.5, near_z=1)
-    return NS(renderers=[renderer], camera=visitor, objects=[visitor, NS(components={"camera": flight})])
+    visitor = NS(name="visitor", parent=None, components={"camera": NS()})
+    lens = NS(half_fov_short_tan=.5, near_z=1)
+    director = NS(animation=animation, bind={"camera": "tour"})
+    tour = NS(name="tour", parent=None, components={"camera": lens, "director": director})
+    return NS(renderers=[renderer], camera=visitor, objects=[visitor, tour])
 
 
 class DocStagesTests(unittest.TestCase):
@@ -63,22 +63,24 @@ class DocStagesTests(unittest.TestCase):
     def test_a_scene_with_no_camera_on_a_path_is_named(self):
         from types import SimpleNamespace as NS
         from r3d.import_settings import SettingsError
-        scene = NS(path=Path("room.scene.toml"), objects=[NS(components={"camera": NS(path=None)})])
+        scene = NS(path=Path("room.scene.toml"), objects=[NS(name="visitor", parent=None, components={"camera": NS()})])
         with self.assertRaisesRegex(SettingsError, "room.scene.toml: no camera on a path"):
             stages.flight_poses(scene, (8, 6), 100)
 
     def test_board_samples_the_score_and_smoke_uses_probe_faces(self):
         from types import SimpleNamespace as NS
+        from tests.anim_probe import write_camera_clip
         from r3d import import_settings, fitted_variant, reference_render, reference_set, poses as poses_module
         fit = NS(score=NS(size=(8, 6), every_ms=2000))
         job = NS(renderer=NS(fit=fit, visibility=NS(source="camera_region", rounds=2),
                              variant=NS(name="full")), asset_name="room.hall", asset_path=Path("start.bundle"),
                  object=NS(name="hall"))
-        scene = flight_scene(job)
         args = NS(build_commit=None, capture=[], scene=Path("room.scene.toml"), object="hall")
         poses = (8, 6, .5, 1, [[0, 0, 0, 0, 0, -1]])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            animation = write_camera_clip(root)
+            scene = flight_scene(job, animation)
             (root / "tables").mkdir()
             capture = root / "capture.txt"
             capture.write_text("CAPTURE pose_every_ms=2000\nFRAME COST rendered 8x6\n")
@@ -92,7 +94,7 @@ class DocStagesTests(unittest.TestCase):
                     mock.patch.object(stages, "board_frames", side_effect=ValueError("stop before cost fitting")):
                 with self.assertRaisesRegex(ValueError, "stop before cost fitting"):
                     stages.board(args, root, root)
-            sample.assert_called_once_with("tour.anim.toml", "camera", fit.score.every_ms, 8, 6, .5, 1)
+            sample.assert_called_once_with(animation, "camera", fit.score.every_ms, 8, 6, .5, 1)
             def write_probes(_inputs, folder):
                 sets = reference_set.fit_sets()
                 for name, _ in sets.training + sets.held_out:
