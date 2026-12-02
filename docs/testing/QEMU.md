@@ -35,7 +35,7 @@ With no `--suite` the run is every suite, spread over instances (see
 |---|---|
 | Boot, one suite, one capture | about 1.5 minutes |
 | Every suite in one instance (`--jobs 1`) | about 30 minutes; twice that with `--icount` |
-| Every suite over CI's four runners | TIMING |
+| Every suite over CI's four runners | about 17 minutes: 5 to build the image, 9 to 12 per part |
 
 The screenshot is the firmware's real framebuffer, so it is a board-free way
 to look at a screen, and the second backend the
