@@ -756,6 +756,35 @@ test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent(void
     TEST_ASSERT_TRUE(bits32_get(far, INNER_BIT));
 }
 
+/* A share picks curves first, first + step, ... and leaves every other curve's bits as they were. */
+static void
+test_curve_pick_share_picks_only_its_turns_curves(void) {
+    enum { CURVES = 6, STEP = 4, FIRST = 1, EXTENT = 10, FAR = 1000 };
+
+    r3d_curve_t curves[CURVES];
+    for (int i = 0; i < CURVES; i++) {
+        curves[i] = (r3d_curve_t){.first = (uint16_t)i, .count = 1, .lo = {-EXTENT, 0, 0}, .hi = {EXTENT, 0, 0}};
+    }
+    const uint16_t errors[CURVES] = {0};
+    const r3d_lit_mesh_t mesh = {.curves = curves, .curve_count = CURVES, .curve_errors = errors};
+    r3d_lens_t camera = lens();
+    camera.m = mat4f_identity();
+    camera.focal_x = camera.focal_y = 1.0F;
+    camera.m.m[2][3] = FAR;
+    const render_lod_settings_t lod = {.tolerance_px = 1.0F};
+    uint32_t state[R3D_LOD_CURVE_WORDS(CURVES, CURVES)] = {0};
+    TEST_ASSERT_TRUE(r3d_lod_pick_curves_share(&mesh, &camera, &lod, state, NULL, FIRST, STEP));
+    for (int i = 0; i < CURVES; i++) {
+        TEST_ASSERT_EQUAL_INT((i - FIRST) % STEP == 0, bits32_get(state, i));
+    }
+    for (int first = 0; first < STEP; first++) {
+        (void)r3d_lod_pick_curves_share(&mesh, &camera, &lod, state, NULL, first, STEP);
+    }
+    for (int i = 0; i < CURVES; i++) {
+        TEST_ASSERT_TRUE(bits32_get(state, i));
+    }
+}
+
 /* One curve of three knots seen head-on from NEAREST ticks off its box, so
  * a size or error meets a limit with no rounding: NEAREST is a power of two,
  * and a curve of half-length R is R + NEAREST from the eye. enter is 3 px and
@@ -920,6 +949,7 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_knot_errors_keep_every_split_ancestor_on_random_radius_runs);
     RUN_TEST(test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent);
     RUN_TEST(test_curve_pick_counts_each_segment_as_two_triangles_in_the_histogram);
+    RUN_TEST(test_curve_pick_share_picks_only_its_turns_curves);
     RUN_TEST(test_curve_drop_limit_is_enter_when_clear_and_leave_when_set_and_inclusive);
     RUN_TEST(test_knot_skip_limit_is_enter_when_clear_and_leave_when_set_and_inclusive);
     RUN_TEST(test_knot_marked_keep_is_never_skipped_even_when_set);

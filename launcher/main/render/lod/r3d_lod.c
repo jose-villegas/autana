@@ -623,14 +623,40 @@ r3d_lod_steer_coverage(float tolerance_px, float floor_px, int permille) {
     return risen < (float)INT32_MAX ? (int)risen : INT32_MAX;
 }
 
+/* The largest knot error, in ticks, that a pixel limit `px` takes at `ticks_per_pixel`: an error at most this
+ * many ticks is within `px` once projected. */
+static inline int32_t
+error_limit(float px, float ticks_per_pixel) {
+    const float ticks = px * ticks_per_pixel;
+    return ticks < (float)R3D_CURVE_ERROR_KEEP ? (int32_t)floorf(ticks) : R3D_CURVE_ERROR_KEEP - 1;
+}
+
+/* Sets `curve`'s skipped-knot bits: a knot skips while its error projects within the enter limit, or the leave
+ * limit once skipped. */
+static bool
+pick_knots(const r3d_lit_mesh_t* mesh, const r3d_curve_t* curve, uint32_t* curve_state, const lod_limits_t* limits,
+           float pixels_per_tick) {
+    const float ticks_per_pixel = mathf_recip(pixels_per_tick);
+    const int32_t enter = error_limit(limits->enter, ticks_per_pixel);
+    const int32_t leave = error_limit(limits->leave, ticks_per_pixel);
+    const int end = curve->first + curve->count;
+    bool changed = false;
+    for (int k = curve->first + 1; k < end - 1; k++) {
+        const size_t bit = (size_t)mesh->curve_count + k;
+        changed |=
+            bits32_put(curve_state, bit, mesh->curve_errors[k] <= (bits32_get(curve_state, bit) ? leave : enter));
+    }
+    return changed;
+}
+
 bool
-r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
-                    uint32_t* curve_state, r3d_lod_histogram_t* histogram) {
+r3d_lod_pick_curves_share(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
+                          uint32_t* curve_state, r3d_lod_histogram_t* histogram, int first, int step) {
     const lod_view_t view = lod_view(lens);
     const lod_limits_t limits = lod_limits(lod, lens, 1.0F);
     const float focal_ticks = view.focal * view.units_per_tick;
     bool changed = false;
-    for (int i = 0; i < mesh->curve_count; i++) {
+    for (int i = first; i < mesh->curve_count; i += step) {
         const r3d_curve_t* curve = &mesh->curves[i];
         const box3f_t box = box3f_from_box3s(r3d_curve_box(curve), 1.0F);
         const vec3f_t extent = box3f_half_extent(box);
@@ -644,16 +670,8 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
         }
         const bool dropped = extent_px <= drop_at;
         changed |= bits32_put(curve_state, i, dropped);
-        if (dropped) {
-            continue;
-        }
-        const int end = curve->first + curve->count;
-        for (int k = curve->first + 1; k < end - 1; k++) {
-            const size_t bit = (size_t)mesh->curve_count + k;
-            const float skip_at = bits32_get(curve_state, bit) ? limits.leave : limits.enter;
-            const uint16_t error = mesh->curve_errors[k];
-            changed |= bits32_put(curve_state, bit,
-                                  error != R3D_CURVE_ERROR_KEEP && (float)error * pixels_per_tick <= skip_at);
+        if (!dropped) {
+            changed |= pick_knots(mesh, curve, curve_state, &limits, pixels_per_tick);
         }
     }
     return changed;
