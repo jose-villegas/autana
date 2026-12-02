@@ -822,6 +822,11 @@ def load_demo_assets(path) -> list[str]:
         raise SettingsError(f"{path}: {error}") from error
 
 
+# Landscape raster size and frame step for full camera flight coverage.
+FLIGHT_SIZE = (224, 184)
+FLIGHT_STEP_MS = 33
+
+
 def flight_camera(scene):
     """The lens of the scene's first camera with a path: the flythrough a path tool samples. The scene camera
     (the first) may have none, its fits trained on probes over its region."""

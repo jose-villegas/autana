@@ -97,7 +97,8 @@ from bake import code_units  # noqa: E402
 from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
 from r3d.import_settings import (  # noqa: E402
-    BLEND_SUFFIX, SettingsError, content_checksum, far_skin_region, flight_camera, seal_camera, source_digest,
+    BLEND_SUFFIX, FLIGHT_SIZE, FLIGHT_STEP_MS, SettingsError, content_checksum, far_skin_region, flight_camera,
+    seal_camera, source_digest,
 )
 
 LOCK = REPO / "launcher" / "bakes.lock"
@@ -132,6 +133,7 @@ GPU_QUERY_TIMEOUT_S = 10
 # the code that function and the closure's import-time statements reach (see stage_units).
 STAGES = {
     "poses": ("anim/track_host.py", "anim/keys_file.py"),
+    "fit_poses": ("r3d/fit/stage.py:write_seal_poses",),
     "mesh": ("r3d/mesh_import.py:write_baked",),
     "reference": ("r3d/reference_set.py:prepare_references", "r3d/reference_set.py:pack_references",
                   "r3d/reference_set.py:reference_inputs", "r3d/reference_set.py:canonical",
@@ -689,8 +691,25 @@ def mesh_recipe(job, scene, tools):
 
 
 def fit_recipe(fit):
-    """The fit settings excluding the camera-path scoring recipe."""
+    """The fit settings excluding the camera-path scoring cadence."""
     return {name: value for name, value in vars(fit).items() if name != "score"}
+
+
+def fit_flight(scene, tools):
+    """The clip, node, lens and sampler that supply fit sealing views."""
+    from anim.tracks_asset import TracksError, load_source
+
+    camera = flight_camera(scene)
+    if camera is None:
+        return None
+    path = camera.path
+    try:
+        source, animation = load_source(path.animation)
+        checksum = content_checksum(source).decode()
+    except (OSError, TracksError) as error:
+        raise SettingsError(str(error)) from error
+    return (checksum, animation, path.node, camera.half_fov_short_tan, camera.near_z,
+            FLIGHT_SIZE, FLIGHT_STEP_MS, tools["poses"], tools["fit_poses"])
 
 
 def reference_recipe(inputs, tools):
@@ -732,7 +751,8 @@ def stage_keys(job, scene, tools, starts=None):
         # Different limits and probe cameras can yield identical input bytes.
         variant = job.renderer.variant
         fit_settings.update(triangles=variant.triangles, split_reserve=variant.split_reserve,
-                            ceiling=getattr(variant, "ceiling", None), seal_camera=seal_camera(scene))
+                            ceiling=getattr(variant, "ceiling", None), seal_camera=seal_camera(scene),
+                            flight=fit_flight(scene, tools))
         fit = None if start_sha256 is None or reference_sha256 is None else digest(
             ["fit", reference_sha256, start_sha256, fit_settings, tools["fit"]])
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)

@@ -255,13 +255,13 @@ def sweep_main(argv):
             from r3d.bake_fidelity import build_host
 
             host = build_host(VIEWER, out / "host", scene_path)
-        from r3d.fit.stage import fit
+        from r3d.fit.stage import fit, write_seal_poses
 
         work = point_dir / "work"
         work.mkdir(exist_ok=True)
         mesh = fit(scene_path, scene, job, work, cost_weight=point["cost_weight"],
                    smoke=args.smoke, target=start_file(job, point_dir), inputs=reference_work,
-                   start=start_file(job, reference_work))
+                   start=start_file(job, reference_work), seal_poses=write_seal_poses(scene, work))
         mean, p95 = held_out_score(job, mesh, work, host, inputs=score_work, scene=scene_path)
         from r3d.cost_model import load, mesh_rows, predict
         from r3d.lit_mesh import finest_triangles, read_lit_mesh
@@ -303,11 +303,12 @@ def main(argv=None):
     if args.step == "prepare":
         prepare(scene_path, scene, job, work)
     else:
-        from r3d.fit.stage import fit
+        from r3d.fit.stage import fit, write_seal_poses
 
         fit_work = work / "fit"
         fit_work.mkdir(exist_ok=True)
-        fit(scene_path, scene, job, fit_work, inputs=work, start=start_file(job, work))
+        fit(scene_path, scene, job, fit_work, inputs=work, start=start_file(job, work),
+            seal_poses=write_seal_poses(scene, fit_work))
     return 0
 
 

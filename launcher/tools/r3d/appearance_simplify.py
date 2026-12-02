@@ -1188,6 +1188,7 @@ def main(argv=None):
                         help="held-out poses: the fit logs its dE76 over them, and with --closure gates hole growth")
     parser.add_argument("--held-out-reference", action="append", default=[], help="references for --held-out-poses")
     parser.add_argument("--closure", action="store_true", help="fail when the fit loses held-out surface (check_closure)")
+    parser.add_argument("--seal-poses", help="flythrough poses to check for cracks during snap-back")
     parser.add_argument("--cost-model", help="a cost_model.py weights file, such as board_cost_weights.txt")
     parser.add_argument("--cost-weight", type=float, default=0.0, help="dE76 per predicted millisecond")
     parser.add_argument("--object", help="the scene object whose source the fit and seal use (default: first mesh renderer)")
@@ -1287,13 +1288,9 @@ def main(argv=None):
                                         source_exclude=source_exclude, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
         held_out = [load_views([pair], args.scale) for pair in held_pairs]
-        probes = seal.start_probes(fit_start, copies, seal_camera(scene), source)
-        presplit, _ = seal.split_t_junctions(fitted)
-        sealed, moved, left, rounds, restores_kept, reverted = seal.snap_back(fit_start, presplit, copies, probes)
-        split, _ = seal.split_t_junctions(sealed)
-        before = len(fitted.tris)
-        splits = len(split.tris) - before
-        seal.log_lines(moved, left, rounds, restores_kept, reverted, splits, before)
+        flight = read_poses(args.seal_poses) if args.seal_poses else None
+        probes = seal.start_probes(fit_start, copies, seal_camera(scene), source, flight=flight)
+        split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
         with ExitStack() as staging:
             bundle_dir = out
             if held_out or copies is not None:
@@ -1317,7 +1314,7 @@ def main(argv=None):
                     log(check_hidden_copies(*hidden))
                 for path in bundle_dir.iterdir():
                     path.replace(out / path.name)
-        report = stretch_report(fit_start, fitted._replace(points=sealed.points))
+        report = stretch_report(fit_start, fitted._replace(points=split.points))
         report["split_triangles"] = splits
         for measure, threshold in (("stretch", STRETCH_RATIO), ("area_growth", AREA_GROWTH_RATIO), ("moved", MOVED_EDGES)):
             log(f"{measure} > {threshold:g}x: small parts {report['small'][measure]:.2f}%, rest {report['rest'][measure]:.2f}%")

@@ -222,12 +222,12 @@ before snap-back checks for holes.
 
 1. Split T-junctions in the fitted mesh. Edges split through existing points
    within `T_JUNCTION_DISTANCE` where the split avoids slivers.
-2. In each probe view, snap back only around connected sky regions that share
-   no pixels with the start's sky. Each round tries the rim points and
-   the points of start triangles seen through each hole. The rim widens each
-   round up to `SNAP_BACK_ROUNDS`.
-3. Split T-junctions again at the restored positions. Each split pass fails
-   if it adds more triangles than it starts with.
+2. Check regional probes and, when available, the camera flythrough at its
+   landscape raster size and frame step. For each sky region absent at the
+   start, try restoring the rim and the start triangles seen through it.
+   The rim widens each round up to `SNAP_BACK_ROUNDS`.
+3. Split the original fit triangles at the restored positions. Each split
+   pass fails if it adds more triangles than it starts with.
 
 Each hole's restore stays only if its probe view's see-through count holds or
 falls. A source hit counts when the fit misses or lies beyond `BEHIND` times

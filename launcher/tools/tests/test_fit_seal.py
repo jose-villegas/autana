@@ -153,6 +153,23 @@ class SplitTJunctions(unittest.TestCase):
         self.assertEqual(splits, 0)
         self.assertIs(after, before)
 
+    def test_a_restored_point_off_its_fitted_edge_leaves_no_split_in_the_final_mesh(self):
+        points = list(self.points)
+        points[4] = (2, FAR, 0)
+        start = mesh(points, self.tris)
+        fitted = mesh(self.points, self.tris)
+
+        def restore(start, presplit, copies, probes):
+            self.assertEqual(len(presplit.tris), len(fitted.tris) + 1)
+            return presplit._replace(points=start.points), 1, 0, 1, 1, 0
+
+        with mock.patch.object(seal, "snap_back", side_effect=restore):
+            sealed, splits = seal.seal_fit(start, fitted, None, None)
+
+        self.assertEqual(splits, 0)
+        np.testing.assert_array_equal(sealed.tris, start.tris)
+        np.testing.assert_array_equal(sealed.points, start.points)
+
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class SnapBackCopyRows(unittest.TestCase):
@@ -230,6 +247,21 @@ class SnapBack(unittest.TestCase):
         self.assertGreater(moved, 0)
         self.assertEqual(int(np.count_nonzero(np.any(sealed.points != self.fitted.points, axis=1))), moved)
         np.testing.assert_array_equal(sealed.points[self.top], self.start.points[self.top])
+
+    def test_flight_view_restores_a_crack_outside_the_region_probes(self):
+        eye_x = 2 * HOLE_HALF
+        flight_pose = (eye_x, 0, 0, -1, 0, 0)
+        flight = (probe_views.PROBE_FACE, probe_views.PROBE_FACE, probe_views.FACE_LENS, CAMERA[1], [flight_pose])
+        with mock.patch.object(probe_views, "region_poses", return_value=([], None)):
+            probes = seal.start_probes(self.start, None, CAMERA, self.source, flight=flight)
+        self.assertTrue(probes.holes(*seal.geometry(self.fitted, None), reach=seal.SNAP_BACK_REACH))
+
+        sealed, moved, left, _, kept, _ = seal.snap_back(self.start, self.fitted, None, probes)
+
+        self.assertGreater(moved, 0)
+        self.assertGreater(kept, 0)
+        self.assertEqual(left, 0)
+        self.assertEqual(probes.holes(*seal.geometry(sealed, None), reach=seal.SNAP_BACK_REACH), [])
 
     def test_restore_that_adds_see_through_is_reverted(self):
         eye_x = 2 * HOLE_HALF
