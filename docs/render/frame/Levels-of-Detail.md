@@ -182,11 +182,13 @@ finest, switch, dither and morph, at `lod.tolerance_px = 4`.
 | Colour | the coarse colour where it lands; face-colour meshes blend positions only |
 | Shared position | stays put across clusters under different parents, so no crack |
 
-Each path against the finest level, at a quarter of its speed and
-`lod.tolerance_px = 4`; the morph rows add morph targets to the locked meshes.
-A switch is a frame whose coarse clusters drawn change on the switched path.
-Its pop is the largest change of a 64-pixel square beyond the finest level's
-own within 20 frames of it, so a blend scores its fade's largest step. The 4×4
+Each path's first 10 s at a quarter of its speed and `lod.tolerance_px = 4`,
+against the finest level: the Sponza approach whole, Bistro's street from its
+start. The morph rows add morph targets to the locked meshes. A switch is a
+frame whose coarse clusters drawn change on the switched path. An event spans
+20 frames either side of its switches, merged where they overlap. Its pop is
+the largest change of a 64-pixel square beyond the finest level's own within
+that span, so a blend scores its fade's largest step. The 4×4
 columns average luma over the screen door's tile, where a dither reads as its
 blend. Each group's blending bit is set one ramp
 ([`R3D_LOD_BLEND_LEAD`](../../../launcher/main/render/lod/r3d_lod.h)) before
@@ -194,8 +196,8 @@ its weight rises, so a pick spread over frames never starts a blend partway.
 Stacked vertices are those whose target's own level was blending too, so the
 target sits off its neighbour.
 
-<!-- generated: lod-morph sha256=02c94c6681808fed8d11efdb246176fca557ab368426f00121355c1741b5c062 -->
-| Path | Arm | Switches | Blocks popping | Mean difference /255 | 4×4 | Mean switch pop /255 | 4×4 | Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |
+<!-- generated: lod-morph sha256=20a100cb03372a1d16907b7a63ac6b789a60813d138bd6c615728f9d615443cb -->
+| Path | Arm | Switch events | Blocks popping | Mean difference /255 | 4×4 | Mean switch pop /255 | 4×4 | Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Sponza | switches | 3 | 0.0003% | 0.054 | 0.051 | 1.26 | 1.21 | 3.52 | 3.43 | 0.0% | 0.0% | 0.00% | 0.00 |
 | Sponza | blend, dither | 3 | 0.0000% | 0.059 | 0.056 | 0.19 | 0.17 | 0.33 | 0.31 | 1.8% | 0.0% | 0.00% | 0.00 |
@@ -208,7 +210,9 @@ target sits off its neighbour.
 On the Sponza approach the blend fades the switch that shows: the worst pop
 falls from 3.52 to 0.33 dithered and 0.85 morphed, for a mean difference
 0.005 higher. On Bistro's street it does not: its worst switch pops
-as much in every arm, and the blend adds to the mean pop and difference.
+as much in every arm, and the blend adds to the mean pop and difference. At
+the default `lod.tolerance_px = 2` the approach's switches do not show, so the
+blend pays where the tolerance is coarser.
 
 ```sh
 python launcher/tools/r3d/lod/morph_table.py --script HOST_RENDER.sh \

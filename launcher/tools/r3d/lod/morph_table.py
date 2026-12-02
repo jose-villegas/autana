@@ -115,16 +115,6 @@ def switch_events(switches, count):
     return events
 
 
-def worst_pop(finest, arm, side):
-    """(change /255, frame, top, left) of the square and frame where `arm` pops most beyond the finest."""
-    best = (-1.0, 0, 0, 0)
-    for t, (_, squares) in enumerate(square_changes(finest, arm, side), start=1):
-        top, left = np.unravel_index(int(np.argmax(squares)), squares.shape)
-        if squares[top, left] > best[0]:
-            best = (float(squares[top, left]), t, int(top), int(left))
-    return best
-
-
 def frames(path):
     return read_video(path)[1]
 
@@ -178,7 +168,7 @@ def arms(variants, ramps):
 
 
 def table(renderer, renders, variants, ramps, work):
-    lines = ["| Path | Arm | Switches | Blocks popping | Mean difference /255 | 4×4 | Mean switch pop /255 | 4×4 "
+    lines = ["| Path | Arm | Switch events | Blocks popping | Mean difference /255 | 4×4 | Mean switch pop /255 | 4×4 "
              "| Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for label, args in renders:
