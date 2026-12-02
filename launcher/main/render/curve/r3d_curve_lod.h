@@ -4,7 +4,9 @@
 #include "collections/bits.h"
 #include "render/curve/r3d_curve.h"
 
-#define R3D_CURVE_ERROR_KEEP UINT16_MAX
+#define R3D_CURVE_ERROR_KEEP        UINT16_MAX
+/* A ribbon segment's share of lod.triangle_budget: the two triangles of its quad. */
+#define R3D_CURVE_SEGMENT_TRIANGLES 2
 
 void r3d_curve_knot_errors(r3d_curve_set_t set, uint16_t* errors);
 
