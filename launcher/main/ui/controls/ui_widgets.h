@@ -28,6 +28,9 @@ typedef struct {
 
 ui_mu_theme_t ui_theme_from_style(const mu_Style* style);
 
+/* Queue a nine-slice face to paint in command order. */
+void ui_draw_sprite_face(mu_Context* ctx, mu_Rect r, const sprite_t* sprite);
+
 /* ui_theme_t `t` as an ui_mu_theme_t literal: assigned straight into its
  * destination, so ui_theme() builds the face's theme in place each frame. */
 #define UI_THEME_FACE_COLOR(t, member) .member = ui_rgb((t)->member)

@@ -180,7 +180,9 @@ Use `ESP_PLATFORM` for hardware guards inside packages.
 3. **Register it from inside itself:** `SUITE_REGISTER(run_<name>_suite);`.
    - For a host-only suite, put `SUITE_HOST_ONLY(fn, "reason");` outside the body guard.
      For a device-only suite, use `SUITE_DEVICE_ONLY(fn, "reason")` outside its guard.
-     `scripts/gates/check_suite_guards.py` checks both builds.
+     `scripts/gates/check_suite_guards.py` checks both builds. Pass
+     `--launcher DIR` to scan `test/suites`, `main` and `packages` under a
+     different launcher root.
    - Nothing else lists it: no `suites.h` entry, no call in `host_main.c` or `selftest.c`.
    - Both runners discover `suite_*.c`, so it joins the full scope and runs alone with `autana suite run_<name>_suite`.
    - If a perf capture needs it, declare it in `launcher/test/scope_perf.cmake` (engine suite) or the app's `scope_perf.cmake`, with every other source the run links. See [scoped builds](../tools/Build-Variants.md#a-diagnostics-build-can-be-scoped).
