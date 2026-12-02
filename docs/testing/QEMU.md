@@ -17,7 +17,7 @@ one-time QEMU download is a few hundred MB and needs no admin rights.
 idf_init "$PWD/launcher" "$PWD/launcher/tools/build"
 idf_in "$PWD/launcher" python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa # once
 ./launcher/test/run_qemu_tests.sh --suite suite_job --screenshot shot.png
-./launcher/test/run_qemu_tests.sh                          # every suite, one instance per CPU
+./launcher/test/run_qemu_tests.sh                          # every suite, one instance per two CPUs
 ./launcher/test/run_qemu_tests.sh --perf-scope             # whole perf scope, build + run
 ```
 
@@ -35,7 +35,7 @@ With no `--suite` the run is every suite, spread over instances (see
 |---|---|
 | Boot, one suite, one capture | about 1.5 minutes |
 | Every suite in one instance (`--jobs 1`) | about 30 minutes; twice that with `--icount` |
-| Every suite over CI's four instances | TIMING |
+| Every suite over CI's two instances | TIMING |
 
 The screenshot is the firmware's real framebuffer, so it is a board-free way
 to look at a screen, and the second backend the
@@ -127,7 +127,8 @@ The guarded kernels and their gate are in
 
 With no `--suite`, `--touch`, `--do` or `--screenshot`, `qemu_run.py` runs
 every suite a board's full run takes, over `--jobs` instances of the one image
-(default: one per CPU).
+(default: one per two CPUs). An instance runs both emulated cores, each on a host
+thread; instances sharing CPUs fail two-core and timed tests, and race QEMU.
 
 ```mermaid
 flowchart LR

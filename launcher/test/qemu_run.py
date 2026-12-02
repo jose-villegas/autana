@@ -16,7 +16,7 @@ The image boots into the shell and waits for the console.
 
 With no --suite, --touch, --do or --screenshot the run is every suite a full
 run takes: the image lists its suites (RUNSUITE ?), and --jobs instances
-(default: one per CPU) each take the next one off a shared queue and run it
+(default: one per two CPUs) each take the next one off a shared queue and run it
 as RUNSUITE, waited out to its RUNSUITE_COMPLETE. Suites go longest first by
 the seconds the last full run took, kept in qemu_suites.times in the work
 directory. A suite longer than half of one instance's part of the run is
@@ -566,6 +566,10 @@ SUITE_SHARE_MAX = 64
 # A suite past this part of one instance's seconds is split into shares, so
 # no suite is left running alone at the end.
 LONG_SUITE_PART = 0.5
+# Each instance runs both of the chip's cores, one host thread each. Instances
+# sharing a CPU stretch two-core and timed tests until they fail (a busy core 1
+# loses its steered share) and race QEMU itself ("Bad ram pointer").
+EMULATED_CORES = 2
 # From QEMU's start to the console listener; a boot takes about 10 s.
 BOOT_S = 120
 LISTING_S = 30
@@ -778,8 +782,8 @@ def parse_args(argv):
     parser.add_argument("--icount-ratchet", action="store_true",
                         help="count instructions in every on-request run_*_icount_suite")
     parser.add_argument("--timeout", type=int, default=1800)
-    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
-                        help="instances a full run spreads its suites over (default: one per CPU)")
+    parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 1) // EMULATED_CORES),
+                        help="instances a full run spreads its suites over (default: one per two CPUs)")
     parser.add_argument("--suite", action="append", default=[],
                         help="run this registered suite by name (repeatable); "
                              "needs an image that boots into the shell")

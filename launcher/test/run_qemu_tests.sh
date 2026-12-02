@@ -16,9 +16,9 @@
 # --icount counts.
 #
 # The first form runs every suite, spread over --jobs instances of the image
-# (default: one per CPU). The others ask one instance's console for the
-# suites named (seconds each), for a touch to be put on the screen, and for
-# the screen itself.
+# (default: one per two CPUs, a host thread per emulated core). The others
+# ask one instance's console for the suites named (seconds each), for a touch
+# to be put on the screen, and for the screen itself.
 #
 # Needs qemu-xtensa, which ESP-IDF does not install by default:
 #   python %IDF_PATH%\tools\idf_tools.py install qemu-xtensa
