@@ -85,6 +85,8 @@ def write_flat_start(directory, count=4):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class SeamHoldTests(unittest.TestCase):
+    SNAP_HEIGHT = 0.75
+
     def test_optimise_defaults_to_the_shared_seam_margin(self):
         from inspect import signature
         from r3d import appearance_simplify as appearance
@@ -131,6 +133,47 @@ class SeamHoldTests(unittest.TestCase):
         np.testing.assert_array_equal(holds.points, [0])
         np.testing.assert_array_equal(holds.corners, [[3, 4, 5]])
         np.testing.assert_allclose(holds.barycentric, [[0.5, 0.25, 0.25]])
+
+    def seam_snap(self, blocker=None):
+        from r3d import appearance_simplify as appearance
+
+        mesh = self.mesh()
+        mesh.points[0, 2] = self.SNAP_HEIGHT
+        points, triangles = mesh.points, mesh.tris
+        if blocker is not None:
+            points = np.vstack([points, blocker])
+            triangles = np.vstack([triangles, np.arange(len(mesh.points), len(points))])
+        source = SimpleNamespace(p=points, tri_v=triangles)
+        with mock.patch.object(appearance, "hold_seams", wraps=appearance.hold_seams) as hold:
+            fitted, _, _ = appearance.optimise(mesh, [], (1, 1), steps=0, batch=1, lr_position=0, lr_colour=0,
+                                               laplacian=0, device="cpu", report=0, source=source)
+        return fitted[0], mesh.points[0], hold.call_args.args[1]
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    @needs_llvm
+    def test_seam_snap_refused_when_an_edge_sweeps_across_source(self):
+        blocker = [[1.3, 0.3, 0.53], [1.5, 0.3, 0.53], [1.4, 0.5, 0.53]]
+        fitted, start, holds = self.seam_snap(blocker)
+        np.testing.assert_allclose(fitted, start, err_msg="the obstructed seam point snapped")
+        self.assertNotIn(0, holds.pinned)
+        self.assertEqual(holds.refused, 1)
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    @needs_llvm
+    def test_seam_snap_accepted_when_the_edge_sweep_is_clear(self):
+        fitted, start, _ = self.seam_snap()
+        np.testing.assert_allclose(fitted, [*start[:2], 0])
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    @needs_llvm
+    def test_seam_snap_accepted_when_the_edge_sweep_grazes_an_endpoint(self):
+        gap = 0.015
+        for height in (self.SNAP_HEIGHT - gap, gap):
+            with self.subTest(height=height):
+                blocker = [[0.48, 0.48, height], [0.52, 0.48, height], [0.5, 0.54, height]]
+                fitted, start, holds = self.seam_snap(blocker)
+                np.testing.assert_allclose(fitted, [*start[:2], 0])
+                self.assertEqual(holds.refused, 0)
 
     def test_triangle_radius_filters_distant_candidates_without_changing_holds(self):
         from r3d import appearance_simplify as appearance
@@ -188,7 +231,8 @@ class SeamHoldTests(unittest.TestCase):
         np.testing.assert_array_equal(holds.points, [0, 1, 2])
         self.assertFalse(set(holds.points) & set(holds.corners.ravel()))
         np.testing.assert_array_equal(holds.pinned, [6, 7, 8])
-        self.assertEqual(holds.line(), "seam holds: 6 border points within tolerance, 3 held, 3 pinned")
+        self.assertEqual(holds.line(), "seam holds: 6 border points within tolerance, 3 held, 3 pinned, "
+                                      "0 refused by source")
 
     @unittest.skipIf(torch is None, "needs PyTorch")
     def test_a_point_exclusivity_refuses_a_hold_stays_at_its_start(self):
