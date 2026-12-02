@@ -205,8 +205,9 @@ of another part's triangle is moved onto that triangle. It then follows the
 triangle at fixed start barycentrics. Nearest contacts win, and a held point
 never anchors another hold.
 
-A point stays free if snapping it would sweep any of its start edges through
-the source surface.
+A point stays free if a source hit lies inside the sweep of any of its start
+edges. Each sweep ray is trimmed at both ends by `SEAM_SWEEP_CLEARANCE` × the
+snapping point's capped local start edge scale to allow endpoint contact.
 
 A hold ties points, not edges. A border edge between two held points stays
 straight while the triangles under it bend, so sky can open along it. A held

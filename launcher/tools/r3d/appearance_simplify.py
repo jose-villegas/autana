@@ -62,8 +62,9 @@ SURFACE_TANGENTIAL_WEIGHT = 0.05
 SEAM_MARGIN = 0.25
 # Rays per swept start edge, spaced along the edge from its stationary end to its snapping point.
 SEAM_SWEEP_SAMPLES = 16
-# Model units trimmed from both ends of a sweep ray so contact with either endpoint surface is allowed.
-SEAM_SWEEP_CLEARANCE = 0.01
+# Capped local start edge scales trimmed from each sweep ray end. A 4% trim removes most endpoint hits
+# on the locked starts while retaining a measured oblique crossing with less than 5% clearance.
+SEAM_SWEEP_CLEARANCE = 0.04
 # CIE76 distance from the clear colour past which a reference pixel is surface, so a fit showing nothing there
 # shows a hole: well past the eye's just-noticeable difference, so dark surface near a dark clear is not counted.
 HOLE_DE = 10.0
@@ -188,7 +189,7 @@ class SeamHolds(NamedTuple):
                 f"{len(self.pinned)} pinned, {self.refused} refused by source")
 
 
-def _crossing_seam_snaps(mesh, candidates, source):
+def _crossing_seam_snaps(mesh, candidates, source, point_scale):
     """Flag candidates whose snap sweeps an incident start edge through the source."""
     from r3d.mesh_source import camera_filter
     from r3d.ray_query import RayQuery
@@ -202,10 +203,16 @@ def _crossing_seam_snaps(mesh, candidates, source):
     candidate_at = np.full(len(mesh.points), -1)
     candidate_at[points] = np.arange(len(points))
     edges = point_edges(mesh.tris, mesh.vertex_point)
+    if point_scale is None:
+        import torch
+
+        start = torch.as_tensor(mesh.points, dtype=torch.float32)
+        point_scale = vertex_scale(start, torch.as_tensor(edges)).numpy()[:, 0]
     a, b = np.concatenate((edges, edges[:, ::-1])).T
     candidate = candidate_at[a]
-    active = (candidate >= 0) & (travel[candidate] > 2 * SEAM_SWEEP_CLEARANCE)
-    candidate, a, b = candidate[active], a[active], b[active]
+    clearance = SEAM_SWEEP_CLEARANCE * point_scale[a]
+    active = (candidate >= 0) & (travel[candidate] > 2 * clearance)
+    candidate, a, b, clearance = candidate[active], a[active], b[active], clearance[active]
     crosses = np.zeros(len(points), dtype=bool)
     if not len(candidate):
         return crosses
@@ -216,21 +223,22 @@ def _crossing_seam_snaps(mesh, candidates, source):
     directions = snaps[candidate] / lengths[:, None]
     for sample in range(1, SEAM_SWEEP_SAMPLES + 1):
         fraction = sample / SEAM_SWEEP_SAMPLES
-        reach = fraction * lengths - 2 * SEAM_SWEEP_CLEARANCE
+        reach = fraction * lengths - 2 * clearance
         cast = (reach > 0) & ~crosses[candidate]
-        origins = fixed[cast] + fraction * (moving[cast] - fixed[cast]) + SEAM_SWEEP_CLEARANCE * directions[cast]
+        origins = fixed[cast] + fraction * (moving[cast] - fixed[cast]) + clearance[cast, None] * directions[cast]
         blocked = query.blocked(origins, directions[cast], reach[cast])
         crosses[candidate[cast][blocked]] = True
     return crosses
 
 
-def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None) -> SeamHolds:
+def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale=None) -> SeamHolds:
     """Hold each border point that starts within `tolerance` (a per-point distance) of
     another part's triangle on that triangle's closest point. Nearest contacts win,
     and a point already held, or a corner of a held point's target, is never used
     again, so no hold depends on another; a point refused that way is pinned at its
     start instead. A snap that sweeps a start edge through the source leaves
-    the point free."""
+    the point free. Pass the fit's capped local start edge scales as `point_scale`
+    to reuse them for sweep clearance."""
     from scipy.spatial import cKDTree
 
     border = np.unique(_border_edges(mesh.vertex_point, mesh.tris))
@@ -256,7 +264,7 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None) -> SeamHolds:
             if distance[nearest] <= tolerance[point]:
                 ratio = distance[nearest] / tolerance[point] if tolerance[point] > 0 else 0.0
                 candidates.append((ratio, int(point), int(nearby[nearest]), barycentric[nearest]))
-    crosses = (_crossing_seam_snaps(mesh, candidates, source) if source is not None and candidates
+    crosses = (_crossing_seam_snaps(mesh, candidates, source, point_scale) if source is not None and candidates
                else np.zeros(len(candidates), dtype=bool))
     safe = [candidate for candidate, crossing in zip(candidates, crosses) if not crossing]
     held, targets, weights, pinned = [], [], [], []
@@ -982,7 +990,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     point_scale = vertex_scale(start, edges)
     holds = None
     if seam_margin > 0:
-        holds = seam_holds(mesh, seam_margin * point_scale.detach().cpu().numpy()[:, 0], source)
+        local_scale = point_scale.detach().cpu().numpy()[:, 0]
+        holds = seam_holds(mesh, seam_margin * local_scale, source, point_scale=local_scale)
         log(holds.line())
     step_scale = point_scale / point_scale.max()
     reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
