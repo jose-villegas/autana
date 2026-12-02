@@ -27,7 +27,7 @@ page's figure and generated block from.
 
 --authoring carves the renderer's mesh unlit (objects/carve.py) and writes
 detail.json, one row per shape whose detail was derived, and authoring.md:
-how the variant's ceiling splits between the carved shapes and the rest, then
+how the start ceiling splits between the carved shapes and the rest, then
 the shapes whose kept level still moves its surface more than
 lod.tolerance_px at the camera's near plane, with the reason
 (objects/detail.py).
@@ -339,13 +339,12 @@ def write_authoring(scene, job, out):
 
 
 def budget_split(renderer, report, rows):
-    """How the variant's ceiling is split, as the carve measured it: the rest's soft floor, stored copy
+    """How the start ceiling is split, as the carve measured it: the rest's soft floor, stored copy
     prototypes, the rest target and shortfall, and derived shapes stepped down or at their coarsest rung."""
     from r3d.objects.budget import ceiling_split, rest_target
 
-    ceiling = getattr(renderer.variant, 'ceiling', None)
     split = ceiling_split(renderer)
-    floor = split[2]
+    ceiling, _, floor = split
     copies = sum(entry.get('stored_triangles', entry['output_triangles'])
                  for entry in report.get('passes', []) if 'stand_in' in entry)
     rest = rest_target(split, copies)

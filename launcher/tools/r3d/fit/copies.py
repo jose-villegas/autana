@@ -43,9 +43,9 @@ def masked_copies(entries, rows):
     return [row for row in rows if masked(row["mesh"])]
 
 
-def hidden_materials(entries, rows):
-    """Source material names hidden by decoded bundle card shapes, without selecting or baking cards."""
-    return {row["match"]["material"] for row in masked_copies(entries, rows)}
+def hidden_cards(entries, rows):
+    """The bundle's card matches excluded from camera references."""
+    return tuple(row["match"] for row in masked_copies(entries, rows))
 
 
 def placed_copies(bundle, flat):
