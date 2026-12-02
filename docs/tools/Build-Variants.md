@@ -30,7 +30,7 @@ read for its lap lines, never against the perf scope's budgets.
 | release | `autana build rel`, `autana flash rel` | `build/` |
 | dev | `autana build dev`, `autana flash dev` | `build.dev/` |
 | diag | `autana build diag`, `autana flash diag`, `autana selftest` (with `--autorun`) | `build.diag/` |
-| QEMU | `launcher/test/run_qemu_tests.sh` | `build.qemu/`, `build.qemu.shell/`; `.perf` suffix for the perf scope |
+| QEMU | `launcher/test/run_qemu_tests.sh` | `build.qemu.shell/`; `.perf` suffix for the perf scope |
 
 Each image has its own directory, so one never reconfigures another.
 [Where builds live](Build-Environment.md#where-builds-live) gives the paths

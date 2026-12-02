@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static suite_reads_t* reads;
@@ -125,6 +126,10 @@ typedef struct {
     int selected_count;
     suite_filter_pattern_t patterns[SUITE_FILTER_MAX];
     uint8_t pattern_count;
+    /* share=K/N: the tests reached whose index counts K - 1 modulo N. */
+    int share_index;
+    int share_count;
+    int reached;
     bool report;
 } suite_selection_t;
 
@@ -147,6 +152,26 @@ parse_patterns(suite_selection_t* state, const char* list) {
         state->patterns[state->pattern_count++].length = (uint8_t)length;
         list += length + (comma != NULL ? 1 : 0);
     }
+    return true;
+}
+
+/* Reads the "K/N" after "share=" into a zero-based index and a count. Other
+ * text, or K outside 1..N, is refused as a bad pattern is. */
+static bool
+parse_share(suite_selection_t* state, const char* text) {
+    char* slash;
+    char* end;
+    const long index = strtol(text, &slash, 10);
+    const long count = *slash == '/' ? strtol(slash + 1, &end, 10) : 0;
+    if (slash == text || count == 0 || end == slash + 1 || *end != '\0' || index < 1 || index > count
+        || count > SUITE_SHARE_MAX) {
+        if (state->report) {
+            printf("SUITE_FILTER_REFUSED pattern=%s%s\n", SUITE_SHARE_PREFIX, text);
+        }
+        return false;
+    }
+    state->share_index = (int)index - 1;
+    state->share_count = (int)count;
     return true;
 }
 
@@ -202,6 +227,11 @@ suites_test_runs(const char* test_name) {
     if (selection == NULL) {
         return true;
     }
+    if (selection->share_count > 0) {
+        const bool runs = selection->reached++ % selection->share_count == selection->share_index;
+        selection->selected_count += runs ? 1 : 0;
+        return runs;
+    }
     if (selection->pattern_count == 0) {
         selection->selected_count++;
         return true;
@@ -253,7 +283,11 @@ suites_run_request(const char* request, suite_run_t* run) {
             return;
         }
         suite_selection_t state = {.list = list, .report = current == NULL};
-        if (list[0] != '\0' && !parse_patterns(&state, list)) {
+        const size_t share_prefix = sizeof SUITE_SHARE_PREFIX - 1;
+        const bool parsed = strncmp(list, SUITE_SHARE_PREFIX, share_prefix) == 0
+                                ? parse_share(&state, list + share_prefix)
+                                : list[0] == '\0' || parse_patterns(&state, list);
+        if (!parsed) {
             run->refused = true;
             return;
         }

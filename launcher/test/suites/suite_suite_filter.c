@@ -263,6 +263,43 @@ test_an_unknown_or_overlong_suite_is_not_found(void) {
     TEST_ASSERT_EQUAL_STRING_LEN(name, overlong.name, overlong.name_length);
 }
 
+/* Three shares of the four gate tests: the first takes the first and the
+ * fourth, and together they run each test once. */
+static void
+test_the_shares_of_a_suite_run_each_test_once_between_them(void) {
+    fixture();
+    const suite_run_t first = request("gate_fixture_suite share=1/3");
+    TEST_ASSERT_FALSE(first.refused);
+    TEST_ASSERT_EQUAL_INT(2, first.selected);
+    TEST_ASSERT_EQUAL_INT(1, ran[0]);
+    TEST_ASSERT_EQUAL_INT(1, ran[3]);
+    const int selected = first.selected + request("gate_fixture_suite share=2/3").selected
+                         + request("gate_fixture_suite share=3/3").selected;
+    TEST_ASSERT_EQUAL_INT(GATE_TESTS, selected);
+    for (int i = 0; i < GATE_TESTS; i++) {
+        TEST_ASSERT_EQUAL_INT(1, ran[i]);
+    }
+}
+
+static void
+test_a_share_outside_its_count_or_malformed_is_refused(void) {
+    static const char* const refused[] = {
+        "share=0/2", "share=3/2", "share=1/0", "share=1/", "share=/2", "share=1/2x", "share=1/65", "share=1",
+    };
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        fixture();
+        char text[sizeof "gate_fixture_suite " + sizeof "share=1/65"];
+        strbuf_t line = strbuf_make(text, sizeof text);
+        TEST_ASSERT_TRUE(strbuf_appendf(&line, "gate_fixture_suite %s", refused[i]));
+        const suite_run_t run = request(text);
+        TEST_ASSERT_TRUE_MESSAGE(run.refused, refused[i]);
+        TEST_ASSERT_EQUAL_INT(0, run.selected);
+        for (int t = 0; t < GATE_TESTS; t++) {
+            TEST_ASSERT_EQUAL_INT(0, ran[t]);
+        }
+    }
+}
+
 void
 run_suite_filter_requests_suite(void) {
     RUN_TEST(test_a_plain_request_runs_every_test);
@@ -275,6 +312,8 @@ run_suite_filter_requests_suite(void) {
     RUN_TEST(test_the_pattern_count_at_the_limit_is_accepted_and_one_more_is_refused);
     RUN_TEST(test_an_empty_pattern_is_refused);
     RUN_TEST(test_an_unknown_or_overlong_suite_is_not_found);
+    RUN_TEST(test_the_shares_of_a_suite_run_each_test_once_between_them);
+    RUN_TEST(test_a_share_outside_its_count_or_malformed_is_refused);
     RUN_TEST(test_the_timed_runner_skips_a_test_the_filter_does_not_select);
 }
 #endif

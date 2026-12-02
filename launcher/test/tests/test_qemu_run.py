@@ -1,5 +1,6 @@
-"""Tests for launcher/test/qemu_run.py's verdict on a finished console log:
-the part of a QEMU run that decides its exit status, with no QEMU needed.
+"""Tests for launcher/test/qemu_run.py: its verdict on a finished console log,
+how a full run spreads its suites over instances, and how a run that stops
+early says why, against a stand-in for QEMU rather than QEMU itself.
 
     python -m unittest discover -s launcher/test/tests
 """
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -97,15 +99,16 @@ class IcountDiscoveryTest(unittest.TestCase):
 
 
 class VerdictTest(unittest.TestCase):
-    def verdict(self, log, finished=True, actions=()):
+    def verdict(self, log, finished=True):
         fd, path = tempfile.mkstemp(suffix=".log")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(log)
         self.addCleanup(os.remove, path)
-        return qemu_run.verdict(path, finished, list(actions))
+        with unittest.mock.patch("builtins.print"):
+            return qemu_run.verdict(path, finished)
 
-    def test_a_clean_autorun_passes(self):
-        self.assertEqual(0, self.verdict(PASSING + IGNORED + COMPLETE))
+    def test_a_clean_run_passes(self):
+        self.assertEqual(0, self.verdict(PASSING + IGNORED))
 
     def test_a_failing_test_fails_the_run_even_when_it_completes(self):
         self.assertEqual(1, self.verdict(PASSING + FAILING +
@@ -122,37 +125,50 @@ class VerdictTest(unittest.TestCase):
                      "SELFTEST_COMPLETE failures=2 elapsed_ms=42\n")
         self.addCleanup(os.remove, path)
         with unittest.mock.patch("builtins.print") as shown:
-            self.assertEqual((True, 2), qemu_run.summarise(path))
+            self.assertEqual(2, qemu_run.summarise([path]))
         lines = [call.args[0] for call in shown.call_args_list]
         self.assertIn("  FAIL test_profile/scene-a/portrait: over budget", lines)
         self.assertIn("  FAIL test_profile/scene-a/landscape: ", lines)
 
     def test_a_name_reported_twice_fails_the_run(self):
-        self.assertEqual(1, self.verdict(PASSING + PASSING + COMPLETE))
+        self.assertEqual(1, self.verdict(PASSING + PASSING))
 
-    def test_suite_overflow_fails_a_driven_run(self):
-        self.assertEqual(1, self.verdict(PASSING + "I suites: SUITE OVERFLOW: run_extra_suite\n",
-                                        actions=[("suite", "x")]))
+    def test_suite_overflow_fails_the_run(self):
+        self.assertEqual(1, self.verdict(PASSING + "I suites: SUITE OVERFLOW: run_extra_suite\n"))
 
-    def test_an_autorun_that_never_completes_fails(self):
+    def test_a_run_that_never_finishes_fails(self):
         self.assertEqual(1, self.verdict(PASSING, finished=False))
 
-    def test_a_failing_suite_fails_a_driven_run(self):
-        self.assertEqual(1, self.verdict(FAILING, actions=[("suite", "x")]))
-
-    def test_a_driven_run_needs_no_sentinel(self):
-        self.assertEqual(0, self.verdict(PASSING, actions=[("suite", "x")]))
+    def test_a_failing_suite_fails_the_run(self):
+        self.assertEqual(1, self.verdict(FAILING))
 
     def test_a_crash_fails_a_run_whose_tests_all_passed(self):
-        self.assertEqual(1, self.verdict(BOOT + PASSING + ABORT + COMPLETE))
+        self.assertEqual(1, self.verdict(BOOT + PASSING + ABORT))
 
-    def test_a_reboot_fails_a_driven_run(self):
-        self.assertEqual(0, self.verdict(BOOT + PASSING, actions=["tap 1 1"]))
-        self.assertEqual(1, self.verdict(BOOT + PASSING + BOOT, actions=["tap 1 1"]))
+    def test_a_reboot_fails_the_run(self):
+        self.assertEqual(0, self.verdict(BOOT + PASSING))
+        self.assertEqual(1, self.verdict(BOOT + PASSING + BOOT))
+
+    def test_each_log_is_one_boot_and_a_name_in_two_logs_is_reported_twice(self):
+        paths = []
+        for text in (BOOT + PASSING, BOOT + IGNORED):
+            fd, path = tempfile.mkstemp(suffix=".log")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            self.addCleanup(os.remove, path)
+            paths.append(path)
+        with unittest.mock.patch("builtins.print"):
+            self.assertEqual(0, qemu_run.summarise(paths))
+            with open(paths[1], "a", encoding="utf-8") as fh:
+                fh.write(PASSING)
+            self.assertEqual(2, qemu_run.summarise(paths))
 
 
 # A stand-in QEMU: serves the console on the given port, writes to its own
 # stdout and stderr, prints one passing test, then ends as `mode` says.
+# "shell" and "die_on_b" boot into a shell that answers BUILDID, lists four
+# suites and runs them as RUNSUITE does, each test a PASS line; "die_on_b"
+# exits when asked for run_b_suite.
 FAKE_QEMU = """
 import socket, sys, time
 port, mode = int(sys.argv[1]), sys.argv[2]
@@ -162,10 +178,33 @@ if mode == "early":
 conn, _ = socket.create_server(("127.0.0.1", port)).accept()
 print("qemu stdout line", flush=True)
 print("qemu-system-xtensa: cache.c:42: assertion failed", file=sys.stderr, flush=True)
+TESTS = {"run_a_suite": 1, "run_b_suite": 4}
+if mode in ("shell", "die_on_b"):
+    conn.sendall(b"I (1) console: listening for 'screenshot', 'apps'\\n")
+    for raw in conn.makefile("rb"):
+        line = raw.decode().strip()
+        if line == "BUILDID":
+            conn.sendall(b"BUILD_ID=fake\\n")
+        elif line == "RUNSUITE ?":
+            conn.sendall(b"RUNSUITE_SUITE name=run_a_suite on_request=0\\n"
+                         b"RUNSUITE_SUITE name=run_b_suite on_request=0\\n"
+                         b"RUNSUITE_SUITE name=run_host_suite on_request=0 skip_reason=host only\\n"
+                         b"RUNSUITE_SUITE name=run_manual_suite on_request=1\\n"
+                         b"RUNSUITE_END count=4\\n")
+        elif line.startswith("RUNSUITE "):
+            words = line.split()
+            suite = words[1]
+            if mode == "die_on_b" and suite == "run_b_suite":
+                sys.exit(3)
+            k, n = map(int, words[2][len("share="):].split("/")) if len(words) > 2 else (1, 1)
+            chosen = [i for i in range(TESTS[suite]) if i % n == k - 1]
+            for i in chosen:
+                conn.sendall(("/src/x.c:%d:test_%s_%d:PASS\\n" % (i, suite, i)).encode())
+            conn.sendall(("RUNSUITE_COMPLETE name=%s found=1 selected=%d unmatched=0 skipped=0\\n"
+                          % (suite, len(chosen))).encode())
+    sys.exit(0)
 conn.sendall(b"/src/suite_gfx.c:40:test_fill:PASS\\n")
-if mode == "sentinel":
-    conn.sendall(b"SELFTEST_COMPLETE failures=0 elapsed_ms=1\\n")
-elif mode == "exit":
+if mode == "exit":
     sys.exit(3)
 elif mode == "unread":
     time.sleep(0.5)
@@ -190,8 +229,9 @@ class QemuStopTest(unittest.TestCase):
 
     def run_fake(self, mode, timeout=30):
         port = qemu_run.free_port()
-        return qemu_run.run_qemu([sys.executable, str(self.script), str(port), mode], port,
-                                 str(self.log), str(self.output), timeout, [])
+        with unittest.mock.patch("builtins.print"):
+            return qemu_run.run_qemu([sys.executable, str(self.script), str(port), mode], port,
+                                     str(self.log), str(self.output), timeout, ["wait 1"])
 
     def start_fake(self, mode):
         """The fake QEMU in `mode` and our console on it, both closed after the test."""
@@ -204,7 +244,7 @@ class QemuStopTest(unittest.TestCase):
         return proc, console
 
     def test_a_finished_run_reports_no_stop(self):
-        self.assertEqual((True, None), self.run_fake("sentinel"))
+        self.assertEqual((True, None), self.run_fake("shell"))
 
     def test_qemu_exiting_names_its_exit_code_and_keeps_its_output(self):
         finished, stopped = self.run_fake("exit")
@@ -219,7 +259,7 @@ class QemuStopTest(unittest.TestCase):
                          self.run_fake("early"))
         self.assertIn("could not open disk image", self.output.read_text(encoding="utf-8"))
         with unittest.mock.patch("builtins.print"):
-            self.assertEqual(1, qemu_run.verdict(str(self.log), False, [], "x", str(self.output)))
+            self.assertEqual(1, qemu_run.verdict(str(self.log), False, "x", str(self.output)))
 
     def test_what_qemu_sent_before_it_exited_is_still_read(self):
         # The console is read only after the fake has exited, so its last line waits in the socket.
@@ -247,7 +287,7 @@ class QemuStopTest(unittest.TestCase):
     def test_the_verdict_prints_the_stop_the_console_and_qemu_output_and_fails(self):
         self.run_fake("exit")
         with unittest.mock.patch("builtins.print") as printed:
-            self.assertEqual(1, qemu_run.verdict(str(self.log), False, [], "QEMU exited; QEMU exit code 3",
+            self.assertEqual(1, qemu_run.verdict(str(self.log), False, "QEMU exited; QEMU exit code 3",
                                                  str(self.output)))
         text = "\n".join(" ".join(map(str, call.args)) for call in printed.call_args_list)
         self.assertIn("run stopped: QEMU exited; QEMU exit code 3", text)
@@ -259,23 +299,168 @@ class QemuStopTest(unittest.TestCase):
         count = qemu_run.QEMU_OUTPUT_TAIL_LINES
         self.output.write_text("".join("line %d\n\n" % n for n in range(count + 1)), encoding="utf-8")
         with unittest.mock.patch("builtins.print") as printed:
-            qemu_run.verdict(str(self.log), False, [], "QEMU exited; QEMU exit code 0", str(self.output))
+            qemu_run.verdict(str(self.log), False, "QEMU exited; QEMU exit code 0", str(self.output))
         shown = [call.args[0].strip() for call in printed.call_args_list if call.args[0].startswith("    ")]
         self.assertEqual(["line %d" % n for n in range(1, count + 1)], shown)
 
     def test_a_missing_qemu_output_still_names_the_stop(self):
         self.log.write_text(PASSING, encoding="utf-8")
         with unittest.mock.patch("builtins.print") as printed:
-            self.assertEqual(1, qemu_run.verdict(str(self.log), False, [], "QEMU exited; QEMU exit code 0",
+            self.assertEqual(1, qemu_run.verdict(str(self.log), False, "QEMU exited; QEMU exit code 0",
                                                  str(self.folder / "absent.log")))
         self.assertIn("run stopped: QEMU exited; QEMU exit code 0",
                       [call.args[0] for call in printed.call_args_list])
 
     def test_a_run_that_did_not_stop_early_says_nothing_about_qemu(self):
-        self.log.write_text(PASSING + COMPLETE, encoding="utf-8")
+        self.log.write_text(PASSING, encoding="utf-8")
         with unittest.mock.patch("builtins.print") as printed:
-            self.assertEqual(0, qemu_run.verdict(str(self.log), True, [], None, str(self.output)))
+            self.assertEqual(0, qemu_run.verdict(str(self.log), True, None, str(self.output)))
         self.assertFalse([call for call in printed.call_args_list if "QEMU" in str(call.args)])
+
+
+class PlanTest(unittest.TestCase):
+    def test_untimed_suites_go_first_then_longest_first(self):
+        shares = qemu_run.plan(["run_a", "run_b", "run_new"], {"run_a": 2, "run_b": 3}, 1)
+        self.assertEqual(["run_new", "run_b", "run_a"], [share.suite for share in shares])
+        self.assertEqual([None, None, None], [share.share for share in shares])
+
+    def test_a_suite_past_half_an_instances_part_goes_as_shares_of_its_seconds(self):
+        # 120 s over 4 instances is 30 s each, so a suite past 15 s is split, at most once per instance.
+        shares = qemu_run.plan(["run_long", "run_mid", "run_short"], {"run_long": 100, "run_mid": 16, "run_short": 4},
+                               4)
+        self.assertEqual([("run_long", "share=%d/4" % k, 25) for k in range(1, 5)] +
+                         [("run_mid", "share=1/2", 8), ("run_mid", "share=2/2", 8), ("run_short", None, 4)],
+                         [tuple(share) for share in shares])
+
+    def test_one_instance_never_splits(self):
+        self.assertEqual([("run_long", None, 100)],
+                         [tuple(share) for share in qemu_run.plan(["run_long"], {"run_long": 100}, 1)])
+
+    def test_times_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, qemu_run.TIMES_FILE)
+            self.assertEqual({}, qemu_run.read_times(path))
+            qemu_run.write_times(path, {"run_b": 3.04, "run_a": 12})
+            self.assertEqual({"run_a": 12.0, "run_b": 3.0}, qemu_run.read_times(path))
+
+
+class ShardTest(unittest.TestCase):
+    def test_each_request_goes_to_the_part_with_the_fewest_seconds(self):
+        shares = qemu_run.plan(["run_a", "run_b", "run_c", "run_d"], {"run_a": 5, "run_b": 4, "run_c": 3, "run_d": 2},
+                               1)
+        parts = qemu_run.split(shares, 2)
+        self.assertEqual([["run_a", "run_d"], ["run_b", "run_c"]], [[s.suite for s in part] for part in parts])
+
+    def test_an_untimed_request_weighs_as_the_longest(self):
+        shares = qemu_run.plan(["run_new", "run_a", "run_b"], {"run_a": 5, "run_b": 1}, 1)
+        parts = qemu_run.split(shares, 2)
+        self.assertEqual([["run_new", "run_b"], ["run_a"]], [[s.suite for s in part] for part in parts])
+
+    def test_parts_that_ran_every_request_once_have_no_problem(self):
+        planned = ["run_a share=1/2", "run_a share=2/2", "run_b"]
+        records = [{"part": 2, "parts": 2, "plan": planned, "ran": [["run_a share=2/2", 4.0, ""]]},
+                   {"part": 1, "parts": 2, "plan": planned,
+                    "ran": [["run_a share=1/2", 3.0, ""], ["run_b", 1.0, ""]]}]
+        self.assertEqual([], qemu_run.shard_problems(records))
+        self.assertEqual({"run_a": 7.0, "run_b": 1.0, "run_old": 2.0},
+                         qemu_run.merged_times({"run_a": 9.0, "run_old": 2.0}, records))
+
+    def test_a_request_run_twice_or_never_or_another_plan_is_named(self):
+        records = [{"part": 1, "parts": 2, "plan": ["run_a", "run_b"], "ran": [["run_a", 1.0, ""]]},
+                   {"part": 2, "parts": 2, "plan": ["run_a"], "ran": [["run_a", None, "never completed"]]}]
+        self.assertEqual(["part 2 planned another run than part 1", "run_a ran 2 times", "run_b never ran",
+                          "run_a: never completed"],
+                         qemu_run.shard_problems(records))
+
+    def test_a_part_missing_or_there_twice_is_named(self):
+        record = {"part": 1, "parts": 3, "plan": [], "ran": []}
+        self.assertEqual(["records for parts 1/3 1/3, of a run in 3"],
+                         qemu_run.shard_problems([record, dict(record)]))
+
+    def test_a_suite_with_a_share_cut_short_or_never_run_keeps_last_seconds(self):
+        planned = ["run_a share=1/2", "run_a share=2/2", "run_b share=1/2", "run_b share=2/2"]
+        records = [{"plan": planned, "ran": [["run_a share=1/2", 3.0, ""], ["run_a share=2/2", None, "hung"],
+                                             ["run_b share=1/2", 2.0, ""]]}]
+        self.assertEqual({"run_a": 9.0, "run_b": 8.0}, qemu_run.merged_times({"run_a": 9.0, "run_b": 8.0}, records))
+
+
+class EveryShareTest(unittest.TestCase):
+    """A full run over stand-ins for QEMU that answer the shell's console."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.script = self.folder / "fake_qemu.py"
+        self.script.write_text(FAKE_QEMU, encoding="utf-8")
+        for image in ("flash.bin", "efuse.bin"):
+            (self.folder / image).write_bytes(b"image")
+
+    def run_all(self, mode, jobs, times=None, shard=(1, 1), workdir=None):
+        workdir = workdir or self.folder
+        workdir.mkdir(exist_ok=True)
+        if times:
+            qemu_run.write_times(str(workdir / qemu_run.TIMES_FILE), times)
+        args = types.SimpleNamespace(jobs=jobs, timeout=60, shard=shard)
+        with unittest.mock.patch("builtins.print") as printed:
+            code = qemu_run.run_every_suite(
+                args, lambda flash, efuse, port: [sys.executable, str(self.script), str(port), mode],
+                str(self.folder / "flash.bin"), str(self.folder / "efuse.bin"), str(workdir))
+        return code, self.printed(printed)
+
+    @staticmethod
+    def printed(mock):
+        return "\n".join(" ".join(map(str, call.args)) for call in mock.call_args_list)
+
+    def logs(self):
+        return "".join(qemu_run.read_log(str(path)) for path in sorted(self.folder.glob("qemu-*/qemu_serial.log")))
+
+    def test_every_listed_suite_runs_once_and_its_seconds_are_kept(self):
+        code, printed = self.run_all("shell", jobs=2)
+        self.assertEqual(0, code, printed)
+        self.assertIn("run_host_suite skipped: host only", printed)
+        self.assertNotIn("run_manual_suite found", self.logs())
+        self.assertIn("5 passed, 0 failed", printed)
+        self.assertEqual({"run_a_suite", "run_b_suite"},
+                         set(qemu_run.read_times(str(self.folder / qemu_run.TIMES_FILE))))
+
+    def test_a_long_suite_goes_as_shares_that_run_each_test_once(self):
+        code, printed = self.run_all("shell", jobs=2, times={"run_a_suite": 1, "run_b_suite": 9})
+        self.assertEqual(0, code, printed)
+        logs = self.logs()
+        self.assertEqual(2, logs.count("RUNSUITE_COMPLETE name=run_b_suite found=1 selected=2"))
+        self.assertEqual(1, logs.count("test_run_b_suite_3:PASS"))
+        self.assertIn("5 passed, 0 failed", printed)
+
+    def test_an_instance_that_dies_fails_its_suite_and_a_fresh_one_runs_the_rest(self):
+        code, printed = self.run_all("die_on_b", jobs=1, times={"run_a_suite": 1, "run_b_suite": 9})
+        self.assertEqual(1, code)
+        self.assertRegex(printed, "run_b_suite: never completed: .*QEMU exit code 3; console: ")
+        self.assertIn("test_run_a_suite_0:PASS", self.logs())
+        self.assertEqual(2, len(list(self.folder.glob("qemu-*"))))
+        times = qemu_run.read_times(str(self.folder / qemu_run.TIMES_FILE))
+        self.assertEqual(9, times["run_b_suite"], "a suite cut short keeps last run's seconds")
+        self.assertLess(times["run_a_suite"], 1, "a suite that completed is timed again")
+
+    def test_two_parts_run_each_test_once_and_merge_into_one_verdict(self):
+        times = {"run_a_suite": 1, "run_b_suite": 9}
+        qemu_run.write_times(str(self.folder / qemu_run.TIMES_FILE), times)
+        for part in (1, 2):
+            code, printed = self.run_all("shell", jobs=1, times=times, shard=(part, 2),
+                                         workdir=self.folder / ("part-%d" % part))
+            self.assertEqual(0, code, printed)
+        with unittest.mock.patch("builtins.print") as printed:
+            self.assertEqual(0, qemu_run.merge_shards(str(self.folder)), self.printed(printed))
+        self.assertIn("5 passed, 0 failed", self.printed(printed))
+        merged = qemu_run.read_times(str(self.folder / qemu_run.TIMES_FILE))
+        self.assertLess(merged["run_b_suite"], 9, "both shares of run_b completed, so it is timed again")
+
+    def test_a_missing_part_fails_the_merge(self):
+        code, printed = self.run_all("shell", jobs=1, shard=(1, 2), workdir=self.folder / "part-1")
+        self.assertEqual(0, code, printed)
+        with unittest.mock.patch("builtins.print") as printed:
+            self.assertEqual(1, qemu_run.merge_shards(str(self.folder)))
+        self.assertIn("records for parts 1/2, of a run in 2", self.printed(printed))
 
 
 class ExitStatusTextTest(unittest.TestCase):
