@@ -546,6 +546,11 @@ Whether or not an import seals, the Bakes workflow's see-through test traces eac
 scene's camera path through the source and the drawn bundles, and fails a scene
 whose bake lets the view past more of the source than its pegged ceiling.
 
+A depth gap can show the wall behind a column. The pink mask marks pixels
+where the drawn surface lies beyond the see-through depth threshold.
+
+![A column and the pixels that expose farther geometry](../../images/render/foreground-depth-gap.png)
+
 ### Geometry variants
 
 | Option | Keys | What it does | Default | Cost (bake / frame) | Option link |

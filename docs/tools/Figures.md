@@ -18,7 +18,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [overview](#overview) | 50 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 142 | 34 | 0 |
+| [render](#render) | 143 | 34 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -273,6 +273,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/dynamic-resolution-sizes.png"><img src="../images/render/dynamic-resolution-sizes.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
 | <a href="../images/render/dynamic-resolution-stages-dark.png"><img src="../images/render/dynamic-resolution-stages-dark.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
 | <a href="../images/render/dynamic-resolution-stages.png"><img src="../images/render/dynamic-resolution-stages.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
+| <a href="../images/render/foreground-depth-gap.png"><img src="../images/render/foreground-depth-gap.png" width="160" alt=""></a> | A column and the pixels that expose farther geometry | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | not declared yet |
 | <a href="../images/render/framegen-bistro-holes.png"><img src="../images/render/framegen-bistro-holes.png" width="160" alt=""></a> | Bistro: true frame, generated frame and its holes | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/framegen-bistro-path-dark.png"><img src="../images/render/framegen-bistro-path-dark.png" width="160" alt=""></a> | — | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/framegen-bistro-path.png"><img src="../images/render/framegen-bistro-path.png" width="160" alt=""></a> | — | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
