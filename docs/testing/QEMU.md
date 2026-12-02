@@ -35,7 +35,7 @@ With no `--suite` the run is every suite, spread over instances (see
 |---|---|
 | Boot, one suite, one capture | about 1.5 minutes |
 | Every suite in one instance (`--jobs 1`) | about 30 minutes; twice that with `--icount` |
-| Every suite over CI's two instances | TIMING |
+| Every suite over CI's four runners | TIMING |
 
 The screenshot is the firmware's real framebuffer, so it is a board-free way
 to look at a screen, and the second backend the
@@ -149,6 +149,14 @@ flowchart LR
 
 Each instance has its own `qemu-<n>/` folder for its flash, eFuse and console
 log, numbered in boot order.
+
+`--shard K/N` runs the Kth of N parts of that run, for N machines. Each part
+plans the whole run for N times `--jobs` instances from the same times file and
+takes its requests: each goes to the part with the fewest seconds so far. It
+writes what it planned and ran to `qemu_shard.K.json`; `--merge-shards` reads
+the parts' records and logs under `--workdir`, fails a part missing or a request
+run twice or never, gives the one verdict and keeps the seconds. CI runs four
+parts, one instance per runner (`.github/workflows/qemu-tests.yml`).
 
 ## Parallel runs
 

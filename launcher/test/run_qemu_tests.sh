@@ -2,7 +2,7 @@
 #
 # Build the self-test image for Espressif's QEMU and run it with no board.
 #
-#   ./launcher/test/run_qemu_tests.sh [--perf-scope] [--jobs N] [--icount] [--timeout S] [--no-build]
+#   ./launcher/test/run_qemu_tests.sh [--perf-scope] [--jobs N] [--shard K/N] [--icount] [--timeout S] [--no-build]
 #   ./launcher/test/run_qemu_tests.sh --icount-ratchet [--no-build]
 #   ./launcher/test/run_qemu_tests.sh --suite <name> [--suite ...] [--test <pattern>[,...]] \
 #                                 [--touch <down|up>,<x>,<y> ...] [--screenshot <png>]
@@ -18,7 +18,8 @@
 # The first form runs every suite, spread over --jobs instances of the image
 # (default: one per two CPUs, a host thread per emulated core). The others
 # ask one instance's console for the suites named (seconds each), for a touch
-# to be put on the screen, and for the screen itself.
+# to be put on the screen, and for the screen itself. --shard K/N runs the
+# Kth of N parts of the first form, for N machines (qemu_run.py).
 #
 # Needs qemu-xtensa, which ESP-IDF does not install by default:
 #   python %IDF_PATH%\tools\idf_tools.py install qemu-xtensa
@@ -47,14 +48,14 @@ while [ "$left" -gt 0 ]; do
         # One image serves however many instances a driver then starts
         # against it by hand, each with its own qemu_run.py --workdir.
         --build-only) RUN=0 ;;
-        --timeout | --jobs | --log | --workdir | --test | --suite | --touch | --do | --screenshot)
+        --timeout | --jobs | --shard | --log | --workdir | --test | --suite | --touch | --do | --screenshot)
             [ "$left" -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
             set -- "$@" "$1" "$2"
             shift
             left=$((left - 1))
             ;;
         *)
-            echo "usage: run_qemu_tests.sh [--perf-scope] [--jobs N] [--icount | --icount-ratchet] [--timeout S] [--no-build] [--build-only]" >&2
+            echo "usage: run_qemu_tests.sh [--perf-scope] [--jobs N] [--shard K/N] [--icount | --icount-ratchet] [--timeout S] [--no-build] [--build-only]" >&2
             echo "       run_qemu_tests.sh --suite <name> [--suite ...] [--test <pattern>[,<pattern>...]] [--screenshot <png>]" >&2
             exit 2
             ;;

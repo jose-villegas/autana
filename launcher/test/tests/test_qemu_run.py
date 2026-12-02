@@ -344,6 +344,44 @@ class PlanTest(unittest.TestCase):
             self.assertEqual({"run_a": 12.0, "run_b": 3.0}, qemu_run.read_times(path))
 
 
+class ShardTest(unittest.TestCase):
+    def test_each_request_goes_to_the_part_with_the_fewest_seconds(self):
+        shares = qemu_run.plan(["run_a", "run_b", "run_c", "run_d"], {"run_a": 5, "run_b": 4, "run_c": 3, "run_d": 2},
+                               1)
+        parts = qemu_run.split(shares, 2)
+        self.assertEqual([["run_a", "run_d"], ["run_b", "run_c"]], [[s.suite for s in part] for part in parts])
+
+    def test_an_untimed_request_weighs_as_the_longest(self):
+        shares = qemu_run.plan(["run_new", "run_a", "run_b"], {"run_a": 5, "run_b": 1}, 1)
+        parts = qemu_run.split(shares, 2)
+        self.assertEqual([["run_new", "run_b"], ["run_a"]], [[s.suite for s in part] for part in parts])
+
+    def test_parts_that_ran_every_request_once_have_no_problem(self):
+        planned = ["run_a share=1/2", "run_a share=2/2", "run_b"]
+        records = [{"part": 2, "parts": 2, "plan": planned, "ran": [["run_a share=2/2", 4.0]]},
+                   {"part": 1, "parts": 2, "plan": planned, "ran": [["run_a share=1/2", 3.0], ["run_b", 1.0]]}]
+        self.assertEqual([], qemu_run.shard_problems(records))
+        self.assertEqual({"run_a": 7.0, "run_b": 1.0, "run_old": 2.0},
+                         qemu_run.merged_times({"run_a": 9.0, "run_old": 2.0}, records))
+
+    def test_a_request_run_twice_or_never_or_another_plan_is_named(self):
+        records = [{"part": 1, "parts": 2, "plan": ["run_a", "run_b"], "ran": [["run_a", 1.0]]},
+                   {"part": 2, "parts": 2, "plan": ["run_a"], "ran": [["run_a", 1.0]]}]
+        self.assertEqual(["part 2 planned another run than part 1", "run_a ran 2 times", "run_b never ran"],
+                         qemu_run.shard_problems(records))
+
+    def test_a_part_missing_or_there_twice_is_named(self):
+        record = {"part": 1, "parts": 3, "plan": [], "ran": []}
+        self.assertEqual(["records for parts 1/3 1/3, of a run in 3"],
+                         qemu_run.shard_problems([record, dict(record)]))
+
+    def test_a_suite_with_a_share_cut_short_or_never_run_keeps_last_seconds(self):
+        planned = ["run_a share=1/2", "run_a share=2/2", "run_b share=1/2", "run_b share=2/2"]
+        records = [{"plan": planned, "ran": [["run_a share=1/2", 3.0], ["run_a share=2/2", None],
+                                             ["run_b share=1/2", 2.0]]}]
+        self.assertEqual({"run_a": 9.0, "run_b": 8.0}, qemu_run.merged_times({"run_a": 9.0, "run_b": 8.0}, records))
+
+
 class EveryShareTest(unittest.TestCase):
     """A full run over stand-ins for QEMU that answer the shell's console."""
 
@@ -356,15 +394,21 @@ class EveryShareTest(unittest.TestCase):
         for image in ("flash.bin", "efuse.bin"):
             (self.folder / image).write_bytes(b"image")
 
-    def run_all(self, mode, jobs, times=None):
+    def run_all(self, mode, jobs, times=None, shard=(1, 1), workdir=None):
+        workdir = workdir or self.folder
+        workdir.mkdir(exist_ok=True)
         if times:
-            qemu_run.write_times(str(self.folder / qemu_run.TIMES_FILE), times)
-        args = types.SimpleNamespace(jobs=jobs, timeout=60)
+            qemu_run.write_times(str(workdir / qemu_run.TIMES_FILE), times)
+        args = types.SimpleNamespace(jobs=jobs, timeout=60, shard=shard)
         with unittest.mock.patch("builtins.print") as printed:
             code = qemu_run.run_every_suite(
                 args, lambda flash, efuse, port: [sys.executable, str(self.script), str(port), mode],
-                str(self.folder / "flash.bin"), str(self.folder / "efuse.bin"), str(self.folder))
-        return code, "\n".join(" ".join(map(str, call.args)) for call in printed.call_args_list)
+                str(self.folder / "flash.bin"), str(self.folder / "efuse.bin"), str(workdir))
+        return code, self.printed(printed)
+
+    @staticmethod
+    def printed(mock):
+        return "\n".join(" ".join(map(str, call.args)) for call in mock.call_args_list)
 
     def logs(self):
         return "".join(qemu_run.read_log(str(path)) for path in sorted(self.folder.glob("qemu-*/qemu_serial.log")))
@@ -395,6 +439,26 @@ class EveryShareTest(unittest.TestCase):
         times = qemu_run.read_times(str(self.folder / qemu_run.TIMES_FILE))
         self.assertEqual(9, times["run_b_suite"], "a suite cut short keeps last run's seconds")
         self.assertLess(times["run_a_suite"], 1, "a suite that completed is timed again")
+
+    def test_two_parts_run_each_test_once_and_merge_into_one_verdict(self):
+        times = {"run_a_suite": 1, "run_b_suite": 9}
+        qemu_run.write_times(str(self.folder / qemu_run.TIMES_FILE), times)
+        for part in (1, 2):
+            code, printed = self.run_all("shell", jobs=1, times=times, shard=(part, 2),
+                                         workdir=self.folder / ("part-%d" % part))
+            self.assertEqual(0, code, printed)
+        with unittest.mock.patch("builtins.print") as printed:
+            self.assertEqual(0, qemu_run.merge_shards(str(self.folder)), self.printed(printed))
+        self.assertIn("5 passed, 0 failed", self.printed(printed))
+        merged = qemu_run.read_times(str(self.folder / qemu_run.TIMES_FILE))
+        self.assertLess(merged["run_b_suite"], 9, "both shares of run_b completed, so it is timed again")
+
+    def test_a_missing_part_fails_the_merge(self):
+        code, printed = self.run_all("shell", jobs=1, shard=(1, 2), workdir=self.folder / "part-1")
+        self.assertEqual(0, code, printed)
+        with unittest.mock.patch("builtins.print") as printed:
+            self.assertEqual(1, qemu_run.merge_shards(str(self.folder)))
+        self.assertIn("records for parts 1/2, of a run in 2", self.printed(printed))
 
 
 class ExitStatusTextTest(unittest.TestCase):

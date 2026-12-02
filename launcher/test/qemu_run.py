@@ -4,7 +4,8 @@
 run_qemu_tests.sh builds the image and calls this; it also runs alone against
 a build directory that already exists:
 
-    launcher/test/qemu_run.py launcher/build.qemu.shell [--jobs N] [--icount] [--timeout S]
+    launcher/test/qemu_run.py launcher/build.qemu.shell [--jobs N] [--shard K/N] [--icount] [--timeout S]
+    launcher/test/qemu_run.py --merge-shards --workdir DIR
     launcher/test/qemu_run.py launcher/build.qemu.shell --suite run_gfx_suite
                               [--suite ...] [--touch down,184,224 --touch up,184,224]
                               [--screenshot shot.png]
@@ -24,6 +25,14 @@ split into shares (RUNSUITE <suite> share=K/N, launcher/test/suites.h), so it
 does not finish alone after the rest. An instance whose suite never completes,
 or that stops answering, is replaced by a fresh one; each instance's console
 log is in its own qemu-<n>/ folder.
+
+--shard K/N runs the Kth of N parts of that run, so N machines share it: each
+plans the whole run for N times --jobs instances from the same times file,
+takes its part (each request to the part with the fewest seconds so far), and
+writes what it planned and ran to qemu_shard.K.json. --merge-shards then
+reads the records anywhere under --workdir, checks there is one per part and
+every request ran once, gives the verdict over every console log beside them,
+and keeps the seconds.
 
 Otherwise each --suite is sent as RUNSUITE and waited out, each --touch is
 left on the screen in turn, and then --screenshot sends SCREENSHOT and writes
@@ -574,7 +583,65 @@ EMULATED_CORES = 2
 BOOT_S = 120
 LISTING_S = 30
 
+# What one part of a full run planned and ran, for --merge-shards.
+SHARD_RECORD = "qemu_shard.%d.json"
+SHARD_RECORDS = "qemu_shard.*.json"
+
 Share = collections.namedtuple("Share", "suite share seconds")
+
+
+def request_text(share):
+    return share.suite + (" " + share.share if share.share else "")
+
+
+def split(shares, count):
+    """`shares` in `count` parts, each in plan order: each request goes to the
+    part with the fewest seconds so far. One no run has timed weighs as the
+    longest that has been."""
+    untimed = max((s.seconds for s in shares if s.seconds is not None), default=1.0)
+    parts, loads = [[] for _ in range(count)], [0.0] * count
+    for share in shares:
+        least = loads.index(min(loads))
+        parts[least].append(share)
+        loads[least] += untimed if share.seconds is None else share.seconds
+    return parts
+
+
+def merged_times(times, records):
+    """`times` with each suite the records ran to the end in every share
+    replaced by the seconds those shares took together."""
+    measured, cut_short, ran = collections.Counter(), set(), set()
+    for record in records:
+        for request, seconds in record["ran"]:
+            suite = request.split(" ")[0]
+            ran.add(request)
+            if seconds is None:
+                cut_short.add(suite)
+            else:
+                measured[suite] += seconds
+    for record in records:
+        cut_short.update(request.split(" ")[0] for request in record["plan"] if request not in ran)
+    return {**times, **{suite: seconds for suite, seconds in measured.items() if suite not in cut_short}}
+
+
+def shard_problems(records):
+    """What keeps `records` from being one full run: a part missing or there
+    twice, one that planned another run, or a request run twice or never."""
+    records = sorted(records, key=lambda record: record["part"])
+    parts = records[0]["parts"]
+    if [record["part"] for record in records] != list(range(1, parts + 1)) or \
+            any(record["parts"] != parts for record in records):
+        return ["records for parts %s, of a run in %d" % (
+            " ".join("%d/%d" % (record["part"], record["parts"]) for record in records), parts)]
+    problems = []
+    planned = records[0]["plan"]
+    for record in records[1:]:
+        if record["plan"] != planned:
+            problems.append("part %d planned another run than part 1" % record["part"])
+    ran = collections.Counter(request for record in records for request, _ in record["ran"])
+    problems += ["%s ran %d times" % (request, n) for request, n in sorted(ran.items()) if n > 1]
+    problems += ["%s never ran" % request for request in planned if request not in ran]
+    return problems
 
 
 def read_times(path):
@@ -725,7 +792,8 @@ def run_shares(shares, jobs, first, boot, deadline):
 
 
 def run_every_suite(args, cmd_for, flash, efuse, workdir):
-    """Every suite a full run takes, over args.jobs instances; the exit status."""
+    """Every suite a full run takes, or its args.shard part, over args.jobs
+    instances; the exit status."""
     deadline = time.monotonic() + args.timeout
     for old in glob.glob(os.path.join(workdir, INSTANCE_FOLDERS)):
         shutil.rmtree(old)
@@ -749,34 +817,51 @@ def run_every_suite(args, cmd_for, flash, efuse, workdir):
             print("  %s skipped: %s" % (row["name"], row["skip_reason"]))
 
     times_path = os.path.join(workdir, TIMES_FILE)
-    shares = plan(suites, read_times(times_path), args.jobs)
+    part, parts = args.shard
+    shares = plan(suites, read_times(times_path), args.jobs * parts)
+    mine = split(shares, parts)[part - 1]
     started = time.monotonic()
-    finished, logs = run_shares(shares, args.jobs, first, boot, deadline)
+    finished, logs = run_shares(mine, args.jobs, first, boot, deadline)
     failures = [(share, failure) for share, failure, _ in finished if failure]
     for share, failure in failures:
-        print("  %s%s: %s" % (share.suite, " " + share.share if share.share else "", failure))
-    never = len(shares) - len(finished)
+        print("  %s: %s" % (request_text(share), failure))
+    never = len(mine) - len(finished)
     if never:
-        print("  %d of %d requests never ran" % (never, len(shares)))
+        print("  %d of %d requests never ran" % (never, len(mine)))
+    record = {"part": part, "parts": parts, "plan": [request_text(s) for s in shares],
+              "ran": [[request_text(s), seconds] for s, _, seconds in finished]}
+    with open(os.path.join(workdir, SHARD_RECORD % part), "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=1)
     # A suite's seconds are kept when every share of it completed, whatever its
-    # tests reported; the others keep last run's.
-    measured, cut_short = collections.Counter(), {s.suite for s in shares} - {s.suite for s, _, _ in finished}
-    for share, _, seconds in finished:
-        if seconds is None:
-            cut_short.add(share.suite)
-        else:
-            measured[share.suite] += seconds
-    write_times(times_path, {**read_times(times_path),
-                             **{suite: seconds for suite, seconds in measured.items() if suite not in cut_short}})
+    # tests reported; the others keep last run's. A part leaves that to
+    # --merge-shards, which sees every share.
+    if parts == 1:
+        write_times(times_path, merged_times(read_times(times_path), [record]))
     print("%d suites as %d requests over %d instances in %.0f s; consoles: %s"
-          % (len(suites), len(shares), args.jobs, time.monotonic() - started,
+          % (len(suites), len(mine), args.jobs, time.monotonic() - started,
              os.path.join(workdir, INSTANCE_FOLDERS)))
     return 0 if summarise(sorted(logs)) == 0 and not failures and not never else 1
 
 
+def merge_shards(workdir):
+    """The verdict over the parts of a full run whose records and console logs
+    are under `workdir`; keeps their seconds in its times file."""
+    records = []
+    for path in glob.glob(os.path.join(workdir, "**", SHARD_RECORDS), recursive=True):
+        with open(path, encoding="utf-8") as fh:
+            records.append(json.load(fh))
+    problems = shard_problems(records) if records else ["no part left a record"]
+    times_path = os.path.join(workdir, TIMES_FILE)
+    write_times(times_path, merged_times(read_times(times_path), records))
+    for problem in problems:
+        print("  %s" % problem)
+    logs = sorted(glob.glob(os.path.join(workdir, "**", INSTANCE_FOLDERS, "qemu_serial.log"), recursive=True))
+    return 0 if logs and summarise(logs) == 0 and not problems else 1
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("build_dir")
+    parser.add_argument("build_dir", nargs="?")
     parser.add_argument("--icount", action="store_true",
                         help=f"count instructions: -icount shift={ICOUNT_SHIFT}")
     parser.add_argument("--icount-ratchet", action="store_true",
@@ -784,6 +869,11 @@ def parse_args(argv):
     parser.add_argument("--timeout", type=int, default=1800)
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 1) // EMULATED_CORES),
                         help="instances a full run spreads its suites over (default: one per two CPUs)")
+    parser.add_argument("--shard", default="1/1", metavar="K/N",
+                        help="run the Kth of N parts of a full run (default: all of it)")
+    parser.add_argument("--merge-shards", action="store_true",
+                        help="check the parts under --workdir made one full run, "
+                             "and give its verdict")
     parser.add_argument("--suite", action="append", default=[],
                         help="run this registered suite by name (repeatable); "
                              "needs an image that boots into the shell")
@@ -819,6 +909,16 @@ def parse_args(argv):
         parser.error("--test narrows a --suite; give one")
     if args.jobs < 1:
         parser.error("--jobs takes at least one instance")
+    part, _, parts = args.shard.partition("/")
+    if not (part.isdigit() and parts.isdigit() and 1 <= int(part) <= int(parts)):
+        parser.error("--shard takes K/N with 1 <= K <= N")
+    args.shard = (int(part), int(parts))
+    if args.shard != (1, 1) and (args.suite or args.touch or args.do or args.screenshot):
+        parser.error("--shard splits a full run; it takes no --suite, --touch, --do or --screenshot")
+    if args.merge_shards and not args.workdir:
+        parser.error("--merge-shards reads a --workdir")
+    if not args.merge_shards and not args.build_dir:
+        parser.error("give the build directory")
     if args.icount_ratchet:
         args.icount = True
         try:
@@ -830,6 +930,8 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
+    if args.merge_shards:
+        return merge_shards(args.workdir)
     args.idf_path = args.idf_path or str(idf_path())
 
     actions = [" ".join(["suite", name] + ([args.test] if args.test else [])) for name in args.suite]
