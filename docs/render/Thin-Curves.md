@@ -33,11 +33,13 @@ stays in the mesh, and so does the material that
 | Cull | Test each curve box once and use its bounds for depth fit. The cores share the largest curve set when it dominates the frame |
 | Setup | Split visible curves between the cores to project knots and prepare ribbons in draw-time scratch. Clipped polygons use overflow corners. The [frame cap](../../launcher/main/render/curve/r3d_curve.h) bounds setup |
 | Draw | After the mesh, each band fills its intersecting ribbons, opaque first. Ribbon row ranges help balance the bands. Interior quads walk rows with two edge steppers and write one span per row |
+| Line | A segment under half a pixel wide at both ends draws as a one-pixel line: setup clips it to the picture and keeps its two ends, skipping corners, snap and the clip polygon; the fill steps one pixel along its major axis with the coverage scaled by length over run, so it carries the ink of the ribbon it replaces |
 | Width | Draw at least one picture pixel; an end-on segment draws one square, as wide as its wider end |
 | Coverage | Subpixel ribbons fade by true width / drawn width, depth-tested, mixing over what is behind; they write depth only over empty depth, mixed with the clear colour, so upscaling shows them. Solid ribbons write depth |
 
 The minimum width and coverage fade follow Persson's wire antialiasing
-[[156]](../Citations.md#persson-2012). Curve positions and radii share the
+[[156]](../Citations.md#persson-2012); the line steps its major axis as
+Bresenham's does [[30]](../Citations.md#bresenham-1965). Curve positions and radii share the
 mesh's position units and placed lens. Where the draw sits in the frame is in
 [Mesh-Rendering.md](Mesh-Rendering.md#one-frame).
 
