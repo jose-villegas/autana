@@ -50,14 +50,21 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 from colour_maths import lab  # noqa: E402
 
 FAR = 1.0e5
+# Cap displacement at one shortest start edge to keep thin corners from sliding across their own faces.
 SHORTEST_EDGE_REACH = 1.0
+# Cap displacement in capped mean start edge lengths. The Sponza arch corner crosses its gap at 0.132 of that
+# scale, so an eighth keeps it short of the gap.
 MEAN_EDGE_REACH = 0.125
+# Reserve half of each contributing target corner's own reach so it can still refine. Ties on the locked
+# starts can leave corners with less than a tenth of their own reach.
 MIN_SEAM_CORNER_REACH = 0.5
 SURFACE_QUERY_EVERY = 25
 SURFACE_SAMPLES_PER_TRIANGLE = 6
 SURFACE_REFERENCE_SAMPLES = 4_000_000
 SURFACE_TANGENTIAL_WEIGHT = 0.05
-# The contact radius extends past the movement cap so near-seam points can stay pinned at their start.
+# Radius in capped mean start edges within which a border point is tied to another part. Twice MEAN_EDGE_REACH
+# catches near-seam points outside their reach. On the locked Sponza and Bistro starts this adds pins while
+# keeping the same number of holds.
 SEAM_MARGIN = 0.25
 # CIE76 distance from the clear colour past which a reference pixel is surface, so a fit showing nothing there
 # shows a hole: well past the eye's just-noticeable difference, so dark surface near a dark clear is not counted.
@@ -746,8 +753,6 @@ def vertex_scale(start, edges):
 def point_reach(start, edges) -> "torch.Tensor":
     import torch
 
-    # The shortest edge stops a corner sliding across its own face and widening the outline.
-    # The mean edge stops an unseen point travelling across a gap.
     return torch.minimum(SHORTEST_EDGE_REACH * shortest_edge(start, edges),
                          MEAN_EDGE_REACH * vertex_scale(start, edges))
 

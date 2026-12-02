@@ -558,7 +558,7 @@ class AppearanceMeshTests(unittest.TestCase):
             self.assertEqual(query.call_args.args[0].shape, (len(tris) * appearance.SURFACE_SAMPLES_PER_TRIANGLE, 3))
 
     @unittest.skipIf(torch is None, "needs PyTorch")
-    def test_no_vertex_leaves_its_start_by_more_than_the_move_reach_of_its_shortest_edge(self):
+    def test_shortest_edge_limits_a_vertexs_reach(self):
         from r3d import appearance_simplify as appearance
 
         points, rgb, tris = grid(1)

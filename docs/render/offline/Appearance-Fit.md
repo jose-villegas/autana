@@ -56,8 +56,7 @@ flowchart LR
     W --> M["Score held-out path views"]
 ```
 
-Training probe views count the pixels each fitted triangle shows. The fit
-keeps the start's triangle count, including triangles the probes miss.
+Training probe views count the pixels each fitted triangle shows.
 
 ## Alpha and cards
 
@@ -174,9 +173,12 @@ Adam<sup>[[3]](../../Citations.md#kingma-2015)</sup> takes the steps, both learn
 $`\eta_k = \eta_0 \cdot 0.1^{k/K}`$ over $K$ steps. After each, colours are
 clamped to $[0, 1]$.
 
-Each point's reach from its start is the smaller of its shortest start edge
-times `SHORTEST_EDGE_REACH` and its capped mean start edge times
-`MEAN_EDGE_REACH`. The mesh-wide mean caps the local mean.
+A point moves from its start by at most the smaller of
+`SHORTEST_EDGE_REACH` times its shortest start edge and `MEAN_EDGE_REACH`
+times its mean start edge, capped at the mesh-wide mean.
+
+The cap also covers corners on triangles the probes miss. Sporadic gradients
+can take full Adam steps and move rarely seen corners across gaps.
 
 Where nothing is drawn the renderer shows the scene's clear colour, as the
 device and reference do.
@@ -207,9 +209,9 @@ The plane envelope is zero inside the margin; the small pull remains active ther
 part's triangle. Nearest contacts win. A point held to a triangle follows it
 at fixed start barycentrics, and holds never depend on other holds.
 
-A point stays pinned at its start if its start target lies beyond its reach
-or if following the triangle would leave any contributing corner with less
-than half that corner's reach.
+A hold is pinned at its start if its start target lies beyond its reach or
+tying it would leave any contributing target corner with less than
+`MIN_SEAM_CORNER_REACH` of that corner's own reach.
 
 A hold ties points, not edges. A border edge between two held points stays
 straight while the triangles under it bend, so sky can open along it. A held
@@ -309,7 +311,7 @@ and a learning rate decaying geometrically. It changes the rest:
 | Fitted | positions, textures, normal maps, material parameters | welded positions and vertex or face colours, which are the lighting bake |
 | Forward model | deferred physically based shading | the device's Gouraud or flat colours, no shading |
 | Image term | L1 on log-tonemapped sRGB | mean CIE 1976 $`\Delta E^*_{ab}`$<sup>[[4]](../../Citations.md#iso-11664-4)</sup> |
-| Position step | plain Adam on positions<sup>[[3]](../../Citations.md#kingma-2015)</sup> | Adam on an offset scaled per vertex by its capped local start scale, so small parts step in proportion to their size, within the smaller of the `SHORTEST_EDGE_REACH` and `MEAN_EDGE_REACH` caps |
+| Position step | plain Adam on positions<sup>[[3]](../../Citations.md#kingma-2015)</sup> | Adam on an offset scaled by the vertex's capped mean start edge and clamped to its reach, including any seam constraint |
 | Laplacian weight | decays during the fit | constant $`\lambda`$; each vertex's drift uses its own mean start edge length, capped at the start's mean edge length |
 | Further terms | none | a point-to-plane band, of half-width `surface_margin`, from the fit to the source surface and a small tangential pull, both in the mean of that capped scale over each sample's triangle; $`\mathcal{E}_n`$ against reference normals; $`\mathcal{E}_c`$, predicted frame time<sup>[[6]](../../Citations.md#lawson-1974)</sup> |
 | Triangle budget | set by the start | set by the variant's `triangles`; seam splits stay within it |
@@ -317,8 +319,6 @@ and a learning rate decaying geometrically. It changes the rest:
 A global unit gives small parts a fraction of the hold, so the image term
 stretches them; local edge scales keep the hold even<sup>[[78]](../../Citations.md#desbrun-1999)</sup>.
 Adam's step length does not depend on gradient size, so the position offset is scaled by the same local scale.
-The same holds for a point the colour views rarely see: each sporadic gradient moves it a full step, and the
-weak terms that hold it barely pull back, so without the reach it can drift many edge lengths off the source.
 
 Section 5.3 of the paper has no distance-to-reference term<sup>[[1]](../../Citations.md#hasselgren-2021)</sup>.
 Here the start is already a decimation of the reference surface, so the fit can
