@@ -52,8 +52,8 @@ from colour_maths import lab  # noqa: E402
 FAR = 1.0e5
 # Cap displacement at one shortest start edge to keep thin corners from sliding across their own faces.
 SHORTEST_EDGE_REACH = 1.0
-# Cap displacement in capped mean start edge lengths. The Sponza arch corner crosses its gap at 0.132 of that
-# scale, so an eighth keeps it short of the gap.
+# Cap displacement in capped mean start edge lengths, so a corner the probes rarely see cannot cross a gap. A
+# measured gap-crossing corner moved 0.132 of that scale; most fitted points stay under an eighth.
 MEAN_EDGE_REACH = 0.125
 # Reserve half of each contributing target corner's own reach so it can still refine. Ties on the locked
 # starts can leave corners with less than a tenth of their own reach.
@@ -63,8 +63,8 @@ SURFACE_SAMPLES_PER_TRIANGLE = 6
 SURFACE_REFERENCE_SAMPLES = 4_000_000
 SURFACE_TANGENTIAL_WEIGHT = 0.05
 # Radius in capped mean start edges within which a border point is tied to another part. Twice MEAN_EDGE_REACH
-# catches near-seam points outside their reach. On the locked Sponza and Bistro starts this adds pins while
-# keeping the same number of holds.
+# catches near-seam points outside their reach. Measured against a margin of MEAN_EDGE_REACH, it adds
+# pins and keeps the same number of holds.
 SEAM_MARGIN = 0.25
 # CIE76 distance from the clear colour past which a reference pixel is surface, so a fit showing nothing there
 # shows a hole: well past the eye's just-noticeable difference, so dark surface near a dark clear is not counted.
