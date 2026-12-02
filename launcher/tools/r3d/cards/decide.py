@@ -21,6 +21,10 @@ class CardGroup:
     copies: tuple[Instance, ...]
     triangles: np.ndarray
 
+    def keeping(self, objects) -> "CardGroup":
+        """A group with only the copies belonging to the selected source object IDs."""
+        return replace(self, copies=tuple(copy for copy in self.copies if int(copy.object_name) in objects))
+
 
 def see_through_share(src, ids, keep_alpha, seed):
     """The share of surface samples on triangles `ids` that the alpha test cuts: leaves cut tight around each
@@ -120,8 +124,7 @@ def carded(src, settings, rules, make):
         prototypes = 0
         if passed:
             if len(group.copies) > 1:
-                group = replace(group, copies=tuple(copy for copy in group.copies
-                                                   if int(copy.object_name) in report['objects_kept']))
+                group = group.keeping(report['objects_kept'])
             # MASK1 cards use the same sidedness for every placement.
             lit = None, None, shape['tris'], shape['labels']
             prototypes = len(prototype_groups({'copies': [(copy, lit) for copy in group.copies]}, (group.material,)))

@@ -1,15 +1,15 @@
 """Build a card shape with vertex light, page UVs and MASK1 textures."""
 
-from dataclasses import replace
-
 import numpy as np
 
 from r3d import log
 from r3d.cards.bake import bake_card, corner_colours
 from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
 from r3d.cards import decide
-from r3d.mesh_source import with_triangles
+from r3d.import_settings import active_mesh_rules
+from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
+from r3d.process_budget import NULL_RECORDER
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
@@ -25,6 +25,14 @@ QUAD_TRIANGLES = np.array([[0, 1, 2], [2, 1, 3]])
 QUAD_CORNERS = np.array([[0, 0], [1, 0], [0, 1], [1, 1]])
 UV_SCALE = 1 << UV_SHIFT
 SIDE_PERCENTILES = dict(min=0, median=50, p90=90, max=100)
+
+
+def card_rules(src, settings, variant, scene, *, carve, recorder=NULL_RECORDER):
+    """Resolve card grouping rules on the source triangles that survive the alpha cut."""
+    with recorder.step("alpha mask", len(src.tri_v)) as step:
+        kept_src, keep = alpha_kept_source(src, settings.alpha_keep)
+        step["triangles_out"] = len(kept_src.tri_v)
+    return kept_src, keep, active_mesh_rules(kept_src, settings, variant, carve=carve, scene=scene)
 
 
 def share(weight, chosen):
@@ -58,8 +66,8 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
         kept = np.isin(owners, objects) if not repeated else np.ones(len(owners), bool)
         active_ids = ids[np.isin(triangle_owners, objects)] if not repeated else ids
         active_samples = sampled if kept.all() else tuple(values[kept] for values in sampled)
-        active_copies = tuple(copy for copy in group.copies if int(copy.object_name) in objects) if repeated else group.copies
-        active_group = replace(group, copies=active_copies)
+        active_group = group.keeping(objects) if repeated else group
+        active_copies = active_group.copies
         copy_weights = {obj: by_copy[obj] for obj in objects} if repeated else {}
         active_weights = weights if kept.all() else weights[kept]
         if repeated:
@@ -141,10 +149,10 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
     if shape is not None:
         shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
         shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
-        copies = tuple(copy for copy in group.copies if int(copy.object_name) in report['objects_kept']) if repeated else group.copies
-        report['held_out'] = score_views(src, replace(group, copies=copies), shape, query,
-                                         views.held_out, keep_alpha, views.face_lens)
         report['max_horizontal_normal'] = float(np.linalg.norm(shape['normals'][:, (0, 2)], axis=1).max())
+    if kind is not None:
+        active_group = group.keeping(report['objects_kept']) if repeated else group
+        report['held_out'] = score_views(src, active_group, shape, query, views.held_out, keep_alpha, views.face_lens)
     label = src.object_names[int(first.object_name)] if len(group_objects) < len(material_objects) or repeated else name
     log(f"cards: {name} ({label}): kind={kind or 'rejected'}, training={report['silhouette']} "
         f"ring={report['ring_iou']}, held-out={(report.get('held_out') or {}).get('iou')}, cards={report['cards']}")

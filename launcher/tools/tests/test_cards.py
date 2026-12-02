@@ -104,6 +104,19 @@ def leaf_import(root, p, t, uv=None):
 
 
 class CardTests(unittest.TestCase):
+    def test_principal_frame_uses_area_weights(self):
+        from r3d.geometry import principal_frame
+
+        centres = SIDE * np.array([[0., 0., 0.], [2., 0., 0.], [0., 3., 0.], [0., 0., 1.]])
+        areas = np.full(len(centres), SIDE ** 2)
+        for weighted, unweighted in zip(principal_frame(centres, areas), principal_frame(centres)):
+            np.testing.assert_array_equal(weighted, unweighted)
+
+        areas[0] *= len(centres)
+        centre, axes, local = principal_frame(centres, areas)
+        np.testing.assert_allclose(centre, centres.sum(axis=0) / (2 * len(centres) - 1))
+        np.testing.assert_allclose(local @ axes.T + centre, centres, atol=SIDE * NORMAL_TOLERANCE)
+
     def import_fixture(self, *geometry):
         from r3d.import_settings import load_import_settings
         from r3d.mesh_source import load_source
@@ -222,6 +235,7 @@ class CardTests(unittest.TestCase):
                 self.assertGreaterEqual(report['silhouette'], CARD_SILHOUETTE_MIN)
                 self.assertLess(report['ring_iou'], perfect_iou)
                 self.assertFalse(accepted, report)
+                self.assertNotIn('held_out', report)
 
     def test_crossed_cards_follow_horizontal_spread_and_span_depth(self):
         from r3d.cards.volume import crossed_cards
@@ -696,12 +710,51 @@ class CardTests(unittest.TestCase):
                 self.assertEqual(first_only['seen_area'], 0)
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
                 self.assertLess(first_only['covered'], CARD_COVERED_MIN)
+                self.assertEqual(report['objects_kept'], [1])
+                self.assertEqual(shape['rule']['match']['objects'],
+                                 sorted(src.object_names[o] for o in report['objects_kept']))
                 local = shape['positions']
                 np.testing.assert_allclose(local[:, 2], 0., atol=SIDE * NORMAL_TOLERANCE)
                 placed = place(local, first.linear, first.position)
                 np.testing.assert_allclose(placed[:, 2], first.position[2], atol=SIDE * NORMAL_TOLERANCE)
                 np.testing.assert_allclose(placed.mean(axis=0), first.position, atol=SIDE / 4)
                 self.assertGreater(report['held_out']['iou'], SILHOUETTE_IOU_MIN)
+
+    @needs_llvm
+    def test_crossed_fallback_bundle_hides_only_kept_objects(self):
+        from r3d.cards import decide, emit
+        from r3d.fit.copies import hidden_cards
+        from r3d.import_settings import albedo_jobs
+        from r3d.process_budget import NULL_RECORDER
+
+        settings, src, _, eyes, _ = self.placed_leaf_fixture()
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        views = SimpleNamespace(training=[eyes[1]], held_out=eyes, face_lens=FACE_LENS,
+                                record={'spacing': SIDE / 2})
+        job = albedo_jobs(settings)[0]
+        geometry = SimpleNamespace(src=src, scale={})
+        kept_object = 1
+        expected = [src.object_names[kept_object]]
+        rules = dict.fromkeys(range(len(src.object_names)))
+
+        def make(candidate):
+            return emit.make_shape(src, candidate, settings.cards, settings.seed, settings.alpha_keep,
+                                   views=views, query=query)
+
+        for seed in SEEDS:
+            settings.seed = seed
+            with self.subTest(seed=seed), patch.object(
+                emit, 'card_batches', side_effect=lambda *_args, **_kwargs: (batch for batch in ([],))
+            ):
+                accepted, _ = decide.carded(src, settings, rules, make)
+                (kept, shape, report), = accepted
+                self.assertEqual(report['kind'], 'crossed')
+                self.assertEqual(shape['rule']['match']['objects'], expected)
+                mesh_import.shade_cards(src, job, None, kept, shape, None, None)
+                entries, rows = mesh_import.write_shape(job, None, None, 'mesh', geometry, shape, NULL_RECORDER)
+                matches = hidden_cards(*mesh_bundle.decode(mesh_bundle.encode(entries, rows)))
+                self.assertEqual(matches, (dict(material='leaf', objects=expected),))
+                np.testing.assert_array_equal(decide.replaced_triangles(src, matches), src.tri_o == kept_object)
 
     def masked_leaf_shape(self, src, group, points):
         from r3d.cards import emit, volume

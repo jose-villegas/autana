@@ -30,7 +30,7 @@ from r3d.geometry import (  # noqa: E402
     closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
-    SettingsError, active_mesh_rules, albedo_jobs, far_skin_region, load_import_settings, load_scene, scale_card_mesh_rules,
+    SettingsError, albedo_jobs, far_skin_region, load_import_settings, load_scene, scale_card_mesh_rules,
     seal_camera, thinned_triangles,
 )
 from r3d.light import (  # noqa: E402
@@ -47,7 +47,7 @@ from r3d.lod.morph import morph_blob
 from r3d.lit_mesh import (  # noqa: E402
     POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, panel_colour, build_lit_mesh,
 )
-from r3d.mesh_source import alpha_kept_source, load_source, load_glb_source, path_light_for, with_triangles
+from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
 from r3d.obj import alpha_tested
 from r3d.objects.budget import ceiling_split, prototype_groups
 from r3d.objects.carve import derived_budgets, detail_report, free_repeats, views
@@ -279,10 +279,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
-    with recorder.step("alpha mask", len(src.tri_v)) as step:
-        kept_src, keep = alpha_kept_source(src, settings.alpha_keep)
-        step["triangles_out"] = len(kept_src.tri_v)
-    selected = active_mesh_rules(kept_src, settings, renderer.variant, carve=carve, scene=scene)
+    kept_src, keep, selected = card_emit.card_rules(src, settings, renderer.variant, scene,
+                                                    carve=carve, recorder=recorder)
     tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
     accepted_cards, card_report = [], None
     # Carded triangles leave the rest and keep casting light onto it.

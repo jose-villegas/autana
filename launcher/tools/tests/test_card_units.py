@@ -105,7 +105,6 @@ class SharedOwnerTests(unittest.TestCase):
         views = ProbeViews([], [], {'spacing': 1.})
         settings = NS(epsilon=CARD_EPSILON, area_cost=0.)
         first, best, last = ({'positions': np.eye(3), 'normals': np.eye(3)} for _ in range(3))
-        held_out = {'iou': 1.}
         for fits, best_step in (
                 ([(first, .25), (best, .5), (last, .5), (last, .125)], 1),
                 ([(None, .5), (first, .25), (best, .25), (last, .25)], 1)):
@@ -116,19 +115,15 @@ class SharedOwnerTests(unittest.TestCase):
             with self.subTest(best_step=best_step), patch.object(emit, 'RayQuery'), \
                     patch.object(emit, 'bake_shape', side_effect=reports) as bake, \
                     patch.object(emit, 'crossed_cards', return_value=[]), \
-                    patch.object(emit, 'score_views', return_value=held_out) as score:
+                    patch.object(emit, 'score_views') as score:
                 shape, report = emit.make_shape(self.source, single_group(self.source), settings, 0, .5, views=views, query=None)
                 self.assertEqual(bake.call_count, CARD_SLAB_DOUBLINGS + 1)
                 self.assertEqual(report['epsilon'], settings.epsilon * 2 ** best_step)
                 self.assertIs(shape, fits[best_step][0])
                 self.assertIs(report['probes'], views.record)
-                if shape is None:
-                    score.assert_not_called()
-                    self.assertNotIn('held_out', report)
-                else:
-                    score.assert_called_once()
-                    self.assertIs(score.call_args.args[2], shape)
-                    self.assertIs(report['held_out'], held_out)
+                self.assertIsNone(report['kind'])
+                score.assert_not_called()
+                self.assertNotIn('held_out', report)
 
 
     @needs_llvm

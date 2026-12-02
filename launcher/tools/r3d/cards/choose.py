@@ -9,7 +9,7 @@ from r3d.cards import (CARD_AREA_COST, CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOO
                       SAMPLES_PER_TRIANGLE, W_PENALTY)
 from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE, CARD_MIP_LEVELS
 from r3d.cards.pages import PAGE_SIDE
-from r3d.poses import camera_basis
+from r3d.poses import WORLD_UP, camera_basis
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
 from r3d.surface_samples import uniform_barycentric
@@ -108,7 +108,7 @@ def probe_weights(points, faces, query, face_lens, *, near_floor, targets=None):
 
 
 def plane_axes(normal):
-    a = np.cross(normal, [0.0, 1.0, 0.0])
+    a = np.cross(normal, WORLD_UP)
     if np.linalg.norm(a) <= AXIS_ALIGNMENT_MIN:
         a = np.cross(normal, [1.0, 0.0, 0.0])
     a /= np.linalg.norm(a)

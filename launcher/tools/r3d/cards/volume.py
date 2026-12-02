@@ -5,6 +5,7 @@ import numpy as np
 from r3d.cards import decide, CARD_RING_VIEWS
 from r3d.cards.choose import card_from
 from r3d.cards.pages import PAGE_SIDE
+from r3d.geometry import principal_frame
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
 from r3d.obj import Texture
@@ -22,24 +23,22 @@ def crossed_planes(points, area):
     """Planes through the area centroid, normal to the three principal axes in both signs."""
     if not area.sum():
         return []
-    centre = np.average(points, weights=area, axis=0)
-    offset = points - centre
-    _, axes = np.linalg.eigh(offset.T @ (offset * area[:, None]))
-    return [(centre, sign * axis) for axis in axes.T for sign in (1, -1)]
+    centre, axes, local = principal_frame(points, area)
+    # Plane order breaks ties in greedy selection.
+    order = np.argsort(area @ (local ** 2))
+    return [(centre, sign * axes[:, axis]) for axis in order for sign in (1, -1)]
 
 
 def crossed_cards(points, area, bounds):
     """Silhouette cards through the opaque centroid, with depth reaching the source vertices."""
     if not area.sum():
         return []
-    centre = np.average(points, weights=area, axis=0)
+    centre, _, _ = principal_frame(points, area)
     up = np.asarray(WORLD_UP)
-    offset = points - centre
-    horizontal = offset - np.outer(offset @ up, up)
-    _, axes = np.linalg.eigh(horizontal.T @ (horizontal * area[:, None]))
-    principal = axes[:, -1]
-    if not np.any(horizontal):
-        principal = np.eye(len(up))[np.argmin(np.abs(up))]
+    horizontal = points - np.outer(points @ up, up)
+    _, axes, local = principal_frame(horizontal, area)
+    principal = (axes[:, np.argmax(area @ (local ** 2))] if np.any(np.ptp(horizontal, axis=0))
+                 else np.eye(len(up))[np.argmin(np.abs(up))])
     tangent = np.cross(up, principal)
     angles = np.linspace(0., np.pi, CROSSED_VERTICAL_CARDS, endpoint=False)
     normals = np.outer(np.cos(angles), principal) + np.outer(np.sin(angles), tangent)
@@ -59,7 +58,7 @@ def ring_views(points, area, copies, training, camera_floor):
     """Face the first copy from a ring at the camera floor, raised to the group's lower edge."""
     if camera_floor is None or not len(training) or not area.sum():
         return []
-    centre = np.average(points, weights=area, axis=0)
+    centre, _, _ = principal_frame(points, area)
     first = copies[0]
     local = place(centre[None] - first.position, first.linear.T, 0.)
     centres = np.concatenate([place(local, copy.linear, copy.position) for copy in copies])

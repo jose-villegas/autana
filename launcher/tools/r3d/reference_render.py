@@ -30,7 +30,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import mesh_source, mitsuba_reference, ray_query
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.geometry import corner_normals
-from r3d.import_settings import SettingsError, active_mesh_rules, load_scene
+from r3d.import_settings import SettingsError, load_scene
 from r3d.light import (AlphaTest, coincident_faces, device_light, device_occlusion, surface_table, to_srgb8,
                        turned_frame)
 from r3d.mesh_source import load_source, path_light_for, camera_filter
@@ -274,8 +274,7 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
     rules = {}
     if selecting_cards and settings.meshes:
-        kept_src, _ = mesh_source.alpha_kept_source(source, settings.alpha_keep)
-        rules = active_mesh_rules(kept_src, settings, job.renderer.variant, carve=True, scene=scene)
+        _, _, rules = card_emit.card_rules(source, settings, job.renderer.variant, scene, carve=True)
     source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards, rules=rules)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
