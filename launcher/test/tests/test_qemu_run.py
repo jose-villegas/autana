@@ -389,11 +389,12 @@ class EveryShareTest(unittest.TestCase):
     def test_an_instance_that_dies_fails_its_suite_and_a_fresh_one_runs_the_rest(self):
         code, printed = self.run_all("die_on_b", jobs=1, times={"run_a_suite": 1, "run_b_suite": 9})
         self.assertEqual(1, code)
-        self.assertIn("run_b_suite: never completed", printed)
+        self.assertRegex(printed, "run_b_suite: never completed: .*QEMU exit code 3; console: ")
         self.assertIn("test_run_a_suite_0:PASS", self.logs())
         self.assertEqual(2, len(list(self.folder.glob("qemu-*"))))
-        self.assertEqual({"run_a_suite": 1, "run_b_suite": 9},
-                         qemu_run.read_times(str(self.folder / qemu_run.TIMES_FILE)))
+        times = qemu_run.read_times(str(self.folder / qemu_run.TIMES_FILE))
+        self.assertEqual(9, times["run_b_suite"], "a suite cut short keeps last run's seconds")
+        self.assertLess(times["run_a_suite"], 1, "a suite that completed is timed again")
 
 
 class ExitStatusTextTest(unittest.TestCase):

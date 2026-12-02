@@ -671,7 +671,8 @@ def run_share(console, share):
 def run_shares(shares, jobs, first, boot, deadline):
     """Runs `shares` over `jobs` instances, `first` and others `boot(n)`
     starts, each taking the next share as it finishes the last. Returns each
-    share's (share, failure or "", seconds) and every instance's console log."""
+    share's (share, failure or "", seconds or None when it never completed)
+    and every instance's console log."""
     queue = collections.deque(shares)
     lock = threading.Lock()
     finished, logs, spare = [], [first.log], [first]
@@ -687,7 +688,7 @@ def run_shares(shares, jobs, first, boot, deadline):
         while (share := take()) is not None:
             if time.monotonic() > deadline:
                 with lock:
-                    finished.append((share, RUN_TIMED_OUT, 0))
+                    finished.append((share, RUN_TIMED_OUT, None))
                 continue
             if instance is None:
                 with lock:
@@ -697,14 +698,17 @@ def run_shares(shares, jobs, first, boot, deadline):
                     logs.append(instance.log)
             started = time.monotonic()
             failure = run_share(instance.console, share) if instance.ready else "the instance never booted"
+            completed = instance.ready and failure is not None
+            seconds = time.monotonic() - started if completed else None
             if failure is None:
-                failure = "never completed"
-            if not instance.ready or failure == "never completed" or not heartbeat(instance.console):
-                failure = failure or "no heartbeat after it"
+                failure = "never completed: %s; console: %s" % (
+                    stop_text(instance.console.ended, instance.proc), instance.log)
+            if not instance.ready or not completed or not heartbeat(instance.console):
+                failure = failure or "no heartbeat after it; console: %s" % instance.log
                 instance.stop()
                 instance = None
             with lock:
-                finished.append((share, failure, time.monotonic() - started))
+                finished.append((share, failure, seconds))
         if instance is not None:
             instance.stop()
 
@@ -750,11 +754,16 @@ def run_every_suite(args, cmd_for, flash, efuse, workdir):
     never = len(shares) - len(finished)
     if never:
         print("  %d of %d requests never ran" % (never, len(shares)))
-    if not failures and not never:
-        times = collections.Counter()
-        for share, _, seconds in finished:
-            times[share.suite] += seconds
-        write_times(times_path, times)
+    # A suite's seconds are kept when every share of it completed, whatever its
+    # tests reported; the others keep last run's.
+    measured, cut_short = collections.Counter(), {s.suite for s in shares} - {s.suite for s, _, _ in finished}
+    for share, _, seconds in finished:
+        if seconds is None:
+            cut_short.add(share.suite)
+        else:
+            measured[share.suite] += seconds
+    write_times(times_path, {**read_times(times_path),
+                             **{suite: seconds for suite, seconds in measured.items() if suite not in cut_short}})
     print("%d suites as %d requests over %d instances in %.0f s; consoles: %s"
           % (len(suites), len(shares), args.jobs, time.monotonic() - started,
              os.path.join(workdir, INSTANCE_FOLDERS)))

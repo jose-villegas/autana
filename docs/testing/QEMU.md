@@ -141,7 +141,7 @@ flowchart LR
 ```
 
 - **What runs.** The image lists its suites; each not on request and not skipped on this platform is one request, and the skipped ones are named with their reason.
-- **Order.** Longest first, by the seconds the last passing full run took (`qemu_suites.times` in the work directory). Suites no run has timed go first, as they may be long.
+- **Order.** Longest first, by the seconds the last full run took (`qemu_suites.times` in the work directory; a suite cut short keeps the run before's). Suites no run has timed go first, as they may be long.
 - **Long suites.** A suite past half of one instance's part of the run goes as `runsuite <suite> share=K/N` requests, each running every Nth test (`launcher/test/suites.h`). Without the split, the longest suite alone would set the run's length.
 - **A dead instance.** A suite that never completes, or no `BUILDID` answer after it, fails that suite, and a fresh instance takes the next one.
 - **Verdict.** Every instance's log counts as one run: a test reported twice across them fails it, as in one log.
