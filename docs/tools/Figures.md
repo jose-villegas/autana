@@ -18,7 +18,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [overview](#overview) | 50 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 140 | 34 | 0 |
+| [render](#render) | 142 | 34 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -212,6 +212,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 
 | Picture | What it shows | Shown in | Made by |
 |---|---|---|---|
+| <a href="../images/render/appearance-border-sweep.crops.png"><img src="../images/render/appearance-border-sweep.crops.png" width="156" alt=""></a> | Sky at a border crossing and the same view with the border restored | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
 | <a href="../images/render/appearance-chosen-heat.png"><img src="../images/render/appearance-chosen-heat.png" width="160" alt=""></a> | Fitted mesh against the reference | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
 | <a href="../images/render/appearance-lite-fitted-reference.crops.png"><img src="../images/render/appearance-lite-fitted-reference.crops.png" width="160" alt=""></a> | Simplifier and fitted mesh, largest differences | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
 | <a href="../images/render/appearance-lite-reference.png"><img src="../images/render/appearance-lite-reference.png" width="160" alt=""></a> | Simplifier against the reference | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
@@ -237,6 +238,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/bistro-street_fitted_full-probes-orbit.gif"><img src="figure-thumbnails/render/bistro-street_fitted_full-probes-orbit.gif" width="160" alt=""></a> | Bistro probes, circling | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | [probe_figures.py](../../launcher/demo/probe_figures.py) |
 | <a href="../images/render/capybara-sponza-irradiance-sheet.png"><img src="../images/render/capybara-sponza-irradiance-sheet.png" width="160" alt=""></a> | Three host frames, then for each skin its sun-only, bounce-only and total host crops beside the path-traced crop, labelled with its mean dE76 | [render/frame/Light-Probes](../render/frame/Light-Probes.md) | [irradiance_figures.py](../../launcher/main/apps/render_lab/tools/irradiance_figures.py) |
 | <a href="../images/render/capybara-sponza-irradiance.gif"><img src="figure-thumbnails/render/capybara-sponza-irradiance.gif" width="160" alt=""></a> | Two white capybaras running through Sponza, lit by the probe grid | [render/frame/Light-Probes](../render/frame/Light-Probes.md) | [irradiance_figures.py](../../launcher/main/apps/render_lab/tools/irradiance_figures.py) |
+| <a href="../images/render/cards-object-coverage.png"><img src="../images/render/cards-object-coverage.png" width="160" alt=""></a> | Start meshes with material and per-object selection targets, with see-through pixels in pink | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | not declared yet |
 | <a href="../images/render/contact-blob-atrium.png"><img src="../images/render/contact-blob-atrium.png" width="160" alt=""></a> | A skinned mover with its contact blob on the floor of a baked atrium | [render/Lighting](../render/Lighting.md) | not declared yet |
 | <a href="../images/render/contact-blob-warp-0.gif"><img src="figure-thumbnails/render/contact-blob-warp-0.gif" width="160" alt=""></a> | BLOB with warp off | [render/frame/Contact-Shadows](../render/frame/Contact-Shadows.md) | not declared yet |
 | <a href="../images/render/contact-blob-warp-1.gif"><img src="figure-thumbnails/render/contact-blob-warp-1.gif" width="160" alt=""></a> | BLOB with warp on | [render/frame/Contact-Shadows](../render/frame/Contact-Shadows.md) | not declared yet |
