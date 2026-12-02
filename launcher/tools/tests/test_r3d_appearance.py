@@ -177,7 +177,7 @@ class SeamHoldTests(unittest.TestCase):
 
     @unittest.skipIf(torch is None, "needs PyTorch")
     @needs_llvm
-    def test_free_border_move_stays_on_its_side_of_a_source_crossing(self):
+    def test_a_free_border_point_keeps_its_fitted_position_past_a_source_crossing(self):
         from r3d import appearance_simplify as appearance
 
         mesh = self.mesh()._replace(tris=np.array([[0, 1, 2]]), double=np.zeros(1))
@@ -192,10 +192,10 @@ class SeamHoldTests(unittest.TestCase):
 
         with mock.patch.object(appearance, "Renderer", return_value=render):
             free, _, _ = appearance.optimise(mesh, views, (1, 1), source=clear, **options)
-            guarded, _, _ = appearance.optimise(mesh, views, (1, 1), source=source, **options)
+            crossing, _, _ = appearance.optimise(mesh, views, (1, 1), source=source, **options)
 
         self.assertLess(free[0, 2], blocker[0, 2])
-        np.testing.assert_array_equal(guarded, mesh.points)
+        np.testing.assert_array_equal(crossing, free)
 
     def test_triangle_radius_filters_distant_candidates_without_changing_holds(self):
         from r3d import appearance_simplify as appearance

@@ -18,7 +18,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [overview](#overview) | 50 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 143 | 34 | 0 |
+| [render](#render) | 142 | 34 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -212,7 +212,6 @@ is stale, so rerun it after changing an image or the pages that show one.
 
 | Picture | What it shows | Shown in | Made by |
 |---|---|---|---|
-| <a href="../images/render/appearance-border-sweep.crops.png"><img src="../images/render/appearance-border-sweep.crops.png" width="156" alt=""></a> | Sky at a border crossing and the same view with the border restored | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
 | <a href="../images/render/appearance-chosen-heat.png"><img src="../images/render/appearance-chosen-heat.png" width="160" alt=""></a> | Fitted mesh against the reference | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
 | <a href="../images/render/appearance-lite-fitted-reference.crops.png"><img src="../images/render/appearance-lite-fitted-reference.crops.png" width="160" alt=""></a> | Simplifier and fitted mesh, largest differences | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
 | <a href="../images/render/appearance-lite-reference.png"><img src="../images/render/appearance-lite-reference.png" width="160" alt=""></a> | Simplifier against the reference | [render/offline/Appearance-Fit](../render/offline/Appearance-Fit.md) | not declared yet |
