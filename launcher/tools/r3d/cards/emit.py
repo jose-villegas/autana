@@ -83,11 +83,13 @@ def make_shape(src, material, settings, seed, keep_alpha, *, views, query):
 
 
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, views, source_query):
-    """Bake batch by batch until the masks pass the coverage gate or selection is exhausted."""
+    """Bake batches until the masks cover each visible object or selection is exhausted."""
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
     points, _, area = sampled
     weighted_area = area * weights
+    object_area = np.bincount(owners, weights=weighted_area, minlength=len(src.object_names))
+    total_area = object_area.sum()
     represented = np.zeros(len(points), bool)
     target = CARD_COVERED_MIN
     selected = next(batches)
@@ -129,10 +131,11 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             xy = card['lo'] + (np.column_stack([x, y]) + 0.5) * extent / mask_size
             texel_points.append(card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b'])
             texel_areas.append(np.full(len(x), extent.prod() / mask.size))
-        covered = share(weighted_area, represented)
-        if decide.coverage_passes(covered):
+        represented_area = np.bincount(owners[represented], weights=weighted_area[represented], minlength=len(object_area))
+        shortfall = np.maximum(0, CARD_COVERED_MIN * object_area - represented_area).sum()
+        if total_area and shortfall == 0:
             break
-        target += CARD_COVERED_MIN - covered
+        target += shortfall / total_area if total_area else CARD_COVERED_MIN
         try:
             selected = batches.send(target)
         except StopIteration:
@@ -158,10 +161,9 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
         spill = float((missing @ pixel_area) / total) if total else 0.0
     else:
         spill = 0.0
-    object_area = np.bincount(owners, weights=weighted_area, minlength=len(src.object_names))
-    represented_area = np.bincount(owners[represented], weights=weighted_area[represented], minlength=len(object_area))
     object_coverage = {int(obj): float(represented_area[obj] / object_area[obj]) if object_area[obj] else 0.0
                        for obj in np.unique(src.tri_o[ids])}
+    covered = share(weighted_area, represented)
     split_count = len(long_sides) + splits
     report = dict(candidates=len(long_sides), split_cards=split_count, cards=count,
                   triangles=count * len(QUAD_TRIANGLES), splits=splits, long_sides=distribution,

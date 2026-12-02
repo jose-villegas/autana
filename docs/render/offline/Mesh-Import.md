@@ -234,8 +234,8 @@ material becomes a double-sided shape with vertex colours,
 | Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. Objects still need coverage and the final masks must pass the spill gate. Forcing a carved material, unknown names, or overlapping overrides is an error. |
 
 1. Selection may take non-positive scores to reach `CARD_COVERED_MIN`.
-   If the baked masks fall short, raise the selection target by the
-   shortfall and resume baking planes from the same fit.
+   Raise the selection target by the combined shortfall of individual
+   objects and resume baking planes from the same fit.
 2. Leave any object below `CARD_COVERED_MIN` in the rest geometry and refit
    the surviving objects without its samples.
 3. Spill counts probe rays that cross an opaque mask texel and see through

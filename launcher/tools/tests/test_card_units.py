@@ -294,6 +294,24 @@ class CardContractTests(unittest.TestCase):
                 tracked.send.assert_called_once()
                 self.assertAlmostEqual(tracked.send.call_args.args[0], CARD_COVERED_MIN + 1 / len(planes))
 
+    def test_bake_resumes_when_material_passes_but_an_object_is_uncovered(self):
+        sampled, planes = self.separated_planes()
+        common, rare = 0, 1
+        first = int(np.ceil(CARD_COVERED_MIN * len(planes)))
+        owners = np.repeat([common] * first + [rare] * (len(planes) - first), len(emit.QUAD_CORNERS))
+        source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.array([common, rare]),
+                    tri_v=np.zeros((2, 3), int), object_names=['common', 'rare'])
+        views = ProbeViews([], [], {'spacing': 1.})
+        weights = np.ones(len(owners))
+        mask = np.ones((2, 2), bool)
+        with patch.object(choose, 'candidates', return_value=planes), \
+                patch.object(emit, 'bake_card', side_effect=lambda card, _: (card, mask, np.ones((2, 2, 3)), mask)):
+            batches = choose.card_batches(sampled, np.random.default_rng(0), weights=weights)
+            _, report = emit.bake_shape(source, 0, np.arange(len(source.tri_o)), sampled, weights, batches, None,
+                                        CARD_EPSILON, owners=owners, views=views, source_query=None)
+
+        self.assertEqual(decide.covered_objects(report['object_coverage']), [common, rare])
+
     def test_card_batches_stop_at_empty_weight_or_plane_limit(self):
         sampled, planes = self.separated_planes()
         with patch.object(choose, 'candidates', return_value=planes), patch.object(choose, 'CARD_LIMIT', 1):
