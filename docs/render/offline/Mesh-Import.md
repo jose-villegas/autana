@@ -245,6 +245,8 @@ material becomes a double-sided shape with vertex colours,
    passes, prefer more covered objects, then higher coverage, then the
    earlier fit.
 
+![Start meshes with material and per-object selection targets, with see-through pixels in pink](../../images/render/cards-object-coverage.png)
+
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
 cannot outweigh the rest. The grid
