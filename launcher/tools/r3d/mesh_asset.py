@@ -15,6 +15,7 @@ MESH_HEADER = Path(__file__).resolve().parents[2] / "main" / "render" / "r3d_lit
 
 TYPE = b"LMSH"
 BLOB_HEADER = struct.Struct("<12I")
+POSITION_SCALE_INDEX = 4
 # Ranges, box, double_sided, a reserved byte and back_first (r3d_lit_cluster_t).
 CLUSTER = struct.Struct("<4H6hBxH")
 NODE = struct.Struct("<6hHBB")

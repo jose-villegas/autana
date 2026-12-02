@@ -625,11 +625,12 @@ open_host(const frame_provider_t* provider, int argc, char** argv, int* exit_cod
         }
         const int64_t fits = render_host_video_frames_fit();
         if (host.frame.count > fits) {
+            const int64_t bytes_per_mib = 1LL << 20;
             const int64_t total = render_video_total_bytes(host.out_w, host.out_h, host.frame.count);
             fprintf(stderr,
                     "%s: %d frames at %dx%d would write %lld MB, over RIFF AVI 1.0's 4 GB limit; "
                     "at this size and --dt %u, at most %lld frames fit\n",
-                    host.provider->name, host.frame.count, host.out_w, host.out_h, (long long)(total / (1024 * 1024)),
+                    host.provider->name, host.frame.count, host.out_w, host.out_h, (long long)(total / bytes_per_mib),
                     host.frame.dt_ms, (long long)fits);
             return false;
         }

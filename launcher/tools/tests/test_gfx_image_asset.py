@@ -13,9 +13,11 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "device"))
 
 from asset.asset_pack import parse_pack  # noqa: E402
+from build.c_header import read_define  # noqa: E402
 from entry_bytes import edited  # noqa: E402
 from gfx import image_asset  # noqa: E402
 from gfx.image_asset import HEADER, ImageError  # noqa: E402
+from render_diff import read_png  # noqa: E402
 from r3d import build_pack  # noqa: E402
 from screenshot import PNG_RGBA, encode_png  # noqa: E402
 
@@ -231,6 +233,16 @@ class BakeTests(unittest.TestCase):
         self.assertEqual((width, height), (48, 48))
         self.assertEqual(alpha[0], 0)
         self.assertEqual(centre[1], 128)
+
+    def test_the_status_battery_rim_matches_shell_text(self):
+        main = TOOLS.parent / "main"
+        shell_text = read_define(main / "ui/controls/ui_style.h", "UI_SHELL_TEXT")
+        root = main / "engine/skins/status_battery.image.toml"
+        manifest = image_asset.read_toml(root)
+        picture = read_png(root.with_name(manifest["source"]).read_bytes())
+        opaque_colours = {picture.pixel(x, y) for y in range(picture.height) for x in range(picture.width)
+                          if picture.coverage(x, y) == image_asset.OPAQUE}
+        self.assertEqual(opaque_colours, {tuple(shell_text.to_bytes(3, "big"))})
 
     def test_a_malformed_image_toml_is_refused(self):
         for text in ('source = "../pic.png"\n', 'source = "pic.bmp"\n', 'source = "pic.png"\nquarter_turns = 4\n',

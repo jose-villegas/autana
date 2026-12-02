@@ -63,14 +63,16 @@ static const capybara_take_t capybara_blend = {"capybara-blend", "blend", CAPYBA
 #define CAPYBARA_ROW(take, ...) {&scene_capybara, CAPYBARA_SCENE, CAPYBARA_SUBJECT, &(take), false, __VA_ARGS__}
 
 /* Worst of a perf-scoped 5-seed capture on A308, 20E8 and 2124, + 1%; per
- * quarter, portrait then landscape. The table's order is the docs' row order. */
+ * quarter, portrait then landscape. Bistro's p95 ceilings are from a capture
+ * with render_lab.curves on, on 2124 and 20E8. The table's order is the docs'
+ * row order. */
 static const profile_scenario_t profile_scenarios[] = {
     {.scene = &scene_sponza, .quarters = {{48826, 60160}, {46066, 56159}}},
     CAPYBARA_ROW(capybara_home, {{20845, 21185}, {21592, 22018}}),
     CAPYBARA_ROW(capybara_close, {{22561, 23064}, {23551, 23948}}),
     CAPYBARA_ROW(capybara_blend, {{21149, 22049}, {21812, 22708}}),
-    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, false, {{36375, 54681}, {38062, 51881}}},
-    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, true, {{39282, 58474}, {41835, 54808}}},
+    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, false, {{36375, 57719}, {38062, 56503}}},
+    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, true, {{39282, 61236}, {41835, 60529}}},
 };
 
 static const char* TAG = "render_lab_profile";
@@ -183,11 +185,11 @@ report_path(const profile_run_t* state) {
     for (int i = 0; i < FRAME_PROFILE_PATH_POSES; i++) {
         render_lab_test_replay_pose(TAG, path->entity, path->duration_ms,
                                     (int32_t)((int64_t)path->duration_ms * i / FRAME_PROFILE_PATH_POSES), row, quarter,
-                                    NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS);
+                                    NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS, NULL);
     }
     for (int rank = 0; rank < count; rank++) {
         render_lab_test_replay_pose(TAG, path->entity, path->duration_ms, played.frame[peaks[rank].frame].path_ms, row,
-                                    quarter, NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS);
+                                    quarter, NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS, NULL);
     }
     release_report();
 }
@@ -318,9 +320,9 @@ test_dynres_steps(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_render_lab_frame_profile_suite(void) {
-#ifdef DEVICE_BUILD
     for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
         for (quarter_index = 0; quarter_index < LAB_PERF_QUARTER_COUNT; quarter_index++) {
             scenario = &profile_scenarios[i];
@@ -328,15 +330,15 @@ run_render_lab_frame_profile_suite(void) {
                           lab_perf_quarters[quarter_index].name);
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_render_lab_frame_profile_suite);
+SUITE_DEVICE_ONLY(run_render_lab_frame_profile_suite, "profiles device frame cost and dynamic resolution");
 
 /* On request: every scenario at every ladder step, portrait only. */
+#ifdef DEVICE_BUILD
 void
 run_render_lab_dynres_steps_suite(void) {
-#ifdef DEVICE_BUILD
     quarter_index = 0;
     for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
         scenario = &profile_scenarios[i];
@@ -345,7 +347,7 @@ run_render_lab_dynres_steps_suite(void) {
                           render_lab_test_step_name(ladder_step));
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_render_lab_dynres_steps_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_render_lab_dynres_steps_suite, "profiles device frame cost and dynamic resolution");

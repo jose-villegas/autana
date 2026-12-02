@@ -1,24 +1,7 @@
 /*
- * The test suites, shared by both runners.
- *
- * Every suite here is compiled into BOTH:
- *   - the host runner (test/host_main.c), for a sub-second TDD loop
- *   - the shipped firmware (main/selftest/selftest.c), which runs them at boot
- *
- * Running the same suites in both places is deliberate. The host loop is for
- * developing; the on-device run proves the code behaves identically when built
- * by the RISC-V toolchain and executed on the real chip, which is not something
- * a laptop can vouch for.
- *
- * Suites REGISTER THEMSELVES with SUITE_REGISTER, so there is no list to keep
- * in step. That matters most for app-owned suites: a suite living in
- * main/apps/<name>/ disappears with its app when the folder is deleted, and
- * nothing else needs editing. See main/app/app.h for the same pattern applied to
- * apps themselves.
- *
- * A portable suite must not include any ESP-IDF or hardware header, so it can
- * link on a host. Suites that need the chip are guarded with DEVICE_BUILD and
- * are simply not compiled into the host runner.
+ * suites: engine suite selection, filters and asset-pack requirements.
+ * Both runners discover suite_*.c. Registration belongs to the suite, so
+ * its source determines where it runs and declares any device skip.
  */
 #pragma once
 
@@ -58,7 +41,7 @@ void suites_wait_on(const char* pack);
 void suites_print_waiting(void);
 
 /* Calls `each` for every registered suite, in name order. */
-typedef void (*suite_each_fn)(const char* name, bool on_request, void* context);
+typedef void (*suite_each_fn)(const suite_entry_t* suite, void* context);
 void suites_each(suite_each_fn each, void* context);
 
 /* Runs every registered suite, in name order so the output is stable. */
@@ -74,10 +57,17 @@ void suites_run_all(void);
 /* Every legal test-name segment must be selectable as one pattern. */
 #define SUITE_FILTER_LEN    (SUITE_TEST_NAME_MAX + 1)
 
+/* "<suite> share=K/N" runs every Nth test the suite reaches, from the Kth, so
+ * the N shares run each test once between them, each on its own image. Other
+ * share text, or N past SUITE_SHARE_MAX, is refused. */
+#define SUITE_SHARE_PREFIX  "share="
+#define SUITE_SHARE_MAX     64
+
 typedef struct {
     const char* name; /* the suite asked for, borrowed from the request */
     int name_length;  /* its characters; the request may go on with patterns */
     bool found;       /* a suite of that exact name is registered */
+    bool skipped;     /* the registered suite requires the other platform */
     bool refused;     /* a pattern was too long, empty, or one too many */
     int selected;     /* tests that ran */
     int unmatched;    /* patterns that matched no test */

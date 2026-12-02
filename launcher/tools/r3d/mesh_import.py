@@ -31,7 +31,7 @@ from r3d.geometry import (  # noqa: E402
 )
 from r3d.import_settings import (  # noqa: E402
     SettingsError, albedo_jobs, far_skin_region, match_meshes, variant_meshes, load_import_settings, load_scene,
-    seal_camera,
+    seal_camera, thinned_triangles,
 )
 from r3d.light import (  # noqa: E402
     drop_masked,
@@ -59,6 +59,9 @@ from r3d.process_budget import NULL_RECORDER
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import midsurface  # noqa: E402
+from r3d.curves.thin_parts import thin_parts_at
+from r3d.curves.curve_fit import fit_curve, light_curve
+from r3d.curves import curve_asset, curve_format
 from r3d.simplify import Allocation, check_ceiling, densify, simplify  # noqa: E402
 from r3d.thin import pieces, thin, thin_keep
 
@@ -338,6 +341,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
+    thinned = thinned_triangles(settings.thin, tri_m, src.names)
+    curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
+    excluded = np.zeros(len(tri_v), dtype=bool)
+    for part in curve_parts:
+        excluded[part.triangles] = True
     meshes = variant_meshes(settings.meshes, renderer.variant)
     if not carve or scene is None:
         meshes = tuple(rule for rule in meshes if "triangles" in rule)
@@ -371,12 +379,26 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         if selected:
             carved = np.isin(src.tri_o, list(selected))
             seen[carved] = carved_keep[carved]
+        seen &= ~excluded
+        if curve_parts and not seen.any():
+            raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
         step["triangles_out"] = int(seen.sum())
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     mesh_report = {}
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
+        curves = []
+        for part in curve_parts:
+            curve = fit_curve(src.p, src.tri_v, part)
+            if job.bake:
+                curve = light_curve(curve, src, part, occluder, scene.lights, job.bake.ray_offset, bounce,
+                                    ao=job.bake.ao, bounce_intensity=scene.indirect.intensity,
+                                    double_sided=np.isin(src.tri_m[part.triangles],
+                                                          [i for i, name in enumerate(src.names) if name in double_names]))
+            else:
+                curve = light_curve(curve, src, part, None, [], 0)
+            curves.append(curve)
         if settings.simplify:
             log("splitting evenly")
             wp, wt = weld_keeping(points, shown_v)
@@ -448,14 +470,19 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = len(tris)
     from r3d.objects.instances import Instance
 
-    for _, card_shape, _ in accepted_cards:
+    for material, card_shape, _ in accepted_cards:
         p, albedo = card_shape['positions'], card_shape['albedo']
-        # A card keeps one texture on both sides; only its light differs, front and back each lit on its own side.
-        if job.bake:
+        if not job.bake:
+            colours = np.tile(encode_srgb8(albedo), 2)
+        elif src.names[material] in double_names:
+            # Double-sided cards represent leaves facing every way, so both faces take the brighter side.
+            radiance = light(p, card_shape['normals'], np.ones(len(p), bool), intersector, scene.lights,
+                             job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
+                             bounce_intensity=scene.indirect.intensity)
+            colours = np.tile(to_srgb8(albedo * radiance, scene.tonemap_white), 2)
+        else:
             colours = sided_light(p, card_shape['normals'], np.ones(len(p), bool), albedo, albedo, intersector,
                                   scene, job, bounce=bounce)
-        else:
-            colours = np.tile(encode_srgb8(albedo), 2)
         instance = Instance(card_shape['owner'], np.eye(3), np.zeros(3), False, 0.0)
         card_shape['copies'] = [(instance, (p, colours, card_shape['tris'], card_shape['labels']))]
         shapes = [] if shapes is None else shapes
@@ -475,7 +502,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         mesh_report["detail"], mesh_report["authoring"] = detail_report(derived.shapes, mesh_report["passes"],
                                                                         src.object_names, derived.focal)
     return SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris, tri_double=tri_double,
-                           tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes)
+                           tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes, curves=curves)
 
 
 def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bounce, *, preserve_corners=False,
@@ -553,6 +580,11 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
                               **geometry.scale)
     entries = bundle_entries(name, mesh, morph_blob if job.settings.morph else None) if len(mesh.tris) else []
     copies = []
+    curves = getattr(geometry, "curves", None)
+    if curves:
+        entries.append((lcol_asset.sibling_name(name, curve_format.NAME_SUFFIX), curve_asset.TYPE,
+                        curve_asset.write_curves(curves, mesh.position_scale,
+                                                 scene.tonemap_white if job.bake else 0.0)))
     for shape in getattr(geometry, "shapes", None) or ():
         products, placed = write_shape(job, scene, out_dir, name, geometry, shape, recorder)
         entries.extend(products)

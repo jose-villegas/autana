@@ -32,6 +32,18 @@ $(CDPATH= cd -- "$SCRIPT_DIR/../../../../" &&
         \( -type f -name '*.c' ! -name 'suite_*.c' -print \) | LC_ALL=C sort)
 "
 scene_defines="-DCONFIG_LAUNCHER_DEVELOPMENT=0"
+case "${AUTANA_CURVE_BENCH:-}" in
+    profile|counts)
+        scene_provider=
+        scene_sources="$scene_sources main/apps/render_lab/tools/curve_draw_bench.c"
+        scene_out_dir="$SCRIPT_DIR/results/render/curve-$AUTANA_CURVE_BENCH"
+        scene_defines="$scene_defines -fno-omit-frame-pointer"
+        scene_link_options="-Wl,--wrap=raster_draw -Wl,--wrap=r3d_curve_prepare -Wl,--wrap=r3d_span_ribbon"
+        if [ "$AUTANA_CURVE_BENCH" = profile ]; then
+            scene_defines="$scene_defines -DR3D_PATHS=0"
+        fi
+        ;;
+esac
 
 # The lit-mesh scene's views (--view shaded|depth|tiles|meshlets|cull|overdraw) are raster_show()
 # over the same frame, so each is unpinned for the reason the shaded one is: its
@@ -91,6 +103,7 @@ stress-small-grain|--quarter 1 --no-hud --scene stress-small-grain --frames 2|44
 stress-small-dither|--quarter 1 --no-hud --scene stress-small-dither --frames 2|448x368|nopin
 stress-small-off|--quarter 1 --no-hud --scene stress-small-off --frames 2|448x368|nopin
 stress-stack-skip|--quarter 1 --no-hud --scene stress-stack-skip --frames 2|448x368|nopin
+stress-sliver-skip|--quarter 1 --no-hud --scene stress-sliver-skip --frames 2|448x368|nopin
 "
 # One initial draw, the default hold to the first band,
 # then RENDER_SETTLE_BANDS minus one frames for the remaining bands.

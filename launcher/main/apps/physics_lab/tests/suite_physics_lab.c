@@ -111,13 +111,13 @@ test_console_lists_stage_and_switches_without_leaking(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_physics_lab_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_stage_draws_background_and_releases_memory);
     RUN_TEST(test_closing_the_menu_restores_the_stage);
     RUN_TEST(test_console_lists_stage_and_switches_without_leaking);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_physics_lab_suite);
+SUITE_DEVICE_ONLY(run_physics_lab_suite, "exercises the live shell and device framebuffer");

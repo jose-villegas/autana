@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "esp_log.h"
@@ -274,36 +275,37 @@ test_raster_counters(void) {
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(scene), "the scene did not load: see the log above");
     const r3d_instance_t instance = {&mesh, NULL, NULL, NULL};
     const resolution_step_t size = render_lab_render_size(GFX_WIDTH, GFX_HEIGHT);
-    raster_t raster = {.instances = &instance,
-                       .instance_count = 1,
-                       .upscaled = true,
-                       .width = size.width,
-                       .height = size.height,
-                       .destination_width = GFX_WIDTH,
-                       .destination_height = GFX_HEIGHT};
-    ESP_LOGI(TAG, "raster=%dx%d present=%d" LAB_PERF_QUARTER_FORMAT, raster.width, raster.height,
+    raster_t* raster = suite_test_calloc(1, sizeof(*raster));
+    *raster = (raster_t){.instances = &instance,
+                         .instance_count = 1,
+                         .upscaled = true,
+                         .width = size.width,
+                         .height = size.height,
+                         .destination_width = GFX_WIDTH,
+                         .destination_height = GFX_HEIGHT};
+    ESP_LOGI(TAG, "raster=%dx%d present=%d" LAB_PERF_QUARTER_FORMAT, raster->width, raster->height,
              lab_view_present(&render_lab_view_tunables), perf_quarter->name);
-    raster.scratch = memory_alloc(raster_scratch_bytes(&raster), MEMORY_APP);
+    raster->scratch = memory_alloc(raster_scratch_bytes(raster), MEMORY_APP);
     gfx_color_t* destination = memory_alloc(GFX_FRAMEBUFFER_BYTES, MEMORY_APP);
     int32_t* frame_us = malloc(sizeof(*frame_us) * POSES_MAX);
     char* report = malloc(FRAME_COST_REPORT_MAX);
-    TEST_ASSERT_NOT_NULL(raster.scratch);
+    TEST_ASSERT_NOT_NULL(raster->scratch);
     TEST_ASSERT_NOT_NULL(destination);
     TEST_ASSERT_NOT_NULL(frame_us);
     TEST_ASSERT_NOT_NULL(report);
-    const int64_t mean_us = measure_size(&raster, destination, size, frame_us, report);
+    const int64_t mean_us = measure_size(raster, destination, size, frame_us, report);
     ESP_LOGI(TAG, "raster both cores: mean %lldus" LAB_PERF_QUARTER_FORMAT, (long long)mean_us, perf_quarter->name);
     const int bracket = frame_cost_shared_name_index(R3D_STAGE_DRAW_NAME);
     TEST_ASSERT_TRUE(bracket >= 0);
     /* Counters cover core 0's half of the draw. */
     for (size_t event = 0; event < sizeof counter_events / sizeof counter_events[0]; event++) {
-        count_along_path(&raster, destination, bracket, counter_events[event], report);
+        count_along_path(raster, destination, bracket, counter_events[event], report);
         ESP_LOGI(TAG, "%s" LAB_PERF_QUARTER_FORMAT, report, perf_quarter->name);
     }
     free(report);
     free(frame_us);
     memory_free(destination);
-    memory_free(raster.scratch);
+    memory_free(raster->scratch);
 #endif
 }
 
@@ -563,7 +565,7 @@ run_raster_scale_perf_suite(void) {
     if (!handle_is_none(scene)) {
         const entity_t bake = entity_find(scene, name_hash(baked_sponza.bake));
         const char* id = handle_is_none(bake) ? NULL : renderer_mesh_id(bake);
-        if (id == NULL || r3d_lit_mesh_open(pack, id, &mesh) != ASSET_OK) {
+        if (id == NULL || r3d_lit_mesh_open(pack, id, &mesh, NULL) != ASSET_OK) {
             ESP_LOGE(TAG, "the scene's bake did not open");
             scene_release(scene);
             scene = loaded.base.scene = ENTITY_NONE;
@@ -582,11 +584,6 @@ run_raster_scale_perf_suite(void) {
     lens = NULL;
 }
 
-#else /* !DEVICE_BUILD */
-
-void
-run_raster_scale_perf_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER_ON_REQUEST(run_raster_scale_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_raster_scale_perf_suite, "measures device raster performance");

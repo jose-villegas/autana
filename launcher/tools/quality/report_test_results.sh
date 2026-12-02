@@ -13,12 +13,7 @@
 #                tools/results/test_results_<timestamp>.md
 #   --no-restore leave the device on the diagnostics image afterwards.
 #
-# CAPTURE_TIMEOUT overrides the capture window. 3000s, not the 300 this
-# started with: a full pass took 1,125,726 ms once the frame-budget fixtures
-# could allocate their grids, and two consecutive captures were then cut off
-# at 1500s inside the sand suites, with no SELFTEST_COMPLETE and no `us per
-# step` line from the tests that run late. A run that only needs the early
-# suites does not have to wait out the whole window.
+# CAPTURE_TIMEOUT sets an optional cap in seconds for the self-test capture.
 #
 # Everything this does beyond the declarations below (which image, deleting
 # a build directory's sdkconfig that disagrees, asserting the flags took,
@@ -30,7 +25,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 report_name=test_results
 report_dir="$SCRIPT_DIR/../results"
-report_timeout="${CAPTURE_TIMEOUT:-3000}"
+report_timeout="${CAPTURE_TIMEOUT:-}"
 report_suite=""
 
 # Exit 1 here means the capture contains a failing test, which is what this

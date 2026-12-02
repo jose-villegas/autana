@@ -12,7 +12,7 @@ The view ([raster_overdraw.h](../../../launcher/main/render/view/raster_overdraw
 counts, per pixel, the spans that reached it and the spans that won its depth
 test, and paints the first count.
 
-- A cluster the cull drops never reaches a pixel, so it adds nothing here.
+- A cluster outside the frustum or skipped behind drawn depth adds no layers.
 - A hidden cluster (red in [the cull view](Culling.md#the-cull-seen)) adds
   tested layers but no written ones.
 - The frame totals (pixels, layers tested and written, the most at one pixel)

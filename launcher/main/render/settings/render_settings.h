@@ -107,6 +107,7 @@ typedef struct {
 typedef struct {
     bool cull;                   /* basic: skips clusters and world boxes outside the picture */
     bool depth_fit;              /* advanced: depth steps go where the kept scene is, not to near_z; needs cull */
+    bool curves;                 /* basic: draws thin curves and fits their depth */
     bool batched;                /* advanced: one transform and one draw fork/join a batch, not an instance */
     bool partial_redraw;         /* basic: a still camera redraws only the rows that moved; the picture is the same */
     render_lod_settings_t lod;   /* the level pick (docs/render/frame/Levels-of-Detail.md) */
@@ -120,6 +121,13 @@ typedef struct {
 
 /* RENDER_SETTINGS_DEFAULT, from default.render.toml beside this header. */
 #include "render/settings/render_settings_default.h"
+
+#define RENDER_SETTINGS_SAME_FIELD(field, type, valid) &&a->field == b->field
+
+static inline bool
+render_settings_equal(const render_settings_t* a, const render_settings_t* b) {
+    return true RENDER_SETTINGS_FIELDS(RENDER_SETTINGS_SAME_FIELD);
+}
 
 /* The pack entry a .pack.toml's `render` key bakes: a TABL with one row per field,
  * a float in 1/2^RENDER_SETTINGS_FRAC_BITS steps, a bool or an int as itself. */

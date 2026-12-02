@@ -4,6 +4,8 @@
  * run, so the rest of the test still runs first. */
 #pragma once
 
+#include <stddef.h>
+
 /* Most cleanups one test can have registered at once. */
 #define TEST_CLEANUP_MAX          4
 
@@ -25,5 +27,8 @@ void suite_fail_after_test(const char* message);
 /* The deferred failures so far, comma-separated, and forgets them; NULL when
  * there are none. suite_run_test_cleanup() fails the test with them. */
 const char* suite_take_deferred_failure(void);
+
+/* Zeroed storage owned by the current test. Allocation failure fails the test. */
+void* suite_test_calloc(size_t count, size_t size);
 
 void suite_run_test_cleanup(void);

@@ -56,7 +56,7 @@ static void release_fixture(void);
 static r3d_pipeline_work_t*
 pipeline_work(void) {
     if (work == NULL) {
-        work = malloc(r3d_pipeline_work_bytes());
+        work = calloc(1, r3d_pipeline_work_bytes());
     }
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_NOT_NULL(work);
@@ -226,7 +226,7 @@ test_a_flat_triangle_keeps_its_face_colour_and_interpolates_depth(void) {
 }
 
 static void
-uniform_triangle_matches_solid(float left, float r, float g, float b, bool capped) {
+uniform_triangle_matches_solid(float left, float r, float g, float b) {
     const r3d_span_vertex_t a = sv(left, 4, 0.2F, r, g, b), b0 = sv(52, 4, 0.8F, r, g, b),
                             c = sv(left, 40, 0.5F, r, g, b);
     const r3d_span_target_t actual = fixture();
@@ -238,13 +238,8 @@ uniform_triangle_matches_solid(float left, float r, float g, float b, bool cappe
     TEST_ASSERT_NOT_NULL(want_depth);
     const r3d_span_target_t want = r3d_span_target(want_color, want_depth, W, 0, H);
     const uint16_t face = r3d_span_pack_rgb(r, g, b);
-    if (capped) {
-        r3d_span_capped_triangle(&actual, &a, &b0, &c, R3D_SPAN_FACE_NONE);
-        r3d_span_capped_triangle(&want, &a, &b0, &c, face);
-    } else {
-        r3d_span_triangle(&actual, &a, &b0, &c);
-        r3d_span_triangle_solid(&want, &a, &b0, &c, face);
-    }
+    r3d_span_triangle(&actual, &a, &b0, &c);
+    r3d_span_triangle_solid(&want, &a, &b0, &c, face);
     const bool same_color = memcmp(color, want_color, sizeof(*color) * W * H) == 0;
     const bool same_depth = memcmp(depth, want_depth, sizeof(*depth) * W * H) == 0;
     free(want_color);
@@ -256,22 +251,17 @@ uniform_triangle_matches_solid(float left, float r, float g, float b, bool cappe
 
 static void
 test_a_walked_uniform_triangle_matches_solid(void) {
-    uniform_triangle_matches_solid(4, 73, 127, 211, false);
+    uniform_triangle_matches_solid(4, 73, 127, 211);
 }
 
 static void
 test_a_walked_uniform_triangle_clipped_left_matches_solid(void) {
-    uniform_triangle_matches_solid(-12, 73, 127, 211, false);
+    uniform_triangle_matches_solid(-12, 73, 127, 211);
 }
 
 static void
 test_a_walked_uniform_triangle_clamps_constant_colours(void) {
-    uniform_triangle_matches_solid(-12, UINT8_MAX + 17, -17, 127, false);
-}
-
-static void
-test_a_capped_walked_uniform_triangle_matches_solid(void) {
-    uniform_triangle_matches_solid(-12, UINT8_MAX + 17, -17, 127, true);
+    uniform_triangle_matches_solid(-12, UINT8_MAX + 17, -17, 127);
 }
 
 static void
@@ -322,8 +312,6 @@ test_a_tiny_solid_triangle_takes_its_face_colour(void) {
 typedef enum {
     DOOR_ENTRY_TRIANGLE,
     DOOR_ENTRY_SOLID,
-    DOOR_ENTRY_CAPPED,
-    DOOR_ENTRY_CAPPED_SOLID,
     DOOR_ENTRIES,
 } door_entry_t;
 
@@ -355,22 +343,18 @@ door_triangle(r3d_span_vertex_t v[3]) {
     v[2] = sv(10.2F, 42.6F, 0.5F, 0, 0, 255);
 }
 
-/* `entry` plain when `door` is 0, else through it, capped where the entry is. */
+/* A zero door selects the ordinary fill. */
 static void
 draw_door_entry(door_entry_t entry, const r3d_span_target_t* target, const r3d_span_vertex_t v[3], uint16_t door) {
     const uint16_t face = DOOR_FACE;
     if (door != 0) {
-        r3d_span_target_t capped = *target;
-        capped.skip_hidden = entry == DOOR_ENTRY_CAPPED || entry == DOOR_ENTRY_CAPPED_SOLID;
-        const bool solid = entry == DOOR_ENTRY_SOLID || entry == DOOR_ENTRY_CAPPED_SOLID;
-        r3d_span_screen_triangle(&capped, &v[0], &v[1], &v[2], solid ? face : R3D_SPAN_FACE_NONE, door, false);
+        const bool solid = entry == DOOR_ENTRY_SOLID;
+        r3d_span_screen_triangle(target, &v[0], &v[1], &v[2], solid ? face : R3D_SPAN_FACE_NONE, door, false);
         return;
     }
     switch (entry) {
         case DOOR_ENTRY_TRIANGLE: r3d_span_triangle(target, &v[0], &v[1], &v[2]); break;
         case DOOR_ENTRY_SOLID: r3d_span_triangle_solid(target, &v[0], &v[1], &v[2], face); break;
-        case DOOR_ENTRY_CAPPED: r3d_span_capped_triangle(target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE); break;
-        case DOOR_ENTRY_CAPPED_SOLID: r3d_span_capped_triangle(target, &v[0], &v[1], &v[2], face); break;
         case DOOR_ENTRIES: break;
     }
 }
@@ -387,6 +371,69 @@ canvases_clear(void) {
     canvases = calloc(CANVASES, sizeof *canvases);
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_NOT_NULL(canvases);
+}
+
+static void
+test_bistro_sliver_writer_matches_fill_coverage(void) {
+    /* Projected corners of the sliver at frame 44 of Bistro's camera path. */
+    static const r3d_span_vertex_t v[] = {
+        {253, 1752, 0x1.604ae6p-2F, 200, 197, 185},
+        {635, 1783, 0x1.914de6p-2F, 205, 201, 191},
+        {207, 1743, 0x1.cae93ep-2F, 201, 200, 189},
+    };
+
+    enum { ORIGIN_X = 12, ORIGIN_Y = 100 };
+
+    r3d_span_vertex_t translated[R3D_SPAN_CORNERS];
+    memcpy(translated, v, sizeof translated);
+    for (size_t k = 0; k < R3D_SPAN_CORNERS; k++) {
+        translated[k].x -= ORIGIN_X * R3D_SUBPIXEL;
+        translated[k].y -= ORIGIN_Y * R3D_SUBPIXEL;
+    }
+
+    enum { SHADED, SOLID, MEAN };
+
+    const uint16_t face = RGB565BE(0xc0a080);
+    const uint16_t mean = r3d_span_mean_rgb(&translated[0], &translated[1], &translated[2]);
+    const uint16_t limit = r3d_span_depth_limit(v[2].z);
+    const r3d_span_vertex_t* a = &translated[0];
+    const r3d_span_vertex_t* b = &translated[1];
+    const r3d_span_vertex_t* c = &translated[2];
+    const uint16_t tag = 1;
+    const r3d_span_writer_t writer = {
+        .span = raster_attachment_tag, .attachment = GFX_ATTACHMENT_FURTHER, .value = tag};
+    for (int kind = SHADED; kind <= MEAN; kind++) {
+        canvases_clear();
+        r3d_span_target_t target = canvas_target(CANVAS_PLAIN);
+        uint16_t* const tags = canvases[CANVAS_REST].depth;
+        target.skip_hidden = true;
+        target.writers = &writer;
+        target.writer_count = 1;
+        target.rows.count++;
+        target.rows.attachment[GFX_ATTACHMENT_FURTHER] = (image_t){tags, IMAGE_U16, W, H, IMAGE_PITCH(IMAGE_U16, W)};
+        switch (kind) {
+            case SHADED:
+                r3d_span_capped_triangle(&target, a, b, c, R3D_SPAN_FACE_NONE);
+                r3d_span_triangle_write(&target, a, b, c, false);
+                break;
+            case SOLID:
+                r3d_span_capped_triangle(&target, a, b, c, face);
+                r3d_span_triangle_write(&target, a, b, c, true);
+                break;
+            case MEAN: r3d_span_triangle_mean(&target, a, b, c); break;
+        }
+        int covered = 0;
+        for (int i = 0; i < W * H; i++) {
+            const uint16_t z = canvases[CANVAS_PLAIN].depth[i];
+            TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
+            TEST_ASSERT_EQUAL_UINT16(z != R3D_DEPTH_EMPTY ? tag : 0, tags[i]);
+            if (z != R3D_DEPTH_EMPTY && kind != SHADED) {
+                TEST_ASSERT_EQUAL_HEX16(kind == SOLID ? face : mean, canvases[CANVAS_PLAIN].color[i]);
+            }
+            covered += z != R3D_DEPTH_EMPTY;
+        }
+        TEST_ASSERT_GREATER_THAN_INT(0, covered);
+    }
 }
 
 static unsigned
@@ -408,7 +455,7 @@ assert_colours_close(uint16_t want_be, uint16_t got_be) {
 static void
 check_door_pixel(door_entry_t entry, int i, const door_canvas_t* from) {
     TEST_ASSERT_INT_WITHIN(DOOR_DEPTH_SLACK, canvases[CANVAS_PLAIN].depth[i], from->depth[i]);
-    if (entry == DOOR_ENTRY_SOLID || entry == DOOR_ENTRY_CAPPED_SOLID) {
+    if (entry == DOOR_ENTRY_SOLID) {
         TEST_ASSERT_EQUAL_HEX16(DOOR_FACE, from->color[i]);
     } else {
         assert_colours_close(canvases[CANVAS_PLAIN].color[i], from->color[i]);
@@ -476,16 +523,6 @@ test_a_door_and_its_complement_together_fill_what_a_plain_triangle_fills_once(vo
 static void
 test_a_door_and_its_complement_split_a_solid_triangle_in_its_face_colour(void) {
     check_every_door_partitions(DOOR_ENTRY_SOLID);
-}
-
-static void
-test_a_door_and_its_complement_split_a_capped_triangle(void) {
-    check_every_door_partitions(DOOR_ENTRY_CAPPED);
-}
-
-static void
-test_a_door_and_its_complement_split_a_capped_solid_triangle(void) {
-    check_every_door_partitions(DOOR_ENTRY_CAPPED_SOLID);
 }
 
 static void
@@ -844,10 +881,10 @@ test_small_shaded_triangles_keep_their_planes_in_range_in_any_window(void) {
         memcpy(whole_color, color, sizeof(*color) * W * H);
         memcpy(whole_depth, depth, sizeof(*depth) * W * H);
         t = fixture();
-        const r3d_span_target_t top = fixture_rows(0, split);
-        const r3d_span_target_t bottom = fixture_rows(split, H);
-        draw_shaded(&top, &tri);
-        draw_shaded(&bottom, &tri);
+        t = fixture_rows(0, split);
+        draw_shaded(&t, &tri);
+        t = fixture_rows(split, H);
+        draw_shaded(&t, &tri);
         shaded += !r3d_span_extent(&tri.v[0], &tri.v[1], &tri.v[2]).flat && covered() > 0;
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(whole_depth, depth, sizeof(*depth) * W * H, "a window drew another depth");
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(whole_color, color, sizeof(*color) * W * H, "a window drew another colour");
@@ -1366,6 +1403,8 @@ typedef struct {
     r3d_lit_node_t node;
 } screen_mesh_t;
 
+static screen_mesh_t* window_edge_mesh;
+
 static r3d_lit_mesh_t
 screen_mesh(screen_mesh_t* m, int vertices, int triangles) {
     for (int v = 0; v < vertices; v++) {
@@ -1475,20 +1514,19 @@ test_a_triangle_with_corners_past_the_snap_range_fills_its_centres(void) {
  * r3d_pipeline_draw into the window of rows [row0, row1): whether it covered
  * that pixel and wrote its depth. */
 static void
-draw_around_one_centre(int x, int y, int row0, int row1) {
+draw_around_one_centre(screen_mesh_t* m, int x, int y, int row0, int row1) {
     const int cx = (x * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2);
     const int cy = (y * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2);
-    screen_mesh_t m;
     const int16_t corners[3][2] = {{(int16_t)(cx - 3), (int16_t)(cy - 3)},
                                    {(int16_t)(cx + 4), (int16_t)(cy - 3)},
                                    {(int16_t)cx, (int16_t)(cy + 4)}};
     for (int k = 0; k < 3; k++) {
-        m.positions[k][0] = corners[k][0];
-        m.positions[k][1] = corners[k][1];
-        m.positions[k][2] = 1;
-        m.triangles[0][k] = (uint16_t)k;
+        m->positions[k][0] = corners[k][0];
+        m->positions[k][1] = corners[k][1];
+        m->positions[k][2] = 1;
+        m->triangles[0][k] = (uint16_t)k;
     }
-    const r3d_lit_mesh_t mesh = screen_mesh(&m, 3, 1);
+    const r3d_lit_mesh_t mesh = screen_mesh(m, 3, 1);
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
     const uint16_t visible[1] = {0};
     r3d_pipeline_vertex_t cs[3];
@@ -1505,11 +1543,14 @@ draw_around_one_centre(int x, int y, int row0, int row1) {
  * drops triangles holding no centre keeps it. */
 static void
 test_a_triangle_whose_only_centre_is_at_a_window_edge_is_drawn(void) {
-    const int row0 = 10;
-    const int row1 = 30;
-    const int spots[4][2] = {{0, 15}, {W - 1, 15}, {20, row0}, {20, row1 - 1}};
+    enum { row0 = 10, row1 = 30 };
+
+    suite_set_test_cleanup(release_fixture);
+    screen_mesh_t* const mesh_data = window_edge_mesh = malloc(sizeof(*mesh_data));
+    TEST_ASSERT_NOT_NULL(mesh_data);
+    static const int spots[4][2] = {{0, 15}, {W - 1, 15}, {20, row0}, {20, row1 - 1}};
     for (int i = 0; i < 4; i++) {
-        draw_around_one_centre(spots[i][0], spots[i][1], row0, row1);
+        draw_around_one_centre(mesh_data, spots[i][0], spots[i][1], row0, row1);
     }
 }
 
@@ -1541,7 +1582,8 @@ test_a_cluster_writes_no_depth_nearer_than_its_limit(void) {
     r3d_pipeline_vertex_t cs[4];
     r3d_pipeline_rows_t rows;
     const r3d_lit_mesh_t mesh = slanted_quad(&m, cs, &rows);
-    const r3d_span_target_t target = fixture();
+    r3d_span_target_t target = fixture();
+    target.skip_hidden = true;
     const uint16_t visible[1] = {0};
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
     r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, &rows, &target, pipeline_work());
@@ -1605,20 +1647,20 @@ static uint16_t* tall_depth;
 
 static void
 release_tall(void) {
+    release_fixture();
     free(tall_color);
     tall_color = NULL;
     free(tall_depth);
     tall_depth = NULL;
 }
 
-/* The sliver whose fill once carried its depth plane far past its nearest
- * vertex's: (x, y) in pixels and inverse depth, 1/16 pixel steps. */
+/* This sliver saturates its depth step. */
 #define SLIVER_BOTTOM_ROW 400
 #define SLIVER_NEAR_Z     0.25F
 #define SLIVER_FAR_Z      0.125F
 #define SLIVER_RIGHT_X    (22.0F + (1.0F / R3D_SUBPIXEL))
 
-/* The pixel the old fill wrote R3D_DEPTH_NEAREST at. */
+/* The uncapped plane reaches R3D_DEPTH_NEAREST at this pixel. */
 #define SLIVER_WITNESS_X  21
 #define SLIVER_WITNESS_Y  299
 
@@ -1640,7 +1682,8 @@ test_a_sliver_over_depth_above_its_limit_draws_nothing(void) {
     const r3d_span_vertex_t v[3] = {sv(20.0F, 0.0F, SLIVER_FAR_Z, 9, 9, 9),
                                     sv(22.0F, (float)SLIVER_BOTTOM_ROW, SLIVER_NEAR_Z, 9, 9, 9),
                                     sv(SLIVER_RIGHT_X, (float)SLIVER_BOTTOM_ROW, SLIVER_FAR_Z, 9, 9, 9)};
-    const r3d_span_target_t target = r3d_span_target(tall_color, tall_depth, W, 0, rows);
+    r3d_span_target_t target = r3d_span_target(tall_color, tall_depth, W, 0, rows);
+    target.skip_hidden = true;
     r3d_span_capped_triangle(&target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE);
     TEST_ASSERT_EQUAL_HEX16_MESSAGE(above, tall_depth[(SLIVER_WITNESS_Y * W) + SLIVER_WITNESS_X],
                                     "the sliver wrote depth past its limit");
@@ -1780,7 +1823,8 @@ test_large_steep_triangles_write_no_depth_past_their_limit(void) {
         saturated += limit == R3D_DEPTH_NEAREST;
         const int row0 = random_within(&state, 0, H / 2);
         (void)fixture();
-        const r3d_span_target_t window = fixture_rows(row0, row0 + (H / 2));
+        r3d_span_target_t window = fixture_rows(row0, row0 + (H / 2));
+        window.skip_hidden = true;
         r3d_span_capped_triangle(&window, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE);
         r3d_span_capped_triangle(&window, &v[0], &v[2], &v[1], R3D_SPAN_FACE_NONE);
         for (int i = 0; i < W * H; i++) {
@@ -2374,6 +2418,19 @@ reference_frame(const parts_t* p, const r3d_lens_t* lens, gfx_color_t* upscaled)
 /* A raster's one mesh, as the instance it is. */
 #define ONE_MESH(m) .instances = &(const r3d_instance_t){(m), NULL, NULL, NULL}, .instance_count = 1
 
+/* The buffers a frame test works in: freed by the cleanup, so a failed
+ * assertion leaves nothing behind in the arena. */
+static struct {
+    raster_t* raster;
+    raster_buffers_t* carved;
+    void* scratch;
+    uint16_t* want;
+    uint16_t* destination;
+    uint16_t* color; /* copies of what was drawn */
+    mat4f_t* models; /* placed copies' model matrices */
+    uint16_t* depth;
+} frame_held;
+
 typedef struct {
     const char* at;
     size_t size;
@@ -2405,18 +2462,24 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     build_wall_and_stack(p);
     const r3d_lit_mesh_t empty = {0};
     const r3d_instance_t instances[] = {{&p->mesh, NULL, NULL, NULL}, {&empty, NULL, NULL, NULL}};
-    raster_t raster = {.instances = instances, .instance_count = 2, .width = W, .height = H};
-    const size_t bytes = raster_scratch_bytes(&raster);
-    char* scratch = malloc(bytes);
+    raster_t* const raster = frame_held.raster = calloc(1, sizeof(*raster));
+    suite_set_test_cleanup(release_fixture);
+    TEST_ASSERT_NOT_NULL(raster);
+    raster->instances = instances;
+    raster->instance_count = sizeof(instances) / sizeof(instances[0]);
+    raster->width = W;
+    raster->height = H;
+    const size_t bytes = raster_scratch_bytes(raster);
+    char* scratch = frame_held.scratch = malloc(bytes);
     TEST_ASSERT_NOT_NULL(scratch);
-    raster.scratch = scratch;
-    raster_buffers_t* const b = malloc(sizeof *b);
+    raster->scratch = scratch;
+    raster_buffers_t* const b = frame_held.carved = malloc(sizeof(*b));
     TEST_ASSERT_NOT_NULL(b);
-    *b = raster_carve(&raster);
+    *b = raster_carve(raster);
     const span_of_bytes_t parts[] = {
         {(const char*)b->cs, sizeof(r3d_pipeline_vertex_t) * (size_t)p->mesh.vertex_count},
         {(const char*)b->rows, sizeof(r3d_pipeline_rows_t) * (size_t)p->mesh.cluster_count},
-        {(const char*)b->depth_near, raster_culled_bytes(&raster)},
+        {(const char*)b->depth_near, raster_culled_bytes(raster)},
         {(const char*)b->work[0], r3d_pipeline_work_bytes()},
         {(const char*)b->work[1], r3d_pipeline_work_bytes()},
         {(const char*)b->draw, bytes - (size_t)((const char*)b->draw - scratch)},
@@ -2444,19 +2507,17 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     /* The census holds its head, every drawn instance's slot and the kept
      * copies, and takes whole cache ways, so the parts after it keep the
      * cache sets they have without it. */
-    const raster_lengths_t lengths = raster_lengths(&raster);
-    const r3d_batch_draw_t* copies = raster_census_place(&raster);
+    const raster_lengths_t lengths = raster_lengths(raster);
+    const r3d_batch_draw_t* copies = raster_census_place(raster);
     TEST_ASSERT_TRUE((const char*)b->culled == (const char*)b->depth_near + RASTER_CULLED_AT);
     TEST_ASSERT_TRUE((const char*)copies >= (const char*)(b->culled + lengths.culled));
-    TEST_ASSERT_TRUE(raster_culled_bytes(&raster)
+    TEST_ASSERT_TRUE(raster_culled_bytes(raster)
                      >= (size_t)((const char*)(copies + lengths.copies) - (const char*)b->depth_near));
     TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)(((const char*)b->cs - (const char*)b->depth_near) % RASTER_CACHE_WAY));
-    raster.width /= 2;
-    raster.height /= 2;
-    const raster_buffers_t smaller = raster_carve(&raster);
+    raster->width /= 2;
+    raster->height /= 2;
+    const raster_buffers_t smaller = raster_carve(raster);
     TEST_ASSERT_TRUE(b->culled == smaller.culled && b->depth_near == smaller.depth_near);
-    free(scratch);
-    free(b);
 }
 
 /* The view and the reference at one eye height, each in a frame of its own
@@ -2537,17 +2598,6 @@ test_the_two_core_frame_matches_one_full_draw(void) {
     free(want);
     free(upscaled);
 }
-
-/* The buffers a frame test works in: freed by the cleanup, so a failed
- * assertion leaves nothing behind in the arena. */
-static struct {
-    void* scratch;
-    uint16_t* want;
-    uint16_t* destination;
-    uint16_t* color; /* copies of what was drawn */
-    mat4f_t* models; /* placed copies' model matrices */
-    uint16_t* depth;
-} frame_held;
 
 /* A raster of `instances` drawn as `W` by `H`, upscaled to twice that, with
  * its buffers. */
@@ -2740,7 +2790,9 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     struct {
         raster_t raster;
         render_view_t view;
-    }* const work = malloc(sizeof *work);
+        r3d_instance_t instances[1 + BATCH_COPIES];
+        raster_cull_frame_t frame;
+    }* const work = calloc(1, sizeof(*work));
 
     TEST_ASSERT_NOT_NULL(work);
     parts_t* const wall = parts_buffer(&shared_parts);
@@ -2751,14 +2803,14 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     TEST_ASSERT_TRUE(BATCH_COPIES * card->mesh.vertex_count <= wall->mesh.vertex_count);
     mat4f_t* models = frame_held.models = malloc(sizeof(*models) * BATCH_COPIES);
     TEST_ASSERT_NOT_NULL(models);
-    r3d_instance_t instances[1 + BATCH_COPIES] = {{&wall->mesh, NULL, NULL, NULL}};
+    work->instances[0].mesh = &wall->mesh;
     for (int i = 0; i < BATCH_COPIES; i++) {
         transformf_t pose = transformf_identity();
         transformf_set_position(&pose, (vec3f_t){-300.0F + (90.0F * (float)i), 60.0F * (float)(i % 3), 0.0F});
         models[i] = transformf_compute_matrix(&pose);
-        instances[1 + i] = (r3d_instance_t){&card->mesh, &models[i], NULL, NULL};
+        work->instances[1 + i] = (r3d_instance_t){&card->mesh, &models[i], NULL, NULL};
     }
-    work->raster = census_raster(instances, 1 + BATCH_COPIES);
+    work->raster = census_raster(work->instances, 1 + BATCH_COPIES);
     uint16_t* const want = frame_held.color = malloc(sizeof(*want) * 2 * W * H);
     TEST_ASSERT_NOT_NULL(want);
     const fixture_camera_t camera = camera_down_plus_z(150.0f, -400, 1.0f);
@@ -2777,9 +2829,8 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     TEST_ASSERT_EQUAL_INT(1 + per_batch, raster_batch_end(&work->raster, 1));
     TEST_ASSERT_LESS_THAN_INT(1 + BATCH_COPIES, raster_batch_count(&work->raster));
     raster_draw(&work->raster, &work->view);
-    raster_cull_frame_t frame = {0};
-    raster_cull_frame_compose(&frame, &work->raster, false);
-    TEST_ASSERT_EQUAL_INT(raster_batch_count(&work->raster), frame.transform_batches);
+    raster_cull_frame_compose(&work->frame, &work->raster, false);
+    TEST_ASSERT_EQUAL_INT(raster_batch_count(&work->raster), work->frame.transform_batches);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want, raster_color(&work->raster), W * H);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want + (W * H), raster_depth(&work->raster), W * H);
     free(work);
@@ -3149,36 +3200,43 @@ static void
 test_show_reads_the_depth_of_the_frame_just_rendered_and_leaves_it_alone(void) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
-    gfx_color_t* upscaled = malloc(sizeof(gfx_color_t) * 4 * W * H);
-    char* scratch = malloc(raster_scratch_bytes(&(raster_t){ONE_MESH(&p->mesh), .width = W, .height = H,
-                                                            .destination_width = 2 * W, .destination_height = 2 * H}));
-    uint16_t* depth_before = malloc(sizeof(uint16_t) * W * H);
-    uint16_t* shaded = malloc(sizeof(uint16_t) * W * H);
+    const r3d_instance_t instance = {.mesh = &p->mesh};
+    suite_set_test_cleanup(release_fixture);
+    raster_t* const raster = frame_held.raster = calloc(1, sizeof(*raster));
+    TEST_ASSERT_NOT_NULL(raster);
+    raster->instances = &instance;
+    raster->instance_count = 1;
+    raster->width = W;
+    raster->height = H;
+    raster->clear = SKY;
+    raster->upscaled = true;
+    raster->destination_width = 2 * W;
+    raster->destination_height = 2 * H;
+    raster->scratch = frame_held.scratch = malloc(raster_scratch_bytes(raster));
+    gfx_color_t* upscaled = frame_held.destination = malloc(sizeof(*upscaled) * 4 * W * H);
+    uint16_t* depth_before = frame_held.depth = malloc(sizeof(*depth_before) * W * H);
+    uint16_t* shaded = frame_held.color = malloc(sizeof(*shaded) * W * H);
+    TEST_ASSERT_NOT_NULL(raster->scratch);
     TEST_ASSERT_NOT_NULL(upscaled);
-    TEST_ASSERT_NOT_NULL(scratch);
     TEST_ASSERT_NOT_NULL(depth_before);
     TEST_ASSERT_NOT_NULL(shaded);
-    raster_t raster = {
-        ONE_MESH(&p->mesh),         .width = W, .height = H, .clear = SKY, .upscaled = true, .destination_width = 2 * W,
-        .destination_height = 2 * H};
-    raster.scratch = scratch;
 
     static const float eye_heights[] = {-100.0f, 150.0f, 300.0f};
     uint16_t first_depth_sum = 0;
     for (int e = 0; e < 3; e++) {
         const fixture_camera_t camera = camera_down_plus_z(eye_heights[e], -400, 1.0f);
-        const render_view_t frame_view = render_view_fixture(&camera, &raster, 0);
-        raster_draw(&raster, &frame_view);
-        memcpy(depth_before, raster_depth(&raster), sizeof(uint16_t) * W * H);
-        memcpy(shaded, raster_color(&raster), sizeof(uint16_t) * W * H);
+        const render_view_t frame_view = render_view_fixture(&camera, raster, 0);
+        raster_draw(raster, &frame_view);
+        memcpy(depth_before, raster_depth(raster), sizeof(uint16_t) * W * H);
+        memcpy(shaded, raster_color(raster), sizeof(uint16_t) * W * H);
 
-        raster_show(&raster);
-        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(shaded, raster_color(&raster), W * H,
+        raster_show(raster);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(shaded, raster_color(raster), W * H,
                                               "the shaded view changed the render");
 
-        show_view(&raster, raster_depth_view(NULL));
-        raster_upscale(&raster, upscaled, raster.destination_width, raster.destination_height);
-        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(depth_before, raster_depth(&raster), W * H,
+        show_view(raster, raster_depth_view(NULL));
+        raster_upscale(raster, upscaled, raster->destination_width, raster->destination_height);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(depth_before, raster_depth(raster), W * H,
                                               "showing the depth changed it");
         int drawn = 0;
         uint16_t depth_sum = 0;
@@ -3202,10 +3260,6 @@ test_show_reads_the_depth_of_the_frame_just_rendered_and_leaves_it_alone(void) {
             TEST_ASSERT_TRUE_MESSAGE(depth_sum != first_depth_sum, "the eye moved and the depth did not");
         }
     }
-    free(shaded);
-    free(depth_before);
-    free(scratch);
-    free(upscaled);
 }
 
 static void
@@ -3221,6 +3275,10 @@ release_fixture(void) {
     shared_parts = NULL;
     free(other_parts);
     other_parts = NULL;
+    free(window_edge_mesh);
+    window_edge_mesh = NULL;
+    free(frame_held.raster);
+    free(frame_held.carved);
     free(frame_held.scratch);
     free(frame_held.want);
     free(frame_held.destination);
@@ -3253,7 +3311,7 @@ static int
 draw_split_of(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, const r3d_pipeline_rows_t* rows, int count,
               int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, clusters, count, rows};
-    return r3d_pipeline_draw_split(&part, 1, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
 }
 
 static void
@@ -3268,7 +3326,7 @@ test_parts_split_as_their_clusters_in_order(void) {
         TEST_ASSERT_EQUAL_INT(transform_split_of(&mesh, both, 2, permille),
                               r3d_pipeline_transform_split(halves, 2, permille));
         TEST_ASSERT_EQUAL_INT(draw_split_of(&mesh, both, rows, 2, 640, permille),
-                              r3d_pipeline_draw_split(halves, 2, 640, permille));
+                              r3d_pipeline_draw_split(halves, 2, NULL, 640, permille));
     }
 }
 
@@ -3357,13 +3415,11 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_walked_uniform_triangle_matches_solid);
     RUN_TEST(test_a_walked_uniform_triangle_clipped_left_matches_solid);
     RUN_TEST(test_a_walked_uniform_triangle_clamps_constant_colours);
-    RUN_TEST(test_a_capped_walked_uniform_triangle_matches_solid);
     RUN_TEST(test_a_walked_triangle_with_one_colour_level_difference_interpolates);
     RUN_TEST(test_a_tiny_solid_triangle_takes_its_face_colour);
     RUN_TEST(test_a_door_and_its_complement_together_fill_what_a_plain_triangle_fills_once);
+    RUN_TEST(test_bistro_sliver_writer_matches_fill_coverage);
     RUN_TEST(test_a_door_and_its_complement_split_a_solid_triangle_in_its_face_colour);
-    RUN_TEST(test_a_door_and_its_complement_split_a_capped_triangle);
-    RUN_TEST(test_a_door_and_its_complement_split_a_capped_solid_triangle);
     RUN_TEST(test_a_mask_drawing_every_pixel_of_its_tile_fills_what_a_plain_triangle_fills);
     RUN_TEST(test_a_door_over_nearer_depth_leaves_that_depth_and_colour);
     RUN_TEST(test_writers_run_only_over_the_pixels_a_door_leaves_open);

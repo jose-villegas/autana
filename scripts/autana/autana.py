@@ -40,7 +40,8 @@ import device_lock  # noqa: E402  (path must be set up first)
 import autana_config  # noqa: E402  (path must be set up first)
 from espressif import idf_note_lines, require_idf  # noqa: E402
 from version import __version__  # noqa: E402
-from device_capture import BUILD_ID_REQUEST, PERF_SEGMENT, parse_apps  # noqa: E402
+from device_capture import (BUILD_ID_REQUEST, PERF_SEGMENT, SUITE_LIST_END, SUITE_LIST_REPLY,  # noqa: E402
+                            SUITE_LIST_REQUEST, parse_apps, parse_suite_list)
 
 # The launcher hint belongs to this invocation; children resolve their own caller.
 CALLER_PID = os.environ.pop(device_lock.CALLER_PID_ENV, None)
@@ -940,12 +941,12 @@ def selftest(args):
     out, rest = pop_value(rest, "--out")
     usage = "usage: autana selftest [seconds] [--verbose] [--perf-scope] [--hot-tunables] [--out PATH]"
     reject_unknown("selftest", rest)
-    seconds = seconds_argument(rest, 3000.0, usage)
+    seconds = seconds_argument(rest, None, usage)
     project = resolve_project()
     print(f"autana selftest: every suite, {project}", flush=True)
-    command = device_command(
-        "selftest", "--worktree", project, "--max-seconds", str(seconds),
-    )
+    command = device_command("selftest", "--worktree", project)
+    if seconds is not None:
+        command += ["--max-seconds", str(seconds)]
     if verbose:
         command.append("--verbose")
     if perf_scope:
@@ -1056,37 +1057,29 @@ def take_back(args):
     return call_device(device_command("take-back"))
 
 
-def parse_suite_list(replies):
-    """`RUNSUITE ?` replies -> [{"name", "on_request"}], in name order."""
-    if not replies or not re.fullmatch(r"RUNSUITE_END count=([0-9]+)", replies[-1]):
-        raise ValueError("autana suite list: no suite listing - the board needs a self-test "
-                         "image (autana flash diag)")
-    rows = [re.fullmatch(r"RUNSUITE_SUITE name=(\w+) on_request=([01])", reply) for reply in replies[:-1]]
-    if None in rows or len(rows) != int(replies[-1].split("=")[1]):
-        raise ValueError(f"autana suite list: incomplete listing: {replies}")
-    return sorted(({"name": row[1], "on_request": row[2] == "1"} for row in rows), key=lambda row: row["name"])
-
-
 def suite_list(args):
     """What the self-test image on the board registers (`RUNSUITE ?`):
-    what this lists is exactly what `suite <name>` can run there."""
+    includes skipped suites and their reasons."""
     json_output = "--json" in args
     args = [arg for arg in args if arg != "--json"]
     if len(args) > 1:
         sys.exit("usage: autana suite list [text] [--json]")
     wanted = args[0].lower() if args else ""
-    code, replies = send("RUNSUITE ?", reply="RUNSUITE_", until=["RUNSUITE_END"])
+    code, replies = send(SUITE_LIST_REQUEST, reply=SUITE_LIST_REPLY, until=[SUITE_LIST_END])
     try:
         found = parse_suite_list(replies)
     except ValueError as error:
-        print(error, file=sys.stderr)
+        print(f"autana suite list: {error} - the board needs a self-test image (autana flash diag)", file=sys.stderr)
         return code or 1
     shown = [row for row in found if wanted in row["name"].lower()]
     if json_output:
         print(json.dumps({"suites": shown}))
         return 0
     for row in shown:
-        print(f"  {row['name']}" + (" [on request]" if row["on_request"] else ""))
+        annotation = " [on request]" if row["on_request"] else ""
+        if "skip_reason" in row:
+            annotation = f" [skipped: {row['skip_reason']}]"
+        print(f"  {row['name']}{annotation}")
     kept = f" matching '{wanted}'" if wanted else ""
     print(f"{len(shown)} suite(s){kept}")
     if any(row["on_request"] for row in shown):
@@ -1959,7 +1952,7 @@ COMMAND_GROUPS = (
              "set a tunable before each capture; --set repeats"),
             ("suite list [text] [--json]", "the registered suites; [on request] ones run only by name"))),
         one("selftest", selftest, "selftest [seconds] [--verbose]",
-            "build the autorun diagnostics image, flash, run every suite; 3000 s when omitted"),
+            "build the autorun diagnostics image, flash, run every suite to SELFTEST_COMPLETE or a capture deadline"),
         one("melody", melody, "melody [volume] [--check] [--internal] [--json]",
             "development builds: play the phrase, or check every note with --check; --internal selects silent codec feedback"),
         one("tone", tone, "tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]",

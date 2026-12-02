@@ -49,7 +49,7 @@ require_the_scene(void) {
 static void
 open_the_mesh(const char* id, r3d_lit_mesh_t* mesh) {
     TEST_ASSERT_NOT_NULL(id);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, mesh), id);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, mesh, NULL), id);
 }
 
 /* The pack id of the mesh the bake's entity draws. */

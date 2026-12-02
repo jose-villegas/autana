@@ -68,6 +68,7 @@ set(app_srcs
     "ui/input/ui_pointer.c"
     "ui/input/ui_snap.c"
     "shell/ui/ui_ridge.c"
+    "ui/controls/ui_status_bar.c"
     "ui/controls/ui_widgets.c"
     "sound/sound.c"
     "audio/audio_adpcm.c"
@@ -253,7 +254,7 @@ if(CONFIG_LAUNCHER_SELFTEST)
     # for by name (CONFIG_LAUNCHER_SELFTEST_SCOPE_*, Kconfig.projbuild). The
     # perf scope includes only what engine and app manifests declare.
     if(CONFIG_LAUNCHER_SELFTEST_SCOPE_PERF)
-        launcher_glob(perf_scope_files "${CMAKE_CURRENT_LIST_DIR}/../test/scope_perf.cmake")
+        set(perf_scope_files "${CMAKE_CURRENT_LIST_DIR}/../test/scope_perf.cmake")
         foreach(app_root IN LISTS app_roots)
             launcher_glob(root_scope_files "${app_root}/*/scope_perf.cmake")
             list(APPEND perf_scope_files ${root_scope_files})
@@ -278,6 +279,7 @@ if(CONFIG_LAUNCHER_SELFTEST)
 
     list(APPEND app_srcs
         "selftest/selftest.c"
+        "../test/clock_fake.c"
         "../test/suites.c"
         "../test/timing.c"
         "../test/bench_env.c"
@@ -443,6 +445,9 @@ if(CONFIG_LAUNCHER_SELFTEST)
     # Tells the shared suite headers they are being built for the target, which
     # is what enables the hardware-only suites.
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DEVICE_BUILD=1)
+    if(NOT CONFIG_LAUNCHER_SELFTEST_SCOPE_PERF)
+        target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=haptic_pulse")
+    endif()
     # Unity's ROM output bypasses the app's USB serial console.
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_system_console_put_char")
 endif()

@@ -356,15 +356,13 @@ def summed_rays(mi, kind, count, rays, value):
 
 def tangent_frame(n):
     """Two unit tangents completing each unit normal, fixed by the normal alone: Dr.Jit Vector3f in and out, or
-    NumPy (n, 3) rows on Mitsuba's current variant."""
+    NumPy (n, 3) rows."""
+    if isinstance(n, np.ndarray):
+        tu = np.cross(n, np.where(np.abs(n[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]]))
+        tu /= np.linalg.norm(tu, axis=1, keepdims=True)
+        return tu, np.cross(n, tu)
     import drjit as dr
 
-    if isinstance(n, np.ndarray):
-        from r3d.mitsuba_reference import import_mitsuba
-
-        mi = import_mitsuba()
-        tu, tv = tangent_frame(vectors(mi.Vector3f, n))
-        return rows(tu, len(n)), rows(tv, len(n))
     kind = type(n)
     tu = dr.normalize(dr.cross(n, dr.select(dr.abs(n.z) < 0.9, kind(0.0, 0.0, 1.0), kind(1.0, 0.0, 0.0))))
     return tu, dr.cross(n, tu)
