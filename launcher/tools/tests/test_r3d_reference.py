@@ -15,7 +15,7 @@ try:
     from r3d.import_settings import LIGHT_MODE_BAKED
     from r3d.geometry import corner_normals
     from r3d.light import coincident_faces
-    from r3d.reference_render import device_picture, primary_hits, render_linear, trace
+    from r3d.reference_render import covered_picture, device_picture, primary_hits, render_linear, trace
     from render_compare import expand_565
 except ImportError:
     np = None
@@ -256,11 +256,9 @@ class RenderPosesTests(unittest.TestCase):
                 np.testing.assert_array_equal(np.load(serial / f'{index:04d}.normal.npy'), normal.astype(np.float32))
                 np.testing.assert_array_equal(np.load(serial / f'{index:04d}.occlusion.npy'), factor.astype(np.float32))
                 background = scene.camera.components["camera"].background
-                shade = np.round(255 * factor)[..., None] * np.ones(3)
-                colour = np.array([background >> 16, (background >> 8) & 255, background & 255], dtype=float)
-                shown = shade * share[..., None] + colour * (1.0 - share[..., None])
+                shade = np.rint(np.iinfo(np.uint8).max * factor)[..., None]
                 np.testing.assert_array_equal(np.asarray(Image.open(serial / f'{index:04d}.occlusion.png')),
-                                              np.round(shown).astype(np.uint8))
+                                              covered_picture(shade, share, background))
                 np.testing.assert_array_equal(np.asarray(Image.open(serial / f'{index:04d}.png')),
                                               device_picture(linear, covered, scene.tonemap_white, background))
                 job.bake.ao, ao = None, job.bake.ao
