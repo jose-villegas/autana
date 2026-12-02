@@ -462,25 +462,27 @@ class TreeTests(unittest.TestCase):
                 self.assertIn(mesh, entries, f"{path.name} names mesh {mesh!r}, which its pack does not hold")
                 self.assertEqual(entries[mesh][0], LIT_MESH)
             authored = load_scene(path)
-            target = tracks_asset.read_define(tracks_asset.BINDING_OWNER, "ANIM_TARGET_SELF")
-            animators = {row["entity"]: row for row in scene["animators"]}
+            clips = {}
+            bound = set()
+            for director in scene["directors"]:
+                clip_id = director["clip"]
+                self.assertIn(clip_id, entries, f"{path.name}: clip {clip_id!r} is absent from its pack")
+                kind, clip = entries[clip_id]
+                self.assertEqual(kind, tracks_asset.TYPE)
+                clips[clip_id] = {(row["path"], row["component"], row["field"]) for row in tracks_asset.decode(clip)[0]}
+                start = director["binding_first"]
+                bindings = scene["director_bindings"][start:start + director["binding_count"]]
+                bound.update((clip_id, row["track"], row["entity"]) for row in bindings)
             for camera in scene["cameras"]:
-                camera_path = authored.objects[camera["entity"]].component.path
+                camera_path = authored.objects[camera["entity"]].components["camera"].path
                 if camera_path is None:
                     continue
-                self.assertIn(camera["entity"], animators, f"{path.name}: camera path has no animator")
-                animator = animators[camera["entity"]]
-                first = animator["first_clip"]
-                clips = scene["clips"][first:first + animator["clip_count"]]
-                self.assertIn(camera_path.clip, clips, f"{path.name}: camera animator has no path clip")
-                for clip_id in clips:
-                    self.assertIn(clip_id, entries, f"{path.name}: clip {clip_id!r} is absent from its pack")
-                    kind, clip = entries[clip_id]
-                    self.assertEqual(kind, tracks_asset.TYPE)
-                    tracks = {(track["path"], track["component"], track["field"]) for track in tracks_asset.decode(clip)[0]}
-                    for field in ("position", "rotation"):
-                        self.assertIn((target, tracks_asset.TRANSFORM, field), tracks,
-                                      f"{path.name}: clip {clip_id!r}")
+                clip_id, role = camera_path.clip, camera_path.node
+                self.assertIn((clip_id, scene_asset.name_hash(role), camera["entity"]), bound,
+                              f"{path.name}: camera path has no director binding")
+                for field in ("position", "rotation"):
+                    self.assertIn((role, tracks_asset.TRANSFORM, field), clips[clip_id],
+                                  f"{path.name}: clip {clip_id!r}")
 
 
 if __name__ == "__main__":

@@ -191,12 +191,22 @@ lens_keys_fit(const anim_track_t* curve) {
 
 scene_failure_t
 scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets, const anim_tracks_t* tracks,
-                           const char* clip, int self, scene_field_mask_t* owned) {
+                           const char* clip, int self, scene_field_mask_t* owned,
+                           const scene_asset_director_t* director) {
     for (int i = 0; i < tracks->count; i++) {
         anim_binding_t binding;
         (void)anim_tracks_binding_at(tracks, i, &binding);
+        int target = self;
+        if (director != NULL) {
+            const scene_row_t row = scene_director_target(claims->asset, director, binding.path);
+            if (row == SCENE_ROW_NONE) {
+                return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
+            }
+            target = row;
+            binding.path = ANIM_TARGET_SELF;
+        }
         anim_binding_location_t location;
-        if (anim_bind_locate(&binding, targets->targets, targets->count, self, &location) != ANIM_BIND_OK) {
+        if (anim_bind_locate(&binding, targets->targets, targets->count, target, &location) != ANIM_BIND_OK) {
             return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
         }
         int field = location.field;
@@ -403,7 +413,7 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
 void
 scene_animation_step(scene_t* scene, uint32_t dt_ms) {
     scene_skins_settle(scene);
-    scene_timeline_step(scene, dt_ms);
+    scene_director_step(scene, dt_ms);
     scene_animation_repose(scene, dt_ms);
     scene->animation_frame++;
     /* Only a draw between steps can supply the next step's visible size. */

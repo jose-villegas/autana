@@ -131,14 +131,14 @@ typedef struct {
     anim_bound_t* fields;
 } scene_animator_clip_t;
 
-/* Separate from property animators so the scene root has one shared clock. */
 typedef struct {
-    anim_tracks_t tracks;
+    entity_t entity;
+    const anim_tracks_t* tracks;
     anim_playhead_t clock;
     uint32_t applied_ms;
     bool dirty;
-    anim_bound_t fields[];
-} scene_timeline_t;
+    uint16_t field_first, field_count;
+} scene_director_t;
 
 /* Temporary component references let the binder address scene columns directly. */
 typedef struct {
@@ -261,7 +261,8 @@ struct scene {
     const asset_pack_t* pack;
     transformf_t* locals;
     scene_animator_t* animators;
-    scene_timeline_t* timeline;
+    scene_director_t* directors;
+    anim_bound_t* director_fields;
     size_t block_bytes;
     scene_skinned_renderer_t* skinned_renderers;
     r3d_batch_t* batches;     /* one per SCNE batch, its renderer's */
@@ -374,14 +375,15 @@ scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_
 bool scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t field);
 scene_failure_t scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets,
                                            const anim_tracks_t* tracks, const char* clip, int self,
-                                           scene_field_mask_t* owned);
+                                           scene_field_mask_t* owned, const scene_asset_director_t* director);
 void scene_animation_apply_fields(scene_t* scene, const anim_bound_t* fields, int count,
                                   const anim_playhead_t* playhead, const anim_clip_t* clip);
 asset_status_t scene_animator_read_clip(const asset_pack_t* pack, const char* id, uint8_t root, anim_tracks_t* out);
 bool scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_id, const char* const* ids,
                               int count, bool replace, scene_failure_t* why);
-scene_failure_t scene_timeline_bind(scene_t* scene);
-void scene_timeline_step(scene_t* scene, uint32_t dt_ms);
+scene_row_t scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* director, const char* path);
+scene_failure_t scene_director_bind(scene_t* scene);
+void scene_director_step(scene_t* scene, uint32_t dt_ms);
 /* An animator or light now exists on `entity`: adds it to `staged` once. A
  * skin needs its entity's skeleton animator, so its entity is staged already. */
 void scene_stage_add(scene_t* scene, scene_row_t entity);

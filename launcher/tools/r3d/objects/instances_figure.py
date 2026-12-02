@@ -204,7 +204,7 @@ def generate(scene, job, cameras, host, out, every_ms, host_render=render_host):
     query = RayQuery(positions, triangles, hit_filter=alpha)
     best, chosen = (-1, -1, -1, -1), None
     for camera in cameras:
-        component = camera.component
+        component = camera.components["camera"]
         _, _, lens, near, poses = sample_camera_path(
             component.path.animation, component.path.node, every_ms, *DOC_SIZE,
             component.half_fov_short_tan, component.near_z)
@@ -240,7 +240,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     scene = load_scene(args.scene)
     job = next((job for job in scene.renderers if job.object.name == args.object), None)
-    cameras = [obj for obj in scene.objects if obj.kind == 'camera' and obj.component.path is not None
+    cameras = [obj for obj in scene.objects if "camera" in obj.components and obj.components["camera"].path is not None
                and (args.camera is None or obj.name == args.camera)]
     if job is None or job.object.kind != 'mesh_renderer':
         parser.error('--object must name a mesh renderer')

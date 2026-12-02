@@ -16,6 +16,7 @@
 #include "render/context/render_context.h"
 #include "render/view/raster_cull_view.h"
 #include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "testkit/cleanup.h"
 #include "unity.h"
 
@@ -109,6 +110,8 @@ render_lab_test_replay_pose(const char* tag, entity_t entity, uint32_t duration_
     pose_line_t* out = pose_line;
     if (replay_path_seeks_itself()) {
         TEST_ASSERT_TRUE(lab_seek_path(&render_lab, (uint32_t)path_ms));
+    } else if (director_duration_ms(entity) != 0) {
+        director_seek(entity, (uint32_t)path_ms % duration_ms);
     } else {
         TEST_ASSERT_TRUE(animator_seek(entity, ANIMATOR_CURRENT, (uint32_t)path_ms % duration_ms));
     }

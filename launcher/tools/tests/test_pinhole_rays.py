@@ -27,7 +27,7 @@ class PinholeRays(unittest.TestCase):
                                  half_fov_short_tan=1.0, near_z=0.1)
         settings = SimpleNamespace(fit=SimpleNamespace(probes=SimpleNamespace(face=5)))
         job = SimpleNamespace(object=SimpleNamespace(name='wall'), renderer=SimpleNamespace(fit=True), settings=settings)
-        camera_object = SimpleNamespace(kind='camera', component=camera)
+        camera_object = SimpleNamespace(component=camera, components={"camera": camera})
         self.scene = SimpleNamespace(camera=camera_object, objects=[camera_object], renderers=[job])
 
     def mesh(self, name, positions, double=None):

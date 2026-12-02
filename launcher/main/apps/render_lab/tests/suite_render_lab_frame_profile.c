@@ -31,6 +31,7 @@
 #include "render/context/render_context.h"
 #include "render/view/raster_cull_view.h"
 #include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "testkit/cleanup.h"
 #include "unity.h"
 
@@ -214,10 +215,15 @@ enter_scenario(void) {
         TEST_ASSERT_TRUE(animator_seek(entity, ANIMATOR_CURRENT, 0));
         send(CAPYBARA_CLIP_COMMAND, take->blend_ms);
     }
-    TEST_ASSERT_TRUE(animator_seek(entity, ANIMATOR_CURRENT, 0));
-    const int clip = animator_current_clip(entity);
-    const uint32_t duration_ms =
-        take != NULL && take->blend_ms > 0 ? (uint32_t)take->blend_ms : animator_clip_duration_ms(entity, clip);
+    uint32_t duration_ms = director_duration_ms(entity);
+    if (duration_ms != 0) {
+        director_seek(entity, 0);
+    } else {
+        TEST_ASSERT_TRUE(animator_seek(entity, ANIMATOR_CURRENT, 0));
+        const int clip = animator_current_clip(entity);
+        duration_ms =
+            take != NULL && take->blend_ms > 0 ? (uint32_t)take->blend_ms : animator_clip_duration_ms(entity, clip);
+    }
     TEST_ASSERT_GREATER_THAN_UINT32(0, duration_ms);
     return (scenario_path_t){scene, entity, duration_ms};
 }

@@ -70,7 +70,7 @@ CSV_HEADER = ("scene,width,height,frame,ahead,holes_pct,pinholes_pct,fill,mean_d
 def camera_poses(scene_file, camera_name):
     """(lens, poses) of the camera's path, one per display step."""
     scene = load_scene(scene_file)
-    camera = next(obj.component for obj in scene.objects if obj.kind == "camera" and obj.name == camera_name)
+    camera = next(obj.components["camera"] for obj in scene.objects if obj.name == camera_name and "camera" in obj.components)
     _, _, lens, _, rows = sample_camera_rows(camera.path.animation, camera.path.node, DISPLAY_STEP_MS, *PANEL,
                                                 camera.half_fov_short_tan, camera.near_z)
     return lens, np.array(rows)

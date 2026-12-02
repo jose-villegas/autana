@@ -50,6 +50,7 @@
 #include "render/texture/r3d_texture.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/light/light.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
@@ -60,7 +61,7 @@
 #include "test_alloc.h"
 #include "test_anim_tracks.h"
 #include "test_pack.h"
-#include "test_scene_timeline.h"
+#include "test_scene_director.h"
 #include "testkit/cleanup.h"
 
 #ifndef DEVICE_BUILD
@@ -714,18 +715,18 @@ make_rig_entries(test_pack_t* pack, const skin_fixture_options_t* options) {
 }
 
 uint8_t*
-scene_test_timeline_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, const uint16_t* counts,
+scene_test_director_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, const uint16_t* counts,
                           const size_t* sizes, bool property) {
-    const scene_spec_t spec = {.id = SCENE_TEST_TIMELINE_ID,
+    const scene_spec_t spec = {.id = SCENE_TEST_DIRECTOR_ID,
                                .skinned = !property,
-                               .entity_count = 2,
+                               .entity_count = 3,
                                .renderer_count = !property,
                                .camera_count = 1,
-                               .entities = {{"red", IDENTITY}, {"camera", CAMERA_AT(0)}},
+                               .entities = {{"red", IDENTITY}, {"camera", CAMERA_AT(0)}, {"child", IDENTITY}},
                                .cameras = {{1, CLEAR_RGB, property ? "flight" : ""}}};
     const skin_fixture_options_t options = {.default_clip = 0};
     uint32_t end = scene_entry_size(&spec);
-    for (int part = SCENE_ASSET_TIMELINE; part < SCENE_ASSET_PART_COUNT; part++) {
+    for (int part = SCENE_ASSET_DIRECTORS; part < SCENE_ASSET_PART_COUNT; part++) {
         end += (uint32_t)(counts[part] * sizes[part]);
     }
     *pack = test_pack_begin(bytes, capacity, RIG_ENTRIES + 5);
@@ -735,7 +736,7 @@ scene_test_timeline_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, co
     uint8_t* entry = test_pack_add(pack, spec.id, SCENE_ASSET, end);
     make_scene_entry_with_skin(entry, &spec, &options);
     uint32_t offset = scene_entry_size(&spec);
-    for (int part = SCENE_ASSET_TIMELINE; part < SCENE_ASSET_PART_COUNT; part++) {
+    for (int part = SCENE_ASSET_DIRECTORS; part < SCENE_ASSET_PART_COUNT; part++) {
         test_pack_put16(entry + SCENE_ASSET_AT_COUNTS + part * sizeof(uint16_t), counts[part]);
         test_pack_put32(entry + SCENE_ASSET_AT_OFFSETS + part * sizeof(uint32_t), offset);
         offset += (uint32_t)(counts[part] * sizes[part]);
@@ -2445,7 +2446,7 @@ test_a_scene_the_tools_bake_loads_as_its_file_says(void) {
     TEST_ASSERT_EQUAL_FLOAT(1.5F, lens->near_z);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(CLEAR_RGB), columns(scene)->cameras[0].clear);
     TEST_ASSERT_EQUAL_UINT32(
-        3000, animator_clip_duration_ms(entity_find(scene, name_hash("camera")), 0)); /* the probe clip's length */
+        3000, director_duration_ms(entity_find(scene, name_hash("camera")))); /* the probe clip's length */
 }
 #endif
 

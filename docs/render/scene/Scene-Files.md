@@ -1,6 +1,6 @@
 # Scene Files
 
-A scene file holds transformed objects, renderer, light and camera components,
+A scene file holds transformed objects and their components,
 optional animators, and ambient and tone-map settings. The offline importer bakes the lit meshes
 the scene places ([Mesh-Import.md](../offline/Mesh-Import.md)); the pack build bakes the
 [scene entry](../../assets/formats/SCNE.md) it reads at run time.
@@ -40,7 +40,11 @@ half_fov_short_tan = 0.62
 near_z = 6.0
 background = 0x9CC0E6
 region = { min = [-1400.0, 20.0, -620.0], max = [1270.0, 1250.0, 550.0] }
-path = { animation = "../assets/flight.anim.toml", node = "camera" }
+[objects.director]
+timeline = "../assets/flight"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 
 [[objects]]
 name = "hall"
@@ -66,10 +70,17 @@ surface_margin = 0.25
 
 ## Objects
 
-Every object has a unique `name`, an optional transform and one primary
-component table: `mesh_renderer`, `skinned_renderer`, `light` or `camera`.
-A skinned renderer may also have an animator. A scene needs a mesh renderer
-or skinned renderer.
+An object has a unique `name`, a transform, and any compatible component
+tables. An object without components can group its children. Each scene
+needs a mesh or skinned renderer.
+
+| Rule | Where it applies |
+|---|---|
+| An object may carry one component of each type. | Every object. |
+| An object may carry one renderer. | `mesh_renderer` and `skinned_renderer` share this slot. |
+| An animator requires a skinned renderer. | Both components belong to the same object. |
+| A camera, light or skinned renderer must be at the root. | Each of these rules applies even on an object with other components. |
+| Every animated field has one writer. | All directors and animators in the scene share the field claims. |
 
 | Key | Meaning |
 |---|---|
@@ -83,8 +94,9 @@ or skinned renderer.
 | `mesh_renderer` | `mesh`, `variant`, `bake`, `shading`, `visibility`, `fit`, `indirect` | Draws a mesh asset. `mesh` names an import file beside the scene; `variant` chooses its geometry variant. |
 | `skinned_renderer` | `mesh`, `variant` | Draws imported albedo with its skin and skeleton, lit at runtime. Takes no `bake`. |
 | `animator` | `clips`, `default_clip`, `wrap` | Selects a skinned renderer's clips and playback. |
+| `director` | `timeline`, `bind`, `wrap`, `play` | Plays a timeline on bound objects. See [Director](#director). |
 | `light` | `type`, `color`, `intensity`; `mode`; `range`, `inner_angle`, `outer_angle` | A directional, point or spot light; see [light](#light). |
-| `camera` | `half_fov_short_tan`, `near_z`, `region`, `path`, `background` | The view; see [camera](#camera). Only the active camera renders. |
+| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | The view; see [camera](#camera). Only the active camera renders. |
 
 ## What the scene must carry
 
@@ -345,22 +357,51 @@ stay equal (within the scale tolerance) at every key and every cubic tangent.
 Child worlds compose as exact TRS only under an even parent scale; pack builds
 refuse clips that break this rule.
 
-### Timeline
+### Director
 
-The scene root owns one clip on one clock. Set `clip` to an `.anim.toml`
-path relative to the scene file. The clip travels in the scene's pack and
-addresses transforms and camera lenses by object name.
+A director plays a timeline clip from the scene's pack. Its clock and bindings
+belong to its object. Different directors can share one clip.
 
 ```toml
-[timeline]
-clip = "demo.anim.toml"
-wrap = "loop"
+[[objects]]
+name = "shot"
+
+[objects.director]
+timeline = "demo"
+wrap = "hold"
+play = true
+bind = { camera = "camera", lead = "subject" }
 ```
 
-The default wrap is `"clamp"`, which holds the clip's final frame.
-`"loop"` wraps to the first frame at the duration. A property animator
-and the timeline must write separate fields. Load fails naming
-`object.field` when both claim that field.
+| Key | Meaning |
+|---|---|
+| `timeline` | The path to a `NAME.anim.toml`, relative to the scene and written without the suffix. |
+| `bind` | Track roles mapped to object names in this scene. `lead/head` targets the direct child `head` of the object bound to `lead`. |
+| `wrap` | `hold` retains the final frame. `loop` returns to the start at the duration. Default `hold`. |
+| `play` | Start playing when loaded. Default `false`. |
+
+A timeline can drive transforms and camera lenses. Missing roles or child
+paths fail at load. A field claimed twice fails with the name `object.field`.
+Author role names in the [keys file](../animation/Animation-Tracks.md#keys-files).
+
+For a flight, bind the camera track to the camera object. The camera can
+carry its own director. Held-out scoring samples the first camera with a
+bound flight, and camera-region bakes use the first camera's lens and region.
+
+### Editing components
+
+`launcher/tools/scene/scene_edit.py read SCENE.scene.toml` returns each
+object's name, parent, transform, components and edit locks. Locks use a
+component or `component.field` key, such as `transform` for a baked renderer.
+
+| Command after `scene_edit.py` | Effect |
+|---|---|
+| `set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE` | Set a TOML value. Use `NAME.transform.position` for position. |
+| `add-component SCENE.scene.toml NAME COMPONENT` | Add a component with shared loader defaults. Pass `--set COMPONENT.FIELD=VALUE` for required fields or overrides. |
+| `remove-component SCENE.scene.toml NAME COMPONENT` | Remove the specified table. |
+
+Edits preserve comments and restore the file when validation rejects the
+result.
 
 ### Constraint and hinge
 
@@ -469,7 +510,7 @@ hard. A double-sided face is lit on both sides and keeps the brighter.
 
 | Option | Keys | What it does | Default | Option link |
 |---|---|---|---|---|
-| `camera` | `half_fov_short_tan`, `near_z`; `region`, `path`, `background` | Defines the scene view. | — | [camera](#camera) |
+| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | Defines the scene view. | Lens tangent `0.62`, near plane `1.0`, black background. | [camera](#camera) |
 
 #### camera
 
@@ -481,8 +522,7 @@ no bake step reads it.
 | Key | Meaning |
 |---|---|
 | `region = { min, max }` | the box the camera may occupy; region visibility casts from points inside it, and a sealed import's probes stand in it |
-| `path = { animation, node }` | the clip the camera flies: `animation` is its `NAME.anim.toml` ([Animation-Tracks.md](../animation/Animation-Tracks.md)), relative to the scene file, and `node` the glTF node in it that is the camera. The clip's id is `NAME` and it travels in the scene's pack; `<node>/translation` must fit a track name's 31 bytes |
 | `background` | 0xRRGGBB, default black: the colour a pixel no mesh covers shows, on the panel and in the source reference |
 
-Without a path the camera sits at its transform, looking down its own -z in the
-source frame; the pack carries it in the engine frame ([Mesh-Import.md](../offline/Mesh-Import.md#the-offline-tools)).
+The camera looks down its own -z in the source frame. The pack carries its
+transform in the [engine frame](../offline/Mesh-Import.md#the-offline-tools).

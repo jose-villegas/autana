@@ -1,5 +1,6 @@
 """Build camera shorthand and scene track keys (NAME.keys.toml) into an in-memory glTF binary."""
 import math
+import re
 import pathlib
 import struct
 import sys
@@ -218,19 +219,24 @@ def tracks_glb(values):
         raise ValueError("tracks must be a nonempty list")
 
     nodes, indices, channels, seen = [], {}, [], set()
-    required = {"object", "field", "interp", "keys"}
+    required = {"track", "field", "interp", "keys"}
     extension = scene_fields.SCENE_FIELDS_EXTENSION
     fields = scene_fields.fields()
     for i, track in enumerate(tracks):
         if not isinstance(track, dict):
             raise ValueError(f"track {i} key 0: expected a table")
-        obj, field = track.get("object", "<object>"), track.get("field", "<field>")
-        label = f"{obj}.{field}"
+        role, field = track.get("track", "<track>"), track.get("field", "<field>")
+        label = f"{role}.{field}"
         where = f"{label} key 0"
-        if not required <= track.keys() or track.keys() - (required | {"offset"}):
+        if not required <= track.keys() or track.keys() - (required | {"path", "offset"}):
             raise ValueError(f"{where}: missing or unexpected track entries")
-        if not isinstance(obj, str) or not obj or "\0" in obj:
-            raise ValueError(f"{where}: object must be a nonempty name without NUL")
+        if not isinstance(role, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", role):
+            raise ValueError(f"{where}: track must be an identifier")
+        path = track.get("path")
+        if "path" in track and (not isinstance(path, str) or any(
+                segment in ("", ".", "..") or "\0" in segment for segment in path.split("/"))):
+            raise ValueError(f"{where}: path must contain relative names separated by /")
+        obj = role if path is None else f"{role}/{path}"
         component, field = resolve_field(field, fields, where)
         interp = track["interp"]
         if not isinstance(interp, str) or interp not in INTERPOLATIONS:

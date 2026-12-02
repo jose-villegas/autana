@@ -45,7 +45,7 @@
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span_internal.h"
 #include "render/raster_internal.h"
-#include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "services/build_id.h"
@@ -147,7 +147,7 @@ bench_open(const r3d_instance_t* instance) {
 
 static __attribute__((noinline)) void
 view_at(const r3d_lit_mesh_t* mesh, uint32_t t_ms, r3d_lens_t* lens) {
-    (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+    director_seek(camera_entity, t_ms);
     const resolution_step_t size = render_lab_render_size(GFX_WIDTH, GFX_HEIGHT);
     const render_view_t view = sponza_suite_view(flythrough, sponza, camera_entity,
                                                  (viewport_t){size.width, size.height, perf_quarter->quarter});
@@ -242,7 +242,7 @@ report_stage_split(void) {
     bench_t* b = bench_open(&instance);
     const raster_buffers_t* parts = &b->buffers;
     const r3d_lens_t* lens = &b->lens;
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     int64_t stopped[4] = {0};
     int poses = 0;
     for (uint32_t t_ms = 0; t_ms < period; t_ms += SPONZA_POSE_EVERY_MS) {
@@ -332,7 +332,7 @@ report_frame_cost(const char* label, const char* object_name, const r3d_instance
             size = mesh->clusters[i].triangle_count;
         }
     }
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     ESP_LOGI(TAG,
              "CAPTURE build_id=%s pack_crc32=%08x object=%s size=%d cull=%ld period_ms=%u "
              "pose_every_ms=%u raster=%dx%d present=%d" LAB_PERF_QUARTER_FORMAT,
@@ -352,7 +352,7 @@ report_frame_cost(const char* label, const char* object_name, const r3d_instance
     int samples = 0;
     const int pick_every = raster_settings(&b->raster).lod.pick_every;
     for (uint32_t t_ms = 0; t_ms < period; t_ms += SPONZA_PERF_POSE_EVERY_MS) {
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+        director_seek(camera_entity, t_ms);
         const render_view_t view = sponza_suite_view(flythrough, sponza, camera_entity,
                                                      (viewport_t){GFX_WIDTH, GFX_HEIGHT, perf_quarter->quarter});
         if (placed) {

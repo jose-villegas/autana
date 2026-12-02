@@ -25,7 +25,7 @@
 #include "lab/test/lab_perf_quarters.h"
 #include "render/context/render_context.h"
 #include "render/record/frame_record.h"
-#include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "scene/entity/entity.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene_anim_stages.h"
@@ -368,8 +368,9 @@ test_stress_stages(void) {
     configure_stress(params);
     const entity_t camera = stress_camera(params);
     TEST_ASSERT_FALSE(handle_is_none(camera));
-    TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, 0));
-    const uint32_t duration_ms = animator_clip_duration_ms(camera, animator_current_clip(camera));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+    director_seek(camera, 0);
+    const uint32_t duration_ms = director_duration_ms(camera);
     TEST_ASSERT_GREATER_THAN_UINT32(0, duration_ms);
     const bool animated = stress_skinned(params);
     const int stages = animated ? STRESS_PERF_STAGES : STRESS_PERF_STATIC_STAGES;

@@ -15,6 +15,8 @@
 #include "lab/ui/lab_menu_screen.h"
 #include "math/scalar/units.h"
 #include "scene/animator/animator.h"
+#include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/entity/entity.h"
 #include "ui/ui.h"
 
@@ -390,8 +392,10 @@ lab_path_duration_ms(const lab_t* lab) {
     if (path.seek != NULL) {
         return path.duration_ms;
     }
+    const entity_t director = path.clip == NULL ? camera_director(path.entity) : ENTITY_NONE;
     const int clip = path_clip(&path);
-    return clip < 0 ? 0 : animator_clip_duration_ms(path.entity, clip);
+    return handle_is_none(director) ? (clip < 0 ? 0 : animator_clip_duration_ms(path.entity, clip))
+                                    : director_duration_ms(director);
 }
 
 bool
@@ -401,6 +405,12 @@ lab_seek_path(const lab_t* lab, uint32_t t_ms) {
     if (path.seek != NULL) {
         assert(path.play != NULL);
         return duration_ms > 0 && path.seek(t_ms % duration_ms);
+    }
+    const entity_t director = path.clip == NULL ? camera_director(path.entity) : ENTITY_NONE;
+    if (!handle_is_none(director) && duration_ms != 0) {
+        director_seek(director, t_ms);
+        director_pause(director);
+        return true;
     }
     const int clip = path_clip(&path);
     if (duration_ms == 0 || (clip != animator_current_clip(path.entity) && !animator_play(path.entity, clip, 0))) {
@@ -416,7 +426,12 @@ lab_play_path(const lab_t* lab) {
     if (path.seek != NULL) {
         path.play();
     } else {
-        (void)animator_set_paused(path.entity, ANIMATOR_CURRENT, false);
+        const entity_t director = path.clip == NULL ? camera_director(path.entity) : ENTITY_NONE;
+        if (handle_is_none(director)) {
+            (void)animator_set_paused(path.entity, ANIMATOR_CURRENT, false);
+        } else {
+            director_play(director);
+        }
     }
 }
 

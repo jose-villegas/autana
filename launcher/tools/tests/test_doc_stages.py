@@ -24,9 +24,10 @@ def flight_scene(renderer):
     """A scene holding `renderer` whose scene camera has no path (its fits train on probes over its region)
     and whose second camera flies tour.anim.toml, the flight the board flies."""
     from types import SimpleNamespace as NS
-    visitor = NS(kind="camera", component=NS(path=None))
+    lens = NS(path=None)
+    visitor = NS(component=lens, components={"camera": lens})
     flight = NS(path=NS(animation="tour.anim.toml", node="camera"), half_fov_short_tan=.5, near_z=1)
-    return NS(renderers=[renderer], camera=visitor, objects=[visitor, NS(kind="camera", component=flight)])
+    return NS(renderers=[renderer], camera=visitor, objects=[visitor, NS(components={"camera": flight})])
 
 
 class DocStagesTests(unittest.TestCase):
@@ -62,7 +63,7 @@ class DocStagesTests(unittest.TestCase):
     def test_a_scene_with_no_camera_on_a_path_is_named(self):
         from types import SimpleNamespace as NS
         from r3d.import_settings import SettingsError
-        scene = NS(path=Path("room.scene.toml"), objects=[NS(kind="camera", component=NS(path=None))])
+        scene = NS(path=Path("room.scene.toml"), objects=[NS(components={"camera": NS(path=None)})])
         with self.assertRaisesRegex(SettingsError, "room.scene.toml: no camera on a path"):
             stages.flight_poses(scene, (8, 6), 100)
 

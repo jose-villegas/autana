@@ -68,8 +68,8 @@ class AlphaConsumerTests(unittest.TestCase):
     @needs_llvm
     def test_instances_figure_queries_through_alpha_holes(self):
         job = NS(settings=NS(alpha_keep=KEEP_ALPHA), object=NS(matrix=np.eye(3), position=np.zeros(3), name='mesh'))
-        camera = NS(name='view', component=NS(path=NS(animation=None, node=None),
-                                             half_fov_short_tan=.4, near_z=.01))
+        lens = NS(path=NS(animation=None, node=None), half_fov_short_tan=.4, near_z=.01)
+        camera = NS(name='view', components={"camera": lens})
         calls = []
         def choose(boxes, owners, poses, size, lens, near, query):
             where, _, _ = query.first_hit(*checker_rays())

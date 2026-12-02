@@ -651,7 +651,7 @@ class InstancesFigureTests(unittest.TestCase):
         scene = SimpleNamespace(path=pathlib.Path('test.scene.toml'))
         component = SimpleNamespace(path=SimpleNamespace(animation='unused', node='camera'),
                                     half_fov_short_tan=0.6, near_z=1.)
-        cameras = [SimpleNamespace(name=name, component=component) for name in ('far', 'near')]
+        cameras = [SimpleNamespace(name=name, components={"camera": component}) for name in ('far', 'near')]
         pose = np.array([2., 3., 20., 0., 0., -1.])
         calls = []
 

@@ -128,12 +128,8 @@ def scene_entries(path, scene):
     add_entry(entries, scene_name.scene_id(path), path, path)
     for item in scene.renderers:
         add_entry(entries, item.asset_name, item.asset_path, path)
-    for camera in (obj for obj in scene.objects if obj.kind == "camera"):
-        clip = camera.component.path
-        if clip:
-            add_entry(entries, clip.clip, clip.animation, path)
-    if scene.timeline:
-        add_entry(entries, scene.timeline.clip, scene.timeline.animation, path)
+    for director in scene.directors:
+        add_entry(entries, director.clip, director.animation, path)
     return entries
 
 
@@ -296,21 +292,6 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         raise SettingsError("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
     result = {}
     for name, sources in sorted(packs.items()):
-        camera_nodes = {}
-        timelines = set()
-        for source in sources.values():
-            if source.name.endswith(SCENE):
-                scene = load_scene(source)
-                if scene.timeline:
-                    timelines.add(scene.timeline.animation)
-                for obj in scene.objects:
-                    path = obj.component.path if obj.kind == "camera" else None
-                    if path:
-                        previous = camera_nodes.setdefault(path.animation, path.node)
-                        if previous != path.node:
-                            raise SettingsError(f"{source}: camera clip {path.clip!r} selects different nodes")
-        for animation in timelines.intersection(camera_nodes):
-            raise SettingsError(f"{animation}: a timeline clip cannot also select a camera path node")
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
                          for found in wanted.get(name, []) if found.kind == "texture"}
         bundle_rows, bundle_copies, provenance = [], {}, []
@@ -327,7 +308,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                     texture_hash = hashlib.sha256(texture).digest() if texture is not None else bytes(len(bundle_hash))
                     provenance.extend(mesh.encode("ascii").ljust(NAME_BYTES, b"\0") + bundle_hash + texture_hash
                                       for mesh, kind, _ in rows if kind == LIT_MESH)
-        entry_rows = [pack_entry(key, source, engine_frame=False, camera_node=camera_nodes.get(source.resolve()),
+        entry_rows = [pack_entry(key, source, engine_frame=False,
                                  cache=cache, offline=offline, copies=bundle_copies) for key, source in sorted(sources.items())
                       if source.suffix != mesh_bundle.SUFFIX]
         entry_rows.extend(bundle_rows)
@@ -427,7 +408,7 @@ def expand_copies(scene, copies):
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
 
 
-def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, offline=False, copies=None):
+def pack_entry(key, source, engine_frame=True, cache=None, offline=False, copies=None):
     """The pack entry `key`: a scene, clip, picture, icon, sound, curve or render settings
     baked from its recipe, or cached mesh or sound bytes. A scene, clip or mesh is in the
     engine frame unless `engine_frame` is false (the skin step matches the
@@ -449,7 +430,7 @@ def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, off
             scene = expand_copies(load_scene(source), copies or {})
             kind, data = scene_asset.TYPE, scene_asset.encode(scene, cache, offline)
         elif source.name.endswith(CLIP):
-            kind, data = tracks_asset.TYPE, tracks_asset.bake(source, camera_node)
+            kind, data = tracks_asset.TYPE, tracks_asset.bake(source)
         else:
             raise SettingsError("unsupported asset source: " + str(source))
         return key, kind, to_engine(kind, data) if engine_frame else data

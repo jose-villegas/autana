@@ -10,6 +10,7 @@
 #include "render_counts.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene_viewer.h"
@@ -279,12 +280,14 @@ teardown(void) {
 
 static uint32_t
 path_ms(void) {
-    return animator_clip_duration_ms(camera, 0);
+    const entity_t director = camera_director(camera);
+    return handle_is_none(director) ? animator_clip_duration_ms(camera, 0) : director_duration_ms(director);
 }
 
 static void
 seek(uint32_t t_ms) {
     for (entity_t e = entity_next(shown, ENTITY_NONE); !handle_is_none(e); e = entity_next(shown, e)) {
+        director_seek(e, t_ms);
         (void)animator_seek(e, ANIMATOR_CURRENT, t_ms);
     }
     /* Seeking cuts only when the active camera itself is animated; objects

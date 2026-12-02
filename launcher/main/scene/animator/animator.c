@@ -59,7 +59,7 @@ claim_replacement(scene_claims_t* claims, const scene_anim_targets_t* targets, c
         for (int c = 0; c < old->layer.clip_count; c++) {
             const scene_animator_clip_t* clip = &old->clips[c];
             const scene_failure_t result =
-                scene_animation_claim_clip(claims, targets, &clip->tracks, clip->id, owner, owned);
+                scene_animation_claim_clip(claims, targets, &clip->tracks, clip->id, owner, owned, NULL);
             if (result.status != SCENE_OK) {
                 return result;
             }
@@ -73,7 +73,8 @@ claim_replacement(scene_claims_t* claims, const scene_anim_targets_t* targets, c
         for (int c = 0; c < count; c++) {
             anim_tracks_t tracks;
             (void)anim_tracks_from_pack(scene->pack, ids[c], &tracks);
-            const scene_failure_t result = scene_animation_claim_clip(claims, targets, &tracks, ids[c], owner, owned);
+            const scene_failure_t result =
+                scene_animation_claim_clip(claims, targets, &tracks, ids[c], owner, owned, NULL);
             if (result.status != SCENE_OK) {
                 return result;
             }

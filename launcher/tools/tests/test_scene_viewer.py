@@ -84,7 +84,11 @@ name = "camera"
 half_fov_short_tan = 0.6
 near_z = 1.0
 background = 0x204080
-path = { animation = "fly.anim.toml", node = "camera" }
+[objects.director]
+timeline = "fly"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 ''')
         cls.out = cls.root / "build"
         build = subprocess.run([shutil.which("sh"), str(SCRIPT), "-o", str(cls.out), "--build-only",
@@ -271,8 +275,8 @@ path = { animation = "fly.anim.toml", node = "camera" }
     def test_triangle_sizes_source_poses_match_the_runtime_engine_clip_pixels(self):
         clip = write_camera_clip(self.root, name="asymmetric", reach=2.0, degrees=30.0)
         source = self.root / "probe.scene.toml"
-        source.write_text(self.scene.read_text().replace('path = { animation = "fly.anim.toml"',
-                                                        'path = { animation = "asymmetric.anim.toml"'))
+        source.write_text(self.scene.read_text().replace('timeline = "fly"',
+                                                        'timeline = "asymmetric"'))
         assets = self.root / "probe-assets"
         build_pack.write_packs(assets, build_pack.pack_bytes([source]))
         env = dict(os.environ, AUTANA_ASSET_DIR=str(assets))
@@ -406,7 +410,7 @@ path = { animation = "fly.anim.toml", node = "camera" }
             f'[[objects]]\nname = "kid"\nparent = "rig"\nposition = [2.0, 0.0, -1.0]\n{mesh}'
             f'[[objects]]\nname = "other"\nposition = [-2.0, 0.0, -1.0]\n{mesh}'
             '[[objects]]\nname = "camera"\n[objects.camera]\nhalf_fov_short_tan = 0.6\nnear_z = 1.0\n'
-            'background = 0x204080\npath = { animation = "fly.anim.toml", node = "camera" }\n')
+            'background = 0x204080\n[objects.director]\ntimeline = "fly"\nwrap = "loop"\nplay = true\nbind = { camera = "camera" }\n')
         assets = self.root / "family-assets"
         build_pack.write_packs(assets, build_pack.pack_bytes([source]))
         out = self.root / "family.bmp"

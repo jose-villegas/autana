@@ -118,14 +118,23 @@ scene_set_take(memory_take_fn take) {
     return replaced;
 }
 
+typedef struct {
+    anim_tracks_t tracks;
+    uint16_t shared;
+} director_clip_t;
+
+typedef struct {
+    director_clip_t* clips;
+    uint16_t unique_count, field_count;
+} director_load_t;
+
 static scene_t*
-instantiate(const scene_asset_t* asset, const anim_tracks_t* timeline) {
+instantiate(const scene_asset_t* asset, const director_load_t* load) {
     size_t total = place(asset, NULL);
-    size_t timeline_at = 0;
-    if (asset->timeline_count != 0) {
-        timeline_at = mem_carve(&total, sizeof(scene_timeline_t) + timeline->count * sizeof(anim_bound_t),
-                                alignof(scene_timeline_t));
-    }
+    const size_t directors_at =
+        mem_carve(&total, asset->director_count * sizeof(scene_director_t), alignof(scene_director_t));
+    const size_t tracks_at = mem_carve(&total, load->unique_count * sizeof(anim_tracks_t), alignof(anim_tracks_t));
+    const size_t fields_at = mem_carve(&total, load->field_count * sizeof(anim_bound_t), alignof(anim_bound_t));
     uint8_t* block = scene_allocate_kept(total);
     if (block == NULL) {
         return NULL;
@@ -136,11 +145,25 @@ instantiate(const scene_asset_t* asset, const anim_tracks_t* timeline) {
     scene->block_bytes = total;
     scene->renderer_count = asset->renderer_count + asset->skinned_renderer_count;
     (void)place(asset, scene);
-    if (asset->timeline_count != 0) {
-        scene->timeline = (scene_timeline_t*)(void*)(block + timeline_at);
-        scene->timeline->tracks = *timeline;
-        anim_playhead_init(&scene->timeline->clock, (anim_wrap_t)asset->timeline->wrap);
-        scene->timeline->clock.paused = true;
+    if (asset->director_count != 0) {
+        scene->directors = (scene_director_t*)(void*)(block + directors_at);
+        scene->director_fields = (anim_bound_t*)(void*)(block + fields_at);
+        anim_tracks_t* tracks = (anim_tracks_t*)(void*)(block + tracks_at);
+        uint16_t copied = 0, field_first = 0;
+        for (int d = 0; d < asset->director_count; d++) {
+            const scene_asset_director_t* row = &asset->directors[d];
+            const director_clip_t* source = &load->clips[d];
+            if (source->shared == copied) {
+                tracks[copied++] = source->tracks;
+            }
+            scene_director_t* director = &scene->directors[d];
+            director->tracks = &tracks[source->shared];
+            director->field_first = field_first;
+            director->field_count = director->tracks->count;
+            field_first += director->field_count;
+            anim_playhead_init(&director->clock, (anim_wrap_t)row->wrap);
+            director->clock.paused = !(row->flags & SCENE_ASSET_DIRECTOR_PLAY);
+        }
     }
     scene->active_renderers_stale = true;
     scene->ambient_color = asset->settings->ambient_color;
@@ -512,18 +535,48 @@ next_property_animator(const scene_asset_t* asset, int first) {
     return asset->animator_count;
 }
 
+static scene_failure_t
+read_directors(const scene_asset_t* asset, const asset_pack_t* pack, const char* id, director_load_t* load) {
+    if (asset->director_count == 0) {
+        return scene_failure_make(SCENE_OK, ASSET_OK, id);
+    }
+    load->clips = memory_alloc(asset->director_count * sizeof *load->clips, MEMORY_APP);
+    if (load->clips == NULL) {
+        return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, id);
+    }
+    for (int d = 0; d < asset->director_count; d++) {
+        const char* clip = asset->directors[d].clip;
+        director_clip_t* row = &load->clips[d];
+        int previous = 0;
+        while (previous < d && strcmp(clip, asset->directors[previous].clip) != 0) {
+            previous++;
+        }
+        if (previous != d) {
+            *row = load->clips[previous];
+        } else {
+            const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &row->tracks);
+            if (status != ASSET_OK) {
+                return scene_failure_make(SCENE_ERR_ASSET, status, clip);
+            }
+            row->shared = load->unique_count++;
+        }
+        if (row->tracks.count > UINT16_MAX - load->field_count) {
+            return scene_failure_make(SCENE_ERR_FULL, ASSET_OK, clip);
+        }
+        load->field_count += row->tracks.count;
+    }
+    return scene_failure_make(SCENE_OK, ASSET_OK, id);
+}
+
 /* A lender cannot reclaim refused scene blocks, so check writers with scratch rows first. */
 static scene_failure_t
-check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const anim_tracks_t* timeline, const char* id,
+check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const director_load_t* load, const char* id,
               scene_field_mask_t** out) {
     scene_failure_t result = scene_failure_make(SCENE_OK, ASSET_OK, id);
     *out = NULL;
     const int first = next_property_animator(asset, 0);
-    if (first == asset->animator_count && timeline->count == 0) {
+    if (first == asset->animator_count && load->field_count == 0) {
         return result;
-    }
-    if (asset->entity_count == 0) {
-        return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, asset->timeline->clip);
     }
     const size_t bytes = asset->entity_count * sizeof **out;
     scene_field_mask_t* scratch = memory_alloc(2 * bytes, MEMORY_APP);
@@ -535,9 +588,10 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const anim_t
     }
     memset(scratch, 0, bytes);
     scene_claims_t claims = {.asset = asset, .writes = scratch};
-    if (timeline->count != 0) {
-        result =
-            scene_animation_claim_clip(&claims, &targets, timeline, asset->timeline->clip, ANIM_BIND_NO_SELF, NULL);
+    for (int d = 0; result.status == SCENE_OK && d < asset->director_count; d++) {
+        const scene_asset_director_t* row = &asset->directors[d];
+        result = scene_animation_claim_clip(&claims, &targets, &load->clips[d].tracks, row->clip, ANIM_BIND_NO_SELF,
+                                            NULL, row);
     }
     scene_field_mask_t* owned = scratch + asset->entity_count;
     for (int a = first; result.status == SCENE_OK && a < asset->animator_count;
@@ -549,7 +603,7 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const anim_t
             anim_tracks_t tracks;
             const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &tracks);
             result = status == ASSET_OK
-                         ? scene_animation_claim_clip(&claims, &targets, &tracks, clip, row->entity, owned)
+                         ? scene_animation_claim_clip(&claims, &targets, &tracks, clip, row->entity, owned, NULL)
                          : scene_failure_make(SCENE_ERR_ASSET, status, clip);
         }
     }
@@ -571,24 +625,23 @@ open_columns(scene_root_t* record, const asset_pack_t* pack, scene_t** opened) {
     if (read.status != SCENE_OK) {
         return read;
     }
-    anim_tracks_t timeline = {0};
-    if (asset.timeline_count != 0) {
-        const char* clip = asset.timeline->clip;
-        const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &timeline);
-        if (status != ASSET_OK) {
-            return scene_failure_make(SCENE_ERR_ASSET, status, clip);
-        }
+    director_load_t directors = {0};
+    scene_field_mask_t* writes = NULL;
+    scene_failure_t failure = read_directors(&asset, pack, record->id, &directors);
+    if (failure.status == SCENE_OK) {
+        failure = check_writers(&asset, pack, &directors, record->id, &writes);
     }
-    scene_field_mask_t* writes;
-    const scene_failure_t writers = check_writers(&asset, pack, &timeline, record->id, &writes);
-    if (writers.status != SCENE_OK) {
-        return writers;
+    if (failure.status == SCENE_OK && !scene_world_issue_rows(record, asset.entity_count)) {
+        failure = scene_failure_make(SCENE_ERR_FULL, ASSET_OK, record->id);
     }
-    if (!scene_world_issue_rows(record, asset.entity_count)) {
+    if (failure.status == SCENE_OK) {
+        *opened = instantiate(&asset, &directors);
+    }
+    memory_free(directors.clips);
+    if (failure.status != SCENE_OK) {
         memory_free(writes);
-        return scene_failure_make(SCENE_ERR_FULL, ASSET_OK, record->id);
+        return failure;
     }
-    *opened = instantiate(&asset, &timeline);
     if (*opened != NULL && writes != NULL) {
         memcpy((*opened)->writes, writes, asset.entity_count * sizeof *writes);
     }
@@ -628,8 +681,8 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     if (done.status == SCENE_OK) {
         done = open_skins(scene);
     }
-    if (done.status == SCENE_OK && scene->timeline != NULL) {
-        done = scene_timeline_bind(scene);
+    if (done.status == SCENE_OK && scene->asset.director_count != 0) {
+        done = scene_director_bind(scene);
     }
     if (done.status != SCENE_OK) {
         record->scene = NULL;
