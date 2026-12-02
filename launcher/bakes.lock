@@ -10,21 +10,12 @@ run = 46320158095
 host = "Linux x86_64"
 
 [[bake]]
-output = "bistro.street_fitted_full.bundle"
-source = "launcher/demo/bistro/bistro.scene.toml"
-key = "d2702f0562cb0f0cf892e988a11599e8d6717e77ac4ccbdeb0907947b661d8ad"
-sha256 = "f7e5d85c3b10997d95d6ff9d553e2da96e2accfe849836166dc92e6c00c9ef8d"
-size = 1015408
-run = 46837726960
-host = "Linux x86_64"
-
-[[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "2fba56f729c29782dcb1527949ea0695ce02a0f9f65afe3fe3b5cdb8454f3117"
-sha256 = "09bc89a60628ea1e832e094fd7aaf5de3c8297f4c6848262528f8351444b0c75"
-size = 687264
-run = 46834582458
+key = "d9682b7087e5fd92a3cdb5a998e07a2cc9fd4ac2c4632ab479735ebfa0078ce7"
+sha256 = "1b7101215a533b688cd3e3beceaea19bd55b5c9b7f678619b096086c23559081"
+size = 712368
+run = 46845470684
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 
@@ -45,15 +36,6 @@ key = "8aba8809ed251c5f4ef119c35148931a66617a6055eb9292766d30de0cddcf71"
 sha256 = "64c051c48d5e7dd1e3e737222bd53581a8945127d812a6ace0742eb94ec4a562"
 size = 678064
 run = 46320158095
-host = "Linux x86_64"
-
-[[bake]]
-output = "bistro.street_fitted_full.texture.pack"
-source = "launcher/demo/bistro/bistro.scene.toml"
-key = "e7eb7fff7ec3928f871036f29ee5cdb97556de58fc5c9450272a193b56ed3dfb"
-sha256 = "cf6bd212edbde755a66ceabb3662c7ee56cf1328613b72cd49d1a1afc1cef4d9"
-size = 319727
-run = 46837726960
 host = "Linux x86_64"
 
 [[bake]]
@@ -120,21 +102,12 @@ run = 46320158095
 host = "Linux x86_64"
 
 [[bake]]
-output = "sponza.atrium_fitted_full.bundle"
-source = "launcher/demo/sponza/sponza.scene.toml"
-key = "d465dbb302cfaec643f4b1173cb0e53b18069c5ac48154783d1a094f25e1b188"
-sha256 = "bbf00dbe647642d286c16ed3ef16cd239cc5ca2a9ae5de491e18bd6e9271e3e5"
-size = 784392
-run = 46837726960
-host = "Linux x86_64"
-
-[[bake]]
 output = "sponza.atrium_fitted_full.fit.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "2965c0978c15f7414d954972340e1a8cd6564939695c5334e0f395797621b166"
-sha256 = "11f1d1ff42afd79cce697b392426752e3112bc74d84cef60e20dbded04b9839a"
-size = 582440
-run = 46834582458
+key = "15148be3563cadc04dc32b46f109ce51fb0123e6ea8456b706679eea21b9ecab"
+sha256 = "9f2d266c469afdc95f5c43b476604236cbf01612150256f741b36cd6d5cec12b"
+size = 588008
+run = 46845470684
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 
