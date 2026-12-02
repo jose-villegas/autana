@@ -17,22 +17,25 @@ one-time QEMU download is a few hundred MB and needs no admin rights.
 idf_init "$PWD/launcher" "$PWD/launcher/tools/build"
 idf_in "$PWD/launcher" python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa # once
 ./launcher/test/run_qemu_tests.sh --suite suite_job --screenshot shot.png
+./launcher/test/run_qemu_tests.sh                          # every suite, one instance per CPU
 ./launcher/test/run_qemu_tests.sh --perf-scope             # whole perf scope, build + run
 ```
 
 The first form is the everyday one; `suite_job` is a suite name (find yours
 under [Writing a test](Writing-a-Test.md#finding-the-suite-for-an-area)).
-A good run ends with the suite's Unity summary and writes `shot.png`. It builds the image without autorun
-(`build.qemu.shell/`), boots into the shell, then speaks the board's console
+A good run ends with the suite's Unity summary and writes `shot.png`. It builds the image
+(`build.qemu.shell/`), boots it into the shell, then speaks the board's console
 protocol: `runsuite <name>` per `--suite`, waited out to `RUNSUITE_COMPLETE`,
 then `screenshot`, decoded to a PNG and a `.json` state. `--test a,b` runs
 only each suite's tests whose name contains `a` or `b`, as on a board.
+With no `--suite` the run is every suite, spread over instances (see
+[A full run](#a-full-run)).
 
 | | Time |
 |---|---|
 | Boot, one suite, one capture | about 1.5 minutes |
-| A whole autorun | 5 to 9 minutes |
-| Full scope to `SELFTEST_COMPLETE` | about 14 minutes on an idle desktop; twice that with `--icount` |
+| Every suite in one instance (`--jobs 1`) | about 30 minutes; twice that with `--icount` |
+| Every suite over CI's four instances | TIMING |
 
 The screenshot is the firmware's real framebuffer, so it is a board-free way
 to look at a screen, and the second backend the
@@ -40,8 +43,9 @@ to look at a screen, and the second backend the
 
 ## What the image is
 
-The autorun diagnostics build with `launcher/sdkconfig.defaults.qemu` layered
-last, in its own `build.qemu*/`. That fragment:
+The diagnostics build with `launcher/sdkconfig.defaults.qemu` layered last, in
+its own `build.qemu.shell*/`. It boots into the shell, where the console runs
+suites on request. That fragment:
 
 - drops the 120 MHz flash setting, which QEMU's flash model cannot follow (such an image resets silently in the second-stage bootloader);
 - moves the console to UART0, the port QEMU exposes (the runner reaches it as a local TCP socket);
@@ -118,6 +122,32 @@ The count says whether a change removed work, not whether it removed time on
 this chip (see [`notes/Debugging.md`](../notes/Debugging.md#performance-seems-off)).
 The guarded kernels and their gate are in
 [Performance and budgets](Performance-and-Budgets.md#hot-kernel-instruction-ratchet).
+
+## A full run
+
+With no `--suite`, `--touch`, `--do` or `--screenshot`, `qemu_run.py` runs
+every suite a board's full run takes, over `--jobs` instances of the one image
+(default: one per CPU).
+
+```mermaid
+flowchart LR
+    List["first instance:<br/>RUNSUITE ?"] --> Plan["queue, longest first<br/>(qemu_suites.times)"]
+    Plan --> I1["instance 1"]
+    Plan --> I2["instance 2"]
+    Plan --> IN["instance N"]
+    I1 --> Verdict["one verdict over<br/>every console log"]
+    I2 --> Verdict
+    IN --> Verdict
+```
+
+- **What runs.** The image lists its suites; each not on request and not skipped on this platform is one request, and the skipped ones are named with their reason.
+- **Order.** Longest first, by the seconds the last passing full run took (`qemu_suites.times` in the work directory). Suites no run has timed go first, as they may be long.
+- **Long suites.** A suite past half of one instance's part of the run goes as `runsuite <suite> share=K/N` requests, each running every Nth test (`launcher/test/suites.h`). Without the split, the longest suite alone would set the run's length.
+- **A dead instance.** A suite that never completes, or no `BUILDID` answer after it, fails that suite, and a fresh instance takes the next one.
+- **Verdict.** Every instance's log counts as one run: a test reported twice across them fails it, as in one log.
+
+Each instance has its own `qemu-<n>/` folder for its flash, eFuse and console
+log, numbered in boot order.
 
 ## Parallel runs
 
