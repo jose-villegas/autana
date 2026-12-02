@@ -612,6 +612,12 @@ class SceneTests(unittest.TestCase):
         self.rejects("typo", self.two_imports, renderer("a.import.toml") + sun_object().replace("intensity = 1.0\n", "intensity = 1.0\ntypo = 1\n"))
         self.lit_rejects("typo", head=HEAD + "[sky]\ncolor = [1.0, 1.0, 1.0]\nintensity = 1.0\nrays = 1\ntypo = 1\n")
 
+    def test_light_component_defaults_load_without_fields(self):
+        scene = load_scene(self.lit(objects='[[objects]]\nname = "fill"\n[objects.light]\n'))
+        light = scene.objects[-1].components["light"]
+        self.assertEqual((light["type"], light["mode"], light["color"], light["intensity"]),
+                         ("directional", "realtime", [1.0, 1.0, 1.0], 1.0))
+
     def test_a_point_light_sits_at_its_object_and_a_spot_shines_down_its_rotation(self):
         lights = load_scene(self.lit(objects=lamp_object("point") + lamp_object("spot", "[90.0, 0.0, 0.0]"))).lights
         point, spot = lights[1], lights[2]

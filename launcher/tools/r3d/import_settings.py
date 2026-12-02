@@ -812,7 +812,7 @@ COMPONENT_DEFAULTS = {
     "mesh_renderer": {"mesh": REQUIRED, "bake": False},
     "skinned_renderer": {"mesh": REQUIRED},
     "camera": {"half_fov_short_tan": 0.62, "near_z": 1.0, "background": 0},
-    "light": {"type": "directional", "mode": LIGHT_MODE_REALTIME, "color": (1.0, 1.0, 1.0), "intensity": 1.0},
+    "light": {"type": "directional", "mode": LIGHT_MODE_REALTIME, "color": [1.0, 1.0, 1.0], "intensity": 1.0},
     "animator": {"wrap": "loop"},
     "director": {"timeline": REQUIRED, "bind": REQUIRED, "wrap": "hold", "play": False},
     "position_constraint": {"sources": REQUIRED, "binding_mode": BINDING_MODES[0], "translation_offset": ZERO_VECTOR,
