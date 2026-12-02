@@ -526,7 +526,8 @@ class AppearanceMeshTests(unittest.TestCase):
         start = torch.as_tensor(points, dtype=torch.float32)
         scale = appearance.shortest_edge(start, torch.as_tensor(point_edges(tris, mesh.vertex_point))).numpy()[:, 0]
         reach = 0.1
-        with mock.patch.object(appearance, "Renderer", return_value=render):
+        with mock.patch.object(appearance, "Renderer", return_value=render), \
+                mock.patch.object(appearance, "LOCAL_MOVE_REACH", np.inf):
             with mock.patch.object(appearance, "MOVE_REACH", np.inf):
                 free = np.linalg.norm(appearance.optimise(mesh, views, (1, 1), **options)[0] - points, axis=1)
             with mock.patch.object(appearance, "MOVE_REACH", reach):
@@ -534,6 +535,44 @@ class AppearanceMeshTests(unittest.TestCase):
         self.assertGreater(free.min(), 2 * reach * scale.max())
         np.testing.assert_array_less(held, reach * scale * (1 + 1e-4))
         self.assertGreater(held.min(), 0.9 * reach * scale.min())
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    @needs_llvm
+    def test_unseen_wall_corner_stays_over_the_opening(self):
+        from render.pinhole_rays import FrontMesh, front_hits
+        from r3d import appearance_simplify as appearance
+
+        # A patch closes the opening from the rear. The only training probe
+        # sees the front face, which holds the patch's near corner at a seam.
+        points = np.array([[0.5, 0.5, 0.1], [4, 0, 1], [4, 4, 1],
+                           [0, 0, 0], [2, 0, 0], [0, 2, 0]], dtype=float)
+        patch, front = 0, 1
+        tris = np.array([[0, 1, 2], [3, 5, 4]])
+        mesh = FitMesh(points, np.full_like(points, 0.5), tris, np.zeros(len(tris), dtype=bool),
+                       64, np.arange(len(points)))
+        probe = np.array([0.5, 0.5, -2.0])
+        opening = np.array([0.9, 0.5, 2.0])
+        forward = np.array([[0.0, 0.0, 1.0]])
+        start = FrontMesh(points, tris, mesh.double)
+        self.assertEqual(front_hits(start, probe, probe[None], forward)[0].item(), front)
+        self.assertEqual(front_hits(start, opening, opening[None], -forward)[0].item(), patch)
+
+        # The synthetic colour loss pulls the visible face along x in one
+        # step. It has no direct dependence on any point of the rear patch.
+        start_x = points[tris[front], 0].mean()
+        render = mock.Mock(side_effect=lambda p, c, *args:
+                           (c[tris[front]].mean(0) + start_x - p[tris[front], 0].mean()).reshape(1, 1, 3))
+        target = np.zeros((1, 1, 3), dtype=np.float32)
+        with mock.patch.object(appearance, "Renderer", return_value=render):
+            fitted, _, _ = appearance.optimise(mesh, [(np.eye(4), target)], (1, 1), steps=1, batch=1,
+                                                lr_position=0.25, lr_colour=0, laplacian=0, device="cpu", report=0)
+        result = FrontMesh(fitted, tris, mesh.double)
+        self.assertEqual(front_hits(result, opening, opening[None], -forward)[0].item(), patch)
+        self.assertGreater(fitted[0, 0], points[0, 0])
+        edges = torch.as_tensor(point_edges(tris, mesh.vertex_point))
+        scale = appearance.vertex_scale(torch.as_tensor(points), edges).numpy()[:, 0]
+        np.testing.assert_array_less(np.linalg.norm(fitted - points, axis=1),
+                                     appearance.LOCAL_MOVE_REACH * scale + np.finfo(np.float32).eps)
 
     @unittest.skipIf(torch is None, "needs PyTorch")
     def test_local_scale_holds_tiny_edges_against_image_pull(self):

@@ -50,10 +50,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 from colour_maths import lab  # noqa: E402
 
 FAR = 1.0e5
-# The fit refines a shape in place: no free point leaves its start by more than this many of its shortest start
-# edges (shortest_edge), however rarely the colour views see it, so a corner cannot slide across its own face and
-# widen the outline; a seam-held point follows its target (hold_seams).
+# A free point also stays within this many of its shortest start edges to protect thin faces.
 MOVE_REACH = 1.0
+# Maximum displacement in capped mean start edge lengths, including seam-held points.
+LOCAL_MOVE_REACH = 0.125
 SURFACE_QUERY_EVERY = 25
 SURFACE_SAMPLES_PER_TRIANGLE = 6
 SURFACE_REFERENCE_SAMPLES = 4_000_000
@@ -241,6 +241,24 @@ def hold_seams(points: "torch.Tensor", holds: SeamHolds, start: "torch.Tensor") 
     corners = torch.as_tensor(holds.corners, device=points.device)
     barycentric = torch.as_tensor(holds.barycentric, dtype=points.dtype, device=points.device)
     return points.index_put((held,), (points[corners] * barycentric[..., None]).sum(dim=1))
+
+
+def limit_seam_reach(start, holds, local_reach, free_reach):
+    """Reserve each held point's reach for its initial seam offset and its target's travel."""
+    import torch
+
+    held = torch.as_tensor(holds.points, device=start.device)
+    target_start = hold_seams(start, holds, start)[held]
+    allowance = local_reach[held, 0] - (target_start - start[held]).norm(dim=1)
+    # Pin a point whose target starts outside its reach. For the other holds,
+    # a barycentric average of corner offsets stays within their common allowance.
+    fits = allowance >= 0
+    keep = fits.cpu().numpy()
+    corners = torch.as_tensor(holds.corners[keep], device=start.device)
+    used = torch.as_tensor(holds.barycentric[keep] > 0, device=start.device)
+    free_reach[:, 0].scatter_reduce_(0, corners[used], allowance[fits, None].expand_as(corners)[used], reduce="amin")
+    return SeamHolds(holds.points[keep], holds.corners[keep], holds.barycentric[keep],
+                     np.concatenate((holds.pinned, holds.points[~keep])))
 
 
 def triangle_edges(points, tris, vertex_point):
@@ -934,12 +952,15 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     colours = torch.as_tensor(rgb0, dtype=torch.float32, device=device).requires_grad_(True)
     rest = uniform_laplacian(start, edges)
     point_scale = vertex_scale(start, edges)
+    local_reach = LOCAL_MOVE_REACH * point_scale
+    free_reach = torch.minimum(local_reach, MOVE_REACH * shortest_edge(start, edges))
     holds = None
     if seam_margin > 0:
         holds = seam_holds(mesh, seam_margin * point_scale.detach().cpu().numpy()[:, 0])
+        holds = limit_seam_reach(start, holds, local_reach, free_reach)
         log(holds.line())
     step_scale = point_scale / point_scale.max()
-    reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
+    reach = free_reach / step_scale
 
     def held_positions():
         points = start + step_scale * delta
@@ -1069,7 +1090,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         schedule.step()
         with torch.no_grad():
             colours.clamp_(0.0, 1.0)
-            # A point moves step_scale * delta, so a cap of MOVE_REACH shortest edges bounds its row of delta.
+            # Project in Adam's coordinates, where step_scale * delta is the displacement.
             length = delta.norm(dim=1, keepdim=True)
             delta.mul_(torch.where(length > reach, reach / length.clamp_min(torch.finfo(length.dtype).tiny), 1.0))
         history[step] = colour_error.detach()

@@ -59,6 +59,9 @@ flowchart LR
 Training probe views count the pixels each fitted triangle shows. The fit
 keeps the start's triangle count, including triangles the probes miss.
 
+The fit caps each vertex's displacement at one eighth of its mean start edge
+length, with the local mean capped at the mesh-wide mean.
+
 ## Alpha and cards
 
 References use [per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
