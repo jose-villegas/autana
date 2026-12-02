@@ -169,8 +169,7 @@ stateDiagram-v2
 ![The 4x4 screen door at five points of the ramp past leave: coarse and fine pixels](../../images/render/lod-blend-dither.png)
 
 A camera closing in on a carved relief down the fitted Sponza atrium:
-finest, switch, dither and morph. It is drawn at `lod.tolerance_px = 16`, so
-each switch is large enough to see.
+finest, switch, dither and morph, at `lod.tolerance_px = 4`.
 
 ![A camera closing in on a carved relief in the fitted Sponza atrium: finest, switch, dither and morph side by side](../../images/render/lod-blend-pop.gif)
 
@@ -183,33 +182,42 @@ each switch is large enough to see.
 | Colour | the coarse colour where it lands; face-colour meshes blend positions only |
 | Shared position | stays put across clusters under different parents, so no crack |
 
-Each path against the finest level; the morph rows add morph targets to the
-locked meshes. The 4×4 columns average luma over the screen door's tile, where
-a dither reads as its blend; the worst pop is each arm's peak where the switch
-pops most, scored only at frames whose coarse clusters drawn change. Each
-group's blending bit is set one ramp ([`R3D_LOD_BLEND_LEAD`](../../../launcher/main/render/lod/r3d_lod.h)) before its
-weight rises, so a pick spread over frames never starts a blend partway. Stacked vertices are those whose target's own level was blending
-too, so the target sits off its neighbour.
+Each path's first 10 s at a quarter of its speed and `lod.tolerance_px = 4`,
+against the finest level: the Sponza approach whole, Bistro's street from its
+start. The morph rows add morph targets to the locked meshes. A switch is a
+frame whose coarse clusters drawn change on the switched path. An event spans
+20 frames either side of its switches, merged where they overlap. Its pop is
+the largest change of a 64-pixel square beyond the finest level's own within
+that span, so a blend scores its fade's largest step. The 4×4
+columns average luma over the screen door's tile, where a dither reads as its
+blend. Each group's blending bit is set one ramp
+([`R3D_LOD_BLEND_LEAD`](../../../launcher/main/render/lod/r3d_lod.h)) before
+its weight rises, so a pick spread over frames never starts a blend partway.
+Stacked vertices are those whose target's own level was blending too, so the
+target sits off its neighbour.
 
-<!-- generated: lod-morph sha256=e811a72f821ffd2dc64fe0303253bcc294036f832337348a0317f277697f3879 -->
-| Path | Arm | Blocks popping | Mean difference /255 | 4×4 | Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Sponza | switches | 0.1085% | 0.075 | 0.058 | 6.03 | 6.01 | 0.0% | 0.0% | 0.00% | 0.00 |
-| Sponza | blend, dither | 0.1173% | 0.084 | 0.064 | 3.69 | 2.68 | 4.0% | 0.0% | 0.00% | 0.00 |
-| Sponza | blend, morph | 0.1196% | 0.082 | 0.063 | 3.19 | 2.47 | 2.5% | 2.3% | 0.03% | 0.26 |
-| Bistro | switches | 0.1537% | 0.087 | 0.075 | 4.88 | 3.78 | 0.0% | 0.0% | 0.00% | 0.00 |
-| Bistro | blend, dither | 0.2015% | 0.128 | 0.108 | 4.88 | 3.78 | 10.0% | 0.0% | 0.00% | 0.00 |
-| Bistro | blend, morph | 0.1967% | 0.121 | 0.104 | 4.88 | 3.78 | 5.4% | 0.0% | 0.00% | 0.00 |
+<!-- generated: lod-morph sha256=20a100cb03372a1d16907b7a63ac6b789a60813d138bd6c615728f9d615443cb -->
+| Path | Arm | Switch events | Blocks popping | Mean difference /255 | 4×4 | Mean switch pop /255 | 4×4 | Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sponza | switches | 3 | 0.0003% | 0.054 | 0.051 | 1.26 | 1.21 | 3.52 | 3.43 | 0.0% | 0.0% | 0.00% | 0.00 |
+| Sponza | blend, dither | 3 | 0.0000% | 0.059 | 0.056 | 0.19 | 0.17 | 0.33 | 0.31 | 1.8% | 0.0% | 0.00% | 0.00 |
+| Sponza | blend, morph | 3 | 0.0000% | 0.058 | 0.056 | 0.36 | 0.32 | 0.85 | 0.76 | 0.8% | 0.0% | 0.00% | 0.00 |
+| Bistro | switches | 8 | 0.0720% | 0.229 | 0.201 | 1.48 | 1.41 | 2.28 | 1.98 | 0.0% | 0.0% | 0.00% | 0.00 |
+| Bistro | blend, dither | 8 | 0.0842% | 0.254 | 0.220 | 1.60 | 1.49 | 2.29 | 1.99 | 19.7% | 0.0% | 0.00% | 0.00 |
+| Bistro | blend, morph | 8 | 0.0908% | 0.256 | 0.222 | 1.62 | 1.51 | 2.29 | 1.99 | 13.0% | 2.3% | 0.01% | 0.04 |
 <!-- /generated: lod-morph -->
 
-Today the blend wins at Sponza's worst switch, whose peak falls from 6.03 to
-3.69 dithered and 3.19 morphed. It loses slightly on blocks popping and on the
-mean difference in both scenes, and Bistro's worst switch pops the same in
-every arm.
+On the Sponza approach the blend fades the switch that shows: the worst pop
+falls from 3.52 to 0.33 dithered and 0.85 morphed, for a mean difference
+0.005 higher. On Bistro's street it does not: its worst switch pops
+as much in every arm, and the blend adds to the mean pop and difference. At
+the default `lod.tolerance_px = 2` the approach's switches do not show, so the
+blend pays where the tolerance is coarser.
 
 ```sh
 python launcher/tools/r3d/lod/morph_table.py --script HOST_RENDER.sh \
     --morph sponza.atrium_fitted_full --morph bistro.street_fitted_full \
-    --render Sponza "--scene sponza --no-hud --frames 1101 --dt 33" \
-    --render Bistro "--scene bistro --no-hud --frames 900 --dt 33" --doc docs/render/frame/Levels-of-Detail.md
+    --render Sponza "--scene sponza --camera lion --no-hud --frames 1240 --dt 8 --set render.lod.tolerance_px=4" \
+    --render Bistro "--scene bistro --no-hud --frames 1240 --dt 8 --set render.lod.tolerance_px=4" \
+    --doc docs/render/frame/Levels-of-Detail.md
 ```
