@@ -50,22 +50,20 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 from colour_maths import lab  # noqa: E402
 
 FAR = 1.0e5
-# Cap displacement at one shortest start edge to keep thin corners from sliding across their own faces.
-SHORTEST_EDGE_REACH = 1.0
-# Cap displacement in capped mean start edge lengths, so a corner the probes rarely see cannot cross a gap. A
-# measured gap-crossing corner moved 0.132 of that scale; most fitted points stay under an eighth.
-MEAN_EDGE_REACH = 0.125
-# Reserve half of each contributing target corner's own reach so it can still refine. Ties on the locked
-# starts can leave corners with less than a tenth of their own reach.
-MIN_SEAM_CORNER_REACH = 0.5
+# The fit refines a shape in place: no free point leaves its start by more than this many of its shortest start
+# edges (shortest_edge), however rarely the colour views see it, so a corner cannot slide across its own face and
+# widen the outline; a seam-held point follows its target (hold_seams).
+MOVE_REACH = 1.0
 SURFACE_QUERY_EVERY = 25
 SURFACE_SAMPLES_PER_TRIANGLE = 6
 SURFACE_REFERENCE_SAMPLES = 4_000_000
 SURFACE_TANGENTIAL_WEIGHT = 0.05
-# Radius in capped mean start edges within which a border point is tied to another part. Twice MEAN_EDGE_REACH
-# catches near-seam points outside their reach. Measured against a margin of MEAN_EDGE_REACH, it adds
-# pins and keeps the same number of holds.
+# A start border point within this many capped local start edge scales of another part's triangle is held on it during the fit.
 SEAM_MARGIN = 0.25
+# Rays per swept start edge, spaced along the edge from its stationary end to its snapping point.
+SEAM_SWEEP_SAMPLES = 16
+# Model units trimmed from both ends of a sweep ray so contact with either endpoint surface is allowed.
+SEAM_SWEEP_CLEARANCE = 0.01
 # CIE76 distance from the clear colour past which a reference pixel is surface, so a fit showing nothing there
 # shows a hole: well past the eye's just-noticeable difference, so dark surface near a dark clear is not counted.
 HOLE_DE = 10.0
@@ -176,24 +174,63 @@ def start_parts(mesh) -> np.ndarray:
 
 class SeamHolds(NamedTuple):
     """Border points tied to another start part's triangle at fixed barycentrics, and those pinned at their start
-    position when a tie would depend on another hold or violate a reach limit."""
+    position: within tolerance of another part, but refused a tie so that no hold depends on another."""
     points: np.ndarray
     corners: np.ndarray
     barycentric: np.ndarray
     pinned: np.ndarray = np.zeros(0, dtype=np.int64)
+    refused: int = 0
 
     def line(self):
-        """The fit log's account of the border points within tolerance: each is held or pinned, none left free."""
-        within = len(self.points) + len(self.pinned)
-        return f"seam holds: {within} border points within tolerance, {len(self.points)} held, {len(self.pinned)} pinned"
+        """The fit log's account of the border points within tolerance."""
+        within = len(self.points) + len(self.pinned) + self.refused
+        return (f"seam holds: {within} border points within tolerance, {len(self.points)} held, "
+                f"{len(self.pinned)} pinned, {self.refused} refused by source")
 
 
-def seam_holds(mesh: FitMesh, tolerance: np.ndarray) -> SeamHolds:
+def _crossing_seam_snaps(mesh, candidates, source):
+    """Flag candidates whose snap sweeps an incident start edge through the source."""
+    from r3d.mesh_source import camera_filter
+    from r3d.ray_query import RayQuery
+
+    points = np.array([point for _, point, _, _ in candidates])
+    corners = mesh.vertex_point[mesh.tris]
+    targets = np.array([weight @ mesh.points[corners[row]] for _, _, row, weight in candidates])
+    snaps = targets - mesh.points[points]
+    travel = np.linalg.norm(snaps, axis=1)
+
+    candidate_at = np.full(len(mesh.points), -1)
+    candidate_at[points] = np.arange(len(points))
+    edges = point_edges(mesh.tris, mesh.vertex_point)
+    a, b = np.concatenate((edges, edges[:, ::-1])).T
+    candidate = candidate_at[a]
+    active = (candidate >= 0) & (travel[candidate] > 2 * SEAM_SWEEP_CLEARANCE)
+    candidate, a, b = candidate[active], a[active], b[active]
+    crosses = np.zeros(len(points), dtype=bool)
+    if not len(candidate):
+        return crosses
+
+    query = RayQuery(source.p, source.tri_v, hit_filter=camera_filter(source))
+    moving, fixed = mesh.points[a], mesh.points[b]
+    lengths = travel[candidate]
+    directions = snaps[candidate] / lengths[:, None]
+    for sample in range(1, SEAM_SWEEP_SAMPLES + 1):
+        fraction = sample / SEAM_SWEEP_SAMPLES
+        reach = fraction * lengths - 2 * SEAM_SWEEP_CLEARANCE
+        cast = (reach > 0) & ~crosses[candidate]
+        origins = fixed[cast] + fraction * (moving[cast] - fixed[cast]) + SEAM_SWEEP_CLEARANCE * directions[cast]
+        blocked = query.blocked(origins, directions[cast], reach[cast])
+        crosses[candidate[cast][blocked]] = True
+    return crosses
+
+
+def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None) -> SeamHolds:
     """Hold each border point that starts within `tolerance` (a per-point distance) of
     another part's triangle on that triangle's closest point. Nearest contacts win,
     and a point already held, or a corner of a held point's target, is never used
     again, so no hold depends on another; a point refused that way is pinned at its
-    start instead, so none within tolerance moves free to open a crack."""
+    start instead. A snap that sweeps a start edge through the source leaves
+    the point free."""
     from scipy.spatial import cKDTree
 
     border = np.unique(_border_edges(mesh.vertex_point, mesh.tris))
@@ -219,9 +256,12 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray) -> SeamHolds:
             if distance[nearest] <= tolerance[point]:
                 ratio = distance[nearest] / tolerance[point] if tolerance[point] > 0 else 0.0
                 candidates.append((ratio, int(point), int(nearby[nearest]), barycentric[nearest]))
+    crosses = (_crossing_seam_snaps(mesh, candidates, source) if source is not None and candidates
+               else np.zeros(len(candidates), dtype=bool))
+    safe = [candidate for candidate, crossing in zip(candidates, crosses) if not crossing]
     held, targets, weights, pinned = [], [], [], []
     held_points, target_points = set(), set()
-    for _ratio, point, triangle, barycentric in sorted(candidates, key=lambda item: item[:2]):
+    for _ratio, point, triangle, barycentric in sorted(safe, key=lambda item: item[:2]):
         target = corners[triangle]
         if point in target_points or any(int(corner) in held_points for corner in target):
             pinned.append(point)
@@ -231,9 +271,9 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray) -> SeamHolds:
         weights.append(barycentric)
         held_points.add(point)
         target_points.update(map(int, target))
-    assert len(held) + len(pinned) == len(candidates), "a border point within tolerance was left free"
     return SeamHolds(np.asarray(held, dtype=np.int64), np.asarray(targets, dtype=np.int64).reshape(-1, 3),
-                     np.asarray(weights, dtype=float).reshape(-1, 3), np.asarray(sorted(pinned), dtype=np.int64))
+                     np.asarray(weights, dtype=float).reshape(-1, 3), np.asarray(sorted(pinned), dtype=np.int64),
+                     int(crosses.sum()))
 
 
 def hold_seams(points: "torch.Tensor", holds: SeamHolds, start: "torch.Tensor") -> "torch.Tensor":
@@ -247,27 +287,6 @@ def hold_seams(points: "torch.Tensor", holds: SeamHolds, start: "torch.Tensor") 
     corners = torch.as_tensor(holds.corners, device=points.device)
     barycentric = torch.as_tensor(holds.barycentric, dtype=points.dtype, device=points.device)
     return points.index_put((held,), (points[corners] * barycentric[..., None]).sum(dim=1))
-
-
-def limit_seam_reach(start, holds, reach):
-    """Pin holds that exceed their own reach or would leave a target corner too little reach."""
-    import torch
-
-    held = torch.as_tensor(holds.points, device=start.device)
-    corners = torch.as_tensor(holds.corners, device=start.device)
-    used = torch.as_tensor(holds.barycentric > 0, device=start.device)
-    target_start = hold_seams(start, holds, start)[held]
-    allowance = reach[held, 0] - (target_start - start[held]).norm(dim=1)
-    corner_minimum = MIN_SEAM_CORNER_REACH * reach[corners, 0]
-    fits = (allowance >= 0) & (~used | (allowance[:, None] >= corner_minimum)).all(dim=1)
-
-    # A barycentric average of corner offsets stays within their common allowance.
-    capped = used & fits[:, None]
-    free_reach = reach.clone()
-    free_reach[:, 0].scatter_reduce_(0, corners[capped], allowance[:, None].expand_as(corners)[capped], reduce="amin")
-    keep = fits.cpu().numpy()
-    return SeamHolds(holds.points[keep], holds.corners[keep], holds.barycentric[keep],
-                     np.concatenate((holds.pinned, holds.points[~keep]))), free_reach
 
 
 def triangle_edges(points, tris, vertex_point):
@@ -750,13 +769,6 @@ def vertex_scale(start, edges):
     return torch.where(count > 0, local.clamp_max(edge_length), edge_length)[:, None]
 
 
-def point_reach(start, edges) -> "torch.Tensor":
-    import torch
-
-    return torch.minimum(SHORTEST_EDGE_REACH * shortest_edge(start, edges),
-                         MEAN_EDGE_REACH * vertex_scale(start, edges))
-
-
 def predicted_ms(xp, cost, clip, tris, double, size, scale):
     """cost_model's milliseconds for one view, less the constant and the
     cluster terms, which moving vertices cannot change."""
@@ -968,14 +980,12 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     colours = torch.as_tensor(rgb0, dtype=torch.float32, device=device).requires_grad_(True)
     rest = uniform_laplacian(start, edges)
     point_scale = vertex_scale(start, edges)
-    free_reach = point_reach(start, edges)
     holds = None
     if seam_margin > 0:
-        holds = seam_holds(mesh, seam_margin * point_scale.detach().cpu().numpy()[:, 0])
-        holds, free_reach = limit_seam_reach(start, holds, free_reach)
+        holds = seam_holds(mesh, seam_margin * point_scale.detach().cpu().numpy()[:, 0], source)
         log(holds.line())
     step_scale = point_scale / point_scale.max()
-    reach = free_reach / step_scale
+    reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
 
     def held_positions():
         points = start + step_scale * delta
@@ -1105,7 +1115,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         schedule.step()
         with torch.no_grad():
             colours.clamp_(0.0, 1.0)
-            # Project in Adam's coordinates, where step_scale * delta is the displacement.
+            # A point moves step_scale * delta, so a cap of MOVE_REACH shortest edges bounds its row of delta.
             length = delta.norm(dim=1, keepdim=True)
             delta.mul_(torch.where(length > reach, reach / length.clamp_min(torch.finfo(length.dtype).tiny), 1.0))
         history[step] = colour_error.detach()
