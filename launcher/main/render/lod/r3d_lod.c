@@ -364,6 +364,41 @@ histogram_add(r3d_lod_histogram_t* histogram, const r3d_lit_lod_group_t* group, 
     }
 }
 
+/* Adds `triangles` to `histogram` at the bin of `px`, picture pixels: saved
+ * at that tolerance and past it. */
+static void
+histogram_add_pixels(r3d_lod_histogram_t* histogram, float px, int triangles) {
+    const float at = px * histogram->unit;
+    const int bin = error_bin(at * at);
+    if (bin >= 0) {
+        histogram->saves[bin] += triangles;
+    }
+}
+
+/* Adds `curve`'s segments to `histogram`, each R3D_CURVE_SEGMENT_TRIANGLES:
+ * all finest; a skippable knot saves one segment at its error, if that is
+ * under `drop_px`, where the whole curve drops and saves the rest. */
+static void
+histogram_add_curve(r3d_lod_histogram_t* histogram, const r3d_lit_mesh_t* mesh, const r3d_curve_t* curve,
+                    float pixels_per_tick, float drop_px) {
+    const int segments = curve->count - 1;
+    if (segments <= 0) {
+        return;
+    }
+    histogram->finest += R3D_CURVE_SEGMENT_TRIANGLES * segments;
+    int skipped = 0;
+    const int end = curve->first + curve->count;
+    for (int k = curve->first + 1; k < end - 1; k++) {
+        const uint16_t error = mesh->curve_errors[k];
+        const float px = (float)error * pixels_per_tick;
+        if (error != R3D_CURVE_ERROR_KEEP && px < drop_px) {
+            histogram_add_pixels(histogram, px, R3D_CURVE_SEGMENT_TRIANGLES);
+            skipped++;
+        }
+    }
+    histogram_add_pixels(histogram, drop_px, R3D_CURVE_SEGMENT_TRIANGLES * (segments - skipped));
+}
+
 /* Clears `state` words of level state; whether any bit was set. */
 static inline __attribute__((always_inline)) bool
 clear_state(uint32_t* state, int words) {
@@ -590,7 +625,7 @@ r3d_lod_steer_coverage(float tolerance_px, float floor_px, int permille) {
 
 bool
 r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
-                    uint32_t* curve_state) {
+                    uint32_t* curve_state, r3d_lod_histogram_t* histogram) {
     const lod_view_t view = lod_view(lens);
     const lod_limits_t limits = lod_limits(lod, lens, 1.0F);
     const float focal_ticks = view.focal * view.units_per_tick;
@@ -603,7 +638,11 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
         const float nearest = bounds_nearest(&view, box3f_centre(box), radius, lens->project.near_z);
         const float pixels_per_tick = focal_ticks / nearest;
         const float drop_at = bits32_get(curve_state, i) ? limits.leave : limits.enter;
-        const bool dropped = (radius + radius) * pixels_per_tick <= drop_at;
+        const float extent_px = (radius + radius) * pixels_per_tick;
+        if (histogram != NULL) {
+            histogram_add_curve(histogram, mesh, curve, pixels_per_tick, extent_px);
+        }
+        const bool dropped = extent_px <= drop_at;
         changed |= bits32_put(curve_state, i, dropped);
         if (dropped) {
             continue;

@@ -635,23 +635,23 @@ test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent(void
     uint32_t near[R3D_LOD_CURVE_WORDS(CURVES, KNOTS)] = {0};
     uint32_t far[R3D_LOD_CURVE_WORDS(CURVES, KNOTS)] = {0};
     camera.m.m[2][3] = 5.0F;
-    r3d_lod_pick_curves(&mesh, &camera, &lod, near);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, near, NULL);
     TEST_ASSERT_EQUAL_UINT(0, near[0]);
     camera.m.m[2][3] = 30.0F;
-    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far, NULL);
     TEST_ASSERT_TRUE(bits32_get(far, SMALL_CURVE));
     TEST_ASSERT_TRUE(bits32_get(far, INNER_BIT));
     TEST_ASSERT_FALSE(bits32_get(far, CURVES));
     camera.m.m[2][3] = 15.0F;
-    r3d_lod_pick_curves(&mesh, &camera, &lod, near);
-    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, near, NULL);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far, NULL);
     TEST_ASSERT_FALSE(bits32_get(near, SMALL_CURVE));
     TEST_ASSERT_TRUE(bits32_get(far, SMALL_CURVE));
     camera.m.m[2][3] = 30.0F;
-    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far, NULL);
     camera.m.m[2][3] = 20.0F;
-    r3d_lod_pick_curves(&mesh, &camera, &lod, near);
-    r3d_lod_pick_curves(&mesh, &camera, &lod, far);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, near, NULL);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, far, NULL);
     TEST_ASSERT_FALSE(bits32_get(near, INNER_BIT));
     TEST_ASSERT_TRUE(bits32_get(far, INNER_BIT));
 }
@@ -685,7 +685,7 @@ pick_one(int half, uint16_t error, uint32_t before) {
     camera.m.m[2][3] = (float)(half + PICK_NEAREST);
     const render_lod_settings_t lod = {.tolerance_px = PICK_TOLERANCE, .hysteresis_px = PICK_HYSTERESIS};
     uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {before};
-    r3d_lod_pick_curves(&mesh, &camera, &lod, state);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, state, NULL);
     return state[0];
 }
 
@@ -693,6 +693,55 @@ pick_one(int half, uint16_t error, uint32_t before) {
 static int
 ticks_at(int pixels) {
     return pixels * PICK_NEAREST;
+}
+
+/* The histogram after one pick of pick_one()'s curve with no state set. */
+static r3d_lod_histogram_t
+pick_histogram(int half, uint16_t error) {
+    const r3d_curve_t curve = {.count = PICK_KNOTS, .lo = {(int16_t)-half, 0, 0}, .hi = {(int16_t)half, 0, 0}};
+    const uint16_t errors[PICK_KNOTS] = {R3D_CURVE_ERROR_KEEP, error, R3D_CURVE_ERROR_KEEP};
+    const r3d_lit_mesh_t mesh = {.curves = &curve, .curve_count = 1, .curve_errors = errors};
+    r3d_lens_t camera = lens();
+    camera.m = mat4f_identity();
+    camera.focal_x = camera.focal_y = 1.0F;
+    camera.m.m[2][3] = (float)(half + PICK_NEAREST);
+    const render_lod_settings_t lod = {.tolerance_px = PICK_TOLERANCE, .hysteresis_px = PICK_HYSTERESIS};
+    uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {0};
+    r3d_lod_histogram_t histogram = {.unit = 1.0F};
+    r3d_lod_pick_curves(&mesh, &camera, &lod, state, &histogram);
+    return histogram;
+}
+
+/* The histogram bin a projected size of `pixels` falls in. */
+static int
+bin_of(float pixels) {
+    int bin = 0;
+    while (bin + 1 < R3D_LOD_BINS && r3d_lod_bin_edge(bin + 1) <= pixels) {
+        bin++;
+    }
+    return bin;
+}
+
+static void
+test_curve_pick_counts_each_segment_as_two_triangles_in_the_histogram(void) {
+    enum { SEGMENTS = PICK_KNOTS - 1, EXTENT_PX = 8, SKIP_PX = 2, PAST_EXTENT_PX = 16 };
+
+    const int segment = R3D_CURVE_SEGMENT_TRIANGLES;
+
+    /* The inner knot skips at 2 px, one segment; the curve drops at 8 px, the other. */
+    r3d_lod_histogram_t h = pick_histogram(ticks_at(EXTENT_PX) / 2, (uint16_t)ticks_at(SKIP_PX));
+    TEST_ASSERT_EQUAL_INT(SEGMENTS * segment, h.finest);
+    TEST_ASSERT_EQUAL_INT(segment, h.saves[bin_of(SKIP_PX)]);
+    TEST_ASSERT_EQUAL_INT(segment, h.saves[bin_of(EXTENT_PX)]);
+
+    /* An error past the curve's own size never skips first: both segments go with the curve. */
+    h = pick_histogram(ticks_at(EXTENT_PX) / 2, (uint16_t)ticks_at(PAST_EXTENT_PX));
+    TEST_ASSERT_EQUAL_INT(SEGMENTS * segment, h.saves[bin_of(EXTENT_PX)]);
+    TEST_ASSERT_EQUAL_INT(0, h.saves[bin_of(PAST_EXTENT_PX)]);
+
+    /* A kept knot saves nothing of its own. */
+    h = pick_histogram(ticks_at(EXTENT_PX) / 2, R3D_CURVE_ERROR_KEEP);
+    TEST_ASSERT_EQUAL_INT(SEGMENTS * segment, h.saves[bin_of(EXTENT_PX)]);
 }
 
 static void
@@ -742,7 +791,7 @@ test_knot_marked_keep_is_never_skipped_even_when_set(void) {
     TEST_ASSERT_TRUE((float)R3D_CURVE_ERROR_KEEP / (float)KEEP_NEAREST <= leave);
     TEST_ASSERT_TRUE(2.0F * radius / (float)KEEP_NEAREST > enter);
     uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {1U << PICK_SKIP_BIT};
-    r3d_lod_pick_curves(&mesh, &camera, &lod, state);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, state, NULL);
     TEST_ASSERT_EQUAL_UINT32(0, state[0]);
 }
 
@@ -770,6 +819,7 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_knot_errors_preserve_endpoints_and_clamp_a_child);
     RUN_TEST(test_knot_errors_keep_every_split_ancestor_on_random_radius_runs);
     RUN_TEST(test_curve_pick_holds_both_bits_in_the_band_and_keeps_instances_independent);
+    RUN_TEST(test_curve_pick_counts_each_segment_as_two_triangles_in_the_histogram);
     RUN_TEST(test_curve_drop_limit_is_enter_when_clear_and_leave_when_set_and_inclusive);
     RUN_TEST(test_knot_skip_limit_is_enter_when_clear_and_leave_when_set_and_inclusive);
     RUN_TEST(test_knot_marked_keep_is_never_skipped_even_when_set);

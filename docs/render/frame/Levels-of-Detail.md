@@ -96,8 +96,10 @@ and each knot's load-time error. Below the threshold the curve drops or the
 knot is skipped, respectively.
 
 The flags live with each instance after its group state. Clear flags keep all
-curves and knots. The finest draw uses the full curves. A budget-steered
-tolerance applies to curves while the budget counts triangles alone.
+curves and knots. The finest draw uses the full curves. The budget counts a
+curve segment as its ribbon's two triangles: the pick adds them to the finest,
+a skipped knot's segment at its error's bin and the rest at the bin where the
+curve drops, and the frame's kept segments to what it drew.
 
 ## The budget
 
