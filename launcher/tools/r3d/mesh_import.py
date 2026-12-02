@@ -370,7 +370,19 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum())) as step:
         points, held = src.p, np.zeros(len(tri_v), dtype=bool)
-        keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, int(seen.sum()), selected)
+        seen_for_thinning = int(seen.sum())
+        # Keep the source's share in the thinning ratio when cards take its place.
+        if settings.simplify and light_only is not None and len(light_only[0]):
+            card_faces, _, card_materials = light_only
+            if visibility:
+                card_double = np.isin(card_materials, [i for i, name in enumerate(src.names) if name in double_names])
+                query = occluder if job.bake else RayQuery(src.p, light_src.tri_v)
+                card_seen = visible_triangles(visibility, scene, src.p, card_faces, card_double, query,
+                                              np.random.default_rng(settings.seed))
+                seen_for_thinning += int(card_seen.sum())
+            else:
+                seen_for_thinning += len(card_faces)
+        keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected)
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, rng)
             seen &= kept

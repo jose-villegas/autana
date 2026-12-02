@@ -399,6 +399,31 @@ class CardTests(unittest.TestCase):
                                  (min(target, available), available, expected_rest))
 
     @needs_llvm
+    def test_replaced_source_still_counts_toward_the_thinning_ratio(self):
+        from r3d.import_settings import albedo_jobs
+
+        settings, src = self.import_fixture()
+        leaf = src.names.index('leaf')
+        masked = mesh_import.drop_masked(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m,
+                                         src.textures, settings.alpha_keep)[-1]
+        rest = np.ones(np.count_nonzero(masked & (src.tri_m != leaf)), bool)
+        leaves = np.arange(np.count_nonzero(masked & (src.tri_m == leaf)))
+        shown_leaves = leaves < len(leaves) // 2
+        self.assertGreater(shown_leaves.sum(), 0)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=(), props_share=0.,
+                                           colour_deviation=1., seal_seams=False)
+        job = albedo_jobs(settings)[0]
+        budget = len(rest)
+        job.renderer.variant.triangles = budget
+        job.renderer.visibility = SimpleNamespace(rounds=1)
+        with patch.object(mesh_import, 'visible_triangles', side_effect=(rest, shown_leaves)), \
+                patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep:
+            geometry = mesh_import.bake_geometry(job, None)
+
+        self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+        self.assertEqual(thin_keep.call_args.args[5], budget / (rest.sum() + shown_leaves.sum()))
+
+    @needs_llvm
     def test_never_keeps_passing_leaf(self):
         from r3d.import_settings import albedo_jobs
         settings, _ = self.import_fixture()
