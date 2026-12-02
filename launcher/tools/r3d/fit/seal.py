@@ -5,10 +5,10 @@ from scipy.spatial import cKDTree
 
 from r3d import log
 from r3d.fit.copies import joined
-from r3d.leaks import LeakProbes, probe_depth, see_through_count
+from r3d.leaks import LeakProbes, see_through_count
 from r3d.mesh_source import camera_filter
 from r3d.ray_query import RayQuery
-from render.pinhole_rays import FrontMesh, front_hits, pose_rays
+from render.pinhole_rays import FrontMesh, front_hits
 
 # A fitted point within this distance (model units) of the inside of an edge it does not end splits that edge.
 # A held seam point lands on its target's edge: one fit had 363 points this close where its start had 9.
@@ -19,39 +19,16 @@ SNAP_BACK_ROUNDS = 8
 SNAP_BACK_REACH = None
 
 
-class FitProbes(LeakProbes):
-    """Regional probe faces followed by the camera flight at its raster size."""
-
-    def __init__(self, positions, tris, region, near, reference, flight):
-        self.flight = None
-        super().__init__(positions, tris, region, near, reference=reference)
-        self.flight = flight
-        for _, origins, directions in self._flight_batches():
-            # Use the same intersection predicate for both sides of the comparison at shared edges.
-            self.source_sky.append(~self.query.blocked(origins, directions))
-            self.reference_depth.append(probe_depth(reference, origins, directions))
-
-    def _batches(self):
-        yield from super()._batches()
-        yield from self._flight_batches()
-
-    def _flight_batches(self):
-        if self.flight is not None:
-            width, height, lens, near, poses = self.flight
-            for pose in poses:
-                yield [(width, height, lens, pose)], *pose_rays(width, height, lens, near, pose)
-
-
 def geometry(mesh, copies):
     """(positions, triangles) of a FitMesh and the copies drawn with it, the mesh's triangles first."""
     drawn = joined(mesh, copies)
     return drawn.points, drawn.vertex_point[drawn.tris]
 
 
-def start_probes(start, copies, camera, source, *, flight=None):
+def start_probes(start, copies, camera, source):
     """Probe the start and its copies for sky and the fit's source for reference depth."""
     reference = RayQuery(source.p, source.tri_v, hit_filter=camera_filter(source))
-    return FitProbes(*geometry(start, copies), *camera, reference, flight)
+    return LeakProbes(*geometry(start, copies), *camera, reference=reference)
 
 
 def seal_fit(start, fitted, copies, probes):
@@ -213,7 +190,7 @@ def _point_vertex(mesh, point):
 
 
 def log_lines(moved, left, rounds, kept, reverted, splits, before):
-    """Log snap-back results and the combined triangle increase from both splits."""
+    """Log snap-back results and the final triangle increase from splitting."""
     log(f"snap back: {moved} points moved back to their start")
     log(f"snap back: {left} holes left after {rounds} rounds")
     log(f"snap back: {kept} restores kept, {reverted} reverted for adding see-through")

@@ -189,25 +189,24 @@ class SeamHolds(NamedTuple):
                 f"{len(self.pinned)} pinned, {self.refused} refused by source")
 
 
-def _crossing_seam_snaps(mesh, candidates, source, point_scale):
-    """Flag candidates whose snap sweeps an incident start edge through the source."""
+def _crossing_edge_sweeps(mesh, points, targets, edges, source, point_scale):
+    """Flag moves whose sweep of an incident start edge crosses the source."""
     from r3d.mesh_source import camera_filter
     from r3d.ray_query import RayQuery
 
-    points = np.array([point for _, point, _, _ in candidates])
-    corners = mesh.vertex_point[mesh.tris]
-    targets = np.array([weight @ mesh.points[corners[row]] for _, _, row, weight in candidates])
+    if not len(points):
+        return np.zeros(0, dtype=bool)
     snaps = targets - mesh.points[points]
     travel = np.linalg.norm(snaps, axis=1)
 
     candidate_at = np.full(len(mesh.points), -1)
     candidate_at[points] = np.arange(len(points))
-    edges = point_edges(mesh.tris, mesh.vertex_point)
     if point_scale is None:
         import torch
 
         start = torch.as_tensor(mesh.points, dtype=torch.float32)
-        point_scale = vertex_scale(start, torch.as_tensor(edges)).numpy()[:, 0]
+        all_edges = point_edges(mesh.tris, mesh.vertex_point)
+        point_scale = vertex_scale(start, torch.as_tensor(all_edges)).numpy()[:, 0]
     a, b = np.concatenate((edges, edges[:, ::-1])).T
     candidate = candidate_at[a]
     clearance = SEAM_SWEEP_CLEARANCE * point_scale[a]
@@ -264,8 +263,12 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale
             if distance[nearest] <= tolerance[point]:
                 ratio = distance[nearest] / tolerance[point] if tolerance[point] > 0 else 0.0
                 candidates.append((ratio, int(point), int(nearby[nearest]), barycentric[nearest]))
-    crosses = (_crossing_seam_snaps(mesh, candidates, source, point_scale) if source is not None and candidates
-               else np.zeros(len(candidates), dtype=bool))
+    crosses = np.zeros(len(candidates), dtype=bool)
+    if source is not None and candidates:
+        points = np.array([point for _, point, _, _ in candidates])
+        targets = np.array([weight @ mesh.points[corners[row]] for _, _, row, weight in candidates])
+        crosses = _crossing_edge_sweeps(mesh, points, targets, point_edges(mesh.tris, mesh.vertex_point),
+                                       source, point_scale)
     safe = [candidate for candidate, crossing in zip(candidates, crosses) if not crossing]
     held, targets, weights, pinned = [], [], [], []
     held_points, target_points = set(), set()
@@ -295,6 +298,16 @@ def hold_seams(points: "torch.Tensor", holds: SeamHolds, start: "torch.Tensor") 
     corners = torch.as_tensor(holds.corners, device=points.device)
     barycentric = torch.as_tensor(holds.barycentric, dtype=points.dtype, device=points.device)
     return points.index_put((held,), (points[corners] * barycentric[..., None]).sum(dim=1))
+
+
+def _crossing_border_moves(mesh, positions, holds, source, point_scale):
+    """Find free border points whose fitted motion sweeps a border edge through the source."""
+    edges = _border_edges(mesh.vertex_point, mesh.tris)
+    points = np.unique(edges)
+    if holds is not None:
+        points = np.setdiff1d(points, np.r_[holds.points, holds.pinned])
+    crosses = _crossing_edge_sweeps(mesh, points, positions[points], edges, source, point_scale)
+    return points[crosses]
 
 
 def triangle_edges(points, tris, vertex_point):
@@ -1138,8 +1151,15 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                 f"{time.time() - started:.1f} s")
     if normal_weight:
         log(f"normals: {normals_floored()} positions under the floor after the fit")
-    points = held_positions()
-    return points.detach().cpu().numpy().astype(np.float64), colours.detach().cpu().numpy().astype(np.float64), history.cpu().tolist()
+    with torch.no_grad():
+        points = start + step_scale * delta
+        if source is not None:
+            crossing = _crossing_border_moves(mesh, points.cpu().numpy(), holds, source, point_scale.cpu().numpy()[:, 0])
+            points[crossing] = start[crossing]
+            log(f"border motion: {len(crossing)} free points restored after crossing source")
+        if holds is not None:
+            points = hold_seams(points, holds, start)
+    return points.cpu().numpy().astype(np.float64), colours.detach().cpu().numpy().astype(np.float64), history.cpu().tolist()
 
 
 def write_mesh(out_dir, name, mesh):
@@ -1188,7 +1208,6 @@ def main(argv=None):
                         help="held-out poses: the fit logs its dE76 over them, and with --closure gates hole growth")
     parser.add_argument("--held-out-reference", action="append", default=[], help="references for --held-out-poses")
     parser.add_argument("--closure", action="store_true", help="fail when the fit loses held-out surface (check_closure)")
-    parser.add_argument("--seal-poses", help="flythrough poses to check for cracks during snap-back")
     parser.add_argument("--cost-model", help="a cost_model.py weights file, such as board_cost_weights.txt")
     parser.add_argument("--cost-weight", type=float, default=0.0, help="dE76 per predicted millisecond")
     parser.add_argument("--object", help="the scene object whose source the fit and seal use (default: first mesh renderer)")
@@ -1288,8 +1307,7 @@ def main(argv=None):
                                         source_exclude=source_exclude, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
         held_out = [load_views([pair], args.scale) for pair in held_pairs]
-        flight = read_poses(args.seal_poses) if args.seal_poses else None
-        probes = seal.start_probes(fit_start, copies, seal_camera(scene), source, flight=flight)
+        probes = seal.start_probes(fit_start, copies, seal_camera(scene), source)
         split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
         with ExitStack() as staging:
             bundle_dir = out

@@ -13,13 +13,13 @@ sys.path.insert(0, str(LAUNCHER / "tools"))
 import numpy as np
 from scipy import ndimage
 
-from r3d.import_settings import FLIGHT_STEP_MS as DT_MS
 from r3d.poses import flight_camera, sample_camera_rows
 from render.pinhole_rays import VIDEO_SCALE, enclosed_sky, flythrough_poses, grid_rays
 from check_avi import read_video
 from render_compare import expand_565
 from see_through import LANDSCAPE_QUARTER, SceneSources
 
+DT_MS = 33
 MIN_OPEN_SKY_PIXELS = 25
 FRAME_COUNT_SIZE = (1, 1)
 # A pixel and the eight around it.

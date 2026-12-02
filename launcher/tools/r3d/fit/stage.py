@@ -19,28 +19,8 @@ FRONT_WEIGHT = 3.0e4
 DEPTH_WEIGHT = 30.0
 
 
-def write_seal_poses(scene, work):
-    """Write the camera samples drawn after each frame step, if there is a path."""
-    from r3d.import_settings import FLIGHT_SIZE, FLIGHT_STEP_MS, flight_camera
-    from r3d.poses import sample_camera_rows
-    from r3d.reference_set import poses_text
-    from render.pinhole_rays import flythrough_poses
-
-    camera = flight_camera(scene)
-    if camera is None:
-        return None
-    path = camera.path
-    *_, nominal = sample_camera_rows(path.animation, path.node, FLIGHT_STEP_MS, *FLIGHT_SIZE,
-                                     camera.half_fov_short_tan, camera.near_z)
-    frames = len(nominal)
-    width, height, lens, near, rows = flythrough_poses(camera, FLIGHT_STEP_MS, FLIGHT_SIZE, frames)
-    target = pathlib.Path(work) / "seal.poses"
-    target.write_text(poses_text(width, height, lens, near, rows[1:frames + 1]), encoding="utf-8")
-    return target
-
-
 def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None, inputs=None,
-        start=None, seal_poses=None):
+        start=None):
     """Fit `start` (the variant's start in `inputs` when None) to the reference set in `inputs` (`work` when
     None) and write the renderer's mesh to `target`. A carved start bundle fits its rest with its copies drawn
     and passes the copy-coverage gate over the held-out probe faces; its copies are written back unchanged. The
@@ -74,8 +54,6 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     for poses, reference in sets.held_out:
         command += ["--held-out-poses", str(inputs / poses), "--held-out-reference", str(inputs / reference)]
     command += ["--closure"]
-    if seal_poses is not None:
-        command += ["--seal-poses", str(seal_poses)]
     command += ["--out", str(out),
                 "--steps", str(steps), "--batch", str(recipe.batch),
                 "--laplacian", str(recipe.laplacian), "--normal-weight", str(recipe.normal_weight),
@@ -126,10 +104,8 @@ def fit_point(point, point_dir, scene_path, scene, job, inputs, smoke=False, tar
     try:
         with recorder.step("fit", triangles, gpu=True) as step:
             with log_path.open("w") as output, contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                seal_poses = write_seal_poses(scene, point_dir)
                 mesh = fit(scene_path, scene, job, pathlib.Path(point_dir),
-                           cost_weight=point.get("cost_weight", 0.0), smoke=smoke, target=target, inputs=inputs,
-                           start=start, seal_poses=seal_poses)
+                       cost_weight=point.get("cost_weight", 0.0), smoke=smoke, target=target, inputs=inputs, start=start)
             if recording:
                 step["triangles_out"] = len(read_lit_mesh(mesh).tris)
         return {"mesh": str(mesh)}

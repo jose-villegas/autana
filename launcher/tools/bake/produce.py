@@ -314,7 +314,7 @@ def produce_reference(bake, cache, fresh_references):
 
 
 def produce_fit(bake, cache, lock):
-    from r3d.fit.stage import fit, write_seal_poses
+    from r3d.fit.stage import fit
     from r3d.reference_set import unpack_references
 
     start = input_file(bake, cache, lock)
@@ -323,9 +323,7 @@ def produce_fit(bake, cache, lock):
         inputs = pathlib.Path(work) / "references"
         unpack_references(references.read_bytes(), inputs)
         target = pathlib.Path(work) / bake.output
-        seal_poses = write_seal_poses(bake.scene, work)
-        fit(bake.scene.path, bake.scene, bake.job, pathlib.Path(work), target=target, inputs=inputs, start=start,
-            seal_poses=seal_poses)
+        fit(bake.scene.path, bake.scene, bake.job, pathlib.Path(work), target=target, inputs=inputs, start=start)
         return record(bake, target, cache, on_gpu=True)
 
 

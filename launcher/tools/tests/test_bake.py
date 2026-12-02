@@ -803,8 +803,6 @@ class FittedBakeTests(FittedBakeCase):
 
     def test_produce_fit_fetches_the_locked_start_and_unpacks_the_locked_reference(self):
         from r3d import reference_set
-        from r3d.import_settings import FLIGHT_SIZE
-        from r3d.poses import read_poses
         from test_r3d_reference import write_reference_tree
 
         source = self.root / "references"
@@ -822,15 +820,12 @@ class FittedBakeTests(FittedBakeCase):
             path.write_bytes(b"other locally made bytes")
             produce.record(item, path, self.cache)
 
-        def fit_stage(scene_path, scene, job, work, *, target, inputs, start, seal_poses):
+        def fit_stage(scene_path, scene, job, work, *, target, inputs, start):
             self.assertEqual((scene_path, scene.path, job.asset_name),
                              (fit.scene.path, fit.scene.path, fit.job.asset_name))
             self.assertEqual(start.read_bytes(), b"locked start bundle")
             self.assertEqual({path.relative_to(inputs).as_posix(): path.read_bytes()
                               for path in inputs.rglob("*") if path.is_file()}, expected)
-            width, height, _, _, poses = read_poses(seal_poses)
-            self.assertEqual((width, height), FLIGHT_SIZE)
-            self.assertTrue(len(poses))
             target.write_bytes(b"fitted bundle")
 
         with mock.patch("r3d.fit.stage.fit", side_effect=fit_stage) as stage:
@@ -1083,7 +1078,7 @@ class PosesTests(FittedBakeCase):
                          sorted(after_rows.rows.values()))
         self.assertEqual(before, after)
 
-    def test_only_retained_score_samples_change_the_held_out_key(self):
+    def test_bistro_path_changes_only_the_held_out_key(self):
         from anim import tracks_asset
 
         scene = load_scene(TOOLS.parent / "demo/bistro/bistro.scene.toml")
@@ -1109,18 +1104,6 @@ class PosesTests(FittedBakeCase):
         for stage in ("start", "reference", "reference_pose", "fit", "levels"):
             self.assertIsNotNone(before[stage], stage)
         self.assertEqual(after, before)
-
-    def test_the_flight_clip_rekeys_the_fit_without_rebuilding_its_inputs(self):
-        from anim_probe import write_camera_clip
-
-        before = self.keys()
-        locked = {before["start"]: START_SHA256, before["reference"]: START_SHA256, before["fit"]: START_SHA256}
-        write_camera_clip(self.root, reach=2.0)
-        after = bake.stage_keys(self.job, self.scene, TOOL_KEYS, locked)
-        for stage in ("start", "reference", "reference_pose"):
-            self.assertEqual(after[stage], before[stage], stage)
-        self.assertNotEqual(after["fit"], before["fit"])
-        self.assertIsNone(after["levels"])
 
     def test_a_sealed_start_is_keyed_by_the_camera_without_the_path(self):
         from anim_probe import write_camera_clip
@@ -1310,7 +1293,7 @@ class GpuRowTests(FittedBakeCase):
                        "r3d.reference_set": types.SimpleNamespace(reference_inputs=mock.MagicMock(),
                                                                   pack_references=lambda *args: b"packed",
                                                                   unpack_references=lambda *args: None),
-                       "r3d.fit.stage": types.SimpleNamespace(fit=fit_stub, write_seal_poses=lambda *_: None)}
+                       "r3d.fit.stage": types.SimpleNamespace(fit=fit_stub)}
             with self.subTest(variant=variant), mock.patch.dict(sys.modules, modules), \
                     mock.patch.object(bake, "gpu_name", return_value=self.GPU), \
                     mock.patch.object(produce, "reference_set", return_value=self.root), \

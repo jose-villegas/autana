@@ -212,6 +212,10 @@ A point stays free if a source hit lies inside the sweep of any of its start
 edges. Each sweep ray is trimmed at both ends by `SEAM_SWEEP_CLEARANCE` × the
 snapping point's capped local start edge scale to allow endpoint contact.
 
+After optimisation, a free point returns to its start if its motion sweeps
+a border edge through the source. Held points then follow the restored
+target triangles at their fixed barycentrics.
+
 A hold ties points, not edges. A border edge between two held points stays
 straight while the triangles under it bend, so sky can open along it. A held
 point can also land on a triangle edge without sharing it: a T-junction, which
@@ -222,10 +226,10 @@ before snap-back checks for holes.
 
 1. Split T-junctions in the fitted mesh. Edges split through existing points
    within `T_JUNCTION_DISTANCE` where the split avoids slivers.
-2. Check regional probes and, when available, the camera flythrough at its
-   landscape raster size and frame step. For each sky region absent at the
-   start, try restoring the rim and the start triangles seen through it.
-   The rim widens each round up to `SNAP_BACK_ROUNDS`.
+2. In each probe view, snap back only around connected sky regions that share
+   no pixels with the start's sky. Each round tries the rim points and
+   the points of start triangles seen through each hole. The rim widens each
+   round up to `SNAP_BACK_ROUNDS`.
 3. Split the original fit triangles at the restored positions. Each split
    pass fails if it adds more triangles than it starts with.
 
