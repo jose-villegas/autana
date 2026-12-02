@@ -79,3 +79,9 @@ name = "monitor"
 svg = "system/monitor.svg"
 upstream = "monitor"
 commit = "8275e0af7c16aa40c54ea2b90b7af83b1fe4eb4c"
+
+[[icon]]
+name = "bolt"
+svg = "system/zap.svg"
+upstream = "zap"
+commit = "8275e0af7c16aa40c54ea2b90b7af83b1fe4eb4c"

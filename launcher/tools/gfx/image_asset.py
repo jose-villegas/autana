@@ -4,7 +4,8 @@ host; main/draw/draw_image.c and main/draw/draw_sprite.c are the firmware's.
 
 A NAME.image.toml names its source, a PNG in its own folder, how many quarter
 turns clockwise take the source to the stored pixels and, for a sprite, its
-nine-slice border; the pack id is NAME. The layout is in
+nine-slice border.
+The pack id is NAME. The layout is in
 docs/assets/formats/IMAG.md. Pixels are stored as the panel takes them
 (image/pixel/rgb565.h's byte-swapped RGB565), so drawing one is a copy. A
 source with any alpha below 255 keeps it as an A8 plane (RGB565A8); a border

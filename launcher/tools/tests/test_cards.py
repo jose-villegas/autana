@@ -112,13 +112,15 @@ class CardTests(unittest.TestCase):
         settings = card_settings(leaf_import(pathlib.Path(directory.name), *(geometry or quads())))
         return settings, load_source(settings)
 
-    def fit_fixture(self, settings, src, training):
+    def fit_fixture(self, settings, src, training=None, *, views=None, query=None):
         from r3d.cards import decide
         from r3d.cards.emit import make_shape
 
-        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-        views = SimpleNamespace(training=training, held_out=[], face_lens=FACE_LENS,
-                                record={'spacing': SIDE / 2})
+        if query is None:
+            query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        if views is None:
+            views = SimpleNamespace(training=training, held_out=[], face_lens=FACE_LENS,
+                                    record={'spacing': SIDE / 2})
 
         def make(group):
             return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
@@ -149,18 +151,18 @@ class CardTests(unittest.TestCase):
 
     @needs_llvm
     def test_volumetric_cutout_canopy_passes_coverage(self):
-        from r3d.cards import CARD_COVERED_MIN, CARD_SILHOUETTE_MIN
+        from r3d.cards import CARD_COVERED_MIN, CARD_SILHOUETTE_MIN, decide
 
         passed = 0
         for seed in SEEDS:
-            with self.subTest(seed=seed):
+            with self.subTest(seed=seed), patch.object(decide, 'CARD_SPILL_MAX', 1.):
                 accepted, reports = self.fit_canopy(leaves_across=8, seed=seed)
                 self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
                 self.assertEqual(bool(accepted), reports['leaf']['silhouette'] >= CARD_SILHOUETTE_MIN)
                 passed += bool(accepted)
         self.assertGreater(passed, 0)
 
-    def dome_fixture(self):
+    def dome_fixture(self, *, ring=False):
         from r3d.cards import emit
         from r3d.views.probes import ProbeViews
 
@@ -182,19 +184,20 @@ class CardTests(unittest.TestCase):
         top = [0., 2 * radius, -radius / 2, 0., -1., .25]
         side = [5 * radius, radius / 2, 0., -1., 0., 0.]
         held_out = [5 * radius, radius / 2, radius / 4, -1., 0., -.05]
-        views = ProbeViews([top, side], [held_out], {'spacing': radius}, face_lens=FACE_LENS)
+        views = ProbeViews([top] if ring else [top, side], [held_out], {'spacing': radius}, face_lens=FACE_LENS)
+        if ring:
+            views.record['camera_floor'] = 0.
         return settings, src, views, query
 
     @needs_llvm
     def test_dome_cards_retain_the_eye_level_silhouette(self):
-        from r3d.cards import CARD_COVERED_MIN, decide, emit
+        from r3d.cards import CARD_COVERED_MIN
 
         settings, src, views, query = self.dome_fixture()
         for seed in SEEDS:
             with self.subTest(seed=seed):
                 settings.seed = seed
-                accepted, reports = decide.carded(src, settings, {}, lambda group: emit.make_shape(
-                    src, group, settings.cards, seed, settings.alpha_keep, views=views, query=query))
+                accepted, reports = self.fit_fixture(settings, src, views=views, query=query)
                 report = reports['leaf']
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
                 self.assertTrue(accepted, report)
@@ -206,16 +209,14 @@ class CardTests(unittest.TestCase):
 
     @needs_llvm
     def test_camera_floor_ring_can_reject_a_fit_that_passes_training(self):
-        from r3d.cards import CARD_COVERED_MIN, CARD_SILHOUETTE_MIN, decide, emit
+        from r3d.cards import CARD_COVERED_MIN, CARD_SILHOUETTE_MIN, decide
 
-        settings, src, views, query = self.dome_fixture()
-        views = views._replace(training=views.training[:1], record=views.record | {'camera_floor': 0.})
+        settings, src, views, query = self.dome_fixture(ring=True)
         perfect_iou = 1.
         for seed in SEEDS:
             with self.subTest(seed=seed), patch.object(decide, 'CARD_RING_SILHOUETTE_MIN', perfect_iou):
                 settings.seed = seed
-                accepted, reports = decide.carded(src, settings, {}, lambda group: emit.make_shape(
-                    src, group, settings.cards, seed, settings.alpha_keep, views=views, query=query))
+                accepted, reports = self.fit_fixture(settings, src, views=views, query=query)
                 report = reports['leaf']
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
                 self.assertGreaterEqual(report['silhouette'], CARD_SILHOUETTE_MIN)
@@ -249,13 +250,11 @@ class CardTests(unittest.TestCase):
     def test_dome_uses_crossed_cards_when_fit_fails_the_ring(self):
         from r3d.cards import decide, emit
 
-        settings, src, views, query = self.dome_fixture()
-        views = views._replace(training=views.training[:1], record=views.record | {'camera_floor': 0.})
+        settings, src, views, query = self.dome_fixture(ring=True)
         for seed in SEEDS:
             with self.subTest(seed=seed), patch.object(decide, 'CARD_RING_SILHOUETTE_MIN', DOME_RING_IOU_MIN):
                 settings.seed = seed
-                accepted, reports = decide.carded(src, settings, {}, lambda group: emit.make_shape(
-                    src, group, settings.cards, seed, settings.alpha_keep, views=views, query=query))
+                accepted, reports = self.fit_fixture(settings, src, views=views, query=query)
                 report = reports['leaf']
                 self.assertTrue(accepted, report)
                 self.assertEqual(report['kind'], 'crossed')
@@ -283,8 +282,71 @@ class CardTests(unittest.TestCase):
                 self.assertTrue(accepted)
 
     @needs_llvm
+    def test_disjoint_leaf_stays_in_rest(self):
+        from r3d.cards import decide, emit
+        from r3d.import_settings import albedo_jobs
+
+        settings, src = self.import_fixture()
+        leaf = src.tri_m == src.names.index('leaf')
+        t, uv = src.tri_v[leaf] + len(src.p), src.tri_t[leaf] + len(src.uv)
+        far = len(src.object_names)
+        src.object_names = [*src.object_names, 'off_plane']
+        src.tri_v = np.concatenate([src.tri_v, t])
+        src.tri_t = np.concatenate([src.tri_t, uv])
+        src.tri_m = np.concatenate([src.tri_m, src.tri_m[leaf]])
+        src.tri_o = np.concatenate([src.tri_o, np.full(len(t), far)])
+        original_materials, original_objects = src.tri_m, src.tri_o
+        src.p = np.concatenate([src.p, src.p + [8 * SIDE, 0, 0]])
+        src.uv = np.concatenate([src.uv, src.uv])
+        views = SimpleNamespace(training=[[0, 0, SIDE, 0, 0, -1]], held_out=[], face_lens=FACE_LENS,
+                                record={'spacing': SIDE / 2})
+        with patch.object(mesh_import, 'load_source', return_value=src), \
+                patch.object(emit, 'material_views', return_value=(views, None)):
+            job = albedo_jobs(settings)[0]
+            geometry = mesh_import.bake_geometry(job, None, carve=True)
+        self.assertIn(far, geometry.src.tri_o, 'the off-plane leaf must retain rest geometry')
+        self.assertIn(src.names.index('leaf'), geometry.tri_mat)
+        self.assertEqual(len(geometry.shapes), 1)
+        self.assertEqual(geometry.shapes[0]['name'], 'leaf')
+        self.assertFalse(np.any(geometry.src.tri_o == src.object_names.index('leaf_object')))
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            mesh_import.write_baked(job, None, root, job.asset_name, geometry)
+            _, copies = mesh_bundle.decode(mesh_bundle.start_file(job, root).read_bytes())
+        self.assertEqual(copies[0]['match'], dict(material='leaf', objects=['leaf_object']))
+        reordered = SimpleNamespace(names=src.names, tri_m=original_materials,
+                                    object_names=src.object_names[::-1], tri_o=far - original_objects)
+        expected = ((original_materials == src.names.index('leaf')) &
+                    (original_objects == src.object_names.index('leaf_object')))
+        np.testing.assert_array_equal(decide.replaced_triangles(reordered, [copies[0]['match']]), expected)
+
+    @needs_llvm
+    def test_sparse_canopy_rejects_spilling_depth(self):
+        from r3d.cards import CARD_COVERED_MIN, CARD_SPILL_MAX, emit
+
+        p, t = quads()
+        gap = 3 * CARD_EPSILON
+        uv = np.tile(p[:, :2] / SIDE + .5, (2, 1))
+        settings, src = self.import_fixture(np.concatenate([p, p + [0, 0, gap]]),
+                                            np.concatenate([t, t + len(p)]), uv)
+        middle = np.array([0., 0., gap / 2])
+        training = [[2 * SIDE, 0, middle[2], -1, 0, 0]]
+        card = card_from(middle, np.array([0., 0., 1.]), p, CARD_EPSILON)
+
+        def depth_batches(*args, epsilon, **kwargs):
+            yield [dict(card, depth=(-epsilon, epsilon))]
+
+        with patch.object(emit, 'card_batches', side_effect=depth_batches):
+            accepted, reports = self.fit_fixture(settings, src, training)
+        thick = 2 * CARD_EPSILON
+        self.assertFalse(accepted and reports['leaf']['epsilon'] >= thick,
+                         'a thick mask seen edge-on to its source must fail the spill gate')
+        self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
+        self.assertGreater(reports['leaf']['spill'], CARD_SPILL_MAX)
+
+    @needs_llvm
     def test_planar_leaf_preserves_positive_score_fit(self):
-        from r3d.cards import choose
+        from r3d.cards import CARD_SPILL_MAX, choose
 
         settings, src = self.import_fixture()
         training = [[0, 0, SIDE, 0, 0, -1]]
@@ -304,6 +366,8 @@ class CardTests(unittest.TestCase):
                 self.assertEqual(len(accepted), 1)
                 self.assertEqual(len(reference), 1)
                 self.assertEqual(reports['leaf']['epsilon'], settings.cards.epsilon)
+                self.assertIn('spill', reports['leaf'])
+                self.assertLessEqual(reports['leaf']['spill'], CARD_SPILL_MAX)
                 for key in ('positions', 'tris', 'normals', 'albedo', 'vertex_uvs'):
                     np.testing.assert_array_equal(accepted[0][1][key], reference[0][1][key])
 
@@ -331,7 +395,7 @@ class CardTests(unittest.TestCase):
             with self.subTest(double_sided=double_sided):
                 settings.double_sided = ('leaf',) if double_sided else ()
                 shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
-                             labels=np.full(len(QUAD_TRIANGLES), material))
+                             labels=np.full(len(QUAD_TRIANGLES), material), rule=dict(match=dict(material='leaf')))
                 accepted = [(group, shape, dict(triangles=len(QUAD_TRIANGLES), drawn=len(QUAD_TRIANGLES)))]
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
                     geometry = mesh_import.bake_geometry(job, scene)
@@ -436,7 +500,7 @@ class CardTests(unittest.TestCase):
         from r3d.objects.instances import Instance
 
         shape = dict(positions=points, normals=np.tile([0., 0., 1.], (len(points), 1)), albedo=np.ones_like(points),
-                     tris=QUAD_TRIANGLES, labels=np.full(cards, leaf))
+                     tris=QUAD_TRIANGLES, labels=np.full(cards, leaf), rule=dict(match=dict(material='leaf')))
         group = CardGroup(leaf, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
                           np.flatnonzero(src.tri_m == leaf))
         accepted = [(group, shape, dict(triangles=cards, drawn=cards))]
@@ -461,6 +525,31 @@ class CardTests(unittest.TestCase):
                 available = variant.ceiling - variant.split_reserve - cards
                 self.assertEqual((budget, allocation.ceiling, rest_target(allocation.split, copies)),
                                  (min(target, available), available, expected_rest))
+
+    @needs_llvm
+    def test_replaced_source_still_counts_toward_the_thinning_ratio(self):
+        from r3d.import_settings import albedo_jobs
+        from r3d.mesh_source import alpha_kept_source
+
+        settings, src = self.import_fixture()
+        leaf = src.names.index('leaf')
+        _, masked = alpha_kept_source(src, settings.alpha_keep)
+        rest = np.ones(np.count_nonzero(masked & (src.tri_m != leaf)), bool)
+        leaves = np.arange(np.count_nonzero(masked & (src.tri_m == leaf)))
+        shown_leaves = leaves < len(leaves) // 2
+        self.assertGreater(shown_leaves.sum(), 0)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=(), props_share=0.,
+                                           colour_deviation=1., seal_seams=False)
+        job = albedo_jobs(settings)[0]
+        budget = len(rest)
+        job.renderer.variant.triangles = budget
+        job.renderer.visibility = SimpleNamespace(rounds=1)
+        with patch.object(mesh_import, 'visible_triangles', side_effect=(rest, shown_leaves)), \
+                patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep:
+            geometry = mesh_import.bake_geometry(job, None)
+
+        self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+        self.assertEqual(thin_keep.call_args.args[5], budget / (rest.sum() + shown_leaves.sum()))
 
     @needs_llvm
     def test_never_keeps_passing_leaf(self):
@@ -583,7 +672,7 @@ class CardTests(unittest.TestCase):
                              p=np.concatenate(points), uv=p[:, :2] / SIDE + .5,
                              tri_o=np.repeat(np.arange(len(faces)), list(map(len, faces))),
                              object_names=[f'plant_{i}' for i in range(len(faces))])
-        group = CardGroup(leaf, None, copies, np.arange(len(t)), per_object=True)
+        group = CardGroup(leaf, None, copies, np.arange(len(t)))
         return settings, src, group, eyes, p
 
     @needs_llvm
@@ -614,20 +703,28 @@ class CardTests(unittest.TestCase):
                 np.testing.assert_allclose(placed.mean(axis=0), first.position, atol=SIDE / 4)
                 self.assertGreater(report['held_out']['iou'], SILHOUETTE_IOU_MIN)
 
+    def masked_leaf_shape(self, src, group, points):
+        from r3d.cards import emit, volume
+
+        match = dict(material='leaf', objects=[src.object_names[int(copy.object_name)] for copy in group.copies])
+        mask = np.ones((volume.PAGE_SIDE, volume.PAGE_SIDE), bool)
+        return dict(positions=points, tris=emit.QUAD_TRIANGLES, page_of_card=[0], rule=dict(match=match),
+                    vertex_uvs=emit.QUAD_CORNERS * (volume.PAGE_SIDE * emit.UV_SCALE - 1),
+                    pages=[texture_asset.mask_texture(mask, 1)])
+
     @needs_llvm
     def test_score_views_scores_all_copies_and_keeps_same_material_occlusion(self):
         from dataclasses import replace
-        from r3d.cards import emit, volume
+        from r3d.cards import volume
 
         settings, src, group, eyes, points = self.placed_leaf_fixture(blocked=True)
-        mask = np.ones((volume.PAGE_SIDE, volume.PAGE_SIDE), bool)
-        shape = dict(positions=points, tris=emit.QUAD_TRIANGLES, page_of_card=[0],
-                     vertex_uvs=emit.QUAD_CORNERS * (volume.PAGE_SIDE * emit.UV_SCALE - 1),
-                     pages=[texture_asset.mask_texture(mask, 1)])
+        shape = self.masked_leaf_shape(src, group, points)
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         with patch.object(volume, 'RayQuery', wraps=RayQuery) as traced:
             all_copies = volume.score_views(src, group, shape, query, eyes, settings.alpha_keep, FACE_LENS)
-        one_copy = volume.score_views(src, replace(group, copies=group.copies[:1]), shape, query,
+        first = replace(group, copies=group.copies[:1])
+        one_shape = self.masked_leaf_shape(src, first, points)
+        one_copy = volume.score_views(src, first, one_shape, query,
                                       eyes, settings.alpha_keep, FACE_LENS)
         self.assertGreater(one_copy['expected'], 0)
         self.assertGreater(all_copies['expected'], one_copy['expected'])
@@ -643,12 +740,10 @@ class CardTests(unittest.TestCase):
 
     @needs_llvm
     def test_silhouette_views_have_equal_weight(self):
-        from r3d.cards import emit, volume
+        from r3d.cards import volume
 
         settings, src, group, eyes, points = self.placed_leaf_fixture(blocked=True)
-        shape = dict(positions=points, tris=emit.QUAD_TRIANGLES, page_of_card=[0],
-                     vertex_uvs=emit.QUAD_CORNERS * (volume.PAGE_SIDE * emit.UV_SCALE - 1),
-                     pages=[texture_asset.mask_texture(np.ones((volume.PAGE_SIDE, volume.PAGE_SIDE), bool), 1)])
+        shape = self.masked_leaf_shape(src, group, points)
         # The near view agrees on every ray. The far view misses its one visible ray.
         near = np.ones(4, bool)
         far = np.arange(len(near)) == 0
@@ -676,7 +771,7 @@ class CardTests(unittest.TestCase):
         shape = dict(positions=points, normals=np.tile([0., 0., 1.], (len(points), 1)),
                      albedo=np.ones_like(points), tris=QUAD_TRIANGLES,
                      labels=np.full(len(QUAD_TRIANGLES), group.material))
-        query = RayQuery(src.p, src.tri_v[group.triangle_ids(src)])
+        query = RayQuery(src.p, src.tri_v[src.tri_m == group.material])
         mesh_import.shade_cards(src, job, scene, group, shape, query, None)
         rotated, perpendicular, mirrored = [colours for _, (_, colours, _, _) in shape['copies']]
         np.testing.assert_array_equal(rotated, mirrored)
@@ -700,9 +795,8 @@ class CardTests(unittest.TestCase):
         carved = {0, 1}
         rules = dict.fromkeys(carved, settings.meshes[0])
         groups = candidates(src, settings, rules)
-        self.assertEqual({frozenset(src.tri_o[group.triangle_ids(src)]) for group in groups},
+        self.assertEqual({frozenset(int(copy.object_name) for copy in group.copies) for group in groups},
                          {frozenset(carved), frozenset(set(range(len(transforms))) - carved)})
-        self.assertTrue(all(group.per_object for group in groups))
 
     def test_always_accepts_a_carved_candidate(self):
         from r3d.cards.decide import candidates
@@ -723,14 +817,16 @@ class CardTests(unittest.TestCase):
             a, b, c = triangle
             corners = np.array([a, b, c, b + c - a])
             labels = np.full(len(emit.QUAD_TRIANGLES), group.material)
+            objects = [int(copy.object_name) for copy in group.copies]
+            match = dict(material='leaf', objects=sorted(source.object_names[obj] for obj in objects))
             shape = dict(positions=corners - group.copies[0].position, tris=emit.QUAD_TRIANGLES,
                          labels=labels, normals=np.tile([0, 0, 1], (len(corners), 1)), albedo=np.ones_like(corners),
-                         name='leaf', rule=dict(match=dict(material='leaf')), vertex_uvs=emit.QUAD_CORNERS,
-                         per_object=group.per_object,
+                         name='leaf', rule=dict(match=match), vertex_uvs=emit.QUAD_CORNERS,
                          page_of_card=[0], pages=[texture_asset.mask_texture(np.ones((PAGE_SIDE, PAGE_SIDE), bool), 1)])
             share = 0.0 if reject_single and len(group.copies) == 1 else covered
             report = dict(covered=share, covered_area=share, seen_area=1., opaque_area=1., silhouette=CARD_SILHOUETTE_MIN,
-                          triangles=len(labels), pages=len(shape['pages']), texture_bytes=1, epsilon=CARD_EPSILON)
+                          triangles=len(labels), pages=len(shape['pages']), texture_bytes=1, epsilon=CARD_EPSILON,
+                          spill=0., objects_kept=objects)
             return shape, report
 
         job = albedo_jobs(settings)[0]
@@ -891,7 +987,7 @@ class CardTests(unittest.TestCase):
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
-        from r3d.fit.copies import hidden_materials
+        from r3d.fit.copies import hidden_cards
         from r3d.import_settings import active_mesh_rules, albedo_jobs
         from r3d.process_budget import NULL_RECORDER
         from r3d.reference_render import camera_hidden
@@ -913,9 +1009,10 @@ class CardTests(unittest.TestCase):
         self.assertEqual([row['accepted'] for row in report['groups']], [True, False])
         shape, = geometry.shapes
         entries, rows = mesh_import.write_shape(job, None, None, 'mesh', geometry, shape, NULL_RECORDER)
-        hidden = hidden_materials(*mesh_bundle.decode(mesh_bundle.encode(entries, rows)))
-        self.assertEqual(hidden, {('leaf', name) for name in original.object_names[:-1]})
-        np.testing.assert_array_equal(camera_hidden(original, settings, hidden_materials=hidden), original.tri_o != fallback)
+        hidden = hidden_cards(*mesh_bundle.decode(mesh_bundle.encode(entries, rows)))
+        match = dict(material='leaf', objects=sorted(original.object_names[:-1]))
+        self.assertEqual(hidden, (match,) * len(transforms))
+        np.testing.assert_array_equal(camera_hidden(original, settings, hidden_cards=hidden), original.tri_o != fallback)
 
     def test_camera_hidden_rejects_duplicate_object_names(self):
         from r3d.reference_render import camera_hidden
@@ -923,7 +1020,7 @@ class CardTests(unittest.TestCase):
         source = SimpleNamespace(names=['leaf'], object_names=['leaf_copy', 'leaf_copy'],
                                  tri_m=np.array([0, 0]), tri_o=np.array([0, 1]))
         with self.assertRaisesRegex(ValueError, "duplicate.*leaf_copy"):
-            camera_hidden(source, None, hidden_materials={('leaf', 'leaf_copy')})
+            camera_hidden(source, None, hidden_cards=[dict(material='leaf', objects=['leaf_copy'])])
 
     def test_sponza_leaves_are_thinned_but_carved_by_no_rule(self):
         from r3d.import_settings import load_import_settings

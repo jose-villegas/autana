@@ -1,10 +1,9 @@
 """Billboard-cloud import settings and limits."""
 
-HiddenCardSelector = tuple[str, str | None]
 
 # Starting slab half-depth in source units.
 CARD_EPSILON = 5.0
-# Maximum slab doublings for groups whose baked masks miss either acceptance threshold.
+# Maximum slab doublings for groups whose baked masks miss the acceptance gates.
 CARD_SLAB_DOUBLINGS = 3
 # Score penalty per square source unit of card area.
 CARD_AREA_COST = 0.03
@@ -36,7 +35,11 @@ CARD_SILHOUETTE_MIN = 0.40
 CARD_RING_VIEWS = 8
 # Minimum mean silhouette overlap across the camera-floor ring.
 CARD_RING_SILHOUETTE_MIN = 0.25
+# Maximum share of the visible opaque mask with no matching source hit.
+CARD_SPILL_MAX = 0.22
 # Texels along the median parent card's long side in the first batch, setting the fit's texel size.
 CARD_MASK_TEXELS = 32
 # Stored MASK1 levels, including level zero.
 CARD_MIP_LEVELS = 3
+# Copy match metadata for the represented source object names of a partial material.
+CARD_MATCH_OBJECTS = "objects"

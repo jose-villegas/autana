@@ -40,9 +40,9 @@ title MCOP header, 16 bytes at 0, one cell a byte
 | `RENDERER` | Colour set, uint16; NUL-padded mesh id, `asset_pack.NAME_BYTES` bytes |
 | `METADATA` | uint32 string offsets for owner, first source, copy source and sorted JSON match map |
 
-The match map may include `per_object`. For a card copy, `true` scopes the
-material match to the copy's source object. An absent key defaults to
-`false`, so the card selector covers the material across all source objects.
+For a card copy, the match map names the source `material`. The optional
+`objects` list names the source objects represented by the cards. A match
+with only a material covers all its source objects.
 
 Pack building writes each shape's copies as one SCNE batch, on a child of the authored renderer ([Batches](SCNE.md#batches)).
 SCNE names carry hashes computed by `build.name_hash`; MCOP names have no hash.

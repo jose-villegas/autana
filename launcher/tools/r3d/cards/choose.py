@@ -24,7 +24,7 @@ AXIS_ALIGNMENT_MIN = 0.1
 
 def alpha_samples(sub, rng, keep_alpha):
     """SAMPLES_PER_TRIANGLE uniform samples on each triangle of `sub` with an area: points, normals, area, and
-    whether the alpha test keeps each."""
+    whether the alpha test keeps each, and its source triangle."""
     corners = sub.p[sub.tri_v]
     cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     lengths = np.linalg.norm(cross, axis=1)
@@ -35,7 +35,7 @@ def alpha_samples(sub, rng, keep_alpha):
     normals = np.repeat(cross / lengths[:, None], SAMPLES_PER_TRIANGLE, axis=0)
     area = np.repeat(lengths / (2 * SAMPLES_PER_TRIANGLE), SAMPLES_PER_TRIANGLE)
     hits = np.repeat(np.flatnonzero(keep), SAMPLES_PER_TRIANGLE)
-    return points, normals, area, AlphaTest(sub, keep_alpha)(hits, points)
+    return points, normals, area, AlphaTest(sub, keep_alpha)(hits, points), hits
 
 
 def material_samples(src, ids, keep_alpha, seed):
@@ -48,7 +48,7 @@ def material_samples(src, ids, keep_alpha, seed):
 
 def samples(sub, rng, keep_alpha):
     """The opaque `alpha_samples`: points, normals, area."""
-    points, normals, area, opaque = alpha_samples(sub, rng, keep_alpha)
+    points, normals, area, opaque, _ = alpha_samples(sub, rng, keep_alpha)
     return points[opaque], normals[opaque], area[opaque]
 
 
@@ -74,10 +74,12 @@ def candidates(points, normals, rng):
     return out
 
 
-def probe_weights(points, faces, query, face_lens, *, near_floor):
+def probe_weights(points, faces, query, face_lens, *, near_floor, targets=None):
     """Projected pixel area per sample over training cube faces, through the source's alpha-tested query. A sample
-    nearer a face than `near_floor` weighs as one at that depth, so the few beside a probe cannot outweigh the rest."""
+    nearer a face than `near_floor` weighs as one at that depth. With a target triangle mask, return raw weights
+    and their spill contribution. The first target hit backs the texel, while foreground elsewhere occludes it."""
     weight = np.zeros(len(points))
+    spill = np.zeros(len(points)) if targets is not None else None
     for pose in faces:
         eye = np.asarray(pose[:3])
         right, up, forward = camera_basis(pose[3:])
@@ -88,9 +90,17 @@ def probe_weights(points, faces, query, face_lens, *, near_floor):
         if not len(ids):
             continue
         distance = np.linalg.norm(v[ids], axis=1)
-        hit, t, _ = query.first_hits(np.repeat(eye[None], len(ids), axis=0), v[ids] / distance[:, None])
-        ids = ids[~hit | (t >= distance - VISIBILITY_MARGIN)]
-        weight[ids] += 1 / np.maximum(z[ids], near_floor) ** 2
+        hit, t, tri = query.first_hits(np.repeat(eye[None], len(ids), axis=0), v[ids] / distance[:, None])
+        seen = ~hit | (t >= distance - VISIBILITY_MARGIN)
+        projected = 1 / np.maximum(z[ids], near_floor) ** 2
+        if targets is not None:
+            backed = hit & targets[np.where(hit, tri, 0)]
+            missing = seen & ~backed
+            spill[ids[missing]] += projected[missing]
+            seen |= backed
+        weight[ids[seen]] += projected[seen]
+    if spill is not None:
+        return weight, spill
     seen = weight > 0
     if seen.any():
         weight /= weight[seen].mean()

@@ -71,8 +71,6 @@ def encode_manifest(copies):
         for key in METADATA_FIELDS:
             value = row[key]
             if key == "match":
-                if row.get("per_object"):
-                    value = value | {"per_object": True}
                 value = json.dumps(value, sort_keys=True)
             if "\0" in value:
                 raise PackError("mesh bundle metadata contains NUL")
@@ -123,8 +121,6 @@ def decode_manifest(data):
                 raise PackError("mesh bundle metadata string is invalid")
             text = strings[start:end].decode("utf-8")
             row[key] = json.loads(text) if key == "match" else text
-        if row.get("match", {}).pop("per_object", False):
-            row["per_object"] = True
         copies.append(row)
     return copies
 

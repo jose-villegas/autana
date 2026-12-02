@@ -289,7 +289,21 @@ jobs:
         run: python launcher/tools/bake/bake.py fetch
 
       # Both flythrough tests trace rays into the scenes' source meshes, Git LFS files the checkout skips; the
-      # see-through test also reads their textures, for the triangles an alpha mask drops.
+      # see-through test also reads their textures, for the triangles an alpha mask drops. The cache exists because
+      # every download counts against the repository's monthly LFS bandwidth.
+      - name: Identify the scenes' source LFS objects
+        id: scene-source
+        run: |
+          key=$(git lfs ls-files -l -I "launcher/demo/*/source/**" | awk '{print $1, $3}' | sha256sum | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "path=$(git rev-parse --git-path lfs)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the scenes' source LFS objects
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.scene-source.outputs.path }}
+          key: scene-source-lfs-${{ steps.scene-source.outputs.key }}
+
       - name: Fetch the scenes' source meshes
         run: git lfs pull --exclude="" --include="launcher/demo/*/source/**"
 

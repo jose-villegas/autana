@@ -84,8 +84,8 @@ class AlphaReferenceTests(unittest.TestCase):
         job = NS(settings=NS(alpha_keep=KEEP_ALPHA, seed=0, thin=None, meshes=[],
                              cards=NS(never=[], always=[card],
                                       epsilon=CARD_Z, area_cost=0.0)))
-        shape = dict(tris=self.source.tri_v[:2], labels=self.source.tri_m[:2])
-        report = dict(covered=1., covered_area=1., silhouette=1., ring_iou=None)
+        shape = dict(tris=self.source.tri_v[:2], labels=self.source.tri_m[:2], rule=dict(match=dict(material=card)))
+        report = dict(covered=1., covered_area=1., silhouette=1., ring_iou=None, spill=0., objects_kept=[0])
         with patch.object(reference_render, 'load_source', return_value=self.source), \
                 patch.object(reference_render, 'path_light_for', return_value=None), \
                 patch('r3d.cards.emit.material_views', return_value=(None, None)), \

@@ -228,20 +228,22 @@ group becomes a double-sided shape with vertex colours,
 
 | Decision | Rule |
 |---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. Separately, `alpha_mask` drops triangles by their mean alpha. |
-| Group | An uncarved material fits as one group. When an `objects.meshes` rule carves the material, its triangles are split by source object and matched by rigid shape. Each shape fits from its first copy. |
-| Accepted | Baked masks must meet `CARD_COVERED_MIN` for probe-weighted opaque area and `CARD_SILHOUETTE_MIN` for mean training-view IoU. Each accepted group draws the same cards on all its copies, with light baked per placement. |
-| Fallback | Rejected groups and excluded materials keep their geometry and follow any mesh or [thin](#thin) rule. A mesh rule still applies to the other triangles of an object that draws cards. |
-| Overrides | `never` excludes a material. `always` makes a material eligible for fitting. Unknown names and overlapping overrides are errors. |
+| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
+| Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
+| Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
+| Ordinary geometry | Excluded or rejected objects keep their geometry and follow the applicable mesh and [thin](#thin) rules. |
+| Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
-1. Local candidates are joined by planes through the opaque samples' area
-   centroid, normal to their principal axes.
-2. Resume selecting planes while any gate fails. Raise the selection
-   target by the shortfall in baked-mask coverage.
-3. If selection runs out before the gates pass, double the slab half-depth
-   and search radius and fit again, up to `CARD_SLAB_DOUBLINGS` times.
-4. Keep the first passing fit. If the fit with the most coverage fails a
-   silhouette gate, test a crossed set against the same gates.
+1. Select and bake planes by probe-weighted area. Resume selection by the
+   combined shortfall in individual object coverage or if the silhouettes
+   still fail.
+2. Leave objects below the coverage gate in the rest geometry and refit the
+   remaining objects. Rigid copies share a card shape and get separate lighting.
+3. Spill measures visible opaque texels whose probe rays see through the
+   alpha-tested source. Double slab half-depth and radius until the gates
+   pass or the limit `CARD_SLAB_DOUBLINGS` is reached.
+4. If the best slab fails a silhouette gate, test the crossed cards against
+   the same gates.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -296,27 +298,38 @@ chart. No `textures.toml` entry is needed.
 
 | Budget | Rule |
 |---|---|
-| Ceiling | Stored card triangles are paid first. The rest gets `min(triangles, ceiling - stored card triangles)`. |
-| Fit | Accepted groups leave camera references and the fit. They remain in the light bake as occluders and bounce sources. |
+| Ceiling | Stored card triangles are paid first from the import ceiling. A fitted start holds back `split_reserve`. Carved mesh budgets freed by cards raise the rest target within the available ceiling. |
+| Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
-The report gives each group's accepted kind, baked card count, training,
-ring and held-out IoU, and stored and drawn triangle costs. Generate the CSV
-with `cards_report.py SCENE --object NAME --docs`.
+The CSV reports coverage, spill, IoU, accepted and rest object counts, and
+stored and drawn triangle costs per group. Generate it with
+`cards_report.py SCENE --object NAME --docs`.
 `render_doc_images.sh` turns it into a table.
 
-<!-- generated: sponza-atrium-fitted-full-cards sha256=be816cd8d7f24c9f3c07274c8fd1d2036dbd995da68133b810879c079cf91473 -->
-| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Triangles without cards | Baked cards | Stored card triangles | Pages | Texture bytes |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
-| leaf | leaf | fit | 50.6% | 67.9% | 59.8% | 48.7% | 57.2% | 51.6% | 5 | 1 | 130 | yes | 16435 | 65 | 130 | 2 | 21560 |
-| Material__57 | sponza_01 | crossed | 57.0% | 100.0% | 100.0% | 67.3% | 63.0% | 77.4% |  | 4 | 32 | yes | 888 | 4 | 8 | 1 | 10780 |
-| Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 800 | 4 | 8 | 1 | 10780 |
-| chain | sponza_330 | fit | 50.5% | 74.0% | 80.0% | 60.7% | 39.3% | 54.9% | 5 | 16 | 32 | yes | 16 | 1 | 2 | 1 | 10780 |
+<!-- generated: sponza-atrium-fitted-full-cards sha256=5f120b388ba49c0929fe63173a68dd15ca135932a28c13b117753ed6568bad54 -->
+| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| leaf | leaf | fit | 50.6% | 87.6% | 80.8% | 62.7% | 63.9% | 63.8% | 5 | 1 | 236 | yes | 8 | 0 | 18.3% | 16435 | 118 | 236 | 2 | 21560 |
+| Material__57 | sponza_01 | crossed | 57.0% | 100.0% | 100.0% | 67.3% | 63.0% | 77.4% |  | 4 | 32 | yes | 4 | 0 | 8.8% | 888 | 4 | 8 | 1 | 10780 |
+| Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 4 | 0 | 6.9% | 800 | 4 | 8 | 1 | 10780 |
 
-requested 13313, ceiling 30000, freed 188, rest budget 12913, emitted by the unlit import 32522
+requested 13313, ceiling 30000, freed 188, rest budget 12913, emitted by the unlit import 32617
 <!-- /generated: sponza-atrium-fitted-full-cards -->
 
-<!-- generated: bistro-street-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
+<!-- generated: bistro-street-fitted-full-cards sha256=e5f4d6a014db8dc7806413f6861a397af3d0ee8557e6611fc865b0101d840ca6 -->
+| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| MASTER_Glass_Dirty_MASKED | MASTER_Glass_Dirty_MASKED |  | 100.0% | 0.0% | 0.0% |  |  |  | 5 | 0 | 0 | no | 0 | 13 | 0.0% | 0 | 0 | 0 | 0 | 0 |
+| Foliage_Flowers.DoubleSided | Foliage_Flowers.DoubleSided | fit | 38.7% | 77.9% | 76.7% | 73.7% | 32.3% | 36.7% | 5 | 1 | 16 | yes | 3 | 2 | 19.8% | 146 | 8 | 16 | 1 | 10780 |
+| MASTER_Forge_Metal | MASTER_Forge_Metal |  | 73.3% | 75.8% | 75.0% | 29.2% |  | 33.3% | 20 | 0 | 0 | no | 0 | 27 | 14.6% | 0 | 1 | 0 | 0 | 0 |
+| MASTER_Side_Letters | MASTER_Side_Letters |  | 58.3% | 30.2% | 29.0% | 1.0% | 0.0% |  | 40 | 0 | 0 | no | 0 | 1 | 17.9% | 0 | 2 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided |  | 64.6% | 66.7% | 72.6% | 41.7% | 43.8% | 38.1% | 20 | 0 | 0 | no | 0 | 1 | 23.0% | 0 | 1201 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided |  | 54.2% | 74.2% | 76.8% | 40.3% | 44.1% | 42.9% | 20 | 0 | 0 | no | 0 | 1 | 24.1% | 0 | 1385 | 0 | 0 | 0 |
+| Foliage_Ivy_leaf_a.DoubleSided | Foliage_Ivy_leaf_a.DoubleSided | fit | 51.5% | 86.1% | 85.2% | 48.3% | 46.1% |  | 5 | 1 | 534 | yes | 4 | 7 | 13.3% | 13958 | 267 | 534 | 3 | 32340 |
+| Foliage_Leaves.DoubleSided | Foliage_Leaves.DoubleSided | fit | 77.5% | 82.8% | 81.8% | 88.1% | 71.7% |  | 5 | 1 | 384 | yes | 3 | 4 | 0.6% | 13494 | 192 | 384 | 3 | 32340 |
+
+requested 33178, ceiling 34500, freed 0, rest budget 30061, emitted by the unlit import 32032
 <!-- /generated: bistro-street-fitted-full-cards -->
 
 #### thin
@@ -328,8 +341,8 @@ It is for material whose geometry occupies more of the budget than it shows; `pr
 With `simplify` on, thin also runs without a rule on foliage: any object holding at least
 `AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its share is the budget over the triangles seen.
 Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
-of the mesh pays the budget. A material the card baker accepts never reaches thin, so a `thin` rule on it takes effect
-only when the baker rejects it or `cards.never` names it; carved meshes keep their own per-shape thinning.
+of the mesh pays the budget. Thin applies to the parts of its material that remain geometry after card selection.
+Carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
 
@@ -397,16 +410,16 @@ the extra triangles within the ceiling after paying for cards and copies.
 
 The ceiling counts stored triangles across the rest, cards and copy prototypes.
 Mirroring or a different per-face sidedness mask emits another prototype.
-`objects/budget.py` defines the split. The ceiling is hard and the rest floor is soft.
+`objects/budget.py` defines the import split. The ceiling is hard and the rest floor is soft.
 
-| Renderer | The ceiling caps | Copies' room before cards | Rest floor before cards | Rest target before cards |
-|---|---|---|---|---|
-| no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
-| with `fit` | the fitted bundle at `ceiling`, the start at `ceiling - split_reserve` | `ceiling` − `triangles` | `triangles - split_reserve` for the start, `triangles` for the fit | at most the corresponding rest floor, within the ceiling |
+| Renderer | Import ceiling | Copies' room before cards | Rest floor |
+|---|---|---|---|
+| no `fit` | `ceiling` | import ceiling − rest floor | `triangles - split_reserve` |
+| with `fit` | `ceiling - split_reserve` | `ceiling - triangles` | `triangles - split_reserve` |
 
-The importer pays for cards first. The fitted start targets a soft rest floor
-of `triangles - split_reserve` and reduces it only when cards and copies leave
-less room under the start ceiling.
+The importer pays for cards first and lowers the rest target below its floor
+when cards and copies leave less room under the import ceiling. The fit caps
+the split rest at `triangles` and the fitted bundle at `ceiling`.
 
 Overlapping rules are rejected.
 

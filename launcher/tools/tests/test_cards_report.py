@@ -41,13 +41,13 @@ class CardsReportTests(unittest.TestCase):
         groups = [decide.CardGroup(0, None, copies, np.array([0])),
                   decide.CardGroup(0, None, copies[:1], np.array([1]))]
         faces = len(emit.QUAD_TRIANGLES)
-        shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.zeros(faces, int))
+        shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.zeros(faces, int), rule=dict(match=dict(material='leaf')))
         reports = iter([
             dict(covered=CARD_COVERED_MIN, covered_area=.25, seen_area=4., opaque_area=2., epsilon=CARD_EPSILON,
-                 silhouette=CARD_SILHOUETTE_MIN,
+                 silhouette=CARD_SILHOUETTE_MIN, spill=0., objects_kept=[0, 1, 2],
                  triangles=faces, pages=1, texture_bytes=16),
             dict(covered=1., covered_area=1., seen_area=1., opaque_area=2., epsilon=2 * CARD_EPSILON, silhouette=1.,
-                 triangles=faces, pages=2, texture_bytes=32),
+                 spill=0., objects_kept=[0], triangles=faces, pages=2, texture_bytes=32),
         ])
         with patch.object(decide, 'candidates', return_value=groups):
             _, by_material = decide.carded(SimpleNamespace(names=['leaf']), None, {}, lambda _: (shape, next(reports)))
@@ -85,7 +85,8 @@ class CardsReportTests(unittest.TestCase):
                                                  'copies', 'drawn', 'accepted',
                                                  'replaced', 'cards',
                                                  'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total',
-                                                 'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count', 'freed']
+                                                 'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count', 'freed',
+                                                 'spill', 'objects_kept', 'objects_rest']
                     leaf, total = list(reader)
                 assert leaf['material'] == leaf['group'] == 'leaf'
                 assert leaf['kind'] == 'fit'
@@ -93,6 +94,7 @@ class CardsReportTests(unittest.TestCase):
                 assert float(leaf['epsilon']) == CARD_EPSILON
                 assert float(leaf['silhouette']) >= CARD_SILHOUETTE_MIN
                 assert leaf['accepted'] == str(True)
+                assert int(leaf['objects_kept']) == 1
                 assert int(leaf['cards']) > 0
                 assert leaf['copies'] == '1'
                 assert leaf['drawn'] == leaf['cards']
@@ -120,7 +122,7 @@ class CardsReportTests(unittest.TestCase):
             assert '| Training IoU | Ring IoU | Held-out IoU |' in text
             assert (f"| leaf\\|branch | leaf | fit | always | {leaf['covered']:.1%} | {leaf['covered_area']:.1%} | "
                     f"{leaf['silhouette']:.1%} |  | {leaf['held_out_iou']:.1%} | {leaf['epsilon']:g} | "
-                    f"{leaf['copies']} | {leaf['drawn']} | yes | "
+                    f"{leaf['copies']} | {leaf['drawn']} | yes | 1 | 0 | {leaf['spill']:.1%} | "
                     f"{leaf['replaced']} | {leaf['card_count']} | {leaf['cards']} | {leaf['pages']} | {leaf['texture_bytes']} |") in text
             assert (f"requested {total['triangles']}, ceiling {total['ceiling']}, "
                     f"freed {total['freed']}, rest budget {total['budget']}, "
@@ -148,7 +150,7 @@ class CardsReportTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory) / 'cards.csv'
-            row = dict(see_through=.5, covered=.5, covered_area=.5, accepted=False)
+            row = dict(see_through=.5, covered=.5, covered_area=.5, spill=.5, objects_kept=0, accepted=False)
             rows = [dict(row, material=f'depth {step}', epsilon=CARD_EPSILON * 2 ** step)
                     for step in range(1, CARD_SLAB_DOUBLINGS)]
             cards_report.write(data, [*rows, {}])
@@ -164,7 +166,8 @@ class CardsReportTests(unittest.TestCase):
                 leaf, total = cards_report.rows_for(job, None)
             assert not leaf['accepted']
             assert leaf['cards'] == 0
-            assert leaf['replaced'] > 0
+            assert leaf['objects_rest'] == 1
+            assert leaf['replaced'] == 0
             assert total['budget'] == job.renderer.variant.triangles
 
     @needs_llvm

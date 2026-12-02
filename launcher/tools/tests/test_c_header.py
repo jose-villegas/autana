@@ -1,5 +1,6 @@
 """Named math calls and literal defines share the owning header values."""
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from build.c_enum import read_define as read_tag_define, read_enum, tag_text, tag_value  # noqa: E402
 from build.c_header import read_define  # noqa: E402
+from build.math_constants import MATH_HEADERS  # noqa: E402
 
 
 class CHeaderTests(unittest.TestCase):
@@ -29,8 +31,10 @@ class CHeaderTests(unittest.TestCase):
             self.assertEqual(read_enum(header, "c_t"), {"A": 4, "B": 5, "C_COUNT": 6})
 
     def test_named_math_call_matches_literal(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "launcher") as temp:
-            header = pathlib.Path(temp) / "values.h"
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            shutil.copytree(ROOT / MATH_HEADERS, root / MATH_HEADERS)
+            header = root / "values.h"
             header.write_text("#define AXIS ((vec3f_t){0.0F, 1.0F, 0.0F})\n"
                               "#define COLOR ((vec3f_t){1.0F, 1.0F, 1.0F})\n")
             expected = [read_define(header, name) for name in ("AXIS", "COLOR")]

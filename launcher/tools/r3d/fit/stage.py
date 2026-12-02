@@ -10,7 +10,7 @@ import pathlib
 
 from r3d import mesh_bundle, mesh_asset, log
 from r3d.reference_set import fit_sets
-from r3d.fit.copies import drawn_copies
+from r3d.fit.copies import drawn_copies, hidden_cards
 from r3d.curves import curve_asset
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
@@ -47,7 +47,8 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
         start.write_bytes(mesh_bundle.encode(bundle_entries, copies))
     out = work / "fitted"
     steps = min(recipe.steps, 8) if smoke else recipe.steps
-    command = ["--scene", str(scene_path), "--start", str(start)]
+    command = ["--scene", str(scene_path), "--start", str(start),
+               "--hidden-cards", json.dumps(hidden_cards(bundle_entries, copies))]
     sets = fit_sets()
     for poses, reference in sets.training:
         command += ["--poses", str(inputs / poses), "--reference", str(inputs / reference)]

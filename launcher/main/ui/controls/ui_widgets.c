@@ -121,8 +121,8 @@ skin_face(const ui_skin_t* skin, bool enabled, bool selected, bool pressed) {
     return face != NULL ? face : skin->normal;
 }
 
-static void
-draw_sprite_face(mu_Context* ctx, mu_Rect r, const sprite_t* sprite) {
+void
+ui_draw_sprite_face(mu_Context* ctx, mu_Rect r, const sprite_t* sprite) {
     ui_sprite_command_t* cmd = ui_push_clipped_command(ctx, UI_COMMAND_SPRITE, sizeof *cmd, r);
     if (cmd != NULL) {
         cmd->rect = r;
@@ -151,7 +151,7 @@ begin_control(mu_Context* ctx, mu_Id mid, mu_Rect r, bool enabled, bool selected
     const bool on_accent = enabled && selected;
     /* A skinned face is its sprite; otherwise the face is bevelled. */
     if (theme->skin != NULL) {
-        draw_sprite_face(ctx, r, skin_face(theme->skin, enabled, on_accent, c.pressed));
+        ui_draw_sprite_face(ctx, r, skin_face(theme->skin, enabled, on_accent, c.pressed));
     } else {
         draw_bevel_face(ctx, r, on_accent ? theme->accent_face : theme->button_face, c.pressed);
     }

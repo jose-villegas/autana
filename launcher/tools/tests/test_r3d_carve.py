@@ -184,34 +184,34 @@ class ViewsTest(unittest.TestCase):
 
 @unittest.skipIf(np is None, "needs the r3d environment")
 class CeilingSplitTest(unittest.TestCase):
-    """The variant ceiling is one budget: without a fit it caps the baked mesh; with one, the fitted bundle, and
-    the variant's triangles are the least its rest keeps."""
-    CEILING, TRIANGLES = 34500, 33178
+    """The fitted start holds back triangles for splits under the final ceiling."""
+    CEILING, TRIANGLES, RESERVE = 34500, 33178, 588
 
     def renderer(self, fit):
-        variant = SimpleNamespace(ceiling=self.CEILING, triangles=self.TRIANGLES)
+        variant = SimpleNamespace(ceiling=self.CEILING, triangles=self.TRIANGLES, split_reserve=self.RESERVE if fit else 0)
         return SimpleNamespace(variant=variant, fit=SimpleNamespace() if fit else None)
 
     def test_without_a_fit_the_ceiling_caps_the_bake_and_the_copies_get_what_the_variant_leaves(self):
         renderer = self.renderer(fit=False)
         self.assertEqual(budget.ceiling_split(renderer), (self.CEILING, self.CEILING - self.TRIANGLES, self.TRIANGLES))
 
-    def test_with_a_fit_the_start_is_uncapped_and_the_copies_get_what_the_variant_leaves(self):
+    def test_the_fitted_start_reserves_splits_from_the_ceiling_and_floor(self):
         renderer = self.renderer(fit=True)
-        self.assertEqual(budget.ceiling_split(renderer), (None, self.CEILING - self.TRIANGLES, self.TRIANGLES))
+        self.assertEqual(budget.ceiling_split(renderer),
+                         (self.CEILING - self.RESERVE, self.CEILING - self.TRIANGLES, self.TRIANGLES - self.RESERVE))
 
     def test_the_rest_target_reserves_room_for_copies_with_a_soft_floor(self):
         split = budget.ceiling_split(self.renderer(fit=True))
-        self.assertEqual(budget.rest_target(split, 14449), self.CEILING - 14449)
-        self.assertEqual(budget.rest_target(split, self.CEILING - 1), 1)
-        unbounded = self.renderer(fit=True)
-        unbounded.variant.ceiling = None
-        self.assertEqual(budget.rest_target(budget.ceiling_split(unbounded), 14449), self.TRIANGLES)
+        ceiling, room, floor = split
+        self.assertEqual(budget.rest_target(split, room - 1), floor)
+        self.assertEqual(budget.rest_target(split, ceiling - 1), 1)
 
     def test_without_a_ceiling_nothing_caps_the_copies(self):
         renderer = self.renderer(fit=True)
         renderer.variant.ceiling = None
-        self.assertIsNone(budget.ceiling_split(renderer)[1])
+        split = budget.ceiling_split(renderer)
+        self.assertEqual(split, (None, None, self.TRIANGLES - self.RESERVE))
+        self.assertEqual(budget.rest_target(split, self.CEILING), self.TRIANGLES - self.RESERVE)
 
 if __name__ == "__main__":
     unittest.main()

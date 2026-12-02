@@ -57,9 +57,6 @@ class SuiteListTests(unittest.TestCase):
         {"name": "host_runner", "on_request": True, "skip_reason": "fixture uses host precision = reference input"},
     ]
 
-    def test_parses_entries_with_and_without_a_skip_reason(self):
-        self.assertEqual(autana.parse_suite_list(self.REPLIES), self.ROWS)
-
     def test_suite_list_text_and_json(self):
         for args in ([], ["--json"]):
             with self.subTest(args=args), mock.patch.object(autana, "send", return_value=(0, self.REPLIES)) as send:

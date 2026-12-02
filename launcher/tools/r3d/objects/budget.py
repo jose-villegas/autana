@@ -6,30 +6,29 @@ from r3d.import_settings import SettingsError
 from r3d.lit_mesh import finest_count, read_bundle_mesh
 
 
-def start_budget(variant):
-    """The simplify budget after setting aside triangles for splits during the fit."""
-    return variant.triangles - variant.split_reserve
-
-
 def ceiling_split(renderer):
-    """(unfitted ceiling, copies' room, rest floor). The importer sets a fitted start's ceiling and floor
-    with the split reserve held back. The fit keeps its start's triangles and uses the full variant budget."""
-    ceiling = getattr(renderer.variant, 'ceiling', None)
-    fit = getattr(renderer, 'fit', None)
-    floor = renderer.variant.triangles
-    return (ceiling if fit is None else None, None if ceiling is None else ceiling - floor, floor)
+    """(start ceiling, copies' room, start floor).
+    A fitted start holds back the split reserve from its ceiling as well as its floor."""
+    variant = renderer.variant
+    ceiling, floor = getattr(variant, 'ceiling', None), variant.triangles
+    reserve = getattr(variant, 'split_reserve', 0)
+    if ceiling is not None and getattr(renderer, 'fit', None) is not None:
+        ceiling -= reserve
+    if floor is not None:
+        floor -= reserve
+    return ceiling, None if ceiling is None else ceiling - floor, floor
 
 
 def rest_target(split, copies):
     """The rest's target after paying copies; the ceiling is hard and the floor is soft."""
-    start, room, floor = split
+    _, room, floor = split
     if room is None:
         return floor
     ceiling = room + floor
     if copies > ceiling:
         raise SettingsError(f"copies total {copies} exceeds ceiling {ceiling} (room {room})")
     available = ceiling - copies
-    return min(floor, available) if start is not None else available
+    return min(floor, available)
 
 
 def prototype_groups(shape, double_sided):

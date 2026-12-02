@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from r3d.cards import CARD_RING_VIEWS
+from r3d.cards import decide, CARD_RING_VIEWS
 from r3d.cards.choose import card_from
 from r3d.cards.pages import PAGE_SIDE
 from r3d.light import AlphaTest
@@ -92,8 +92,7 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
     stride = len(shape['positions'])
     positions = np.concatenate([points for points, _ in placed])
     tris = np.concatenate([triangles + k * stride for k, (_, triangles) in enumerate(placed)])
-    other = np.ones(len(src.tri_v), bool)
-    other[group.triangle_ids(src)] = False
+    other = ~decide.replaced_triangles(src, [shape['rule']['match']])
     uvs = shape['vertex_uvs'] / ((1 << UV_SHIFT) * PAGE_SIDE)
     faces_per_card = len(shape['tris']) // len(shape['page_of_card'])
     uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])

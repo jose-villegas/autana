@@ -49,10 +49,10 @@ from r3d.lit_mesh import (  # noqa: E402
 )
 from r3d.mesh_source import alpha_kept_source, load_source, load_glb_source, path_light_for, with_triangles
 from r3d.obj import alpha_tested
-from r3d.objects.budget import ceiling_split, prototype_groups, start_budget
+from r3d.objects.budget import ceiling_split, prototype_groups
 from r3d.objects.carve import derived_budgets, detail_report, free_repeats, views
 from r3d.objects.instances import place, place_triangles
-from r3d.cards import emit as card_emit
+from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
@@ -235,7 +235,7 @@ def thin_meshes(src, selected, thin, seed):
     return keep
 
 
-def thin_choice(src, tri_v, tri_m, settings, renderer, seen, selected):
+def thin_choice(src, tri_v, tri_m, settings, floor, seen, selected):
     """(per triangle, the share thinning keeps; its piece): the thin rule's material, and with
     simplify on, every aggregate of a cut-out material at the simplify ratio (the budget over the triangles seen).
     Carved objects are left to their own thinning."""
@@ -245,7 +245,7 @@ def thin_choice(src, tri_v, tri_m, settings, renderer, seen, selected):
     piece = np.full(len(tri_v), -1)
     if np.any(candidates):
         piece[candidates] = pieces(src.p, tri_v[candidates], tri_m[candidates])
-    ratio = start_budget(renderer.variant) / max(seen, 1) if settings.simplify else 1
+    ratio = floor / max(seen, 1) if settings.simplify else 1
     return thin_keep(tri_m, src.tri_o, piece, settings.thin, cut, ratio, src.names, skip=selected), piece
 
 
@@ -272,6 +272,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     ray intersector and the simplified geometry with the colours a smooth bake
     keeps. `scene` is None for a bare import."""
     settings, renderer = job.settings, job.renderer
+    ceiling, room, floor = ceiling_split(renderer)
     rng = np.random.default_rng(settings.seed)
     recorder = NULL_RECORDER if recorder is None else recorder
     with recorder.step("source load", 0) as step:
@@ -284,8 +285,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     selected = active_mesh_rules(kept_src, settings, renderer.variant, carve=carve, scene=scene)
     tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
     accepted_cards, card_report = [], None
-    # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
-    # source hold it, so the surfaces the cards are drawn over keep its shadows.
+    # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
     if settings.cards is not None:
         card_source = src
@@ -295,14 +295,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
             share = "always" if report['forced'] else f"{report['see_through']:.3f}"
-            unused = (report['accepted'] and all(row['accepted'] for row in report.get('groups', ()))
-                      and settings.thin is not None and settings.thin.material == name)
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
-                f"(all area {report['covered_area']:.3f}), "
-                f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
-        carded = np.zeros(len(src.tri_v), bool)
-        for group, _, _ in accepted_cards:
-            carded[group.triangle_ids(src)] = True
+                f"(all area {report['covered_area']:.3f}), spill={report['spill']:.3f}, "
+                f"objects kept={len(report['objects_kept'])}, accepted={report['accepted']}")
+        carded = card_decide.replaced_triangles(src, (shape['rule']['match'] for _, shape, _ in accepted_cards))
         selected_cards = carded[keep]
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
@@ -372,7 +368,19 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum())) as step:
         points, held = src.p, np.zeros(len(tri_v), dtype=bool)
-        keep, piece = thin_choice(src, tri_v, tri_m, settings, renderer, int(seen.sum()), selected)
+        seen_for_thinning = int(seen.sum())
+        # Keep the source's share in the thinning ratio when cards take its place.
+        if settings.simplify and light_only is not None and len(light_only[0]):
+            card_faces, _, card_materials = light_only
+            if visibility:
+                card_double = np.isin(card_materials, [i for i, name in enumerate(src.names) if name in double_names])
+                query = occluder if job.bake else RayQuery(src.p, light_src.tri_v)
+                card_seen = visible_triangles(visibility, scene, src.p, card_faces, card_double, query,
+                                              np.random.default_rng(settings.seed))
+                seen_for_thinning += int(card_seen.sum())
+            else:
+                seen_for_thinning += len(card_faces)
+        keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected)
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, rng)
             seen &= kept
@@ -443,11 +451,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         tri_double = np.concatenate(all_double) if all_double else np.empty(0, dtype=int)
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
         step["triangles_out"] = len(tris)
-    ceiling, room, floor = ceiling_split(renderer)
-    if ceiling is None and room is not None:
-        # A fitted start leaves the split reserve for the fit to spend.
-        floor = start_budget(renderer.variant)
-        ceiling = floor + room
     card_triangles = sum(report['triangles'] for _, _, report in accepted_cards)
     check_ceiling(card_triangles, ceiling)
     # Cards are paid first: the rest and the carved copies share what they leave.
@@ -456,7 +459,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         if settings.simplify and len(tris):
             steps = settings.simplify
             split = (available, None if room is None else room - card_triangles - freed, floor + freed)
-            budget = start_budget(renderer.variant) + freed
+            budget = floor + freed
             if available is not None:
                 budget = min(budget, available)
             mesh_report['rest_budget'] = budget
@@ -682,8 +685,6 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
                              colour_set=index, owner=job.object.name if job.object else name,
                              match=shape["rule"]["match"], first=first_name,
                              source=geometry.src.object_names[int(instance.object_name)]))
-            if shape.get("per_object"):
-                rows[-1]["per_object"] = True
     return entries, rows
 
 

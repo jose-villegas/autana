@@ -125,9 +125,12 @@ def violations(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--launcher", type=Path, default=Path(__file__).resolve().parents[2] / "launcher",
+                        help="scan test/suites, main, and packages under DIR when no paths are given "
+                             "(default: repository launcher/)", metavar="DIR")
     parser.add_argument("paths", nargs="*", type=Path)
     args = parser.parse_args()
-    launcher = Path(__file__).resolve().parents[2] / "launcher"
+    launcher = args.launcher
     roots = launcher / "test/suites", launcher / "main", launcher / "packages"
     paths = args.paths or sorted(path for root in roots for path in root.rglob("suite_*.c"))
     failed = False

@@ -208,6 +208,10 @@ of another part's triangle is moved onto that triangle. It then follows the
 triangle at fixed start barycentrics. Nearest contacts win, and a held point
 never anchors another hold.
 
+A point stays free if a source hit lies inside the sweep of any of its start
+edges. Each sweep ray is trimmed at both ends by `SEAM_SWEEP_CLEARANCE` × the
+snapping point's capped local start edge scale to allow endpoint contact.
+
 A hold ties points, not edges. A border edge between two held points stays
 straight while the triangles under it bend, so sky can open along it. A held
 point can also land on a triangle edge without sharing it: a T-junction, which
@@ -222,8 +226,8 @@ before snap-back checks for holes.
    no pixels with the start's sky. Each round tries the rim points and
    the points of start triangles seen through each hole. The rim widens each
    round up to `SNAP_BACK_ROUNDS`.
-3. Split T-junctions again at the restored positions. Each split pass fails
-   if it adds more triangles than it starts with.
+3. Split the original fit triangles at the restored positions. Each split
+   pass fails if it adds more triangles than it starts with.
 
 Each hole's restore stays only if its probe view's see-through count holds or
 falls. A source hit counts when the fit misses or lies beyond `BEHIND` times
