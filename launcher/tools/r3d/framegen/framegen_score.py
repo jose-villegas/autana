@@ -40,7 +40,7 @@ import warp  # noqa: E402
 from build.c_header import read_define  # noqa: E402
 from docs.figures import save_gif  # noqa: E402
 from board import PANEL_HEIGHT, PANEL_WIDTH  # noqa: E402
-from r3d.import_settings import load_scene  # noqa: E402
+from r3d.import_settings import flight_clip, load_scene  # noqa: E402
 from r3d.poses import sample_camera_rows  # noqa: E402
 
 # The panel the raster stretches to, portrait (the dynres ladder's shape).
@@ -70,10 +70,11 @@ CSV_HEADER = ("scene,width,height,frame,ahead,holes_pct,pinholes_pct,fill,mean_d
 def camera_poses(scene_file, camera_name):
     """(lens, poses) of the camera's path, one per display step."""
     scene = load_scene(scene_file)
-    camera = next(obj.components["camera"] for obj in scene.objects if obj.name == camera_name and "camera" in obj.components)
-    _, _, lens, _, rows = sample_camera_rows(camera.path.animation, camera.path.node, DISPLAY_STEP_MS, *PANEL,
-                                                camera.half_fov_short_tan, camera.near_z)
-    return lens, np.array(rows)
+    camera = next(obj for obj in scene.objects if obj.name == camera_name and "camera" in obj.components)
+    lens = camera.components["camera"]
+    _, _, sampled_lens, _, rows = sample_camera_rows(*flight_clip(scene, camera), DISPLAY_STEP_MS, *PANEL,
+                                                     lens.half_fov_short_tan, lens.near_z)
+    return sampled_lens, np.array(rows)
 
 
 def render_path(renderer, scene_key, camera_name, size, frames, out):

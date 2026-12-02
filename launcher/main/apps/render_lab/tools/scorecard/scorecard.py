@@ -64,7 +64,7 @@ def render_poses(scene, key, output, binary, assets):
     from r3d.reference_set import poses_text
     from see_through import LANDSCAPE_QUARTER, RENDER_SIZE
 
-    width, height, lens, near, path = path_poses(flight_camera(scene), RENDER_SIZE, POSE_SAMPLE_MS)
+    width, height, lens, near, path = path_poses(scene, flight_camera(scene), RENDER_SIZE, POSE_SAMPLE_MS)
     # A loop's last pose can repeat its opening view.
     indices = np.linspace(0, len(path), min(POSE_COUNT, len(path)), endpoint=False, dtype=int)
     poses = [path[index] for index in indices]

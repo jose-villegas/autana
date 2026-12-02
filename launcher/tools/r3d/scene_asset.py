@@ -117,7 +117,7 @@ def encode(scene, cache=None, offline=False):
     for item in scene.renderers:
         obj, mesh = item.object, item.asset_name
         entity = index[obj.name]
-        if obj.kind == "skinned_renderer":
+        if "skinned_renderer" in obj.components:
             skin, skeleton = skin_pack.rig_ids(mesh, item.settings, cache, offline)
             rows["skinned_renderers"].append((entity, 0, field(mesh, "mesh id"),
                 field(skin, "skin id"), field(skeleton, "skeleton id")))
@@ -133,20 +133,20 @@ def encode(scene, cache=None, offline=False):
             rows["renderers"].append((entity, COLOUR_SET_OWN if colour_set is None else colour_set, field(mesh, "mesh id")))
     for obj in objects:
         entity = index[obj.name]
-        animator = getattr(obj, "animator", None)
-        director = getattr(obj, "director", None)
+        animator = obj.components.get("animator")
+        director = obj.components.get("director")
         if director is not None:
             rows["directors"].append((entity, len(rows["director_bindings"]), len(director.bind),
                                      DIRECTOR_WRAPS[director.wrap], DIRECTOR_PLAY if director.play else 0,
                                      0, field(director.clip, "director clip")))
             rows["director_bindings"].extend((name_hash(role), index[target], 0)
                                              for role, target in director.bind.items())
-        position = getattr(obj, "position_constraint", None)
+        position = obj.components.get("position_constraint")
         if position is not None:
             count, first = append_constraint_sources(rows["sources"], position, index, f"{obj.name}.position_constraint")
             rows["position_constraints"].append((entity, BINDS[position.binding_mode], count, first, 0,
                                                  position.weight, *position.translation_offset))
-        aim = getattr(obj, "aim_constraint", None)
+        aim = obj.components.get("aim_constraint")
         if aim is not None:
             where = f"{obj.name}.aim_constraint"
             count, first = append_constraint_sources(rows["sources"], aim, index, where)
@@ -158,13 +158,11 @@ def encode(scene, cache=None, offline=False):
             rotation = copy_batches.quaternion(rotation_matrix(aim.rotation_offset))
             rows["aim_constraints"].append((entity, WORLD_UP[aim.world_up_type], count, first, up_object,
                                             aim.weight, *aim.aim_vector, *aim.up_vector, *aim.world_up_vector, *rotation))
-        hinge = getattr(obj, "hinge", None)
+        hinge = obj.components.get("hinge")
         if hinge is not None:
             rows["hinges"].append((entity, 0, *hinge.axis, hinge.min, hinge.max, hinge.angle))
         # A point or spot light is baked only: its light is in the vertex colours and probes, not the light rows.
-        components = getattr(obj, "components", None)
-        if components is None:
-            components = {obj.kind: getattr(obj, "component", None)}
+        components = obj.components
         light = components.get("light")
         if light is not None and light["type"] not in LOCAL_LIGHTS:
             if light["type"] not in LIGHT_KINDS:
@@ -231,8 +229,9 @@ def parent_index(obj, index):
         return PARENT_ROOT
     if parent not in index or index[parent] >= index[obj.name]:
         raise SceneError(f"{obj.name}: parent {parent!r} must be an entity listed before it")
-    if obj.kind in ("camera", "light", "skinned_renderer"):
-        raise SceneError(f"{obj.name}: a {obj.kind} has no parent yet")
+    for kind in ("camera", "light", "skinned_renderer"):
+        if kind in obj.components:
+            raise SceneError(f"{obj.name}: a {kind} has no parent yet")
     return index[parent]
 
 
@@ -259,40 +258,71 @@ def scale_is_even(scales):
     return max(scales) - min(scales) <= SCALE_TOLERANCE * max(abs(s) for s in scales)
 
 
-def check_clip_scales(scene, clips):
-    """Refuse uneven parent scale curves: they would shear turned children, whose worlds hold TRS.
+def resolve_track(rows, director, path):
+    """The target entity index of a track relative to a director's bindings."""
+    role, *children = path.split("/")
+    role = name_hash(role)
+    first = director["binding_first"]
+    bindings = rows["director_bindings"][first:first + director["binding_count"]]
+    target = next((binding["entity"] for binding in bindings if binding["track"] == role), None)
+    for child in children:
+        if target is None or not child:
+            return None
+        target = next((index for index, row in enumerate(rows["entities"])
+                       if row["parent"] == target and row["name"] == child), None)
+    return target
 
-    Clips absent from this pack are skipped.
-    """
-    entities = scene["entities"]
-    parents = {row["parent"] for row in entities if row["parent"] is not None}
-    names = {row["name"]: index for index, row in enumerate(entities)}
-    hashed = {row["name_hash"]: index for index, row in enumerate(entities)}
-    owners = []
-    for row in scene.get("directors", ()):
-        first = row["binding_first"]
-        owners.append((row["clip"], None, {binding["track"]: binding["entity"]
-                       for binding in scene["director_bindings"][first:first + row["binding_count"]]}))
+
+def clip_owners(scene):
+    """Each owner and the clip ids it can play."""
+    for director in scene.get("directors", ()):
+        yield director["entity"], director, (director["clip"],)
     for animator in scene["animators"]:
         first = animator["first_clip"]
-        owners.extend((clip, animator["entity"], None)
-                      for clip in scene["clips"][first:first + animator["clip_count"]])
-    for clip, owner, bindings in owners:
-        for track in clips.get(clip, []):
-            if (track["root"] != tracks_asset.ROOT_SCENE or track["component"] != tracks_asset.TRANSFORM
-                    or track["field"] != "scale"):
+        yield animator["entity"], None, scene["clips"][first:first + animator["clip_count"]]
+
+
+def owned_tracks(scene, clips, owner, director, names):
+    """Scene tracks and their resolved targets for one director or animator."""
+    hashed = {row["name_hash"]: index for index, row in enumerate(scene["entities"])}
+    for clip in names:
+        for track in clips.get(clip, ()):
+            if track["root"] != tracks_asset.ROOT_SCENE:
                 continue
-            if bindings is None:
-                target = owner if track["path"] == tracks_asset.TARGET_SELF else hashed.get(name_hash(track["path"]))
+            path = track["path"]
+            if director is not None:
+                target = resolve_track(scene, director, path)
             else:
-                role, *path = track["path"].split("/")
-                target = bindings.get(name_hash(role))
-                for segment in path:
-                    child = names.get(segment)
-                    if target is None or child is None or entities[child]["parent"] != target:
-                        target = None
-                        break
-                    target = child
+                target = owner if path == tracks_asset.TARGET_SELF else hashed.get(name_hash(path))
+            yield clip, track, target
+
+
+def check_writers(scene, clips):
+    """Refuse competing writers. An animator's alternative clips share its claims."""
+    claimed = set()
+    skins = {row["entity"] for row in scene["skinned_renderers"]}
+    for owner, director, names in clip_owners(scene):
+        if director is None and owner in skins:
+            continue
+        owned = set()
+        for clip, track, target in owned_tracks(scene, clips, owner, director, names):
+            if target is None:
+                raise SceneError(f"clip {clip}: unresolved track {track['path']!r}")
+            field = (target, track["component"], track["field"])
+            if field in claimed or (director is not None and field in owned):
+                raise SceneError(f"clip {clip}: multiple writers for {scene['entities'][target]['name']}.{track['field']}")
+            owned.add(field)
+        claimed.update(owned)
+
+
+def check_clip_scales(scene, clips):
+    """Refuse uneven parent scale curves that would shear turned children."""
+    entities = scene["entities"]
+    parents = {row["parent"] for row in entities if row["parent"] is not None}
+    for owner, director, names in clip_owners(scene):
+        for clip, track, target in owned_tracks(scene, clips, owner, director, names):
+            if track["component"] != tracks_asset.TRANSFORM or track["field"] != "scale":
+                continue
             if target not in parents:
                 continue
             target = entities[target]["name"]

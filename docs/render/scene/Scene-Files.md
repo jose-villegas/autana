@@ -392,12 +392,12 @@ bound flight, and camera-region bakes use the first camera's lens and region.
 
 `launcher/tools/scene/scene_edit.py read SCENE.scene.toml` returns each
 object's name, parent, transform, components and edit locks. Locks use a
-component or `component.field` key, such as `transform` for a baked renderer.
+component or `component.field` key, such as `transform` for baked renderers, lights and cameras.
 
 | Command after `scene_edit.py` | Effect |
 |---|---|
 | `set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE` | Set a TOML value. Use `NAME.transform.position` for position. |
-| `add-component SCENE.scene.toml NAME COMPONENT` | Add a component with shared loader defaults. Pass `--set COMPONENT.FIELD=VALUE` for required fields or overrides. |
+| `add-component SCENE.scene.toml NAME COMPONENT` | Add a component table containing the supplied fields. Pass `--set COMPONENT.FIELD=VALUE` for required fields or overrides. The loader supplies defaults. |
 | `remove-component SCENE.scene.toml NAME COMPONENT` | Remove the specified table. |
 
 Edits preserve comments and restore the file when validation rejects the
@@ -510,7 +510,7 @@ hard. A double-sided face is lit on both sides and keeps the brighter.
 
 | Option | Keys | What it does | Default | Option link |
 |---|---|---|---|---|
-| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | Defines the scene view. | Lens tangent `0.62`, near plane `1.0`, black background. | [camera](#camera) |
+| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | Defines the scene view. | Lens tangent `CAMERA_HALF_FOV_SHORT_TAN`, near plane `CAMERA_NEAR_Z`, black background. | [camera](#camera) |
 
 #### camera
 

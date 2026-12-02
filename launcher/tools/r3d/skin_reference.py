@@ -130,7 +130,7 @@ def render(args):
     args.out.mkdir(parents=True, exist_ok=True)
     np.save(args.out / REFERENCE_LINEAR, linear)
     Image.fromarray(device_picture(linear, covered, scene.tonemap_white,
-                                   scene.camera.component.background)).save(args.out / REFERENCE_PICTURE)
+                                   scene.camera.components["camera"].background)).save(args.out / REFERENCE_PICTURE)
     masks = []
     for name, mesh in meshes.items():
         alone = mi.load_dict({"type": "scene", name: mesh})

@@ -1,6 +1,5 @@
 """Build camera shorthand and scene track keys (NAME.keys.toml) into an in-memory glTF binary."""
 import math
-import re
 import pathlib
 import struct
 import sys
@@ -10,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from anim import scene_fields
 from build.c_enum import ASSET_TAG_WIDTH, tag_text, tag_value
+from build.identifier import is_identifier
 from geometry.vectors import qmul, qrot, unit
 from gltf.gltf_write import build_glb
 
@@ -230,7 +230,7 @@ def tracks_glb(values):
         where = f"{label} key 0"
         if not required <= track.keys() or track.keys() - (required | {"path", "offset"}):
             raise ValueError(f"{where}: missing or unexpected track entries")
-        if not isinstance(role, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", role):
+        if not is_identifier(role):
             raise ValueError(f"{where}: track must be an identifier")
         path = track.get("path")
         if "path" in track and (not isinstance(path, str) or any(

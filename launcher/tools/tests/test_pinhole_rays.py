@@ -23,11 +23,11 @@ class PinholeRays(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
         self.pose = [0, 0, 0, 0, 0, -1]
-        camera = SimpleNamespace(background=0, path=SimpleNamespace(animation='camera.anim.toml', node='camera'),
+        camera = SimpleNamespace(background=0,
                                  half_fov_short_tan=1.0, near_z=0.1)
         settings = SimpleNamespace(fit=SimpleNamespace(probes=SimpleNamespace(face=5)))
         job = SimpleNamespace(object=SimpleNamespace(name='wall'), renderer=SimpleNamespace(fit=True), settings=settings)
-        camera_object = SimpleNamespace(component=camera, components={"camera": camera})
+        camera_object = SimpleNamespace(components={"camera": camera})
         self.scene = SimpleNamespace(camera=camera_object, objects=[camera_object], renderers=[job])
 
     def mesh(self, name, positions, double=None):
@@ -49,6 +49,8 @@ class PinholeRays(unittest.TestCase):
         poses = 'size 5 5\nlens 1 0.1\npose 0 0 0 0 0 1\npose 0 0 0 0 0 -1\n'
         output = io.StringIO()
         with mock.patch.object(self.tool, 'load_scene', return_value=self.scene), \
+             mock.patch.object(self.tool, 'flight_camera', return_value=self.scene.camera), \
+             mock.patch.object(self.tool, 'flight_clip', return_value=('camera.anim.toml', 'camera')), \
              mock.patch.object(self.tool, 'read_video', return_value=(30, iter([frame]))), \
              mock.patch.object(self.tool.track_host, 'poses', return_value=poses) as sample, \
              contextlib.redirect_stdout(output):

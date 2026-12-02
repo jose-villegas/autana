@@ -3,7 +3,7 @@
 
 import pathlib
 
-from r3d.import_settings import flight_camera  # noqa: F401 - the path tools' name for it
+from r3d.import_settings import flight_camera, flight_clip  # noqa: F401 - the path tools' name for it
 
 
 def read_poses(path):
@@ -88,11 +88,11 @@ def sample_camera_path(animation, node, every_ms, width, height, lens, near):
     return width, height, lens, near, [np.array(row, dtype=float) for row in rows]
 
 
-def path_poses(camera, size, every_ms):
+def path_poses(scene, camera, size, every_ms):
     """The poses along `camera`'s path every `every_ms` at `size`."""
     width, height = size
-    return sample_camera_path(camera.path.animation, camera.path.node, every_ms, width, height,
-                              camera.half_fov_short_tan, camera.near_z)
+    lens = camera.components["camera"]
+    return sample_camera_path(*flight_clip(scene, camera), every_ms, width, height, lens.half_fov_short_tan, lens.near_z)
 
 
 def sample_camera_rows(animation, node, every_ms, width, height, lens, near):

@@ -649,8 +649,7 @@ class InstancesFigureTests(unittest.TestCase):
         job = SimpleNamespace(settings=SimpleNamespace(alpha_keep=None),
                               object=SimpleNamespace(matrix=np.eye(3), position=np.zeros(3), name='mesh'))
         scene = SimpleNamespace(path=pathlib.Path('test.scene.toml'))
-        component = SimpleNamespace(path=SimpleNamespace(animation='unused', node='camera'),
-                                    half_fov_short_tan=0.6, near_z=1.)
+        component = SimpleNamespace(half_fov_short_tan=0.6, near_z=1.)
         cameras = [SimpleNamespace(name=name, components={"camera": component}) for name in ('far', 'near')]
         pose = np.array([2., 3., 20., 0., 0., -1.])
         calls = []
@@ -660,6 +659,7 @@ class InstancesFigureTests(unittest.TestCase):
             return Image.new('RGB', DOC_SIZE, 'white')
 
         with tempfile.TemporaryDirectory() as directory, \
+                patch('r3d.objects.instances_figure.flight_clip', return_value=('unused', 'camera')), \
                 patch('r3d.objects.instances_figure.load_source', return_value=src), \
                 patch('r3d.objects.instances_figure.sample_camera_path', side_effect=[
                     (*DOC_SIZE, 0.6, 1., [pose + [0, 0, 20, 0, 0, 0]]),

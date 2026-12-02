@@ -138,7 +138,7 @@ def measure_see_through(scene, sources=None, locked=None):
     drawn = [drawn_bake(scene, job, locked[job.object.name] if locked is not None else None)
              for job in scene.renderers if job.bake]
     tracer = Tracer(source, merged(drawn))
-    width, height, lens, near, poses = path_poses(flight_camera(scene), RENDER_SIZE, EVERY_MS)
+    width, height, lens, near, poses = path_poses(scene, flight_camera(scene), RENDER_SIZE, EVERY_MS)
     return [int(tracer.see_through(width, height, lens, near, pose)) for pose in poses]
 
 

@@ -26,7 +26,7 @@ def report_job(root):
         stream.write(f'simplify = {{ dense_edge = {SIDE}, props = [], props_share = 0.0, seal_seams = false, colour_deviation = 1.0 }}\n'
                      f'[[variants]]\nname = "mesh"\ntriangles = {len(t)}\nceiling = {len(t)}\n')
     job = albedo_jobs(card_settings(settings_path))[0]
-    job.object = SimpleNamespace(name='fitted_full', kind='mesh_renderer')
+    job.object = SimpleNamespace(name='fitted_full', components={'mesh_renderer': None})
     job.bake = object()
     return job
 

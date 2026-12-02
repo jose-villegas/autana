@@ -49,7 +49,7 @@ class ClosureTests(unittest.TestCase):
         """Stubs in `stack` what a fit of `mesh` over `views` reads, optimises and reports, each view 10 dE over 4
         pixels; the tests stub its holes and output."""
         for name, value in dict(load_scene=SimpleNamespace(camera=SimpleNamespace(
-                component=SimpleNamespace(background=0))), start_mesh=mesh,
+                components={"camera": SimpleNamespace(background=0)})), start_mesh=mesh,
                 load_views=(views, self.SIZE), pose_views=(views, self.SIZE),
                 optimise=(mesh.points, mesh.rgb, [1.0]), delta_e_total=(10.0, 4),
                 seal_camera=None,
@@ -145,7 +145,7 @@ class PrepareReferencesTests(unittest.TestCase):
 
     def prepare(self, settings, path=None):
         camera = SimpleNamespace(path=path, region=None, near_z=0.1)
-        inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
+        inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(components={"camera": camera})),
                                  probes=settings, job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=settings))),
                                  sets=reference_set.fit_sets,
                                  samples=1, denoise=False)
@@ -173,7 +173,7 @@ class PrepareReferencesTests(unittest.TestCase):
 
     def test_the_probe_files_hold_the_faces_select_returns_at_its_face_lens(self):
         camera = SimpleNamespace(region=None, near_z=0.1)
-        inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
+        inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(components={"camera": camera})),
                                  probes=self.PROBES,
                                  job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=self.PROBES))))
         views = probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {"probes": 3}, probes.FACE_LENS / 2)
@@ -197,7 +197,7 @@ class PrepareReferencesTests(unittest.TestCase):
         source = SimpleNamespace(p="positions", tri_v="triangles", textures=[])
         for keep_alpha in (None, 0.5):
             camera = SimpleNamespace(region=None, near_z=0.1)
-            inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
+            inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(components={"camera": camera})),
                                      probes=self.PROBES,
                                      job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=keep_alpha, fit=SimpleNamespace(probes=self.PROBES))))
             selected = {}
@@ -244,7 +244,7 @@ class ProbeSourceTests(unittest.TestCase):
             options = SimpleNamespace(face=8, spacing=1.0)
             settings = SimpleNamespace(source={"path": root / "card.obj"}, alpha_keep=0.5, double_sided=(),
                                        fit=SimpleNamespace(probes=options))
-            inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(component=camera)),
+            inputs = SimpleNamespace(scene=lambda: SimpleNamespace(camera=SimpleNamespace(components={"camera": camera})),
                                      probes=options,
                                      job=lambda: SimpleNamespace(settings=settings))
             selected = {}

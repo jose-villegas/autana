@@ -267,7 +267,7 @@ def held_out_set(job, scene, cache, tools=None, poses=None):
     digests `tools`, every stage's when None, with `poses` memoizing the sampled rows), each pose shared through
     the pose store of the job's reference poses. Returns the folder."""
     from process_tree import progressed
-    from r3d.import_settings import flight_camera
+    from r3d.import_settings import flight_camera, flight_clip
     from r3d.reference_render import render_sets
     from r3d.reference_set import HELD_OUT, held_out_rows, poses_text, reference_inputs
 
@@ -278,7 +278,9 @@ def held_out_set(job, scene, cache, tools=None, poses=None):
 
     def render(partial):
         poses, reference = (partial / name for name in HELD_OUT)
-        poses.write_text(poses_text(*held_out_rows(flight_camera(scene), job.renderer.fit.score)))
+        camera = flight_camera(scene)
+        rows = held_out_rows(flight_clip(scene, camera), camera.components["camera"], job.renderer.fit.score)
+        poses.write_text(poses_text(*rows))
         render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
 
     keyed_folder(folder, render)

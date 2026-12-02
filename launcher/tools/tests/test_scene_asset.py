@@ -16,22 +16,19 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
 from anim import tracks_asset  # noqa: E402
-from anim_probe import probe_entry, probe_glb  # noqa: E402
+from anim_probe import write_camera_clip  # noqa: E402
 from asset.asset_pack import NAME_BYTES, parse_pack  # noqa: E402
 from r3d import build_pack, scene_asset  # noqa: E402
 from asset.engine_frame import to_engine  # noqa: E402
 from r3d.batch.copy_batches import f32  # noqa: E402
 from build.name_hash import NONE as HASH_NONE, name_hash  # noqa: E402
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene  # noqa: E402
+from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
 from r3d.scene_asset import CAMERA, HEADER, NAME, RENDERER, TRANSFORM, SceneError  # noqa: E402
 from unittest import mock
 from skin_probe import rig
 from test_r3d_import import HEAD, NO_LEVELS, renderer, sun_object, write_import  # noqa: E402
-
-CLIP = 'source = "probe.glb"\nanimation = "clip"\n'
-
 
 def lens(path=None, extra="", name="camera", role="camera"):
     """A camera object, with an optional director on the named clip."""
@@ -51,8 +48,7 @@ class SceneFiles(unittest.TestCase):
             write_import(self.root, f"{mesh}.import.toml", output=f'[output]\nname = "{mesh}"\n')
             write_mesh(self.root / f"{mesh}.bundle")
         (self.root / "clips").mkdir()
-        (self.root / "clips" / "probe.glb").write_bytes(probe_glb())
-        (self.root / "clips" / "fly.anim.toml").write_text(CLIP)
+        write_camera_clip(self.root / "clips")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -67,6 +63,36 @@ class SceneFiles(unittest.TestCase):
 
 
 class SceneDirectorTests(SceneFiles):
+    def test_components_are_the_only_object_model(self):
+        path = self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml"))
+        scene = load_scene(path)
+        self.assertIs(scene.camera, scene.objects[1])
+        self.assertEqual(list(scene.camera.components), ["camera", "director"])
+        for attr in ("kind", "component", "director"):
+            self.assertFalse(hasattr(scene.camera, attr), attr)
+        self.assertFalse(hasattr(scene.camera.components["camera"], "path"))
+
+    def test_flight_clip_resolves_a_role_and_child(self):
+        path = self.scene(renderer("a.import.toml", name="rig") + lens("clips/fly.anim.toml", role="view")
+                          .replace('view = "camera"', 'view = "rig"'))
+        scene = load_scene(path)
+        # Camera rows in SCNE are roots. Exercise the path resolver with a child camera in memory.
+        scene.camera.parent = "rig"
+        clip = write_camera_clip(self.root / "clips", node="view/camera")
+        self.assertEqual(flight_clip(scene, scene.camera), (clip, "view/camera"))
+
+    def test_flight_clip_resolves_a_role_named_view(self):
+        scene = load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml", role="view")))
+        clip = write_camera_clip(self.root / "clips", node="view")
+        self.assertEqual(flight_clip(scene, scene.camera), (clip, "view"))
+
+    def test_flight_clip_refuses_two_directors_and_names_both(self):
+        second = ('[[objects]]\nname = "other"\n[objects.director]\ntimeline = "clips/fly"\n'
+                  'bind = { camera = "camera" }\n')
+        scene = load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml") + second))
+        with self.assertRaisesRegex(SettingsError, "directors camera and other"):
+            flight_clip(scene, scene.camera)
+
     def test_director_clip_travels_in_the_scene_pack(self):
         path = self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml"))
         pack = parse_pack(build_pack.pack_bytes([path])["hall"])
@@ -219,7 +245,7 @@ class SceneEntryTests(SceneFiles):
             load.assert_called_once_with(scene.renderers[0].settings, cache, True)
 
     def test_multiple_cameras_and_their_clips_share_the_scene_pack(self):
-        (self.root / "clips" / "tour.anim.toml").write_text(CLIP)
+        write_camera_clip(self.root / "clips", "tour")
         second = lens("clips/tour.anim.toml", name="tour")
         path = self.scene(renderer("a.import.toml") + renderer("b.import.toml") + lens("clips/fly.anim.toml") + second)
         loaded = load_scene(path)
@@ -376,7 +402,7 @@ class SceneEntryTests(SceneFiles):
         node = "n" * (NAME_BYTES - 1)
         long_node = lens("clips/fly.anim.toml", role=node)
         scene = load_scene(self.scene(renderer("a.import.toml") + long_node))
-        self.assertEqual(scene.camera.component.path.node, node)
+        self.assertEqual(list(scene.camera.components["director"].bind), [node])
         with self.assertRaisesRegex(SettingsError, "at most"):
             load_scene(self.scene(renderer("a.import.toml") +
                        lens("clips/fly.anim.toml", role="n" * NAME_BYTES)))
@@ -385,14 +411,14 @@ class SceneEntryTests(SceneFiles):
 
     def test_a_clip_id_must_fit_a_pack_name(self):
         for stem, refused in (("c" * 31, False), ("c" * 32, True)):
-            (self.root / "clips" / f"{stem}.anim.toml").write_text(CLIP)
+            write_camera_clip(self.root / "clips", stem)
             path = self.scene(renderer("a.import.toml") + lens(f"clips/{stem}.anim.toml"))
             with self.subTest(length=len(stem)):
                 if refused:
                     with self.assertRaisesRegex(SettingsError, "exceeds the pack's 31-byte limit"):
                         load_scene(path)
                 else:
-                    self.assertEqual(load_scene(path).camera.component.path.clip, stem)
+                    self.assertEqual(load_scene(path).camera.components["director"].clip, stem)
 
     def test_a_name_too_long_for_its_field_is_refused_by_the_writer_itself(self):
         scene = load_scene(self.scene(renderer("a.import.toml")))
@@ -553,8 +579,8 @@ class SceneParentTests(unittest.TestCase):
 
     @staticmethod
     def objects(*rows):
-        return [SimpleNamespace(name=name, kind=kind, parent=parent, position=(0, 0, 0),
-                                matrix=((1, 0, 0), (0, 1, 0), (0, 0, 1))) for name, kind, parent in rows]
+        return [SceneParentTests.placed(name, kind, parent, ((1, 0, 0), (0, 1, 0), (0, 0, 1)))
+                for name, kind, parent in rows]
 
     def test_a_parent_listed_first_round_trips(self):
         objects = self.objects(("variant", "empty", None), ("copy", "mesh_renderer", "variant"))
@@ -563,7 +589,8 @@ class SceneParentTests(unittest.TestCase):
 
     @staticmethod
     def placed(name, kind, parent, matrix, position=(0, 0, 0)):
-        return SimpleNamespace(name=name, kind=kind, parent=parent, position=position, matrix=matrix)
+        return SimpleNamespace(name=name, components={} if kind == "empty" else {kind: None},
+                               parent=parent, position=position, matrix=matrix)
 
     def test_a_parents_uneven_scale_folds_into_its_children(self):
         objects = [self.placed("variant", "empty", None, ((2, 0, 0), (0, 1, 0), (0, 0, 1))),
@@ -680,7 +707,7 @@ class ClipScaleTests(unittest.TestCase):
 
     def test_pack_checks_mirrored_scene_and_clip_entries(self):
         objects = SceneParentTests.objects(("parent", "empty", None), ("leaf", "empty", "parent"))
-        objects[0].animator = SimpleNamespace(clips=["grow"], default_clip=None, wrap="loop")
+        objects[0].components["animator"] = SimpleNamespace(clips=["grow"], default_clip=None, wrap="loop")
         scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
         track = {"path": ".", "component": tracks_asset.TRANSFORM, "field": "scale",
                  "type": tracks_asset.VALUE_VEC3, "name": "scale", "quaternion": False,
@@ -689,7 +716,7 @@ class ClipScaleTests(unittest.TestCase):
         rows = [("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
                 ("grow", tracks_asset.TYPE, to_engine(tracks_asset.TYPE, clip))]
         with self.assertRaisesRegex(SettingsError, "room.*grow.*parent.*1"):
-            build_pack.validate_clip_scales(rows)
+            build_pack.validate_scene_tracks(rows)
 
     def test_negative_scale_tangents_use_absolute_magnitude(self):
         self.assertTrue(scene_asset.scale_is_even((-1, -1, -1)))
@@ -719,6 +746,16 @@ class ScenePackTests(SceneFiles):
         with mock.patch.object(tracks_asset, "bake", return_value=clip):
             return build_pack.pack_bytes([self.root])
 
+    def test_pack_refuses_two_writers_resolved_through_children(self):
+        second = ('[[objects]]\nname = "other"\n[objects.director]\ntimeline = "clips/fly"\n'
+                  'bind = { lead = "rig" }\n')
+        child = '[[objects]]\nname = "leaf"\nparent = "rig"\n'
+        first = lens("clips/fly.anim.toml", role="lead").replace('lead = "camera"', 'lead = "rig"')
+        self.scene(renderer("a.import.toml", name="rig") + child + first + second)
+        write_camera_clip(self.root / "clips", node="lead/leaf")
+        with self.assertRaisesRegex(SettingsError, r"hall.*leaf\.position"):
+            build_pack.pack_bytes([self.root])
+
     def test_pack_refuses_uneven_parent_scale_clip(self):
         with self.assertRaisesRegex(SettingsError, "hall.*fly.*parent.*scale is not even at 1.5s"):
             self.pack_with_parent_scale([(1, 1, 1), (1, 2, 1)])
@@ -737,7 +774,7 @@ class ScenePackTests(SceneFiles):
                 build_pack.pack_bytes([self.root], [f"{entry}={self.root / 'scratch.bundle'}"])
 
     def test_a_scene_and_its_clip_cannot_share_an_id_and_the_refusal_names_both_files(self):
-        (self.root / "clips" / "hall.anim.toml").write_text(CLIP)
+        write_camera_clip(self.root / "clips", "hall")
         self.scene(renderer("a.import.toml") + lens("clips/hall.anim.toml"))
         with self.assertRaisesRegex(SettingsError, r"hall\.scene\.toml and .*hall\.anim\.toml both make entry 'hall'"):
             build_pack.pack_files([self.root])

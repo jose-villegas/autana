@@ -59,10 +59,11 @@ scene_draw_forget(const scene_t* scene) {
 void
 scene_draw_release(void) {}
 
-void
+bool
 scene_draw_camera_cut(const scene_t* scene, scene_row_t entity) {
     (void)scene;
     (void)entity;
+    return false;
 }
 
 void

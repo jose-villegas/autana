@@ -79,7 +79,7 @@ class ProbeTests(unittest.TestCase):
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=indirect))
         colour = np.array([0.4, 0.6, 1.0])
         scene = SimpleNamespace(path=None, lights=[dict(type='sky', mode=LIGHT_MODE_BAKED, color=colour.tolist(), intensity=1.0)],
-                                camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
+                                camera=SimpleNamespace(components={"camera": SimpleNamespace(near_z=0.001)}),
                                 indirect=SimpleNamespace(albedo_boost=1.0))
         lattice = (points, 1.0, points[0], np.ones(3), np.ones(3, dtype=int))
         with mock.patch.object(sh, 'load', return_value=requested), \
@@ -110,7 +110,7 @@ class ProbeTests(unittest.TestCase):
             colour = np.array([0.4, 0.6, 1.0])
             scene = SimpleNamespace(path=None,
                                     lights=[dict(type='sky', mode=LIGHT_MODE_BAKED, color=colour.tolist(), intensity=1.0)],
-                                    camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
+                                    camera=SimpleNamespace(components={"camera": SimpleNamespace(near_z=0.001)}),
                                     indirect=SimpleNamespace(albedo_boost=1.0))
             directions = sphere_directions(DIRECTIONS)
             origins = np.broadcast_to(points, directions.shape).copy()
@@ -139,7 +139,7 @@ class ProbeTests(unittest.TestCase):
         settings = SimpleNamespace(path=None, seed=0, alpha_keep=None, double_sided=set())
         indirect = SimpleNamespace(bounces=2)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=indirect))
-        scene = SimpleNamespace(path=None, lights=[], camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
+        scene = SimpleNamespace(path=None, lights=[], camera=SimpleNamespace(components={"camera": SimpleNamespace(near_z=0.001)}),
                                 indirect=SimpleNamespace(albedo_boost=1.0))
         transport = mock.Mock()
         transport._radiance.side_effect = lambda origins, rays, seed: origins * (1 + rays[:, Z_AXIS, None])
@@ -178,7 +178,7 @@ class ProbeTests(unittest.TestCase):
         requested = SimpleNamespace(spacing=0.5, directions=DIRECTIONS, spp=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=1, rays=1)))
         camera = SimpleNamespace(near_z=0.001, region=([0.25, 0.25, 1.0], [1.25, 1.25, 2.0]))
-        scene = SimpleNamespace(path=None, lights=[sun([0, 0, 1])], camera=SimpleNamespace(component=camera),
+        scene = SimpleNamespace(path=None, lights=[sun([0, 0, 1])], camera=SimpleNamespace(components={"camera": camera}),
                                 indirect=SimpleNamespace(albedo_boost=1.0))
         with mock.patch.object(sh, 'load', return_value=requested), \
                 mock.patch.object(sh, 'load_source', return_value=source):
@@ -359,7 +359,7 @@ class ProbeTests(unittest.TestCase):
         settings = SimpleNamespace(seed=0, alpha_keep=None, double_sided=set())
         requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=2)))
-        scene = SimpleNamespace(path=None, lights=[], camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
+        scene = SimpleNamespace(path=None, lights=[], camera=SimpleNamespace(components={"camera": SimpleNamespace(near_z=0.001)}),
                                 indirect=SimpleNamespace(albedo_boost=1.0))
         transport = mock.Mock()
         transport._radiance.side_effect = lambda origins, rays, seed: np.abs(origins)

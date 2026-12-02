@@ -16,14 +16,14 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from anim import tracks_asset  # noqa: E402
+from anim import clip_name, tracks_asset  # noqa: E402
 from asset import asset_pack  # noqa: E402
 from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from asset.asset_pack import PackError, build_pack as make_pack, parse_pack  # noqa: E402
 from r3d import build_pack, scene_asset, scene_name
 from asset.engine_frame import to_engine
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene  # noqa: E402
+from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
 from asset import table_asset  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
@@ -474,10 +474,11 @@ class TreeTests(unittest.TestCase):
                 bindings = scene["director_bindings"][start:start + director["binding_count"]]
                 bound.update((clip_id, row["track"], row["entity"]) for row in bindings)
             for camera in scene["cameras"]:
-                camera_path = authored.objects[camera["entity"]].components["camera"].path
+                camera_path = flight_clip(authored, authored.objects[camera["entity"]])
                 if camera_path is None:
                     continue
-                clip_id, role = camera_path.clip, camera_path.node
+                animation, role = camera_path
+                clip_id = clip_name.clip_id(animation)
                 self.assertIn((clip_id, scene_asset.name_hash(role), camera["entity"]), bound,
                               f"{path.name}: camera path has no director binding")
                 for field in ("position", "rotation"):

@@ -128,8 +128,10 @@ def scene_entries(path, scene):
     add_entry(entries, scene_name.scene_id(path), path, path)
     for item in scene.renderers:
         add_entry(entries, item.asset_name, item.asset_path, path)
-    for director in scene.directors:
-        add_entry(entries, director.clip, director.animation, path)
+    for obj in scene.objects:
+        if "director" in obj.components:
+            director = obj.components["director"]
+            add_entry(entries, director.clip, director.animation, path)
     return entries
 
 
@@ -328,7 +330,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
             except ValueError as error:
                 raise SettingsError(f"entry {key!r}: {error}") from error
         validate_colour_sets(mirrored)
-        validate_clip_scales(mirrored)
+        validate_scene_tracks(mirrored)
         if provenance:
             header = REPO / "launcher/tools/render/render_host.h"
             entry = read_define(header, "RENDER_HOST_BAKE_PROVENANCE_NAME")
@@ -338,12 +340,13 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
     return result
 
 
-def validate_clip_scales(rows):
-    """Refuse a scene whose clips scale a parent unevenly; clips not in this pack are skipped."""
+def validate_scene_tracks(rows):
+    """Validate writers and parent scale curves from the clips in the pack."""
     scenes = {name: scene_asset.decode(data) for name, kind, data in rows if kind == scene_asset.TYPE}
     clips = {name: tracks_asset.decode(data)[0] for name, kind, data in rows if kind == tracks_asset.TYPE}
     for name, scene in scenes.items():
         try:
+            scene_asset.check_writers(scene, clips)
             scene_asset.check_clip_scales(scene, clips)
         except scene_asset.SceneError as error:
             raise SettingsError(f"{name}: {error}") from error
@@ -402,7 +405,7 @@ def expand_copies(scene, copies):
             shapes.setdefault(row["mesh"], []).append(row)
         for mesh, rows in shapes.items():
             obj = SimpleNamespace(name=batch_name(item.object.name, mesh), matrix=IDENTITY, position=[0.0, 0.0, 0.0],
-                                  parent=item.object.name, kind="mesh_renderer", animator=None)
+                                  parent=item.object.name, components={"mesh_renderer": None})
             objects.append(obj)
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh, renderer=SimpleNamespace(copies=rows)))
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))

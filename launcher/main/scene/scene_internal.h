@@ -316,7 +316,7 @@ scene_t* scene_ready_at(int index);
 
 /* Only activation and a seek of the active camera count as cuts. Other discontinuities,
  * such as a camera transform teleport or a clip switch, converge within a few frames. */
-void scene_draw_camera_cut(const scene_t* scene, scene_row_t entity);
+bool scene_draw_camera_cut(const scene_t* scene, scene_row_t entity);
 
 /* The index of the camera on `entity`, or -1. */
 int scene_camera_index(const scene_t* scene, scene_row_t entity);

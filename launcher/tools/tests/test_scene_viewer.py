@@ -527,7 +527,7 @@ bind = { camera = "camera" }
                 return list(csv.DictReader(handle))
         scene = load_scene(self.scene)
         flight = flight_camera(scene)
-        named = next(obj.name for obj in scene.objects if obj.component is flight)
+        named = flight.name
         self.assertEqual(poses(), poses("--camera", named))
 
     def test_packer_replaces_a_scratch_mesh_for_one_render_only(self):

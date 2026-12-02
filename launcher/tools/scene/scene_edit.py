@@ -58,7 +58,7 @@ def placements(path):
     tables = tomllib.loads(read_text(path))["objects"]
     return [
         dict(name=item.name, parent=item.parent, transform={field: getattr(item, field) for field in FIELDS},
-             components={name: {**import_settings.COMPONENT_DEFAULTS[name], **table[name]}
+             components={name: (import_settings.COMPONENT_DEFAULTS[name] | table[name])
                          for name in item.components},
              locked=locked_fields(item))
         for item, table in zip(scene.objects, tables)
@@ -106,6 +106,8 @@ def write_changed(array, values):
 def locked_fields(item):
     if any(item.components[kind].bake for kind in import_settings.RENDERERS if kind in item.components):
         return {"transform": "a baked renderer is traced where it sits"}
+    if item.components.keys() & {"light", "camera"}:
+        return {"transform": "moving a light or camera changes the lighting every bake traces"}
     return {}
 
 
@@ -181,12 +183,13 @@ def change_component(path, name, component, adding, assignments):
     else:
         if component in table:
             raise Refused(f"{path}: {name} already has {component}")
-        fields = dict(import_settings.COMPONENT_DEFAULTS[component])
+        fields = {}
         for owner, field, value in assignments:
             if owner != component:
                 raise Refused(f"{path}: expected fields of {component}, got {owner}.{field}")
             fields[field] = value
-        missing = [field for field, value in fields.items() if value is import_settings.REQUIRED]
+        merged = import_settings.COMPONENT_DEFAULTS[component] | fields
+        missing = [field for field, value in merged.items() if value is import_settings.REQUIRED]
         if missing:
             raise Refused(f"{path}: {component} needs {', '.join(missing)}")
         table[component] = tomlkit.table()

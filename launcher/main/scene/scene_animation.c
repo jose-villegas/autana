@@ -2,7 +2,6 @@
 #include <assert.h>
 #include <limits.h>
 #include <stdalign.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "anim/anim_tracks_format.h"
@@ -218,8 +217,13 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
         if ((binding.component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding.curve))
             || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
             scene_failure_t failure = {SCENE_ERR_ASSET, ASSET_ERR_FORMAT, ""};
-            (void)snprintf(failure.what, sizeof failure.what, "%s.%s", claims->asset->names[entity].name,
-                           binding.field);
+            const char* name = claims->asset->names[entity].name;
+            const size_t label_bytes = sizeof failure.what - sizeof ".";
+            const size_t field_bytes = mathi_clamp_u64(strlen(binding.field), 0, label_bytes);
+            const size_t name_bytes = mathi_clamp_u64(strlen(name), 0, label_bytes - field_bytes);
+            memcpy(failure.what, name, name_bytes);
+            failure.what[name_bytes] = '.';
+            memcpy(failure.what + name_bytes + 1, binding.field, field_bytes);
             return failure;
         }
         if (owned != NULL) {

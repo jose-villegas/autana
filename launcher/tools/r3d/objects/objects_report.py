@@ -221,7 +221,7 @@ def main(argv=None):
         parser.error('--out must be outside the repository')
     scene = load_scene(args.scene)
     job = next((j for j in scene.renderers if j.object.name == args.object), None)
-    if job is None or job.object.kind != 'mesh_renderer':
+    if job is None or 'mesh_renderer' not in job.object.components:
         parser.error('--object must name a mesh renderer')
     if args.held_out and job.renderer.fit is None:
         parser.error('--held-out needs a fitted renderer')

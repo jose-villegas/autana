@@ -26,7 +26,7 @@ from board import PANEL_HEIGHT, PANEL_WIDTH  # noqa: E402
 from r3d.appearance_simplify import projection  # noqa: E402
 from r3d.cost_model import clusters_in_view  # noqa: E402
 from r3d.light import AlphaTest  # noqa: E402
-from r3d.import_settings import load_scene  # noqa: E402
+from r3d.import_settings import flight_clip, load_scene  # noqa: E402
 from r3d.objects.instances import bounds_diagonal, match_instances, placed_corners  # noqa: E402
 from r3d.objects.objects_report import masked_objects  # noqa: E402
 from r3d.mesh_import import load_source  # noqa: E402
@@ -206,7 +206,7 @@ def generate(scene, job, cameras, host, out, every_ms, host_render=render_host):
     for camera in cameras:
         component = camera.components["camera"]
         _, _, lens, near, poses = sample_camera_path(
-            component.path.animation, component.path.node, every_ms, *DOC_SIZE,
+            *flight_clip(scene, camera), every_ms, *DOC_SIZE,
             component.half_fov_short_tan, component.near_z)
         index, segments, segment_owners, lengths, score = choose_view(boxes, owners, poses, DOC_SIZE, lens, near, query)
         colours, rows = legend_rows(shapes, lengths, src.names)
@@ -240,9 +240,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     scene = load_scene(args.scene)
     job = next((job for job in scene.renderers if job.object.name == args.object), None)
-    cameras = [obj for obj in scene.objects if "camera" in obj.components and obj.components["camera"].path is not None
+    cameras = [obj for obj in scene.objects if "camera" in obj.components and flight_clip(scene, obj) is not None
                and (args.camera is None or obj.name == args.camera)]
-    if job is None or job.object.kind != 'mesh_renderer':
+    if job is None or 'mesh_renderer' not in job.object.components:
         parser.error('--object must name a mesh renderer')
     if not cameras:
         parser.error('camera must have a path')

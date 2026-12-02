@@ -355,7 +355,7 @@ class HeldOutTests(unittest.TestCase):
         from bake.bake import RowsUnavailable, SettingsError
         from held_out_reference import appearance, measure_held_out
 
-        scene = SimpleNamespace(camera=SimpleNamespace(component=SimpleNamespace(background=0xFFFFFF)))
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": SimpleNamespace(background=0xFFFFFF)}))
         fit = SimpleNamespace(scene=scene)
         sets = [(name, pathlib.Path(name + ".txt"), pathlib.Path(name)) for name in ("probe", "path")]
         with (patch("held_out_reference.fit_rasterizer_reason", return_value=None),

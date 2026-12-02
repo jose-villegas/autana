@@ -395,7 +395,7 @@ class LeakProbeTests(unittest.TestCase):
 class SealCameraTests(unittest.TestCase):
     def scene(self, camera=True):
         component = SimpleNamespace(near_z=CAMERA[1])
-        return SimpleNamespace(region=CAMERA[0], camera=SimpleNamespace(component=component) if camera else None)
+        return SimpleNamespace(region=CAMERA[0], camera=SimpleNamespace(components={"camera": component}) if camera else None)
 
     def test_no_scene_or_no_camera_gives_none(self):
         self.assertIsNone(seal_camera(None))

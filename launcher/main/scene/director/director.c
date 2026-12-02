@@ -57,7 +57,9 @@ static void
 director_camera_cut(const scene_t* scene, const scene_director_t* director) {
     const anim_bound_t* fields = scene->director_fields + director->field_first;
     for (int i = 0; i < director->field_count; i++) {
-        scene_draw_camera_cut(scene, (scene_row_t)(fields[i].dirty - scene->flags));
+        if (scene_draw_camera_cut(scene, (scene_row_t)(fields[i].dirty - scene->flags))) {
+            return;
+        }
     }
 }
 

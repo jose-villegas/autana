@@ -58,7 +58,7 @@ def measure_held_out(fit, cache, work, mesh):
     if not sets:
         return {"reason": "the fit declares no held-out views"}
     views = [appearance.load_views([(poses, reference)], BOARD_SCALE) for _, poses, reference in sets]
-    clear = tuple(value / RGB8_MAX for value in fit.scene.camera.component.background.to_bytes(RGB_CHANNELS, "big"))
+    clear = tuple(value / RGB8_MAX for value in fit.scene.camera.components["camera"].background.to_bytes(RGB_CHANNELS, "big"))
     line = appearance.held_out_line(mesh, views, clear)
     score = SCORE.search(line)
     if score is None:

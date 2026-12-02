@@ -369,7 +369,9 @@ lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
 static lab_path_t
 shown_path(const lab_t* lab) {
     const lab_scene_t* scene = lab_current(lab);
-    return scene->path == NULL ? (lab_path_t){.scene = ENTITY_NONE, .entity = ENTITY_NONE} : scene->path();
+    lab_path_t path = scene->path == NULL ? (lab_path_t){.scene = ENTITY_NONE, .entity = ENTITY_NONE} : scene->path();
+    path.director = path.seek == NULL && path.clip == NULL ? camera_director(path.entity) : ENTITY_NONE;
+    return path;
 }
 
 /* The path's clip, -1 when the scene has none or lacks the clip it names. */
@@ -386,53 +388,67 @@ path_clip(const lab_path_t* path) {
     return -1;
 }
 
+static uint32_t
+path_duration_ms(const lab_path_t* path) {
+    if (path->seek != NULL) {
+        return path->duration_ms;
+    }
+    if (!handle_is_none(path->director)) {
+        return director_duration_ms(path->director);
+    }
+    const int clip = path_clip(path);
+    return clip < 0 ? 0 : animator_clip_duration_ms(path->entity, clip);
+}
+
 uint32_t
 lab_path_duration_ms(const lab_t* lab) {
     const lab_path_t path = shown_path(lab);
-    if (path.seek != NULL) {
-        return path.duration_ms;
+    return path_duration_ms(&path);
+}
+
+static bool
+seek_path(const lab_path_t* path, uint32_t t_ms, uint32_t duration_ms) {
+    if (duration_ms == 0) {
+        return false;
     }
-    const entity_t director = path.clip == NULL ? camera_director(path.entity) : ENTITY_NONE;
-    const int clip = path_clip(&path);
-    return handle_is_none(director) ? (clip < 0 ? 0 : animator_clip_duration_ms(path.entity, clip))
-                                    : director_duration_ms(director);
+    if (path->seek != NULL) {
+        assert(path->play != NULL);
+        return path->seek(t_ms % duration_ms);
+    }
+    if (!handle_is_none(path->director)) {
+        director_seek(path->director, t_ms);
+        director_pause(path->director);
+        return true;
+    }
+    const int clip = path_clip(path);
+    if (clip != animator_current_clip(path->entity) && !animator_play(path->entity, clip, 0)) {
+        return false;
+    }
+    return animator_seek(path->entity, ANIMATOR_CURRENT, t_ms % duration_ms)
+           && animator_set_paused(path->entity, ANIMATOR_CURRENT, true);
 }
 
 bool
 lab_seek_path(const lab_t* lab, uint32_t t_ms) {
     const lab_path_t path = shown_path(lab);
-    const uint32_t duration_ms = lab_path_duration_ms(lab);
-    if (path.seek != NULL) {
-        assert(path.play != NULL);
-        return duration_ms > 0 && path.seek(t_ms % duration_ms);
+    return seek_path(&path, t_ms, path_duration_ms(&path));
+}
+
+static void
+play_path(const lab_path_t* path) {
+    if (path->seek != NULL) {
+        path->play();
+    } else if (!handle_is_none(path->director)) {
+        director_play(path->director);
+    } else {
+        (void)animator_set_paused(path->entity, ANIMATOR_CURRENT, false);
     }
-    const entity_t director = path.clip == NULL ? camera_director(path.entity) : ENTITY_NONE;
-    if (!handle_is_none(director) && duration_ms != 0) {
-        director_seek(director, t_ms);
-        director_pause(director);
-        return true;
-    }
-    const int clip = path_clip(&path);
-    if (duration_ms == 0 || (clip != animator_current_clip(path.entity) && !animator_play(path.entity, clip, 0))) {
-        return false;
-    }
-    return animator_seek(path.entity, ANIMATOR_CURRENT, t_ms % duration_ms)
-           && animator_set_paused(path.entity, ANIMATOR_CURRENT, true);
 }
 
 void
 lab_play_path(const lab_t* lab) {
     const lab_path_t path = shown_path(lab);
-    if (path.seek != NULL) {
-        path.play();
-    } else {
-        const entity_t director = path.clip == NULL ? camera_director(path.entity) : ENTITY_NONE;
-        if (handle_is_none(director)) {
-            (void)animator_set_paused(path.entity, ANIMATOR_CURRENT, false);
-        } else {
-            director_play(director);
-        }
-    }
+    play_path(&path);
 }
 
 /* "pose <ms> | play": the reply to the words after "pose ". */
@@ -442,13 +458,15 @@ pose_console(const lab_t* lab, const char* rest) {
     const bool play = strcmp(rest, "play") == 0;
     char* end;
     const unsigned long t_ms = strtoul(rest, &end, 10);
-    if (lab_path_duration_ms(lab) == 0) {
+    const lab_path_t path = shown_path(lab);
+    const uint32_t duration = path_duration_ms(&path);
+    if (duration == 0) {
         (void)printf("%s_ERR scene %s has no path\n", tag, lab_current(lab)->key);
     } else if (play) {
-        lab_play_path(lab);
+        play_path(&path);
         (void)printf("%s pose=play\n%s_END\n", tag, tag);
     } else if (!isdigit((unsigned char)rest[0]) || *end != '\0' || t_ms > UINT32_MAX
-               || !lab_seek_path(lab, (uint32_t)t_ms)) {
+               || !seek_path(&path, (uint32_t)t_ms, duration)) {
         (void)printf("%s_ERR usage: %s pose <ms> | %s pose play\n", tag, lab->console_word, lab->console_word);
     } else {
         (void)printf("%s pose=%lu\n%s_END\n", tag, t_ms, tag);

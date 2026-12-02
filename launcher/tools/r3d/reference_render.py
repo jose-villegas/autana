@@ -408,12 +408,12 @@ def write_pose(source, job, scene, width, height, lens, samples, out, normals, o
     if occlusion:
         factor, share = occlusion_map(source, job, pose, width, height, lens, samples)
         np.save(out / ("%04d.occlusion.npy" % index), factor.astype(np.float32))
-        background = scene.camera.component.background
+        background = scene.camera.components["camera"].background
         shade = np.round(255 * factor)[..., None] * np.ones(3)
         colour = np.array([background >> 16, (background >> 8) & 255, background & 255], dtype=float)
         shown = shade * share[..., None] + colour * (1.0 - share[..., None])
         Image.fromarray(np.round(shown).astype(np.uint8)).save(out / ("%04d.occlusion.png" % index))
-    picture = device_picture(linear, covered, scene.tonemap_white, scene.camera.component.background)
+    picture = device_picture(linear, covered, scene.tonemap_white, scene.camera.components["camera"].background)
     Image.fromarray(picture).save(out / ("%04d.png" % index))
 
 
@@ -501,7 +501,7 @@ def main(argv=None):
     for index, pose in enumerate(poses):
         linear, covered = path.trace(pose, width, height, lens, near, args.spp, args.seed, args.max_depth)
         np.save(out / ("%04d.linear.npy" % index), linear)
-        picture = device_picture(linear, covered, scene.tonemap_white, scene.camera.component.background)
+        picture = device_picture(linear, covered, scene.tonemap_white, scene.camera.components["camera"].background)
         Image.fromarray(picture).save(out / ("%04d.png" % index))
     return 0
 

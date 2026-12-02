@@ -271,7 +271,7 @@ def flight_poses(scene, size, every_ms):
     camera = flight_camera(scene)
     if camera is None:
         raise SettingsError(f"{scene.path}: no camera on a path for the doc stage to fly")
-    return path_poses(camera, size, every_ms)
+    return path_poses(scene, camera, size, every_ms)
 
 
 def capture_viewport(path, expected):

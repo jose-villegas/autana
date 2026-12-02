@@ -31,7 +31,7 @@ typedef enum {
 typedef struct {
     scene_status_t status;
     asset_status_t asset;
-    char what[2 * ASSET_NAME_MAX];
+    char what[ASSET_NAME_MAX];
 } scene_failure_t;
 
 /* Loads the scene `id` from the asset pack it names, or for scene_load_from()

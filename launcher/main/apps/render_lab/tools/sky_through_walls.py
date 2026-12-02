@@ -13,7 +13,7 @@ sys.path.insert(0, str(LAUNCHER / "tools"))
 import numpy as np
 from scipy import ndimage
 
-from r3d.poses import flight_camera, sample_camera_rows
+from r3d.poses import flight_camera, flight_clip, sample_camera_rows
 from render.pinhole_rays import VIDEO_SCALE, enclosed_sky, flythrough_poses, grid_rays
 from check_avi import read_video
 from render_compare import expand_565
@@ -34,7 +34,7 @@ MOST_HOLED_FRAMES = {"sponza": 1}
 
 def clear_colour(scene):
     """The scene's camera background as the 16-bit framebuffer shows it."""
-    rgb = scene.camera.component.background
+    rgb = scene.camera.components["camera"].background
     return expand_565((rgb >> 16, (rgb >> 8) & 0xFF, rgb & 0xFF))
 
 
@@ -74,7 +74,7 @@ class SourceSky:
     def __init__(self, scene, frames, size, sources=None):
         sources = SceneSources(scene) if sources is None else sources
         self.query = sources.source_query(drop_alpha=True)
-        self.width, self.height, self.lens, self.near, self.poses = flythrough_poses(flight_camera(scene), DT_MS,
+        self.width, self.height, self.lens, self.near, self.poses = flythrough_poses(scene, flight_camera(scene), DT_MS,
                                                                                      size, frames)
 
     def of_frame(self, frame):
@@ -94,8 +94,9 @@ def measure_sky(scene, key, out, binary=None, sources=None, assets=None):
     if not scene.renderers:
         raise SkyUnavailable(f"{key}: the scene draws no source meshes")
     camera = flight_camera(scene)
-    frames = len(sample_camera_rows(camera.path.animation, camera.path.node, DT_MS, *FRAME_COUNT_SIZE,
-                                    camera.half_fov_short_tan, camera.near_z)[4])
+    lens = camera.components["camera"]
+    frames = len(sample_camera_rows(*flight_clip(scene, camera), DT_MS, *FRAME_COUNT_SIZE,
+                                    lens.half_fov_short_tan, lens.near_z)[4])
     if binary is None:
         binary = build_render_lab_host(out)
     video = out / f"{key}.avi"

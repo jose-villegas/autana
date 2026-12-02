@@ -7,6 +7,7 @@ import pathlib
 import sys
 import tempfile
 import tomlkit
+import tomllib
 import unittest
 from unittest import mock
 
@@ -82,6 +83,11 @@ class SceneEditTests(unittest.TestCase):
         self.assertEqual(run("remove-component", self.scene, "box", "camera")[0], 0)
         self.assertEqual(run("read", self.scene)[0], 0)
 
+    def test_add_camera_writes_only_an_empty_table(self):
+        self.assertEqual(run("add-component", self.scene, "box", "camera")[0], 0)
+        objects = tomllib.loads(self.scene.read_text())["objects"]
+        self.assertEqual(next(obj["camera"] for obj in objects if obj["name"] == "box"), {})
+
     def test_add_component_reports_all_required_fields_before_writing(self):
         code, _, error = run("add-component", self.scene, "box", "director")
         self.assertEqual(code, 1)
@@ -120,7 +126,7 @@ class SceneEditTests(unittest.TestCase):
     def test_read_says_why_set_would_refuse_a_baked_transform(self):
         _, out, _ = run("read", self.scene)
         locked = {item["name"]: item["locked"] for item in json.loads(out)["objects"]}
-        self.assertEqual([name for name, why in locked.items() if why], ["ground"])
+        self.assertEqual([name for name, why in locked.items() if why], ["ground", "sun", "camera"])
         self.assert_refused("ground.transform.position=1,2,3", why=locked["ground"]["transform"])
 
     def test_read_writes_its_json_to_a_file_when_asked(self):
@@ -192,9 +198,9 @@ class SceneEditTests(unittest.TestCase):
     def test_a_baked_renderer_is_refused(self):
         self.assert_refused("ground.transform.position=1,0,0", why="baked renderer")
 
-    def test_a_light_and_a_camera_have_editable_transforms(self):
-        self.assertEqual(run("set", self.scene, "--set", "sun.transform.rotation=10,30,0",
-                             "--set", "camera.transform.position=0,1,0")[0], 0)
+    def test_a_light_and_a_camera_have_locked_transforms(self):
+        self.assert_refused("sun.transform.rotation=10,30,0", why="every bake traces")
+        self.assert_refused("camera.transform.position=0,1,0", why="every bake traces")
 
     def test_one_refusal_writes_none_of_the_call(self):
         self.assert_refused("box.transform.position=9,9,9", "ground.transform.scale=2,2,2", why="baked renderer")

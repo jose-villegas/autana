@@ -28,13 +28,12 @@ def poses_text(width, height, lens, near, poses):
     return "\n".join(lines) + "\n"
 
 
-def held_out_rows(camera, score):
+def held_out_rows(clip, lens, score):
     """Sample the path for scoring, excluding its time-zero pose."""
     from r3d.poses import sample_camera_rows
 
-    path = camera.path
     width, height, lens, near, rows = sample_camera_rows(
-        path.animation, path.node, score.every_ms, *score.size, camera.half_fov_short_tan, camera.near_z)
+        *clip, score.every_ms, *score.size, lens.half_fov_short_tan, lens.near_z)
     return width, height, lens, near, rows[1:]
 
 
@@ -63,7 +62,7 @@ class ReferenceInputs:
     lights: list
     indirect: SimpleNamespace
     tonemap_white: float
-    camera: SimpleNamespace       # the scene camera: lens, background and path
+    camera: SimpleNamespace       # the scene camera lens and background
     samples: int                  # the fit recipe's rays per pixel side of a reference render
     denoise: bool                 # the fit recipe's: denoise each reference render
     probes: SimpleNamespace       # the import's geometry.probes
@@ -76,14 +75,14 @@ class ReferenceInputs:
 
     def scene(self):
         return SimpleNamespace(lights=self.lights, indirect=self.indirect, tonemap_white=self.tonemap_white,
-                               camera=SimpleNamespace(component=self.camera))
+                               camera=SimpleNamespace(components={"camera": self.camera}))
 
 
 def reference_inputs(job, scene):
     """The reference inputs of a fitted renderer, with its recipe's samples and denoise."""
     renderer = job.renderer
     return ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=scene.indirect,
-                           tonemap_white=scene.tonemap_white, camera=scene.camera.component,
+                           tonemap_white=scene.tonemap_white, camera=scene.camera.components["camera"],
                            samples=renderer.fit.samples, denoise=renderer.fit.denoise,
                            probes=job.settings.fit.probes)
 
@@ -130,7 +129,7 @@ def probe_poses(inputs, work):
     faces."""
     import json
 
-    settings, camera = inputs.job().settings, inputs.scene().camera.component
+    settings, camera = inputs.job().settings, inputs.scene().camera.components["camera"]
     face = probe_face(settings)
     views = probe_views(settings, camera)
     for (poses, _), faces in ((PROBE_TRAINING, views.training), (PROBE_HELD_OUT, views.held_out)):

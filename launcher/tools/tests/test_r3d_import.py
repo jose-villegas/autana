@@ -599,7 +599,7 @@ class SceneTests(unittest.TestCase):
 
     def test_the_first_camera_carries_the_bake_lens_and_region(self):
         scene = load_scene(self.lit(REGION, objects=camera()))
-        self.assertEqual(scene.camera.component.near_z, 1.0)
+        self.assertEqual(scene.camera.components["camera"].near_z, 1.0)
         self.assertEqual(scene.region[1], [1.0, 1.0, 1.0])
         self.rejects("first camera", self.two_imports, renderer("a.import.toml") + camera(region=False)
                      + camera().replace('"camera"', '"other"'))
@@ -789,7 +789,8 @@ class SceneTests(unittest.TestCase):
                 directory, renderer(extra="bake = true\n") + sun_object("[90.0, 90.0, 0.0]")
                 + camera(path=True, region=False), TONEMAP + AMBIENT + BAKE))
         self.assertTrue(all(abs(a - b) < 1e-12 for a, b in zip(scene.lights[0]["direction"], [1.0, 0.0, 0.0])))
-        self.assertEqual((scene.camera.component.path.clip, scene.camera.component.path.node), ("fly", "camera"))
+        director = scene.camera.components["director"]
+        self.assertEqual((director.clip, director.bind), ("fly", {"camera": "camera"}))
 
     def test_variants_with_the_same_triangle_budget_are_rejected(self):
         copy = VARIANT.replace('name = "mesh"', 'name = "copy"')

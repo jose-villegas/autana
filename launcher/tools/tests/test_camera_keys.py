@@ -11,6 +11,7 @@ sys.path.insert(0, str(TOOLS / "tests"))
 
 from anim import keys_file, track_host, tracks_asset
 from anim_probe import has_compiler
+from asset.asset_pack import NAME_BYTES
 
 
 def keys_toml(keys):
@@ -28,6 +29,12 @@ def clip_of(root, keys_text):
 
 
 class CameraKeysSourceTests(unittest.TestCase):
+    def test_role_at_pack_byte_limit_is_refused(self):
+        track = dict(track="a" * NAME_BYTES, field="position", interp="linear",
+                     keys=[dict(t=0, v=[0, 0, 0]), dict(t=1, v=[1, 0, 0])])
+        with self.assertRaisesRegex(ValueError, "track must be an identifier"):
+            keys_file.build(dict(animation="path", tracks=[track]))
+
     def test_role_path_bakes_as_one_binding(self):
         track = dict(track="lead", path="body/head", field="position", interp="linear",
                      keys=[dict(t=0, v=[0, 0, 0]), dict(t=1, v=[1, 0, 0])])

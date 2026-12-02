@@ -200,13 +200,14 @@ def fidelity_poses(scene, object_name, frames, dt):
     of `object_name`'s fitted renderer."""
     from anim import track_host
     from r3d.import_settings import SettingsError
-    from r3d.poses import flight_camera
+    from r3d.poses import flight_camera, flight_clip
     job = next((item for item in scene.renderers if item.object.name == object_name), None)
     if job is None or not job.renderer.fit:
         raise SettingsError(f"{scene.path}: {object_name} is not a fitted renderer")
     camera = flight_camera(scene)
-    return track_host.poses(camera.path.animation, camera.path.node, dt, *job.renderer.fit.score.size,
-                            camera.half_fov_short_tan, camera.near_z, until_ms=(frames + 1) * dt,
+    lens = camera.components["camera"]
+    return track_host.poses(*flight_clip(scene, camera), dt, *job.renderer.fit.score.size,
+                            lens.half_fov_short_tan, lens.near_z, until_ms=(frames + 1) * dt,
                             number_format=".9g")
 
 

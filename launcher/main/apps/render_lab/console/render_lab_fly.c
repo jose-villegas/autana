@@ -37,16 +37,15 @@ take_off(void) {
         .camera = camera,
         .director = director,
         .home = transform_local(camera),
-        .was_paused =
-            handle_is_none(director) ? animator_paused(camera, ANIMATOR_CURRENT) : !director_playing(director),
         /* In the world's terms, as fly_motion turns about the world's up, whatever the camera's parents. */
         .fly = fly_motion_start(transform_world(camera), render_lab_fly_start_speed(scene_bounds(camera)),
                                 FLY_MOTION_TUNING_DEFAULT),
     };
-    /* A camera with no clip has nothing to pause. */
     if (handle_is_none(director)) {
+        flight.was_paused = animator_paused(camera, ANIMATOR_CURRENT);
         (void)animator_set_paused(camera, ANIMATOR_CURRENT, true);
     } else {
+        flight.was_paused = !director_playing(director);
         director_pause(director);
     }
     return true;
