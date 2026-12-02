@@ -216,6 +216,8 @@ After optimisation, a free point returns to its start if its motion sweeps
 a border edge through the source. Held points then follow the restored
 target triangles at their fixed barycentrics.
 
+![Sky at a border crossing and the same view with the border restored](../../images/render/appearance-border-sweep.crops.png)
+
 A hold ties points, not edges. A border edge between two held points stays
 straight while the triangles under it bend, so sky can open along it. A held
 point can also land on a triangle edge without sharing it: a T-junction, which
