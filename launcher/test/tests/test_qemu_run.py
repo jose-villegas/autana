@@ -358,16 +358,18 @@ class ShardTest(unittest.TestCase):
 
     def test_parts_that_ran_every_request_once_have_no_problem(self):
         planned = ["run_a share=1/2", "run_a share=2/2", "run_b"]
-        records = [{"part": 2, "parts": 2, "plan": planned, "ran": [["run_a share=2/2", 4.0]]},
-                   {"part": 1, "parts": 2, "plan": planned, "ran": [["run_a share=1/2", 3.0], ["run_b", 1.0]]}]
+        records = [{"part": 2, "parts": 2, "plan": planned, "ran": [["run_a share=2/2", 4.0, ""]]},
+                   {"part": 1, "parts": 2, "plan": planned,
+                    "ran": [["run_a share=1/2", 3.0, ""], ["run_b", 1.0, ""]]}]
         self.assertEqual([], qemu_run.shard_problems(records))
         self.assertEqual({"run_a": 7.0, "run_b": 1.0, "run_old": 2.0},
                          qemu_run.merged_times({"run_a": 9.0, "run_old": 2.0}, records))
 
     def test_a_request_run_twice_or_never_or_another_plan_is_named(self):
-        records = [{"part": 1, "parts": 2, "plan": ["run_a", "run_b"], "ran": [["run_a", 1.0]]},
-                   {"part": 2, "parts": 2, "plan": ["run_a"], "ran": [["run_a", 1.0]]}]
-        self.assertEqual(["part 2 planned another run than part 1", "run_a ran 2 times", "run_b never ran"],
+        records = [{"part": 1, "parts": 2, "plan": ["run_a", "run_b"], "ran": [["run_a", 1.0, ""]]},
+                   {"part": 2, "parts": 2, "plan": ["run_a"], "ran": [["run_a", None, "never completed"]]}]
+        self.assertEqual(["part 2 planned another run than part 1", "run_a ran 2 times", "run_b never ran",
+                          "run_a: never completed"],
                          qemu_run.shard_problems(records))
 
     def test_a_part_missing_or_there_twice_is_named(self):
@@ -377,8 +379,8 @@ class ShardTest(unittest.TestCase):
 
     def test_a_suite_with_a_share_cut_short_or_never_run_keeps_last_seconds(self):
         planned = ["run_a share=1/2", "run_a share=2/2", "run_b share=1/2", "run_b share=2/2"]
-        records = [{"plan": planned, "ran": [["run_a share=1/2", 3.0], ["run_a share=2/2", None],
-                                             ["run_b share=1/2", 2.0]]}]
+        records = [{"plan": planned, "ran": [["run_a share=1/2", 3.0, ""], ["run_a share=2/2", None, "hung"],
+                                             ["run_b share=1/2", 2.0, ""]]}]
         self.assertEqual({"run_a": 9.0, "run_b": 8.0}, qemu_run.merged_times({"run_a": 9.0, "run_b": 8.0}, records))
 
 

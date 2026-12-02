@@ -320,24 +320,30 @@ def take_screenshot(console, out_path):
 TOUCH_SETTLE_S = 0.6
 
 
-def run_suite(console, name, tests=None):
+def suite_failure(console, name, tests=None):
+    """Sends RUNSUITE and waits out its completion: None when it never came,
+    else why the request fails, or "" when it does not. `tests` is the
+    request's patterns or share."""
     console.send("RUNSUITE %s %s" % (name, tests) if tests else "RUNSUITE %s" % name)
     for line in console.lines():
         complete = SUITE_COMPLETE_RE.search(line)
         if complete is None or complete.group("name") != name:
             continue
         if complete.group("found") != "1":
-            print("suite %s: not registered in this image" % name)
-            return False
+            return "not registered in this image"
         if suite_was_skipped(complete):
-            print("suite %s: skipped on this platform" % name)
-            return False
+            return "skipped on this platform"
         if int(complete.group("unmatched") or 0):
-            print("suite %s: selected no test" % name)
-            return False
-        return True
-    print("suite %s: never completed" % name)
-    return False
+            return "selected no test"
+        return ""
+    return None
+
+
+def run_suite(console, name, tests=None):
+    failure = suite_failure(console, name, tests)
+    if failure != "":
+        print("suite %s: %s" % (name, failure or "never completed"))
+    return failure == ""
 
 
 # A swipe is this many samples, each left in place long enough to be polled.
@@ -569,9 +575,9 @@ TIMES_FILE = "qemu_suites.times"
 # Each instance's flash, eFuse and logs, numbered in the order they boot.
 INSTANCE_FOLDER = "qemu-%d"
 INSTANCE_FOLDERS = "qemu-*"
-# RUNSUITE <suite> share=K/N, at most SUITE_SHARE_MAX shares (launcher/test/suites.h).
-SHARE_PREFIX = "share="
-SUITE_SHARE_MAX = 64
+# RUNSUITE <suite> share=K/N, as launcher/test/suites.h names it.
+SHARE_PREFIX = re.search(r'#define SUITE_SHARE_PREFIX\s+"([^"]+)"',
+                         (Path(__file__).resolve().parent / "suites.h").read_text(encoding="utf-8")).group(1)
 # A suite past this part of one instance's seconds is split into shares, so
 # no suite is left running alone at the end.
 LONG_SUITE_PART = 0.5
@@ -612,7 +618,7 @@ def merged_times(times, records):
     replaced by the seconds those shares took together."""
     measured, cut_short, ran = collections.Counter(), set(), set()
     for record in records:
-        for request, seconds in record["ran"]:
+        for request, seconds, _ in record["ran"]:
             suite = request.split(" ")[0]
             ran.add(request)
             if seconds is None:
@@ -625,8 +631,9 @@ def merged_times(times, records):
 
 
 def shard_problems(records):
-    """What keeps `records` from being one full run: a part missing or there
-    twice, one that planned another run, or a request run twice or never."""
+    """What keeps `records` from being one passing full run: a part missing
+    or there twice, one that planned another run, a request run twice or never,
+    or one that failed."""
     records = sorted(records, key=lambda record: record["part"])
     parts = records[0]["parts"]
     if [record["part"] for record in records] != list(range(1, parts + 1)) or \
@@ -638,9 +645,11 @@ def shard_problems(records):
     for record in records[1:]:
         if record["plan"] != planned:
             problems.append("part %d planned another run than part 1" % record["part"])
-    ran = collections.Counter(request for record in records for request, _ in record["ran"])
+    ran = collections.Counter(request for record in records for request, _, _ in record["ran"])
     problems += ["%s ran %d times" % (request, n) for request, n in sorted(ran.items()) if n > 1]
     problems += ["%s never ran" % request for request in planned if request not in ran]
+    problems += ["%s: %s" % (request, failure) for record in records for request, _, failure in record["ran"]
+                 if failure]
     return problems
 
 
@@ -673,7 +682,7 @@ def plan(suites, times, jobs):
         seconds = times.get(suite)
         count = 1
         if seconds is not None and part > 0 and seconds > part:
-            count = min(jobs, SUITE_SHARE_MAX, math.ceil(seconds / part))
+            count = min(jobs, math.ceil(seconds / part))
         for k in range(1, count + 1):
             share = "%s%d/%d" % (SHARE_PREFIX, k, count) if count > 1 else None
             shares.append(Share(suite, share, None if seconds is None else seconds / count))
@@ -723,22 +732,6 @@ def list_suites(console):
     return parse_suite_list(replies)
 
 
-def run_share(console, share):
-    """Sends one request and waits out its completion: None when it never
-    came, else why the run fails, or "" when it does not."""
-    console.send("RUNSUITE " + (share.suite + " " + share.share if share.share else share.suite))
-    for line in console.lines():
-        complete = SUITE_COMPLETE_RE.search(line)
-        if complete is None or complete.group("name") != share.suite:
-            continue
-        if complete.group("found") != "1":
-            return "not registered in this image"
-        if suite_was_skipped(complete):
-            return "skipped on this platform"
-        return ""
-    return None
-
-
 def run_shares(shares, jobs, first, boot, deadline):
     """Runs `shares` over `jobs` instances, `first` and others `boot(n)`
     starts, each taking the next share as it finishes the last. Returns each
@@ -768,7 +761,7 @@ def run_shares(shares, jobs, first, boot, deadline):
                 with lock:
                     logs.append(instance.log)
             started = time.monotonic()
-            failure = run_share(instance.console, share) if instance.ready else "the instance never booted"
+            failure = suite_failure(instance.console, share.suite, share.share) if instance.ready else "the instance never booted"
             completed = instance.ready and failure is not None
             seconds = time.monotonic() - started if completed else None
             if failure is None:
@@ -797,6 +790,8 @@ def run_every_suite(args, cmd_for, flash, efuse, workdir):
     deadline = time.monotonic() + args.timeout
     for old in glob.glob(os.path.join(workdir, INSTANCE_FOLDERS)):
         shutil.rmtree(old)
+    for old in glob.glob(os.path.join(workdir, SHARD_RECORDS)):
+        os.remove(old)
 
     def boot(number):
         return Instance(cmd_for, flash, efuse, os.path.join(workdir, INSTANCE_FOLDER % number), deadline)
@@ -829,7 +824,7 @@ def run_every_suite(args, cmd_for, flash, efuse, workdir):
     if never:
         print("  %d of %d requests never ran" % (never, len(mine)))
     record = {"part": part, "parts": parts, "plan": [request_text(s) for s in shares],
-              "ran": [[request_text(s), seconds] for s, _, seconds in finished]}
+              "ran": [[request_text(s), seconds, failure] for s, failure, seconds in finished]}
     with open(os.path.join(workdir, SHARD_RECORD % part), "w", encoding="utf-8") as fh:
         json.dump(record, fh, indent=1)
     # A suite's seconds are kept when every share of it completed, whatever its

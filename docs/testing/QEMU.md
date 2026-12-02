@@ -150,12 +150,24 @@ flowchart LR
 Each instance has its own `qemu-<n>/` folder for its flash, eFuse and console
 log, numbered in boot order.
 
+```mermaid
+flowchart LR
+    Times[("qemu_suites.times<br/>(cache)")] --> Image["QEMU image job:<br/>shell build"]
+    Image -- "image + times" --> P1["part 1/4"]
+    Image -- "image + times" --> P2["part 2/4"]
+    Image -- "image + times" --> PN["part 4/4"]
+    P1 -- "qemu_shard.1.json + logs" --> Merge["Every suite under QEMU:<br/>--merge-shards"]
+    P2 -- "qemu_shard.2.json + logs" --> Merge
+    PN -- "qemu_shard.4.json + logs" --> Merge
+    Merge -- "seconds kept" --> Times
+```
+
 `--shard K/N` runs the Kth of N parts of that run, for N machines. Each part
 plans the whole run for N times `--jobs` instances from the same times file and
 takes its requests: each goes to the part with the fewest seconds so far. It
 writes what it planned and ran to `qemu_shard.K.json`; `--merge-shards` reads
-the parts' records and logs under `--workdir`, fails a part missing or a request
-run twice or never, gives the one verdict and keeps the seconds. CI runs four
+the parts' records and logs under `--workdir`, fails a part missing, a request
+run twice, never or failing, gives the one verdict and keeps the seconds. CI runs four
 parts, one instance per runner (`.github/workflows/qemu-tests.yml`).
 
 ## Parallel runs

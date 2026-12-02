@@ -35,13 +35,15 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      qemu-tests: ${{ steps.affected.outputs.qemu-image == 'true' || steps.affected.outputs.qemu-shard == 'true' }}
+      qemu-tests: >-
+        ${{ steps.affected.outputs.qemu-image == 'true' || steps.affected.outputs.qemu-shard == 'true'
+        || steps.affected.outputs.qemu-tests == 'true' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: affected
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/job_inputs.py affected --job qemu-image --job qemu-shard
+        run: python3 scripts/ci/job_inputs.py affected --job qemu-image --job qemu-shard --job qemu-tests
 
   # The image every part runs, and the seconds every part plans from: each restoring the latest itself could get
   # a different run's when one is saved in between, and then a suite runs in two parts or in none.
@@ -151,9 +153,10 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 1 }}
         with: {step: record}
 
-  # The required check: green when every part is, and the parts together ran each suite's tests once with one
-  # verdict over every console log (qemu_run.py --merge-shards). It keeps the seconds of each suite that ran to the
-  # end, saved from every run, and the parts' logs as one artifact.
+  # The required check: green when the parts together ran every request once, none failed, and one verdict over
+  # every console log passes (qemu_run.py --merge-shards); a part that left no record fails it. It keeps the
+  # seconds of each suite that ran to the end, saved from every run. Each part's logs stay its own artifact, so
+  # this job alone can be re-run.
   qemu-tests:
     needs: [inputs, qemu-image, qemu-shard]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.inputs.result != 'success' || needs.inputs.outputs.qemu-tests == 'true') }}
@@ -162,6 +165,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/job-inputs
+        with: {step: arm}
       # The pinned Python: the runner's own finds Ubuntu's perf module before scripts/device/perf.
       - uses: ./.github/actions/host-tools
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -180,14 +185,6 @@ jobs:
         with:
           path: launcher/build.qemu.run/qemu_suites.times
           key: qemu-suite-times-${{ github.run_id }}
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact/merge@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: qemu-serial-log
-          pattern: qemu-serial-log-*
-          separate-directories: true
-          delete-merged: true
-          retention-days: 14
-      - name: Every part passed
-        if: ${{ !cancelled() && needs.qemu-shard.result != 'success' }}
-        run: exit 1
+      - uses: ./.github/actions/job-inputs
+        if: ${{ !cancelled() }}
+        with: {step: record}
