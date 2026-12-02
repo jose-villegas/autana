@@ -59,9 +59,6 @@ flowchart LR
 Training probe views count the pixels each fitted triangle shows. The fit
 keeps the start's triangle count, including triangles the probes miss.
 
-The fit caps each vertex's displacement at one eighth of its mean start edge
-length, with the local mean capped at the mesh-wide mean.
-
 ## Alpha and cards
 
 References use [per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
@@ -175,9 +172,12 @@ cost weight, set by `fitted_variant.py sweep --cost-weights`.
 
 Adam<sup>[[3]](../../Citations.md#kingma-2015)</sup> takes the steps, both learning rates decay as
 $`\eta_k = \eta_0 \cdot 0.1^{k/K}`$ over $K$ steps. After each, colours are
-clamped to $[0, 1]$ and every free point is held within `MOVE_REACH` of its
-shortest start edge from its start (a seam-held point follows its target): the
-fit refines the start in place, and a corner cannot slide across its own face.
+clamped to $[0, 1]$.
+
+Each point's reach from its start is the smaller of its shortest start edge
+times `SHORTEST_EDGE_REACH` and its capped mean start edge times
+`MEAN_EDGE_REACH`. The mesh-wide mean caps the local mean.
+
 Where nothing is drawn the renderer shows the scene's clear colour, as the
 device and reference do.
 
@@ -203,10 +203,13 @@ The plane envelope is zero inside the margin; the small pull remains active ther
 
 ### Seams
 
-A start border point within `SEAM_MARGIN` × its capped local start edge scale
-of another part's triangle is moved onto that triangle. It then follows the
-triangle at fixed start barycentrics. Nearest contacts win, and a held point
-never anchors another hold.
+`SEAM_MARGIN` × the capped mean start edge marks border points near another
+part's triangle. Nearest contacts win. A point held to a triangle follows it
+at fixed start barycentrics, and holds never depend on other holds.
+
+A point stays pinned at its start if its start target lies beyond its reach
+or if following the triangle would leave any contributing corner with less
+than half that corner's reach.
 
 A hold ties points, not edges. A border edge between two held points stays
 straight while the triangles under it bend, so sky can open along it. A held
@@ -306,7 +309,7 @@ and a learning rate decaying geometrically. It changes the rest:
 | Fitted | positions, textures, normal maps, material parameters | welded positions and vertex or face colours, which are the lighting bake |
 | Forward model | deferred physically based shading | the device's Gouraud or flat colours, no shading |
 | Image term | L1 on log-tonemapped sRGB | mean CIE 1976 $`\Delta E^*_{ab}`$<sup>[[4]](../../Citations.md#iso-11664-4)</sup> |
-| Position step | plain Adam on positions<sup>[[3]](../../Citations.md#kingma-2015)</sup> | Adam on an offset scaled per vertex by its capped local start scale, so small parts step in proportion to their size, within `MOVE_REACH` of its shortest start edge from the start |
+| Position step | plain Adam on positions<sup>[[3]](../../Citations.md#kingma-2015)</sup> | Adam on an offset scaled per vertex by its capped local start scale, so small parts step in proportion to their size, within the smaller of the `SHORTEST_EDGE_REACH` and `MEAN_EDGE_REACH` caps |
 | Laplacian weight | decays during the fit | constant $`\lambda`$; each vertex's drift uses its own mean start edge length, capped at the start's mean edge length |
 | Further terms | none | a point-to-plane band, of half-width `surface_margin`, from the fit to the source surface and a small tangential pull, both in the mean of that capped scale over each sample's triangle; $`\mathcal{E}_n`$ against reference normals; $`\mathcal{E}_c`$, predicted frame time<sup>[[6]](../../Citations.md#lawson-1974)</sup> |
 | Triangle budget | set by the start | set by the variant's `triangles`; seam splits stay within it |
