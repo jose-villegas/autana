@@ -205,13 +205,53 @@ test_curve_near_crossing(void) {
     }
 }
 
+/* A copy of the fixture's colour and depth, to draw again and compare. */
+typedef struct {
+    gfx_color_t* color;
+    uint16_t* depth;
+} picture_t;
+
+static picture_t
+picture_new(void) {
+    const picture_t picture = {malloc(PIXELS * sizeof(*color)), malloc(PIXELS * sizeof(*depth))};
+    TEST_ASSERT_NOT_NULL(picture.color);
+    TEST_ASSERT_NOT_NULL(picture.depth);
+    return picture;
+}
+
+static void
+picture_keep(const picture_t* picture) {
+    memcpy(picture->color, color, PIXELS * sizeof(*color));
+    memcpy(picture->depth, depth, PIXELS * sizeof(*depth));
+}
+
+static void
+picture_expect(const picture_t* picture) {
+    TEST_ASSERT_EQUAL_MEMORY(picture->color, color, PIXELS * sizeof(*color));
+    TEST_ASSERT_EQUAL_MEMORY(picture->depth, depth, PIXELS * sizeof(*depth));
+}
+
+static void
+picture_free(picture_t picture) {
+    free(picture.color);
+    free(picture.depth);
+}
+
+/* Draws `segment` into the fixture as two bands of rows, each its own target. */
+static __attribute__((noinline)) void
+draw_segment_halves(const r3d_curve_segment_t* segment) {
+    for (int first = 0; first < SIZE; first += MID) {
+        r3d_span_target_t target =
+            r3d_span_target(color + first * SIZE, depth + first * SIZE, SIZE, first, first + MID);
+        target.clear = BACKGROUND;
+        r3d_curve_draw_segment(segment, &target);
+    }
+}
+
 static void
 test_curve_cover_solid_parity(void) {
     const r3d_span_target_t target = fixture();
-    gfx_color_t* expected = malloc(PIXELS * sizeof(*expected));
-    uint16_t* expected_depth = malloc(PIXELS * sizeof(*expected_depth));
-    TEST_ASSERT_NOT_NULL(expected);
-    TEST_ASSERT_NOT_NULL(expected_depth);
+    const picture_t expected = picture_new();
     for (int size = 1; size < MID; size++) {
         const r3d_span_vertex_t a = {MID * R3D_SUBPIXEL, MID * R3D_SUBPIXEL, 0.5F, UINT8_MAX, 0, 0};
         r3d_span_vertex_t b = a, c = a;
@@ -219,15 +259,12 @@ test_curve_cover_solid_parity(void) {
         c.y += size * R3D_SUBPIXEL;
         (void)fixture();
         r3d_span_triangle_solid(&target, &a, &b, &c, RED);
-        memcpy(expected, color, PIXELS * sizeof(*color));
-        memcpy(expected_depth, depth, PIXELS * sizeof(*depth));
+        picture_keep(&expected);
         (void)fixture();
         r3d_span_triangle_cover(&target, &a, &b, &c, RED, R3D_SPAN_COVERAGE_FULL);
-        TEST_ASSERT_EQUAL_MEMORY(expected, color, PIXELS * sizeof(*color));
-        TEST_ASSERT_EQUAL_MEMORY(expected_depth, depth, PIXELS * sizeof(*depth));
+        picture_expect(&expected);
     }
-    free(expected);
-    free(expected_depth);
+    picture_free(expected);
 }
 
 enum { LINE_CASES = 5 };
@@ -237,11 +274,25 @@ static const int line_cases[LINE_CASES][4] = {
     {4, 10, 24, 10}, {10, 4, 10, 24}, {4, 4, 20, 20}, {8, 26, 12, 6}, {26, 8, 6, 14}};
 
 static void
-line_ends(const int example[4], r3d_span_ribbon_vertex_t ends[2]) {
-    for (int i = 0; i < 2; i++) {
+line_ends(const int example[4], r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS]) {
+    for (int i = 0; i < R3D_SPAN_LINE_ENDS; i++) {
         ends[i] =
             (r3d_span_ribbon_vertex_t){(int16_t)((example[2 * i] * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2)),
                                        (int16_t)((example[(2 * i) + 1] * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2)), 0.5F};
+    }
+}
+
+/* The fixture holds one `paint` pixel in each major column or row from `lo` to `hi` and none elsewhere. */
+static void
+expect_one_pixel_per_major(bool steep, int lo, int hi, gfx_color_t paint) {
+    for (int major = 0; major < SIZE; major++) {
+        int drawn = 0;
+        for (int minor = 0; minor < SIZE; minor++) {
+            const gfx_color_t c = steep ? color[(major * SIZE) + minor] : color[(minor * SIZE) + major];
+            TEST_ASSERT_TRUE(c == BACKGROUND || c == paint);
+            drawn += c == paint;
+        }
+        TEST_ASSERT_EQUAL_INT(major >= lo && major <= hi, drawn);
     }
 }
 
@@ -251,24 +302,16 @@ test_a_line_draws_one_pixel_per_step_of_its_major_axis(void) {
     for (int i = 0; i < LINE_CASES; i++) {
         const int* example = line_cases[i];
         const r3d_span_target_t target = fixture();
-        r3d_span_ribbon_vertex_t ends[2];
+        r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
         line_ends(example, ends);
         r3d_span_line(&target, ends, RED, FADE_SHARE);
         const int dx = abs(example[2] - example[0]);
         const int dy = abs(example[3] - example[1]);
         const bool steep = dy > dx;
+        const int axis = steep ? 1 : 0;
         TEST_ASSERT_EQUAL_INT((steep ? dy : dx) + 1, changed());
-        for (int major = 0; major < SIZE; major++) {
-            int drawn = 0;
-            for (int minor = 0; minor < SIZE; minor++) {
-                const gfx_color_t c = steep ? color[(major * SIZE) + minor] : color[(minor * SIZE) + major];
-                TEST_ASSERT_TRUE(c == BACKGROUND || c == paint);
-                drawn += c == paint;
-            }
-            const int lo = steep ? mathi_min(example[1], example[3]) : mathi_min(example[0], example[2]);
-            const int hi = steep ? mathi_max(example[1], example[3]) : mathi_max(example[0], example[2]);
-            TEST_ASSERT_EQUAL_INT(major >= lo && major <= hi, drawn);
-        }
+        expect_one_pixel_per_major(steep, mathi_min(example[axis], example[axis + 2]),
+                                   mathi_max(example[axis], example[axis + 2]), paint);
         TEST_ASSERT_EQUAL_UINT16(paint, color[(example[1] * SIZE) + example[0]]);
         TEST_ASSERT_EQUAL_UINT16(paint, color[(example[3] * SIZE) + example[2]]);
     }
@@ -276,29 +319,19 @@ test_a_line_draws_one_pixel_per_step_of_its_major_axis(void) {
 
 static void
 test_a_line_drawn_in_two_bands_equals_the_whole_line(void) {
-    gfx_color_t* whole = malloc(PIXELS * sizeof(*whole));
-    uint16_t* whole_depth = malloc(PIXELS * sizeof(*whole_depth));
-    TEST_ASSERT_NOT_NULL(whole);
-    TEST_ASSERT_NOT_NULL(whole_depth);
+    const picture_t whole = picture_new();
     for (int i = 0; i < LINE_CASES; i++) {
-        r3d_span_ribbon_vertex_t ends[2];
-        line_ends(line_cases[i], ends);
+        r3d_curve_segment_t line = {
+            .first_row = 0, .end_row = SIZE, .count = R3D_SPAN_LINE_ENDS, .color = RED, .coverage = FADE_SHARE};
+        line_ends(line_cases[i], line.corners);
         const r3d_span_target_t target = fixture();
-        r3d_span_line(&target, ends, RED, FADE_SHARE);
-        memcpy(whole, color, PIXELS * sizeof(*color));
-        memcpy(whole_depth, depth, PIXELS * sizeof(*depth));
+        r3d_span_line(&target, line.corners, RED, FADE_SHARE);
+        picture_keep(&whole);
         (void)fixture();
-        for (int first = 0; first < SIZE; first += MID) {
-            r3d_span_target_t band =
-                r3d_span_target(color + (first * SIZE), depth + (first * SIZE), SIZE, first, first + MID);
-            band.clear = BACKGROUND;
-            r3d_span_line(&band, ends, RED, FADE_SHARE);
-        }
-        TEST_ASSERT_EQUAL_MEMORY(whole, color, PIXELS * sizeof(*color));
-        TEST_ASSERT_EQUAL_MEMORY(whole_depth, depth, PIXELS * sizeof(*depth));
+        draw_segment_halves(&line);
+        picture_expect(&whole);
     }
-    free(whole);
-    free(whole_depth);
+    picture_free(whole);
 }
 
 static void
@@ -307,7 +340,7 @@ test_a_line_behind_nearer_depth_leaves_those_pixels(void) {
     for (int i = 0; i < MID * SIZE; i++) {
         depth[i] = UINT16_MAX;
     }
-    r3d_span_ribbon_vertex_t ends[2];
+    r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
     line_ends(line_cases[1], ends);
     r3d_span_line(&target, ends, RED, R3D_SPAN_COVERAGE_OPAQUE);
     TEST_ASSERT_EQUAL_INT(line_cases[1][3] - MID + 1, changed());
@@ -324,16 +357,6 @@ typedef struct {
     float x[RIBBON_CORNERS], y[RIBBON_CORNERS];
     unsigned share;
 } ribbon_case_t;
-
-static __attribute__((noinline)) void
-draw_ribbon_halves(const r3d_curve_segment_t* segment) {
-    for (int first = 0; first < SIZE; first += MID) {
-        r3d_span_target_t target =
-            r3d_span_target(color + first * SIZE, depth + first * SIZE, SIZE, first, first + MID);
-        target.clear = BACKGROUND;
-        r3d_curve_draw_segment(segment, &target);
-    }
-}
 
 static __attribute__((noinline)) void
 expect_ribbon_quad(const ribbon_case_t* example) {
@@ -380,7 +403,7 @@ expect_ribbon_quad(const ribbon_case_t* example) {
     (void)fixture();
     const uint64_t slice_rows_before = r3d_path_hits("curve.rows");
     R3D_PATH_CURVES(true);
-    draw_ribbon_halves(&segment);
+    draw_segment_halves(&segment);
     R3D_PATH_CURVES(false);
     const bool matches_slices = memcmp(expected, depth, PIXELS * sizeof(*expected)) == 0;
     raster_curve_storage_free(&storage);
@@ -773,9 +796,10 @@ enum {
 };
 
 /* One pick of a mesh with a single curve of half-length `half` and inner
- * error `error`, from the state bits `before`; the bits after. */
+ * error `error`, from the state bits `before`, into `histogram` if not NULL;
+ * the bits after. */
 static uint32_t
-pick_one(int half, uint16_t error, uint32_t before) {
+pick_into(int half, uint16_t error, uint32_t before, r3d_lod_histogram_t* histogram) {
     const r3d_curve_t curve = {.count = PICK_KNOTS, .lo = {(int16_t)-half, 0, 0}, .hi = {(int16_t)half, 0, 0}};
     const uint16_t errors[PICK_KNOTS] = {R3D_CURVE_ERROR_KEEP, error, R3D_CURVE_ERROR_KEEP};
     const r3d_lit_mesh_t mesh = {.curves = &curve, .curve_count = 1, .curve_errors = errors};
@@ -785,8 +809,13 @@ pick_one(int half, uint16_t error, uint32_t before) {
     camera.m.m[2][3] = (float)(half + PICK_NEAREST);
     const render_lod_settings_t lod = {.tolerance_px = PICK_TOLERANCE, .hysteresis_px = PICK_HYSTERESIS};
     uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {before};
-    r3d_lod_pick_curves(&mesh, &camera, &lod, state, NULL);
+    r3d_lod_pick_curves(&mesh, &camera, &lod, state, histogram);
     return state[0];
+}
+
+static uint32_t
+pick_one(int half, uint16_t error, uint32_t before) {
+    return pick_into(half, error, before, NULL);
 }
 
 /* A size or error s px at PICK_NEAREST ticks is s / PICK_NEAREST px per tick. */
@@ -798,17 +827,8 @@ ticks_at(int pixels) {
 /* The histogram after one pick of pick_one()'s curve with no state set. */
 static r3d_lod_histogram_t
 pick_histogram(int half, uint16_t error) {
-    const r3d_curve_t curve = {.count = PICK_KNOTS, .lo = {(int16_t)-half, 0, 0}, .hi = {(int16_t)half, 0, 0}};
-    const uint16_t errors[PICK_KNOTS] = {R3D_CURVE_ERROR_KEEP, error, R3D_CURVE_ERROR_KEEP};
-    const r3d_lit_mesh_t mesh = {.curves = &curve, .curve_count = 1, .curve_errors = errors};
-    r3d_lens_t camera = lens();
-    camera.m = mat4f_identity();
-    camera.focal_x = camera.focal_y = 1.0F;
-    camera.m.m[2][3] = (float)(half + PICK_NEAREST);
-    const render_lod_settings_t lod = {.tolerance_px = PICK_TOLERANCE, .hysteresis_px = PICK_HYSTERESIS};
-    uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {0};
     r3d_lod_histogram_t histogram = {.unit = 1.0F};
-    r3d_lod_pick_curves(&mesh, &camera, &lod, state, &histogram);
+    (void)pick_into(half, error, 0, &histogram);
     return histogram;
 }
 
