@@ -1199,6 +1199,16 @@ class PosesTests(FittedBakeCase):
         options.face = 64
         self.assertEqual(self.keys()["start"], region_start)
 
+    def test_cards_only_start_is_keyed_by_the_camera_region(self):
+        self.job.renderer.visibility = None
+        self.job.settings.simplify.seal_seams = False
+        self.job.settings.cards = {"groups": []}
+        camera = self.scene.camera.component
+        camera.region = ((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0))
+        before = self.keys()["start"]
+        camera.region = ((-1.0, -1.0, -1.0), (2.0, 1.0, 1.0))
+        self.assertNotEqual(before, self.keys()["start"])
+
     def test_start_uses_the_same_default_probe_spacing_without_a_fit_or_probes(self):
         from r3d.import_settings import load_probes
 

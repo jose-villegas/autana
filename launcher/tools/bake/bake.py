@@ -676,19 +676,18 @@ def mesh_recipe(job, scene, tools):
     renderer = {name: canonical(value) for name, value in vars(job.renderer).items() if name not in ("settings", "fit")}
     recipe = {"settings": settings, "renderer": renderer, "sources": sources}
     recipe["renderer_id"] = job.asset_name
-    if job.bake is not None:
+    if job.bake is not None and scene is not None:
         recipe["scene"] = {"lights": canonical(scene.lights), "tonemap_white": scene.tonemap_white,
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
-    if job.renderer.visibility is not None:
-        camera = recipe["camera"] = camera_inputs(scene)
+    has_camera = scene is not None and scene.camera is not None
+    if job.renderer.visibility is not None or job.settings.cards is not None:
+        camera = recipe["camera"] = camera_inputs(scene) if has_camera else {}
         camera["probe_spacing"] = probe_spacing(job.settings)
-    elif job.settings.cards is not None:
-        recipe["probe_spacing"] = probe_spacing(job.settings)
     region = far_skin_region(job.settings, scene)
     if region is not None:
         recipe["far_skins"] = {"region": canonical(region)}
     simplify = job.settings.simplify
-    if simplify and simplify.seal_seams and scene.camera is not None:
+    if simplify and simplify.seal_seams and has_camera:
         recipe.setdefault("camera", camera_inputs(scene))
     return recipe
 

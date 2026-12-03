@@ -16,7 +16,6 @@ from r3d.fit import gbuffer
 from r3d.geometry import face_normals
 from r3d.mesh_source import camera_filter
 from r3d.ray_query import RayQuery
-from r3d.views.probes import PROBE_SEED
 from r3d.views import probes
 
 # Half the training spacing brings geometry views closer to copies.
@@ -60,7 +59,7 @@ def select(source, carved, region, near, spacing, device="cuda"):
         if near <= 0:
             raise ValueError("probe source bounds have no extent")
         spacing = probes.spacing_for(lo, hi, spacing, near) * SPACING_SHARE
-        seed = PROBE_SEED + SEED_OFFSET
+        seed = probes.PROBE_SEED + SEED_OFFSET
         rng = np.random.default_rng(seed)
         points, cell = probes.probe_points(lo, hi, spacing, seed)
         if len(points) > PROBE_COUNT_MAX:

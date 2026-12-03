@@ -17,7 +17,7 @@ flowchart LR
 |---|---|---|---|
 | Source model | OBJ, glTF, FBX or .blend with materials → triangles with materials and UVs | `[source]` | [Mesh-Import.md](Mesh-Import.md#source) |
 | Alpha mask | triangles, textures → fewer triangles; the board does not alpha-test | `geometry.alpha_mask` | [Mesh-Import.md](Mesh-Import.md#alpha_mask) |
-| Visibility | triangles, the camera's region or path → the seen triangles | the renderer's `visibility` | [Scene-Files.md](../scene/Scene-Files.md#visibility-camera_region) |
+| Visibility | triangles, the camera's region → the seen triangles | the renderer's `visibility` | [Scene-Files.md](../scene/Scene-Files.md#visibility-camera_region) |
 | Thin | seen triangles → a share of one material's, for dense foliage | `geometry.thin` | [Mesh-Import.md](Mesh-Import.md#thin) |
 | Light | triangles, the scene's lights → a colour per vertex or face; rays traced by Mitsuba<sup>[[15]](../../Citations.md#mitsuba3)</sup> on the CPU | `[bake]`, `[indirect]`, `[sky]`, `[ambient]`, `tonemap_white` | [Bake-Method.md](Bake-Method.md), [Scene-Files.md](../scene/Scene-Files.md#bake) |
 | Simplify | lit triangles → the variant at its budget: the fit's start | `geometry.simplify`, the variant's `triangles` | [Mesh-Import.md](Mesh-Import.md#simplify) |

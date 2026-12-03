@@ -302,7 +302,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     with recorder.step("source load", 0) as step:
         src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
-    eyes = place_visibility_eyes(src, settings, scene) if renderer.visibility else None
+    eyes = None
+    if renderer.visibility:
+        with recorder.step("visibility eyes", len(src.tri_v)):
+            eyes = place_visibility_eyes(src, settings, scene)
     visibility_unit = mean_area(src.p, src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     kept_src, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)

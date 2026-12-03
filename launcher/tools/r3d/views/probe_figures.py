@@ -28,10 +28,9 @@ from docs.plot_style import DPI, LABEL_SIZE, MUTED, SLOTS, figure, save  # noqa:
 from r3d.fitted_variant import placed_variant  # noqa: E402
 from r3d.geometry import face_normals, hit_barycentrics  # noqa: E402
 from r3d.import_settings import load_scene  # noqa: E402
-from r3d.light import AlphaTest, encode_srgb8  # noqa: E402
+from r3d.light import encode_srgb8  # noqa: E402
 from r3d.mesh_source import load_source  # noqa: E402
 from r3d.poses import camera_basis, camera_rays  # noqa: E402
-from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_render import hit_albedo  # noqa: E402
 from r3d.reference_set import held_out_rows, reference_inputs  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
@@ -274,9 +273,7 @@ def probed(scene_path, object_name):
     if camera.path is not None:
         *_, path = held_out_rows(camera, job.renderer.fit.score)
     source = load_source(job.settings, np.float32)
-    keep_alpha = job.settings.alpha_keep
-    source.intersector = RayQuery(source.p, source.tri_v,
-                                  hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
+    source.intersector = probes.source_query(source, job.settings.alpha_keep)
     views = probes.select(source.p, source.tri_v, camera.region, camera.near_z, inputs.probes.spacing, probes.PROBE_SEED,
                           query=source.intersector)
     found = placed_training(source.p, source.tri_v, camera.near_z, probes.PROBE_SEED, views, source.intersector)
