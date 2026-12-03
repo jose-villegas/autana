@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "core/tune.h"
+#include "gfx/gfx.h"
 #include "image/pixel/bayer.h"
 #include "image/pixel/rgb565.h"
 #include "math/scalar/fixed.h"
@@ -437,6 +438,9 @@ line_pixel(const r3d_span_target_t* target, int x, int y, uint16_t z, uint16_t c
  * within a pixel of its end. */
 #define LINE_FRACTION_BITS 16
 #define LINE_PIXEL_SHIFT   (LINE_FRACTION_BITS + R3D_SUBPIXEL_SHIFT)
+/* A line's minor axis and band rows, in pixels shifted by LINE_PIXEL_SHIFT, fit int32 for any picture side. */
+_Static_assert((((int64_t)GFX_HEIGHT > GFX_WIDTH ? GFX_HEIGHT : GFX_WIDTH) + 1) << LINE_PIXEL_SHIFT <= INT32_MAX,
+               "a line's fixed-point minor axis fits int32");
 
 /* ceil(subpixels / R3D_SUBPIXEL), in pixels. */
 static inline int
@@ -464,7 +468,7 @@ line_band(const r3d_span_target_t* target, int32_t base, int32_t slope, int32_t 
 }
 
 void
-r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[2], uint16_t color,
+r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS], uint16_t color,
               unsigned coverage) {
     if (r3d_span_stop_after != 0) {
         return;

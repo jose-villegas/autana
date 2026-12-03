@@ -13,7 +13,6 @@ typedef struct {
     uint16_t color, coverage;
     uint8_t count;
     bool quad;
-    bool line; /* both ends under half a pixel: corners[0] to corners[1] drawn one pixel wide (r3d_span_line) */
     r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS];
     r3d_span_ribbon_vertex_t* extra;
 } r3d_curve_segment_t;

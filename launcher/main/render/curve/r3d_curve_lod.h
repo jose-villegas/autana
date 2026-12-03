@@ -20,14 +20,10 @@ r3d_curve_knot_count(r3d_curve_set_t set) {
     return (size_t)last.first + last.count;
 }
 
-/* The segments a set's curves draw at their finest. */
+/* The segments a set's curves draw at their finest: a valid set's curves each hold two knots or more. */
 static inline int
 r3d_curve_segment_count(r3d_curve_set_t set) {
-    int segments = 0;
-    for (int i = 0; i < set.curve_count; i++) {
-        segments += set.curves[i].count > 1 ? set.curves[i].count - 1 : 0;
-    }
-    return segments;
+    return (int)r3d_curve_knot_count(set) - set.curve_count;
 }
 
 /* Drop flags precede the skipped-knot flags in the same bit array. */

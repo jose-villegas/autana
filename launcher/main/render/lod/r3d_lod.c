@@ -345,6 +345,17 @@ histogram_add_finest(r3d_lod_histogram_t* histogram, const r3d_lit_mesh_t* mesh)
     }
 }
 
+/* Adds `triangles` to `histogram` at the bin of `px`, picture pixels: saved
+ * at that tolerance and past it. */
+static void
+histogram_add_pixels(r3d_lod_histogram_t* histogram, float px, int triangles) {
+    const float at = px * histogram->unit;
+    const int bin = error_bin(at * at);
+    if (bin >= 0) {
+        histogram->saves[bin] += triangles;
+    }
+}
+
 /* Adds group `group`'s saves to `histogram`, if there is one, at the bin
  * of the least tolerance that turns it coarse at `at`'s nearest depth, in
  * the histogram's pixels: its error, or the tolerance whose cap its radius
@@ -357,22 +368,7 @@ histogram_add(r3d_lod_histogram_t* histogram, const r3d_lit_lod_group_t* group, 
         return;
     }
     const float nearest = mathf_max(mathf_sqrt(at->distance_squared) - at->radius, at->near_z);
-    const float px = mathf_max(error, radius * tolerance / covered) * histogram->unit / nearest;
-    const int bin = error_bin(px * px);
-    if (bin >= 0) {
-        histogram->saves[bin] += group->saves;
-    }
-}
-
-/* Adds `triangles` to `histogram` at the bin of `px`, picture pixels: saved
- * at that tolerance and past it. */
-static void
-histogram_add_pixels(r3d_lod_histogram_t* histogram, float px, int triangles) {
-    const float at = px * histogram->unit;
-    const int bin = error_bin(at * at);
-    if (bin >= 0) {
-        histogram->saves[bin] += triangles;
-    }
+    histogram_add_pixels(histogram, mathf_max(error, radius * tolerance / covered) / nearest, group->saves);
 }
 
 /* Adds `curve`'s segments to `histogram`, each R3D_CURVE_SEGMENT_TRIANGLES:
