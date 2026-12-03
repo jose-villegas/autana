@@ -37,6 +37,10 @@ OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
 # stand-in (2 px). Drawing less, as pruning small separate parts does, spills nothing.
 OUTLINE_SPILL = 0.3
 OUTLINE_SPILL_PIXELS = 1.0
+# A thin piece is viewed finer, up to this side, until the share spans two pixels: across a whole arcade at 64 an
+# arch ring is 4 pixels thick, and its zigzag stand-in spills one.
+OUTLINE_SIDE_MAX = 256
+OUTLINE_THICKNESS = 2 * OUTLINE_SPILL_PIXELS / OUTLINE_SPILL
 # A 4% diagonal tolerance admits measured relief even along the thin axis.
 INSIDE_DEPTH = 0.04
 # The lowest measured agreement, 0.30, needs the smallest budgets in both dense scenes.
@@ -127,18 +131,29 @@ class Piece:
     def outline_iou(self, positions, triangles):
         return self._outline_iou(tuple(self._depth_views(positions, triangles)))
 
-    def _depth_views(self, positions, triangles):
+    def _depth_views(self, positions, triangles, side=None):
+        side = side or self._outline_side
         corners = self._view_triangles(positions, triangles)
         depth_scale = self._outline_frame[1] / self.diagonal
         for axis, plane in enumerate(OUTLINE_VIEWS):
-            pixels = corners[:, :, plane] * (OUTLINE_SIDE - 1)
+            pixels = corners[:, :, plane] * (side - 1)
             depths = corners[:, :, axis] * depth_scale
-            yield from polygon_depth(pixels, depths, OUTLINE_SIDE, conservative=True)
+            yield from polygon_depth(pixels, depths, side, conservative=True)
+
+    @cached_property
+    def _outline_side(self):
+        side = OUTLINE_SIDE
+        while side < OUTLINE_SIDE_MAX:
+            views = tuple(self._depth_views(self.positions, self.triangles, side))[::2]
+            if max(outline_thickness(np.isfinite(view)) for view in views) >= OUTLINE_THICKNESS:
+                break
+            side *= 2
+        return side
 
     @cached_property
     def _pixel_depth(self):
         """One view pixel in the depth views' units."""
-        return self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1)
+        return self._outline_frame[1] / self.diagonal / (self._outline_side - 1)
 
     @cached_property
     def _source_depth(self):
