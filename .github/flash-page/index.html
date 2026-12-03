@@ -8,21 +8,28 @@
   :root { color-scheme: light dark; }
   body { font: 1.1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
   button { font: inherit; padding: .6rem 1.2rem; }
-  #install { font-size: 1.5rem; width: 100%; padding: 1rem; }
+  button { display: block; width: 100%; margin: .6rem 0; }
+  #usb { font-size: 1.5rem; padding: 1rem; }
+  pre { white-space: pre-wrap; font-size: .8rem; }
   progress { width: 100%; }
 </style>
 </head>
 <body>
 <h1>Install autana</h1>
 <p>Latest build from main: <a id="commit"></a> <span id="subject"></span></p>
-<button id="install" disabled>Install</button>
+<button id="usb" disabled>Install from a tablet or phone</button>
+<button id="serial" disabled>Install from a computer</button>
 <p id="status" role="status">Loading…</p>
 <progress id="progress" max="1" hidden></progress>
-<p><button id="other" hidden>Board not listed? Try the other USB connection</button></p>
+<button id="any" disabled>Tablet lists no device? Show every USB device</button>
+<p>If that list is empty too, the tablet doesn't see the board: try a data cable, or turn on
+USB host (OTG) in its settings.</p>
 <p>Saved settings are kept. Leave the cable in and this page open until it says the board is installed.</p>
 <p><strong>Download mode by hand:</strong> unplug USB, hold BOOT, plug USB back in and let go after
 2 seconds. With a battery fitted, keep USB in: hold PWR for 10 seconds, then hold BOOT, press PWR
 and let go after 2 seconds.</p>
+<h2>Details</h2>
+<pre id="log"></pre>
 <script type="module" src="page.bundle.js"></script>
 </body>
 </html>
