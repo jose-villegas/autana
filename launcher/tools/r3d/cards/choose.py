@@ -9,7 +9,7 @@ from r3d.cards import (CARD_AREA_COST, CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOO
                       SAMPLES_PER_TRIANGLE, W_PENALTY)
 from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE, CARD_MIP_LEVELS
 from r3d.cards.pages import PAGE_SIDE
-from r3d.poses import camera_basis
+from r3d.poses import WORLD_UP, camera_basis
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
 from r3d.surface_samples import uniform_barycentric
@@ -108,7 +108,7 @@ def probe_weights(points, faces, query, face_lens, *, near_floor, targets=None):
 
 
 def plane_axes(normal):
-    a = np.cross(normal, [0.0, 1.0, 0.0])
+    a = np.cross(normal, WORLD_UP)
     if np.linalg.norm(a) <= AXIS_ALIGNMENT_MIN:
         a = np.cross(normal, [1.0, 0.0, 0.0])
     a /= np.linalg.norm(a)
@@ -144,7 +144,8 @@ def card_from(centre, normal, points, epsilon):
     return dict(c=c, a=a, b=b, n=normal, lo=xy.min(axis=0), hi=xy.max(axis=0), depth=(-epsilon, epsilon))
 
 
-def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST):
+def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST,
+                 extra_planes=()):
     """Yield greedy plane batches by probe-weighted area. Use `send` to raise the coverage target.
     A refit plane is centred on the raw area."""
     points, normals, area = sampled
@@ -153,7 +154,7 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         return
     weighted_area = area * weights
     tree = cKDTree(points)
-    base = dict(enumerate(candidates(points, normals, rng)))
+    base = dict(enumerate([*candidates(points, normals, rng), *extra_planes]))
     near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64)
             for c in dict.fromkeys(tuple(centre) for centre, _ in base.values())}
     covered = np.zeros(len(points), bool)

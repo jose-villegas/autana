@@ -385,7 +385,7 @@ class ReferenceSetTests(unittest.TestCase):
         scene.camera = SimpleNamespace(component=background)
         inputs = ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=None,
                                  tonemap_white=scene.tonemap_white, camera=background, samples=4, denoise=False,
-                                 probes=None)
+                                 probes=None, renderer_variant=None)
         shifts = ([0.], [.5], [-.5, 1.])
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -470,7 +470,8 @@ def render_one_set(job, samples=1, denoise=False, **patches):
     from r3d.fitted_variant import poses_text
 
     patches.setdefault("render_poses", {"return_value": 0})
-    inputs = SimpleNamespace(job=lambda: job, scene=lambda: None, samples=samples, denoise=denoise)
+    inputs = SimpleNamespace(job=lambda: job, scene=lambda: None, samples=samples, denoise=denoise,
+                             renderer_variant=None)
     with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
         poses = pathlib.Path(directory) / "poses.txt"
         poses.write_text(poses_text(2, 2, 1.0, 0.01, [LOOK_DOWN.tolist()]))
@@ -508,7 +509,8 @@ class PoseStoreTests(unittest.TestCase):
 
         poses = out.parent / f"{out.name}.txt"
         poses.write_text(poses_text)
-        inputs = SimpleNamespace(job=lambda: None, scene=lambda: None, samples=1, denoise=False)
+        inputs = SimpleNamespace(job=lambda: None, scene=lambda: None, samples=1, denoise=False,
+                                 renderer_variant=None)
         with patch.object(reference_render, "lit_source", return_value=object()), \
                 patch.object(reference_render, "render_poses", side_effect=fake_render), \
                 patch.object(reference_render, "reference_variant", return_value="cuda_ad_rgb"), \

@@ -8,6 +8,7 @@ from gltf.gltf_read import ASSET_SUFFIXES
 from r3d import log, ray_query
 from r3d.gltf_mesh import load_gltf_mesh
 from r3d.import_settings import BLEND_SUFFIX, SettingsError, lfs_pointer_oid, source_files
+from r3d.light import drop_masked
 from r3d.obj import load_mtl, load_obj, load_textures
 from r3d.path_bake import PathLight
 
@@ -55,6 +56,14 @@ def with_triangles(src, tri_v, tri_t, tri_m, **attributes):
     not carried over, so the copy does not keep `src` alive."""
     kept = {key: value for key, value in vars(src).items() if key != "_surface_table"}
     return SimpleNamespace(**(kept | dict(tri_v=tri_v, tri_t=tri_t, tri_m=tri_m) | attributes))
+
+
+def alpha_kept_source(src, keep_alpha):
+    """Source faces surviving the triangle alpha mask, and their mask in source order."""
+    if keep_alpha is None:
+        return src, slice(None)
+    tri_v, tri_t, tri_m, keep = drop_masked(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m, src.textures, keep_alpha)
+    return with_triangles(src, tri_v, tri_t, tri_m, tri_o=src.tri_o[keep]), keep
 
 
 def camera_filter(source, *, alpha=True):

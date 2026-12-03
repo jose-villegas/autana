@@ -23,14 +23,14 @@ HIDDEN_WORST_GROWTH = 0.010
 
 
 def drawn_copies(entries, rows):
-    """The copy rows the fit draws. A masked shape (cards) is left out: the fit's references hide the material it
+    """The copy rows the fit draws. A masked shape (cards) is left out: the fit's references hide the source triangles it
     replaces (reference_render.lit_source), so the fit sees the surfaces it is later drawn over."""
     masked = masked_copies(entries, rows)
     return [row for row in rows if row not in masked]
 
 
 def masked_copies(entries, rows):
-    """Copy rows whose shape draws MASK1 pages; their material match records the hidden source material."""
+    """Copy rows whose shape draws MASK1 pages."""
     data = {name: (kind, blob) for name, kind, blob in entries}
 
     def masked(mesh):

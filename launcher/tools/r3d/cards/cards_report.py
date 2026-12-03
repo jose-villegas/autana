@@ -13,45 +13,49 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from r3d.cards import decide  # noqa: E402
 from r3d.import_settings import load_scene  # noqa: E402
-from r3d.light import drop_masked  # noqa: E402
 from r3d.mesh_import import bake_geometry, load_source  # noqa: E402
+from r3d.mesh_source import alpha_kept_source  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[4]
-FIELDS = ('material', 'see_through', 'covered', 'covered_area', 'epsilon', 'spill', 'accepted', 'objects_kept', 'replaced', 'cards',
-          'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total')
+FIELDS = ('material', 'see_through', 'covered', 'covered_area', 'silhouette', 'epsilon', 'copies', 'drawn',
+          'accepted', 'replaced', 'cards', 'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total',
+          'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count', 'freed', 'spill', 'objects_kept', 'objects_rest')
 
 
 def rows_for(job, scene):
     job = copy(job)
     job.bake = None
     src = load_source(job.settings)
-    kept = np.ones(len(src.tri_m), bool)
-    if job.settings.alpha_keep is not None:
-        *_, kept = drop_masked(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m,
-                               src.textures, job.settings.alpha_keep)
-    geometry = bake_geometry(job, scene)
-    matches = {shape['name']: shape['rule']['match'] for shape in geometry.shapes or ()}
+    _, kept = alpha_kept_source(src, job.settings.alpha_keep)
+    geometry = bake_geometry(job, scene, carve=True)
     rows = []
-    for name, report in geometry.mesh_report.get('cards', {}).items():
-        match = matches[name] if report['accepted'] else dict(material=name)
-        replaced = kept & decide.replaced_triangles(src, [match])
-        rows.append(dict(material=name, see_through='always' if report['forced'] else report['see_through'],
-                         covered=report['covered'], covered_area=report['covered_area'], epsilon=report['epsilon'],
-                         accepted=report['accepted'], spill=report['spill'], objects_kept=len(report['objects_kept']),
-                         replaced=int(np.count_nonzero(replaced)),
-                         cards=report['triangles'] if report['accepted'] else 0,
-                         pages=report['pages'] if report['accepted'] else 0,
-                         texture_bytes=report['texture_bytes'] if report['accepted'] else 0))
+    for name, material in geometry.mesh_report.get('cards', {}).items():
+        for report in material.get('groups', [material]):
+            match = report['match']
+            group_faces = kept & decide.replaced_triangles(src, [match] if match is not None else ())
+            objects_kept = len(report['objects_kept'])
+            rows.append(dict(material=name, group=report.get('group', name), kind=report.get('kind'),
+                             see_through='always' if report['forced'] else report['see_through'],
+                             **{key: report.get(key) for key in ('covered', 'covered_area', 'epsilon', 'silhouette',
+                                                                'ring_iou', 'copies', 'drawn', 'accepted', 'pages',
+                                                                'texture_bytes')},
+                             held_out_iou=(report.get('held_out') or {}).get('iou'),
+                             spill=report['spill'], objects_kept=objects_kept,
+                             objects_rest=report['object_count'] - objects_kept,
+                             replaced=int(np.count_nonzero(group_faces)), card_count=report['cards'],
+                             cards=report['triangles']))
     requested = job.renderer.variant.triangles
     ceiling = getattr(job.renderer.variant, 'ceiling', None)
     rows.append(dict(triangles=requested, ceiling='' if ceiling is None else ceiling,
+                     freed=geometry.mesh_report.get('freed', 0),
                      budget=geometry.mesh_report.get('rest_budget', requested),
                      scene_total=geometry.mesh_report.get('scene_total', len(geometry.tris))))
     return rows
 
 
 def write(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS, lineterminator='\n')
         writer.writeheader()
@@ -64,17 +68,23 @@ def table(data):
         if tuple(reader.fieldnames or ()) != FIELDS:
             raise ValueError(f'{data}: expected fields {FIELDS}')
         rows = list(reader)
-    lines = ['| Material | See-through | Covered (seen) | Covered (all area) | Epsilon | Spill | Carded | Objects kept | Triangles without cards | Card triangles | Pages | Texture bytes |',
-             '|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|']
+    lines = ['| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |',
+             '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|']
     for row in rows[:-1]:
-        name = row['material'].replace('|', '\\|').replace('\n', ' ')
+        material, group = (row[key].replace('|', '\\|').replace('\n', ' ') for key in ('material', 'group'))
         share = row['see_through']
         see_through = share if share == 'always' else f'{float(share):.1%}'
-        lines.append(f"| {name} | {see_through} | {float(row['covered']):.1%} | {float(row['covered_area']):.1%} | {float(row['epsilon']):g} | "
-                     f"{float(row['spill']):.1%} | {'yes' if row['accepted'] == str(True) else 'no'} | {row['objects_kept']} | "
-                     f"{row['replaced']} | {row['cards']} | {row['pages']} | {row['texture_bytes']} |")
+        training, ring, held_out = (f"{float(row[key]):.1%}" if row[key] else ''
+                                    for key in ('silhouette', 'ring_iou', 'held_out_iou'))
+        epsilon = f"{float(row['epsilon']):g}" if row['epsilon'] else ''
+        accepted = 'yes' if row['accepted'] == str(True) else 'no'
+        spill = f"{float(row['spill']):.1%}" if row['spill'] else ''
+        lines.append(f"| {material} | {group} | {row['kind']} | {see_through} | {float(row['covered']):.1%} | "
+                     f"{float(row['covered_area']):.1%} | {training} | {ring} | {held_out} | {epsilon} | "
+                     f"{row['copies']} | {row['drawn']} | {accepted} | {row['objects_kept']} | {row['objects_rest']} | {spill} | {row['replaced']} | {row['card_count']} | "
+                     f"{row['cards']} | {row['pages']} | {row['texture_bytes']} |")
     scene = rows[-1]
-    lines += ['', f"requested {scene['triangles']}, ceiling {scene['ceiling'] or 'none'}, "
+    lines += ['', f"requested {scene['triangles']}, ceiling {scene['ceiling'] or 'none'}, freed {scene['freed']}, "
                   f"rest budget {scene['budget']}, emitted by the unlit import {scene['scene_total']}", '']
     return '\n'.join(lines)
 

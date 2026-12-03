@@ -15,9 +15,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import PackError
 from r3d import lcol_asset, mesh_asset, mesh_bundle, mesh_source, ray_query, reference_render
 from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS,
-                       CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, choose, decide, emit)
+                       CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR,
+                       choose, decide, emit)
 from r3d.cards.choose import CANDIDATE_SEED_LIMIT, card_from, probe_weights, split_cards, VISIBILITY_MARGIN
 from r3d.cards.pages import pack_pages, PAGE_SIDE
+from r3d.objects.instances import Instance
 from r3d.fit.copies import hidden_cards
 from r3d.import_settings import load_geometry, SettingsError
 from r3d.light import AlphaTest, triangle_alpha
@@ -36,6 +38,11 @@ from tests.test_cards import SEEDS
 # A probe 10 above the origin looking down -z, and a ray query in which nothing blocks.
 PROBE_FACE = np.array([0., 0., 10., 0., 0., -1.])
 CLEAR = NS(first_hits=lambda o, d: (np.zeros(len(o), bool), np.zeros(len(o)), np.zeros(len(o), int)))
+
+def single_group(src):
+    return decide.CardGroup(0, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
+                            np.arange(len(src.tri_v)))
+
 
 class SharedOwnerTests(unittest.TestCase):
     def setUp(self):
@@ -56,12 +63,12 @@ class SharedOwnerTests(unittest.TestCase):
         source = self.source
         settings = NS(cards=NS(), alpha_keep=0.5, seed=0)
         views = NS(training=[], held_out=[], record={})
-        def decide(src, options, make):
-            return [make(0), make(0)], {}
+        def decide(src, options, rules, make):
+            return [make(single_group(src)), make(single_group(src))], {}
         with patch.object(emit, 'RayQuery') as query, patch.object(emit, 'material_views', return_value=(views, None)), \
                 patch.object(emit, 'make_shape', return_value=(None, {})), \
                 patch('r3d.cards.decide.carded', side_effect=decide):
-            emit.carded(source, settings, None)
+            emit.carded(source, settings, None, {})
         self.assertEqual(query.call_count, 1)
 
     @needs_llvm
@@ -85,7 +92,7 @@ class SharedOwnerTests(unittest.TestCase):
         with patch.object(emit, 'material_samples', return_value=(source, rng, drawn)) as sample, \
                 patch.object(emit, 'card_batches', wraps=emit.card_batches) as choose, patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'probe_weights', return_value=np.ones(3)) as weigh:
-            emit.make_shape(source, 0, NS(epsilon=1., area_cost=0.), 0, .5, views=views, query=None)
+            emit.make_shape(source, single_group(source), NS(epsilon=1., area_cost=0.), 0, .5, views=views, query=None)
         sample.assert_called_once()
         for chosen, sampled in zip(choose.call_args.args[0], drawn):
             np.testing.assert_array_equal(chosen, sampled)
@@ -97,36 +104,33 @@ class SharedOwnerTests(unittest.TestCase):
     def test_rejected_fit_prefers_objects_then_coverage(self):
         views = ProbeViews([], [], {'spacing': 1.})
         settings = NS(epsilon=CARD_EPSILON, area_cost=0.)
-        first, best, last = {}, {}, {}
-        held_out = {'iou': 1.}
+        first, best, last = ({'positions': np.eye(3), 'normals': np.eye(3)} for _ in range(3))
         for fits, best_step in (
                 ([(first, .25), (best, .5), (last, .5), (last, .125)], 1),
                 ([(None, .5), (first, .25), (best, .25), (last, .25)], 1)):
             reports = [(shape, dict(covered=covered, spill=0., object_coverage={0: float(shape is not None)},
+                                    silhouette=None, ring_iou=None, cards=0,
                                     epsilon=settings.epsilon * 2 ** step))
                        for step, (shape, covered) in enumerate(fits)]
             with self.subTest(best_step=best_step), patch.object(emit, 'RayQuery'), \
                     patch.object(emit, 'bake_shape', side_effect=reports) as bake, \
-                    patch.object(emit, 'score_views', return_value=held_out) as score:
-                shape, report = emit.make_shape(self.source, 0, settings, 0, .5, views=views, query=None)
+                    patch.object(emit, 'crossed_cards', return_value=[]), \
+                    patch.object(emit, 'score_views') as score:
+                shape, report = emit.make_shape(self.source, single_group(self.source), settings, 0, .5, views=views, query=None)
                 self.assertEqual(bake.call_count, CARD_SLAB_DOUBLINGS + 1)
                 self.assertEqual(report['epsilon'], settings.epsilon * 2 ** best_step)
                 self.assertIs(shape, fits[best_step][0])
                 self.assertIs(report['probes'], views.record)
-                if shape is None:
-                    score.assert_not_called()
-                    self.assertNotIn('held_out', report)
-                else:
-                    score.assert_called_once()
-                    self.assertIs(score.call_args.args[1], shape)
-                    self.assertIs(report['held_out'], held_out)
+                self.assertIsNone(report['kind'])
+                score.assert_not_called()
+                self.assertNotIn('held_out', report)
 
 
     @needs_llvm
     def test_reference_sets_accept_materials_once(self):
         source = self.source
-        job = NS(settings=NS(cards=NS(), alpha_keep=.5))
-        inputs = NS(job=lambda: job, scene=lambda: NS(), samples=1, denoise=False)
+        job = NS(settings=NS(meshes=[], cards=NS(), alpha_keep=.5))
+        inputs = NS(job=lambda: job, scene=lambda: NS(), samples=1, denoise=False, renderer_variant=None)
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(reference_render, 'load_source', return_value=source), \
                 patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'path_light_for'), \
@@ -232,12 +236,14 @@ class CardContractTests(unittest.TestCase):
             sends.append(epsilon)
         views = ProbeViews([np.array([0, 0, 3, 0, 0, -1])], [], {'spacing': 1.})
         with patch.object(emit, 'card_batches', side_effect=plane) as choose, \
-                patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'), patch.object(decide, 'CARD_SPILL_MAX', 1.):
+                patch.object(emit, 'silhouette_iou', return_value=CARD_SILHOUETTE_MIN), \
+                patch.object(decide, 'CARD_SPILL_MAX', 1.), \
+                patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
             query = emit.RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, .5))
             for epsilon, passing_step in ((CARD_EPSILON, 0), (.5, 2), (1., 1)):
                 choose.reset_mock()
                 draws, sends = [], []
-                shape, report = emit.make_shape(source, 0, NS(epsilon=epsilon, area_cost=0.), 0, .5,
+                shape, report = emit.make_shape(source, single_group(source), NS(epsilon=epsilon, area_cost=0.), 0, .5,
                                                 views=views, query=query)
                 self.assertIsNotNone(shape)
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
@@ -271,7 +277,6 @@ class CardContractTests(unittest.TestCase):
         weights = np.ones(len(sampled[0]))
         source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.zeros(1, int),
                     tri_v=np.zeros((1, 3), int), object_names=['leaf_object'])
-        views = ProbeViews([], [], {'spacing': 1.})
         mask = np.ones((2, 2), bool)
         def bake_mask(card, query):
             return None if bake.call_count == 1 else (card, mask, np.ones((*mask.shape, 3)), mask)
@@ -286,8 +291,8 @@ class CardContractTests(unittest.TestCase):
             with self.subTest(seed=seed), patch.object(choose, 'candidates', return_value=candidates), \
                     patch.object(emit, 'bake_card', side_effect=bake_mask) as bake:
                 shape, report = emit.bake_shape(source, 0, np.array([0]), sampled, weights, tracked, None,
-                                                CARD_EPSILON, owners=np.zeros(len(weights), int), views=views,
-                                                source_query=None)
+                                                CARD_EPSILON, owners=np.zeros(len(weights), int), measure_spill=lambda *_: 0.,
+                                                measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None))
                 self.assertIsNotNone(shape)
                 self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
                 self.assertGreater(report['candidates'], int(np.ceil(CARD_COVERED_MIN * len(planes))))
@@ -301,14 +306,14 @@ class CardContractTests(unittest.TestCase):
         owners = np.repeat([common] * first + [rare] * (len(planes) - first), len(emit.QUAD_CORNERS))
         source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.array([common, rare]),
                     tri_v=np.zeros((2, 3), int), object_names=['common', 'rare'])
-        views = ProbeViews([], [], {'spacing': 1.})
         weights = np.ones(len(owners))
         mask = np.ones((2, 2), bool)
         with patch.object(choose, 'candidates', return_value=planes), \
                 patch.object(emit, 'bake_card', side_effect=lambda card, _: (card, mask, np.ones((2, 2, 3)), mask)):
             batches = choose.card_batches(sampled, np.random.default_rng(0), weights=weights)
             _, report = emit.bake_shape(source, 0, np.arange(len(source.tri_o)), sampled, weights, batches, None,
-                                        CARD_EPSILON, owners=owners, views=views, source_query=None)
+                                        CARD_EPSILON, owners=owners, measure_spill=lambda *_: 0.,
+                                        measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None))
 
         self.assertEqual(decide.covered_objects(report['object_coverage']), [common, rare])
 
@@ -357,28 +362,33 @@ class CardContractTests(unittest.TestCase):
             with self.subTest(cut=cut):
                 means = triangle_alpha(source.uv, source.tri_t, source.textures[0])
                 self.assertTrue((means >= settings.alpha_keep).all(), "every triangle is opaque on average")
-                found = decide.candidates(source, settings)
-                self.assertEqual([material for material, _ in found], [0] if candidate else [])
-                if candidate:
-                    self.assertAlmostEqual(found[0][1], cut, delta=.1)
+                for rules in ({}, {0: dict(match=dict(material='leaf'))}):
+                    found = decide.candidates(source, settings, rules)
+                    self.assertEqual([group.material for group in found], [0] if candidate else [])
+                    if candidate:
+                        self.assertAlmostEqual(found[0].share, cut, delta=.1)
 
     def test_candidate_exclusions_and_inclusive_thresholds(self):
         source = NS(names=['leaf'], tri_m=np.array([0]), tri_o=np.array([0]), object_names=['leaf_object'],
                     textures=[Texture.from_levels([np.zeros((1, 1, 4))])])
         settings = NS(cards=NS(never=[], always=[]), meshes=[], thin=None, alpha_keep=.5, seed=1)
         with patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN):
-            self.assertEqual(decide.candidates(source, settings), [(0, CARD_SEE_THROUGH_MIN)])
-            accepted, _ = decide.carded(source, settings, lambda m: ({}, dict(covered=CARD_COVERED_MIN,
-                                                                             spill=0., objects_kept=[0])))
+            group, = decide.candidates(source, settings, {})
+            self.assertEqual((group.material, group.share), (0, CARD_SEE_THROUGH_MIN))
+            shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.zeros(len(emit.QUAD_TRIANGLES), int),
+                         rule=dict(match=dict(material='leaf')))
+            report = dict(covered=CARD_COVERED_MIN, silhouette=CARD_SILHOUETTE_MIN, spill=0., objects_kept=[0])
+            accepted, _ = decide.carded(source, settings, {}, lambda _: (shape, report))
             self.assertEqual(len(accepted), 1)
-            settings.meshes = [dict(match=dict(material='leaf'))]
-            self.assertEqual(decide.candidates(source, settings), [])
-            settings.meshes = []
+            settings.cards.never = ['leaf']
+            self.assertEqual(decide.candidates(source, settings, {}), [])
+            settings.cards.never = []
             settings.thin = NS(material='leaf', keep=.5)
-            self.assertEqual(decide.candidates(source, settings), [(0, CARD_SEE_THROUGH_MIN)])
+            group, = decide.candidates(source, settings, {})
+            self.assertEqual((group.material, group.share), (0, CARD_SEE_THROUGH_MIN))
         settings.thin = None
         settings.cards.always = ['leaf']
-        accepted, report = decide.carded(source, settings, lambda m: (None, {'covered': 1.}))
+        accepted, report = decide.carded(source, settings, {}, lambda m: (None, {'covered': 1.}))
         self.assertEqual(accepted, [])
         self.assertFalse(report['leaf']['accepted'])
         with patch.object(emit, 'carded', return_value=(accepted, report)):
@@ -511,7 +521,7 @@ class CardFormatTests(unittest.TestCase):
                     self.assertEqual(json.loads(command[at + 1]), list(matches))
                     rest = pathlib.Path(command[command.index('--start') + 1])
                     rest_entries, rest_rows = mesh_bundle.decode(rest.read_bytes())
-                    self.assertEqual(hidden_cards(rest_entries, rest_rows), ())
+                    self.assertEqual(hidden_cards(rest_entries, rest_rows), matches)
                     raise InterruptedError('checked stage inputs')
                 with patch('r3d.appearance_simplify.main', side_effect=fit_main), \
                         self.assertRaisesRegex(InterruptedError, 'checked stage inputs'):

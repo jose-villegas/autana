@@ -6,6 +6,7 @@ numeric environment the bake itself needs. Every table is closed: a key nobody
 reads is an error.
 """
 
+from collections import Counter
 import math
 from fnmatch import fnmatchcase
 import pathlib
@@ -13,6 +14,7 @@ import re
 import tomllib
 from types import SimpleNamespace
 
+from r3d import log
 from r3d.cards import CARD_EPSILON, CARD_AREA_COST
 
 from anim import clip_name
@@ -421,6 +423,34 @@ def match_meshes(tri_o, labels, object_names, material_names, rules):
         if not hits:
             raise SettingsError(f"mesh rule {rule['match']!r} matches no object or material")
     return selected
+
+
+def active_mesh_rules(src, settings, variant, *, carve, scene):
+    """Resolve the mesh rules that can run with this variant and scene."""
+    rules = variant_meshes(settings.meshes, variant)
+    if not carve or scene is None:
+        rules = [rule for rule in rules if "triangles" in rule]
+    return match_meshes(src.tri_o, src.tri_m, src.object_names, src.names, rules)
+
+
+def scale_card_mesh_rules(src, selected, carded):
+    """Return scaled pins for the still-drawn objects and the triangles freed by their cards."""
+    count = Counter(src.tri_o)
+    removed = Counter(src.tri_o[carded])
+    scaled = dict(selected)
+    freed = 0
+    for obj, rule in selected.items():
+        if 'triangles' not in rule or not removed[obj]:
+            continue
+        original = rule['triangles']
+        remaining = count[obj] - removed[obj]
+        if not remaining:
+            continue
+        triangles = max(rule.get('min_triangles', 1), round(original * remaining / count[obj]))
+        log(f"mesh rule: {src.object_names[obj]} {rule['match']}: triangles {original} -> {triangles}")
+        scaled[obj] = rule | {'triangles': triangles}
+        freed += original - triangles
+    return scaled, freed
 
 
 def load_import_settings(path):
