@@ -62,7 +62,7 @@ class DerivedDetailTests(unittest.TestCase):
         p, t, m, o, names = odd_scene()
         rule = {'match': {'object': '*'}, 'shape': 'surface'}
         renderer = NS(variant=NS(triangles=1, ceiling=None), fit=None, visibility=None)
-        camera = NS(component=NS(path=None, half_fov_short_tan=1, near_z=NEAR))
+        camera = NS(components={"camera": NS(half_fov_short_tan=1, near_z=NEAR)})
         selected, derived = mesh_import.carve_selection(NS(p=p, tri_o=o, textures=[], object_names=names), t, m,
             {i: rule for i in range(3)}, NS(position_scale=4), NS(renderer=renderer), NS(camera=camera))
         self.assertTrue(all(value is rule for value in selected.values()))
@@ -90,7 +90,7 @@ class DerivedDetailTests(unittest.TestCase):
                 flat = mesh_import.bake_geometry(job, None, carve=False)
             self.assertIsNone(flat.shapes)
             self.assertEqual(len(flat.tris), 2)
-            camera = NS(component=NS(path=None, half_fov_short_tan=1, near_z=NEAR))
+            camera = NS(components={"camera": NS(half_fov_short_tan=1, near_z=NEAR)})
             carved = mesh_import.bake_geometry(job, NS(camera=camera), carve=True)
             self.assertIsNotNone(carved.shapes)
             self.assertEqual(len(carved.shapes), 1)
@@ -100,7 +100,7 @@ class DerivedDetailTests(unittest.TestCase):
     def test_the_ceiling_pays_a_prototype_once_however_many_copies_draw_it(self):
         with tempfile.TemporaryDirectory() as directory:
             job = self.two_copies_job(directory, 1, 1)
-            camera = NS(component=NS(path=None, half_fov_short_tan=1, near_z=NEAR))
+            camera = NS(components={"camera": NS(half_fov_short_tan=1, near_z=NEAR)})
             carved = mesh_import.bake_geometry(job, NS(camera=camera), carve=True)
         self.assertEqual(len(carved.shapes[0]['copies']), 2)
         self.assertEqual(carved.mesh_report['scene_total'], 2, "two copies draw the one stored triangle")
@@ -146,7 +146,7 @@ class DerivedDetailTests(unittest.TestCase):
         m = np.zeros(len(t), dtype=int)
         rule = {'match': {'object': '*'}, 'shape': 'surface', 'seam': 'free'}
         renderer = NS(variant=NS(triangles=1, ceiling=None), fit=None, visibility=None)
-        camera = NS(component=NS(path=None, half_fov_short_tan=1, near_z=NEAR))
+        camera = NS(components={"camera": NS(half_fov_short_tan=1, near_z=NEAR)})
         selected, derived = mesh_import.carve_selection(NS(p=p, tri_o=o, textures=[], object_names=['a', 'b']), t, m,
             {0: rule, 1: rule}, NS(position_scale=4), NS(renderer=renderer), NS(camera=camera))
         allocation = simplify.Allocation(tri_o=o, object_names=['a', 'b'], meshes=(rule,), selection=selected,

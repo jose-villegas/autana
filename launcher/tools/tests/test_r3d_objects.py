@@ -649,9 +649,9 @@ class InstancesFigureTests(unittest.TestCase):
         job = SimpleNamespace(settings=SimpleNamespace(alpha_keep=None),
                               object=SimpleNamespace(matrix=np.eye(3), position=np.zeros(3), name='mesh'))
         scene = SimpleNamespace(path=pathlib.Path('test.scene.toml'))
-        component = SimpleNamespace(path=SimpleNamespace(animation='unused', node='camera'),
-                                    half_fov_short_tan=0.6, near_z=1.)
-        cameras = [SimpleNamespace(name=name, component=component) for name in ('far', 'near')]
+        component = SimpleNamespace(half_fov_short_tan=0.6, near_z=1.)
+        camera_flights = [(SimpleNamespace(name=name, components={"camera": component}), ('unused', name))
+                          for name in ('far', 'near')]
         pose = np.array([2., 3., 20., 0., 0., -1.])
         calls = []
 
@@ -665,7 +665,7 @@ class InstancesFigureTests(unittest.TestCase):
                     (*DOC_SIZE, 0.6, 1., [pose + [0, 0, 20, 0, 0, 0]]),
                     (*DOC_SIZE, 0.6, 1., [pose + [0, 0, 20, 0, 0, 0], pose])]):
             out = pathlib.Path(directory) / 'figure.png'
-            generate(scene, job, cameras, pathlib.Path('unused'), out, 1000, host_render=blank)
+            generate(scene, job, camera_flights, pathlib.Path('unused'), out, 1000, host_render=blank)
             self.assertTrue(out.exists())
             with Image.open(out) as image:
                 self.assertEqual(image.height, DOC_SIZE[1])

@@ -1225,7 +1225,7 @@ def main(argv=None):
     scene = load_scene(args.scene)
     if scene.camera is None:
         parser.error("--scene needs a camera")
-    background = scene.camera.component.background
+    background = scene.camera.components["camera"].background
     clear = tuple(((background >> shift) & 255) / 255.0 for shift in (16, 8, 0))
     start = pathlib.Path(args.start)
     if start.suffix != ".bundle":
@@ -1273,7 +1273,7 @@ def main(argv=None):
         if copies is not None and job.settings.fit.probes is not None:
             from r3d.fit.geometry_views import select
 
-            camera = scene.camera.component
+            camera = scene.camera.components["camera"]
             geometry["geometry_views"] = select(source, carved, camera.region, camera.near_z,
                                                  job.settings.fit.probes.spacing)
         fit_start = fitted

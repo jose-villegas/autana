@@ -34,7 +34,7 @@ MOST_HOLED_FRAMES = {"sponza": 1}
 
 def clear_colour(scene):
     """The scene's camera background as the 16-bit framebuffer shows it."""
-    rgb = scene.camera.component.background
+    rgb = scene.camera.components["camera"].background
     return expand_565((rgb >> 16, (rgb >> 8) & 0xFF, rgb & 0xFF))
 
 
@@ -71,11 +71,11 @@ def pixel_sky(query, width, height, lens, near, pose, ys, xs, samples=SUBPIXELS)
 class SourceSky:
     """Where the scene's source meshes show sky in a flythrough frame's render pixel (pixel_sky)."""
 
-    def __init__(self, scene, frames, size, sources=None):
+    def __init__(self, scene, frames, size, sources=None, *, camera_flight=None):
         sources = SceneSources(scene) if sources is None else sources
         self.query = sources.source_query(drop_alpha=True)
-        self.width, self.height, self.lens, self.near, self.poses = flythrough_poses(flight_camera(scene), DT_MS,
-                                                                                     size, frames)
+        camera_flight = flight_camera(scene) if camera_flight is None else camera_flight
+        self.width, self.height, self.lens, self.near, self.poses = flythrough_poses(camera_flight, DT_MS, size, frames)
 
     def of_frame(self, frame):
         """`source_sky` of sky_pixels for the flythrough's frame `frame`, drawn at poses[frame + 1]."""
@@ -89,13 +89,17 @@ class SkyUnavailable(ValueError):
     """The scene lacks a prerequisite for the sky measure."""
 
 
-def measure_sky(scene, key, out, binary=None, sources=None, assets=None):
+def measure_sky(scene, key, out, binary=None, sources=None, assets=None, *, camera_flight=None):
     """Holed frame indices and total frames at the device flythrough step."""
     if not scene.renderers:
         raise SkyUnavailable(f"{key}: the scene draws no source meshes")
-    camera = flight_camera(scene)
-    frames = len(sample_camera_rows(camera.path.animation, camera.path.node, DT_MS, *FRAME_COUNT_SIZE,
-                                    camera.half_fov_short_tan, camera.near_z)[4])
+    camera_flight = flight_camera(scene) if camera_flight is None else camera_flight
+    if camera_flight is None:
+        raise SkyUnavailable(f"{key}: the scene has no camera flight")
+    camera, flight = camera_flight
+    lens = camera.components["camera"]
+    frames = len(sample_camera_rows(*flight, DT_MS, *FRAME_COUNT_SIZE,
+                                    lens.half_fov_short_tan, lens.near_z)[4])
     if binary is None:
         binary = build_render_lab_host(out)
     video = out / f"{key}.avi"
@@ -109,7 +113,7 @@ def measure_sky(scene, key, out, binary=None, sources=None, assets=None):
     counts, source = [], None
     for index, frame in enumerate(read_video(video)[1]):
         frame = np.ascontiguousarray(frame[::VIDEO_SCALE, ::VIDEO_SCALE])
-        source = source or SourceSky(scene, frames, frame.shape[1::-1], sources)
+        source = source or SourceSky(scene, frames, frame.shape[1::-1], sources, camera_flight=camera_flight)
         counts.append(sky_pixels(frame, sky, source.of_frame(index)))
     video.unlink()
     if len(counts) != frames:

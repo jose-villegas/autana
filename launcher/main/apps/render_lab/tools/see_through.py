@@ -124,21 +124,22 @@ class Tracer:
 
 
 def baked_scenes():
-    """(key, scene) for every demo scene with a camera path and a baked renderer."""
+    """(key, scene, camera_flight) for demo scenes with a flight and a baked renderer."""
     for path in sorted((LAUNCHER / "demo").glob("*/*.scene.toml")):
         scene = load_scene(path)
-        if flight_camera(scene) is not None and any(job.bake for job in scene.renderers):
-            yield path.name.removesuffix(".scene.toml"), scene
+        if any(job.bake for job in scene.renderers) and (camera_flight := flight_camera(scene)) is not None:
+            yield path.name.removesuffix(".scene.toml"), scene, camera_flight
 
 
-def measure_see_through(scene, sources=None, locked=None):
+def measure_see_through(scene, sources=None, locked=None, *, camera_flight=None):
     """See-through pixel counts in camera path order."""
     sources = SceneSources(scene) if sources is None else sources
     source = sources.kept_query()
     drawn = [drawn_bake(scene, job, locked[job.object.name] if locked is not None else None)
              for job in scene.renderers if job.bake]
     tracer = Tracer(source, merged(drawn))
-    width, height, lens, near, poses = path_poses(flight_camera(scene), RENDER_SIZE, EVERY_MS)
+    camera_flight = flight_camera(scene) if camera_flight is None else camera_flight
+    width, height, lens, near, poses = path_poses(camera_flight, RENDER_SIZE, EVERY_MS)
     return [int(tracer.see_through(width, height, lens, near, pose)) for pose in poses]
 
 

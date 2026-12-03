@@ -32,8 +32,8 @@
 #include "render/r3d_span_internal.h"
 #include "render/raster_internal.h"
 #include "render/view/r3d_pipeline_count.h"
-#include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
@@ -181,9 +181,9 @@ measure_family(const scene_baked_t* family) {
     work->raster.scratch = memory_alloc(raster_scratch_bytes(&work->raster), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(work->raster.scratch);
 
-    const uint32_t period = animator_clip_duration_ms(camera, 0);
+    const uint32_t period = director_duration_ms(camera);
     for (uint32_t t_ms = 0; t_ms < period; t_ms += CULL_COST_POSE_EVERY_MS) {
-        (void)animator_seek(camera, ANIMATOR_CURRENT, t_ms);
+        director_seek(camera, t_ms);
         cull_pose_lens(&work->lens, camera, lens_of, size, work->mesh.position_scale);
         work->mirrored = work->lens;
         for (int col = 0; col < 4; col++) {

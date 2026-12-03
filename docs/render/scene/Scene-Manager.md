@@ -75,6 +75,7 @@ lit block transactionally; attachment failure preserves the scene.
 | `world_slots[]` | entity | its index in `worlds[]`, or none when it has no children |
 | `worlds[]` | entity with children | its world matrix, kept for its children; a separate block, absent when no entity has children |
 | `animators[]` | entity | optional clip configuration, layer, independent slot clocks and pose buffers |
+| `directors[]` | director | a clip view shared by directors of one clip, an independent clock and a slice of resolved fields |
 | `skinned_renderers[]` | entity | optional SKIN and bind-mesh views, output positions, bounds and lit colors; bind-color pointers without runtime lights |
 | `lights[]` | entity | optional directional light, linear color and intensity; at most `R3D_SKIN_LIGHT_MAX` attached per scene |
 | `flags[]` | entity | enabled, active (enabled with every ancestor), moved since the last draw, world moved in this resolve, and changed since the last skin stage |
@@ -85,13 +86,36 @@ lit block transactionally; attachment failure preserves the scene.
 | names | entity | the scene entry's, read in the pack with each name's hash; looked up only by `entity_find()` |
 
 Array lengths come from the scene's `SCNE` entry
-([SCNE.md](../../assets/formats/SCNE.md)). SCNE v5 carries entity name hashes, parents, authored lights, lighting settings, skins, animators and renderer colour-set selections.
+([SCNE.md](../../assets/formats/SCNE.md)).
 Authored lights attach at load, and `light_set_*()` attaches or changes
 them at run time; only skinned renderers are lit at run time, baked renderers
 keep their pack colors. Names and immutable mesh and track views point into
-the asset pack. Animator rows create animators; a camera path is an animator
-on the camera's entity whose tracks bind to that entity through
-`ANIM_TARGET_SELF`. Binding resolves every clip before playback.
+the asset pack. Binding resolves every clip before playback.
+
+## Directors
+
+The director system steps each director in SCNE row order before repose.
+Every director applies time zero at load, then plays according to its own
+clock and wrap mode. A seek applies the addressed frame immediately.
+
+Seeks and loop wraps mark a cut when the director drives the active camera.
+Bindings stay within the loaded scene. The
+[director API](Scene-Components.md#what-an-app-calls) takes the director's entity.
+
+<!-- generated: scene-director-example check: python launcher/tools/gen/examples_doc.py --check -->
+```c
+/* Start playback and seek to the midpoint before pausing on that frame. */
+#include "scene/director/director.h"
+
+static uint32_t
+preview_director(entity_t director) {
+    director_play(director);
+    director_seek(director, director_duration_ms(director) / 2);
+    director_pause(director);
+    return director_time_ms(director);
+}
+```
+<!-- /generated: scene-director-example -->
 
 ## Hierarchy
 

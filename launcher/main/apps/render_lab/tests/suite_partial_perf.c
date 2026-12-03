@@ -29,6 +29,7 @@
 #include "math/stats/statsi.h"
 #include "render/context/render_context.h"
 #include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "scene/entity/entity.h"
 #include "testkit/cleanup.h"
 #include "unity.h"
@@ -104,7 +105,8 @@ start_flythrough(void) {
     TEST_ASSERT_FALSE(handle_is_none(scene));
     const entity_t camera = entity_find(scene, name_hash(sponza_cameras[0]));
     TEST_ASSERT_FALSE(handle_is_none(camera));
-    TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, 0));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+    director_seek(camera, 0);
 }
 
 static const scenario_t scenarios[] = {

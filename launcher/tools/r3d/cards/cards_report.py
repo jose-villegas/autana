@@ -94,7 +94,7 @@ def main(argv=None):
             parser.error('--docs requires --object')
         scene = load_scene(args.scene)
         job = next((job for job in scene.renderers if job.object.name == args.object), None)
-        if job is None or job.object.kind != 'mesh_renderer':
+        if job is None or 'mesh_renderer' not in job.object.components:
             parser.error('--object must name a mesh renderer')
         name = f'{scene_id(args.scene)}-{job.object.name}'.replace('_', '-')
         path = REPO / 'docs/render/offline/data' / f'{name}-cards.csv'

@@ -175,7 +175,7 @@ class DetailReportTest(unittest.TestCase):
 class ViewsTest(unittest.TestCase):
     def test_carve_budgets_use_the_near_plane_and_panel_focal_length(self):
         camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=NEAR)
-        scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}))
         focal, near = carve.views(scene)
         self.assertEqual(near, NEAR)
         self.assertEqual(focal, min(carve.PANEL_WIDTH, carve.PANEL_HEIGHT))

@@ -68,8 +68,8 @@ class AlphaConsumerTests(unittest.TestCase):
     @needs_llvm
     def test_instances_figure_queries_through_alpha_holes(self):
         job = NS(settings=NS(alpha_keep=KEEP_ALPHA), object=NS(matrix=np.eye(3), position=np.zeros(3), name='mesh'))
-        camera = NS(name='view', component=NS(path=NS(animation=None, node=None),
-                                             half_fov_short_tan=.4, near_z=.01))
+        lens = NS(half_fov_short_tan=.4, near_z=.01)
+        camera = NS(name='view', components={"camera": lens})
         calls = []
         def choose(boxes, owners, poses, size, lens, near, query):
             where, _, _ = query.first_hit(*checker_rays())
@@ -79,14 +79,15 @@ class AlphaConsumerTests(unittest.TestCase):
         with patch.object(figure, 'load_source', return_value=self.source), \
                 patch.object(figure, 'sample_camera_path', return_value=(*figure.DOC_SIZE, .4, .01, [np.zeros(6)])), \
                 patch.object(figure, 'choose_view', side_effect=choose):
-            figure.generate(NS(path=pathlib.Path('fixture.scene.toml')), job, [camera], 'host', self.root/'figure.png',
+            figure.generate(NS(path=pathlib.Path('fixture.scene.toml')), job, [(camera, ('unused', 'view'))], 'host',
+                            self.root/'figure.png',
                             1, host_render=lambda *args: Image.new('RGB', figure.DOC_SIZE))
         self.assertIsInstance(calls[0], AlphaTest)
 
     def test_seams_report_keeps_full_alpha_source_for_contacts(self):
         settings = NS(alpha_keep=KEEP_ALPHA, meshes=[dict(match=dict(material='card'))], position_scale=None,
                       variants=[NS(name='full')])
-        job = NS(settings=settings, object=NS(name='mesh', kind='mesh_renderer'), renderer=NS(variant=NS(name='full')))
+        job = NS(settings=settings, object=NS(name='mesh', components={'mesh_renderer': None}), renderer=NS(variant=NS(name='full')))
         geometry = NS(mesh_report={})
         with patch.object(seams, 'load_scene', return_value=NS(renderers=[job])), \
                 patch.object(seams, 'load_import_settings', return_value=settings), \

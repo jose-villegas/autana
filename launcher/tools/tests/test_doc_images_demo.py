@@ -38,7 +38,7 @@ class DocImageFailureTest(unittest.TestCase):
                 renderer(name="frame", extra='variant = "mesh"\nbake = true\n') +
                 '[[objects]]\nname = "view"\n[objects.camera]\nhalf_fov_short_tan = 0.62\nnear_z = 6\n'
                 'region = { min = [0.0, 0.0, 0.0], max = [1.0, 1.0, 1.0] }\n'
-                'path = { animation = "orbit.anim.toml", node = "orbit_view" }\n')
+                '[objects.director]\ntimeline = "orbit"\nbind = { orbit_view = "view" }\n')
             scene = load_scene(scene_path)
             for frames in (2, 5):
                 with self.subTest(frames=frames):
@@ -283,9 +283,9 @@ class DocImageFailureTest(unittest.TestCase):
                 'case "$1" in *mesh_import.py) ;; *) exec "$REAL_PYTHON" "$@" ;; esac\n'
                 'folder=$(dirname "$2")\n'
                 f'test -f "$folder/{DEMO_IMPORT.name}" || {{ echo "no import beside $2"; exit 7; }}\n'
-                'for clip in $(sed -n \'s/.*animation = "\\([^"]*\\)".*/\\1/p\' "$2"); do\n'
+                'for clip in $(sed -n \'s/.*timeline = "\\([^"]*\\)".*/\\1/p\' "$2"); do\n'
                 '    case "$clip" in /*|?:/*) path=$clip ;; *) path=$folder/$clip ;; esac\n'
-                '    test -f "$path" || { echo "missing $clip"; exit 7; }\n'
+                '    test -f "$path.anim.toml" || { echo "missing $clip"; exit 7; }\n'
                 'done\n'
                 'echo scene_ready\n', encoding="utf-8")
             stand_in.chmod(0o755)
@@ -371,8 +371,8 @@ class PhysicalSceneTests(unittest.TestCase):
             copy.write_text(text, encoding="utf-8")
             (copy.parent / DEMO_IMPORT.name).write_text(
                 DEMO_IMPORT.read_text(encoding="utf-8"), encoding="utf-8")
-            path = flight_camera(load_scene(copy)).path
-            self.assertIsNotNone(path)
+            loaded = load_scene(copy)
+            self.assertIsNotNone(flight_camera(loaded))
 
 
 if __name__ == "__main__":

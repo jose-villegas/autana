@@ -16,14 +16,14 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from anim import tracks_asset  # noqa: E402
+from anim import clip_name, tracks_asset  # noqa: E402
 from asset import asset_pack  # noqa: E402
 from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from asset.asset_pack import PackError, build_pack as make_pack, parse_pack  # noqa: E402
 from r3d import build_pack, scene_asset, scene_name
 from asset.engine_frame import to_engine
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene  # noqa: E402
+from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
 from asset import table_asset  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
@@ -462,25 +462,28 @@ class TreeTests(unittest.TestCase):
                 self.assertIn(mesh, entries, f"{path.name} names mesh {mesh!r}, which its pack does not hold")
                 self.assertEqual(entries[mesh][0], LIT_MESH)
             authored = load_scene(path)
-            target = tracks_asset.read_define(tracks_asset.BINDING_OWNER, "ANIM_TARGET_SELF")
-            animators = {row["entity"]: row for row in scene["animators"]}
+            clips = {}
+            bound = set()
+            for director in scene["directors"]:
+                clip_id = director["clip"]
+                self.assertIn(clip_id, entries, f"{path.name}: clip {clip_id!r} is absent from its pack")
+                kind, clip = entries[clip_id]
+                self.assertEqual(kind, tracks_asset.TYPE)
+                clips[clip_id] = {(row["path"], row["component"], row["field"]) for row in tracks_asset.decode(clip)[0]}
+                start = director["binding_first"]
+                bindings = scene["director_bindings"][start:start + director["binding_count"]]
+                bound.update((clip_id, row["track"], row["entity"]) for row in bindings)
             for camera in scene["cameras"]:
-                camera_path = authored.objects[camera["entity"]].component.path
+                camera_path = flight_clip(authored, authored.objects[camera["entity"]])
                 if camera_path is None:
                     continue
-                self.assertIn(camera["entity"], animators, f"{path.name}: camera path has no animator")
-                animator = animators[camera["entity"]]
-                first = animator["first_clip"]
-                clips = scene["clips"][first:first + animator["clip_count"]]
-                self.assertIn(camera_path.clip, clips, f"{path.name}: camera animator has no path clip")
-                for clip_id in clips:
-                    self.assertIn(clip_id, entries, f"{path.name}: clip {clip_id!r} is absent from its pack")
-                    kind, clip = entries[clip_id]
-                    self.assertEqual(kind, tracks_asset.TYPE)
-                    tracks = {(track["path"], track["component"], track["field"]) for track in tracks_asset.decode(clip)[0]}
-                    for field in ("position", "rotation"):
-                        self.assertIn((target, tracks_asset.TRANSFORM, field), tracks,
-                                      f"{path.name}: clip {clip_id!r}")
+                animation, role = camera_path
+                clip_id = clip_name.clip_id(animation)
+                self.assertIn((clip_id, scene_asset.name_hash(role), camera["entity"]), bound,
+                              f"{path.name}: camera path has no director binding")
+                for field in ("position", "rotation"):
+                    self.assertIn((role, tracks_asset.TRANSFORM, field), clips[clip_id],
+                                  f"{path.name}: clip {clip_id!r}")
 
 
 if __name__ == "__main__":

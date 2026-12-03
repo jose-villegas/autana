@@ -1,6 +1,6 @@
 # Scene Files
 
-A scene file holds transformed objects, renderer, light and camera components,
+A scene file holds transformed objects and their components,
 optional animators, and ambient and tone-map settings. The offline importer bakes the lit meshes
 the scene places ([Mesh-Import.md](../offline/Mesh-Import.md)); the pack build bakes the
 [scene entry](../../assets/formats/SCNE.md) it reads at run time.
@@ -40,7 +40,11 @@ half_fov_short_tan = 0.62
 near_z = 6.0
 background = 0x9CC0E6
 region = { min = [-1400.0, 20.0, -620.0], max = [1270.0, 1250.0, 550.0] }
-path = { animation = "../assets/flight.anim.toml", node = "camera" }
+[objects.director]
+timeline = "../assets/flight"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 
 [[objects]]
 name = "hall"
@@ -66,10 +70,17 @@ surface_margin = 0.25
 
 ## Objects
 
-Every object has a unique `name`, an optional transform and one primary
-component table: `mesh_renderer`, `skinned_renderer`, `light` or `camera`.
-A skinned renderer may also have an animator. A scene needs a mesh renderer
-or skinned renderer.
+An object has a unique `name`, a transform, and any compatible component
+tables. An object without components can group its children. Each scene
+needs a mesh or skinned renderer.
+
+| Rule | Where it applies |
+|---|---|
+| An object may carry one component of each type. | Every object. |
+| An object may carry one renderer. | `mesh_renderer` and `skinned_renderer` share this slot. |
+| An animator requires a skinned renderer. | Both components belong to the same object. |
+| A camera, light or skinned renderer must be at the root. | Each of these rules applies even on an object with other components. |
+| Every animated field has one writer. | All directors and animators in the scene share the field claims. |
 
 | Key | Meaning |
 |---|---|
@@ -83,8 +94,9 @@ or skinned renderer.
 | `mesh_renderer` | `mesh`, `variant`, `bake`, `shading`, `visibility`, `fit`, `indirect` | Draws a mesh asset. `mesh` names an import file beside the scene; `variant` chooses its geometry variant. |
 | `skinned_renderer` | `mesh`, `variant` | Draws imported albedo with its skin and skeleton, lit at runtime. Takes no `bake`. |
 | `animator` | `clips`, `default_clip`, `wrap` | Selects a skinned renderer's clips and playback. |
+| `director` | `timeline`, `bind`, `wrap`, `play` | Plays a timeline on bound objects. See [Director](#director). |
 | `light` | `type`, `color`, `intensity`; `mode`; `range`, `inner_angle`, `outer_angle` | A directional, point or spot light; see [light](#light). |
-| `camera` | `half_fov_short_tan`, `near_z`, `region`, `path`, `background` | The view; see [camera](#camera). Only the active camera renders. |
+| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | The view; see [camera](#camera). Only the active camera renders. |
 
 ## What the scene must carry
 
@@ -345,11 +357,103 @@ stay equal (within the scale tolerance) at every key and every cubic tangent.
 Child worlds compose as exact TRS only under an even parent scale; pack builds
 refuse clips that break this rule.
 
+### Director
+
+A director plays a timeline clip from the scene's pack. Its clock and bindings
+belong to its object. Different directors can share one clip.
+
+```toml
+[[objects]]
+name = "shot"
+
+[objects.director]
+timeline = "demo"
+wrap = "hold"
+play = true
+bind = { camera = "camera", lead = "subject" }
+```
+
+| Key | Meaning |
+|---|---|
+| `timeline` | The path to a `NAME.anim.toml`, relative to the scene and written without the suffix. |
+| `bind` | Track roles mapped to object names in this scene. `lead/head` targets the direct child `head` of the object bound to `lead`. |
+| `wrap` | `hold` retains the final frame. `loop` returns to the start at the duration. Default `hold`. |
+| `play` | Start playing when loaded. Default `false`. |
+
+A timeline can drive transforms and camera lenses. Missing roles or child
+paths fail at load. A field claimed twice fails with the name `object.field`.
+Author role names in the [keys file](../animation/Animation-Tracks.md#keys-files).
+
+For a flight, bind the camera track to the camera object. The camera can
+carry its own director. Held-out scoring samples the first camera with a
+bound flight, and camera-region bakes use the first camera's lens and region.
+
+### Editing components
+
+`launcher/tools/scene/scene_edit.py read SCENE.scene.toml` returns each
+object's name, parent, transform, components and edit locks. Locks use a
+component or `component.field` key, such as `transform` for baked renderers, lights and cameras.
+
+| Command after `scene_edit.py` | Effect |
+|---|---|
+| `set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE` | Set a TOML value. Use `NAME.transform.position` for position. |
+| `add-component SCENE.scene.toml NAME COMPONENT` | Add a component table containing the supplied fields. Pass `--set COMPONENT.FIELD=VALUE` for required fields or overrides. The loader supplies defaults. |
+| `remove-component SCENE.scene.toml NAME COMPONENT` | Remove the specified table. |
+
+Edits preserve comments and restore the file when validation rejects the
+result.
+
+### Constraint and hinge
+
+An object can have one position constraint, one aim constraint and one hinge.
+`scene_load()` reports `constraint` or `hinge` as unsupported when it finds these rows.
+
+```toml
+[objects.position_constraint]
+weight = 1.0
+translation_offset = [0, 60, 180]
+binding_mode = "lock_to_target_with_world_up"
+sources = [{ target = "follow_target" }, { target = "next_target", weight = 0.0 }]
+
+[objects.aim_constraint]
+aim_vector = [0, 0, -1]
+up_vector = [0, 1, 0]
+world_up_type = "object_rotation_up"
+world_up_vector = [0, 1, 0]
+world_up_object = "up_target"
+rotation_offset = [0, 0, 0]
+sources = [{ target = "look_target" }]
+
+[objects.hinge]
+axis = [0, 0, 1]
+min = -1.2
+max = 1.2
+angle = 0.0
+```
+
+| Component | Field | Meaning and default |
+|---|---|---|
+| Both constraints | `weight` | Constraint influence, 0..1. Defaults to 1. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+| Both constraints | `sources` | Ordered list of 1 through `SCENE_CONSTRAINT_SOURCES_MAX` sources. Unity averages their contributions by weight. <sup>[[162]](../../Citations.md#unity-constraints)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
+| Source | `target` | Required name of a scene object. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[162]](../../Citations.md#unity-constraints)</sup> |
+| Source | `weight` | Source influence, 0..1. Defaults to 1. <sup>[[162]](../../Citations.md#unity-constraints)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
+| Position | `translation_offset` | Offset from the blended position. Defaults to `[0, 0, 0]`. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
+| Position | `binding_mode` | Frame of the offset. Defaults to `world_space`. `lock_to_target` uses the target frame and `lock_to_target_with_world_up` uses its yaw around world up. <sup>[[144]](../../Citations.md#unity-cinemachine-binding)</sup> |
+| Aim | `aim_vector` | Nonzero local direction toward the target. Defaults to authored `[0, 0, -1]`, the camera's forward axis. The pack mirrors it to engine +Z. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+| Aim | `up_vector` | Nonzero local up direction. Defaults to `[0, 1, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+| Aim | `world_up_type` | Up reference. Defaults to `scene_up`. Other choices are `object_up`, `object_rotation_up`, `vector` and `none`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
+| Aim | `world_up_vector` | Up reference vector. Defaults to `[0, 1, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
+| Aim | `world_up_object` | Name of a scene object. Required for `object_up` and `object_rotation_up` and forbidden for the other types. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
+| Aim | `rotation_offset` | Euler degrees in the same order as `rotation`. Defaults to `[0, 0, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+
+A hinge takes a unit axis and ordered bounds in radians.
+Its starting angle defaults to zero.
+
 ### Light options
 
 | Option | Keys | What it does | Default | Option link |
 |---|---|---|---|---|
-| `light` | `type`, `color`, `intensity`; `mode`; `range`, `inner_angle`, `outer_angle` | A directional light, realtime or baked; a point or spot light, baked. | `mode = "realtime"`; the rest required. | [light](#light) |
+| `light` | `type`, `color`, `intensity`; `mode`; `range`, `inner_angle`, `outer_angle` | A directional light, realtime or baked; a point or spot light, baked. | Directional, white, intensity 1, realtime. Point and spot require a range. Spot also requires cone angles. | [light](#light) |
 
 #### light
 
@@ -406,7 +510,7 @@ hard. A double-sided face is lit on both sides and keeps the brighter.
 
 | Option | Keys | What it does | Default | Option link |
 |---|---|---|---|---|
-| `camera` | `half_fov_short_tan`, `near_z`; `region`, `path`, `background` | Defines the scene view. | — | [camera](#camera) |
+| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | Defines the scene view. | Lens tangent `CAMERA_HALF_FOV_SHORT_TAN`, near plane `CAMERA_NEAR_Z`, black background. | [camera](#camera) |
 
 #### camera
 
@@ -418,8 +522,7 @@ no bake step reads it.
 | Key | Meaning |
 |---|---|
 | `region = { min, max }` | the box the camera may occupy; region visibility casts from points inside it, and a sealed import's probes stand in it |
-| `path = { animation, node }` | the clip the camera flies: `animation` is its `NAME.anim.toml` ([Animation-Tracks.md](../animation/Animation-Tracks.md)), relative to the scene file, and `node` the glTF node in it that is the camera. The clip's id is `NAME` and it travels in the scene's pack; `<node>/translation` must fit a track name's 31 bytes |
 | `background` | 0xRRGGBB, default black: the colour a pixel no mesh covers shows, on the panel and in the source reference |
 
-Without a path the camera sits at its transform, looking down its own -z in the
-source frame; the pack carries it in the engine frame ([Mesh-Import.md](../offline/Mesh-Import.md#the-offline-tools)).
+The camera looks down its own -z in the source frame. The pack carries its
+transform in the [engine frame](../offline/Mesh-Import.md#the-offline-tools).

@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -24,6 +25,13 @@ def golden_record():
     coefficients = np.arange(-12, 12, dtype='<i2')
     return (asset.HEADER.pack(asset.VERSION, asset.SH_PROBES_FLAG_INSIDE_MASK, 1, 2, 3, 4, 5, 6, 0.25, 2, 1, 1)
             + coefficients.tobytes() + np.packbits([True, False], bitorder='little').tobytes())
+
+
+def probe_scene(lights=(), region=None):
+    """A scene fixture with the probe bake's camera and indirect settings."""
+    lens = SimpleNamespace(near_z=0.001, region=region)
+    return SimpleNamespace(path=None, lights=list(lights), camera=SimpleNamespace(components={"camera": lens}),
+                           indirect=SimpleNamespace(albedo_boost=1.0))
 
 
 class ProbeTests(unittest.TestCase):
@@ -68,7 +76,6 @@ class ProbeTests(unittest.TestCase):
 
     @needs_llvm
     def test_direct_sky_reaches_the_record(self):
-        from types import SimpleNamespace
         from tests.soup import corridor
 
         source = corridor(albedo=0)
@@ -78,9 +85,7 @@ class ProbeTests(unittest.TestCase):
         indirect = SimpleNamespace(bounces=2, rays=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=indirect))
         colour = np.array([0.4, 0.6, 1.0])
-        scene = SimpleNamespace(path=None, lights=[dict(type='sky', mode=LIGHT_MODE_BAKED, color=colour.tolist(), intensity=1.0)],
-                                camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
-                                indirect=SimpleNamespace(albedo_boost=1.0))
+        scene = probe_scene([dict(type='sky', mode=LIGHT_MODE_BAKED, color=colour.tolist(), intensity=1.0)])
         lattice = (points, 1.0, points[0], np.ones(3), np.ones(3, dtype=int))
         with mock.patch.object(sh, 'load', return_value=requested), \
                 mock.patch.object(sh, 'load_source', return_value=source), mock.patch.object(sh, 'grid', return_value=lattice):
@@ -93,7 +98,6 @@ class ProbeTests(unittest.TestCase):
 
     @needs_llvm
     def test_sky_transport_through_checker_cutout(self):
-        from types import SimpleNamespace
         from tests.test_r3d_alpha_reference import checker_source
         from tests.test_r3d_alpha_cutout import KEEP_ALPHA, CARD_Z
         from r3d.light import AlphaTest
@@ -108,10 +112,7 @@ class ProbeTests(unittest.TestCase):
             requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=1)
             job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=2, rays=1)))
             colour = np.array([0.4, 0.6, 1.0])
-            scene = SimpleNamespace(path=None,
-                                    lights=[dict(type='sky', mode=LIGHT_MODE_BAKED, color=colour.tolist(), intensity=1.0)],
-                                    camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
-                                    indirect=SimpleNamespace(albedo_boost=1.0))
+            scene = probe_scene([dict(type='sky', mode=LIGHT_MODE_BAKED, color=colour.tolist(), intensity=1.0)])
             directions = sphere_directions(DIRECTIONS)
             origins = np.broadcast_to(points, directions.shape).copy()
             opaque = RayQuery(source.p, source.tri_v).blocked(origins, directions)
@@ -129,7 +130,6 @@ class ProbeTests(unittest.TestCase):
 
     @needs_llvm
     def test_grid_wire_order(self):
-        from types import SimpleNamespace
         from tests.soup import corridor
 
         dims = np.array([2, 3, 4])
@@ -139,8 +139,7 @@ class ProbeTests(unittest.TestCase):
         settings = SimpleNamespace(path=None, seed=0, alpha_keep=None, double_sided=set())
         indirect = SimpleNamespace(bounces=2)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=indirect))
-        scene = SimpleNamespace(path=None, lights=[], camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
-                                indirect=SimpleNamespace(albedo_boost=1.0))
+        scene = probe_scene()
         transport = mock.Mock()
         transport._radiance.side_effect = lambda origins, rays, seed: origins * (1 + rays[:, Z_AXIS, None])
         lattice = (points, 1.0, np.zeros(3), np.ones(3), dims)
@@ -165,7 +164,6 @@ class ProbeTests(unittest.TestCase):
 
     @needs_llvm
     def test_lit_corridor_pack_aligns_probes_and_mesh(self):
-        from types import SimpleNamespace
         from asset.asset_pack import build_pack, parse_pack
         from asset.engine_frame import to_engine
         from r3d.sh_probe_asset import TYPE
@@ -177,9 +175,8 @@ class ProbeTests(unittest.TestCase):
         settings = SimpleNamespace(path=None, seed=0, alpha_keep=None, double_sided=set())
         requested = SimpleNamespace(spacing=0.5, directions=DIRECTIONS, spp=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=1, rays=1)))
-        camera = SimpleNamespace(near_z=0.001, region=([0.25, 0.25, 1.0], [1.25, 1.25, 2.0]))
-        scene = SimpleNamespace(path=None, lights=[sun([0, 0, 1])], camera=SimpleNamespace(component=camera),
-                                indirect=SimpleNamespace(albedo_boost=1.0))
+        region = ([0.25, 0.25, 1.0], [1.25, 1.25, 2.0])
+        scene = probe_scene([sun([0, 0, 1])], region)
         with mock.patch.object(sh, 'load', return_value=requested), \
                 mock.patch.object(sh, 'load_source', return_value=source):
             raw = sh.bake(job, scene)
@@ -348,7 +345,6 @@ class ProbeTests(unittest.TestCase):
 
     @needs_llvm
     def test_closed_box_inside_and_coefficient_bytes(self):
-        from types import SimpleNamespace
         from tests.soup import box
         import hashlib
 
@@ -359,8 +355,7 @@ class ProbeTests(unittest.TestCase):
         settings = SimpleNamespace(seed=0, alpha_keep=None, double_sided=set())
         requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=2)))
-        scene = SimpleNamespace(path=None, lights=[], camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
-                                indirect=SimpleNamespace(albedo_boost=1.0))
+        scene = probe_scene()
         transport = mock.Mock()
         transport._radiance.side_effect = lambda origins, rays, seed: np.abs(origins)
         lattice = (points, 1.0, points[0], np.ones(3), dims)
@@ -409,7 +404,6 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual(keys[item.output], item.key)
 
     def test_pack_mirrors_source_record_once(self):
-        from types import SimpleNamespace
         from asset.asset_pack import parse_pack
         from asset import table_asset
         from r3d import build_pack

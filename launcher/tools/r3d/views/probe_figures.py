@@ -27,7 +27,7 @@ from docs.figures import rgb, save_gif, save_png  # noqa: E402
 from docs.plot_style import DPI, LABEL_SIZE, MUTED, SLOTS, figure, save  # noqa: E402
 from r3d.fitted_variant import placed_variant  # noqa: E402
 from r3d.geometry import face_normals, hit_barycentrics  # noqa: E402
-from r3d.import_settings import load_scene  # noqa: E402
+from r3d.import_settings import flight_clip, load_scene  # noqa: E402
 from r3d.light import AlphaTest, encode_srgb8  # noqa: E402
 from r3d.mesh_source import load_source  # noqa: E402
 from r3d.poses import camera_basis, camera_rays  # noqa: E402
@@ -271,8 +271,9 @@ def probed(scene_path, object_name):
     inputs = reference_inputs(job, scene)
     camera = inputs.camera
     path = None
-    if camera.path is not None:
-        *_, path = held_out_rows(camera, job.renderer.fit.score)
+    flight = flight_clip(scene, scene.camera)
+    if flight is not None:
+        *_, path = held_out_rows(flight, camera, job.renderer.fit.score)
     source = load_source(job.settings, np.float32)
     keep_alpha = job.settings.alpha_keep
     source.intersector = RayQuery(source.p, source.tri_v,

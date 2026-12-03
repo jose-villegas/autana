@@ -111,11 +111,8 @@ intensity = 3.0
 
 ## 4. Add a camera
 
-The camera object has the lens and, if it flies a glTF animation, the clip:
-its `NAME.anim.toml`, relative to the scene file, and the node that is the
-camera ([Animation-Tracks.md](animation/Animation-Tracks.md)). A `region` (the box
-region `visibility` culls against) belongs here only when a placed mesh has
-that step:
+The camera component holds the lens. Add a `region` when a placed mesh
+uses it for visibility or probe placement.
 
 ```toml
 [[objects]]
@@ -124,7 +121,17 @@ name = "camera"
 [objects.camera]
 half_fov_short_tan = 0.62
 near_z = 6.0
-# path = { animation = "flight.anim.toml", node = "camera" }
+```
+
+A flight adds a director. This example plays `flight.anim.toml` and binds its
+`camera` track to the camera object. See [Animation Tracks](animation/Animation-Tracks.md).
+
+```toml
+[objects.director]
+timeline = "flight"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 ```
 
 ## 5. Bake
