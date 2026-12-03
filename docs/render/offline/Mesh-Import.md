@@ -303,29 +303,29 @@ stored and drawn triangle costs per group. Generate it with
 `cards_report.py SCENE --object NAME --docs`.
 `render_doc_images.sh` turns it into a table.
 
-<!-- generated: sponza-atrium-fitted-full-cards sha256=5f120b388ba49c0929fe63173a68dd15ca135932a28c13b117753ed6568bad54 -->
+<!-- generated: sponza-atrium-fitted-full-cards sha256=75c34ffc5780b3a1dbc46b5b20b9c8aa30e10cabc26d90882e99b1769d52219c -->
 | Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | leaf | leaf | fit | 50.6% | 87.6% | 80.8% | 62.7% | 63.9% | 63.8% | 5 | 1 | 236 | yes | 8 | 0 | 18.3% | 16435 | 118 | 236 | 2 | 21560 |
 | Material__57 | sponza_01 | crossed | 57.0% | 100.0% | 100.0% | 67.3% | 63.0% | 77.4% |  | 4 | 32 | yes | 4 | 0 | 8.8% | 888 | 4 | 8 | 1 | 10780 |
 | Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 4 | 0 | 6.9% | 800 | 4 | 8 | 1 | 10780 |
 
-requested 13313, ceiling 30000, freed 188, rest budget 12913, emitted by the unlit import 32617
+requested 37988, ceiling 35500, rest budget 25150, emitted by the unlit import 37338
 <!-- /generated: sponza-atrium-fitted-full-cards -->
 
-<!-- generated: bistro-street-fitted-full-cards sha256=e5f4d6a014db8dc7806413f6861a397af3d0ee8557e6611fc865b0101d840ca6 -->
+<!-- generated: bistro-street-fitted-full-cards sha256=89a46ed0a74b07306e45428d53bde8d9eb2e3c61cc64c5e4718117f4595ac99a -->
 | Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | MASTER_Glass_Dirty_MASKED | MASTER_Glass_Dirty_MASKED |  | 100.0% | 0.0% | 0.0% |  |  |  | 5 | 0 | 0 | no | 0 | 13 | 0.0% | 0 | 0 | 0 | 0 | 0 |
 | Foliage_Flowers.DoubleSided | Foliage_Flowers.DoubleSided | fit | 38.7% | 77.9% | 76.7% | 73.7% | 32.3% | 36.7% | 5 | 1 | 16 | yes | 3 | 2 | 19.8% | 146 | 8 | 16 | 1 | 10780 |
-| MASTER_Forge_Metal | MASTER_Forge_Metal |  | 73.3% | 75.8% | 75.0% | 29.2% |  | 33.3% | 20 | 0 | 0 | no | 0 | 27 | 14.6% | 0 | 1 | 0 | 0 | 0 |
+| MASTER_Forge_Metal | MASTER_Forge_Metal |  | 73.3% | 75.8% | 75.0% | 29.2% |  |  | 20 | 0 | 0 | no | 0 | 27 | 14.6% | 0 | 1 | 0 | 0 | 0 |
 | MASTER_Side_Letters | MASTER_Side_Letters |  | 58.3% | 30.2% | 29.0% | 1.0% | 0.0% |  | 40 | 0 | 0 | no | 0 | 1 | 17.9% | 0 | 2 | 0 | 0 | 0 |
-| Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided |  | 64.6% | 66.7% | 72.6% | 41.7% | 43.8% | 38.1% | 20 | 0 | 0 | no | 0 | 1 | 23.0% | 0 | 1201 | 0 | 0 | 0 |
-| Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided |  | 54.2% | 74.2% | 76.8% | 40.3% | 44.1% | 42.9% | 20 | 0 | 0 | no | 0 | 1 | 24.1% | 0 | 1385 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided |  | 64.6% | 66.7% | 72.6% | 41.7% | 43.8% |  | 20 | 0 | 0 | no | 0 | 1 | 23.0% | 0 | 1201 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided |  | 54.2% | 74.2% | 76.8% | 40.3% | 44.1% |  | 20 | 0 | 0 | no | 0 | 1 | 24.1% | 0 | 1385 | 0 | 0 | 0 |
 | Foliage_Ivy_leaf_a.DoubleSided | Foliage_Ivy_leaf_a.DoubleSided | fit | 51.5% | 86.1% | 85.2% | 48.3% | 46.1% |  | 5 | 1 | 534 | yes | 4 | 7 | 13.3% | 13958 | 267 | 534 | 3 | 32340 |
 | Foliage_Leaves.DoubleSided | Foliage_Leaves.DoubleSided | fit | 77.5% | 82.8% | 81.8% | 88.1% | 71.7% |  | 5 | 1 | 384 | yes | 3 | 4 | 0.6% | 13494 | 192 | 384 | 3 | 32340 |
 
-requested 33178, ceiling 34500, freed 0, rest budget 30061, emitted by the unlit import 32032
+requested 80517, ceiling 74800, rest budget 67712, emitted by the unlit import 75898
 <!-- /generated: bistro-street-fitted-full-cards -->
 
 #### thin
