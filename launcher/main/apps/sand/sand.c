@@ -208,6 +208,7 @@ sand_init(sand_t* s, uint8_t* cells, int w, int h, uint32_t seed) {
     s->stamp_side_x = 0;
     s->stamp_side_y = 0;
     s->stamped = false;
+    s->impulse_stamps_valid = false;
     s->lane_scratch = NULL;
     s->impulse_buf = NULL;
     s->impulse_max = 0;
@@ -293,6 +294,7 @@ sand_step_stamp_bytes(int w, int h) {
 void
 sand_enable_step_stamps(sand_t* s, uint8_t* bits) {
     s->step_stamps = bits;
+    s->impulse_stamps_valid = false;
     if (bits != NULL) {
         memset(bits, 0, sand_step_stamp_bytes(s->w, s->h));
     }
@@ -468,6 +470,7 @@ sand_clear(sand_t* s) {
      * no longer matches. Dropping them here avoids paying for it later: no
      * stale index survives. */
     s->impulse_count = 0;
+    sand_impulse_stamps_clear(s);
 }
 
 cell_t

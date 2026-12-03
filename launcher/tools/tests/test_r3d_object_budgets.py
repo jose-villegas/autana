@@ -39,7 +39,7 @@ class ObjectBudgetTests(unittest.TestCase):
     def test_ownership_through_bake_geometry(self):
         from types import SimpleNamespace as NS
         from unittest.mock import patch
-        from r3d import mesh_import as importer
+        from r3d import mesh_import as importer, mesh_source
         p, t, o = props()
         uv = np.array([[0., 0.], [1., 0.]])
         tt = np.ones_like(t)
@@ -49,26 +49,28 @@ class ObjectBudgetTests(unittest.TestCase):
                      sample=lambda coords, lod: np.column_stack([np.ones((len(coords), 3)), coords[:, 0]]))
         src = NS(p=p, uv=uv, tri_v=t, tri_t=tt, tri_m=o.copy(), tri_o=o.copy(),
                  object_names=['near', 'far'], names=['plain', 'leaf'], textures=[texture, texture])
-        settings = NS(seed=5, position_scale=None, alpha_keep=0.5, double_sided=[], cards=None,
+        settings = NS(seed=5, position_scale=None, alpha_keep=0.5, double_sided=[], cards=None, curves=False,
                       thin=NS(material='leaf', keep=0.7),
                       simplify=NS(dense_edge=0.5, seal_seams=True, colour_deviation=1),
                       meshes=[{'match': {'object': 'far'}}])
-        job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region'),
+        job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region', rounds=1),
                                                 variant=NS(name='full', triangles=2000)), bake=None)
         probe_source = NS(**vars(src))
         stages = []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
+            self.assertEqual(len(result[0]), np.count_nonzero(result[3]))
             stages.append('alpha')
             return result
-        def visible(v, scene, source, p, triangles, *args, alpha_keep):
+        def probe_query(source, alpha_keep):
             self.assertIs(source, probe_source)
             self.assertEqual(alpha_keep, settings.alpha_keep)
             np.testing.assert_array_equal(source.tri_v, t)
             np.testing.assert_array_equal(source.tri_t, tt)
             np.testing.assert_array_equal(source.tri_o, o)
-            np.testing.assert_array_equal(triangles, t[masked_rows:])
-            np.testing.assert_array_equal(src.tri_o, o[masked_rows:])
+
+        def visible(p, triangles, *args, unit):
+            np.testing.assert_array_equal(triangles, t[masked_rows:], "visibility sees the alpha-masked triangles")
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
             stages.append('visibility')
@@ -86,16 +88,21 @@ class ObjectBudgetTests(unittest.TestCase):
             self.assertEqual(len(result[2]), len(result[3]))
             stages.append('seal')
             return result
-        original_mask = importer.triangle_mask
+        original_mask = mesh_source.drop_masked
+        camera = NS(component=NS(near_z=0.1))
+        region = NS(camera=camera, region=([-1.] * 3, [1.] * 3))
         with patch.object(importer, 'load_source', side_effect=[src, probe_source]) as load, \
                 patch.object(importer, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
-                patch.object(importer, 'triangle_mask', side_effect=mask), \
-                patch.object(importer, 'visible_triangles', side_effect=visible), \
+                patch.object(mesh_source, 'drop_masked', side_effect=mask), \
+                patch.object(importer.probes, 'source_query', side_effect=probe_query) as query, \
+                patch.object(importer.probes, 'free_space', return_value=(np.zeros((1, 3)), ('kept',))), \
+                patch.object(importer, 'visible_from_region', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \
                 patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):
-            result = importer.bake_geometry(job, None, carve=True)
+            result = importer.bake_geometry(job, region, carve=True)
+        query.assert_called_once()
         self.assertEqual(load.call_args_list[-1].args, (settings, np.float32))
         self.assertEqual(stages, ['alpha', 'visibility', 'thin/dense', 'seal'])
         _, (positions, _, faces, materials) = result.shapes[0]["copies"][0]

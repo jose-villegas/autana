@@ -1,8 +1,6 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
-import mmap
-import pickle
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
@@ -20,6 +18,7 @@ from scipy.ndimage import distance_transform_edt
 from r3d import log
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
+from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import mask_iou, outline_spill, outline_thickness, polygon_depth
@@ -42,6 +41,18 @@ OUTLINE_SPILL_PIXELS = 1.0
 INSIDE_DEPTH = 0.04
 # The lowest measured agreement, 0.30, needs the smallest budgets in both dense scenes.
 INSIDE_AGREEMENT = 0.3
+# A repeated shape is seen up close at each copy while runtime LOD thins it far away, so its relief keeps one
+# outline pixel of depth over most of it: a 3,207-triangle lion relief reads as a face at 409 triangles, as a
+# blob at 60.
+REPEAT_INSIDE_AGREEMENT = 0.6
+# Its features are mostly turns of the surface that depth barely sees, so it also keeps each pixel's slope at
+# least as well as the lion at 444 triangles, which still reads as a face (54% within 20 degrees); at 358 (49%)
+# its face is a blob.
+REPEAT_SHADING_ANGLE = 20.0
+REPEAT_SHADING_AGREEMENT = 0.5
+# Seam splits a fit adds per triangle of its start's rest. Measured fits split 8.0% (5,422 of a 67,707-triangle
+# rest), 3.8% (1,151 of 30,019) and 2.7% (352 of 12,913); 0.09 holds the highest with margin.
+SPLIT_RATE = 0.09
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
@@ -53,9 +64,10 @@ GRID_COARSE_STEPS = math.floor(2 * math.log2(MAX_FLOOR_SHARE / FLOOR_SHARE))
 # Powers of two give exact floor shares on the even steps of the sqrt(2) grid.
 FLOOR_SHARES = tuple(FLOOR_SHARE * 2 ** (k / 2) for k in range(GRID_COARSE_STEPS + 1))
 REFINE_SLACK = 0.01
+# Geometric halvings between the coarsest matching grid error and the next, failing one: a 2,215-triangle pot
+# placed 8 times matches at 460 triangles three halvings past the grid's 753.
+FLOOR_REFINE_STEPS = 3
 REFINE_STEPS = 8
-# Keep mapped NumPy arrays aligned for their native kernels.
-BUFFER_ALIGNMENT = 64
 _worker_pieces = ()
 
 
@@ -124,16 +136,47 @@ class Piece:
             yield from polygon_depth(pixels, depths, OUTLINE_SIDE, conservative=True)
 
     @cached_property
+    def _pixel_depth(self):
+        """One view pixel in the depth views' units."""
+        return self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1)
+
+    @cached_property
     def _source_depth(self):
         return tuple(self._depth_views(self.positions, self.triangles))
 
     def _inside_matches(self, positions, triangles, *, views=None):
         if views is None:
             views = self._depth_views(positions, triangles)
+        if self.copies > 1:
+            tolerance, agreement = self._pixel_depth, REPEAT_INSIDE_AGREEMENT
+        else:
+            tolerance, agreement = INSIDE_DEPTH, INSIDE_AGREEMENT
         for source, drawn in zip(self._source_depth, views, strict=True):
             covered = np.isfinite(source)
-            agree = np.abs(drawn[covered] - source[covered]) <= INSIDE_DEPTH
-            if np.count_nonzero(agree) < INSIDE_AGREEMENT * len(agree):
+            agree = np.abs(drawn[covered] - source[covered]) <= tolerance
+            if np.count_nonzero(agree) < agreement * len(agree):
+                return False
+        return True
+
+    def _view_normals(self, views):
+        """Each pixel's surface normal from its depth slope, NaN where a neighbour is uncovered."""
+        spacing = self._pixel_depth
+        for depth in views:
+            rows, columns = np.gradient(np.where(np.isfinite(depth), depth, np.nan), spacing)
+            normal = np.stack((-columns, -rows, np.ones_like(rows)), axis=-1)
+            yield normal / np.linalg.norm(normal, axis=-1, keepdims=True)
+
+    @cached_property
+    def _source_normals(self):
+        return tuple(self._view_normals(self._source_depth))
+
+    def _shading_matches(self, views):
+        least = math.cos(math.radians(REPEAT_SHADING_ANGLE))
+        for source, drawn in zip(self._source_normals, self._view_normals(views), strict=True):
+            covered = np.isfinite(source[..., 0])
+            # An uncovered drawn neighbour gives NaN, which never agrees.
+            agree = np.sum(source[covered] * drawn[covered], axis=-1) >= least
+            if np.count_nonzero(agree) < REPEAT_SHADING_AGREEMENT * len(agree):
                 return False
         return True
 
@@ -147,17 +190,29 @@ class Piece:
     def matches_shape(self, positions, triangles):
         views = tuple(self._depth_views(positions, triangles))
         return (all(score >= OUTLINE_IOU for score in self._outline_iou(views)) and self._outlines_stay(views)
-                and self._inside_matches(positions, triangles, views=views))
+                and self._inside_matches(positions, triangles, views=views)
+                and (self.copies == 1 or self._shading_matches(views)))
 
     @cached_property
     def _outline_floor(self):
-        """The coarsest grid point that meets all views, and its measured count."""
+        """The coarsest error that meets all views, and its measured count: the coarsest matching grid point, refined
+        toward the next grid point by FLOOR_REFINE_STEPS halvings."""
         if self.constant or not len(self.triangles) or not self.diagonal:
             return math.inf, None
-        for error in reversed(self._measured_curve[0]):
-            count, matches = self._sample(error)
-            if matches:
-                return error, count
+        errors = list(self._measured_curve[0])
+        for index in range(len(errors) - 1, -1, -1):
+            count, matches = self._sample(errors[index])
+            if not matches:
+                continue
+            low, high = errors[index], errors[index + 1] if index + 1 < len(errors) else None
+            for _ in range(FLOOR_REFINE_STEPS if low > 0 and high is not None else 0):
+                middle = math.sqrt(low * high)
+                middle_count, middle_matches = self._sample(middle)
+                if middle_matches:
+                    low, count = middle, middle_count
+                else:
+                    high = middle
+            return low, count
         return 0.0, len(self.triangles) - self.fixed
 
     @property
@@ -190,6 +245,21 @@ class Piece:
 
 
 @dataclass(frozen=True)
+class Splits:
+    """A fit's seam splits on the start's rest: the named pieces plus `held` rest triangles outside them, at `rate`
+    added triangles per rest triangle."""
+
+    rate: float = 0.0
+    pieces: frozenset = frozenset()
+    held: int = 0
+
+
+def split_reserve(rest, rate=SPLIT_RATE) -> int:
+    """The triangles a fitted start leaves free in both totals for the seam splits of its `rest` triangles."""
+    return math.ceil(rate * rest)
+
+
+@dataclass(frozen=True)
 class SharedError:
     """The selected error, each piece's nominal count and the floor share."""
 
@@ -198,30 +268,9 @@ class SharedError:
     floor_share: float = FLOOR_SHARE
 
 
-def _init_worker(path, graph_offset, spans):
+def _init_worker(path, layout):
     global _worker_pieces
-    with path.open("rb") as stream:
-        # NumPy views keep the mapping alive for the worker's lifetime.
-        data = memoryview(mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_COPY))
-        stream.seek(graph_offset)
-        _worker_pieces = pickle.load(stream, buffers=(data[a:b] for a, b in spans))
-
-
-def _piece_file(path, pieces):
-    """Write the piece graph and its array buffers once for all worker processes."""
-    spans = []
-    with path.open("wb") as stream:
-        def buffer(array):
-            start = stream.tell()
-            stream.write(bytes(-start % BUFFER_ALIGNMENT))
-            start = stream.tell()
-            stream.write(array.raw())
-            spans.append((start, stream.tell()))
-
-        graph = pickle.dumps(pieces, protocol=pickle.HIGHEST_PROTOCOL, buffer_callback=buffer)
-        graph_offset = stream.tell()
-        stream.write(graph)
-    return graph_offset, spans
+    _worker_pieces = read_mapped(path, layout)
 
 
 def _count_point(task):
@@ -234,20 +283,22 @@ def _outline_piece(index):
 
 
 def _measure(pieces, limits, pool=None):
-    tasks = []
+    tasks, pending, floors = [], [], {}
     for index, (piece, limit) in enumerate(zip(pieces, limits)):
         errors, counts = piece._measured_curve
+        floor, floor_count = piece.__dict__.get("_outline_floor", (None, None))
+        # A refined outline floor joins the grid; cap() keeps every earlier measurement below it.
+        if floor is not None and 0 < floor < math.inf and floor not in errors:
+            position = bisect_right(errors, floor)
+            assert position >= len(counts), f"{piece.name}: measured past its outline floor"
+            errors.insert(position, floor)
         end = bisect_right(errors, limit) or len(errors)
-        tasks.extend((index, error) for error in errors[len(counts):end])
-    pending = []
-    floors = {}
-    for index, error in tasks:
-        piece = pieces[index]
-        floor, count = piece.__dict__.get("_outline_floor", (None, None))
-        if error == floor:
-            floors[index, error] = count, True
-        else:
-            pending.append((index, error))
+        for error in errors[len(counts):end]:
+            tasks.append((index, error))
+            if error == floor:
+                floors[index, error] = floor_count, True
+            else:
+                pending.append((index, error))
     if pool is not None and len(pending) > 1:
         # Stable order keeps each piece's results in ascending error order.
         pending.sort(key=lambda task: -len(pieces[task[0]].triangles))
@@ -324,22 +375,24 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
-    """Solve the floor and shared error, allowing estimated costs to overrun."""
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
+    """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
+    triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
 
     def trial(error, share, full=False):
         counts = {}
-        actual_drawn = actual_stored = fixed
+        actual_drawn, actual_stored = fixed
         for piece in pieces:
             count = len(piece.triangles) - piece.fixed if full else piece_count(piece, error, share)
             counts[piece.name] = count
             extra, stored_meshes = costs.get(piece.name, (0, 1))
             actual_drawn += piece.copies * (count + extra)
             actual_stored += stored_meshes * (count + extra)
-        return SharedError(error, counts, share), actual_drawn, actual_stored
+        reserve = split_reserve(sum(counts[name] for name in splits.pieces) + splits.held, splits.rate)
+        return SharedError(error, counts, share), actual_drawn + reserve, actual_stored + reserve
 
     def fits(result):
         return within(result[1], result[2], drawn, stored)
@@ -348,8 +401,8 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
     if fits(full):
         return full[0]
 
-    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed)
-    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed)
+    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed[0])
+    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed[1])
     with ExitStack() as stack:
         @cache
         def pool():
@@ -359,9 +412,8 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
                 set_forkserver_preload([__name__, "r3d.simplify"])
             directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
             path = Path(directory) / "pieces"
-            graph_offset, spans = _piece_file(path, pieces)
             return stack.enter_context(ProcessPoolExecutor(mp_context=get_context(method), initializer=_init_worker,
-                                                           initargs=(path, graph_offset, spans)))
+                                                           initargs=(path, write_mapped(path, pieces))))
 
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),
@@ -375,12 +427,12 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
             floors = trial(high, share)
-            if within(floors[1] - fixed, floors[2] - fixed, floor_drawn, floor_stored):
+            if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
         else:
             if not estimated:
                 raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
-                                    f"including {fixed} fixed triangles at share {share:g}, over the reserve of "
+                                    f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, over the reserve of "
                                     f"{FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} and ceiling "
                                     f"{stored} (drawn reserve {floor_drawn}, stored reserve {floor_stored})")
             return floors[0]

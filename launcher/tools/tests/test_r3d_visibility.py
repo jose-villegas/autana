@@ -15,11 +15,11 @@ try:
     from tests import soup
 
     from r3d import mesh_import, mesh_source, reference_set
+    from r3d.reference_set import PROBE_SEED
+    from r3d.views import probes
     from r3d import simplify as simplifier
     from r3d.light import coincident_faces, visible_from_region
     from r3d.import_settings import SettingsError
-    from r3d.reference_set import PROBE_SEED
-    from r3d.views import probes
     from r3d.obj import Texture
     from r3d.objects import stand_ins
     from r3d.objects.allocate import Piece
@@ -126,14 +126,15 @@ class ImportWiringTests(unittest.TestCase):
         source = SimpleNamespace(p=points, colors=None, uv=uv, tri_v=tris, tri_t=tri_t, tri_o=tri_o,
                                  tri_m=materials, names=["m"], textures=textures, object_names=names, two_sided=False)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=0.5 if alpha is not None else None,
-                                   thin=None, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
+                                   thin=None, curves=False, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
                                                                        seal_seams=False), double_sided=set(), meshes=[])
         renderer = SimpleNamespace(visibility=None if seen is None else SimpleNamespace(rounds=1),
-                                   variant=SimpleNamespace(triangles=budget or len(tris), split_reserve=0))
+                                   variant=SimpleNamespace(triangles=budget or len(tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "RayQuery"), \
-                mock.patch.object(mesh_import, "visible_triangles", return_value=seen), \
+                mock.patch.object(mesh_import, "place_visibility_eyes"), \
+                mock.patch.object(mesh_import, "visible_from_region", return_value=seen), \
                 mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
             return mesh_import.bake_geometry(job, None)
 
@@ -220,6 +221,19 @@ class ImportWiringTests(unittest.TestCase):
             self.assertEqual(counts, emitted)
         self.assertEqual(geometry.mesh_report['allocation_trials'], 1)
 
+    @needs_llvm
+    def test_the_import_step_uses_the_camera_region(self):
+        points, tris, _ = scene(card([0, 0, 5]))
+        source = SimpleNamespace(p=points, tri_v=tris)
+        bounds = ((-1, -1, -1), (1, 1, 1))
+        camera = SimpleNamespace(component=SimpleNamespace(near_z=0.1))
+        scene_ = SimpleNamespace(region=bounds, camera=camera)
+        settings = SimpleNamespace(alpha_keep=None)
+        with mock.patch.object(mesh_import, "load_source", return_value=source), \
+                mock.patch.object(probes, "free_space", wraps=probes.free_space) as place:
+            mesh_import.place_visibility_eyes(settings, scene_)
+        self.assertEqual(place.call_args.args[2:4], bounds)
+
 
 @needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
@@ -235,38 +249,30 @@ class RegionTests(unittest.TestCase):
 
     def test_region_reports_rejected_probe_counts_and_accepts_one_kept_probe(self):
         box = soup.box((20.0,) * 3)
+        p, tris, _ = scene(card([0, 0, 0], half=10.0))
         camera = SimpleNamespace(component=SimpleNamespace(near_z=1.0))
-        visibility = SimpleNamespace(source="camera_region", rounds=1)
+        settings = SimpleNamespace(alpha_keep=None)
         cases = (
-            ("inside", box.vertices, box.faces, soup.rays(box), ([-1.0] * 3, [1.0] * 3), 1, 0),
-            ("near", *scene(card([0, 0, 0], half=10.0)), ([-1.0, -1.0, 0.1], [1.0, 1.0, 0.5]), 0, 1),
-            ("kept", *scene(card([0, 0, 0], half=10.0)), ([-1.0, -1.0, 4.0], [1.0, 1.0, 5.0]), 0, 0),
+            ("inside", box.vertices, box.faces, ([-1.0] * 3, [1.0] * 3), 1, 0),
+            ("near", p, tris, ([-1.0, -1.0, 0.1], [1.0, 1.0, 0.5]), 0, 1),
+            ("kept", p, tris, ([-1.0, -1.0, 4.0], [1.0, 1.0, 5.0]), 0, 0),
         )
-        for name, p, tris, query, bounds, inside, near in cases:
-            with self.subTest(state=name), mock.patch.object(mesh_import, "visible_from_region") as trace:
-                path = pathlib.Path(f"{name}.scene.toml")
-                scene_ = SimpleNamespace(camera=camera, region=bounds, path=path)
-                source = SimpleNamespace(p=p, tri_v=tris)
-                args = (visibility, scene_, source, p, tris, np.zeros(len(tris), dtype=bool), query,
-                        np.random.default_rng(0))
+        for name, p, tris, bounds, inside, near in cases:
+            source = SimpleNamespace(p=p, tri_v=tris)
+            scene_ = SimpleNamespace(camera=camera, region=bounds, path=pathlib.Path(f"{name}.scene.toml"))
+            with self.subTest(state=name), mock.patch.object(mesh_import, "load_source", return_value=source):
                 if inside or near:
                     with self.assertRaises(SettingsError) as error:
-                        mesh_import.visible_triangles(*args, alpha_keep=None)
-                    self.assertIn(str(path), str(error.exception))
+                        mesh_import.place_visibility_eyes(settings, scene_)
+                    self.assertIn(str(scene_.path), str(error.exception))
                     self.assertIn(f"(probes=1, inside={inside}, near={near})", str(error.exception))
-                    trace.assert_not_called()
                 else:
-                    mesh_import.visible_triangles(*args, alpha_keep=None)
-                    self.assertEqual(trace.call_args.args[-1].shape, (1, 3))
+                    self.assertEqual(mesh_import.place_visibility_eyes(settings, scene_).shape, (1, 3))
 
     def test_region_visibility_with_no_triangles_returns_an_empty_mask(self):
-        visibility = SimpleNamespace(source="camera_region", rounds=1)
-        camera = SimpleNamespace(component=SimpleNamespace(near_z=1.0))
-        scene_ = SimpleNamespace(camera=camera, region=([-1.0] * 3, [1.0] * 3))
         tris = np.empty((0, 3), dtype=int)
-        source = SimpleNamespace(p=np.empty((0, 3)), tri_v=tris)
-        mask = mesh_import.visible_triangles(visibility, scene_, source, source.p, tris, np.empty(0, dtype=bool), None,
-                                             np.random.default_rng(0), alpha_keep=None)
+        mask = visible_from_region(np.empty((0, 3)), tris, np.empty(0, dtype=bool), None, 1, 0,
+                                   np.empty((0, 3)))
         np.testing.assert_array_equal(mask, np.empty(0, dtype=bool))
         self.assertEqual(mask.dtype, np.dtype(bool))
 
@@ -284,7 +290,7 @@ class RegionTests(unittest.TestCase):
             scene_ = SimpleNamespace(camera=SimpleNamespace(component=camera), region=bounds,
                                      path=pathlib.Path("checker.scene.toml"))
             options = SimpleNamespace(spacing=None, face=8)
-            settings = SimpleNamespace(alpha_keep=0.75, fit=SimpleNamespace(probes=options), cards=None,
+            settings = SimpleNamespace(alpha_keep=0.75, fit=SimpleNamespace(probes=options), cards=None, curves=False, meshes=[],
                                        seed=0, position_scale=None, thin=None, simplify=None, double_sided=set())
             renderer = SimpleNamespace(visibility=SimpleNamespace(source="camera_region", rounds=1),
                                        variant=SimpleNamespace(triangles=None))
@@ -325,12 +331,14 @@ class RegionTests(unittest.TestCase):
         camera = SimpleNamespace(near_z=1.0)
         region = SimpleNamespace(camera=SimpleNamespace(component=camera), region=bounds,
                                  path=pathlib.Path("room.scene.toml"))
-        visibility = SimpleNamespace(source="camera_region", rounds=16)
+        rounds = 16
         spacing = 4.0
         source = SimpleNamespace(p=mesh.vertices, tri_v=mesh.faces)
+        settings = SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=SimpleNamespace(spacing=spacing)))
+        with mock.patch.object(mesh_import, "load_source", return_value=source):
+            eyes = mesh_import.place_visibility_eyes(settings, region)
         for seed in range(4):
-            kept = mesh_import.visible_triangles(visibility, region, source, mesh.vertices, mesh.faces, double, query,
-                                                 np.random.default_rng(seed), spacing, alpha_keep=None)
+            kept = visible_from_region(mesh.vertices, mesh.faces, double, query, rounds, seed, eyes)
             self.assertTrue(kept[:room_faces].all(), f"seed {seed}: a room triangle was dropped")
             self.assertFalse(kept[room_faces:].any(), f"seed {seed}: a hull triangle was visible")
 
@@ -342,19 +350,19 @@ class RegionTests(unittest.TestCase):
                                  tri_m=np.zeros(len(tris), dtype=int), names=["m"], textures=[None],
                                  object_names=["outer", "inner"], two_sided=False)
         steps = SimpleNamespace(dense_edge=32.0, colour_deviation=1.0, seal_seams=False)
-        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None,
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, curves=False,
                                    simplify=steps, double_sided=set(), meshes=[])
         renderer = SimpleNamespace(visibility=SimpleNamespace(rounds=4),
-                                   variant=SimpleNamespace(triangles=len(tris), split_reserve=0))
+                                   variant=SimpleNamespace(triangles=len(tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         query = soup.rays(soup.Soup(points, tris))
         region = ([-0.5, -0.5, 20.0], [0.5, 0.5, 21.0])
         seen = visible_from_region(points, tris, np.zeros(len(tris), dtype=bool), query,
-                                   renderer.visibility.rounds, np.random.default_rng(settings.seed), np.array(region))
+                                   renderer.visibility.rounds, settings.seed, np.array(region))
         self.assertFalse(seen[owners == 1].any())
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
-            camera = SimpleNamespace(component=SimpleNamespace(near_z=1.0))
+            camera = SimpleNamespace(component=SimpleNamespace(near_z=0.1))
             geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region, camera=camera), carve=True)
         return geometry, box_minimum(points, tris[owners == 1])
 
@@ -380,7 +388,7 @@ class RegionTests(unittest.TestCase):
 
     def kept(self, positions, tris, intersector, seed, double=None, rounds=4):
         double = np.zeros(len(tris), dtype=bool) if double is None else double
-        return visible_from_region(positions, tris, double, intersector, rounds, np.random.default_rng(seed), np.array(self.EYES))
+        return visible_from_region(positions, tris, double, intersector, rounds, seed, np.array(self.EYES))
 
     def test_a_large_face_seen_only_through_a_window_is_kept_every_time(self):
         # A wall of small cards with one missing in the middle, and a backdrop card behind it as large as the wall:
@@ -419,19 +427,37 @@ class RegionTests(unittest.TestCase):
                 counted.append(len(origin))
                 return intersector.first_hit(origin, direction)
 
-        visible_from_region(positions, tris, np.ones(len(tris), dtype=bool), Counting(), 1, np.random.default_rng(0),
-                            np.array(self.EYES))
+        visible_from_region(positions, tris, np.ones(len(tris), dtype=bool), Counting(), 1, 0, np.array(self.EYES))
         self.assertGreater(sum(counted), len(tris), "the huge card got no extra points: the test proves nothing")
         self.assertLessEqual(sum(counted), 2 * len(tris))
+
+    def test_a_face_keeps_its_verdict_when_other_faces_leave_the_test(self):
+        # Small cards behind a wall with a window are each seen by some tries and not others, so one round decides
+        # them by chance. Cards off to the side that face away occlude nothing; testing them or not must not move
+        # any backdrop card's verdict, as cards replacing a material must not move faces they do not occlude.
+        wall = [card([x, y, 0], half=0.5) for x in range(-4, 5) for y in range(-4, 5) if (x, y) != (0, 0)]
+        backdrop = [card([x * 0.5, y * 0.5, -6], half=0.25) for x in range(-6, 7) for y in range(-6, 7)]
+        aside = [card([40 + x, 0, 0], half=0.4, away=True) for x in range(20)]
+        positions, tris, intersector = scene(*aside, *wall, *backdrop)
+        double = np.zeros(len(tris), dtype=bool)
+        unit = 0.5 * np.linalg.norm(np.cross(*(positions[tris[:, 1:]] - positions[tris[:, :1]]).transpose(1, 0, 2)),
+                                    axis=1).mean()
+        tested = slice(2 * len(aside), None)
+        full = visible_from_region(positions, tris, double, intersector, 1, 3, np.array(self.EYES), unit=unit)
+        part = visible_from_region(positions, tris[tested], double[tested], intersector, 1, 3, np.array(self.EYES), unit=unit)
+        behind = slice(-2 * len(backdrop), None)
+        self.assertTrue(full[behind].any() and not full[behind].all(), "no backdrop card is decided by chance")
+        np.testing.assert_array_equal(part, full[tested])
 
 
 
 @needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ExactRegionTests(unittest.TestCase):
-    REGION_DIGEST = "683abe6d79ebc69a8c79e8367cad83d8cdf7a43f10e3ca782800311da17bcc48"
+    # Output digest of the keyed tries (triangle_keys).
+    REGION_DIGEST = "cf7ea923f97b6ed4570b45a9924600ee1b9870262399bbd41bf87832ca9ac1ee"
 
-    def test_region_preserves_mask_and_rng_with_unseen_faces(self):
+    def test_region_preserves_mask_with_unseen_faces(self):
         from tests.test_r3d_bake import exact_output_digest
 
         wall = [card([x, y, 0], half=0.5) for x in range(-3, 4) for y in range(-3, 4) if (x, y) != (0, 0)]
@@ -443,9 +469,8 @@ class ExactRegionTests(unittest.TestCase):
         outputs = []
         for seed in range(4):
             for rounds in (0, 1, 4, 16):
-                rng = np.random.default_rng(seed)
-                seen = visible_from_region(p, tris, double, query, rounds, rng, eyes)
-                outputs.extend((seen, rng.bit_generator.state))
+                seen = visible_from_region(p, tris, double, query, rounds, seed, eyes)
+                outputs.append(seen)
                 self.assertFalse(seen[-4:-2].any())
                 if rounds:
                     self.assertTrue(seen[-2:].all())

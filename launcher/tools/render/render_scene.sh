@@ -54,6 +54,7 @@
 #   scene_provider  OPTIONAL provider symbol; defaults to ${scene_name}_provider.
 #                   Empty builds render_host.c without main, as a library.
 #   scene_defines   OPTIONAL extra compiler flags
+#   scene_link_options OPTIONAL flags for linking the scene executable
 #   scene_out_dir   OPTIONAL; the default is results/render/<name> under the
 #                   nearest tools/ folder above the scene script
 #   scene_baseline  OPTIONAL; the default is <name>_render_baseline.txt
@@ -137,6 +138,7 @@ render_scene_build() {
     : "${scene_assets:=}"
     : "${scene_asset_file:=}"
     : "${scene_defines:=}"
+    : "${scene_link_options:=}"
     : "${scene_pin:=1}"
     scene_provider=${scene_provider-${scene_name}_provider}
 
@@ -268,7 +270,7 @@ render_scene_build() {
         "-DSCENE_OUT_DIR=$(to_native "$(CDPATH= cd -- "$scene_out_dir" && pwd)")" \
         "-DSCENE_SOURCES=$_rs_cmake_sources" "-DSCENE_INCLUDES=$_rs_cmake_includes" \
         "-DSCENE_TARGET=${scene_target:-render_host_core}" "-DSCENE_DEFINES=$scene_defines" "-DSCENE_PROVIDER=$scene_provider" \
-        "-DSCENE_ASSET_DIR=${_rs_assets:-}" > "$_rs_configure_log" 2>&1; then
+        "-DSCENE_LINK_OPTIONS=$scene_link_options" "-DSCENE_ASSET_DIR=${_rs_assets:-}" > "$_rs_configure_log" 2>&1; then
         cat "$_rs_configure_log" >&2
         [ "$_rs_deps" = 0 ] || rm -rf "$_rs_build"
         return 1

@@ -183,6 +183,7 @@ asset_status_text(asset_status_t status) {
         case ASSET_ERR_TYPE: return "the asset is not that type";
         case ASSET_ERR_FORMAT: return "the asset holds a value its reader does not accept";
         case ASSET_ERR_DUPLICATE: return "two packs share a name";
+        case ASSET_ERR_MEMORY: return "no memory for entry";
         case ASSET_ERR_FULL: return "as many packs are mounted as the store holds";
     }
     return "unknown";

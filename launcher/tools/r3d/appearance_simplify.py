@@ -37,9 +37,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import log, mesh_bundle  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, triangle_areas  # noqa: E402
-from r3d.fit.copies import hidden_materials, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copies  # noqa: E402
+from r3d.fit.copies import hidden_cards, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copy_cuts  # noqa: E402
 from r3d.fit import gbuffer, seal  # noqa: E402
-from r3d.import_settings import load_scene, match_meshes, seal_camera  # noqa: E402
+from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_rest_mesh, turned  # noqa: E402
 from r3d.cost_model import load as load_cost  # noqa: E402
 from r3d.poses import camera_basis, read_poses  # noqa: E402
@@ -60,6 +60,11 @@ SURFACE_REFERENCE_SAMPLES = 4_000_000
 SURFACE_TANGENTIAL_WEIGHT = 0.05
 # A start border point within this many capped local start edge scales of another part's triangle is held on it during the fit.
 SEAM_MARGIN = 0.25
+# Rays per swept start edge, spaced along the edge from its stationary end to its snapping point.
+SEAM_SWEEP_SAMPLES = 16
+# Capped local start edge scales trimmed from each sweep ray end. A 4% trim removes most endpoint hits
+# on the locked starts while retaining a measured oblique crossing with less than 5% clearance.
+SEAM_SWEEP_CLEARANCE = 0.04
 # CIE76 distance from the clear colour past which a reference pixel is surface, so a fit showing nothing there
 # shows a hole: well past the eye's just-noticeable difference, so dark surface near a dark clear is not counted.
 HOLE_DE = 10.0
@@ -128,8 +133,8 @@ class FitMesh(NamedTuple):
     """What the fit moves and colours. points are the welded positions in
     model units; vertex_point maps each vertex to its position, so a colour
     seam cannot open into a crack when positions move. rgb (0..1) is one
-    colour per vertex, or per triangle when the mesh is flat. hidden_materials carries
-    the bundle's card materials excluded from camera references."""
+    colour per vertex, or per triangle when the mesh is flat. hidden_cards carries
+    the bundle's card matches excluded from camera references."""
     points: np.ndarray
     rgb: np.ndarray
     tris: np.ndarray
@@ -137,7 +142,7 @@ class FitMesh(NamedTuple):
     scale: int
     vertex_point: np.ndarray
     flat: bool = False
-    hidden_materials: frozenset = frozenset()
+    hidden_cards: tuple[dict, ...] = ()
 
 
 def start_mesh(path):
@@ -149,7 +154,7 @@ def start_mesh(path):
     flat = rgb is None
     points, vertex_point = np.unique(q, axis=0, return_inverse=True)
     return FitMesh(points / float(mesh.position_scale), (face if flat else rgb) / 255.0, tris, double, mesh.position_scale,
-                   vertex_point.reshape(-1), flat, frozenset(hidden_materials(entries, rows)))
+                   vertex_point.reshape(-1), flat, hidden_cards(entries, rows))
 
 
 def point_edges(tris, vertex_point):
@@ -175,19 +180,65 @@ class SeamHolds(NamedTuple):
     corners: np.ndarray
     barycentric: np.ndarray
     pinned: np.ndarray = np.zeros(0, dtype=np.int64)
+    refused: int = 0
 
     def line(self):
-        """The fit log's account of the border points within tolerance: each is held or pinned, none left free."""
-        within = len(self.points) + len(self.pinned)
-        return f"seam holds: {within} border points within tolerance, {len(self.points)} held, {len(self.pinned)} pinned"
+        """The fit log's account of the border points within tolerance."""
+        within = len(self.points) + len(self.pinned) + self.refused
+        return (f"seam holds: {within} border points within tolerance, {len(self.points)} held, "
+                f"{len(self.pinned)} pinned, {self.refused} refused by source")
 
 
-def seam_holds(mesh: FitMesh, tolerance: np.ndarray) -> SeamHolds:
+def _crossing_seam_snaps(mesh, candidates, source, point_scale):
+    """Flag candidates whose snap sweeps an incident start edge through the source."""
+    from r3d.mesh_source import camera_filter
+    from r3d.ray_query import RayQuery
+
+    points = np.array([point for _, point, _, _ in candidates])
+    corners = mesh.vertex_point[mesh.tris]
+    targets = np.array([weight @ mesh.points[corners[row]] for _, _, row, weight in candidates])
+    snaps = targets - mesh.points[points]
+    travel = np.linalg.norm(snaps, axis=1)
+
+    candidate_at = np.full(len(mesh.points), -1)
+    candidate_at[points] = np.arange(len(points))
+    edges = point_edges(mesh.tris, mesh.vertex_point)
+    if point_scale is None:
+        import torch
+
+        start = torch.as_tensor(mesh.points, dtype=torch.float32)
+        point_scale = vertex_scale(start, torch.as_tensor(edges)).numpy()[:, 0]
+    a, b = np.concatenate((edges, edges[:, ::-1])).T
+    candidate = candidate_at[a]
+    clearance = SEAM_SWEEP_CLEARANCE * point_scale[a]
+    active = (candidate >= 0) & (travel[candidate] > 2 * clearance)
+    candidate, a, b, clearance = candidate[active], a[active], b[active], clearance[active]
+    crosses = np.zeros(len(points), dtype=bool)
+    if not len(candidate):
+        return crosses
+
+    query = RayQuery(source.p, source.tri_v, hit_filter=camera_filter(source))
+    moving, fixed = mesh.points[a], mesh.points[b]
+    lengths = travel[candidate]
+    directions = snaps[candidate] / lengths[:, None]
+    for sample in range(1, SEAM_SWEEP_SAMPLES + 1):
+        fraction = sample / SEAM_SWEEP_SAMPLES
+        reach = fraction * lengths - 2 * clearance
+        cast = (reach > 0) & ~crosses[candidate]
+        origins = fixed[cast] + fraction * (moving[cast] - fixed[cast]) + clearance[cast, None] * directions[cast]
+        blocked = query.blocked(origins, directions[cast], reach[cast])
+        crosses[candidate[cast][blocked]] = True
+    return crosses
+
+
+def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale=None) -> SeamHolds:
     """Hold each border point that starts within `tolerance` (a per-point distance) of
     another part's triangle on that triangle's closest point. Nearest contacts win,
     and a point already held, or a corner of a held point's target, is never used
     again, so no hold depends on another; a point refused that way is pinned at its
-    start instead, so none within tolerance moves free to open a crack."""
+    start instead. A snap that sweeps a start edge through the source leaves
+    the point free. Pass the fit's capped local start edge scales as `point_scale`
+    to reuse them for sweep clearance."""
     from scipy.spatial import cKDTree
 
     border = np.unique(_border_edges(mesh.vertex_point, mesh.tris))
@@ -213,9 +264,12 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray) -> SeamHolds:
             if distance[nearest] <= tolerance[point]:
                 ratio = distance[nearest] / tolerance[point] if tolerance[point] > 0 else 0.0
                 candidates.append((ratio, int(point), int(nearby[nearest]), barycentric[nearest]))
+    crosses = (_crossing_seam_snaps(mesh, candidates, source, point_scale) if source is not None and candidates
+               else np.zeros(len(candidates), dtype=bool))
+    safe = [candidate for candidate, crossing in zip(candidates, crosses) if not crossing]
     held, targets, weights, pinned = [], [], [], []
     held_points, target_points = set(), set()
-    for _ratio, point, triangle, barycentric in sorted(candidates, key=lambda item: item[:2]):
+    for _ratio, point, triangle, barycentric in sorted(safe, key=lambda item: item[:2]):
         target = corners[triangle]
         if point in target_points or any(int(corner) in held_points for corner in target):
             pinned.append(point)
@@ -225,9 +279,9 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray) -> SeamHolds:
         weights.append(barycentric)
         held_points.add(point)
         target_points.update(map(int, target))
-    assert len(held) + len(pinned) == len(candidates), "a border point within tolerance was left free"
     return SeamHolds(np.asarray(held, dtype=np.int64), np.asarray(targets, dtype=np.int64).reshape(-1, 3),
-                     np.asarray(weights, dtype=float).reshape(-1, 3), np.asarray(sorted(pinned), dtype=np.int64))
+                     np.asarray(weights, dtype=float).reshape(-1, 3), np.asarray(sorted(pinned), dtype=np.int64),
+                     int(crosses.sum()))
 
 
 def hold_seams(points: "torch.Tensor", holds: SeamHolds, start: "torch.Tensor") -> "torch.Tensor":
@@ -897,7 +951,7 @@ def surface_loss(samples, centres, normals, scale, margin):
 def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian, seed=1, device="cuda", report=100,
              clear=(0.0, 0.0, 0.0), cost=None, cost_weight=0.0, scale=1, normal_weight=0.0, surface_weight=0.0,
              surface_margin=0.0, source=None, seam_margin=SEAM_MARGIN, copies=None, carved=None, front_weight=0.0,
-             depth_weight=0.0, geometry_views=None):
+             depth_weight=0.0, geometry_views=None, source_exclude=None):
     """Fit fixed triangles; return positions, colours and colour-only error history.
     Position steps use bounding diagonals and each vertex's capped local start scale.
     Laplacian drift and the source envelope use capped local start edge scales,
@@ -906,7 +960,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     Both learning rates decay tenfold over the run.
     Seam holds pin border points that start near another part to its moving
     triangles by default; `seam_margin=0` turns them off.
-    `copies` (a FitMesh, fit/copies.py) is drawn after the mesh, unchanged.
+    Draw one cut of the frozen copies per step, cycling through the sequence of FitMeshes in `copies`.
+    `source_exclude` flags source triangles absent from the surface envelope.
     The front and depth terms (fit/gbuffer.py) need the source and `carved`, one flag per source triangle drawn
     as a copy. `geometry_views` supplies independent probe buffers for these two terms alone."""
     import torch
@@ -916,15 +971,16 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     rng = np.random.default_rng(seed)
     diagonal = float(np.linalg.norm(points0.max(axis=0) - points0.min(axis=0)))
     renderers = {}
-    drawn = joined(mesh, copies)
+    cuts = copies or (None,)
+    drawn = [joined(mesh, cut) for cut in cuts]
 
-    def renderer_for(index):
-        """The renderer at view `index`'s size: a reference of either
-        orientation trains the same mesh."""
-        height, width = targets[index].shape[:2]
-        if (width, height) not in renderers:
-            renderers[width, height] = Renderer(drawn.tris, drawn.double, drawn.vertex_point, (width, height), device, clear, flat)
-        return renderers[width, height]
+    def renderer_for(cut, size):
+        key = (cut, size)
+        if key not in renderers:
+            joined_mesh = drawn[cut]
+            renderers[key] = Renderer(joined_mesh.tris, joined_mesh.double, joined_mesh.vertex_point,
+                                      size, device, clear, flat)
+        return renderers[key]
 
     edges = torch.as_tensor(point_edges(tris, vertex_point), device=device)
     start = torch.as_tensor(points0, dtype=torch.float32, device=device)
@@ -934,7 +990,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     point_scale = vertex_scale(start, edges)
     holds = None
     if seam_margin > 0:
-        holds = seam_holds(mesh, seam_margin * point_scale.detach().cpu().numpy()[:, 0])
+        local_scale = point_scale.detach().cpu().numpy()[:, 0]
+        holds = seam_holds(mesh, seam_margin * local_scale, source, point_scale=local_scale)
         log(holds.line())
     step_scale = point_scale / point_scale.max()
     reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
@@ -943,30 +1000,31 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         points = start + step_scale * delta
         return hold_seams(points, holds, start) if holds is not None else points
 
-    copy_points, copy_colours = (None, None) if copies is None else (
-        torch.as_tensor(values, dtype=torch.float32, device=device) for values in (copies.points, copies.rgb))
+    fixed = [(None, None) if cut is None else
+             (torch.as_tensor(cut.points, dtype=torch.float32, device=device),
+              torch.as_tensor(joined_mesh.rgb[len(rgb0):], dtype=torch.float32, device=device))
+             for cut, joined_mesh in zip(cuts, drawn)]
 
-    def with_copies(points, colours):
-        if copies is None:
+    def with_copies(points, colours, cut):
+        copy_points, copy_colours = fixed[cut]
+        if copy_points is None:
             return points, colours
         return torch.cat([points, copy_points]), torch.cat([colours, copy_colours])
 
     matrices = [torch.as_tensor(view[0], dtype=torch.float32, device=device) for view in views]
     targets = [torch.as_tensor(view[1], device=device) for view in views]
+    sizes = [target.shape[1::-1] for target in targets]
     normals = [None if len(view) < 3 or view[2] is None else torch.as_tensor(view[2], device=device) for view in views]
     buffers = None
     if front_weight or depth_weight:
         if source is None or carved is None:
             raise ValueError("front and depth terms need the source and its carved triangles")
-        buffers = gbuffer.reference_buffers(source, carved, matrices, [target.shape[1::-1] for target in targets], device)
+        buffers = gbuffer.reference_buffers(source, carved, matrices, sizes, device)
     geometry_rng = None
     if geometry_views is not None and geometry_views.matrices and (front_weight or depth_weight):
         from r3d.fit.geometry_views import BATCH_SEED_OFFSET
 
         geometry_rng = np.random.default_rng(seed + BATCH_SEED_OFFSET)
-        if geometry_views.size not in renderers:
-            renderers[geometry_views.size] = Renderer(drawn.tris, drawn.double, drawn.vertex_point,
-                                                      geometry_views.size, device, clear, flat)
     if normal_weight and any(normal is None for normal in normals):
         raise ValueError("a normal term needs the reference's normal buffers: reference_render.py --normals")
     if surface_weight:
@@ -976,8 +1034,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         if source is None:
             raise ValueError("a surface term needs the alpha-masked source")
         surface_rng = np.random.default_rng(seed)
-        reference, face_normals = area_samples(source, np.arange(len(source.tri_v)),
-                                               SURFACE_REFERENCE_SAMPLES, surface_rng)
+        reference_triangles = np.arange(len(source.tri_v)) if source_exclude is None else np.flatnonzero(~source_exclude)
+        reference, face_normals = area_samples(source, reference_triangles, SURFACE_REFERENCE_SAMPLES, surface_rng)
         tree = cKDTree(reference)
         reference = torch.as_tensor(reference, dtype=start.dtype, device=device)
         face_normals = torch.as_tensor(face_normals, dtype=start.dtype, device=device)
@@ -987,16 +1045,16 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                                       dtype=start.dtype, device=device)
     def normals_floored():
         """Drawn positions whose vertex normal sits under the floor: no direction, so the term ignores them."""
-        render = renderer_for(0)
+        render = renderer_for(0, sizes[0])
         with torch.no_grad():
-            around, floor = normal_sums(with_copies(held_positions(), colours)[0], render.tris.long(),
+            around, floor = normal_sums(with_copies(held_positions(), colours, 0)[0], render.tris.long(),
                                         render.vertex_point, render.normal_signs.sign)
             drawn = torch.zeros(len(around), dtype=torch.bool, device=device)
             drawn[render.vertex_point[render.tris.long()].reshape(-1)] = True
             return int(((around.norm(dim=1) < floor) & drawn).sum())
 
     if normal_weight:
-        signs = renderer_for(0).normal_signs
+        signs = renderer_for(0, sizes[0]).normal_signs
         log(f"normals: {signs.pairs} two-sided pairs counted once, {signs.unsettled} unsettled, "
             f"{normals_floored()} positions under the floor")
     adam = torch.optim.Adam([{"params": [delta], "lr": lr_position * diagonal}, {"params": [colours], "lr": lr_colour}])
@@ -1008,16 +1066,17 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         chosen = rng.choice(len(views), size=min(batch, len(views)), replace=False)
         adam.zero_grad()
         points = held_positions()
-        draw, draw_colours = with_copies(points, colours)
+        cut = step % len(cuts)
+        draw, draw_colours = with_copies(points, colours, cut)
         error, predicted, colour_error, surface, front, depth = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-        channels = colours.shape[1]
+        channels = draw_colours.shape[1]
         if normal_weight:
-            render = renderer_for(chosen[0])
+            render = renderer_for(cut, sizes[chosen[0]])
             vertex = vertex_normals(draw, render.tris.long(), render.vertex_point, render.normal_signs.sign)
             attributes = draw_colours.repeat_interleave(3, dim=0) if flat else draw_colours
             attributes = torch.cat([attributes, vertex, draw[render.vertex_point]], dim=1)
         for i in chosen:
-            render = renderer_for(i)
+            render = renderer_for(cut, sizes[i])
             clip = render.clip(draw, matrices[i])
             samples = {}
             if normal_weight:
@@ -1043,7 +1102,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         if geometry_rng is not None:
             count = len(geometry_views.matrices)
             geometry_chosen = geometry_rng.choice(count, size=min(batch, count), replace=False)
-            render = renderers[geometry_views.size]
+            render = renderer_for(cut, geometry_views.size)
             for i in geometry_chosen:
                 fitted, shown = gbuffer.distance(render, draw, geometry_views.matrices[i])
                 rest_shown = (shown >= 0) & (shown < len(tris))
@@ -1134,8 +1193,8 @@ def main(argv=None):
     parser.add_argument("--surface-weight", type=float, default=0.0, help="weight of the source-surface envelope")
     parser.add_argument("--surface-margin", type=float, default=0.0, help="source envelope margin in local start edge scales")
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
-    parser.add_argument("--hidden-materials", nargs="*",
-                        help="source materials hidden by cards in the full bundle; defaults to the start's cards")
+    parser.add_argument("--hidden-cards", type=json.loads,
+                        help="JSON card matches from the full bundle; defaults to the start's cards")
     parser.add_argument("--copies", help="a carved start bundle: its copies are drawn with the start, unchanged")
     parser.add_argument("--copy-poses", help="with --copies, the poses the copy-coverage gate checks the fit over")
     parser.add_argument("--front-weight", type=float, default=0.0,
@@ -1173,15 +1232,15 @@ def main(argv=None):
     name = start.stem
     mesh = start_mesh(start)
     log(f"start: {len(mesh.tris)} {'flat' if mesh.flat else 'smooth'} triangles, {len(mesh.points)} positions")
-    mesh, copies = matched(mesh, None if args.copies is None else placed_copies(args.copies, mesh.flat))
+    copies, copy_cuts = (None, ()) if args.copies is None else placed_copy_cuts(args.copies, mesh.flat)
+    mesh, copies = matched(mesh, copies)
     if copies is not None:
         log(f"copies: {len(copies.tris)} triangles drawn with the start")
     if not args.score:
         from r3d.reference_render import source_for
 
-        source, job = source_for(scene, args.object, lit=False, hide_cards=True,
-                                 hidden_materials=(mesh.hidden_materials if args.hidden_materials is None
-                                                   else set(args.hidden_materials)))
+        hidden = mesh.hidden_cards if args.hidden_cards is None else args.hidden_cards
+        source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_cards=hidden)
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
     for index, shot in enumerate(shots):
@@ -1195,12 +1254,20 @@ def main(argv=None):
         if args.refine_to is not None:
             fitted = refine(mesh, triangle_error(mesh, views, size, clear), args.refine_to)
             log(f"refined {len(mesh.tris)} -> {len(fitted.tris)} triangles")
+        source_exclude = None
+        if source is not None and job is not None and job.settings.curves:
+            from r3d.curves.thin_parts import thin_triangles
+
+            source_exclude = thin_triangles(source.p, source.tri_v, job.renderer.variant.triangles,
+                                            thinned_triangles(job.settings.thin, source.tri_m, source.names))
         carved = None
         if copies is not None:
             carved = np.zeros(len(source.object_names), dtype=bool)
             carved[list(match_meshes(source.tri_o, source.tri_m, source.object_names, source.names,
                                      job.settings.meshes))] = True
             carved = carved[source.tri_o]
+            if source_exclude is not None:
+                carved |= source_exclude
         geometry = {}
         if copies is not None and job.settings.fit.probes is not None:
             from r3d.fit.geometry_views import select
@@ -1214,17 +1281,13 @@ def main(argv=None):
                                         args.laplacian, clear=clear, cost=cost, cost_weight=args.cost_weight,
                                         scale=args.scale, normal_weight=args.normal_weight, source=source,
                                         surface_weight=args.surface_weight, surface_margin=args.surface_margin,
-                                        seam_margin=args.seam_margin, copies=copies, carved=carved,
-                                        front_weight=args.front_weight, depth_weight=args.depth_weight, **geometry)
+                                        seam_margin=args.seam_margin, copies=copy_cuts, carved=carved,
+                                        front_weight=args.front_weight, depth_weight=args.depth_weight,
+                                        source_exclude=source_exclude, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
         held_out = [load_views([pair], args.scale) for pair in held_pairs]
         probes = seal.start_probes(fit_start, copies, seal_camera(scene), source)
-        presplit, _ = seal.split_t_junctions(fitted)
-        sealed, moved, left, rounds, restores_kept, reverted = seal.snap_back(fit_start, presplit, copies, probes)
-        split, _ = seal.split_t_junctions(sealed)
-        before = len(fitted.tris)
-        splits = len(split.tris) - before
-        seal.log_lines(moved, left, rounds, restores_kept, reverted, splits, before)
+        split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
         with ExitStack() as staging:
             bundle_dir = out
             if held_out or copies is not None:
@@ -1248,7 +1311,7 @@ def main(argv=None):
                     log(check_hidden_copies(*hidden))
                 for path in bundle_dir.iterdir():
                     path.replace(out / path.name)
-        report = stretch_report(fit_start, fitted._replace(points=sealed.points))
+        report = stretch_report(fit_start, fitted._replace(points=split.points))
         report["split_triangles"] = splits
         for measure, threshold in (("stretch", STRETCH_RATIO), ("area_growth", AREA_GROWTH_RATIO), ("moved", MOVED_EDGES)):
             log(f"{measure} > {threshold:g}x: small parts {report['small'][measure]:.2f}%, rest {report['rest'][measure]:.2f}%")

@@ -1,6 +1,5 @@
 """Checks the derived carve budgets, the stored prototypes they pay for and the fitted ceiling split."""
 
-import json
 import pathlib
 import sys
 import tempfile
@@ -16,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from r3d import mesh_bundle, mesh_import, simplify
 from r3d.fit import stage
 from r3d.import_settings import SettingsError
-from r3d.objects import carve, detail, objects_report
+from r3d.objects import detail, objects_report
 from test_mesh_bundle import bundle_fixture
 from test_r3d_detail import sphere
 from tests.r3d_env import needs_llvm  # noqa: E402

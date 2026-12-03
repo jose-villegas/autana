@@ -35,7 +35,7 @@
 #define FRAME_LAPS_PREFIX     "ms/frame laps:"
 
 /* Distinct lap names, across every core. */
-#define FRAME_LAPS_NAMES      24
+#define FRAME_LAPS_NAMES      26
 #define FRAME_LAPS_CORES      2
 #define FRAME_LAPS_NAME_MAX   24
 
@@ -168,6 +168,14 @@ frame_laps_since(frame_laps_slot_t slot) {
                             slot == FRAME_LAPS_SLOT_REFUSED ? 0 : slot);
 }
 
+/* A nested stage can leave its caller's lap running when the caller owns the whole cost. */
+static inline __attribute__((always_inline)) void
+frame_laps_to_unless(frame_laps_slot_t next, frame_laps_slot_t keep) {
+    if (frame_laps_cores[esp_cpu_get_core_id()].running != keep) {
+        frame_laps_to(next);
+    }
+}
+
 /* Each call site finds its name's slot once. */
 #define FRAME_LAPS_SLOT_OF(name)                                                                                       \
     ({                                                                                                                 \
@@ -179,11 +187,13 @@ frame_laps_since(frame_laps_slot_t slot) {
         lap_slot;                                                                                                      \
     })
 
-#define FRAME_LAP(name)       frame_laps_to(FRAME_LAPS_SLOT_OF(name))
-#define FRAME_LAP_END()       frame_laps_to(0)
-#define FRAME_LAP_SINCE(name) frame_laps_since(FRAME_LAPS_SLOT_OF(name))
+#define FRAME_LAP(name)              frame_laps_to(FRAME_LAPS_SLOT_OF(name))
+#define FRAME_LAP_END()              frame_laps_to(0)
+#define FRAME_LAP_UNLESS(name, keep) frame_laps_to_unless(FRAME_LAPS_SLOT_OF(name), FRAME_LAPS_SLOT_OF(keep))
+#define FRAME_LAP_SINCE(name)        frame_laps_since(FRAME_LAPS_SLOT_OF(name))
 #else
-#define FRAME_LAP(name)       ((void)0)
-#define FRAME_LAP_END()       ((void)0)
-#define FRAME_LAP_SINCE(name) ((void)0)
+#define FRAME_LAP(name)              ((void)0)
+#define FRAME_LAP_END()              ((void)0)
+#define FRAME_LAP_UNLESS(name, keep) ((void)0)
+#define FRAME_LAP_SINCE(name)        ((void)0)
 #endif

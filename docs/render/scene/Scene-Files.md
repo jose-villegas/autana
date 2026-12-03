@@ -215,7 +215,7 @@ normal_weight = 1.0
 | `bake: renderer` | `true` | Traces this renderer against its own source. | `false`. | [bake renderer](#bake-renderer) |
 | `variant` | name | Chooses a named geometry variant. | Required when the import has variants. | [variant](#variant) |
 | `colour_set` | nonnegative integer | Selects an external LCOL set on a colourless mesh. | Mesh-owned colours. | [colour_set](#colour_set) |
-| `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from free-space probes in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
+| `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from any point in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
 | `shading: smooth` | `"smooth"` | Stores baked colour at vertices. | `"smooth"`. | [shading: smooth](#shading-smooth) |
 | `shading: flat` | `flat = { fixed = N }` / `flat = { auto = { min, max, area } }` | Stores one averaged RGB565 colour per face. | Off. | [shading: flat](#shading-flat) |
 | `fit.poses` | `samples`, `denoise` | Configures reference rendering. | Required in `fit`. | [fit.poses](#fitposes) |
@@ -253,9 +253,13 @@ Eye spacing comes from `geometry.probes.spacing` or defaults to
 `PROBE_SPACING_NEAR_PLANES` near planes. A region with no free-space probe
 is an error.
 
-`rounds` is how many random tries each triangle gets. A try tests one point
-plus one for each whole multiple of the mean triangle area, so larger faces
-get more samples.
+`rounds` sets the tries per triangle. Each try samples one point plus one for
+each whole multiple of the mean triangle area of the source as loaded. Larger
+faces get more samples.
+
+Each try uses the triangle corners and seed to key its points and probe
+indices. Removing faces from the test, as cards do, keeps the remaining
+triangles' tries fixed. Only occlusion can change their verdicts.
 
 The image is the same import with the cull off above and on below, cropped
 where they differ most: without the cull the budget goes to hidden surfaces.
@@ -421,7 +425,7 @@ no bake step reads it.
 
 | Key | Meaning |
 |---|---|
-| `region = { min, max }` | the box the camera may occupy. Region visibility casts from its free-space probes, and a sealed import places its probes there. |
+| `region = { min, max }` | the box the camera may occupy; region visibility casts from points inside it, and a sealed import's probes stand in it |
 | `path = { animation, node }` | the clip the camera flies: `animation` is its `NAME.anim.toml` ([Animation-Tracks.md](../animation/Animation-Tracks.md)), relative to the scene file, and `node` the glTF node in it that is the camera. The clip's id is `NAME` and it travels in the scene's pack; `<node>/translation` must fit a track name's 31 bytes |
 | `background` | 0xRRGGBB, default black: the colour a pixel no mesh covers shows, on the panel and in the source reference |
 

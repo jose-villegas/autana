@@ -198,7 +198,7 @@ class MeshPolicyTests(unittest.TestCase):
         src = SimpleNamespace(p=points, tri_v=faces, tri_t=None, uv=None, tri_m=np.zeros(len(faces), dtype=int),
                               tri_o=np.repeat([0, 1], len(t)), names=['plain'], object_names=['vase_a', 'vase_b'],
                               textures=[None], materials={}, colors=None, two_sided=False, far_skin=None)
-        settings = SimpleNamespace(seed=0, position_scale=None, alpha_keep=None, thin=None, double_sided=set(), cards=None,
+        settings = SimpleNamespace(seed=0, position_scale=None, alpha_keep=None, thin=None, double_sided=set(), cards=None, curves=False,
                      meshes=[{'match': {'object': 'vase*'}}],
                      simplify=SimpleNamespace(dense_edge=10, seal_seams=False, colour_deviation=1))
         job = SimpleNamespace(settings=settings, renderer=SimpleNamespace(visibility=None, variant=SimpleNamespace(name="mesh", triangles=len(faces))),
@@ -221,12 +221,13 @@ class MeshPolicyTests(unittest.TestCase):
         self.assertEqual(result.mesh_report["scene_total"], len(faces))
 
         settings.thin = SimpleNamespace(material='plain', keep=0.7)
-        job.renderer.visibility = SimpleNamespace(source='camera_region')
+        job.renderer.visibility = SimpleNamespace(source='camera_region', rounds=1)
         src.tri_v = np.concatenate([t, t[::-1, ::-1] + len(p)])
         visible = np.repeat([True, False], len(t))
         with patch.object(mesh_import, 'load_source', return_value=src), \
              patch.object(mesh_import, 'RayQuery', return_value=query), \
-             patch.object(mesh_import, 'visible_triangles', return_value=visible), \
+             patch.object(mesh_import, 'place_visibility_eyes'), \
+             patch.object(mesh_import, 'visible_from_region', return_value=visible), \
              watched_simplify() as run:
             result = mesh_import.bake_geometry(job, scene, carve=True)
         self.assertEqual(run.call_count, 1)

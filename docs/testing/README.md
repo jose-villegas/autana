@@ -50,15 +50,15 @@ your question.
 
 ## Two runners, one set of suites
 
-Portable suites (`launcher/test/suites/`, each package's `tests/`, each app's
-`tests/`) compile into every runner that can take them. A device-only suite
-guards its body with `#ifdef DEVICE_BUILD`; a host-only one uses the opposite
-guard, defines an empty runner for the device, and registers once outside it.
+Portable suites run in both builds. Declare a platform-specific suite with
+`SUITE_HOST_ONLY` or `SUITE_DEVICE_ONLY` outside its body guard. Full runs show
+the skip reason. CI checks the registration and runner on both platforms.
 
 ```mermaid
 flowchart LR
     subgraph sources["sources"]
         Portable["portable suites"]
+        HostOnly["host-only suites"]
         DeviceOnly["device-only suites"]
     end
 
@@ -71,15 +71,19 @@ flowchart LR
     Portable --> Host
     Portable --> Board
     Portable --> Qemu
+    HostOnly --> Host
+    HostOnly -. skip .-> Board
+    HostOnly -. skip .-> Qemu
+    DeviceOnly -. skip .-> Host
     DeviceOnly --> Board
     DeviceOnly --> Qemu
 ```
 
 | Runner | Runs | Proves | Cost |
 |---|---|---|---|
-| Host | portable suites | the logic is right on x86 | seconds once built |
-| QEMU | every suite | the Xtensa build behaves; no timing | minutes, no board |
-| Board | every suite | the same source works on this chip | `runsuite` seconds; full run about 18 minutes |
+| Host | portable and host-only suites | the logic is right on x86 | seconds once built |
+| QEMU | portable and device-only suites | the Xtensa build behaves; no timing | minutes, no board |
+| Board | portable and device-only suites | the same source works on this chip | varies with the suites selected |
 
 POST is a third thing, a boot-time hardware check rather than a Unity suite:
 [Device tests: POST](Device-Tests.md#post-is-a-third-thing).

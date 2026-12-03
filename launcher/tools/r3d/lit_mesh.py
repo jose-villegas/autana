@@ -715,6 +715,35 @@ def finest(mesh):
     return np.array([own == LOD_NONE for own, _ in mesh.lod], dtype=bool)
 
 
+def drawn_at_error(own, group, tau):
+    """Select clusters at a tolerance in the same units as their errors."""
+    return (own <= tau) & ((tau < group) | np.isinf(group))
+
+
+def object_cuts(mesh):
+    """Cluster masks in increasing error order, with deeper groups taking precedence at a tie."""
+    if mesh.lod is None:
+        return (finest(mesh),)
+    groups = range(len(mesh.groups))
+    _, _, _, radii, errors, _ = np.asarray(mesh.groups).T
+    parents = [[] for _ in groups]
+    for own, parent in mesh.lod:
+        if own != LOD_NONE and parent != LOD_NONE:
+            parents[own].append(parent)
+    depths = [0] * len(groups)
+    # LLOD enclosure guarantees that every parent has a strictly larger radius.
+    for group in sorted(groups, key=radii.__getitem__, reverse=True):
+        depths[group] = 1 + max((depths[parent] for parent in parents[group]), default=-1)
+    order = sorted(groups, key=lambda group: (errors[group], -depths[group]))
+    ranks = np.empty(len(groups) + 1, dtype=int)
+    ranks[order] = np.arange(1, len(groups) + 1)
+    ranks[-1] = len(groups) + 1
+    own, parent = np.asarray(mesh.lod).T
+    own_rank = np.where(own == LOD_NONE, 0, ranks[np.where(own == LOD_NONE, -1, own)])
+    parent_rank = ranks[np.where(parent == LOD_NONE, -1, parent)]
+    return tuple(drawn_at_error(own_rank, parent_rank, rank) for rank in range(len(groups) + 1))
+
+
 def finest_count(mesh):
     """The triangle count of a read mesh's finest clusters."""
     return int(sum(cluster[3] for cluster, shown in zip(mesh.clusters, finest(mesh)) if shown))

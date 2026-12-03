@@ -13,7 +13,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import mesh_import, simplify
-from r3d.geometry import bounds_diagonal
+from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail, stand_ins
@@ -34,6 +34,27 @@ POST_FLOOR_TRIANGLES = 36
 SPLIT_POLE_GAP = 0.00035
 FRACTIONAL_PLACEMENT = 128.00025
 
+
+
+def plaque(cells, relief, waves=3):
+    """A closed 200-unit plaque: a flat back, walls up to a rim, and a front whose `waves` half-waves per side rise
+    and sink by `relief` inside the rim, so every view keeps the same outline."""
+    steps = np.linspace(0., 200., cells + 1)
+    y, z = np.meshgrid(steps, steps, indexing="ij")
+    rim = 24.
+    front = rim - relief + relief * np.sin(y / 200. * waves * np.pi) * np.sin(z / 200. * waves * np.pi)
+    front[(y == 0.) | (y == 200.) | (z == 0.) | (z == 200.)] = rim
+    corners = np.array([[0., 0.], [200., 0.], [200., 200.], [0., 200.]])
+    points = np.concatenate((np.stack((front, y, z), axis=-1).reshape(-1, 3),
+                             np.column_stack((np.zeros(4), corners)), np.column_stack((np.full(4, rim), corners))))
+    grid = np.arange((cells + 1) ** 2).reshape(cells + 1, cells + 1)
+    a, b, c, d = grid[:-1, :-1].ravel(), grid[1:, :-1].ravel(), grid[1:, 1:].ravel(), grid[:-1, 1:].ravel()
+    back, top = len(points) - 8, len(points) - 4
+    walls = ([[back + k, back + (k + 1) % 4, top + (k + 1) % 4] for k in range(4)]
+             + [[back + k, top + (k + 1) % 4, top + k] for k in range(4)])
+    faces = np.concatenate((np.stack((a, b, c), axis=1), np.stack((a, c, d), axis=1),
+                            [[back, back + 2, back + 1], [back, back + 3, back + 2]], walls))
+    return points, faces
 
 class CurveTests(unittest.TestCase):
     def test_shared_error_matches_uncached_counts_with_one_search_per_piece(self):
@@ -70,8 +91,12 @@ class CurveTests(unittest.TestCase):
             floor = owner.cap(piece, owner.FLOOR_SHARE)
             fine = [floor * owner.GRID_STEP ** k for k in range(-owner.GRID_FINE_STEPS, 0)]
             errors = [0.0, *fine, *(owner.cap(piece, share) for share in owner.FLOOR_SHARES)]
-            piece.__dict__["_measured_curve"] = (errors, np.minimum.accumulate(
-                [piece.count(error) for error in errors]).tolist())
+            counts = [piece.count(errors[0])]
+            for error in errors[1:]:
+                # A collapse that misses the source shape keeps the finer level's count.
+                count, matches = piece._sample(error)
+                counts.append(min(count, counts[-1]) if matches else counts[-1])
+            piece.__dict__["_measured_curve"] = (errors, counts)
         for drawn, stored in ((420, 200), (300, 160), (220, 110)):
             with self.subTest(drawn=drawn, stored=stored):
                 self.assertEqual(owner.allocate(lazy, drawn, stored, costs={}),
@@ -225,6 +250,22 @@ class SharedErrorTests(unittest.TestCase):
         self.assertTrue(piece.matches_shape(*ring(16)))
         self.assertFalse(piece.matches_shape(*ring(4)))
 
+    def test_a_repeated_relief_keeps_its_depth_where_one_object_may_flatten(self):
+        flat = plaque(1, 0.)
+        for copies, flattens in ((1, True), (2, False)):
+            with self.subTest(copies=copies):
+                piece = owner.Piece("plaque", *plaque(48, 8.), copies)
+                self.assertEqual(piece.matches_shape(*flat), flattens)
+                self.assertTrue(piece.matches_shape(*plaque(24, 8.)))
+
+    def test_a_repeated_relief_keeps_its_shading_where_its_depth_stays_within_a_pixel(self):
+        # Sixteen ripples 3 units deep, under one outline pixel of the 200-unit plaque, turn its face by up to 37 degrees.
+        piece = owner.Piece("plaque", *plaque(64, 3., waves=16), 2)
+        flat = plaque(1, 0.)
+        self.assertTrue(piece._inside_matches(*flat))
+        self.assertFalse(piece.matches_shape(*flat))
+        self.assertTrue(piece.matches_shape(*plaque(48, 3., waves=16)))
+
     def test_long_sloped_band_allows_removing_interior_vertices(self):
         # The YZ projection goes from a subpixel strip to a line when the interior vertex moves.
         length, rise, run = 1871., 228., 445.
@@ -319,6 +360,24 @@ class SharedErrorTests(unittest.TestCase):
         with patch.object(owner, "INSIDE_AGREEMENT", .9):
             self.assertTrue(bowl_piece._inside_matches(emitted.positions, emitted.tris[emitted.materials == 0]))
 
+    def test_a_stand_in_under_its_budget_keeps_its_moved_vertices(self):
+        positions = self.positions * [1., 2., 3.]
+        piece = owner.Piece("ellipsoid", positions, self.tris, 1)
+        floor = owner.cap(piece, owner.MAX_FLOOR_SHARE)
+        count = owner.piece_count(piece, floor, owner.MAX_FLOOR_SHARE)
+        best = stand_ins.best_stand_in
+
+        def short(positions, rgb, tris, materials, budget, *rest, **kwargs):
+            # meshoptimizer may stop a triangle short of its target.
+            return best(positions, rgb, tris, materials, budget - 1, *rest, **kwargs)
+
+        with patch.object(stand_ins, "best_stand_in", side_effect=short):
+            emitted, _, _, _ = simplify.stand_in_within(
+                positions, np.full_like(positions, 128.), self.tris, np.zeros(len(self.tris), dtype=int), count, 1.,
+                simplify.PERMISSIVE, None, floor, owner.sample_error(piece, floor))
+        self.assertEqual(emitted.kind, "regular")
+        self.assertLess(len(emitted.tris), count)
+
     def test_inside_matches_depth_shift_on_thin_piece(self):
         points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
         shift = np.array([0., 0., SMALL_SCALE])
@@ -326,6 +385,24 @@ class SharedErrorTests(unittest.TestCase):
         piece = owner.Piece("thin", np.concatenate((points, points + shift)),
                             np.concatenate((triangles, triangles + len(points))), 1)
         self.assertTrue(piece._inside_matches(points, triangles))
+
+    def test_the_outline_floor_lies_between_grid_points(self):
+        # The shape holds up to an error between two grid points: the floor is found there, coarser than the finer
+        # grid point, and the piece is counted at that collapse.
+        triangles = np.tile(self.tris, (8, 1))
+        grid = owner.Piece("grid", self.positions, triangles, 2)._measured_curve[0]
+        finer, coarser = grid[-4], grid[-3]
+        threshold = math.sqrt(finer * coarser)
+        def collapse(error):
+            return self.positions, triangles[:max(1, round(len(triangles) * (1 - error / (2 * grid[-1]))))], None
+        piece = owner.Piece("between", self.positions, triangles, 2, measure=collapse)
+        holds = len(collapse(threshold)[1])
+        with patch.object(owner.Piece, "matches_shape", lambda self, positions, faces: len(faces) >= holds):
+            limit = piece.outline_limit
+            self.assertGreater(limit, finer)
+            self.assertLessEqual(limit, threshold)
+            self.assertLess(piece.count(limit), piece.count(finer))
+            self.assertEqual(owner.piece_count(piece, math.inf, owner.MAX_FLOOR_SHARE), piece.count(limit))
 
     def test_compact_cube_keeps_its_bounds_cap(self):
         cube = box((1, 1, 1))
@@ -345,28 +422,43 @@ class SharedErrorTests(unittest.TestCase):
             owner.allocate([piece], 20, 10)
 
     def test_floor_reserve_uses_budgets_left_after_fixed_triangles(self):
-        fixed = 8
+        # Fixed copies draw more triangles than they store.
+        fixed_drawn, fixed_stored = 8, 6
         copies = 2
         floor_count = 2
         piece = owner.Piece("floor", self.positions, self.tris[:2 * floor_count], copies)
         piece.__dict__["_measured_curve"] = ([0, owner.cap(piece, owner.FLOOR_SHARE)],
                                              [len(piece.triangles), floor_count])
-        drawn, stored = 14, 11
-        result = owner.allocate([piece], drawn, stored, fixed=fixed)
+        drawn, stored = 14, 9
+        result = owner.allocate([piece], drawn, stored, fixed=(fixed_drawn, fixed_stored))
         self.assertEqual(result.floor_share, owner.FLOOR_SHARE)
         count = result.counts[piece.name]
-        self.assertLessEqual(copies * count + fixed, drawn)
-        self.assertLessEqual(count + fixed, stored)
+        self.assertLessEqual(copies * count + fixed_drawn, drawn)
+        self.assertLessEqual(count + fixed_stored, stored)
 
         for limit, ceiling in ((drawn - 1, stored), (drawn, stored - 1)):
             with self.subTest(drawn=limit, stored=ceiling):
                 with self.assertRaisesRegex(
-                        SettingsError, rf"{copies * floor_count + fixed} drawn.*{floor_count + fixed} stored.*"
-                                       rf"{fixed} fixed.*{owner.MAX_FLOOR_SHARE:g}.*"
+                        SettingsError, rf"{copies * floor_count + fixed_drawn} drawn.*{floor_count + fixed_stored} stored.*"
+                                       rf"{fixed_drawn} drawn and {fixed_stored} stored fixed.*{owner.MAX_FLOOR_SHARE:g}.*"
                                        rf"{owner.FLOOR_BUDGET_SHARE:g}.*budget {limit}.*ceiling {ceiling}.*"
-                                       rf"drawn reserve {owner.FLOOR_BUDGET_SHARE * (limit - fixed)}.*"
-                                       rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed)}"):
-                    owner.allocate([piece], limit, ceiling, fixed=fixed)
+                                       rf"drawn reserve {owner.FLOOR_BUDGET_SHARE * (limit - fixed_drawn)}.*"
+                                       rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed_stored)}"):
+                    owner.allocate([piece], limit, ceiling, fixed=(fixed_drawn, fixed_stored))
+
+    def test_the_split_reserve_comes_out_of_the_rest_in_both_totals(self):
+        rest = owner.Piece("rest", self.positions, self.tris, 1)
+        copy = owner.Piece("copy", self.positions, self.tris, 3)
+        # Below the 4 and 2 source copies drawn and stored, so both limits bind.
+        drawn, stored = 7 * len(self.tris) // 2, 7 * len(self.tris) // 4
+        splits = owner.Splits(0.25, frozenset({rest.name}))
+        plain = owner.allocate([rest, copy], drawn, stored).counts
+        reserved = owner.allocate([rest, copy], drawn, stored, splits=splits).counts
+        reserve = owner.split_reserve(reserved[rest.name], splits.rate)
+        self.assertLessEqual(reserved[rest.name] + copy.copies * reserved[copy.name] + reserve, drawn)
+        self.assertLessEqual(reserved[rest.name] + reserved[copy.name] + reserve, stored)
+        # The reserve shrinks the start rather than raising either total.
+        self.assertLess(sum(reserved.values()), sum(plain.values()))
 
     def test_refines_only_the_piece_that_straddles_the_budget(self):
         large = owner.Piece("straddle", self.positions, self.tris, 1)
@@ -409,7 +501,7 @@ class SharedErrorTests(unittest.TestCase):
         for drawn, stored in ((drawn_floor + fixed, None),
                               (4 * len(self.tris) + fixed, stored_floor + fixed)):
             with self.subTest(drawn=drawn, stored=stored):
-                result = owner.allocate([self.large, self.small], drawn, stored, fixed)
+                result = owner.allocate([self.large, self.small], drawn, stored, (fixed, fixed))
                 counts = result.counts
                 self.assertGreater(result.error, 0)
                 self.assertLessEqual(3 * counts["large"] + counts["small"] + fixed, drawn)
@@ -434,9 +526,11 @@ class SharedErrorTests(unittest.TestCase):
         self.assertEqual(result.counts["local"], result.counts["distant"])
 
     def test_measured_small_piece_stays_at_its_floor(self):
+        # One large copy keeps its floor at its cap, so the floors exactly fill the reserve.
+        large = owner.Piece("large", self.positions, self.tris, 1)
         small = owner.Piece("small", self.small.positions, self.tris, 1)
-        drawn = math.ceil((3 * self.coarse[0] + self.coarse[1]) / owner.FLOOR_BUDGET_SHARE)
-        result = owner.allocate([self.large, small], drawn, None)
+        drawn = math.ceil((owner.piece_count(large, self.maximum) + self.coarse[1]) / owner.FLOOR_BUDGET_SHARE)
+        result = owner.allocate([large, small], drawn, None)
         floor = owner.cap(small, result.floor_share)
         self.assertGreater(result.error, floor)
         self.assertEqual(owner.piece_error(small, result.error, result.floor_share), floor)
@@ -470,7 +564,7 @@ class SharedErrorTests(unittest.TestCase):
 
     def test_impossible_floors_name_both_totals(self):
         with self.assertRaisesRegex(SettingsError, r"7 drawn triangles.*7 stored triangles"):
-            owner.allocate([], 6, 4, fixed=7)
+            owner.allocate([], 6, 4, fixed=(7, 7))
 
 
     def test_actual_overrun_reallocates_within_both_limits(self):
@@ -518,7 +612,7 @@ class SharedErrorTests(unittest.TestCase):
         (_, _, faces, materials), _ = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)
         tiny = faces[materials == 1]
         self.assertEqual(len(tiny), stand_ins.BOX_TRIANGLES)
-        self.assertEqual(len(np.unique(tiny)), np.unique(stand_ins.BOX_TRIS).size)
+        self.assertEqual(len(np.unique(tiny)), np.unique(BOX_FACES).size)
         self.assertLessEqual(len(faces), TINY_OBJECT_BUDGET)
 
     def test_the_box_minimum_is_counted_in_the_rest_budget(self):
@@ -526,6 +620,24 @@ class SharedErrorTests(unittest.TestCase):
         (_, _, faces, materials), report = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)
         self.assertEqual(report["rest_budget"] - np.count_nonzero(materials == 0), stand_ins.BOX_TRIANGLES)
         self.assertEqual(report["rest_budget"], len(faces))
+
+    def test_the_split_reserve_holds_the_stand_ins_and_held_faces_inside_the_budget(self):
+        p, t, owners = self.two_objects(offset=(0, 1 + SMALL_SCALE, 0))
+        corners = np.array(np.meshgrid([4, 5], [0, 1], [0, 1], indexing="ij"), dtype=float).reshape(3, -1).T
+        missing = (corners, np.zeros_like(corners), BOX_FACES, np.full(len(BOX_FACES), 2))
+        held = np.arange(len(t)) == 0
+        rate, limit = 0.25, 2 * TINY_OBJECT_BUDGET
+        with patch.object(owner, "allocate", wraps=owner.allocate) as charged:
+            (_, _, faces, materials), report = self.emit_scene(
+                p, t, owners, ("large", "tiny", "missing"), limit, held=held, split_rate=rate, stand_ins={2: missing})
+        for call in charged.call_args_list:
+            splits = call.args[5]
+            self.assertEqual(splits.rate, rate)
+            self.assertIn("2", splits.pieces)
+            self.assertGreaterEqual(splits.held, np.count_nonzero(held))
+        self.assertEqual(np.count_nonzero(materials == 2), len(BOX_FACES))
+        self.assertEqual(report["split_reserve"], math.ceil(rate * len(faces)))
+        self.assertLessEqual(report["scene_total"] + report["split_reserve"], limit)
 
     def test_rest_count_matches_emission_with_colour_and_shared_seam(self):
         p, t, owners = self.two_objects(radius=TOUCHING_RADIUS, offset=(0, 1 + TOUCHING_RADIUS, 0))
@@ -578,13 +690,14 @@ class SharedErrorTests(unittest.TestCase):
         source.tri_o = source.tri_m = np.zeros(len(self.tris), int)
         seen = np.arange(len(self.tris)) < len(self.tris) // 2
         steps = SimpleNamespace(dense_edge=self.maximum / owner.FLOOR_SHARE, seal_seams=False, colour_deviation=1)
-        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None,
+        settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, curves=False,
                                    simplify=steps, double_sided=set(), meshes=[])
-        renderer = SimpleNamespace(visibility=True, variant=SimpleNamespace(triangles=len(self.tris)))
+        renderer = SimpleNamespace(visibility=SimpleNamespace(rounds=1), variant=SimpleNamespace(triangles=len(self.tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         with patch.object(mesh_import, "load_source", return_value=source), \
                 patch.object(mesh_import, "RayQuery"), \
-                patch.object(mesh_import, "visible_triangles", return_value=seen), \
+                patch.object(mesh_import, "place_visibility_eyes"), \
+                patch.object(mesh_import, "visible_from_region", return_value=seen), \
                 patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)), \
                 patch.object(owner, "allocate", wraps=owner.allocate) as allocate:
             mesh_import.bake_geometry(job, None)
@@ -765,7 +878,7 @@ class SharedErrorTests(unittest.TestCase):
             emit.reset_mock()
             with self.assertRaisesRegex(SettingsError, rf"{room} drawn triangles \(budget {budget}\).*"
                                                        rf"{room} stored triangles \(ceiling {ceiling}\)"):
-                self.emit_scene(self.positions, self.tris, owners, ("rest",), budget, ceiling=ceiling, fixed=cards)
+                self.emit_scene(self.positions, self.tris, owners, ("rest",), budget, ceiling=ceiling, fixed=(cards, cards))
         self.assertEqual(emit.call_count, simplify.ALLOCATION_TRIALS)
 
     def capture_rest_piece(self, owners):
@@ -779,7 +892,7 @@ class SharedErrorTests(unittest.TestCase):
         piece = self.capture_rest_piece(owners)
         ceiling = owner.piece_count(piece, owner.cap(piece, owner.FLOOR_SHARE) / 2)
         excess = 2
-        expected = owner.allocate([piece], len(self.tris), ceiling, fixed=excess)
+        expected = owner.allocate([piece], len(self.tris), ceiling, fixed=(excess, excess))
 
         def emit(p, c, t, m, budget, *args, **kwargs):
             return p, c, t[:budget + excess], m[:budget + excess]
@@ -876,7 +989,8 @@ class SharedErrorTests(unittest.TestCase):
         names = ("original", "mirrored")
         selection = dict.fromkeys(range(len(names)), {"match": {"material": "shared"}})
         shapes = []
-        ceiling = len(self.tris)
+        # Two stored variants above the repeated shape's floor and below both at full detail.
+        ceiling = 3 * len(self.tris) // 2
         _, report = self.emit_scene(p, t, owners, names, len(t), ceiling=ceiling, shapes=shapes,
                                     selection=selection, materials=np.zeros(len(t), dtype=int))
         (shape,) = shapes

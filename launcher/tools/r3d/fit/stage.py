@@ -12,7 +12,8 @@ from r3d import mesh_bundle, log
 from r3d.reference_set import fit_sets
 from r3d.import_settings import SettingsError
 from r3d.objects import allocate
-from r3d.fit.copies import drawn_copies, hidden_materials
+from r3d.fit.copies import drawn_copies, hidden_cards
+from r3d.curves import curve_asset
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
 # use independent close geometry views: colour training views alone can miss rest movement over a nearby copy.
@@ -50,7 +51,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     out = work / "fitted"
     steps = min(recipe.steps, 8) if smoke else recipe.steps
     command = ["--scene", str(scene_path), "--start", str(start),
-               "--hidden-materials", *sorted(hidden_materials(bundle_entries, copies))]
+               "--hidden-cards", json.dumps(hidden_cards(bundle_entries, copies))]
     sets = fit_sets()
     for poses, reference in sets.training:
         command += ["--poses", str(inputs / poses), "--reference", str(inputs / reference)]
@@ -62,8 +63,10 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                 "--laplacian", str(recipe.laplacian), "--normal-weight", str(recipe.normal_weight),
                 "--object", job.object.name, "--surface-weight", str(recipe.surface_weight),
                 "--surface-margin", str(recipe.surface_margin)]
-    if drawn_copies(bundle_entries, copies):
-        # Each fit checks copies in its own held-out views.
+    frozen = bool(drawn_copies(bundle_entries, copies)) or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
+                                 for _name, kind, data in bundle_entries or ())
+    if frozen:
+        # Each fit checks its copies and curves in its own held-out views.
         command += ["--copies", str(bundle), "--copy-poses", str(inputs / sets.held_out[0][0]),
                     "--front-weight", str(FRONT_WEIGHT), "--depth-weight", str(DEPTH_WEIGHT)]
     if cost_weight:
@@ -88,9 +91,9 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
             raise
         start_count = bundle_count(rest, [job.asset_name])
         added = rest_count - start_count
-        reserve = getattr(variant, "split_reserve", 0)
-        raise SettingsError(f"{error}. {variant.name}: start rest {start_count}, split added {added}, "
-                            f"exceeds triangles {limit} with split_reserve {reserve}; raise split_reserve") from error
+        reserve = allocate.split_reserve(start_count)
+        raise SettingsError(f"{error}. {variant.name}: start rest {start_count}, split added {added}, over its "
+                            f"reserve {reserve} at SPLIT_RATE {allocate.SPLIT_RATE:g}; raise SPLIT_RATE") from error
     target.write_bytes(mesh_bundle.encode(entries, copies))
     log(f"wrote {target}")
     return target
