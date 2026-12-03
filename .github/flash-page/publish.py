@@ -2,7 +2,7 @@
 """Publish a release build and the page that flashes it.
 
 Copies the images the build's flash_args lists, the same list `autana flash`
-writes, and describes them in manifest.json: path, offset and MD5. Each
+writes, and describes them in manifest.json: name, path, offset and MD5. Each
 commit's images get their own folder, so a cached manifest never meets
 another build's files.
 
@@ -31,7 +31,7 @@ def publish(build_dir, commit, subject, out):
     manifest = {"commit": commit, "subject": subject, "parts": []}
     for offset, source in sorted(parts(build_dir)):
         shutil.copyfile(source, folder / source.name)
-        manifest["parts"].append({"path": f"{folder.name}/{source.name}", "offset": offset,
+        manifest["parts"].append({"name": source.name, "path": f"{folder.name}/{source.name}", "offset": offset,
                                   "md5": hashlib.md5(source.read_bytes()).hexdigest()})
     if not manifest["parts"]:
         raise SystemExit(f"{build_dir}/flash_args lists no images")

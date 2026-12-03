@@ -7,20 +7,20 @@ const RESET_PULSE_MS = 100;
 /* `files` are the manifest's parts with their bytes as `data`. `report` gets
  * a line of text and, while writing, the fraction done. A part already in
  * flash is skipped, so a second try resumes an interrupted one. */
-export async function install(port, files, report) {
-  const transport = new Transport(port);
+export async function install(port, files, report, esptool = { ESPLoader, Transport }) {
+  const transport = new esptool.Transport(port);
   try {
     report("Connecting to the board…");
     // 115200 is the ROM's rate; any other makes esptool-js reopen the port.
-    const loader = new ESPLoader({ transport, baudrate: 115200 });
+    const loader = new esptool.ESPLoader({ transport, baudrate: 115200 });
     await loader.main();
     if (loader.chip.CHIP_NAME !== CHIP) {
       throw new Error(`This is an ${loader.chip.CHIP_NAME}; the firmware is for the ${CHIP}.`);
     }
     const total = files.reduce((sum, file) => sum + file.data.length, 0);
     let done = 0;
-    for (const { path, offset, md5, data } of files) {
-      report(`Checking ${path}…`, done / total);
+    for (const { name, offset, md5, data } of files) {
+      report(`Checking ${name}…`, done / total);
       if ((await loader.flashMd5sum(offset, data.length)) !== md5) {
         // "keep" leaves the flash mode, speed and size the build set.
         await loader.writeFlash({
@@ -31,10 +31,10 @@ export async function install(port, files, report) {
           eraseAll: false,
           compress: true,
           reportProgress: (_, sent, size) =>
-            report(`Writing ${path}…`, (done + (sent / size) * data.length) / total),
+            report(`Writing ${name}…`, (done + (sent / size) * data.length) / total),
         });
         if ((await loader.flashMd5sum(offset, data.length)) !== md5) {
-          throw new Error(`${path} did not arrive intact.`);
+          throw new Error(`${name} did not arrive intact.`);
         }
       }
       done += data.length;

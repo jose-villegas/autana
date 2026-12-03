@@ -110,6 +110,7 @@ jobs:
       - name: Flash page
         run: |
           npm ci --prefix .github/flash-page
+          npm test --prefix .github/flash-page
           npm run build --prefix .github/flash-page
           commit=$(git merge-base HEAD origin/main)
           python3 .github/flash-page/publish.py launcher/build "$commit"             "$(git log -1 --format=%s "$commit")" _site/flash
