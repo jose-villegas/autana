@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "esbuild page.js --bundle --minify --format=esm --outfile=page.bundle.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "esp-web-tools": "10.5.2",
+    "esptool-js": "0.7.1"
+  }
+}

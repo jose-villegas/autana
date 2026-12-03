@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install autana</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 1.1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
+  button { font: inherit; padding: .6rem 1.2rem; }
+  #install { font-size: 1.5rem; width: 100%; padding: 1rem; }
+  progress { width: 100%; }
+</style>
+</head>
+<body>
+<h1>Install autana</h1>
+<p>Latest build from main: <a id="commit"></a> <span id="subject"></span></p>
+<button id="install" disabled>Install</button>
+<p id="status" role="status">Loading…</p>
+<progress id="progress" max="1" hidden></progress>
+<p><button id="other" hidden>Board not listed? Try the other USB connection</button></p>
+<p>Saved settings are kept. Leave the cable in and this page open until it says the board is installed.</p>
+<p><strong>Download mode by hand:</strong> unplug USB, hold BOOT, plug USB back in and let go after
+2 seconds. With a battery fitted, keep USB in: hold PWR for 10 seconds, then hold BOOT, press PWR
+and let go after 2 seconds.</p>
+<script type="module" src="page.bundle.js"></script>
+</body>
+</html>

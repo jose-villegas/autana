@@ -1,8 +1,9 @@
 name: Pages
 
 # Builds the GitHub Pages site: a front page from .github/pages/ in the stock
-# Jekyll theme, the sand app's browser build under /sand/ and the C4
-# architecture explorer under /architecture/. A Pages deploy replaces
+# Jekyll theme, the sand app's browser build under /sand/, the C4
+# architecture explorer under /architecture/ and the page that installs the
+# firmware on a board under /flash/. A Pages deploy replaces
 # the whole site, so everything on it is built here, in one artifact.
 #
 # The browser build lives on feature/web-pages, but the site has to show
@@ -82,7 +83,8 @@ jobs:
       # from each variant's compile database. Configuring a variant writes
       # it without compiling; the explorer asks the variant's own compiler
       # which headers each source reaches, so it runs in the same image.
-      # Release is built in full: its linker map tells which code sits in IRAM.
+      # Release is built in full: its linker map tells which code sits in IRAM,
+      # and the flash page publishes its images.
       - name: Architecture model
         uses: ./.github/actions/idf-build
         env:
@@ -91,6 +93,7 @@ jobs:
           cache-name: architecture
           command: >-
             tools/build/build.sh
+            && tools/build/check_release_symbols.sh build/launcher.elf
             && tools/build/build.sh --configure --dev
             && tools/build/build.sh --configure --diag
             && cd ..
@@ -104,6 +107,12 @@ jobs:
         run: >-
           python3 .dev/third_party/c4tree/site.py build/architecture-model
           -o _site/architecture --base "/${{ github.event.repository.name }}/architecture/"
+      - name: Flash page
+        run: |
+          npm ci --prefix .github/flash-page
+          npm run build --prefix .github/flash-page
+          commit=$(git merge-base HEAD origin/main)
+          python3 .github/flash-page/publish.py launcher/build "$commit"             "$(git log -1 --format=%s "$commit")" _site/flash
       - name: Usage page
         run: >-
           python3 -m pip install -q -r .dev/scripts/usage/requirements.txt
