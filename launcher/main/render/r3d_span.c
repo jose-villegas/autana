@@ -422,7 +422,8 @@ ribbon_sides(const ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS], int first, int 
  * pixel of its end. */
 #define LINE_FRACTION_BITS 16
 #define LINE_PIXEL_SHIFT   (LINE_FRACTION_BITS + R3D_SUBPIXEL_SHIFT)
-_Static_assert(((int64_t)GFX_WIDTH + 1) << LINE_PIXEL_SHIFT <= INT32_MAX, "a line's fixed-point column fits int32");
+/* A landscape picture is as wide as the panel is tall. */
+_Static_assert(((int64_t)GFX_HEIGHT + 1) << LINE_PIXEL_SHIFT <= INT32_MAX, "a line's fixed-point column fits int32");
 
 /* ceil(subpixels / R3D_SUBPIXEL), in pixels. */
 static inline int

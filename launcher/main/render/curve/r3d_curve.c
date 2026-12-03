@@ -352,8 +352,7 @@ segment(const knot_t* from, const knot_t* to, float length_squared, const r3d_cu
     const float az = mathf_min(1.0F, lens->depth_near * a.inverse_z);
     const float bz = mathf_min(1.0F, lens->depth_near * b.inverse_z);
     out->color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
-    /* One pixel a row costs less than a ribbon only where the segment is taller than wide: a shallow one's ribbon
-     * fills each row's pixels together. */
+    /* A line draws no slower than the ribbon only where the segment is taller than wide. */
     const bool steep = mathf_abs(b.y - a.y) > mathf_abs(b.x - a.x);
     if (steep && ar <= least && br <= least && length_squared >= CURVE_SKIP_SQUARED) {
         return line_segment(&a, &b, az, bz, (ar + br) * mathf_recip(least + least), lens, out);
