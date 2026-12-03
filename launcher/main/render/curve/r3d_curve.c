@@ -268,12 +268,18 @@ projected_length_squared(const knot_t* a, const knot_t* b) {
 /* The part of a->b inside the picture, as parameters along it (Liang and Barsky 1984); false when none is. */
 static bool
 clip_line(const knot_t* a, const knot_t* b, const r3d_lens_t* lens, float* t0, float* t1) {
+    *t0 = 0.0F;
+    *t1 = 1.0F;
+    const float width = (float)lens->width;
+    const float height = (float)lens->height;
+    if (a->x >= 0.0F && a->x <= width && a->y >= 0.0F && a->y <= height && b->x >= 0.0F && b->x <= width && b->y >= 0.0F
+        && b->y <= height) {
+        return true;
+    }
     const float dx = b->x - a->x;
     const float dy = b->y - a->y;
     const float p[SCREEN_PLANES] = {-dx, dx, -dy, dy};
-    const float q[SCREEN_PLANES] = {a->x, (float)lens->width - a->x, a->y, (float)lens->height - a->y};
-    *t0 = 0.0F;
-    *t1 = 1.0F;
+    const float q[SCREEN_PLANES] = {a->x, width - a->x, a->y, height - a->y};
     for (int i = 0; i < SCREEN_PLANES; i++) {
         if (p[i] == 0.0F) {
             if (q[i] < 0.0F) {
