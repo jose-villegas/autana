@@ -676,7 +676,7 @@ def mesh_recipe(job, scene, tools):
     renderer = {name: canonical(value) for name, value in vars(job.renderer).items() if name not in ("settings", "fit")}
     recipe = {"settings": settings, "renderer": renderer, "sources": sources}
     recipe["renderer_id"] = job.asset_name
-    if job.bake is not None and scene is not None:
+    if job.bake is not None:
         recipe["scene"] = {"lights": canonical(scene.lights), "tonemap_white": scene.tonemap_white,
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
     has_camera = scene is not None and scene.camera is not None
