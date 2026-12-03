@@ -16,7 +16,7 @@ from r3d.fit import gbuffer
 from r3d.geometry import face_normals
 from r3d.mesh_source import camera_filter
 from r3d.ray_query import RayQuery
-from r3d.reference_set import PROBE_SEED
+from r3d.views.probes import PROBE_SEED
 from r3d.views import probes
 
 # Half the training spacing brings geometry views closer to copies.

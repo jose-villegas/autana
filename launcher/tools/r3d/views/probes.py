@@ -19,6 +19,8 @@ from r3d.light import AlphaTest
 from r3d.poses import camera_rays
 from r3d.ray_query import RayQuery
 
+PROBE_SEED = 1
+
 # Rays each probe casts to classify itself.
 RAYS = 32
 # Share of those rays hitting back faces past which the probe is inside geometry.

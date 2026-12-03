@@ -566,14 +566,15 @@ class CardTests(unittest.TestCase):
         def allocated(*_args, allocation, **_options):
             fixed.append(allocation.fixed)
             raise InterruptedError('allocation reached')
-        with patch.object(mesh_import, 'place_visibility_eyes', return_value=np.ones((1, 3))) as place, \
-                  patch.object(mesh_import, 'visible_from_region', side_effect=(rest, shown_leaves)) as trace, \
+        with patch.object(mesh_import, 'load_source', return_value=src), \
+                patch.object(mesh_import, 'place_visibility_eyes', return_value=np.ones((1, 3))) as place, \
+                patch.object(mesh_import, 'visible_from_region', side_effect=(rest, shown_leaves)) as trace, \
                 patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep, \
                 patch.object(mesh_import, 'simplify', side_effect=allocated), \
                 self.assertRaisesRegex(InterruptedError, 'allocation reached'):
             mesh_import.bake_geometry(job, None)
 
-        place.assert_called_once_with(settings, None)
+        place.assert_called_once_with(src, settings, None)
         self.assertEqual(trace.call_count, 2)
         self.assertTrue(all(call.args[-1] is place.return_value for call in trace.call_args_list))
 
@@ -901,7 +902,7 @@ class CardTests(unittest.TestCase):
         job = albedo_jobs(settings)[0]
         job.renderer.variant.triangles = len(src.tri_v)
         job.renderer.variant.ceiling = ceiling
-        with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
+        with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit.probes, 'source_query'), \
                 patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', make), \
                 patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN), \
                 patch.object(mesh_source, 'drop_masked', side_effect=lambda _p, _uv, v, t, m, *_:

@@ -31,7 +31,7 @@ from r3d.geometry import (  # noqa: E402
 )
 from r3d.import_settings import (  # noqa: E402
     SettingsError, albedo_jobs, far_skin_region, load_import_settings, load_scene,
-    seal_camera, thinned_triangles, visibility_probe_spacing,
+    probe_spacing, seal_camera, thinned_triangles,
 )
 from r3d.light import (  # noqa: E402
     encode_srgb8,
@@ -62,7 +62,6 @@ from r3d.texture import texture_asset, uv_transfer
 from r3d.views import probes
 from r3d.process_budget import NULL_RECORDER
 from r3d.ray_query import RayQuery  # noqa: E402
-from r3d.reference_set import PROBE_SEED
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import midsurface  # noqa: E402
 from r3d.curves.thin_parts import thin_parts_at
@@ -216,15 +215,13 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def place_visibility_eyes(settings, scene):
+def place_visibility_eyes(source, settings, scene):
     """Place the fit training probes on the full source for both visibility passes."""
     lo, hi = scene.region
     near = scene.camera.component.near_z
-    source = load_source(settings, np.float32)
     query = probes.source_query(source, settings.alpha_keep)
     normals = face_normals(np.asarray(source.p, dtype=float), source.tri_v)[0]
-    spacing = visibility_probe_spacing(settings)
-    points, state = probes.free_space(query, normals, lo, hi, spacing, near, PROBE_SEED)
+    points, state = probes.free_space(query, normals, lo, hi, probe_spacing(settings), near, probes.PROBE_SEED)
     if not len(points):
         inside = np.count_nonzero(state == "inside")
         near_count = np.count_nonzero(state == "near")
@@ -298,6 +295,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     with recorder.step("source load", 0) as step:
         src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
+    eyes = place_visibility_eyes(src, settings, scene) if renderer.visibility else None
     visibility_unit = mean_area(src.p, src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     kept_src, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)
@@ -386,9 +384,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                                                                          zip((tri_v, tri_t, tri_m), light_only)))
         occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
         double_names = settings.double_sided
-        eyes = None
-        if visibility and (len(tri_v) or (settings.simplify and light_only is not None)):
-            eyes = place_visibility_eyes(settings, scene)
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])

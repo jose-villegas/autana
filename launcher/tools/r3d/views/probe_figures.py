@@ -33,7 +33,7 @@ from r3d.mesh_source import load_source  # noqa: E402
 from r3d.poses import camera_basis, camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_render import hit_albedo  # noqa: E402
-from r3d.reference_set import PROBE_SEED, held_out_rows, reference_inputs  # noqa: E402
+from r3d.reference_set import held_out_rows, reference_inputs  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
 from r3d.views import probes  # noqa: E402
 
@@ -277,9 +277,9 @@ def probed(scene_path, object_name):
     keep_alpha = job.settings.alpha_keep
     source.intersector = RayQuery(source.p, source.tri_v,
                                   hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
-    views = probes.select(source.p, source.tri_v, camera.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
+    views = probes.select(source.p, source.tri_v, camera.region, camera.near_z, inputs.probes.spacing, probes.PROBE_SEED,
                           query=source.intersector)
-    found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector)
+    found = placed_training(source.p, source.tri_v, camera.near_z, probes.PROBE_SEED, views, source.intersector)
     unknown = {probe["fate"] for probe in found} - set(FATES)
     if unknown:
         raise ValueError(f"the probes have fates FATES has no row for: {sorted(unknown)}")

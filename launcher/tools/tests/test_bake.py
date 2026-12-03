@@ -553,6 +553,12 @@ class StageTests(unittest.TestCase):
         # The reference stage's entry is named by the fit's key through the reference key, so the fit stops there.
         self.assertNotIn("r3d/fitted_variant.py", self.names("fit"))
 
+    def test_probe_seed_keys_the_mesh_stage(self):
+        path = TOOLS / "r3d/views/probes.py"
+        self.assertIn(path, bake.stage_files("mesh"))
+        units, _ = bake.stage_units("mesh")
+        self.assertTrue(any(unit.path == path and "PROBE_SEED" in unit.names for unit in units))
+
     def test_cards_code_keys_mesh_and_reference_stages(self):
         expected = {"r3d/cards/choose.py": "probe_weights", "r3d/cards/bake.py": "bake_pixels",
                     "r3d/cards/emit.py": "make_shape", "r3d/cards/decide.py": "carded",
@@ -1168,7 +1174,7 @@ class PosesTests(FittedBakeCase):
         with self.assertRaises((FileNotFoundError, bake.SettingsError)):
             self.held_out(bake.Poses())
 
-    def test_probe_spacing_rekeys_only_a_start_with_active_region_visibility(self):
+    def test_probe_spacing_rekeys_only_a_start_that_uses_probes(self):
         from r3d.import_settings import load_probes
 
         options = self.job.settings.fit.probes = load_probes({"spacing": 2.0})
@@ -1176,6 +1182,12 @@ class PosesTests(FittedBakeCase):
         unculled_start = self.keys()["start"]
         options.spacing = 3.0
         self.assertEqual(self.keys()["start"], unculled_start)
+
+        self.job.settings.cards = {"groups": []}
+        cards_start = self.keys()["start"]
+        options.spacing = 2.0
+        self.assertNotEqual(self.keys()["start"], cards_start)
+        self.job.settings.cards = None
 
         self.scene.region = self.scene.camera.component.region = ([-1.0] * 3, [1.0] * 3)
         self.job.renderer.visibility = types.SimpleNamespace(source="camera_region", rounds=2)

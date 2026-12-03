@@ -6,11 +6,10 @@ from r3d import log
 from r3d.cards.bake import bake_card, corner_colours
 from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
 from r3d.cards import decide
-from r3d.import_settings import active_mesh_rules
+from r3d.import_settings import active_mesh_rules, probe_spacing
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
 from r3d.process_budget import NULL_RECORDER
-from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
                        PROBE_WEIGHT_FLOOR)
@@ -283,7 +282,7 @@ def carded(src, settings, scene, rules):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
-    query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+    query = probes.source_query(src, settings.alpha_keep)
 
     material_probes = {}
 
@@ -301,11 +300,9 @@ def material_views(src, material, settings, scene, *, query=None):
     camera = getattr(getattr(scene, 'camera', None), 'component', None)
     region = None if camera is None else camera.region
     near = None if camera is None else camera.near_z
-    options = settings.fit.probes
-    spacing = None if options is None else options.spacing
-    query = (RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-             if query is None else query)
-    views = probes.select(src.p, src.tri_v, region, near, spacing, PROBE_SEED, query=query,
+    if query is None:
+        query = probes.source_query(src, settings.alpha_keep)
+    views = probes.select(src.p, src.tri_v, region, near, probe_spacing(settings), probes.PROBE_SEED, query=query,
                           targets=src.tri_m == material)
     if region is not None:
         views.record['camera_floor'] = region[0][1]

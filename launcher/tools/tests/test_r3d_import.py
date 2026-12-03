@@ -579,6 +579,12 @@ class SceneTests(unittest.TestCase):
         self.rejects("letters, digits and _", self.two_imports, renderer("a.import.toml")
                      + camera(path=True, region=False).replace('node = "camera"', 'node = "no-good"'))
 
+    def test_camera_near_z_must_be_positive(self):
+        for near in (0.0, -1.0):
+            with self.subTest(near=near):
+                self.lit_rejects("near_z must be positive", REGION,
+                                 objects=camera().replace("near_z = 1.0", f"near_z = {near}"))
+
     def test_an_unknown_key_is_rejected_in_a_light_and_in_the_sky(self):
         self.rejects("typo", self.two_imports, renderer("a.import.toml") + sun_object().replace("intensity = 1.0\n", "intensity = 1.0\ntypo = 1\n"))
         self.lit_rejects("typo", head=HEAD + "[sky]\ncolor = [1.0, 1.0, 1.0]\nintensity = 1.0\nrays = 1\ntypo = 1\n")
@@ -944,7 +950,7 @@ class BakeStepTests(unittest.TestCase):
             for visibility in (own, None):
                 renderer_ = SimpleNamespace(visibility=visibility, variant=SimpleNamespace(triangles=None))
                 mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
-        place.assert_called_once_with(settings, None)
+        place.assert_called_once_with(source, settings, None)
         self.assertEqual(trace.call_count, 1)
         self.assertEqual(trace.call_args.args[4:6], (own.rounds, settings.seed))
         self.assertIs(trace.call_args.args[-1], eyes)
@@ -952,7 +958,6 @@ class BakeStepTests(unittest.TestCase):
     @needs_llvm
     def test_bake_probe_placement_defaults_with_or_without_a_fit_table(self):
         from r3d.views import probes
-        from r3d.reference_set import PROBE_SEED
 
         p = np.array([[0., 0., 10.], [1., 0., 10.], [0., 1., 10.]])
         source = triangle_source(p)
@@ -972,7 +977,7 @@ class BakeStepTests(unittest.TestCase):
                     mock.patch.object(mesh_import, "load_source", return_value=source):
                 settings.fit = fit
                 mesh_import.bake_geometry(job, scene)
-                points, _ = probes.probe_points(lo, hi, expected, PROBE_SEED)
+                points, _ = probes.probe_points(lo, hi, expected, probes.PROBE_SEED)
                 np.testing.assert_array_equal(trace.call_args.args[-1], points)
 
     def test_bake_geometry_passes_the_budgets_and_a_fitted_starts_split_rate(self):

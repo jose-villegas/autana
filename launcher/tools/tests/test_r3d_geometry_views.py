@@ -12,7 +12,7 @@ import numpy as np
 
 from r3d import appearance_simplify
 from r3d.fit import geometry_views
-from r3d.reference_set import PROBE_SEED
+from r3d.views.probes import PROBE_SEED
 from r3d.views import probes
 from tests.r3d_env import needs_llvm
 from tests.test_r3d_views_probes import closed_box

@@ -10,8 +10,6 @@ HELD_OUT = ("held_out.txt", "reference_held_out")
 PROBE_TRAINING = ("probes.txt", "reference_probes")
 PROBE_HELD_OUT = ("probes_held_out.txt", "reference_probes_held_out")
 PROBE_RECORD = "probes.json"
-# Probe placement is random; one fixed seed keeps a reference set's key its content.
-PROBE_SEED = 1
 # What a packed set (pack_references) holds of a reference: the picture the fit compares and its normals.
 PACKED_SUFFIXES = (".png", ".normal.npy")
 
@@ -110,7 +108,7 @@ def probe_views(settings, camera):
     source = load_source(settings, np.float32)
     query = probes.source_query(source, settings.alpha_keep)
     return probes.select(source.p, source.tri_v, camera.region, camera.near_z, settings.fit.probes.spacing,
-                         PROBE_SEED, query=query)
+                         probes.PROBE_SEED, query=query)
 
 
 def probe_face(settings):

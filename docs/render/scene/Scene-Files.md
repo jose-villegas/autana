@@ -215,7 +215,7 @@ normal_weight = 1.0
 | `bake: renderer` | `true` | Traces this renderer against its own source. | `false`. | [bake renderer](#bake-renderer) |
 | `variant` | name | Chooses a named geometry variant. | Required when the import has variants. | [variant](#variant) |
 | `colour_set` | nonnegative integer | Selects an external LCOL set on a colourless mesh. | Mesh-owned colours. | [colour_set](#colour_set) |
-| `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from any point in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
+| `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from the camera region's free-space probes. | Off. | [visibility: camera_region](#visibility-camera_region) |
 | `shading: smooth` | `"smooth"` | Stores baked colour at vertices. | `"smooth"`. | [shading: smooth](#shading-smooth) |
 | `shading: flat` | `flat = { fixed = N }` / `flat = { auto = { min, max, area } }` | Stores one averaged RGB565 colour per face. | Off. | [shading: flat](#shading-flat) |
 | `fit.poses` | `samples`, `denoise` | Configures reference rendering. | Required in `fit`. | [fit.poses](#fitposes) |

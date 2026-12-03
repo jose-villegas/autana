@@ -19,8 +19,6 @@ from r3d.geometry import face_normals, nearest_triangles, triangle_search
 from r3d.poses import camera_basis, camera_rays, focal_px
 from r3d.ray_query import LAUNCH, RayQuery
 
-# The seed of the probes' jitter.
-PROBE_SEED = 1
 # Sky pixels touching at a corner are one region.
 CONNECTED = np.ones((3, 3), dtype=int)
 # Simplification can move an outline by this many probe pixels.
@@ -103,7 +101,7 @@ class LeakProbes:
         lo, hi = region if region is not None else (self.positions.min(axis=0), self.positions.max(axis=0))
         self.query = RayQuery(self.positions, self.tris)
         poses, _ = probes.region_poses(self.query, face_normals(self.positions, self.tris)[0], lo, hi,
-                                       probes.spacing_for(lo, hi, None, near), near, PROBE_SEED)
+                                       None, near, probes.PROBE_SEED)
         face = probes.PROBE_FACE
         self.views = [(face, face, probes.FACE_LENS, pose) for pose in poses]
         self.source_sky, self.reference_depth = [], []

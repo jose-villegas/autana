@@ -98,7 +98,7 @@ from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
 from r3d.import_settings import (  # noqa: E402
     BLEND_SUFFIX, SettingsError, content_checksum, far_skin_region, flight_camera, seal_camera, source_digest,
-    visibility_probe_spacing,
+    probe_spacing,
 )
 
 LOCK = REPO / "launcher" / "bakes.lock"
@@ -664,7 +664,7 @@ def blend_key(settings, tools):
 def import_recipe(settings, tools):
     """An import's settings without paths and its sources by content: a credit line or a moved file does not
     rebake, and a .blend counts by its export's key. The fit table is left out. Fit steps and region visibility
-    add the fields they read, including probe spacing for region visibility, to their own keys."""
+    add the fields they read, including probe spacing for region visibility and cards, to their own keys."""
     recipe = {name: canonical(value) for name, value in vars(settings).items()
               if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")}
     return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_digest(settings)
@@ -679,10 +679,11 @@ def mesh_recipe(job, scene, tools):
     if job.bake is not None:
         recipe["scene"] = {"lights": canonical(scene.lights), "tonemap_white": scene.tonemap_white,
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
-        if job.renderer.visibility is not None:
-            camera = recipe["camera"] = camera_inputs(scene)
-            if job.renderer.visibility.source == "camera_region" and scene.region is not None:
-                camera["probe_spacing"] = visibility_probe_spacing(job.settings)
+    if job.renderer.visibility is not None:
+        camera = recipe["camera"] = camera_inputs(scene)
+        camera["probe_spacing"] = probe_spacing(job.settings)
+    elif job.settings.cards is not None:
+        recipe["probe_spacing"] = probe_spacing(job.settings)
     region = far_skin_region(job.settings, scene)
     if region is not None:
         recipe["far_skins"] = {"region": canonical(region)}

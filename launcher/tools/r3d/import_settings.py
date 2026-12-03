@@ -331,7 +331,7 @@ def load_probes(table, where="geometry.probes"):
     return probes
 
 
-def visibility_probe_spacing(settings):
+def probe_spacing(settings):
     """The import's probe spacing, or None for default free-space placement."""
     fit = getattr(settings, "fit", None)
     return None if fit is None or fit.probes is None else fit.probes.spacing

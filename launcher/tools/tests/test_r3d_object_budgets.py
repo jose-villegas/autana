@@ -55,7 +55,6 @@ class ObjectBudgetTests(unittest.TestCase):
                       meshes=[{'match': {'object': 'far'}}])
         job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region', rounds=1),
                                                 variant=NS(name='full', triangles=2000)), bake=None)
-        probe_source = NS(**vars(src))
         stages = []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
@@ -63,7 +62,8 @@ class ObjectBudgetTests(unittest.TestCase):
             stages.append('alpha')
             return result
         def probe_query(source, alpha_keep):
-            self.assertIs(source, probe_source)
+            self.assertIs(source, src)
+            stages.append('probes')
             self.assertEqual(alpha_keep, settings.alpha_keep)
             np.testing.assert_array_equal(source.tri_v, t)
             np.testing.assert_array_equal(source.tri_t, tt)
@@ -91,7 +91,7 @@ class ObjectBudgetTests(unittest.TestCase):
         original_mask = mesh_source.drop_masked
         camera = NS(component=NS(near_z=0.1))
         region = NS(camera=camera, region=([-1.] * 3, [1.] * 3))
-        with patch.object(importer, 'load_source', side_effect=[src, probe_source]) as load, \
+        with patch.object(importer, 'load_source', return_value=src) as load, \
                 patch.object(importer, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
                 patch.object(mesh_source, 'drop_masked', side_effect=mask), \
@@ -103,8 +103,8 @@ class ObjectBudgetTests(unittest.TestCase):
                 patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):
             result = importer.bake_geometry(job, region, carve=True)
         query.assert_called_once()
-        self.assertEqual(load.call_args_list[-1].args, (settings, np.float32))
-        self.assertEqual(stages, ['alpha', 'visibility', 'thin/dense', 'seal'])
+        load.assert_called_once_with(settings)
+        self.assertEqual(stages, ['probes', 'alpha', 'visibility', 'thin/dense', 'seal'])
         _, (positions, _, faces, materials) = result.shapes[0]["copies"][0]
         self.assertGreater(len(faces), 0)
         self.assertTrue(np.all(materials == 1))
