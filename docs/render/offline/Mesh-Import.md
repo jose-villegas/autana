@@ -303,17 +303,17 @@ stored and drawn triangle costs per group. Generate it with
 `cards_report.py SCENE --object NAME --docs`.
 `render_doc_images.sh` turns it into a table.
 
-<!-- generated: sponza-atrium-fitted-full-cards sha256=75c34ffc5780b3a1dbc46b5b20b9c8aa30e10cabc26d90882e99b1769d52219c -->
+<!-- generated: sponza-atrium-fitted-full-cards sha256=ca34efb276ceb7f450027c8d5ca2f44fcc68d57b46b87256d455a00632138bf3 -->
 | Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | leaf | leaf | fit | 50.6% | 87.6% | 80.8% | 62.7% | 63.9% | 63.8% | 5 | 1 | 236 | yes | 8 | 0 | 18.3% | 16435 | 118 | 236 | 2 | 21560 |
 | Material__57 | sponza_01 | crossed | 57.0% | 100.0% | 100.0% | 67.3% | 63.0% | 77.4% |  | 4 | 32 | yes | 4 | 0 | 8.8% | 888 | 4 | 8 | 1 | 10780 |
 | Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 4 | 0 | 6.9% | 800 | 4 | 8 | 1 | 10780 |
 
-requested 37988, ceiling 35500, rest budget 25150, emitted by the unlit import 37338
+requested 37988, ceiling 35500, rest budget 23550, emitted by the unlit import 35732
 <!-- /generated: sponza-atrium-fitted-full-cards -->
 
-<!-- generated: bistro-street-fitted-full-cards sha256=89a46ed0a74b07306e45428d53bde8d9eb2e3c61cc64c5e4718117f4595ac99a -->
+<!-- generated: bistro-street-fitted-full-cards sha256=41bba62e7b96ae11bbbe6a366b8ec00c039a9732e5b6705c93b915cb2732d359 -->
 | Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | MASTER_Glass_Dirty_MASKED | MASTER_Glass_Dirty_MASKED |  | 100.0% | 0.0% | 0.0% |  |  |  | 5 | 0 | 0 | no | 0 | 13 | 0.0% | 0 | 0 | 0 | 0 | 0 |
@@ -325,7 +325,7 @@ requested 37988, ceiling 35500, rest budget 25150, emitted by the unlit import 3
 | Foliage_Ivy_leaf_a.DoubleSided | Foliage_Ivy_leaf_a.DoubleSided | fit | 51.5% | 86.1% | 85.2% | 48.3% | 46.1% |  | 5 | 1 | 534 | yes | 4 | 7 | 13.3% | 13958 | 267 | 534 | 3 | 32340 |
 | Foliage_Leaves.DoubleSided | Foliage_Leaves.DoubleSided | fit | 77.5% | 82.8% | 81.8% | 88.1% | 71.7% |  | 5 | 1 | 384 | yes | 3 | 4 | 0.6% | 13494 | 192 | 384 | 3 | 32340 |
 
-requested 80517, ceiling 74800, rest budget 67712, emitted by the unlit import 75898
+requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 73216
 <!-- /generated: bistro-street-fitted-full-cards -->
 
 #### thin
