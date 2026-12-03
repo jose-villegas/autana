@@ -621,6 +621,24 @@ class SharedErrorTests(unittest.TestCase):
         self.assertEqual(report["rest_budget"] - np.count_nonzero(materials == 0), stand_ins.BOX_TRIANGLES)
         self.assertEqual(report["rest_budget"], len(faces))
 
+    def test_the_split_reserve_holds_the_stand_ins_and_held_faces_inside_the_budget(self):
+        p, t, owners = self.two_objects(offset=(0, 1 + SMALL_SCALE, 0))
+        corners = np.array(np.meshgrid([4, 5], [0, 1], [0, 1], indexing="ij"), dtype=float).reshape(3, -1).T
+        missing = (corners, np.zeros_like(corners), BOX_FACES, np.full(len(BOX_FACES), 2))
+        held = np.arange(len(t)) == 0
+        rate, limit = 0.25, 2 * TINY_OBJECT_BUDGET
+        with patch.object(owner, "allocate", wraps=owner.allocate) as charged:
+            (_, _, faces, materials), report = self.emit_scene(
+                p, t, owners, ("large", "tiny", "missing"), limit, held=held, split_rate=rate, stand_ins={2: missing})
+        for call in charged.call_args_list:
+            splits = call.args[5]
+            self.assertEqual(splits.rate, rate)
+            self.assertIn("2", splits.pieces)
+            self.assertGreaterEqual(splits.held, np.count_nonzero(held))
+        self.assertEqual(np.count_nonzero(materials == 2), len(BOX_FACES))
+        self.assertEqual(report["split_reserve"], math.ceil(rate * len(faces)))
+        self.assertLessEqual(report["scene_total"] + report["split_reserve"], limit)
+
     def test_rest_count_matches_emission_with_colour_and_shared_seam(self):
         p, t, owners = self.two_objects(radius=TOUCHING_RADIUS, offset=(0, 1 + TOUCHING_RADIUS, 0))
         colours = np.broadcast_to(np.where(p[:, :1] > 0, 255., 0.), p.shape).copy()

@@ -630,9 +630,9 @@ prototype once.
 
 #### Split reserve
 
-A fitted start keeps `SPLIT_RATE` (0.09) of its rest free in both its drawn and stored totals; the fit spends it
-on seam splits. Every allocation trial charges the reserve, so a larger rest leaves less for the start. The rate
-holds the largest measured split share, 8.0% of a 67,707-triangle rest, with margin.
+A fitted start keeps a share of its rest free in both its drawn and stored totals; the fit spends it on seam
+splits. The share is [`SPLIT_RATE`](../../../launcher/tools/r3d/objects/allocate.py). Every allocation trial charges
+the reserve, so a larger rest leaves less for the start.
 
 ## Objects and instances
 
