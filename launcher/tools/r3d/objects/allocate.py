@@ -46,7 +46,8 @@ INSIDE_AGREEMENT = 0.3
 # blob at 60.
 REPEAT_INSIDE_AGREEMENT = 0.6
 # Its features are mostly turns of the surface that depth barely sees, so it also keeps each pixel's slope at
-# least as main's 444-triangle lion did (54% within 20 degrees); the lion's face is a blob at 358 (49%).
+# least as well as the lion at 444 triangles, which still reads as a face (54% within 20 degrees); at 358 (49%)
+# its face is a blob.
 REPEAT_SHADING_ANGLE = 20.0
 REPEAT_SHADING_AGREEMENT = 0.5
 # Leave part of each budget after fixed triangles for the shared error to spend.
@@ -132,6 +133,11 @@ class Piece:
             yield from polygon_depth(pixels, depths, OUTLINE_SIDE, conservative=True)
 
     @cached_property
+    def _pixel_depth(self):
+        """One view pixel in the depth views' units."""
+        return self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1)
+
+    @cached_property
     def _source_depth(self):
         return tuple(self._depth_views(self.positions, self.triangles))
 
@@ -139,7 +145,7 @@ class Piece:
         if views is None:
             views = self._depth_views(positions, triangles)
         if self.copies > 1:
-            tolerance, agreement = self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1), REPEAT_INSIDE_AGREEMENT
+            tolerance, agreement = self._pixel_depth, REPEAT_INSIDE_AGREEMENT
         else:
             tolerance, agreement = INSIDE_DEPTH, INSIDE_AGREEMENT
         for source, drawn in zip(self._source_depth, views, strict=True):
@@ -151,7 +157,7 @@ class Piece:
 
     def _view_normals(self, views):
         """Each pixel's surface normal from its depth slope, NaN where a neighbour is uncovered."""
-        spacing = self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1)
+        spacing = self._pixel_depth
         for depth in views:
             rows, columns = np.gradient(np.where(np.isfinite(depth), depth, np.nan), spacing)
             normal = np.stack((-columns, -rows, np.ones_like(rows)), axis=-1)
@@ -259,26 +265,22 @@ def _outline_piece(index):
 
 
 def _measure(pieces, limits, pool=None):
-    tasks = []
+    tasks, pending, floors = [], [], {}
     for index, (piece, limit) in enumerate(zip(pieces, limits)):
         errors, counts = piece._measured_curve
-        # A refined outline floor joins the grid while the curve is unmeasured up to it.
-        floor = piece.__dict__.get("_outline_floor", (None, None))[0]
+        floor, floor_count = piece.__dict__.get("_outline_floor", (None, None))
+        # A refined outline floor joins the grid; cap() keeps every earlier measurement below it.
         if floor is not None and 0 < floor < math.inf and floor not in errors:
             position = bisect_right(errors, floor)
-            if position >= len(counts):
-                errors.insert(position, floor)
+            assert position >= len(counts), f"{piece.name}: measured past its outline floor"
+            errors.insert(position, floor)
         end = bisect_right(errors, limit) or len(errors)
-        tasks.extend((index, error) for error in errors[len(counts):end])
-    pending = []
-    floors = {}
-    for index, error in tasks:
-        piece = pieces[index]
-        floor, count = piece.__dict__.get("_outline_floor", (None, None))
-        if error == floor:
-            floors[index, error] = count, True
-        else:
-            pending.append((index, error))
+        for error in errors[len(counts):end]:
+            tasks.append((index, error))
+            if error == floor:
+                floors[index, error] = floor_count, True
+            else:
+                pending.append((index, error))
     if pool is not None and len(pending) > 1:
         # Stable order keeps each piece's results in ascending error order.
         pending.sort(key=lambda task: -len(pieces[task[0]].triangles))

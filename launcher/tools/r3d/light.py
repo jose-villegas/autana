@@ -225,21 +225,23 @@ class AlphaTest:
         return solid
 
 
-# SplitMix64's output mix (Steele, Lea and Flood 2014): keyed uniforms that need no shared generator state.
-SPLITMIX_GAMMA = np.uint64(0x9E3779B97F4A7C15)
-SPLITMIX_MULTIPLIERS = (np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB))
+# SplitMix64 (Steele et al. 2014): its gamma and its finalizer's two multipliers and three shifts. Hashes built on
+# it give keyed uniforms that need no shared generator state.
+COORDINATE_CONSTANTS = np.array([0x9E3779B97F4A7C15, 0xBF58476D1CE4E5B9, 0x94D049BB133111EB], dtype=np.uint64)
+SPLITMIX_GAMMA = COORDINATE_CONSTANTS[0]
+FINALIZER_MULTIPLIERS = (np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB))
+FINALIZER_SHIFTS = (30, 27, 31)
+# A hash's top 53 bits become a fraction, the most a float64 holds exactly.
 UNIFORM_BITS = 53
 # Visibility draws five uniforms per try and round: two for the point on the triangle, three for the eye.
 VISIBILITY_DRAWS = 5
 
 
-def splitmix(values):
-    """SplitMix64's mix of each uint64 value."""
-    values = values ^ (values >> np.uint64(30))
-    values = values * SPLITMIX_MULTIPLIERS[0]
-    values = values ^ (values >> np.uint64(27))
-    values = values * SPLITMIX_MULTIPLIERS[1]
-    return values ^ (values >> np.uint64(31))
+def splitmix(values, multipliers=FINALIZER_MULTIPLIERS):
+    """SplitMix64's finalizer of each uint64: a NumPy array, or a Dr.Jit vector with `multipliers` as its words."""
+    values = (values ^ (values >> FINALIZER_SHIFTS[0])) * multipliers[0]
+    values = (values ^ (values >> FINALIZER_SHIFTS[1])) * multipliers[1]
+    return values ^ (values >> FINALIZER_SHIFTS[2])
 
 
 def triangle_keys(p, tri_v, seed):
@@ -426,15 +428,6 @@ def fixed_frame(points, normals):
     return tangent_frame(normals)
 
 
-# A point's hash: each coordinate's bits times its own odd constant, xored together, then SplitMix64's finalizer
-# (Steele et al. 2014). The constants are SplitMix64's gamma and its two finalizer multipliers.
-COORDINATE_CONSTANTS = np.array([0x9E3779B97F4A7C15, 0xBF58476D1CE4E5B9, 0x94D049BB133111EB], dtype=np.uint64)
-FINALIZER_MULTIPLIERS = (np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB))
-FINALIZER_SHIFTS = (np.uint64(30), np.uint64(27), np.uint64(31))
-# The hash's top 53 bits become a fraction of a turn, the most a float64 holds exactly.
-TURN_BITS = 53
-
-
 def turned_frame(points, normals):
     """tangent_frame turned about each normal by an angle hashed from the point's coordinate bits, so neighbouring
     points trace different directions and a direction set's error is noise, not a shape repeated across a surface.
@@ -443,26 +436,24 @@ def turned_frame(points, normals):
     the NumPy row of the same float32 values does."""
     import drjit as dr
 
+    # A point's hash: each coordinate's bits times its own odd constant, xored together, then the finalizer.
     tu, tv = tangent_frame(normals)
     if isinstance(points, np.ndarray):
         bits = np.ascontiguousarray(points, dtype=np.float64).view(np.uint64)
-        mixed = np.bitwise_xor.reduce(bits * COORDINATE_CONSTANTS, axis=1)
-        multipliers, top = FINALIZER_MULTIPLIERS, np.uint64(64 - TURN_BITS)
+        mixed = splitmix(np.bitwise_xor.reduce(bits * COORDINATE_CONSTANTS, axis=1))
+        top = np.uint64(64 - UNIFORM_BITS)
     else:
         word = dr.uint64_array_t(type(points.x))
         mixed = word(0)
         for axis, constant in zip(points, COORDINATE_CONSTANTS):
             mixed ^= dr.reinterpret_array(word, dr.float64_array_t(type(axis))(axis)) * word(int(constant))
-        multipliers, top = [word(int(value)) for value in FINALIZER_MULTIPLIERS], 64 - TURN_BITS
-    shifts = [int(value) for value in FINALIZER_SHIFTS]
-    mixed = (mixed ^ (mixed >> shifts[0])) * multipliers[0]
-    mixed = (mixed ^ (mixed >> shifts[1])) * multipliers[1]
-    mixed = mixed ^ (mixed >> shifts[2])
+        mixed = splitmix(mixed, [word(int(value)) for value in FINALIZER_MULTIPLIERS])
+        top = 64 - UNIFORM_BITS
     if isinstance(points, np.ndarray):
-        angle = (2 * math.pi / 2 ** TURN_BITS) * (mixed >> top).astype(np.float64)[:, None]
+        angle = (2 * math.pi / 2 ** UNIFORM_BITS) * (mixed >> top).astype(np.float64)[:, None]
         cos, sin = np.cos(angle), np.sin(angle)
     else:
-        angle = (2 * math.pi / 2 ** TURN_BITS) * dr.float64_array_t(word)(mixed >> top)
+        angle = (2 * math.pi / 2 ** UNIFORM_BITS) * dr.float64_array_t(word)(mixed >> top)
         cos, sin = (type(points.x)(value) for value in dr.sincos(angle)[::-1])
     return cos * tu + sin * tv, cos * tv - sin * tu
 

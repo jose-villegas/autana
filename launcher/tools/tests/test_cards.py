@@ -48,6 +48,13 @@ DOME_LEAVES_AROUND = 24
 DOME_BANDS = 5
 
 
+def unsimplified(p, rgb, t, m, *_args, allocation, **_options):
+    """simplify that keeps every triangle and reports each object's count, as simplify does."""
+    objects, counts = np.unique(allocation.tri_o, return_counts=True)
+    allocation.report['object_triangles'] = dict(zip(objects.tolist(), counts.tolist()))
+    return p, rgb, t, m
+
+
 def quads(crossed=False):
     x, y = np.meshgrid(np.linspace(-SIDE / 2, SIDE / 2, SUBDIVISIONS + 1),
                        np.linspace(-SIDE / 2, SIDE / 2, SUBDIVISIONS + 1))
@@ -517,8 +524,7 @@ class CardTests(unittest.TestCase):
         group = CardGroup(leaf, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
                           np.flatnonzero(src.tri_m == leaf))
         accepted = [(group, shape, dict(triangles=cards, drawn=cards))]
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
-                                           colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         job.renderer.fit = SimpleNamespace()
         variant = job.renderer.variant
@@ -529,7 +535,7 @@ class CardTests(unittest.TestCase):
             with self.subTest(spare=spare):
                 variant.ceiling = variant.triangles + spare
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})), \
-                        patch.object(mesh_import, 'simplify', side_effect=lambda p, c, t, m, *args, **kw: (p, c, t, m)) as simplify:
+                        patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify:
                     mesh_import.bake_geometry(job, None, carve=True)
                 budget = simplify.call_args.args[4]
                 allocation = simplify.call_args.kwargs['allocation']
@@ -549,8 +555,7 @@ class CardTests(unittest.TestCase):
         leaves = np.arange(np.count_nonzero(masked & (src.tri_m == leaf)))
         shown_leaves = leaves < len(leaves) // 2
         self.assertGreater(shown_leaves.sum(), 0)
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=(), props_share=0.,
-                                           colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         budget = len(rest)
         job.renderer.variant.triangles = budget
@@ -971,11 +976,10 @@ class CardTests(unittest.TestCase):
                              np.concatenate([src.tri_t, src.tri_t[-1:]]), np.append(src.tri_m, src.tri_m[-1]),
                              tri_o=np.append(src.tri_o, solid_object), object_names=[*src.object_names, 'solid'])
         settings.meshes[0]['match'] = {'object': '*'}
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
-                                            colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         rule = settings.meshes[0]
         with patch.object(mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), \
-                patch.object(mesh_import, 'simplify', side_effect=lambda p, rgb, t, m, *_args, **_kw: (p, rgb, t, m)) as simplify:
+                patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify:
             geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
             budget = job.renderer.variant.triangles
             allocation = simplify.call_args.kwargs['allocation']
@@ -1007,8 +1011,7 @@ class CardTests(unittest.TestCase):
         texture = np.ones((1, len(src.uv), 4))
         texture[0, 0, 3] = 0
         src.textures[leaf] = Texture.from_levels([texture])
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
-                                            colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         cards = settings.cards
         job = albedo_jobs(settings)[0]
         variant = job.renderer.variant
@@ -1026,7 +1029,7 @@ class CardTests(unittest.TestCase):
                     source = with_triangles(src, src.tri_v, src.tri_t, src.tri_m)
                     with patch.object(mesh_import, 'load_source', return_value=source), patch.object(
                         mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), patch.object(
-                        mesh_import, 'simplify', side_effect=lambda p, rgb, t, m, *_args, **_kw: (p, rgb, t, m)
+                        mesh_import, 'simplify', side_effect=unsimplified
                     ) as simplify:
                         mesh_import.bake_geometry(job, None, carve=True)
                     self.assertEqual(simplify.call_args.kwargs['allocation'].selection, expected)
@@ -1328,7 +1331,7 @@ class CardTests(unittest.TestCase):
         from PIL import Image
         from r3d.cards.decide import candidates
         from r3d.cards.emit import make_shape
-        from r3d.import_settings import load_import_settings, albedo_jobs
+        from r3d.import_settings import albedo_jobs
         from r3d.mesh_source import load_source
         from r3d import lod_asset
         p, t = quads()
@@ -1336,9 +1339,6 @@ class CardTests(unittest.TestCase):
             root = pathlib.Path(directory)
             settings_path = leaf_import(root, p, t)
             settings = card_settings(settings_path)
-            sponza = mesh_import.REPO / 'launcher' / 'demo' / 'sponza' / 'sponza.import.toml'
-            rules = load_import_settings(sponza).meshes
-            settings.meshes = [rule for rule in rules if rule['match'].get('material') == 'leaf']
             src = load_source(settings)
             from r3d.cards.emit import material_views
             group, = candidates(src, settings, {})

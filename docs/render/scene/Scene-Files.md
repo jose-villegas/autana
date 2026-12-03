@@ -248,10 +248,14 @@ validation checks ownership, set range, encoding and element count.
 `source` defaults to `"camera_region"`. The region source casts from points in
 the camera's `region`. It is the visibility source for probe-fit starts.
 
-`rounds` is how many random tries each triangle gets. A try tests
-one point of the triangle plus one for each whole multiple of the mean triangle area,
-so a large face is kept by how much of it shows, not by where a single point
-lands.
+`rounds` is how many random tries each triangle gets. A try tests one point of
+the triangle plus one for each whole multiple of the mean triangle area of the
+source as loaded, so a large face is kept by how much of it shows, not by where a
+single point lands.
+
+Each try's points come from a key made of the triangle's corners and the seed.
+Removing other faces, as cards do, leaves a triangle's tries unchanged: only
+what occludes it changes its verdict.
 
 The image is the same import with the cull off above and on below, cropped
 where they differ most: without the cull the budget goes to hidden surfaces.

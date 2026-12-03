@@ -497,9 +497,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     if card_report is not None:
         mesh_report['cards'] = card_report
     if len(source_owners):
-        # Simplify reports what it emitted per object; without its report the shaded owners are the output.
-        counts = (mesh_report['object_triangles'] if 'object_triangles' in mesh_report
-                  else dict(zip(*(column.tolist() for column in np.unique(owners, return_counts=True)))))
+        counts = mesh_report.get('object_triangles', {})
         missing_output = [source.object_names[obj] for obj in required_owners if not counts.get(obj)]
         if missing_output:
             raise SettingsError(f"source objects emitted zero triangles: {', '.join(missing_output)}")
