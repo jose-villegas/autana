@@ -418,22 +418,6 @@ ribbon_sides(const ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS], int first, int 
     return end;
 }
 
-/* A line's pixel at (x, y) if the target holds it: column in the picture, row in the target's band. */
-static inline __attribute__((always_inline)) void
-line_pixel(const r3d_span_target_t* target, int x, int y, uint16_t z, uint16_t color, unsigned coverage,
-           uint16_t clear) {
-    if (x < 0 || x >= target->rows.attachment[GFX_ATTACHMENT_COLOR].width || y < target->rows.first_row
-        || y >= gfx_target_end_row(&target->rows)) {
-        return;
-    }
-    const r3d_span_row_t row = r3d_span_row(target, y);
-    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-        cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, clear);
-    } else {
-        solid_pixel(&row.depth[x], &row.color[x], z, color);
-    }
-}
-
 /* The fraction bits of a line's minor axis, in subpixels: a 1/65536-subpixel step keeps a picture-long line
  * within a pixel of its end. */
 #define LINE_FRACTION_BITS 16
@@ -449,7 +433,7 @@ line_pixel_ceil(int32_t subpixels) {
 }
 
 /* Narrows a shallow line's major pixels [*first, *end) to those whose minor pixel can fall in the target's rows,
- * a pixel wide either side; line_pixel() still tests each. */
+ * a pixel wide either side; the walk still tests each pixel's row. */
 static void
 line_band(const r3d_span_target_t* target, int32_t base, int32_t slope, int32_t major0, int* first, int* end) {
     const int32_t lo = (target->rows.first_row * (1 << LINE_PIXEL_SHIFT)) - base;
@@ -497,16 +481,47 @@ r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t en
     } else {
         line_band(target, base, slope, major0, &first, &end);
     }
+    /* Each step adds its share to the minor axis and depth, exact in these integers; only the end pixels, whose
+     * centres may lie past an end, take the clamped parameter. The row is looked up when it changes. */
+    const int last = end - 1;
+    const int32_t t_first = (first * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2) - major0;
+    int32_t minor_at = base + (slope * t_first);
+    int32_t z_at = z0 + (z_slope * t_first);
+    const int32_t minor_per_pixel = slope * R3D_SUBPIXEL;
+    const int32_t z_per_pixel = z_slope * R3D_SUBPIXEL;
+    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+    const int band_end = gfx_target_end_row(&target->rows);
     const uint16_t clear = target->clear;
-    for (int m = first; m < end; m++) {
-        const int32_t t = mathi_clamp((m * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2) - major0, 0, length);
-        const int minor = (base + (slope * t)) >> LINE_PIXEL_SHIFT;
-        const uint16_t z = (uint16_t)((z0 + (z_slope * t)) >> R3D_DEPTH_SHIFT);
+    r3d_span_row_t row = {0};
+    int row_y = INT_MIN;
+    bool row_in_band = false;
+    for (int m = first; m < end; m++, minor_at += minor_per_pixel, z_at += z_per_pixel) {
+        int32_t minor_fixed = minor_at;
+        int32_t z_fixed = z_at;
+        if (m == first || m == last) {
+            const int32_t t = mathi_clamp((m * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2) - major0, 0, length);
+            minor_fixed = base + (slope * t);
+            z_fixed = z0 + (z_slope * t);
+        }
+        const int minor = minor_fixed >> LINE_PIXEL_SHIFT;
+        const int x = steep ? minor : m;
+        const int y = steep ? m : minor;
         R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
-        if (steep) {
-            line_pixel(target, minor, m, z, color, coverage, clear);
+        if (y != row_y) {
+            row_y = y;
+            row_in_band = y >= target->rows.first_row && y < band_end;
+            if (row_in_band) {
+                row = r3d_span_row(target, y);
+            }
+        }
+        if (!row_in_band || x < 0 || x >= width) {
+            continue;
+        }
+        const uint16_t z = (uint16_t)(z_fixed >> R3D_DEPTH_SHIFT);
+        if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+            cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, clear);
         } else {
-            line_pixel(target, m, minor, z, color, coverage, clear);
+            solid_pixel(&row.depth[x], &row.color[x], z, color);
         }
     }
 }
