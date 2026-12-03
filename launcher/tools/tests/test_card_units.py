@@ -62,10 +62,10 @@ class SharedOwnerTests(unittest.TestCase):
     def test_card_decision_builds_one_source_query(self):
         source = self.source
         settings = NS(cards=NS(), alpha_keep=0.5, seed=0)
-        views = NS(training=[], held_out=[], record={})
+        views = ProbeViews([], [], {})
         def decide(src, options, rules, make):
             return [make(single_group(src)), make(single_group(src))], {}
-        with patch.object(emit, 'RayQuery') as query, patch.object(emit, 'material_views', return_value=(views, None)), \
+        with patch.object(emit.probes, 'RayQuery') as query, patch.object(emit.probes, 'select', return_value=views), \
                 patch.object(emit, 'make_shape', return_value=(None, {})), \
                 patch('r3d.cards.decide.carded', side_effect=decide):
             emit.carded(source, settings, None, {})
