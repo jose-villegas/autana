@@ -130,7 +130,7 @@ class SharedOwnerTests(unittest.TestCase):
     def test_reference_sets_accept_materials_once(self):
         source = self.source
         job = NS(settings=NS(meshes=[], cards=NS(), alpha_keep=.5))
-        inputs = NS(job=lambda: job, scene=lambda: NS(), samples=1, denoise=False, renderer_variant=None)
+        inputs = NS(job=lambda: job, scene=lambda: NS(), samples=1, denoise=False)
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(reference_render, 'load_source', return_value=source), \
                 patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'path_light_for'), \
@@ -515,13 +515,14 @@ class CardFormatTests(unittest.TestCase):
                             surface_weight=1., surface_margin=0.)
                 job = NS(asset_name='rest', object=NS(name='rest'),
                          settings=NS(fit=NS(probes=None, budget=None)),
-                         renderer=NS(variant=NS(name='rest', triangles=1, split_reserve=0), fit=recipe))
+                         renderer=NS(variant=NS(name='rest', triangles=1), fit=recipe))
                 def fit_main(command):
                     at = command.index('--hidden-cards')
                     self.assertEqual(json.loads(command[at + 1]), list(matches))
                     rest = pathlib.Path(command[command.index('--start') + 1])
                     rest_entries, rest_rows = mesh_bundle.decode(rest.read_bytes())
-                    self.assertEqual(hidden_cards(rest_entries, rest_rows), matches)
+                    # The start holds the rest alone: its copies stay in the bundle, its cards in --hidden-cards.
+                    self.assertEqual((rest_rows, {name for name, _, _ in rest_entries} & {'card'}), ([], set()))
                     raise InterruptedError('checked stage inputs')
                 with patch('r3d.appearance_simplify.main', side_effect=fit_main), \
                         self.assertRaisesRegex(InterruptedError, 'checked stage inputs'):

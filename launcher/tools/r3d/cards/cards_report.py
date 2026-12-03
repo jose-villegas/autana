@@ -20,7 +20,7 @@ from r3d.scene_name import scene_id  # noqa: E402
 REPO = Path(__file__).resolve().parents[4]
 FIELDS = ('material', 'see_through', 'covered', 'covered_area', 'silhouette', 'epsilon', 'copies', 'drawn',
           'accepted', 'replaced', 'cards', 'pages', 'texture_bytes', 'triangles', 'ceiling', 'budget', 'scene_total',
-          'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count', 'freed', 'spill', 'objects_kept', 'objects_rest')
+          'group', 'kind', 'ring_iou', 'held_out_iou', 'card_count', 'spill', 'objects_kept', 'objects_rest')
 
 
 def rows_for(job, scene):
@@ -48,7 +48,6 @@ def rows_for(job, scene):
     requested = job.renderer.variant.triangles
     ceiling = getattr(job.renderer.variant, 'ceiling', None)
     rows.append(dict(triangles=requested, ceiling='' if ceiling is None else ceiling,
-                     freed=geometry.mesh_report.get('freed', 0),
                      budget=geometry.mesh_report.get('rest_budget', requested),
                      scene_total=geometry.mesh_report.get('scene_total', len(geometry.tris))))
     return rows
@@ -84,7 +83,7 @@ def table(data):
                      f"{row['copies']} | {row['drawn']} | {accepted} | {row['objects_kept']} | {row['objects_rest']} | {spill} | {row['replaced']} | {row['card_count']} | "
                      f"{row['cards']} | {row['pages']} | {row['texture_bytes']} |")
     scene = rows[-1]
-    lines += ['', f"requested {scene['triangles']}, ceiling {scene['ceiling'] or 'none'}, freed {scene['freed']}, "
+    lines += ['', f"requested {scene['triangles']}, ceiling {scene['ceiling'] or 'none'}, "
                   f"rest budget {scene['budget']}, emitted by the unlit import {scene['scene_total']}", '']
     return '\n'.join(lines)
 

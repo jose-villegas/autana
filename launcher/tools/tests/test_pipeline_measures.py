@@ -193,7 +193,7 @@ class PipelineMeasuresTests(unittest.TestCase):
                 patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):
             geometry = mesh_import.bake_geometry(job, None, recorder=recorder)
         mesh = NS(tris=geometry.tris, lod=None, groups=None)
-        with tempfile.TemporaryDirectory() as directory, patch.object(lit_mesh, "bake_lit_mesh", return_value=mesh), \
+        with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, "bake_lit_mesh", return_value=mesh), \
                 patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "fixture", geometry, recorder=recorder)
         self.assertEqual([row["step"] for row in recorder.rows],
@@ -206,7 +206,7 @@ class PipelineMeasuresTests(unittest.TestCase):
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
         job.renderer.face_samples = (1, 1, 1, 1)
         with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, "flat_colours", return_value=[]), \
-                patch.object(lit_mesh, "bake_lit_mesh", return_value=mesh), patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
+                patch.object(mesh_import, "bake_lit_mesh", return_value=mesh), patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "flat", geometry, recorder=recorder)
         self.assertEqual([row['step'] for row in recorder.rows], ['face colours', 'meshlets', 'write'])
 

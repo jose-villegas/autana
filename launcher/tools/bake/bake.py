@@ -702,8 +702,6 @@ def reference_recipe(inputs, tools):
             recipe["settings"], recipe["sources"] = import_recipe(value, tools)
         elif field.name == "camera":
             recipe["camera"] = camera_inputs(inputs.scene())
-        elif field.name == "renderer_variant" and value is not None:
-            recipe[field.name] = {"name": value.name, "objects_scale": value.objects_scale}
         else:
             recipe[field.name] = canonical(value)
     return recipe
@@ -733,7 +731,7 @@ def stage_keys(job, scene, tools, starts=None):
         fit_settings = fit_recipe(job.renderer.fit)
         # Different limits and probe cameras can yield identical input bytes.
         variant = job.renderer.variant
-        fit_settings.update(triangles=variant.triangles, split_reserve=variant.split_reserve,
+        fit_settings.update(triangles=variant.triangles,
                             ceiling=getattr(variant, "ceiling", None), seal_camera=seal_camera(scene))
         fit = None if start_sha256 is None or reference_sha256 is None else digest(
             ["fit", reference_sha256, start_sha256, fit_settings, tools["fit"]])

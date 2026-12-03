@@ -7,8 +7,8 @@ A smooth mesh fits a colour per vertex, a flat one a colour per triangle.
         --poses POSES.txt --reference DIR [--poses ... --reference ...] --out DIR [--per-shot] \\
         [--object NAME --surface-weight W --surface-margin E --seam-margin E]
 
---start is a baked smooth or flat mesh, usually the simplifier's output at the
-triangle budget. Each --poses file (tools/anim/track_host.py) pairs with
+--start is a baked smooth or flat rest mesh. The importer allocates its triangles
+under shared shape error. Each --poses file (tools/anim/track_host.py) pairs with
 the --reference directory reference_render.py wrote for it; --scene is the
 scene they were rendered from, whose camera background shows where nothing
 is drawn. All pairs train one mesh; with --per-shot each pair trains its
@@ -40,7 +40,7 @@ from r3d.geometry import closest_point_on_triangles, corner_edges, triangle_area
 from r3d.fit.copies import hidden_cards, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copy_cuts  # noqa: E402
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
-from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_bundle_mesh, turned  # noqa: E402
+from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_rest_mesh, turned  # noqa: E402
 from r3d.cost_model import load as load_cost  # noqa: E402
 from r3d.poses import camera_basis, read_poses  # noqa: E402
 from r3d.repair import _border_edges  # noqa: E402
@@ -149,7 +149,7 @@ def start_mesh(path):
     """The FitMesh of a generated mesh: a smooth one welded back to one
     vertex per position and colour, a flat one to one per position."""
     entries, rows = mesh_bundle.decode(pathlib.Path(path).read_bytes())
-    mesh = read_bundle_mesh(entries, mesh_bundle.rest_name(entries, rows))
+    mesh = read_rest_mesh(entries, rows)
     q, rgb, tris, double, face = finest_triangles(mesh)
     flat = rgb is None
     points, vertex_point = np.unique(q, axis=0, return_inverse=True)
@@ -1159,8 +1159,7 @@ def write_mesh(out_dir, name, mesh):
                                face_rgb=colours)
         positions, rgb, tris = positions[tris].reshape(-1, 3), rgb.repeat(3, axis=0), np.arange(3 * len(tris)).reshape(-1, 3)
     else:
-        baked = write_lit_mesh(out_dir, name, positions, colours, tris, mesh.double, position_scale=mesh.scale,
-                               )
+        baked = write_lit_mesh(out_dir, name, positions, colours, tris, mesh.double, position_scale=mesh.scale)
     with open(out_dir / f"{name}.obj", "w", newline="\n") as obj:
         for p, c in zip(positions, rgb):
             obj.write("v %.4f %.4f %.4f %.4f %.4f %.4f\n" % (*p, *c[:RGB_CHANNELS]))

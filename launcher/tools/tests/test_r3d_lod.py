@@ -264,7 +264,7 @@ class ReplayTest(unittest.TestCase):
         turn = Rotation.from_euler("z", 90, degrees=True).as_matrix()
         rows = [dict(mesh="chair", matrix=turn.tolist(), position=[1.0, 0.0, 0.0])]
         renderer, offset = 2 * Rotation.from_euler("x", 90, degrees=True).as_matrix(), np.array([0.0, 0.0, 5.0])
-        rest, chair = lod_replay.placed_meshes(shapes, rows, "rest", renderer, offset)
+        rest, chair = lod_replay.placed_meshes(shapes, rows, ["rest"], renderer, offset)
         self.assertEqual((rest.levels, chair.levels), ("rest levels", "chair levels"))
         local = np.array([1.0, 2.0, 3.0])
         np.testing.assert_allclose(chair.matrix @ local + chair.position, renderer @ (turn @ local + [1, 0, 0]) + offset)

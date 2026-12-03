@@ -5,11 +5,12 @@
     python launcher/tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work DIR fit
     python launcher/tools/r3d/fitted_variant.py sweep SCENE.scene.toml --variant NAME --cost-weights 0,0.1 --out DIR
 
-A scene renderer with a `fit` table is not baked by mesh_import.py.
+A fitted renderer uses mesh_import.py to bake its CPU start.
 `prepare`, in the r3d environment, bakes its start (the import's geometry
-steps at the variant's `triangles`, lit by the scene's bake, flat when the
-renderer's shading is), picks probes and renders their references with
-normals into DIR. `fit`, in the GPU environment of appearance_simplify.py,
+steps under the variant's drawn and stored limits, lit by the scene's bake,
+with the renderer's shading mode), samples the camera path for training,
+held-out and coverage poses, and renders the training references and normals
+into DIR. `fit`, in the GPU environment of appearance_simplify.py,
 fits the start with the recipe's settings and writes the renderer's mesh
 into DIR (r3d/fit/stage.py). bake/bake.py bakes the start as a mesh
 of its own and the references once per ReferenceInputs into the bake cache,
@@ -279,7 +280,7 @@ def sweep_main(argv):
     write_sweep_csv(out / "sweep.csv", rows)
     plot_pareto(out / "pareto.png", rows)
     for row in rows:
-        print("budget %(budget)d, cost %(cost_weight)g: %(triangles)d triangles, mean dE76 %(mean_delta_e).3f, p95 %(p95_delta_e).3f, %(predicted_ms).3f ms" % row)
+        print("cost %(cost_weight)g: %(triangles)d triangles, mean dE76 %(mean_delta_e).3f, p95 %(p95_delta_e).3f, %(predicted_ms).3f ms" % row)
     return 0
 
 

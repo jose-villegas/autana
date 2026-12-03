@@ -27,12 +27,12 @@ UV_SCALE = 1 << UV_SHIFT
 SIDE_PERCENTILES = dict(min=0, median=50, p90=90, max=100)
 
 
-def card_rules(src, settings, variant, scene, *, carve, recorder=NULL_RECORDER):
+def card_rules(src, settings, *, carve, recorder=NULL_RECORDER):
     """Resolve card grouping rules on the source triangles that survive the alpha cut."""
     with recorder.step("alpha mask", len(src.tri_v)) as step:
         kept_src, keep = alpha_kept_source(src, settings.alpha_keep)
         step["triangles_out"] = len(kept_src.tri_v)
-    return kept_src, keep, active_mesh_rules(kept_src, settings, variant, carve=carve, scene=scene)
+    return kept_src, keep, active_mesh_rules(kept_src, settings, carve=carve)
 
 
 def share(weight, chosen):

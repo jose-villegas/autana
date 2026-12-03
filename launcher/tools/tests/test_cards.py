@@ -19,6 +19,7 @@ from r3d.texture import texture_asset, uv_transfer
 from r3d.cards import CARD_MASK_TEXELS
 from r3d.obj import Texture
 from r3d.mesh_source import with_triangles
+from r3d.objects.allocate import SPLIT_RATE
 from r3d.light import AlphaTest, light, to_srgb8
 from r3d.ray_query import RayQuery
 from tests import soup
@@ -46,6 +47,13 @@ DOME_LEAF_WIDTH = 2.2
 DOME_LEAVES_AROUND = 24
 # Number of latitude bands between equator and apex.
 DOME_BANDS = 5
+
+
+def unsimplified(p, rgb, t, m, *_args, allocation, **_options):
+    """simplify that keeps every triangle and reports each object's count, as simplify does."""
+    objects, counts = np.unique(allocation.tri_o, return_counts=True)
+    allocation.report['object_triangles'] = dict(zip(objects.tolist(), counts.tolist()))
+    return p, rgb, t, m
 
 
 def quads(crossed=False):
@@ -490,7 +498,7 @@ class CardTests(unittest.TestCase):
         leaf = src.tri_m == src.names.index('leaf')
         from r3d.mesh_source import with_triangles
         src = with_triangles(src, src.tri_v[leaf], src.tri_t[leaf], src.tri_m[leaf], tri_o=src.tri_o[leaf])
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
+        settings.simplify = SimpleNamespace(dense_edge=SIDE,
                                            colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         job.renderer.variant.triangles = len(src.tri_v)
@@ -504,7 +512,6 @@ class CardTests(unittest.TestCase):
     def test_a_fitted_start_pays_cards_and_reserves_room_for_splits(self):
         from r3d.cards.emit import QUAD_TRIANGLES
         from r3d.import_settings import albedo_jobs
-        from r3d.objects.budget import rest_target
 
         settings, src = self.import_fixture()
         leaf = src.names.index('leaf')
@@ -518,27 +525,24 @@ class CardTests(unittest.TestCase):
         group = CardGroup(leaf, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
                           np.flatnonzero(src.tri_m == leaf))
         accepted = [(group, shape, dict(triangles=cards, drawn=cards))]
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
-                                           colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         job.renderer.fit = SimpleNamespace()
         variant = job.renderer.variant
-        variant.triangles, variant.split_reserve = 12, 4
-        target = variant.triangles - variant.split_reserve
-        copies = 3
+        variant.triangles = 12
 
-        for case, spare, expected_rest in (('binding', 1, target + 1 - cards - copies),
-                                            ('nonbinding', cards + copies + 1, target)):
-            with self.subTest(case=case):
+        for spare in (1, cards + 1):
+            with self.subTest(spare=spare):
                 variant.ceiling = variant.triangles + spare
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})), \
-                        patch.object(mesh_import, 'simplify', side_effect=lambda p, c, t, m, *args, **kw: (p, c, t, m)) as simplify:
+                        patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify:
                     mesh_import.bake_geometry(job, None, carve=True)
                 budget = simplify.call_args.args[4]
                 allocation = simplify.call_args.kwargs['allocation']
-                available = variant.ceiling - variant.split_reserve - cards
-                self.assertEqual((budget, allocation.ceiling, rest_target(allocation.split, copies)),
-                                 (min(target, available), available, expected_rest))
+                # The cards are fixed in both totals, the fit's splits are reserved from the rest, and the shared
+                # error spends what is left of each limit.
+                self.assertEqual((budget, allocation.ceiling, allocation.fixed, allocation.split_rate),
+                                 (variant.triangles, variant.ceiling, (cards, cards), SPLIT_RATE))
 
     @needs_llvm
     def test_replaced_source_still_counts_toward_the_thinning_ratio(self):
@@ -552,17 +556,24 @@ class CardTests(unittest.TestCase):
         leaves = np.arange(np.count_nonzero(masked & (src.tri_m == leaf)))
         shown_leaves = leaves < len(leaves) // 2
         self.assertGreater(shown_leaves.sum(), 0)
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=(), props_share=0.,
-                                           colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         budget = len(rest)
         job.renderer.variant.triangles = budget
         job.renderer.visibility = SimpleNamespace(rounds=1)
-        with patch.object(mesh_import, 'visible_triangles', side_effect=(rest, shown_leaves)), \
-                patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep:
-            geometry = mesh_import.bake_geometry(job, None)
+        fixed = []
 
-        self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+        def allocated(*_args, allocation, **_options):
+            fixed.append(allocation.fixed)
+            raise InterruptedError('allocation reached')
+        with patch.object(mesh_import, 'visible_triangles', side_effect=(rest, shown_leaves)), \
+                patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep, \
+                patch.object(mesh_import, 'simplify', side_effect=allocated), \
+                self.assertRaisesRegex(InterruptedError, 'allocation reached'):
+            mesh_import.bake_geometry(job, None)
+
+        # The accepted cards reach the allocation as fixed drawn and stored triangles.
+        self.assertGreater(min(fixed[0]), 0)
         self.assertEqual(thin_keep.call_args.args[5], budget / (rest.sum() + shown_leaves.sum()))
 
     @needs_llvm
@@ -883,7 +894,6 @@ class CardTests(unittest.TestCase):
             return shape, report
 
         job = albedo_jobs(settings)[0]
-        job.renderer.variant.objects_scale = 1.
         job.renderer.variant.triangles = len(src.tri_v)
         job.renderer.variant.ceiling = ceiling
         with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
@@ -967,43 +977,27 @@ class CardTests(unittest.TestCase):
                              np.concatenate([src.tri_t, src.tri_t[-1:]]), np.append(src.tri_m, src.tri_m[-1]),
                              tri_o=np.append(src.tri_o, solid_object), object_names=[*src.object_names, 'solid'])
         settings.meshes[0]['match'] = {'object': '*'}
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
-                                            colour_deviation=1., seal_seams=False)
-        owner_count = np.count_nonzero(src.tri_o == 0)
-        # Two budget triangles per source triangle exercise proportional scaling above the floor.
-        scaled = 2
-        settings.meshes[0]['triangles'] = scaled * owner_count
-        for minimum in (1, scaled + 1):
-            with self.subTest(minimum=minimum), patch.object(
-                    mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), patch.object(
-                    mesh_import, 'simplify', side_effect=lambda p, rgb, t, m, *_args, **_kw: (p, rgb, t, m)) as simplify:
-                rule = settings.meshes[0]
-                rule['min_triangles'] = minimum
-                geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
-                budget = job.renderer.variant.triangles
-                pinned = max(minimum, scaled)
-                freed = rule['triangles'] - pinned
-                self.assertEqual(simplify.call_args.kwargs['allocation'].selection,
-                                 {0: rule | {'triangles': pinned}, solid_object: rule})
-                self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
-                np.testing.assert_array_equal(geometry.src.tri_m, [src.names.index('solid')] * 2)
-                with self.subTest(case='freed'):
-                    self.assertEqual(geometry.mesh_report.get('freed'), freed)
-                with self.subTest(case='rest budget'):
-                    self.assertEqual(simplify.call_args.args[4], budget + freed)
-                with self.subTest(case='rest floor'):
-                    self.assertEqual(simplify.call_args.kwargs['allocation'].split, (None, None, budget + freed))
-                cards = geometry.mesh_report['cards']['leaf']['triangles']
-                available = budget + 1
-                with self.subTest(case='ceiling'):
-                    self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, ceiling=available + cards)
-                    self.assertEqual(simplify.call_args.args[4], available)
-                    self.assertEqual(simplify.call_args.kwargs['allocation'].split,
-                                     (available, available - budget - freed, budget + freed))
-                with self.subTest(case='no carded objects'):
-                    geometry, _ = self.bake_repeated_cards(settings, src, covered=0.)
-                    self.assertEqual(simplify.call_args.args[4], budget)
-                    self.assertEqual(geometry.mesh_report.get('freed'), 0)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
+        rule = settings.meshes[0]
+        with patch.object(mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), \
+                patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify:
+            geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
+            budget = job.renderer.variant.triangles
+            allocation = simplify.call_args.kwargs['allocation']
+            # The carded object keeps its rule for its opaque face; its leaves leave the allocation as cards.
+            self.assertEqual(allocation.selection, {0: rule, solid_object: rule})
+            self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+            np.testing.assert_array_equal(geometry.src.tri_m, [src.names.index('solid')] * 2)
+            cards = geometry.mesh_report['cards']['leaf']
+            self.assertEqual((simplify.call_args.args[4], allocation.fixed), (budget, (cards['drawn'], cards['triangles'])))
+            with self.subTest(case='ceiling'):
+                ceiling = budget + 1 + cards['triangles']
+                self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, ceiling=ceiling)
+                self.assertEqual(simplify.call_args.kwargs['allocation'].ceiling, ceiling)
+            with self.subTest(case='no carded objects'):
+                self.bake_repeated_cards(settings, src, covered=0.)
+                self.assertEqual((simplify.call_args.args[4], simplify.call_args.kwargs['allocation'].fixed),
+                                 (budget, (0, 0)))
 
     def test_import_and_reference_resolve_the_same_rules_on_alpha_kept_faces(self):
         from r3d import reference_render
@@ -1018,15 +1012,13 @@ class CardTests(unittest.TestCase):
         texture = np.ones((1, len(src.uv), 4))
         texture[0, 0, 3] = 0
         src.textures[leaf] = Texture.from_levels([texture])
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
-                                            colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         cards = settings.cards
         job = albedo_jobs(settings)[0]
         variant = job.renderer.variant
         variant.triangles = len(src.tri_v)
         rule = settings.meshes[0]
-        rule['variants'] = {variant.name: variant.triangles}
-        expected = dict.fromkeys(range(1, len(transforms)), rule | {'triangles': variant.triangles})
+        expected = dict.fromkeys(range(1, len(transforms)), rule)
         job.renderer.fit = SimpleNamespace(samples=1, denoise=False)
         scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.,
                                 camera=SimpleNamespace(component=SimpleNamespace()))
@@ -1037,20 +1029,21 @@ class CardTests(unittest.TestCase):
                     settings.cards = options
                     source = with_triangles(src, src.tri_v, src.tri_t, src.tri_m)
                     with patch.object(mesh_import, 'load_source', return_value=source), patch.object(
-                        mesh_import, 'simplify', side_effect=lambda p, rgb, t, m, *_args, **_kw: (p, rgb, t, m)
+                        mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), patch.object(
+                        mesh_import, 'simplify', side_effect=unsimplified
                     ) as simplify:
                         mesh_import.bake_geometry(job, None, carve=True)
                     self.assertEqual(simplify.call_args.kwargs['allocation'].selection, expected)
             with self.subTest(reference=True), patch.object(reference_render, 'load_source', return_value=src), \
                     patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'reference_variant'):
                 carded.reset_mock()
-                reference_render.reference_source(inputs.job(), inputs.scene(), inputs.renderer_variant)
+                reference_render.reference_source(inputs.job(), inputs.scene())
                 carded.assert_called_once_with(src, settings, inputs.scene(), expected)
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
         from r3d.fit.copies import hidden_cards
-        from r3d.import_settings import active_mesh_rules, albedo_jobs
+        from r3d.import_settings import active_mesh_rules
         from r3d.process_budget import NULL_RECORDER
         from r3d.reference_render import camera_hidden
 
@@ -1059,8 +1052,7 @@ class CardTests(unittest.TestCase):
         original = with_triangles(src, src.tri_v, src.tri_t, src.tri_m)
 
         def default_hidden(source, settings):
-            variant = albedo_jobs(settings)[0].renderer.variant
-            rules = active_mesh_rules(source, settings, variant, carve=True, scene=None)
+            rules = active_mesh_rules(source, settings, carve=True)
             np.testing.assert_array_equal(camera_hidden(source, settings, rules=rules), source.tri_o != fallback)
 
         geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, reject_single=True,
@@ -1084,11 +1076,12 @@ class CardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate.*leaf_copy"):
             camera_hidden(source, None, hidden_cards=[dict(material='leaf', objects=['leaf_copy'])])
 
-    def test_sponza_leaves_are_thinned_but_carved_by_no_rule(self):
+    def test_sponza_leaf_cards_keep_the_thin_fallback(self):
         from r3d.import_settings import load_import_settings
         settings = load_import_settings(pathlib.Path(__file__).resolve().parents[2] / 'demo/sponza/sponza.import.toml')
         self.assertEqual((settings.thin.material, settings.thin.keep), ('leaf', .35))
-        self.assertFalse([rule for rule in settings.meshes if rule['match'].get('material') == 'leaf'])
+        leaves = [rule for rule in settings.meshes if rule['match'].get('material') == 'leaf']
+        self.assertEqual(leaves, [])
 
     @needs_llvm
     def test_camera_hidden_is_exactly_accepted_materials(self):
@@ -1339,7 +1332,7 @@ class CardTests(unittest.TestCase):
         from PIL import Image
         from r3d.cards.decide import candidates
         from r3d.cards.emit import make_shape
-        from r3d.import_settings import load_import_settings, albedo_jobs
+        from r3d.import_settings import albedo_jobs
         from r3d.mesh_source import load_source
         from r3d import lod_asset
         p, t = quads()
@@ -1355,8 +1348,9 @@ class CardTests(unittest.TestCase):
                                        settings.alpha_keep, views=views, query=query)
             job = albedo_jobs(settings)[0]
             geometry = mesh_import.bake_geometry(job, None, carve=True)
-            self.assertEqual(report, {key: value for key, value in geometry.mesh_report['cards']['leaf'].items()
-                                      if key in report})
+            leaf = geometry.mesh_report['cards'].get('leaf', {})
+            self.assertTrue(leaf.get('accepted'), 'the import must accept leaf cards')
+            self.assertEqual(report, {key: value for key, value in leaf.items() if key in report})
             # A bundle name as long as a shape id can carry: the cards' id is named after their material instead.
             name = 'm' * (mesh_bundle.NAME_BYTES - len(mesh_bundle.NAME_SUFFIX) - mesh_bundle.HASH_HEX_DIGITS - 1)
             mesh_import.write_baked(job, None, root, name, geometry)
@@ -1365,8 +1359,12 @@ class CardTests(unittest.TestCase):
             self.assertTrue(copies[0]['mesh'].startswith('leaf.'))
             rest = read_bundle_mesh(entries, name)
             blobs = {name: blob for name, _, blob in entries}
+            kinds = {name: kind for name, kind, _ in entries}
             self.assertNotIn(uv_transfer.name_for_mesh(name), blobs)
             mesh_id = copies[0]['mesh']
+            self.assertEqual(kinds[uv_transfer.name_for_mesh(mesh_id)], uv_transfer.TYPE)
+            for page in range(report['pages']):
+                self.assertEqual(kinds[uv_transfer.texture_name(mesh_id, page)], texture_asset.TYPE)
             masked = read_bundle_mesh(entries, mesh_id)
             self.assertTrue(all(cluster[-1] for cluster in masked.clusters))
             self.assertIsNone(masked.lod)
@@ -1389,7 +1387,7 @@ class CardTests(unittest.TestCase):
             (root / 'source.obj').write_text('\n'.join(lines))
             settings_path.write_text('[source]\npath = "source.obj"\ncredit = "synthetic"\n[output]\n'
                 '[geometry]\nalpha_mask = { keep_alpha = 0.5 }\n'
-                f'simplify = {{ dense_edge = {SIDE}, props = [], props_share = 0.0, seal_seams = false, colour_deviation = 1.0 }}\n'
+                f'simplify = {{ dense_edge = {SIDE}, seal_seams = false, colour_deviation = 1.0 }}\n'
                 f'[[variants]]\nname = "mesh"\ntriangles = {len(t)}\nceiling = {len(t)}\n')
             limited = albedo_jobs(card_settings(settings_path))[0]
             geometry = mesh_import.bake_geometry(limited, None, carve=True)

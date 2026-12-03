@@ -67,7 +67,6 @@ class ReferenceInputs:
     samples: int                  # the fit recipe's rays per pixel side of a reference render
     denoise: bool                 # the fit recipe's: denoise each reference render
     probes: SimpleNamespace       # the import's geometry.probes
-    renderer_variant: SimpleNamespace | None
 
     def sets(self):
         return fit_sets()
@@ -83,12 +82,10 @@ class ReferenceInputs:
 def reference_inputs(job, scene):
     """The reference inputs of a fitted renderer, with its recipe's samples and denoise."""
     renderer = job.renderer
-    settings = job.settings
-    return ReferenceInputs(settings=settings, bake=job.bake, lights=scene.lights, indirect=scene.indirect,
+    return ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=scene.indirect,
                            tonemap_white=scene.tonemap_white, camera=scene.camera.component,
                            samples=renderer.fit.samples, denoise=renderer.fit.denoise,
-                           probes=settings.fit.probes,
-                           renderer_variant=renderer.variant if settings.cards is not None and settings.meshes else None)
+                           probes=job.settings.fit.probes)
 
 
 def prepare_references(inputs, work, store=None, progress=None):

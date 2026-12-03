@@ -33,17 +33,23 @@ def triangle_alpha(uv, tri_t, texture):
     return alpha / len(ALPHA_POINTS)
 
 
-def drop_masked(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha=0.5):
-    """Alpha-tested cards (leaves, chains) keep only triangles mostly opaque."""
-    keep = np.ones(len(tri_v), dtype=bool)
+def triangle_mask(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha):
+    """Return the geometry keep mask and the alpha-only decision for each row."""
+    opaque = np.ones(len(tri_v), dtype=bool)
     tested = alpha_tested(textures)
     for m, tex in enumerate(textures):
         sel = np.nonzero(tri_m == m)[0]
         if not tested[m] or len(sel) == 0:
             continue
-        keep[sel] = triangle_alpha(uv, tri_t[sel], tex) >= keep_alpha
-    keep &= triangle_areas(p, tri_v) > 1e-6
+        opaque[sel] = triangle_alpha(uv, tri_t[sel], tex) >= keep_alpha
+    keep = opaque & (triangle_areas(p, tri_v) > 1e-6)
     log(f"masked/degenerate triangles dropped: {np.count_nonzero(~keep)}")
+    return keep, opaque
+
+
+def drop_masked(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha=0.5):
+    """Alpha-tested cards (leaves, chains) keep only triangles mostly opaque."""
+    keep, _ = triangle_mask(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha)
     result = (tri_v[keep], tri_t[keep], tri_m[keep])
     return (*result, keep)
 
@@ -219,33 +225,81 @@ class AlphaTest:
         return solid
 
 
-def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
+# SplitMix64 (Steele et al. 2014): its gamma and its finalizer's two multipliers and three shifts. Hashes built on
+# it give keyed uniforms that need no shared generator state.
+COORDINATE_CONSTANTS = np.array([0x9E3779B97F4A7C15, 0xBF58476D1CE4E5B9, 0x94D049BB133111EB], dtype=np.uint64)
+SPLITMIX_GAMMA = COORDINATE_CONSTANTS[0]
+FINALIZER_MULTIPLIERS = (np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB))
+FINALIZER_SHIFTS = (30, 27, 31)
+# A hash's top 53 bits become a fraction, the most a float64 holds exactly.
+UNIFORM_BITS = 53
+# Visibility draws five uniforms per try and round: two for the point on the triangle, three for the eye.
+VISIBILITY_DRAWS = 5
+
+
+def splitmix(values, multipliers=FINALIZER_MULTIPLIERS):
+    """SplitMix64's finalizer of each uint64: a NumPy array, or a Dr.Jit vector with `multipliers` as its words."""
+    values = (values ^ (values >> FINALIZER_SHIFTS[0])) * multipliers[0]
+    values = (values ^ (values >> FINALIZER_SHIFTS[1])) * multipliers[1]
+    return values ^ (values >> FINALIZER_SHIFTS[2])
+
+
+def triangle_keys(p, tri_v, seed):
+    """One uint64 per triangle from its corner positions and `seed`: the same triangle gets the same key whatever
+    other triangles there are."""
+    corners = np.ascontiguousarray(np.asarray(p, dtype=np.float64)[tri_v]).reshape(len(tri_v), 9).view(np.uint64)
+    # Arrays, not scalars: NumPy wraps uint64 arithmetic silently only on arrays.
+    keys = np.repeat(splitmix(np.array([seed], dtype=np.uint64) + SPLITMIX_GAMMA), len(tri_v))
+    for column in corners.T:
+        keys = splitmix(keys ^ column)
+    return keys
+
+
+def keyed_uniform(keys, stream):
+    """A uniform in [0, 1) for each key on `stream`."""
+    bits = splitmix(keys ^ splitmix(np.array([stream], dtype=np.uint64) * SPLITMIX_GAMMA))
+    return (bits >> np.uint64(64 - UNIFORM_BITS)).astype(np.float64) * 2.0 ** -UNIFORM_BITS
+
+
+def mean_area(p, tri_v):
+    """The mean triangle area, visible_from_region's unit for how many points a face tries."""
+    return float(triangle_areas(p, tri_v).mean()) if len(tri_v) else 0.0
+
+
+def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, unit=None):
     """A triangle is kept if, in any of `rounds` tries, a random point on it
     sees a random point of the box lo..hi from its front side. A try tests
-    one point plus one for each whole multiple of the mean triangle area, so a
-    large face is kept by how much of it shows, not by where a single point
-    lands; with the mean as the unit a round never casts more than twice as
-    many rays as there are triangles."""
+    one point plus one for each whole multiple of `unit`, so a large face is
+    kept by how much of it shows, not by where a single point lands. `unit` is
+    the mean triangle area when None; with the mean as the unit a round never
+    casts more than twice as many rays as there are triangles. Each try draws
+    from its triangle's own key (triangle_keys), so a triangle's verdict does
+    not depend on which other triangles are tested, only on what occludes it."""
     a, b, c = p[tri_v[:, 0]], p[tri_v[:, 1]], p[tri_v[:, 2]]
     normal = np.cross(b - a, c - a)
     area = 0.5 * np.linalg.norm(normal, axis=1)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
-    points = 1 + (area / max(area.mean(), 1e-12)).astype(np.int64)
+    unit = area.mean() if unit is None and len(area) else unit
+    points = 1 + (area / max(unit or 0.0, 1e-12)).astype(np.int64)
     lo, hi = np.array(lo), np.array(hi)
     packed = np.stack([a, b, c, normal], axis=1)
     seen = np.zeros(len(tri_v), dtype=bool)
     todo = np.repeat(np.arange(len(tri_v)), points)
+    starts = np.cumsum(points) - points
+    try_keys = splitmix(triangle_keys(p, tri_v, seed)[todo] ^
+                        ((np.arange(len(todo)) - np.repeat(starts, points)).astype(np.uint64) * SPLITMIX_GAMMA))
     gathered = packed[todo].transpose(1, 0, 2).copy()
     gathered_double = double[todo]
-    for _ in range(rounds):
+    for round_index in range(rounds):
         if len(todo) == 0:
             break
         gathered_a, gathered_b, gathered_c, gathered_normal = gathered
-        r1, r2 = np.sqrt(rng.random(len(todo)))[:, None], rng.random(len(todo))[:, None]
+        draws = [keyed_uniform(try_keys, round_index * VISIBILITY_DRAWS + draw) for draw in range(VISIBILITY_DRAWS)]
+        r1, r2 = np.sqrt(draws[0])[:, None], draws[1][:, None]
         on = (1 - r1) * gathered_a
         on += r1 * (1 - r2) * gathered_b
         on += r1 * r2 * gathered_c
-        eye = lo + rng.random((len(todo), 3)) * (hi - lo)
+        eye = lo + np.column_stack(draws[2:]) * (hi - lo)
         d = eye - on
         dist = np.linalg.norm(d, axis=1)
         d /= dist[:, None]
@@ -264,6 +318,7 @@ def visible_from_region(p, tri_v, double, intersector, rounds, rng, lo, hi):
         if np.any(visible):
             keep = ~seen[todo]
             todo = todo[keep]
+            try_keys = try_keys[keep]
             gathered = gathered[:, keep].copy()
             gathered_double = gathered_double[keep]
     log(f"visible from the region: {np.count_nonzero(seen)} of {len(tri_v)} triangles")
@@ -373,15 +428,6 @@ def fixed_frame(points, normals):
     return tangent_frame(normals)
 
 
-# A point's hash: each coordinate's bits times its own odd constant, xored together, then SplitMix64's finalizer
-# (Steele et al. 2014). The constants are SplitMix64's gamma and its two finalizer multipliers.
-COORDINATE_CONSTANTS = np.array([0x9E3779B97F4A7C15, 0xBF58476D1CE4E5B9, 0x94D049BB133111EB], dtype=np.uint64)
-FINALIZER_MULTIPLIERS = (np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB))
-FINALIZER_SHIFTS = (np.uint64(30), np.uint64(27), np.uint64(31))
-# The hash's top 53 bits become a fraction of a turn, the most a float64 holds exactly.
-TURN_BITS = 53
-
-
 def turned_frame(points, normals):
     """tangent_frame turned about each normal by an angle hashed from the point's coordinate bits, so neighbouring
     points trace different directions and a direction set's error is noise, not a shape repeated across a surface.
@@ -390,26 +436,24 @@ def turned_frame(points, normals):
     the NumPy row of the same float32 values does."""
     import drjit as dr
 
+    # A point's hash: each coordinate's bits times its own odd constant, xored together, then the finalizer.
     tu, tv = tangent_frame(normals)
     if isinstance(points, np.ndarray):
         bits = np.ascontiguousarray(points, dtype=np.float64).view(np.uint64)
-        mixed = np.bitwise_xor.reduce(bits * COORDINATE_CONSTANTS, axis=1)
-        multipliers, top = FINALIZER_MULTIPLIERS, np.uint64(64 - TURN_BITS)
+        mixed = splitmix(np.bitwise_xor.reduce(bits * COORDINATE_CONSTANTS, axis=1))
+        top = np.uint64(64 - UNIFORM_BITS)
     else:
         word = dr.uint64_array_t(type(points.x))
         mixed = word(0)
         for axis, constant in zip(points, COORDINATE_CONSTANTS):
             mixed ^= dr.reinterpret_array(word, dr.float64_array_t(type(axis))(axis)) * word(int(constant))
-        multipliers, top = [word(int(value)) for value in FINALIZER_MULTIPLIERS], 64 - TURN_BITS
-    shifts = [int(value) for value in FINALIZER_SHIFTS]
-    mixed = (mixed ^ (mixed >> shifts[0])) * multipliers[0]
-    mixed = (mixed ^ (mixed >> shifts[1])) * multipliers[1]
-    mixed = mixed ^ (mixed >> shifts[2])
+        mixed = splitmix(mixed, [word(int(value)) for value in FINALIZER_MULTIPLIERS])
+        top = 64 - UNIFORM_BITS
     if isinstance(points, np.ndarray):
-        angle = (2 * math.pi / 2 ** TURN_BITS) * (mixed >> top).astype(np.float64)[:, None]
+        angle = (2 * math.pi / 2 ** UNIFORM_BITS) * (mixed >> top).astype(np.float64)[:, None]
         cos, sin = np.cos(angle), np.sin(angle)
     else:
-        angle = (2 * math.pi / 2 ** TURN_BITS) * dr.float64_array_t(word)(mixed >> top)
+        angle = (2 * math.pi / 2 ** UNIFORM_BITS) * dr.float64_array_t(word)(mixed >> top)
         cos, sin = (type(points.x)(value) for value in dr.sincos(angle)[::-1])
     return cos * tu + sin * tv, cos * tv - sin * tu
 

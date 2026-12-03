@@ -61,12 +61,17 @@ def camera_basis(forward):
     return right, np.cross(right, forward), forward
 
 
-def camera_rays(width, height, lens, eye, forward, samples):
-    """One pinhole ray per subpixel, ordered in pixel-sized groups."""
+def camera_rays(width, height, lens, eye, forward, samples, margin=0, *, pixels=None):
+    """One pinhole ray per subpixel, ordered in pixel-sized groups; `margin`
+    widens the view by that many pixels on each side."""
     import numpy as np
 
     right, up, forward = camera_basis(forward)
-    x, y = np.meshgrid(np.arange(width), np.arange(height))
+    if pixels is None:
+        x, y = np.meshgrid(np.arange(-margin, width + margin), np.arange(-margin, height + margin))
+    else:
+        y, x = np.divmod(pixels, width + 2 * margin)
+        x, y = x - margin, y - margin
     offsets = (np.arange(samples) + 0.5) / samples
     ox, oy = np.meshgrid(offsets, offsets)
     x = (x[..., None] + ox.ravel()).reshape(-1)
