@@ -512,7 +512,7 @@ pixels, or up to 256 for a piece too thin to judge at 64, such as a long arcade.
 | Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
 | Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
 | Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
-| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels within one pixel of depth, so its relief survives. |
+| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels within one 64-view pixel of depth, so its relief survives. |
 | Shading, repeated piece | At least `REPEAT_SHADING_AGREEMENT`, 50%, of the source's pixels keep the normal of their depth slope within `REPEAT_SHADING_ANGLE`, 20 degrees. This keeps features that turn the surface but barely move it. |
 
 Views rasterise conservatively: every pixel an edge crosses counts, so an

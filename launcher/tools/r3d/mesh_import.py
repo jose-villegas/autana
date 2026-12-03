@@ -160,8 +160,8 @@ def sided_light(points, normals, double, front_albedo, back_albedo, intersector,
 
 
 def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, preserve_corners=False):
-    """Vertices split along creases and lit on their own normals, near colours merged. With `preserve_corners`, a
-    copy's final shape, the colours are fitted to its faces instead (face_fit) and no vertex merges. In a scene with a
+    """Vertices split along creases and lit on their own normals, near colours merged. With `preserve_corners`,
+    for geometry already simplified, the colours are fitted to its faces instead (face_fit) and no vertex merges. In a scene with a
     double-sided material (src.two_sided) colours have six channels: the front, lit on the normal, and the back,
     lit on the reversed normal, zero for a single-sided material."""
     normals = corner_normals(mp, mt)
@@ -183,8 +183,7 @@ def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *,
         return to_srgb8(albedo * radiance, scene.tonemap_white)
 
     if preserve_corners:
-        face, weights, area, points, normals = face_fit.face_points(vpos, vn, vtris,
-                                                                    src.p[src.tri_v[src.tri_m == material]])
+        face, weights, area, points, normals = face_fit.face_points(vpos, vn, vtris, intersector)
         vrgb = face_fit.vertex_colours(len(vpos), vtris, face, weights, area, lit(points, normals, np.sqrt(2 * area)))
         return corner_pos, vrgb[inverse], np.arange(len(corner_pos)).reshape(-1, 3), labels
     welded = np.unique(np.round(vpos * grid).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)

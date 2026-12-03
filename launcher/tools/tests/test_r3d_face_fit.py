@@ -11,6 +11,10 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import mesh_import  # noqa: E402
+from r3d.geometry import face_normals  # noqa: E402
+from r3d.ray_query import RayQuery  # noqa: E402
+from soup import box  # noqa: E402
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 SIDE = 10.0
 CREASE = 1.0
@@ -21,6 +25,7 @@ def square(z=0.0):
     return (np.array([[0, 0, z], [SIDE, 0, z], [SIDE, SIDE, z], [0, SIDE, z]]), np.array([[0, 1, 2], [0, 2, 3]]))
 
 
+@needs_llvm
 class CopyColours(unittest.TestCase):
     def shade(self, drawn, source, light):
         """The colours shade_lit gives the final copy `drawn`, lit by light(points, normals)."""
@@ -33,7 +38,7 @@ class CopyColours(unittest.TestCase):
         with patch.object(mesh_import, 'light',
                           side_effect=lambda points, normals, *rest, **options: np.repeat(
                               np.asarray(light(points, normals), float)[:, None], 3, axis=1)):
-            _, colours, _, _ = mesh_import.shade_lit(src, job, scene, 0, *drawn, False, None, None,
+            _, colours, _, _ = mesh_import.shade_lit(src, job, scene, 0, *drawn, False, RayQuery(p, tris), None,
                                                      labels=np.zeros(len(drawn[1]), dtype=int), preserve_corners=True)
         return colours
 
@@ -47,10 +52,16 @@ class CopyColours(unittest.TestCase):
         colours = self.shade(square(-1.0), square(), lambda points, _normals: points[:, 2] > -0.5)
         self.assertGreater(colours.min(), 250)
 
-    def test_a_face_is_not_lit_as_the_far_side_of_a_thin_wall(self):
-        p, tris = square(-1.0)
-        colours = self.shade(square(), (p, tris[:, ::-1]), lambda _points, normals: normals[:, 2] > 0)
-        self.assertGreater(colours.min(), 250)
+    def test_both_faces_of_a_plate_in_the_middle_of_a_board_are_lit_from_outside_it(self):
+        board = box((SIDE, SIDE, 1.0))
+        p, tris = square()
+        p = p - [SIDE / 2, SIDE / 2, 0]
+        for middle in (0.0, 0.3, -0.3):
+            for winding in (tris, tris[:, ::-1]):
+                with self.subTest(middle=middle, up=face_normals(p, winding)[0][0, 2] > 0):
+                    colours = self.shade((p * 0.9 + [0, 0, middle], winding), (board.vertices, board.faces),
+                                         lambda points, _normals: np.abs(points[:, 2]) > 0.499)
+                    self.assertGreater(colours.min(), 250)
 
     def test_light_that_changes_across_a_face_is_kept(self):
         colours = self.shade(square(), square(), lambda points, _normals: (points[:, 0] / SIDE) ** 2.2)

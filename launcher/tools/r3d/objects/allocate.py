@@ -150,10 +150,9 @@ class Piece:
             side *= 2
         return side
 
-    @cached_property
-    def _pixel_depth(self):
-        """One view pixel in the depth views' units."""
-        return self._outline_frame[1] / self.diagonal / (self._outline_side - 1)
+    def _pixel_depth(self, side):
+        """One pixel of a `side` view in the depth views' units."""
+        return self._outline_frame[1] / self.diagonal / (side - 1)
 
     @cached_property
     def _source_depth(self):
@@ -163,7 +162,7 @@ class Piece:
         if views is None:
             views = self._depth_views(positions, triangles)
         if self.copies > 1:
-            tolerance, agreement = self._pixel_depth, REPEAT_INSIDE_AGREEMENT
+            tolerance, agreement = self._pixel_depth(OUTLINE_SIDE), REPEAT_INSIDE_AGREEMENT
         else:
             tolerance, agreement = INSIDE_DEPTH, INSIDE_AGREEMENT
         for source, drawn in zip(self._source_depth, views, strict=True):
@@ -175,7 +174,7 @@ class Piece:
 
     def _view_normals(self, views):
         """Each pixel's surface normal from its depth slope, NaN where a neighbour is uncovered."""
-        spacing = self._pixel_depth
+        spacing = self._pixel_depth(self._outline_side)
         for depth in views:
             rows, columns = np.gradient(np.where(np.isfinite(depth), depth, np.nan), spacing)
             normal = np.stack((-columns, -rows, np.ones_like(rows)), axis=-1)

@@ -5,7 +5,7 @@ would be black however bright the wall it stands for. Least-squares vertex bakin
 points spread over each face and solves for the vertex colours whose interpolation comes closest to them."""
 import numpy as np
 
-from r3d.geometry import face_normals, nearest_triangles, triangle_search
+from r3d.geometry import face_normals
 from r3d.light import adaptive_sample_counts, face_samples
 
 # Samples per face: one per 1 / SAMPLES_PER_MEAN_FACE of the mean face area, in these bounds.
@@ -15,11 +15,11 @@ MIN_SAMPLES, MAX_SAMPLES = 4, 256
 PULL = 0.05
 
 
-def face_points(p, normals, tris, source):
+def face_points(p, normals, tris, query):
     """(face, barycentric weights, area, points, normals) of samples spread over every face that has an area, to be
-    lit as the surface they stand for: the nearest of the `source` triangles' corners, with its normal. A simplified
-    face can run behind that surface, where no light reaches. A nearest triangle turned away belongs to the far side
-    of something thin, so its sample stays on the face."""
+    lit as the surface they stand for. A simplified face can run inside the solid it stands for, where no light
+    reaches: its sample moves out along its normal to the surface `query` finds from behind, up to the face's longest
+    edge away."""
     area = face_normals(p, tris)[1]
     faces = np.flatnonzero(area > 0)
     counts = adaptive_sample_counts(area[faces], area[faces].sum() / max(len(faces) * SAMPLES_PER_MEAN_FACE, 1),
@@ -28,11 +28,15 @@ def face_points(p, normals, tris, source):
     weights = np.concatenate([np.empty((0, 3)), *map(face_samples, counts)])
     points, turned = (np.einsum("ij,ijk->ik", weights, rows[tris[face]]) for rows in (p, normals))
     turned /= np.maximum(np.linalg.norm(turned, axis=1, keepdims=True), 1e-30)
-    nearest, on, _ = nearest_triangles(points, triangle_search(source))
-    facing = face_normals(source.reshape(-1, 3), np.arange(3 * len(source)).reshape(-1, 3))[0][nearest]
-    same = np.einsum("ij,ij->i", facing, turned)[:, None] > 0
-    points = np.where(same, np.einsum("ij,ijk->ik", on, source[nearest]), points)
-    return face, weights, area, points, np.where(same, facing, turned)
+    hit, distance, tri = query.first_hits(points, turned)
+    reach = np.linalg.norm(p[tris] - p[np.roll(tris, 1, axis=1)], axis=2).max(axis=1)[face]
+    inside = np.flatnonzero(hit & (distance <= reach))
+    facing = face_normals(query.positions, query.tris[tri[inside]])[0]
+    behind = np.einsum("ij,ij->i", facing, turned[inside]) > 0
+    inside, facing = inside[behind], facing[behind]
+    points[inside] += turned[inside] * distance[inside, None]
+    turned[inside] = facing
+    return face, weights, area, points, turned
 
 
 def vertex_colours(vertices, tris, face, weights, area, colours):
