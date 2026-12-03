@@ -31,7 +31,7 @@ class ProbeFigureViewTests(unittest.TestCase):
         source = SimpleNamespace(p=[], tri_v=[], textures=[])
         views = SimpleNamespace(training=[], record={})
         with patch.object(probe_figures, "load_source", return_value=source), \
-             patch.object(probe_figures, "RayQuery"), \
+             patch.object(probe_figures.probes, "source_query"), \
              patch.object(probe_figures.probes, "select", return_value=views), \
              patch.object(probe_figures, "placed_training", return_value=[]):
             result = probe_figures.probed(scene, "street_fitted_full")  # magic: the Bistro scene's fitted object
