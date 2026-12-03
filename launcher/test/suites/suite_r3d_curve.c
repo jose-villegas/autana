@@ -338,6 +338,29 @@ test_a_line_behind_nearer_depth_leaves_those_pixels(void) {
     }
 }
 
+/* Past both edges and deeper at one end: a pixel's depth is the segment's own at that row, not the clipped ends'. */
+static void
+test_a_clipped_tilted_line_steps_its_depth(void) {
+    enum { NEAR_END_Z = FAR_Z / 2, FAR_END_Z = 2 * FAR_Z, ROUNDING = 2 };
+
+    const float near_depth = R3D_DEPTH_NEAREST * TEST_NEAR / NEAR_END_Z;
+    const float far_depth = R3D_DEPTH_NEAREST * TEST_NEAR / FAR_END_Z;
+    for (int side = -1; side <= 1; side += 2) {
+        /* Each end projects SIZE rows from the axis. */
+        const r3d_curve_knot_t knots[] = {
+            {0, (int16_t)(side * SIZE * NEAR_END_Z / SCALE), NEAR_END_Z, FADE_RADIUS, RED},
+            {0, (int16_t)(-side * SIZE * FAR_END_Z / SCALE), FAR_END_Z, FADE_RADIUS, RED},
+        };
+        const r3d_span_target_t target = fixture();
+        draw(&target, knots, 2);
+        for (int y = 0; y < SIZE; y++) {
+            const float from_near = 0.5F - ((float)(side * (y - MID)) / (2 * SIZE));
+            const float expected = near_depth + ((far_depth - near_depth) * from_near);
+            TEST_ASSERT_FLOAT_WITHIN(ROUNDING, expected, depth[(y * SIZE) + MID]);
+        }
+    }
+}
+
 #if R3D_PATHS
 enum { RIBBON_CORNERS = 4 };
 
@@ -948,10 +971,11 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_curve_end_on_taper_draws_the_near_square);
     RUN_TEST(test_curve_near_crossing);
     RUN_TEST(test_curve_cover_solid_parity);
-#if R3D_PATHS
     RUN_TEST(test_a_line_draws_one_pixel_per_row);
     RUN_TEST(test_a_line_drawn_in_two_bands_equals_the_whole_line);
     RUN_TEST(test_a_line_behind_nearer_depth_leaves_those_pixels);
+    RUN_TEST(test_a_clipped_tilted_line_steps_its_depth);
+#if R3D_PATHS
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);
     RUN_TEST(test_a_steep_sub_pixel_segment_draws_as_a_line_and_a_shallow_one_as_a_ribbon);
     RUN_TEST(test_shared_knot_projects_once);

@@ -305,8 +305,8 @@ clip_line(const knot_t* a, const knot_t* b, const r3d_lens_t* lens, float* t0, f
     return *t0 <= *t1;
 }
 
-/* A segment both of whose ends are under half a pixel wide, as the one-pixel line between them: its coverage is
- * the ribbon's times length over height, the ink the ribbon's 1 / cos pixels a row held. */
+/* A segment both of whose ends are at most R3D_CURVE_MIN_WIDTH_PX wide, as the one-pixel line between them: its
+ * coverage is the ribbon's times length over height, the ink the ribbon's 1 / cos pixels a row held. */
 static bool
 line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, const r3d_lens_t* lens,
              r3d_curve_segment_t* out) {
