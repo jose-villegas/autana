@@ -222,8 +222,8 @@ class ImportWiringTests(unittest.TestCase):
         scene = SimpleNamespace(region=((-1, -1, -1), (1, 1, 1)))
         visibility = SimpleNamespace(rounds=2)
         with mock.patch.object(mesh_import, "visible_from_region") as region:
-            mesh_import.visible_triangles(visibility, scene, "positions", "triangles", "double", "query", "rng")
-        region.assert_called_once_with("positions", "triangles", "double", "query", 2, "rng", *scene.region)
+            mesh_import.visible_triangles(visibility, scene, "positions", "triangles", "double", "query", 7, 0.5)
+        region.assert_called_once_with("positions", "triangles", "double", "query", 2, 7, *scene.region, unit=0.5)
 
 
 @needs_llvm
@@ -247,7 +247,7 @@ class RegionTests(unittest.TestCase):
         query = soup.rays(soup.Soup(points, tris))
         region = ([-0.5, -0.5, 20.0], [0.5, 0.5, 21.0])
         seen = visible_from_region(points, tris, np.zeros(len(tris), dtype=bool), query,
-                                   renderer.visibility.rounds, np.random.default_rng(settings.seed), *region)
+                                   renderer.visibility.rounds, settings.seed, *region)
         self.assertFalse(seen[owners == 1].any())
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
@@ -276,7 +276,7 @@ class RegionTests(unittest.TestCase):
 
     def kept(self, positions, tris, intersector, seed, double=None, rounds=4):
         double = np.zeros(len(tris), dtype=bool) if double is None else double
-        return visible_from_region(positions, tris, double, intersector, rounds, np.random.default_rng(seed), *self.BOX)
+        return visible_from_region(positions, tris, double, intersector, rounds, seed, *self.BOX)
 
     def test_a_large_face_seen_only_through_a_window_is_kept_every_time(self):
         # A wall of small cards with one missing in the middle, and a backdrop card behind it as large as the wall:
@@ -315,20 +315,37 @@ class RegionTests(unittest.TestCase):
                 counted.append(len(origin))
                 return intersector.first_hit(origin, direction)
 
-        visible_from_region(positions, tris, np.ones(len(tris), dtype=bool), Counting(), 1, np.random.default_rng(0),
-                            *self.BOX)
+        visible_from_region(positions, tris, np.ones(len(tris), dtype=bool), Counting(), 1, 0, *self.BOX)
         self.assertGreater(sum(counted), len(tris), "the huge card got no extra points: the test proves nothing")
         self.assertLessEqual(sum(counted), 2 * len(tris))
+
+    def test_a_face_keeps_its_verdict_when_other_faces_leave_the_test(self):
+        # Small cards behind a wall with a window are each seen by some tries and not others, so one round decides
+        # them by chance. Cards off to the side that face away occlude nothing; testing them or not must not move
+        # any backdrop card's verdict, as cards replacing a material must not move faces they do not occlude.
+        wall = [card([x, y, 0], half=0.5) for x in range(-4, 5) for y in range(-4, 5) if (x, y) != (0, 0)]
+        backdrop = [card([x * 0.5, y * 0.5, -6], half=0.25) for x in range(-6, 7) for y in range(-6, 7)]
+        aside = [card([40 + x, 0, 0], half=0.4, away=True) for x in range(20)]
+        positions, tris, intersector = scene(*aside, *wall, *backdrop)
+        double = np.zeros(len(tris), dtype=bool)
+        unit = 0.5 * np.linalg.norm(np.cross(*(positions[tris[:, 1:]] - positions[tris[:, :1]]).transpose(1, 0, 2)),
+                                    axis=1).mean()
+        tested = slice(2 * len(aside), None)
+        full = visible_from_region(positions, tris, double, intersector, 1, 3, *self.BOX, unit=unit)
+        part = visible_from_region(positions, tris[tested], double[tested], intersector, 1, 3, *self.BOX, unit=unit)
+        behind = slice(-2 * len(backdrop), None)
+        self.assertTrue(full[behind].any() and not full[behind].all(), "no backdrop card is decided by chance")
+        np.testing.assert_array_equal(part, full[tested])
 
 
 
 @needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ExactRegionTests(unittest.TestCase):
-    # Output digest from main e9dc4d138f, including the generator state after every call.
-    REGION_DIGEST = "da968db2e185065b4675f746f9cafa852dd2926702c09c9c14154f5f8dfbc082"
+    # Output digest of the keyed tries (triangle_keys).
+    REGION_DIGEST = "6463834ebf399d02ed9a4845a9a974626aade335f68f51851c9193592db5fe7c"
 
-    def test_region_preserves_mask_and_rng_with_unseen_faces(self):
+    def test_region_preserves_mask_with_unseen_faces(self):
         from tests.test_r3d_bake import exact_output_digest
 
         wall = [card([x, y, 0], half=0.5) for x in range(-3, 4) for y in range(-3, 4) if (x, y) != (0, 0)]
@@ -339,9 +356,8 @@ class ExactRegionTests(unittest.TestCase):
         outputs = []
         for seed in range(4):
             for rounds in (0, 1, 4, 16):
-                rng = np.random.default_rng(seed)
-                seen = visible_from_region(p, tris, double, query, rounds, rng, [-0.5, -0.5, 5], [0.5, 0.5, 6])
-                outputs.extend((seen, rng.bit_generator.state))
+                seen = visible_from_region(p, tris, double, query, rounds, seed, [-0.5, -0.5, 5], [0.5, 0.5, 6])
+                outputs.append(seen)
                 self.assertFalse(seen[-4:-2].any())
                 if rounds:
                     self.assertTrue(seen[-2:].all())

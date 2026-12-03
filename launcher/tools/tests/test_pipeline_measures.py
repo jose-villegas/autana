@@ -176,7 +176,7 @@ class PipelineMeasuresTests(unittest.TestCase):
     def test_importer_counts_real_stage_boundaries_without_gpu(self):
         import numpy as np
         from types import SimpleNamespace as NS
-        from r3d import mesh_import, lit_mesh
+        from r3d import mesh_import, lit_mesh, mesh_source
         source = NS(p=np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]]),
                     tri_o=np.zeros(4, dtype=int), object_names=["mesh"],
                     tri_v=np.array([[0, 1, 2], [1, 3, 2], [0, 1, 2], [0, 1, 2]]), tri_t=np.zeros((4, 3), dtype=int),
@@ -186,9 +186,8 @@ class PipelineMeasuresTests(unittest.TestCase):
                       morph=False)
         job = NS(settings=settings, renderer=NS(visibility=object(), face_samples=None, variant=NS(triangles=None, ceiling=None)), bake=None)
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
-        alpha_keep = np.array([True, True, True, False])
         with patch.object(mesh_import, "load_source", return_value=source), \
-                patch.object(mesh_import, "triangle_mask", return_value=(alpha_keep, alpha_keep)), \
+                patch.object(mesh_source, "drop_masked", return_value=(source.tri_v[:3], source.tri_t[:3], source.tri_m[:3], np.array([True, True, True, False]))), \
                 patch.object(mesh_import, "RayQuery"), \
                 patch.object(mesh_import, "visible_triangles", return_value=np.array([True, True, False])), \
                 patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):

@@ -68,6 +68,7 @@ set(app_srcs
     "ui/input/ui_pointer.c"
     "ui/input/ui_snap.c"
     "shell/ui/ui_ridge.c"
+    "ui/controls/ui_status_bar.c"
     "ui/controls/ui_widgets.c"
     "sound/sound.c"
     "audio/audio_adpcm.c"

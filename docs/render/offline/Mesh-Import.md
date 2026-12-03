@@ -219,19 +219,27 @@ alpha cutout that stand in for geometry, chosen greedily after Décoret et
 al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
 
 `geometry.alpha_mask` enables automatic billboard clouds. Each accepted
-material becomes a double-sided shape with vertex colours,
+group becomes a double-sided shape with vertex colours,
 [LUVS](../../assets/formats/LUVS.md) and [MASK1 LTEX](../../assets/formats/LTEX.md) pages.
 
 | Decision | Rule |
 |---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, so leaves cut tight around each triangle count. This asks whether the material is a cut-out; `alpha_mask` still drops single triangles by their mean alpha. Materials carved by an `objects.meshes` rule are not candidates; a `thin` rule does not exclude its material, and one the card baker rejects or `never` names is left to [thin](#thin). |
-| Accepted | Cards cover at least `CARD_COVERED_MIN` of the opaque surface's samples within their slabs, rectangles and kept texels, each weighted by area and by the probe weight the plane choice used. Samples no probe sees do not count. |
-| Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
-| Overrides | `never` excludes a material; `always` bypasses the thresholds. Forcing a carved material, unknown names, or overlapping overrides is an error. |
+| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
+| Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
+| Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
+| Ordinary geometry | Excluded or rejected objects keep their geometry and follow the applicable mesh and [thin](#thin) rules. |
+| Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
-The greedy plane score follows Décoret et al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>:
-projected sample area earns coverage; an area cost and a per-card floor stop
-selection when another plane would not pay for itself.
+1. Select and bake planes by probe-weighted area. Resume selection by the
+   combined shortfall in individual object coverage or if the silhouettes
+   still fail.
+2. Leave objects below the coverage gate in the rest geometry and refit the
+   remaining objects. Rigid copies share a card shape and get separate lighting.
+3. Spill measures visible opaque texels whose probe rays see through the
+   alpha-tested source. Double slab half-depth and radius until the gates
+   pass or the limit `CARD_SLAB_DOUBLINGS` is reached.
+4. If the best slab fails a silhouette gate, test the crossed cards against
+   the same gates.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -243,42 +251,81 @@ The near plane comes from the scene camera, else `PROBE_NEAR_SHARE` of the
 source diagonal. `geometry.probes.spacing` overrides spacing. Selection
 uses the seed in `reference_set.py` and does not read a camera path.
 
-Seen weights average one; unseen samples weigh zero. Rays use
+Seen weights average one per copy and are summed across copies. Unseen samples weigh zero. Rays use
 [per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
+
+Silhouette IoU counts views equally wherever the source or cards show the
+group. The comparison places all copies and preserves occlusion from the
+rest of the source. Held-out IoU is recorded separately.
+
+A scene camera region also sets the floor for a ring of
+`CARD_RING_VIEWS` azimuths about the group's first copy. The ring rises
+to the group's lower edge if needed and uses the median training
+distance to the nearest copy as its radius. Its visible-view IoU must
+reach `CARD_RING_SILHOUETTE_MIN`.
+
+Crossed cards share the opaque samples' area centroid. Their vertical planes
+are spaced evenly around world up, starting with the horizontal principal
+axis as a normal. A horizontal card completes the set.
+
+Each crossed mask projects the group's full depth onto the plane. An opaque
+sample counts toward coverage when its projection lands on a kept texel.
+The seen-area weights and coverage threshold apply to both card kinds.
 
 | Key | Meaning | Default |
 |---|---|---|
 | `never` | Material names kept as geometry. | `[]` |
-| `always` | Material names forced into cards. | `[]` |
-| `epsilon` | Slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
+| `always` | Material names eligible even without enough see-through samples. | `[]` |
+| `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
 | Sampling | Rule |
 |---|---|
-| Texel size | The median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
-| Slab hits | Only hits within ±`epsilon` of the plane set texels. |
+| Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
+| Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
 | Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |
 
-Cards keep their own `<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
+Copies share a mesh and pages per handedness. Each prototype has its own
+`<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
 Each cluster uses one page on chart zero; every triangle draws with that
 chart. No `textures.toml` entry is needed.
 
 | Budget | Rule |
 |---|---|
-| Triangle limits | Card triangles are charged to both drawn and stored totals before allocating the remaining geometry. |
-| Fit | Accepted materials leave camera references and the fit; they remain in the light bake as occluders and bounce sources. |
+| Triangle limits | Each copy draws its card and each prototype stores it; both totals are charged before allocating the remaining geometry. |
+| Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
-The candidate and budget tables are generated from each scene's import
-record. Generate the CSV with `cards_report.py SCENE --object NAME --docs`;
-`render_doc_images.sh` renders it to a Markdown table.
+The CSV reports coverage, spill, IoU, accepted and rest object counts, and
+stored and drawn triangle costs per group. Generate it with
+`cards_report.py SCENE --object NAME --docs`.
+`render_doc_images.sh` turns it into a table.
 
-<!-- generated: sponza-atrium-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
+<!-- generated: sponza-atrium-fitted-full-cards sha256=5f120b388ba49c0929fe63173a68dd15ca135932a28c13b117753ed6568bad54 -->
+| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| leaf | leaf | fit | 50.6% | 87.6% | 80.8% | 62.7% | 63.9% | 63.8% | 5 | 1 | 236 | yes | 8 | 0 | 18.3% | 16435 | 118 | 236 | 2 | 21560 |
+| Material__57 | sponza_01 | crossed | 57.0% | 100.0% | 100.0% | 67.3% | 63.0% | 77.4% |  | 4 | 32 | yes | 4 | 0 | 8.8% | 888 | 4 | 8 | 1 | 10780 |
+| Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 4 | 0 | 6.9% | 800 | 4 | 8 | 1 | 10780 |
+
+requested 13313, ceiling 30000, freed 188, rest budget 12913, emitted by the unlit import 32617
 <!-- /generated: sponza-atrium-fitted-full-cards -->
 
-<!-- generated: bistro-street-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
+<!-- generated: bistro-street-fitted-full-cards sha256=e5f4d6a014db8dc7806413f6861a397af3d0ee8557e6611fc865b0101d840ca6 -->
+| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| MASTER_Glass_Dirty_MASKED | MASTER_Glass_Dirty_MASKED |  | 100.0% | 0.0% | 0.0% |  |  |  | 5 | 0 | 0 | no | 0 | 13 | 0.0% | 0 | 0 | 0 | 0 | 0 |
+| Foliage_Flowers.DoubleSided | Foliage_Flowers.DoubleSided | fit | 38.7% | 77.9% | 76.7% | 73.7% | 32.3% | 36.7% | 5 | 1 | 16 | yes | 3 | 2 | 19.8% | 146 | 8 | 16 | 1 | 10780 |
+| MASTER_Forge_Metal | MASTER_Forge_Metal |  | 73.3% | 75.8% | 75.0% | 29.2% |  | 33.3% | 20 | 0 | 0 | no | 0 | 27 | 14.6% | 0 | 1 | 0 | 0 | 0 |
+| MASTER_Side_Letters | MASTER_Side_Letters |  | 58.3% | 30.2% | 29.0% | 1.0% | 0.0% |  | 40 | 0 | 0 | no | 0 | 1 | 17.9% | 0 | 2 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided |  | 64.6% | 66.7% | 72.6% | 41.7% | 43.8% | 38.1% | 20 | 0 | 0 | no | 0 | 1 | 23.0% | 0 | 1201 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided |  | 54.2% | 74.2% | 76.8% | 40.3% | 44.1% | 42.9% | 20 | 0 | 0 | no | 0 | 1 | 24.1% | 0 | 1385 | 0 | 0 | 0 |
+| Foliage_Ivy_leaf_a.DoubleSided | Foliage_Ivy_leaf_a.DoubleSided | fit | 51.5% | 86.1% | 85.2% | 48.3% | 46.1% |  | 5 | 1 | 534 | yes | 4 | 7 | 13.3% | 13958 | 267 | 534 | 3 | 32340 |
+| Foliage_Leaves.DoubleSided | Foliage_Leaves.DoubleSided | fit | 77.5% | 82.8% | 81.8% | 88.1% | 71.7% |  | 5 | 1 | 384 | yes | 3 | 4 | 0.6% | 13494 | 192 | 384 | 3 | 32340 |
+
+requested 33178, ceiling 34500, freed 0, rest budget 30061, emitted by the unlit import 32032
 <!-- /generated: bistro-street-fitted-full-cards -->
 
 #### thin
@@ -290,8 +337,8 @@ It is for material whose geometry occupies more of the budget than it shows; `pr
 With `simplify` on, thin also runs without a rule on foliage: any object holding at least
 `AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its share is the budget over the triangles seen.
 Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
-of the mesh pays the budget. A material the card baker accepts never reaches thin, so a `thin` rule on it takes effect
-only when the baker rejects it or `cards.never` names it; carved meshes keep their own per-shape thinning.
+of the mesh pays the budget. Thin applies to the parts of its material that remain geometry after card selection.
+Carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
 
@@ -451,9 +498,11 @@ and crops where pixels differ.
 
 #### Shape match
 
-A piece's outline limit is the coarsest grid error whose collapse still matches
-its shape. Its count there is the outline floor: no piece goes below it. The
-check renders orthographic depth views along the three axes at 64 pixels.
+A piece's outline limit is the coarsest error whose collapse still matches its
+shape: the coarsest matching grid error, refined by three geometric halvings
+toward the next grid error. Its count there is the outline floor: no piece goes
+below it. The check renders orthographic depth views along the three axes at 64
+pixels.
 
 | Check, per view | Passes when |
 |---|---|
@@ -581,9 +630,8 @@ prototype once.
 
 #### variants split_reserve
 
-`split_reserve` reduces the start's drawn budget by that many triangles.
-The fit can spend the reserve on seam splits. The stored ceiling applies to
-both the start and the fitted bundle.
+`split_reserve` reduces the start's drawn budget by that many triangles, and a fitted start's stored ceiling
+too. The fit can spend the reserve on seam splits; raise it if the fit reports an overflow.
 
 ## Objects and instances
 

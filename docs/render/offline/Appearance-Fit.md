@@ -65,8 +65,8 @@ The depth and copy G-buffers preserve source triangle and carved flags.
 Probe fits add independent, finer-spaced geometry views to front and depth
 losses, so close copies constrain rest movement without colour references.
 
-Materials accepted by the card baker are hidden from camera references and
-the fit, while remaining in the light bake. MASK1 card copies are excluded
+Source triangles replaced by cards stay in the light bake and are hidden
+from camera references and the fit. MASK1 card copies are excluded
 from the fit's frozen-copy draw and copy-coverage gate.
 
 Training cycles through the frozen copies' object-space LOD cuts, using one uniform cut per copy mesh per step.
@@ -84,7 +84,7 @@ time zero. `size = [width, height]` sets the reference resolution.
 Fits require [`geometry.probes`](Mesh-Import.md#probes). An independent set of probe faces supplies the closure and copy-coverage gates.
 
 The start allocates up to [`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve)
-drawn triangles. The reserve leaves room for seam splits.
+drawn and `ceiling - split_reserve` stored triangles. The reserve leaves room for seam splits.
 
 The camera path supplies a separate dE76 score. Its held-out views are
 traced on demand in a cache keyed by their poses and render recipe. The
@@ -202,6 +202,10 @@ of another part's triangle is moved onto that triangle. It then follows the
 triangle at fixed start barycentrics. Nearest contacts win, and a held point
 never anchors another hold.
 
+A point stays free if a source hit lies inside the sweep of any of its start
+edges. Each sweep ray is trimmed at both ends by `SEAM_SWEEP_CLEARANCE` × the
+snapping point's capped local start edge scale to allow endpoint contact.
+
 A hold ties points, not edges. A border edge between two held points stays
 straight while the triangles under it bend, so sky can open along it. A held
 point can also land on a triangle edge without sharing it: a T-junction, which
@@ -216,8 +220,8 @@ before snap-back checks for holes.
    no pixels with the start's sky. Each round tries the rim points and
    the points of start triangles seen through each hole. The rim widens each
    round up to `SNAP_BACK_ROUNDS`.
-3. Split T-junctions again at the restored positions. Each split pass fails
-   if it adds more triangles than it starts with.
+3. Split the original fit triangles at the restored positions. Each split
+   pass fails if it adds more triangles than it starts with.
 
 Each hole's restore stays only if its probe view's see-through count holds or
 falls. A source hit counts when the fit misses or lies beyond `BEHIND` times

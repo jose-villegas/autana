@@ -395,6 +395,12 @@ def match_meshes(tri_o, labels, object_names, material_names, rules):
     return selected
 
 
+def active_mesh_rules(src, settings, *, carve):
+    """Resolve the mesh rules a carving import runs; a bare import runs none."""
+    rules = settings.meshes if carve else ()
+    return match_meshes(src.tri_o, src.tri_m, src.object_names, src.names, rules) if rules else {}
+
+
 def load_import_settings(path):
     """One mesh asset: its source, output and opt-in processing. With only
     those, the mesh is imported as authored."""

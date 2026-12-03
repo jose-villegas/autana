@@ -81,7 +81,9 @@ def encode_manifest(copies):
     for row in copies:
         metadata = []
         for key in METADATA_FIELDS:
-            value = json.dumps(row[key], sort_keys=True) if key == "match" else row[key]
+            value = row[key]
+            if key == "match":
+                value = json.dumps(value, sort_keys=True)
             if "\0" in value:
                 raise PackError("mesh bundle metadata contains NUL")
             if value not in offsets:

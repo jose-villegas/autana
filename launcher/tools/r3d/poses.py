@@ -6,6 +6,9 @@ import pathlib
 from r3d.import_settings import flight_camera  # noqa: F401 - the path tools' name for it
 
 
+WORLD_UP = (0.0, 1.0, 0.0)
+
+
 def read_poses(path):
     """Read a track sampler pose file as (width, height, lens, near, poses)."""
     return parse_poses(pathlib.Path(path).read_text())
@@ -53,7 +56,7 @@ def camera_basis(forward):
 
     forward = np.asarray(forward, dtype=float)
     forward = forward / np.linalg.norm(forward)
-    right = np.cross(forward, [0.0, 1.0, 0.0])
+    right = np.cross(forward, WORLD_UP)
     right /= np.linalg.norm(right)
     return right, np.cross(right, forward), forward
 

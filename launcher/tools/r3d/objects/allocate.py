@@ -60,6 +60,9 @@ GRID_COARSE_STEPS = math.floor(2 * math.log2(MAX_FLOOR_SHARE / FLOOR_SHARE))
 # Powers of two give exact floor shares on the even steps of the sqrt(2) grid.
 FLOOR_SHARES = tuple(FLOOR_SHARE * 2 ** (k / 2) for k in range(GRID_COARSE_STEPS + 1))
 REFINE_SLACK = 0.01
+# Geometric halvings between the coarsest matching grid error and the next, failing one: a 2,215-triangle pot
+# placed 8 times matches at 460 triangles three halvings past the grid's 753.
+FLOOR_REFINE_STEPS = 3
 REFINE_STEPS = 8
 _worker_pieces = ()
 
@@ -183,13 +186,24 @@ class Piece:
 
     @cached_property
     def _outline_floor(self):
-        """The coarsest grid point that meets all views, and its measured count."""
+        """The coarsest error that meets all views, and its measured count: the coarsest matching grid point, refined
+        toward the next grid point by FLOOR_REFINE_STEPS halvings."""
         if self.constant or not len(self.triangles) or not self.diagonal:
             return math.inf, None
-        for error in reversed(self._measured_curve[0]):
-            count, matches = self._sample(error)
-            if matches:
-                return error, count
+        errors = list(self._measured_curve[0])
+        for index in range(len(errors) - 1, -1, -1):
+            count, matches = self._sample(errors[index])
+            if not matches:
+                continue
+            low, high = errors[index], errors[index + 1] if index + 1 < len(errors) else None
+            for _ in range(FLOOR_REFINE_STEPS if low > 0 and high is not None else 0):
+                middle = math.sqrt(low * high)
+                middle_count, middle_matches = self._sample(middle)
+                if middle_matches:
+                    low, count = middle, middle_count
+                else:
+                    high = middle
+            return low, count
         return 0.0, len(self.triangles) - self.fixed
 
     @property
@@ -248,6 +262,12 @@ def _measure(pieces, limits, pool=None):
     tasks = []
     for index, (piece, limit) in enumerate(zip(pieces, limits)):
         errors, counts = piece._measured_curve
+        # A refined outline floor joins the grid while the curve is unmeasured up to it.
+        floor = piece.__dict__.get("_outline_floor", (None, None))[0]
+        if floor is not None and 0 < floor < math.inf and floor not in errors:
+            position = bisect_right(errors, floor)
+            if position >= len(counts):
+                errors.insert(position, floor)
         end = bisect_right(errors, limit) or len(errors)
         tasks.extend((index, error) for error in errors[len(counts):end])
     pending = []
@@ -335,15 +355,16 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
-    """Solve the floor and shared error, allowing estimated costs to overrun."""
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None) -> SharedError:
+    """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
+    triangles outside the pieces."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
 
     def trial(error, share, full=False):
         counts = {}
-        actual_drawn = actual_stored = fixed
+        actual_drawn, actual_stored = fixed
         for piece in pieces:
             count = len(piece.triangles) - piece.fixed if full else piece_count(piece, error, share)
             counts[piece.name] = count
@@ -359,8 +380,8 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
     if fits(full):
         return full[0]
 
-    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed)
-    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed)
+    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed[0])
+    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed[1])
     with ExitStack() as stack:
         @cache
         def pool():
@@ -385,12 +406,12 @@ def allocate(pieces, drawn, stored, fixed=0, costs=None) -> SharedError:
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
             floors = trial(high, share)
-            if within(floors[1] - fixed, floors[2] - fixed, floor_drawn, floor_stored):
+            if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
         else:
             if not estimated:
                 raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
-                                    f"including {fixed} fixed triangles at share {share:g}, over the reserve of "
+                                    f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, over the reserve of "
                                     f"{FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} and ceiling "
                                     f"{stored} (drawn reserve {floor_drawn}, stored reserve {floor_stored})")
             return floors[0]

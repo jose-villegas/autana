@@ -41,11 +41,17 @@ def hit_barycentrics(p, tri_v, hits, locations):
     return np.stack([wa, wb, 1.0 - wa - wb], axis=1)
 
 
-def principal_frame(points):
-    """The centre of `points`, their principal axes as columns by rising extent, and the points in those axes."""
-    centre = points.mean(axis=0)
-    _, axes = np.linalg.eigh((points - centre).T @ (points - centre))
-    local = (points - centre) @ axes
+def principal_frame(points, weights=None):
+    """The optionally weighted centre and principal axes by rising extent, with points in those axes."""
+    if weights is not None:
+        weights = np.asarray(weights)
+        if weights.size and weights[0] != 0 and np.all(weights == weights[0]):
+            weights = None
+    centre = points.mean(axis=0) if weights is None else np.average(points, weights=weights, axis=0)
+    offset = points - centre
+    weighted = offset if weights is None else offset * weights[:, None]
+    _, axes = np.linalg.eigh(offset.T @ weighted)
+    local = offset @ axes
     order = np.argsort(np.ptp(local, axis=0))
     return centre, axes[:, order], local[:, order]
 

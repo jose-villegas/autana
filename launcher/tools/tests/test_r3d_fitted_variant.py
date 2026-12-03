@@ -352,7 +352,7 @@ class SweepTests(unittest.TestCase):
     def test_a_sweep_reuses_one_prepared_reference_set(self):
         renderer = SimpleNamespace(variant=SimpleNamespace(name="tiny_fitted"),
                                    fit=SimpleNamespace(samples=1, denoise=False))
-        job = SimpleNamespace(settings=SimpleNamespace(path="settings", fit=UNSHAPED), bake=SimpleNamespace(), renderer=renderer,
+        job = SimpleNamespace(settings=SimpleNamespace(path="settings", fit=UNSHAPED, cards=None, meshes=[]), bake=SimpleNamespace(), renderer=renderer,
                               object=SimpleNamespace(name="tiny"), asset_name="scene.tiny")
         scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.0,
                                 camera=SimpleNamespace(component=SimpleNamespace(path="fly.anim.toml")))

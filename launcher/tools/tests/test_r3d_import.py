@@ -810,12 +810,12 @@ class AuthoredImportTests(unittest.TestCase):
         self.assertEqual(len(mesh.tris), 12)
 
     def test_an_albedo_bake_runs_no_step(self):
-        steps = ("triangle_mask", "visible_from_region", "light", "simplify", "densify", "face_colours",
-                 "merge_matching_colours")
+        steps = ((mesh_source, "drop_masked"), *((mesh_import, name) for name in (
+            "visible_from_region", "light", "simplify", "densify", "face_colours", "merge_matching_colours")))
         for scene in (None, renderer()):
             with self.subTest(scene=bool(scene)), tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
-                for name in steps:
-                    stack.enter_context(mock.patch(f"r3d.mesh_import.{name}", side_effect=AssertionError(name)))
+                for module, name in steps:
+                    stack.enter_context(mock.patch.object(module, name, side_effect=AssertionError(name)))
                 self.assertEqual(self.bake(directory, scene), 0)
                 mesh = read_lit_mesh(pathlib.Path(directory) / "mesh.bundle")
             self.assertEqual((len(mesh.tris), len(mesh.pos)), (12, 8))

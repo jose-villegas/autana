@@ -386,6 +386,24 @@ class SharedErrorTests(unittest.TestCase):
                             np.concatenate((triangles, triangles + len(points))), 1)
         self.assertTrue(piece._inside_matches(points, triangles))
 
+    def test_the_outline_floor_lies_between_grid_points(self):
+        # The shape holds up to an error between two grid points: the floor is found there, coarser than the finer
+        # grid point, and the piece is counted at that collapse.
+        triangles = np.tile(self.tris, (8, 1))
+        grid = owner.Piece("grid", self.positions, triangles, 2)._measured_curve[0]
+        finer, coarser = grid[-4], grid[-3]
+        threshold = math.sqrt(finer * coarser)
+        def collapse(error):
+            return self.positions, triangles[:max(1, round(len(triangles) * (1 - error / (2 * grid[-1]))))], None
+        piece = owner.Piece("between", self.positions, triangles, 2, measure=collapse)
+        holds = len(collapse(threshold)[1])
+        with patch.object(owner.Piece, "matches_shape", lambda self, positions, faces: len(faces) >= holds):
+            limit = piece.outline_limit
+            self.assertGreater(limit, finer)
+            self.assertLessEqual(limit, threshold)
+            self.assertLess(piece.count(limit), piece.count(finer))
+            self.assertEqual(owner.piece_count(piece, math.inf, owner.MAX_FLOOR_SHARE), piece.count(limit))
+
     def test_compact_cube_keeps_its_bounds_cap(self):
         cube = box((1, 1, 1))
         piece = owner.Piece("cube", cube.vertices, cube.faces, 1)
@@ -404,28 +422,29 @@ class SharedErrorTests(unittest.TestCase):
             owner.allocate([piece], 20, 10)
 
     def test_floor_reserve_uses_budgets_left_after_fixed_triangles(self):
-        fixed = 8
+        # Fixed copies draw more triangles than they store.
+        fixed_drawn, fixed_stored = 8, 6
         copies = 2
         floor_count = 2
         piece = owner.Piece("floor", self.positions, self.tris[:2 * floor_count], copies)
         piece.__dict__["_measured_curve"] = ([0, owner.cap(piece, owner.FLOOR_SHARE)],
                                              [len(piece.triangles), floor_count])
-        drawn, stored = 14, 11
-        result = owner.allocate([piece], drawn, stored, fixed=fixed)
+        drawn, stored = 14, 9
+        result = owner.allocate([piece], drawn, stored, fixed=(fixed_drawn, fixed_stored))
         self.assertEqual(result.floor_share, owner.FLOOR_SHARE)
         count = result.counts[piece.name]
-        self.assertLessEqual(copies * count + fixed, drawn)
-        self.assertLessEqual(count + fixed, stored)
+        self.assertLessEqual(copies * count + fixed_drawn, drawn)
+        self.assertLessEqual(count + fixed_stored, stored)
 
         for limit, ceiling in ((drawn - 1, stored), (drawn, stored - 1)):
             with self.subTest(drawn=limit, stored=ceiling):
                 with self.assertRaisesRegex(
-                        SettingsError, rf"{copies * floor_count + fixed} drawn.*{floor_count + fixed} stored.*"
-                                       rf"{fixed} fixed.*{owner.MAX_FLOOR_SHARE:g}.*"
+                        SettingsError, rf"{copies * floor_count + fixed_drawn} drawn.*{floor_count + fixed_stored} stored.*"
+                                       rf"{fixed_drawn} drawn and {fixed_stored} stored fixed.*{owner.MAX_FLOOR_SHARE:g}.*"
                                        rf"{owner.FLOOR_BUDGET_SHARE:g}.*budget {limit}.*ceiling {ceiling}.*"
-                                       rf"drawn reserve {owner.FLOOR_BUDGET_SHARE * (limit - fixed)}.*"
-                                       rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed)}"):
-                    owner.allocate([piece], limit, ceiling, fixed=fixed)
+                                       rf"drawn reserve {owner.FLOOR_BUDGET_SHARE * (limit - fixed_drawn)}.*"
+                                       rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed_stored)}"):
+                    owner.allocate([piece], limit, ceiling, fixed=(fixed_drawn, fixed_stored))
 
     def test_refines_only_the_piece_that_straddles_the_budget(self):
         large = owner.Piece("straddle", self.positions, self.tris, 1)
@@ -468,7 +487,7 @@ class SharedErrorTests(unittest.TestCase):
         for drawn, stored in ((drawn_floor + fixed, None),
                               (4 * len(self.tris) + fixed, stored_floor + fixed)):
             with self.subTest(drawn=drawn, stored=stored):
-                result = owner.allocate([self.large, self.small], drawn, stored, fixed)
+                result = owner.allocate([self.large, self.small], drawn, stored, (fixed, fixed))
                 counts = result.counts
                 self.assertGreater(result.error, 0)
                 self.assertLessEqual(3 * counts["large"] + counts["small"] + fixed, drawn)
@@ -531,7 +550,7 @@ class SharedErrorTests(unittest.TestCase):
 
     def test_impossible_floors_name_both_totals(self):
         with self.assertRaisesRegex(SettingsError, r"7 drawn triangles.*7 stored triangles"):
-            owner.allocate([], 6, 4, fixed=7)
+            owner.allocate([], 6, 4, fixed=(7, 7))
 
 
     def test_actual_overrun_reallocates_within_both_limits(self):
@@ -826,7 +845,7 @@ class SharedErrorTests(unittest.TestCase):
             emit.reset_mock()
             with self.assertRaisesRegex(SettingsError, rf"{room} drawn triangles \(budget {budget}\).*"
                                                        rf"{room} stored triangles \(ceiling {ceiling}\)"):
-                self.emit_scene(self.positions, self.tris, owners, ("rest",), budget, ceiling=ceiling, fixed=cards)
+                self.emit_scene(self.positions, self.tris, owners, ("rest",), budget, ceiling=ceiling, fixed=(cards, cards))
         self.assertEqual(emit.call_count, simplify.ALLOCATION_TRIALS)
 
     def capture_rest_piece(self, owners):
@@ -840,7 +859,7 @@ class SharedErrorTests(unittest.TestCase):
         piece = self.capture_rest_piece(owners)
         ceiling = owner.piece_count(piece, owner.cap(piece, owner.FLOOR_SHARE) / 2)
         excess = 2
-        expected = owner.allocate([piece], len(self.tris), ceiling, fixed=excess)
+        expected = owner.allocate([piece], len(self.tris), ceiling, fixed=(excess, excess))
 
         def emit(p, c, t, m, budget, *args, **kwargs):
             return p, c, t[:budget + excess], m[:budget + excess]

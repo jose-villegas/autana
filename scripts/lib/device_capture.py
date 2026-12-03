@@ -128,6 +128,29 @@ def results(text, *, ignored=False):
             (ignored or match.group("status") != "IGNORE")]
 
 
+# Asks a self-test image for every suite it registers: one RUNSUITE_SUITE
+# line each, then RUNSUITE_END (launcher/main/selftest/console_runsuite.c).
+SUITE_LIST_REQUEST = "RUNSUITE ?"
+SUITE_LIST_END = "RUNSUITE_END"
+SUITE_LIST_REPLY = "RUNSUITE_"
+
+
+def parse_suite_list(replies):
+    """`RUNSUITE ?` replies in name order, with skip reasons when present.
+    ValueError when they end in no listing, or in one cut short."""
+    if not replies or not re.fullmatch(SUITE_LIST_END + r" count=([0-9]+)", replies[-1]):
+        raise ValueError("no suite listing")
+    rows = [re.fullmatch(r"RUNSUITE_SUITE name=(\w+) on_request=([01])(?: skip_reason=(.+))?", reply)
+            for reply in replies[:-1]]
+    if None in rows or len(rows) != int(replies[-1].split("=")[1]):
+        raise ValueError(f"incomplete listing: {replies}")
+    suites = [{"name": row[1], "on_request": row[2] == "1"} for row in rows]
+    for suite, row in zip(suites, rows):
+        if row[3] is not None:
+            suite["skip_reason"] = row[3]
+    return sorted(suites, key=lambda suite: suite["name"])
+
+
 def parse_apps(lines):
     rows = []
     for line in lines:

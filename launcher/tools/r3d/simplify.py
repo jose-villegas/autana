@@ -101,7 +101,8 @@ class Allocation:
     shapes: object = None
     # With seal_seams, the camera region and near plane as leaks.LeakProbes takes them.
     camera: object = None
-    fixed: int = 0
+    # Triangles drawn and stored outside the allocation (cards): (drawn, stored).
+    fixed: tuple = (0, 0)
     double_sided: tuple = ()
     held: object = None
     stand_ins: dict | None = None
@@ -305,7 +306,7 @@ def _mesh_passes(tri_o, selected, edges):
 def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, single, locks,
                  deviation, options, budget, error, sample):
     from scipy.spatial import cKDTree
-    from .objects.instances import place
+    from .objects.instances import place, place_triangles
     from .objects.surface_match import JoinedInstance
 
     positions, triangles = shape.positions, shape.triangles
@@ -338,11 +339,10 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
     mat = stand_in.materials
     copies = []
     for instance, indices in placements:
-        placed = place(p, instance.linear, instance.position)
+        placed, faces = place_triangles(p, t, instance)
         # World-space locked positions must survive local-frame float conversion.
         if kept is not None:
             placed[union[kept]] = pos[indices[kept[union[kept]]]]
-        faces = t[:, ::-1] if instance.mirrored else t
         own = mat
         if isinstance(instance, JoinedInstance):
             sel = parts[single[int(instance.object_name)]]
@@ -739,11 +739,12 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                        for obj, mesh in stand_ins.items()}
     pieces = [*(piece for _, piece in prototypes), *rest_pieces.values(), *stand_in_pieces.values()]
     held_count = int(np.count_nonzero(held & rest))
-    fixed = allocation.fixed + held_count
+    fixed = tuple(count + held_count for count in allocation.fixed)
     costs = None
     rest_excess = 0
     for trial in range(ALLOCATION_TRIALS):
-        budget = allocate.allocate(pieces, triangles, allocation.ceiling, fixed + rest_excess, costs)
+        budget = allocate.allocate(pieces, triangles, allocation.ceiling,
+                                   tuple(count + rest_excess for count in fixed), costs)
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
                   if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation,
@@ -763,8 +764,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                     output_triangles=count, locked_vertices=0, object_triangles={obj: count}))
         rest_count = sum(row['output_triangles'] for row in rest_report)
         rest_budget = sum(row['budget'] for row in rest_report)
-        drawn = allocation.fixed + rest_count + sum(row['drawn_triangles'] for row in shared)
-        stored = allocation.fixed + rest_count + sum(row['stored_triangles'] for row in shared)
+        drawn = allocation.fixed[0] + rest_count + sum(row['drawn_triangles'] for row in shared)
+        stored = allocation.fixed[1] + rest_count + sum(row['stored_triangles'] for row in shared)
         log(f"  shared error trial {trial + 1}: {budget.error:.6g}, drawn {drawn}/{triangles}, "
             f"stored {stored}/{allocation.ceiling}")
         if allocate.within(drawn, stored, triangles, allocation.ceiling):

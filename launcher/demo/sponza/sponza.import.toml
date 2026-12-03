@@ -15,6 +15,8 @@ seed = 1
 alpha_mask = { keep_alpha = 0.5 }
 # The leaves are drawn as cards when the card baker accepts them; thin is their fallback.
 thin = { material = "leaf", keep = 0.35 }
+# The chains stay carved: whether a curve or a card draws them better is not settled.
+cards = { never = ["chain"] }
 # Half the colour deviation keeps the lit look and halves the shared shape error; a quarter smooths cloth folds.
 simplify = { dense_edge = 45.0, seal_seams = true, colour_deviation = 0.5 }
 # The fits train on probes over the whole atrium (the scene camera has no path).
@@ -26,6 +28,8 @@ probes = {}
 match = { material = "vase" }
 seam = "free"
 
+# For a carded plant, this rule carves its vase_round pot alone; if the card baker rejects the shape, it carves
+# the plant and pot together.
 [[objects.meshes]]
 match = { material = "Material__57" }
 seam = "free"

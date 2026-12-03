@@ -11,6 +11,15 @@ def start_budget(variant):
     return variant.triangles - getattr(variant, "split_reserve", 0)
 
 
+def start_ceiling(renderer):
+    """The stored ceiling a start simplifies to: a fitted start holds back the split reserve from it as well."""
+    variant = renderer.variant
+    ceiling = getattr(variant, "ceiling", None)
+    if ceiling is not None and getattr(renderer, "fit", None) is not None:
+        ceiling -= getattr(variant, "split_reserve", 0)
+    return ceiling
+
+
 def prototype_groups(shape, double_sided):
     """Copies sharing one stored prototype, by handedness and per-face sidedness."""
     groups = {}

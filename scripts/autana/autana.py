@@ -40,7 +40,8 @@ import device_lock  # noqa: E402  (path must be set up first)
 import autana_config  # noqa: E402  (path must be set up first)
 from espressif import idf_note_lines, require_idf  # noqa: E402
 from version import __version__  # noqa: E402
-from device_capture import BUILD_ID_REQUEST, PERF_SEGMENT, parse_apps  # noqa: E402
+from device_capture import (BUILD_ID_REQUEST, PERF_SEGMENT, SUITE_LIST_END, SUITE_LIST_REPLY,  # noqa: E402
+                            SUITE_LIST_REQUEST, parse_apps, parse_suite_list)
 
 # The launcher hint belongs to this invocation; children resolve their own caller.
 CALLER_PID = os.environ.pop(device_lock.CALLER_PID_ENV, None)
@@ -1056,21 +1057,6 @@ def take_back(args):
     return call_device(device_command("take-back"))
 
 
-def parse_suite_list(replies):
-    """`RUNSUITE ?` replies in name order, with skip reasons when present."""
-    if not replies or not re.fullmatch(r"RUNSUITE_END count=([0-9]+)", replies[-1]):
-        raise ValueError("autana suite list: no suite listing - the board needs a self-test "
-                         "image (autana flash diag)")
-    rows = [re.fullmatch(r"RUNSUITE_SUITE name=(\w+) on_request=([01])(?: skip_reason=(.+))?", reply) for reply in replies[:-1]]
-    if None in rows or len(rows) != int(replies[-1].split("=")[1]):
-        raise ValueError(f"autana suite list: incomplete listing: {replies}")
-    suites = [{"name": row[1], "on_request": row[2] == "1"} for row in rows]
-    for suite, row in zip(suites, rows):
-        if row[3] is not None:
-            suite["skip_reason"] = row[3]
-    return sorted(suites, key=lambda suite: suite["name"])
-
-
 def suite_list(args):
     """What the self-test image on the board registers (`RUNSUITE ?`):
     includes skipped suites and their reasons."""
@@ -1079,11 +1065,11 @@ def suite_list(args):
     if len(args) > 1:
         sys.exit("usage: autana suite list [text] [--json]")
     wanted = args[0].lower() if args else ""
-    code, replies = send("RUNSUITE ?", reply="RUNSUITE_", until=["RUNSUITE_END"])
+    code, replies = send(SUITE_LIST_REQUEST, reply=SUITE_LIST_REPLY, until=[SUITE_LIST_END])
     try:
         found = parse_suite_list(replies)
     except ValueError as error:
-        print(error, file=sys.stderr)
+        print(f"autana suite list: {error} - the board needs a self-test image (autana flash diag)", file=sys.stderr)
         return code or 1
     shown = [row for row in found if wanted in row["name"].lower()]
     if json_output:

@@ -103,6 +103,25 @@ class CarveWithinTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "needs the r3d environment")
+class StartCeilingTest(unittest.TestCase):
+    """A fitted start holds back its split reserve from the stored ceiling."""
+    CEILING, RESERVE = 35500, 588
+
+    def renderer(self, fit, ceiling=CEILING):
+        variant = SimpleNamespace(ceiling=ceiling, triangles=37988, split_reserve=self.RESERVE)
+        return SimpleNamespace(variant=variant, fit=SimpleNamespace() if fit else None)
+
+    def test_a_fitted_start_reserves_splits_from_the_ceiling(self):
+        self.assertEqual(budget.start_ceiling(self.renderer(fit=True)), self.CEILING - self.RESERVE)
+
+    def test_without_a_fit_the_ceiling_stays(self):
+        self.assertEqual(budget.start_ceiling(self.renderer(fit=False)), self.CEILING)
+
+    def test_without_a_ceiling_nothing_caps_the_start(self):
+        self.assertIsNone(budget.start_ceiling(self.renderer(fit=True, ceiling=None)))
+
+
+@unittest.skipIf(np is None, "needs the r3d environment")
 class DetailReportTest(unittest.TestCase):
     def test_each_shape_s_surface_move_is_reported_in_pixels_at_its_nearest_view(self):
         from r3d import mesh_import

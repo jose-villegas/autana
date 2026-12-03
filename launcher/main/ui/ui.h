@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "display/display.h"
 #include "draw/draw_font.h"
 #include "draw/draw_sprite.h"
 #include "draw/icon.h"
@@ -67,6 +68,10 @@
  * paints its windows with, and what an app matches when it draws beside the
  * UI. The one spelling of this colour. */
 #define UI_BACKGROUND      0x0A0C14
+
+/* Feedback colours: a good and a bad reading. */
+#define UI_GOOD_RGB        0x3DDC97
+#define UI_BAD_RGB         0xFF5C5C
 
 /* Pass as ui_end()'s background to draw without clearing first, for a UI laid
  * over an app's own output rather than replacing it. */
@@ -321,6 +326,8 @@ int ui_clipped_text(void);
 
 /* One line's height at the current theme's text scale. */
 int ui_text_height(void);
+/* The current text ink as 0xRRGGBB, including any colour override. */
+uint32_t ui_text_rgb(void);
 /* Text is clipped to its rectangle and centred vertically. */
 void ui_text(recti_t r, const char* s);
 void ui_text_right(recti_t r, const char* s);
@@ -328,6 +335,30 @@ void ui_text_centre(recti_t r, const char* s);
 void ui_caption(recti_t r, const char* s);
 void ui_caption_centre(recti_t r, const char* s);
 void ui_header(recti_t r, const char* title);
+
+/* Screen-edge status bar defaults and reading limits. */
+#define UI_STATUS_BAR_HEIGHT           (2 * UI_MARGIN)
+/* The panel corner radius keeps the content clear of the rounded corners. */
+#define UI_STATUS_BAR_SIDE_INSET       DISPLAY_PANEL_CORNER_RADIUS
+#define UI_STATUS_TIME_UNSET           (-1)
+#define UI_STATUS_BATTERY_FULL_PERCENT 95
+
+typedef struct {
+    int minute_of_day;    /* 0..1439, or UI_STATUS_TIME_UNSET */
+    bool battery_present; /* false for an absent battery or an invalid snapshot */
+    uint8_t percent;      /* 0..100 */
+    uint8_t low_percent;  /* The caller supplies the warning threshold, e.g. from a setting. */
+    bool charging;
+    bool charge_done;
+} ui_status_t;
+
+typedef enum { UI_BATTERY_NONE, UI_BATTERY_NEUTRAL, UI_BATTERY_FULL, UI_BATTERY_LOW } ui_battery_band_t;
+
+/* An absent battery wins over all bands, and a low battery wins over charge completion. */
+ui_battery_band_t ui_status_battery_band(const ui_status_t* s);
+/* An inset clock and battery readout. It takes no tap. */
+void ui_status_bar(recti_t r, const ui_status_t* s);
+
 void ui_panel(recti_t r);
 void ui_fill(recti_t r, uint32_t rgb);
 void ui_outline(recti_t r, uint32_t rgb);
