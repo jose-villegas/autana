@@ -927,6 +927,7 @@ class FitAndCostTests(unittest.TestCase):
             report = json.loads((pathlib.Path(directory) / "stretch.json").read_text())
             self.assertEqual(sum(row["triangles"] for row in report["parts"]), len(mesh.tris))
 
+
     def terms(self, positions, tris):
         matrix = projection([0.0, 0.0, 5.0], [0.0, 0.0, -1.0], 64, 48, 0.62, 0.5)
         clip = np.concatenate([positions, np.ones((len(positions), 1))], axis=1) @ matrix.T
@@ -1296,6 +1297,8 @@ class AppearanceFitTests(unittest.TestCase):
                                           laplacian=0.0, report=0, normal_weight=1.0, seam_margin=0)
         after = normal_error(mesh._replace(points=points), [view], size)
         self.assertLess(after, 0.5 * before)
+
+
 
     def card(self, z, half=1.0, rgb=0.5):
         """A two-by-two grid card at depth `z` facing the camera, as a FitMesh."""

@@ -28,7 +28,7 @@ sys.path.insert(0, str(TOOLS))
 from docs.figures import index_hue  # noqa: E402
 from docs.plot_style import FAINT, GIF_FPS, INK, LABEL_SIZE, MUTED, TITLE_SIZE, save, save_gif, subplots  # noqa: E402
 from r3d import mesh_asset, mesh_bundle  # noqa: E402
-from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
+from r3d.lit_mesh import read_rest_mesh  # noqa: E402
 from r3d.meshopt import build_meshlets  # noqa: E402
 
 VIEW = TOOLS.parents[0] / "main/render/view/raster_meshlets.c"
@@ -253,8 +253,10 @@ def build(path):
 
 def read_baked_mesh(path, rest):
     """The named rest mesh of a baked bundle, with its levels sibling."""
-    entries, _ = mesh_bundle.decode(path.read_bytes())
-    return read_bundle_mesh(entries, rest)
+    entries, copies = mesh_bundle.decode(path.read_bytes())
+    if rest != mesh_bundle.rest_parts(entries, copies)[0]:
+        raise mesh_bundle.PackError(f"mesh bundle has no rest named {rest}")
+    return read_rest_mesh(entries, copies)
 
 
 def main(argv=None):

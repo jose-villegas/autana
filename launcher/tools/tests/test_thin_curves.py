@@ -106,14 +106,14 @@ def write_source(folder, points, groups, diffuse=1.0):
     write_obj(path, mtl.name, points, groups)
 
 
-def curve_import_settings(folder, geometry=''):
-    """Load the curve fixture's import with an eight-triangle start."""
+def curve_import_settings(folder, geometry='', triangles=24):
+    """Load the curve fixture's import; the default start holds the fixtures' two boxes whole."""
     path = pathlib.Path(folder) / 'mesh.import.toml'
     path.write_text(f'[source]\npath = "{SOURCE_NAME}"\ncredit = "test"\n[output]\n'
                     f'[geometry]\ncurves = true\n{geometry}'
-                    'simplify = { dense_edge = 1000, props = [], props_share = 0.3, '
+                    'simplify = { dense_edge = 1000, '
                     'seal_seams = true, colour_deviation = 1.0 }\n'
-                    '[[variants]]\nname = "mesh"\ntriangles = 8\n')
+                    f'[[variants]]\nname = "mesh"\ntriangles = {triangles}\n')
     return load_import_settings(path)
 
 
@@ -121,8 +121,13 @@ def bake_curves(folder, geometry=''):
     """Bake the fixture with the simplifier passing triangles through."""
     from r3d import mesh_import
 
+    def passthrough(p, c, t, m, *args, allocation, **options):
+        # Every triangle is kept, so each object reports all of its own, as simplify's report does.
+        allocation.report['object_triangles'] = dict(zip(*np.unique(allocation.tri_o, return_counts=True)))
+        return p, c, t, m
+
     job, = albedo_jobs(curve_import_settings(folder, geometry))
-    with mock.patch.object(mesh_import, 'simplify', side_effect=lambda p, c, t, m, *a, **k: (p, c, t, m)):
+    with mock.patch.object(mesh_import, 'simplify', side_effect=passthrough):
         return job, mesh_import.bake_geometry(job, None)
 
 
@@ -344,8 +349,20 @@ class ThinCurvesTests(unittest.TestCase):
             self.assertGreater(len(frozen.tris), 0)
             self.assertLess(frozen.points[:, 0].max(), 100)
             write_source(folder, p, [(OBJECT, SURFACE, t)])
+            # Alone, the wire is thin only against a start smaller than its box.
+            alone, = albedo_jobs(curve_import_settings(folder, triangles=8))
             with self.assertRaisesRegex(ValueError, 'every shown triangle is thin'):
-                mesh_import.bake_geometry(job, None)
+                mesh_import.bake_geometry(alone, None)
+
+    def test_an_object_drawn_wholly_as_curves_needs_no_rest_triangles(self):
+        wire, body = soup.box((4.5, 4.5, 310)), soup.box((50, 50, 50))
+        p, t = wire.vertices, wire.faces
+        rest, rest_t = body.vertices + [125, 0, 0], body.faces
+        with tempfile.TemporaryDirectory() as folder:
+            write_source(folder, np.concatenate([p, rest]), [('wire', SURFACE, t), (OBJECT, SURFACE, rest_t + len(p))])
+            _, geometry = bake_curves(folder)
+        self.assertEqual(len(geometry.curves), 1)
+        self.assertEqual(len(geometry.tris), len(rest_t))
 
     def test_a_thinned_material_is_never_searched_for_curves(self):
         from r3d.import_settings import thinned_triangles

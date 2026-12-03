@@ -25,6 +25,7 @@ RENDERER = struct.Struct(f"<H{NAME_BYTES}s")
 METADATA = struct.Struct("<4I")
 METADATA_FIELDS = ("owner", "first", "source", "match")
 HASH_HEX_DIGITS = 8
+PART_SUFFIX = "~p"
 
 
 def start_file(job, work):
@@ -47,6 +48,17 @@ def copy_name(owner, mesh, index):
     name = f"{owner}.{mesh.rsplit('.', 1)[-1]}.{index}"
     return name if len(name.encode("ascii")) < NAME_BYTES else f"{mesh}.{index}"
 
+
+def part_name(name, index):
+    """The first part keeps the rest id. Other ids leave room for asset siblings."""
+    if index == 0:
+        return name
+    suffix = f"{PART_SUFFIX}{index}"
+    room = NAME_BYTES - 1 - len(suffix) - len(NAME_SUFFIX)
+    if len(name) > room:
+        key = f".{name_hash(name):0{HASH_HEX_DIGITS}x}"
+        name = name[:room - len(key)] + key
+    return lcol_asset.sibling_name(name, suffix)
 
 def field(value, what):
     raw = value.encode("ascii")
@@ -129,7 +141,8 @@ def encode(entries, copies):
     return build_pack(sorted([*entries, (MANIFEST, MANIFEST_TYPE, encode_manifest(copies))]))
 
 
-def decode(data):
+def decode(data, *, rest_only=False):
+    """Decode the bundle. A levels rebuild taking copies from its start only validates the fit's rest."""
     entries = parse_pack(data)
     if MANIFEST not in entries:
         raise PackError("mesh bundle has no manifest")
@@ -137,6 +150,11 @@ def decode(data):
     if kind != MANIFEST_TYPE:
         raise PackError("mesh bundle manifest has the wrong type")
     copies = decode_manifest(manifest)
+    if rest_only:
+        rows = [(name, kind, blob) for name, (kind, blob) in entries.items()]
+        rest = rest_asset_names(rows, rest_parts(rows, copies))
+        entries = {name: entries[name] for name in rest}
+        copies = []
     for name, (kind, blob) in entries.items():
         if kind == mesh_asset.TYPE:
             levels = entries.get(lod_asset.name_for_mesh(name))
@@ -176,25 +194,59 @@ def decode(data):
     return [(name, kind, blob) for name, (kind, blob) in sorted(entries.items())], copies
 
 
-def rest_name(entries, copies):
-    """The unique mesh not used as a copy prototype."""
+def part_names(name, meshes):
+    """Consecutive part ids starting from a known rest or standalone mesh."""
+    parts = [name]
+    for index in range(1, len(meshes)):
+        part = part_name(name, index)
+        if part not in meshes:
+            break
+        parts.append(part)
+    return parts
+
+def rest_parts(entries, copies, *, allow_empty=False):
+    """The rest ids in cluster range order, excluding copy prototypes."""
     shapes = {row["mesh"] for row in copies}
-    rests = [key for key, kind, _ in entries if kind == mesh_asset.TYPE and key not in shapes]
-    if len(rests) != 1:
-        raise PackError("a mesh bundle needs one rest mesh")
-    return rests[0]
+    rests = sorted(key for key, kind, _ in entries if kind == mesh_asset.TYPE and key not in shapes)
+    if not rests and not allow_empty:
+        raise PackError("a mesh bundle needs a rest mesh")
+    if len(rests) <= 1:
+        return rests
+    candidates = set(rests)
+    for name in rests:
+        parts = part_names(name, candidates)
+        if len(parts) == len(rests):
+            return parts
+    raise PackError("mesh bundle rest parts do not form one sequence")
+
+
+def rest_asset_names(entries, parts):
+    """Map each rest entry to its part id and sibling suffix."""
+    parts = set(parts)
+    names = {}
+    suffixes = {lcol_asset.TYPE: lcol_asset.NAME_SUFFIX, lod_asset.TYPE: lod_asset.NAME_SUFFIX,
+                morph_asset.TYPE: morph_asset.NAME_SUFFIX, curve_format.TYPE: curve_format.NAME_SUFFIX,
+                mesh_asset.TYPE: ""}
+    if any(kind in (texture_asset.UVS_TYPE, texture_asset.TYPE) for _, kind, _ in entries):
+        from r3d.texture import uv_transfer
+        suffixes[texture_asset.UVS_TYPE] = uv_transfer.NAME_SUFFIX
+    for key, kind, _ in entries:
+        suffix = suffixes.get(kind)
+        if kind == texture_asset.TYPE:
+            stem, marker, page = key.rpartition(uv_transfer.TEXTURE_SUFFIX)
+            if marker and page.isdecimal() and stem in parts:
+                names[key] = stem, marker + page
+        elif suffix is not None and key.removesuffix(suffix) in parts and key.endswith(suffix):
+            names[key] = key.removesuffix(suffix), suffix
+    return names
 
 
 def rename_rest(entries, copies, name):
-    """Retarget a replacement bundle's sole rest mesh and its siblings to a pack entry id."""
-    old = rest_name(entries, copies)
-    if old == name:
+    """Retarget a replacement bundle's rest parts and siblings to a pack entry id."""
+    parts = rest_parts(entries, copies)
+    if parts[0] == name:
         return entries
-    names = {old: name}
-    for key, _, _ in entries:
-        if key.startswith(old) and key[len(old):] in (lcol_asset.NAME_SUFFIX, lod_asset.NAME_SUFFIX,
-                                                         morph_asset.NAME_SUFFIX, luvs_layout.NAME_SUFFIX, curve_format.NAME_SUFFIX):
-            names[key] = lcol_asset.sibling_name(name, key[len(old):])
-        if key.startswith(old + luvs_layout.TEXTURE_SUFFIX):
-            names[key] = lcol_asset.sibling_name(name, key[len(old):])
+    renamed = {old: part_name(name, index) for index, old in enumerate(parts)}
+    names = {key: lcol_asset.sibling_name(renamed[part], suffix)
+             for key, (part, suffix) in rest_asset_names(entries, parts).items()}
     return [(names.get(key, key), kind, blob) for key, kind, blob in entries]
