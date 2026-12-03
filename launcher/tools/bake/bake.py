@@ -702,6 +702,8 @@ def reference_recipe(inputs, tools):
             recipe["settings"], recipe["sources"] = import_recipe(value, tools)
         elif field.name == "camera":
             recipe["camera"] = camera_inputs(inputs.scene())
+        elif field.name == "renderer_variant" and value is not None:
+            recipe[field.name] = {"name": value.name, "objects_scale": value.objects_scale}
         else:
             recipe[field.name] = canonical(value)
     return recipe

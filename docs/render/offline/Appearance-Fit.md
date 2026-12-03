@@ -66,8 +66,8 @@ The depth and copy G-buffers preserve source triangle and carved flags.
 Probe fits add independent, finer-spaced geometry views to front and depth
 losses, so close copies constrain rest movement without colour references.
 
-Materials accepted by the card baker are hidden from camera references and
-the fit, while remaining in the light bake. MASK1 card copies are excluded
+Source triangles replaced by cards stay in the light bake and are hidden
+from camera references and the fit. MASK1 card copies are excluded
 from the fit's frozen-copy draw and copy-coverage gate.
 
 Training cycles through the frozen copies' object-space LOD cuts, using one uniform cut per copy mesh per step.
@@ -84,8 +84,11 @@ time zero. `size = [width, height]` sets the reference resolution.
 
 Fits require [`geometry.probes`](Mesh-Import.md#probes). An independent set of probe faces supplies the closure and copy-coverage gates.
 
-The fit keeps every start triangle. The start simplifies to
-[`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve) using quadric
+The fit keeps every start triangle. The start targets a soft rest floor of
+[`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve). Cards and
+copies can lower it when `ceiling - split_reserve` binds.
+
+The start simplifies the rest using quadric
 error<sup>[[12]](../../Citations.md#garland-1997)</sup> with baked colour as an
 appearance attribute<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
 
@@ -223,8 +226,8 @@ before snap-back checks for holes.
    no pixels with the start's sky. Each round tries the rim points and
    the points of start triangles seen through each hole. The rim widens each
    round up to `SNAP_BACK_ROUNDS`.
-3. Split T-junctions again at the restored positions. Each split pass fails
-   if it adds more triangles than it starts with.
+3. Split the original fit triangles at the restored positions. Each split
+   pass fails if it adds more triangles than it starts with.
 
 Each hole's restore stays only if its probe view's see-through count holds or
 falls. A source hit counts when the fit misses or lies beyond `BEHIND` times

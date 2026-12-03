@@ -31,6 +31,17 @@ def start_probes(start, copies, camera, source):
     return LeakProbes(*geometry(start, copies), *camera, reference=reference)
 
 
+def seal_fit(start, fitted, copies, probes):
+    """Split seams for the closure check, restore points, and build the final splits."""
+    presplit, _ = split_t_junctions(fitted)
+    sealed, *restores = snap_back(start, presplit, copies, probes)
+    # Restoring a point can move it away from the edge the provisional split put it on.
+    split, splits = split_t_junctions(fitted._replace(points=sealed.points))
+    before = len(fitted.tris)
+    log_lines(*restores, splits, before)
+    return split, splits
+
+
 def snap_back(start, fitted, copies, probes):
     """Restore hole rims and the start triangles seen through them if see-through does not grow.
     Return (mesh, points moved, holes left, rounds run, restores kept, restores reverted)."""
@@ -179,7 +190,7 @@ def _point_vertex(mesh, point):
 
 
 def log_lines(moved, left, rounds, kept, reverted, splits, before):
-    """Log snap-back results and the combined triangle increase from both splits."""
+    """Log snap-back results and the final triangle increase from splitting."""
     log(f"snap back: {moved} points moved back to their start")
     log(f"snap back: {left} holes left after {rounds} rounds")
     log(f"snap back: {kept} restores kept, {reverted} reverted for adding see-through")

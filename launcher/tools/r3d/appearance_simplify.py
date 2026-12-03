@@ -37,7 +37,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import log, mesh_bundle  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, triangle_areas  # noqa: E402
-from r3d.fit.copies import hidden_materials, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copy_cuts  # noqa: E402
+from r3d.fit.copies import hidden_cards, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copy_cuts  # noqa: E402
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_bundle_mesh, turned  # noqa: E402
@@ -133,8 +133,8 @@ class FitMesh(NamedTuple):
     """What the fit moves and colours. points are the welded positions in
     model units; vertex_point maps each vertex to its position, so a colour
     seam cannot open into a crack when positions move. rgb (0..1) is one
-    colour per vertex, or per triangle when the mesh is flat. hidden_materials carries
-    the bundle's card materials excluded from camera references."""
+    colour per vertex, or per triangle when the mesh is flat. hidden_cards carries
+    the bundle's card matches excluded from camera references."""
     points: np.ndarray
     rgb: np.ndarray
     tris: np.ndarray
@@ -142,7 +142,7 @@ class FitMesh(NamedTuple):
     scale: int
     vertex_point: np.ndarray
     flat: bool = False
-    hidden_materials: frozenset = frozenset()
+    hidden_cards: tuple[dict, ...] = ()
 
 
 def start_mesh(path):
@@ -154,7 +154,7 @@ def start_mesh(path):
     flat = rgb is None
     points, vertex_point = np.unique(q, axis=0, return_inverse=True)
     return FitMesh(points / float(mesh.position_scale), (face if flat else rgb) / 255.0, tris, double, mesh.position_scale,
-                   vertex_point.reshape(-1), flat, frozenset(hidden_materials(entries, rows)))
+                   vertex_point.reshape(-1), flat, hidden_cards(entries, rows))
 
 
 def point_edges(tris, vertex_point):
@@ -1194,8 +1194,8 @@ def main(argv=None):
     parser.add_argument("--surface-weight", type=float, default=0.0, help="weight of the source-surface envelope")
     parser.add_argument("--surface-margin", type=float, default=0.0, help="source envelope margin in local start edge scales")
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
-    parser.add_argument("--hidden-materials", nargs="*",
-                        help="source materials hidden by cards in the full bundle; defaults to the start's cards")
+    parser.add_argument("--hidden-cards", type=json.loads,
+                        help="JSON card matches from the full bundle; defaults to the start's cards")
     parser.add_argument("--copies", help="a carved start bundle: its copies are drawn with the start, unchanged")
     parser.add_argument("--copy-poses", help="with --copies, the poses the copy-coverage gate checks the fit over")
     parser.add_argument("--front-weight", type=float, default=0.0,
@@ -1240,9 +1240,8 @@ def main(argv=None):
     if not args.score:
         from r3d.reference_render import source_for
 
-        source, job = source_for(scene, args.object, lit=False, hide_cards=True,
-                                 hidden_materials=(mesh.hidden_materials if args.hidden_materials is None
-                                                   else set(args.hidden_materials)))
+        hidden = mesh.hidden_cards if args.hidden_cards is None else args.hidden_cards
+        source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_cards=hidden)
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
     for index, shot in enumerate(shots):
@@ -1289,12 +1288,7 @@ def main(argv=None):
         fitted = fitted._replace(points=points, rgb=rgb)
         held_out = [load_views([pair], args.scale) for pair in held_pairs]
         probes = seal.start_probes(fit_start, copies, seal_camera(scene), source)
-        presplit, _ = seal.split_t_junctions(fitted)
-        sealed, moved, left, rounds, restores_kept, reverted = seal.snap_back(fit_start, presplit, copies, probes)
-        split, _ = seal.split_t_junctions(sealed)
-        before = len(fitted.tris)
-        splits = len(split.tris) - before
-        seal.log_lines(moved, left, rounds, restores_kept, reverted, splits, before)
+        split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
         with ExitStack() as staging:
             bundle_dir = out
             if held_out or copies is not None:
@@ -1318,7 +1312,7 @@ def main(argv=None):
                     log(check_hidden_copies(*hidden))
                 for path in bundle_dir.iterdir():
                     path.replace(out / path.name)
-        report = stretch_report(fit_start, fitted._replace(points=sealed.points))
+        report = stretch_report(fit_start, fitted._replace(points=split.points))
         report["split_triangles"] = splits
         for measure, threshold in (("stretch", STRETCH_RATIO), ("area_growth", AREA_GROWTH_RATIO), ("moved", MOVED_EDGES)):
             log(f"{measure} > {threshold:g}x: small parts {report['small'][measure]:.2f}%, rest {report['rest'][measure]:.2f}%")

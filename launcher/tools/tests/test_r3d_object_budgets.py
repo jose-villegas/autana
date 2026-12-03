@@ -39,7 +39,7 @@ class ObjectBudgetTests(unittest.TestCase):
     def test_ownership_through_bake_geometry(self):
         from types import SimpleNamespace as NS
         from unittest.mock import patch
-        from r3d import mesh_import as importer
+        from r3d import mesh_import as importer, mesh_source
         p, t, o = props()
         uv = np.array([[0., 0.], [1., 0.]])
         tt = np.ones_like(t)
@@ -55,14 +55,15 @@ class ObjectBudgetTests(unittest.TestCase):
         job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region'),
                                                 variant=NS(name='full', triangles=500, split_reserve=0,
                                                            objects_scale=1.0)), bake=None)
-        stages = []
+        stages, kept = [], []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
             self.assertEqual(len(result[0]), np.count_nonzero(result[3]))
+            kept.append(np.count_nonzero(result[3]))
             stages.append('alpha')
             return result
         def visible(v, scene, p, triangles, *args):
-            self.assertEqual(len(src.tri_o), len(triangles))
+            self.assertEqual(len(triangles), kept[-1], "visibility sees the alpha-masked triangles")
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
             stages.append('visibility')
@@ -80,11 +81,11 @@ class ObjectBudgetTests(unittest.TestCase):
             self.assertEqual(len(result[2]), len(result[3]))
             stages.append('seal')
             return result
-        original_mask = importer.drop_masked
+        original_mask = mesh_source.drop_masked
         with patch.object(importer, 'load_source', return_value=src), \
                 patch.object(importer, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
-                patch.object(importer, 'drop_masked', side_effect=mask), \
+                patch.object(mesh_source, 'drop_masked', side_effect=mask), \
                 patch.object(importer, 'visible_triangles', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \

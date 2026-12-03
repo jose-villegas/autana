@@ -276,7 +276,7 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
                  deviation, options, shade, shapes, budget, error):
     from scipy.spatial import cKDTree
     from .geometry import weld_map
-    from .objects.instances import place
+    from .objects.instances import place, place_triangles
     from .objects.surface_match import JoinedInstance
 
     emitted, consumed, shared, stands = [], set(), [], []
@@ -316,11 +316,10 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
     mat = stand_in.materials
     copies = []
     for instance, indices in placements:
-        placed = place(p, instance.linear, instance.position)
+        placed, faces = place_triangles(p, t, instance)
         # World-space locked positions must survive local-frame float conversion.
         if kept is not None:
             placed[union[kept]] = pos[indices[kept[union[kept]]]].astype(np.float32)
-        faces = t[:, ::-1] if instance.mirrored else t
         stands.append((np.flatnonzero(parts[single[int(instance.object_name)]][0]), placed, faces))
         own = mat
         if isinstance(instance, JoinedInstance):
