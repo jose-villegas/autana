@@ -754,27 +754,18 @@ curve_levels(const r3d_instance_t* instance, bool enabled) {
 }
 
 /* A culled instance keeps its level flags. Pick all visible instances in
- * round zero, then the share due each frame; an instance's curves spread over
- * the round's frames. `curves` says its curves draw: without a `curve_state`
- * to cut them, a `histogram` takes them all finest. */
+ * round zero, then the share due each frame. `curves` says its curves draw:
+ * without a `curve_state` to cut them, a `histogram` takes them all finest. */
 static inline __attribute__((always_inline)) bool
 level_pick(const level_pick_t* pick, int index, const r3d_instance_t* instance, const r3d_lens_t* lens,
            r3d_lod_histogram_t* histogram, bool curves, uint32_t* curve_state) {
-    if (!pick->picks) {
+    const int every = pick->lod.pick_every;
+    const bool due = every <= 1 || pick->round == 0 || ((uint32_t)index + pick->round) % (uint32_t)every == 0;
+    if (!pick->picks || !due) {
         return false;
     }
-    const int every = pick->lod.pick_every;
-    const bool whole = every <= 1 || pick->round == 0;
-    const int turn = whole ? 0 : (int)(((uint32_t)index + pick->round) % (uint32_t)every);
-    /* The instance's curves take their turns one frame each, curve i when (turn + i) % every is 0; an instance
-     * with no curve due skips the pick's view setup. */
-    const int first_curve = whole ? 0 : (every - turn) % every;
-    const bool curves_changed = curve_state != NULL && first_curve < instance->mesh->curve_count
-                                && r3d_lod_pick_curves_share(instance->mesh, lens, &pick->lod, curve_state, histogram,
-                                                             first_curve, whole ? 1 : every);
-    if (turn != 0) {
-        return curves_changed;
-    }
+    const bool curves_changed =
+        curve_state != NULL && r3d_lod_pick_curves(instance->mesh, lens, &pick->lod, curve_state, histogram);
     if (histogram != NULL && curves && curve_state == NULL) {
         histogram->finest += R3D_CURVE_SEGMENT_TRIANGLES * r3d_curve_segment_count(r3d_lit_mesh_curves(instance->mesh));
     }

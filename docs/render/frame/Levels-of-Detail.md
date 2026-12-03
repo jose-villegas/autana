@@ -90,9 +90,7 @@ sky-through-walls test finds no more holed frames than at the finest level.
 
 ## Curves
 
-The same hysteresis applies to [thin curves](../Thin-Curves.md#levels-of-detail); an
-instance's curves take the pick schedule's turns one by one, so each frame
-picks a share of them rather than all on the instance's frame.
+The same pick schedule and hysteresis apply to [thin curves](../Thin-Curves.md#levels-of-detail).
 At the nearest point of a curve's bounding sphere, project the box's diagonal
 and each knot's load-time error. Below the threshold the curve drops or the
 knot is skipped, respectively.

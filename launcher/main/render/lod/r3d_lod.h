@@ -50,18 +50,11 @@ r3d_lod_instance_words(const r3d_lit_mesh_t* mesh) {
 
 typedef struct r3d_lod_histogram r3d_lod_histogram_t;
 
-/* Projects a curve's bounds and knot errors at the same distance, for curves first, first + step, ...; returns
- * whether any bit changed. A `histogram` takes each segment as R3D_CURVE_SEGMENT_TRIANGLES: all finest, each saved
- * at the least tolerance that skips its knot or drops its curve. */
-bool r3d_lod_pick_curves_share(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
-                               uint32_t* curve_state, r3d_lod_histogram_t* histogram, int first, int step);
-
-/* Every curve's pick at once. */
-static inline bool
-r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
-                    uint32_t* curve_state, r3d_lod_histogram_t* histogram) {
-    return r3d_lod_pick_curves_share(mesh, lens, lod, curve_state, histogram, 0, 1);
-}
+/* Projects a curve's bounds and knot errors at the same distance; returns whether any bit changed. A
+ * `histogram` takes each segment as R3D_CURVE_SEGMENT_TRIANGLES: all finest, each saved at the least tolerance
+ * that skips its knot or drops its curve. */
+bool r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
+                         uint32_t* curve_state, r3d_lod_histogram_t* histogram);
 
 /* The arrived bits of the state whose coarse bits are `coarse`; the
  * blending bits follow them (r3d_lod_blending()). */

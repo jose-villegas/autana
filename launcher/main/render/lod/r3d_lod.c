@@ -624,13 +624,13 @@ r3d_lod_steer_coverage(float tolerance_px, float floor_px, int permille) {
 }
 
 bool
-r3d_lod_pick_curves_share(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
-                          uint32_t* curve_state, r3d_lod_histogram_t* histogram, int first, int step) {
+r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
+                    uint32_t* curve_state, r3d_lod_histogram_t* histogram) {
     const lod_view_t view = lod_view(lens);
     const lod_limits_t limits = lod_limits(lod, lens, 1.0F);
     const float focal_ticks = view.focal * view.units_per_tick;
     bool changed = false;
-    for (int i = first; i < mesh->curve_count; i += step) {
+    for (int i = 0; i < mesh->curve_count; i++) {
         const r3d_curve_t* curve = &mesh->curves[i];
         const box3f_t box = box3f_from_box3s(r3d_curve_box(curve), 1.0F);
         const vec3f_t extent = box3f_half_extent(box);
