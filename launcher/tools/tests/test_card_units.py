@@ -64,6 +64,14 @@ class SharedOwnerTests(unittest.TestCase):
             emit.carded(source, settings, None)
         self.assertEqual(query.call_count, 1)
 
+    def test_material_views_use_the_scene_camera_region_and_near_plane(self):
+        lens = NS(region=((-1., -1., -1.), (1., 1., 1.)), near_z=0.25)
+        scene = NS(camera=NS(components={'camera': lens}))
+        settings = NS(fit=NS(probes=None))
+        with patch.object(emit.probes, 'select') as select:
+            emit.material_views(self.source, 0, settings, scene, query=CLEAR)
+        self.assertEqual(select.call_args.args[2:4], (lens.region, lens.near_z))
+
     @needs_llvm
     def test_camera_filter_combines_hidden_and_alpha(self):
         # Triangle 0 is hidden, triangle 1 is on a fully cut texel, triangle 2 is opaque.
@@ -515,7 +523,7 @@ class CardFormatTests(unittest.TestCase):
                     raise InterruptedError('checked stage inputs')
                 with patch('r3d.appearance_simplify.main', side_effect=fit_main), \
                         self.assertRaisesRegex(InterruptedError, 'checked stage inputs'):
-                    stage.fit('scene', NS(camera=NS(component=NS(path=True))), job,
+                    stage.fit('scene', None, job,
                               pathlib.Path(folder), start=bundle)
                 source = NS(names=['leaf', 'wall'], tri_m=np.array([0, 1]))
                 np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_cards=matches), [True, False])

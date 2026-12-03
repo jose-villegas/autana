@@ -56,10 +56,10 @@ def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scal
 
 def views(scene):
     """The panel focal length and the camera's near plane for carve budgets."""
-    camera = getattr(getattr(scene, "camera", None), "component", None)
-    if camera is None:
+    if scene is None or scene.camera is None:
         from r3d.import_settings import SettingsError
         raise SettingsError("deriving carve budgets needs a scene camera")
+    camera = scene.camera.components["camera"]
     return focal_px(PANEL_WIDTH, PANEL_HEIGHT, camera.half_fov_short_tan), camera.near_z
 
 
