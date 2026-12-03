@@ -388,6 +388,9 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
+A copy's colours are final: the GPU fit recolours the rest mesh only. They are fitted to the light across
+the copy's faces<sup>[[158]](../../Citations.md#kavan-2011)</sup>, since a coarse copy keeps vertices in creases that are darker than the wall around them.
+
 ### Shared shape error
 
 Each carved prototype and each rest object contributes one piece. A piece
@@ -502,7 +505,7 @@ A piece's outline limit is the coarsest error whose collapse still matches its
 shape: the coarsest matching grid error, refined by three geometric halvings
 toward the next grid error. Its count there is the outline floor: no piece goes
 below it. The check renders orthographic depth views along the three axes at 64
-pixels.
+pixels, or up to 256 for a piece too thin to judge at 64, such as a long arcade.
 
 | Check, per view | Passes when |
 |---|---|

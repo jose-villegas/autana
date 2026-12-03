@@ -1,0 +1,62 @@
+"""A copy's vertex colours stand for its faces, not for the light at its vertices."""
+
+import pathlib
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from r3d import mesh_import  # noqa: E402
+
+SIDE = 10.0
+CREASE = 1.0
+
+
+def square(z=0.0):
+    """A wall of two triangles facing +z."""
+    return (np.array([[0, 0, z], [SIDE, 0, z], [SIDE, SIDE, z], [0, SIDE, z]]), np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+class CopyColours(unittest.TestCase):
+    def shade(self, drawn, source, light):
+        """The colours shade_lit gives the final copy `drawn`, lit by light(points, normals)."""
+        p, tris = source
+        src = SimpleNamespace(p=p, uv=None, tri_v=tris, tri_t=None, tri_m=np.zeros(len(tris), dtype=int),
+                              names=['stone'], materials={}, textures=[None], colors=None, two_sided=False)
+        job = SimpleNamespace(settings=SimpleNamespace(position_scale=None),
+                              bake=SimpleNamespace(ray_offset=0.0, ao=None, colour_merge_step=6))
+        scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=0.0)
+        with patch.object(mesh_import, 'light',
+                          side_effect=lambda points, normals, *rest, **options: np.repeat(
+                              np.asarray(light(points, normals), float)[:, None], 3, axis=1)):
+            _, colours, _, _ = mesh_import.shade_lit(src, job, scene, 0, *drawn, False, None, None,
+                                                     labels=np.zeros(len(drawn[1]), dtype=int), preserve_corners=True)
+        return colours
+
+    def test_a_bright_wall_with_dark_corners_stays_bright(self):
+        def dark_in_the_corners(points, _normals):
+            return np.abs(points[:, :2] - SIDE / 2).max(axis=1) < SIDE / 2 - CREASE
+        colours = self.shade(square(), square(), dark_in_the_corners)
+        self.assertGreater(colours.reshape(-1, 3, 3).mean(axis=1).min(), 128)  # at each face's centre
+
+    def test_a_face_behind_its_source_is_lit_as_the_source(self):
+        colours = self.shade(square(-1.0), square(), lambda points, _normals: points[:, 2] > -0.5)
+        self.assertGreater(colours.min(), 250)
+
+    def test_a_face_is_not_lit_as_the_far_side_of_a_thin_wall(self):
+        p, tris = square(-1.0)
+        colours = self.shade(square(), (p, tris[:, ::-1]), lambda _points, normals: normals[:, 2] > 0)
+        self.assertGreater(colours.min(), 250)
+
+    def test_light_that_changes_across_a_face_is_kept(self):
+        colours = self.shade(square(), square(), lambda points, _normals: (points[:, 0] / SIDE) ** 2.2)
+        # Triangle (0, 1, 2) has its corners at x = 0, SIDE and SIDE.
+        np.testing.assert_allclose(colours[:3, 0], [0, 255, 255], atol=16)
+
+
+if __name__ == '__main__':
+    unittest.main()
