@@ -262,19 +262,21 @@ def source_for(scene, name=None, lit=True, hide_cards=False, hidden_cards=None):
     named = [item for item in scene.renderers if name in (None, item.object.name)]
     if not named:
         raise ValueError(f"the scene places no mesh renderer named {name!r}")
-    return lit_source(named[0], scene, lit, hide_cards=hide_cards, hidden_cards=hidden_cards), named[0]
+    job = named[0]
+    return lit_source(job, scene, lit, hide_cards=hide_cards, hidden_cards=hidden_cards,
+                      renderer_variant=job.renderer.variant), job
 
 
-def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, variant=None):
+def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, variant=None, *, renderer_variant=None):
     """Full-detail alpha-tested source with bake lighting, its rays and bounced light traced on `variant`
     (`ray_query.VARIANT` when None). `hide_cards` passes replaced triangles on camera rays; they still shadow and
-    bounce light onto the surfaces behind them."""
+    bounce light onto the surfaces behind them. Resolving their mesh rules requires the `renderer_variant`."""
     settings = job.settings
     selecting_cards = hide_cards and hidden_cards is None and settings.cards is not None
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
     rules = {}
     if selecting_cards and settings.meshes:
-        _, _, rules = card_emit.card_rules(source, settings, job.renderer.variant, scene, carve=True)
+        _, _, rules = card_emit.card_rules(source, settings, renderer_variant, scene, carve=True)
     source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards, rules=rules)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
@@ -368,10 +370,10 @@ def render_sets(inputs, sets, store=None, progress=None):
                 link_or_copy(folder / f"{POSE_NAME}{suffix}", out / f"{index:04d}{suffix}")
 
 
-def reference_source(job, scene):
+def reference_source(job, scene, renderer_variant):
     """The source every pose of a reference set is traced from: lit, its accepted card materials hidden from camera
     rays (the fit makes them), on `reference_variant()`."""
-    return lit_source(job, scene, hide_cards=True, variant=reference_variant())
+    return lit_source(job, scene, hide_cards=True, variant=reference_variant(), renderer_variant=renderer_variant)
 
 
 def trace_here(inputs, plans, traced):
@@ -387,7 +389,7 @@ def trace_here(inputs, plans, traced):
             if not poses:
                 continue
             if source is None:
-                source = reference_source(job, scene)
+                source = reference_source(job, scene, inputs.renderer_variant)
             peak = render_poses(source, job, scene, poses, width, height, lens, inputs.samples, target,
                                 normals=REFERENCE_NORMALS, done=lambda index, plan=plan: traced(plan, index),
                                 denoise=inputs.denoise)

@@ -1005,10 +1005,11 @@ class CardTests(unittest.TestCase):
                     self.assertEqual(simplify.call_args.args[4], budget)
                     self.assertEqual(geometry.mesh_report.get('freed'), 0)
 
-    def test_mesh_rule_eligibility_uses_alpha_kept_faces(self):
+    def test_import_and_reference_resolve_the_same_rules_on_alpha_kept_faces(self):
         from r3d import reference_render
         from r3d.cards import emit
         from r3d.import_settings import albedo_jobs
+        from r3d.reference_set import reference_inputs
 
         settings, src, transforms = self.repeated_card_fixture(mixed=True)
         leaf = src.names.index('leaf')
@@ -1019,11 +1020,17 @@ class CardTests(unittest.TestCase):
         src.textures[leaf] = Texture.from_levels([texture])
         settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
                                             colour_deviation=1., seal_seams=False)
-        expected = dict.fromkeys(range(1, len(transforms)), settings.meshes[0])
         cards = settings.cards
         job = albedo_jobs(settings)[0]
-        job.renderer.variant.objects_scale = 1.
-        job.renderer.variant.triangles = len(src.tri_v)
+        variant = job.renderer.variant
+        variant.triangles = len(src.tri_v)
+        rule = settings.meshes[0]
+        rule['variants'] = {variant.name: variant.triangles}
+        expected = dict.fromkeys(range(1, len(transforms)), rule | {'triangles': variant.triangles})
+        job.renderer.fit = SimpleNamespace(samples=1, denoise=False)
+        scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.,
+                                camera=SimpleNamespace(component=SimpleNamespace()))
+        inputs = reference_inputs(job, scene)
         with patch.object(emit, 'carded', return_value=([], {})) as carded:
             for options in (None, cards):
                 with self.subTest(cards=options is not None):
@@ -1034,9 +1041,11 @@ class CardTests(unittest.TestCase):
                     ) as simplify:
                         mesh_import.bake_geometry(job, None, carve=True)
                     self.assertEqual(simplify.call_args.kwargs['allocation'].selection, expected)
-            with self.subTest(reference=True), patch.object(reference_render, 'load_source', return_value=src):
-                reference_render.lit_source(job, None, lit=False, hide_cards=True)
-                self.assertEqual(carded.call_args.args[-1], expected)
+            with self.subTest(reference=True), patch.object(reference_render, 'load_source', return_value=src), \
+                    patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'reference_variant'):
+                carded.reset_mock()
+                reference_render.reference_source(inputs.job(), inputs.scene(), inputs.renderer_variant)
+                carded.assert_called_once_with(src, settings, inputs.scene(), expected)
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
