@@ -306,7 +306,7 @@ clip_line(const knot_t* a, const knot_t* b, const r3d_lens_t* lens, float* t0, f
 }
 
 /* A segment both of whose ends are under half a pixel wide, as the one-pixel line between them: its coverage is
- * the ribbon's times length over the major axis's run, the ink the ribbon's 1 / cos pixels a step held. */
+ * the ribbon's times length over height, the ink the ribbon's 1 / cos pixels a row held. */
 static bool
 line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, const r3d_lens_t* lens,
              r3d_curve_segment_t* out) {
@@ -317,8 +317,7 @@ line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, co
     }
     const float dx = b->x - a->x;
     const float dy = b->y - a->y;
-    const float run = mathf_max(mathf_abs(dx), mathf_abs(dy));
-    const float coverage = ink * mathf_sqrt((dx * dx) + (dy * dy)) * mathf_recip(run);
+    const float coverage = ink * mathf_sqrt((dx * dx) + (dy * dy)) * mathf_recip(mathf_abs(dy));
     const float ts[R3D_SPAN_LINE_ENDS] = {t0, t1};
     corner_t ends[R3D_SPAN_LINE_ENDS];
     for (int i = 0; i < R3D_SPAN_LINE_ENDS; i++) {
@@ -353,7 +352,10 @@ segment(const knot_t* from, const knot_t* to, float length_squared, const r3d_cu
     const float az = mathf_min(1.0F, lens->depth_near * a.inverse_z);
     const float bz = mathf_min(1.0F, lens->depth_near * b.inverse_z);
     out->color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
-    if (ar <= least && br <= least && length_squared >= CURVE_SKIP_SQUARED) {
+    /* One pixel a row costs less than a ribbon only where the segment is taller than wide: a shallow one's ribbon
+     * fills each row's pixels together. */
+    const bool steep = mathf_abs(b.y - a.y) > mathf_abs(b.x - a.x);
+    if (steep && ar <= least && br <= least && length_squared >= CURVE_SKIP_SQUARED) {
         return line_segment(&a, &b, az, bz, (ar + br) * mathf_recip(least + least), lens, out);
     }
     const float ah = mathf_max(ar, least);

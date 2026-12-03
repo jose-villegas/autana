@@ -182,10 +182,10 @@ typedef struct {
 bool r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
                      recti_t box, uint16_t color, unsigned coverage);
 
-/* A line one pixel wide from ends[0] to ends[1] (subpixels, inside the picture): one pixel per step of its major
- * axis (Bresenham 1965, here a fixed-point DDA), half a pixel past each end, its depth stepped between the ends'
- * and tested; `coverage` mixes as r3d_span_triangle_cover() does, R3D_SPAN_COVERAGE_OPAQUE writes. Only the
- * target's rows are drawn. */
+/* A line one pixel wide from ends[0] to ends[1] (subpixels, inside the picture), taller than wide: one pixel a row
+ * (Bresenham 1965, here a fixed-point DDA), half a pixel past each end, its depth stepped between the ends' and
+ * tested; `coverage` mixes as r3d_span_triangle_cover() does, R3D_SPAN_COVERAGE_OPAQUE writes. Only the target's
+ * rows are drawn. */
 void r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS],
                    uint16_t color, unsigned coverage);
 

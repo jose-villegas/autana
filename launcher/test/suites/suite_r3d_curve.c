@@ -271,7 +271,7 @@ enum { LINE_CASES = 5 };
 
 /* Ends at pixel centres, so a line covers every major pixel from one end to the other. */
 static const int line_cases[LINE_CASES][4] = {
-    {4, 10, 24, 10}, {10, 4, 10, 24}, {4, 4, 20, 20}, {8, 26, 12, 6}, {26, 8, 6, 14}};
+    {12, 4, 16, 26}, {10, 4, 10, 24}, {4, 4, 20, 20}, {8, 26, 12, 6}, {14, 6, 8, 26}};
 
 static void
 line_ends(const int example[4], r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS]) {
@@ -282,22 +282,8 @@ line_ends(const int example[4], r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS
     }
 }
 
-/* The fixture holds one `paint` pixel in each major column or row from `lo` to `hi` and none elsewhere. */
 static void
-expect_one_pixel_per_major(bool steep, int lo, int hi, gfx_color_t paint) {
-    for (int major = 0; major < SIZE; major++) {
-        int drawn = 0;
-        for (int minor = 0; minor < SIZE; minor++) {
-            const gfx_color_t c = steep ? color[(major * SIZE) + minor] : color[(minor * SIZE) + major];
-            TEST_ASSERT_TRUE(c == BACKGROUND || c == paint);
-            drawn += c == paint;
-        }
-        TEST_ASSERT_EQUAL_INT(major >= lo && major <= hi, drawn);
-    }
-}
-
-static void
-test_a_line_draws_one_pixel_per_step_of_its_major_axis(void) {
+test_a_line_draws_one_pixel_per_row(void) {
     const gfx_color_t paint = rgb565be_mix(BACKGROUND, RED, FADE_SHARE);
     for (int i = 0; i < LINE_CASES; i++) {
         const int* example = line_cases[i];
@@ -305,13 +291,16 @@ test_a_line_draws_one_pixel_per_step_of_its_major_axis(void) {
         r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
         line_ends(example, ends);
         r3d_span_line(&target, ends, RED, FADE_SHARE);
-        const int dx = abs(example[2] - example[0]);
-        const int dy = abs(example[3] - example[1]);
-        const bool steep = dy > dx;
-        const int axis = steep ? 1 : 0;
-        TEST_ASSERT_EQUAL_INT((steep ? dy : dx) + 1, changed());
-        expect_one_pixel_per_major(steep, mathi_min(example[axis], example[axis + 2]),
-                                   mathi_max(example[axis], example[axis + 2]), paint);
+        const int lo = mathi_min(example[1], example[3]);
+        const int hi = mathi_max(example[1], example[3]);
+        TEST_ASSERT_EQUAL_INT(hi - lo + 1, changed());
+        for (int y = 0; y < SIZE; y++) {
+            int drawn = 0;
+            for (int x = 0; x < SIZE; x++) {
+                drawn += color[(y * SIZE) + x] == paint;
+            }
+            TEST_ASSERT_EQUAL_INT(y >= lo && y <= hi, drawn);
+        }
         TEST_ASSERT_EQUAL_UINT16(paint, color[(example[1] * SIZE) + example[0]]);
         TEST_ASSERT_EQUAL_UINT16(paint, color[(example[3] * SIZE) + example[2]]);
     }
@@ -456,22 +445,30 @@ test_ribbon_quads_match_triangle_coverage(void) {
     TEST_ASSERT_GREATER_THAN_UINT(count, r3d_path_hits("curve.ribbon_quads"));
 }
 
+/* A sub-pixel segment of `knots` past both edges draws the one line or the one ribbon `lines` says, SIZE pixels. */
 static void
-test_a_sub_pixel_segment_across_the_picture_draws_as_a_clipped_line(void) {
-    enum { BEYOND = 4 * SIZE * FAR_Z / SCALE };
-
-    const r3d_curve_knot_t knots[] = {{-BEYOND, 0, FAR_Z, FADE_RADIUS, RED}, {BEYOND, 0, FAR_Z, FADE_RADIUS, RED}};
+expect_sub_pixel_segment(const r3d_curve_knot_t knots[2], int lines) {
     const r3d_span_target_t target = fixture();
     r3d_path_forget();
     R3D_PATH_CURVES(true);
     draw(&target, knots, 2);
     R3D_PATH_CURVES(false);
-    TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("curve.lines"));
-    TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("curve.ribbon_quads"));
-    TEST_ASSERT_EQUAL_INT(SIZE, changed());
-    for (int x = 0; x < SIZE; x++) {
-        TEST_ASSERT_NOT_EQUAL(BACKGROUND, color[(MID * SIZE) + x]);
+    TEST_ASSERT_EQUAL_UINT(lines, r3d_path_hits("curve.lines"));
+    TEST_ASSERT_EQUAL_UINT(1 - lines, r3d_path_hits("curve.ribbons"));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(SIZE, changed());
+}
+
+static void
+test_a_steep_sub_pixel_segment_draws_as_a_line_and_a_shallow_one_as_a_ribbon(void) {
+    enum { BEYOND = 4 * SIZE * FAR_Z / SCALE };
+
+    const r3d_curve_knot_t steep[] = {{0, -BEYOND, FAR_Z, FADE_RADIUS, RED}, {0, BEYOND, FAR_Z, FADE_RADIUS, RED}};
+    expect_sub_pixel_segment(steep, 1);
+    for (int y = 0; y < SIZE; y++) {
+        TEST_ASSERT_NOT_EQUAL(BACKGROUND, color[(y * SIZE) + MID]);
     }
+    const r3d_curve_knot_t shallow[] = {{-BEYOND, 0, FAR_Z, FADE_RADIUS, RED}, {BEYOND, 0, FAR_Z, FADE_RADIUS, RED}};
+    expect_sub_pixel_segment(shallow, 0);
 }
 
 static void
@@ -952,11 +949,11 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_curve_near_crossing);
     RUN_TEST(test_curve_cover_solid_parity);
 #if R3D_PATHS
-    RUN_TEST(test_a_line_draws_one_pixel_per_step_of_its_major_axis);
+    RUN_TEST(test_a_line_draws_one_pixel_per_row);
     RUN_TEST(test_a_line_drawn_in_two_bands_equals_the_whole_line);
     RUN_TEST(test_a_line_behind_nearer_depth_leaves_those_pixels);
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);
-    RUN_TEST(test_a_sub_pixel_segment_across_the_picture_draws_as_a_clipped_line);
+    RUN_TEST(test_a_steep_sub_pixel_segment_draws_as_a_line_and_a_shallow_one_as_a_ribbon);
     RUN_TEST(test_shared_knot_projects_once);
 #endif
     RUN_TEST(test_curve_joint);

@@ -418,53 +418,16 @@ ribbon_sides(const ribbon_edge_t edges[R3D_SPAN_RIBBON_CORNERS], int first, int 
     return end;
 }
 
-/* A line's pixel at (x, y) if the target holds it: column in the picture, row in the target's band. */
-static inline __attribute__((always_inline)) void
-line_pixel(const r3d_span_target_t* target, int x, int y, uint16_t z, uint16_t color, unsigned coverage,
-           uint16_t clear) {
-    if (x < 0 || x >= target->rows.attachment[GFX_ATTACHMENT_COLOR].width || y < target->rows.first_row
-        || y >= gfx_target_end_row(&target->rows)) {
-        return;
-    }
-    const r3d_span_row_t row = r3d_span_row(target, y);
-    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-        cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, clear);
-    } else {
-        solid_pixel(&row.depth[x], &row.color[x], z, color);
-    }
-}
-
-/* The fraction bits of a line's minor axis, in subpixels: a 1/65536-subpixel step keeps a picture-long line
- * within a pixel of its end. */
+/* The fraction bits of a line's column, in subpixels: a 1/65536-subpixel step keeps a picture-tall line within a
+ * pixel of its end. */
 #define LINE_FRACTION_BITS 16
 #define LINE_PIXEL_SHIFT   (LINE_FRACTION_BITS + R3D_SUBPIXEL_SHIFT)
-/* A line's minor axis and band rows, in pixels shifted by LINE_PIXEL_SHIFT, fit int32 for any picture side. */
-_Static_assert((((int64_t)GFX_HEIGHT > GFX_WIDTH ? GFX_HEIGHT : GFX_WIDTH) + 1) << LINE_PIXEL_SHIFT <= INT32_MAX,
-               "a line's fixed-point minor axis fits int32");
+_Static_assert(((int64_t)GFX_WIDTH + 1) << LINE_PIXEL_SHIFT <= INT32_MAX, "a line's fixed-point column fits int32");
 
 /* ceil(subpixels / R3D_SUBPIXEL), in pixels. */
 static inline int
 line_pixel_ceil(int32_t subpixels) {
     return -((-subpixels) >> R3D_SUBPIXEL_SHIFT);
-}
-
-/* Narrows a shallow line's major pixels [*first, *end) to those whose minor pixel can fall in the target's rows,
- * a pixel wide either side; line_pixel() still tests each. */
-static void
-line_band(const r3d_span_target_t* target, int32_t base, int32_t slope, int32_t major0, int* first, int* end) {
-    const int32_t lo = (target->rows.first_row * (1 << LINE_PIXEL_SHIFT)) - base;
-    const int32_t hi = (gfx_target_end_row(&target->rows) * (1 << LINE_PIXEL_SHIFT)) - base;
-    if (slope == 0) {
-        if (lo > 0 || hi <= 0) {
-            *end = *first;
-        }
-        return;
-    }
-    const int32_t t0 = lo / slope;
-    const int32_t t1 = hi / slope;
-    const int32_t centre = major0 - (R3D_SUBPIXEL / 2);
-    *first = mathi_max(*first, ((mathi_min(t0, t1) + centre) >> R3D_SUBPIXEL_SHIFT) - 1);
-    *end = mathi_min(*end, ((mathi_max(t0, t1) + centre) >> R3D_SUBPIXEL_SHIFT) + 2);
 }
 
 void
@@ -473,40 +436,30 @@ r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t en
     if (r3d_span_stop_after != 0) {
         return;
     }
-    const bool steep = mathi_abs(ends[1].y - ends[0].y) > mathi_abs(ends[1].x - ends[0].x);
-    const r3d_span_ribbon_vertex_t* a = &ends[0];
-    const r3d_span_ribbon_vertex_t* b = &ends[1];
-    if ((steep ? b->y < a->y : b->x < a->x)) {
-        a = &ends[1];
-        b = &ends[0];
-    }
-    /* Major and minor axes in subpixels; centres from half a pixel before the first end to half past the last. */
-    const int32_t major0 = steep ? a->y : a->x;
-    const int32_t minor0 = steep ? a->x : a->y;
-    const int32_t length = (steep ? b->y : b->x) - major0;
-    const int32_t minor_step = (steep ? b->x : b->y) - minor0;
-    const int32_t base = minor0 * (1 << LINE_FRACTION_BITS);
-    const int32_t slope = length > 0 ? (minor_step * (1 << LINE_FRACTION_BITS)) / length : 0;
+    const bool down = ends[0].y <= ends[1].y;
+    const r3d_span_ribbon_vertex_t* a = &ends[down ? 0 : 1];
+    const r3d_span_ribbon_vertex_t* b = &ends[down ? 1 : 0];
+    const int32_t length = b->y - a->y;
+    const int32_t base = a->x * (1 << LINE_FRACTION_BITS);
+    const int32_t slope = length > 0 ? ((b->x - a->x) * (1 << LINE_FRACTION_BITS)) / length : 0;
     const int32_t z0 = (int32_t)(a->z * DEPTH_SCALE);
     const int32_t z_slope = length > 0 ? ((int32_t)(b->z * DEPTH_SCALE) - z0) / length : 0;
-    int first = line_pixel_ceil(major0 - R3D_SUBPIXEL);
-    int end = line_pixel_ceil(major0 + length);
-    if (steep) {
-        first = mathi_max(first, target->rows.first_row);
-        end = mathi_min(end, gfx_target_end_row(&target->rows));
-    } else {
-        line_band(target, base, slope, major0, &first, &end);
-    }
-    const uint16_t clear = target->clear;
-    for (int m = first; m < end; m++) {
-        const int32_t t = mathi_clamp((m * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2) - major0, 0, length);
-        const int minor = (base + (slope * t)) >> LINE_PIXEL_SHIFT;
-        const uint16_t z = (uint16_t)((z0 + (z_slope * t)) >> R3D_DEPTH_SHIFT);
+    const int first = mathi_max(line_pixel_ceil(a->y - R3D_SUBPIXEL), target->rows.first_row);
+    const int end = mathi_min(line_pixel_ceil(b->y), gfx_target_end_row(&target->rows));
+    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+    for (int y = first; y < end; y++) {
+        const int32_t t = mathi_clamp((y * R3D_SUBPIXEL) + (R3D_SUBPIXEL / 2) - a->y, 0, length);
+        const int x = (base + (slope * t)) >> LINE_PIXEL_SHIFT;
         R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
-        if (steep) {
-            line_pixel(target, minor, m, z, color, coverage, clear);
+        if (x < 0 || x >= width) {
+            continue;
+        }
+        const r3d_span_row_t row = r3d_span_row(target, y);
+        const uint16_t z = (uint16_t)((z0 + (z_slope * t)) >> R3D_DEPTH_SHIFT);
+        if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+            cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, target->clear);
         } else {
-            line_pixel(target, m, minor, z, color, coverage, clear);
+            solid_pixel(&row.depth[x], &row.color[x], z, color);
         }
     }
 }
