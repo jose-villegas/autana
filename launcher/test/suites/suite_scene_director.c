@@ -427,11 +427,11 @@ test_scne_validates_every_new_table(void) {
     const asset_view_t view = {.data = entry,
                                .size = (uint32_t)(part_row(entry, SCENE_ASSET_HINGES) - entry)
                                        + 2 * sizeof(scene_asset_hinge_t)};
-    scene_asset_t asset;
-    const scene_asset_part_t parts[] = {SCENE_ASSET_DIRECTORS, SCENE_ASSET_POSITION_CONSTRAINTS,
-                                        SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_HINGES};
-    const size_t strides[] = {sizeof(scene_asset_director_t), sizeof(scene_asset_position_constraint_t),
-                              sizeof(scene_asset_aim_constraint_t), sizeof(scene_asset_hinge_t)};
+    scene_asset_t* asset = suite_test_calloc(1, sizeof(*asset));
+    static const scene_asset_part_t parts[] = {SCENE_ASSET_DIRECTORS, SCENE_ASSET_POSITION_CONSTRAINTS,
+                                               SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_HINGES};
+    static const size_t strides[] = {sizeof(scene_asset_director_t), sizeof(scene_asset_position_constraint_t),
+                                     sizeof(scene_asset_aim_constraint_t), sizeof(scene_asset_hinge_t)};
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
         uint8_t* row = part_row(entry, parts[i]);
         memcpy(row + strides[i], row, strides[i]);
@@ -439,15 +439,15 @@ test_scne_validates_every_new_table(void) {
         test_pack_put16(count, 1);
     }
     test_pack_put16(entry + SCENE_ASSET_AT_COUNTS + SCENE_ASSET_DIRECTOR_BINDINGS * sizeof(uint16_t), ROLE_COUNT);
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(view, &asset));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(view, asset));
 
     const asset_view_t incomplete_header = {.data = entry, .size = SCENE_ASSET_HEADER_SIZE - 1};
-    TEST_ASSERT_EQUAL_INT(ASSET_ERR_BOUNDS, scene_asset_open(incomplete_header, &asset));
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_BOUNDS, scene_asset_open(incomplete_header, asset));
     uint8_t* source = part_row(entry, SCENE_ASSET_CONSTRAINT_SOURCES);
     const name_hash_t bad_targets[] = {name_hash("absent"), NAME_HASH_NONE};
     for (size_t i = 0; i < sizeof bad_targets / sizeof *bad_targets; i++) {
         test_pack_put32(source + SCENE_ASSET_CONSTRAINT_SOURCE_AT_TARGET, bad_targets[i]);
-        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, &asset));
+        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, asset));
     }
     test_pack_put32(source + SCENE_ASSET_CONSTRAINT_SOURCE_AT_TARGET, name_hash(CAMERA_NAME));
     const float zero = 0.0F;
@@ -457,88 +457,88 @@ test_scne_validates_every_new_table(void) {
     test_pack_put_floats(hinge + SCENE_ASSET_HINGE_AT_MAX, &zero, 1);
     const float inside[] = {1.00004F, 0, 0};
     test_pack_put_floats(hinge + SCENE_ASSET_HINGE_AT_AXIS, inside, 3);
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(view, &asset));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(view, asset));
     const float outside[] = {0.9999856352806091F, 0.011344963684678078F, 0};
     test_pack_put_floats(hinge + SCENE_ASSET_HINGE_AT_AXIS, outside, 3);
-    TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, &asset));
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, asset));
     const float unit[] = {0, 0, 1};
     test_pack_put_floats(hinge + SCENE_ASSET_HINGE_AT_AXIS, unit, 3);
 
     enum { PREVIOUS_VERSION = 6, BAD_CODE = UINT8_MAX };
 
     test_pack_put16(entry, PREVIOUS_VERSION);
-    TEST_ASSERT_EQUAL_INT(ASSET_ERR_VERSION, scene_asset_open(view, &asset));
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_VERSION, scene_asset_open(view, asset));
     test_pack_put16(entry, SCENE_ASSET_VERSION);
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
         uint8_t* count = entry + SCENE_ASSET_AT_COUNTS + parts[i] * sizeof(uint16_t);
         test_pack_put16(count, 2);
-        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, &asset));
+        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, asset));
         test_pack_put16(count, 1);
     }
-    uint8_t* director = part_row(entry, SCENE_ASSET_DIRECTORS);
-    uint8_t* binding = part_row(entry, SCENE_ASSET_DIRECTOR_BINDINGS);
-    uint8_t* position = part_row(entry, SCENE_ASSET_POSITION_CONSTRAINTS);
-    uint8_t* aim = part_row(entry, SCENE_ASSET_AIM_CONSTRAINTS);
-    uint8_t* hinges = part_row(entry, SCENE_ASSET_HINGES);
 
-    const struct {
-        uint8_t* byte;
+    static const struct {
+        scene_asset_part_t part;
+        size_t offset;
         uint8_t bad;
     } bytes[] = {
-        {director + SCENE_ASSET_DIRECTOR_AT_CLIP, 0},
-        {director + SCENE_ASSET_DIRECTOR_AT_WRAP, BAD_CODE},
-        {director + SCENE_ASSET_DIRECTOR_AT_PAD, 1},
-        {director + SCENE_ASSET_DIRECTOR_AT_FLAGS, BAD_CODE},
-        {director + SCENE_ASSET_DIRECTOR_AT_BINDING_FIRST, 1},
-        {binding + SCENE_ASSET_DIRECTOR_BINDING_AT_ENTITY, BAD_CODE},
-        {binding + SCENE_ASSET_DIRECTOR_BINDING_AT_PAD, 1},
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_ENTITY, BAD_CODE},
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_BINDING_MODE, BAD_CODE},
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_PAD, 1},
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_SOURCE_COUNT, 0},
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_SOURCE_COUNT, SCENE_CONSTRAINT_SOURCES_MAX + 1},
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_SOURCE_FIRST, 1},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_TYPE, BAD_CODE},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_TYPE, SCENE_ASSET_WORLD_UP_OBJECT_UP},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_OBJECT, 0},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_SOURCE_FIRST, 1},
-        {hinges + SCENE_ASSET_HINGE_AT_ENTITY, BAD_CODE},
-        {hinges + SCENE_ASSET_HINGE_AT_PAD, 1},
+        {SCENE_ASSET_DIRECTORS, SCENE_ASSET_DIRECTOR_AT_CLIP, 0},
+        {SCENE_ASSET_DIRECTORS, SCENE_ASSET_DIRECTOR_AT_WRAP, BAD_CODE},
+        {SCENE_ASSET_DIRECTORS, SCENE_ASSET_DIRECTOR_AT_PAD, 1},
+        {SCENE_ASSET_DIRECTORS, SCENE_ASSET_DIRECTOR_AT_FLAGS, BAD_CODE},
+        {SCENE_ASSET_DIRECTORS, SCENE_ASSET_DIRECTOR_AT_BINDING_FIRST, 1},
+        {SCENE_ASSET_DIRECTOR_BINDINGS, SCENE_ASSET_DIRECTOR_BINDING_AT_ENTITY, BAD_CODE},
+        {SCENE_ASSET_DIRECTOR_BINDINGS, SCENE_ASSET_DIRECTOR_BINDING_AT_PAD, 1},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_ENTITY, BAD_CODE},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_BINDING_MODE, BAD_CODE},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_PAD, 1},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_SOURCE_COUNT, 0},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_SOURCE_COUNT,
+         SCENE_CONSTRAINT_SOURCES_MAX + 1},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_SOURCE_FIRST, 1},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_TYPE, BAD_CODE},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_TYPE, SCENE_ASSET_WORLD_UP_OBJECT_UP},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_OBJECT, 0},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_SOURCE_FIRST, 1},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_ENTITY, BAD_CODE},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_PAD, 1},
     };
 
     for (size_t i = 0; i < sizeof bytes / sizeof *bytes; i++) {
-        const uint8_t good = *bytes[i].byte;
-        *bytes[i].byte = bytes[i].bad;
-        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, &asset));
-        *bytes[i].byte = good;
+        uint8_t* at = part_row(entry, bytes[i].part) + bytes[i].offset;
+        const uint8_t good = *at;
+        *at = bytes[i].bad;
+        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, asset));
+        *at = good;
     }
 
-    const struct {
-        uint8_t* at;
+    static const struct {
+        scene_asset_part_t part;
+        size_t offset;
         float bad;
     } floats[] = {
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_TRANSLATION_OFFSET, NAN},
-        {position + SCENE_ASSET_POSITION_CONSTRAINT_AT_WEIGHT, -0.5F},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_WEIGHT, 1.5F},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_AIM_VECTOR + offsetof(vec3f_t, z), 0.0F},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_UP_VECTOR + offsetof(vec3f_t, y), 0.0F},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_VECTOR, INFINITY},
-        {aim + SCENE_ASSET_AIM_CONSTRAINT_AT_ROTATION_OFFSET, NAN},
-        {source + SCENE_ASSET_CONSTRAINT_SOURCE_AT_WEIGHT, 1.5F},
-        {hinges + SCENE_ASSET_HINGE_AT_AXIS, 1.0F},
-        {hinges + SCENE_ASSET_HINGE_AT_AXIS, NAN},
-        {hinges + SCENE_ASSET_HINGE_AT_MIN, 2.0F},
-        {hinges + SCENE_ASSET_HINGE_AT_MIN, -INFINITY},
-        {hinges + SCENE_ASSET_HINGE_AT_MAX, INFINITY},
-        {hinges + SCENE_ASSET_HINGE_AT_ANGLE, NAN},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_TRANSLATION_OFFSET, NAN},
+        {SCENE_ASSET_POSITION_CONSTRAINTS, SCENE_ASSET_POSITION_CONSTRAINT_AT_WEIGHT, -0.5F},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_WEIGHT, 1.5F},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_AIM_VECTOR + offsetof(vec3f_t, z), 0.0F},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_UP_VECTOR + offsetof(vec3f_t, y), 0.0F},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_WORLD_UP_VECTOR, INFINITY},
+        {SCENE_ASSET_AIM_CONSTRAINTS, SCENE_ASSET_AIM_CONSTRAINT_AT_ROTATION_OFFSET, NAN},
+        {SCENE_ASSET_CONSTRAINT_SOURCES, SCENE_ASSET_CONSTRAINT_SOURCE_AT_WEIGHT, 1.5F},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_AXIS, 1.0F},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_AXIS, NAN},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_MIN, 2.0F},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_MIN, -INFINITY},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_MAX, INFINITY},
+        {SCENE_ASSET_HINGES, SCENE_ASSET_HINGE_AT_ANGLE, NAN},
     };
 
     for (size_t i = 0; i < sizeof floats / sizeof *floats; i++) {
+        uint8_t* at = part_row(entry, floats[i].part) + floats[i].offset;
         float good;
-        memcpy(&good, floats[i].at, sizeof good);
-        test_pack_put_floats(floats[i].at, &floats[i].bad, 1);
-        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, &asset));
-        test_pack_put_floats(floats[i].at, &good, 1);
+        memcpy(&good, at, sizeof good);
+        test_pack_put_floats(at, &floats[i].bad, 1);
+        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, scene_asset_open(view, asset));
+        test_pack_put_floats(at, &good, 1);
     }
 }
 
