@@ -183,7 +183,8 @@ def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *,
         return to_srgb8(albedo * radiance, scene.tonemap_white)
 
     if preserve_corners:
-        face, weights, area, points, normals = face_fit.face_points(vpos, vn, vtris, intersector)
+        face, weights, area, points, normals = face_fit.face_points(vpos, vn, vtris, intersector,
+                                                                    job.bake.ray_offset)
         vrgb = face_fit.vertex_colours(len(vpos), vtris, face, weights, area, lit(points, normals, np.sqrt(2 * area)))
         return corner_pos, vrgb[inverse], np.arange(len(corner_pos)).reshape(-1, 3), labels
     welded = np.unique(np.round(vpos * grid).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)

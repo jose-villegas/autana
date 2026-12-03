@@ -15,11 +15,11 @@ MIN_SAMPLES, MAX_SAMPLES = 4, 256
 PULL = 0.05
 
 
-def face_points(p, normals, tris, query):
+def face_points(p, normals, tris, query, ray_offset):
     """(face, barycentric weights, area, points, normals) of samples spread over every face that has an area, to be
     lit as the surface they stand for. A simplified face can run inside the solid it stands for, where no light
     reaches: its sample moves out along its normal to the surface `query` finds from behind, up to the face's longest
-    edge away."""
+    edge away. A sample nearer to a surface it stands on stays, whatever hangs in front of it."""
     area = face_normals(p, tris)[1]
     faces = np.flatnonzero(area > 0)
     counts = adaptive_sample_counts(area[faces], area[faces].sum() / max(len(faces) * SAMPLES_PER_MEAN_FACE, 1),
@@ -28,14 +28,21 @@ def face_points(p, normals, tris, query):
     weights = np.concatenate([np.empty((0, 3)), *map(face_samples, counts)])
     points, turned = (np.einsum("ij,ijk->ik", weights, rows[tris[face]]) for rows in (p, normals))
     turned /= np.maximum(np.linalg.norm(turned, axis=1, keepdims=True), 1e-30)
-    hit, distance, tri = query.first_hits(points, turned)
+    origin = points + turned * ray_offset  # where the light's rays start: clear of a surface the sample lies on
+
+    def surface(side):
+        """(distance from the sample, normal) of the first surface on that side, if it faces along the normal."""
+        hit, distance, tri = query.first_hits(origin, turned * side)
+        hits, facing = np.flatnonzero(hit), np.zeros_like(turned)
+        facing[hits] = face_normals(query.positions, query.tris[tri[hits]])[0]
+        faces_along = np.einsum("ij,ij->i", facing, turned) > 0
+        return np.where(faces_along, distance + side * ray_offset, np.inf), facing
+
+    ahead, facing = surface(1)
     reach = np.linalg.norm(p[tris] - p[np.roll(tris, 1, axis=1)], axis=2).max(axis=1)[face]
-    inside = np.flatnonzero(hit & (distance <= reach))
-    facing = face_normals(query.positions, query.tris[tri[inside]])[0]
-    behind = np.einsum("ij,ij->i", facing, turned[inside]) > 0
-    inside, facing = inside[behind], facing[behind]
-    points[inside] += turned[inside] * distance[inside, None]
-    turned[inside] = facing
+    buried = (ahead <= reach) & (ahead < surface(-1)[0])
+    points[buried] += turned[buried] * ahead[buried, None]
+    turned[buried] = facing[buried]
     return face, weights, area, points, turned
 
 

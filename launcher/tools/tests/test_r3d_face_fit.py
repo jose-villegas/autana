@@ -33,7 +33,7 @@ class CopyColours(unittest.TestCase):
         src = SimpleNamespace(p=p, uv=None, tri_v=tris, tri_t=None, tri_m=np.zeros(len(tris), dtype=int),
                               names=['stone'], materials={}, textures=[None], colors=None, two_sided=False)
         job = SimpleNamespace(settings=SimpleNamespace(position_scale=None),
-                              bake=SimpleNamespace(ray_offset=0.0, ao=None, colour_merge_step=6))
+                              bake=SimpleNamespace(ray_offset=0.01, ao=None, colour_merge_step=6))
         scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=0.0)
         with patch.object(mesh_import, 'light',
                           side_effect=lambda points, normals, *rest, **options: np.repeat(
@@ -62,6 +62,17 @@ class CopyColours(unittest.TestCase):
                     colours = self.shade((p * 0.9 + [0, 0, middle], winding), (board.vertices, board.faces),
                                          lambda points, _normals: np.abs(points[:, 2]) > 0.499)
                     self.assertGreater(colours.min(), 250)
+
+    def test_a_sheet_hung_before_a_wall_leaves_the_wall_its_own_light(self):
+        p, tris = square()
+        hung = (np.vstack([p, p + [0, 0, 1]]), np.vstack([tris, tris + len(p)]))
+        turn = np.linalg.qr(np.array([[1, 2, 3], [0, 1, 4], [5, 6, 0.0]]))[0]
+        turn[:, 0] *= np.linalg.det(turn)
+        for name, rotation in (('axis-aligned', np.eye(3)), ('rotated', turn)):
+            with self.subTest(name):
+                colours = self.shade((p @ rotation.T, tris), (hung[0] @ rotation.T, hung[1]),
+                                     lambda points, _normals: (points @ rotation)[:, 2] < 0.5)
+                self.assertGreater(colours.min(), 250)
 
     def test_light_that_changes_across_a_face_is_kept(self):
         colours = self.shade(square(), square(), lambda points, _normals: (points[:, 0] / SIDE) ** 2.2)
