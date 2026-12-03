@@ -83,8 +83,9 @@ time zero. `size = [width, height]` sets the reference resolution.
 
 Fits require [`geometry.probes`](Mesh-Import.md#probes). An independent set of probe faces supplies the closure and copy-coverage gates.
 
-The start allocates up to [`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve)
-drawn and `ceiling - split_reserve` stored triangles. The reserve leaves room for seam splits.
+The start leaves room for the fit's seam splits inside its
+[`triangles` and `ceiling`](Mesh-Import.md#variants-triangles): its
+[split reserve](Mesh-Import.md#split-reserve) counts against both.
 
 The camera path supplies a separate dE76 score. Its held-out views are
 traced on demand in a cache keyed by their poses and render recipe. The
@@ -228,7 +229,7 @@ falls. A source hit counts when the fit misses or lies beyond `BEHIND` times
 the source depth, after a square binary opening of width `OPENING`.
 
 The fitted bundle must fit both the drawn and stored triangle limits.
-Raise `split_reserve` if the seam splits exceed the drawn budget.
+When the seam splits overrun the split reserve, the fit names `SPLIT_RATE`.
 
 The fit log reports points moved back, holes left, restores kept and reverted,
 and triangles added across both splits. Remaining probe holes are informational.

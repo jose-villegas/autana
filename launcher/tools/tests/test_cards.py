@@ -19,6 +19,7 @@ from r3d.texture import texture_asset, uv_transfer
 from r3d.cards import CARD_MASK_TEXELS
 from r3d.obj import Texture
 from r3d.mesh_source import with_triangles
+from r3d.objects.allocate import SPLIT_RATE
 from r3d.light import AlphaTest, light, to_srgb8
 from r3d.ray_query import RayQuery
 from tests import soup
@@ -528,8 +529,7 @@ class CardTests(unittest.TestCase):
         job = albedo_jobs(settings)[0]
         job.renderer.fit = SimpleNamespace()
         variant = job.renderer.variant
-        variant.triangles, variant.split_reserve = 12, 4
-        target = variant.triangles - variant.split_reserve
+        variant.triangles = 12
 
         for spare in (1, cards + 1):
             with self.subTest(spare=spare):
@@ -539,9 +539,10 @@ class CardTests(unittest.TestCase):
                     mesh_import.bake_geometry(job, None, carve=True)
                 budget = simplify.call_args.args[4]
                 allocation = simplify.call_args.kwargs['allocation']
-                # The cards are fixed in both totals; the shared error spends what is left of each limit.
-                self.assertEqual((budget, allocation.ceiling, allocation.fixed),
-                                 (target, variant.ceiling - variant.split_reserve, (cards, cards)))
+                # The cards are fixed in both totals, the fit's splits are reserved from the rest, and the shared
+                # error spends what is left of each limit.
+                self.assertEqual((budget, allocation.ceiling, allocation.fixed, allocation.split_rate),
+                                 (variant.triangles, variant.ceiling, (cards, cards), SPLIT_RATE))
 
     @needs_llvm
     def test_replaced_source_still_counts_toward_the_thinning_ratio(self):

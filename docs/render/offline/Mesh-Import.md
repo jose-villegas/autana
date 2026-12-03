@@ -628,10 +628,11 @@ Without variants, `output.name` names the single unsimplified output.
 A simplified variant requires it. Optional `ceiling` caps stored triangles, counting each stored
 prototype once.
 
-#### variants split_reserve
+#### Split reserve
 
-`split_reserve` reduces the start's drawn budget by that many triangles, and a fitted start's stored ceiling
-too. The fit can spend the reserve on seam splits; raise it if the fit reports an overflow.
+A fitted start keeps `SPLIT_RATE` (0.09) of its rest free in both its drawn and stored totals; the fit spends it
+on seam splits. Every allocation trial charges the reserve, so a larger rest leaves less for the start. The rate
+holds the largest measured split share, 8.0% of a 67,707-triangle rest, with margin.
 
 ## Objects and instances
 

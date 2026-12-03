@@ -127,7 +127,7 @@ class ImportWiringTests(unittest.TestCase):
                                    thin=None, curves=False, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
                                                                        seal_seams=False), double_sided=set(), meshes=[])
         renderer = SimpleNamespace(visibility=None if seen is None else SimpleNamespace(rounds=1),
-                                   variant=SimpleNamespace(triangles=budget or len(tris), split_reserve=0))
+                                   variant=SimpleNamespace(triangles=budget or len(tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "RayQuery"), \
@@ -242,7 +242,7 @@ class RegionTests(unittest.TestCase):
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, curves=False,
                                    simplify=steps, double_sided=set(), meshes=[])
         renderer = SimpleNamespace(visibility=SimpleNamespace(rounds=4),
-                                   variant=SimpleNamespace(triangles=len(tris), split_reserve=0))
+                                   variant=SimpleNamespace(triangles=len(tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         query = soup.rays(soup.Soup(points, tris))
         region = ([-0.5, -0.5, 20.0], [0.5, 0.5, 21.0])

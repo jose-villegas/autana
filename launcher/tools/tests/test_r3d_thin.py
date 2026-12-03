@@ -145,7 +145,7 @@ class BakeTests(unittest.TestCase):
                                    meshes=[], simplify=steps)
         job = SimpleNamespace(settings=settings, bake=None,
                               renderer=SimpleNamespace(visibility=None,
-                                                       variant=SimpleNamespace(triangles=budget, split_reserve=0)))
+                                                       variant=SimpleNamespace(triangles=budget)))
         with patch.object(mesh_import, 'load_source', return_value=src), \
                 patch.object(mesh_import, 'alpha_tested', return_value=np.array([True, False])):
             result = mesh_import.bake_geometry(job, None)

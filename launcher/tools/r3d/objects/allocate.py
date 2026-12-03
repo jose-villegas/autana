@@ -50,6 +50,9 @@ REPEAT_INSIDE_AGREEMENT = 0.6
 # its face is a blob.
 REPEAT_SHADING_ANGLE = 20.0
 REPEAT_SHADING_AGREEMENT = 0.5
+# Seam splits a fit adds per triangle of its start's rest. Measured fits split 8.0% (5,422 of a 67,707-triangle
+# rest), 3.8% (1,151 of 30,019) and 2.7% (352 of 12,913); 0.09 holds the highest with margin.
+SPLIT_RATE = 0.09
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
 # The simplifier takes a float32 error.
@@ -242,6 +245,21 @@ class Piece:
 
 
 @dataclass(frozen=True)
+class Splits:
+    """A fit's seam splits on the start's rest: the named pieces plus `held` rest triangles outside them, at `rate`
+    added triangles per rest triangle."""
+
+    rate: float = 0.0
+    pieces: frozenset = frozenset()
+    held: int = 0
+
+
+def split_reserve(rest, rate=SPLIT_RATE) -> int:
+    """The triangles a fitted start leaves free in both totals for the seam splits of its `rest` triangles."""
+    return math.ceil(rate * rest)
+
+
+@dataclass(frozen=True)
 class SharedError:
     """The selected error, each piece's nominal count and the floor share."""
 
@@ -357,9 +375,9 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
-    triangles outside the pieces."""
+    triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
@@ -373,7 +391,8 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None) -> SharedError:
             extra, stored_meshes = costs.get(piece.name, (0, 1))
             actual_drawn += piece.copies * (count + extra)
             actual_stored += stored_meshes * (count + extra)
-        return SharedError(error, counts, share), actual_drawn, actual_stored
+        reserve = split_reserve(sum(counts[name] for name in splits.pieces) + splits.held, splits.rate)
+        return SharedError(error, counts, share), actual_drawn + reserve, actual_stored + reserve
 
     def fits(result):
         return within(result[1], result[2], drawn, stored)

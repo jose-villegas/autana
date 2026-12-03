@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
 
-    from r3d.objects import budget, carve, detail
+    from r3d.objects import carve, detail
     from test_r3d_detail import sphere
 except ImportError:
     np = None
@@ -100,25 +100,6 @@ class CarveWithinTest(unittest.TestCase):
         self.assertGreaterEqual(budget, floor)
         if unbounded > error:
             self.assertGreater(budget, floor)
-
-
-@unittest.skipIf(np is None, "needs the r3d environment")
-class StartCeilingTest(unittest.TestCase):
-    """A fitted start holds back its split reserve from the stored ceiling."""
-    CEILING, RESERVE = 35500, 588
-
-    def renderer(self, fit, ceiling=CEILING):
-        variant = SimpleNamespace(ceiling=ceiling, triangles=37988, split_reserve=self.RESERVE)
-        return SimpleNamespace(variant=variant, fit=SimpleNamespace() if fit else None)
-
-    def test_a_fitted_start_reserves_splits_from_the_ceiling(self):
-        self.assertEqual(budget.start_ceiling(self.renderer(fit=True)), self.CEILING - self.RESERVE)
-
-    def test_without_a_fit_the_ceiling_stays(self):
-        self.assertEqual(budget.start_ceiling(self.renderer(fit=False)), self.CEILING)
-
-    def test_without_a_ceiling_nothing_caps_the_start(self):
-        self.assertIsNone(budget.start_ceiling(self.renderer(fit=True, ceiling=None)))
 
 
 @unittest.skipIf(np is None, "needs the r3d environment")

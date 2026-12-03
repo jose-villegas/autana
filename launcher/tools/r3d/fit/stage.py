@@ -91,9 +91,9 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
             raise
         start_count = bundle_count(rest, [job.asset_name])
         added = rest_count - start_count
-        reserve = getattr(variant, "split_reserve", 0)
-        raise SettingsError(f"{error}. {variant.name}: start rest {start_count}, split added {added}, "
-                            f"exceeds triangles {limit} with split_reserve {reserve}; raise split_reserve") from error
+        reserve = allocate.split_reserve(start_count)
+        raise SettingsError(f"{error}. {variant.name}: start rest {start_count}, split added {added}, over its "
+                            f"reserve {reserve} at SPLIT_RATE {allocate.SPLIT_RATE:g}; raise SPLIT_RATE") from error
     target.write_bytes(mesh_bundle.encode(entries, copies))
     log(f"wrote {target}")
     return target

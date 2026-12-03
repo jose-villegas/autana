@@ -231,8 +231,8 @@ def load_variant(value, steps, where):
         for name, home in homes.items():
             if name in value:
                 raise SettingsError(f"{where}.{name} moved to {home}")
-    check_keys(value, ("name",), where, optional=("triangles", "split_reserve", "ceiling"))
-    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None, split_reserve=0,
+    check_keys(value, ("name",), where, optional=("triangles", "ceiling"))
+    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None,
                               ceiling=count(value["ceiling"], f"{where}.ceiling") if "ceiling" in value else None)
     if steps.simplify:
         if "triangles" not in value:
@@ -240,12 +240,6 @@ def load_variant(value, steps, where):
         variant.triangles = count(value["triangles"], f"{where}.triangles")
     elif "triangles" in value:
         raise SettingsError(f"{where}.triangles needs geometry.simplify")
-    if "split_reserve" in value:
-        variant.split_reserve = integer(value["split_reserve"], f"{where}.split_reserve")
-        if variant.split_reserve < 0:
-            raise SettingsError(f"{where}.split_reserve must be nonnegative")
-        if variant.triangles is None or variant.split_reserve >= variant.triangles:
-            raise SettingsError(f"{where}.split_reserve must be smaller than triangles")
     return variant
 
 
@@ -451,7 +445,7 @@ def load_import_settings(path):
         names = [variant.name for variant in variants]
         if len(set(names)) != len(names):
             raise SettingsError("variants names must be unique")
-        budgets = [(variant.triangles, variant.split_reserve,
+        budgets = [(variant.triangles,
                     variant.ceiling if variant.ceiling is not None and
                     (variant.triangles is None or variant.ceiling < variant.triangles) else None)
                    for variant in variants]
@@ -460,7 +454,7 @@ def load_import_settings(path):
     else:
         if steps.simplify:
             raise SettingsError("geometry.simplify needs variants, each with its triangles budget")
-        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None, split_reserve=0)]
+        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None)]
     if steps.curves and any(variant.triangles is None for variant in variants):
         raise SettingsError("geometry.curves needs a start triangle budget in every variant")
     meshes = load_object_meshes(values.get("objects", {}))

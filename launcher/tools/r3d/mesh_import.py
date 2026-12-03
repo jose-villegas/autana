@@ -51,7 +51,7 @@ from r3d.lit_mesh import (  # noqa: E402
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
 from r3d.meshopt import PERMISSIVE
 from r3d.obj import alpha_tested
-from r3d.objects.budget import prototype_groups, start_budget, start_ceiling
+from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import place, place_triangles
 from r3d.objects.carve import free_repeats
 from r3d.objects import allocate
@@ -394,7 +394,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                 seen_for_thinning += int(card_seen.sum())
             else:
                 seen_for_thinning += len(card_faces)
-        floor = start_budget(renderer.variant) if settings.simplify else None
+        floor = renderer.variant.triangles if settings.simplify else None
         keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected)
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, rng)
@@ -472,11 +472,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners):
             steps = settings.simplify
-            positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, start_budget(renderer.variant),
+            positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
                                                    allocation=Allocation(tri_o=owners, object_names=src.object_names,
                                                                          material_names=src.names, selection=selected,
                                                                          double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
-                                                                         ceiling=start_ceiling(renderer), fixed=card_triangles,
+                                                                         ceiling=ceiling, fixed=card_triangles,
+                                                                         split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
                                                                          shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,
                                                                                                              occluder, bounce, **kw)) if job.bake else None,
                                                                          shade_shared=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,

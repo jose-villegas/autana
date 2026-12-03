@@ -103,6 +103,8 @@ class Allocation:
     camera: object = None
     # Triangles drawn and stored outside the allocation (cards): (drawn, stored).
     fixed: tuple = (0, 0)
+    # Seam splits a fit adds per rest triangle (allocate.SPLIT_RATE for a fitted start), reserved in both totals.
+    split_rate: float = 0.0
     double_sided: tuple = ()
     held: object = None
     stand_ins: dict | None = None
@@ -742,9 +744,11 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     fixed = tuple(count + held_count for count in allocation.fixed)
     costs = None
     rest_excess = 0
+    split_pieces = frozenset(piece.name for piece in (*rest_pieces.values(), *stand_in_pieces.values()))
     for trial in range(ALLOCATION_TRIALS):
+        splits = allocate.Splits(allocation.split_rate, split_pieces, held_count + rest_excess)
         budget = allocate.allocate(pieces, triangles, allocation.ceiling,
-                                   tuple(count + rest_excess for count in fixed), costs)
+                                   tuple(count + rest_excess for count in fixed), costs, splits)
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
                   if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation,
@@ -766,14 +770,15 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         rest_budget = sum(row['budget'] for row in rest_report)
         drawn = allocation.fixed[0] + rest_count + sum(row['drawn_triangles'] for row in shared)
         stored = allocation.fixed[1] + rest_count + sum(row['stored_triangles'] for row in shared)
+        reserve = allocate.split_reserve(rest_count, allocation.split_rate)
         log(f"  shared error trial {trial + 1}: {budget.error:.6g}, drawn {drawn}/{triangles}, "
-            f"stored {stored}/{allocation.ceiling}")
-        if allocate.within(drawn, stored, triangles, allocation.ceiling):
+            f"stored {stored}/{allocation.ceiling}, split reserve {reserve}")
+        if allocate.within(drawn + reserve, stored + reserve, triangles, allocation.ceiling):
             break
         rest_excess = max(0, rest_count - rest_budget)
         costs = {piece.name: (max(0, row['output_triangles'] - budget.counts[piece.name]), row['stored_meshes'])
                  for (_, piece), row in zip(prototypes, shared)}
-    allocate.check(drawn, stored, triangles, allocation.ceiling)
+    allocate.check(drawn + reserve, stored + reserve, triangles, allocation.ceiling)
 
     shade = allocation.shade_shared or allocation.shade
     for shape in shapes:
@@ -803,7 +808,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         entry['objects'] = [object_names[obj] for obj in entry['objects']]
     if allocation.report is not None:
         allocation.report.update(
-            error=budget.error, floor_share=budget.floor_share, allocation_trials=trial + 1, rest_budget=rest_budget, ceiling=allocation.ceiling,
+            error=budget.error, floor_share=budget.floor_share, allocation_trials=trial + 1, rest_budget=rest_budget, ceiling=allocation.ceiling, split_reserve=reserve,
             passes=shared + rest_report, meshes=shared, scene_total=drawn, stored_total=stored, output_triangles=drawn,
             object_triangles=dict(object_triangles),
             contacts=[dict(a=object_names[e.a], b=object_names[e.b], unshared=e.unshared,

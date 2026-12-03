@@ -731,7 +731,7 @@ def stage_keys(job, scene, tools, starts=None):
         fit_settings = fit_recipe(job.renderer.fit)
         # Different limits and probe cameras can yield identical input bytes.
         variant = job.renderer.variant
-        fit_settings.update(triangles=variant.triangles, split_reserve=variant.split_reserve,
+        fit_settings.update(triangles=variant.triangles,
                             ceiling=getattr(variant, "ceiling", None), seal_camera=seal_camera(scene))
         fit = None if start_sha256 is None or reference_sha256 is None else digest(
             ["fit", reference_sha256, start_sha256, fit_settings, tools["fit"]])

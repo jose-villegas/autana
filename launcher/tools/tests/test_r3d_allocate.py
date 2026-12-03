@@ -446,6 +446,20 @@ class SharedErrorTests(unittest.TestCase):
                                        rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed_stored)}"):
                     owner.allocate([piece], limit, ceiling, fixed=(fixed_drawn, fixed_stored))
 
+    def test_the_split_reserve_comes_out_of_the_rest_in_both_totals(self):
+        rest = owner.Piece("rest", self.positions, self.tris, 1)
+        copy = owner.Piece("copy", self.positions, self.tris, 3)
+        # Below the 4 and 2 source copies drawn and stored, so both limits bind.
+        drawn, stored = 7 * len(self.tris) // 2, 7 * len(self.tris) // 4
+        splits = owner.Splits(0.25, frozenset({rest.name}))
+        plain = owner.allocate([rest, copy], drawn, stored).counts
+        reserved = owner.allocate([rest, copy], drawn, stored, splits=splits).counts
+        reserve = owner.split_reserve(reserved[rest.name], splits.rate)
+        self.assertLessEqual(reserved[rest.name] + copy.copies * reserved[copy.name] + reserve, drawn)
+        self.assertLessEqual(reserved[rest.name] + reserved[copy.name] + reserve, stored)
+        # The reserve shrinks the start rather than raising either total.
+        self.assertLess(sum(reserved.values()), sum(plain.values()))
+
     def test_refines_only_the_piece_that_straddles_the_budget(self):
         large = owner.Piece("straddle", self.positions, self.tris, 1)
         other = owner.Piece("constant", self.positions[:3], self.tris[:1], 1)
