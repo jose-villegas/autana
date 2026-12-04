@@ -83,6 +83,18 @@ class SeenTrianglesTests(unittest.TestCase):
                 seen = cull.seen_triangles(points, tris, [two_sided, False, False], CAMERA)
                 self.assertEqual(seen[target].tolist(), [not two_sided])
 
+    def test_coincident_sheet_keeps_the_face_toward_probes_in_either_order(self):
+        room, walls = closed_box(4)
+        corners = [[-1, -1, 2], [0, 1, 2], [1, -1, 2]]
+        points = np.vstack((room, corners))
+        front = len(room) + np.arange(len(corners))
+        sheet = np.array([front, front[::-1]])
+        for order in ([0, 1], [1, 0]):
+            with self.subTest(order=order):
+                tris = np.vstack((walls[:, ::-1], sheet[order]))
+                seen = cull.seen_triangles(points, tris, np.zeros(len(tris), dtype=bool), CAMERA)
+                self.assertEqual(seen[len(walls):].tolist(), [face == 0 for face in order])
+
     def test_levels_cull_the_rest_and_preserve_copies(self):
         with tempfile.TemporaryDirectory() as folder:
             start, _, _, job, _ = bundle_fixture(pathlib.Path(folder))

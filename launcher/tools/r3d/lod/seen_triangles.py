@@ -6,12 +6,14 @@ from r3d import lit_mesh, log, mesh_bundle
 from r3d.cluster_tree import node_bounds
 from r3d.geometry import compact, face_normals
 from r3d.poses import camera_rays
-from r3d.ray_query import LAUNCH, RayQuery, chunks
+from r3d.ray_query import LAUNCH, STEP, STEP_RELATIVE, RayQuery, chunks
 from r3d.views import probes
 
 # Fewer jittered probe sets can miss visible triangles.
 PROBE_SETS = 10
 FACE_PIXELS = 160
+# Separate opposite faces by more than a ray step so advancing a ray cannot skip the facing side.
+FACE_SHIFT_STEPS = 4
 
 
 def seen_triangles(positions, tris, double, camera):
@@ -24,7 +26,9 @@ def seen_triangles(positions, tris, double, camera):
     region = region if region is not None else (positions.min(axis=0), positions.max(axis=0))
     lo, hi = region
     spacing = probes.spacing_for(lo, hi, None, near)
-    query = RayQuery(positions, tris)
+    shift = FACE_SHIFT_STEPS * max(STEP, STEP_RELATIVE * float(np.abs(positions).max()))
+    solid = (positions[tris] + shift * normals[:, None]).reshape(-1, 3)
+    query = RayQuery(solid, np.arange(len(solid)).reshape(-1, 3))
     double = np.asarray(double, dtype=bool)
     poses = []
     for seed in range(PROBE_SETS):
