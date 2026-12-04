@@ -41,6 +41,10 @@ def card_payloads():
     return luvs, page
 
 
+def curve_blob():
+    return curve_asset.write_curves([Curve(np.array([[0., 0, 0], [1, 0, 0]]), np.full(2, 0.5), np.full((2, 3), 0.5))], 1)
+
+
 def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, triangles=None, materials=(0, 0, 0),
                    shapes=1, recorder=None, name=None, back=None):
     p = np.asarray(positions) if positions is not None else np.array([[0., 0, 0], [4, 0, 0], [0, 4, 0]])
@@ -240,7 +244,7 @@ class MeshBundleTests(unittest.TestCase):
             data, _, _, _, _ = bundle_fixture(folder)
         entries, copies = mesh_bundle.decode(data)
         (old,) = mesh_bundle.rest_parts(entries, copies)
-        curves = curve_asset.write_curves([Curve(np.array([[0., 0, 0], [1, 0, 0]]), np.full(2, 0.5), np.full((2, 3), 0.5))], 1)
+        curves = curve_blob()
         entries.append((old + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves))
         name = "renamed"
         renamed = {key: blob for key, _, blob in mesh_bundle.rename_rest(entries, copies, name)}
@@ -368,7 +372,7 @@ class MeshBundleTests(unittest.TestCase):
     def test_levels_keep_the_curves(self):
         from r3d.lod.levels_stage import levels
 
-        curves = curve_asset.write_curves([Curve(np.array([[0., 0, 0], [1, 0, 0]]), np.full(2, 0.5), np.full((2, 3), 0.5))], 1)
+        curves = curve_blob()
         name = "rest"
         fitted = mesh_bundle.encode(bundle_entries(name, lit_mesh.bake_lit_mesh(*rest_geometry())), [])
 
