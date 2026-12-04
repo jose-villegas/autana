@@ -260,21 +260,16 @@ cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse, const uint32_t*
     return count;
 }
 
-/* A widened ribbon can reach the first or last row from outside the depth-fit frustum. */
-static bool
-curve_rows_visible(box3f_t box, const planef_t* planes, planef_t depth, float padding, unsigned* crossing, bool* fits) {
+/* The lens's frustum, its top and bottom moved out by `padding` pixels' worth at each depth: a ribbon is drawn no
+ * narrower than a pixel, so it can reach the first or last row from outside. */
+static void
+curve_frustum(const r3d_lens_t* lens, float padding, planef_t planes[PLANE_FRUSTUM_COUNT]) {
+    r3d_lens_frustum(lens, planes);
+    const planef_t depth = lens_depth_plane(lens);
     for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
-        const float reach = box3f_plane_distance_max(box, planes[p]);
-        if (reach < 0.0F) {
-            if (reach + (padding * box3f_plane_distance_max(box, depth)) < 0.0F) {
-                return false;
-            }
-            *fits = false;
-        } else if (*fits && box3f_plane_distance_min(box, planes[p]) >= 0.0F) {
-            *crossing &= ~(1U << p);
-        }
+        planes[p].normal = vec3f_add(planes[p].normal, vec3f_scale(depth.normal, padding));
+        planes[p].d += padding * depth.d;
     }
-    return true;
 }
 
 void
@@ -285,15 +280,11 @@ r3d_pipeline_mark_curve_runs(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens,
         return;
     }
     planef_t* planes = work->cull.planes;
-    r3d_lens_frustum(lens, planes);
-    const planef_t depth = lens_depth_plane(lens);
+    curve_frustum(lens, row_padding, planes);
     for (int i = 0; i < R3D_CURVE_RUNS(mesh->curve_count); i++) {
         const box3f_t box = box3f_from_box3s(mesh->curve_runs[i], 1.0F);
         unsigned mask = PLANE_FRUSTUM_ALL;
-        bool fits = false;
-        (void)bits32_put(runs, i,
-                         !box3f_outside_planes(box, planes, PLANE_FRUSTUM_TOP, &mask)
-                             && curve_rows_visible(box, planes, depth, row_padding, &mask, &fits));
+        (void)bits32_put(runs, i, !box3f_outside_planes(box, planes, PLANE_FRUSTUM_COUNT, &mask));
     }
 }
 
@@ -304,28 +295,32 @@ r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_
     const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
     const uint32_t* runs = r3d_lod_curve_runs(mesh, curve_state);
     planef_t* planes = work->cull.planes;
-    r3d_lens_frustum(lens, planes);
+    curve_frustum(lens, row_padding, planes);
     const planef_t depth = lens_depth_plane(lens);
     int count = 0;
+    int run = -1;
+    unsigned crossing = PLANE_FRUSTUM_ALL; /* the planes the run's box crosses, all its curves can */
     for (int i = first; i < end; i++) {
         if (!r3d_lod_curve_in_view(runs, &i)) {
             continue;
+        }
+        if (runs != NULL && i / R3D_CURVE_RUN != run) {
+            run = i / R3D_CURVE_RUN;
+            crossing = PLANE_FRUSTUM_ALL;
+            (void)box3f_outside_planes(box3f_from_box3s(mesh->curve_runs[run], 1.0F), planes, PLANE_FRUSTUM_COUNT,
+                                       &crossing);
         }
         if (set.curves[i].count < 2 || (curve_state != NULL && bits32_get(curve_state, i))) {
             continue;
         }
         R3D_PATH_ADD(curve_boxes, 1);
         const box3f_t box = box3f_from_box3s(r3d_curve_box(&set.curves[i]), 1.0F);
-        unsigned mask = PLANE_FRUSTUM_ALL;
-        bool fits = fit != NULL && fit->depth_near > fit->near_z;
-        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_TOP, &mask)
-            && curve_rows_visible(box, planes, depth, row_padding, &mask, &fits)) {
+        unsigned mask = crossing;
+        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_COUNT, &mask)) {
             const uint16_t kept = (uint16_t)(r3d_curve_kept_knots(set, i, curve_state) - 1);
             visible[count++] = (r3d_pipeline_curve_row_t){(uint16_t)i, kept};
             *segments += kept;
-            if (fits) {
-                fit_inside(box, planes, mask, depth, fit);
-            }
+            fit_inside(box, planes, mask, depth, fit);
         }
     }
     return count;
