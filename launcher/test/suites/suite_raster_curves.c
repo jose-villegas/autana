@@ -373,14 +373,11 @@ test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
     r3d_lens_set_depth_near(&lens, raster_depth_near(&s->raster));
     const r3d_curve_set_t set = r3d_lit_mesh_curves(&s->curve[0].quad.mesh);
     r3d_curve_segment_t segments[sizeof(lines) / sizeof(lines[0])];
-    raster_curve_storage_t storage = {0};
-    r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
-    const r3d_curve_prepare_t setup = {.lens = &lens, .radius_scale = r3d_curve_radius_scale(&lens), .clip = &clip};
+    const r3d_curve_prepare_t setup = {.lens = &lens, .radius_scale = r3d_curve_radius_scale(&lens)};
     for (int i = 0; i < set.curve_count; i++) {
         TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare(set, i, &setup, &segments[i], 1));
-        r3d_curve_draw_segment(&segments[i], &target);
+        r3d_curve_draw_segment(&segments[i], (r3d_curve_picture_t){SIZE, SIZE}, &target);
     }
-    raster_curve_storage_free(&storage);
 
     TEST_ASSERT_GREATER_THAN_INT(0, count_of(color, RED));
     TEST_ASSERT_GREATER_THAN_INT(0, count_of(color, rgb565be_mix(CLEAR, CARD, faded_share(s, THIN, EYE_TO(LINE_Z)))));
