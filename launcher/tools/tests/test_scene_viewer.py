@@ -118,12 +118,13 @@ path = { animation = "fly.anim.toml", node = "camera" }
                              "--record", str(record))
         self.assertEqual(run.returncode, 0, run.stderr)
         stream = framerec.parse(record.read_bytes())
-        # One curve bit precedes three knot bits. The chord's middle knot is skipped.
+        # One curve bit precedes three knot bits; the run flags take the second word.
+        # The chord's middle knot is skipped.
         inner_knot = 1 << (1 + 1)
         for frame, expected in zip(stream.frames, [0, inner_knot], strict=True):
             self.assertEqual(frame.instances, 1)
             state = next(body for name, body in frame.records if name == "LODSTATE")
-            self.assertEqual(struct.unpack("<II", state[-8:]), (1, expected))
+            self.assertEqual(struct.unpack("<II", state[-12:-4]), (2, expected))
 
         env = dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets"))
         script = TOOLS / "render/stream_render.sh"

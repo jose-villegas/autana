@@ -619,6 +619,22 @@ r3d_lod_steer_coverage(float tolerance_px, float floor_px, int permille) {
     return risen < (float)INT32_MAX ? (int)risen : INT32_MAX;
 }
 
+/* Picks the inner knots `curve` skips; returns whether any flag changed. */
+static bool
+pick_knots(const r3d_lit_mesh_t* mesh, const r3d_curve_t* curve, const lod_limits_t* limits, float pixels_per_tick,
+           uint32_t* curve_state) {
+    const int end = curve->first + curve->count;
+    bool changed = false;
+    for (int k = curve->first + 1; k < end - 1; k++) {
+        const size_t bit = (size_t)mesh->curve_count + k;
+        const float skip_at = bits32_get(curve_state, bit) ? limits->leave : limits->enter;
+        const uint16_t error = mesh->curve_errors[k];
+        changed |=
+            bits32_put(curve_state, bit, error != R3D_CURVE_ERROR_KEEP && (float)error * pixels_per_tick <= skip_at);
+    }
+    return changed;
+}
+
 bool
 r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
                     uint32_t* curve_state, r3d_lod_histogram_t* histogram) {
@@ -647,14 +663,7 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
         if (dropped) {
             continue;
         }
-        const int end = curve->first + curve->count;
-        for (int k = curve->first + 1; k < end - 1; k++) {
-            const size_t bit = (size_t)mesh->curve_count + k;
-            const float skip_at = bits32_get(curve_state, bit) ? limits.leave : limits.enter;
-            const uint16_t error = mesh->curve_errors[k];
-            changed |= bits32_put(curve_state, bit,
-                                  error != R3D_CURVE_ERROR_KEEP && (float)error * pixels_per_tick <= skip_at);
-        }
+        changed |= pick_knots(mesh, curve, &limits, pixels_per_tick, curve_state);
     }
     return changed;
 }
