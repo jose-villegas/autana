@@ -19,8 +19,6 @@
 #include "ui/ui.h"
 
 #define HEADING_RGB 0xE6EAF2
-#define OK_RGB      0x3DDC97
-#define FAIL_RGB    0xFF5C5C
 #define ABSENT_RGB  0x6E778C
 #define DETAIL_RGB  0x8A93A8
 
@@ -99,13 +97,13 @@ draw_entry(report_pen_t* pen, const post_result_t* r, bool failed) {
     gfx_color_t mark_colour;
     if (r->ok) {
         mark = "[ok]";
-        mark_colour = RGB565BE(OK_RGB);
+        mark_colour = RGB565BE(UI_GOOD_RGB);
     } else if (r->severity == POST_OPTIONAL) {
         mark = "[--]";
         mark_colour = RGB565BE(ABSENT_RGB);
     } else {
         mark = "[!!]";
-        mark_colour = RGB565BE(FAIL_RGB);
+        mark_colour = RGB565BE(UI_BAD_RGB);
     }
 
     recti_t row;
@@ -120,7 +118,7 @@ draw_entry(report_pen_t* pen, const post_result_t* r, bool failed) {
     if (r->detail[0] == '\0') {
         return true;
     }
-    return draw_wrapped(pen, POST_LAYOUT_MARK_CHARS, r->detail, failed ? RGB565BE(FAIL_RGB) : RGB565BE(DETAIL_RGB));
+    return draw_wrapped(pen, POST_LAYOUT_MARK_CHARS, r->detail, failed ? RGB565BE(UI_BAD_RGB) : RGB565BE(DETAIL_RGB));
 }
 
 /* An optional peripheral that is simply absent is not a failure, which is
@@ -204,7 +202,7 @@ post_ui_draw_report(const post_ui_report_t* report) {
     draw_clear(RGB565BE(UI_BACKGROUND));
 
     const int failures = post_failure_count();
-    const gfx_color_t title_colour = failures ? RGB565BE(FAIL_RGB) : RGB565BE(HEADING_RGB);
+    const gfx_color_t title_colour = failures ? RGB565BE(UI_BAD_RGB) : RGB565BE(HEADING_RGB);
     const int title_w = text_width(report->title, POST_LAYOUT_TITLE_SCALE);
     draw_centred(&pen, post_layout_title_text(&pen.layout, title_w), report->title, POST_LAYOUT_TITLE_SCALE,
                  title_colour);
@@ -213,7 +211,7 @@ post_ui_draw_report(const post_ui_report_t* report) {
     (void)snprintf(summary, sizeof(summary), "%d checks, %d failed", post_result_count(), failures);
     const int summary_w = text_width(summary, POST_LAYOUT_REPORT_SCALE);
     draw_centred(&pen, post_layout_summary_text(&pen.layout, summary_w), summary, POST_LAYOUT_REPORT_SCALE,
-                 failures ? RGB565BE(FAIL_RGB) : RGB565BE(OK_RGB));
+                 failures ? RGB565BE(UI_BAD_RGB) : RGB565BE(UI_GOOD_RGB));
 
     draw_results(&pen, report->failures_only);
 

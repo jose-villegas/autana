@@ -9,6 +9,9 @@ from scipy.spatial import cKDTree
 
 # Positions closer than this (model units) are one point.
 WELD_TOLERANCE = 1e-3
+# A box's twelve outward triangles over its corners in x, y, z bit order (corner k is at the bits of k, x highest).
+BOX_FACES = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                      [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
 
 
 def grouped_indices(keys):
@@ -38,11 +41,17 @@ def hit_barycentrics(p, tri_v, hits, locations):
     return np.stack([wa, wb, 1.0 - wa - wb], axis=1)
 
 
-def principal_frame(points):
-    """The centre of `points`, their principal axes as columns by rising extent, and the points in those axes."""
-    centre = points.mean(axis=0)
-    _, axes = np.linalg.eigh((points - centre).T @ (points - centre))
-    local = (points - centre) @ axes
+def principal_frame(points, weights=None):
+    """The optionally weighted centre and principal axes by rising extent, with points in those axes."""
+    if weights is not None:
+        weights = np.asarray(weights)
+        if weights.size and weights[0] != 0 and np.all(weights == weights[0]):
+            weights = None
+    centre = points.mean(axis=0) if weights is None else np.average(points, weights=weights, axis=0)
+    offset = points - centre
+    weighted = offset if weights is None else offset * weights[:, None]
+    _, axes = np.linalg.eigh(offset.T @ weighted)
+    local = offset @ axes
     order = np.argsort(np.ptp(local, axis=0))
     return centre, axes[:, order], local[:, order]
 
@@ -79,8 +88,8 @@ def weld_keeping(p, tris, tolerance=WELD_TOLERANCE):
 
 
 def weld_map(p, tolerance=WELD_TOLERANCE):
-    """(first, inverse): one source vertex per position within `tolerance`, and each vertex's welded index."""
-    key = np.round(p / tolerance).astype(np.int64)
+    """(first, inverse): vertex representatives and welded indices, using exact rows when tolerance is None."""
+    key = p if tolerance is None else np.round(p / tolerance).astype(np.int64)
     _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
     return first, inverse.reshape(-1)
 

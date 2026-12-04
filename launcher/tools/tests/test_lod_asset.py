@@ -77,6 +77,7 @@ class LodAssetTests(unittest.TestCase):
         from r3d.fit import stage
         from r3d.lit_mesh import write_lit_mesh
         from r3d.lod.levels_stage import levels
+        from r3d.objects.budget import bundle_count
         from test_mesh_bundle import bundle_fixture
         from test_r3d_lod_bake import wavy_grid
         with tempfile.TemporaryDirectory() as folder:
@@ -89,7 +90,8 @@ class LodAssetTests(unittest.TestCase):
             start = work / (job.asset_name + ".start" + mesh_bundle.SUFFIX)
             start.write_bytes(mesh_bundle.encode(entries, copies))
             job.settings.lod = True
-            job.renderer.variant = SimpleNamespace(name="fixture", triangles=len(grid.tris), split_reserve=0)
+            copy_triangles = sum(bundle_count(entries, [row["mesh"]]) for row in copies)
+            job.renderer.variant = SimpleNamespace(name="fixture", triangles=len(grid.tris) + copy_triangles)
             job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
                                                surface_weight=0, surface_margin=0, budget=len(grid.tris))
             target = work / (job.asset_name + ".fit" + mesh_bundle.SUFFIX)

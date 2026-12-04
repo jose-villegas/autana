@@ -265,6 +265,22 @@ FILTER_CASES = LIB.parents[1] / 'launcher' / 'test' / 'suites' / 'suite_filter_c
 FILTER_CASE = re.compile(r'^SUITE_FILTER_CASE\("([^"]*)", "([^"]*)", (true|false)\)$', re.M)
 
 
+class SuiteListTests(unittest.TestCase):
+    def test_parses_entries_with_and_without_a_skip_reason_in_name_order(self):
+        replies = ["RUNSUITE_SUITE name=host_runner on_request=1 skip_reason=fixture uses host precision = reference",
+                   "RUNSUITE_SUITE name=device_runner on_request=0", "RUNSUITE_END count=2"]
+        self.assertEqual(capture.parse_suite_list(replies), [
+            {"name": "device_runner", "on_request": False},
+            {"name": "host_runner", "on_request": True, "skip_reason": "fixture uses host precision = reference"}])
+
+    def test_a_missing_or_short_listing_is_refused(self):
+        for replies in ([], ["RUNSUITE_SUITE name=a on_request=0"],
+                        ["RUNSUITE_SUITE name=a on_request=0", "RUNSUITE_END count=2"],
+                        ["RUNSUITE_SUITE name=a on_request=yes", "RUNSUITE_END count=1"]):
+            with self.subTest(replies=replies), self.assertRaises(ValueError):
+                capture.parse_suite_list(replies)
+
+
 class TestMatchTests(unittest.TestCase):
     def test_each_pattern_picks_exactly_the_names_its_case_says(self):
         text = FILTER_CASES.read_text(encoding='utf-8')

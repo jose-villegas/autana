@@ -171,6 +171,7 @@ void r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_ver
 #define R3D_SPAN_COVERAGE_FULL   UINT8_MAX
 #define R3D_SPAN_COVERAGE_OPAQUE (R3D_SPAN_COVERAGE_FULL + 1U)
 #define R3D_SPAN_RIBBON_CORNERS  4
+#define R3D_SPAN_LINE_ENDS       2
 
 typedef struct {
     int16_t x, y;
@@ -180,6 +181,13 @@ typedef struct {
 /* Walks rows of a convex ribbon. False leaves exceptional geometry for the triangle fill. */
 bool r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
                      recti_t box, uint16_t color, unsigned coverage);
+
+/* A line one pixel wide from ends[0] to ends[1] (subpixels, inside the picture), taller than wide: one pixel a row
+ * (Bresenham 1965, here a fixed-point DDA), half a pixel past each end, its depth stepped between the ends' and
+ * tested; `coverage` mixes as r3d_span_triangle_cover() does, R3D_SPAN_COVERAGE_OPAQUE writes. Only the target's
+ * rows are drawn. */
+void r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS],
+                   uint16_t color, unsigned coverage);
 
 /* `color` mixed by `coverage` over what is behind it, where depth tested; the depth stays, but an empty pixel
  * takes the mix over target->clear and the triangle's depth, so it is shown. */

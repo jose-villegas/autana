@@ -231,26 +231,15 @@ def load_variant(value, steps, where):
         for name, home in homes.items():
             if name in value:
                 raise SettingsError(f"{where}.{name} moved to {home}")
-    check_keys(value, ("name",), where, optional=("triangles", "split_reserve", "ceiling", "objects_scale"))
-    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None, split_reserve=0,
-                              ceiling=count(value["ceiling"], f"{where}.ceiling") if "ceiling" in value else None,
-                              objects_scale=number(value.get("objects_scale", 1.0), f"{where}.objects_scale"))
-    if variant.objects_scale <= 0:
-        raise SettingsError(f"{where}.objects_scale must be positive")
+    check_keys(value, ("name",), where, optional=("triangles", "ceiling"))
+    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None,
+                              ceiling=count(value["ceiling"], f"{where}.ceiling") if "ceiling" in value else None)
     if steps.simplify:
         if "triangles" not in value:
             raise SettingsError(f"{where}.triangles is required when geometry.simplify is present")
         variant.triangles = count(value["triangles"], f"{where}.triangles")
-        if variant.ceiling is not None and variant.triangles > variant.ceiling:
-            raise SettingsError(f"{where}.triangles {variant.triangles} exceeds its ceiling {variant.ceiling}")
     elif "triangles" in value:
         raise SettingsError(f"{where}.triangles needs geometry.simplify")
-    if "split_reserve" in value:
-        variant.split_reserve = integer(value["split_reserve"], f"{where}.split_reserve")
-        if variant.split_reserve < 0:
-            raise SettingsError(f"{where}.split_reserve must be nonnegative")
-        if variant.triangles is None or variant.split_reserve >= variant.triangles:
-            raise SettingsError(f"{where}.split_reserve must be smaller than triangles")
     return variant
 
 
@@ -323,8 +312,7 @@ def load_geometry(table, steps):
         steps.thin = load_fields(table["thin"], {"material": text, "keep": number}, "geometry.thin")
     if "simplify" in table:
         steps.simplify = load_fields(table["simplify"], {
-            "dense_edge": number, "props": lambda value, where: set(strings(value, where)),
-            "props_share": number, "seal_seams": boolean, "colour_deviation": number}, "geometry.simplify")
+            "dense_edge": number, "seal_seams": boolean, "colour_deviation": number}, "geometry.simplify")
         if steps.simplify.colour_deviation <= 0:
             raise SettingsError("geometry.simplify.colour_deviation must be above 0")
     steps.fit = SimpleNamespace(probes=load_probes(table["probes"]) if "probes" in table else None)
@@ -350,8 +338,7 @@ SHAPE_MATCHES = ("exact", "surface")
 
 
 def load_object_meshes(table):
-    """Closed mesh selectors and the overrides of their derived detail: `triangles` pins a shape's near level
-    (scaled by each variant's objects_scale), `min_triangles` floors it."""
+    """Closed rules for selecting carved objects and joining their seams and shapes."""
     if "overrides" in table:
         raise SettingsError("[objects] overrides is unsupported; use [[objects.meshes]]")
     check_keys(table, (), "objects", optional=("meshes",))
@@ -360,39 +347,18 @@ def load_object_meshes(table):
         raise SettingsError("objects.meshes must be an array of tables")
     for index, rule in enumerate(rules):
         where = f"objects.meshes[{index}]"
-        check_keys(rule, ("match",), where, optional=("triangles", "seam", "variants", "min_triangles", "shape"))
+        check_keys(rule, ("match",), where, optional=("seam", "shape"))
         match = rule["match"]
         check_keys(match, (), f"{where}.match", optional=("material", "object"))
         if len(match) != 1:
             raise SettingsError(f"{where}.match needs exactly one of material/object")
         for selector, pattern in match.items():
             text(pattern, f"{where}.match.{selector}")
-        if "triangles" in rule:
-            count(rule["triangles"], f"{where}.triangles")
-        if not isinstance(rule.get("variants", {}), dict):
-            raise SettingsError(f"{where}.variants must be a table of variant budgets")
-        for name, triangles in rule.get("variants", {}).items():
-            count(triangles, f"{where}.variants.{name}")
-        if "min_triangles" in rule and count(rule["min_triangles"], f"{where}.min_triangles") > rule.get("triangles", math.inf):
-            raise SettingsError(f"{where}.min_triangles cannot exceed its triangles")
         if "seam" in rule and rule["seam"] not in SEAM_POLICIES:
             raise SettingsError(f"{where}.seam must be one of {', '.join(SEAM_POLICIES)}")
         if "shape" in rule and rule["shape"] not in SHAPE_MATCHES:
             raise SettingsError(f"{where}.shape must be one of {', '.join(SHAPE_MATCHES)}")
     return rules
-
-
-def variant_meshes(rules, variant):
-    """The rules with a pinned `triangles` as `variant` draws each copy: its own override, else
-    round(triangles x objects_scale), never below `min_triangles`. A rule pinning neither keeps none: its
-    shapes' detail is derived (objects/detail.py)."""
-    resolved = []
-    for rule in rules:
-        triangles = rule.get("variants", {}).get(variant.name)
-        if triangles is None and "triangles" in rule:
-            triangles = max(rule.get("min_triangles", 1), round(rule["triangles"] * variant.objects_scale))
-        resolved.append(rule if triangles is None else rule | {"triangles": triangles})
-    return resolved
 
 
 def thinned_triangles(thin, labels, material_names):
@@ -405,7 +371,7 @@ def thinned_triangles(thin, labels, material_names):
 
 
 def match_meshes(tri_o, labels, object_names, material_names, rules):
-    """Resolve mesh rules once per source object; overlapping budgets are ambiguous."""
+    """Resolve mesh rules once per source object; overlapping rules are ambiguous."""
     selected = {}
     for rule in rules:
         hits = []
@@ -421,6 +387,12 @@ def match_meshes(tri_o, labels, object_names, material_names, rules):
         if not hits:
             raise SettingsError(f"mesh rule {rule['match']!r} matches no object or material")
     return selected
+
+
+def active_mesh_rules(src, settings, *, carve):
+    """Resolve the mesh rules a carving import runs; a bare import runs none."""
+    rules = settings.meshes if carve else ()
+    return match_meshes(src.tri_o, src.tri_m, src.object_names, src.names, rules) if rules else {}
 
 
 def load_import_settings(path):
@@ -473,22 +445,21 @@ def load_import_settings(path):
         names = [variant.name for variant in variants]
         if len(set(names)) != len(names):
             raise SettingsError("variants names must be unique")
-        budgets = [variant.triangles for variant in variants]
+        budgets = [(variant.triangles,
+                    variant.ceiling if variant.ceiling is not None and
+                    (variant.triangles is None or variant.ceiling < variant.triangles) else None)
+                   for variant in variants]
         if len(set(budgets)) != len(budgets):
-            raise SettingsError("variants with the same triangle budget would produce the same mesh")
+            raise SettingsError("variants with the same triangle budgets would produce the same mesh")
     else:
         if steps.simplify:
             raise SettingsError("geometry.simplify needs variants, each with its triangles budget")
-        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None, split_reserve=0)]
+        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None)]
     if steps.curves and any(variant.triangles is None for variant in variants):
         raise SettingsError("geometry.curves needs a start triangle budget in every variant")
     meshes = load_object_meshes(values.get("objects", {}))
     if meshes and not steps.simplify:
         raise SettingsError("objects.meshes needs geometry.simplify")
-    for index, rule in enumerate(meshes):
-        for name in rule.get("variants", {}):
-            if name not in names:
-                raise SettingsError(f"objects.meshes[{index}].variants.{name} names no variant")
     return SimpleNamespace(
         path=path, source=source, mesh_dir=path.parent,
         position_scale=count(output["position_scale"], "output.position_scale") if "position_scale" in output else None,

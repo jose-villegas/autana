@@ -110,7 +110,7 @@ class ParseSuiteResultsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, mock.patch("builtins.print") as emit:
             log = Path(directory) / "serial.log"
             log.write_text(capture)
-            self.assertEqual(qemu_run.summarise(log), (False, 1))
+            self.assertEqual(qemu_run.summarise([log]), 1)
         emit.assert_any_call("1 passed, 1 failed, 1 skipped")
 
     def test_ignored_results_are_not_failures(self):

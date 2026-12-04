@@ -57,6 +57,12 @@ void suites_run_all(void);
 /* Every legal test-name segment must be selectable as one pattern. */
 #define SUITE_FILTER_LEN    (SUITE_TEST_NAME_MAX + 1)
 
+/* "<suite> share=K/N" runs every Nth test the suite reaches, from the Kth, so
+ * the N shares run each test once between them, each on its own image. Other
+ * share text, or N past SUITE_SHARE_MAX, is refused. */
+#define SUITE_SHARE_PREFIX  "share="
+#define SUITE_SHARE_MAX     64
+
 typedef struct {
     const char* name; /* the suite asked for, borrowed from the request */
     int name_length;  /* its characters; the request may go on with patterns */
