@@ -49,7 +49,7 @@ name = "hall"
 mesh = "hall.import.toml"
 variant = "hall_fitted_full"     # a variant with `triangles`, the fit's start
 bake = true
-visibility = { source = "camera_region", rounds = 160 }
+visibility = { source = "camera_region", rounds = 640 }
 
 [objects.mesh_renderer.fit]      # fitted to reference renders of the source
 poses = { samples = 4, denoise = true }
