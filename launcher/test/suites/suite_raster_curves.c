@@ -85,9 +85,12 @@ typedef struct {
 } scene_t;
 
 static scene_t* scene;
+static void* test_block; /* one test's own buffers */
 
 static void
 release(void) {
+    free(test_block);
+    test_block = NULL;
     if (scene != NULL) {
         for (int i = 0; i < PARTS; i++) {
             free(scene->curve[i].curves);
@@ -718,6 +721,51 @@ test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
     TEST_ASSERT_EQUAL_UINT(3, r3d_path_hits("curve.segments_setup"));
 }
 
+/* Five rows of curves across and past the picture: a run starts in the view, outside it and across its edge. */
+static void
+test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
+    enum { LINES = (5 * R3D_CURVE_RUN) + 3, STEP = 24, FIRST_X = -600, LINE_TOP = 40 };
+
+    struct {
+        line_t lines[LINES];
+        uint16_t levels[(2 * LINES) + (R3D_CURVE_RUNS(LINES) * (int)(sizeof(box3s_t) / sizeof(uint16_t)))];
+        uint32_t state[R3D_LOD_CURVE_WORDS(LINES, 2 * LINES)];
+        uint16_t picture[PIXELS];
+    }* b = calloc(1, sizeof *b);
+
+    test_block = b;
+    TEST_ASSERT_NOT_NULL(b);
+    scene_t* s = scene_open();
+    for (int i = 0; i < LINES; i++) {
+        const int16_t x = (int16_t)(FIRST_X + (i * STEP));
+        b->lines[i] = (line_t){x, -LINE_TOP, (int16_t)(x + STEP), LINE_TOP, LINE_Z, THICK, RED};
+    }
+    part_lines(&s->curve[0], b->lines, LINES);
+    r3d_lit_mesh_t* mesh = &s->curve[0].quad.mesh;
+    const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
+    TEST_ASSERT_EQUAL_UINT(sizeof b->levels, r3d_lit_mesh_curve_bytes(set));
+    r3d_lit_mesh_attach_curves(mesh, set, b->levels);
+    place(s, 0, &s->curve[0], &s->model[0]);
+    s->instance[0].lod_coarse = b->state;
+    scene_raster(s, 1, false);
+    s->raster.picks_levels = true;
+
+    count_curves(s);
+    const size_t boxes = r3d_path_hits("curve.boxes");
+    const size_t segments = r3d_path_hits("curve.segments_setup");
+    const float depth_near = raster_depth_near(&s->raster);
+    memcpy(b->picture, raster_color(&s->raster), sizeof b->picture);
+    TEST_ASSERT_GREATER_THAN_INT(0, count_of(raster_color(&s->raster), RED));
+
+    mesh->curve_runs = NULL;
+    count_curves(s);
+    TEST_ASSERT_EQUAL_UINT(LINES, r3d_path_hits("curve.boxes"));
+    TEST_ASSERT_LESS_THAN_UINT(LINES, boxes);
+    TEST_ASSERT_EQUAL_UINT(segments, r3d_path_hits("curve.segments_setup"));
+    TEST_ASSERT_EQUAL_FLOAT(depth_near, raster_depth_near(&s->raster));
+    TEST_ASSERT_EQUAL_MEMORY(b->picture, raster_color(&s->raster), sizeof b->picture);
+}
+
 static void
 test_curve_hysteresis_keeps_state_across_culled_frames(void) {
     curve_lod_fixture_t fixture = {0};
@@ -952,6 +1000,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve);
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
     RUN_TEST(test_curve_only_changes_invalidate_rows_on_pick_frames);
+    RUN_TEST(test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested);
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
     RUN_TEST(test_widened_curves_reach_both_edge_rows);
     RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);

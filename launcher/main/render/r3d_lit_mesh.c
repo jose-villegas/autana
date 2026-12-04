@@ -421,6 +421,24 @@ r3d_lit_mesh_open_sibling(const asset_pack_t* pack, const char* id, const char* 
     return status == ASSET_ERR_NOT_FOUND && !required ? ASSET_OK : status;
 }
 
+size_t
+r3d_lit_mesh_curve_bytes(r3d_curve_set_t set) {
+    return (r3d_curve_knot_count(set) * sizeof(uint16_t)) + ((size_t)R3D_CURVE_RUNS(set.curve_count) * sizeof(box3s_t));
+}
+
+void
+r3d_lit_mesh_attach_curves(r3d_lit_mesh_t* mesh, r3d_curve_set_t set, uint16_t* block) {
+    mesh->curves = set.curves;
+    mesh->curve_count = (uint16_t)set.curve_count;
+    if (block != NULL) {
+        box3s_t* runs = (box3s_t*)(void*)(block + r3d_curve_knot_count(set));
+        r3d_curve_knot_errors(set, block);
+        r3d_curve_run_boxes(set, runs);
+        mesh->curve_errors = block;
+        mesh->curve_runs = runs;
+    }
+}
+
 /* Out of line: its name and view stay off the stack the levels' walk adds to. */
 static __attribute__((noinline)) asset_status_t
 open_curves(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh, memory_take_fn take) {
@@ -432,17 +450,14 @@ open_curves(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh, memo
     r3d_curve_set_t set;
     status = r3d_curve_set_from_asset(asset, &set);
     if (status == ASSET_OK) {
-        mesh->curves = set.curves;
-        mesh->curve_count = (uint16_t)set.curve_count;
-        const size_t knots = r3d_curve_knot_count(set);
-        if (take != NULL && knots != 0) {
-            uint16_t* errors = take(knots * sizeof(*errors), _Alignof(uint16_t));
-            if (errors == NULL) {
+        uint16_t* block = NULL;
+        if (take != NULL && set.curve_count != 0) {
+            block = take(r3d_lit_mesh_curve_bytes(set), _Alignof(uint16_t));
+            if (block == NULL) {
                 return ASSET_ERR_MEMORY;
             }
-            r3d_curve_knot_errors(set, errors);
-            mesh->curve_errors = errors;
         }
+        r3d_lit_mesh_attach_curves(mesh, set, block);
     }
     return status;
 }
