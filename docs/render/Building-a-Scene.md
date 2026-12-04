@@ -53,7 +53,7 @@ name = "hall"
 [objects.mesh_renderer]
 mesh = "hall.import.toml"
 bake = true
-visibility = { source = "camera_region", rounds = 640 }
+visibility = { source = "camera_region", rounds = 160 }
 ```
 
 Add more mesh renderers to place more meshes; give one a `position`, a

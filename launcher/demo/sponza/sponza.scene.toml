@@ -74,7 +74,7 @@ name = "atrium_fitted_full"
 mesh = "sponza.import.toml"
 variant = "sponza_fitted_full"
 bake = true
-visibility = { source = "camera_region", rounds = 640 }
+visibility = { source = "camera_region", rounds = 160 }
 
 [objects.mesh_renderer.fit.poses]
 samples = 4         # 4 x 4 rays per pixel (docs/render/scene/Scene-Files.md#fitposes)
