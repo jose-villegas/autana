@@ -334,8 +334,14 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 Each kept piece grows by √(1/`keep`) about its centre, so the kept pieces cover the area all of them did<sup>[[140]](../../Citations.md#cook-2007)</sup>.
 It is for material whose geometry occupies more of the budget than it shows; `process.seed` makes the share repeatable.
 
-With `simplify` on, thin also runs without a rule on foliage: any object holding at least
-`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its share is the budget over the triangles seen.
+With `simplify` on, automatic thinning considers objects with at least
+`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its keep ratio is
+the triangle budget divided by the number of triangles seen.
+
+A piece's reach is its farthest corner from its area centre, scaled by the
+growth factor. The expected survivors within reach are the count of piece
+centres, including its own, times the keep ratio. The median must be at least one.
+
 Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
 of the mesh pays the budget. Thin applies to the parts of its material that remain geometry after card selection.
 Carved meshes keep their own per-shape thinning.
@@ -504,8 +510,10 @@ and crops where pixels differ.
 A piece's outline limit is the coarsest error whose collapse still matches its
 shape: the coarsest matching grid error, refined by three geometric halvings
 toward the next grid error. Its count there is the outline floor: no piece goes
-below it. The check renders orthographic depth views along the three axes at 64
-pixels, or up to 256 for a piece too thin to judge at 64, such as a long arcade.
+below it.
+
+The checks use 64-pixel orthographic depth views along the three axes.
+Outline spill uses up to 256 pixels for a piece too thin to judge at 64.
 
 | Check, per view | Passes when |
 |---|---|

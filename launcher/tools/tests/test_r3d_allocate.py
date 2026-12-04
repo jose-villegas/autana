@@ -261,6 +261,8 @@ class SharedErrorTests(unittest.TestCase):
                     np.concatenate([faces + k * len(points) for k in range(arches)]))
 
         piece = owner.Piece("arcade", *arcade(64), 1)
+        self.assertGreater(piece._outline_side, owner.OUTLINE_SIDE)
+        self.assertEqual(piece._source_depth[0].shape, (owner.OUTLINE_SIDE,) * 2)
         self.assertTrue(piece.matches_shape(*arcade(16)))
         self.assertFalse(piece.matches_shape(*arcade(2)))  # pointed, as a triangle stands for each arch
 

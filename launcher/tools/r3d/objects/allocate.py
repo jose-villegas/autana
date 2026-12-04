@@ -115,14 +115,28 @@ class Piece:
 
     @cached_property
     def _source_outlines(self):
-        """Per view: each pixel's distance to the source mask, and how far a collapse may spill past it."""
-        masks = (np.isfinite(view) for view in self._source_depth[::2])
-        return tuple((distance_transform_edt(~mask), max(OUTLINE_SPILL * outline_thickness(mask), OUTLINE_SPILL_PIXELS))
-                     for mask in masks)
+        """Spill resolution and per-view distances to the source mask and allowed spill."""
+        side = OUTLINE_SIDE
+        views = self._source_depth
+        while True:
+            masks = tuple(np.isfinite(view) for view in views[::2])
+            thickness = tuple(map(outline_thickness, masks))
+            if side >= OUTLINE_SIDE_MAX or max(thickness) >= OUTLINE_THICKNESS:
+                break
+            side *= 2
+            views = tuple(self._depth_views(self.positions, self.triangles, side))
+        return side, tuple((distance_transform_edt(~mask), max(OUTLINE_SPILL * width, OUTLINE_SPILL_PIXELS))
+                           for mask, width in zip(masks, thickness, strict=True))
 
-    def _outlines_stay(self, views):
+    @property
+    def _outline_side(self):
+        return self._source_outlines[0]
+
+    def _outlines_stay(self, positions, triangles, views):
+        if self._outline_side != OUTLINE_SIDE:
+            views = tuple(self._depth_views(positions, triangles, self._outline_side))
         return all(outline_spill(away, np.isfinite(drawn)) <= limit
-                   for (away, limit), drawn in zip(self._source_outlines, views[::2], strict=True))
+                   for (away, limit), drawn in zip(self._source_outlines[1], views[::2], strict=True))
 
     def _outline_iou(self, views):
         return tuple(mask_iou(np.isfinite(source), np.isfinite(drawn))
@@ -131,24 +145,13 @@ class Piece:
     def outline_iou(self, positions, triangles):
         return self._outline_iou(tuple(self._depth_views(positions, triangles)))
 
-    def _depth_views(self, positions, triangles, side=None):
-        side = side or self._outline_side
+    def _depth_views(self, positions, triangles, side=OUTLINE_SIDE):
         corners = self._view_triangles(positions, triangles)
         depth_scale = self._outline_frame[1] / self.diagonal
         for axis, plane in enumerate(OUTLINE_VIEWS):
             pixels = corners[:, :, plane] * (side - 1)
             depths = corners[:, :, axis] * depth_scale
             yield from polygon_depth(pixels, depths, side, conservative=True)
-
-    @cached_property
-    def _outline_side(self):
-        side = OUTLINE_SIDE
-        while side < OUTLINE_SIDE_MAX:
-            views = tuple(self._depth_views(self.positions, self.triangles, side))[::2]
-            if max(outline_thickness(np.isfinite(view)) for view in views) >= OUTLINE_THICKNESS:
-                break
-            side *= 2
-        return side
 
     def _pixel_depth(self, side):
         """One pixel of a `side` view in the depth views' units."""
@@ -174,7 +177,7 @@ class Piece:
 
     def _view_normals(self, views):
         """Each pixel's surface normal from its depth slope, NaN where a neighbour is uncovered."""
-        spacing = self._pixel_depth(self._outline_side)
+        spacing = self._pixel_depth(OUTLINE_SIDE)
         for depth in views:
             rows, columns = np.gradient(np.where(np.isfinite(depth), depth, np.nan), spacing)
             normal = np.stack((-columns, -rows, np.ones_like(rows)), axis=-1)
@@ -203,9 +206,10 @@ class Piece:
 
     def matches_shape(self, positions, triangles):
         views = tuple(self._depth_views(positions, triangles))
-        return (all(score >= OUTLINE_IOU for score in self._outline_iou(views)) and self._outlines_stay(views)
+        return (all(score >= OUTLINE_IOU for score in self._outline_iou(views))
                 and self._inside_matches(positions, triangles, views=views)
-                and (self.copies == 1 or self._shading_matches(views)))
+                and (self.copies == 1 or self._shading_matches(views))
+                and self._outlines_stay(positions, triangles, views))
 
     @cached_property
     def _outline_floor(self):

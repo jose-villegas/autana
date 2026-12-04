@@ -258,7 +258,8 @@ def thin_choice(src, tri_v, tri_m, settings, floor, seen, selected):
     if np.any(candidates):
         piece[candidates] = pieces(src.p, tri_v[candidates], tri_m[candidates])
     ratio = floor / max(seen, 1) if settings.simplify else 1
-    return thin_keep(tri_m, src.tri_o, piece, settings.thin, cut, ratio, src.names, skip=selected), piece
+    return thin_keep(tri_m, src.tri_o, piece, settings.thin, cut, ratio, src.names,
+                     positions=src.p, triangles=tri_v, skip=selected), piece
 
 
 def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bounce):
