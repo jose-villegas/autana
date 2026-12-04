@@ -162,12 +162,14 @@ struct curve_job {
     const raster_t* raster;
     const render_view_t* view;
     r3d_curve_segment_t* segments;
+    raster_curve_storage_t* storage;
     float depth_near;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     bool tint;
 #endif
     curve_cursor_t cursor[2];
     int start[2], end[2], count[2];
+    size_t dropped[2];
     picture_lens_t picture[2];
     r3d_lens_t lens[2];
     curve_work_t work[2];
@@ -548,7 +550,7 @@ curve_slice(const slice_t* s) {
     target->writer_count = 0;
     target->clear = s->raster->clear;
     FRAME_LAP(R3D_CURVE_FILL_LAP);
-    r3d_curve_draw_list(list, (r3d_curve_picture_t){s->raster->width, s->raster->height}, target);
+    r3d_curve_draw_list(list, target);
     R3D_PATH_CURVES(false);
     FRAME_LAP_END();
 }
@@ -1040,7 +1042,8 @@ curve_setup_slice(void* ctx) {
     picture_lens_init(picture, raster, job->view, true);
     r3d_lens_t* lens = &job->lens[half];
     int installed = -1;
-    r3d_curve_prepare_t setup = {.lens = lens};
+    r3d_curve_clip_t clip = {.next = &job->storage->clipped[half]};
+    r3d_curve_prepare_t setup = {.lens = lens, .dropped = &job->dropped[half], .clip = &clip};
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     setup.tint = job->tint;
 #endif
@@ -1072,6 +1075,14 @@ curve_setup_slice(void* ctx) {
 void
 raster_curve_storage_free(raster_curve_storage_t* storage) {
     memory_free(storage->segments);
+    for (size_t half = 0; half < sizeof(storage->clipped) / sizeof(storage->clipped[0]); half++) {
+        r3d_curve_clip_page_t* page = storage->clipped[half];
+        while (page != NULL) {
+            r3d_curve_clip_page_t* next = page->next;
+            memory_free(page);
+            page = next;
+        }
+    }
     *storage = (raster_curve_storage_t){0};
 }
 
@@ -1135,6 +1146,7 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     job->raster = raster;
     job->view = view;
     job->segments = segments;
+    job->storage = storage;
     job->depth_near = *work->buffers.depth_near;
     job->cursor[0] = first;
     job->cursor[1] = other;
@@ -1143,6 +1155,7 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     job->end[0] = split;
     job->end[1] = kept;
     job->count[0] = job->count[1] = 0;
+    job->dropped[0] = job->dropped[1] = 0;
     job->work[0] = (curve_work_t){job, 0};
     job->work[1] = (curve_work_t){job, 1};
     if (split > 0 && split < kept) {
@@ -1151,6 +1164,7 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
         curve_setup_slice(&job->work[split == 0]);
     }
     r3d_curve_order(&work->curves, job->start, job->count);
+    stats->segments_dropped += job->dropped[0] + job->dropped[1];
     R3D_PATH_ADD(curve_segments_dropped, stats->segments_dropped);
 }
 

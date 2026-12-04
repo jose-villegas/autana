@@ -34,8 +34,6 @@
 #define VIEW_DISTANCE       400
 #define ABOVE_AXIS          60
 
-static const r3d_curve_picture_t PICTURE = {SIZE, SIZE};
-
 static gfx_color_t* color;
 static uint16_t* depth;
 
@@ -80,7 +78,9 @@ draw_set(r3d_curve_set_t set, const r3d_lens_t* camera, const r3d_span_target_t*
     const size_t capacity = r3d_curve_knot_count(set) - (size_t)set.curve_count;
     r3d_curve_segment_t* segments = malloc(capacity * (sizeof(*segments) + sizeof(uint16_t)));
     TEST_ASSERT_NOT_NULL(segments);
-    const r3d_curve_prepare_t setup = {.lens = camera, .radius_scale = r3d_curve_radius_scale(camera)};
+    raster_curve_storage_t storage = {0};
+    r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
+    const r3d_curve_prepare_t setup = {.lens = camera, .radius_scale = r3d_curve_radius_scale(camera), .clip = &clip};
     int count = 0;
     for (int i = 0; i < set.curve_count; i++) {
         count += r3d_curve_prepare(set, i, &setup, segments + count, set.curves[i].count - 1);
@@ -88,7 +88,8 @@ draw_set(r3d_curve_set_t set, const r3d_lens_t* camera, const r3d_span_target_t*
     uint16_t* order = (uint16_t*)(segments + capacity);
     r3d_curve_draw_list_t list = {segments, order, 0};
     r3d_curve_order(&list, (const int[]){0, count}, (const int[]){count, 0});
-    r3d_curve_draw_list(&list, PICTURE, target);
+    r3d_curve_draw_list(&list, target);
+    raster_curve_storage_free(&storage);
     free(segments);
 }
 
@@ -236,14 +237,14 @@ picture_free(picture_t picture) {
     free(picture.depth);
 }
 
-/* Draws `ribbon` into the fixture as two bands of rows, each its own target. */
+/* Draws `segment` into the fixture as two bands of rows, each its own target. */
 static __attribute__((noinline)) void
-draw_ribbon_halves(const r3d_curve_ribbon_t* ribbon) {
+draw_segment_halves(const r3d_curve_segment_t* segment) {
     for (int first = 0; first < SIZE; first += MID) {
         r3d_span_target_t target =
             r3d_span_target(color + first * SIZE, depth + first * SIZE, SIZE, first, first + MID);
         target.clear = BACKGROUND;
-        r3d_curve_draw_ribbon(ribbon, &target);
+        r3d_curve_draw_segment(segment, &target);
     }
 }
 
@@ -305,17 +306,28 @@ test_a_line_draws_one_pixel_per_row(void) {
     }
 }
 
+static r3d_curve_segment_t
+line_segment_of(const int example[4]) {
+    r3d_curve_segment_t line = {.right = SIZE,
+                                .end_row = SIZE,
+                                .count = R3D_SPAN_LINE_ENDS,
+                                .color = RED,
+                                .coverage = FADE_SHARE,
+                                .depth = UINT16_MAX / 2};
+    line_ends(example, line.corners);
+    return line;
+}
+
 static void
 test_a_line_drawn_in_two_bands_equals_the_whole_line(void) {
     const picture_t whole = picture_new();
     for (int i = 0; i < LINE_CASES; i++) {
-        r3d_curve_ribbon_t line = {.count = R3D_SPAN_LINE_ENDS, .color = RED, .coverage = FADE_SHARE};
-        line_ends(line_cases[i], line.corners);
+        const r3d_curve_segment_t line = line_segment_of(line_cases[i]);
         const r3d_span_target_t target = fixture();
         r3d_span_line(&target, line.corners, RED, FADE_SHARE);
         picture_keep(&whole);
         (void)fixture();
-        draw_ribbon_halves(&line);
+        draw_segment_halves(&line);
         picture_expect(&whole);
     }
     picture_free(whole);
@@ -339,15 +351,8 @@ test_a_line_behind_nearer_depth_leaves_those_pixels(void) {
 #if R3D_PATHS
 static void
 test_a_segment_behind_everything_in_its_box_is_skipped(void) {
-    const float half = R3D_CURVE_MIN_WIDTH_PX / 2;
-    const r3d_curve_segment_t line = {.left = MID - 1,
-                                      .right = MID + 1,
-                                      .end_row = SIZE,
-                                      .color = RED,
-                                      .depth = UINT16_MAX / 2,
-                                      .line = true,
-                                      .ends = {{MID + half, half, half, half}, {MID + half, SIZE - half, half, half}}};
-    const int on_line = (MID * SIZE) + MID;
+    const r3d_curve_segment_t line = line_segment_of(line_cases[1]);
+    const int on_line = (line_cases[1][1] * SIZE) + line_cases[1][0];
     for (int open = 0; open < 2; open++) {
         const r3d_span_target_t target = fixture();
         for (int i = 0; i < PIXELS; i++) {
@@ -357,7 +362,7 @@ test_a_segment_behind_everything_in_its_box_is_skipped(void) {
             depth[on_line] = R3D_DEPTH_EMPTY;
         }
         const uint64_t before = r3d_path_hits("curve.segments_hidden");
-        r3d_curve_draw_segment(&line, PICTURE, &target);
+        r3d_curve_draw_segment(&line, &target);
         TEST_ASSERT_EQUAL_INT(open, changed());
         TEST_ASSERT_EQUAL_UINT(1 - open, r3d_path_hits("curve.segments_hidden") - before);
     }
@@ -406,18 +411,18 @@ expect_ribbon_quad(const ribbon_case_t* example) {
     camera.project.near_z = NEAR;
     const r3d_curve_t row = {
         .count = 2, .lo = {INT16_MIN, INT16_MIN, INT16_MIN}, .hi = {INT16_MAX, INT16_MAX, INT16_MAX}};
-    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera)};
+    raster_curve_storage_t storage = {0};
+    r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
+    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera), .clip = &clip};
     r3d_curve_segment_t segment;
     TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&row, example->knots, 1}, 0, &setup, &segment, 1));
-    r3d_curve_ribbon_t ribbon;
-    TEST_ASSERT_TRUE(r3d_curve_ribbon(&segment, PICTURE, &ribbon));
     r3d_span_vertex_t corners[RIBBON_CORNERS];
     for (int j = 0; j < RIBBON_CORNERS; j++) {
         corners[j] = (r3d_span_vertex_t){.x = (int32_t)lroundf(example->x[j] * R3D_SUBPIXEL),
                                          .y = (int32_t)lroundf(example->y[j] * R3D_SUBPIXEL),
-                                         .z = ribbon.corners[j].z};
+                                         .z = segment.corners[j].z};
     }
-    const unsigned share = ribbon.coverage > R3D_SPAN_COVERAGE_FULL ? R3D_SPAN_COVERAGE_FULL : example->share;
+    const unsigned share = segment.coverage > R3D_SPAN_COVERAGE_FULL ? R3D_SPAN_COVERAGE_FULL : example->share;
     for (int j = 2; j < RIBBON_CORNERS; j++) {
         r3d_span_triangle_cover(&target, &corners[0], &corners[j - 1], &corners[j], RED, share);
     }
@@ -427,7 +432,7 @@ expect_ribbon_quad(const ribbon_case_t* example) {
     (void)fixture();
     const uint64_t rows_before = r3d_path_hits("curve.rows");
     R3D_PATH_CURVES(true);
-    r3d_curve_draw_ribbon(&ribbon, &target);
+    r3d_curve_draw_segment(&segment, &target);
     R3D_PATH_CURVES(false);
     const bool matches_fan = memcmp(expected, depth, PIXELS * sizeof(*expected)) == 0;
     const int changed_pixels = changed();
@@ -441,16 +446,17 @@ expect_ribbon_quad(const ribbon_case_t* example) {
     (void)fixture();
     const uint64_t slice_rows_before = r3d_path_hits("curve.rows");
     R3D_PATH_CURVES(true);
-    draw_ribbon_halves(&ribbon);
+    draw_segment_halves(&segment);
     R3D_PATH_CURVES(false);
     const bool matches_slices = memcmp(expected, depth, PIXELS * sizeof(*expected)) == 0;
+    raster_curve_storage_free(&storage);
     free(expected);
     TEST_ASSERT_GREATER_THAN_INT(0, changed_pixels);
     TEST_ASSERT_TRUE_MESSAGE(matches_fan, "ribbon depth differs from its fan");
     TEST_ASSERT_TRUE_MESSAGE(matches_color, "ribbon colour differs from its fan");
     TEST_ASSERT_TRUE(matches_slices);
-    TEST_ASSERT_EQUAL_UINT(ribbon.box.h, slice_rows_before - rows_before);
-    TEST_ASSERT_EQUAL_UINT(ribbon.box.h, r3d_path_hits("curve.rows") - slice_rows_before);
+    TEST_ASSERT_EQUAL_UINT(segment.end_row - segment.first_row, slice_rows_before - rows_before);
+    TEST_ASSERT_EQUAL_UINT(segment.end_row - segment.first_row, r3d_path_hits("curve.rows") - slice_rows_before);
 }
 
 static void
@@ -529,8 +535,11 @@ test_shared_knot_projects_once(void) {
     const r3d_lens_t camera = lens();
     r3d_path_forget();
     r3d_curve_segment_t segments[sizeof(knots) / sizeof(knots[0]) - 1];
-    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera)};
+    raster_curve_storage_t storage = {0};
+    r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
+    const r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera), .clip = &clip};
     const int prepared = r3d_curve_prepare((r3d_curve_set_t){&curve, knots, 1}, 0, &setup, segments, knot_count - 1);
+    raster_curve_storage_free(&storage);
     TEST_ASSERT_EQUAL_INT(knot_count - 1, prepared);
     TEST_ASSERT_EQUAL_UINT(knot_count, r3d_path_hits("curve.projection_divisions"));
 }
@@ -685,9 +694,16 @@ test_ribbon_rejections_and_collinear_corners_match_the_fan(void) {
         const int last = i == 0 ? FAR : TALL;
         const int right = i == 2 ? NEAR + SUB : last;
         const recti_t bounds = r3d_span_centres(NEAR, NEAR, right, last);
-        r3d_curve_ribbon_t ribbon = {.box = bounds, .color = RED, .coverage = share, .count = R3D_SPAN_RIBBON_CORNERS};
-        memcpy(ribbon.corners, cases[i], sizeof(cases[i]));
-        r3d_curve_draw_ribbon(&ribbon, &target);
+        r3d_curve_segment_t segment = {.left = bounds.x,
+                                       .right = recti_right(bounds),
+                                       .first_row = bounds.y,
+                                       .end_row = recti_bottom(bounds),
+                                       .color = RED,
+                                       .coverage = share,
+                                       .count = R3D_SPAN_RIBBON_CORNERS,
+                                       .depth = UINT16_MAX};
+        memcpy(segment.corners, cases[i], sizeof(segment.corners));
+        r3d_curve_draw_segment(&segment, &target);
         uint16_t* expected = malloc(2 * PIXELS * sizeof(*expected));
         TEST_ASSERT_NOT_NULL(expected);
         memcpy(expected, color, PIXELS * sizeof(*color));
@@ -696,8 +712,8 @@ test_ribbon_rejections_and_collinear_corners_match_the_fan(void) {
         const bool accepted = r3d_span_ribbon(&target, cases[i], bounds, RED, share);
         const bool drew_early = changed() != 0;
         (void)fixture();
-        ribbon.quad = true;
-        r3d_curve_draw_ribbon(&ribbon, &target);
+        segment.quad = true;
+        r3d_curve_draw_segment(&segment, &target);
         const bool matches_color = memcmp(expected, color, PIXELS * sizeof(*color)) == 0;
         const bool matches_depth = memcmp(expected + PIXELS, depth, PIXELS * sizeof(*depth)) == 0;
         free(expected);

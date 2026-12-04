@@ -34,6 +34,7 @@ typedef struct raster_post {
 typedef struct {
     void* segments;
     int capacity;
+    struct r3d_curve_clip_page* clipped[2];
 } raster_curve_storage_t;
 
 /* Releases the reusable storage first allocated when visible curves draw. */
