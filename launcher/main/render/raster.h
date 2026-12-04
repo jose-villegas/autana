@@ -110,7 +110,7 @@ raster_viewport(const raster_t* raster, int quarter) {
 }
 
 typedef struct {
-    int clusters, triangles; /* what culling kept, after the level cut: lod.triangle_budget counts these */
+    int clusters, triangles; /* kept by the cull and level cut; lod.triangle_budget adds curve segments */
     size_t segments_dropped; /* visible source segments beyond available draw storage */
 } raster_stats_t;
 
