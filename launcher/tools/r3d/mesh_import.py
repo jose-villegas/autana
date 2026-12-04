@@ -249,7 +249,7 @@ def thin_meshes(src, selected, thin, seed):
 
 def thin_choice(src, tri_v, tri_m, settings, floor, seen, selected):
     """(per triangle, the share thinning keeps; its piece): the thin rule's material, and with
-    simplify on, every aggregate of a cut-out material at the simplify ratio (the budget over the triangles seen).
+    simplify on, every dense aggregate of a cut-out material at the simplify ratio (the budget over the triangles seen).
     Carved objects are left to their own thinning."""
     names = {settings.thin.material} if settings.thin else set()
     cut = alpha_tested(src.textures) if settings.simplify else np.zeros(len(src.names), dtype=bool)

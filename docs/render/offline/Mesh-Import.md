@@ -334,16 +334,19 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 Each kept piece grows by √(1/`keep`) about its centre, so the kept pieces cover the area all of them did<sup>[[140]](../../Citations.md#cook-2007)</sup>.
 It is for material whose geometry occupies more of the budget than it shows; `process.seed` makes the share repeatable.
 
-With `simplify` on, automatic thinning considers objects with at least
-`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its keep ratio is
-the triangle budget divided by the number of triangles seen.
+With `simplify` on, automatic thinning targets foliage with at least
+`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material per object.
 
-A piece's reach is its farthest corner from its area centre, scaled by the
-growth factor. The expected survivors within reach are the count of piece
-centres, including its own, times the keep ratio. The median must be at least one.
+The keep ratio is the triangle budget divided by the number of triangles seen.
+A piece's reach is the distance from its area centre to its farthest corner, scaled by the growth factor.
 
-Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
-of the mesh pays the budget. Thin applies to the parts of its material that remain geometry after card selection.
+Multiply the count of piece centres within reach, including its own, by the keep ratio to estimate survivors.
+The median must be at least one so sparse pieces, like window curtains, are not dropped.
+
+Simplify leaves thinned pieces whole to keep the collapse from removing them first.
+The rest of the mesh pays the budget.
+
+Thinning applies to the material's geometry left after card selection.
 Carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
@@ -520,7 +523,7 @@ Outline spill uses up to 256 pixels for a piece too thin to judge at 64.
 | Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
 | Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
 | Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
-| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels within one 64-view pixel of depth, so its relief survives. |
+| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels to agree in depth within one pixel of the 64-pixel view, so its relief survives. |
 | Shading, repeated piece | At least `REPEAT_SHADING_AGREEMENT`, 50%, of the source's pixels keep the normal of their depth slope within `REPEAT_SHADING_ANGLE`, 20 degrees. This keeps features that turn the surface but barely move it. |
 
 Views rasterise conservatively: every pixel an edge crosses counts, so an
