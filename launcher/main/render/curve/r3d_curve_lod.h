@@ -7,8 +7,14 @@
 #define R3D_CURVE_ERROR_KEEP        UINT16_MAX
 /* A ribbon segment's share of lod.triangle_budget: the two triangles of its quad. */
 #define R3D_CURVE_SEGMENT_TRIANGLES 2
+/* Curves share a box in runs of this many rows, so a frame steps over a run outside its view. */
+#define R3D_CURVE_RUN               8
+#define R3D_CURVE_RUNS(curves)      (((curves) + R3D_CURVE_RUN - 1) / R3D_CURVE_RUN)
+
+_Static_assert((R3D_CURVE_RUN & (R3D_CURVE_RUN - 1)) == 0, "a run's last curve is its first with the low bits set");
 
 void r3d_curve_knot_errors(r3d_curve_set_t set, uint16_t* errors);
+void r3d_curve_run_boxes(r3d_curve_set_t set, box3s_t* boxes);
 
 /* Valid curve sets have contiguous knot ranges in row order. */
 static inline size_t

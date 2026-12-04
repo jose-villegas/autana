@@ -39,8 +39,8 @@ typedef struct r3d_lens r3d_lens_t; /* r3d_pipeline.h */
 #define R3D_LOD_STATE_SETS                 3
 #define R3D_LOD_STATE_WORDS(groups)        (R3D_LOD_STATE_SETS * BITS32_WORDS(groups))
 
-/* Curve drop and knot skip flags, packed after the group words. */
-#define R3D_LOD_CURVE_WORDS(curves, knots) BITS32_WORDS((curves) + (knots))
+/* Curve drop and knot skip flags, packed after the group words, then the flags of the runs in view. */
+#define R3D_LOD_CURVE_WORDS(curves, knots) (BITS32_WORDS((curves) + (knots)) + BITS32_WORDS(R3D_CURVE_RUNS(curves)))
 
 static inline size_t
 r3d_lod_instance_words(const r3d_lit_mesh_t* mesh) {
@@ -48,11 +48,31 @@ r3d_lod_instance_words(const r3d_lit_mesh_t* mesh) {
     return R3D_LOD_STATE_WORDS(mesh->lod_group_count) + R3D_LOD_CURVE_WORDS(set.curve_count, r3d_curve_knot_count(set));
 }
 
+/* The flags of `mesh`'s curve runs in view, in its `curve_state`; NULL when it has no runs or no state. */
+static inline uint32_t*
+r3d_lod_curve_runs(const r3d_lit_mesh_t* mesh, uint32_t* curve_state) {
+    const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
+    return curve_state != NULL && mesh->curve_runs != NULL
+               ? curve_state + BITS32_WORDS((size_t)set.curve_count + r3d_curve_knot_count(set))
+               : NULL;
+}
+
+/* Whether curve `*i` is in a run in view; steps `*i` to its run's last curve when not. */
+static inline bool
+r3d_lod_curve_in_view(const uint32_t* runs, int* i) {
+    if (runs == NULL || bits32_get(runs, (size_t)*i / R3D_CURVE_RUN)) {
+        return true;
+    }
+    *i |= R3D_CURVE_RUN - 1;
+    return false;
+}
+
 typedef struct r3d_lod_histogram r3d_lod_histogram_t;
 
 /* Projects a curve's bounds and knot errors at the same distance; returns whether any bit changed. A
  * `histogram` takes each segment as R3D_CURVE_SEGMENT_TRIANGLES: all finest, each saved at the least tolerance
- * that skips its knot or drops its curve. */
+ * that skips its knot or drops its curve. With none, runs out of view keep their flags until the
+ * first pick that sees them. */
 bool r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
                          uint32_t* curve_state, r3d_lod_histogram_t* histogram);
 

@@ -91,6 +91,15 @@ r3d_curve_knot_errors(r3d_curve_set_t set, uint16_t* errors) {
     }
 }
 
+void
+r3d_curve_run_boxes(r3d_curve_set_t set, box3s_t* boxes) {
+    for (int i = 0; i < set.curve_count; i++) {
+        const box3s_t box = r3d_curve_box(&set.curves[i]);
+        box3s_t* run = &boxes[i / R3D_CURVE_RUN];
+        *run = i % R3D_CURVE_RUN == 0 ? box : box3s_union(*run, box);
+    }
+}
+
 int
 r3d_curve_kept_knots(r3d_curve_set_t set, int index, const uint32_t* state) {
     const r3d_curve_t* curve = &set.curves[index];
