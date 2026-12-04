@@ -1,57 +1,48 @@
 """Find the fitted rest triangles visible from probes in the camera region."""
 
-import pathlib
-import tempfile
-
 import numpy as np
 
-from r3d.appearance_simplify import start_mesh, start_parts
-from r3d.fit.copies import joined, placed_copies
-from r3d.geometry import face_normals
+from r3d.geometry import face_normals, weld_map
 from r3d.poses import camera_rays
 from r3d.ray_query import LAUNCH, RayQuery, chunks
+from r3d.simplify import object_groups
 from r3d.views import probes
 
-# Six sets leave holes in Sponza's fitted scene, ten none.
+# Fewer jittered probe sets can miss visible triangles.
 PROBE_SETS = 10
 FACE_PIXELS = 160
 PIXEL_SAMPLES = 1
 
 
-def seen_triangles(data, camera, *, start=None):
-    """Mask in finest_triangles row order. When given, start supplies the copies and curves."""
-    with tempfile.TemporaryDirectory() as work:
-        bundle = pathlib.Path(work) / "rest.bundle"
-        bundle.write_bytes(data)
-        rest = start_mesh(bundle)
-        if start is not None:
-            bundle.write_bytes(start)
-        drawn = joined(rest, placed_copies(bundle, rest.flat))
-
-    seen = np.zeros(len(rest.tris), dtype=bool)
+def seen_triangles(positions, tris, double, camera):
+    """Mask in triangle row order, using only the fitted rest to occlude rays."""
+    seen = np.zeros(len(tris), dtype=bool)
     if not len(seen):
         return seen
-    positions, tris = drawn.points, drawn.vertex_point[drawn.tris]
     normals, areas = face_normals(positions, tris)
     region, near = camera
     lo, hi = region if region is not None else (positions.min(axis=0), positions.max(axis=0))
     spacing = probes.spacing_for(lo, hi, None, near)
     query = RayQuery(positions, tris)
-    double = drawn.double.astype(bool)
-    batches = [np.arange(first, first + count) for first, count in chunks(FACE_PIXELS ** 2, LAUNCH)]
+    double = np.asarray(double, dtype=bool)
+    rays_per_face = (FACE_PIXELS * PIXEL_SAMPLES) ** 2
+    face_rays = np.array([camera_rays(FACE_PIXELS, FACE_PIXELS, probes.FACE_LENS, (0, 0, 0), face,
+                                      PIXEL_SAMPLES)[1] for face in probes.FACES])
+    poses = []
     for seed in range(PROBE_SETS):
-        poses, _ = probes.region_poses(query, normals, lo, hi, spacing, near, seed)
-        for pose in poses:
-            for pixels in batches:
-                origins, directions = camera_rays(FACE_PIXELS, FACE_PIXELS, probes.FACE_LENS, pose[:3], pose[3:],
-                                                  PIXEL_SAMPLES, pixels=pixels)
-                active = np.ones(len(pixels), dtype=bool)
-                for hit, rays, _ in query.hit_rounds(origins, directions, active):
-                    front = double[hit] | (np.einsum("ij,ij->i", normals[hit], directions[rays]) < 0)
-                    active[rays[front]] = False
-                    seen[hit[front & (hit < len(seen))]] = True
+        faces, _ = probes.region_poses(query, normals, lo, hi, spacing, near, seed)
+        poses.extend(faces)
+    for first, count in chunks(len(poses), LAUNCH // rays_per_face):
+        origins = np.repeat(np.asarray(poses[first:first + count])[:, :3], rays_per_face, axis=0)
+        directions = face_rays[np.arange(first, first + count) % len(face_rays)].reshape(-1, 3)
+        active = np.ones(len(origins), dtype=bool)
+        for hit, rays, _ in query.hit_rounds(origins, directions, active):
+            front = double[hit] | (np.einsum("ij,ij->i", normals[hit], directions[rays]) < 0)
+            active[rays[front]] = False
+            seen[hit[front]] = True
 
-    parts = start_parts(rest)[tris[:len(seen), 0]]
+    _, welded = weld_map(positions, tolerance=None)
+    parts = object_groups(positions, tris, np.arange(len(tris)), welded=welded)
     hidden = np.flatnonzero(~np.isin(parts, parts[seen]))
     largest_first = hidden[np.argsort(-areas[hidden], kind="stable")]
     _, biggest = np.unique(parts[largest_first], return_index=True)

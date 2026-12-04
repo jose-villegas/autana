@@ -551,9 +551,6 @@ def package_name(text):
 @functools.cache
 def requirement_pins(stage):
     """(file, line) of every requirement a stage's key counts (see pinned_requirements)."""
-    if stage == "levels":
-        # Shared fit geometry uses the mesh packages; the rasterizer imports its GPU packages only when fitting.
-        return requirement_pins("mesh")
     return pinned_requirements(stage_files(stage))
 
 
