@@ -127,6 +127,7 @@ typedef struct {
     /* Its LCRV sibling's rows, their knots after them in the entry (r3d_lit_mesh_curves()); none: 0, NULL. */
     const r3d_curve_t* curves;
     const uint16_t* curve_errors; /* one load-time error per knot, owned by the opener's allocator */
+    const box3s_t* curve_runs;    /* each R3D_CURVE_RUN curves' box, in the errors' allocation; NULL: none */
 } r3d_lit_mesh_t;
 
 /* Where a vertex lands on the coarse level: triangle `triangle`'s corners
@@ -141,6 +142,11 @@ static inline r3d_curve_set_t
 r3d_lit_mesh_curves(const r3d_lit_mesh_t* mesh) {
     return r3d_curve_set_at(mesh->curves, mesh->curve_count);
 }
+
+/* Attaches curves and their load-time data, kept in `block`: r3d_lit_mesh_curve_bytes() at uint16_t alignment, or
+ * NULL for none. */
+size_t r3d_lit_mesh_curve_bytes(r3d_curve_set_t set);
+void r3d_lit_mesh_attach_curves(r3d_lit_mesh_t* mesh, r3d_curve_set_t set, uint16_t* block);
 
 /* The asset type of a lit mesh entry, and the bytes of its header. */
 #define R3D_LIT_MESH_ASSET        ASSET_TYPE('L', 'M', 'S', 'H')

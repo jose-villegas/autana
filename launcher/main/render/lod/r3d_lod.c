@@ -625,8 +625,12 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
     const lod_view_t view = lod_view(lens);
     const lod_limits_t limits = lod_limits(lod, lens, 1.0F);
     const float focal_ticks = view.focal * view.units_per_tick;
+    const uint32_t* runs = histogram == NULL ? r3d_lod_curve_runs(mesh, curve_state) : NULL;
     bool changed = false;
     for (int i = 0; i < mesh->curve_count; i++) {
+        if (!r3d_lod_curve_in_view(runs, &i)) {
+            continue;
+        }
         const r3d_curve_t* curve = &mesh->curves[i];
         const box3f_t box = box3f_from_box3s(r3d_curve_box(curve), 1.0F);
         const vec3f_t extent = box3f_half_extent(box);
