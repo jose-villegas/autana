@@ -20,6 +20,7 @@ R3D_PATH(curve_lines, "curve.lines");
 R3D_PATH(curve_triangles, "curve.triangles");
 R3D_PATH(curve_segments_coalesced, "curve.segments_coalesced");
 R3D_PATH(curve_segments_rejected, "curve.segments_rejected");
+R3D_PATH(curve_segments_hidden, "curve.segments_hidden");
 
 #define QUAD_CORNERS     R3D_SPAN_RIBBON_CORNERS
 #define TRIANGLE_CORNERS 3
@@ -352,6 +353,7 @@ segment(const knot_t* from, const knot_t* to, float length_squared, const r3d_cu
     const float az = mathf_min(1.0F, lens->depth_near * a.inverse_z);
     const float bz = mathf_min(1.0F, lens->depth_near * b.inverse_z);
     out->color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
+    out->depth = r3d_span_depth_limit(mathf_max(az, bz));
     /* A line draws no slower than the ribbon only where the segment is taller than wide. */
     const bool steep = mathf_abs(b.y - a.y) > mathf_abs(b.x - a.x);
     if (steep && ar <= least && br <= least && length_squared >= CURVE_SKIP_SQUARED) {
@@ -380,13 +382,17 @@ r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target
     if (segment->end_row <= target->rows.first_row || segment->first_row >= gfx_target_end_row(&target->rows)) {
         return;
     }
+    const recti_t box = recti_from_edges(segment->left, segment->first_row, segment->right, segment->end_row);
+    if (r3d_span_hidden(target, segment->depth + 1, r3d_span_window_box(target, box))) {
+        R3D_PATH_ADD(curve_segments_hidden, 1);
+        return;
+    }
     if (segment->count == R3D_SPAN_LINE_ENDS) {
         R3D_PATH_ADD(curve_lines, 1);
         r3d_span_line(target, segment->corners, segment->color, segment->coverage);
         return;
     }
     R3D_PATH_ADD(curve_ribbons, 1);
-    const recti_t box = recti_from_edges(segment->left, segment->first_row, segment->right, segment->end_row);
     if (segment->quad && r3d_span_ribbon(target, segment->corners, box, segment->color, segment->coverage)) {
         return;
     }

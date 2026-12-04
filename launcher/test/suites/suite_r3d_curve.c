@@ -306,13 +306,23 @@ test_a_line_draws_one_pixel_per_row(void) {
     }
 }
 
+static r3d_curve_segment_t
+line_segment_of(const int example[4]) {
+    r3d_curve_segment_t line = {.right = SIZE,
+                                .end_row = SIZE,
+                                .count = R3D_SPAN_LINE_ENDS,
+                                .color = RED,
+                                .coverage = FADE_SHARE,
+                                .depth = UINT16_MAX / 2};
+    line_ends(example, line.corners);
+    return line;
+}
+
 static void
 test_a_line_drawn_in_two_bands_equals_the_whole_line(void) {
     const picture_t whole = picture_new();
     for (int i = 0; i < LINE_CASES; i++) {
-        r3d_curve_segment_t line = {
-            .first_row = 0, .end_row = SIZE, .count = R3D_SPAN_LINE_ENDS, .color = RED, .coverage = FADE_SHARE};
-        line_ends(line_cases[i], line.corners);
+        const r3d_curve_segment_t line = line_segment_of(line_cases[i]);
         const r3d_span_target_t target = fixture();
         r3d_span_line(&target, line.corners, RED, FADE_SHARE);
         picture_keep(&whole);
@@ -337,6 +347,27 @@ test_a_line_behind_nearer_depth_leaves_those_pixels(void) {
         TEST_ASSERT_EQUAL_UINT16(BACKGROUND, color[(y * SIZE) + line_cases[1][0]]);
     }
 }
+
+#if R3D_PATHS
+static void
+test_a_segment_behind_everything_in_its_box_is_skipped(void) {
+    const r3d_curve_segment_t line = line_segment_of(line_cases[1]);
+    const int on_line = (line_cases[1][1] * SIZE) + line_cases[1][0];
+    for (int open = 0; open < 2; open++) {
+        const r3d_span_target_t target = fixture();
+        for (int i = 0; i < PIXELS; i++) {
+            depth[i] = line.depth + 1;
+        }
+        if (open) {
+            depth[on_line] = R3D_DEPTH_EMPTY;
+        }
+        const uint64_t before = r3d_path_hits("curve.segments_hidden");
+        r3d_curve_draw_segment(&line, &target);
+        TEST_ASSERT_EQUAL_INT(open, changed());
+        TEST_ASSERT_EQUAL_UINT(1 - open, r3d_path_hits("curve.segments_hidden") - before);
+    }
+}
+#endif
 
 /* Past both edges and deeper at one end: a pixel's depth is the segment's own at that row, not the clipped ends'. */
 static void
@@ -669,7 +700,8 @@ test_ribbon_rejections_and_collinear_corners_match_the_fan(void) {
                                        .end_row = recti_bottom(bounds),
                                        .color = RED,
                                        .coverage = share,
-                                       .count = R3D_SPAN_RIBBON_CORNERS};
+                                       .count = R3D_SPAN_RIBBON_CORNERS,
+                                       .depth = UINT16_MAX};
         memcpy(segment.corners, cases[i], sizeof(segment.corners));
         r3d_curve_draw_segment(&segment, &target);
         uint16_t* expected = malloc(2 * PIXELS * sizeof(*expected));
@@ -974,6 +1006,9 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_a_line_draws_one_pixel_per_row);
     RUN_TEST(test_a_line_drawn_in_two_bands_equals_the_whole_line);
     RUN_TEST(test_a_line_behind_nearer_depth_leaves_those_pixels);
+#if R3D_PATHS
+    RUN_TEST(test_a_segment_behind_everything_in_its_box_is_skipped);
+#endif
     RUN_TEST(test_a_clipped_tilted_line_steps_its_depth);
 #if R3D_PATHS
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);
