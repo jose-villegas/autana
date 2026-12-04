@@ -365,6 +365,24 @@ class MeshBundleTests(unittest.TestCase):
         self.assertTrue(all(len(read_bundle_mesh(entries, part).pos) <= limit for part in parts))
         self.assertEqual(lit_mesh.finest_count(lit_mesh.read_rest_mesh(entries, copies)), len(faces))
 
+    def test_levels_keep_the_curves(self):
+        from r3d.lod.levels_stage import levels
+
+        curves = curve_asset.write_curves([Curve(np.array([[0., 0, 0], [1, 0, 0]]), np.full(2, 0.5), np.full((2, 3), 0.5))], 1)
+        name = "rest"
+        fitted = mesh_bundle.encode(bundle_entries(name, lit_mesh.bake_lit_mesh(*rest_geometry())), [])
+
+        def start(rest):
+            row = (rest + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves)
+            return mesh_bundle.encode([*bundle_entries(rest, lit_mesh.bake_lit_mesh(*rest_geometry())), row], [])
+
+        for case, data, origin in (("no fit", start(name), None), ("fit", fitted, start(name)),
+                                   ("fit of another id", fitted, start("start"))):
+            with self.subTest(case):
+                result, _ = mesh_bundle.decode(levels(data, name, True, MESHLET_TRIANGLES, start=origin))
+                self.assertEqual([row for row in result if row[1] == curve_asset.TYPE],
+                                 [(name + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves)])
+
     def test_rest_parts_exclude_copy_prototypes(self):
         with tempfile.TemporaryDirectory() as folder:
             data, _, _, job, _ = bundle_fixture(folder)

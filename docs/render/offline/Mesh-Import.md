@@ -392,7 +392,7 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
 A copy's colours are final: the GPU fit recolours the rest mesh only. They are fitted to the light across
-the copy's faces<sup>[[158]](../../Citations.md#kavan-2011)</sup>, since a coarse copy keeps vertices in creases that are darker than the wall around them.
+the copy's faces<sup>[[159]](../../Citations.md#kavan-2011)</sup>, since a coarse copy keeps vertices in creases that are darker than the wall around them.
 
 ### Shared shape error
 
