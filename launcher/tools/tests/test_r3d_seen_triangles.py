@@ -56,32 +56,22 @@ def enclosed_room():
 
 @needs_llvm
 class SeenTrianglesTests(unittest.TestCase):
-    def test_cube_faces_share_a_ray_batch(self):
-        from r3d.lod import seen_triangles as cull
-
-        rays_per_face = (cull.FACE_PIXELS * cull.PIXEL_SAMPLES) ** 2
-        faces_per_batch = len(cull.probes.FACES) + 1
-        with patch.object(cull, "LAUNCH", faces_per_batch * rays_per_face), \
-                patch.object(cull.RayQuery, "hit_rounds", return_value=()) as rounds:
-            cull.seen_triangles(*finest(enclosed_room()), CAMERA)
-        sizes = [len(call.args[0]) for call in rounds.call_args_list]
-        full, tail = divmod(len(cull.probes.FACES) * cull.PROBE_SETS, faces_per_batch)
-        self.assertEqual(sizes, [faces_per_batch * rays_per_face] * full + [tail * rays_per_face])
+    def test_no_free_space_probes_reports_the_region(self):
+        points, tris = closed_box(4)
+        with self.assertRaises(ValueError) as raised:
+            cull.seen_triangles(points, tris, np.zeros(len(tris), dtype=bool), CAMERA)
+        self.assertIn(str(CAMERA[0]), str(raised.exception))
 
     def test_visible_walls_survive_but_inner_box_and_behind_wall_go(self):
-        from r3d.lod.seen_triangles import seen_triangles
-
         positions, tris, double = finest(enclosed_room())
         corners = positions[tris]
         walls = (np.abs(corners) == 4).all(axis=2).all(axis=1)
         outer = (np.abs(corners - [-2, 0, 0]) == 1).all(axis=2).all(axis=1)
         front = outer & (corners[:, :, 0] == -1).all(axis=1)
-        seen = seen_triangles(positions, tris, double, CAMERA)
+        seen = cull.seen_triangles(positions, tris, double, CAMERA)
         np.testing.assert_array_equal(seen, walls | front)
 
     def test_a_back_face_only_blocks_the_target_when_double_sided(self):
-        from r3d.lod.seen_triangles import seen_triangles
-
         points = np.array([[-1, -1, 2], [1, -1, 2], [0, 1, 2],
                            [-0.5, -0.5, 3], [0, 0.5, 3], [0.5, -0.5, 3],
                            [0, 2, 3]])
@@ -90,7 +80,7 @@ class SeenTrianglesTests(unittest.TestCase):
             with self.subTest(two_sided=two_sided):
                 corners = points[tris]
                 target = (corners[:, :, 2] == 3).all(axis=1) & (corners[:, :, 1].max(axis=1) == 0.5)
-                seen = seen_triangles(points, tris, [two_sided, False, False], CAMERA)
+                seen = cull.seen_triangles(points, tris, [two_sided, False, False], CAMERA)
                 self.assertEqual(seen[target].tolist(), [not two_sided])
 
     def test_levels_cull_the_rest_and_preserve_copies(self):
@@ -112,6 +102,17 @@ class SeenTrianglesTests(unittest.TestCase):
 
 
 class CutClustersTests(unittest.TestCase):
+    def test_levels_match_without_camera_when_all_triangles_are_seen(self):
+        source = bake_lit_mesh(*wavy_grid())
+        data = mesh_bundle.encode(lit_mesh.bundle_entries(NAME, source, morph_blob), [])
+        options = dict(leaf_triangles=MESHLET_TRIANGLES)
+        baseline = levels(data, NAME, True, MESHLET_TRIANGLES, **options)
+        with (patch.object(cull, "seen_triangles", side_effect=lambda p, t, d, c: np.ones(len(t), dtype=bool)),
+              patch("r3d.lod.levels_stage.morph_blob", wraps=morph_blob) as build_morph):
+            culled = levels(data, NAME, True, MESHLET_TRIANGLES, camera=CAMERA, **options)
+        self.assertEqual(culled, baseline)
+        self.assertEqual(build_morph.call_count, 1)
+
     def test_levels_keep_cluster_order_tree_and_group_pairs(self):
         source = bake_lit_mesh(*wavy_grid())
         data = mesh_bundle.encode(lit_mesh.bundle_entries(NAME, source, morph_blob), [])
@@ -177,7 +178,7 @@ class CutClustersTests(unittest.TestCase):
                     hidden = before.clusters[0][-1]
                     row = np.argmax(areas) if hidden else np.argmin(areas)
                     corners = before.tris[row]
-                    used = np.sort(corners)
+                    used, _ = lit_mesh.local_vertices(before.tris[[row]])
                     np.testing.assert_array_equal(after.pos, before.pos[used])
                     np.testing.assert_array_equal(after.pos[after.tris[0]], before.pos[corners])
                     np.testing.assert_array_equal(after.clusters[0][4], after.pos.min(axis=0))
