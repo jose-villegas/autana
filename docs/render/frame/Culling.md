@@ -5,11 +5,13 @@ prove hidden at the cheapest unit it can: a triangle the bake never saw, an
 instance or subtree outside the frustum, a cluster outside a core's rows, a
 triangle that would fill nothing.
 
-![Bistro's fates from behind the camera](../../images/render/cull-bistro-chase.gif)
+| Bistro | Sponza |
+|---|---|
+| ![Bistro's fates from behind the camera](../../images/render/cull-bistro-chase.gif) | ![Sponza's fates from behind the camera](../../images/render/cull-sponza-chase.gif) |
 
-Bistro along its camera path, seen from behind the camera: culled clusters as a
-grey screen door, each kept one outlined blue if not set up, red if hidden,
-green if drawn ([the cull, seen](#the-cull-seen)).
+The chase view shows culled clusters through a grey screen door. Kept
+clusters are outlined blue if they miss setup, red if hidden, or green if
+drawn ([the cull, seen](#the-cull-seen)).
 
 ```mermaid
 flowchart LR
@@ -25,7 +27,7 @@ flowchart LR
     end
     subgraph Draw["the draw, raster_draw_culled(), both cores"]
         direction TB
-        Rows["rows<br/><i>a cluster outside<br/>this core's rows</i>"] --> Hidden["hidden cluster<br/><i>behind drawn depth,<br/>when the camera skips</i>"]
+        Rows["rows<br/><i>a cluster outside<br/>this core's rows</i>"] --> Hidden["hidden cluster<br/><i>behind drawn depth,<br/>if the scene opts in</i>"]
         Hidden --> Tri["triangle<br/><i>behind, misses every centre,<br/>facing away</i>"]
         Tri --> Depth["depth test<br/><i>per pixel</i>"]
     end
@@ -41,7 +43,7 @@ flowchart LR
 | Node | its box is outside a plane its parent's box crossed | node of the cluster tree | `r3d_pipeline_cull()` | its subtree |
 | Cluster | its box is outside a plane its leaf's box crossed | cluster | `r3d_pipeline_cull()` | its vertices' transform and its triangles |
 | Rows | its transformed vertices span no row of this core's half | cluster, per core | `r3d_pipeline_draw()` | its triangles on that core |
-| Hidden cluster | every pixel under its box already holds nearer depth; only a camera with `skip_hidden` ([Rendering-Options.md](../Rendering-Options.md)) | cluster, per core | `r3d_pipeline_cluster_hidden()` | its triangles' set-up and fill |
+| Hidden cluster | the scene opts in and every pixel under its box holds nearer depth | cluster, per core | `r3d_pipeline_cluster_hidden()` | its triangle tests, set-up and depth-tested fill |
 | Triangle | behind the near plane, misses every pixel centre, or faces away ([per triangle](#per-triangle)) | triangle | `r3d_pipeline_draw()` | its set-up and fill |
 | Depth | a nearer depth is already drawn | pixel | `r3d_span` | the pixel's write |
 
@@ -104,6 +106,17 @@ to 0) keeps every cluster and skips the world box; the meshlet-size table in
 [Baked-Mesh.md](../offline/Baked-Mesh.md#meshlets)
 measures both.
 
+## Hidden-cluster skipping
+
+A scene opts in through its camera's
+[`skip_hidden`](../Rendering-Options.md) setting. Each slice scans the
+transformed cluster's box in its own rows. A skip requires strictly nearer
+depth at every pixel, so pixels and attachment writers agree at depth ties.
+
+A skipping view caps depth at the nearest vertex plus fixed-point drift.
+Only steep triangles whose interpolation passes that limit can change a
+pixel. A view with skipping off uses the uncapped fill and writer paths.
+
 ## Per triangle
 
 The draw sorts each triangle of a kept cluster before it fills it
@@ -133,7 +146,8 @@ clusters show, so it redraws from a spectator.
 |---|---|---|
 | culled | grey | its box, or a box above it, is outside the frustum |
 | not set up | blue | kept, but every triangle is behind the camera, misses every pixel centre or faces away |
-| hidden | red | each triangle lost its depth test; a camera that skips hidden clusters may have skipped it whole before setup, which this view does not see |
+| hidden | red | each triangle lost its depth test |
+| skipped | violet | a slice skipped all its triangles after scanning the box behind drawn depth, and the cluster owns no pixel |
 | drawn | green | owns at least one pixel |
 
 | Tunable | Values |
@@ -162,9 +176,11 @@ flowchart LR
     Kept --> Show["show<br/><i>the culled pixels layered where nearer</i>"] --> Lines["overlay<br/><i>node boxes, frustum</i>"]
 ```
 
-The frame's own cull and draw count nothing; `r3d_pipeline_cull_counted()` and
-`r3d_pipeline_count_triangles()` count beside them. `scene_viewer.sh --view cull
---counts FILE` writes the counts per frame.
+The development cull view records depth skips from the camera draw and
+uses pixel tags to establish coverage. The cull and triangle replay supply
+the other counts in `scene_viewer.sh --view cull --counts FILE`.
+The viewer uses the camera's setting. The standalone demo cameras leave
+depth skipping off.
 
 `RASTER_CULL_FRAME_FIELDS` owns the CSV and replay field names. Its
 `sized_*` fields count set-up triangles through `R3D_SIZES_FIELDS` in
@@ -194,6 +210,7 @@ small flat triangles still enter their size and colour-mode bins.
 | `upscale_path` | selected `upscale_path_t` value |
 | `upscale_surface` | whether the kept-width path uses surface filtering rather than scanlines |
 | `vertices_transformed` | sum of kept clusters' vertex ranges, including vertices their triangles do not use |
+| `clusters_skipped` | clusters skipped by a depth scan in either slice that own no pixel |
 | `clusters_off_frustum` | tested, drawn-level clusters rejected by their own frustum test |
 | `nodes_cut` | rejected subtrees, including leaf nodes; not a count of their descendants |
 | `triangles_facing_away` | backfacing rejection |
@@ -210,54 +227,52 @@ Bistro along its camera path:
 
 ![Bistro's counts along its path](../../images/render/cull-bistro-counts.png)
 
-<!-- generated: cull-bistro sha256=caf64ec68837041150185e62f4eafded5cf37a855d86920ba0272c620b51e23d -->
+<!-- generated: cull-bistro sha256=9e512e07baa9b87dfbc0dfc261a125badbb043500b4b6b84a48fb90b9ac27652 -->
 | Per frame, path mean | Bistro |
 |---|---|
-| Nodes visited / cut | 259 / 49 |
-| Clusters tested / kept | 765 / 578 |
-| Kept clusters: nothing set up / hidden / drawn | 76 / 259 / 243 |
-| Triangles submitted | 10668 |
-| Submitted triangles behind the near plane | 68 (1 %) |
-| Submitted triangles clipped | 71 (1 %) |
-| Submitted triangles miss every pixel centre | 3184 (30 %) |
-| Submitted triangles facing away | 2637 (25 %) |
-| Submitted triangles set up | 4709 (44 %) |
-| Submitted triangles covering pixels | 1666 (16 %) |
+| Nodes visited / cut | 269 / 52 |
+| Clusters tested / kept | 770 / 579 |
+| Kept clusters: not set up / hidden / skipped / drawn | 79 / 257 / 0 / 244 |
+| Triangles submitted | 10710 |
+| Submitted triangles behind the near plane | 71 (1 %) |
+| Submitted triangles clipped | 72 (1 %) |
+| Submitted triangles miss every pixel centre | 3230 (30 %) |
+| Submitted triangles facing away | 2634 (25 %) |
+| Submitted triangles set up | 4704 (44 %) |
+| Submitted triangles covering pixels | 1673 (16 %) |
 <!-- /generated: cull-bistro -->
 
 Sponza's fitted full bake along its flythrough:
 
 ![Sponza's cull along its path](../../images/render/cull-sponza-sheet.png)
 
-![Sponza's fates from behind the camera](../../images/render/cull-sponza-chase.gif)
-
 ![Sponza's counts along its path](../../images/render/cull-sponza-counts.png)
 
-<!-- generated: cull-sponza sha256=1420b823e66e1d9ebeb63d5fe819468afe66cc00182e91cef882a9008fb7d7a3 -->
+<!-- generated: cull-sponza sha256=ebba673217dc99e5360969cd17c6f12a7e9a05410da09f07062f2f4966c547e2 -->
 | Per frame, path mean | Sponza |
 |---|---|
-| Nodes visited / cut | 197 / 40 |
-| Clusters tested / kept | 471 / 357 |
-| Kept clusters: nothing set up / hidden / drawn | 32 / 92 / 233 |
-| Triangles submitted | 9482 |
+| Nodes visited / cut | 190 / 35 |
+| Clusters tested / kept | 466 / 355 |
+| Kept clusters: not set up / hidden / skipped / drawn | 32 / 89 / 0 / 234 |
+| Triangles submitted | 9470 |
 | Submitted triangles behind the near plane | 160 (2 %) |
-| Submitted triangles clipped | 197 (2 %) |
-| Submitted triangles miss every pixel centre | 2423 (26 %) |
-| Submitted triangles facing away | 2031 (21 %) |
-| Submitted triangles set up | 4671 (49 %) |
-| Submitted triangles covering pixels | 2072 (22 %) |
+| Submitted triangles clipped | 194 (2 %) |
+| Submitted triangles miss every pixel centre | 2414 (25 %) |
+| Submitted triangles facing away | 2033 (21 %) |
+| Submitted triangles set up | 4669 (49 %) |
+| Submitted triangles covering pixels | 2070 (22 %) |
 <!-- /generated: cull-sponza -->
 
 ## What a cluster and a triangle cost
 
-The board's cull-cost suite (`run_cull_cost_suite`) times one core's cull,
-transform and draw, stopped once each triangle is set up, along both paths.
-Each pose is drawn three ways, so the counts move apart:
+The one-core measurements cover cull, transform and triangle setup along
+both paths. The fit uses three samples per pose. [Board capture](../data/cull-cost-board.log)
 
-- as baked;
-- with each cluster's triangles halved: same clusters and vertices, half the
-  triangles submitted;
-- through a mirrored lens: same clusters and triangles, the other faces set up.
+| Sample | What the fit can distinguish |
+|---|---|
+| As baked | Baseline traversal and triangle setup |
+| Half the triangles in each cluster | Submission cost at the same cluster and vertex counts |
+| Mirrored lens | Setup cost with different faces in view |
 
 [cull_cost.py](../../../launcher/tools/render/cull_cost.py) fits each stage by
 non-negative least squares:

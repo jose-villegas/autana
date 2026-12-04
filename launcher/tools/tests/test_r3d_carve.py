@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
 
-    from r3d.objects import budget, carve, detail
+    from r3d.objects import carve, detail
     from test_r3d_detail import sphere
 except ImportError:
     np = None

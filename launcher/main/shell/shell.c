@@ -233,6 +233,7 @@ run_pending_selftest_suite(const app_t** current) {
     suite_report_frame_watch();
     (void)UNITY_END();
     selftest_visit_end(own_visit);
+    ui_set_transform(ui_transform_quarter_turn(display_quarter_now(), GFX_WIDTH, GFX_HEIGHT));
     /* On its own line, so a harness knows the suite ended without having to
      * guess from how long the console has been quiet. */
     suites_print_run(&run);

@@ -9,6 +9,9 @@ from scipy.spatial import cKDTree
 
 # Positions closer than this (model units) are one point.
 WELD_TOLERANCE = 1e-3
+# A box's twelve outward triangles over its corners in x, y, z bit order (corner k is at the bits of k, x highest).
+BOX_FACES = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                      [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
 
 
 def grouped_indices(keys):
@@ -36,6 +39,21 @@ def hit_barycentrics(p, tri_v, hits, locations):
     wa = np.abs(np.cross(b - locations, c - locations)).sum(axis=1) / total
     wb = np.abs(np.cross(c - locations, a - locations)).sum(axis=1) / total
     return np.stack([wa, wb, 1.0 - wa - wb], axis=1)
+
+
+def principal_frame(points, weights=None):
+    """The optionally weighted centre and principal axes by rising extent, with points in those axes."""
+    if weights is not None:
+        weights = np.asarray(weights)
+        if weights.size and weights[0] != 0 and np.all(weights == weights[0]):
+            weights = None
+    centre = points.mean(axis=0) if weights is None else np.average(points, weights=weights, axis=0)
+    offset = points - centre
+    weighted = offset if weights is None else offset * weights[:, None]
+    _, axes = np.linalg.eigh(offset.T @ weighted)
+    local = offset @ axes
+    order = np.argsort(np.ptp(local, axis=0))
+    return centre, axes[:, order], local[:, order]
 
 
 def face_normals(p, tris):
@@ -209,6 +227,21 @@ def triangle_search(corners):
     groups = (np.flatnonzero(size == i) for i in np.unique(size))
     return TriangleSearch(corners, cKDTree(centre), tuple((cKDTree(centre[chosen]), chosen, radius[chosen])
                                                           for chosen in groups))
+
+
+def triangles_within(search, point, reach):
+    """Indices of the triangles of `search` with a point within `reach` of `point`, in ascending order (exact): a
+    group's candidates are the centroids within its largest radius plus the reach, kept by their own radius."""
+    found = [chosen[near[distance <= radius[near] + reach]]
+             for tree, chosen, radius in search.groups
+             for near in [np.asarray(tree.query_ball_point(point, radius.max() + reach), dtype=int)] if len(near)
+             for distance in [np.linalg.norm(tree.data[near] - point, axis=1)]]
+    candidates = np.sort(np.concatenate(found)) if found else np.zeros(0, dtype=int)
+    if not len(candidates):
+        return candidates
+    tri = search.corners[candidates]
+    _, distance = closest_point_on_triangles(np.broadcast_to(point, (len(tri), 3)), *tri.transpose(1, 0, 2))
+    return candidates[distance <= reach]
 
 
 def nearest_triangles(points, search):

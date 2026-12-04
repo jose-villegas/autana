@@ -13,6 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import numpy as np
 from r3d.fit import stage
+from r3d.objects import allocate
 from r3d import build_pack, lit_mesh, lcol_asset, lod_asset, mesh_bundle, mesh_import, mesh_asset, morph_asset, scene_asset, rebake
 from r3d.batch import copy_batches
 from build.name_hash import name_hash
@@ -21,6 +22,8 @@ from test_scene_asset import SceneFiles
 from test_r3d_import import SIMPLIFY, VARIANT, renderer, write_import
 from test_r3d_objects import POINTS, TRIANGLES, obj_text
 from r3d.lit_mesh import bundle_entries, read_bundle_mesh, read_lit_mesh
+from r3d.curves import curve_asset, curve_format
+from r3d.curves.curve_fit import Curve
 from r3d.objects.instances import Instance
 from r3d.process_budget import StepRecorder
 from r3d.import_settings import MESHLET_TRIANGLES, SettingsError, albedo_jobs, load_import_settings
@@ -232,6 +235,22 @@ class MeshBundleTests(unittest.TestCase):
             self.assertIn(name, {key for key, _, _ in renamed})
             mesh_bundle.decode(mesh_bundle.encode(renamed, copies))
 
+    def test_renaming_the_rest_renames_its_curves_with_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data, _, _, _, _ = bundle_fixture(folder)
+        entries, copies = mesh_bundle.decode(data)
+        (old,) = mesh_bundle.rest_parts(entries, copies)
+        curves = curve_asset.write_curves([Curve(np.array([[0., 0, 0], [1, 0, 0]]), np.full(2, 0.5), np.full((2, 3), 0.5))], 1)
+        entries.append((old + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves))
+        name = "renamed"
+        renamed = {key: blob for key, _, blob in mesh_bundle.rename_rest(entries, copies, name)}
+        self.assertNotIn(old + curve_format.NAME_SUFFIX, renamed)
+        self.assertEqual(renamed[name + curve_format.NAME_SUFFIX], curves)
+        siblings = (lcol_asset.NAME_SUFFIX, curve_format.NAME_SUFFIX)
+        self.assertEqual(set(renamed), {name if key == old else name + key[len(old):]
+                                        if key.startswith(old) and key[len(old):] in siblings else key
+                                        for key, _, _ in entries})
+
     def test_rebaking_rest_preserves_copy_geometry_levels_and_lighting(self):
         from test_r3d_lod_bake import wavy_grid
         points, _, triangles, _ = wavy_grid()
@@ -345,6 +364,24 @@ class MeshBundleTests(unittest.TestCase):
         self.assertGreater(len(parts), 2)
         self.assertTrue(all(len(read_bundle_mesh(entries, part).pos) <= limit for part in parts))
         self.assertEqual(lit_mesh.finest_count(lit_mesh.read_rest_mesh(entries, copies)), len(faces))
+
+    def test_levels_keep_the_curves(self):
+        from r3d.lod.levels_stage import levels
+
+        curves = curve_asset.write_curves([Curve(np.array([[0., 0, 0], [1, 0, 0]]), np.full(2, 0.5), np.full((2, 3), 0.5))], 1)
+        name = "rest"
+        fitted = mesh_bundle.encode(bundle_entries(name, lit_mesh.bake_lit_mesh(*rest_geometry())), [])
+
+        def start(rest):
+            row = (rest + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves)
+            return mesh_bundle.encode([*bundle_entries(rest, lit_mesh.bake_lit_mesh(*rest_geometry())), row], [])
+
+        for case, data, origin in (("no fit", start(name), None), ("fit", fitted, start(name)),
+                                   ("fit of another id", fitted, start("start"))):
+            with self.subTest(case):
+                result, _ = mesh_bundle.decode(levels(data, name, True, MESHLET_TRIANGLES, start=origin))
+                self.assertEqual([row for row in result if row[1] == curve_asset.TYPE],
+                                 [(name + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves)])
 
     def test_rest_parts_exclude_copy_prototypes(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -509,7 +546,7 @@ def keep_start(args):
     (out / raw.name).write_bytes(raw.read_bytes())
 
 
-def run_fit(directory, fit_main, lod=None, path=True, fixture=None, triangles=None, split_reserve=0):
+def run_fit(directory, fit_main, lod=None, path=True, fixture=None, triangles=None):
     """Runs the fit stage on the fixture's start with `fit_main` standing in for the fit, the scene camera with a
     path or without one. Returns the start's bytes, the job and the fitted bundle."""
     work = pathlib.Path(directory)
@@ -518,7 +555,7 @@ def run_fit(directory, fit_main, lod=None, path=True, fixture=None, triangles=No
     if lod is not None:
         job.settings.lod = lod
     start_path(work, job).write_bytes(data)
-    job.renderer.variant = SimpleNamespace(name='fixture', triangles=triangles, split_reserve=split_reserve)
+    job.renderer.variant = SimpleNamespace(name='fixture', triangles=triangles)
     job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
                                        surface_weight=0, surface_margin=0)
     target = work / (job.asset_name + mesh_bundle.SUFFIX)
@@ -572,12 +609,11 @@ class FitCommandTests(unittest.TestCase):
                 with self.subTest(limit=limit):
                     work = pathlib.Path(directory) / f'triangles-{limit}'
                     work.mkdir()
-                    reserve = limit - start_count
                     start = bundle_fixture(work, positions=POINTS, triangles=TRIANGLES[:start_count], shapes=0)
-                    options = dict(triangles=limit, split_reserve=reserve, fixture=start)
+                    options = dict(triangles=limit, fixture=start)
                     if limit < fitted_count:
-                        message = (rf"start rest {start_count}.*split added {split_count}.*triangles {limit}.*"
-                                   rf"split_reserve {reserve}.*raise split_reserve")
+                        message = (rf"start rest {start_count}.*split added {split_count}.*"
+                                   rf"reserve {allocate.split_reserve(start_count)} at SPLIT_RATE.*raise SPLIT_RATE")
                         with self.assertRaisesRegex(SettingsError, message):
                             run_fit(work, fitted, **options)
                     else:

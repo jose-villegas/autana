@@ -1,9 +1,10 @@
+#include "suites.h"
+
 /* Paired instruction rows include identical frame setup and command-space resets. */
 #ifdef DEVICE_BUILD
 #include "core/timing.h"
 #include "draw/draw_font_roles.h"
 #include "draw/draw_image_format.h"
-#include "suites.h"
 #include "testkit/bench.h"
 #include "ui/controls/ui_widgets.h"
 #include "unity.h"
@@ -206,5 +207,6 @@ run_ui_icount_suite(void) {
     RUN_TEST(test_ui_instruction_rows);
 }
 
-SUITE_REGISTER_ON_REQUEST(run_ui_icount_suite);
 #endif
+
+SUITE_DEVICE_ONLY_ON_REQUEST(run_ui_icount_suite, "counts Xtensa instructions under QEMU");

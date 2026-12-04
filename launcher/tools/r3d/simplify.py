@@ -13,7 +13,8 @@ from . import log
 from .geometry import corner_edges, grouped_indices, triangle_areas, weld_keeping, weld_map
 from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
-from .meshopt import ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR, simplify_with_update
+from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
+                      prune_components, simplify_with_update)
 from .objects import allocate, detail
 from .repair import repair, seal_tolerance
 from .tessellate import split_marked_edges
@@ -100,7 +101,10 @@ class Allocation:
     shapes: object = None
     # With seal_seams, the camera region and near plane as leaks.LeakProbes takes them.
     camera: object = None
-    fixed: int = 0
+    # Triangles drawn and stored outside the allocation (cards): (drawn, stored).
+    fixed: tuple = (0, 0)
+    # Seam splits a fit adds per rest triangle (allocate.SPLIT_RATE for a fitted start), reserved in both totals.
+    split_rate: float = 0.0
     double_sided: tuple = ()
     held: object = None
     stand_ins: dict | None = None
@@ -304,7 +308,7 @@ def _mesh_passes(tri_o, selected, edges):
 def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, single, locks,
                  deviation, options, budget, error, sample):
     from scipy.spatial import cKDTree
-    from .objects.instances import place
+    from .objects.instances import place, place_triangles
     from .objects.surface_match import JoinedInstance
 
     positions, triangles = shape.positions, shape.triangles
@@ -337,11 +341,10 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
     mat = stand_in.materials
     copies = []
     for instance, indices in placements:
-        placed = place(p, instance.linear, instance.position)
+        placed, faces = place_triangles(p, t, instance)
         # World-space locked positions must survive local-frame float conversion.
         if kept is not None:
             placed[union[kept]] = pos[indices[kept[union[kept]]]]
-        faces = t[:, ::-1] if instance.mirrored else t
         own = mat
         if isinstance(instance, JoinedInstance):
             sel = parts[single[int(instance.object_name)]]
@@ -502,6 +505,20 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
 
     current = budget
     options = _pass_options(options, error)
+    floor = allocate.Piece("", positions, tris, 1) if sample is not None and lock is None else None
+    if floor is not None and budget < len(tris):
+        keep = prune_components(positions, tris, error)
+        if budget <= np.count_nonzero(keep) < len(tris):
+            def fits(stand):
+                return (len(stand.tris) == budget and floor.matches_shape(stand.positions, stand.tris)
+                        and surface.error(stand.positions, stand.tris) <= error)
+
+            surface = detail.SourceSurface(positions, tris)
+            weight = colour_weight(positions, tris, budget, deviation)
+            pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget, weight,
+                                        options, None, accept=fits)
+            if pruned is not None:
+                return pruned, rows, budget, surface.error(pruned.positions, pruned.tris)
 
     def run(asked):
         nonlocal current
@@ -520,9 +537,10 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
     else:
         candidate, moved = detail.measured(positions, tris, error, run, whole)
     stand, candidates = candidate[2]
-    if sample is not None and len(stand.tris) != budget and lock is None:
-        faces = detail.level(positions - positions[0], tris, sample)
-        if len(faces) == budget:
+    # A stand-in under its budget keeps its moved vertices; only one over it or off the shape takes the measured level.
+    if floor is not None and (len(stand.tris) > budget or not floor.matches_shape(stand.positions, stand.tris)):
+        _, faces, count = floor._candidate(sample)
+        if len(faces) == count == budget and floor.matches_shape(positions, faces):
             measured = detail.surface_error(positions, tris, positions, faces)
             if measured <= error:
                 kept = np.arange(len(positions))
@@ -586,7 +604,8 @@ def _lock_contacts(locks, edges, policies):
 def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks, held, budget, deviation, options,
                names, *, owner_material, owner_groups, pieces, prepared):
     """Emit the pooled rest, moving groups that need their own error-controlled pass out of it."""
-    caps = {group: allocate.piece_error(piece, budget.error, budget.floor_share) for group, piece in pieces.items()}
+    caps = {group: allocate.piece_error(piece, budget.error, budget.floor_share) if budget.error else 0.0
+            for group, piece in pieces.items()}
     capped = dict(capped)
     emitted = []
 
@@ -722,13 +741,16 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                        for obj, mesh in stand_ins.items()}
     pieces = [*(piece for _, piece in prototypes), *rest_pieces.values(), *stand_in_pieces.values()]
     held_count = int(np.count_nonzero(held & rest))
-    fixed = allocation.fixed + held_count
+    fixed = tuple(count + held_count for count in allocation.fixed)
     costs = None
     rest_excess = 0
+    split_pieces = frozenset(piece.name for piece in (*rest_pieces.values(), *stand_in_pieces.values()))
     for trial in range(ALLOCATION_TRIALS):
-        budget = allocate.allocate(pieces, triangles, allocation.ceiling, fixed + rest_excess, costs)
+        splits = allocate.Splits(allocation.split_rate, split_pieces, held_count + rest_excess)
+        budget = allocate.allocate(pieces, triangles, allocation.ceiling,
+                                   tuple(count + rest_excess for count in fixed), costs, splits)
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
-                  if allocate.cap(piece, budget.floor_share) < budget.error}
+                  if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation,
                                        options, allocation.shapes is not None, prototypes, single, budget,
                                        allocation.double_sided)
@@ -746,16 +768,17 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                     output_triangles=count, locked_vertices=0, object_triangles={obj: count}))
         rest_count = sum(row['output_triangles'] for row in rest_report)
         rest_budget = sum(row['budget'] for row in rest_report)
-        drawn = allocation.fixed + rest_count + sum(row['drawn_triangles'] for row in shared)
-        stored = allocation.fixed + rest_count + sum(row['stored_triangles'] for row in shared)
+        drawn = allocation.fixed[0] + rest_count + sum(row['drawn_triangles'] for row in shared)
+        stored = allocation.fixed[1] + rest_count + sum(row['stored_triangles'] for row in shared)
+        reserve = allocate.split_reserve(rest_count, allocation.split_rate)
         log(f"  shared error trial {trial + 1}: {budget.error:.6g}, drawn {drawn}/{triangles}, "
-            f"stored {stored}/{allocation.ceiling}")
-        if allocate.within(drawn, stored, triangles, allocation.ceiling):
+            f"stored {stored}/{allocation.ceiling}, split reserve {reserve}")
+        if allocate.within(drawn + reserve, stored + reserve, triangles, allocation.ceiling):
             break
         rest_excess = max(0, rest_count - rest_budget)
         costs = {piece.name: (max(0, row['output_triangles'] - budget.counts[piece.name]), row['stored_meshes'])
                  for (_, piece), row in zip(prototypes, shared)}
-    allocate.check(drawn, stored, triangles, allocation.ceiling)
+    allocate.check(drawn + reserve, stored + reserve, triangles, allocation.ceiling)
 
     shade = allocation.shade_shared or allocation.shade
     for shape in shapes:
@@ -785,7 +808,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         entry['objects'] = [object_names[obj] for obj in entry['objects']]
     if allocation.report is not None:
         allocation.report.update(
-            error=budget.error, floor_share=budget.floor_share, allocation_trials=trial + 1, rest_budget=rest_budget, ceiling=allocation.ceiling,
+            error=budget.error, floor_share=budget.floor_share, allocation_trials=trial + 1, rest_budget=rest_budget, ceiling=allocation.ceiling, split_reserve=reserve,
             passes=shared + rest_report, meshes=shared, scene_total=drawn, stored_total=stored, output_triangles=drawn,
             object_triangles=dict(object_triangles),
             contacts=[dict(a=object_names[e.a], b=object_names[e.b], unshared=e.unshared,

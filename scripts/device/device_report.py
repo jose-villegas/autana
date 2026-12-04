@@ -7,8 +7,7 @@ that app's own frame-budget table.
 Knows no app by name. A reporter is found by convention:
 `launcher/main/apps/*/tools/report_performance.py`, paired with whichever
 `suite_*.c` in that app's tests/ folder registers the suite that ran
-(`SUITE_REGISTER(<suite>)`, the same name device.py's run-suite passed to
-RUNSUITE). Zero matches, more than one, or a reporter that raises all fall
+(the name device.py passed to RUNSUITE). Zero matches, multiple matches, or a reporter that raises fall
 back to the generic summary with a stated reason; the capture is the
 evidence, the per-app table is a convenience. See device.py's `report`
 subcommand and its call from run_suite().
@@ -24,6 +23,7 @@ import sys
 from pathlib import Path
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import autana_config
 from device_lock import board_label
@@ -38,7 +38,15 @@ from perf.perf_targets import parse_perf_targets, parse_unpegged_targets  # noqa
 # selected=/unmatched=, and echoes a filtered request whole as the name
 # ("name=sand fire found=0"), so the name runs to the first " found=".
 SUITE_COMPLETE_RE = re.compile(r"RUNSUITE_COMPLETE name=(?P<name>.+?) found=(?P<found>\d)"
-                               r"(?: selected=(?P<selected>\d+) unmatched=(?P<unmatched>\d+))?")
+                               r"(?: selected=(?P<selected>\d+) unmatched=(?P<unmatched>\d+)(?: skipped=(?P<skipped>[01]))?)?")
+SUITE_DONE_RE = re.compile(r"^SUITE_DONE name=(\w+)\r?$", re.M)
+SUITE_SKIP_RE = re.compile(r"^SUITE_SKIP name=(?P<name>\w+) reason=(?P<reason>[^\r\n]+)", re.M)
+
+
+def suite_was_skipped(complete):
+    return complete.group("skipped") == "1"
+
+
 # A measurement a perf test logs before its own result line, e.g.
 # "I (32138) device_tests: sand_step on 184x224 with 10304 grains: 7159 us".
 # The first number followed by "us" is the measurement: sizes and counts
@@ -279,21 +287,18 @@ def looks_like_perf_capture(text):
     return bool(re.search(r"^PERF TARGET ", text, re.MULTILINE)) or "device_tests" in text
 
 
-def registration_re(suite):
-    """How a suite source registers `suite`: either macro of testkit/suite.h."""
-    return re.compile(r"SUITE_REGISTER(?:_ON_REQUEST)?\(\s*" + re.escape(suite) + r"\s*\)")
-
-
 def discover_reporters(worktree, suite):
     """Every app under `worktree` whose tools/report_performance.py exists
     AND whose own tests/suite_*.c registers `suite`. Reads only file names and
     grep-shaped text, never anything sand- or cube-specific, so a new app
     following the same convention needs no change here."""
+    # A flash snapshot can import this module without a source checkout.
+    from check_suite_guards import registers
+
     matches = []
     apps_root = Path(worktree) / "launcher" / "main" / "apps"
     if not apps_root.is_dir():
         return matches
-    register_re = registration_re(suite)
     for reporter_path in sorted(apps_root.glob("*/tools/report_performance.py")):
         app_dir = reporter_path.parents[1]
         for source in sorted((app_dir / "tests").glob("suite_*.c")):
@@ -301,7 +306,7 @@ def discover_reporters(worktree, suite):
                 source_text = source.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            if register_re.search(source_text):
+            if registers(source_text, suite):
                 matches.append({"app": app_dir.name, "reporter": reporter_path, "source": source})
                 break
     return matches
@@ -511,6 +516,12 @@ def selftest_markdown(parsed, text, capture_path, captured_at):
         lines.append("")
         lines.append(f"> **Run failed:** `{sign}`")
     lines.append("")
+
+    skipped = SUITE_SKIP_RE.findall(text)
+    if skipped:
+        lines += ["## Skipped suites", ""]
+        lines += [f"- `{name}` skipped because {reason}" for name, reason in skipped]
+        lines.append("")
 
     if failed:
         lines.append("## Failures")

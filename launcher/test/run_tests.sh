@@ -566,13 +566,14 @@ host_run() {
 
 if [ "$SANITIZE" = 1 ] && [ "$(uname -s)" = Linux ]; then
     # Control ids are value addresses and must stay stable across frames, as on the device.
-    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=0"
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=0:detect_leaks=1"
     export ASAN_OPTIONS
 fi
 # The run's output is also kept, so it fails on the same signs a board capture
 # fails on, a test name reported twice among them (RUN_TEST_CASE in suites.h).
 # shellcheck source=../../scripts/quiet.sh
 . "$TEST_DIR/../../scripts/quiet.sh"
+SUITE_TEST_CC="$CC_BIN" "$PYTHON" "$TEST_DIR/tests/test_suite_runner.py"
 HOST_LOG="$BUILD_DIR/host_run.log"
 : >"$HOST_LOG"
 quiet_tee "$HOST_LOG" host_run "$OUT"
@@ -584,6 +585,12 @@ HOST_STATUS=$QUIET_TEE_STATUS
 
 EMPTY_ASSETS="$BUILD_DIR/no-packs"
 mkdir -p "$EMPTY_ASSETS"
+STATUS_NO_PACK_LOG="$BUILD_DIR/status-no-pack.log"
+if ! host_run env AUTANA_ASSET_DIR="$EMPTY_ASSETS" "$OUT" --run suite_ui_status_bar_no_pack > "$STATUS_NO_PACK_LOG" 2>&1; then
+    tail -12 "$STATUS_NO_PACK_LOG"
+    exit 1
+fi
+
 FALLBACK_LOG="$BUILD_DIR/ridge-fallback.log"
 if ! host_run env AUTANA_ASSET_DIR="$EMPTY_ASSETS" "$OUT" --run suite_ridge_fallback > "$FALLBACK_LOG" 2>&1; then
     tail -12 "$FALLBACK_LOG"
@@ -606,9 +613,9 @@ for INVALID_CASE in frac-bits columns row; do
     fi
 done
 
-for CURVE_LOG in "$FALLBACK_LOG" "$BUILD_DIR"/ridge-invalid-*.log; do
-    if grep -E 'runtime error:|ERROR: (AddressSanitizer|LeakSanitizer)' "$CURVE_LOG"; then
+for FIXTURE_LOG in "$STATUS_NO_PACK_LOG" "$FALLBACK_LOG" "$BUILD_DIR"/ridge-invalid-*.log; do
+    if grep -E 'runtime error:|ERROR: (AddressSanitizer|LeakSanitizer)' "$FIXTURE_LOG"; then
         exit 1
     fi
-    printf 'ridge fallback (%s): %s\n' "$(basename "$CURVE_LOG")" "$(grep -E '^[0-9]+ Tests ' "$CURVE_LOG")"
+    printf 'host fixture (%s): %s\n' "$(basename "$FIXTURE_LOG")" "$(grep -E '^[0-9]+ Tests ' "$FIXTURE_LOG")"
 done

@@ -15,7 +15,10 @@ seed = 1
 alpha_mask = { keep_alpha = 0.5 }
 # The leaves are drawn as cards when the card baker accepts them; thin is their fallback.
 thin = { material = "leaf", keep = 0.35 }
-simplify = { dense_edge = 45.0, seal_seams = true, colour_deviation = 1.0 }
+# The chains stay carved: whether a curve or a card draws them better is not settled.
+cards = { never = ["chain"] }
+# Half the colour deviation keeps the lit look and halves the shared shape error; a quarter smooths cloth folds.
+simplify = { dense_edge = 45.0, seal_seams = true, colour_deviation = 0.5 }
 # The fits train on probes over the whole atrium (the scene camera has no path).
 probes = {}
 
@@ -25,16 +28,14 @@ probes = {}
 match = { material = "vase" }
 seam = "free"
 
+# For a carded plant, this rule carves its vase_round pot alone; if the card baker rejects the shape, it carves
+# the plant and pot together.
 [[objects.meshes]]
 match = { material = "Material__57" }
 seam = "free"
 
 [[objects.meshes]]
 match = { material = "vase_hanging" }
-seam = "free"
-
-[[objects.meshes]]
-match = { material = "leaf" }
 seam = "free"
 
 [[objects.meshes]]
@@ -51,6 +52,6 @@ seam = "free"
 
 [[variants]]
 name = "sponza_fitted_full"
-triangles = 33225
-split_reserve = 588
-ceiling = 30000
+# The floors fit the 0.75 reserve with a 1% margin.
+triangles = 37988
+ceiling = 35500

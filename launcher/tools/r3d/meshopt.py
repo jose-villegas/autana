@@ -85,6 +85,23 @@ def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE):
     return out[:n].reshape(-1, 3).astype(np.int64)
 
 
+def prune_components(positions, triangles, error):
+    """Mask faces of welded components that survive meshoptimizer's absolute pruning error."""
+    scale = np.ptp(positions, axis=0).max(initial=0.0)
+    if not scale:
+        return np.ones(len(triangles), dtype=bool)
+    fn = load_library().meshopt_simplifyPrune
+    fn.restype = ctypes.c_size_t
+    points = np.ascontiguousarray(positions - positions[0], dtype=np.float32)
+    indices = np.ascontiguousarray(triangles, dtype=np.uint32)
+    out = np.empty_like(indices)
+    ptr = ctypes.c_void_p
+    size = fn(ptr(out.ctypes.data), ptr(indices.ctypes.data), ctypes.c_size_t(indices.size),
+              ptr(points.ctypes.data), ctypes.c_size_t(len(points)), ctypes.c_size_t(points.strides[0]),
+              ctypes.c_float(error / scale))
+    return np.isin(triangles[:, 0], out.reshape(-1)[:size])
+
+
 def simplify_sloppy(positions, triangles, target_triangles):
     """Cluster vertices spatially to simplify unlocked geometry, returning source vertex indices."""
     if target_triangles <= 0 or not len(triangles):

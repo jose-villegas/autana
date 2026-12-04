@@ -87,14 +87,6 @@ def check_keys(table, required, where, optional=()):
             raise SettingsError(f"{where}.{name} is not a known setting")
 
 
-def reject_count_keys(table, keys, where):
-    """Explain why the shared error owns a retired count setting."""
-    if isinstance(table, dict):
-        for key in keys:
-            if key in table:
-                raise SettingsError(f"{where}.{key} is unsupported; counts now come from the shared error")
-
-
 def load_fields(table, fields, where):
     """Read a closed table of required, typed fields as a namespace."""
     check_keys(table, tuple(fields), where)
@@ -239,9 +231,8 @@ def load_variant(value, steps, where):
         for name, home in homes.items():
             if name in value:
                 raise SettingsError(f"{where}.{name} moved to {home}")
-    reject_count_keys(value, ("objects_scale",), where)
-    check_keys(value, ("name",), where, optional=("triangles", "split_reserve", "ceiling"))
-    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None, split_reserve=0,
+    check_keys(value, ("name",), where, optional=("triangles", "ceiling"))
+    variant = SimpleNamespace(name=text(value["name"], f"{where}.name"), triangles=None,
                               ceiling=count(value["ceiling"], f"{where}.ceiling") if "ceiling" in value else None)
     if steps.simplify:
         if "triangles" not in value:
@@ -249,12 +240,6 @@ def load_variant(value, steps, where):
         variant.triangles = count(value["triangles"], f"{where}.triangles")
     elif "triangles" in value:
         raise SettingsError(f"{where}.triangles needs geometry.simplify")
-    if "split_reserve" in value:
-        variant.split_reserve = integer(value["split_reserve"], f"{where}.split_reserve")
-        if variant.split_reserve < 0:
-            raise SettingsError(f"{where}.split_reserve must be nonnegative")
-        if variant.triangles is None or variant.split_reserve >= variant.triangles:
-            raise SettingsError(f"{where}.split_reserve must be smaller than triangles")
     return variant
 
 
@@ -291,8 +276,9 @@ def load_process(process, steps):
 
 def load_geometry(table, steps):
     """The optional steps that decide which source triangles remain."""
-    check_keys(table, (), "geometry", optional=("alpha_mask", "cards", "thin", "simplify", "meshlet_triangles", "lod", "morph",
+    check_keys(table, (), "geometry", optional=("alpha_mask", "cards", "thin", "curves", "simplify", "meshlet_triangles", "lod", "morph",
                                                 "probes"))
+    steps.curves = boolean(table.get("curves", False), "geometry.curves")
     steps.meshlet_triangles = count(table.get("meshlet_triangles", MESHLET_TRIANGLES), "geometry.meshlet_triangles")
     steps.lod = boolean(table.get("lod", LOD), "geometry.lod")
     steps.morph = boolean(table.get("morph", MORPH), "geometry.morph")
@@ -325,7 +311,6 @@ def load_geometry(table, steps):
     if "thin" in table:
         steps.thin = load_fields(table["thin"], {"material": text, "keep": number}, "geometry.thin")
     if "simplify" in table:
-        reject_count_keys(table["simplify"], ("props", "props_share"), "geometry.simplify")
         steps.simplify = load_fields(table["simplify"], {
             "dense_edge": number, "seal_seams": boolean, "colour_deviation": number}, "geometry.simplify")
         if steps.simplify.colour_deviation <= 0:
@@ -362,7 +347,6 @@ def load_object_meshes(table):
         raise SettingsError("objects.meshes must be an array of tables")
     for index, rule in enumerate(rules):
         where = f"objects.meshes[{index}]"
-        reject_count_keys(rule, ("triangles", "variants", "min_triangles"), where)
         check_keys(rule, ("match",), where, optional=("seam", "shape"))
         match = rule["match"]
         check_keys(match, (), f"{where}.match", optional=("material", "object"))
@@ -375,6 +359,15 @@ def load_object_meshes(table):
         if "shape" in rule and rule["shape"] not in SHAPE_MATCHES:
             raise SettingsError(f"{where}.shape must be one of {', '.join(SHAPE_MATCHES)}")
     return rules
+
+
+def thinned_triangles(thin, labels, material_names):
+    """Which triangles `geometry.thin` thins: every one of its material, before the keep draw."""
+    import numpy as np
+
+    if not thin:
+        return np.zeros(len(labels), dtype=bool)
+    return np.isin(labels, [index for index, name in enumerate(material_names) if name == thin.material])
 
 
 def match_meshes(tri_o, labels, object_names, material_names, rules):
@@ -394,6 +387,12 @@ def match_meshes(tri_o, labels, object_names, material_names, rules):
         if not hits:
             raise SettingsError(f"mesh rule {rule['match']!r} matches no object or material")
     return selected
+
+
+def active_mesh_rules(src, settings, *, carve):
+    """Resolve the mesh rules a carving import runs; a bare import runs none."""
+    rules = settings.meshes if carve else ()
+    return match_meshes(src.tri_o, src.tri_m, src.object_names, src.names, rules) if rules else {}
 
 
 def load_import_settings(path):
@@ -446,7 +445,7 @@ def load_import_settings(path):
         names = [variant.name for variant in variants]
         if len(set(names)) != len(names):
             raise SettingsError("variants names must be unique")
-        budgets = [(variant.triangles, variant.split_reserve,
+        budgets = [(variant.triangles,
                     variant.ceiling if variant.ceiling is not None and
                     (variant.triangles is None or variant.ceiling < variant.triangles) else None)
                    for variant in variants]
@@ -455,7 +454,9 @@ def load_import_settings(path):
     else:
         if steps.simplify:
             raise SettingsError("geometry.simplify needs variants, each with its triangles budget")
-        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None, split_reserve=0)]
+        variants = [SimpleNamespace(name=text(output.get("name"), "output.name"), triangles=None)]
+    if steps.curves and any(variant.triangles is None for variant in variants):
+        raise SettingsError("geometry.curves needs a start triangle budget in every variant")
     meshes = load_object_meshes(values.get("objects", {}))
     if meshes and not steps.simplify:
         raise SettingsError("objects.meshes needs geometry.simplify")
@@ -463,7 +464,8 @@ def load_import_settings(path):
         path=path, source=source, mesh_dir=path.parent,
         position_scale=count(output["position_scale"], "output.position_scale") if "position_scale" in output else None,
         double_sided=set(strings(materials.get("double_sided", []), "materials.double_sided")), seed=steps.seed,
-        alpha_keep=steps.alpha_keep, thin=steps.thin, simplify=steps.simplify, named=("variants" in values),
+        alpha_keep=steps.alpha_keep, thin=steps.thin, curves=steps.curves, simplify=steps.simplify,
+        named=("variants" in values),
         meshes=meshes,
         meshlet_triangles=steps.meshlet_triangles, lod=steps.lod, morph=steps.morph, fit=steps.fit,
         variants=variants, skin_lighting=lighting,

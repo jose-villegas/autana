@@ -26,18 +26,35 @@
 #include "collections/bits.h"
 #include "image/pixel/bayer.h"
 #include "math/geometry/box3f.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/settings/render_settings.h"
 
 typedef struct r3d_lens r3d_lens_t; /* r3d_pipeline.h */
 
 /* The thousandths of `lod.coverage_permille`: 1000 is the picture's whole height. */
-#define R3D_LOD_PERMILLE            1000
+#define R3D_LOD_PERMILLE                   1000
 
-/* An instance's level state, R3D_LOD_STATE_SETS sets of bits: its coarse
- * bits, then the blend's arrived and blending bits (r3d_lod_pick()). */
-#define R3D_LOD_STATE_SETS          3
-#define R3D_LOD_STATE_WORDS(groups) (R3D_LOD_STATE_SETS * BITS32_WORDS(groups))
+/* The coarse, arrived and blending flags of the mesh groups. */
+#define R3D_LOD_STATE_SETS                 3
+#define R3D_LOD_STATE_WORDS(groups)        (R3D_LOD_STATE_SETS * BITS32_WORDS(groups))
+
+/* Curve drop and knot skip flags, packed after the group words. */
+#define R3D_LOD_CURVE_WORDS(curves, knots) BITS32_WORDS((curves) + (knots))
+
+static inline size_t
+r3d_lod_instance_words(const r3d_lit_mesh_t* mesh) {
+    const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
+    return R3D_LOD_STATE_WORDS(mesh->lod_group_count) + R3D_LOD_CURVE_WORDS(set.curve_count, r3d_curve_knot_count(set));
+}
+
+typedef struct r3d_lod_histogram r3d_lod_histogram_t;
+
+/* Projects a curve's bounds and knot errors at the same distance; returns whether any bit changed. A
+ * `histogram` takes each segment as R3D_CURVE_SEGMENT_TRIANGLES: all finest, each saved at the least tolerance
+ * that skips its knot or drops its curve. */
+bool r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
+                         uint32_t* curve_state, r3d_lod_histogram_t* histogram);
 
 /* The arrived bits of the state whose coarse bits are `coarse`; the
  * blending bits follow them (r3d_lod_blending()). */
@@ -244,16 +261,17 @@ uint8_t r3d_lod_dither_band(const r3d_lod_morph_t* morph, const r3d_lit_mesh_t* 
 
 /* What a round of picks saw: per bin, the triangles the groups whose error
  * projects there save drawn coarse (r3d_lit_lod_group_t.saves), and the
- * finest triangles of every instance picked. A group counts at the least
+ * finest triangles of every instance picked, its drawn curve segments
+ * among them (r3d_lod_pick_curves()). A group counts at the least
  * tolerance that turns it coarse: its error, or the tolerance whose
  * coverage cap (r3d_lod_steer_coverage()) its radius fits, whichever is
  * more. Below the first bin counts in it; past the last, or under a cap
  * of 0, nowhere. */
-typedef struct {
+struct r3d_lod_histogram {
     int32_t saves[R3D_LOD_BINS];
     int32_t finest;
     float unit; /* lod.tolerance_px's pixels per picture pixel: errors bin in the setting's */
-} r3d_lod_histogram_t;
+};
 
 /* The steering a raster keeps from round to round. */
 typedef struct r3d_lod_steer {

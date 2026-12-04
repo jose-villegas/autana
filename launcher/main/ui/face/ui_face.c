@@ -18,6 +18,12 @@
 #define UI_FACE_DROPDOWN_NAME_FORMAT "ui.dropdown.%u"
 
 static ui_mu_theme_t theme;
+
+uint32_t
+ui_text_rgb(void) {
+    return ui_rgb_value(theme.text);
+}
+
 /* ui_skin()'s copy, which theme.skin points at while a skin is set. */
 static ui_skin_t face_skin;
 static unsigned window_ordinal;

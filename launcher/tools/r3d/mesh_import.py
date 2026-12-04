@@ -30,17 +30,17 @@ from r3d.geometry import (  # noqa: E402
     closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
-    SettingsError, albedo_jobs, far_skin_region, match_meshes, load_import_settings, load_scene,
-    seal_camera,
+    SettingsError, albedo_jobs, far_skin_region, load_import_settings, load_scene,
+    seal_camera, thinned_triangles,
 )
 from r3d.light import (  # noqa: E402
     encode_srgb8,
     face_colours,
     light,
+    mean_area,
     merge_matching_colours,
     sample_albedo,
     to_srgb8,
-    triangle_mask,
     visible_from_region,
 )
 from r3d.lod.bake_levels import bake_lit_mesh
@@ -51,17 +51,21 @@ from r3d.lit_mesh import (  # noqa: E402
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
 from r3d.meshopt import PERMISSIVE
 from r3d.obj import alpha_tested
-from r3d.objects.budget import prototype_groups, start_budget
+from r3d.objects.budget import prototype_groups
+from r3d.objects.instances import place, place_triangles
 from r3d.objects.carve import free_repeats
 from r3d.objects import allocate
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
-from r3d.cards import emit as card_emit
+from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import midsurface  # noqa: E402
+from r3d.curves.thin_parts import thin_parts_at
+from r3d.curves.curve_fit import fit_curve, light_curve
+from r3d.curves import curve_asset, curve_format
 from r3d.simplify import Allocation, densify, simplify  # noqa: E402
 from r3d.thin import pieces, thin, thin_keep
 
@@ -210,9 +214,10 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, rng):
-    """Which source triangles the camera can see from its region."""
-    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, rng, *scene.region)
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit):
+    """Which source triangles the camera can see from its region; `unit` is the loaded source's mean triangle area,
+    so dropping faces (cards, masks) changes no other face's tries."""
+    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit)
 
 
 def thin_meshes(src, selected, thin, seed):
@@ -235,7 +240,7 @@ def thin_meshes(src, selected, thin, seed):
     return keep
 
 
-def thin_choice(src, tri_v, tri_m, settings, renderer, seen, selected):
+def thin_choice(src, tri_v, tri_m, settings, floor, seen, selected):
     """(per triangle, the share thinning keeps; its piece): the thin rule's material, and with
     simplify on, every aggregate of a cut-out material at the simplify ratio (the budget over the triangles seen).
     Carved objects are left to their own thinning."""
@@ -245,7 +250,7 @@ def thin_choice(src, tri_v, tri_m, settings, renderer, seen, selected):
     piece = np.full(len(tri_v), -1)
     if np.any(candidates):
         piece[candidates] = pieces(src.p, tri_v[candidates], tri_m[candidates])
-    ratio = start_budget(renderer.variant) / max(seen, 1) if settings.simplify else 1
+    ratio = floor / max(seen, 1) if settings.simplify else 1
     return thin_keep(tri_m, src.tri_o, piece, settings.thin, cut, ratio, src.names, skip=selected), piece
 
 
@@ -280,56 +285,36 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     with recorder.step("source load", 0) as step:
         src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
+    visibility_unit = mean_area(src.p, src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
-    tri_v, tri_t, tri_m = src.tri_v, src.tri_t, src.tri_m
-    source = with_triangles(src, tri_v, tri_t, tri_m) if settings.simplify else None
+    kept_src, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)
+    tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
+    # Objects drawn wholly in another form, cards or curves, keep their shape there and need no rest triangles.
+    masked_objects = np.setdiff1d(src.tri_o, kept_src.tri_o)
+    drawn_elsewhere = np.empty(0, dtype=int)
+    source = with_triangles(kept_src, kept_src.tri_v, kept_src.tri_t, kept_src.tri_m) if settings.simplify else None
     source_owners = np.unique(src.tri_o) if source is not None else ()
-    selected_cards = np.zeros(len(tri_v), dtype=bool)
     accepted_cards, card_report = [], None
-    # The replaced material leaves the geometry but keeps casting light: the light bake's occluders and bounce
-    # source hold it, so the surfaces the cards are drawn over keep its shadows.
+    # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
     if settings.cards is not None:
-        with recorder.step("cards", len(tri_v)) as step:
-            accepted_cards, card_report = card_emit.carded(src, settings, scene)
-            step["triangles_out"] = sum(report['triangles'] for _, _, report in accepted_cards)
+        # Card silhouette sampling needs the full source and its per-hit alpha test.
+        with recorder.step("cards", len(src.tri_v)) as step:
+            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
+            step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
             share = "always" if report['forced'] else f"{report['see_through']:.3f}"
-            unused = report['accepted'] and settings.thin is not None and settings.thin.material == name
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
-                f"(all area {report['covered_area']:.3f}), "
-                f"accepted={report['accepted']}{' (thin rule unused)' if unused else ''}")
-    masked_objects = card_only_owners = np.empty(0, dtype=int)
-    with recorder.step("alpha mask", len(tri_v)) as step:
-        keep = np.ones(len(tri_v), dtype=bool)
-        if settings.alpha_keep is not None:
-            keep, opaque = triangle_mask(src.p, src.uv, tri_v, tri_t, tri_m, src.textures, settings.alpha_keep)
-            masked_objects = np.setdiff1d(src.tri_o, src.tri_o[opaque])
-            if source is not None:
-                source = with_triangles(source, tri_v[opaque], tri_t[opaque], tri_m[opaque], tri_o=src.tri_o[opaque])
-        if accepted_cards:
-            unmasked = ~np.isin(src.tri_o, masked_objects)
-            cards = []
-            for material, shape, report in accepted_cards:
-                owners = src.tri_o[(tri_m == material) & unmasked]
-                if not len(owners):
-                    report['accepted'] = False
-                    continue
-                if int(shape['owner']) in masked_objects:
-                    shape['owner'] = str(owners[0])
-                cards.append((material, shape, report))
-            accepted_cards = cards
-            selected_cards = np.isin(tri_m, [material for material, _, _ in accepted_cards])
-            if selected_cards.any():
-                only = keep & selected_cards
-                light_only = tri_v[only], tri_t[only], tri_m[only]
-                card_only_owners = np.setdiff1d(src.tri_o[only], src.tri_o[keep & ~selected_cards])
-        if settings.alpha_keep is not None or selected_cards.any():
-            keep &= ~selected_cards
-            tri_v, tri_t, tri_m = tri_v[keep], tri_t[keep], tri_m[keep]
-            src.tri_o = src.tri_o[keep]
-            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
-        step["triangles_out"] = len(tri_v)
+                f"(all area {report['covered_area']:.3f}), spill={report['spill']:.3f}, "
+                f"objects kept={len(report['objects_kept'])}, accepted={report['accepted']}")
+        carded = card_decide.replaced_triangles(src, (shape['rule']['match'] for _, shape, _ in accepted_cards))
+        selected_cards = carded[keep]
+        if selected_cards.any():
+            light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
+            drawn_elsewhere = np.setdiff1d(kept_src.tri_o[selected_cards], kept_src.tri_o[~selected_cards])
+            tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
+            kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
+    src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
     # leave the geometry, and the far skin stays what the sheet shows from behind.
@@ -364,8 +349,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
-    meshes = settings.meshes if carve and settings.simplify else ()
-    selected = match_meshes(src.tri_o, tri_m, src.object_names, src.names, meshes) if meshes else {}
+    thinned = thinned_triangles(settings.thin, tri_m, src.names)
+    curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
+    excluded = np.zeros(len(tri_v), dtype=bool)
+    for part in curve_parts:
+        excluded[part.triangles] = True
+    drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded]))
+    if selected:
+        remaining = set(src.tri_o.tolist())
+        selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
     if carve and settings.simplify and scene is not None:
         position_scale = POSITION_SCALE if settings.position_scale is None else settings.position_scale
         masked = np.flatnonzero(alpha_tested(src.textures))
@@ -384,12 +376,26 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, rng)
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
+                                     visibility_unit)
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum())) as step:
         points, held = src.p, np.zeros(len(tri_v), dtype=bool)
-        keep, piece = thin_choice(src, tri_v, tri_m, settings, renderer, int(seen.sum()), selected)
+        seen_for_thinning = int(seen.sum())
+        # Keep the source's share in the thinning ratio when cards take its place.
+        if settings.simplify and light_only is not None and len(light_only[0]):
+            card_faces, _, card_materials = light_only
+            if visibility:
+                card_double = np.isin(card_materials, [i for i, name in enumerate(src.names) if name in double_names])
+                query = occluder if job.bake else RayQuery(src.p, light_src.tri_v)
+                card_seen = visible_triangles(visibility, scene, src.p, card_faces, card_double, query,
+                                              settings.seed, visibility_unit)
+                seen_for_thinning += int(card_seen.sum())
+            else:
+                seen_for_thinning += len(card_faces)
+        floor = renderer.variant.triangles if settings.simplify else None
+        keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected)
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, rng)
             seen &= kept
@@ -397,15 +403,29 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         if selected:
             carved = np.isin(src.tri_o, list(selected))
             seen[carved] = carved_keep[carved]
+        seen &= ~excluded
+        if curve_parts and not seen.any():
+            raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
         step["triangles_out"] = int(seen.sum())
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     boxes = []
     mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes)
-    required_owners = np.setdiff1d(source_owners, np.union1d(masked_objects, card_only_owners),
+    required_owners = np.setdiff1d(source_owners, np.union1d(masked_objects, drawn_elsewhere),
                                     assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
+        curves = []
+        for part in curve_parts:
+            curve = fit_curve(src.p, src.tri_v, part)
+            if job.bake:
+                curve = light_curve(curve, src, part, occluder, scene.lights, job.bake.ray_offset, bounce,
+                                    ao=job.bake.ao, bounce_intensity=scene.indirect.intensity,
+                                    double_sided=np.isin(src.tri_m[part.triangles],
+                                                          [i for i, name in enumerate(src.names) if name in double_names]))
+            else:
+                curve = light_curve(curve, src, part, None, [], 0)
+            curves.append(curve)
         if settings.simplify:
             log("splitting evenly")
             wp, wt = weld_keeping(points, shown_v)
@@ -446,15 +466,18 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         stand_ins = _missing_stand_ins(source, missing, visibility_culled, boxes, job, scene, occluder, bounce)
         step["triangles_out"] = len(tris)
     ceiling = getattr(renderer.variant, "ceiling", None)
-    card_triangles = sum(report['triangles'] for _, _, report in accepted_cards)
+    # Cards are paid first: each copy draws its card and each prototype stores it.
+    card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
+                      sum(report['triangles'] for _, _, report in accepted_cards))
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners):
             steps = settings.simplify
-            positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, start_budget(renderer.variant),
+            positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
                                                    allocation=Allocation(tri_o=owners, object_names=src.object_names,
-                                                                         material_names=src.names, meshes=meshes, selection=selected,
+                                                                         material_names=src.names, selection=selected,
                                                                          double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
                                                                          ceiling=ceiling, fixed=card_triangles,
+                                                                         split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
                                                                          shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,
                                                                                                              occluder, bounce, **kw)) if job.bake else None,
                                                                          shade_shared=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,
@@ -468,23 +491,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
         step["triangles_out"] = len(tris)
-    from r3d.objects.instances import Instance
-
-    for material, card_shape, _ in accepted_cards:
-        p, albedo = card_shape['positions'], card_shape['albedo']
-        if not job.bake:
-            colours = np.tile(encode_srgb8(albedo), 2)
-        elif src.names[material] in double_names:
-            # Double-sided cards represent leaves facing every way, so both faces take the brighter side.
-            radiance = light(p, card_shape['normals'], np.ones(len(p), bool), intersector, scene.lights,
-                             job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
-                             bounce_intensity=scene.indirect.intensity)
-            colours = np.tile(to_srgb8(albedo * radiance, scene.tonemap_white), 2)
-        else:
-            colours = sided_light(p, card_shape['normals'], np.ones(len(p), bool), albedo, albedo, intersector,
-                                  scene, job, bounce=bounce)
-        instance = Instance(card_shape['owner'], np.eye(3), np.zeros(3), False, 0.0)
-        card_shape['copies'] = [(instance, (p, colours, card_shape['tris'], card_shape['labels']))]
+    for group, card_shape, _ in accepted_cards:
+        shade_cards(src, job, scene, group, card_shape, occluder, bounce)
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
     if card_report is not None:
@@ -494,19 +502,42 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         missing_output = [source.object_names[obj] for obj in required_owners if not counts.get(obj)]
         if missing_output:
             raise SettingsError(f"source objects emitted zero triangles: {', '.join(missing_output)}")
-        for _, shape, _ in accepted_cards:
-            owner = int(shape['owner'])
-            counts[owner] = counts.get(owner, 0) + len(shape['tris'])
+        for group, shape, _ in accepted_cards:
+            for copy in group.copies:
+                owner = int(copy.object_name)
+                counts[owner] = counts.get(owner, 0) + len(shape['tris'])
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
                                           for obj in stand_ins if obj in visibility_culled}
-    drawn = mesh_report.get('scene_total', len(tris) + card_triangles)
-    stored = mesh_report.get('stored_total', len(tris) + card_triangles)
+    drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0])
+    stored = mesh_report.get('stored_total', len(tris) + card_triangles[1])
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
     return SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris, tri_double=tri_double,
-                           tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes)
+                           tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes, curves=curves)
+
+
+def shade_cards(src, job, scene, group, shape, occluder, bounce):
+    """Place and light a shared card shape at each copy's world transform."""
+    albedo = shape['albedo']
+    copies = []
+    for instance in group.copies:
+        p, faces = place_triangles(shape['positions'], shape['tris'], instance)
+        normals = place(shape['normals'], instance.linear, 0.0)
+        if not job.bake:
+            colours = np.tile(encode_srgb8(albedo), 2)
+        elif src.names[group.material] in job.settings.double_sided:
+            # Double-sided cards represent leaves facing every way, so both faces take the brighter side.
+            radiance = light(p, normals, np.ones(len(p), bool), occluder, scene.lights,
+                             job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
+                             bounce_intensity=scene.indirect.intensity)
+            colours = np.tile(to_srgb8(albedo * radiance, scene.tonemap_white), 2)
+        else:
+            colours = sided_light(p, normals, np.ones(len(p), bool), albedo, albedo, occluder,
+                                  scene, job, bounce=bounce)
+        copies.append((instance, (p, colours, faces, shape['labels'])))
+    shape['copies'] = copies
 
 
 def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bounce, *, preserve_corners=False,
@@ -590,6 +621,11 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
             meshlet_triangles=job.settings.meshlet_triangles, morph=morph_blob if job.settings.morph else None,
             lod=job.settings.lod and getattr(renderer, "fit", None) is None, **geometry.scale)
     copies = []
+    curves = getattr(geometry, "curves", None)
+    if curves:
+        entries.append((lcol_asset.sibling_name(name, curve_format.NAME_SUFFIX), curve_asset.TYPE,
+                        curve_asset.write_curves(curves, mesh.position_scale,
+                                                 scene.tonemap_white if job.bake else 0.0)))
     for shape in getattr(geometry, "shapes", None) or ():
         products, placed = write_shape(job, scene, out_dir, name, geometry, shape, recorder)
         entries.extend(products)
@@ -602,8 +638,6 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
 def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     """One local mesh per handedness and double-sided mask (copies joined by surface keep their own materials,
     which may differ in sidedness), with colour sets following its baked array order."""
-    from r3d.objects.instances import place
-
     masked = "vertex_uvs" in shape
     flat = job.renderer.face_samples and not masked
     double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]

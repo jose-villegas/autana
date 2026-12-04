@@ -345,6 +345,17 @@ histogram_add_finest(r3d_lod_histogram_t* histogram, const r3d_lit_mesh_t* mesh)
     }
 }
 
+/* Adds `triangles` to `histogram` at the bin of `px`, picture pixels: saved
+ * at that tolerance and past it. */
+static void
+histogram_add_pixels(r3d_lod_histogram_t* histogram, float px, int triangles) {
+    const float at = px * histogram->unit;
+    const int bin = error_bin(at * at);
+    if (bin >= 0) {
+        histogram->saves[bin] += triangles;
+    }
+}
+
 /* Adds group `group`'s saves to `histogram`, if there is one, at the bin
  * of the least tolerance that turns it coarse at `at`'s nearest depth, in
  * the histogram's pixels: its error, or the tolerance whose cap its radius
@@ -357,11 +368,31 @@ histogram_add(r3d_lod_histogram_t* histogram, const r3d_lit_lod_group_t* group, 
         return;
     }
     const float nearest = mathf_max(mathf_sqrt(at->distance_squared) - at->radius, at->near_z);
-    const float px = mathf_max(error, radius * tolerance / covered) * histogram->unit / nearest;
-    const int bin = error_bin(px * px);
-    if (bin >= 0) {
-        histogram->saves[bin] += group->saves;
+    histogram_add_pixels(histogram, mathf_max(error, radius * tolerance / covered) / nearest, group->saves);
+}
+
+/* Adds `curve`'s segments to `histogram`, each R3D_CURVE_SEGMENT_TRIANGLES:
+ * all finest; a skippable knot saves one segment at its error, if that is
+ * under `drop_px`, where the whole curve drops and saves the rest. */
+static void
+histogram_add_curve(r3d_lod_histogram_t* histogram, const r3d_lit_mesh_t* mesh, const r3d_curve_t* curve,
+                    float pixels_per_tick, float drop_px) {
+    const int segments = curve->count - 1;
+    if (segments <= 0) {
+        return;
     }
+    histogram->finest += R3D_CURVE_SEGMENT_TRIANGLES * segments;
+    int skipped = 0;
+    const int end = curve->first + curve->count;
+    for (int k = curve->first + 1; k < end - 1; k++) {
+        const uint16_t error = mesh->curve_errors[k];
+        const float px = (float)error * pixels_per_tick;
+        if (error != R3D_CURVE_ERROR_KEEP && px < drop_px) {
+            histogram_add_pixels(histogram, px, R3D_CURVE_SEGMENT_TRIANGLES);
+            skipped++;
+        }
+    }
+    histogram_add_pixels(histogram, drop_px, R3D_CURVE_SEGMENT_TRIANGLES * (segments - skipped));
 }
 
 /* Clears `state` words of level state; whether any bit was set. */
@@ -586,4 +617,40 @@ int
 r3d_lod_steer_coverage(float tolerance_px, float floor_px, int permille) {
     const float risen = (float)permille * (tolerance_px / floor_px);
     return risen < (float)INT32_MAX ? (int)risen : INT32_MAX;
+}
+
+bool
+r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
+                    uint32_t* curve_state, r3d_lod_histogram_t* histogram) {
+    const lod_view_t view = lod_view(lens);
+    const lod_limits_t limits = lod_limits(lod, lens, 1.0F);
+    const float focal_ticks = view.focal * view.units_per_tick;
+    bool changed = false;
+    for (int i = 0; i < mesh->curve_count; i++) {
+        const r3d_curve_t* curve = &mesh->curves[i];
+        const box3f_t box = box3f_from_box3s(r3d_curve_box(curve), 1.0F);
+        const vec3f_t extent = box3f_half_extent(box);
+        const float radius = mathf_sqrt(vec3f_dot(extent, extent));
+        const float nearest = bounds_nearest(&view, box3f_centre(box), radius, lens->project.near_z);
+        const float pixels_per_tick = focal_ticks / nearest;
+        const float drop_at = bits32_get(curve_state, i) ? limits.leave : limits.enter;
+        const float extent_px = (radius + radius) * pixels_per_tick;
+        if (histogram != NULL) {
+            histogram_add_curve(histogram, mesh, curve, pixels_per_tick, extent_px);
+        }
+        const bool dropped = extent_px <= drop_at;
+        changed |= bits32_put(curve_state, i, dropped);
+        if (dropped) {
+            continue;
+        }
+        const int end = curve->first + curve->count;
+        for (int k = curve->first + 1; k < end - 1; k++) {
+            const size_t bit = (size_t)mesh->curve_count + k;
+            const float skip_at = bits32_get(curve_state, bit) ? limits.leave : limits.enter;
+            const uint16_t error = mesh->curve_errors[k];
+            changed |= bits32_put(curve_state, bit,
+                                  error != R3D_CURVE_ERROR_KEEP && (float)error * pixels_per_tick <= skip_at);
+        }
+    }
+    return changed;
 }

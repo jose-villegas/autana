@@ -91,8 +91,7 @@ class LodAssetTests(unittest.TestCase):
             start.write_bytes(mesh_bundle.encode(entries, copies))
             job.settings.lod = True
             copy_triangles = sum(bundle_count(entries, [row["mesh"]]) for row in copies)
-            job.renderer.variant = SimpleNamespace(name="fixture", triangles=len(grid.tris) + copy_triangles,
-                                                   split_reserve=0)
+            job.renderer.variant = SimpleNamespace(name="fixture", triangles=len(grid.tris) + copy_triangles)
             job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
                                                surface_weight=0, surface_margin=0, budget=len(grid.tris))
             target = work / (job.asset_name + ".fit" + mesh_bundle.SUFFIX)

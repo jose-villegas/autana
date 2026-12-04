@@ -326,7 +326,8 @@ $PY tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work scratch prep
 `NAME` is the fitted scene object, or its variant when only one object fits that variant.
 
 `prepare` bakes the lit start at [shared shape error](../../../docs/render/offline/Mesh-Import.md#shared-shape-error)
-and traces training and closure probe references.
+and traces training and closure probe references. The importer pays for cards first. A fitted start keeps its
+[split reserve](../../../docs/render/offline/Mesh-Import.md#split-reserve) free in both totals.
 `fit` moves the rest against the training probes using `fit.optimise` and
 checks the stored result against the closure probes.
 

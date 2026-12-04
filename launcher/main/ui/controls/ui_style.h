@@ -23,10 +23,11 @@
 #define UI_SHELL_TEXT         0xE6EAF2
 #define UI_SHELL_BUTTON       0x161A28
 #define UI_SHELL_BUTTON_HOVER 0x232A40
-#define UI_SHELL_ACCENT       0x3DDC97
+#define UI_SHELL_ACCENT       UI_GOOD_RGB
 #define UI_SHELL_PANEL_FACE   0x10141F
 #define UI_SHELL_CAPTION      0x8C96AA
 #define UI_SHELL_MUTED        0x4B5266
+
 /* An icon beside a label, in pixels: half again the label's line. */
 #define UI_SHELL_ICON_SIDE    24
 

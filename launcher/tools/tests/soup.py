@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from r3d.import_settings import LIGHT_MODE_BAKED, load_light
-from r3d.geometry import corner_normals
+from r3d.geometry import BOX_FACES, corner_normals
 from r3d.light import LIGHT_GAMMA
 from r3d.ray_query import RayQuery
 from tests import r3d_env  # noqa: F401  (keeps Windows LLVM loaded until exit)
@@ -25,9 +25,7 @@ def box(extents):
     """An axis-aligned box centred on the origin with outward-facing triangles."""
     half = np.asarray(extents, dtype=np.float64) / 2.0
     corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=np.float64) * half
-    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-    faces = [tri for a, b, c, d in quads for tri in ((a, b, c), (a, c, d))]
-    soup = Soup(corners, faces)
+    soup = Soup(corners, BOX_FACES)
     centre = corners.mean(axis=0)
     for index, (a, b, c) in enumerate(soup.faces):
         normal = np.cross(corners[b] - corners[a], corners[c] - corners[a])

@@ -508,16 +508,16 @@ test_the_start_button_itself_does_not_crash_the_menu(void) {
 
 #endif /* DEVICE_BUILD */
 
+#ifdef DEVICE_BUILD
 void
 run_sand_colour_modes_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_indexed_mode_does_not_survive_a_return_to_the_menu);
     RUN_TEST(test_the_start_button_itself_does_not_crash_the_menu);
     RUN_TEST(test_mixed_flip);
     RUN_TEST(test_gas_over_pile);
     RUN_TEST(test_levelling_pool);
     RUN_TEST(test_settled_pour);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_sand_colour_modes_suite);
+SUITE_DEVICE_ONLY(run_sand_colour_modes_suite, "exercises sand through device framebuffer layout changes");
