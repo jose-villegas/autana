@@ -24,6 +24,7 @@
 #define r3d_pipeline_cull_cut          constant_r3d_pipeline_cull_cut
 #define r3d_pipeline_cull_blending     constant_r3d_pipeline_cull_blending
 #define r3d_pipeline_fit_curves        constant_r3d_pipeline_fit_curves
+#define r3d_pipeline_mark_curve_runs   constant_r3d_pipeline_mark_curve_runs
 #define r3d_pipeline_transform         constant_r3d_pipeline_transform
 #define r3d_pipeline_transform_morphed constant_r3d_pipeline_transform_morphed
 #define r3d_pipeline_transform_split   constant_r3d_pipeline_transform_split
