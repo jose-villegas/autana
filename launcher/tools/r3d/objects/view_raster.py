@@ -1,12 +1,11 @@
 """Raster coverage and depth in orthographic image space."""
 
-from itertools import batched
-
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt
 
-DEPTH_BATCH = 128
+# Pixels of triangle bounding boxes rasterised at once.
+DEPTH_BATCH_PIXELS = 1 << 19
 DEPTH_EDGE_TOLERANCE = 1e-6
 PIXEL_HALF = 0.5
 # A spill ignores its farthest 5% of pixels, and a thickness its thinnest 90%.
@@ -35,8 +34,8 @@ def polygon_depth(pixels, depths, side, *, conservative=False):
     high = np.minimum(np.floor(pixels.max(axis=1) - 0.5 + reach), side - 1).astype(int)
     widths, heights = np.maximum(high - low + 1, 0).T
     visible = np.flatnonzero((conservative | (area != 0)) & (widths > 0) & (heights > 0))
-    for batch in batched(visible, DEPTH_BATCH):
-        indices = np.asarray(batch)
+    batch = np.cumsum(widths[visible] * heights[visible]) // DEPTH_BATCH_PIXELS
+    for indices in np.split(visible, np.flatnonzero(np.diff(batch)) + 1):
         sizes = widths[indices] * heights[indices]
         starts = np.cumsum(sizes) - sizes
         tri = np.repeat(indices, sizes)

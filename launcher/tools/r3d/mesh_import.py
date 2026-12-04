@@ -25,7 +25,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
+from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
 from r3d.geometry import (  # noqa: E402
     closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, vertex_normals, weld_keeping,
 )
@@ -160,7 +160,8 @@ def sided_light(points, normals, double, front_albedo, back_albedo, intersector,
 
 
 def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, preserve_corners=False):
-    """Vertices split along creases and lit on their own normals, near colours merged. In a scene with a
+    """Vertices split along creases and lit on their own normals, near colours merged. With `preserve_corners`,
+    for geometry already simplified, the colours are fitted to its faces instead (face_fit) and no vertex merges. In a scene with a
     double-sided material (src.two_sided) colours have six channels: the front, lit on the normal, and the back,
     lit on the reversed normal, zero for a single-sided material."""
     normals = corner_normals(mp, mt)
@@ -169,19 +170,25 @@ def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *,
     key = np.concatenate([np.round(corner_pos * grid), np.round(corner_n * 64)], axis=1).astype(np.int64)
     _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
     vpos, vn, vtris = corner_pos[first], corner_n[first], inverse.reshape(-1, 3)
-    spacing = vertex_spacing(vpos, vtris)
-    albedo = albedo_at(src, vpos, spacing, material)
-    welded = np.unique(np.round(vpos * grid).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
-    if src.two_sided:
-        back = back_albedo_at(src, vpos, vn, albedo, spacing) if double else albedo
-        vrgb = sided_light(vpos, vn, np.full(len(vpos), double), albedo, back, intersector, scene, job,
-                           bounce=bounce, bounce_groups=welded)
-    else:
-        radiance = light(vpos, vn, np.full(len(vpos), double), intersector, scene.lights, job.bake.ray_offset,
-                         bounce, bounce_groups=welded, ao=job.bake.ao, bounce_intensity=scene.indirect.intensity)
-        vrgb = to_srgb8(albedo * radiance, scene.tonemap_white)
+
+    def lit(points, normals, spacing, groups=None):
+        albedo = albedo_at(src, points, spacing, material)
+        if src.two_sided:
+            back = back_albedo_at(src, points, normals, albedo, spacing) if double else albedo
+            return sided_light(points, normals, np.full(len(points), double), albedo, back, intersector, scene, job,
+                               bounce=bounce, bounce_groups=groups)
+        radiance = light(points, normals, np.full(len(points), double), intersector, scene.lights,
+                         job.bake.ray_offset, bounce, bounce_groups=groups, ao=job.bake.ao,
+                         bounce_intensity=scene.indirect.intensity)
+        return to_srgb8(albedo * radiance, scene.tonemap_white)
+
     if preserve_corners:
+        face, weights, area, points, normals = face_fit.face_points(vpos, vn, vtris, intersector,
+                                                                    job.bake.ray_offset)
+        vrgb = face_fit.vertex_colours(len(vpos), vtris, face, weights, area, lit(points, normals, np.sqrt(2 * area)))
         return corner_pos, vrgb[inverse], np.arange(len(corner_pos)).reshape(-1, 3), labels
+    welded = np.unique(np.round(vpos * grid).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
+    vrgb = lit(vpos, vn, vertex_spacing(vpos, vtris), welded)
     return merge_matching_colours(vpos, vrgb, vtris, grid, job.bake.colour_merge_step, labels=labels)
 
 
