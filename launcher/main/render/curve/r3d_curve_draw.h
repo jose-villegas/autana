@@ -13,7 +13,7 @@ typedef struct {
     uint16_t color, coverage;
     uint8_t count;
     bool quad;
-    uint16_t depth; /* the nearest its pixels write */
+    uint16_t depth; /* its nearer end's */
     r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS];
     r3d_span_ribbon_vertex_t* extra;
 } r3d_curve_segment_t;

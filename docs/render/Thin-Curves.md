@@ -31,8 +31,8 @@ stays in the mesh, and so does the material that
 |---|---|
 | Switch | The `curves` render setting enables drawing and depth fit for curves. It defaults to off |
 | Cull | Skip each run of neighbouring curves whose shared box is out of view, for the LOD pick too. Test each remaining curve box once, against the planes its run crosses, and use its bounds for depth fit. The cores share the largest curve set when it dominates the frame |
-| Setup | Split visible curves between the cores to project knots and box each segment in draw-time scratch. The [frame cap](../../launcher/main/render/curve/r3d_curve.h) bounds setup |
-| Draw | After the mesh, each band skips segments whose whole box is behind drawn depth, then builds and fills the ribbons of the rest, opaque first. Segment row ranges help balance the bands. Interior quads walk rows with two edge steppers and write one span per row |
+| Setup | Split visible curves between the cores to project knots and prepare ribbons in draw-time scratch. Clipped polygons use overflow corners. The [frame cap](../../launcher/main/render/curve/r3d_curve.h) bounds setup |
+| Draw | After the mesh, each band fills its intersecting ribbons, opaque first, skipping those whose whole box is behind drawn depth. Ribbon row ranges help balance the bands. Interior quads walk rows with two edge steppers and write one span per row |
 | Line | A segment at most one pixel wide at both ends and taller than wide on screen draws as a one-pixel line: setup clips it to the picture and keeps its two ends, skipping corners and the clip polygon; the fill draws one pixel a row, the coverage scaled by length over height so it carries the ink of the ribbon it replaces. A shallow one stays a ribbon, which measured faster |
 | Width | Draw at least one picture pixel; an end-on segment draws one square, as wide as its wider end |
 | Coverage | Subpixel ribbons fade by true width / drawn width, depth-tested, mixing over what is behind; they write depth only over empty depth, mixed with the clear colour, so upscaling shows them. Solid ribbons write depth |
