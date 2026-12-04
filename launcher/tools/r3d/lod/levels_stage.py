@@ -19,15 +19,12 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     replaced = {key for key, kind, _ in entries if key in rest_assets and kind != curve_format.TYPE}
     morph = any(kind == morph_asset.TYPE and key in replaced for key, kind, _ in entries)
     q, rgb, tris, double, face = finest_triangles(mesh)
-    positions = q / mesh.position_scale
-    if camera is not None:
-        from r3d.lod.seen_triangles import seen_triangles
-
-        keep = seen_triangles(positions, tris, double, camera)
-        tris, double = tris[keep], double[keep]
-        if face is not None:
-            face = face[keep]
-    rest, _ = rest_bundle_entries(name, positions, rgb, tris, double, position_scale=mesh.position_scale,
+    morph = morph_blob if morph else None
+    rest, _ = rest_bundle_entries(name, q / mesh.position_scale, rgb, tris, double, position_scale=mesh.position_scale,
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
-                                  morph=morph_blob if morph else None, **options)
+                                  morph=morph, **options)
+    if camera is not None:
+        from r3d.lod.seen_triangles import cull_rest
+
+        rest = cull_rest(rest, camera, morph)
     return mesh_bundle.encode([row for row in entries if row[0] not in replaced] + rest, copies)

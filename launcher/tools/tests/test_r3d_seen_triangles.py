@@ -10,11 +10,16 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import mesh_bundle
+from r3d import lit_mesh, mesh_bundle, morph_asset
+from r3d.geometry import face_normals
 from r3d.lit_mesh import MESHLET_TRIANGLES, finest_triangles, read_rest_mesh, rest_bundle_entries
+from r3d.lod import seen_triangles as cull
+from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.levels_stage import levels
+from r3d.lod.morph import morph_blob
 from tests.r3d_env import needs_llvm
 from test_mesh_bundle import bundle_fixture
+from test_r3d_lod_bake import wavy_grid
 from test_r3d_views_probes import closed_box
 
 NAME = "room"
@@ -85,21 +90,8 @@ class SeenTrianglesTests(unittest.TestCase):
             with self.subTest(two_sided=two_sided):
                 corners = points[tris]
                 target = (corners[:, :, 2] == 3).all(axis=1) & (corners[:, :, 1].max(axis=1) == 0.5)
-                fallback = corners[:, :, 1].max(axis=1) == 2
                 seen = seen_triangles(points, tris, [two_sided, False, False], CAMERA)
                 self.assertEqual(seen[target].tolist(), [not two_sided])
-                self.assertEqual(seen[fallback].tolist(), [True])
-
-    def test_a_hidden_piece_keeps_its_largest_triangle(self):
-        from r3d.lod.seen_triangles import seen_triangles
-
-        room, walls = closed_box(4)
-        points = np.vstack((room, [[5, 0, 0], [5, 1, 0], [5, 0, 1], [5, 0, 0], [5, 0, 1], [5, -2, 0]]))
-        tris = np.vstack((walls[:, ::-1], np.arange(6).reshape(-1, 3) + len(room)))
-        corners = points[tris]
-        behind = (corners[:, :, 0] == 5).all(axis=1)
-        seen = seen_triangles(points, tris, np.zeros(len(tris), dtype=bool), CAMERA)
-        np.testing.assert_array_equal(seen[behind], corners[behind, :, 1].min(axis=1) == -2)
 
     def test_levels_cull_the_rest_and_preserve_copies(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -117,3 +109,84 @@ class SeenTrianglesTests(unittest.TestCase):
         output, output_copies = mesh_bundle.decode(culled)
         self.assertEqual(output_copies, copies)
         self.assertEqual([row for row in output if row[0] in {key for key, _, _ in copies_assets}], copies_assets)
+
+
+class CutClustersTests(unittest.TestCase):
+    def test_levels_keep_cluster_order_tree_and_group_pairs(self):
+        source = bake_lit_mesh(*wavy_grid())
+        data = mesh_bundle.encode(lit_mesh.bundle_entries(NAME, source, morph_blob), [])
+        options = dict(leaf_triangles=MESHLET_TRIANGLES)
+        baseline = read_rest_mesh(*mesh_bundle.decode(levels(data, NAME, True, MESHLET_TRIANGLES, **options)))
+        with patch.object(cull, "seen_triangles", side_effect=lambda p, t, d, c: np.arange(len(t)) % 2 == 0):
+            entries, copies = mesh_bundle.decode(levels(data, NAME, True, MESHLET_TRIANGLES, camera=CAMERA, **options))
+        cut = read_rest_mesh(entries, copies)
+        self.assertIn(morph_asset.name_for_mesh(NAME), {key for key, _, _ in entries})
+        self.assertGreater(len(baseline.groups), 0)
+        self.assertEqual(cut.lod, baseline.lod)
+        np.testing.assert_array_equal(cut.groups[:, :-1], baseline.groups[:, :-1])
+        self.assertEqual(len(cut.clusters), len(baseline.clusters))
+        self.assertGreater(len(baseline.nodes), 1)
+        self.assertEqual([(n["first"], n["count"], n["leaf"]) for n in cut.nodes],
+                         [(n["first"], n["count"], n["leaf"]) for n in baseline.nodes])
+        self.assertLess(lit_mesh.finest_count(cut), lit_mesh.finest_count(baseline))
+        for fine, before, after in zip(lit_mesh.finest(baseline), baseline.clusters, cut.clusters):
+            _, _, first, count, _, _, double = before
+            _, _, cut_first, cut_count, _, _, cut_double = after
+            self.assertEqual(cut_double, double)
+            original = [tuple(row) for row in baseline.pos[baseline.tris[first:first + count]].reshape(count, -1)]
+            kept = [tuple(row) for row in cut.pos[cut.tris[cut_first:cut_first + cut_count]].reshape(cut_count, -1)]
+            self.assertTrue(kept)
+            self.assertEqual(kept, [row for row in original if row in kept] if fine else original)
+
+    def test_split_rest_keeps_hidden_clusters_largest_triangle_and_colours(self):
+        part = np.array([[0., 0, 0], [2, 0, 0], [0, 2, 0], [0, -4, 0]])
+        separation = 8
+        points = np.concatenate([part, part + [separation, 0, 0]])
+        tris = np.array([[0, 1, 2], [1, 0, 3], [4, 5, 6], [5, 4, 7]])
+        double = np.array([False, False, True, True])
+        for colour_kind, size in (("rgb", len(points)), ("face_colors", len(tris))):
+            with self.subTest(colour_kind=colour_kind):
+                front = np.arange(size * lit_mesh.RGB_CHANNELS).reshape(size, -1)
+                back = 255 - front
+                if colour_kind == "rgb":
+                    source = lit_mesh.bake_lit_mesh(points, front, tris, double, back_rgb=back)
+                else:
+                    source = lit_mesh.bake_lit_mesh(points, None, tris, double, face_rgb=front, back_face_rgb=back)
+                data = mesh_bundle.encode(lit_mesh.bundle_entries(NAME, source), [])
+
+                def seen(pos, faces, sides, camera):
+                    return ~sides & (pos[faces, 1].max(axis=1) == part[:, 1].max())
+
+                with patch.object(lit_mesh, "MAX_VERTICES", len(part)):
+                    reference, copies = mesh_bundle.decode(levels(data, NAME, False, MESHLET_TRIANGLES))
+                    with patch.object(cull, "seen_triangles", side_effect=seen) as query:
+                        result, result_copies = mesh_bundle.decode(levels(data, NAME, False, MESHLET_TRIANGLES,
+                                                                         camera=CAMERA))
+                query.assert_called_once()
+                self.assertEqual(len(query.call_args.args[1]), len(tris))
+                parts = mesh_bundle.rest_parts(reference, copies)
+                self.assertEqual(len(parts), 2)
+                self.assertEqual(mesh_bundle.rest_parts(result, result_copies), parts)
+                for name in parts:
+                    before = lit_mesh.read_bundle_mesh(reference, name)
+                    after = lit_mesh.read_bundle_mesh(result, name)
+                    self.assertEqual(len(before.clusters), 1)
+                    self.assertEqual(len(after.clusters), 1)
+                    self.assertEqual(len(after.tris), 1)
+                    _, areas = face_normals(before.pos, before.tris)
+                    hidden = before.clusters[0][-1]
+                    row = np.argmax(areas) if hidden else np.argmin(areas)
+                    corners = before.tris[row]
+                    used = np.sort(corners)
+                    np.testing.assert_array_equal(after.pos, before.pos[used])
+                    np.testing.assert_array_equal(after.pos[after.tris[0]], before.pos[corners])
+                    np.testing.assert_array_equal(after.clusters[0][4], after.pos.min(axis=0))
+                    np.testing.assert_array_equal(after.clusters[0][5], after.pos.max(axis=0))
+                    self.assertEqual(after.clusters[0][-1], hidden)
+                    rows = used if colour_kind == "rgb" else [row]
+                    np.testing.assert_array_equal(getattr(after, colour_kind), getattr(before, colour_kind)[rows])
+                    back_attr = "back_" + colour_kind
+                    if hidden:
+                        np.testing.assert_array_equal(getattr(after, back_attr), getattr(before, back_attr)[rows])
+                    else:
+                        self.assertIsNone(getattr(after, back_attr))
