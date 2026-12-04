@@ -37,6 +37,7 @@ mesh. Nothing here runs on the board.
 | [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to probe references with a differentiable rasterizer and splits edges at T-junctions; see [Appearance fit](#appearance-fit). |
 | [fit/wave_sweep.py](fit/wave_sweep.py) | Fits coarse wave sheets to fine ones over amplitude × frequency per wave shape and measures flipped triangles, normal error, back-face, dark and hole pixels: `wave_sweep.py --out DIR`, a CSV and heat maps drawn from it. |
 | [objects/](objects/objects_report.py) | Rigid instances, triangles saved and residuals: `objects_report.py SCENE.scene.toml --object NAME --out DIR`. |
+| [lod/levels_stage.py](lod/levels_stage.py) | Drops fitted rest triangles that no probe in the camera region sees. Each connected piece keeps at least its largest triangle if no probe sees it. |
 | [lod/](lod/lod_replay.py) | Cluster levels of a fitted mesh, picked along its camera path at fixed tolerances and budgets: `lod_replay.py SCENE.scene.toml --object NAME --out DIR`; see [Levels of detail](../../../docs/render/frame/Levels-of-Detail.md). |
 | [poses.py](poses.py) | Reads the camera poses file `tools/anim/track_host.py` writes, samples a scene camera's path through it from the clip's `.anim.toml`, and casts a pose's pinhole rays. |
 | [fitted_variant.py](fitted_variant.py) | Remakes a scene renderer's fitted mesh from the `fit` recipe it records; see [A fitted variant](#a-fitted-variant). |

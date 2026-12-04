@@ -551,6 +551,9 @@ def package_name(text):
 @functools.cache
 def requirement_pins(stage):
     """(file, line) of every requirement a stage's key counts (see pinned_requirements)."""
+    if stage == "levels":
+        # Shared fit geometry uses the mesh packages; the rasterizer imports its GPU packages only when fitting.
+        return requirement_pins("mesh")
     return pinned_requirements(stage_files(stage))
 
 
@@ -731,13 +734,14 @@ def stage_keys(job, scene, tools, starts=None):
         fit_settings = fit_recipe(job.renderer.fit)
         # Different limits and probe cameras can yield identical input bytes.
         variant = job.renderer.variant
+        camera = seal_camera(scene)
         fit_settings.update(triangles=variant.triangles,
-                            ceiling=getattr(variant, "ceiling", None), seal_camera=seal_camera(scene))
+                            ceiling=getattr(variant, "ceiling", None), seal_camera=camera)
         fit = None if start_sha256 is None or reference_sha256 is None else digest(
             ["fit", reference_sha256, start_sha256, fit_settings, tools["fit"]])
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(
-            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), tools["levels"]])
+            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera, tools["levels"]])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels}
     return keys
