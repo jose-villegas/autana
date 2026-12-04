@@ -71,7 +71,8 @@ typedef struct r3d_lod_histogram r3d_lod_histogram_t;
 
 /* Projects a curve's bounds and knot errors at the same distance; returns whether any bit changed. A
  * `histogram` takes each segment as R3D_CURVE_SEGMENT_TRIANGLES: all finest, each saved at the least tolerance
- * that skips its knot or drops its curve. With none, runs out of view keep their flags. */
+ * that skips its knot or drops its curve. With none, runs out of view keep their flags until the
+ * first pick that sees them. */
 bool r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lod_settings_t* lod,
                          uint32_t* curve_state, r3d_lod_histogram_t* histogram);
 

@@ -369,6 +369,21 @@ test_a_segment_behind_everything_in_its_box_is_skipped(void) {
 }
 #endif
 
+/* The line projects onto the edge between two columns and draws in the right one, the only one open. */
+static void
+test_a_line_on_a_pixel_edge_shows_through_its_column(void) {
+    const r3d_curve_knot_t knots[] = {
+        {0, (int16_t)(SIZE * FAR_Z / SCALE), FAR_Z, FADE_RADIUS, RED},
+        {0, (int16_t)(-SIZE * FAR_Z / SCALE), FAR_Z, FADE_RADIUS, RED},
+    };
+    const r3d_span_target_t target = fixture();
+    for (int i = 0; i < PIXELS; i++) {
+        depth[i] = i % SIZE == MID ? R3D_DEPTH_EMPTY : UINT16_MAX;
+    }
+    draw(&target, knots, 2);
+    TEST_ASSERT_EQUAL_INT(SIZE, changed());
+}
+
 /* Past both edges and deeper at one end: a pixel's depth is the segment's own at that row, not the clipped ends'. */
 static void
 test_a_clipped_tilted_line_steps_its_depth(void) {
@@ -1009,6 +1024,7 @@ run_r3d_curve_suite(void) {
 #if R3D_PATHS
     RUN_TEST(test_a_segment_behind_everything_in_its_box_is_skipped);
 #endif
+    RUN_TEST(test_a_line_on_a_pixel_edge_shows_through_its_column);
     RUN_TEST(test_a_clipped_tilted_line_steps_its_depth);
 #if R3D_PATHS
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);

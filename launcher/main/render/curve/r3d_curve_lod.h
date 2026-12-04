@@ -11,6 +11,8 @@
 #define R3D_CURVE_RUN               8
 #define R3D_CURVE_RUNS(curves)      (((curves) + R3D_CURVE_RUN - 1) / R3D_CURVE_RUN)
 
+_Static_assert((R3D_CURVE_RUN & (R3D_CURVE_RUN - 1)) == 0, "a run's last curve is its first with the low bits set");
+
 void r3d_curve_knot_errors(r3d_curve_set_t set, uint16_t* errors);
 void r3d_curve_run_boxes(r3d_curve_set_t set, box3s_t* boxes);
 

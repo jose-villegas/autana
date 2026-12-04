@@ -328,6 +328,7 @@ line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, co
     if (!snap_ribbon(ends, R3D_SPAN_LINE_ENDS, R3D_SUBPIXEL / 2, out, NULL)) {
         return false;
     }
+    out->right++; /* a line draws the column its position is in, which its last pixel centre can be short of */
     out->quad = false;
     out->coverage = coverage_level(coverage);
     return true;
