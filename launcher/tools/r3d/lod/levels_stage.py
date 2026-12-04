@@ -4,6 +4,7 @@ from r3d.curves import curve_format
 from r3d.lit_mesh import finest_triangles, read_rest_mesh, rest_bundle_entries
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
+from r3d.lod.seen_triangles import cull_rest
 
 
 def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **options):
@@ -25,7 +26,5 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
                                   morph=build_morph if camera is None else None, **options)
     if camera is not None:
-        from r3d.lod.seen_triangles import cull_rest
-
         rest = cull_rest(rest, camera, build_morph)
     return mesh_bundle.encode([row for row in entries if row[0] not in replaced] + rest, copies)

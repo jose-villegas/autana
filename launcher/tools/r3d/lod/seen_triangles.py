@@ -13,23 +13,26 @@ from r3d.views import probes
 PROBE_SETS = 10
 FACE_PIXELS = 160
 # Separate opposite faces by more than a ray step so advancing a ray cannot skip the facing side.
+# The unshifted copy closes cracks between the shifted faces at convex edges.
 FACE_SHIFT_STEPS = 4
 
 
 def seen_triangles(positions, tris, double, camera):
     """Mask in triangle row order, using only the fitted rest to occlude rays."""
-    seen = np.zeros(len(tris), dtype=bool)
-    if not len(seen):
-        return seen
+    if not len(tris):
+        return np.zeros(0, dtype=bool)
     normals, _ = face_normals(positions, tris)
     region, near = camera
     region = region if region is not None else (positions.min(axis=0), positions.max(axis=0))
     lo, hi = region
     spacing = probes.spacing_for(lo, hi, None, near)
     shift = FACE_SHIFT_STEPS * max(STEP, STEP_RELATIVE * float(np.abs(positions).max()))
-    solid = (positions[tris] + shift * normals[:, None]).reshape(-1, 3)
+    corners = positions[tris]
+    solid = np.concatenate((corners + shift * normals[:, None], corners)).reshape(-1, 3)
     query = RayQuery(solid, np.arange(len(solid)).reshape(-1, 3))
-    double = np.asarray(double, dtype=bool)
+    normals = np.tile(normals, (2, 1))
+    double = np.tile(np.asarray(double, dtype=bool), 2)
+    seen = np.zeros(len(double), dtype=bool)
     poses = []
     for seed in range(PROBE_SETS):
         faces, _ = probes.region_poses(query, normals, lo, hi, spacing, near, seed)
@@ -49,7 +52,7 @@ def seen_triangles(positions, tris, double, camera):
             active[rays[front]] = False
             seen[hit[front]] = True
 
-    return seen
+    return seen.reshape(2, -1).any(axis=0)
 
 
 def cut_clusters(mesh, keep):

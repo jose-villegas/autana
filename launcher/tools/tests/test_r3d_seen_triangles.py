@@ -71,6 +71,16 @@ class SeenTrianglesTests(unittest.TestCase):
         seen = cull.seen_triangles(positions, tris, double, CAMERA)
         np.testing.assert_array_equal(seen, walls | front)
 
+    def test_convex_edges_hide_the_inner_box(self):
+        room, walls = closed_box(4)
+        outer, shell = closed_box(1)
+        inside, inner = closed_box(0.5)
+        center = (-2, -2, -2)
+        points = np.vstack((room, outer + center, inside + center))
+        tris = np.vstack((walls[:, ::-1], shell + len(room), inner[:, ::-1] + len(room) + len(outer)))
+        seen = cull.seen_triangles(points, tris, np.zeros(len(tris), dtype=bool), CAMERA)
+        self.assertEqual(np.count_nonzero(seen[-len(inner):]), 0)
+
     def test_a_back_face_only_blocks_the_target_when_double_sided(self):
         points = np.array([[-1, -1, 2], [1, -1, 2], [0, 1, 2],
                            [-0.5, -0.5, 3], [0, 0.5, 3], [0.5, -0.5, 3],
