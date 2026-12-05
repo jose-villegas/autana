@@ -48,10 +48,10 @@ SET saves and applies the timezone before setting either clock.
 system clock write failure. If the RTC write misses its phase, the system
 clock is set and the RTC may be one second out. Repeat SET.
 
-Transition hours can run from 0 through 167, as in `Asia/Jerusalem`'s
-`/26`. The board's C library cannot interpret negative transition times.
-`autana time` refuses zones with such a footer, including `America/Nuuk`,
-and names the zone in the error.
+The board validates the POSIX timezone rule. Transition hours range from
+zero through `CLOCK_TZ_TRANSITION_HOUR_MAX`, including `Asia/Jerusalem`'s
+`/26`. For unsupported rules such as `America/Nuuk`'s negative transition,
+`autana time` prints the zone name with the board's `TIME error usage` reply.
 
 ## Drift
 

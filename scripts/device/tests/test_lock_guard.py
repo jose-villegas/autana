@@ -1085,7 +1085,7 @@ class ClockTests(Store):
             with self.subTest(read=read, reply_json=reply_json), \
                     mock.patch.object(device, "open_when_free", return_value=contextlib.nullcontext(connection)), \
                     mock.patch.object(device, "exchange", side_effect=exchange), \
-                    mock.patch.object(rtc_time, "host_posix_tz", return_value="UTC0") as zone, \
+                    mock.patch.object(rtc_time, "host_posix_tz", return_value=("Etc/UTC", "UTC0")) as zone, \
                     mock.patch.object(rtc_time.time, "time_ns", return_value=946684800000000000), \
                     mock.patch.object(rtc_time.time, "sleep"), \
                     contextlib.redirect_stdout(io.StringIO()) as output:

@@ -64,7 +64,7 @@ class TimezoneTests(unittest.TestCase):
         for version in b"234":
             data = b"TZif" + bytes([version]) + b"\0\n\0\n" + tz.encode("ascii") + b"\n"
             self.assertEqual(rtc_time.tzif_footer(data), tz)
-        for data in (b"TZif\0\0", b"TZif2\0\n\n", b"TZif2\0\nbad text\n", b"TZif2\0\nUTC0"):
+        for data in (b"TZif\0\0", b"TZif2\0\n\n", b"TZif2\0\nUTC0"):
             with self.assertRaises(ValueError):
                 rtc_time.tzif_footer(data)
 
@@ -102,7 +102,7 @@ class TimezoneTests(unittest.TestCase):
                 os.environ.pop("TZ", None)
                 time.tzset()
                 expected = utc.astimezone().utcoffset()
-                os.environ["TZ"] = rtc_time.host_posix_tz()
+                os.environ["TZ"] = rtc_time.host_posix_tz()[1]
                 time.tzset()
                 self.assertEqual(utc.astimezone().utcoffset(), expected)
         finally:
@@ -113,12 +113,12 @@ class TimezoneTests(unittest.TestCase):
         for env, expected in (("UTC0", "UTC0"), ("EST5EDT,M3.2.0/2,M11.1.0/2", "EST5EDT,M3.2.0/2,M11.1.0/2"),
                               ("Etc/UTC", "UTC0"), (":Etc/UTC", "UTC0")):
             with self.subTest(env=env), mock.patch.dict(os.environ, {"TZ": env}):
-                self.assertEqual(rtc_time.host_posix_tz(), expected)
+                self.assertEqual(rtc_time.host_posix_tz()[1], expected)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
     def test_empty_tz_is_utc_without_reading_localtime(self):
         with mock.patch.dict(os.environ, {"TZ": ""}), mock.patch.object(rtc_time, "_zone_file") as zone_file:
-            self.assertEqual(rtc_time.host_posix_tz(), "UTC0")
+            self.assertEqual(rtc_time.host_posix_tz()[1], "UTC0")
         zone_file.assert_not_called()
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
@@ -131,16 +131,16 @@ class TimezoneTests(unittest.TestCase):
                 (path / name).write_bytes(f"TZif2\0\n{tz}\n".encode("ascii"))
             for name, expected in (("Region/Fixed", "<+0530>-5:30"), (":Region/UTC", "UTC0")):
                 with self.subTest(name=name), mock.patch.dict(os.environ, {"TZ": name}):
-                    self.assertEqual(rtc_time.host_posix_tz(), expected)
+                    self.assertEqual(rtc_time.host_posix_tz()[1], expected)
             for name, error in (("Region/../Region/UTC", "cannot find zoneinfo"),
-                                ("Missing", "cannot find zoneinfo"), ("Region/Long", "character limit")):
+                                ("Region/Missing", "cannot find zoneinfo"), ("Region/Long", "character limit")):
                 with self.subTest(name=name), mock.patch.dict(os.environ, {"TZ": name}), \
                         self.assertRaisesRegex(ValueError, error):
-                    rtc_time.host_posix_tz()
+                    rtc_time.host_posix_tz()[1]
 
     @unittest.skipUnless(sys.platform == "win32", "Windows timezone API")
     def test_windows_runtime(self):
-        rule = rtc_time.host_posix_tz()
+        rule = rtc_time.host_posix_tz()[1]
         year = dt.datetime.now().year
         for month in (1, 7):
             utc = dt.datetime(year, month, 1, tzinfo=dt.timezone.utc)
@@ -152,12 +152,10 @@ class TimezoneTests(unittest.TestCase):
         info = windows_info(-60, (0, 10, 0, 5, 23, 59, 59, 999), (0, 3, 0, 5, 2))
         self.assertTrue(rtc_time.windows_posix_tz(info).endswith("M10.5.0/24"))
 
-    def test_tzif_transition_bounds(self):
-        for clock in ("-1", "168", "2:60", "2:00:60"):
-            with self.subTest(clock=clock), self.assertRaisesRegex(ValueError, "transition time"):
-                rtc_time.tzif_footer(f"TZif3\0\nCET-1CEST,M3.5.0/{clock},M10.5.0/3\n".encode("ascii"))
-        tz = "CET-1CEST,M3.5.0/0,M10.5.0/+167:59:59"
-        self.assertEqual(rtc_time.tzif_footer(f"TZif3\0\n{tz}\n".encode("ascii")), tz)
+    def test_tzif_leaves_grammar_to_board(self):
+        for tz in ("bad text", "CET-1CEST,M3.5.0/-1,M10.5.0/3", f"CET-1CEST,M3.5.0/{rtc_time.MAX_TRANSITION_HOUR + 1},M10.5.0/3"):
+            with self.subTest(tz=tz):
+                self.assertEqual(rtc_time.tzif_footer(f"TZif3\0\n{tz}\n".encode("ascii")), tz)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
     def test_extended_transition_zone_files(self):
@@ -170,11 +168,20 @@ class TimezoneTests(unittest.TestCase):
                 path.parent.mkdir()
                 path.write_bytes(f"TZif3\0\n{rule}\n".encode("ascii"))
                 with mock.patch.dict(os.environ, {"TZ": name}):
-                    if name == "America/Nuuk":
-                        with self.assertRaisesRegex(ValueError, r"America/Nuuk: .*transition time '-1'"):
-                            rtc_time.host_posix_tz()
-                    else:
-                        self.assertEqual(rtc_time.host_posix_tz(), rule)
+                    self.assertEqual(rtc_time.host_posix_tz(), (name, rule))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux timezone API")
+    def test_linux_raw_tz_leaves_grammar_to_board(self):
+        rule = "CET-1CEST,M3.5.0/-1,M10.5.0/3"
+        with mock.patch.dict(os.environ, {"TZ": rule}):
+            self.assertEqual(rtc_time.host_posix_tz(), (rule, rule))
+
+    def test_time_line_rejects_console_control_characters(self):
+        for tz in ("UTC0\nRESET", "UTC0\rRESET", "UTC0\0"):
+            with self.subTest(tz=tz), mock.patch.object(rtc_time.time, "sleep") as sleep:
+                with self.assertRaisesRegex(ValueError, "ASCII console line"):
+                    rtc_time.time_set_line(tz)
+                sleep.assert_not_called()
 
     def test_time_line_uses_second_after_sleep(self):
         with mock.patch.object(rtc_time.time, "time_ns", side_effect=[1700000000125000000, 1700000001003000000]):

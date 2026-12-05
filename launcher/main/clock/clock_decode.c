@@ -13,7 +13,6 @@ enum {
     TZ_WEEK_MAX = 5,
     TZ_WEEKDAY_MAX = 6,
     TZ_JULIAN_DAY_MAX = 365,
-    TZ_TRANSITION_HOUR_MAX = 167,
 };
 
 static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -87,7 +86,7 @@ tz_rule(const char** cursor) {
         }
     }
     /* The board's libc reads transition hours as unsigned. */
-    return !tz_take(cursor, '/') || (**cursor != '-' && tz_hms(cursor, TZ_TRANSITION_HOUR_MAX));
+    return !tz_take(cursor, '/') || (**cursor != '-' && tz_hms(cursor, CLOCK_TZ_TRANSITION_HOUR_MAX));
 }
 
 bool
