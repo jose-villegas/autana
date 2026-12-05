@@ -407,7 +407,7 @@ def idf_note(project, emit=True):
         else:
             require_idf(project)
     except (ValueError, OSError) as error:
-        sys.exit(str(error))
+        sys.exit(f"error: {error}")
 
 
 def flash(args):

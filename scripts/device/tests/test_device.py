@@ -1635,17 +1635,19 @@ class FlashFailureLineTests(unittest.TestCase):
     def test_a_missing_install_names_the_reason_not_its_last_command(self):
         import espressif
 
-        def missing(project):
-            raise ValueError("No installed ESP-IDF matches the pin. Run:\n"
-                             + espressif.install_commands({"image": "espressif/idf:release-v6.1",
-                                                           "commit": "1c8a2feb" * 5}))
-
-        errors = io.StringIO()
-        with mock.patch.object(sys, "argv", ["espressif.py", "env"]), \
-                mock.patch.object(espressif, "require_idf", missing), contextlib.redirect_stderr(errors):
-            self.assertEqual(1, espressif.main())
-        self.assertEqual("error: No installed ESP-IDF matches the pin. Run:",
-                         device.flash_failure_line(errors.getvalue()))
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            pin = project / espressif.IDF_PIN
+            pin.parent.mkdir(parents=True)
+            pin.write_text(json.dumps({"image": "espressif/idf:release-v6.1", "commit": "0" * 40}))
+            errors = io.StringIO()
+            environ = {key: value for key, value in os.environ.items() if not key.startswith("IDF_")}
+            with mock.patch.object(sys, "argv", ["espressif.py", "env", str(project)]), \
+                    mock.patch.dict(os.environ, environ, clear=True), contextlib.redirect_stderr(errors):
+                self.assertEqual(1, espressif.main())
+        reason = errors.getvalue().splitlines()[0]
+        self.assertTrue(reason.startswith("error: "), reason)
+        self.assertEqual(reason, device.flash_failure_line(errors.getvalue()))
 
     def test_an_error_line_still_wins_over_the_last_line(self):
         log = "ninja: build stopped\nA fatal error occurred: Could not open COM5\ntrailing line\n"
