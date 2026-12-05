@@ -168,7 +168,7 @@ test_the_psram_heap_gives_an_unrounded_request_exactly(void) {
  * whatever the image leaves free: the host suite pins both outcomes. */
 static void
 test_a_fast_block_leaves_the_reserve_free_on_chip(void) {
-    const size_t free_on_chip = memory_fast_on_chip_free();
+    const size_t free_on_chip = memory_free_bytes(MEMORY_INTERNAL);
     const bool room_past_reserve = free_on_chip >= MEMORY_FAST_INTERNAL_RESERVE + FAST_BESIDE_RESERVE_BYTES;
 
     void* small = memory_alloc(FAST_BESIDE_RESERVE_BYTES, MEMORY_FAST);
@@ -299,7 +299,9 @@ test_a_fast_block_past_on_chip_ram_falls_back_and_is_counted(void) {
  * more cuts into the reserve and lands in external RAM, counted. */
 static void
 test_a_fast_block_that_cuts_into_the_reserve_falls_back_and_is_counted(void) {
-    const size_t fits = memory_fast_on_chip_free() - MEMORY_FAST_INTERNAL_RESERVE;
+    const size_t fits = memory_free_bytes(MEMORY_INTERNAL) - MEMORY_FAST_INTERNAL_RESERVE;
+    TEST_ASSERT_TRUE_MESSAGE(memory_largest_block(MEMORY_INTERNAL) >= fits,
+                             "the on-chip pool is one free block, so only the reserve can refuse the kept block");
     void* kept = memory_alloc(fits, MEMORY_FAST);
     TEST_ASSERT_NOT_NULL(kept);
     TEST_ASSERT_FALSE(memory_in_psram(kept));
