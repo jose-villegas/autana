@@ -801,6 +801,7 @@ clip_to_plane(const planef_t* p, const clip_vertex_t* in, int n, clip_vertex_t* 
     return m;
 }
 
+/* Guard planes are evaluated in lens space. */
 static const mat4f_t LENS_SPACE = MAT4F_IDENTITY;
 
 /* The near plane, then the screen's guard band: every corner left projects
@@ -993,6 +994,8 @@ morphed_colour(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* back, int v,
     }
 }
 
+/* Transform the three corners, morphed by `weight`, into lens space.
+ * Return whether any part of the triangle can lie in the draw's window. */
 static __attribute__((noinline, cold)) bool
 rebuild_in_draw_window(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* tri,
                        r3d_pipeline_work_t* work, int cluster, int weight) {
@@ -1015,8 +1018,11 @@ rebuild_in_draw_window(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const
     return true;
 }
 
+/* The chart side_corners() takes for an untextured triangle. */
 #define UNTEXTURED (-1)
 
+/* Rebuild the corners into the clip polygon with the colours of the side
+ * `back` names, morphed by `weight`, and UVs in `chart` unless UNTEXTURED. */
 static inline __attribute__((always_inline)) void
 side_corners(const r3d_lit_mesh_t* mesh, const uint16_t* tri, uint32_t face, r3d_pipeline_work_t* work, int cluster,
              int weight, int chart, const r3d_lit_cluster_t* back) {
@@ -1436,13 +1442,13 @@ draw_writing(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t*
                     work, BLEND_NONE);
 }
 
+/* Keep once-per-draw plane setup in flash to preserve the hot-path IRAM budget. */
 static __attribute__((noinline)) void
 build_guard_planes(const r3d_lens_t* lens, r3d_pipeline_work_t* work) {
     const float g = (float)GUARD_PIXELS;
     planef_frustum(&LENS_SPACE, &lens->project, rectf_from_edges(-g, -g, g, g), work->clip.planes);
 }
 
-/* Keep once-per-draw plane setup in flash to preserve the hot-path IRAM budget. */
 static __attribute__((noinline)) void
 build_draw_planes(const r3d_lens_t* lens, const gfx_target_t* target, r3d_pipeline_work_t* work) {
     build_guard_planes(lens, work);
