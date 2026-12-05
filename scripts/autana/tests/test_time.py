@@ -234,10 +234,16 @@ class TimeCommandTests(unittest.TestCase):
                     self.assertEqual(output.getvalue().strip(), self.reply)
 
     def test_usage(self):
-        for args in (["--read", "--read"], ["--json", "--json"], ["--bad"]):
+        for args in (["--read", "--read"], ["--json", "--json"]):
             with self.subTest(args=args), self.assertRaises(SystemExit) as error:
                 autana.COMMANDS["time"](args)
             self.assertIn("usage: autana time", str(error.exception))
+
+    def test_time_rejects_unknown_flag(self):
+        with mock.patch.object(autana, "read_device") as read, self.assertRaises(SystemExit) as error:
+            autana.COMMANDS["time"](["--read", "--bad"])
+        self.assertEqual(str(error.exception), "autana time: unknown flag --bad")
+        read.assert_not_called()
 
     def test_device_failure_and_invalid_reply(self):
         for code, expected in ((7, 7), (0, 1)):
