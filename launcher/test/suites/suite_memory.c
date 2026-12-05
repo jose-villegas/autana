@@ -159,25 +159,29 @@ test_the_psram_heap_gives_an_unrounded_request_exactly(void) {
     TEST_ASSERT_EQUAL_size_t(bytes, given);
 }
 
-/* A fast block small enough to fit beside the reserve in the self-test
- * image, which has a few KB on chip past it. */
+/* A fast block small enough to fit beside the reserve whenever the image
+ * leaves room past it. */
 #define FAST_BESIDE_RESERVE_BYTES 1024u
 
-/* A fast block lands on chip while the reserve stays free after it, and
- * goes to external RAM once it would cut into the reserve. */
+/* A fast block lands on chip only while the reserve stays free after it,
+ * and goes to external RAM once it would cut into the reserve. Judged at
+ * whatever the image leaves free: the host suite pins both outcomes. */
 static void
 test_a_fast_block_leaves_the_reserve_free_on_chip(void) {
     const size_t free_on_chip = memory_free_bytes(MEMORY_INTERNAL);
-    TEST_ASSERT_GREATER_THAN_size_t(MEMORY_FAST_INTERNAL_RESERVE + FAST_BESIDE_RESERVE_BYTES, free_on_chip);
+    const bool room_past_reserve = free_on_chip >= MEMORY_FAST_INTERNAL_RESERVE + FAST_BESIDE_RESERVE_BYTES;
 
-    void* kept = memory_alloc(FAST_BESIDE_RESERVE_BYTES, MEMORY_FAST);
-    const bool kept_on_chip = kept != NULL && !memory_in_psram(kept);
-    memory_free(kept);
-    void* spilled = memory_alloc(free_on_chip - MEMORY_FAST_INTERNAL_RESERVE + 1, MEMORY_FAST);
+    void* small = memory_alloc(FAST_BESIDE_RESERVE_BYTES, MEMORY_FAST);
+    const bool small_on_chip = small != NULL && !memory_in_psram(small);
+    memory_free(small);
+    const size_t past_reserve =
+        free_on_chip > MEMORY_FAST_INTERNAL_RESERVE ? free_on_chip - MEMORY_FAST_INTERNAL_RESERVE + 1 : 1;
+    void* spilled = memory_alloc(past_reserve, MEMORY_FAST);
     const bool spilled_external = spilled != NULL && memory_in_psram(spilled);
     memory_free(spilled);
 
-    TEST_ASSERT_TRUE_MESSAGE(kept_on_chip, "a block that leaves the reserve stays on chip");
+    TEST_ASSERT_EQUAL_MESSAGE(room_past_reserve, small_on_chip,
+                              "a small block is on chip exactly when it leaves the reserve");
     TEST_ASSERT_TRUE_MESSAGE(spilled_external, "a block that cuts into the reserve goes to external RAM");
 }
 
@@ -289,6 +293,29 @@ test_a_fast_block_past_on_chip_ram_falls_back_and_is_counted(void) {
     memory_free(block);
     TEST_ASSERT_EQUAL_UINT32(before.count + 1, after.count);
     TEST_ASSERT_EQUAL_size_t(before.bytes + bytes, after.bytes);
+}
+
+/* A fast block that leaves exactly the reserve free stays on chip; one byte
+ * more cuts into the reserve and lands in external RAM, counted. */
+static void
+test_a_fast_block_that_cuts_into_the_reserve_falls_back_and_is_counted(void) {
+    const size_t free_on_chip = memory_free_bytes(MEMORY_INTERNAL);
+    TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(MEMORY_FAST_INTERNAL_RESERVE, free_on_chip,
+                                            "the on-chip pool holds more than the reserve");
+    const size_t fits = free_on_chip - MEMORY_FAST_INTERNAL_RESERVE;
+    TEST_ASSERT_TRUE_MESSAGE(memory_largest_block(MEMORY_INTERNAL) >= fits,
+                             "the on-chip pool is one free block, so only the reserve can refuse the kept block");
+    void* kept = memory_alloc(fits, MEMORY_FAST);
+    TEST_ASSERT_NOT_NULL(kept);
+    TEST_ASSERT_FALSE(memory_in_psram(kept));
+    memory_free(kept);
+
+    const memory_fallbacks_t before = memory_fast_fallbacks();
+    void* spilled = memory_alloc(fits + 1, MEMORY_FAST);
+    TEST_ASSERT_NOT_NULL(spilled);
+    TEST_ASSERT_TRUE(memory_in_psram(spilled));
+    memory_free(spilled);
+    TEST_ASSERT_EQUAL_UINT32(before.count + 1, memory_fast_fallbacks().count);
 }
 
 /* Fast fails only when neither RAM can give the block. */
@@ -435,6 +462,7 @@ suite_memory(void) {
     RUN_TEST(test_a_block_of_one_kind_leaves_the_other_pools_budget_alone);
     RUN_TEST(test_a_fast_block_that_fits_on_chip_lands_there);
     RUN_TEST(test_a_fast_block_past_on_chip_ram_falls_back_and_is_counted);
+    RUN_TEST(test_a_fast_block_that_cuts_into_the_reserve_falls_back_and_is_counted);
     RUN_TEST(test_a_fast_block_past_both_rams_fails_uncounted);
     RUN_TEST(test_every_kind_reports_a_total_no_smaller_than_its_free_space_or_largest_block);
     RUN_TEST(test_a_kinds_total_is_its_pools_capacity_while_a_block_is_held);

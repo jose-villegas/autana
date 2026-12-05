@@ -9,8 +9,10 @@
 enum {
     PCF85063_I2C_HZ = 400000,
     PCF85063_TIMEOUT_MS = 20,
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     PCF85063_RESTART_TOLERANCE_US = 25 * MATH_US_PER_MS,
     PCF85063_SET_ATTEMPTS = 2,
+#endif
 };
 
 static bool
@@ -29,18 +31,6 @@ read_regs(i2c_master_dev_handle_t rtc, uint8_t reg, uint8_t* out, size_t size) {
 }
 
 static bool
-write_control(i2c_master_dev_handle_t rtc, uint8_t value) {
-    const uint8_t bytes[] = {PCF85063_REG_CONTROL_1, value};
-    return i2c_master_transmit(rtc, bytes, sizeof bytes, PCF85063_TIMEOUT_MS) == ESP_OK;
-}
-
-static bool
-pcf85063_present(i2c_master_dev_handle_t rtc) {
-    uint8_t control;
-    return read_regs(rtc, PCF85063_REG_CONTROL_1, &control, sizeof control);
-}
-
-static bool
 pcf85063_read(i2c_master_dev_handle_t rtc, int64_t* utc_s) {
     uint8_t control;
     uint8_t regs[PCF85063_REG_COUNT];
@@ -49,9 +39,22 @@ pcf85063_read(i2c_master_dev_handle_t rtc, int64_t* utc_s) {
            && pcf85063_regs_to_utc(regs, utc_s);
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static bool
+pcf85063_present(i2c_master_dev_handle_t rtc) {
+    uint8_t control;
+    return read_regs(rtc, PCF85063_REG_CONTROL_1, &control, sizeof control);
+}
+
 static bool
 pcf85063_read_second(i2c_master_dev_handle_t rtc, uint8_t* second) {
     return read_regs(rtc, PCF85063_REG_SECONDS, second, sizeof *second) && !(*second & PCF85063_OS);
+}
+
+static bool
+write_control(i2c_master_dev_handle_t rtc, uint8_t value) {
+    const uint8_t bytes[] = {PCF85063_REG_CONTROL_1, value};
+    return i2c_master_transmit(rtc, bytes, sizeof bytes, PCF85063_TIMEOUT_MS) == ESP_OK;
 }
 
 static bool
@@ -113,11 +116,14 @@ pcf85063_write(i2c_master_dev_handle_t rtc, int64_t utc_s) {
     }
     return false;
 }
+#endif
 
-const clock_chip_t clock_rtc_pcf85063 = {
+const clock_chip_t clock_chip_pcf85063 = {
     .open = pcf85063_open,
-    .present = pcf85063_present,
     .read = pcf85063_read,
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    .present = pcf85063_present,
     .read_second = pcf85063_read_second,
     .write = pcf85063_write,
+#endif
 };
