@@ -1631,6 +1631,19 @@ class BuildWorktreeTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+class FlashFailureLineTests(unittest.TestCase):
+    def test_a_missing_install_names_the_reason_not_its_last_command(self):
+        log = ("No installed ESP-IDF matches the pin. Run:\n"
+               "git clone https://github.com/espressif/esp-idf.git ~/esp/esp-idf\n"
+               "git submodule update --init --recursive\n"
+               "IDF_TOOLS_PATH=~/esp/tools ./install.sh esp32s3\n")
+        self.assertEqual("No installed ESP-IDF matches the pin", device.flash_failure_line(log))
+
+    def test_an_error_line_still_wins_over_the_last_line(self):
+        log = "ninja: build stopped\nA fatal error occurred: Could not open COM5\ntrailing line\n"
+        self.assertEqual("A fatal error occurred: Could not open COM5", device.flash_failure_line(log))
+
+
 class FlashCommandLineTests(unittest.TestCase):
     """main()'s own `flash` dispatch: --perf-scope becomes an extra_flags
     entry, the same way batch() and selftest() already build theirs."""

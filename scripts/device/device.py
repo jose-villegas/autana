@@ -1373,14 +1373,21 @@ def write_snapshot(held, write, image_dir, **popen):
 FLASH_FAILURE = re.compile(r"fatal error|\berror:|^error\b|could not", re.I)
 
 
+# A reason followed by the commands that fix it, such as a missing install.
+FLASH_REMEDY = " Run:"
+
+
 def flash_failure_line(text):
     """The line that says why a flash log failed: the first error line, since
-    idf.py and ninja follow esptool's own reason with lines of their own."""
+    idf.py and ninja follow esptool's own reason with lines of their own, or
+    the reason ahead of a list of commands to run."""
     lines = [line.strip() for line in text.splitlines()
              if line.strip() and not line.startswith("===") and "Press Enter" not in line]
     for line in lines:
         if FLASH_FAILURE.search(line):
             return line
+        if line.endswith(FLASH_REMEDY):
+            return line.removesuffix(FLASH_REMEDY).removesuffix(".")
     return lines[-1] if lines else "the log is empty"
 
 
