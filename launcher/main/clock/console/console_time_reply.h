@@ -6,7 +6,9 @@
 #include <string.h>
 #include <strings.h>
 
+#include "clock/clock.h"
 #include "clock/clock_decode.h"
+#include "clock/clock_probe.h"
 #include "clock/clock_sync.h"
 #include "console/console_number.h"
 #include "console/console_words.h"

@@ -7,10 +7,10 @@ invalid calendar leaves the clock unset at boot.
 | Function | Caller | I2C |
 |---|---|---|
 | `clock_start()` | Boot, after board bus setup | Opens the RTC and reads UTC once |
-| `clock_now_local()` | Any task | None |
+| `clock_snapshot()` | Any task | None |
 | `clock_set()` | Console task | Stops, writes and restarts the RTC in phase with system time |
 | `clock_probe()` | Console task | Polls until the next RTC second edge |
-| `clock_snapshot()` and `clock_timezone()` | Console reply | None |
+| `clock_timezone()` | Console reply | None |
 
 The settings service stores the POSIX timezone in space `clock`, key
 `tz`. The default is `UTC0`. The ESP system clock supplies local time
@@ -18,13 +18,12 @@ between synchronizations. A bracketed name such as `<+03>` is replaced by
 `STD` or `DST` before it reaches the C library. Storage and replies keep the
 submitted rule.
 
-Use `clock_now_local()` for local time. The TZ mutex guards clock callers
-while the console applies a timezone.
+Every image reads the RTC and applies the saved timezone at boot.
+`clock_snapshot()` returns UTC and local time from one system-clock sample.
+The TZ mutex guards the conversion while the console applies a timezone.
 
-A release image cannot set the time: it has no console and no on-device
-way to set it yet. Its RTC keeps whatever a dev or diag image last set.
-
-At boot, every image reads the RTC and applies the saved timezone.
+Development builds provide the console, RTC writes and second-edge
+measurements. The release RTC driver opens the chip and reads UTC.
 
 ## Console
 
@@ -48,10 +47,9 @@ SET saves and applies the timezone before setting either clock.
 system clock write failure. If the RTC write misses its phase, the system
 clock is set and the RTC may be one second out. Repeat SET.
 
-Transition hours can run from 0 through 167, as in `Asia/Jerusalem`'s
-`/26`. The board's C library cannot interpret negative transition times.
-`autana time` refuses zones with such a footer, including `America/Nuuk`,
-and names the zone in the error.
+The board validates the POSIX timezone rule. Transition hours run from
+zero through `CLOCK_TZ_TRANSITION_HOUR_MAX`. For an unsupported rule,
+`autana time` prints the zone name with the board's `TIME error usage` reply.
 
 ## Drift
 

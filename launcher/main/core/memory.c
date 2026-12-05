@@ -111,7 +111,7 @@ count(memory_fallbacks_t* into, size_t bytes) {
 __attribute__((noinline)) void*
 memory_fast_fallback(size_t bytes) {
     const void* site = __builtin_return_address(0);
-    void* block = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    void* block = heap_caps_malloc(bytes, memory_caps(MEMORY_PSRAM));
     if (block == NULL) {
         return NULL;
     }

@@ -16,13 +16,7 @@
 #include "clock/clock_decode.h"
 #include "clock/clock_sync.h"
 #include "core/timing.h"
-#include "math/scalar/units.h"
 #include "services/settings.h"
-
-enum {
-    CLOCK_EDGE_POLL_MS = 5,
-    CLOCK_EDGE_TIMEOUT_MS = 1100,
-};
 
 static const char* TAG = "clock";
 static const char clock_space[] = "clock";
@@ -33,8 +27,10 @@ static char* timezone_env_value;
 static StaticSemaphore_t timezone_mutex_storage;
 static SemaphoreHandle_t timezone_mutex;
 static atomic_bool clock_synced;
-static int64_t synced_us;
 static i2c_master_dev_handle_t rtc;
+#if CONFIG_LAUNCHER_DEVELOPMENT
+static int64_t synced_us;
+#endif
 
 /*
  * Picolibc and Newlib keep the old entry when setenv() grows a value.
@@ -83,19 +79,16 @@ clock_selftest_apply_timezone(const char* posix_tz) {
 #endif
 
 static bool
-set_system_time(int64_t utc_s, int64_t* out_sync_us) {
+set_system_time(int64_t utc_s) {
     const struct timeval value = {.tv_sec = (time_t)utc_s};
     if (settimeofday(&value, NULL) != 0) {
         return false;
     }
-    *out_sync_us = timing_now_us();
-    return true;
-}
-
-static void
-mark_synced(int64_t sync_us) {
-    synced_us = sync_us;
+#if CONFIG_LAUNCHER_DEVELOPMENT
+    synced_us = timing_now_us();
+#endif
     atomic_store(&clock_synced, true);
+    return true;
 }
 
 void
@@ -114,12 +107,9 @@ clock_start(void) {
         rtc = NULL;
     }
     int64_t utc_s;
-    int64_t sync_us;
-    if (!rtc || !BOARD_RTC_CHIP.read(rtc, &utc_s) || !set_system_time(utc_s, &sync_us)) {
+    if (!rtc || !BOARD_RTC_CHIP.read(rtc, &utc_s) || !set_system_time(utc_s)) {
         ESP_LOGW(TAG, "RTC time unavailable");
-        return;
     }
-    mark_synced(sync_us);
 }
 
 bool
@@ -140,11 +130,7 @@ clock_snapshot(int64_t* out_utc_s, struct tm* out_local) {
     return true;
 }
 
-bool
-clock_now_local(struct tm* out) {
-    return clock_snapshot(NULL, out);
-}
-
+#if CONFIG_LAUNCHER_DEVELOPMENT
 const char*
 clock_timezone(void) {
     return timezone_value;
@@ -172,49 +158,18 @@ clock_set(int64_t utc_s, const char* posix_tz) {
         return CLOCK_SET_TZ;
     }
 
-    int64_t sync_us;
-    if (!set_system_time(utc_s, &sync_us)) {
+    if (!set_system_time(utc_s)) {
         return CLOCK_SET_RTC;
     }
-    mark_synced(sync_us);
     return BOARD_RTC_CHIP.write(rtc, utc_s) ? CLOCK_SET_OK : CLOCK_SET_RTC;
 }
 
-static bool
-wait_for_rtc_second_edge(struct timeval* edge) {
-    uint8_t first;
-    if (!rtc || !BOARD_RTC_CHIP.read_second(rtc, &first)) {
-        return false;
+i2c_master_dev_handle_t
+clock_probe_rtc(int64_t* out_synced_us, bool* out_synced) {
+    *out_synced = atomic_load(&clock_synced);
+    if (*out_synced) {
+        *out_synced_us = synced_us;
     }
-
-    const int64_t deadline = timing_now_us() + (CLOCK_EDGE_TIMEOUT_MS * MATH_US_PER_MS);
-    while (timing_now_us() < deadline) {
-        timing_sleep_ms(CLOCK_EDGE_POLL_MS);
-        uint8_t second;
-        if (!BOARD_RTC_CHIP.read_second(rtc, &second)) {
-            return false;
-        }
-        if (second != first) {
-            return gettimeofday(edge, NULL) == 0;
-        }
-    }
-    return false;
+    return rtc;
 }
-
-bool
-clock_probe(clock_probe_t* out) {
-    *out = (clock_probe_t){0};
-    struct timeval edge;
-    int64_t rtc_s;
-    if (!wait_for_rtc_second_edge(&edge) || !BOARD_RTC_CHIP.read(rtc, &rtc_s)) {
-        return false;
-    }
-
-    out->rtc_set = true;
-    out->rtc_utc_s = rtc_s;
-    if (atomic_load(&clock_synced)) {
-        out->drift_ms = clock_drift_ms((int64_t)edge.tv_sec, (int32_t)edge.tv_usec, rtc_s);
-        out->synced_s = clock_sync_age_s(timing_now_us(), synced_us);
-    }
-    return true;
-}
+#endif
