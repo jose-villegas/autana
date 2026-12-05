@@ -299,7 +299,10 @@ test_a_fast_block_past_on_chip_ram_falls_back_and_is_counted(void) {
  * more cuts into the reserve and lands in external RAM, counted. */
 static void
 test_a_fast_block_that_cuts_into_the_reserve_falls_back_and_is_counted(void) {
-    const size_t fits = memory_free_bytes(MEMORY_INTERNAL) - MEMORY_FAST_INTERNAL_RESERVE;
+    const size_t free_on_chip = memory_free_bytes(MEMORY_INTERNAL);
+    TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(MEMORY_FAST_INTERNAL_RESERVE, free_on_chip,
+                                            "the on-chip pool holds more than the reserve");
+    const size_t fits = free_on_chip - MEMORY_FAST_INTERNAL_RESERVE;
     TEST_ASSERT_TRUE_MESSAGE(memory_largest_block(MEMORY_INTERNAL) >= fits,
                              "the on-chip pool is one free block, so only the reserve can refuse the kept block");
     void* kept = memory_alloc(fits, MEMORY_FAST);
