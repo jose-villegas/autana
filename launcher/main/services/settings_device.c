@@ -77,6 +77,24 @@ settings_write_i64(const char* space, const char* key, int64_t value) {
 }
 
 bool
+settings_read_str(const char* space, const char* key, char* out, size_t cap) {
+    nvs_handle_t handle;
+    if (!store_open(space, true, &handle)) {
+        return false;
+    }
+    return store_close(handle, nvs_get_str(handle, key, out, &cap), true);
+}
+
+bool
+settings_write_str(const char* space, const char* key, const char* value) {
+    nvs_handle_t handle;
+    if (!store_open(space, false, &handle)) {
+        return false;
+    }
+    return store_close(handle, nvs_set_str(handle, key, value), false);
+}
+
+bool
 settings_erase_space(const char* space) {
     return store_access(space, NULL, NULL, SETTINGS_ERASE);
 }
