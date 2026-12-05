@@ -359,13 +359,15 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         return produce_sound(bake, cache)
     if bake.kind == "levels":
         check_environment(("levels",))
+        from r3d.import_settings import seal_camera
         from r3d.lod.levels_stage import levels
         with tempfile.TemporaryDirectory() as work:
             target = pathlib.Path(work) / bake.output
             fit = input_file(bake, cache, lock or {})
             start = input_file(bake.start, cache, lock or {})
             target.write_bytes(levels(fit.read_bytes(), bake.job.asset_name, bake.job.settings.lod,
-                                      bake.job.settings.meshlet_triangles, start=start.read_bytes()))
+                                      bake.job.settings.meshlet_triangles, start=start.read_bytes(),
+                                      camera=seal_camera(bake.scene)))
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))

@@ -83,7 +83,8 @@ fi
 # Warnings are errors: a host build catches mistakes the target build misses,
 # and strictness costs nothing in tests.
 # 64-bit pointers and 8-byte alignment make every command bigger on the host.
-BASE_CFLAGS="-std=c11 -Wall -Wextra -Werror -Werror=vla -ffp-contract=off -Wno-unused-parameter -g -O1"
+POSIX_CFLAGS="-D_POSIX_C_SOURCE=200809L"
+BASE_CFLAGS="-std=c11 $POSIX_CFLAGS -Wall -Wextra -Werror -Werror=vla -ffp-contract=off -Wno-unused-parameter -g -O1"
 CFLAGS="$BASE_CFLAGS"
 # shellcheck source=../tools/build/host_make.sh
 . "$TEST_DIR/../tools/build/host_make.sh"
@@ -118,6 +119,7 @@ HEAP_ARENA_DEFINES="-DHOST_HEAP_ARENA -DHOST_HEAP_ARENA_BYTES=$HOST_HEAP_ARENA_B
 SOURCES="
 $TEST_DIR/host_main.c
 $TEST_DIR/clock_fake.c
+$TEST_DIR/stubs/clock_sync_stub.c
 $TEST_DIR/input_fake.c
 $TEST_DIR/suites.c
 $TEST_DIR/timing.c
@@ -133,6 +135,10 @@ $TEST_DIR/test_asset_dir.c
 $TEST_DIR/test_fence.c
 $MAIN_DIR/sound/sound_mixer.c
 $MAIN_DIR/power/axp2101/axp2101_decode.c
+$MAIN_DIR/clock/clock_decode.c
+$MAIN_DIR/clock/console/console_time.c
+$MAIN_DIR/clock/pcf85063/pcf85063_decode.c
+$MAIN_DIR/clock/pcf85063/pcf85063.c
 $MAIN_DIR/power/power_names.c
 $MAIN_DIR/power/power_cache.c
 $MAIN_DIR/power/power_log.c
@@ -266,7 +272,7 @@ case "${1:-}" in
         exit 0
         ;;
     --print-flags)
-        printf '%s\n' -std=c11 -Wall -Wextra -Wno-unused-parameter -g -O1 \
+        printf '%s\n' -std=c11 "$POSIX_CFLAGS" -Wall -Wextra -Wno-unused-parameter -g -O1 \
             $(firmware_includes "$LAUNCHER_DIR") \
             -I "$TEST_DIR" $(testkit_includes "$TEST_DIR/..") -I "$TEST_DIR/stubs" \
             -I "$TEST_DIR/../components/microui/include" \

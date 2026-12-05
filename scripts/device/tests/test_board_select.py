@@ -40,7 +40,8 @@ with autana.applied(flags), \
      mock.patch.object(device, "screenshot", screenshot), \
      mock.patch.object(device, "build_image", return_value=contextlib.nullcontext(None)), \
      mock.patch.object(device, "write_image", write_image), \
-     mock.patch.object(device, "await_console"):
+     mock.patch.object(device, "await_console"), \
+     mock.patch.object(device, "sync_clock_after_flash"):
     raise SystemExit(device.main([verb, *words]))
 """, encoding="utf-8")
         command = [sys.executable, str(child), str(Path(device.__file__).parent),

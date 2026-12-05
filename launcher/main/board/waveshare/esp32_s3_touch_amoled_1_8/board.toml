@@ -43,6 +43,7 @@ chip = "power_chip_axp2101"
 i2c_addr = 0x34
 
 [rtc]
+chip = "clock_rtc_pcf85063"
 i2c_addr = 0x51
 
 [io_expander]
