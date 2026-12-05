@@ -218,7 +218,6 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
     TEST_ASSERT_NOT_NULL(clipped);
     r3d_pipeline_vertex_t* transformed = clipped->transformed;
     r3d_pipeline_transform(&mesh, &lens, &(uint16_t){0}, 1, transformed, NULL, false);
-    build_guard_planes(&lens, work);
     r3d_span_target_t* expected = suite_test_calloc(1, sizeof(*expected));
     r3d_span_target_t* actual = suite_test_calloc(1, sizeof(*actual));
     *expected = r3d_span_target(pixels, pixels + TEST_PIXELS, TEST_SIDE, 0, TEST_SIDE);
@@ -249,6 +248,7 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
                 }
                 r3d_span_triangle(expected, front, front + 1, front + 2);
             }
+            work->clip.pending_draw_window = &actual->rows;
             draw_triangles(&mesh, &lens, &cluster, cluster.triangle_first, cluster.triangle_first + (mixed ? 2 : 1),
                            transformed, actual, 0U, work, false);
             TEST_ASSERT_EQUAL_MEMORY(pixels, pixels + TEST_PIXELS * 2, TEST_PIXELS * 2 * sizeof(*pixels));
@@ -732,8 +732,7 @@ test_near_cut_triangles_respect_the_draw_window(void) {
         }
     }
     r3d_span_target_t full = scene_target(0, SCENE_H, NULL);
-    build_guard_planes(&lens, work);
-    draw_reading(&mesh, &lens, order, count, scene->cs, scene->rows, &full, work);
+    r3d_pipeline_draw(&mesh, &lens, order, count, scene->cs, scene->rows, &full, work);
     TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[pixel_index(0, 16)]);
     const int lower_probe = pixel_index(LOWER_X, LOWER_Y);
     TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[lower_probe]);
@@ -876,7 +875,10 @@ test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit(void) {
     r3d_lens_t lens = r3d_pixel_lens(SCENE_W, SCENE_H);
     const float clipped_inverse_depth = 0.44F;
     lens.depth_near = lens.project.near_z * clipped_inverse_depth;
-    build_guard_planes(&lens, work);
+    r3d_span_writer_t writer;
+    r3d_span_target_t target = scene_target(0, SCENE_H, &writer);
+    work->clip.pending_draw_window = &target.rows;
+    build_rebuild_planes(&lens, work);
     clip_vertex_t raw[R3D_SPAN_CORNERS];
     for (int i = 0; i < R3D_SPAN_CORNERS; i++) {
         const float z = lens.depth_near / SLIVER[i].iz;
@@ -901,8 +903,6 @@ test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit(void) {
 
     const uint16_t colour = RGB565BE(0xa04020);
     const uint16_t limit = r3d_span_depth_limit(lens.depth_near / lens.project.near_z);
-    r3d_span_writer_t writer;
-    r3d_span_target_t target = scene_target(0, SCENE_H, &writer);
     target.skip_hidden = true;
     draw_clipped(corners, colour, &target, work, 0U);
     int drawn = 0;
