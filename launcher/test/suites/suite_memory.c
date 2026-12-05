@@ -159,25 +159,29 @@ test_the_psram_heap_gives_an_unrounded_request_exactly(void) {
     TEST_ASSERT_EQUAL_size_t(bytes, given);
 }
 
-/* A fast block small enough to fit beside the reserve in the self-test
- * image, which has a few KB on chip past it. */
+/* A fast block small enough to fit beside the reserve whenever the image
+ * leaves room past it. */
 #define FAST_BESIDE_RESERVE_BYTES 1024u
 
-/* A fast block lands on chip while the reserve stays free after it, and
- * goes to external RAM once it would cut into the reserve. */
+/* A fast block lands on chip only while the reserve stays free after it,
+ * and goes to external RAM once it would cut into the reserve. Judged at
+ * whatever the image leaves free: the host suite pins both outcomes. */
 static void
 test_a_fast_block_leaves_the_reserve_free_on_chip(void) {
     const size_t free_on_chip = memory_free_bytes(MEMORY_INTERNAL);
-    TEST_ASSERT_GREATER_THAN_size_t(MEMORY_FAST_INTERNAL_RESERVE + FAST_BESIDE_RESERVE_BYTES, free_on_chip);
+    const bool room_past_reserve = free_on_chip >= MEMORY_FAST_INTERNAL_RESERVE + FAST_BESIDE_RESERVE_BYTES;
 
-    void* kept = memory_alloc(FAST_BESIDE_RESERVE_BYTES, MEMORY_FAST);
-    const bool kept_on_chip = kept != NULL && !memory_in_psram(kept);
-    memory_free(kept);
-    void* spilled = memory_alloc(free_on_chip - MEMORY_FAST_INTERNAL_RESERVE + 1, MEMORY_FAST);
+    void* small = memory_alloc(FAST_BESIDE_RESERVE_BYTES, MEMORY_FAST);
+    const bool small_on_chip = small != NULL && !memory_in_psram(small);
+    memory_free(small);
+    const size_t past_reserve =
+        free_on_chip > MEMORY_FAST_INTERNAL_RESERVE ? free_on_chip - MEMORY_FAST_INTERNAL_RESERVE + 1 : 1;
+    void* spilled = memory_alloc(past_reserve, MEMORY_FAST);
     const bool spilled_external = spilled != NULL && memory_in_psram(spilled);
     memory_free(spilled);
 
-    TEST_ASSERT_TRUE_MESSAGE(kept_on_chip, "a block that leaves the reserve stays on chip");
+    TEST_ASSERT_EQUAL_MESSAGE(room_past_reserve, small_on_chip,
+                              "a small block is on chip exactly when it leaves the reserve");
     TEST_ASSERT_TRUE_MESSAGE(spilled_external, "a block that cuts into the reserve goes to external RAM");
 }
 

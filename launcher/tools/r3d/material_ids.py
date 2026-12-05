@@ -11,7 +11,7 @@ import numpy as np
 
 from asset.asset_pack import parse_pack
 from asset.engine_frame import AXIS_COUNT, mirror_matrix, mirror_point
-from r3d import mesh_asset, mesh_bundle
+from r3d import mesh_bundle
 from render import reference_poses
 
 EMPTY = -1
@@ -80,9 +80,8 @@ def entry_points(mesh, row, placement=None):
 
 def bundle_placements(entries, copies, placement):
     """Each bundle mesh as placed for drawing, in the capture row's engine axes."""
-    prototypes = {row['mesh'] for row in copies}
     rests = (dict(mesh=name, matrix=np.eye(AXIS_COUNT), position=np.zeros(AXIS_COUNT))
-             for name, kind, _ in entries if kind == mesh_asset.TYPE and name not in prototypes)
+             for name in mesh_bundle.rest_parts(entries, copies, allow_empty=True))
     for row in (*rests, *copies):
         matrix, position = row['matrix'], row['position']
         if placement is not None:

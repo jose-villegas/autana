@@ -644,6 +644,22 @@ class StageTests(unittest.TestCase):
                 self.assertIsNotNone(changed["fit"])
                 self.assertNotEqual(changed["fit"], keys["fit"])
 
+    def test_levels_key_the_camera_region_with_fixed_fit_bytes(self):
+        job, scene = fitted_job()
+        moved = copy.deepcopy(scene)
+        moved.region = ((-1, -1, -1), (1, 1, 1))
+        starts = AnyStart()
+        before = bake.stage_keys(job, scene, TOOL_KEYS, starts)
+        digest = bake.digest
+        # Hold the far skins' start and the fit's seal fixed while varying the levels stage's region.
+        with mock.patch.object(bake, "mesh_recipe", return_value=bake.mesh_recipe(job, scene, TOOL_KEYS)), \
+                mock.patch.object(bake, "digest", side_effect=lambda recipe: before["fit"]
+                                  if recipe[0] == "fit" else digest(recipe)):
+            after = bake.stage_keys(job, moved, TOOL_KEYS, starts)
+        self.assertEqual({key: value for key, value in before.items() if key != "levels"},
+                         {key: value for key, value in after.items() if key != "levels"})
+        self.assertNotEqual(before["levels"], after["levels"])
+
     def test_a_fit_waits_for_reference_bytes_and_counts_them_independently_of_its_start(self):
         job, scene = fitted_job()
         keys = bake.stage_keys(job, scene, TOOL_KEYS)
@@ -766,7 +782,7 @@ class CarvedBakeTests(FittedBakeCase):
 
     def test_each_carved_renderer_has_its_own_bundle_start_and_byte_keyed_fit(self):
         path = self.root / "mesh.import.toml"
-        path.write_text(path.read_text() + '\n[[objects.meshes]]\nmatch = { material = "m" }\ntriangles = 4\n')
+        path.write_text(path.read_text() + '\n[[objects.meshes]]\nmatch = { material = "m" }\n')
         found = self.bakes(AnyStart())
         starts = [item for item in found if item.kind == "mesh"]
         fits = [item for item in found if item.kind == "fit"]
@@ -1424,13 +1440,13 @@ class KeptWorkTests(FittedBakeCase):
     def test_a_bake_killed_mid_fit_leaves_every_finished_fit_uploadable(self):
         """A lost heavy lock stops the bake's whole process tree (device.run_to_end): no handler of its own runs."""
         script = textwrap.dedent("""
-            import pathlib, sys, time
+            import json, pathlib, sys, time
             from unittest import mock
             sys.path.insert(0, sys.argv[1])
             from bake import bake, produce
             root, lock_sha, last = pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-            lock = {item.key: {"output": item.output, "key": item.key, "sha256": lock_sha, "run": 1}
-                    for item in bake.bakes([root], {}) if item.kind in ("mesh", "reference")}
+            digests = json.loads(sys.argv[6])
+            lock = {}
 
             def stub(item, cache, lock=None, blender=None, fresh_references=None):
                 if item.output == last:
@@ -1440,13 +1456,18 @@ class KeptWorkTests(FittedBakeCase):
                 path.write_text(item.key, encoding="utf-8")
                 return produce.record(item, path, cache)
 
-            with (mock.patch.object(bake, "read_lock", return_value=lock),
+            with (mock.patch.object(bake, "tool_digest", side_effect=digests.__getitem__),
+                  mock.patch.object(bake, "read_lock", return_value=lock),
                   mock.patch.object(bake, "gpu_name", return_value=None),
                   mock.patch.object(produce, "produce", side_effect=stub)):
+                lock.update({item.key: {"output": item.output, "key": item.key, "sha256": lock_sha, "run": 1}
+                             for item in bake.bakes([root]) if item.kind in ("mesh", "reference")})
                 bake.main(["bake", "--kind", "fit", str(root), "--cache", str(root / "cache"), "--out", sys.argv[5]])
             """)
+        # The deadline belongs to the fit interruption, with the fixture's tool hashes already available.
+        digests = json.dumps({stage: bake.tool_digest(stage) for stage in bake.STAGES})
         process = subprocess.Popen([sys.executable, "-c", script, str(TOOLS), str(self.root), LOCKED_SHA256,
-                                    self.outputs[2], str(self.out)],
+                                    self.outputs[2], str(self.out), digests],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 60
@@ -1627,6 +1648,40 @@ class LockTests(unittest.TestCase):
         self.assertNotIn("seeded", rows["k" * 64])
         self.assertIs(rows["n" * 64]["seeded"], True)
 
+    def seed_chain(self, lock):
+        """`lock --seed` over a start, its fit and the fit's levels, each keyed once the one before is known."""
+        names = ("one.bundle", "two.bundle", "three.bundle")
+
+        def found(paths, starts=None):
+            chain, before = [], None
+            for kind, key, name in zip(("mesh", "fit", "levels"), ("k" * 64, "n" * 64, "m" * 64), names):
+                known = before is None or before in starts
+                chain.append(bake.Bake(output=name, source=self.tree, holder=name, kind=kind, key=key if known else None,
+                                       suffix=bake.BUNDLE_SUFFIX, tree=self.root / name))
+                before = key if known else None
+            return chain
+
+        written, errors = [], io.StringIO()
+        with mock.patch.object(bake, "bakes", side_effect=found),                 mock.patch.object(bake, "read_lock", return_value=lock),                 mock.patch.object(bake, "write_lock", side_effect=lambda rows, **kwargs: written.append(rows)),                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            status = bake.main(["lock", "--seed", "--cache", str(self.cache)])
+        return status, {row["key"]: row for rows in written for row in rows}, errors.getvalue()
+
+    def test_one_seed_carries_a_rekeyed_start_its_fit_and_its_levels(self):
+        stale = {}
+        for old, name in zip(("o" * 64, "p" * 64, "q" * 64), ("one.bundle", "two.bundle", "three.bundle")):
+            stale[old] = {**self.row, "output": name, "key": old}
+            bake.store(self.tree, stale[old], bake.BUNDLE_SUFFIX, self.cache)
+        status, rows, _ = self.seed_chain(stale)
+        self.assertEqual(status, 0)
+        self.assertEqual(sorted(rows), ["k" * 64, "m" * 64, "n" * 64])
+        self.assertTrue(all(row["seeded"] for row in rows.values()))
+
+    def test_a_seed_with_no_bytes_to_carry_names_the_bake_and_writes_nothing(self):
+        status, rows, errors = self.seed_chain({})
+        self.assertNotEqual(status, 0)
+        self.assertEqual(rows, {})
+        self.assertRegex(errors, "(?s)cannot seed.*three.bundle  key")
+
     def test_a_file_not_yet_published_comes_from_the_run_that_made_it(self):
         upload = self.root / "upload"
         (upload / "bakes-cpu" / "files").mkdir(parents=True)
@@ -1757,7 +1812,7 @@ class LockTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {bake.CACHE_VARIABLE: str(self.cache)}):
             self.assertEqual(bake.default_cache(), self.cache)
 
-    def test_a_rekeyed_output_keeps_the_bytes_its_stale_row_locked(self):
+    def test_a_rekeyed_output_keeps_the_bytes_its_stale_row_locked_and_the_run_that_made_them(self):
         refit = b"LMSH refit"
         stale = {**self.row, "key": "o" * 64, "sha256": hashlib.sha256(refit).hexdigest(), "size": len(refit), "run": 5}
         bake.place(refit, bake.cached(stale, bake.BUNDLE_SUFFIX, self.cache))
@@ -1770,7 +1825,7 @@ class LockTests(unittest.TestCase):
             self.assertEqual(bake.main(["lock", "--seed", "--cache", str(self.cache)]), 0)
         network.assert_not_called()
         self.assertEqual(written[0], [{"output": "one.bundle", "source": "a.scene.toml", "key": "k" * 64,
-                                       "sha256": stale["sha256"], "size": len(refit), "seeded": True}])
+                                       "sha256": stale["sha256"], "size": len(refit), "run": 5, "seeded": True}])
 
     def test_a_seeded_row_is_missing_so_a_run_makes_its_key_again(self):
         found = [bake_of("k" * 64, self.tree), bake_of("j" * 64, self.root / "two.bundle")]

@@ -16,6 +16,7 @@ its camera turn; cull-setup draws one small cube.
 import csv
 import collections
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -23,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -32,7 +35,6 @@ sys.path.insert(0, str(HERE.parents[5] / "launcher/tools"))
 sys.path.insert(0, str(HERE.parents[5] / "launcher/tools/device"))
 import gfx_color  # noqa: E402
 
-from build.c_header import read_define  # noqa: E402
 from build.find_cc import host_cc  # noqa: E402
 from geometry.vectors import qrot  # noqa: E402
 from r3d.framegen.warp import R3D_DEPTH_EMPTY, read_dump  # noqa: E402
@@ -56,17 +58,43 @@ STATIC_VERTICES = sum(line.startswith("v ") for line in STATIC_COPY.read_text().
 
 def preset_copies():
     """Each preset's copy count by its key, in the order STRESS_PRESETS lists them."""
-    constants = dict(re.findall(r"^#define\s+(\w+)\s+(\d+)$", PRESETS.read_text(), re.MULTILINE))
-    keys = re.findall(r'^\s*X\((\w+), "([^"]+)"', PRESETS.read_text(), re.MULTILINE)
-    rows = dict(re.findall(r'^\s*\[STRESS_(\w+)\] = \{\w+, \d+, (\w+),', TABLE.read_text(), re.MULTILINE))
-    return {key: int(rows[name]) if rows[name].isdigit() else read_define(PRESETS, rows[name])
-            for name, key in keys}
+    header, table = PRESETS.read_text(), TABLE.read_text()
+    constants = dict(re.findall(r"^#define\s+(\w+)\s+(\d+)$", header + "\n" + table, re.MULTILINE))
+    keys = re.findall(r'^\s*X\((\w+), "([^"]+)"', header, re.MULTILINE)
+    rows = dict(re.findall(r'^\s*\[STRESS_(\w+)\] = \{\w+,\s*\w+,\s*(\w+),', table, re.MULTILINE))
+    return {key: int(constants.get(rows[name], rows[name])) for name, key in keys}
 
 
 BUTTERFLY_CLUSTERS_DRAWN = {"butterflies": 86, "few-butterflies": 12}
 MOTION_DT = 20
 MOTION_FRAMES = 30
 MOTION_TOLERANCE = 2e-6
+
+
+class CurveWork(unittest.TestCase):
+    def test_distance_reduces_curve_pixels_and_then_segment_setup(self):
+        with tempfile.TemporaryDirectory(prefix="stress_curve_counts_") as directory:
+            out = pathlib.Path(directory)
+            result, binary = host_render.run(out, "--build-only", overrides={"AUTANA_CURVE_BENCH": "counts"})
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            counts, pixels = {}, {}
+            for row in ("cables", "far", "distant"):
+                capture = out / f"{row}.raw"
+                env = dict(os.environ, AUTANA_CURVE_FRAMES="1", AUTANA_CURVE_CAPTURE=str(capture))
+                run = subprocess.run(
+                    [str(binary), "--scene", f"stress-curve-{row}", "--quarter", "0", "--no-hud", "--frames", "1",
+                     "-o", str(out / f"{row}.bmp")],
+                    cwd=out, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+                counts[row] = int(re.search(r"^counts/frame curve\.segments_setup=(\d+)", run.stdout, re.MULTILINE)[1])
+                with capture.open("rb") as source:
+                    width, height = map(int, source.readline().split())
+                    colors = np.frombuffer(source.read(), dtype="<u2").reshape(4, width * height)[::2]
+                pixels[row] = np.count_nonzero(colors[0] != colors[1])
+            self.assertGreater(counts["distant"], 0)
+            self.assertLess(counts["distant"], counts["cables"])
+            self.assertEqual(counts["far"], counts["cables"])
+            self.assertLess(pixels["far"], pixels["cables"])
 
 
 class StressCorners(unittest.TestCase):
@@ -220,6 +248,14 @@ class StressCorners(unittest.TestCase):
         """Every X line of stress_preset.h reads as a key with its table row's copy count."""
         lines = re.findall(r"^\s*X\(", PRESETS.read_text(), re.MULTILINE)
         self.assertEqual(len(lines), len(preset_copies()))
+
+    def test_a_held_camera_repeats_each_curve_picture(self):
+        curves = sorted(key for key in preset_copies() if key == "curves" or key.startswith("curve-"))
+        self.assertTrue(curves)
+        for key in curves:
+            with self.subTest(preset=key):
+                before, after = self.frames(key)
+                self.assertTrue(before == after, "a held camera must repeat the curve picture")
 
     def test_the_baked_ring_is_culled_through_its_tree(self):
         """The ring alone, one mesh and no copy, culled through its tree at every pose of the turn."""

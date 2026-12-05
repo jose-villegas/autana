@@ -1403,6 +1403,8 @@ typedef struct {
     r3d_lit_node_t node;
 } screen_mesh_t;
 
+static screen_mesh_t* window_edge_mesh;
+
 static r3d_lit_mesh_t
 screen_mesh(screen_mesh_t* m, int vertices, int triangles) {
     for (int v = 0; v < vertices; v++) {
@@ -1541,15 +1543,15 @@ draw_around_one_centre(screen_mesh_t* m, int x, int y, int row0, int row1) {
  * drops triangles holding no centre keeps it. */
 static void
 test_a_triangle_whose_only_centre_is_at_a_window_edge_is_drawn(void) {
-    const int row0 = 10;
-    const int row1 = 30;
-    const int spots[4][2] = {{0, 15}, {W - 1, 15}, {20, row0}, {20, row1 - 1}};
-    screen_mesh_t* m = malloc(sizeof *m);
-    TEST_ASSERT_NOT_NULL(m);
+    enum { row0 = 10, row1 = 30 };
+
+    suite_set_test_cleanup(release_fixture);
+    screen_mesh_t* const mesh_data = window_edge_mesh = malloc(sizeof(*mesh_data));
+    TEST_ASSERT_NOT_NULL(mesh_data);
+    static const int spots[4][2] = {{0, 15}, {W - 1, 15}, {20, row0}, {20, row1 - 1}};
     for (int i = 0; i < 4; i++) {
-        draw_around_one_centre(m, spots[i][0], spots[i][1], row0, row1);
+        draw_around_one_centre(mesh_data, spots[i][0], spots[i][1], row0, row1);
     }
-    free(m);
 }
 
 /* A slanted quad, its corners at these pixels and depths in ticks, as one
@@ -2416,6 +2418,19 @@ reference_frame(const parts_t* p, const r3d_lens_t* lens, gfx_color_t* upscaled)
 /* A raster's one mesh, as the instance it is. */
 #define ONE_MESH(m) .instances = &(const r3d_instance_t){(m), NULL, NULL, NULL}, .instance_count = 1
 
+/* The buffers a frame test works in: freed by the cleanup, so a failed
+ * assertion leaves nothing behind in the arena. */
+static struct {
+    raster_t* raster;
+    raster_buffers_t* carved;
+    void* scratch;
+    uint16_t* want;
+    uint16_t* destination;
+    uint16_t* color; /* copies of what was drawn */
+    mat4f_t* models; /* placed copies' model matrices */
+    uint16_t* depth;
+} frame_held;
+
 typedef struct {
     const char* at;
     size_t size;
@@ -2447,18 +2462,24 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     build_wall_and_stack(p);
     const r3d_lit_mesh_t empty = {0};
     const r3d_instance_t instances[] = {{&p->mesh, NULL, NULL, NULL}, {&empty, NULL, NULL, NULL}};
-    raster_t raster = {.instances = instances, .instance_count = 2, .width = W, .height = H};
-    const size_t bytes = raster_scratch_bytes(&raster);
-    char* scratch = malloc(bytes);
+    raster_t* const raster = frame_held.raster = calloc(1, sizeof(*raster));
+    suite_set_test_cleanup(release_fixture);
+    TEST_ASSERT_NOT_NULL(raster);
+    raster->instances = instances;
+    raster->instance_count = sizeof(instances) / sizeof(instances[0]);
+    raster->width = W;
+    raster->height = H;
+    const size_t bytes = raster_scratch_bytes(raster);
+    char* scratch = frame_held.scratch = malloc(bytes);
     TEST_ASSERT_NOT_NULL(scratch);
-    raster.scratch = scratch;
-    raster_buffers_t* const b = malloc(sizeof *b);
+    raster->scratch = scratch;
+    raster_buffers_t* const b = frame_held.carved = malloc(sizeof(*b));
     TEST_ASSERT_NOT_NULL(b);
-    *b = raster_carve(&raster);
+    *b = raster_carve(raster);
     const span_of_bytes_t parts[] = {
         {(const char*)b->cs, sizeof(r3d_pipeline_vertex_t) * (size_t)p->mesh.vertex_count},
         {(const char*)b->rows, sizeof(r3d_pipeline_rows_t) * (size_t)p->mesh.cluster_count},
-        {(const char*)b->depth_near, raster_culled_bytes(&raster)},
+        {(const char*)b->depth_near, raster_culled_bytes(raster)},
         {(const char*)b->work[0], r3d_pipeline_work_bytes()},
         {(const char*)b->work[1], r3d_pipeline_work_bytes()},
         {(const char*)b->draw, bytes - (size_t)((const char*)b->draw - scratch)},
@@ -2486,19 +2507,17 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     /* The census holds its head, every drawn instance's slot and the kept
      * copies, and takes whole cache ways, so the parts after it keep the
      * cache sets they have without it. */
-    const raster_lengths_t lengths = raster_lengths(&raster);
-    const r3d_batch_draw_t* copies = raster_census_place(&raster);
+    const raster_lengths_t lengths = raster_lengths(raster);
+    const r3d_batch_draw_t* copies = raster_census_place(raster);
     TEST_ASSERT_TRUE((const char*)b->culled == (const char*)b->depth_near + RASTER_CULLED_AT);
     TEST_ASSERT_TRUE((const char*)copies >= (const char*)(b->culled + lengths.culled));
-    TEST_ASSERT_TRUE(raster_culled_bytes(&raster)
+    TEST_ASSERT_TRUE(raster_culled_bytes(raster)
                      >= (size_t)((const char*)(copies + lengths.copies) - (const char*)b->depth_near));
     TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)(((const char*)b->cs - (const char*)b->depth_near) % RASTER_CACHE_WAY));
-    raster.width /= 2;
-    raster.height /= 2;
-    const raster_buffers_t smaller = raster_carve(&raster);
+    raster->width /= 2;
+    raster->height /= 2;
+    const raster_buffers_t smaller = raster_carve(raster);
     TEST_ASSERT_TRUE(b->culled == smaller.culled && b->depth_near == smaller.depth_near);
-    free(scratch);
-    free(b);
 }
 
 /* The view and the reference at one eye height, each in a frame of its own
@@ -2579,17 +2598,6 @@ test_the_two_core_frame_matches_one_full_draw(void) {
     free(want);
     free(upscaled);
 }
-
-/* The buffers a frame test works in: freed by the cleanup, so a failed
- * assertion leaves nothing behind in the arena. */
-static struct {
-    void* scratch;
-    uint16_t* want;
-    uint16_t* destination;
-    uint16_t* color; /* copies of what was drawn */
-    mat4f_t* models; /* placed copies' model matrices */
-    uint16_t* depth;
-} frame_held;
 
 /* A raster of `instances` drawn as `W` by `H`, upscaled to twice that, with
  * its buffers. */
@@ -2782,7 +2790,9 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     struct {
         raster_t raster;
         render_view_t view;
-    }* const work = malloc(sizeof *work);
+        r3d_instance_t instances[1 + BATCH_COPIES];
+        raster_cull_frame_t frame;
+    }* const work = calloc(1, sizeof(*work));
 
     TEST_ASSERT_NOT_NULL(work);
     parts_t* const wall = parts_buffer(&shared_parts);
@@ -2793,14 +2803,14 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     TEST_ASSERT_TRUE(BATCH_COPIES * card->mesh.vertex_count <= wall->mesh.vertex_count);
     mat4f_t* models = frame_held.models = malloc(sizeof(*models) * BATCH_COPIES);
     TEST_ASSERT_NOT_NULL(models);
-    r3d_instance_t instances[1 + BATCH_COPIES] = {{&wall->mesh, NULL, NULL, NULL}};
+    work->instances[0].mesh = &wall->mesh;
     for (int i = 0; i < BATCH_COPIES; i++) {
         transformf_t pose = transformf_identity();
         transformf_set_position(&pose, (vec3f_t){-300.0F + (90.0F * (float)i), 60.0F * (float)(i % 3), 0.0F});
         models[i] = transformf_compute_matrix(&pose);
-        instances[1 + i] = (r3d_instance_t){&card->mesh, &models[i], NULL, NULL};
+        work->instances[1 + i] = (r3d_instance_t){&card->mesh, &models[i], NULL, NULL};
     }
-    work->raster = census_raster(instances, 1 + BATCH_COPIES);
+    work->raster = census_raster(work->instances, 1 + BATCH_COPIES);
     uint16_t* const want = frame_held.color = malloc(sizeof(*want) * 2 * W * H);
     TEST_ASSERT_NOT_NULL(want);
     const fixture_camera_t camera = camera_down_plus_z(150.0f, -400, 1.0f);
@@ -2819,9 +2829,8 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     TEST_ASSERT_EQUAL_INT(1 + per_batch, raster_batch_end(&work->raster, 1));
     TEST_ASSERT_LESS_THAN_INT(1 + BATCH_COPIES, raster_batch_count(&work->raster));
     raster_draw(&work->raster, &work->view);
-    raster_cull_frame_t frame = {0};
-    raster_cull_frame_compose(&frame, &work->raster, false);
-    TEST_ASSERT_EQUAL_INT(raster_batch_count(&work->raster), frame.transform_batches);
+    raster_cull_frame_compose(&work->frame, &work->raster, false);
+    TEST_ASSERT_EQUAL_INT(raster_batch_count(&work->raster), work->frame.transform_batches);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want, raster_color(&work->raster), W * H);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want + (W * H), raster_depth(&work->raster), W * H);
     free(work);
@@ -3191,36 +3200,43 @@ static void
 test_show_reads_the_depth_of_the_frame_just_rendered_and_leaves_it_alone(void) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
-    gfx_color_t* upscaled = malloc(sizeof(gfx_color_t) * 4 * W * H);
-    char* scratch = malloc(raster_scratch_bytes(&(raster_t){ONE_MESH(&p->mesh), .width = W, .height = H,
-                                                            .destination_width = 2 * W, .destination_height = 2 * H}));
-    uint16_t* depth_before = malloc(sizeof(uint16_t) * W * H);
-    uint16_t* shaded = malloc(sizeof(uint16_t) * W * H);
+    const r3d_instance_t instance = {.mesh = &p->mesh};
+    suite_set_test_cleanup(release_fixture);
+    raster_t* const raster = frame_held.raster = calloc(1, sizeof(*raster));
+    TEST_ASSERT_NOT_NULL(raster);
+    raster->instances = &instance;
+    raster->instance_count = 1;
+    raster->width = W;
+    raster->height = H;
+    raster->clear = SKY;
+    raster->upscaled = true;
+    raster->destination_width = 2 * W;
+    raster->destination_height = 2 * H;
+    raster->scratch = frame_held.scratch = malloc(raster_scratch_bytes(raster));
+    gfx_color_t* upscaled = frame_held.destination = malloc(sizeof(*upscaled) * 4 * W * H);
+    uint16_t* depth_before = frame_held.depth = malloc(sizeof(*depth_before) * W * H);
+    uint16_t* shaded = frame_held.color = malloc(sizeof(*shaded) * W * H);
+    TEST_ASSERT_NOT_NULL(raster->scratch);
     TEST_ASSERT_NOT_NULL(upscaled);
-    TEST_ASSERT_NOT_NULL(scratch);
     TEST_ASSERT_NOT_NULL(depth_before);
     TEST_ASSERT_NOT_NULL(shaded);
-    raster_t raster = {
-        ONE_MESH(&p->mesh),         .width = W, .height = H, .clear = SKY, .upscaled = true, .destination_width = 2 * W,
-        .destination_height = 2 * H};
-    raster.scratch = scratch;
 
     static const float eye_heights[] = {-100.0f, 150.0f, 300.0f};
     uint16_t first_depth_sum = 0;
     for (int e = 0; e < 3; e++) {
         const fixture_camera_t camera = camera_down_plus_z(eye_heights[e], -400, 1.0f);
-        const render_view_t frame_view = render_view_fixture(&camera, &raster, 0);
-        raster_draw(&raster, &frame_view);
-        memcpy(depth_before, raster_depth(&raster), sizeof(uint16_t) * W * H);
-        memcpy(shaded, raster_color(&raster), sizeof(uint16_t) * W * H);
+        const render_view_t frame_view = render_view_fixture(&camera, raster, 0);
+        raster_draw(raster, &frame_view);
+        memcpy(depth_before, raster_depth(raster), sizeof(uint16_t) * W * H);
+        memcpy(shaded, raster_color(raster), sizeof(uint16_t) * W * H);
 
-        raster_show(&raster);
-        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(shaded, raster_color(&raster), W * H,
+        raster_show(raster);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(shaded, raster_color(raster), W * H,
                                               "the shaded view changed the render");
 
-        show_view(&raster, raster_depth_view(NULL));
-        raster_upscale(&raster, upscaled, raster.destination_width, raster.destination_height);
-        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(depth_before, raster_depth(&raster), W * H,
+        show_view(raster, raster_depth_view(NULL));
+        raster_upscale(raster, upscaled, raster->destination_width, raster->destination_height);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY_MESSAGE(depth_before, raster_depth(raster), W * H,
                                               "showing the depth changed it");
         int drawn = 0;
         uint16_t depth_sum = 0;
@@ -3244,10 +3260,6 @@ test_show_reads_the_depth_of_the_frame_just_rendered_and_leaves_it_alone(void) {
             TEST_ASSERT_TRUE_MESSAGE(depth_sum != first_depth_sum, "the eye moved and the depth did not");
         }
     }
-    free(shaded);
-    free(depth_before);
-    free(scratch);
-    free(upscaled);
 }
 
 static void
@@ -3263,6 +3275,10 @@ release_fixture(void) {
     shared_parts = NULL;
     free(other_parts);
     other_parts = NULL;
+    free(window_edge_mesh);
+    window_edge_mesh = NULL;
+    free(frame_held.raster);
+    free(frame_held.carved);
     free(frame_held.scratch);
     free(frame_held.want);
     free(frame_held.destination);
@@ -3295,7 +3311,7 @@ static int
 draw_split_of(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, const r3d_pipeline_rows_t* rows, int count,
               int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, clusters, count, rows};
-    return r3d_pipeline_draw_split(&part, 1, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
 }
 
 static void
@@ -3310,7 +3326,7 @@ test_parts_split_as_their_clusters_in_order(void) {
         TEST_ASSERT_EQUAL_INT(transform_split_of(&mesh, both, 2, permille),
                               r3d_pipeline_transform_split(halves, 2, permille));
         TEST_ASSERT_EQUAL_INT(draw_split_of(&mesh, both, rows, 2, 640, permille),
-                              r3d_pipeline_draw_split(halves, 2, 640, permille));
+                              r3d_pipeline_draw_split(halves, 2, NULL, 640, permille));
     }
 }
 

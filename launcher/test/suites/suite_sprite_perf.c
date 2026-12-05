@@ -272,12 +272,7 @@ run_sprite_perf_suite(void) {
     RUN_TEST(test_blend_rows_scalar_against_vector);
 }
 
-#else
-
-void
-run_sprite_perf_suite(void) {}
-
 #endif
 
-SUITE_REGISTER_ON_REQUEST(run_sprite_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_sprite_perf_suite, "measures the Xtensa vector sprite blend");
 SUITE_READS(run_sprite_perf_suite, SPRITE_PERF_PACK);

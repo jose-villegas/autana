@@ -39,22 +39,22 @@ class ObjectBudgetTests(unittest.TestCase):
     def test_ownership_through_bake_geometry(self):
         from types import SimpleNamespace as NS
         from unittest.mock import patch
-        from r3d import mesh_import as importer
+        from r3d import mesh_import as importer, mesh_source
         p, t, o = props()
         uv = np.array([[0., 0.], [1., 0.]])
         tt = np.ones_like(t)
-        tt[:10] = 0
+        masked_rows = 10
+        tt[:masked_rows] = 0
         texture = NS(levels=[np.zeros((1, 1, 4))],
                      sample=lambda coords, lod: np.column_stack([np.ones((len(coords), 3)), coords[:, 0]]))
         src = NS(p=p, uv=uv, tri_v=t, tri_t=tt, tri_m=o.copy(), tri_o=o.copy(),
                  object_names=['near', 'far'], names=['plain', 'leaf'], textures=[texture, texture])
-        settings = NS(seed=5, position_scale=None, alpha_keep=0.5, double_sided=[], cards=None,
+        settings = NS(seed=5, position_scale=None, alpha_keep=0.5, double_sided=[], cards=None, curves=False,
                       thin=NS(material='leaf', keep=0.7),
-                      simplify=NS(dense_edge=0.5, seal_seams=True, colour_deviation=1, props=set(), props_share=0),
-                      meshes=[{'match': {'object': 'far'}, 'triangles': 100}])
+                      simplify=NS(dense_edge=0.5, seal_seams=True, colour_deviation=1),
+                      meshes=[{'match': {'object': 'far'}}])
         job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region'),
-                                                variant=NS(name='full', triangles=500, split_reserve=0,
-                                                           objects_scale=1.0)), bake=None)
+                                                variant=NS(name='full', triangles=2000)), bake=None)
         stages = []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
@@ -62,7 +62,7 @@ class ObjectBudgetTests(unittest.TestCase):
             stages.append('alpha')
             return result
         def visible(v, scene, p, triangles, *args):
-            self.assertEqual(len(src.tri_o), len(triangles))
+            np.testing.assert_array_equal(triangles, t[masked_rows:], "visibility sees the alpha-masked triangles")
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
             stages.append('visibility')
@@ -80,51 +80,43 @@ class ObjectBudgetTests(unittest.TestCase):
             self.assertEqual(len(result[2]), len(result[3]))
             stages.append('seal')
             return result
-        original_mask = importer.drop_masked
+        original_mask = mesh_source.drop_masked
         with patch.object(importer, 'load_source', return_value=src), \
                 patch.object(importer, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
-                patch.object(importer, 'drop_masked', side_effect=mask), \
+                patch.object(mesh_source, 'drop_masked', side_effect=mask), \
                 patch.object(importer, 'visible_triangles', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \
                 patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):
-            result = importer.bake_geometry(job, None)
+            result = importer.bake_geometry(job, None, carve=True)
         self.assertEqual(stages, ['alpha', 'visibility', 'thin/dense', 'seal'])
-        self.assertEqual(np.count_nonzero(result.tri_mat == 1), 100)
-        self.assertTrue(np.all(result.positions[result.tris[result.tri_mat == 1]][:, :, 2] > 40))
+        _, (positions, _, faces, materials) = result.shapes[0]["copies"][0]
+        self.assertGreater(len(faces), 0)
+        self.assertTrue(np.all(materials == 1))
+        self.assertTrue(np.all(positions[faces][:, :, 2] > 40))
 
-    def test_reserved_share_matches_main_formula(self):
-        from unittest.mock import patch
-        p, t, o = props()
-        for budget, share in ((401, 0.3), (400, 0), (400, 1)):
-            calls = []
-            def record(p, c, t, target, *args):
-                calls.append(target)
-                return p, c, t[:target], np.arange(len(p))
-            with self.subTest(budget=budget, share=share), patch.object(owner, 'simplify_with_update', side_effect=record):
-                owner.simplify(p, np.full_like(p, 100), t, o, budget, reserved=[({0}, share)],
-                               colour_deviation=1, allocation=owner.Allocation(tri_o=o))
-            prop = max(1, int(budget * share))
-            self.assertEqual(calls, [prop, max(1, budget - prop)])
 
 
     def test_no_new_cracks(self):
-        p, t, o = props()
-        p, t = p[:300], t[o == 0]
+        from r3d.meshopt import PERMISSIVE, REGULARIZE
+        from test_r3d_detail import sphere
+
+        p, t = sphere(rings=10)
         # Two source objects tile one closed surface; independent passes would open its seam.
         o = (p[t].mean(axis=1)[:, 0] > 0).astype(int)
+        budget = 3 * len(t) // 4
         pieces = []
         for label in (0, 1):
-            sp, _, st, _ = owner.simplify(p, np.full_like(p, 100), t[o == label],
-                                         o[o == label], 80, colour_deviation=1)
+            sp, _, st, _ = owner._run_pass(p, np.full_like(p, 100), t[o == label], o[o == label],
+                                          budget // 2, 1, REGULARIZE | PERMISSIVE)
             pieces.append(sp[st])
         independent = np.concatenate(pieces)
         independent_edges = np.sort(np.concatenate([independent[:, [0, 1]], independent[:, [1, 2]],
                                                     independent[:, [2, 0]]]), axis=1).reshape(-1, 6)
         _, independent_count = np.unique(independent_edges, axis=0, return_counts=True)
         self.assertTrue(np.any(independent_count == 1))
-        result = owner.simplify(p, np.full_like(p, 100), t, o, 160, allocation=owner.Allocation(tri_o=o), colour_deviation=1)
+        result = owner.simplify(p, np.full_like(p, 100), t, o, budget, allocation=owner.Allocation(tri_o=o), colour_deviation=1)
         sp, _, st, _ = result
         count = edge_counts(st)
         np.testing.assert_array_equal(count, np.full(len(count), 2))

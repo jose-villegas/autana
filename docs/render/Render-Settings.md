@@ -38,6 +38,7 @@ that field's table in the asset.
 |---|---|---|---|---|
 | `cull` | `true` | `any` | basic | skips clusters and world boxes outside the picture |
 | `depth_fit` | `true` | `any` | advanced | depth steps go where the kept scene is, not to near_z; needs cull |
+| `curves` | `false` | `any` | basic | draws thin curves and fits their depth |
 | `batched` | `true` | `any` | advanced | one transform and one draw fork/join a batch, not an instance |
 | `partial_redraw` | `true` | `any` | basic | a still camera redraws only the rows that moved; the picture is the same |
 | `lod.tolerance_px` | `2.0` | `any` | basic | the projected error a group may have and still draw coarse; more saves, pops more |
@@ -105,7 +106,8 @@ The artefact moves from frame to frame:
 ![Consecutive frames of one window, near_z on top and the fit below](../images/render/depth-fit-bistro.gif)
 
 The fit adds no pass of its own: the cull's walk tracks the nearest bound it
-keeps. So `depth_fit` has an effect only with `cull` on.
+keeps, and a mesh's curve boxes join it. So `depth_fit` has an effect only
+with `cull` on.
 
 ## batched
 
@@ -158,8 +160,9 @@ The coverage cap rises with it, in proportion: `coverage_permille` is the cap at
 `tolerance_px`, so a budget can turn coarse the large groups the cap holds fine there.
 
 **What the budget counts:** the triangles of every lit-mesh cluster the cull keeps, after the
-level cut and before any triangle is drawn. That is `raster_stats_t.triangles`, which the frame
-reports as its triangles.
+level cut and before any triangle is drawn, which the frame reports as `raster_stats_t.triangles`.
+With `curves` on, each kept curve segment adds `R3D_CURVE_SEGMENT_TRIANGLES` (2), the triangles
+of its ribbon quad, so a budget pays for curves as it does for the clusters they replaced.
 
 | Triangles | Counted |
 |---|---|
@@ -167,7 +170,9 @@ reports as its triangles.
 | A kept cluster's that face away or fall outside the picture | yes: the count comes before the span fill |
 | Clusters of a level the cut does not draw | no |
 | Clusters and instances the cull drops | no |
-| Anything drawn that is not a lit-mesh cluster | no |
+| A kept curve segment, after the [curve cut](frame/Levels-of-Detail.md) and the curve box test | 2 each |
+| Curve segments of a dropped curve or a skipped knot | no |
+| Anything else drawn that is not a lit-mesh cluster | no |
 | The import's [`[[variants]].triangles`](offline/Mesh-Import.md#variants-triangles) | no: a ceiling on the detail a mesh holds, not a frame's cost |
 
 ## settle

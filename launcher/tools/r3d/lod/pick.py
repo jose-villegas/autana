@@ -33,6 +33,7 @@ from build.c_header import read_define
 from native.shared_library import build_shared, find_compiler
 from r3d import log
 from r3d.cost_model import clusters_in_view
+from r3d.lit_mesh import drawn_at_error
 from r3d.mesh_asset import CLUSTER_LOD, LOD_GROUP
 from render.settings import render_asset
 
@@ -113,7 +114,7 @@ def view(placements, eye, clip, focal, near):
 def drawn(v, tau):
     """Whether each in-view cluster is drawn at `tau`; a terminal group's
     clusters stay drawn at any tau."""
-    return (v.own_px <= tau) & ((tau < v.group_px) | np.isinf(v.group_px))
+    return drawn_at_error(v.own_px, v.group_px, tau)
 
 
 def triangles_at(v, tau):

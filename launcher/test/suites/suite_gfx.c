@@ -1617,11 +1617,6 @@ run_gfx_suite(void) {
     RUN_TEST(test_band_mode_readback_keeps_the_band_a_later_frame_skipped);
 }
 
-#else
-
-void
-run_gfx_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_gfx_suite);
+SUITE_DEVICE_ONLY(run_gfx_suite, "exercises device framebuffer and panel paths");

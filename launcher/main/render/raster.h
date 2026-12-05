@@ -31,6 +31,15 @@ typedef struct raster_post {
     void* user;
 } raster_post_t;
 
+typedef struct {
+    void* segments;
+    int capacity;
+    struct r3d_curve_clip_page* clipped[2];
+} raster_curve_storage_t;
+
+/* Releases the reusable storage first allocated when visible curves draw. */
+void raster_curve_storage_free(raster_curve_storage_t* storage);
+
 /* The caller's options; the scratch block holds everything else. */
 struct raster {
     /* What is drawn: each instance in turn into the one picture, nearer ones
@@ -66,7 +75,8 @@ struct raster {
     /* With lod.triangle_budget set, steers the pick's tolerance from round
      * to round; NULL picks at lod.tolerance_px. */
     struct r3d_lod_steer* steer;
-    void* scratch; /* raster_scratch_bytes() of it */
+    void* scratch;                         /* raster_scratch_bytes() of it */
+    raster_curve_storage_t* curve_storage; /* optional, zeroed by its owner */
     /* Drawn beside colour and depth, at most GFX_ATTACHMENTS_FURTHER_MAX. */
     const raster_attachment_t* const* attachments;
     int attachment_count;
@@ -88,7 +98,8 @@ struct raster {
 /* What a draw uses: the raster's settings. */
 static inline render_settings_t
 raster_settings(const raster_t* raster) {
-    return raster->settings != NULL ? *raster->settings : RENDER_SETTINGS_DEFAULT;
+    static const render_settings_t defaults = RENDER_SETTINGS_DEFAULT;
+    return *(raster->settings != NULL ? raster->settings : &defaults);
 }
 
 /* The viewport a view frames: destination size when upscaled, otherwise drawn size. */
@@ -99,7 +110,8 @@ raster_viewport(const raster_t* raster, int quarter) {
 }
 
 typedef struct {
-    int clusters, triangles; /* what culling kept, after the level cut: lod.triangle_budget counts these */
+    int clusters, triangles; /* kept by the cull and level cut; lod.triangle_budget adds curve segments */
+    size_t segments_dropped; /* visible source segments beyond available draw storage */
 } raster_stats_t;
 
 /* The most vertices and clusters any mesh the raster draws has: what its
@@ -174,8 +186,8 @@ void raster_drawn_place(const raster_t* raster, int i, struct r3d_lens* lens);
 raster_stats_t raster_census(const raster_t* raster, const render_view_t* view);
 /* raster_draw()'s draw alone: that list at the raster's size, through the
  * lens fitted to it. An upscaled raster may change render size with a fixed
- * destination; any other keeps the census size. */
-void raster_draw_culled(const raster_t* raster, const render_view_t* view);
+ * destination; any other keeps the census size. Returns the number of curve segments dropped. */
+size_t raster_draw_culled(const raster_t* raster, const render_view_t* view);
 
 /* The half picture can hold the width and every drawn row, the row map
  * spreading an uneven height. */

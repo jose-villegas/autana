@@ -69,6 +69,8 @@ COMPRESS_ABOVE_BYTES = 200_000
 SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 BOOT_ERROR = ERROR_LINE_RE
 MAX_PRINTED_FAILURES = 10
+SELFTEST_MAX_SECONDS = 120 * 60
+SELFTEST_IDLE_SECONDS = 5 * 60
 
 
 def python_with_pyserial():
@@ -569,6 +571,9 @@ def print_suite_output(data, record_path, command, reason, verbose, boots_allowe
     passed, failed = count_suite_results(data)
     _, _, failures = device_report.parse_suite_results(text)
     print(f"{command} results: {passed} PASS, {failed} FAIL")
+    if not verbose:
+        for name, why in device_report.SUITE_SKIP_RE.findall(text):
+            print(f"  {name} skipped: {why}")
     for name, message in failures[:MAX_PRINTED_FAILURES]:
         print(f"{name}: {message}" if message else name)
     if len(failures) > MAX_PRINTED_FAILURES:
@@ -581,6 +586,10 @@ def print_suite_output(data, record_path, command, reason, verbose, boots_allowe
         print(sign)
     print(f"{command} capture: {record_path}")
     print(capture_ended_line(command, reason))
+    if reason in ("idle", "timeout"):
+        completed = device_report.SUITE_DONE_RE.findall(text)
+        if completed:
+            print(f"last finished: {completed[-1]}")
     print_report_summary(report_path)
     if reason != CAPTURE_COMPLETE:
         raise RuntimeError(f"no completion line arrived: the capture ended {reason}")
@@ -809,13 +818,14 @@ class NestedCommand:
         self.error = None
 
 
-def tests_done(data):
-    return device_report.SELFTEST_COMPLETE_RE.search(data.decode("utf-8", errors="replace")) is not None
+def tests_done(line):
+    return device_report.SELFTEST_COMPLETE_RE.search(line.decode("utf-8", errors="replace")) is not None
 
 
 def capture(connection, output, max_seconds, idle_seconds, expected_build_id=None,
             suite_name=None, append=False, echo=None, complete=tests_done,
             first_byte_seconds=None):
+    """Capture serial output until the line predicate fires or a deadline expires."""
     data = bytearray()
     pending = b""
     seen_build_id = None
@@ -835,43 +845,42 @@ def capture(connection, output, max_seconds, idle_seconds, expected_build_id=Non
                 # then; what was read is still a capture worth reporting.
                 return bytes(data), "port lost"
             if not chunk:
-                quiet = time.monotonic() - last_non_shell
-                if not data and first_byte_seconds is not None and quiet >= first_byte_seconds:
+                if not data and first_byte_seconds is not None and time.monotonic() - last_non_shell >= first_byte_seconds:
                     return bytes(data), "silent"
-                if idle_seconds is not None and quiet >= idle_seconds:
-                    return bytes(data), "idle"
-                continue
-            data.extend(chunk)
-            stream.write(chunk)
-            stream.flush()
-            if echo is not None:
-                echo.write(chunk)
-                echo.flush()
-            pending += chunk
-            lines = pending.split(b"\n")
-            pending = lines.pop()
-            for line in lines:
-                line_build_id = build_id_from_bytes(line)
-                if line_build_id:
-                    seen_build_id = line_build_id
-                    if expected_build_id and seen_build_id != expected_build_id:
-                        raise RuntimeError("device changed build during capture: expected " +
-                                           expected_build_id + ", got " + seen_build_id)
-                if line.strip() and b"shell:" not in line:
-                    last_non_shell = time.monotonic()
-                text = line.strip()
-                if suite_name:
-                    if b"ignoring line: 'RUNSUITE" in text:
-                        raise RuntimeError("this build has no test suites - autana flash diag")
-                    if b"console line too long" in text:
-                        raise TestFilterError("the device dropped the request as too long for its "
-                                              "console line: " + text.decode("ascii", "replace"))
-                    if (b"no suite named '" + suite_name.encode("ascii") + b"'") in text:
-                        raise RuntimeError("no suite named " + suite_name + " on this build")
-                    if text.startswith(suite_complete):
+            else:
+                data.extend(chunk)
+                stream.write(chunk)
+                stream.flush()
+                if echo is not None:
+                    echo.write(chunk)
+                    echo.flush()
+                pending += chunk
+                lines = pending.split(b"\n")
+                pending = lines.pop()
+                for line in lines:
+                    line_build_id = build_id_from_bytes(line)
+                    if line_build_id:
+                        seen_build_id = line_build_id
+                        if expected_build_id and seen_build_id != expected_build_id:
+                            raise RuntimeError("device changed build during capture: expected " +
+                                               expected_build_id + ", got " + seen_build_id)
+                    if line.strip() and b"shell:" not in line:
+                        last_non_shell = time.monotonic()
+                    text = line.strip()
+                    if suite_name:
+                        if b"ignoring line: 'RUNSUITE" in text:
+                            raise RuntimeError("this build has no test suites - autana flash diag")
+                        if b"console line too long" in text:
+                            raise TestFilterError("the device dropped the request as too long for its "
+                                                  "console line: " + text.decode("ascii", "replace"))
+                        if (b"no suite named '" + suite_name.encode("ascii") + b"'") in text:
+                            raise RuntimeError("no suite named " + suite_name + " on this build")
+                        if text.startswith(suite_complete):
+                            return bytes(data), CAPTURE_COMPLETE
+                    if complete is not None and complete(line):
                         return bytes(data), CAPTURE_COMPLETE
-            if complete is not None and complete(data):
-                return bytes(data), CAPTURE_COMPLETE
+            if idle_seconds is not None and time.monotonic() - last_non_shell >= idle_seconds:
+                return bytes(data), "idle"
     return bytes(data), "timeout"
 
 
@@ -964,8 +973,14 @@ BOOT_WAIT_SECONDS = 30
 
 
 def console_up(build_id):
-    def complete(data):
-        return CONSOLE_UP in data and b"BUILD_ID=" + build_id.encode("ascii") in data
+    seen_build = seen_console = False
+
+    def complete(line):
+        nonlocal seen_build, seen_console
+        seen_build |= build_id_from_bytes(line) == build_id
+        seen_console |= CONSOLE_UP in line
+        return seen_build and seen_console
+
     return complete
 
 
@@ -1574,11 +1589,16 @@ def run_suite(args, store, board, held_lock=None, worktree=None, commit=None):
             test_filter=patterns or None,
             console_send=getattr(args, "console_send", None))
         report_path = report_recorded_capture(final_path)
+    text = data.decode("utf-8", errors="replace")
+    skipped = any(complete.group("name") == args.suite and device_report.suite_was_skipped(complete)
+                  for complete in device_report.SUITE_COMPLETE_RE.finditer(text))
+    if skipped:
+        print(f"suite {args.suite}: skipped on this platform")
     failed = print_suite_output(data, final_path, "suite", reason, getattr(args, "verbose", False), BOOTS_ON_RUNNING,
                                 report_path)
-    if patterns:
+    if patterns and not skipped:
         check_test_filter(data, args.suite, patterns)
-    return 1 if failed else 0
+    return 1 if failed or skipped else 0
 
 
 def selftest(args, store, board):
@@ -1832,6 +1852,55 @@ EXCHANGE_ATTEMPTS = 3
 
 class TuneRefused(BatchEnding):
     """A --set the board refused or did not echo."""
+
+
+RESYNC_DRIFT_MS = 2000
+
+
+def exchange_time(connection, read=False, *, quick=False, tz=None):
+    """Run TIME on a port already protected by the caller's lock."""
+    import rtc_time
+
+    if quick:
+        line = f"{rtc_time.TIME_VERB} {rtc_time.TIME_QUICK}"
+    elif read:
+        line = rtc_time.TIME_VERB
+    else:
+        line = rtc_time.time_set_line(tz if tz is not None else rtc_time.host_posix_tz())
+    require_live_lock()
+    replies, complete, _ = exchange(connection, line, rtc_time.TIME_VERB, (rtc_time.TIME_VERB,), EXCHANGE_SECONDS)
+    if not complete:
+        raise RuntimeError("no TIME reply - is a development build running?")
+    return replies[-1], rtc_time.parse_time_reply(replies[-1])
+
+
+def board_time(args, store, board):
+    with HeldLock(store, board, args.owner, "time", args.wait):
+        with open_when_free() as connection:
+            try:
+                reply, fields = exchange_time(connection, args.read)
+                print(json.dumps(dict(reply=reply, fields=fields)) if args.reply_json else reply)
+            except ValueError as error:
+                raise RuntimeError(str(error)) from error
+    return 0
+
+
+def sync_clock_after_flash():
+    import rtc_time
+
+    try:
+        with open_when_free(seconds=EXCHANGE_SECONDS) as connection:
+            _, fields = exchange_time(connection, quick=True)
+            host_ms = time.time_ns() // rtc_time.NANOSECONDS_PER_MILLISECOND
+            tz = rtc_time.host_posix_tz()
+            utc_s = fields["utc"]
+            if (utc_s is None or fields["tz"] != tz or
+                    abs(host_ms - utc_s * rtc_time.MILLISECONDS_PER_SECOND) > RESYNC_DRIFT_MS):
+                exchange_time(connection, tz=tz)
+    except (LockBusy, LockLost):
+        raise
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"warning: could not synchronize board clock: {error}", file=sys.stderr)
 
 
 def exchange_retrying(connection, requests):
@@ -2522,10 +2591,11 @@ def main(argv=None):
                               help="build with live hot-path tunables")
     selftest_parser.add_argument("--perf-scope", action="store_true",
                                  help="build the perf-scoped image")
-    # 3000 s leaves headroom over a full run's measured time, see
-    # launcher/tools/quality/report_test_results.sh.
-    selftest_parser.add_argument("--max-seconds", type=float, default=3000)
-    selftest_parser.add_argument("--idle-seconds", type=float, default=300)
+    selftest_parser.add_argument("--max-seconds", type=float, default=SELFTEST_MAX_SECONDS)
+    selftest_parser.add_argument("--idle-seconds", type=float, default=SELFTEST_IDLE_SECONDS)
+    time_parser = subparsers.add_parser("time", help="read the board clock or synchronize it to the host")
+    time_parser.add_argument("--read", action="store_true")
+    time_parser.add_argument("--reply-json", action="store_true", help=argparse.SUPPRESS)
     send_parser = subparsers.add_parser(
         "send", help="write one console line and print the device's replies to it")
     send_parser.add_argument("line")
@@ -2766,6 +2836,7 @@ def main(argv=None):
                 build_id, connection = write_image(built, store, board, held)
                 if VARIANT_CONSOLE[args.variant]:
                     await_console(args, board, build_id, held.held["acquired_at"], connection)
+                    sync_clock_after_flash()
                 else:
                     connection.close()
         elif args.command == "send":
@@ -2777,6 +2848,7 @@ def main(argv=None):
             # Looked up per call, so a test's patch of one of them is the one run.
             board_commands = {"run-suite": run_suite, "selftest": selftest, "coredump": coredump,
                               "reset": reset_device, "batch": batch, "screenshot": screenshot, "mic-record": mic_record,
+                              "time": board_time,
                               "stream": stream, "record": record_frames, "video": video}
             result = board_commands.get(args.command, listen)(args, store, board)
             return result

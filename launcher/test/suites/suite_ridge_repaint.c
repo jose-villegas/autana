@@ -577,11 +577,6 @@ suite_ridge_repaint(void) {
     RUN_TEST(test_layer_boxes_merge_until_none_overlap);
 }
 
-#else
-
-void
-suite_ridge_repaint(void) {}
-
 #endif
 
-SUITE_REGISTER(suite_ridge_repaint);
+SUITE_HOST_ONLY(suite_ridge_repaint, "compares pixels using the host presentation harness");

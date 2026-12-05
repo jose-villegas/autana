@@ -16,11 +16,13 @@
 #include <stdint.h>
 
 #include "asset/asset_pack.h"
+#include "core/memory.h"
 #include "math/geometry/box3f.h"
 #include "math/geometry/box3s.h"
 #include "math/geometry/spheref.h"
 #include "math/geometry/spheres.h"
 #include "math/linear/mat4f.h"
+#include "render/curve/r3d_curve.h"
 
 typedef struct {
     uint16_t vertex_first, vertex_count;
@@ -108,6 +110,7 @@ typedef struct {
      * (r3d_lit_mesh_find_levels()). */
     uint16_t lod_finest_root;
     uint16_t lod_coarse_first; /* the first coarse cluster, with lod_finest_root set */
+    uint16_t curve_count;      /* 0 when it has no LCRV sibling */
     /* Geomorph targets (render/lmor_format.h), or NULL: where each vertex
      * lands on the coarse surface of its cluster's parent group, as
      * delta << shift ticks; morph_landing, the coarse triangle and corner
@@ -120,6 +123,11 @@ typedef struct {
      * every cluster draws its vertex colours alone. Lit by vertex colours,
      * so set only on a mesh without face colours. */
     const struct r3d_mesh_texturing* texturing;
+
+    /* Its LCRV sibling's rows, their knots after them in the entry (r3d_lit_mesh_curves()); none: 0, NULL. */
+    const r3d_curve_t* curves;
+    const uint16_t* curve_errors; /* one load-time error per knot, owned by the opener's allocator */
+    const box3s_t* curve_runs;    /* each R3D_CURVE_RUN curves' box, in the errors' allocation; NULL: none */
 } r3d_lit_mesh_t;
 
 /* Where a vertex lands on the coarse level: triangle `triangle`'s corners
@@ -128,6 +136,17 @@ typedef struct r3d_lit_landing {
     uint16_t triangle;
     uint8_t weight[2];
 } r3d_lit_landing_t;
+
+/* A mesh's curves as r3d_curve_set_at() describes them. */
+static inline r3d_curve_set_t
+r3d_lit_mesh_curves(const r3d_lit_mesh_t* mesh) {
+    return r3d_curve_set_at(mesh->curves, mesh->curve_count);
+}
+
+/* Attaches curves and their load-time data, kept in `block`: r3d_lit_mesh_curve_bytes() at uint16_t alignment, or
+ * NULL for none. */
+size_t r3d_lit_mesh_curve_bytes(r3d_curve_set_t set);
+void r3d_lit_mesh_attach_curves(r3d_lit_mesh_t* mesh, r3d_curve_set_t set, uint16_t* block);
 
 /* The asset type of a lit mesh entry, and the bytes of its header. */
 #define R3D_LIT_MESH_ASSET        ASSET_TYPE('L', 'M', 'S', 'H')
@@ -153,8 +172,9 @@ asset_status_t r3d_lit_mesh_levels_from_asset(const asset_view_t* levels, r3d_li
  * only the morph pointers. */
 asset_status_t r3d_lit_mesh_morph_from_asset(const asset_view_t* morph, r3d_lit_mesh_t* mesh);
 
-/* The same for the lit mesh entry named `id` in `pack`. */
-asset_status_t r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh);
+/* Opens the mesh and siblings. The caller's `take` supplies storage for curve errors and owns it on success.
+ * A NULL `take` opens for inspection with no curve errors. */
+asset_status_t r3d_lit_mesh_open(const asset_pack_t* pack, const char* id, r3d_lit_mesh_t* mesh, memory_take_fn take);
 
 /* The mesh's sibling entry: its id with `suffix`, of `type`. One that is not
  * `required` and is absent leaves `entry` empty. */
@@ -187,12 +207,12 @@ r3d_lit_mesh_refit_nodes(r3d_lit_node_t* nodes, int node_count, const r3d_lit_cl
     }
 }
 
-/* A sphere holding every vertex, in model units: centred on the box of them
- * (the root node's bounds), its radius the furthest vertex from that centre. */
+/* A sphere holding the vertices and curve boxes in model units, centred on
+ * their union's box, reaching the furthest vertex or curve-box corner. */
 spheref_t r3d_lit_mesh_bounding_sphere(const r3d_lit_mesh_t* mesh);
 
-/* The box of the root node's bounds carried through `model` (NULL: as it is),
- * in world units: it holds every vertex where the instance sits. */
+/* The root node and curve bounds carried through `model` (NULL: as they are),
+ * in world units, holding the instance's complete geometry. */
 box3f_t r3d_lit_mesh_world_bounds(const r3d_lit_mesh_t* mesh, const mat4f_t* model);
 
 /* The box that holds `box` carried through `model` (NULL: as it is). */
