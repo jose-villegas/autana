@@ -5,24 +5,20 @@
 
 #include "clock/clock_decode.h"
 #include "math/scalar/units.h"
+#include "math/text/math_text.h"
 
 enum {
     BCD_NIBBLE_BITS = 4,
     BCD_DIGIT_MASK = 0x0f,
-    DECIMAL_BASE = 10,
-    MONTHS_PER_YEAR = 12,
-    DAYS_PER_WEEK = 7,
-    MAX_MONTH_DAYS = 31,
     MAX_RTC_YEAR = 99,
     TM_YEAR_2000 = 100,
-    DAYS_PER_YEAR = 365,
     LEAP_PERIOD = 4,
     FEBRUARY = 2,
 };
 
 static int
 month_days(int year, int month) {
-    static const uint8_t days[MONTHS_PER_YEAR] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    static const uint8_t days[MATH_MONTHS_PER_YEAR] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     return days[month - 1] + (month == FEBRUARY && year % LEAP_PERIOD == 0);
 }
 
@@ -30,13 +26,13 @@ static int
 from_bcd(uint8_t value, int min, int max) {
     const int high = value >> BCD_NIBBLE_BITS;
     const int low = value & BCD_DIGIT_MASK;
-    const int decoded = (high * DECIMAL_BASE) + low;
-    return high < DECIMAL_BASE && low < DECIMAL_BASE && decoded >= min && decoded <= max ? decoded : -1;
+    const int decoded = (high * MATH_TEXT_RADIX) + low;
+    return high < MATH_TEXT_RADIX && low < MATH_TEXT_RADIX && decoded >= min && decoded <= max ? decoded : -1;
 }
 
 static uint8_t
 to_bcd(int value) {
-    return (uint8_t)(((value / DECIMAL_BASE) << BCD_NIBBLE_BITS) | (value % DECIMAL_BASE));
+    return (uint8_t)(((value / MATH_TEXT_RADIX) << BCD_NIBBLE_BITS) | (value % MATH_TEXT_RADIX));
 }
 
 bool
@@ -47,17 +43,17 @@ pcf85063_regs_to_utc(const uint8_t regs[PCF85063_REG_COUNT], int64_t* out) {
     const int second = from_bcd(regs[PCF85063_SECONDS], 0, MATH_S_PER_MIN - 1);
     const int minute = from_bcd(regs[PCF85063_MINUTES] & PCF85063_MINUTES_MASK, 0, MATH_MIN_PER_HOUR - 1);
     const int hour = from_bcd(regs[PCF85063_HOURS] & PCF85063_HOURS_MASK, 0, MATH_HOURS_PER_DAY - 1);
-    const int day = from_bcd(regs[PCF85063_DAYS] & PCF85063_DAYS_MASK, 1, MAX_MONTH_DAYS);
+    const int day = from_bcd(regs[PCF85063_DAYS] & PCF85063_DAYS_MASK, 1, MATH_MAX_DAYS_PER_MONTH);
     const int weekday = regs[PCF85063_WEEKDAYS] & PCF85063_WEEKDAYS_MASK;
-    const int month = from_bcd(regs[PCF85063_MONTHS] & PCF85063_MONTHS_MASK, 1, MONTHS_PER_YEAR);
+    const int month = from_bcd(regs[PCF85063_MONTHS] & PCF85063_MONTHS_MASK, 1, MATH_MONTHS_PER_YEAR);
     const int year = from_bcd(regs[PCF85063_YEARS], 0, MAX_RTC_YEAR);
-    if (second < 0 || minute < 0 || hour < 0 || day < 0 || weekday >= DAYS_PER_WEEK || month < 0 || year < 0
+    if (second < 0 || minute < 0 || hour < 0 || day < 0 || weekday >= MATH_DAYS_PER_WEEK || month < 0 || year < 0
         || day > month_days(year, month)) {
         return false;
     }
 
     /* Year zero is 2000, so each preceding group starting at a multiple of four includes a leap day. */
-    int days = (year * DAYS_PER_YEAR) + ((year + LEAP_PERIOD - 1) / LEAP_PERIOD) + day - 1;
+    int days = (year * MATH_DAYS_PER_COMMON_YEAR) + ((year + LEAP_PERIOD - 1) / LEAP_PERIOD) + day - 1;
     for (int m = 1; m < month; m++) {
         days += month_days(year, m);
     }

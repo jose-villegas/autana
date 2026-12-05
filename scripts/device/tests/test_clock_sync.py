@@ -28,11 +28,21 @@ class ClockSyncTests(unittest.TestCase):
             with self.subTest(utc=utc, tz=tz), \
                     mock.patch.object(device, "open_when_free", return_value=contextlib.nullcontext(connection)), \
                     mock.patch.object(device, "exchange_time", return_value=("", {"utc": utc, "tz": tz})) as exchange, \
-                    mock.patch.object(rtc_time, "host_posix_tz", return_value="UTC0"), \
+                    mock.patch.object(rtc_time, "host_posix_tz", return_value=("Etc/UTC", "UTC0")), \
                     mock.patch.object(rtc_time.time, "time_ns", return_value=now_ns):
                 device.sync_clock_after_flash()
                 self.assertEqual(exchange.call_args_list, [mock.call(connection, quick=True)] +
-                                 ([mock.call(connection, tz="UTC0")] if should_set else []))
+                                 ([mock.call(connection, tz=("Etc/UTC", "UTC0"))] if should_set else []))
+
+    def test_set_usage_reply_names_host_zone(self):
+        rule = "<-02>2<-01>,M3.5.0/-1,M10.5.0/0"
+        with mock.patch.object(rtc_time, "host_posix_tz", return_value=("America/Nuuk", rule)), \
+                mock.patch.object(rtc_time.time, "sleep"), \
+                mock.patch.object(rtc_time.time, "time_ns", return_value=946684800000000000), \
+                mock.patch.object(device, "exchange", return_value=(["TIME error usage"], True, False)) as exchange:
+            with self.assertRaisesRegex(ValueError, "America/Nuuk.*TIME error usage"):
+                device.exchange_time(None)
+        self.assertEqual(exchange.call_args.args[1], f"TIME SET 946684800 {rule}")
 
     def test_quick_read_sends_quick_without_waiting(self):
         connection = object()
@@ -52,7 +62,7 @@ class ClockSyncTests(unittest.TestCase):
         connection.write.side_effect = AssertionError("wrote with an expired token")
         with mock.patch.object(device.ACTIVE_LOCK, "held", held, create=True), \
                 mock.patch.object(rtc_time.time, "sleep", side_effect=lambda _: token_live.clear()) as sleep, \
-                mock.patch.object(rtc_time, "host_posix_tz", return_value="UTC0"):
+                mock.patch.object(rtc_time, "host_posix_tz", return_value=("Etc/UTC", "UTC0")):
             with self.assertRaises(device.LockLost):
                 device.exchange_time(connection)
         sleep.assert_called_once()

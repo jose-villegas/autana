@@ -501,6 +501,7 @@ def buildid(args):
 
 def board_time(args):
     usage = "usage: autana time [--read] [--json]"
+    reject_unknown("time", args, ("--read", "--json"))
     read_only = "--read" in args
     flags = list(args)
     if read_only:

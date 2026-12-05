@@ -1861,17 +1861,19 @@ def exchange_time(connection, read=False, *, quick=False, tz=None):
     """Run TIME on a port already protected by the caller's lock."""
     import rtc_time
 
+    zone = None
     if quick:
         line = f"{rtc_time.TIME_VERB} {rtc_time.TIME_QUICK}"
     elif read:
         line = rtc_time.TIME_VERB
     else:
-        line = rtc_time.time_set_line(tz if tz is not None else rtc_time.host_posix_tz())
+        zone, rule = tz if tz is not None else rtc_time.host_posix_tz()
+        line = rtc_time.time_set_line(rule)
     require_live_lock()
     replies, complete, _ = exchange(connection, line, rtc_time.TIME_VERB, (rtc_time.TIME_VERB,), EXCHANGE_SECONDS)
     if not complete:
         raise RuntimeError("no TIME reply - is a development build running?")
-    return replies[-1], rtc_time.parse_time_reply(replies[-1])
+    return replies[-1], rtc_time.parse_time_reply(replies[-1], zone=zone)
 
 
 def board_time(args, store, board):
@@ -1894,7 +1896,7 @@ def sync_clock_after_flash():
             host_ms = time.time_ns() // rtc_time.NANOSECONDS_PER_MILLISECOND
             tz = rtc_time.host_posix_tz()
             utc_s = fields["utc"]
-            if (utc_s is None or fields["tz"] != tz or
+            if (utc_s is None or fields["tz"] != tz[1] or
                     abs(host_ms - utc_s * rtc_time.MILLISECONDS_PER_SECOND) > RESYNC_DRIFT_MS):
                 exchange_time(connection, tz=tz)
     except (LockBusy, LockLost):

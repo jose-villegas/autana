@@ -130,7 +130,7 @@ if(CONFIG_LAUNCHER_DEVELOPMENT)
         "${CMAKE_CURRENT_LIST_DIR}/console/*.c"
         "${CMAKE_CURRENT_LIST_DIR}/*/console/*.c")
     list(APPEND app_srcs "gfx/present/capture/panelcap.c")
-    list(APPEND app_srcs ${console_srcs} "input/touch/touch_inject_fsm.c")
+    list(APPEND app_srcs ${console_srcs} "clock/clock_probe_device.c" "input/touch/touch_inject_fsm.c")
     # Acoustic detection belongs to the development console.
     list(APPEND app_srcs
         "audio/audio_loopback.c"
