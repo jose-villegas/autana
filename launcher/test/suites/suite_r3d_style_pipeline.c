@@ -707,7 +707,7 @@ fills_total(void) {
 
 static void
 test_near_cut_triangles_respect_the_draw_window(void) {
-    enum { OUTSIDE, EDGE, LOWER, SPLIT_ROW = SCENE_H / 2, FRONT_Z = 2 };
+    enum { OUTSIDE, EDGE, LOWER, SPLIT_ROW = SCENE_H / 2, FRONT_Z = 2, LOWER_X = 24, LOWER_Y = SPLIT_ROW + 12 };
 
     static const float outside[3][2] = {{SCENE_W, 2}, {SCENE_W + 4, 8}, {SCENE_W + 6, 18}};
     static const float edge[3][2] = {{-4, 2}, {12, 8}, {10, 18}};
@@ -735,7 +735,8 @@ test_near_cut_triangles_respect_the_draw_window(void) {
     build_guard_planes(&lens, work);
     draw_reading(&mesh, &lens, order, count, scene->cs, scene->rows, &full, work);
     TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[pixel_index(0, 16)]);
-    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[pixel_index(24, SPLIT_ROW + 12)]);
+    const int lower_probe = pixel_index(LOWER_X, LOWER_Y);
+    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[lower_probe]);
 
     full = scene_target(1, SCENE_H, NULL);
     fills = (fill_counts_t){0};
@@ -751,7 +752,9 @@ test_near_cut_triangles_respect_the_draw_window(void) {
 
     r3d_pipeline_draw(&mesh, &lens, order, count, scene->cs, scene->rows, &slice, work);
     gfx_target_window(&slice.rows, &full.rows, SPLIT_ROW, SCENE_H);
-    r3d_pipeline_draw(&mesh, &lens, order, count, scene->cs, scene->rows, &slice, work);
+    r3d_pipeline_draw_blended(&mesh, &lens, order, count, scene->cs, scene->rows, &slice, work, false);
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(plane(0, PLANE_DEPTH)[lower_probe], plane(1, PLANE_DEPTH)[lower_probe],
+                                     "The second slice must draw the triangle outside the first slice");
     for (int kind = PLANE_COLOUR; kind <= PLANE_DEPTH; kind++) {
         TEST_ASSERT_EQUAL_MEMORY(plane(0, kind), plane(1, kind), SCENE_W * SCENE_H * sizeof(uint16_t));
     }
