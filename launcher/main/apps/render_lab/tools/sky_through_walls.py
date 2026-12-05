@@ -40,15 +40,15 @@ def clear_colour(scene):
 
 def sky_masks(frame, sky, source_sky=None):
     """The enclosed-hole and open-sky masks of an RGB frame. With `source_sky`, which answers
-    whether the source shows sky at the (ys, xs) it is given,
-    there, an enclosed pixel is no hole when the source shows sky in it or in an enclosed pixel beside it, by
-    side or corner: the bake drew that sky at most a pixel wider than the source."""
+    whether the source shows sky at the (ys, xs) it is given, an enclosed pixel is no hole when the source
+    shows sky in it or in a pixel beside it, by side or corner: the bake drew that sky at most a pixel off."""
     mask, enclosed = enclosed_sky(frame, sky)
     open_ = mask & ~enclosed
     if source_sky is None:
         return enclosed, open_
     shown = np.zeros_like(enclosed)
-    ys, xs = np.nonzero(enclosed)
+    # A thin part, such as a flagpole, may be drawn over the sky beside an enclosed pixel.
+    ys, xs = np.nonzero(ndimage.binary_dilation(enclosed, BESIDE))
     if len(ys):
         shown[ys, xs] = source_sky(ys, xs)
     return enclosed & ~ndimage.binary_dilation(shown, BESIDE), open_
