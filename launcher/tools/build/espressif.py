@@ -314,7 +314,7 @@ def main():
         else:
             raise ValueError(f"unknown ESP-IDF query: {verb}")
     except (ValueError, OSError) as error:
-        print(error, file=sys.stderr)
+        print(f"error: {error}", file=sys.stderr)
         return 1
     return 0
 
