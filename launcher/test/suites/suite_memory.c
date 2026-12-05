@@ -168,7 +168,7 @@ test_the_psram_heap_gives_an_unrounded_request_exactly(void) {
  * whatever the image leaves free: the host suite pins both outcomes. */
 static void
 test_a_fast_block_leaves_the_reserve_free_on_chip(void) {
-    const size_t free_on_chip = memory_free_bytes(MEMORY_INTERNAL);
+    const size_t free_on_chip = memory_fast_on_chip_free();
     const bool room_past_reserve = free_on_chip >= MEMORY_FAST_INTERNAL_RESERVE + FAST_BESIDE_RESERVE_BYTES;
 
     void* small = memory_alloc(FAST_BESIDE_RESERVE_BYTES, MEMORY_FAST);
@@ -293,6 +293,24 @@ test_a_fast_block_past_on_chip_ram_falls_back_and_is_counted(void) {
     memory_free(block);
     TEST_ASSERT_EQUAL_UINT32(before.count + 1, after.count);
     TEST_ASSERT_EQUAL_size_t(before.bytes + bytes, after.bytes);
+}
+
+/* A fast block that leaves exactly the reserve free stays on chip; one byte
+ * more cuts into the reserve and lands in external RAM, counted. */
+static void
+test_a_fast_block_that_cuts_into_the_reserve_falls_back_and_is_counted(void) {
+    const size_t fits = memory_fast_on_chip_free() - MEMORY_FAST_INTERNAL_RESERVE;
+    void* kept = memory_alloc(fits, MEMORY_FAST);
+    TEST_ASSERT_NOT_NULL(kept);
+    TEST_ASSERT_FALSE(memory_in_psram(kept));
+    memory_free(kept);
+
+    const memory_fallbacks_t before = memory_fast_fallbacks();
+    void* spilled = memory_alloc(fits + 1, MEMORY_FAST);
+    TEST_ASSERT_NOT_NULL(spilled);
+    TEST_ASSERT_TRUE(memory_in_psram(spilled));
+    memory_free(spilled);
+    TEST_ASSERT_EQUAL_UINT32(before.count + 1, memory_fast_fallbacks().count);
 }
 
 /* Fast fails only when neither RAM can give the block. */
@@ -439,6 +457,7 @@ suite_memory(void) {
     RUN_TEST(test_a_block_of_one_kind_leaves_the_other_pools_budget_alone);
     RUN_TEST(test_a_fast_block_that_fits_on_chip_lands_there);
     RUN_TEST(test_a_fast_block_past_on_chip_ram_falls_back_and_is_counted);
+    RUN_TEST(test_a_fast_block_that_cuts_into_the_reserve_falls_back_and_is_counted);
     RUN_TEST(test_a_fast_block_past_both_rams_fails_uncounted);
     RUN_TEST(test_every_kind_reports_a_total_no_smaller_than_its_free_space_or_largest_block);
     RUN_TEST(test_a_kinds_total_is_its_pools_capacity_while_a_block_is_held);

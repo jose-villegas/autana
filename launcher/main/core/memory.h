@@ -115,6 +115,16 @@ memory_caps(memory_kind_t kind) {
     return MALLOC_CAP_8BIT;
 }
 
+/* What MEMORY_FAST takes on chip and weighs against its reserve:
+ * internal RAM a byte store reaches, not the word-only regions. */
+#define MEMORY_FAST_ON_CHIP_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+
+/* The free total MEMORY_FAST weighs against MEMORY_FAST_INTERNAL_RESERVE. */
+static inline __attribute__((always_inline)) size_t
+memory_fast_on_chip_free(void) {
+    return heap_caps_get_free_size(MEMORY_FAST_ON_CHIP_CAPS);
+}
+
 /* External RAM for a MEMORY_FAST request on-chip RAM could not fit, counted
  * against its call site; NULL when that is full too. Out of line, so the
  * call site is its return address. */
@@ -140,9 +150,8 @@ memory_alloc(size_t bytes, memory_kind_t kind) {
     /* The free total, not the largest block: on the board the largest
      * on-chip block is already below the reserve while an app runs, so a
      * one-block rule would never take on-chip RAM at all. */
-    const uint32_t on_chip = memory_caps(MEMORY_INTERNAL) | MALLOC_CAP_8BIT;
-    const bool leaves_reserve = heap_caps_get_free_size(on_chip) >= bytes + MEMORY_FAST_INTERNAL_RESERVE;
-    void* block = leaves_reserve ? heap_caps_malloc(bytes, on_chip) : NULL;
+    const bool leaves_reserve = memory_fast_on_chip_free() >= bytes + MEMORY_FAST_INTERNAL_RESERVE;
+    void* block = leaves_reserve ? heap_caps_malloc(bytes, MEMORY_FAST_ON_CHIP_CAPS) : NULL;
     return block != NULL ? block : memory_fast_fallback(bytes);
 #else
     (void)kind;
