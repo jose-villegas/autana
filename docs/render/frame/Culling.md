@@ -48,6 +48,7 @@ flowchart LR
 | Rows | its transformed vertices span no row of this core's half | cluster, per core | `r3d_pipeline_draw()` | its triangles on that core |
 | Hidden cluster | the scene opts in and every pixel under its box holds nearer depth | cluster, per core | `r3d_pipeline_cluster_hidden()` | its triangle tests, set-up and depth-tested fill |
 | Triangle | behind the near plane, misses every pixel centre, or faces away ([per triangle](#per-triangle)) | triangle | `r3d_pipeline_draw()` | its set-up and fill |
+| Before clipping | all corners lie outside one plane of the draw's window | rebuilt triangle | `rebuilt_polygon()` | clipping and projection |
 | Depth | a nearer depth is already drawn | pixel | `r3d_span` | the pixel's write |
 
 What each stage costs on the board is
@@ -130,7 +131,7 @@ two rows; a draw with writers keeps them:
 | Test | Then | Counted as |
 |---|---|---|
 | every corner behind the near plane | dropped | `triangles_behind` |
-| a corner behind the near plane, or too far off screen to snap | rebuilt from the mesh and clipped to the near plane and a guard band | `triangles_clipped` |
+| a corner behind the near plane, or too far off screen to snap | rebuilt from the mesh, tested against the draw's window, then clipped to the near plane and a guard band if kept | `triangles_clipped` |
 | its bounding box holds no pixel centre of the target | dropped: off screen, or small and between centres | `triangles_missed` |
 | single-sided and wound clockwise on screen | dropped | `triangles_facing_away` |
 | none of these | set up and filled, each pixel depth-tested | `triangles_set_up` |
