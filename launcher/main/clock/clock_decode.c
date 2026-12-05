@@ -5,14 +5,11 @@
 #include <string.h>
 
 #include "math/scalar/units.h"
+#include "math/text/math_text.h"
 
 enum {
-    DECIMAL_BASE = 10,
     TZ_NAME_MIN = 3,
-    TZ_MONTH_MAX = 12,
     TZ_WEEK_MAX = 5,
-    TZ_WEEKDAY_MAX = 6,
-    TZ_JULIAN_DAY_MAX = 365,
 };
 
 static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -35,17 +32,9 @@ tz_name(const char** cursor) {
 }
 
 static bool
-tz_number(const char** cursor, int min, int max) {
-    const char* start = *cursor;
-    int value = 0;
-    while (**cursor >= '0' && **cursor <= '9') {
-        value = (value * DECIMAL_BASE) + (**cursor - '0');
-        (*cursor)++;
-        if (value > max) {
-            return false;
-        }
-    }
-    return *cursor != start && value >= min;
+tz_number(const char** cursor, uint32_t min, uint32_t max) {
+    uint32_t value;
+    return mathu_parse(*cursor, cursor, &value) && value >= min && value <= max;
 }
 
 static bool
@@ -58,7 +47,7 @@ tz_take(const char** cursor, char ch) {
 }
 
 static bool
-tz_hms(const char** cursor, int max_hour) {
+tz_hms(const char** cursor, uint32_t max_hour) {
     if (**cursor == '+' || **cursor == '-') {
         (*cursor)++;
     }
@@ -75,13 +64,13 @@ tz_hms(const char** cursor, int max_hour) {
 static bool
 tz_rule(const char** cursor) {
     if (tz_take(cursor, 'M')) {
-        if (!tz_number(cursor, 1, TZ_MONTH_MAX) || !tz_take(cursor, '.') || !tz_number(cursor, 1, TZ_WEEK_MAX)
-            || !tz_take(cursor, '.') || !tz_number(cursor, 0, TZ_WEEKDAY_MAX)) {
+        if (!tz_number(cursor, 1, MATH_MONTHS_PER_YEAR) || !tz_take(cursor, '.') || !tz_number(cursor, 1, TZ_WEEK_MAX)
+            || !tz_take(cursor, '.') || !tz_number(cursor, 0, MATH_DAYS_PER_WEEK - 1)) {
             return false;
         }
     } else {
-        const int first = tz_take(cursor, 'J') ? 1 : 0;
-        if (!tz_number(cursor, first, TZ_JULIAN_DAY_MAX)) {
+        const uint32_t first = tz_take(cursor, 'J') ? 1 : 0;
+        if (!tz_number(cursor, first, MATH_DAYS_PER_COMMON_YEAR)) {
             return false;
         }
     }
