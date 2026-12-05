@@ -705,6 +705,58 @@ fills_total(void) {
     return fills.plain + fills.solid + fills.capped;
 }
 
+static void
+test_near_cut_triangles_respect_the_draw_window(void) {
+    enum { OUTSIDE, EDGE, LOWER, SPLIT_ROW = SCENE_H / 2, FRONT_Z = 2 };
+
+    static const float outside[3][2] = {{SCENE_W, 2}, {SCENE_W + 4, 8}, {SCENE_W + 6, 18}};
+    static const float edge[3][2] = {{-4, 2}, {12, 8}, {10, 18}};
+    static const float lower[3][2] = {{4, 8}, {16, SPLIT_ROW + 8}, {30, SPLIT_ROW + 9}};
+    static const uint8_t white[3] = {255, 255, 255};
+    static const uint16_t order[] = {OUTSIDE, EDGE, LOWER};
+    const int count = (int)(sizeof order / sizeof order[0]);
+    scene_open();
+    scene_add(outside, R3D_SPAN_CORNERS, FRONT_Z, white);
+    scene_add(edge, R3D_SPAN_CORNERS, FRONT_Z, white);
+    scene_add(lower, R3D_SPAN_CORNERS, FRONT_Z, white);
+    for (int c = 0; c < count; c++) {
+        scene->positions[scene->clusters[c].vertex_first][2] = 0;
+    }
+
+    const r3d_lit_mesh_t mesh = scene_mesh();
+    const r3d_lens_t lens = r3d_pixel_lens(SCENE_W * 2, SCENE_H);
+    r3d_pipeline_transform(&mesh, &lens, order, count, scene->cs, scene->rows, true);
+    for (int run = 0; run < SCENE_DRAWS; run++) {
+        for (int i = 0; i < SCENE_W * SCENE_H; i++) {
+            plane(run, PLANE_COLOUR)[i] = UNTOUCHED_COLOUR;
+        }
+    }
+    r3d_span_target_t full = scene_target(0, SCENE_H, NULL);
+    build_guard_planes(&lens, work);
+    draw_reading(&mesh, &lens, order, count, scene->cs, scene->rows, &full, work);
+    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[pixel_index(0, 16)]);
+    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(0, PLANE_DEPTH)[pixel_index(24, SPLIT_ROW + 12)]);
+
+    full = scene_target(1, SCENE_H, NULL);
+    fills = (fill_counts_t){0};
+    r3d_pipeline_draw(&mesh, &lens, &order[OUTSIDE], 1, scene->cs, scene->rows, &full, work);
+    r3d_span_target_t slice = full;
+    gfx_target_window(&slice.rows, &full.rows, 0, SPLIT_ROW);
+    r3d_pipeline_draw(&mesh, &lens, &order[LOWER], 1, scene->cs, scene->rows, &slice, work);
+    TEST_ASSERT_EQUAL_INT(0, fills_total());
+    for (int i = 0; i < SCENE_W * SCENE_H; i++) {
+        TEST_ASSERT_EQUAL_UINT16(UNTOUCHED_COLOUR, plane(1, PLANE_COLOUR)[i]);
+        TEST_ASSERT_EQUAL_UINT16(R3D_DEPTH_EMPTY, plane(1, PLANE_DEPTH)[i]);
+    }
+
+    r3d_pipeline_draw(&mesh, &lens, order, count, scene->cs, scene->rows, &slice, work);
+    gfx_target_window(&slice.rows, &full.rows, SPLIT_ROW, SCENE_H);
+    r3d_pipeline_draw(&mesh, &lens, order, count, scene->cs, scene->rows, &slice, work);
+    for (int kind = PLANE_COLOUR; kind <= PLANE_DEPTH; kind++) {
+        TEST_ASSERT_EQUAL_MEMORY(plane(0, kind), plane(1, kind), SCENE_W * SCENE_H * sizeof(uint16_t));
+    }
+}
+
 /* The wall scene's triangles: the wall has two, the clear cluster two, the
  * other three clusters one each. Skipping drops the two wholly behind it. */
 #define WALL_SCENE_FILLS        7
@@ -1016,6 +1068,7 @@ run_r3d_style_pipeline_suite(void) {
     RUN_TEST(test_the_hidden_test_changes_no_pixel_of_a_reading_draw);
     RUN_TEST(test_the_hidden_test_changes_no_pixel_of_a_writing_draw);
     RUN_TEST(test_rows_change_no_pixel_of_a_draw);
+    RUN_TEST(test_near_cut_triangles_respect_the_draw_window);
     RUN_TEST(test_infinite_depth_bounded_cluster_draws_nothing);
     RUN_TEST(test_a_reading_draw_reaches_no_fill_for_a_hidden_cluster_only_when_skipping);
     RUN_TEST(test_a_writing_draw_reaches_no_fill_for_a_hidden_cluster_only_when_skipping);
