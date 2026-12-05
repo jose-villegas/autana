@@ -13,7 +13,3 @@
 
 bool clock_tz_valid(const char* tz);
 bool clock_tz_for_libc(const char* tz, char out[CLOCK_TZ_MAX + 1]);
-
-/* Both epoch inputs are within the wall clock's supported century. */
-int32_t clock_drift_ms(int64_t system_s, int32_t system_us, int64_t rtc_s);
-int64_t clock_sync_age_s(int64_t now_us, int64_t synced_us);

@@ -136,6 +136,7 @@ $TEST_DIR/test_fence.c
 $MAIN_DIR/sound/sound_mixer.c
 $MAIN_DIR/power/axp2101/axp2101_decode.c
 $MAIN_DIR/clock/clock_decode.c
+$MAIN_DIR/clock/clock_probe_device.c
 $MAIN_DIR/clock/console/console_time.c
 $MAIN_DIR/clock/pcf85063/pcf85063_decode.c
 $MAIN_DIR/clock/pcf85063/pcf85063.c

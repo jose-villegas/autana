@@ -1,7 +1,9 @@
 /* clock_sync_stub: a host console clock with an unset snapshot. */
 #include "clock/clock_sync.h"
 
+#include "clock/clock.h"
 #include "clock/clock_decode.h"
+#include "clock/clock_probe.h"
 
 clock_set_result_t
 clock_set(int64_t utc_s, const char* posix_tz) {
