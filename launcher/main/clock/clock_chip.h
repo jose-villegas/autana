@@ -20,3 +20,8 @@ typedef struct {
 } clock_chip_t;
 
 extern const clock_chip_t BOARD_RTC_CHIP;
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+/* Console task only. The sync timestamp is available when out_synced is true. */
+i2c_master_dev_handle_t clock_probe_rtc(int64_t* out_synced_us, bool* out_synced);
+#endif

@@ -3,10 +3,10 @@
 
 #include "math/scalar/units.h"
 
-#ifdef ESP_PLATFORM
 #include <sys/time.h>
 
 #include "clock/clock_chip.h"
+#include "clock/clock_decode.h"
 #include "core/timing.h"
 
 enum {
@@ -54,16 +54,4 @@ clock_probe(clock_probe_t* out) {
         out->synced_s = clock_sync_age_s(timing_now_us(), synced_us);
     }
     return true;
-}
-#endif
-
-int32_t
-clock_drift_ms(int64_t system_s, int32_t system_us, int64_t rtc_s) {
-    const int64_t drift = ((system_s - rtc_s) * MATH_MS_PER_S) + (system_us / MATH_US_PER_MS);
-    return drift > INT32_MAX ? INT32_MAX : drift < INT32_MIN ? INT32_MIN : (int32_t)drift;
-}
-
-int64_t
-clock_sync_age_s(int64_t now_us, int64_t synced_us) {
-    return (now_us - synced_us) / MATH_US_PER_S;
 }

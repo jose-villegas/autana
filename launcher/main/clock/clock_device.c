@@ -14,7 +14,6 @@
 #include "board/board.h"
 #include "clock/clock_chip.h"
 #include "clock/clock_decode.h"
-#include "clock/clock_probe.h"
 #include "clock/clock_sync.h"
 #include "core/timing.h"
 #include "services/settings.h"
