@@ -43,6 +43,7 @@ flowchart TB
 
 | Rule | Why |
 |---|---|
+| Level 0 is `clusterlod`'s own clusters of the fitted mesh | one tree; a fit starts without levels |
 | In a fitted rest, cut level-0 triangles no free-space probe sees. A cluster that would be empty keeps its largest triangle | the board draws fewer hidden triangles while the cluster tree and level groups keep their references |
 | Positions only; a coarse cluster samples colour from the nearest level-0 surface facing its way | a one-colour strip is not simplified alone |
 | One hierarchy per sidedness, shared positions locked | the two meet without a crack |
