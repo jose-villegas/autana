@@ -47,6 +47,7 @@
 #define MOVE_TOLERANCE        0.2F
 #define CHANGE_ABOVE_CARD     17.0F
 #define CARD_ERROR            1
+#define EVEN_CULL_OFFSET      0
 #define UNEVEN_CULL_OFFSET    -1
 
 static void
@@ -304,6 +305,7 @@ frame(raster_rig_t* r, const box3f_t* changed, int count) {
     /* QEMU or a busy board moves each context's learned core split: hold
      * the settled one's apart from the live one's, as timing can. */
     f->c[0].split.cull_offset = UNEVEN_CULL_OFFSET;
+    f->c[LIVE].split.cull_offset = EVEN_CULL_OFFSET;
     render_context_set_changed(&f->c[0], changed, count);
     render_context_set_changed(&f->c[LIVE], changed, count);
     for (int k = 0; k < CONTEXTS; k++) {
