@@ -421,7 +421,7 @@ no bake step reads it.
 
 | Key | Meaning |
 |---|---|
-| `region = { min, max }` | the box the camera may occupy; region visibility casts from points inside it, and a sealed import's probes stand in it |
+| `region = { min, max }` | the box the camera may occupy. Region visibility casts from random points inside it. A sealed import's probes, and the ones that cull a fitted rest's finest triangles, stand in it. |
 | `path = { animation, node }` | the clip the camera flies: `animation` is its `NAME.anim.toml` ([Animation-Tracks.md](../animation/Animation-Tracks.md)), relative to the scene file, and `node` the glTF node in it that is the camera. The clip's id is `NAME` and it travels in the scene's pack; `<node>/translation` must fit a track name's 31 bytes |
 | `background` | 0xRRGGBB, default black: the colour a pixel no mesh covers shows, on the panel and in the source reference |
 

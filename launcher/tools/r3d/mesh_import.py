@@ -716,7 +716,8 @@ def bake(job, scene, out_dir):
         from r3d.lod.levels_stage import levels
 
         path = pathlib.Path(out_dir) / f"{job.asset_name}{mesh_bundle.SUFFIX}"
-        path.write_bytes(levels(path.read_bytes(), job.asset_name, job.settings.lod, job.settings.meshlet_triangles))
+        path.write_bytes(levels(path.read_bytes(), job.asset_name, job.settings.lod, job.settings.meshlet_triangles,
+                                camera=seal_camera(scene)))
         log(f"{job.asset_name}: its CPU start with levels; the fit needs a CUDA GPU (bake/bake.py bake --kind fit)")
     log(f"emitted {len(mesh.pos)} vertices, {len(mesh.tris)} triangles, {len(mesh.clusters)} clusters, {len(mesh.nodes)} nodes")
 

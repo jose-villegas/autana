@@ -5,9 +5,8 @@ the data format costs.
     python launcher/tools/r3d/rebake.py MESH.bundle [options]
 
 from the repository root. The rest is rewritten in place unless --out-dir says
-otherwise, and rewriting what was written is a fixed point: the same
-triangles always give the same bytes. Anything before that stage, the model,
-its simplification or its light, needs the import settings that baked it.
+otherwise. Rebaking clusters the triangles in the input bundle. The model,
+its simplification and its light need the import settings that baked it.
 Copy entries pass through unchanged. Run build_pack.py to put the result in the pack.
 """
 
