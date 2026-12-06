@@ -682,14 +682,25 @@ r3d_pipeline_transform_morphed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* len
     }
 }
 
-int
-r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int first_permille) {
+static int
+visible_vertex_count(const r3d_pipeline_part_t* parts, int part_count) {
     int total = 0;
     for (int p = 0; p < part_count; p++) {
         for (int i = 0; i < parts[p].count; i++) {
             total += parts[p].mesh->clusters[parts[p].clusters[i]].vertex_count;
         }
     }
+    return total;
+}
+
+bool
+r3d_pipeline_transform_forks(const r3d_pipeline_part_t* parts, int part_count) {
+    return visible_vertex_count(parts, part_count) >= R3D_TRANSFORM_FORK_VERTICES;
+}
+
+int
+r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int first_permille) {
+    const int total = visible_vertex_count(parts, part_count);
     int prefix = 0;
     int position = 0;
     for (int p = 0; p < part_count; p++) {

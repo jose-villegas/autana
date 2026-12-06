@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/job.h"
 #include "display/viewport.h"
 #include "math/geometry/planef.h"
 #include "math/linear/mat4f.h"
@@ -191,6 +192,12 @@ typedef struct {
     int count;
     const r3d_pipeline_rows_t* rows;
 } r3d_pipeline_part_t;
+
+/* A batch below the break-even vertex count transforms faster on one core. */
+#define R3D_TRANSFORM_SPLIT_VERTEX_NS 200
+#define R3D_TRANSFORM_FORK_VERTICES   (JOB_FORK_JOIN_NS / R3D_TRANSFORM_SPLIT_VERTEX_NS)
+
+bool r3d_pipeline_transform_forks(const r3d_pipeline_part_t* parts, int part_count);
 
 /* The length of the shortest prefix of the parts' clusters, counted across
  * them in order, holding at least first_permille / JOB_SHARE_PERMILLE of their

@@ -666,13 +666,6 @@ test_disabled_and_already_refined_settings_never_settle(void) {
 }
 
 #ifndef ESP_PLATFORM
-/* A held frame that settles one band reads the clock for the presentation
- * and live draw (0-2), its refine draw with the raster's stage timers (3-19),
- * then the compose: four readings apart, its first no later than 21 and its
- * last no earlier than 24. */
-#define COMPOSE_LATER_READ 22
-#define COMPOSE_END_READ   25
-
 static void
 test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
@@ -700,14 +693,14 @@ test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     TEST_ASSERT_FALSE(c->still_over);
 
     /* A held frame that only refines composes settled rows: that compose is not judged. */
-    /* Every reading up to the compose's start says live_us, every later one
-     * live_us + over_us: the refine costs nothing and the compose costs over_us. */
-    int64_t settled_compose[COMPOSE_END_READ + 1];
-    for (int i = 0; i <= COMPOSE_END_READ; i++) {
-        settled_compose[i] = i < 2 ? 0 : i < COMPOSE_LATER_READ ? live_us : live_us + over_us;
-    }
+    const int64_t refine_free[] = {0, 0, live_us};
+    clock_fake_script(refine_free, sizeof refine_free / sizeof refine_free[0]);
+    render_context_set_changed(c, NULL, 0);
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, RASTER_RIG_QUADS, &f->view, 0));
+    const int64_t settled_compose[] = {live_us, live_us + over_us};
     clock_fake_script(settled_compose, sizeof settled_compose / sizeof settled_compose[0]);
-    const render_context_frame_t composed = frame(r, NULL, 0);
+    (void)render_context_compose(c, f->picture[0], NULL, NULL);
+    const render_context_frame_t composed = render_context_frame(c);
     TEST_ASSERT_GREATER_THAN_INT(0, composed.settled_rows);
     TEST_ASSERT_EQUAL_INT(0, composed.settle_us);
     TEST_ASSERT_EQUAL_INT(over_us, composed.upscale_us);

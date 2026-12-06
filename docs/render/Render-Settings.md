@@ -111,10 +111,9 @@ with `cull` on.
 
 ## batched
 
-Instances draw in batches of consecutive instances whose vertices and
-clusters fit the scratch sized for the largest mesh, up to
-`RASTER_BATCH_INSTANCES`. Each batch takes one transform fork/join and one
-draw fork/join, where each instance took two. It changes no pixel.
+Batches group consecutive instances that fit the largest mesh's scratch,
+up to `RASTER_BATCH_INSTANCES`. Each batch forks the draw across both cores.
+The transform forks at `R3D_TRANSFORM_FORK_VERTICES` visible vertices or more.
 
 Mean and p95 frame time along each camera path on the board, batching on and
 off ([the captures](data/batched-board.log)):

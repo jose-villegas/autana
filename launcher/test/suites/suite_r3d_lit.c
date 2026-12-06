@@ -3331,6 +3331,18 @@ test_parts_split_as_their_clusters_in_order(void) {
 }
 
 static void
+test_a_batch_below_the_fork_vertices_transforms_without_forking(void) {
+    const r3d_lit_cluster_t clusters[] = {{.vertex_count = R3D_TRANSFORM_FORK_VERTICES},
+                                          {.vertex_count = R3D_TRANSFORM_FORK_VERTICES - 1},
+                                          {.vertex_count = 1}};
+    const r3d_lit_mesh_t mesh = {.clusters = clusters};
+    const uint16_t visible[] = {1, 2};
+    const r3d_pipeline_part_t parts[] = {{&mesh, &visible[0], 1, NULL}, {&mesh, &visible[1], 1, NULL}};
+    TEST_ASSERT_FALSE(r3d_pipeline_transform_forks(parts, 1));
+    TEST_ASSERT_TRUE(r3d_pipeline_transform_forks(parts, 2));
+}
+
+static void
 test_the_transform_split_is_the_shortest_prefix_holding_its_share_of_the_vertices(void) {
     const r3d_lit_cluster_t clusters[] = {
         {.vertex_count = 1}, {.vertex_count = 1}, {.vertex_count = 10}, {.vertex_count = 10}};
@@ -3488,6 +3500,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_frame_of_one_depth_is_one_grey_and_empty_is_no_grey);
     RUN_TEST(test_the_range_ignores_empty_pixels_and_survives_none_or_one_drawn);
     RUN_TEST(test_show_reads_the_depth_of_the_frame_just_rendered_and_leaves_it_alone);
+    RUN_TEST(test_a_batch_below_the_fork_vertices_transforms_without_forking);
     RUN_TEST(test_the_transform_split_is_the_shortest_prefix_holding_its_share_of_the_vertices);
     RUN_TEST(test_parts_split_as_their_clusters_in_order);
     RUN_TEST(test_the_draw_split_of_no_work_is_the_middle_row);
