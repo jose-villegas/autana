@@ -11,7 +11,9 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from http import HTTPStatus
 from pathlib import Path
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts/lib"))
@@ -45,7 +47,13 @@ def install():
     names = [binary_name(tool) for tool in ("ffprobe", "ffmpeg")]
     if all((target / name).is_file() for name in names):
         return target
-    data = get(pin["url"], timeout=FETCH_TIMEOUT_SECONDS)
+    try:
+        data = get(pin["url"], timeout=FETCH_TIMEOUT_SECONDS)
+    except HTTPError as error:
+        if error.code == HTTPStatus.NOT_FOUND:
+            # Upstream prunes old autobuilds; CI keeps the installed pin in its cache, keyed by this file.
+            raise RuntimeError(f"pinned FFmpeg build is gone upstream, re-pin {PIN}: {pin['url']}") from error
+        raise
     actual = hashlib.sha256(data).hexdigest()
     if actual != pin["sha256"]:
         raise RuntimeError(f"ffmpeg archive SHA-256 {actual}, expected {pin['sha256']}")
@@ -156,6 +164,5 @@ class VideoWriter:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("install",))
-    parser.parse_args()
-    print(install())
+    parser.add_argument("command", choices=("install", "path"))
+    print(install() if parser.parse_args().command == "install" else install_dir())
