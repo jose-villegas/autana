@@ -51,7 +51,7 @@ def install():
         data = get(pin["url"], timeout=FETCH_TIMEOUT_SECONDS)
     except HTTPError as error:
         if error.code == HTTPStatus.NOT_FOUND:
-            # Upstream prunes old autobuilds; CI keeps the installed pin in its cache, keyed by this file.
+            # Upstream prunes old autobuilds.
             raise RuntimeError(f"pinned FFmpeg build is gone upstream, re-pin {PIN}: {pin['url']}") from error
         raise
     actual = hashlib.sha256(data).hexdigest()

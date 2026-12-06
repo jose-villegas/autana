@@ -307,18 +307,22 @@ jobs:
           npm ci --prefix scripts/gates
       # The panel video tests encode with the pinned FFmpeg.
       - uses: ./.github/actions/ffmpeg
+      # Tool tests run after a failed FFmpeg install too, as on Linux: only the video tests need it.
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: ${{ !cancelled() }}
         with:
           path: launcher/test/build/run-tool-tests.*.times
           key: ${{ needs.tool-tests-windows-times.outputs.key }}
           enableCrossOsArchive: true
       # The objects this shard's builds compiled last run (run-tool-tests.sh compiles through ccache).
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: ${{ !cancelled() }}
         with:
           path: ${{ runner.temp }}/ccache
           key: tool-tests-ccache-windows-${{ matrix.shard }}-${{ github.run_id }}
           restore-keys: tool-tests-ccache-windows-${{ matrix.shard }}-
       - name: Tool tests
+        if: ${{ !cancelled() }}
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
           # A full run's objects take under 0.1 GB (`ccache --show-stats` at the log's end).

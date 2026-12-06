@@ -1,9 +1,12 @@
 name: Pinned FFmpeg
 description: >-
   Installs the FFmpeg build launcher/tools/device/ffmpeg-pin.json names, from
-  the Actions cache when a run has installed it before. The cache is keyed by
-  the pin file, so a build upstream has since pruned still installs, and a new
-  pin fetches once, checked against its SHA-256. Needs host-tools first.
+  the Actions cache when main has installed it before. The cache is keyed by
+  the pin file, so a build upstream has since pruned still installs while CI
+  keeps using the entry, and a new pin fetches once, checked against its
+  SHA-256. Saved from main's pushes only, as the repository's other caches are,
+  and right after the install, whatever the job's later steps do. Needs
+  host-tools first.
 
 outputs:
   path:
@@ -16,9 +19,15 @@ runs:
     - id: where
       shell: bash
       run: echo "path=$(python launcher/tools/device/video_encode.py path)" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+    - id: cached
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.where.outputs.path }}
         key: ffmpeg-${{ runner.os }}-${{ hashFiles('launcher/tools/device/ffmpeg-pin.json') }}
     - shell: bash
       run: python launcher/tools/device/video_encode.py install
+    - if: ${{ steps.cached.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.where.outputs.path }}
+        key: ${{ steps.cached.outputs.cache-primary-key }}
