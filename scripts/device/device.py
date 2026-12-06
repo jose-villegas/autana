@@ -2091,8 +2091,8 @@ def record_frames(args, store, board, lines=None, out=None, log=None):
     stdout) and its other lines to `log` (stderr), as stream() steers it:
     console lines from stdin go to the board as they arrive (FREEZE, STEP,
     RESUME). When stdin ends, or after args.seconds, FRAMEREC STOP and the
-    board's FRAMEREC_END. Exits 1 when the board refused or a packet arrived
-    damaged."""
+    board's FRAMEREC_END. Exits 1 when the board refused; fails when a packet
+    arrived damaged, keeping nothing after it, once STOP has the board's END."""
     import framerec
 
     with contextlib.ExitStack() as files:
@@ -2116,12 +2116,14 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
     if timed:
         lines = until_seconds(lines, args.seconds)
     import console_packets
-    packets = console_packets.Packets(packet_tag or tag, recovery_end=f"{tag}_END " if on_packet_error else None)
+    # Every capture resyncs after a damaged packet, so the board is still read to its END.
+    packets = console_packets.Packets(packet_tag or tag, recovery_end=f"{tag}_END ")
     ended = threading.Event()
     done = threading.Event()
     answer = []
     began = threading.Event()
     consumer_failed = []
+    damaged = []  # without on_packet_error: the first damaged packet, after which no data is kept
 
     refusals = (f"{tag}_REFUSED",) if error_prefix is None else (f"{tag}_REFUSED", error_prefix)
 
@@ -2136,7 +2138,8 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
     def deliver(events):
         for kind, data in events:
             if kind == "data":
-                consume(on_data, data)
+                if not damaged:
+                    consume(on_data, data)
                 continue
             text = data.decode("utf-8", errors="replace")
             print(text, file=log, flush=True)
@@ -2160,9 +2163,11 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
                         break
                     except console_packets.PacketError as error:
                         deliver(error.events)
-                        if on_packet_error is None:
-                            raise
-                        consume(on_packet_error, getattr(error, "packet", None))
+                        if on_packet_error is not None:
+                            consume(on_packet_error, getattr(error, "packet", None))
+                        elif not damaged:
+                            damaged.append(error)
+                            done.set()
                         chunk = b""
         except Exception as error:  # noqa: BLE001  (any read failure ends the record, raised by its owner)
             failed.append(error)
@@ -2177,8 +2182,9 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
             require_unlost()
             if time.monotonic() > deadline:
                 raise RuntimeError(f"no {tag}_END within {RECORD_END_SECONDS} s of {tag} STOP")
-        if failed:
-            raise RuntimeError(f"reading the board failed: {failed[0]}") from failed[0]
+        if failed or damaged:
+            error = (failed + damaged)[0]
+            raise RuntimeError(f"reading the board failed: {error}") from error
         if consumer_failed:
             raise consumer_failed[0]
 

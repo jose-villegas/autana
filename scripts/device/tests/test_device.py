@@ -4021,6 +4021,30 @@ class RecordFramesTests(unittest.TestCase):
         # The board is still recording: STOP is written before the port goes.
         self.assertEqual(connection.writes[-1], b"FRAMEREC STOP\n")
 
+    def test_after_a_damaged_packet_the_board_is_read_to_its_end_and_nothing_after_the_damage_is_kept(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        quiet = threading.Event()
+
+        def lines():  # stdin stays open: only the damage ends the record
+            quiet.wait(STREAM_WAIT_SECONDS)
+            yield from ()
+
+        connection = RecordingBoard([framerec_packet(self.FIRST), bytes(damaged), framerec_packet(self.FIRST)],
+                                    after_stop=[framerec_packet(self.SECOND), b"FRAMEREC_END frames=4 dropped=0\n"])
+        out, log = io.BytesIO(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    self.assertRaisesRegex(RuntimeError, r"reading the board failed: a \d+-byte packet arrived damaged"):
+                device.record_frames(args, mock_store(), BOARD, lines(), out, log)
+        finally:
+            quiet.set()
+        self.assertEqual(connection.writes, [b"FRAMEREC START\n", b"FRAMEREC STOP\n"])
+        self.assertIn("FRAMEREC_END frames=4", log.getvalue(), "the board's end is read before the port goes")
+        self.assertEqual(connection.chunks, [], "nothing the board sent is left unread")
+        self.assertEqual(out.getvalue(), self.FIRST, "nothing after the damage is kept")
+
     def test_a_crc_given_wrong_for_intact_bytes_fails_the_same(self):
         connection = RecordingBoard([framerec_packet(self.FIRST, crc=zlib.crc32(self.FIRST) ^ 1)])
         with self.assertRaisesRegex(RuntimeError, "arrived damaged"):
