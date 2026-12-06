@@ -78,23 +78,47 @@ class LevelTest(unittest.TestCase):
         expected = np.arange(len(positions)) != 3
         np.testing.assert_array_equal(geometry.flap_vertices(positions, opposite), expected)
 
-    def test_flap_survives_simplification_with_pruning_or_clustering(self):
+    def test_flap_survives_clustering(self):
         positions = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 1.]])
         flap = np.array([[0, 1, 2], [1, 0, 2]])
-        error = 2.0
-        with self.subTest(path="error with pruning"):
-            faces = meshopt.simplify_to_error(positions, flap, error, meshopt.ERROR_ABSOLUTE | meshopt.PRUNE)
-            np.testing.assert_array_equal(faces, flap)
-        with self.subTest(path="update with pruning"):
-            points, _, faces, kept = meshopt.simplify_with_update(positions, positions, flap, 0, 1 / 255, meshopt.PRUNE)
-            np.testing.assert_array_equal(points, positions[kept])
-            np.testing.assert_array_equal(kept[faces], flap)
-        with self.subTest(path="clustering"):
-            faces = meshopt.simplify_sloppy(positions, flap, 1)
-            np.testing.assert_array_equal(np.sort(faces), np.sort(flap))
-            self.assertFalse(np.array_equal(faces[0], faces[1]))
-        with self.subTest(path="component pruning"):
-            np.testing.assert_array_equal(meshopt.prune_components(positions, flap, error), True)
+        faces = meshopt.simplify_sloppy(positions, flap, 1)
+        np.testing.assert_array_equal(np.sort(faces), np.sort(flap))
+        self.assertFalse(np.array_equal(faces[0], faces[1]))
+
+    def test_pruning_removes_small_components_with_or_without_flaps(self):
+        size = 12
+        sheet, tris = wavy_grid(n=size)
+        tip = len(sheet)
+        flap_height = 4.0
+        tip_point = sheet[:2].mean(axis=0) + [0.0, 0.0, flap_height]
+        sheet_flap = [[0, 1, tip], [1, 0, tip]]
+
+        small_size = 0.125
+        small_sheet = small_size * np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+        small_with_flap = np.vstack((small_sheet, small_size * np.array([0, 0, 1])))
+        plain_start = tip + 1
+        flapped_start = plain_start + len(small_sheet)
+        small_faces = np.array([[0, 1, 2], [0, 1, 3], [1, 0, 3]])
+        positions = np.vstack((sheet, tip_point, small_sheet + [2 * size, 0, 0],
+                               small_with_flap + [3 * size, 0, 0]))
+        triangles = np.vstack((tris, sheet_flap, small_faces[:1] + plain_start, small_faces + flapped_start))
+
+        error = 0.5
+        options = meshopt.ERROR_ABSOLUTE | meshopt.PRUNE
+        # Lock the plain triangle so an edge collapse cannot satisfy the pruning assertion.
+        locks = np.zeros(len(positions), dtype=np.uint8)
+        locks[plain_start:flapped_start] = meshopt.SIMPLIFY_VERTEX_LOCK
+        error_faces = meshopt.simplify_to_error(positions, triangles, error, options, locks)
+        _, _, faces, kept = meshopt.simplify_with_update(
+            positions, positions, triangles, 0, 1 / 255, options, locks, target_error=error)
+        mask = meshopt.prune_components(positions, triangles, error)
+        for path, output in (("error", error_faces), ("update", kept[faces]), ("components", triangles[mask])):
+            with self.subTest(path=path, component="large sheet with flap"):
+                self.assertEqual(np.count_nonzero(output == tip), len(sheet_flap))
+            with self.subTest(path=path, component="small plain sheet"):
+                self.assertFalse(np.any((output >= plain_start) & (output < flapped_start)))
+            with self.subTest(path=path, component="small sheet with flap"):
+                self.assertFalse(np.any(output >= flapped_start))
 
     def test_no_flap_keeps_the_same_triangle_indices(self):
         positions, tris = wavy_grid(n=4)

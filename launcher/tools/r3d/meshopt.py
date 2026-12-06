@@ -45,17 +45,16 @@ def load_library():
 
 
 def vertex_locks(positions, triangles, vertex_lock=None):
-    """Combine the caller's meshoptimizer flags with flap locks, and report whether there are flaps."""
+    """Combine the caller's meshoptimizer flags with flap locks."""
     locks = None if vertex_lock is None else np.ascontiguousarray(vertex_lock, dtype=np.uint8)
     if locks is not None and locks.shape != (len(positions),):
         raise ValueError("vertex_lock must have one entry per vertex")
-    # meshoptimizer folds back-to-back pairs at any error, so the measured fallback keeps the whole piece.
+    # Flap locks stop edge collapses. Pruning can still remove a whole small component, including its flaps.
     flaps = flap_vertices(positions, triangles)
-    has_flaps = bool(flaps.any())
-    if has_flaps:
+    if flaps.any():
         flap_locks = flaps.astype(np.uint8) * SIMPLIFY_VERTEX_LOCK
         locks = flap_locks if locks is None else locks | flap_locks
-    return locks, has_flaps
+    return locks
 
 
 def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, options=REGULARIZE | PERMISSIVE, vertex_lock=None,
@@ -74,10 +73,7 @@ def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, option
     i = np.ascontiguousarray(np.asarray(tris).reshape(-1), dtype=np.uint32).copy()
     channels = a.shape[1]
     w = np.full(channels, colour_weight * 255.0, dtype=np.float32)  # meshoptimizer sees colour as 0..1
-    locks, has_flaps = vertex_locks(pos, np.asarray(tris).reshape(-1, 3), vertex_lock)
-    # Component pruning can discard locked vertices.
-    if has_flaps:
-        options &= ~PRUNE
+    locks = vertex_locks(pos, np.asarray(tris).reshape(-1, 3), vertex_lock)
     c = ctypes.c_void_p
     n = fn(i.ctypes.data_as(c), ctypes.c_size_t(len(i)), p.ctypes.data_as(c), ctypes.c_size_t(len(p)),
            ctypes.c_size_t(12), a.ctypes.data_as(c), ctypes.c_size_t(4 * channels), w.ctypes.data_as(c),
@@ -96,9 +92,7 @@ def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE, verte
     i = np.ascontiguousarray(np.asarray(triangles).reshape(-1), dtype=np.uint32)
     out = np.empty_like(i)
     c = ctypes.c_void_p
-    locks, has_flaps = vertex_locks(positions, i.reshape(-1, 3), vertex_lock)
-    if has_flaps:
-        options &= ~PRUNE
+    locks = vertex_locks(positions, i.reshape(-1, 3), vertex_lock)
     mesh = (out.ctypes.data_as(c), i.ctypes.data_as(c), ctypes.c_size_t(len(i)), p.ctypes.data_as(c),
             ctypes.c_size_t(len(p)), ctypes.c_size_t(12))
     target = (ctypes.c_size_t(0), ctypes.c_float(error), ctypes.c_uint(options), None)
@@ -127,14 +121,14 @@ def prune_components(positions, triangles, error):
     size = fn(ptr(out.ctypes.data), ptr(indices.ctypes.data), ctypes.c_size_t(indices.size),
               ptr(points.ctypes.data), ctypes.c_size_t(len(points)), ctypes.c_size_t(points.strides[0]),
               ctypes.c_float(error / scale))
-    return np.isin(triangles[:, 0], out.reshape(-1)[:size]) | flap_vertices(positions, triangles)[triangles].all(axis=1)
+    return np.isin(triangles[:, 0], out.reshape(-1)[:size])
 
 
 def simplify_sloppy(positions, triangles, target_triangles):
     """Cluster vertices spatially to simplify unlocked geometry, returning source vertex indices."""
     if not len(triangles):
         return triangles[:0].astype(np.int64)
-    locks, _ = vertex_locks(positions, triangles)
+    locks = vertex_locks(positions, triangles)
     if target_triangles <= 0 and locks is None:
         return triangles[:0].astype(np.int64)
     fn = load_library().meshopt_simplifySloppy
