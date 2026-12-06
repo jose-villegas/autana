@@ -405,7 +405,7 @@ def expand_copies(scene, copies, rest_parts=None):
     for item in scene.renderers:
         for index, mesh in enumerate(rest_parts.get(item.asset_name, ()), 1):
             obj = SimpleNamespace(name=mesh_bundle.part_name(item.object.name, index), matrix=IDENTITY,
-                                  position=[0.0, 0.0, 0.0], parent=item.object.name, kind="mesh_renderer", animator=None)
+                                  position=[0.0, 0.0, 0.0], parent=item.object.name, components={"mesh_renderer": {}})
             objects.append(obj)
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
                                              renderer=SimpleNamespace(colour_set=getattr(item.renderer, "colour_set", None))))

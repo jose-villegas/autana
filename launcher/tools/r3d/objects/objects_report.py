@@ -249,7 +249,7 @@ def write_authoring(scene, job, out):
 
     if scene.camera is None:
         raise SettingsError("--authoring needs a scene camera")
-    camera = scene.camera.component
+    camera = scene.camera.components["camera"]
     pixels_per_unit = focal_px(PANEL_WIDTH, PANEL_HEIGHT, camera.half_fov_short_tan) / camera.near_z
     tolerance = settings_toml.default_value("lod.tolerance_px")
     unlit = copy.copy(job)
