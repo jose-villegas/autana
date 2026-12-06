@@ -29,7 +29,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.spatial import cKDTree
 
-from r3d.geometry import closest_point_on_triangles, edge_uses, vertex_normals
+from r3d.geometry import closest_point_on_triangles, edge_uses, face_normals, vertex_normals
 from r3d import face_fit, lit_mesh
 from r3d.lit_mesh import oriented
 from r3d.lod.levels import build_levels
@@ -295,11 +295,11 @@ def finish(q, col, level0, entries, coarse, rows, kept):
     face = None
     if coarse and flat:
         corners = np.concatenate([e["corners"] for e in coarse]).astype(np.float64)
-        area = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        face = level0.face_colours(corners.mean(axis=1), area / np.maximum(np.linalg.norm(area, axis=1, keepdims=True),
-                                                                          1e-12))
+        normals, _ = face_normals(corners.reshape(-1, 3), np.arange(corners.size // 3).reshape(-1, 3))
+        face = level0.face_colours(corners.mean(axis=1), normals)
     rows_q, rows_col, base, at_face = [q], [col], len(q), 0
     out = [renumbered(e) for e in entries]
+    fits, query_points, query_normals = [], [], []
     for e in coarse:
         unique, inverse = np.unique(e["corners"].reshape(-1, 3), axis=0, return_inverse=True)
         local = inverse.reshape(-1, 3)
@@ -307,13 +307,19 @@ def finish(q, col, level0, entries, coarse, rows, kept):
         if coloured:
             p = unique.astype(np.float64)
             samples, weights, area, points, normals, _ = face_fit.face_points(p, vertex_normals(p, local), local)
-            rows_col.append(face_fit.vertex_colours(len(p), local, samples, weights, area,
-                                                    level0.vertex_colours(points, normals)))
+            fits.append((len(p), local, samples, weights, area))
+            query_points.append(points)
+            query_normals.append(normals)
         out.append(renumbered({"double": e["double"], "tris": base + local,
                                "face": face[at_face:at_face + len(local)] if flat else None, "own": e["own"],
                                "parent": e["parent"]}))
         base += len(unique)
         at_face += len(local)
+    if fits:
+        colours = level0.vertex_colours(np.concatenate(query_points), np.concatenate(query_normals))
+        splits = np.cumsum([len(points) for points in query_points[:-1]], dtype=int)
+        rows_col.extend(face_fit.vertex_colours(*fit, samples)
+                        for fit, samples in zip(fits, np.split(colours, splits), strict=True))
     return Baked(np.concatenate(rows_q), np.concatenate(rows_col) if coloured else None, out, rows[kept])
 
 

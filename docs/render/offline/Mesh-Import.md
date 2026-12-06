@@ -399,7 +399,6 @@ Overlapping rules are rejected. A carved bake also carves rigid repeats whose co
 
 A copy's colours are final: the GPU fit recolours the rest mesh only. A copy's and a missing object's stand-in's
 colours are fitted to the light across their faces<sup>[[159]](../../Citations.md#kavan-2011)</sup>, since a coarse piece keeps vertices in creases that are darker than the wall around them.
-Coarser LOD clusters fit vertex colours to level-0 colours sampled across their faces.
 
 ### Shared shape error
 
@@ -517,7 +516,8 @@ toward the next grid error. Its count there is the outline floor: no piece goes
 below it.
 
 The checks use orthographic depth views along the three axes, `OUTLINE_SIDE` pixels wide.
-Outline spill doubles the resolution until the thinnest view reaches `OUTLINE_THICKNESS` or the width reaches `OUTLINE_SIDE_MAX`.
+For outline spill, thin views refine independently up to `OUTLINE_SIDE_MAX`.
+Refinement stops when the mask is thick enough, fills its bounding box, or gains too little coverage per pixel of span.
 
 | Check, per view | Passes when |
 |---|---|

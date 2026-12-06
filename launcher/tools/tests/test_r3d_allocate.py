@@ -17,6 +17,7 @@ from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail, stand_ins
+from r3d.procedural.wave_sheet import sheet
 from soup import box, concatenate
 from test_r3d_detail import sphere
 from test_r3d_import import triangle_source
@@ -260,6 +261,14 @@ class SharedErrorTests(unittest.TestCase):
         # Polygonised to quarter turns, the ring overlaps itself enough for the IoU but cuts across its opening.
         self.assertTrue(piece.matches_shape(*arch_ring(16)))
         self.assertFalse(piece.matches_shape(*arch_ring(4)))
+
+    def test_thin_walls_planks_and_sheets_keep_the_base_outline_resolution(self):
+        wall, plank = (box(size) for size in ((200, 200, 5), (200, 20, 5)))
+        wavy = sheet(10, size=40, shape="sine", amplitude=0.5)
+        for name, points, faces in (("wall", wall.vertices, wall.faces), ("plank", plank.vertices, plank.faces),
+                                    ("wavy sheet", wavy.positions, wavy.tris)):
+            with self.subTest(shape=name):
+                self.assertEqual(owner.Piece(name, points, faces, 1)._outline_side, owner.OUTLINE_SIDE)
 
     def test_an_arch_keeps_its_curve_in_a_long_arcade(self):
         piece = owner.Piece("arcade", *arcade(64), 1)

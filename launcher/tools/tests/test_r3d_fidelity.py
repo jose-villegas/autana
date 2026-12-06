@@ -17,7 +17,7 @@ try:
     from r3d.bake_fidelity import write_variant
     from r3d.bake_fidelity import parse_spec
     from r3d.import_settings import LIGHT_MODE_BAKED, SettingsError
-    from r3d.light import face_samples, light
+    from r3d.light import face_colours, face_samples, light
 except ImportError:
     np = None
 
@@ -43,6 +43,16 @@ class PlacementTests(unittest.TestCase):
 
     def test_stratified_samples_spread_over_the_face(self):
         self.assertGreater(np.ptp(face_samples(4)[:, 1]), 0.1)
+
+    def test_flat_texture_spacing_tracks_area_per_sample(self):
+        area = 8.0
+        points = np.array([[0., 0., 0.], [4., 0., 0.], [0., 4., 0.]])
+        for count in (1, 4):
+            with self.subTest(samples=count), mock.patch("r3d.light.light", return_value=np.ones((count, 3))):
+                albedo_of = mock.Mock(return_value=np.ones((count, 3)))
+                face_colours(points, np.array([[0, 1, 2]]), np.array([0]), [0], set(), albedo_of, None, [], 0., 0.,
+                             samples=count)
+                np.testing.assert_allclose(albedo_of.call_args.args[1], np.full(count, np.sqrt(2 * area / count)))
 
 
 @needs_llvm

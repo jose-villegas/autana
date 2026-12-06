@@ -735,11 +735,15 @@ def to_srgb8(linear, tonemap_white):
     return encode_srgb8(linear / (1.0 + linear * tonemap_white))
 
 
-def face_samples(count, placement="stratified", *, index=None):
+def face_samples(count, placement="stratified"):
     """Barycentric weights of `count` fixed points over a triangle: one per
     equal-area strip, staggered along it, or with placement "centroid" all at
-    the centroid. With `index`, each sample has its own index and face count."""
-    i = np.arange(count) if index is None else index
+    the centroid."""
+    return _face_sample_weights(np.arange(count), count, placement)
+
+
+def _face_sample_weights(i, count, placement):
+    """Fixed barycentric weights for each sample's index and face count."""
     if placement == "centroid":
         return np.full((len(i), 3), 1.0 / 3.0)
     r = np.sqrt((i + 0.5) / count)
@@ -758,7 +762,7 @@ def face_sample_points(positions, tris, areas, counts, placement="stratified"):
     counts = np.broadcast_to(counts, len(tris))
     face = np.repeat(np.arange(len(tris)), counts)
     index = np.arange(len(face)) - (np.cumsum(counts) - counts)[face]
-    weights = face_samples(counts[face], placement, index=index)
+    weights = _face_sample_weights(index, counts[face], placement)
     area = areas[face] / counts[face]
     points = np.einsum("ij,ijk->ik", weights, positions[tris[face]])
     return face, weights, area, points, np.sqrt(2 * area)
