@@ -1350,7 +1350,7 @@ class AppearanceFitTests(unittest.TestCase):
         np.testing.assert_array_equal(fits[False], rest.rgb, "a rest behind a copy is not fitted")
 
     def fit_copy_gap(self, cut_count):
-        from r3d import appearance_simplify as appearance, mesh_bundle, reference_render
+        from r3d import appearance_simplify as appearance, lcol_asset, mesh_bundle, reference_render
 
         copy_name, bright = COPY_NAME, COPY_BRIGHT
         rest = self.card(0.0, half=0.5, rgb=0.0)
@@ -1362,22 +1362,34 @@ class AppearanceFitTests(unittest.TestCase):
         views = [(matrix, draw(renderer, rest.points, np.full_like(rest.rgb, bright), matrix)) for matrix in matrices]
         source = SimpleNamespace(object_names=[copy_name], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
         job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None)))
-        write = mock.Mock(return_value=len(rest.tris))
         with tempfile.TemporaryDirectory() as folder:
-            bundle = pathlib.Path(folder) / "copy.bundle"
+            directory = pathlib.Path(folder)
+            out = directory / "fit"
+            start = directory / "rest.bundle"
+            write_lit_mesh(directory, start.stem, rest.points, rest.rgb, rest.tris, rest.double)
+            bundle = directory / "copy.bundle"
             bundle.write_bytes(mesh_bundle.encode(entries, rows))
             with mock.patch.object(reference_render, "source_for", return_value=(source, job)), mock.patch.multiple(
-                    appearance, load_scene=mock.Mock(return_value=fit_scene()), start_mesh=mock.Mock(return_value=rest),
+                    appearance, load_scene=mock.Mock(return_value=fit_scene()),
                     load_views=mock.Mock(return_value=(views, size)), match_meshes=mock.Mock(return_value=[0]),
-                    seal=stub_seal(mock.Mock()), seal_camera=mock.Mock(), write_mesh=write,
+                    seal=stub_seal(mock.Mock()), seal_camera=mock.Mock(),
                     hidden_copy_pixels=mock.Mock(return_value=(np.zeros(1), np.zeros(1)))):
-                appearance.main(["--scene", "fixture.toml", "--start", "rest.bundle", "--poses", "train",
-                                 "--reference", "target", "--out", folder, "--object", "rest",
+                appearance.main(["--scene", "fixture.toml", "--start", str(start), "--poses", "train",
+                                 "--reference", "target", "--out", str(out), "--object", "rest",
                                  "--copies", str(bundle), "--copy-poses", "held", "--steps", "36",
                                  "--lr-position", "0", "--lr-colour", "0.1", "--seam-margin", "0"])
-        fitted = write.call_args.args[2]
-        self.assertGreater(fitted.rgb[rest.points[:, 0] > 0].min(), GAP_COLOUR_MIN,
+            fitted_bundle = out / start.name
+            fitted = start_mesh(fitted_bundle)
+            fitted_entries, _ = mesh_bundle.decode(fitted_bundle.read_bytes())
+        exposed = fitted.points[fitted.vertex_point, 0] > 0
+        self.assertGreater(fitted.rgb[exposed].min(), GAP_COLOUR_MIN,
                            "rest vertices exposed by a copy level must fit toward the bright reference")
+        key = lcol_asset.name_for_mesh(copy_name)
+        original_colours = {(name, kind): data for name, kind, data in entries}
+        fitted_colours = {(name, kind): data for name, kind, data in fitted_entries}
+        self.assertNotEqual(lcol_asset.decode(original_colours[key, lcol_asset.TYPE])[3],
+                            lcol_asset.decode(fitted_colours[key, lcol_asset.TYPE])[3],
+                            "the fitted bundle must store updated copy colours")
 
     def test_copy_coarse_cut_exposes_rest_to_the_colour_fit(self):
         self.fit_copy_gap(cut_count=2)
