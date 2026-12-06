@@ -1,6 +1,7 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
+import os
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
@@ -22,6 +23,7 @@ from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import mask_iou, outline_spill, outline_thickness, polygon_depth
+from r3d.process_budget import parent_death_signal
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
@@ -288,6 +290,7 @@ class SharedError:
 
 def _init_worker(path, layout):
     global _worker_pieces
+    parent_death_signal(os.getppid())
     _worker_pieces = read_mapped(path, layout)
 
 
