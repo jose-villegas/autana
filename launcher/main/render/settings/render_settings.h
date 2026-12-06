@@ -108,7 +108,7 @@ typedef struct {
     bool cull;                   /* basic: skips clusters and world boxes outside the picture */
     bool depth_fit;              /* advanced: depth steps go where the kept scene is, not to near_z; needs cull */
     bool curves;                 /* basic: draws thin curves and fits their depth */
-    bool batched;                /* advanced: one transform and one draw fork/join a batch, not an instance */
+    bool batched;                /* advanced: groups instances for [transform and draw](Mesh-Rendering.md#on-both-cores) */
     bool partial_redraw;         /* basic: a still camera redraws only the rows that moved; the picture is the same */
     render_lod_settings_t lod;   /* the level pick (docs/render/frame/Levels-of-Detail.md) */
     render_anim_settings_t anim; /* pose rate by size (docs/render/animation/Skinned-Meshes.md) */

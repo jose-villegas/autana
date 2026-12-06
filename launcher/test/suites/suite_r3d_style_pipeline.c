@@ -27,6 +27,8 @@
 #define r3d_pipeline_mark_curve_runs   constant_r3d_pipeline_mark_curve_runs
 #define r3d_pipeline_transform         constant_r3d_pipeline_transform
 #define r3d_pipeline_transform_morphed constant_r3d_pipeline_transform_morphed
+#define r3d_pipeline_vertex_count      constant_r3d_pipeline_vertex_count
+#define r3d_pipeline_transform_forks   constant_r3d_pipeline_transform_forks
 #define r3d_pipeline_transform_split   constant_r3d_pipeline_transform_split
 #define r3d_pipeline_draw_split        constant_r3d_pipeline_draw_split
 #define r3d_pipeline_draw              constant_r3d_pipeline_draw
