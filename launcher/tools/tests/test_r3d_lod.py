@@ -1,6 +1,7 @@
 """Cluster levels (r3d/lod/levels.py), the per-frame pick (r3d/lod/pick.py) and the replay's summary
 (r3d/lod/lod_replay.py)."""
 
+import ctypes
 import pathlib
 import sys
 import tempfile
@@ -12,16 +13,22 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.lod import levels as lod_levels, lod_replay, pick
+from r3d.lod import lod_replay, pick
 from r3d.lod.levels import build_levels
-from r3d.geometry import principal_frame
+from r3d.meshopt import load_library
 from r3d.procedural import wave_sheet
 from r3d.poses import camera_basis
+from test_r3d_allocate import ARCADE_SEGMENTS, arcade
 
 GRID = 48
 CLUSTER = 32
 SMALL_GRID = 10
 STRIP_ASPECT = 8
+ROOM_TILE_GRID = 20
+GROUP_RADIUS_FACTOR = 1.4
+ROOM_LOD_RADIUS_RATIO = 2.75
+ARCADE_LOD_RADIUS_RATIO = 6.0
+RADIUS_RTOL = 1e-6
 FOCAL_PX = 100.0
 NEAR = 0.1
 # A lens this wide keeps the whole grid in view from every eye the tests use.
@@ -35,6 +42,63 @@ def wavy_grid(n=GRID, height=0.4, waves=(4.0, 5.0)):
     card = wave_sheet.sheet(n, size=n, centre=(n / 2, n / 2), shape="sine", amplitude=height,
                             frequency=(n / (2 * np.pi * waves[0]), n / (2 * np.pi * waves[1])), phase=(0.0, 0.25))
     return card.positions, card.tris
+
+
+def wavy_strip():
+    points, triangles = wavy_grid(SMALL_GRID * STRIP_ASPECT)
+    keep = (points[triangles, 1] <= SMALL_GRID).all(axis=1)
+    used, remapped = np.unique(triangles[keep], return_inverse=True)
+    return points[used], remapped.reshape(-1, 3)
+
+
+def tiled_room():
+    """Six inward faces, each assembled from separate wall tiles."""
+    tile, tris = wavy_grid(ROOM_TILE_GRID, height=0.0)
+    pitch = 2 * ROOM_TILE_GRID
+    points, triangles = [], []
+    for axis in range(3):
+        for side in (-1, 1):
+            for x in (-pitch, 0):
+                for y in (-pitch, 0):
+                    panel = tile + [x, y, side * pitch]
+                    points.append(np.roll(panel, axis, axis=1))
+                    winding = tris[:, ::-1] if side > 0 else tris
+                    triangles.append(winding + (len(points) - 1) * len(tile))
+    return np.concatenate(points), np.concatenate(triangles)
+
+
+class MeshoptBounds(ctypes.Structure):
+    _fields_ = [("center", ctypes.c_float * 3), ("radius", ctypes.c_float),
+                ("cone_apex", ctypes.c_float * 3), ("cone_axis", ctypes.c_float * 3),
+                ("cone_cutoff", ctypes.c_float), ("cone_axis_s8", ctypes.c_byte * 3),
+                ("cone_cutoff_s8", ctypes.c_byte)]
+
+
+def group_extents(levels):
+    """Measure geometric radii independently from the recorded LOD spheres."""
+    lib = load_library()
+    cluster_bounds, sphere_bounds = lib.meshopt_computeClusterBounds, lib.meshopt_computeSphereBounds
+    cluster_bounds.restype = sphere_bounds.restype = MeshoptBounds
+    ptr, size = ctypes.c_void_p, ctypes.c_size_t
+    points = levels.positions.astype(np.float32)
+    indices = levels.indices.astype(np.uint32)
+    stride = size(points.strides[0])
+    spheres = np.empty((len(levels.cluster_first), 4), dtype=np.float32)
+    for c, (first, count) in enumerate(zip(levels.cluster_first, levels.cluster_triangles)):
+        bounds = cluster_bounds(ptr(indices[first:].ctypes.data), size(3 * count), ptr(points.ctypes.data),
+                                size(len(points)), stride)
+        spheres[c] = (*bounds.center, bounds.radius)
+
+    depths = {}
+    for group in np.unique(levels.cluster_group):
+        members = np.flatnonzero(levels.cluster_group == group)
+        depth = max(depths[source] + 1 if source >= 0 else 0 for source in levels.cluster_refined[members])
+        depths[group] = depth
+        own = spheres[members]
+        stride = size(own.strides[0])
+        radius = sphere_bounds(ptr(own.ctypes.data), size(len(own)), stride, ptr(own[:, 3].ctypes.data), stride).radius
+        limit = GROUP_RADIUS_FACTOR * np.sqrt(len(own)) * np.median(own[:, 3])
+        yield depth, radius, levels.parent_sphere[members[0], 3], limit
 
 
 def clip_looking(eye, target, lens=1.0):
@@ -60,12 +124,15 @@ def boundary_edges(levels, drawn):
     return {edge for edge, n in drawn_edge_counts(levels, drawn).items() if n == 1}
 
 
-def outline_chords(points, n=GRID):
-    """Edges joining two outline vertices along the same side of the grid: a coarser level replaces a run of
-    outline edges with one, which is still the outline, not a crack."""
-    on = [i for i, (x, y, _z) in enumerate(points) if x in (0, n) or y in (0, n)]
-    return {(a, b) for a in on for b in on if a < b and (points[a][0] == points[b][0] in (0, n)
-                                                         or points[a][1] == points[b][1] in (0, n))}
+def outline_chords(points):
+    """Pairs on one side of the grid that can bound a coarser triangle."""
+    xy = points[:, :2]
+    chords = set()
+    for axis in xy.T:
+        for edge in (axis.min(), axis.max()):
+            on = np.flatnonzero(axis == edge)
+            chords.update((a, b) for i, a in enumerate(on) for b in on[i + 1:])
+    return chords
 
 
 def switch_points(v):
@@ -81,28 +148,42 @@ class SpatialGroupsTest(unittest.TestCase):
         levels = build_levels(points, triangles, CLUSTER)
         self.assertEqual(len(np.unique(levels.cluster_group[levels.cluster_refined < 0])), 1)
 
-    def test_strip_groups_fit_the_mesh_radius_limit(self):
-        points, triangles = wavy_grid(SMALL_GRID)
-        points[:, 0] *= STRIP_ASPECT
+    def test_strip_groups_partition_the_finest_triangles(self):
+        points, triangles = wavy_strip()
         for transform in (np.eye(3), PLACEMENT[0]):
             placed = points @ transform.T
             levels = build_levels(placed, triangles, CLUSTER)
             finest = levels.cluster_refined < 0
             self.assertGreater(len(np.unique(levels.cluster_group[finest])), 1)
             self.assertEqual(levels.cluster_triangles[finest].sum(), len(triangles))
-            _, _, local = principal_frame(placed)
-            limit = lod_levels.LOD_GROUP_RADIUS_FRACTION * np.ptp(local[:, -1])
-            self.assertLessEqual(levels.parent_sphere[:, 3].max(), limit)
+
+    def test_room_coarse_lod_radius_tracks_own_extent(self):
+        coarse = [(own, lod) for depth, own, lod, _ in group_extents(build_levels(*tiled_room(), CLUSTER)) if depth]
+        self.assertTrue(coarse)
+        self.assertLess(max(lod / own for own, lod in coarse), ROOM_LOD_RADIUS_RATIO)
+
+    def test_room_coarse_groups_fit_the_cluster_relative_cap(self):
+        coarse = [(own, limit) for depth, own, _, limit in group_extents(build_levels(*tiled_room(), CLUSTER)) if depth]
+        self.assertTrue(coarse)
+        self.assertLessEqual(max(own / limit for own, limit in coarse), 1 + RADIUS_RTOL)
+
+    def test_arcade_coarse_groups_stay_local(self):
+        coarse = [(depth, own, lod) for depth, own, lod, _ in
+                  group_extents(build_levels(*arcade(ARCADE_SEGMENTS), CLUSTER)) if depth]
+        self.assertTrue(coarse)
+        self.assertGreater(min(Counter(depth for depth, _, _ in coarse).values()), 1)
+        self.assertLess(max(lod / own for _, own, lod in coarse), ARCADE_LOD_RADIUS_RATIO)
 
     def test_strip_switches_independently_without_cracks(self):
-        points, triangles = wavy_grid(SMALL_GRID)
-        points[:, 0] *= STRIP_ASPECT
+        points, triangles = wavy_strip()
         levels = build_levels(points, triangles, CLUSTER)
         finest = levels.cluster_refined < 0
+        boundary = boundary_edges(levels, finest)
+        outline = boundary | outline_chords(points)
         seams = set().union(*(boundary_edges(levels, finest & (levels.cluster_group == g))
-                              for g in np.unique(levels.cluster_group[finest]))) - boundary_edges(levels, finest)
+                              for g in np.unique(levels.cluster_group[finest]))) - boundary
         centre = points.mean(axis=0)
-        eye = centre + [-SMALL_GRID, 0, SMALL_GRID]
+        eye = centre + [0, -SMALL_GRID, SMALL_GRID]
         placed = [pick.Placed(levels, np.eye(3), np.zeros(3))]
         view = pick.view(placed, eye, clip_looking(eye, centre, WIDE_LENS), FOCAL_PX, NEAR)
         self.assertEqual(len(view.triangles), len(finest))
@@ -111,7 +192,9 @@ class SpatialGroupsTest(unittest.TestCase):
             drawn = pick.drawn(view, tau)
             mixed |= bool(drawn[finest].any() and drawn[~finest].any())
             uses = drawn_edge_counts(levels, drawn)
-            self.assertEqual({edge for edge in seams if uses[edge] != 2}, set(), f"a crack at tau {tau}")
+            # A seam can disappear when both sides simplify together.
+            self.assertEqual({edge for edge, count in uses.items() if count != (1 if edge in outline else 2)},
+                             set(), f"a crack or overlap at tau {tau}")
         self.assertTrue(mixed, "the strip never drew fine and coarse patches together")
         self.assertTrue(seams, "the strip has no group borders")
 

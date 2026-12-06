@@ -22,6 +22,7 @@ from test_r3d_detail import sphere
 from test_r3d_import import triangle_source
 from test_r3d_objects import POINTS, TRIANGLES
 
+ARCADE_SEGMENTS = 64
 SPHERE_RINGS = 8
 SMALL_SCALE = 0.01
 TINY_OBJECT_BUDGET = 80
@@ -56,6 +57,13 @@ def arch_ring(segments, outer=100., inner=85., depth=18.):
     return points, np.array(faces)
 
 
+def arcade(segments, arches=10):
+    points, faces = arch_ring(segments)
+    span = 2 * points[:, 1].max()
+    return (np.concatenate([points + [0, span * k, 0] for k in range(arches)]),
+            np.concatenate([faces + k * len(points) for k in range(arches)]))
+
+
 def plaque(cells, relief, waves=3):
     """A closed 200-unit plaque: a flat back, walls up to a rim, and a front whose `waves` half-waves per side rise
     and sink by `relief` inside the rim, so every view keeps the same outline."""
@@ -75,6 +83,7 @@ def plaque(cells, relief, waves=3):
     faces = np.concatenate((np.stack((a, b, c), axis=1), np.stack((a, c, d), axis=1),
                             [[back, back + 2, back + 1], [back, back + 3, back + 2]], walls))
     return points, faces
+
 
 class CurveTests(unittest.TestCase):
     def test_shared_error_matches_uncached_counts_with_one_search_per_piece(self):
@@ -255,12 +264,7 @@ class SharedErrorTests(unittest.TestCase):
         self.assertFalse(piece.matches_shape(*arch_ring(4)))
 
     def test_an_arch_keeps_its_curve_in_a_long_arcade(self):
-        def arcade(segments, arches=10):
-            points, faces = arch_ring(segments)
-            return (np.concatenate([points + [0, 200 * k, 0] for k in range(arches)]),
-                    np.concatenate([faces + k * len(points) for k in range(arches)]))
-
-        piece = owner.Piece("arcade", *arcade(64), 1)
+        piece = owner.Piece("arcade", *arcade(ARCADE_SEGMENTS), 1)
         self.assertGreater(piece._outline_side, owner.OUTLINE_SIDE)
         self.assertEqual(piece._source_depth[0].shape, (owner.OUTLINE_SIDE,) * 2)
         self.assertTrue(piece.matches_shape(*arcade(16)))

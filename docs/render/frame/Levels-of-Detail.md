@@ -33,16 +33,16 @@ Clusters are grouped, simplified with each group's border locked, and split
 again until a group no longer simplifies<sup>[[54]](../../Citations.md#karis-2021)</sup>
 (meshoptimizer's<sup>[[11]](../../Citations.md#meshoptimizer)</sup> `clusterlod`).
 
-Clusterlod groups by shared vertices, proximity and count. Oversized groups
-split at the median on their cluster centres' widest axis before border
-locking.<sup>[[11]](../../Citations.md#meshoptimizer)</sup>
+Clusterlod groups by shared vertices, proximity and count. The split measures
+each cluster's own geometric sphere.<sup>[[11]](../../Citations.md#meshoptimizer)</sup>
 
-The radius cap is the largest of 37.5% of the longest principal span,
-the middle principal span, and the largest finest cluster radius. This
-splits long meshes while giving compact groups room and keeping clusters intact.
+Before border locking, split at the median on the widest axis of the sphere
+centres when the merged radius exceeds `group_radius_factor` × √(cluster count)
+× median cluster radius.
 
-Each group encloses its clusters' source spheres. Terminal groups keep their
-shared vertices locked while neighbours simplify.
+The LOD bound retains the full merged sphere enclosing the children's bounds.
+This keeps the switch monotonic.<sup>[[54]](../../Citations.md#karis-2021)</sup><sup>[[11]](../../Citations.md#meshoptimizer)</sup>
+Terminal groups keep their shared vertices locked while neighbours simplify.
 
 ```mermaid
 flowchart TB

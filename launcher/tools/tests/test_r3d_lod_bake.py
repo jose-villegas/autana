@@ -83,8 +83,7 @@ class BakedLevelsTest(unittest.TestCase):
         cls.plain = read_back(lit_mesh.bake_lit_mesh(points, rgb, triangles, double))
 
     def test_spatial_groups_round_trip_with_enclosing_parents(self):
-        points, triangles = test_r3d_lod.wavy_grid(test_r3d_lod.SMALL_GRID)
-        points[:, 0] *= test_r3d_lod.STRIP_ASPECT
+        points, triangles = test_r3d_lod.wavy_strip()
         rgb = np.broadcast_to([100, 100, 100], points.shape)
         mesh = bake_lit_mesh(points, rgb, triangles, np.zeros(len(triangles), dtype=int), lod=True,
                              meshlet_triangles=test_r3d_lod.CLUSTER)

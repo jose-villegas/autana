@@ -97,40 +97,53 @@ static std::vector<unsigned int> partition(std::vector<Cluster>& clusters, clodC
 
 namespace clod {
 
-static thread_local float group_radius_limit;
+// Finest groups use 0.95 for the stretched grid, 1.12 for the compact grid and up to 1.38 for the full wavy grid.
+static constexpr float group_radius_factor = 1.4f;
 
 static void
-split_group(Cluster* clusters, unsigned int first, unsigned int end, float limit, std::vector<unsigned int>& offsets) {
+split_group(Cluster* clusters, unsigned int first, unsigned int end, const clodMesh& mesh,
+            const std::vector<unsigned int>& indices, std::vector<unsigned int>& offsets) {
     const unsigned int count = end - first;
-    if (count == 1 || boundsMerge(&clusters[first].bounds, count, sizeof(Cluster)).radius <= limit) {
+    if (count == 1) {
+        offsets.push_back(end);
+        return;
+    }
+
+    // A coarse cluster's stored sphere carries its source group's LOD bound.
+    std::vector<clodBounds> spheres(count);
+    std::vector<float> radii(count);
+    for (unsigned int i = 0; i < count; ++i) {
+        const Cluster& cluster = clusters[first + i];
+        spheres[i] = boundsCompute(mesh, indices.data() + cluster.index_offset, cluster.index_count, 0.f);
+        radii[i] = spheres[i].radius;
+    }
+    std::sort(radii.begin(), radii.end());
+    const float median = (radii[(count - 1) / 2] + radii[count / 2]) * 0.5f;
+    if (boundsMerge(spheres.data(), count, sizeof(clodBounds)).radius
+        <= group_radius_factor * sqrtf(float(count)) * median) {
         offsets.push_back(end);
         return;
     }
 
     const unsigned int half = (count + 1) / 2;
     std::vector<unsigned int> order(count);
-    meshopt_spatialClusterPoints(order.data(), clusters[first].bounds.center, count, sizeof(Cluster), half);
+    meshopt_spatialClusterPoints(order.data(), spheres.front().center, count, sizeof(clodBounds), half);
     const std::vector<Cluster> original(clusters + first, clusters + end);
     for (unsigned int i = 0; i < count; i++) {
         clusters[first + i] = original[order[i]];
     }
     const unsigned int middle = first + half;
-    split_group(clusters, first, middle, limit, offsets);
-    split_group(clusters, middle, end, limit, offsets);
+    split_group(clusters, first, middle, mesh, indices, offsets);
+    split_group(clusters, middle, end, mesh, indices, offsets);
 }
 
 static std::vector<unsigned int>
 partition(std::vector<Cluster>& clusters, clodConfig& config, const clodMesh& mesh,
           const std::vector<unsigned int>& indices, const std::vector<unsigned int>& remap) {
-    if (clusters.front().refined < 0) {
-        for (const Cluster& cluster : clusters) {
-            group_radius_limit = std::max(group_radius_limit, cluster.bounds.radius);
-        }
-    }
     const auto groups = partition(clusters, static_cast<const clodConfig&>(config), mesh, indices, remap);
     std::vector<unsigned int> offsets = {0};
     for (size_t g = 1; g < groups.size(); g++) {
-        split_group(clusters.data(), groups[g - 1], groups[g], group_radius_limit, offsets);
+        split_group(clusters.data(), groups[g - 1], groups[g], mesh, indices, offsets);
     }
     return offsets;
 }
@@ -165,8 +178,8 @@ struct Levels {
 // clusterlod cut them; a null result when they do not fit its limits.
 LOD_API void*
 lod_build(const float* positions, size_t vertex_count, const unsigned int* indices, size_t index_count,
-          size_t max_triangles, const unsigned char* locks, const unsigned int* cluster_triangles, size_t cluster_count,
-          float group_radius_limit) {
+          size_t max_triangles, const unsigned char* locks, const unsigned int* cluster_triangles,
+          size_t cluster_count) {
     clodConfig config = clodDefaultConfig(max_triangles);
     config.simplify_permissive = false;
     config.simplify_fallback_sloppy = true;
@@ -182,7 +195,6 @@ lod_build(const float* positions, size_t vertex_count, const unsigned int* indic
     }
     mesh.vertex_lock = vertex_locks.data();
     given = Given{cluster_triangles, cluster_count};
-    clod::group_radius_limit = group_radius_limit;
     Levels* out = new Levels();
     clodBuild(config, mesh, [out, &vertex_locks](clodGroup group, const clodCluster* clusters, size_t count) -> int {
         const int id = static_cast<int>(out->group_error.size());
