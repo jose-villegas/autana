@@ -60,7 +60,7 @@ def decode(entry):
     if version != VERSION or encoding not in STRIDES or not sets:
         raise ValueError("LCOL version, encoding or set count is invalid")
     size = (count + back_count) * STRIDES[encoding]
-    if HEADER.size + sets * size != len(entry):
+    if not size or HEADER.size + sets * size != len(entry):
         raise ValueError("LCOL sets do not match the entry size")
     return encoding, count, back_count, [entry[HEADER.size + k * size:HEADER.size + (k + 1) * size]
                                          for k in range(sets)]

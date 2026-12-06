@@ -1321,6 +1321,7 @@ def main(argv=None):
         fitted = fitted._replace(points=points, rgb=rgb)
         fitted_copies = copies
         if trained is not None:
+            # copies.py rejects sources whose encoding disagrees with flat.
             encoding = placed.sources[0].encoding
             packed = lcol_asset.pack_rows(encoding, trained.reshape(-1, RGB_CHANNELS) * STORED_CHANNEL_MAX)
             trained = lcol_asset.unpack_rows(encoding, packed).reshape(trained.shape)

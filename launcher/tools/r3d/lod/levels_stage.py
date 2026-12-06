@@ -1,5 +1,5 @@
 """CPU levels stage: rebake a fit's rest mesh beside its start's copy entries."""
-from asset.asset_pack import parse_pack
+from asset.asset_pack import PackError, parse_pack
 from r3d import lcol_asset, lod_asset, mesh_bundle, morph_asset
 from r3d.curves import curve_format
 from r3d.fit.copies import drawn_copies
@@ -17,9 +17,12 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     With `camera`, trim finest triangles that free-space probes cannot see, keeping each cluster nonempty."""
     if start is not None:
         entries, copies = mesh_bundle.decode(start)
-        if copies:
+    try:
+        if start is not None and copies:
             entries = _fitted_copy_colours(data, entries, copies)
-    fitted, fitted_copies = mesh_bundle.decode(data, rest_only=start is not None)
+        fitted, fitted_copies = mesh_bundle.decode(data, rest_only=start is not None)
+    except PackError as error:
+        raise SettingsError(f"fitted bundle: {error}") from error
     mesh = read_rest_mesh(fitted, fitted_copies)
     if start is None:
         entries, copies = fitted, fitted_copies
@@ -40,9 +43,14 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
 def _fitted_copy_colours(data, entries, copies):
     """Reuse fitted LCOL only when its placements and stored row layout match the start."""
     fitted = parse_pack(data)
+    shapes = {row["mesh"] for row in copies}
+    colour_keys = {lcol_asset.name_for_mesh(shape) for shape in shapes}
+    for key, (kind, _) in fitted.items():
+        if kind == lcol_asset.TYPE and key not in colour_keys:
+            raise SettingsError(f"fitted bundle LCOL {key} has no copy in the start")
     manifest = fitted.get(mesh_bundle.MANIFEST)
-    matches = manifest == (mesh_bundle.MANIFEST_TYPE, mesh_bundle.encode_manifest(copies))
-    rest_only = manifest == (mesh_bundle.MANIFEST_TYPE, mesh_bundle.encode_manifest([]))
+    if manifest != (mesh_bundle.MANIFEST_TYPE, mesh_bundle.encode_manifest(copies)):
+        raise SettingsError(f"fitted bundle copy manifest differs from the start ({', '.join(sorted(shapes))})")
     start = {name: (kind, blob) for name, kind, blob in entries}
     selected = {}
     for row in drawn_copies(entries, copies):
@@ -52,11 +60,7 @@ def _fitted_copy_colours(data, entries, copies):
     for shape, colour_set in selected.items():
         lod = lod_asset.name_for_mesh(shape)
         key = lcol_asset.name_for_mesh(shape)
-        if rest_only and key not in fitted:
-            continue
         try:
-            if not matches:
-                raise ValueError("manifest differs from the start")
             if fitted.get(shape) != start[shape]:
                 raise ValueError("LMSH differs from the start")
             if fitted.get(lod) != start.get(lod):
@@ -64,9 +68,9 @@ def _fitted_copy_colours(data, entries, copies):
             kind, blob = fitted.get(key, (None, None))
             if kind != lcol_asset.TYPE:
                 raise ValueError("fitted LCOL is missing or has the wrong type")
-            lcol_asset.validate_mesh(blob, start[shape][1], colour_set)
             if blob[:lcol_asset.HEADER.size] != start[key][1][:lcol_asset.HEADER.size]:
                 raise ValueError("LCOL layout differs from the start")
+            lcol_asset.validate_mesh(blob, start[shape][1], colour_set)
         except ValueError as error:
             raise SettingsError(f"copy {shape}: {error}") from error
         replacements[key] = blob

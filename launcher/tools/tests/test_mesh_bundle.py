@@ -463,6 +463,35 @@ class MeshBundleTests(unittest.TestCase):
             lambda encoding, count, backs, sets: lcol_asset.encode(encoding, count, backs, sets)[:-1],
             "LCOL sets do not match the entry size")
 
+    def test_levels_reject_foreign_fitted_copy_colours(self):
+        from r3d.lod.levels_stage import levels
+
+        with tempfile.TemporaryDirectory() as folder:
+            start, _, _, job, _ = bundle_fixture(folder)
+            entries, copies = mesh_bundle.decode(start)
+            rest = mesh_bundle.rest_asset_names(entries, mesh_bundle.rest_parts(entries, copies))
+            colour = next(blob for _, kind, blob in entries if kind == lcol_asset.TYPE)
+            foreign = lcol_asset.name_for_mesh("foreign")
+            fitted = mesh_bundle.encode([row for row in entries if row[0] in rest]
+                                        + [(foreign, lcol_asset.TYPE, colour)], [])
+            with self.assertRaisesRegex(SettingsError, "foreign"):
+                levels(fitted, job.asset_name, True, MESHLET_TRIANGLES, start=start)
+
+    def test_levels_reject_truncated_fitted_bundle(self):
+        from r3d.lod.levels_stage import levels
+
+        with tempfile.TemporaryDirectory() as folder:
+            start, _, _, job, _ = bundle_fixture(folder)
+            with self.assertRaisesRegex(SettingsError, "fitted bundle.*size"):
+                levels(start[:-1], job.asset_name, True, MESHLET_TRIANGLES, start=start)
+
+    def test_levels_check_fitted_copy_layout_before_decoding_sets(self):
+        declared_sets = 1_000_000
+        self.check_levels_refuse_fitted_colours(
+            lambda encoding, count, backs, _: lcol_asset.HEADER.pack(
+                lcol_asset.VERSION, encoding, declared_sets, count, backs),
+            "LCOL layout differs")
+
     def check_levels_refuse_fitted_colours(self, change, reason):
         from r3d.lod.levels_stage import levels
 
