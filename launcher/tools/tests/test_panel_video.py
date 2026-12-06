@@ -235,6 +235,14 @@ class PanelVideoTests(unittest.TestCase):
             fetch.assert_called_once_with(pin["url"], timeout=video_encode.FETCH_TIMEOUT_SECONDS)
             path_lookup.assert_not_called()
 
+    def test_a_pruned_pin_says_to_re_pin(self):
+        gone = HTTPError(video_encode.pinned()["url"], 404, "Not Found", None, None)
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(video_encode, "pinned_tools_root", return_value=Path(directory)), \
+                mock.patch.object(video_encode, "get", side_effect=gone):
+            with self.assertRaisesRegex(RuntimeError, "pinned FFmpeg build is gone upstream, re-pin .*ffmpeg-pin.json"):
+                video_encode.install()
+
 
 if __name__ == "__main__":
     unittest.main()
