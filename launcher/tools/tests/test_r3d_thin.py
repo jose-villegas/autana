@@ -20,10 +20,10 @@ QUAD = 1.0  # a test piece's side
 SPACING = 3.0  # piece origins apart, so no two pieces touch
 
 
-def quads(count, z=0.0):
+def quads(count, z=0.0, spacing=SPACING):
     """`count` separate unit squares in a row, two triangles each."""
     corners = np.array([[0, 0, 0], [QUAD, 0, 0], [QUAD, QUAD, 0], [0, QUAD, 0]], dtype=float)
-    p = np.concatenate([corners + [i * SPACING, 0, z] for i in range(count)])
+    p = np.concatenate([corners + [i * spacing, 0, z] for i in range(count)])
     tri_v = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * i for i in range(count)])
     return p, tri_v
 
@@ -78,30 +78,40 @@ class ThinTests(unittest.TestCase):
 class SelectionTests(unittest.TestCase):
     def setUp(self):
         many, few = AGGREGATE_PIECES_MIN, AGGREGATE_PIECES_MIN - 1
-        # Object 0: an aggregate of cut-out leaves. Object 1: too few leaves. Object 2: many opaque pieces.
+        # Object 0: dense leaves. Object 1: too few leaves. Object 2: far-apart pairs.
         self.tri_o = np.repeat([0, 1, 2], [2 * many, 2 * few, 2 * many])
         self.tri_m = np.repeat([0, 0, 1], [2 * many, 2 * few, 2 * many])
         self.piece = np.arange(len(self.tri_o)) // 2
+        p, tri_v = quads(len(self.tri_o) // 2, spacing=QUAD / many)
+        pairs = p[tri_v[self.tri_o == 2].min():].reshape(many // 2, -1, 3)
+        pairs[:, :, 0] += SPACING * np.arange(len(pairs))[:, None]
+        self.geometry = dict(positions=p, triangles=tri_v)
         self.names = ['leaf', 'wall']
         self.cut = np.array([True, False])
 
-    def test_automatic_thin_takes_objects_made_of_many_cut_out_pieces(self):
-        keep = thin_keep(self.tri_m, self.tri_o, self.piece, None, self.cut, 0.2, self.names)
+    def test_automatic_thin_takes_dense_cut_out_leaves(self):
+        keep = thin_keep(self.tri_m, self.tri_o, self.piece, None, self.cut, 0.2, self.names, **self.geometry)
         np.testing.assert_array_equal(np.unique(keep[self.tri_o == 0]), [0.2])
         self.assertTrue(np.all(keep[self.tri_o != 0] == 1))
 
+    def test_automatic_thin_leaves_far_apart_pairs_to_the_simplifier(self):
+        keep = thin_keep(self.tri_m, self.tri_o, self.piece, None, np.ones_like(self.cut), 0.2, self.names,
+                         **self.geometry)
+        self.assertTrue(np.all(keep[self.tri_o == 2] == 1))
+
     def test_a_ratio_of_one_or_more_thins_nothing(self):
-        keep = thin_keep(self.tri_m, self.tri_o, self.piece, None, self.cut, 1.5, self.names)
+        keep = thin_keep(self.tri_m, self.tri_o, self.piece, None, self.cut, 1.5, self.names, **self.geometry)
         self.assertTrue(np.all(keep == 1))
 
-    def test_the_rule_names_its_material_and_keep_whatever_its_pieces(self):
+    def test_an_explicit_rule_thins_far_apart_pairs(self):
         rule = SimpleNamespace(material='wall', keep=0.5)
-        keep = thin_keep(self.tri_m, self.tri_o, self.piece, rule, self.cut, 0.2, self.names)
+        keep = thin_keep(self.tri_m, self.tri_o, self.piece, rule, np.ones_like(self.cut), 0.2, self.names,
+                         **self.geometry)
         self.assertTrue(np.all(keep[self.tri_m == 1] == 0.5))
         self.assertTrue(np.all(keep[self.tri_o == 0] == 0.2))
 
     def test_skipped_objects_are_not_thinned(self):
-        keep = thin_keep(self.tri_m, self.tri_o, self.piece, None, self.cut, 0.2, self.names, skip=(0,))
+        keep = thin_keep(self.tri_m, self.tri_o, self.piece, None, self.cut, 0.2, self.names, skip=(0,), **self.geometry)
         self.assertTrue(np.all(keep == 1))
 
 
@@ -130,7 +140,7 @@ class BakeTests(unittest.TestCase):
     def test_a_cut_out_aggregate_keeps_a_thinned_enlarged_share_through_simplify(self):
         from r3d import mesh_import
         from test_r3d_detail import sphere as wound_sphere
-        leaf_p, leaf_v = quads(2 * AGGREGATE_PIECES_MIN, z=5.0)
+        leaf_p, leaf_v = quads(2 * AGGREGATE_PIECES_MIN, z=5.0, spacing=QUAD / AGGREGATE_PIECES_MIN)
         sphere_rings = 8
         ball_p, ball_v = wound_sphere(rings=sphere_rings)
         p = np.concatenate([leaf_p, ball_p * 4])
