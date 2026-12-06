@@ -34,7 +34,10 @@ OUTLINE_IOU = 0.45
 # A dominant slab can hide lost arc coverage at the base overlap threshold.
 REFINED_OUTLINE_IOU = 0.5
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
-# The base-view pixel size sets the minimum spill in source units even when finer views resolve apertures.
+# A collapse may draw outside each view's outline by this share of the outline's thickness, or one pixel:
+# a 548-triangle arch ring keeps its curve (1 px of 4.5 at 94 triangles) and loses its 62-triangle zigzag
+# stand-in (2 px). Drawing less, as pruning small separate parts does, spills nothing. The limit is set on
+# the base view and held in source units when a view refines, so a floor follows the outline, not the side.
 OUTLINE_SPILL = 0.3
 OUTLINE_SPILL_PIXELS = 1.0
 # An arcade's thin view needs more pixels to measure spill around its openings.
