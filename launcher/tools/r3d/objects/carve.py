@@ -2,7 +2,6 @@
 
 import numpy as np
 
-from r3d import log
 from r3d.objects.contact import contact_pairs
 from r3d.objects.instances import match_instances, source_objects
 
@@ -20,7 +19,7 @@ def touching(pos, tri_v, tri_o, candidates, position_scale):
 
 
 def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
-    """{object: FREE_REPEAT} for untouched copies of shapes with at least MIN_COPIES untouched copies.
+    """{object: FREE_REPEAT} for shapes with at least MIN_COPIES copies and no touching copies.
     Objects in `selected` or with a triangle of a `masked` (alpha-tested) material are ineligible."""
     names = [str(i) for i in range(len(object_names))]
     cut = tri_o[np.isin(tri_m, masked)]
@@ -29,17 +28,9 @@ def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scal
               if len(shape.instances) >= MIN_COPIES]
     copies = {int(instance.object_name) for shape in shapes for instance in shape.instances}
     touched = touching(pos, tri_v, tri_o, copies, position_scale)
-    carved = {}
-    partly_touching = 0
-    for shape in shapes:
-        objects = [int(instance.object_name) for instance in shape.instances]
-        free = [obj for obj in objects if obj not in touched]
-        if len(free) >= MIN_COPIES:
-            carved.update(dict.fromkeys(free, FREE_REPEAT))
-            if len(free) < len(objects):
-                partly_touching += len(free)
-    log(f"carve: {len(carved)} free copies ({partly_touching} from partly touching shapes)")
-    return carved
+    return {int(instance.object_name): FREE_REPEAT for shape in shapes
+            if not any(int(instance.object_name) in touched for instance in shape.instances)
+            for instance in shape.instances}
 
 
 def rule_groups(selected):

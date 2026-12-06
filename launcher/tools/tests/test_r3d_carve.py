@@ -21,23 +21,17 @@ except ImportError:
 SCALE = 4  # position ticks per unit: the seal tolerance is a quarter unit
 
 
-def scene(*offsets, wall=False):
-    """One sphere per offset and an optional wall tangent to the sphere at the origin, all of material 0."""
+def scene(*offsets):
+    """One sphere object per offset, all of material 0: (positions, tri_v, tri_m, tri_o, names)."""
     positions, tris = sphere()
     pos, tri_v, tri_o = [], [], []
-    names = [f"ball_{i}" for i in range(len(offsets))]
     for index, offset in enumerate(offsets):
         tri_v.append(tris + len(positions) * index)
         pos.append(positions + offset)
         tri_o.append(np.full(len(tris), index))
-    if wall:
-        corners = np.array([[1., -2., -2.], [1., 2., -2.], [1., 0., 2.]])
-        pos.append(corners)
-        tri_v.append((np.arange(len(corners)) + len(positions) * len(offsets))[None, :])
-        tri_o.append(np.array([len(names)]))
-        names.append("wall")
     tri_v = np.concatenate(tri_v)
-    return np.concatenate(pos), tri_v, np.zeros(len(tri_v), dtype=int), np.concatenate(tri_o), names
+    return (np.concatenate(pos), tri_v, np.zeros(len(tri_v), dtype=int), np.concatenate(tri_o),
+            [f"ball_{i}" for i in range(len(offsets))])
 
 
 def odd_scene():
@@ -57,33 +51,11 @@ class FreeRepeatTest(unittest.TestCase):
         self.assertEqual(sorted(found), [0, 1])
         self.assertTrue(all(rule is carve.FREE_REPEAT for rule in found.values()))
 
-    def test_two_free_copies_are_carved_when_another_copy_touches_a_wall(self):
-        from r3d.simplify import Allocation, simplify
-
-        pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], [20, 0, 0], wall=True)
-        self.assertEqual(carve.touching(pos, tri_v, tri_o, {0, 1, 2}, SCALE), {0})
-        selected = carve.free_repeats(pos, tri_v, tri_m, tri_o, names, {}, SCALE)
-        self.assertEqual(selected, {1: carve.FREE_REPEAT, 2: carve.FREE_REPEAT})
-
-        shapes, report = [], {}
-        _, _, rest, _ = simplify(pos, np.zeros_like(pos), tri_v, tri_m, len(tri_v),
-                                 colour_deviation=1.0, position_scale=SCALE,
-                                 allocation=Allocation(tri_o=tri_o, object_names=names, selection=selected,
-                                                       shapes=shapes, report=report))
-        shape, = shapes
-        self.assertEqual([int(copy.object_name) for copy, _ in shape['copies']], [1, 2])
-        self.assertEqual(len(rest), sum(report['object_triangles'][obj] for obj in (0, 3)))
-        self.assertEqual(report['stored_total'], len(rest) + len(shape['tris']))
-
-    def test_one_free_copy_stays_in_the_rest_when_the_other_touches_a_wall(self):
-        pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], wall=True)
-        self.assertEqual(carve.touching(pos, tri_v, tri_o, {0, 1}, SCALE), {0})
-        self.assertEqual(carve.free_repeats(pos, tri_v, tri_m, tri_o, names, {}, SCALE), {})
-
-    def test_one_free_copy_stays_in_the_rest_when_two_copies_touch_each_other(self):
-        pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], [12, 0, 0])
-        self.assertEqual(carve.touching(pos, tri_v, tri_o, {0, 1, 2}, SCALE), {1, 2})
-        self.assertEqual(carve.free_repeats(pos, tri_v, tri_m, tri_o, names, {}, SCALE), {})
+    def test_a_shape_with_one_touching_copy_stays_in_the_rest(self):
+        pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], [20, 0, 0], [22, 0, 0])
+        selected = {3: {"match": {"object": names[3]}}}
+        self.assertEqual(carve.touching(pos, tri_v, tri_o, {0, 1, 2}, SCALE), {2})
+        self.assertEqual(carve.free_repeats(pos, tri_v, tri_m, tri_o, names, selected, SCALE), {})
 
     def test_objects_a_rule_carves_are_left_to_it(self):
         pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], [20, 0, 0])
