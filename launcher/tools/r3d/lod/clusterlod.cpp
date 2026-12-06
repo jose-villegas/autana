@@ -76,10 +76,66 @@ given_or_built(meshopt_Meshlet* meshlets, unsigned int* meshlet_vertices, unsign
 
 } // namespace
 
+struct clodConfig;
+struct clodMesh;
+
+namespace clod {
+
+struct Cluster;
+
+// The mutable-config overload lets clodBuild use the split offsets in lockBoundary.
+static std::vector<unsigned int> partition(std::vector<Cluster>& clusters, clodConfig& config, const clodMesh& mesh,
+                                           const std::vector<unsigned int>& indices,
+                                           const std::vector<unsigned int>& remap);
+
+} // namespace clod
+
 #define meshopt_buildMeshletsFlex given_or_built
 #define CLUSTERLOD_IMPLEMENTATION
 #include "clusterlod.h"
 #undef meshopt_buildMeshletsFlex
+
+namespace clod {
+
+static thread_local float group_radius_limit;
+
+static void
+split_group(Cluster* clusters, unsigned int first, unsigned int end, float limit, std::vector<unsigned int>& offsets) {
+    const unsigned int count = end - first;
+    if (count == 1 || boundsMerge(&clusters[first].bounds, count, sizeof(Cluster)).radius <= limit) {
+        offsets.push_back(end);
+        return;
+    }
+
+    const unsigned int half = (count + 1) / 2;
+    std::vector<unsigned int> order(count);
+    meshopt_spatialClusterPoints(order.data(), clusters[first].bounds.center, count, sizeof(Cluster), half);
+    const std::vector<Cluster> original(clusters + first, clusters + end);
+    for (unsigned int i = 0; i < count; i++) {
+        clusters[first + i] = original[order[i]];
+    }
+    const unsigned int middle = first + half;
+    split_group(clusters, first, middle, limit, offsets);
+    split_group(clusters, middle, end, limit, offsets);
+}
+
+static std::vector<unsigned int>
+partition(std::vector<Cluster>& clusters, clodConfig& config, const clodMesh& mesh,
+          const std::vector<unsigned int>& indices, const std::vector<unsigned int>& remap) {
+    if (clusters.front().refined < 0) {
+        for (const Cluster& cluster : clusters) {
+            group_radius_limit = std::max(group_radius_limit, cluster.bounds.radius);
+        }
+    }
+    const auto groups = partition(clusters, static_cast<const clodConfig&>(config), mesh, indices, remap);
+    std::vector<unsigned int> offsets = {0};
+    for (size_t g = 1; g < groups.size(); g++) {
+        split_group(clusters.data(), groups[g - 1], groups[g], group_radius_limit, offsets);
+    }
+    return offsets;
+}
+
+} // namespace clod
 
 #ifdef _WIN32
 #define LOD_API extern "C" __declspec(dllexport)
@@ -109,8 +165,8 @@ struct Levels {
 // clusterlod cut them; a null result when they do not fit its limits.
 LOD_API void*
 lod_build(const float* positions, size_t vertex_count, const unsigned int* indices, size_t index_count,
-          size_t max_triangles, const unsigned char* locks, const unsigned int* cluster_triangles,
-          size_t cluster_count) {
+          size_t max_triangles, const unsigned char* locks, const unsigned int* cluster_triangles, size_t cluster_count,
+          float group_radius_limit) {
     clodConfig config = clodDefaultConfig(max_triangles);
     config.simplify_permissive = false;
     config.simplify_fallback_sloppy = true;
@@ -120,16 +176,27 @@ lod_build(const float* positions, size_t vertex_count, const unsigned int* indic
     mesh.vertex_count = vertex_count;
     mesh.vertex_positions = positions;
     mesh.vertex_positions_stride = sizeof(float) * 3;
-    mesh.vertex_lock = locks;
+    std::vector<unsigned char> vertex_locks(vertex_count);
+    if (locks) {
+        std::copy_n(locks, vertex_count, vertex_locks.begin());
+    }
+    mesh.vertex_lock = vertex_locks.data();
     given = Given{cluster_triangles, cluster_count};
+    clod::group_radius_limit = group_radius_limit;
     Levels* out = new Levels();
-    clodBuild(config, mesh, [out](clodGroup group, const clodCluster* clusters, size_t count) -> int {
+    clodBuild(config, mesh, [out, &vertex_locks](clodGroup group, const clodCluster* clusters, size_t count) -> int {
         const int id = static_cast<int>(out->group_error.size());
         out->group_sphere.insert(out->group_sphere.end(), group.simplified.center, group.simplified.center + 3);
         out->group_sphere.push_back(group.simplified.radius);
         out->group_error.push_back(group.simplified.error);
         for (size_t i = 0; i < count; i++) {
             const clodCluster& c = clusters[i];
+            // Terminal groups leave the pending list, but their neighbours still share these vertices.
+            if (group.simplified.error == FLT_MAX) {
+                for (size_t j = 0; j < c.index_count; j++) {
+                    vertex_locks[c.indices[j]] |= meshopt_SimplifyVertex_Lock;
+                }
+            }
             out->cluster_first.push_back(static_cast<unsigned int>(out->indices.size()));
             out->indices.insert(out->indices.end(), c.indices, c.indices + c.index_count);
             out->cluster_sphere.insert(out->cluster_sphere.end(), c.bounds.center, c.bounds.center + 3);

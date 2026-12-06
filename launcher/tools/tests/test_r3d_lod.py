@@ -12,13 +12,16 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.lod import lod_replay, pick
+from r3d.lod import levels as lod_levels, lod_replay, pick
 from r3d.lod.levels import build_levels
+from r3d.geometry import principal_frame
 from r3d.procedural import wave_sheet
 from r3d.poses import camera_basis
 
 GRID = 48
 CLUSTER = 32
+SMALL_GRID = 10
+STRIP_ASPECT = 8
 FOCAL_PX = 100.0
 NEAR = 0.1
 # A lens this wide keeps the whole grid in view from every eye the tests use.
@@ -41,15 +44,20 @@ def clip_looking(eye, target, lens=1.0):
     return np.concatenate([rows, (-rows @ eye)[:, None]], axis=1)
 
 
-def boundary_edges(levels, drawn):
-    """Edges used by exactly one drawn triangle."""
+def drawn_edge_counts(levels, drawn):
+    """Triangle uses of each undirected edge in the cut."""
     count = Counter()
     for c in np.flatnonzero(drawn):
         first = levels.cluster_first[c]
         for t in levels.indices[first:first + 3 * levels.cluster_triangles[c]].reshape(-1, 3):
             for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
                 count[(min(a, b), max(a, b))] += 1
-    return {edge for edge, n in count.items() if n == 1}
+    return count
+
+
+def boundary_edges(levels, drawn):
+    """Edges used by exactly one drawn triangle."""
+    return {edge for edge, n in drawn_edge_counts(levels, drawn).items() if n == 1}
 
 
 def outline_chords(points, n=GRID):
@@ -65,6 +73,47 @@ def switch_points(v):
     points = np.unique(np.concatenate([v.own_px, v.group_px]))
     points = points[np.isfinite(points) & (points > 0)]
     return np.concatenate([points, np.nextafter(points, 0), np.nextafter(points, np.inf)])
+
+
+class SpatialGroupsTest(unittest.TestCase):
+    def test_compact_mesh_keeps_one_finest_group(self):
+        points, triangles = wavy_grid(SMALL_GRID)
+        levels = build_levels(points, triangles, CLUSTER)
+        self.assertEqual(len(np.unique(levels.cluster_group[levels.cluster_refined < 0])), 1)
+
+    def test_strip_groups_fit_the_mesh_radius_limit(self):
+        points, triangles = wavy_grid(SMALL_GRID)
+        points[:, 0] *= STRIP_ASPECT
+        for transform in (np.eye(3), PLACEMENT[0]):
+            placed = points @ transform.T
+            levels = build_levels(placed, triangles, CLUSTER)
+            finest = levels.cluster_refined < 0
+            self.assertGreater(len(np.unique(levels.cluster_group[finest])), 1)
+            self.assertEqual(levels.cluster_triangles[finest].sum(), len(triangles))
+            _, _, local = principal_frame(placed)
+            limit = lod_levels.LOD_GROUP_RADIUS_FRACTION * np.ptp(local[:, -1])
+            self.assertLessEqual(levels.parent_sphere[:, 3].max(), limit)
+
+    def test_strip_switches_independently_without_cracks(self):
+        points, triangles = wavy_grid(SMALL_GRID)
+        points[:, 0] *= STRIP_ASPECT
+        levels = build_levels(points, triangles, CLUSTER)
+        finest = levels.cluster_refined < 0
+        seams = set().union(*(boundary_edges(levels, finest & (levels.cluster_group == g))
+                              for g in np.unique(levels.cluster_group[finest]))) - boundary_edges(levels, finest)
+        centre = points.mean(axis=0)
+        eye = centre + [-SMALL_GRID, 0, SMALL_GRID]
+        placed = [pick.Placed(levels, np.eye(3), np.zeros(3))]
+        view = pick.view(placed, eye, clip_looking(eye, centre, WIDE_LENS), FOCAL_PX, NEAR)
+        self.assertEqual(len(view.triangles), len(finest))
+        mixed = False
+        for tau in switch_points(view):
+            drawn = pick.drawn(view, tau)
+            mixed |= bool(drawn[finest].any() and drawn[~finest].any())
+            uses = drawn_edge_counts(levels, drawn)
+            self.assertEqual({edge for edge in seams if uses[edge] != 2}, set(), f"a crack at tau {tau}")
+        self.assertTrue(mixed, "the strip never drew fine and coarse patches together")
+        self.assertTrue(seams, "the strip has no group borders")
 
 
 class LevelsTest(unittest.TestCase):

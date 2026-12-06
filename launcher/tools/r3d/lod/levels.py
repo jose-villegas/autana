@@ -18,6 +18,7 @@ import numpy as np
 
 from native.shared_library import build_shared, find_compiler
 from r3d import log
+from r3d.geometry import principal_frame
 from r3d.meshopt import CACHE, SOURCE
 
 # clusterlod takes 4..256 triangles a cluster.
@@ -25,6 +26,7 @@ CLUSTER_TRIANGLES_MIN = 4
 CLUSTER_TRIANGLES_MAX = 256
 # meshoptimizer.h's meshopt_SimplifyVertex_Lock.
 SIMPLIFY_VERTEX_LOCK = 1
+LOD_GROUP_RADIUS_FRACTION = 0.375
 CLUSTERLOD = pathlib.Path(__file__).with_name("clusterlod.cpp")
 
 
@@ -70,13 +72,21 @@ def build_levels(positions, triangles, cluster_triangles, locked=None, finest=No
     size = int(np.clip(cluster_triangles, CLUSTER_TRIANGLES_MIN, CLUSTER_TRIANGLES_MAX))
     p = np.ascontiguousarray(positions, dtype=np.float32)
     i = np.ascontiguousarray(triangles, dtype=np.uint32).reshape(-1)
+    radius_limit = 0.0
+    if i.size:
+        used = np.zeros(len(p), dtype=bool)
+        used[i] = True
+        _, _, local = principal_frame(p[used].astype(np.float64))
+        _, width, length = np.ptp(local, axis=0)
+        radius_limit = max(width, length * LOD_GROUP_RADIUS_FRACTION)
     c = ctypes.c_void_p
     locks = None if locked is None else np.ascontiguousarray(np.where(locked, SIMPLIFY_VERTEX_LOCK, 0), dtype=np.uint8)
     given = None if finest is None else np.ascontiguousarray(finest, dtype=np.uint32)
     lib.lod_build.restype = c
     handle = lib.lod_build(p.ctypes.data_as(c), ctypes.c_size_t(len(p)), i.ctypes.data_as(c), ctypes.c_size_t(len(i)),
                            ctypes.c_size_t(size), None if locks is None else locks.ctypes.data_as(c),
-                           None if given is None else given.ctypes.data_as(c), ctypes.c_size_t(0 if given is None else len(given)))
+                           None if given is None else given.ctypes.data_as(c), ctypes.c_size_t(0 if given is None else len(given)),
+                           ctypes.c_float(radius_limit))
     if not handle:
         raise ValueError(f"the given finest clusters do not fit clusterlod's clusters of {size} triangles and vertices")
     try:
