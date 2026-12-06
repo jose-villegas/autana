@@ -87,9 +87,16 @@ class BakedLevelsTest(unittest.TestCase):
         rgb = np.broadcast_to([100, 100, 100], points.shape)
         mesh = bake_lit_mesh(points, rgb, triangles, np.zeros(len(triangles), dtype=int), lod=True,
                              meshlet_triangles=test_r3d_lod.CLUSTER)
-        pairs, _ = lod_asset.decode(lit_mesh.lod_blob(mesh))
+        pairs, rows = lod_asset.decode(lit_mesh.lod_blob(mesh))
         self.assertGreater(len({parent for own, parent in pairs if own == LOD_NONE and parent != LOD_NONE}), 1)
-        self.assertTrue(any(own != LOD_NONE and parent != LOD_NONE for own, parent in pairs))
+        coarse = [(own, parent) for own, parent in pairs if LOD_NONE not in (own, parent)]
+        self.assertTrue(coarse)
+        for own, parent in coarse:
+            *own_centre, own_radius, own_error, _ = rows[own]
+            *parent_centre, parent_radius, parent_error, _ = rows[parent]
+            reach = np.linalg.norm(np.subtract(own_centre, parent_centre)) + own_radius
+            self.assertLessEqual(reach + LOD_ENCLOSE_MARGIN, parent_radius)
+            self.assertLessEqual(own_error, parent_error)
 
     def test_the_levels_do_not_depend_on_the_tree(self):
         """A smaller leaf gives the finest clusters another tree; the levels group the same meshlets."""

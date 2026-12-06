@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.lod import lod_replay, pick
-from r3d.lod.levels import build_levels
+from r3d.lod.levels import _library, build_levels
 from r3d.meshopt import load_library
 from r3d.procedural import wave_sheet
 from r3d.poses import camera_basis
@@ -25,7 +25,6 @@ CLUSTER = 32
 SMALL_GRID = 10
 STRIP_ASPECT = 8
 ROOM_TILE_GRID = 20
-GROUP_RADIUS_FACTOR = 1.4
 ROOM_LOD_RADIUS_RATIO = 2.75
 ARCADE_LOD_RADIUS_RATIO = 6.0
 RADIUS_RTOL = 1e-6
@@ -76,6 +75,9 @@ class MeshoptBounds(ctypes.Structure):
 
 def group_extents(levels):
     """Measure geometric radii independently from the recorded LOD spheres."""
+    radius_factor = _library().lod_group_radius_factor
+    radius_factor.restype = ctypes.c_float
+    factor = radius_factor()
     lib = load_library()
     cluster_bounds, sphere_bounds = lib.meshopt_computeClusterBounds, lib.meshopt_computeSphereBounds
     cluster_bounds.restype = sphere_bounds.restype = MeshoptBounds
@@ -97,7 +99,7 @@ def group_extents(levels):
         own = spheres[members]
         stride = size(own.strides[0])
         radius = sphere_bounds(ptr(own.ctypes.data), size(len(own)), stride, ptr(own[:, 3].ctypes.data), stride).radius
-        limit = GROUP_RADIUS_FACTOR * np.sqrt(len(own)) * np.median(own[:, 3])
+        limit = factor * np.sqrt(len(own)) * np.median(own[:, 3])
         yield depth, radius, levels.parent_sphere[members[0], 3], limit
 
 
@@ -173,6 +175,27 @@ class SpatialGroupsTest(unittest.TestCase):
         self.assertTrue(coarse)
         self.assertGreater(min(Counter(depth for depth, _, _ in coarse).values()), 1)
         self.assertLess(max(lod / own for _, own, lod in coarse), ARCADE_LOD_RADIUS_RATIO)
+
+    def test_arcade_terminal_seams_stay_closed(self):
+        points, triangles = arcade(ARCADE_SEGMENTS)
+        levels = build_levels(points, triangles, CLUSTER)
+        terminal = np.isinf(levels.parent_error)
+        outline = boundary_edges(levels, levels.cluster_refined < 0)
+        centre = points.mean(axis=0)
+        eye = centre.copy()
+        eye[0] -= np.ptp(points[:, 1])
+        placed = [pick.Placed(levels, np.eye(3), np.zeros(3))]
+        view = pick.view(placed, eye, clip_looking(eye, centre, WIDE_LENS), FOCAL_PX, NEAR)
+        self.assertEqual(len(view.triangles), len(terminal))
+        seams = set()
+        for tau in np.unique([0, *switch_points(view), np.inf]):
+            drawn = pick.drawn(view, tau)
+            border = boundary_edges(levels, drawn & terminal) - outline
+            uses = drawn_edge_counts(levels, drawn)
+            opened = {edge for edge in seams & border if uses[edge] == 1}
+            self.assertFalse(opened, f"terminal seams opened at tau {tau}: {opened}")
+            seams.update(edge for edge in border if uses[edge] == 2)
+        self.assertTrue(seams, "the arcade never drew a seam bordering a terminal group")
 
     def test_strip_switches_independently_without_cracks(self):
         points, triangles = wavy_strip()

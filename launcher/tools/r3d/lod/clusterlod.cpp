@@ -83,7 +83,8 @@ namespace clod {
 
 struct Cluster;
 
-// The mutable-config overload lets clodBuild use the split offsets in lockBoundary.
+// clodBuild takes clodConfig by value, so this overload supplies split offsets to lockBoundary.
+// An upstream change to const config silently bypasses it. The room and arcade tests catch that.
 static std::vector<unsigned int> partition(std::vector<Cluster>& clusters, clodConfig& config, const clodMesh& mesh,
                                            const std::vector<unsigned int>& indices,
                                            const std::vector<unsigned int>& remap);
@@ -97,29 +98,27 @@ static std::vector<unsigned int> partition(std::vector<Cluster>& clusters, clodC
 
 namespace clod {
 
-// Finest groups use 0.95 for the stretched grid, 1.12 for the compact grid and up to 1.38 for the full wavy grid.
+// On a compact surface patch, n clusters of radius r cover area proportional to n*r^2,
+// so the merged radius is about sqrt(n)*r. Allow slack over the largest measured compact
+// ratio, 1.38 for the wavy grid's finest groups.
 static constexpr float group_radius_factor = 1.4f;
 
 static void
-split_group(Cluster* clusters, unsigned int first, unsigned int end, const clodMesh& mesh,
-            const std::vector<unsigned int>& indices, std::vector<unsigned int>& offsets) {
+split_group(Cluster* clusters, clodBounds* spheres, unsigned int first, unsigned int end,
+            std::vector<unsigned int>& offsets) {
     const unsigned int count = end - first;
     if (count == 1) {
         offsets.push_back(end);
         return;
     }
 
-    // A coarse cluster's stored sphere carries its source group's LOD bound.
-    std::vector<clodBounds> spheres(count);
     std::vector<float> radii(count);
     for (unsigned int i = 0; i < count; ++i) {
-        const Cluster& cluster = clusters[first + i];
-        spheres[i] = boundsCompute(mesh, indices.data() + cluster.index_offset, cluster.index_count, 0.f);
-        radii[i] = spheres[i].radius;
+        radii[i] = spheres[first + i].radius;
     }
     std::sort(radii.begin(), radii.end());
     const float median = (radii[(count - 1) / 2] + radii[count / 2]) * 0.5f;
-    if (boundsMerge(spheres.data(), count, sizeof(clodBounds)).radius
+    if (boundsMerge(spheres + first, count, sizeof(clodBounds)).radius
         <= group_radius_factor * sqrtf(float(count)) * median) {
         offsets.push_back(end);
         return;
@@ -127,23 +126,31 @@ split_group(Cluster* clusters, unsigned int first, unsigned int end, const clodM
 
     const unsigned int half = (count + 1) / 2;
     std::vector<unsigned int> order(count);
-    meshopt_spatialClusterPoints(order.data(), spheres.front().center, count, sizeof(clodBounds), half);
+    meshopt_spatialClusterPoints(order.data(), spheres[first].center, count, sizeof(clodBounds), half);
     const std::vector<Cluster> original(clusters + first, clusters + end);
+    const std::vector<clodBounds> original_spheres(spheres + first, spheres + end);
     for (unsigned int i = 0; i < count; i++) {
         clusters[first + i] = original[order[i]];
+        spheres[first + i] = original_spheres[order[i]];
     }
     const unsigned int middle = first + half;
-    split_group(clusters, first, middle, mesh, indices, offsets);
-    split_group(clusters, middle, end, mesh, indices, offsets);
+    split_group(clusters, spheres, first, middle, offsets);
+    split_group(clusters, spheres, middle, end, offsets);
 }
 
 static std::vector<unsigned int>
 partition(std::vector<Cluster>& clusters, clodConfig& config, const clodMesh& mesh,
           const std::vector<unsigned int>& indices, const std::vector<unsigned int>& remap) {
     const auto groups = partition(clusters, static_cast<const clodConfig&>(config), mesh, indices, remap);
+    // A coarse cluster's stored sphere carries its source group's LOD bound.
+    std::vector<clodBounds> spheres;
+    spheres.reserve(clusters.size());
+    for (const Cluster& cluster : clusters) {
+        spheres.push_back(boundsCompute(mesh, indices.data() + cluster.index_offset, cluster.index_count, 0.f));
+    }
     std::vector<unsigned int> offsets = {0};
     for (size_t g = 1; g < groups.size(); g++) {
-        split_group(clusters.data(), groups[g - 1], groups[g], mesh, indices, offsets);
+        split_group(clusters.data(), spheres.data(), groups[g - 1], groups[g], offsets);
     }
     return offsets;
 }
@@ -169,6 +176,11 @@ struct Levels {
 };
 
 } // namespace
+
+LOD_API float
+lod_group_radius_factor() {
+    return clod::group_radius_factor;
+}
 
 // Regular (border-locked) simplify with the sloppy fallback for stuck groups,
 // position error only. max_triangles is clusterlod's cluster size, 4..256.
@@ -203,7 +215,8 @@ lod_build(const float* positions, size_t vertex_count, const unsigned int* indic
         out->group_error.push_back(group.simplified.error);
         for (size_t i = 0; i < count; i++) {
             const clodCluster& c = clusters[i];
-            // Terminal groups leave the pending list, but their neighbours still share these vertices.
+            // Terminal groups leave the pending list while their neighbours still use these vertices.
+            // build_levels takes welded input, so raw vertex ids identify the shared vertices.
             if (group.simplified.error == FLT_MAX) {
                 for (size_t j = 0; j < c.index_count; j++) {
                     vertex_locks[c.indices[j]] |= meshopt_SimplifyVertex_Lock;
