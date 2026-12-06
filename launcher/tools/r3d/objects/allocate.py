@@ -1,9 +1,7 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
-import os
 from bisect import bisect_right
-from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache, cached_property
@@ -23,7 +21,7 @@ from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import mask_iou, outline_spill, outline_thickness, polygon_depth
-from r3d.process_budget import parent_death_signal
+from r3d.process_budget import worker_pool
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
@@ -290,7 +288,6 @@ class SharedError:
 
 def _init_worker(path, layout):
     global _worker_pieces
-    parent_death_signal(os.getppid())
     _worker_pieces = read_mapped(path, layout)
 
 
@@ -433,8 +430,8 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
                 set_forkserver_preload([__name__, "r3d.simplify"])
             directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
             path = Path(directory) / "pieces"
-            return stack.enter_context(ProcessPoolExecutor(mp_context=get_context(method), initializer=_init_worker,
-                                                           initargs=(path, write_mapped(path, pieces))))
+            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
+                                                   context=get_context(method)))
 
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),

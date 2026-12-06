@@ -10,9 +10,11 @@ import threading
 import traceback
 import signal
 import sys
-import ctypes
 import contextlib
 from collections import deque
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/lib"))
+from process_tree import end_with_parent  # noqa: E402
 
 GIB = 1024 ** 3
 WSL_MEMORY_REQUIRED_BYTES = 6 * GIB
@@ -140,58 +142,6 @@ def gpu_resident_bytes():
     return gpu
 
 
-# Windows access rights and wait bound for watching the parent process (winnt.h, winbase.h).
-_SYNCHRONIZE = 0x00100000
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_WAIT_INFINITE = 0xFFFFFFFF
-# Exit status of a Windows worker whose parent is gone: Linux's SIGKILL has no Windows counterpart.
-PARENT_GONE_EXIT_CODE = 1
-
-
-def parent_death_signal(parent_pid):
-    """End this worker the moment `parent_pid` dies, so a killed run leaves no workers behind.
-
-    Linux arms PR_SET_PDEATHSIG. Windows has no such flag: a daemon thread waits on the
-    parent's process handle and exits the worker when it is signalled."""
-    if sys.platform == "linux":
-        library = ctypes.CDLL(None, use_errno=True)
-        if library.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG failed")
-        if os.getppid() != parent_pid:
-            os.kill(os.getpid(), signal.SIGKILL)
-    elif sys.platform == "win32":
-        _exit_with_parent_windows(parent_pid)
-
-
-def _exit_with_parent_windows(parent_pid):
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
-    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-
-    def created(handle):
-        times = [wintypes.FILETIME() for _ in range(4)]
-        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
-            return None
-        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
-
-    parent = kernel32.OpenProcess(_SYNCHRONIZE | _PROCESS_QUERY_LIMITED_INFORMATION, False, parent_pid)
-    parent_created = created(parent) if parent else None
-    # A parent created after this worker is another process that reused a dead parent's id.
-    if parent_created is None or parent_created > created(kernel32.GetCurrentProcess()):
-        os._exit(PARENT_GONE_EXIT_CODE)
-
-    def wait_for_parent():
-        kernel32.WaitForSingleObject(parent, _WAIT_INFINITE)
-        os._exit(PARENT_GONE_EXIT_CODE)
-
-    threading.Thread(target=wait_for_parent, name="parent-death", daemon=True).start()
-
-
 def peak_rss(pid=None):
     return status_bytes(pid or os.getpid(), "VmHWM")
 
@@ -305,7 +255,7 @@ def function_name(function):
 
 def _task(connection, function, args, estimates=FIT_BYTES, parent_pid=None):
     global _task_reservation
-    parent_death_signal(parent_pid if parent_pid is not None else os.getppid())
+    end_with_parent(parent_pid)
     if hasattr(os, "setsid"):
         os.setsid()
     _task_reservation = estimates
@@ -324,6 +274,20 @@ def _task(connection, function, args, estimates=FIT_BYTES, parent_pid=None):
               f"peak_rss_bytes={peak_rss()} "
               f"peak_gpu_reserved_bytes={device}", flush=True)
         connection.close()
+
+
+def worker_pool(max_workers=None, initializer=None, initargs=(), context=None):
+    """A process pool whose workers end with this process (spawn unless `context` is given).
+
+    Every pool in the tools starts here, so none can miss the parent-death hook."""
+    return concurrent.futures.ProcessPoolExecutor(max_workers, mp_context=context or multiprocessing.get_context("spawn"),
+                                                  initializer=_pool_worker_init, initargs=(initializer, initargs))
+
+
+def _pool_worker_init(initializer, initargs):
+    end_with_parent()
+    if initializer is not None:
+        initializer(*initargs)
 
 
 class TaskExecutor:
