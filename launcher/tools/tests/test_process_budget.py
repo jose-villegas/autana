@@ -5,6 +5,9 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.process_budget import worker_capacity
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / 'scripts/lib'))
+from process_tree import windows_process_alive  # noqa: E402
+
 class StatusTests(unittest.TestCase):
     def test_status_fields_and_missing_process(self):
         from unittest.mock import patch
@@ -70,7 +73,6 @@ def identity_worker(value):
 
 WORKER_START_SECONDS = 20  # a spawned worker on Windows imports numpy and scipy before it writes its pid
 WORKER_EXIT_SECONDS = 2
-_STILL_ACTIVE = 259  # GetExitCodeProcess's code for a running process (minwinbase.h)
 
 TASK_PARENT = """
 import multiprocessing, pathlib, sys, time
@@ -90,25 +92,19 @@ if __name__ == '__main__':
     time.sleep(60)
 """
 
-# The objects allocation pool's own initializer, on its own start method: its idle workers wait on the pool
-# for work, so they are the ones a killed bake leaves behind.
+# A worker of the shared pool factory every tool pool starts from: idle pool workers wait for work, so they are
+# the ones a killed bake leaves behind.
 POOL_PARENT = """
 import pathlib, sys, time
 sys.path.insert(0, sys.argv[1])
-from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import get_context
-import r3d.objects.allocate as allocate
-from r3d.mapped_file import write_mapped
+from r3d.process_budget import worker_pool
 
 def pid():
     import os
     return os.getpid()
 
 if __name__ == '__main__':
-    path = pathlib.Path(sys.argv[2]).with_suffix('.pieces')
-    layout = write_mapped(path, [])
-    pool = ProcessPoolExecutor(1, mp_context=get_context('spawn'), initializer=allocate._init_worker,
-                               initargs=(path, layout))
+    pool = worker_pool(1)
     pathlib.Path(sys.argv[2]).write_text(str(pool.submit(pid).result()))
     time.sleep(60)
 """
@@ -117,19 +113,9 @@ if __name__ == '__main__':
 def alive(pid):
     """Whether process `pid` still runs (a Linux zombie counts as gone)."""
     if sys.platform == 'win32':
-        import ctypes
-        from ctypes import wintypes
-        kernel32 = ctypes.WinDLL('kernel32')
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return False
-        code = wintypes.DWORD()
-        kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-        kernel32.CloseHandle(handle)
-        return code.value == _STILL_ACTIVE
+        return windows_process_alive(pid)
     try:
-        return 'State:	Z' not in pathlib.Path(f'/proc/{pid}/status').read_text()
+        return 'State:\tZ' not in pathlib.Path(f'/proc/{pid}/status').read_text()
     except (FileNotFoundError, ProcessLookupError):
         return False
 
@@ -153,7 +139,7 @@ class CleanupTests(unittest.TestCase):
                 deadline = time.monotonic() + WORKER_START_SECONDS
                 while not (marker.exists() and marker.read_text()) and time.monotonic() < deadline:
                     time.sleep(.05)
-                self.assertTrue(marker.exists(), 'worker never started')
+                self.assertTrue(marker.exists() and marker.read_text(), 'worker never started')
                 pid = int(marker.read_text())
                 parent.kill()
                 parent.wait(timeout=5)
@@ -171,9 +157,9 @@ class CleanupTests(unittest.TestCase):
     def test_task_worker_dies_when_parent_is_killed(self):
         self.assertFalse(self.worker_survives_killed_parent(TASK_PARENT), 'task worker survived its killed parent')
 
-    def test_allocation_pool_worker_dies_when_parent_is_killed(self):
+    def test_pool_worker_dies_when_parent_is_killed(self):
         self.assertFalse(self.worker_survives_killed_parent(POOL_PARENT),
-                         'allocation pool worker survived its killed parent')
+                         'pool worker survived its killed parent')
 
 
 def reservation_worker():
