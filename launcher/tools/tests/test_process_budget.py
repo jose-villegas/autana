@@ -68,16 +68,11 @@ def identity_worker(value):
     return value, os.getpid()
 
 
-class CleanupTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == 'linux', 'Linux parent death signal')
-    def test_worker_dies_when_parent_is_killed(self):
-        import os
-        import subprocess
-        import tempfile
-        import time
-        with tempfile.TemporaryDirectory() as directory:
-            marker = pathlib.Path(directory) / 'pid'
-            code = """
+WORKER_START_SECONDS = 20  # a spawned worker on Windows imports numpy and scipy before it writes its pid
+WORKER_EXIT_SECONDS = 2
+_STILL_ACTIVE = 259  # GetExitCodeProcess's code for a running process (minwinbase.h)
+
+TASK_PARENT = """
 import multiprocessing, pathlib, sys, time
 sys.path.insert(0, sys.argv[1])
 from r3d.process_budget import _task
@@ -94,37 +89,91 @@ if __name__ == '__main__':
     process.start()
     time.sleep(60)
 """
+
+# The objects allocation pool's own initializer, on its own start method: its idle workers wait on the pool
+# for work, so they are the ones a killed bake leaves behind.
+POOL_PARENT = """
+import pathlib, sys, time
+sys.path.insert(0, sys.argv[1])
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+import r3d.objects.allocate as allocate
+from r3d.mapped_file import write_mapped
+
+def pid():
+    import os
+    return os.getpid()
+
+if __name__ == '__main__':
+    path = pathlib.Path(sys.argv[2]).with_suffix('.pieces')
+    layout = write_mapped(path, [])
+    pool = ProcessPoolExecutor(1, mp_context=get_context('spawn'), initializer=allocate._init_worker,
+                               initargs=(path, layout))
+    pathlib.Path(sys.argv[2]).write_text(str(pool.submit(pid).result()))
+    time.sleep(60)
+"""
+
+
+def alive(pid):
+    """Whether process `pid` still runs (a Linux zombie counts as gone)."""
+    if sys.platform == 'win32':
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32')
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = wintypes.DWORD()
+        kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return code.value == _STILL_ACTIVE
+    try:
+        return 'State:	Z' not in pathlib.Path(f'/proc/{pid}/status').read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+@unittest.skipUnless(sys.platform in ('linux', 'win32'), 'parent death hook exists on Linux and Windows')
+class CleanupTests(unittest.TestCase):
+    def worker_survives_killed_parent(self, code):
+        import os
+        import signal
+        import subprocess
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as directory:
+            marker = pathlib.Path(directory) / 'pid'
             script = pathlib.Path(directory) / 'parent.py'
             script.write_text(code)
-            parent = subprocess.Popen([sys.executable, str(script), str(pathlib.Path(__file__).resolve().parents[1]), str(marker)])
+            parent = subprocess.Popen([sys.executable, str(script), str(pathlib.Path(__file__).resolve().parents[1]),
+                                       str(marker)])
+            pid = None
             try:
-                deadline = time.monotonic() + 5
-                while not marker.exists() and time.monotonic() < deadline:
+                deadline = time.monotonic() + WORKER_START_SECONDS
+                while not (marker.exists() and marker.read_text()) and time.monotonic() < deadline:
                     time.sleep(.05)
-                self.assertTrue(marker.exists())
+                self.assertTrue(marker.exists(), 'worker never started')
                 pid = int(marker.read_text())
                 parent.kill()
                 parent.wait(timeout=5)
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline:
-                    try:
-                        state = pathlib.Path(f'/proc/{pid}/status').read_text()
-                    except (FileNotFoundError, ProcessLookupError):
-                        break
-                    if 'State:\tZ' in state:
-                        break
+                deadline = time.monotonic() + WORKER_EXIT_SECONDS
+                while alive(pid) and time.monotonic() < deadline:
                     time.sleep(.05)
-                else:
-                    self.fail('worker survived parent SIGKILL')
+                return alive(pid)
             finally:
                 if parent.poll() is None:
                     parent.kill()
                 parent.wait(timeout=5)
-                if marker.exists():
-                    try:
-                        os.kill(int(marker.read_text()), 9)
-                    except ProcessLookupError:
-                        pass
+                if pid is not None and alive(pid):
+                    os.kill(pid, signal.SIGTERM)
+
+    def test_task_worker_dies_when_parent_is_killed(self):
+        self.assertFalse(self.worker_survives_killed_parent(TASK_PARENT), 'task worker survived its killed parent')
+
+    def test_allocation_pool_worker_dies_when_parent_is_killed(self):
+        self.assertFalse(self.worker_survives_killed_parent(POOL_PARENT),
+                         'allocation pool worker survived its killed parent')
 
 
 def reservation_worker():
