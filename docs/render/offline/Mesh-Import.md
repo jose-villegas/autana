@@ -338,7 +338,7 @@ With `simplify` on, automatic thinning targets foliage with at least
 `AGGREGATE_PIECES_MIN` pieces of one alpha-tested material per object.
 
 The keep ratio is the triangle budget divided by the number of triangles seen.
-A piece's reach is the distance from its area centre to its farthest corner, scaled by the growth factor.
+A piece's reach is the distance from its area centre to its farthest corner, scaled by √(1/keep ratio), the size a survivor grows to.
 
 Multiply the count of piece centres within reach, including its own, by the keep ratio to estimate survivors.
 The median must be at least one so sparse pieces, like window curtains, are not dropped.
@@ -397,8 +397,8 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
-A copy's colours are final: the GPU fit recolours the rest mesh only. They are fitted to the light across
-the copy's faces<sup>[[159]](../../Citations.md#kavan-2011)</sup>, since a coarse copy keeps vertices in creases that are darker than the wall around them.
+A copy's colours are final: the GPU fit recolours the rest mesh only. A copy's and a missing object's stand-in's
+colours are fitted to the light across their faces<sup>[[159]](../../Citations.md#kavan-2011)</sup>, since a coarse piece keeps vertices in creases that are darker than the wall around them.
 
 ### Shared shape error
 
@@ -515,8 +515,8 @@ shape: the coarsest matching grid error, refined by three geometric halvings
 toward the next grid error. Its count there is the outline floor: no piece goes
 below it.
 
-The checks use 64-pixel orthographic depth views along the three axes.
-Outline spill uses up to 256 pixels for a piece too thin to judge at 64.
+The checks use orthographic depth views along the three axes, `OUTLINE_SIDE` pixels wide.
+Outline spill doubles that up to `OUTLINE_SIDE_MAX` for a piece too thin to judge at `OUTLINE_SIDE`.
 
 | Check, per view | Passes when |
 |---|---|
