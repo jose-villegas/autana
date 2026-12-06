@@ -27,18 +27,19 @@ def square(z=0.0):
 
 @needs_llvm
 class CopyColours(unittest.TestCase):
-    def shade(self, drawn, source, light):
+    def shade(self, drawn, source, light, two_sided=False):
         """The colours shade_lit gives the final copy `drawn`, lit by light(points, normals)."""
         p, tris = source
         src = SimpleNamespace(p=p, uv=None, tri_v=tris, tri_t=None, tri_m=np.zeros(len(tris), dtype=int),
-                              names=['stone'], materials={}, textures=[None], colors=None, two_sided=False)
+                              names=['stone'], materials={}, textures=[None], colors=None, far_skin=None,
+                              two_sided=two_sided)
         job = SimpleNamespace(settings=SimpleNamespace(position_scale=None),
                               bake=SimpleNamespace(ray_offset=0.01, ao=None, colour_merge_step=6))
         scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=0.0)
         with patch.object(mesh_import, 'light',
                           side_effect=lambda points, normals, *rest, **options: np.repeat(
                               np.asarray(light(points, normals), float)[:, None], 3, axis=1)):
-            _, colours, _, _ = mesh_import.shade_lit(src, job, scene, 0, *drawn, False, RayQuery(p, tris), None,
+            _, colours, _, _ = mesh_import.shade_lit(src, job, scene, 0, *drawn, two_sided, RayQuery(p, tris), None,
                                                      labels=np.zeros(len(drawn[1]), dtype=int), preserve_corners=True)
         return colours
 
@@ -47,6 +48,15 @@ class CopyColours(unittest.TestCase):
             return np.abs(points[:, :2] - SIDE / 2).max(axis=1) < SIDE / 2 - CREASE
         colours = self.shade(square(), square(), dark_in_the_corners)
         self.assertGreater(colours.reshape(-1, 3, 3).mean(axis=1).min(), 128)  # at each face's centre
+
+    def test_two_sided_colours_fit_the_light_on_each_side(self):
+        def different_gradients(points, normals):
+            return np.where(normals[:, 2] > 0, points[:, 0] / SIDE, points[:, 1] / SIDE / 2) ** 2.2
+
+        colours = self.shade(square(), square(), different_gradients, two_sided=True)
+        points, tris = square()
+        expected = 255 * points[tris.ravel(), :2] / [SIDE, 2 * SIDE]
+        np.testing.assert_allclose(colours, np.repeat(expected, 3, axis=1), atol=16)
 
     def test_a_face_behind_its_source_is_lit_as_the_source(self):
         colours = self.shade(square(-1.0), square(), lambda points, _normals: points[:, 2] > -0.5)

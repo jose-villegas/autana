@@ -12,7 +12,7 @@ LIGHT_GAMMA = read_define(LIGHT_OWNER,
 import numpy as np
 
 from . import log
-from .geometry import distinct_corners, hit_barycentrics, nearest_triangles, triangle_areas, triangle_search
+from .geometry import distinct_corners, face_normals, hit_barycentrics, nearest_triangles, triangle_areas, triangle_search
 from .import_settings import LIGHT_FIELDS, LIGHT_MODE_BAKED, LOCAL_LIGHTS
 from .obj import alpha_tested
 from .ray_query import VARIANT, is_jit, rows, vectors
@@ -735,13 +735,13 @@ def to_srgb8(linear, tonemap_white):
     return encode_srgb8(linear / (1.0 + linear * tonemap_white))
 
 
-def face_samples(count, placement="stratified"):
+def face_samples(count, placement="stratified", *, index=None):
     """Barycentric weights of `count` fixed points over a triangle: one per
     equal-area strip, staggered along it, or with placement "centroid" all at
-    the centroid."""
-    i = np.arange(count)
+    the centroid. With `index`, each sample has its own index and face count."""
+    i = np.arange(count) if index is None else index
     if placement == "centroid":
-        return np.full((count, 3), 1.0 / 3.0)
+        return np.full((len(i), 3), 1.0 / 3.0)
     r = np.sqrt((i + 0.5) / count)
     t = (0.5 + i * 0.6180339887498949) % 1.0
     return np.stack([1 - r, r * (1 - t), r * t], axis=1)
@@ -751,6 +751,17 @@ def adaptive_sample_counts(areas, reference, cap, floor=1):
     """Samples per face: one for each `reference` of area it covers, rounded,
     at least `floor` and at most `cap`."""
     return np.clip(np.round(areas / reference), floor, cap).astype(np.int64)
+
+
+def face_sample_points(positions, tris, areas, counts, placement="stratified"):
+    """Face ids, barycentric weights, areas, points and texture spacing, in face order."""
+    counts = np.broadcast_to(counts, len(tris))
+    face = np.repeat(np.arange(len(tris)), counts)
+    index = np.arange(len(face)) - (np.cumsum(counts) - counts)[face]
+    weights = face_samples(counts[face], placement, index=index)
+    area = areas[face] / counts[face]
+    points = np.einsum("ij,ijk->ik", weights, positions[tris[face]])
+    return face, weights, area, points, np.sqrt(2 * area)
 
 
 def face_colours(positions, tris, tri_mat, materials, double_materials, albedo_of, intersector, lights, ray_offset,
@@ -763,7 +774,7 @@ def face_colours(positions, tris, tri_mat, materials, double_materials, albedo_o
     shares one set of sky directions, so equal surroundings give equal
     colours. albedo_of(points, spacing, material) gives the albedo."""
     out = np.zeros((len(tris), 3), dtype=np.int64)
-    areas = triangle_areas(positions, tris)
+    normals, areas = face_normals(positions, tris)
     if samples == "auto":
         counts = adaptive_sample_counts(areas, np.median(areas) if sample_area is None else sample_area, max_samples,
                                          min_samples)
@@ -772,18 +783,12 @@ def face_colours(positions, tris, tri_mat, materials, double_materials, albedo_o
     for m in materials:
         for k in np.unique(counts[tri_mat == m]):
             selected = np.nonzero((tri_mat == m) & (counts == k))[0]
-            faces = tris[selected]
-            a, b, c = positions[faces[:, 0]], positions[faces[:, 1]], positions[faces[:, 2]]
-            normals = np.cross(b - a, c - a)
-            normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-            points = np.concatenate([w[0] * a + w[1] * b + w[2] * c for w in face_samples(k, placement)])
-            spacing = np.tile(np.sqrt(areas[selected]), k)
+            face, _, _, points, spacing = face_sample_points(positions, tris[selected], areas[selected], k, placement)
             albedo = albedo_of(points, spacing, m)
             double = np.full(len(points), m in double_materials)
-            tiled = np.tile(normals, (k, 1))
-            radiance = light(points, tiled, double, intersector, lights, ray_offset, bounce, ao=ao,
+            radiance = light(points, normals[selected[face]], double, intersector, lights, ray_offset, bounce, ao=ao,
                              bounce_intensity=bounce_intensity)
-            colour = (albedo * radiance).reshape(k, len(faces), 3).mean(axis=0)
+            colour = (albedo * radiance).reshape(len(selected), k, 3).mean(axis=1)
             out[selected] = to_srgb8(colour, tonemap_white)
     return out
 

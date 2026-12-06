@@ -37,7 +37,7 @@ OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
 # stand-in (2 px). Drawing less, as pruning small separate parts does, spills nothing.
 OUTLINE_SPILL = 0.3
 OUTLINE_SPILL_PIXELS = 1.0
-# A thin piece is viewed finer, up to this side, until the share spans two pixels: across a whole arcade at 64 an
+# Views refine up to this side until the share spans two pixels in each: across a whole arcade at 64 an
 # arch ring is 4 pixels thick, and its zigzag stand-in spills one.
 OUTLINE_SIDE_MAX = 256
 OUTLINE_THICKNESS = 2 * OUTLINE_SPILL_PIXELS / OUTLINE_SPILL
@@ -121,7 +121,7 @@ class Piece:
         while True:
             masks = tuple(np.isfinite(view) for view in views[::2])
             thickness = tuple(map(outline_thickness, masks))
-            if side >= OUTLINE_SIDE_MAX or max(thickness) >= OUTLINE_THICKNESS:
+            if side >= OUTLINE_SIDE_MAX or min(thickness) >= OUTLINE_THICKNESS:
                 break
             side *= 2
             views = tuple(self._depth_views(self.positions, self.triangles, side))
@@ -153,9 +153,10 @@ class Piece:
             depths = corners[:, :, axis] * depth_scale
             yield from polygon_depth(pixels, depths, side, conservative=True)
 
-    def _pixel_depth(self, side):
-        """One pixel of a `side` view in the depth views' units."""
-        return self._outline_frame[1] / self.diagonal / (side - 1)
+    @cached_property
+    def _pixel_depth(self):
+        """One pixel of the base view in the depth views' units."""
+        return self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1)
 
     @cached_property
     def _source_depth(self):
@@ -165,7 +166,7 @@ class Piece:
         if views is None:
             views = self._depth_views(positions, triangles)
         if self.copies > 1:
-            tolerance, agreement = self._pixel_depth(OUTLINE_SIDE), REPEAT_INSIDE_AGREEMENT
+            tolerance, agreement = self._pixel_depth, REPEAT_INSIDE_AGREEMENT
         else:
             tolerance, agreement = INSIDE_DEPTH, INSIDE_AGREEMENT
         for source, drawn in zip(self._source_depth, views, strict=True):
@@ -177,7 +178,7 @@ class Piece:
 
     def _view_normals(self, views):
         """Each pixel's surface normal from its depth slope, NaN where a neighbour is uncovered."""
-        spacing = self._pixel_depth(OUTLINE_SIDE)
+        spacing = self._pixel_depth
         for depth in views:
             rows, columns = np.gradient(np.where(np.isfinite(depth), depth, np.nan), spacing)
             normal = np.stack((-columns, -rows, np.ones_like(rows)), axis=-1)

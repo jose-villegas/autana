@@ -56,6 +56,13 @@ def arch_ring(segments, outer=100., inner=85., depth=18.):
     return points, np.array(faces)
 
 
+def arcade(segments, arches=10):
+    points, faces = arch_ring(segments)
+    span = np.ptp(points[:, 1])
+    return (np.concatenate([points + [0, span * k, 0] for k in range(arches)]),
+            np.concatenate([faces + k * len(points) for k in range(arches)]))
+
+
 def plaque(cells, relief, waves=3):
     """A closed 200-unit plaque: a flat back, walls up to a rim, and a front whose `waves` half-waves per side rise
     and sink by `relief` inside the rim, so every view keeps the same outline."""
@@ -255,16 +262,29 @@ class SharedErrorTests(unittest.TestCase):
         self.assertFalse(piece.matches_shape(*arch_ring(4)))
 
     def test_an_arch_keeps_its_curve_in_a_long_arcade(self):
-        def arcade(segments, arches=10):
-            points, faces = arch_ring(segments)
-            return (np.concatenate([points + [0, 200 * k, 0] for k in range(arches)]),
-                    np.concatenate([faces + k * len(points) for k in range(arches)]))
-
         piece = owner.Piece("arcade", *arcade(64), 1)
         self.assertGreater(piece._outline_side, owner.OUTLINE_SIDE)
         self.assertEqual(piece._source_depth[0].shape, (owner.OUTLINE_SIDE,) * 2)
         self.assertTrue(piece.matches_shape(*arcade(16)))
         self.assertFalse(piece.matches_shape(*arcade(2)))  # pointed, as a triangle stands for each arch
+
+    def test_an_arcade_on_a_thick_slab_keeps_its_arches_round(self):
+        def on_slab(segments):
+            points, faces = arcade(segments)
+            lo, hi = points.min(axis=0), points.max(axis=0)
+            width, length, _ = hi - lo
+            height = width / 2
+            slab = box((10 * width, length, height))
+            return (np.vstack([points, slab.vertices + [0, (lo[1] + hi[1]) / 2, -height / 2]]),
+                    np.vstack([faces, slab.faces + len(points)]))
+
+        piece = owner.Piece("arcade on slab", *on_slab(64), 1)
+        thickness = [owner.outline_thickness(np.isfinite(view)) for view in piece._source_depth[::2]]
+        self.assertLess(min(thickness), owner.OUTLINE_THICKNESS)
+        self.assertGreaterEqual(max(thickness), owner.OUTLINE_THICKNESS)
+        self.assertGreater(piece._outline_side, owner.OUTLINE_SIDE)
+        self.assertTrue(piece.matches_shape(*on_slab(16)))
+        self.assertFalse(piece.matches_shape(*on_slab(2)))
 
     def test_a_repeated_relief_keeps_its_depth_where_one_object_may_flatten(self):
         flat = plaque(1, 0.)
