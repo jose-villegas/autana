@@ -334,10 +334,19 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 Each kept piece grows by √(1/`keep`) about its centre, so the kept pieces cover the area all of them did<sup>[[140]](../../Citations.md#cook-2007)</sup>.
 It is for material whose geometry occupies more of the budget than it shows; `process.seed` makes the share repeatable.
 
-With `simplify` on, thin also runs without a rule on foliage: any object holding at least
-`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its share is the budget over the triangles seen.
-Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
-of the mesh pays the budget. Thin applies to the parts of its material that remain geometry after card selection.
+With `simplify` on, automatic thinning targets foliage with at least
+`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material per object.
+
+The keep ratio is the triangle budget divided by the number of triangles seen.
+A piece's reach is the distance from its area centre to its farthest corner, scaled by √(1/keep ratio), the size a survivor grows to.
+
+Multiply the count of piece centres within reach, including its own, by the keep ratio to estimate survivors.
+The median must be at least one so sparse pieces, like window curtains, are not dropped.
+
+Simplify leaves thinned pieces whole to keep the collapse from removing them first.
+The rest of the mesh pays the budget.
+
+Thinning applies to the material's geometry left after card selection.
 Carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
@@ -387,6 +396,9 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 | `shape` | Optional: `exact` (the default) matches copies by their vertices and triangles; `surface` also joins copies whose surfaces match within `SURFACE_TOLERANCE`, whatever their triangles and materials ([by surface](#objects-and-instances)). |
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
+
+A copy's colours are final: the GPU fit recolours the rest mesh only. A copy's and a missing object's stand-in's
+colours are fitted to the light across their faces<sup>[[159]](../../Citations.md#kavan-2011)</sup>, since a coarse piece keeps vertices in creases that are darker than the wall around them.
 
 ### Shared shape error
 
@@ -501,15 +513,17 @@ and crops where pixels differ.
 A piece's outline limit is the coarsest error whose collapse still matches its
 shape: the coarsest matching grid error, refined by three geometric halvings
 toward the next grid error. Its count there is the outline floor: no piece goes
-below it. The check renders orthographic depth views along the three axes at 64
-pixels.
+below it.
+
+The checks use orthographic depth views along the three axes, `OUTLINE_SIDE` pixels wide.
+Outline spill doubles that up to `OUTLINE_SIDE_MAX` for a piece too thin to judge at `OUTLINE_SIDE`.
 
 | Check, per view | Passes when |
 |---|---|
 | Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
 | Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
 | Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
-| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels within one pixel of depth, so its relief survives. |
+| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels to agree in depth within one pixel of the 64-pixel view, so its relief survives. |
 | Shading, repeated piece | At least `REPEAT_SHADING_AGREEMENT`, 50%, of the source's pixels keep the normal of their depth slope within `REPEAT_SHADING_ANGLE`, 20 degrees. This keeps features that turn the surface but barely move it. |
 
 Views rasterise conservatively: every pixel an edge crosses counts, so an

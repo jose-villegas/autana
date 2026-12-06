@@ -47,6 +47,8 @@
 #define MOVE_TOLERANCE        0.2F
 #define CHANGE_ABOVE_CARD     17.0F
 #define CARD_ERROR            1
+#define EVEN_CULL_OFFSET      0
+#define UNEVEN_CULL_OFFSET    -1
 
 static void
 test_middle_out_and_one_band_despite_a_tiny_budget(void) {
@@ -292,14 +294,23 @@ fixture(int budget, bool levels, bool coarse_near) {
     return r;
 }
 
-static render_context_frame_t
-frame(raster_rig_t* r, const box3f_t* changed, int count) {
+static void
+pin_learned(void) {
     /* A held frame plans its rows from the cost a band taught it, measured in
      * wall time, which QEMU or a busy board stretches: plan at a known one.
      * An unmeasured cost stays 0, so a band that taught nothing still fails. */
     if (f->c[0].settle.row_us != 0) {
         f->c[0].settle.row_us = ROW_COST << RENDER_SETTLE_COST_FRAC_BITS;
     }
+    /* QEMU or a busy board moves each context's learned core split: hold
+     * the settled one's apart from the live one's, as timing can. */
+    f->c[0].split.cull_offset = UNEVEN_CULL_OFFSET;
+    f->c[LIVE].split.cull_offset = EVEN_CULL_OFFSET;
+}
+
+static render_context_frame_t
+frame(raster_rig_t* r, const box3f_t* changed, int count) {
+    pin_learned();
     render_context_set_changed(&f->c[0], changed, count);
     render_context_set_changed(&f->c[LIVE], changed, count);
     for (int k = 0; k < CONTEXTS; k++) {
@@ -423,11 +434,15 @@ assert_live_lod(void) {
     TEST_ASSERT_EQUAL_FLOAT(live->picked_tolerance_px, settled->picked_tolerance_px);
     TEST_ASSERT_EQUAL_INT(live->picked_coverage_permille, settled->picked_coverage_permille);
     TEST_ASSERT_EQUAL_INT(live->bin, settled->bin);
-    for (size_t i = 0; i < sizeof live->halves / sizeof live->halves[0]; i++) {
-        TEST_ASSERT_EQUAL_INT32_ARRAY(live->halves[i].saves, settled->halves[i].saves, R3D_LOD_BINS);
-        TEST_ASSERT_EQUAL_INT32(live->halves[i].finest, settled->halves[i].finest);
-        TEST_ASSERT_EQUAL_FLOAT(live->halves[i].unit, settled->halves[i].unit);
+    /* Each context learns its own core split from its own timings, so a
+     * triangle may count in either core's half: steering reads their sum. */
+    for (int b = 0; b < R3D_LOD_BINS; b++) {
+        TEST_ASSERT_EQUAL_INT32(live->halves[0].saves[b] + live->halves[1].saves[b],
+                                settled->halves[0].saves[b] + settled->halves[1].saves[b]);
     }
+    TEST_ASSERT_EQUAL_INT32(live->halves[0].finest + live->halves[1].finest,
+                            settled->halves[0].finest + settled->halves[1].finest);
+    TEST_ASSERT_EQUAL_FLOAT(live->halves[0].unit, settled->halves[0].unit);
     TEST_ASSERT_EQUAL_INT64(live->drawn, settled->drawn);
     TEST_ASSERT_EQUAL_INT(live->frames, settled->frames);
     TEST_ASSERT_EQUAL(live->settled, settled->settled);
@@ -656,13 +671,6 @@ test_disabled_and_already_refined_settings_never_settle(void) {
 }
 
 #ifndef ESP_PLATFORM
-/* A held frame that settles one band reads the clock for the presentation
- * and live draw (0-2), its refine draw with the raster's stage timers (3-19),
- * then the compose: four readings apart, its first no later than 21 and its
- * last no earlier than 24. */
-#define COMPOSE_LATER_READ 22
-#define COMPOSE_END_READ   25
-
 static void
 test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
@@ -690,14 +698,15 @@ test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     TEST_ASSERT_FALSE(c->still_over);
 
     /* A held frame that only refines composes settled rows: that compose is not judged. */
-    /* Every reading up to the compose's start says live_us, every later one
-     * live_us + over_us: the refine costs nothing and the compose costs over_us. */
-    int64_t settled_compose[COMPOSE_END_READ + 1];
-    for (int i = 0; i <= COMPOSE_END_READ; i++) {
-        settled_compose[i] = i < 2 ? 0 : i < COMPOSE_LATER_READ ? live_us : live_us + over_us;
-    }
+    const int64_t refine_free[] = {0, 0, live_us};
+    clock_fake_script(refine_free, sizeof refine_free / sizeof refine_free[0]);
+    pin_learned();
+    render_context_set_changed(c, NULL, 0);
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, RASTER_RIG_QUADS, &f->view, 0));
+    const int64_t settled_compose[] = {live_us, live_us + over_us};
     clock_fake_script(settled_compose, sizeof settled_compose / sizeof settled_compose[0]);
-    const render_context_frame_t composed = frame(r, NULL, 0);
+    (void)render_context_compose(c, f->picture[0], NULL, NULL);
+    const render_context_frame_t composed = render_context_frame(c);
     TEST_ASSERT_GREATER_THAN_INT(0, composed.settled_rows);
     TEST_ASSERT_EQUAL_INT(0, composed.settle_us);
     TEST_ASSERT_EQUAL_INT(over_us, composed.upscale_us);

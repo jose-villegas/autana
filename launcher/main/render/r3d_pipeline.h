@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/job.h"
 #include "display/viewport.h"
 #include "math/geometry/planef.h"
 #include "math/linear/mat4f.h"
@@ -192,10 +193,18 @@ typedef struct {
     const r3d_pipeline_rows_t* rows;
 } r3d_pipeline_part_t;
 
+/* Time saved per vertex when split. Across both cores, a fit over 120
+ * stress rows gives 25.6–26.1 us per batch plus 190–215 ns per vertex
+ * (R² = 0.996). A fork pays at about 115 vertices. */
+#define R3D_TRANSFORM_SPLIT_VERTEX_NS 200
+
+int r3d_pipeline_vertex_count(const r3d_pipeline_part_t* parts, int part_count);
+bool r3d_pipeline_transform_forks(int count);
+
 /* The length of the shortest prefix of the parts' clusters, counted across
  * them in order, holding at least first_permille / JOB_SHARE_PERMILLE of their
  * vertices; 0 when there are none. */
-int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int first_permille);
+int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int total, int first_permille);
 
 /* A row between 1 and height - 1 assigning top_permille / JOB_SHARE_PERMILLE
  * of estimated draw weight to the top slice, interpolated within its bucket.

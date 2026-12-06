@@ -59,6 +59,11 @@ class Open:
 
         return dr.zeros(self.mi.Bool, dr.width(ray.d))
 
+    positions, tris = np.empty((0, 3)), np.empty((0, 3), int)
+
+    def first_hits(self, origins, directions):
+        return np.zeros(len(origins), bool), np.zeros(len(origins)), np.zeros(len(origins), int)
+
 
 def sun(direction=(0, 1, 0), color=(1, 1, 1), intensity=1):
     light = load_light(dict(type="directional", mode=LIGHT_MODE_BAKED, color=list(color), intensity=intensity),
