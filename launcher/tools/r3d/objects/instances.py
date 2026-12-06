@@ -64,6 +64,13 @@ def place(points, linear, position):
     return points[:, :1] * linear[:, 0] + points[:, 1:2] * linear[:, 1] + points[:, 2:3] * linear[:, 2] + position
 
 
+def place_triangles(points, triangles, instance):
+    """Place a mesh under an instance while preserving its face orientation."""
+    placed = place(points, instance.linear, instance.position)
+    faces = triangles[:, ::-1] if instance.mirrored else triangles
+    return placed, faces
+
+
 def placed_corners(shape, instance, matrix, position):
     """Eight local bounds corners under instance and renderer placement."""
     corners = np.array(list(product(*zip(shape.positions.min(axis=0), shape.positions.max(axis=0)))))

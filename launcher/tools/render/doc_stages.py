@@ -664,13 +664,15 @@ def normal_weights(job):
     return list(dict.fromkeys((0.0, 0.1, 0.3, job.renderer.fit.normal_weight)))
 
 
+FIT_COST_WEIGHTS = (0.0, 0.1)
+
+
 def sweep_points():
-    """Cost weights tested at the variant's budget."""
-    return [{"cost_weight": cost} for cost in (0.0, 0.1)]
+    """Cost weights for the fit sweep, including the recipe's unweighted fit."""
+    return [{"cost_weight": cost} for cost in FIT_COST_WEIGHTS]
 
 
 def recipe_point(point):
-    """Whether the sweep point uses the recipe's cost weight."""
     return not point["cost_weight"]
 
 

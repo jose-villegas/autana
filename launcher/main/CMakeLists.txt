@@ -53,6 +53,10 @@ set(app_srcs
     "power/power_log.c"
     "power/power_log_device.c"
     "power/power_device.c"
+    "clock/clock_decode.c"
+    "clock/clock_device.c"
+    "clock/pcf85063/pcf85063.c"
+    "clock/pcf85063/pcf85063_decode.c"
     "input/input_device.c"
     "input/motion/motion_reader.c"
     "input/motion/gravity.c"
@@ -126,7 +130,7 @@ if(CONFIG_LAUNCHER_DEVELOPMENT)
         "${CMAKE_CURRENT_LIST_DIR}/console/*.c"
         "${CMAKE_CURRENT_LIST_DIR}/*/console/*.c")
     list(APPEND app_srcs "gfx/present/capture/panelcap.c")
-    list(APPEND app_srcs ${console_srcs} "input/touch/touch_inject_fsm.c")
+    list(APPEND app_srcs ${console_srcs} "clock/clock_probe_device.c" "input/touch/touch_inject_fsm.c")
     # Acoustic detection belongs to the development console.
     list(APPEND app_srcs
         "audio/audio_loopback.c"

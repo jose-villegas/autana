@@ -101,6 +101,9 @@ struct r3d_pipeline_work {
             clip_vertex_t poly[CLIP_VERTEX_MAX], other[CLIP_VERTEX_MAX];
             r3d_span_vertex_t projected[CLIP_VERTEX_MAX];
             planef_t planes[PLANE_FRUSTUM_COUNT];
+            planef_t draw_window[PLANE_FRUSTUM_COUNT];
+            const gfx_target_t* pending_draw_window;
+            vec3f_t corners[R3D_SPAN_CORNERS];
             r3d_span_texture_setup_t texture;
             vec2f_t uv[R3D_SPAN_CORNERS];
 
@@ -260,47 +263,67 @@ cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse, const uint32_t*
     return count;
 }
 
-/* A widened ribbon can reach the first or last row from outside the depth-fit frustum. */
-static bool
-curve_rows_visible(box3f_t box, const planef_t* planes, planef_t depth, float padding, unsigned* crossing, bool* fits) {
+/* The lens's frustum, its top and bottom moved out by `padding` pixels' worth at each depth: a ribbon is drawn no
+ * narrower than a pixel, so it can reach the first or last row from outside. */
+static void
+curve_frustum(const r3d_lens_t* lens, float padding, planef_t planes[PLANE_FRUSTUM_COUNT]) {
+    r3d_lens_frustum(lens, planes);
+    const planef_t depth = lens_depth_plane(lens);
     for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
-        const float reach = box3f_plane_distance_max(box, planes[p]);
-        if (reach < 0.0F) {
-            if (reach + (padding * box3f_plane_distance_max(box, depth)) < 0.0F) {
-                return false;
-            }
-            *fits = false;
-        } else if (*fits && box3f_plane_distance_min(box, planes[p]) >= 0.0F) {
-            *crossing &= ~(1U << p);
-        }
+        planes[p].normal = vec3f_add(planes[p].normal, vec3f_scale(depth.normal, padding));
+        planes[p].d += padding * depth.d;
     }
-    return true;
+}
+
+void
+r3d_pipeline_mark_curve_runs(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
+                             float row_padding, uint32_t* curve_state) {
+    uint32_t* runs = r3d_lod_curve_runs(mesh, curve_state);
+    if (runs == NULL) {
+        return;
+    }
+    planef_t* planes = work->cull.planes;
+    curve_frustum(lens, row_padding, planes);
+    for (int i = 0; i < R3D_CURVE_RUNS(mesh->curve_count); i++) {
+        const box3f_t box = box3f_from_box3s(mesh->curve_runs[i], 1.0F);
+        unsigned mask = PLANE_FRUSTUM_ALL;
+        (void)bits32_put(runs, i, !box3f_outside_planes(box, planes, PLANE_FRUSTUM_COUNT, &mask));
+    }
 }
 
 int
-r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit,
-                        float row_padding, r3d_pipeline_curve_row_t* visible, size_t* segments,
-                        const uint32_t* curve_state, int first, int end) {
+r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
+                        r3d_depth_fit_t* fit, float row_padding, r3d_pipeline_curve_row_t* visible, size_t* segments,
+                        uint32_t* curve_state, int first, int end) {
+    const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
+    const uint32_t* runs = r3d_lod_curve_runs(mesh, curve_state);
     planef_t* planes = work->cull.planes;
-    r3d_lens_frustum(lens, planes);
+    curve_frustum(lens, row_padding, planes);
     const planef_t depth = lens_depth_plane(lens);
     int count = 0;
+    int run = -1;
+    unsigned crossing = PLANE_FRUSTUM_ALL; /* the planes the run's box crosses, all its curves can */
     for (int i = first; i < end; i++) {
+        if (!r3d_lod_curve_in_view(runs, &i)) {
+            continue;
+        }
+        if (runs != NULL && i / R3D_CURVE_RUN != run) {
+            run = i / R3D_CURVE_RUN;
+            crossing = PLANE_FRUSTUM_ALL;
+            (void)box3f_outside_planes(box3f_from_box3s(mesh->curve_runs[run], 1.0F), planes, PLANE_FRUSTUM_COUNT,
+                                       &crossing);
+        }
         if (set.curves[i].count < 2 || (curve_state != NULL && bits32_get(curve_state, i))) {
             continue;
         }
         R3D_PATH_ADD(curve_boxes, 1);
         const box3f_t box = box3f_from_box3s(r3d_curve_box(&set.curves[i]), 1.0F);
-        unsigned mask = PLANE_FRUSTUM_ALL;
-        bool fits = fit != NULL && fit->depth_near > fit->near_z;
-        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_TOP, &mask)
-            && curve_rows_visible(box, planes, depth, row_padding, &mask, &fits)) {
+        unsigned mask = crossing;
+        if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_COUNT, &mask)) {
             const uint16_t kept = (uint16_t)(r3d_curve_kept_knots(set, i, curve_state) - 1);
             visible[count++] = (r3d_pipeline_curve_row_t){(uint16_t)i, kept};
             *segments += kept;
-            if (fits) {
-                fit_inside(box, planes, mask, depth, fit);
-            }
+            fit_inside(box, planes, mask, depth, fit);
         }
     }
     return count;
@@ -972,18 +995,55 @@ morphed_colour(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* back, int v,
     }
 }
 
-/* The corners of triangle `t` crossing the near plane, rebuilt from its
- * source vertices into the clip polygon with the colours of the side `back`
- * names (side_colour()); a cluster in a blend moves them `weight` toward its
- * morph targets, colours included. */
-static inline __attribute__((always_inline)) void
-rebuilt_corners(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t face, r3d_pipeline_work_t* work,
-                int cluster, int weight, const r3d_lit_cluster_t* back) {
-    const uint16_t* tri = mesh->triangles[t];
-    clip_vertex_t* in = work->clip.poly;
+/* Only rebuilds need these planes. Keep their setup in flash to preserve
+ * the hot-path IRAM budget. */
+static __attribute__((noinline, cold)) void
+build_rebuild_planes(const r3d_lens_t* lens, r3d_pipeline_work_t* work) {
+    const gfx_target_t* target = work->clip.pending_draw_window;
+    const float g = (float)GUARD_PIXELS;
+    const rectf_t window = rectf_from_edges(0.0F, (float)target->first_row, (float)target->attachment[0].width,
+                                            (float)gfx_target_end_row(target));
+    planef_frustum(&LENS_SPACE, &lens->project, rectf_from_edges(-g, -g, g, g), work->clip.planes);
+    planef_frustum(&LENS_SPACE, &lens->project, window, work->clip.draw_window);
+    work->clip.pending_draw_window = NULL;
+}
+
+/* Transform the three corners, morphed by `weight`, into lens space.
+ * Return whether any part of the triangle can lie in the draw's window. */
+static __attribute__((noinline, cold)) bool
+rebuild_in_draw_window(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* tri,
+                       r3d_pipeline_work_t* work, int cluster, int weight) {
+    if (work->clip.pending_draw_window != NULL) {
+        build_rebuild_planes(lens, work);
+    }
+    vec3f_t* corners = work->clip.corners;
     const int32_t step = weight != 0 ? morph_step(mesh, cluster, weight) : 0;
     const float unit = 1.0F / (float)R3D_LOD_MORPH_ONE;
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < R3D_SPAN_CORNERS; k++) {
+        const int16_t* at = mesh->positions[tri[k]];
+        const vec3f_t p = weight != 0 ? vec3f_scale(morphed_position(at, mesh->morph_delta[tri[k]], step), unit)
+                                      : (vec3f_t){(float)at[0], (float)at[1], (float)at[2]};
+        corners[k] = mat4f_apply(&lens->m, p);
+    }
+    for (int p = 0; p < PLANE_FRUSTUM_COUNT; p++) {
+        const planef_t plane = work->clip.draw_window[p];
+        if (planef_distance(plane, corners[0]) < 0.0F && planef_distance(plane, corners[1]) < 0.0F
+            && planef_distance(plane, corners[2]) < 0.0F) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The chart side_corners() takes for an untextured triangle. */
+#define UNTEXTURED (-1)
+
+/* Rebuild the corners into the clip polygon with the colours of the side
+ * `back` names, morphed by `weight`, and UVs in `chart` unless UNTEXTURED. */
+static inline __attribute__((always_inline)) void
+side_corners(const r3d_lit_mesh_t* mesh, const uint16_t* tri, uint32_t face, r3d_pipeline_work_t* work, int cluster,
+             int weight, int chart, const r3d_lit_cluster_t* back) {
+    for (int k = 0; k < R3D_SPAN_CORNERS; k++) {
         uint8_t blended[3];
         if (weight != 0 && face == R3D_SPAN_FACE_NONE) {
             morphed_colour(mesh, back, tri[k], weight, blended);
@@ -991,41 +1051,9 @@ rebuilt_corners(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint3
         const uint8_t* rgb = face != R3D_SPAN_FACE_NONE ? (const uint8_t[3]){0, 0, 0}
                              : weight != 0              ? blended
                                                         : side_colour(mesh, back, tri[k]);
-        const int16_t* at = mesh->positions[tri[k]];
-        const vec3f_t p = weight != 0 ? vec3f_scale(morphed_position(at, mesh->morph_delta[tri[k]], step), unit)
-                                      : (vec3f_t){(float)at[0], (float)at[1], (float)at[2]};
-        const vec3f_t l = mat4f_apply(&lens->m, p);
-        in[k] = (clip_vertex_t){l.x, l.y, l.z, rgb[0], rgb[1], rgb[2], 0.0F, 0.0F};
-    }
-}
-
-/* Triangle `t`'s corners rebuilt with the colours of the side `back` names,
- * and its UVs in chart `chart`. */
-static __attribute__((noinline, cold)) void
-textured_corners(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, int cluster, int chart,
-                 r3d_pipeline_work_t* work, const r3d_lit_cluster_t* back) {
-    rebuilt_corners(mesh, lens, t, R3D_SPAN_FACE_NONE, work, 0, 0, back);
-    clip_vertex_t* poly = work->clip.poly;
-    for (int k = 0; k < 3; k++) {
-        const vec2f_t uv = r3d_texture_uv(mesh->texturing, cluster, chart, mesh->triangles[t][k]);
-        poly[k].u = uv.x;
-        poly[k].v = uv.y;
-    }
-}
-
-/* The chart side_corners() takes for an untextured triangle. */
-#define UNTEXTURED (-1)
-
-/* Triangle `t`'s corners with the colours of the side `back` names: plain
- * (`chart` UNTEXTURED) with `face`, morphed by `weight` in `cluster`, or with UVs in
- * chart `chart` of `cluster`. */
-static inline __attribute__((always_inline)) void
-side_corners(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t face, r3d_pipeline_work_t* work,
-             int cluster, int weight, int chart, const r3d_lit_cluster_t* back) {
-    if (chart == UNTEXTURED) {
-        rebuilt_corners(mesh, lens, t, face, work, cluster, weight, back);
-    } else {
-        textured_corners(mesh, lens, t, cluster, chart, work, back);
+        const vec3f_t p = work->clip.corners[k];
+        const vec2f_t uv = chart == UNTEXTURED ? vec2f_zero() : r3d_texture_uv(mesh->texturing, cluster, chart, tri[k]);
+        work->clip.poly[k] = (clip_vertex_t){p.x, p.y, p.z, rgb[0], rgb[1], rgb[2], uv.x, uv.y};
     }
 }
 
@@ -1036,7 +1064,11 @@ side_corners(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t
 static inline __attribute__((always_inline)) int
 rebuilt_polygon(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint32_t* face, const r3d_lit_cluster_t* c,
                 r3d_pipeline_work_t* work, int cluster, int weight, int chart) {
-    side_corners(mesh, lens, t, *face, work, cluster, weight, chart, NULL);
+    const uint16_t* tri = mesh->triangles[t];
+    if (!rebuild_in_draw_window(mesh, lens, tri, work, cluster, weight)) {
+        return 0;
+    }
+    side_corners(mesh, tri, *face, work, cluster, weight, chart, NULL);
     bool back = false;
     const int n = projected_polygon(lens, c->double_sided, work, &back);
     if (n == 0 || !back || !shows_back(mesh, c)) {
@@ -1047,7 +1079,7 @@ rebuilt_polygon(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, uint3
         *face = side_face(mesh, c, t, *face);
         return n;
     }
-    side_corners(mesh, lens, t, *face, work, cluster, weight, chart, c);
+    side_corners(mesh, tri, *face, work, cluster, weight, chart, c);
     return projected_polygon(lens, true, work, &back);
 }
 
@@ -1240,9 +1272,12 @@ static __attribute__((noinline, cold)) void
 draw_textured_cut(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, const r3d_lit_cluster_t* c, int chart,
                   const r3d_span_target_t* target, r3d_pipeline_work_t* work) {
     const int cluster = (int)(c - mesh->clusters);
-    const r3d_texture_t* texture = r3d_texture_chart_material(mesh->texturing, cluster, chart);
     uint32_t face = R3D_SPAN_FACE_NONE;
     const int n = rebuilt_polygon(mesh, lens, t, &face, c, work, cluster, 0, chart);
+    if (n < R3D_SPAN_CORNERS) {
+        return;
+    }
+    const r3d_texture_t* texture = r3d_texture_chart_material(mesh->texturing, cluster, chart);
     const clip_vertex_t* poly = work->clip.poly;
     const r3d_span_vertex_t* s = work->clip.projected;
     for (int i = 1; i + 1 < n; i++) {
@@ -1424,13 +1459,6 @@ draw_writing(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t*
                     work, BLEND_NONE);
 }
 
-/* Keep once-per-draw plane setup in flash to preserve the hot-path IRAM budget. */
-static __attribute__((noinline)) void
-build_guard_planes(const r3d_lens_t* lens, r3d_pipeline_work_t* work) {
-    const float g = (float)GUARD_PIXELS;
-    planef_frustum(&LENS_SPACE, &lens->project, rectf_from_edges(-g, -g, g, g), work->clip.planes);
-}
-
 static inline __attribute__((always_inline)) void
 draw_reading_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                 const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
@@ -1484,7 +1512,7 @@ void
 r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                   const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                   r3d_pipeline_work_t* work) {
-    build_guard_planes(lens, work);
+    work->clip.pending_draw_window = &target->rows;
     if (target->writer_count != 0) {
         draw_writing(mesh, lens, clusters, count, cs, rows, target, work);
         return;
@@ -1526,7 +1554,7 @@ r3d_pipeline_draw_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, co
                           const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
                           const r3d_span_target_t* target, r3d_pipeline_work_t* work, bool dither) {
     assert(rows != NULL);
-    build_guard_planes(lens, work);
+    work->clip.pending_draw_window = &target->rows;
     const blend_t blend = dither ? BLEND_DITHER : BLEND_MORPH;
     if (target->writer_count != 0) {
         draw_writing_blended(mesh, lens, clusters, count, cs, rows, target, work, blend);

@@ -1854,6 +1854,57 @@ class TuneRefused(BatchEnding):
     """A --set the board refused or did not echo."""
 
 
+RESYNC_DRIFT_MS = 2000
+
+
+def exchange_time(connection, read=False, *, quick=False, tz=None):
+    """Run TIME on a port already protected by the caller's lock."""
+    import rtc_time
+
+    zone = None
+    if quick:
+        line = f"{rtc_time.TIME_VERB} {rtc_time.TIME_QUICK}"
+    elif read:
+        line = rtc_time.TIME_VERB
+    else:
+        zone, rule = tz if tz is not None else rtc_time.host_posix_tz()
+        line = rtc_time.time_set_line(rule)
+    require_live_lock()
+    replies, complete, _ = exchange(connection, line, rtc_time.TIME_VERB, (rtc_time.TIME_VERB,), EXCHANGE_SECONDS)
+    if not complete:
+        raise RuntimeError("no TIME reply - is a development build running?")
+    return replies[-1], rtc_time.parse_time_reply(replies[-1], zone=zone)
+
+
+def board_time(args, store, board):
+    with HeldLock(store, board, args.owner, "time", args.wait):
+        with open_when_free() as connection:
+            try:
+                reply, fields = exchange_time(connection, args.read)
+                print(json.dumps(dict(reply=reply, fields=fields)) if args.reply_json else reply)
+            except ValueError as error:
+                raise RuntimeError(str(error)) from error
+    return 0
+
+
+def sync_clock_after_flash():
+    import rtc_time
+
+    try:
+        with open_when_free(seconds=EXCHANGE_SECONDS) as connection:
+            _, fields = exchange_time(connection, quick=True)
+            host_ms = time.time_ns() // rtc_time.NANOSECONDS_PER_MILLISECOND
+            tz = rtc_time.host_posix_tz()
+            utc_s = fields["utc"]
+            if (utc_s is None or fields["tz"] != tz[1] or
+                    abs(host_ms - utc_s * rtc_time.MILLISECONDS_PER_SECOND) > RESYNC_DRIFT_MS):
+                exchange_time(connection, tz=tz)
+    except (LockBusy, LockLost):
+        raise
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"warning: could not synchronize board clock: {error}", file=sys.stderr)
+
+
 def exchange_retrying(connection, requests):
     """Retry an idempotent sequence only on silence; partial replies stop it."""
     for _ in range(EXCHANGE_ATTEMPTS):
@@ -2544,6 +2595,9 @@ def main(argv=None):
                                  help="build the perf-scoped image")
     selftest_parser.add_argument("--max-seconds", type=float, default=SELFTEST_MAX_SECONDS)
     selftest_parser.add_argument("--idle-seconds", type=float, default=SELFTEST_IDLE_SECONDS)
+    time_parser = subparsers.add_parser("time", help="read the board clock or synchronize it to the host")
+    time_parser.add_argument("--read", action="store_true")
+    time_parser.add_argument("--reply-json", action="store_true", help=argparse.SUPPRESS)
     send_parser = subparsers.add_parser(
         "send", help="write one console line and print the device's replies to it")
     send_parser.add_argument("line")
@@ -2784,6 +2838,7 @@ def main(argv=None):
                 build_id, connection = write_image(built, store, board, held)
                 if VARIANT_CONSOLE[args.variant]:
                     await_console(args, board, build_id, held.held["acquired_at"], connection)
+                    sync_clock_after_flash()
                 else:
                     connection.close()
         elif args.command == "send":
@@ -2795,6 +2850,7 @@ def main(argv=None):
             # Looked up per call, so a test's patch of one of them is the one run.
             board_commands = {"run-suite": run_suite, "selftest": selftest, "coredump": coredump,
                               "reset": reset_device, "batch": batch, "screenshot": screenshot, "mic-record": mic_record,
+                              "time": board_time,
                               "stream": stream, "record": record_frames, "video": video}
             result = board_commands.get(args.command, listen)(args, store, board)
             return result

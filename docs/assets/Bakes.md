@@ -97,7 +97,7 @@ and copies manifest, including when no shapes are carved.
 | CPU start | `<entry>.start.bundle` | Source and import recipe |
 | GPU reference set | `<entry>.reference.tar.xz` | Source, scene light and camera, pose size and spacing |
 | GPU fit | `<entry>.fit.bundle` | Locked start and reference set bytes; rest without levels |
-| CPU levels | `<entry>.bundle` | Locked fit bytes, `lod` and meshlet size |
+| CPU levels | `<entry>.bundle` | Locked fit and start bytes, `lod`, meshlet size, and the camera region and near plane |
 
 The fit trains only the rest. Both later stages pass copy meshes, colour
 sets and the [MCOP manifest](formats/MCOP.md) through unchanged. Only the final

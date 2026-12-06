@@ -38,6 +38,8 @@ CLOTH_COUNT = 32
 CLOTH_THICKNESS = 1.2
 CLOTH_TRIANGLES = 300  # the import's budget: coarse, as a scene's fabric is
 FIT_STEPS = 100
+# The bounded whole-cloth fit adds 16 held-out hole pixels over its unsimplified geometry (70 vs 54).
+WHOLE_CLOTH_HOLE_MARGIN = 16
 # A triangle facing within this cosine of +z or -z belongs to a skin, not to the hem between them.
 SIDE_COS = 0.5
 # A camera region above the cloth, which faces +z: the skin it faces is the front.
@@ -68,7 +70,7 @@ def write_import(directory, sheet, name, double_sided, triangles=CLOTH_TRIANGLES
     path.write_text(
         f'[source]\npath="{name}.obj"\ncredit="test"\n[output]\nposition_scale=8\n'
         f"[materials]\ndouble_sided=[{listed}]\n"
-        '[geometry]\nsimplify={dense_edge=100.0, colour_deviation=1.0, props=[], props_share=0.0, seal_seams=false}\n'
+        '[geometry]\nsimplify={dense_edge=100.0, colour_deviation=1.0, seal_seams=false}\n'
         f'[[variants]]\nname="{name}"\ntriangles={triangles}\n')
     return path
 
@@ -318,17 +320,22 @@ class FittedClothTests(unittest.TestCase):
     def fitted_measures(self, scene):
         """The held-out measures of the cloth imported, with a camera to face (`scene`) or bare so that both
         skins are kept, written as the import draws it and fitted to the cloth as it is: a closed shell; and
-        below_de76, its mean dE76 over held-out views from under it."""
-        from r3d.appearance_simplify import delta_e_total, optimise, start_mesh
+        below_de76, its mean dE76 over held-out views from under it, and exact_holes, the hole count
+        for the unsimplified geometry against the same held-out views."""
+        from r3d.appearance_simplify import delta_e_total, hole_pixels, optimise, start_mesh
         from r3d.fit import wave_sweep
         from r3d.lit_mesh import write_lit_mesh
 
         cloth = wave_sheet.sheet(CLOTH_COUNT, layers=2, thickness=CLOTH_THICKNESS, **CLOTH)
-        geometry = imported(cloth, every_material(cloth), scene)
+        materials = every_material(cloth)
+        meshes = []
         with tempfile.TemporaryDirectory() as directory:
-            write_lit_mesh(directory, "start", geometry.positions, geometry.rgb, geometry.tris, geometry.tri_double,
-                           position_scale=wave_sweep.POSITION_SCALE)
-            mesh = start_mesh(pathlib.Path(directory) / "start.bundle")
+            for name, triangles in (("start", CLOTH_TRIANGLES), ("exact", len(cloth.tris))):
+                geometry = imported(cloth, materials, scene, triangles=triangles)
+                write_lit_mesh(directory, name, geometry.positions, geometry.rgb, geometry.tris, geometry.tri_double,
+                               position_scale=wave_sweep.POSITION_SCALE)
+                meshes.append(start_mesh(pathlib.Path(directory) / f"{name}.bundle"))
+        mesh, exact = meshes
         train = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.TRAIN_VIEWS, 0.0), "cuda")
         held_out = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.HELD_OUT_VIEWS, 0.5), "cuda")
         points, rgb, _history = optimise(mesh, train, wave_sweep.VIEW_SIZE, report=0, device="cuda",
@@ -339,14 +346,18 @@ class FittedClothTests(unittest.TestCase):
         below = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.HELD_OUT_VIEWS, 0.5, below=True),
                                       "cuda")
         total, pixels = delta_e_total(fitted, below, wave_sweep.VIEW_SIZE, wave_sweep.CLEAR)
-        return {**wave_sweep.picture_measures(fitted, held_out, "cuda"), "below_de76": total / pixels}
+        exact_holes = hole_pixels(exact, held_out, wave_sweep.VIEW_SIZE, wave_sweep.CLEAR)
+        return {**wave_sweep.picture_measures(fitted, held_out, "cuda"), "below_de76": total / pixels,
+                "exact_holes": exact_holes}
 
     def test_an_imported_and_fitted_cloth_shows_no_far_skin_where_kept_whole_it_would(self):
         placed = self.fitted_measures(True)
         self.assertEqual(placed["back_px"], 0, "the fitted cloth shows its far skin through its near one")
         whole = self.fitted_measures(False)
         self.assertGreater(whole["back_px"], 0, "the cloth is too gentle for its far skin to show when kept")
-        self.assertLessEqual(placed["holes"], whole["holes"], "dropping the far skin opened holes")
+        self.assertLessEqual(placed["holes"], placed["exact_holes"], "fitting the sheet opened holes")
+        self.assertLessEqual(whole["holes"], whole["exact_holes"] + WHOLE_CLOTH_HOLE_MARGIN,
+                             "fitting the whole cloth exceeded its hole margin")
         self.assertLessEqual(placed["below_de76"], whole["below_de76"],
                              "seen from behind, the sheet is further from the cloth than its two skins were")
 

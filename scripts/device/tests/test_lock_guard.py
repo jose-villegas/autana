@@ -1065,6 +1065,52 @@ class LostLockTests(Store):
         written.assert_not_called()
 
 
+class ClockTests(Store):
+    reply = "TIME utc=946684800 tz=UTC0 local=2000-01-01T00:00:00 rtc=946684800 drift_ms=0 synced_s=10"
+
+    def test_board_time_sends_read_or_set_under_lock(self):
+        import rtc_time
+
+        connection = object()
+
+        def exchange(port, line, prefix, endings, seconds):
+            self.assertTrue(self.store.check_token(BOARD_A, device.ACTIVE_LOCK.held.held["token"]))
+            self.assertIs(port, connection)
+            self.assertEqual(line, "TIME" if read else "TIME SET 946684800 UTC0")
+            self.assertEqual((prefix, endings), ("TIME", ("TIME",)))
+            return [self.reply], True, True
+
+        for read, reply_json in ((True, False), (False, False), (False, True)):
+            args = Namespace(owner="agent", wait=0, read=read, reply_json=reply_json)
+            with self.subTest(read=read, reply_json=reply_json), \
+                    mock.patch.object(device, "open_when_free", return_value=contextlib.nullcontext(connection)), \
+                    mock.patch.object(device, "exchange", side_effect=exchange), \
+                    mock.patch.object(rtc_time, "host_posix_tz", return_value=("Etc/UTC", "UTC0")) as zone, \
+                    mock.patch.object(rtc_time.time, "time_ns", return_value=946684800000000000), \
+                    mock.patch.object(rtc_time.time, "sleep"), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(device.board_time(args, self.store, BOARD_A), 0)
+                self.assertEqual(zone.call_count, 0 if read else 1)
+                if reply_json:
+                    self.assertEqual(json.loads(output.getvalue()),
+                                     dict(reply=self.reply, fields=rtc_time.parse_time_reply(self.reply)))
+                else:
+                    self.assertEqual(output.getvalue().strip(), self.reply)
+            self.assertIsNone(self.store.status(BOARD_A)["lock"])
+
+    def test_board_time_rejects_absent_malformed_and_error_replies(self):
+        args = Namespace(owner="agent", wait=0, read=True, reply_json=False)
+        for replies, message in (([], "no TIME reply"),
+                                 (["TIME malformed"], "invalid TIME reply"),
+                                 (["TIME error rtc"], "TIME error rtc")):
+            with self.subTest(replies=replies), \
+                    mock.patch.object(device, "open_when_free", return_value=contextlib.nullcontext()), \
+                    mock.patch.object(device, "exchange", return_value=(replies, bool(replies), False)), \
+                    self.assertRaisesRegex(RuntimeError, message):
+                device.board_time(args, self.store, BOARD_A)
+            self.assertIsNone(self.store.status(BOARD_A)["lock"])
+
+
 class FlashTests(Store):
     def args(self, variant="dev", out=None):
         worktree = fake_flash.worktree(self.root / "engine")
@@ -1084,21 +1130,46 @@ class FlashTests(Store):
             finally:
                 self.output = output.getvalue()
 
-    def test_flash_waits_for_console_under_lock_except_release(self):
+    def test_flash_waits_for_console_then_syncs_clock_under_lock_except_release(self):
         for variant in ("dev", "diag", "release"):
             with self.subTest(variant=variant):
                 args = self.args(variant)
+                events = []
+
                 def console(args, board, build_id, acquired_at, connection):
                     self.assertEqual(build_id, "abc")
                     self.assertTrue(self.store.check_token(board, device.ACTIVE_LOCK.held.held["token"]))
                     connection.close()
+                    events.append("console")
+
+                def sync():
+                    self.assertTrue(self.store.check_token(BOARD_A, device.ACTIVE_LOCK.held.held["token"]))
+                    events.append("sync")
+
                 with self.scripts(), mock.patch.object(device.device_lock, "LockStore", return_value=self.store), \
                         mock.patch.object(device, "board_for_lock", return_value=(BOARD_A, None)), \
-                        mock.patch.object(device, "await_console", side_effect=console) as awaited:
+                        mock.patch.object(device, "await_console", side_effect=console), \
+                        mock.patch.object(device, "sync_clock_after_flash", side_effect=sync):
                     self.assertEqual(device.main(["--board", BOARD_A, "flash", "--variant", variant,
                                                   "--worktree", args.worktree]), 0)
-                self.assertEqual(awaited.call_count, int(variant != "release"))
+                self.assertEqual(events, [] if variant == "release" else ["console", "sync"])
                 self.assertIsNone(self.store.status(BOARD_A)["lock"])
+
+    def test_flash_clock_errors_warn_but_lock_failures_propagate(self):
+        args = self.args()
+        for error, code in ((OSError, 0), (RuntimeError, 0), (ValueError, 0),
+                            (device.LockBusy, device_lock.EXIT_BUSY), (device.LockLost, 1)):
+            with self.subTest(error=error), self.scripts(), \
+                    mock.patch.object(device.device_lock, "LockStore", return_value=self.store), \
+                    mock.patch.object(device, "board_for_lock", return_value=(BOARD_A, None)), \
+                    mock.patch.object(device, "await_console"), \
+                    mock.patch.object(device, "exchange_time", side_effect=error("clock failure")), \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(device.main(["--board", BOARD_A, "flash", "--variant", "dev",
+                                              "--worktree", args.worktree]), code)
+                self.assertIn("clock failure", stderr.getvalue())
+                self.assertEqual("warning: could not synchronize board clock" in stderr.getvalue(), code == 0)
+            self.assertIsNone(self.store.status(BOARD_A)["lock"])
 
     def flash(self, store=None, variant="dev", out=None, **fakes):
         store = store or self.store

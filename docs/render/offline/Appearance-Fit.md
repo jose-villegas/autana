@@ -42,22 +42,21 @@ and fitting would expose.
 The start uses quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
 with baked colours as appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
 
+The importer prepares the fit's start using [shared shape error](Mesh-Import.md#shared-shape-error).
+
 ```mermaid
 flowchart LR
-    V["Select source geometry"] --> S["Simplify to triangles<br/>less split_reserve"]
+    V["Select source geometry"] --> S["Allocate at<br/>shared shape error"]
     S --> F["Fit to training probes"]
-    T["Training probe references"] --> F
-    F --> J["Split T-junctions"]
-    J --> B["Snap back around<br/>new sky regions"]
-    B --> U["Split T-junctions"]
-    U --> G["Check closure and<br/>copy coverage"]
+    F --> J["Split seams, snap back,<br/>and split again"]
+    J --> G["Check closure and<br/>copy coverage"]
     H["Held-out probe references"] --> G
     G --> W["Write fitted mesh"]
-    W --> M["Score held-out path views"]
+    W --> M["Score held-out path"]
 ```
 
 Training probe views count the pixels each fitted triangle shows. The fit
-keeps the start's triangle count, including triangles the probes miss.
+keeps every start triangle, including triangles the probes miss.
 
 ## Alpha and cards
 
@@ -66,8 +65,8 @@ The depth and copy G-buffers preserve source triangle and carved flags.
 Probe fits add independent, finer-spaced geometry views to front and depth
 losses, so close copies constrain rest movement without colour references.
 
-Materials accepted by the card baker are hidden from camera references and
-the fit, while remaining in the light bake. MASK1 card copies are excluded
+Source triangles replaced by cards stay in the light bake and are hidden
+from camera references and the fit. MASK1 card copies are excluded
 from the fit's frozen-copy draw and copy-coverage gate.
 
 Training cycles through the frozen copies' object-space LOD cuts, using one uniform cut per copy mesh per step.
@@ -84,13 +83,9 @@ time zero. `size = [width, height]` sets the reference resolution.
 
 Fits require [`geometry.probes`](Mesh-Import.md#probes). An independent set of probe faces supplies the closure and copy-coverage gates.
 
-The fit keeps every start triangle. The start targets a soft rest floor of
-[`triangles - split_reserve`](Mesh-Import.md#variants-split_reserve). Cards and
-copies can lower it when `ceiling - split_reserve` binds.
-
-The start simplifies the rest using quadric
-error<sup>[[12]](../../Citations.md#garland-1997)</sup> with baked colour as an
-appearance attribute<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
+The start leaves room for the fit's seam splits inside its
+[`triangles` and `ceiling`](Mesh-Import.md#variants-triangles): its
+[split reserve](Mesh-Import.md#split-reserve) counts against both.
 
 The camera path supplies a separate dE76 score. Its held-out views are
 traced on demand in a cache keyed by their poses and render recipe. The
@@ -116,7 +111,7 @@ test $`\alpha_t`$; and clusters in view $`N_{c,v}`$:
 
 `cost_model.py` fits and applies the weights, retaining them and their source
 frames beside the model. The cost term $`\mathcal{E}_c`$ of [the loss](#the-loss)
-trades appearance for predicted time alongside the triangle budget. Generated
+trades appearance for predicted time at the start’s triangle count. Generated
 tables and findings live in the scene tools README.
 
 ## The loss
@@ -233,8 +228,8 @@ Each hole's restore stays only if its probe view's see-through count holds or
 falls. A source hit counts when the fit misses or lies beyond `BEHIND` times
 the source depth, after a square binary opening of width `OPENING`.
 
-The split mesh must fit within `triangles`. Raise `split_reserve` if the fit
-reports an overflow.
+The fitted bundle must fit both the drawn and stored triangle limits.
+When the seam splits overrun the split reserve, the fit names `SPLIT_RATE`.
 
 The fit log reports points moved back, holes left, restores kept and reverted,
 and triangles added across both splits. Remaining probe holes are informational.

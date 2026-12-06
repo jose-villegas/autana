@@ -754,17 +754,21 @@ curve_levels(const r3d_instance_t* instance, bool enabled) {
 }
 
 /* A culled instance keeps its level flags. Pick all visible instances in
- * round zero, then the share due each frame. */
+ * round zero, then the share due each frame. `curves` says its curves draw:
+ * without a `curve_state` to cut them, a `histogram` takes them all finest. */
 static inline __attribute__((always_inline)) bool
 level_pick(const level_pick_t* pick, int index, const r3d_instance_t* instance, const r3d_lens_t* lens,
-           r3d_lod_histogram_t* histogram, uint32_t* curve_state) {
+           r3d_lod_histogram_t* histogram, bool curves, uint32_t* curve_state) {
     const int every = pick->lod.pick_every;
     const bool due = every <= 1 || pick->round == 0 || ((uint32_t)index + pick->round) % (uint32_t)every == 0;
     if (!pick->picks || !due) {
         return false;
     }
     const bool curves_changed =
-        curve_state != NULL && r3d_lod_pick_curves(instance->mesh, lens, &pick->lod, curve_state);
+        curve_state != NULL && r3d_lod_pick_curves(instance->mesh, lens, &pick->lod, curve_state, histogram);
+    if (histogram != NULL && curves && curve_state == NULL) {
+        histogram->finest += R3D_CURVE_SEGMENT_TRIANGLES * r3d_curve_segment_count(r3d_lit_mesh_curves(instance->mesh));
+    }
     if (instance->lod_coarse != NULL && instance->mesh->lod_group_count > 0) {
         return curves_changed
                | r3d_lod_pick(instance->mesh, lens, &pick->lod, instance->lod_coarse,
@@ -793,13 +797,19 @@ cull_list_seek(const raster_t* raster, int from, uint16_t** culled, r3d_pipeline
     }
 }
 
+/* The picture pixels a ribbon widened to its least width can reach past the fitted frustum, in lens rows. */
+static float
+curve_row_padding(const raster_t* raster, const r3d_lens_t* lens) {
+    return R3D_CURVE_MIN_WIDTH_PX * (float)lens->height / (float)raster->height;
+}
+
 static void
 cull_curve_list(cull_job_t* job, const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* block,
-                r3d_depth_fit_t* fit, r3d_pipeline_curve_row_t* visible, cull_half_t* mine, const uint32_t* state) {
+                r3d_depth_fit_t* fit, r3d_pipeline_curve_row_t* visible, cull_half_t* mine, uint32_t* state) {
     FRAME_LAP("r3d.cull.curve");
-    const float row_padding = R3D_CURVE_MIN_WIDTH_PX * (float)lens->height / (float)job->raster->height;
-    visible->index = (uint16_t)r3d_pipeline_fit_curves(r3d_lit_mesh_curves(mesh), lens, block, fit, row_padding,
-                                                       visible + 1, &mine->curve_segments, state, 0, mesh->curve_count);
+    const float row_padding = curve_row_padding(job->raster, lens);
+    visible->index = (uint16_t)r3d_pipeline_fit_curves(mesh, lens, block, fit, row_padding, visible + 1,
+                                                       &mine->curve_segments, state, 0, mesh->curve_count);
     FRAME_LAP("r3d.cull.walk");
 }
 
@@ -811,9 +821,13 @@ cull_admitted(cull_job_t* job, picture_lens_t* picture, const r3d_instance_t* in
     r3d_depth_fit_t* fit = job->settings.depth_fit && !raster->finest_levels ? &mine->fit : NULL;
     r3d_lens_t lens;
     instance_lens(picture, instance, copy, &lens);
-    FRAME_LAP("r3d.cull.pick");
     uint32_t* curve_state = curve_levels(instance, curves && raster_census_head(raster)->curve_levels);
-    mine->levels_changed |= level_pick(&job->pick, i, instance, &lens, histogram, curve_state);
+    if (curve_state != NULL) {
+        FRAME_LAP("r3d.cull.curve");
+        r3d_pipeline_mark_curve_runs(instance->mesh, &lens, block, curve_row_padding(raster, &lens), curve_state);
+    }
+    FRAME_LAP("r3d.cull.pick");
+    mine->levels_changed |= level_pick(&job->pick, i, instance, &lens, histogram, curves, curve_state);
     FRAME_LAP("r3d.cull.walk");
     uint32_t* coarse = raster->finest_levels ? NULL : instance->lod_coarse;
     culled[0] = (uint16_t)cull_instance(instance->mesh, coarse, job->settings.cull, &lens, job->settings.lod.blend,
@@ -874,13 +888,13 @@ cull_shared_curves(void* ctx, int first, int end) {
     picture_lens_init(&picture, raster, job->view, false);
     r3d_lens_t lens;
     instance_lens(&picture, instance, NULL, &lens);
-    const float padding = R3D_CURVE_MIN_WIDTH_PX * (float)lens.height / (float)raster->height;
+    const float padding = curve_row_padding(raster, &lens);
     r3d_depth_fit_t* fit = job->settings.depth_fit && !raster->finest_levels ? &mine->fit : NULL;
-    const uint32_t* state = curve_levels(instance, raster_census_head(raster)->curve_levels);
+    uint32_t* state = curve_levels(instance, raster_census_head(raster)->curve_levels);
     FRAME_LAP("r3d.cull.curve");
-    job->shared_count[half] = (uint16_t)r3d_pipeline_fit_curves(
-        r3d_lit_mesh_curves(instance->mesh), &lens, job->buffers->work[half], fit, padding,
-        job->shared_visible + 1 + first, &mine->curve_segments, state, first, end);
+    job->shared_count[half] =
+        (uint16_t)r3d_pipeline_fit_curves(instance->mesh, &lens, job->buffers->work[half], fit, padding,
+                                          job->shared_visible + 1 + first, &mine->curve_segments, state, first, end);
     FRAME_LAP_END();
 }
 
@@ -989,7 +1003,8 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
         work->census_changed |= levels_changed;
     }
     if (work->cull.pick.steer != NULL) {
-        steer_end(&work->cull.pick, stats->triangles);
+        const size_t curve_triangles = R3D_CURVE_SEGMENT_TRIANGLES * raster_census_head(raster)->curve_segments;
+        steer_end(&work->cull.pick, stats->triangles + (int)curve_triangles);
     }
     FRAME_LAP_END();
     return depth_near;

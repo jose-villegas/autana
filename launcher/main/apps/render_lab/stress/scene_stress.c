@@ -275,16 +275,12 @@ take_curves(void) {
         return false;
     }
     const r3d_curve_set_t set = stress_curves(shown, block);
-    const size_t knot_count = r3d_curve_knot_count(set);
-    uint16_t* errors = lab_scene_take(knot_count * sizeof(*errors));
-    if (errors == NULL) {
-        fail("no memory for curve errors");
+    uint16_t* levels = lab_scene_take(r3d_lit_mesh_curve_bytes(set));
+    if (levels == NULL) {
+        fail("no memory for curve levels");
         return false;
     }
-    r3d_curve_knot_errors(set, errors);
-    mesh[0].mesh.curve_errors = errors;
-    mesh[0].mesh.curves = set.curves;
-    mesh[0].mesh.curve_count = (uint16_t)set.curve_count;
+    r3d_lit_mesh_attach_curves(&mesh[0].mesh, set, levels);
     if (!renderer_reserve_lod(slots[0], r3d_lod_instance_words(&mesh[0].mesh))) {
         fail("no memory for curve levels");
         return false;

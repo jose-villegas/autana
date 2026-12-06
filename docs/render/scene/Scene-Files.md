@@ -260,10 +260,14 @@ validation checks ownership, set range, encoding and element count.
 `source` defaults to `"camera_region"`. The region source casts from points in
 the camera's `region`. It is the visibility source for probe-fit starts.
 
-`rounds` is how many random tries each triangle gets. A try tests
-one point of the triangle plus one for each whole multiple of the mean triangle area,
-so a large face is kept by how much of it shows, not by where a single point
-lands.
+`rounds` is how many random tries each triangle gets. A try tests one point of
+the triangle plus one for each whole multiple of the mean triangle area of the
+source as loaded, so a large face is kept by how much of it shows, not by where a
+single point lands.
+
+Each try's points come from a key made of the triangle's corners and the seed.
+Removing other faces, as cards do, leaves a triangle's tries unchanged: only
+what occludes it changes its verdict.
 
 The image is the same import with the cull off above and on below, cropped
 where they differ most: without the cull the budget goes to hidden surfaces.
@@ -285,7 +289,7 @@ are the sky light's `rays`; `bake_fidelity.py` scores your own settings.
 #### fit
 
 The import must have [`geometry.probes`](../offline/Mesh-Import.md#probes).
-The variant's `triangles` caps the fitted rest. The fit keeps every start triangle.
+The variant's limits cover the fitted rest and its copies. The fit keeps every start triangle.
 [Fit stages](../offline/Appearance-Fit.md#stages)
 
 #### fit.poses
@@ -521,7 +525,7 @@ no bake step reads it.
 
 | Key | Meaning |
 |---|---|
-| `region = { min, max }` | the box the camera may occupy; region visibility casts from points inside it, and a sealed import's probes stand in it |
+| `region = { min, max }` | the box the camera may occupy. Region visibility casts from random points inside it. A sealed import's probes, and the ones that cull a fitted rest's finest triangles, stand in it. |
 | `background` | 0xRRGGBB, default black: the colour a pixel no mesh covers shows, on the panel and in the source reference |
 
 The camera looks down its own -z in the source frame. The pack carries its

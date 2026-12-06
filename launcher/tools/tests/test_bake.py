@@ -644,6 +644,22 @@ class StageTests(unittest.TestCase):
                 self.assertIsNotNone(changed["fit"])
                 self.assertNotEqual(changed["fit"], keys["fit"])
 
+    def test_levels_key_the_camera_region_with_fixed_fit_bytes(self):
+        job, scene = fitted_job()
+        moved = copy.deepcopy(scene)
+        moved.region = ((-1, -1, -1), (1, 1, 1))
+        starts = AnyStart()
+        before = bake.stage_keys(job, scene, TOOL_KEYS, starts)
+        digest = bake.digest
+        # Hold the far skins' start and the fit's seal fixed while varying the levels stage's region.
+        with mock.patch.object(bake, "mesh_recipe", return_value=bake.mesh_recipe(job, scene, TOOL_KEYS)), \
+                mock.patch.object(bake, "digest", side_effect=lambda recipe: before["fit"]
+                                  if recipe[0] == "fit" else digest(recipe)):
+            after = bake.stage_keys(job, moved, TOOL_KEYS, starts)
+        self.assertEqual({key: value for key, value in before.items() if key != "levels"},
+                         {key: value for key, value in after.items() if key != "levels"})
+        self.assertNotEqual(before["levels"], after["levels"])
+
     def test_a_fit_waits_for_reference_bytes_and_counts_them_independently_of_its_start(self):
         job, scene = fitted_job()
         keys = bake.stage_keys(job, scene, TOOL_KEYS)
@@ -766,7 +782,7 @@ class CarvedBakeTests(FittedBakeCase):
 
     def test_each_carved_renderer_has_its_own_bundle_start_and_byte_keyed_fit(self):
         path = self.root / "mesh.import.toml"
-        path.write_text(path.read_text() + '\n[[objects.meshes]]\nmatch = { material = "m" }\ntriangles = 4\n')
+        path.write_text(path.read_text() + '\n[[objects.meshes]]\nmatch = { material = "m" }\n')
         found = self.bakes(AnyStart())
         starts = [item for item in found if item.kind == "mesh"]
         fits = [item for item in found if item.kind == "fit"]

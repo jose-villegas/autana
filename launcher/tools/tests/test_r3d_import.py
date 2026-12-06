@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import pathlib
+import re
 import sys
 import tempfile
 import tomllib
@@ -26,6 +27,7 @@ try:
     from r3d import mesh_import, mesh_source, ray_query
     from r3d.light import LIGHTS, encode_srgb8, light, to_srgb8
     from r3d.lit_mesh import read_lit_mesh
+    from r3d.objects.allocate import SPLIT_RATE
 except ImportError:
     np = None
 
@@ -44,7 +46,7 @@ OUTPUT = '[output]\nname = "mesh"\n'
 NO_LEVELS = '[geometry]\nlod = false\n'
 AMBIENT = '[ambient]\ncolor = [1.0, 1.0, 1.0]\nintensity = 0.1\n'
 TONEMAP = 'tonemap_white = 0.3\n'
-SIMPLIFY = '[geometry]\nsimplify = { dense_edge = 1.0, props = [], props_share = 0.3, seal_seams = true, colour_deviation = 1.0 }\n'
+SIMPLIFY = '[geometry]\nsimplify = { dense_edge = 1.0, seal_seams = true, colour_deviation = 1.0 }\n'
 VARIANT = '[[variants]]\nname = "mesh"\ntriangles = 10\n'
 BAKE = '[bake]\nray_offset = 0.5\ncolour_merge_step = 6\n'
 HEAD = TONEMAP + AMBIENT + BAKE
@@ -189,9 +191,21 @@ class ImportTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.rejects(message, body)
 
-    def test_a_copy_budget_names_a_variant(self):
-        rule = '[[objects.meshes]]\nmatch = { material = "m" }\ntriangles = 4\nvariants = { other = 2 }\n'
-        self.rejects(r"objects\.meshes\[0\]\.variants\.other names no variant", SIMPLIFY + rule + VARIANT)
+
+    def test_removed_import_count_keys(self):
+        rule = '[[objects.meshes]]\nmatch = { material = "m" }\n'
+        cases = {
+            "objects.meshes[0].triangles": SIMPLIFY + rule + 'triangles = 4\n' + VARIANT,
+            "objects.meshes[0].variants": SIMPLIFY + rule + 'variants = { mesh = 4 }\n' + VARIANT,
+            "objects.meshes[0].min_triangles": SIMPLIFY + rule + 'min_triangles = 4\n' + VARIANT,
+            "variants[0].objects_scale": SIMPLIFY + VARIANT + 'objects_scale = 0.5\n',
+            "variants[0].split_reserve": SIMPLIFY + VARIANT + 'split_reserve = 3\n',
+            "geometry.simplify.props": SIMPLIFY.replace("dense_edge", "props = [], dense_edge") + VARIANT,
+            "geometry.simplify.props_share": SIMPLIFY.replace("dense_edge", "props_share = 0.3, dense_edge") + VARIANT,
+        }
+        for key, body in cases.items():
+            with self.subTest(key=key):
+                self.rejects(re.escape(key) + " is not a known setting", body)
 
     def test_probes_read_closed_and_need_a_fitted_import(self):
         geometry = SIMPLIFY.removeprefix("[geometry]\n")
@@ -222,29 +236,7 @@ class ImportTests(unittest.TestCase):
     def test_variant_budget_and_optional_ceiling(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = load_import_settings(write_import(directory, output='[output]\n', body=SIMPLIFY + VARIANT))
-        self.assertEqual(vars(settings.variants[0]), {"name": "mesh", "triangles": 10, "ceiling": None,
-                                                       "objects_scale": 1.0, "split_reserve": 0})
-
-    def test_a_probe_variant_accepts_a_split_reserve_below_its_triangles(self):
-        body = SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT
-        for reserve in (0, 9):
-            with self.subTest(reserve=reserve), tempfile.TemporaryDirectory() as directory:
-                path = write_import(directory, output='[output]\n', body=body + f"split_reserve = {reserve}\n")
-                self.assertEqual(load_import_settings(path).variants[0].split_reserve, reserve)
-
-    def test_a_variant_accepts_a_split_reserve_without_probes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            body = SIMPLIFY + VARIANT + "split_reserve = 3\n"
-            settings = load_import_settings(write_import(directory, output='[output]\n', body=body))
-        self.assertEqual(settings.variants[0].split_reserve, 3)
-
-    def test_a_probe_variant_refuses_an_invalid_split_reserve(self):
-        body = SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT
-        for reserve, error in (("-1", "must be nonnegative"), ("10", "must be smaller than triangles"),
-                               ("11", "must be smaller than triangles"), ("1.5", "must be an integer"),
-                               ("true", "must be an integer")):
-            with self.subTest(reserve=reserve):
-                self.rejects(f"split_reserve {error}", body + f"split_reserve = {reserve}\n")
+        self.assertEqual(vars(settings.variants[0]), {"name": "mesh", "triangles": 10, "ceiling": None})
 
     def test_basic_settings_turn_no_step_on(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -827,12 +819,12 @@ class AuthoredImportTests(unittest.TestCase):
         self.assertEqual(len(mesh.tris), 12)
 
     def test_an_albedo_bake_runs_no_step(self):
-        steps = ("drop_masked", "visible_from_region", "light", "simplify", "densify", "face_colours",
-                 "merge_matching_colours")
+        steps = ((mesh_source, "drop_masked"), *((mesh_import, name) for name in (
+            "visible_from_region", "light", "simplify", "densify", "face_colours", "merge_matching_colours")))
         for scene in (None, renderer()):
             with self.subTest(scene=bool(scene)), tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
-                for name in steps:
-                    stack.enter_context(mock.patch(f"r3d.mesh_import.{name}", side_effect=AssertionError(name)))
+                for module, name in steps:
+                    stack.enter_context(mock.patch.object(module, name, side_effect=AssertionError(name)))
                 self.assertEqual(self.bake(directory, scene), 0)
                 mesh = read_lit_mesh(pathlib.Path(directory) / "mesh.bundle")
             self.assertEqual((len(mesh.tris), len(mesh.pos)), (12, 8))
@@ -871,14 +863,17 @@ class AuthoredImportTests(unittest.TestCase):
     def test_a_fitted_renderer_without_a_gpu_writes_its_cpu_start(self):
         objects = (renderer(extra='bake = true\nvariant = "mesh"\n' + FIT) + sun_object()
                    + camera(path=True, region=False))
+        # Room for the fitted start's floors and its split reserve.
+        budget = 20
+        variant = VARIANT.replace("triangles = 10", f"triangles = {budget}")
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
+            write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + variant)
             path = write_scene(root, objects, HEAD, name="hall.scene.toml")
             with contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(mesh_import.main([str(path)]), 0)
             lit = read_lit_mesh(root / "hall.mesh.bundle")
-        self.assertLessEqual(len(lit.tris), 10)
+        self.assertLessEqual(len(lit.tris), budget)
         self.assertIn("CUDA", err.getvalue())
 
     @needs_llvm
@@ -977,7 +972,7 @@ class BakeStepTests(unittest.TestCase):
                 mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
         self.assertEqual(seen, [own])
 
-    def test_bake_geometry_caps_the_start_budget_at_the_available_triangles(self):
+    def test_bake_geometry_passes_the_budgets_and_a_fitted_starts_split_rate(self):
         with tempfile.TemporaryDirectory() as directory:
             body = SIMPLIFY + 'probes = { face = 64 }\n' + VARIANT
             path = write_import(directory, output='[output]\n', body=body)
@@ -986,33 +981,37 @@ class BakeStepTests(unittest.TestCase):
             p = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
             source = triangle_source(p)
             with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                    mock.patch.object(mesh_import, "shade_unlit", return_value=(p, np.zeros_like(p), source.tri_v)), \
+                    mock.patch.object(mesh_import, "shade_unlit",
+                                      side_effect=lambda src, m, points, tris, d: (points, np.zeros_like(points), tris)), \
                     mock.patch.object(mesh_import, "thin_keep", wraps=mesh_import.thin_keep) as thin, \
-                    mock.patch.object(mesh_import, "simplify", side_effect=lambda p, c, t, m, *a, **kw: (p, c, t, m)) as simplify:
-                for reserve, available, expected in ((3, 8, 7), (3, 6, 6), (0, None, 10)):
-                    with self.subTest(reserve=reserve, available=available):
-                        variant.split_reserve = reserve
+                    mock.patch.object(mesh_import, "simplify", wraps=mesh_import.simplify) as simplify:
+                for fit, available in ((None, 8), (None, None), (SimpleNamespace(), 8)):
+                    with self.subTest(fit=fit, available=available):
+                        job.renderer.fit = fit
                         variant.ceiling = available
-                        geometry = mesh_import.bake_geometry(job, None)
-                        self.assertEqual(thin.call_args.args[5], variant.triangles - reserve)
-                        self.assertEqual(simplify.call_args.args[4], expected)
-                        self.assertEqual(geometry.mesh_report["rest_budget"], expected)
+                        mesh_import.bake_geometry(job, None)
+                        allocation = simplify.call_args.kwargs["allocation"]
+                        self.assertEqual(thin.call_args.args[5], variant.triangles)
+                        self.assertEqual(simplify.call_args.args[4], variant.triangles)
+                        self.assertEqual((allocation.ceiling, allocation.split_rate),
+                                         (available, 0.0 if fit is None else SPLIT_RATE))
 
     def test_the_simplifier_gets_the_imports_colour_deviation(self):
-        steps = SimpleNamespace(dense_edge=10.0, props=set(), props_share=0.3, seal_seams=True, colour_deviation=2.5)
+        steps = SimpleNamespace(dense_edge=10.0, seal_seams=True, colour_deviation=2.5)
         settings = SimpleNamespace(cards=None, curves=False, seed=1, position_scale=None, alpha_keep=None, thin=None, simplify=steps, double_sided=set(), meshes=[])
         p = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
         source = triangle_source(p)
         given = {}
+        run = mesh_import.simplify
 
-        def simplify(pos, rgb, tris, labels, *rest, **options):
+        def simplify(*args, **options):
             given.update(options)
-            return pos, rgb, tris, labels
+            return run(*args, **options)
 
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import, "shade_unlit", return_value=(p, np.zeros((3, 3)), np.array([[0, 1, 2]]))), \
                 mock.patch.object(mesh_import, "simplify", side_effect=simplify):
-            renderer_ = SimpleNamespace(visibility=None, variant=SimpleNamespace(triangles=1, split_reserve=0))
+            renderer_ = SimpleNamespace(visibility=None, variant=SimpleNamespace(triangles=1))
             mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
         self.assertEqual(given["colour_deviation"], 2.5)
 
@@ -1223,7 +1222,7 @@ class LocalSourceTests(unittest.TestCase):
         from bake import bake
         from r3d.fitted_variant import reference_digest
 
-        def keys(shaping, split_reserve=0, triangles=10):
+        def keys(shaping, triangles=10):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + shaping + VARIANT)
@@ -1231,7 +1230,6 @@ class LocalSourceTests(unittest.TestCase):
                 objects = renderer(extra='variant = "mesh"\nbake = true\n' + fit)
                 scene = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD))
                 job = scene.renderers[0]
-                job.renderer.variant.split_reserve = split_reserve
                 job.renderer.variant.triangles = triangles
                 start = bake.stage_keys(job, scene, {stage: stage for stage in bake.STAGES})["start"]
                 return start, reference_digest(job, scene), fit_key(job, scene), job
@@ -1242,12 +1240,10 @@ class LocalSourceTests(unittest.TestCase):
         self.assertNotEqual(probed[1], reference, "probes left the reference key alone")
         self.assertNotEqual(probed[2], fit)
         self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], probed[1], "the spacing is not in the key")
-        for reserve, triangles in ((1, 10), (0, 11)):
-            with self.subTest(reserve=reserve, triangles=triangles):
-                changed = keys("probes = { spacing = 2.0 }\n", reserve, triangles)
-                self.assertNotEqual(changed[0], probed[0])
-                self.assertEqual(changed[1], probed[1])
-                self.assertNotEqual(changed[2], probed[2], "the fit's limit changed even with identical inputs")
+        changed = keys("probes = { spacing = 2.0 }\n", triangles=11)
+        self.assertNotEqual(changed[0], probed[0])
+        self.assertEqual(changed[1], probed[1])
+        self.assertNotEqual(changed[2], probed[2], "the fit's limit changed even with identical inputs")
 
     def test_doc_stamp_covers_source_directory(self):
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))

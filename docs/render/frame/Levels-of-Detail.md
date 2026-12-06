@@ -4,10 +4,11 @@ A baked mesh carries coarser levels of its clusters; the cull picks a level per
 cluster group by its error in output pixels, and a blend can soften the switch.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Host["host, at bake"]
         direction LR
         Fit[fitted mesh] --> Levels[levels<br/>clusterlod] --> Bake[outward push,<br/>LLOD records]
+        Bake --> Trim[cut finest triangles<br/>no probe sees]
     end
     subgraph Board["board, every frame"]
         direction LR
@@ -43,6 +44,7 @@ flowchart TB
 | Rule | Why |
 |---|---|
 | Level 0 is `clusterlod`'s own clusters of the fitted mesh | one tree; a fit starts without levels |
+| In a fitted rest, cut level-0 triangles no free-space probe sees. A cluster that would be empty keeps its largest triangle | the board draws fewer hidden triangles while the cluster tree and level groups keep their references |
 | Positions only; a coarse cluster samples colour from the nearest level-0 surface facing its way | a one-colour strip is not simplified alone |
 | One hierarchy per sidedness, shared positions locked | the two meet without a crack |
 | Coarse vertices pushed outward up to the group's error | a coarse level never sits inside the surface it replaces |
@@ -96,8 +98,10 @@ and each knot's load-time error. Below the threshold the curve drops or the
 knot is skipped, respectively.
 
 The flags live with each instance after its group state. Clear flags keep all
-curves and knots. The finest draw uses the full curves. A budget-steered
-tolerance applies to curves while the budget counts triangles alone.
+curves and knots. The finest draw uses the full curves. The budget counts a
+curve segment as its ribbon's two triangles: the pick adds them to the finest,
+a skipped knot's segment at its error's bin and the rest at the bin where the
+curve drops, and the frame's kept segments to what it drew.
 
 ## The budget
 

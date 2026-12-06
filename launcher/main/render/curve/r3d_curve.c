@@ -16,9 +16,11 @@ R3D_PATH(curve_projection_divisions, "curve.projection_divisions");
 R3D_PATH(curve_screen_clips, "curve.screen_clips");
 R3D_PATH(curve_segments_setup, "curve.segments_setup");
 R3D_PATH(curve_ribbons, "curve.ribbons");
+R3D_PATH(curve_lines, "curve.lines");
 R3D_PATH(curve_triangles, "curve.triangles");
 R3D_PATH(curve_segments_coalesced, "curve.segments_coalesced");
 R3D_PATH(curve_segments_rejected, "curve.segments_rejected");
+R3D_PATH(curve_segments_hidden, "curve.segments_hidden");
 
 #define QUAD_CORNERS     R3D_SPAN_RIBBON_CORNERS
 #define TRIANGLE_CORNERS 3
@@ -150,8 +152,10 @@ clip_near(knot_t* a, knot_t* b, const r3d_lens_t* lens) {
     return true;
 }
 
+/* Snaps `count` corners into `out` (past QUAD_CORNERS into `extra`) and boxes their pixel centres, each side
+ * widened by `pad` subpixels and kept in the picture's first row and column. */
 static bool
-snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out, r3d_span_ribbon_vertex_t* extra) {
+snap_ribbon(const corner_t* corners, int count, int pad, r3d_curve_segment_t* out, r3d_span_ribbon_vertex_t* extra) {
     int lo_x = INT_MAX;
     int lo_y = INT_MAX;
     int hi_x = 0;
@@ -167,7 +171,7 @@ snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out, r3d_sp
         hi_x = mathi_max(hi_x, x);
         hi_y = mathi_max(hi_y, y);
     }
-    const recti_t box = r3d_span_centres(lo_x, lo_y, hi_x, hi_y);
+    const recti_t box = r3d_span_centres(mathi_max(lo_x - pad, 0), mathi_max(lo_y - pad, 0), hi_x + pad, hi_y + pad);
     if (recti_is_empty(box)) {
         return false;
     }
@@ -178,6 +182,12 @@ snap_ribbon(const corner_t* corners, int count, r3d_curve_segment_t* out, r3d_sp
     out->count = (uint8_t)count;
     out->extra = NULL;
     return true;
+}
+
+/* A coverage fraction as the span fill's level: past 1, opaque. */
+static uint16_t
+coverage_level(float coverage) {
+    return coverage < 1.0F ? (uint16_t)((coverage * R3D_SPAN_COVERAGE_FULL) + CURVE_HALF) : R3D_SPAN_COVERAGE_OPAQUE;
 }
 
 static r3d_span_ribbon_vertex_t*
@@ -211,7 +221,7 @@ snap_clipped_ribbon(const corner_t corners[QUAD_CORNERS], const r3d_lens_t* lens
     R3D_PATH_ADD(curve_screen_clips, 1);
     const int count = clip_ribbon(clipped, lens);
     r3d_span_ribbon_vertex_t extra[SCREEN_PLANES];
-    if (count < TRIANGLE_CORNERS || !snap_ribbon(clipped, count, out, extra)) {
+    if (count < TRIANGLE_CORNERS || !snap_ribbon(clipped, count, 0, out, extra)) {
         return false;
     }
     if (count > QUAD_CORNERS) {
@@ -264,6 +274,66 @@ projected_length_squared(const knot_t* a, const knot_t* b) {
     return (dx * dx) + (dy * dy);
 }
 
+/* The part of a->b inside the picture, as parameters along it (Liang and Barsky 1984); false when none is. */
+static bool
+clip_line(const knot_t* a, const knot_t* b, const r3d_lens_t* lens, float* t0, float* t1) {
+    *t0 = 0.0F;
+    *t1 = 1.0F;
+    const float width = (float)lens->width;
+    const float height = (float)lens->height;
+    if (a->x >= 0.0F && a->x <= width && a->y >= 0.0F && a->y <= height && b->x >= 0.0F && b->x <= width && b->y >= 0.0F
+        && b->y <= height) {
+        return true;
+    }
+    const float dx = b->x - a->x;
+    const float dy = b->y - a->y;
+    const float p[SCREEN_PLANES] = {-dx, dx, -dy, dy};
+    const float q[SCREEN_PLANES] = {a->x, width - a->x, a->y, height - a->y};
+    for (int i = 0; i < SCREEN_PLANES; i++) {
+        if (p[i] == 0.0F) {
+            if (q[i] < 0.0F) {
+                return false;
+            }
+            continue;
+        }
+        const float r = q[i] / p[i];
+        if (p[i] < 0.0F) {
+            *t0 = mathf_max(*t0, r);
+        } else {
+            *t1 = mathf_min(*t1, r);
+        }
+    }
+    return *t0 <= *t1;
+}
+
+/* A segment both of whose ends are at most R3D_CURVE_MIN_WIDTH_PX wide, as the one-pixel line between them: its
+ * coverage is the ribbon's times length over height, the ink the ribbon's 1 / cos pixels a row held. */
+static bool
+line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, const r3d_lens_t* lens,
+             r3d_curve_segment_t* out) {
+    float t0 = 0.0F;
+    float t1 = 1.0F;
+    if (!clip_line(a, b, lens, &t0, &t1)) {
+        return false;
+    }
+    const float dx = b->x - a->x;
+    const float dy = b->y - a->y;
+    const float coverage = ink * mathf_sqrt((dx * dx) + (dy * dy)) * mathf_recip(mathf_abs(dy));
+    const float ts[R3D_SPAN_LINE_ENDS] = {t0, t1};
+    corner_t ends[R3D_SPAN_LINE_ENDS];
+    for (int i = 0; i < R3D_SPAN_LINE_ENDS; i++) {
+        ends[i] = (corner_t){a->x + (ts[i] * dx), a->y + (ts[i] * dy), az + (ts[i] * (bz - az))};
+    }
+    /* A line's pixels reach half a pixel past its ends' centres. */
+    if (!snap_ribbon(ends, R3D_SPAN_LINE_ENDS, R3D_SUBPIXEL / 2, out, NULL)) {
+        return false;
+    }
+    out->right++; /* a line draws the column its position is in, which its last pixel centre can be short of */
+    out->quad = false;
+    out->coverage = coverage_level(coverage);
+    return true;
+}
+
 static __attribute__((noinline)) bool
 segment(const knot_t* from, const knot_t* to, float length_squared, const r3d_curve_prepare_t* setup,
         r3d_curve_segment_t* out) {
@@ -280,23 +350,26 @@ segment(const knot_t* from, const knot_t* to, float length_squared, const r3d_cu
     }
     const float ar = a.radius * radius_scale * a.inverse_z;
     const float br = b.radius * radius_scale * b.inverse_z;
-    const float ah = mathf_max(ar, R3D_CURVE_MIN_WIDTH_PX * CURVE_HALF);
-    const float bh = mathf_max(br, R3D_CURVE_MIN_WIDTH_PX * CURVE_HALF);
+    const float least = R3D_CURVE_MIN_WIDTH_PX * CURVE_HALF; /* the half width a segment draws at, at the least */
     const float az = mathf_min(1.0F, lens->depth_near * a.inverse_z);
     const float bz = mathf_min(1.0F, lens->depth_near * b.inverse_z);
+    out->color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
+    out->depth = r3d_span_depth_limit(mathf_max(az, bz));
+    /* A line draws no slower than the ribbon only where the segment is taller than wide. */
+    const bool steep = mathf_abs(b.y - a.y) > mathf_abs(b.x - a.x);
+    if (steep && ar <= least && br <= least && length_squared >= CURVE_SKIP_SQUARED) {
+        return line_segment(&a, &b, az, bz, (ar + br) * mathf_recip(least + least), lens, out);
+    }
+    const float ah = mathf_max(ar, least);
+    const float bh = mathf_max(br, least);
     corner_t corners[QUAD_CORNERS];
     ribbon_corners(&a, &b, length_squared, ah, bh, az, bz, corners);
     out->quad = ribbon_inside(corners, lens);
-    if (!(out->quad ? snap_ribbon(corners, QUAD_CORNERS, out, NULL) : snap_clipped_ribbon(corners, lens, out, setup))) {
+    if (!(out->quad ? snap_ribbon(corners, QUAD_CORNERS, 0, out, NULL)
+                    : snap_clipped_ribbon(corners, lens, out, setup))) {
         return false;
     }
-    out->color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
-    out->coverage = R3D_SPAN_COVERAGE_OPAQUE;
-    if (ar < ah || br < bh) {
-        const float coverage = (ar + br) * mathf_recip(ah + bh);
-        out->coverage =
-            coverage < 1.0F ? (uint16_t)((coverage * R3D_SPAN_COVERAGE_FULL) + CURVE_HALF) : R3D_SPAN_COVERAGE_OPAQUE;
-    }
+    out->coverage = ar < ah || br < bh ? coverage_level((ar + br) * mathf_recip(ah + bh)) : R3D_SPAN_COVERAGE_OPAQUE;
     return true;
 }
 
@@ -305,13 +378,30 @@ span_vertex(r3d_span_ribbon_vertex_t corner) {
     return (r3d_span_vertex_t){.x = corner.x, .y = corner.y, .z = corner.z};
 }
 
+/* The box's middle pixel answers first: a ribbon on view mostly shows there, and its corners seldom. */
+static bool
+segment_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box) {
+    return recti_is_empty(box)
+           || (gfx_target_depth(&target->rows, box.y + (box.h / 2))[box.x + (box.w / 2)] >= bound
+               && r3d_span_hidden(target, bound, box));
+}
+
 void
 r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target_t* target) {
     if (segment->end_row <= target->rows.first_row || segment->first_row >= gfx_target_end_row(&target->rows)) {
         return;
     }
-    R3D_PATH_ADD(curve_ribbons, 1);
     const recti_t box = recti_from_edges(segment->left, segment->first_row, segment->right, segment->end_row);
+    if (segment_hidden(target, segment->depth + 1, r3d_span_window_box(target, box))) {
+        R3D_PATH_ADD(curve_segments_hidden, 1);
+        return;
+    }
+    if (segment->count == R3D_SPAN_LINE_ENDS) {
+        R3D_PATH_ADD(curve_lines, 1);
+        r3d_span_line(target, segment->corners, segment->color, segment->coverage);
+        return;
+    }
+    R3D_PATH_ADD(curve_ribbons, 1);
     if (segment->quad && r3d_span_ribbon(target, segment->corners, box, segment->color, segment->coverage)) {
         return;
     }

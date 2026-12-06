@@ -275,7 +275,10 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     settings = job.settings
     selecting_cards = hide_cards and hidden_cards is None and settings.cards is not None
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
-    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards)
+    rules = {}
+    if selecting_cards and settings.meshes:
+        _, _, rules = card_emit.card_rules(source, settings, carve=True)
+    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards, rules=rules)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     source.corner_normals = corner_normals(source.p, source.tri_v)
@@ -287,10 +290,10 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     return source
 
 
-def camera_hidden(source, settings, scene=None, hidden_cards=None):
+def camera_hidden(source, settings, scene=None, hidden_cards=None, *, rules=None):
     """Source triangles hidden on camera rays, from the fit's card matches or card selection."""
     if hidden_cards is None:
-        accepted, _ = card_emit.carded(source, settings, scene)
+        accepted, _ = card_emit.carded(source, settings, scene, rules or {})
         hidden_cards = (shape['rule']['match'] for _, shape, _ in accepted)
     return card_decide.replaced_triangles(source, hidden_cards)
 

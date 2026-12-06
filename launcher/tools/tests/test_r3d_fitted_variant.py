@@ -1,6 +1,8 @@
 """Checks the fitted-variant recipe: the meshes it writes, its poses files,
 which renderer a name picks and the sweep over fit settings. Needs NumPy."""
 
+import contextlib
+import io
 import pathlib
 import sys
 import tempfile
@@ -73,6 +75,34 @@ class WriteBakedTests(unittest.TestCase):
         lit.assert_not_called()
         self.assertIsNone(back.face_colors)
         self.assertTrue((back.rgb == 100).all())
+
+
+    def test_a_fitted_variant_with_no_emitted_rest_raises_before_writing(self):
+        from r3d.import_settings import SettingsError
+
+        renderer = SimpleNamespace(fit=True, variant=SimpleNamespace(name="empty"), face_samples=None)
+        job = SimpleNamespace(renderer=renderer)
+        geometry = SimpleNamespace(positions=[], tris=[])
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            with self.assertRaisesRegex(SettingsError, r"fitted variant 'empty' has no rest mesh"):
+                mesh_import.write_baked(job, None, work, "empty", geometry)
+            self.assertEqual(list(work.iterdir()), [])
+
+    def test_an_all_carved_non_fit_variant_writes_its_copies(self):
+        from r3d import mesh_bundle
+        from test_mesh_bundle import bundle_fixture
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            _, expected, geometry, job, scene = bundle_fixture(work)
+            geometry.tris = geometry.tris[:0]
+            job.renderer.variant = SimpleNamespace(name="carved")
+            mesh = mesh_import.write_baked(job, scene, work, "carved", geometry)
+            entries, copies = mesh_bundle.decode((work / f"carved{mesh_bundle.SUFFIX}").read_bytes())
+        self.assertEqual(len(mesh.tris), 0)
+        self.assertEqual(len(copies), len(expected))
+        self.assertNotIn("carved", {name for name, _, _ in entries})
 
 
 @unittest.skipIf(parse_poses is None, "needs NumPy")
@@ -322,7 +352,7 @@ class SweepTests(unittest.TestCase):
     def test_a_sweep_reuses_one_prepared_reference_set(self):
         renderer = SimpleNamespace(variant=SimpleNamespace(name="tiny_fitted"),
                                    fit=SimpleNamespace(samples=1, denoise=False))
-        job = SimpleNamespace(settings=SimpleNamespace(path="settings", fit=UNSHAPED), bake=SimpleNamespace(), renderer=renderer,
+        job = SimpleNamespace(settings=SimpleNamespace(path="settings", fit=UNSHAPED, cards=None, meshes=[]), bake=SimpleNamespace(), renderer=renderer,
                               object=SimpleNamespace(name="tiny"), asset_name="scene.tiny")
         scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.0,
                                 camera=SimpleNamespace(components={"camera": SimpleNamespace()}))
@@ -367,7 +397,7 @@ class SweepTests(unittest.TestCase):
         recipe = SimpleNamespace(steps=3, batch=1, laplacian=0.5, normal_weight=0.25, surface_weight=10.0, surface_margin=0.25)
         job = SimpleNamespace(asset_name="scene.entry", object=SimpleNamespace(name="entry"),
                               settings=SimpleNamespace(fit=SimpleNamespace(probes=object())), renderer=SimpleNamespace(
-            fit=recipe, variant=SimpleNamespace(name="variant_name", triangles=1, split_reserve=0)))
+            fit=recipe, variant=SimpleNamespace(name="variant_name", triangles=1)))
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory) / "work"
             work.mkdir()

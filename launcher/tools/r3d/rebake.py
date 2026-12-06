@@ -5,9 +5,8 @@ the data format costs.
     python launcher/tools/r3d/rebake.py MESH.bundle [options]
 
 from the repository root. The rest is rewritten in place unless --out-dir says
-otherwise, and rewriting what was written is a fixed point: the same
-triangles always give the same bytes. Anything before that stage, the model,
-its simplification or its light, needs the import settings that baked it.
+otherwise. Rebaking clusters the triangles in the input bundle. The model,
+its simplification and its light need the import settings that baked it.
 Copy entries pass through unchanged. Run build_pack.py to put the result in the pack.
 """
 
@@ -18,7 +17,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import log, mesh_bundle, lod_asset
-from r3d.lit_mesh import read_bundle_mesh
+from r3d.lit_mesh import read_rest_mesh
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.import_settings import MESHLET_TRIANGLES, load_import_settings  # noqa: E402
 
@@ -44,11 +43,12 @@ def main(argv=None):
     out_dir = pathlib.Path(args.out_dir) if args.out_dir else path.parent
     data = path.read_bytes()
     entries, copies = mesh_bundle.decode(data)
-    name = mesh_bundle.rest_name(entries, copies)
-    lod = options.pop("lod", lod_asset.name_for_mesh(name) in {key for key, _, _ in entries})
+    name = mesh_bundle.rest_parts(entries, copies)[0]
+    names = {key for key, _, _ in entries}
+    lod = options.pop("lod", any(lod_asset.name_for_mesh(part) in names for part in mesh_bundle.rest_parts(entries, copies)))
     meshlets = options.pop("meshlet_triangles", MESHLET_TRIANGLES)
     result = levels(data, name, lod, meshlets, **options)
-    baked = read_bundle_mesh(mesh_bundle.decode(result)[0], name)
+    baked = read_rest_mesh(*mesh_bundle.decode(result))
     (out_dir / path.name).write_bytes(result)
     log(f"{name}: {len(baked.pos)} vertices, {len(baked.tris)} triangles, {len(baked.clusters)} clusters, "
         f"{len(baked.nodes)} nodes")

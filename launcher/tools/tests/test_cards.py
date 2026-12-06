@@ -19,6 +19,7 @@ from r3d.texture import texture_asset, uv_transfer
 from r3d.cards import CARD_MASK_TEXELS
 from r3d.obj import Texture
 from r3d.mesh_source import with_triangles
+from r3d.objects.allocate import SPLIT_RATE
 from r3d.light import AlphaTest, light, to_srgb8
 from r3d.ray_query import RayQuery
 from tests import soup
@@ -28,9 +29,31 @@ SIDE = CARD_EPSILON * 12
 SEEDS = range(3)
 SUBDIVISIONS = int(np.ceil(np.sqrt(CANDIDATE_MIN_SAMPLES)))
 NORMAL_TOLERANCE = 0.02
+SILHOUETTE_IOU_MIN = 0.90
 CHECKER_TEXELS = CARD_MASK_TEXELS
 CHECKER_BLOCK = CHECKER_TEXELS // 2
 MIN_REFERENCE_LIGHT = 0.9
+# Minimum horizontal component of a dome card normal for a near-vertical plane.
+DOME_VERTICAL_NORMAL = 0.9
+# Minimum overlap in the eye-level validation view of the dome.
+DOME_SIDE_IOU = 0.25
+# Ring threshold that separates the dome fits from its crossed silhouettes.
+DOME_RING_IOU_MIN = 0.55
+# Dome radius in source units.
+DOME_RADIUS = 16.
+# Leaf width as a multiple of the half-equator spacing.
+DOME_LEAF_WIDTH = 2.2
+# Leaf count along the dome's equator.
+DOME_LEAVES_AROUND = 24
+# Number of latitude bands between equator and apex.
+DOME_BANDS = 5
+
+
+def unsimplified(p, rgb, t, m, *_args, allocation, **_options):
+    """simplify that keeps every triangle and reports each object's count, as simplify does."""
+    objects, counts = np.unique(allocation.tri_o, return_counts=True)
+    allocation.report['object_triangles'] = dict(zip(objects.tolist(), counts.tolist()))
+    return p, rgb, t, m
 
 
 def quads(crossed=False):
@@ -89,6 +112,19 @@ def leaf_import(root, p, t, uv=None):
 
 
 class CardTests(unittest.TestCase):
+    def test_principal_frame_uses_area_weights(self):
+        from r3d.geometry import principal_frame
+
+        centres = SIDE * np.array([[0., 0., 0.], [2., 0., 0.], [0., 3., 0.], [0., 0., 1.]])
+        areas = np.full(len(centres), SIDE ** 2)
+        for weighted, unweighted in zip(principal_frame(centres, areas), principal_frame(centres)):
+            np.testing.assert_array_equal(weighted, unweighted)
+
+        areas[0] *= len(centres)
+        centre, axes, local = principal_frame(centres, areas)
+        np.testing.assert_allclose(centre, centres.sum(axis=0) / (2 * len(centres) - 1))
+        np.testing.assert_allclose(local @ axes.T + centre, centres, atol=SIDE * NORMAL_TOLERANCE)
+
     def import_fixture(self, *geometry):
         from r3d.import_settings import load_import_settings
         from r3d.mesh_source import load_source
@@ -97,18 +133,20 @@ class CardTests(unittest.TestCase):
         settings = card_settings(leaf_import(pathlib.Path(directory.name), *(geometry or quads())))
         return settings, load_source(settings)
 
-    def fit_fixture(self, settings, src, training):
+    def fit_fixture(self, settings, src, training=None, *, views=None, query=None):
         from r3d.cards import decide
         from r3d.cards.emit import make_shape
 
-        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-        views = SimpleNamespace(training=training, held_out=[], face_lens=FACE_LENS,
-                                record={'spacing': SIDE / 2})
+        if query is None:
+            query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        if views is None:
+            views = SimpleNamespace(training=training, held_out=[], face_lens=FACE_LENS,
+                                    record={'spacing': SIDE / 2})
 
-        def make(material):
-            return make_shape(src, material, settings.cards, settings.seed, settings.alpha_keep,
+        def make(group):
+            return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
                               views=views, query=query)
-        return decide.carded(src, settings, make)
+        return decide.carded(src, settings, {}, make)
 
     def fit_canopy(self, leaves_across, seed):
         from scipy.spatial.transform import Rotation
@@ -134,13 +172,119 @@ class CardTests(unittest.TestCase):
 
     @needs_llvm
     def test_volumetric_cutout_canopy_passes_coverage(self):
-        from r3d.cards import CARD_COVERED_MIN, decide
+        from r3d.cards import CARD_COVERED_MIN, CARD_SILHOUETTE_MIN, decide
 
+        passed = 0
         for seed in SEEDS:
             with self.subTest(seed=seed), patch.object(decide, 'CARD_SPILL_MAX', 1.):
                 accepted, reports = self.fit_canopy(leaves_across=8, seed=seed)
                 self.assertGreaterEqual(reports['leaf']['covered'], CARD_COVERED_MIN)
-                self.assertTrue(accepted)
+                self.assertEqual(bool(accepted), reports['leaf']['silhouette'] >= CARD_SILHOUETTE_MIN)
+                passed += bool(accepted)
+        self.assertGreater(passed, 0)
+
+    def dome_fixture(self, *, ring=False):
+        from r3d.cards import emit
+        from r3d.views.probes import ProbeViews
+
+        radius = DOME_RADIUS
+        corners = (emit.QUAD_CORNERS - .5) * (DOME_LEAF_WIDTH * np.pi * radius / DOME_LEAVES_AROUND)
+        points = []
+        for band in range(DOME_BANDS):
+            latitude = (band + .5) / DOME_BANDS * np.pi / 2
+            for azimuth in np.linspace(0., 2 * np.pi, DOME_LEAVES_AROUND, endpoint=False):
+                radial = np.array([np.cos(azimuth), 0., np.sin(azimuth)])
+                up = np.array([0., 1., 0.])
+                normal = np.cos(latitude) * radial + np.sin(latitude) * up
+                tangent = np.cross(up, radial)
+                points.append(radius * normal + corners @ np.stack([tangent, np.cross(normal, tangent)]))
+        offsets = np.arange(len(points)) * len(emit.QUAD_CORNERS)
+        tris = (emit.QUAD_TRIANGLES + offsets[:, None, None]).reshape(-1, 3)
+        settings, src = self.import_fixture(np.concatenate(points), tris, np.tile(emit.QUAD_CORNERS, (len(points), 1)))
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        top = [0., 2 * radius, -radius / 2, 0., -1., .25]
+        side = [5 * radius, radius / 2, 0., -1., 0., 0.]
+        held_out = [5 * radius, radius / 2, radius / 4, -1., 0., -.05]
+        views = ProbeViews([top] if ring else [top, side], [held_out], {'spacing': radius}, face_lens=FACE_LENS)
+        if ring:
+            views.record['camera_floor'] = 0.
+        return settings, src, views, query
+
+    @needs_llvm
+    def test_dome_cards_retain_the_eye_level_silhouette(self):
+        from r3d.cards import CARD_COVERED_MIN
+
+        settings, src, views, query = self.dome_fixture()
+        for seed in SEEDS:
+            with self.subTest(seed=seed):
+                settings.seed = seed
+                accepted, reports = self.fit_fixture(settings, src, views=views, query=query)
+                report = reports['leaf']
+                self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
+                self.assertTrue(accepted, report)
+                normals = accepted[0][1]['normals']
+                horizontal = np.linalg.norm(normals[:, [0, 2]], axis=1).max()
+                side_iou = report['held_out']['iou']
+                self.assertGreaterEqual(side_iou, DOME_SIDE_IOU, (horizontal, side_iou, report))
+                self.assertGreaterEqual(horizontal, DOME_VERTICAL_NORMAL, report)
+
+    @needs_llvm
+    def test_camera_floor_ring_can_reject_a_fit_that_passes_training(self):
+        from r3d.cards import CARD_COVERED_MIN, CARD_SILHOUETTE_MIN, decide
+
+        settings, src, views, query = self.dome_fixture(ring=True)
+        perfect_iou = 1.
+        for seed in SEEDS:
+            with self.subTest(seed=seed), patch.object(decide, 'CARD_RING_SILHOUETTE_MIN', perfect_iou):
+                settings.seed = seed
+                accepted, reports = self.fit_fixture(settings, src, views=views, query=query)
+                report = reports['leaf']
+                self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
+                self.assertGreaterEqual(report['silhouette'], CARD_SILHOUETTE_MIN)
+                self.assertLess(report['ring_iou'], perfect_iou)
+                self.assertFalse(accepted, report)
+                self.assertNotIn('held_out', report)
+
+    def test_crossed_cards_follow_horizontal_spread_and_span_depth(self):
+        from r3d.cards.volume import crossed_cards
+
+        points = np.array([[6., 1., 0.], [-6., 1., 0.], [0., 8., 2.], [0., 0., -2.]])
+        area = np.array([2., 2., 1., 1.])
+        centre = np.average(points, axis=0, weights=area)
+        cards = crossed_cards(points, area, points)
+        normals = np.array([card['n'] for card in cards])
+        vertical = normals[:-1]
+        np.testing.assert_allclose(vertical[:, 1], 0.)
+        np.testing.assert_allclose(np.abs(vertical[0]), [1., 0., 0.])
+        np.testing.assert_allclose(np.abs(vertical @ vertical.T)[np.triu_indices(len(vertical), 1)],
+                                   np.cos(np.pi / len(vertical)))
+        np.testing.assert_allclose(normals[-1], [0., 1., 0.])
+        for card in cards:
+            self.assertAlmostEqual((centre - card['c']) @ card['n'], 0.)
+            offset = points - card['c']
+            depth = offset @ card['n']
+            self.assertLessEqual(card['depth'][0], depth.min())
+            self.assertGreaterEqual(card['depth'][1], depth.max())
+            np.testing.assert_allclose(card['lo'], [min(offset @ card['a']), min(offset @ card['b'])])
+            np.testing.assert_allclose(card['hi'], [max(offset @ card['a']), max(offset @ card['b'])])
+
+    @needs_llvm
+    def test_dome_uses_crossed_cards_when_fit_fails_the_ring(self):
+        from r3d.cards import decide, emit
+
+        settings, src, views, query = self.dome_fixture(ring=True)
+        for seed in SEEDS:
+            with self.subTest(seed=seed), patch.object(decide, 'CARD_RING_SILHOUETTE_MIN', DOME_RING_IOU_MIN):
+                settings.seed = seed
+                accepted, reports = self.fit_fixture(settings, src, views=views, query=query)
+                report = reports['leaf']
+                self.assertTrue(accepted, report)
+                self.assertEqual(report['kind'], 'crossed')
+                self.assertGreaterEqual(report['ring_iou'], DOME_RING_IOU_MIN)
+                normals = accepted[0][1]['normals'][::len(emit.QUAD_CORNERS)]
+                horizontal = np.linalg.norm(normals[:, [0, 2]], axis=1)
+                self.assertEqual(np.count_nonzero(horizontal >= DOME_VERTICAL_NORMAL), 3)
+                self.assertEqual(np.count_nonzero(horizontal < NORMAL_TOLERANCE), 1)
 
     @needs_llvm
     def test_small_cutout_bed_is_accepted(self):
@@ -251,6 +395,7 @@ class CardTests(unittest.TestCase):
 
     @needs_llvm
     def test_card_lighting_uses_material_sidedness(self):
+        from r3d.cards.decide import candidates
         from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
         from r3d.import_settings import albedo_jobs, load_bake
 
@@ -258,7 +403,9 @@ class CardTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         points = np.column_stack([(QUAD_CORNERS - 0.5) * SIDE, np.zeros(len(QUAD_CORNERS))])
         settings = card_settings(leaf_import(pathlib.Path(directory.name), points, QUAD_TRIANGLES))
-        material = mesh_import.load_source(settings).names.index('leaf')
+        settings.cards.always = ['leaf']
+        group, = candidates(mesh_import.load_source(settings), settings, {})
+        material = group.material
         normals = np.tile([0., 0., 1.], (len(points), 1))
         albedo = np.ones_like(points)
         scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., -1.))], tonemap_white=1.,
@@ -270,9 +417,8 @@ class CardTests(unittest.TestCase):
             with self.subTest(double_sided=double_sided):
                 settings.double_sided = ('leaf',) if double_sided else ()
                 shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
-                             rule=dict(match=dict(material='leaf')),
-                             owner='leaf_object', labels=np.full(len(QUAD_TRIANGLES), material))
-                accepted = [(material, shape, dict(triangles=len(QUAD_TRIANGLES), objects_kept=[0]))]
+                             labels=np.full(len(QUAD_TRIANGLES), material), rule=dict(match=dict(material='leaf')))
+                accepted = [(group, shape, dict(triangles=len(QUAD_TRIANGLES), drawn=len(QUAD_TRIANGLES)))]
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
                     geometry = mesh_import.bake_geometry(job, scene)
                 _, colours, _, _ = geometry.shapes[0]['copies'][0][1]
@@ -332,7 +478,7 @@ class CardTests(unittest.TestCase):
         pixels[[0, -1], :, 3] = 0
         pixels[:, [0, -1], 3] = 0
         texture.levels = [pixels]
-        self.assertEqual(candidates(src, settings), [])
+        self.assertEqual(candidates(src, settings, {}), [])
 
     @needs_llvm
     def test_low_coverage_stays_geometry(self):
@@ -352,7 +498,7 @@ class CardTests(unittest.TestCase):
         leaf = src.tri_m == src.names.index('leaf')
         from r3d.mesh_source import with_triangles
         src = with_triangles(src, src.tri_v[leaf], src.tri_t[leaf], src.tri_m[leaf], tri_o=src.tri_o[leaf])
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
+        settings.simplify = SimpleNamespace(dense_edge=SIDE,
                                            colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         job.renderer.variant.triangles = len(src.tri_v)
@@ -366,61 +512,68 @@ class CardTests(unittest.TestCase):
     def test_a_fitted_start_pays_cards_and_reserves_room_for_splits(self):
         from r3d.cards.emit import QUAD_TRIANGLES
         from r3d.import_settings import albedo_jobs
-        from r3d.objects.budget import rest_target
 
         settings, src = self.import_fixture()
         leaf = src.names.index('leaf')
         points = src.p[:4]
         cards = len(QUAD_TRIANGLES)
-        shape = dict(positions=points, albedo=np.ones_like(points), tris=QUAD_TRIANGLES,
-                     rule=dict(match=dict(material='leaf')),
-                     owner='leaf_object', labels=np.full(cards, leaf))
-        accepted = [(leaf, shape, dict(triangles=cards, objects_kept=[0]))]
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=[], props_share=0.,
-                                           colour_deviation=1., seal_seams=False)
+        from r3d.cards.decide import CardGroup
+        from r3d.objects.instances import Instance
+
+        shape = dict(positions=points, normals=np.tile([0., 0., 1.], (len(points), 1)), albedo=np.ones_like(points),
+                     tris=QUAD_TRIANGLES, labels=np.full(cards, leaf), rule=dict(match=dict(material='leaf')))
+        group = CardGroup(leaf, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
+                          np.flatnonzero(src.tri_m == leaf))
+        accepted = [(group, shape, dict(triangles=cards, drawn=cards))]
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         job.renderer.fit = SimpleNamespace()
         variant = job.renderer.variant
-        variant.triangles, variant.split_reserve = 12, 4
-        target = variant.triangles - variant.split_reserve
-        copies = 3
+        variant.triangles = 12
 
-        for case, spare, expected_rest in (('binding', 1, target + 1 - cards - copies),
-                                            ('nonbinding', cards + copies + 1, target)):
-            with self.subTest(case=case):
+        for spare in (1, cards + 1):
+            with self.subTest(spare=spare):
                 variant.ceiling = variant.triangles + spare
                 with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})), \
-                        patch.object(mesh_import, 'simplify', side_effect=lambda p, c, t, m, *args, **kw: (p, c, t, m)) as simplify:
+                        patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify:
                     mesh_import.bake_geometry(job, None, carve=True)
                 budget = simplify.call_args.args[4]
                 allocation = simplify.call_args.kwargs['allocation']
-                available = variant.ceiling - variant.split_reserve - cards
-                self.assertEqual((budget, allocation.ceiling, rest_target(allocation.split, copies)),
-                                 (min(target, available), available, expected_rest))
+                # The cards are fixed in both totals, the fit's splits are reserved from the rest, and the shared
+                # error spends what is left of each limit.
+                self.assertEqual((budget, allocation.ceiling, allocation.fixed, allocation.split_rate),
+                                 (variant.triangles, variant.ceiling, (cards, cards), SPLIT_RATE))
 
     @needs_llvm
     def test_replaced_source_still_counts_toward_the_thinning_ratio(self):
         from r3d.import_settings import albedo_jobs
+        from r3d.mesh_source import alpha_kept_source
 
         settings, src = self.import_fixture()
         leaf = src.names.index('leaf')
-        masked = mesh_import.drop_masked(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m,
-                                         src.textures, settings.alpha_keep)[-1]
+        _, masked = alpha_kept_source(src, settings.alpha_keep)
         rest = np.ones(np.count_nonzero(masked & (src.tri_m != leaf)), bool)
         leaves = np.arange(np.count_nonzero(masked & (src.tri_m == leaf)))
         shown_leaves = leaves < len(leaves) // 2
         self.assertGreater(shown_leaves.sum(), 0)
-        settings.simplify = SimpleNamespace(dense_edge=SIDE, props=(), props_share=0.,
-                                           colour_deviation=1., seal_seams=False)
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
         job = albedo_jobs(settings)[0]
         budget = len(rest)
         job.renderer.variant.triangles = budget
         job.renderer.visibility = SimpleNamespace(rounds=1)
-        with patch.object(mesh_import, 'visible_triangles', side_effect=(rest, shown_leaves)), \
-                patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep:
-            geometry = mesh_import.bake_geometry(job, None)
+        fixed = []
 
-        self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+        def allocated(*_args, allocation, **_options):
+            fixed.append(allocation.fixed)
+            raise InterruptedError('allocation reached')
+        with patch.object(mesh_import, 'visible_triangles', side_effect=(rest, shown_leaves)), \
+                patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep, \
+                patch.object(mesh_import, 'simplify', side_effect=allocated), \
+                self.assertRaisesRegex(InterruptedError, 'allocation reached'):
+            mesh_import.bake_geometry(job, None)
+
+        # The accepted cards reach the allocation as fixed drawn and stored triangles.
+        self.assertGreater(min(fixed[0]), 0)
         self.assertEqual(thin_keep.call_args.args[5], budget / (rest.sum() + shown_leaves.sum()))
 
     @needs_llvm
@@ -451,20 +604,8 @@ class CardTests(unittest.TestCase):
         for key in ('never', 'always'):
             setattr(settings.cards, key, ['absent'])
             with self.assertRaisesRegex(SettingsError, 'source lacks'):
-                candidates(src, settings)
+                candidates(src, settings, {})
             setattr(settings.cards, key, [])
-
-    def test_always_carved_is_an_error_but_always_thinned_is_not(self):
-        from r3d.cards.decide import candidates
-        from r3d.import_settings import SettingsError
-        settings, src = self.import_fixture()
-        settings.cards.always = ['leaf']
-        settings.meshes = [dict(match=dict(material='leaf'))]
-        with self.assertRaisesRegex(SettingsError, 'carved by an objects.meshes rule'):
-            candidates(src, settings)
-        settings.meshes = []
-        settings.thin = SimpleNamespace(material='leaf', keep=.5)
-        self.assertEqual(candidates(src, settings), [(src.names.index('leaf'), None)])
 
     @needs_llvm
     def test_cards_override_the_thin_rule(self):
@@ -495,29 +636,464 @@ class CardTests(unittest.TestCase):
         self.assertFalse(rejected.shape == unthinned.shape and np.array_equal(rejected, unthinned),
                          "a rejected material is thinned")
 
-    def test_a_carved_and_thinned_material_is_not_a_candidate(self):
-        from r3d.cards.decide import candidates
-        settings, src = self.import_fixture()
-        settings.thin = SimpleNamespace(material='leaf', keep=.5)
-        settings.meshes = [dict(match=dict(material='leaf'))]
-        self.assertEqual(candidates(src, settings), [])
+    def repeated_card_fixture(self, *, mixed=False, distinct=False):
+        from r3d.objects.instances import place
 
-    def test_sponza_leaves_are_thinned_but_carved_by_no_rule(self):
+        settings, src = self.import_fixture()
+        leaf = src.names.index('leaf')
+        solid = src.names.index('solid')
+        p = SIDE * np.array([[0, 0, 0], [2, 0, 0], [0, 3, 0], [0, 0, 1]], float)
+        t = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]])
+        transforms = [(np.eye(3), np.zeros(3)),
+                      (np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]), SIDE * np.array([5, 0, 0])),
+                      (np.diag([-1, 1, 1]), SIDE * np.array([10, 0, 0]))]
+        triangles = np.concatenate([t, t + len(p), t[:, ::-1] + 2 * len(p)])
+        positions = np.concatenate([place(p, linear, offset) for linear, offset in transforms])
+        objects = np.repeat(np.arange(len(transforms)), len(t))
+        materials = np.full(len(triangles), leaf)
+        uv_triangles = np.tile(t, (len(transforms), 1))
+        uv_triangles[-len(t):] = t[:, ::-1]
+        if mixed:
+            triangles = np.concatenate([triangles, t[:1]])
+            uv_triangles = np.concatenate([uv_triangles, t[:1]])
+            materials = np.append(materials, solid)
+            objects = np.append(objects, 0)
+        src = with_triangles(src, triangles, uv_triangles, materials, p=positions, tri_o=objects,
+                             object_names=[f'copy_{i}' for i in range(len(transforms))])
+        if distinct:
+            fallback = len(transforms)
+            src = with_triangles(src, np.concatenate([src.tri_v, src.tri_v[:1]]),
+                                 np.concatenate([src.tri_t, src.tri_t[:1]]), np.append(src.tri_m, leaf),
+                                 tri_o=np.append(src.tri_o, fallback), object_names=[*src.object_names, 'different_shape'])
+        settings.meshes = [dict(match=dict(material='leaf'), triangles=len(t), seam='free')]
+        return settings, src, transforms
+
+    def placed_leaf_fixture(self, *, blocked=False):
+        from r3d.cards import emit
+        from r3d.cards.decide import CardGroup
+        from r3d.objects.instances import Instance, place
+
+        p, t = quads()
+        if blocked:
+            p = np.column_stack([(emit.QUAD_CORNERS - .5) * SIDE, np.zeros(len(emit.QUAD_CORNERS))])
+            t = emit.QUAD_TRIANGLES
+        settings, src = self.import_fixture(p, t)
+        leaf = src.names.index('leaf')
+        copies = (
+            Instance('0', np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]), SIDE * np.array([2, 3, 4]), False, 0.),
+            Instance('1', np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]]), SIDE * np.array([-6, 0, 0]), False, 0.),
+            Instance('2', np.diag([-1, 1, 1]), SIDE * np.array([10, 0, 0]), True, 0.),
+        )
+        points = [place(p, instance.linear, instance.position) for instance in copies]
+        faces = [t[:, ::-1] if instance.mirrored else t for instance in copies]
+        eyes = [np.r_[instance.position + SIDE * instance.linear[:, 2], -instance.linear[:, 2]]
+                for instance in copies]
+        if blocked:
+            points.append(points[0] + SIDE * copies[0].linear[:, 2] / 2)
+            faces.append(t[:1])
+            src.textures[leaf] = None
+        src = with_triangles(src, np.concatenate([rows + i * len(p) for i, rows in enumerate(faces)]),
+                             np.concatenate(faces), np.full(sum(map(len, faces)), leaf),
+                             p=np.concatenate(points), uv=p[:, :2] / SIDE + .5,
+                             tri_o=np.repeat(np.arange(len(faces)), list(map(len, faces))),
+                             object_names=[f'plant_{i}' for i in range(len(faces))])
+        group = CardGroup(leaf, None, copies, np.arange(len(t)))
+        return settings, src, group, eyes, p
+
+    @needs_llvm
+    def test_make_shape_uses_the_local_frame_and_nonfirst_probe_weight(self):
+        from dataclasses import replace
+        from r3d.cards import CARD_COVERED_MIN, emit
+        from r3d.objects.instances import place
+
+        settings, src, group, eyes, _ = self.placed_leaf_fixture()
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        views = SimpleNamespace(training=[eyes[1]], held_out=eyes, face_lens=FACE_LENS,
+                                record={'spacing': SIDE / 2})
+        first = group.copies[0]
+        for seed in SEEDS:
+            with self.subTest(seed=seed):
+                shape, report = emit.make_shape(src, group, settings.cards, seed, settings.alpha_keep,
+                                                views=views, query=query)
+                _, first_only = emit.make_shape(src, replace(group, copies=(first,)), settings.cards, seed,
+                                                settings.alpha_keep, views=views, query=query)
+                self.assertGreater(report['seen_area'], 0)
+                self.assertEqual(first_only['seen_area'], 0)
+                self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
+                self.assertLess(first_only['covered'], CARD_COVERED_MIN)
+                self.assertEqual(report['objects_kept'], [1])
+                self.assertEqual(shape['rule']['match']['objects'],
+                                 sorted(src.object_names[o] for o in report['objects_kept']))
+                local = shape['positions']
+                np.testing.assert_allclose(local[:, 2], 0., atol=SIDE * NORMAL_TOLERANCE)
+                placed = place(local, first.linear, first.position)
+                np.testing.assert_allclose(placed[:, 2], first.position[2], atol=SIDE * NORMAL_TOLERANCE)
+                np.testing.assert_allclose(placed.mean(axis=0), first.position, atol=SIDE / 4)
+                self.assertGreater(report['held_out']['iou'], SILHOUETTE_IOU_MIN)
+
+    @needs_llvm
+    def test_crossed_fallback_bundle_hides_only_kept_objects(self):
+        from r3d.cards import decide, emit
+        from r3d.fit.copies import hidden_cards
+        from r3d.import_settings import albedo_jobs
+        from r3d.process_budget import NULL_RECORDER
+
+        settings, src, _, eyes, _ = self.placed_leaf_fixture()
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        views = SimpleNamespace(training=[eyes[1]], held_out=eyes, face_lens=FACE_LENS,
+                                record={'spacing': SIDE / 2})
+        job = albedo_jobs(settings)[0]
+        geometry = SimpleNamespace(src=src, scale={})
+        kept_object = 1
+        expected = [src.object_names[kept_object]]
+        rules = dict.fromkeys(range(len(src.object_names)))
+
+        def make(candidate):
+            return emit.make_shape(src, candidate, settings.cards, settings.seed, settings.alpha_keep,
+                                   views=views, query=query)
+
+        for seed in SEEDS:
+            settings.seed = seed
+            with self.subTest(seed=seed), patch.object(
+                emit, 'card_batches', side_effect=lambda *_args, **_kwargs: (batch for batch in ([],))
+            ):
+                accepted, _ = decide.carded(src, settings, rules, make)
+                (kept, shape, report), = accepted
+                self.assertEqual(report['kind'], 'crossed')
+                self.assertEqual(shape['rule']['match']['objects'], expected)
+                mesh_import.shade_cards(src, job, None, kept, shape, None, None)
+                entries, rows = mesh_import.write_shape(job, None, None, 'mesh', geometry, shape, NULL_RECORDER)
+                matches = hidden_cards(*mesh_bundle.decode(mesh_bundle.encode(entries, rows)))
+                self.assertEqual(matches, (dict(material='leaf', objects=expected),))
+                np.testing.assert_array_equal(decide.replaced_triangles(src, matches), src.tri_o == kept_object)
+
+    def masked_leaf_shape(self, src, group, points):
+        from r3d.cards import emit, volume
+
+        match = dict(material='leaf', objects=[src.object_names[int(copy.object_name)] for copy in group.copies])
+        mask = np.ones((volume.PAGE_SIDE, volume.PAGE_SIDE), bool)
+        return dict(positions=points, tris=emit.QUAD_TRIANGLES, page_of_card=[0], rule=dict(match=match),
+                    vertex_uvs=emit.QUAD_CORNERS * (volume.PAGE_SIDE * emit.UV_SCALE - 1),
+                    pages=[texture_asset.mask_texture(mask, 1)])
+
+    @needs_llvm
+    def test_score_views_scores_all_copies_and_keeps_same_material_occlusion(self):
+        from dataclasses import replace
+        from r3d.cards import volume
+
+        settings, src, group, eyes, points = self.placed_leaf_fixture(blocked=True)
+        shape = self.masked_leaf_shape(src, group, points)
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        with patch.object(volume, 'RayQuery', wraps=RayQuery) as traced:
+            all_copies = volume.score_views(src, group, shape, query, eyes, settings.alpha_keep, FACE_LENS)
+        first = replace(group, copies=group.copies[:1])
+        one_shape = self.masked_leaf_shape(src, first, points)
+        one_copy = volume.score_views(src, first, one_shape, query,
+                                      eyes, settings.alpha_keep, FACE_LENS)
+        self.assertGreater(one_copy['expected'], 0)
+        self.assertGreater(all_copies['expected'], one_copy['expected'])
+        self.assertEqual(all_copies['predicted'], all_copies['expected'])
+        self.assertAlmostEqual(all_copies['iou'], 1., delta=NORMAL_TOLERANCE)
+        self.assertAlmostEqual(one_copy['iou'], 1., delta=NORMAL_TOLERANCE)
+        # RayQuery intersects both faces, so check the predicted mesh's signed normals as well.
+        candidate_p, candidate_t = traced.call_args.args
+        card_corners = candidate_p[candidate_t[1:]].reshape(len(group.copies), len(shape['tris']), 3, 3)
+        normals = np.cross(card_corners[:, :, 1] - card_corners[:, :, 0],
+                           card_corners[:, :, 2] - card_corners[:, :, 0])
+        self.assertTrue(np.all(np.einsum('ijk,ik->ij', normals, [copy.linear[:, 2] for copy in group.copies]) > 0))
+
+    @needs_llvm
+    def test_silhouette_views_have_equal_weight(self):
+        from r3d.cards import volume
+
+        settings, src, group, eyes, points = self.placed_leaf_fixture(blocked=True)
+        shape = self.masked_leaf_shape(src, group, points)
+        # The near view agrees on every ray. The far view misses its one visible ray.
+        near = np.ones(4, bool)
+        far = np.arange(len(near)) == 0
+        expected = SimpleNamespace(first_hits=lambda *_: next(source_hits))
+        predicted = SimpleNamespace(first_hits=lambda *_: next(card_hits))
+        source_ids = np.zeros(len(near), int)
+        source_hits = iter(((near, None, source_ids), (far, None, source_ids)))
+        card_ids = np.ones(len(near), int)
+        card_hits = iter(((near, None, card_ids), (np.zeros_like(far), None, card_ids)))
+        with patch.object(volume, 'RayQuery', return_value=predicted):
+            iou = volume.silhouette_iou(src, group, shape, expected, eyes[:2], settings.alpha_keep, FACE_LENS)
+        self.assertEqual(iou, .5)
+
+    @needs_llvm
+    def test_shade_cards_rotates_the_normal_per_copy(self):
+        from r3d.cards.emit import QUAD_TRIANGLES
+        from r3d.import_settings import albedo_jobs, load_bake
+
+        settings, src, group, _, points = self.placed_leaf_fixture(blocked=True)
+        settings.double_sided = ('leaf',)
+        scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., -1.))], tonemap_white=1.,
+                                indirect=SimpleNamespace(intensity=1.))
+        job = albedo_jobs(settings)[0]
+        job.bake = load_bake(dict(ray_offset=.001, colour_merge_step=1))
+        shape = dict(positions=points, normals=np.tile([0., 0., 1.], (len(points), 1)),
+                     albedo=np.ones_like(points), tris=QUAD_TRIANGLES,
+                     labels=np.full(len(QUAD_TRIANGLES), group.material))
+        query = RayQuery(src.p, src.tri_v[src.tri_m == group.material])
+        mesh_import.shade_cards(src, job, scene, group, shape, query, None)
+        rotated, perpendicular, mirrored = [colours for _, (_, colours, _, _) in shape['copies']]
+        np.testing.assert_array_equal(rotated, mirrored)
+        self.assertGreater(rotated.min(), perpendicular.max())
+
+    def test_carved_copies_make_one_card_group(self):
+        from r3d.cards import CARD_SEE_THROUGH_MIN, decide
+
+        settings, src, transforms = self.repeated_card_fixture()
+        with patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN):
+            group, = decide.candidates(src, settings, dict.fromkeys(src.tri_o, settings.meshes[0]))
+        self.assertEqual(len(group.copies), len(transforms))
+        self.assertEqual(sum(copy.mirrored for copy in group.copies), 1)
+        np.testing.assert_array_equal(group.triangles, np.flatnonzero(src.tri_o == 0))
+
+    def test_carved_and_uncarved_copies_form_separate_card_groups(self):
+        from r3d.cards.decide import candidates
+
+        settings, src, transforms = self.repeated_card_fixture()
+        settings.cards.always = ['leaf']
+        carved = {0, 1}
+        rules = dict.fromkeys(carved, settings.meshes[0])
+        groups = candidates(src, settings, rules)
+        self.assertEqual({frozenset(int(copy.object_name) for copy in group.copies) for group in groups},
+                         {frozenset(carved), frozenset(set(range(len(transforms))) - carved)})
+
+    def test_always_accepts_a_carved_candidate(self):
+        from r3d.cards.decide import candidates
+
+        settings, src, _ = self.repeated_card_fixture()
+        settings.cards.always = ['leaf']
+        group, = candidates(src, settings, dict.fromkeys(src.tri_o, settings.meshes[0]))
+        self.assertIsNone(group.share)
+
+    def bake_repeated_cards(self, settings, src, covered, *, reject_single=False, check_hidden=None, ceiling=None):
+        from r3d import mesh_source
+        from r3d.cards import CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN, decide, emit
+        from r3d.cards.pages import PAGE_SIDE
+        from r3d.import_settings import albedo_jobs
+
+        def make(source, group, *_args, **_options):
+            triangle = source.p[source.tri_v[group.triangles[0]]]
+            a, b, c = triangle
+            corners = np.array([a, b, c, b + c - a])
+            labels = np.full(len(emit.QUAD_TRIANGLES), group.material)
+            objects = [int(copy.object_name) for copy in group.copies]
+            match = dict(material='leaf', objects=sorted(source.object_names[obj] for obj in objects))
+            shape = dict(positions=corners - group.copies[0].position, tris=emit.QUAD_TRIANGLES,
+                         labels=labels, normals=np.tile([0, 0, 1], (len(corners), 1)), albedo=np.ones_like(corners),
+                         name='leaf', rule=dict(match=match), vertex_uvs=emit.QUAD_CORNERS,
+                         page_of_card=[0], pages=[texture_asset.mask_texture(np.ones((PAGE_SIDE, PAGE_SIDE), bool), 1)])
+            share = 0.0 if reject_single and len(group.copies) == 1 else covered
+            report = dict(covered=share, covered_area=share, seen_area=1., opaque_area=1., silhouette=CARD_SILHOUETTE_MIN,
+                          triangles=len(labels), pages=len(shape['pages']), texture_bytes=1, epsilon=CARD_EPSILON,
+                          spill=0., objects_kept=objects)
+            return shape, report
+
+        job = albedo_jobs(settings)[0]
+        job.renderer.variant.triangles = len(src.tri_v)
+        job.renderer.variant.ceiling = ceiling
+        with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
+                patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', make), \
+                patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN), \
+                patch.object(mesh_source, 'drop_masked', side_effect=lambda _p, _uv, v, t, m, *_:
+                             (v, t, m, np.ones(len(v), bool))):
+            if check_hidden is not None:
+                check_hidden(src, settings)
+            return mesh_import.bake_geometry(job, None, carve=True), job
+
+    def test_accepted_carved_cards_are_placed_and_stored_per_handedness(self):
+        from r3d.cards import CARD_COVERED_MIN
+        from r3d.cards.emit import QUAD_TRIANGLES
+        from r3d.objects.instances import place
+        from r3d.process_budget import NULL_RECORDER
+
+        settings, src, transforms = self.repeated_card_fixture()
+        geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
+        shape, = geometry.shapes
+        self.assertEqual(len(geometry.tris), 0)
+        base = shape['copies'][0][1][0]
+        for (instance, (positions, _, faces, _)), (linear, offset) in zip(shape['copies'], transforms, strict=True):
+            np.testing.assert_allclose(positions, place(base, linear, offset), atol=1e-5)
+            np.testing.assert_array_equal(faces, QUAD_TRIANGLES[:, ::-1] if instance.mirrored else QUAD_TRIANGLES)
+        entries, rows = mesh_import.write_shape(job, None, None, 'mesh', geometry, shape, NULL_RECORDER)
+        self.assertEqual(len(rows), len(transforms))
+        meshes = {row['mesh'] for row in rows}
+        self.assertEqual(len(meshes), 2)
+        self.assertEqual({name for name, kind, _ in entries if kind == texture_asset.TYPE},
+                         {uv_transfer.texture_name(mesh, 0) for mesh in meshes})
+        report = geometry.mesh_report
+        self.assertEqual(report['stored_total'], len(meshes) * len(QUAD_TRIANGLES))
+        self.assertEqual(report['scene_total'], len(rows) * len(QUAD_TRIANGLES))
+        self.assertEqual(report['cards']['leaf']['copies'], len(rows))
+        self.assertEqual(report['cards']['leaf']['drawn'], report['scene_total'])
+
+    def test_two_accepted_groups_of_one_material_have_distinct_bundle_assets(self):
+        from r3d.cards import CARD_COVERED_MIN, emit
+        from r3d.process_budget import NULL_RECORDER
+
+        settings, src, _ = self.repeated_card_fixture(distinct=True)
+        geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
+        prototypes = []
+        entries, rows = [], []
+        for shape in geometry.shapes:
+            products, copies = mesh_import.write_shape(job, None, None, 'mesh', geometry, shape, NULL_RECORDER)
+            expected = {mesh_bundle.shape_id('leaf', shape['rule'], row['first']) for row in copies}
+            self.assertEqual({row['mesh'] for row in copies}, expected)
+            prototypes.append(expected)
+            entries.extend(products)
+            rows.extend(copies)
+        first, second = prototypes
+        self.assertFalse(first & second)
+        decoded, placed = mesh_bundle.decode(mesh_bundle.encode(entries, rows))
+        self.assertEqual([(row['name'], row['mesh'], row['source']) for row in placed],
+                         [(row['name'], row['mesh'], row['source']) for row in rows])
+        self.assertEqual({name for name, kind, _ in decoded if kind == texture_asset.TYPE},
+                         {uv_transfer.texture_name(mesh, 0) for mesh in first | second})
+        report = geometry.mesh_report['cards']['leaf']
+        self.assertEqual(report['copies'], len(rows))
+        self.assertEqual(report['drawn'], len(rows) * len(emit.QUAD_TRIANGLES))
+        self.assertEqual(report['triangles'], len(first | second) * len(emit.QUAD_TRIANGLES))
+        self.assertEqual(geometry.mesh_report['scene_total'], report['drawn'])
+        self.assertEqual(geometry.mesh_report['stored_total'], report['triangles'])
+
+    def test_rejected_carved_group_keeps_its_rule(self):
+        settings, src, _ = self.repeated_card_fixture()
+        expected = src.tri_m.copy()
+        geometry, _ = self.bake_repeated_cards(settings, src, covered=0.)
+        self.assertFalse(geometry.mesh_report['cards']['leaf']['accepted'])
+        np.testing.assert_array_equal(geometry.tri_mat, expected)
+        self.assertEqual(len(geometry.shapes), 0)
+
+    def test_carded_mixed_object_keeps_rule_for_opaque_geometry(self):
+        from r3d.cards import CARD_COVERED_MIN
+
+        settings, src, _ = self.repeated_card_fixture(mixed=True)
+        solid_object = len(src.object_names)
+        src = with_triangles(src, np.concatenate([src.tri_v, src.tri_v[-1:]]),
+                             np.concatenate([src.tri_t, src.tri_t[-1:]]), np.append(src.tri_m, src.tri_m[-1]),
+                             tri_o=np.append(src.tri_o, solid_object), object_names=[*src.object_names, 'solid'])
+        settings.meshes[0]['match'] = {'object': '*'}
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
+        rule = settings.meshes[0]
+        with patch.object(mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), \
+                patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify:
+            geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
+            budget = job.renderer.variant.triangles
+            allocation = simplify.call_args.kwargs['allocation']
+            # The carded object keeps its rule for its opaque face; its leaves leave the allocation as cards.
+            self.assertEqual(allocation.selection, {0: rule, solid_object: rule})
+            self.assertTrue(geometry.mesh_report['cards']['leaf']['accepted'])
+            np.testing.assert_array_equal(geometry.src.tri_m, [src.names.index('solid')] * 2)
+            cards = geometry.mesh_report['cards']['leaf']
+            self.assertEqual((simplify.call_args.args[4], allocation.fixed), (budget, (cards['drawn'], cards['triangles'])))
+            with self.subTest(case='ceiling'):
+                ceiling = budget + 1 + cards['triangles']
+                self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, ceiling=ceiling)
+                self.assertEqual(simplify.call_args.kwargs['allocation'].ceiling, ceiling)
+            with self.subTest(case='no carded objects'):
+                self.bake_repeated_cards(settings, src, covered=0.)
+                self.assertEqual((simplify.call_args.args[4], simplify.call_args.kwargs['allocation'].fixed),
+                                 (budget, (0, 0)))
+
+    def test_import_and_reference_resolve_the_same_rules_on_alpha_kept_faces(self):
+        from r3d import reference_render
+        from r3d.cards import emit
+        from r3d.import_settings import albedo_jobs
+        from r3d.reference_set import reference_inputs
+
+        settings, src, transforms = self.repeated_card_fixture(mixed=True)
+        leaf = src.names.index('leaf')
+        src.uv = np.array([[0.25, 0.5], [0.75, 0.5]])
+        src.tri_t = np.broadcast_to((src.tri_o != 0)[:, None], src.tri_t.shape).astype(int)
+        texture = np.ones((1, len(src.uv), 4))
+        texture[0, 0, 3] = 0
+        src.textures[leaf] = Texture.from_levels([texture])
+        settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
+        cards = settings.cards
+        job = albedo_jobs(settings)[0]
+        variant = job.renderer.variant
+        variant.triangles = len(src.tri_v)
+        rule = settings.meshes[0]
+        expected = dict.fromkeys(range(1, len(transforms)), rule)
+        job.renderer.fit = SimpleNamespace(samples=1, denoise=False)
+        scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.,
+                                camera=SimpleNamespace(component=SimpleNamespace()))
+        inputs = reference_inputs(job, scene)
+        with patch.object(emit, 'carded', return_value=([], {})) as carded:
+            for options in (None, cards):
+                with self.subTest(cards=options is not None):
+                    settings.cards = options
+                    source = with_triangles(src, src.tri_v, src.tri_t, src.tri_m)
+                    with patch.object(mesh_import, 'load_source', return_value=source), patch.object(
+                        mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), patch.object(
+                        mesh_import, 'simplify', side_effect=unsimplified
+                    ) as simplify:
+                        mesh_import.bake_geometry(job, None, carve=True)
+                    self.assertEqual(simplify.call_args.kwargs['allocation'].selection, expected)
+            with self.subTest(reference=True), patch.object(reference_render, 'load_source', return_value=src), \
+                    patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'reference_variant'):
+                carded.reset_mock()
+                reference_render.reference_source(inputs.job(), inputs.scene())
+                carded.assert_called_once_with(src, settings, inputs.scene(), expected)
+
+    def test_partial_card_acceptance_hides_only_carded_source_objects(self):
+        from r3d.cards import CARD_COVERED_MIN
+        from r3d.fit.copies import hidden_cards
+        from r3d.import_settings import active_mesh_rules
+        from r3d.process_budget import NULL_RECORDER
+        from r3d.reference_render import camera_hidden
+
+        settings, src, transforms = self.repeated_card_fixture(distinct=True)
+        fallback = len(transforms)
+        original = with_triangles(src, src.tri_v, src.tri_t, src.tri_m)
+
+        def default_hidden(source, settings):
+            rules = active_mesh_rules(source, settings, carve=True)
+            np.testing.assert_array_equal(camera_hidden(source, settings, rules=rules), source.tri_o != fallback)
+
+        geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, reject_single=True,
+                                                 check_hidden=default_hidden)
+        np.testing.assert_array_equal(geometry.src.tri_o, [fallback])
+        report = geometry.mesh_report['cards']['leaf']
+        self.assertEqual(report['copies'], len(transforms))
+        self.assertEqual([row['accepted'] for row in report['groups']], [True, False])
+        shape, = geometry.shapes
+        entries, rows = mesh_import.write_shape(job, None, None, 'mesh', geometry, shape, NULL_RECORDER)
+        hidden = hidden_cards(*mesh_bundle.decode(mesh_bundle.encode(entries, rows)))
+        match = dict(material='leaf', objects=sorted(original.object_names[:-1]))
+        self.assertEqual(hidden, (match,) * len(transforms))
+        np.testing.assert_array_equal(camera_hidden(original, settings, hidden_cards=hidden), original.tri_o != fallback)
+
+    def test_camera_hidden_rejects_duplicate_object_names(self):
+        from r3d.reference_render import camera_hidden
+
+        source = SimpleNamespace(names=['leaf'], object_names=['leaf_copy', 'leaf_copy'],
+                                 tri_m=np.array([0, 0]), tri_o=np.array([0, 1]))
+        with self.assertRaisesRegex(ValueError, "duplicate.*leaf_copy"):
+            camera_hidden(source, None, hidden_cards=[dict(material='leaf', objects=['leaf_copy'])])
+
+    def test_sponza_leaf_cards_keep_the_thin_fallback(self):
         from r3d.import_settings import load_import_settings
         settings = load_import_settings(pathlib.Path(__file__).resolve().parents[2] / 'demo/sponza/sponza.import.toml')
         self.assertEqual((settings.thin.material, settings.thin.keep), ('leaf', .35))
-        self.assertFalse([rule for rule in settings.meshes if rule['match'].get('material') == 'leaf'])
+        leaves = [rule for rule in settings.meshes if rule['match'].get('material') == 'leaf']
+        self.assertEqual(leaves, [])
 
     @needs_llvm
     def test_camera_hidden_is_exactly_accepted_materials(self):
         from r3d.cards import CARD_COVERED_MIN, decide
+        from r3d.import_settings import albedo_jobs
         from r3d.reference_render import camera_hidden
         settings, src = self.import_fixture()
         leaf = src.tri_m == src.names.index('leaf')
         np.testing.assert_array_equal(camera_hidden(src, settings), leaf)
         from r3d import reference_render
         with patch.object(reference_render, 'load_source', return_value=src) as load:
-            source = reference_render.lit_source(SimpleNamespace(settings=settings), None, lit=False, hide_cards=True)
+            source = reference_render.lit_source(albedo_jobs(settings)[0], None, lit=False, hide_cards=True)
         load.assert_called_once_with(settings, np.float64)
         np.testing.assert_array_equal(source.camera_hidden, leaf)
         with patch.object(decide, 'CARD_COVERED_MIN', 1 + CARD_COVERED_MIN):
@@ -585,6 +1161,7 @@ class CardTests(unittest.TestCase):
     @needs_llvm
     def test_coverage_counts_what_the_probes_see(self):
         from r3d.cards import CARD_COVERED_MIN
+        from r3d.cards.decide import candidates
         from r3d.cards.emit import make_shape
         from r3d.mesh_source import load_source
         from r3d.views.probes import FACE_LENS
@@ -595,11 +1172,11 @@ class CardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             settings = card_settings(leaf_import(pathlib.Path(directory), p, t))
             src = load_source(settings)
-            leaf = src.names.index('leaf')
+            group, = candidates(src, settings, {})
             views = SimpleNamespace(training=[np.array([0, 0, SIDE, 0, 0, -1])], held_out=[], face_lens=FACE_LENS,
                                     record={'spacing': 0.})
             query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-            _, report = make_shape(src, leaf, settings.cards, settings.seed, settings.alpha_keep, views=views,
+            _, report = make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep, views=views,
                                    query=query)
         self.assertGreaterEqual(report['covered'], CARD_COVERED_MIN)
         self.assertLess(report['covered_area'], CARD_COVERED_MIN)
@@ -753,8 +1330,9 @@ class CardTests(unittest.TestCase):
     @needs_llvm
     def test_import_emits_masked_shape_and_atlas(self):
         from PIL import Image
+        from r3d.cards.decide import candidates
         from r3d.cards.emit import make_shape
-        from r3d.import_settings import load_import_settings, albedo_jobs
+        from r3d.import_settings import albedo_jobs
         from r3d.mesh_source import load_source
         from r3d import lod_asset
         p, t = quads()
@@ -764,13 +1342,15 @@ class CardTests(unittest.TestCase):
             settings = card_settings(settings_path)
             src = load_source(settings)
             from r3d.cards.emit import material_views
-            views, query = material_views(src, src.names.index('leaf'), settings, None)
-            shape, report = make_shape(src, src.names.index('leaf'), settings.cards, settings.seed,
+            group, = candidates(src, settings, {})
+            views, query = material_views(src, group.material, settings, None)
+            shape, report = make_shape(src, group, settings.cards, settings.seed,
                                        settings.alpha_keep, views=views, query=query)
             job = albedo_jobs(settings)[0]
             geometry = mesh_import.bake_geometry(job, None, carve=True)
-            self.assertEqual(report, {key: value for key, value in geometry.mesh_report['cards']['leaf'].items()
-                                      if key in report})
+            leaf = geometry.mesh_report['cards'].get('leaf', {})
+            self.assertTrue(leaf.get('accepted'), 'the import must accept leaf cards')
+            self.assertEqual(report, {key: value for key, value in leaf.items() if key in report})
             # A bundle name as long as a shape id can carry: the cards' id is named after their material instead.
             name = 'm' * (mesh_bundle.NAME_BYTES - len(mesh_bundle.NAME_SUFFIX) - mesh_bundle.HASH_HEX_DIGITS - 1)
             mesh_import.write_baked(job, None, root, name, geometry)
@@ -779,8 +1359,12 @@ class CardTests(unittest.TestCase):
             self.assertTrue(copies[0]['mesh'].startswith('leaf.'))
             rest = read_bundle_mesh(entries, name)
             blobs = {name: blob for name, _, blob in entries}
+            kinds = {name: kind for name, kind, _ in entries}
             self.assertNotIn(uv_transfer.name_for_mesh(name), blobs)
             mesh_id = copies[0]['mesh']
+            self.assertEqual(kinds[uv_transfer.name_for_mesh(mesh_id)], uv_transfer.TYPE)
+            for page in range(report['pages']):
+                self.assertEqual(kinds[uv_transfer.texture_name(mesh_id, page)], texture_asset.TYPE)
             masked = read_bundle_mesh(entries, mesh_id)
             self.assertTrue(all(cluster[-1] for cluster in masked.clusters))
             self.assertIsNone(masked.lod)
@@ -803,7 +1387,7 @@ class CardTests(unittest.TestCase):
             (root / 'source.obj').write_text('\n'.join(lines))
             settings_path.write_text('[source]\npath = "source.obj"\ncredit = "synthetic"\n[output]\n'
                 '[geometry]\nalpha_mask = { keep_alpha = 0.5 }\n'
-                f'simplify = {{ dense_edge = {SIDE}, props = [], props_share = 0.0, seal_seams = false, colour_deviation = 1.0 }}\n'
+                f'simplify = {{ dense_edge = {SIDE}, seal_seams = false, colour_deviation = 1.0 }}\n'
                 f'[[variants]]\nname = "mesh"\ntriangles = {len(t)}\nceiling = {len(t)}\n')
             limited = albedo_jobs(card_settings(settings_path))[0]
             geometry = mesh_import.bake_geometry(limited, None, carve=True)

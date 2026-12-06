@@ -114,9 +114,13 @@ typedef struct {
 } r3d_pipeline_curve_row_t;
 
 /* Lists the curves the lens keeps, adds their source segments, and lowers the optional depth fit. */
-int r3d_pipeline_fit_curves(r3d_curve_set_t set, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
+int r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
                             r3d_depth_fit_t* fit, float row_padding, r3d_pipeline_curve_row_t* visible,
-                            size_t* segments, const uint32_t* curve_state, int first, int end);
+                            size_t* segments, uint32_t* curve_state, int first, int end);
+
+/* Marks the runs of `mesh`'s curves the lens keeps, for the pick and r3d_pipeline_fit_curves(). */
+void r3d_pipeline_mark_curve_runs(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
+                                  float row_padding, uint32_t* curve_state);
 /* r3d_pipeline_cull() keeping what r3d_lod_drawn_blending() draws: both
  * levels of each group blending in `blending`, for the dither. */
 int r3d_pipeline_cull_blending(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse,

@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "core/tune.h"
+#include "gfx/gfx.h"
 #include "image/pixel/bayer.h"
 #include "image/pixel/rgb565.h"
 #include "math/scalar/fixed.h"
@@ -22,6 +23,7 @@ R3D_PATH(curve_rows, "curve.rows");
 R3D_PATH(curve_ribbon_quads, "curve.ribbon_quads");
 R3D_PATH(curve_ribbon_rows, "curve.ribbon_rows");
 R3D_PATH(curve_ribbon_pixels, "curve.ribbon_pixels");
+R3D_PATH(curve_line_pixels, "curve.line_pixels");
 
 /* Attributes run in fixed point: depth as 16.8, colour channels as 8.8, whose
  * steepest real step (255 levels in one pixel) is far below the clamp. Only a
@@ -1272,4 +1274,45 @@ r3d_span_triangle_cover(const r3d_span_target_t* target, const r3d_span_vertex_t
         coverage = R3D_SPAN_COVERAGE_FULL;
     }
     triangle_of(target, a, b, c, color, false, coverage);
+}
+
+/* The fraction bits of a line's column, in subpixels: a 1/65536-subpixel step keeps a picture-tall line within a
+ * pixel of its end. */
+#define LINE_FRACTION_BITS 16
+#define LINE_PIXEL_SHIFT   (LINE_FRACTION_BITS + R3D_SUBPIXEL_SHIFT)
+/* A landscape picture is as wide as the panel is tall. */
+_Static_assert(((int64_t)GFX_HEIGHT + 1) << LINE_PIXEL_SHIFT <= INT32_MAX, "a line's fixed-point column fits int32");
+
+void
+r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS], uint16_t color,
+              unsigned coverage) {
+    if (r3d_span_stop_after != 0) {
+        return;
+    }
+    const bool down = ends[0].y <= ends[1].y;
+    const r3d_span_ribbon_vertex_t* a = &ends[down ? 0 : 1];
+    const r3d_span_ribbon_vertex_t* b = &ends[down ? 1 : 0];
+    const int32_t length = b->y - a->y;
+    const int32_t base = a->x * (1 << LINE_FRACTION_BITS);
+    const int32_t slope = length > 0 ? ((b->x - a->x) * (1 << LINE_FRACTION_BITS)) / length : 0;
+    const int32_t z0 = (int32_t)(a->z * DEPTH_SCALE);
+    const int32_t z_slope = length > 0 ? ((int32_t)(b->z * DEPTH_SCALE) - z0) / length : 0;
+    const int first = mathi_max(r3d_span_first_centre(a->y - R3D_SPAN_HALF_PIXEL), target->rows.first_row);
+    const int end = mathi_min(r3d_span_first_centre(b->y + R3D_SPAN_HALF_PIXEL), gfx_target_end_row(&target->rows));
+    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+    for (int y = first; y < end; y++) {
+        const int32_t t = mathi_clamp((y * R3D_SUBPIXEL) + R3D_SPAN_HALF_PIXEL - a->y, 0, length);
+        const int x = (base + (slope * t)) >> LINE_PIXEL_SHIFT;
+        R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
+        if (x < 0 || x >= width) {
+            continue;
+        }
+        const r3d_span_row_t row = r3d_span_row(target, y);
+        const uint16_t z = (uint16_t)((z0 + (z_slope * t)) >> R3D_DEPTH_SHIFT);
+        if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+            cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, target->clear);
+        } else {
+            solid_pixel(&row.depth[x], &row.color[x], z, color);
+        }
+    }
 }
