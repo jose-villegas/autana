@@ -81,7 +81,10 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     replaced_colours = {lcol_asset.name_for_mesh(row["mesh"]) for row in drawn_rows}
     fitted_colours = {name for name, kind, _ in fitted_entries if kind == lcol_asset.TYPE}
     if fitted_colours != replaced_colours:
-        raise SettingsError("fit output must contain the colour sets of the drawn copies")
+        missing = sorted(replaced_colours - fitted_colours)
+        unexpected = sorted(fitted_colours - replaced_colours)
+        raise SettingsError("fit output must contain the colour sets of the drawn copies "
+                            f"(missing {missing}, unexpected {unexpected})")
     entries = [row for row in bundle_entries if row[0] not in rest_assets and row[0] not in replaced_colours]
     entries += fitted_entries
     rest_count = bundle_count(fitted_entries, [job.asset_name])

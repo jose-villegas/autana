@@ -75,6 +75,7 @@ class LodAssetTests(unittest.TestCase):
         from types import SimpleNamespace
         from r3d import mesh_bundle
         from r3d.fit import stage
+        from r3d.import_settings import SettingsError
         from r3d.lit_mesh import write_lit_mesh
         from r3d.lod.levels_stage import levels
         from r3d.objects.budget import bundle_count
@@ -116,7 +117,7 @@ class LodAssetTests(unittest.TestCase):
             self.assertEqual(levels(seeded, job.asset_name, True, job.settings.meshlet_triangles,
                                     start=start.read_bytes()), kept)
             self.assertEqual(kept, levels(target.read_bytes(), job.asset_name, True, job.settings.meshlet_triangles))
-            # A fit whose kept copy holds an LLOD this tool no longer reads levels the same: only its rest is read.
+            # Fitted colours depend on the exact copy LLOD row layout.
             from asset.asset_pack import build_pack, parse_pack
             packed = parse_pack(target.read_bytes())
             older = lod_asset.HEADER.pack(lod_asset.VERSION - 1, 1, 0)
@@ -124,8 +125,8 @@ class LodAssetTests(unittest.TestCase):
             older_fit = build_pack(sorted((name, kind, blob) for name, (kind, blob) in packed.items()))
             with self.assertRaisesRegex(ValueError, "LLOD version"):
                 mesh_bundle.decode(older_fit)
-            self.assertEqual(levels(older_fit, job.asset_name, True, job.settings.meshlet_triangles,
-                                    start=start.read_bytes()), kept)
+            with self.assertRaisesRegex(SettingsError, "copy .*: LLOD differs from the start"):
+                levels(older_fit, job.asset_name, True, job.settings.meshlet_triangles, start=start.read_bytes())
 
     def test_bundle_entry_id_is_part_of_the_mesh_key(self):
         import copy

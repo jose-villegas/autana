@@ -2,6 +2,8 @@
 from asset.asset_pack import parse_pack
 from r3d import lcol_asset, lod_asset, mesh_bundle, morph_asset
 from r3d.curves import curve_format
+from r3d.fit.copies import drawn_copies
+from r3d.import_settings import SettingsError
 from r3d.lit_mesh import finest_triangles, read_rest_mesh, rest_bundle_entries
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
@@ -11,13 +13,16 @@ from r3d.lod.seen_triangles import cull_rest
 def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **options):
     """Rebake the fitted rest with levels beside the start's copy geometry and curves.
 
-    Use fitted copy colours when the fit and start share the same copy layout. Keep the rest's morph targets.
+    Fitted copy colours require the start's copy layout. Keep the rest's morph targets.
     With `camera`, trim finest triangles that free-space probes cannot see, keeping each cluster nonempty."""
+    if start is not None:
+        entries, copies = mesh_bundle.decode(start)
+        if copies:
+            entries = _fitted_copy_colours(data, entries, copies)
     fitted, fitted_copies = mesh_bundle.decode(data, rest_only=start is not None)
     mesh = read_rest_mesh(fitted, fitted_copies)
-    entries, copies = (fitted, fitted_copies) if start is None else mesh_bundle.decode(start)
-    if start is not None and copies:
-        entries = _fitted_copy_colours(data, entries, copies)
+    if start is None:
+        entries, copies = fitted, fitted_copies
     entries = mesh_bundle.rename_rest(entries, copies, name)
     rest_assets = mesh_bundle.rest_asset_names(entries, mesh_bundle.rest_parts(entries, copies))
     replaced = {key for key, kind, _ in entries if key in rest_assets and kind != curve_format.TYPE}
@@ -35,16 +40,34 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
 def _fitted_copy_colours(data, entries, copies):
     """Reuse fitted LCOL only when its placements and stored row layout match the start."""
     fitted = parse_pack(data)
-    if fitted[mesh_bundle.MANIFEST][1] != mesh_bundle.encode_manifest(copies):
-        return entries
+    manifest = fitted.get(mesh_bundle.MANIFEST)
+    matches = manifest == (mesh_bundle.MANIFEST_TYPE, mesh_bundle.encode_manifest(copies))
+    rest_only = manifest == (mesh_bundle.MANIFEST_TYPE, mesh_bundle.encode_manifest([]))
     start = {name: (kind, blob) for name, kind, blob in entries}
+    selected = {}
+    for row in drawn_copies(entries, copies):
+        shape = row["mesh"]
+        selected[shape] = max(row["colour_set"], selected.get(shape, 0))
     replacements = {}
-    for shape in {row["mesh"] for row in copies}:
+    for shape, colour_set in selected.items():
         lod = lod_asset.name_for_mesh(shape)
-        if fitted.get(shape) != start[shape] or fitted.get(lod) != start.get(lod):
-            continue
         key = lcol_asset.name_for_mesh(shape)
-        kind, blob = fitted.get(key, start[key])
-        if kind == lcol_asset.TYPE and blob[:lcol_asset.HEADER.size] == start[key][1][:lcol_asset.HEADER.size]:
-            replacements[key] = blob
+        if rest_only and key not in fitted:
+            continue
+        try:
+            if not matches:
+                raise ValueError("manifest differs from the start")
+            if fitted.get(shape) != start[shape]:
+                raise ValueError("LMSH differs from the start")
+            if fitted.get(lod) != start.get(lod):
+                raise ValueError("LLOD differs from the start")
+            kind, blob = fitted.get(key, (None, None))
+            if kind != lcol_asset.TYPE:
+                raise ValueError("fitted LCOL is missing or has the wrong type")
+            lcol_asset.validate_mesh(blob, start[shape][1], colour_set)
+            if blob[:lcol_asset.HEADER.size] != start[key][1][:lcol_asset.HEADER.size]:
+                raise ValueError("LCOL layout differs from the start")
+        except ValueError as error:
+            raise SettingsError(f"copy {shape}: {error}") from error
+        replacements[key] = blob
     return [(name, kind, replacements.get(name, blob)) for name, kind, blob in entries]

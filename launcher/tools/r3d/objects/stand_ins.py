@@ -49,6 +49,7 @@ class StandIn:
     kept: np.ndarray | None
 
 
+# The fit sets the stand-in and copy colours, so collapses price shape alone while simplify_with_update carries colours.
 COLOUR_WEIGHT = 0.0
 
 
@@ -255,5 +256,5 @@ def best_stand_in(positions, rgb, tris, materials, budget, options, lock, *, acc
     result = candidates[chosen]
     error_text = 'unscored' if errors[chosen] is None else f'error {errors[chosen]:.6g}'
     log(f'  simplified {len(tris)} -> {len(result.tris)} triangles '
-        f'(budget {budget}, colour weight {COLOUR_WEIGHT:.3g}, {result.kind}, {error_text})')
+        f'(budget {budget}, {result.kind}, {error_text})')
     return result, rows

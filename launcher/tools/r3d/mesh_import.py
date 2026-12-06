@@ -46,7 +46,7 @@ from r3d.light import (  # noqa: E402
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
 from r3d.lit_mesh import (  # noqa: E402
-    POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, panel_colour, build_lit_mesh, rest_bundle_entries,
+    POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, build_lit_mesh, rest_bundle_entries,
 )
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
 from r3d.meshopt import PERMISSIVE
@@ -695,14 +695,11 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
         # A set is a copy's front colours, then its back colours on the double-sided clusters (LCOL v2).
         sided = width > channels and any(cluster[-1] for cluster in mesh.clusters)
 
-        def pack(colours):
-            return panel_colour(colours).tobytes() if flat else colours.astype('u1').tobytes()
-
         sets, back_count = [], 0
         for k in range(0, keys.shape[1], width):
             back = back_rows(mesh.clusters, keys[:, k + channels:k + width], not flat) if sided else keys[:0, :channels]
             back_count = len(back)
-            sets.append(pack(keys[:, k:k + channels]) + pack(back))
+            sets.append(lcol_asset.pack_rows(encoding, keys[:, k:k + channels]) + lcol_asset.pack_rows(encoding, back))
         entries.extend(bundle_entries(mesh_id, mesh, morph_blob if job.settings.morph else None))
         entries.append((lcol_asset.name_for_mesh(mesh_id), lcol_asset.TYPE,
                         lcol_asset.encode(encoding, len(keys), back_count, sets)))

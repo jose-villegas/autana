@@ -9,6 +9,7 @@ TYPE = b"LCOL"
 VERSION = read_define(OWNER, "LCOL_VERSION")
 RGB888 = read_define(OWNER, "LCOL_ENCODING_RGB888")
 RGB565 = read_define(OWNER, "LCOL_ENCODING_RGB565")
+STORED_CHANNEL_MAX = 0xff
 STRIDES = {RGB888: read_define(OWNER, "LCOL_RGB888_BYTES"), RGB565: read_define(OWNER, "LCOL_RGB565_BYTES")}
 NAME_SUFFIX = read_define(OWNER, "LCOL_NAME_SUFFIX")
 HEADER_FIELDS = (("VERSION", "H"), ("ENCODING", "H"), ("SET_COUNT", "I"), ("COUNT", "I"), ("BACK_COUNT", "I"))
@@ -23,6 +24,31 @@ def sibling_name(mesh, suffix):
     if len(name.encode("ascii")) >= NAME_BYTES:
         raise PackError("sibling name does not fit the pack name field")
     return name
+
+
+def pack_rows(encoding, rgb):
+    """Pack RGB channel rows in the entry's stored encoding."""
+    import numpy as np
+    from r3d.lit_mesh import panel_colour
+
+    rgb = np.clip(np.rint(rgb), 0, STORED_CHANNEL_MAX)
+    if encoding == RGB565:
+        return panel_colour(rgb).tobytes()
+    if encoding == RGB888:
+        return rgb.astype("u1").tobytes()
+    raise ValueError(f"unknown LCOL encoding {encoding}")
+
+
+def unpack_rows(encoding, blob):
+    """Decode stored rows to an array of RGB channels in the 8-bit range."""
+    import numpy as np
+    from r3d.lit_mesh import RGB_CHANNELS, rgb888
+
+    if encoding == RGB565:
+        return rgb888(np.frombuffer(blob, "<u2"))
+    if encoding == RGB888:
+        return np.frombuffer(blob, "u1").reshape(-1, RGB_CHANNELS)
+    raise ValueError(f"unknown LCOL encoding {encoding}")
 
 
 def decode(entry):

@@ -35,9 +35,10 @@ from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import log, mesh_bundle  # noqa: E402
+from r3d import lcol_asset, log, mesh_bundle  # noqa: E402
+from r3d.lcol_asset import STORED_CHANNEL_MAX  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, triangle_areas  # noqa: E402
-from r3d.fit.copies import (NO_BACK_ROW, STORED_CHANNEL_MAX, check_hidden_copies, hidden_cards,  # noqa: E402
+from r3d.fit.copies import (NO_BACK_ROW, check_hidden_copies, hidden_cards,  # noqa: E402
                             hidden_copy_pixels, joined, matched, placed_copy_cuts, same_sides, write_colours)
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
@@ -154,7 +155,7 @@ def start_mesh(path):
     q, rgb, tris, double, face = finest_triangles(mesh)
     flat = rgb is None
     points, vertex_point = np.unique(q, axis=0, return_inverse=True)
-    return FitMesh(points / float(mesh.position_scale), (face if flat else rgb) / 255.0, tris, double, mesh.position_scale,
+    return FitMesh(points / float(mesh.position_scale), (face if flat else rgb) / STORED_CHANNEL_MAX, tris, double, mesh.position_scale,
                    vertex_point.reshape(-1), flat, hidden_cards(entries, rows))
 
 
@@ -400,7 +401,7 @@ def load_views(pairs, scale):
             raise ValueError(f"{reference} has {len(images)} images for {len(poses)} poses")
         size = (width * scale, height * scale)
         for pose, image in zip(poses, images):
-            target = np.asarray(Image.open(image).convert("RGB"), dtype=np.float32) / 255.0
+            target = np.asarray(Image.open(image).convert("RGB"), dtype=np.float32) / STORED_CHANNEL_MAX
             target = target.repeat(scale, axis=0).repeat(scale, axis=1)
             normal_path = image.with_name(image.stem + ".normal.npy")
             normal = None
@@ -952,7 +953,7 @@ def surface_loss(samples, centres, normals, scale, margin):
 def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian, seed=1, device="cuda", report=100,
              clear=(0.0, 0.0, 0.0), cost=None, cost_weight=0.0, scale=1, normal_weight=0.0, surface_weight=0.0,
              surface_margin=0.0, source=None, seam_margin=SEAM_MARGIN, copies=None, carved=None, front_weight=0.0,
-             depth_weight=0.0, geometry_views=None, source_exclude=None, copy_colours=None):
+             depth_weight=0.0, geometry_views=None, source_exclude=None):
     """Return fitted rest positions and colours, colour error history, and trained copy colours or None.
     Position steps use bounding diagonals and each vertex's capped local start scale.
     Laplacian drift and the source envelope use capped local start edge scales,
@@ -961,8 +962,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     Both learning rates decay tenfold over the run.
     Seam holds pin border points that start near another part to its moving
     triangles by default; `seam_margin=0` turns them off.
-    Each step draws one cut from `copies`. Geometry stays fixed, and `copy_colours` ties the copies'
-    displayed colours to their stored rows. Each cut also draws the curves with their baked colours.
+    Each step draws one cut from `copies`. Geometry stays fixed, and the cut maps displayed colours to
+    the shared parameters. Each cut also draws the curves with their baked colours.
     `source_exclude` flags source triangles absent from the surface envelope.
     The front and depth terms (fit/gbuffer.py) need the source and `carved`, one flag per source triangle drawn
     as a copy. `geometry_views` supplies independent probe buffers for these two terms alone."""
@@ -970,13 +971,16 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
 
     from r3d.appearance_gather import gather
 
+    cuts = () if copies is None else copies.cuts
+    if cuts:
+        widest = max((cut.mesh for cut in cuts), key=lambda cut: cut.rgb.shape[1])
+        mesh, _ = matched(mesh, widest)
     points0, rgb0, tris, double, _scale, vertex_point, flat, _hidden = mesh
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     diagonal = float(np.linalg.norm(points0.max(axis=0) - points0.min(axis=0)))
     renderers = {}
-    cuts = copies or (None,)
-    drawn = [joined(mesh, cut) for cut in cuts]
+    drawn = [joined(mesh, cut.mesh) for cut in cuts] or [mesh]
 
     def renderer_for(cut, size):
         key = (cut, size)
@@ -1004,20 +1008,20 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         points = start + step_scale * delta
         return hold_seams(points, holds, start) if holds is not None else points
 
-    fixed = [(None, None) if cut is None else
-             (torch.as_tensor(cut.points, dtype=torch.float32, device=device),
+    fixed = [(torch.as_tensor(cut.mesh.points, dtype=torch.float32, device=device),
               torch.as_tensor(joined_mesh.rgb[len(rgb0):], dtype=torch.float32, device=device))
-             for cut, joined_mesh in zip(cuts, drawn)]
+             for cut, joined_mesh in zip(cuts, drawn)] or [(None, None)]
 
     trained = None
     colour_params = [colours]
-    if copy_colours is not None:
-        trained = torch.tensor(copy_colours.rgb, dtype=torch.float32, device=device, requires_grad=True)
+    if copies is not None and copies.rgb is not None:
+        trained = torch.tensor(copies.rgb, dtype=torch.float32, device=device, requires_grad=True)
         colour_params.append(trained)
-        cut_rows = [(torch.as_tensor(front, device=device), torch.as_tensor(back, device=device))
-                    for front, back in copy_colours.cuts]
+        cut_rows = [(torch.as_tensor(cut.front, device=device), torch.as_tensor(cut.back, device=device))
+                    for cut in cuts]
 
     def with_copies(points, colours, cut):
+        """Draw front colours for unstored backs, following same_sides."""
         copy_points, fixed_rgb = fixed[cut]
         if copy_points is None:
             return points, colours
@@ -1033,8 +1037,6 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                     back = torch.where(back_rows[:, None] == NO_BACK_ROW, front, stored)
                 rgb = torch.cat([front, back], dim=1)
             drawn_rgb = torch.cat([rgb, fixed_rgb[len(front_rows):]])
-        if colours.shape[1] < drawn_rgb.shape[1]:
-            colours = torch.cat([colours, colours], dim=1)
         return torch.cat([points, copy_points]), torch.cat([colours, drawn_rgb])
 
     matrices = [torch.as_tensor(view[0], dtype=torch.float32, device=device) for view in views]
@@ -1092,7 +1094,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         chosen = rng.choice(len(views), size=min(batch, len(views)), replace=False)
         adam.zero_grad()
         points = held_positions()
-        cut = step % len(cuts)
+        cut = step % len(drawn)
         draw, draw_colours = with_copies(points, colours, cut)
         error, predicted, colour_error, surface, front, depth = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
         channels = draw_colours.shape[1]
@@ -1168,7 +1170,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     rgb = colours.detach().cpu().numpy().astype(np.float64)
     copy_rgb = None if trained is None else trained.detach().cpu().numpy().astype(np.float64)
     if copy_rgb is not None and copy_rgb.shape[1] > RGB_CHANNELS:
-        front_only = ~copy_colours.has_back
+        front_only = ~copies.has_back
         copy_rgb[front_only, RGB_CHANNELS:] = copy_rgb[front_only, :RGB_CHANNELS]
     return points, rgb, history.cpu().tolist(), copy_rgb
 
@@ -1181,7 +1183,7 @@ def write_mesh(out_dir, name, mesh):
 
     positions = mesh.points[mesh.vertex_point]
     rgb = mesh.rgb
-    colours = np.clip(np.rint(rgb * 255.0), 0, 255)
+    colours = np.clip(np.rint(rgb * STORED_CHANNEL_MAX), 0, STORED_CHANNEL_MAX)
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tris = mesh.tris
@@ -1256,14 +1258,15 @@ def main(argv=None):
     if scene.camera is None:
         parser.error("--scene needs a camera")
     background = scene.camera.component.background
-    clear = tuple(((background >> shift) & 255) / 255.0 for shift in (16, 8, 0))
+    clear = tuple(((background >> shift) & STORED_CHANNEL_MAX) / STORED_CHANNEL_MAX for shift in (16, 8, 0))
     start = pathlib.Path(args.start)
     if start.suffix != ".bundle":
         parser.error("--start must be a NAME.bundle")
     name = start.stem
     mesh = start_mesh(start)
     log(f"start: {len(mesh.tris)} {'flat' if mesh.flat else 'smooth'} triangles, {len(mesh.points)} positions")
-    copies, copy_cuts, copy_colours = (None, (), None) if args.copies is None else placed_copy_cuts(args.copies, mesh.flat)
+    placed = None if args.copies is None else placed_copy_cuts(args.copies, mesh.flat)
+    copies = None if placed is None or placed.fine is None else placed.fine.mesh
     mesh, copies = matched(mesh, copies)
     if copies is not None:
         log(f"copies: {len(copies.tris)} triangles drawn with the start")
@@ -1312,17 +1315,21 @@ def main(argv=None):
                                         args.laplacian, clear=clear, cost=cost, cost_weight=args.cost_weight,
                                         scale=args.scale, normal_weight=args.normal_weight, source=source,
                                         surface_weight=args.surface_weight, surface_margin=args.surface_margin,
-                                        seam_margin=args.seam_margin, copies=copy_cuts, carved=carved,
+                                        seam_margin=args.seam_margin, copies=placed, carved=carved,
                                         front_weight=args.front_weight, depth_weight=args.depth_weight,
-                                        source_exclude=source_exclude, copy_colours=copy_colours, **geometry)
+                                        source_exclude=source_exclude, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
         fitted_copies = copies
         if trained is not None:
-            placed = trained[copy_colours.placed]
-            placed, frozen = same_sides(placed, copies.rgb[len(placed):])
-            fitted_copies = copies._replace(rgb=np.concatenate([placed, frozen]))
-            change = float(np.abs(trained - copy_colours.rgb).mean() * STORED_CHANNEL_MAX)
-            log(f"copy colours trained: {len(copy_colours.sets)} (mesh, set) pairs, "
+            encoding = placed.sources[0].encoding
+            packed = lcol_asset.pack_rows(encoding, trained.reshape(-1, RGB_CHANNELS) * STORED_CHANNEL_MAX)
+            trained = lcol_asset.unpack_rows(encoding, packed).reshape(trained.shape)
+            visible = trained[placed.fine.front] / STORED_CHANNEL_MAX
+            visible, frozen = same_sides(visible, copies.rgb[len(visible):])
+            fitted_copies = copies._replace(rgb=np.concatenate([visible, frozen]))
+            change = float(np.abs(trained - placed.rgb * STORED_CHANNEL_MAX).mean())
+            set_count = sum(len(source.spans) for source in placed.sources)
+            log(f"copy colours trained: {set_count} (mesh, set) pairs, "
                 f"mean absolute change {change:.2f} in 0-{STORED_CHANNEL_MAX} RGB units")
         held_out = [load_views([pair], args.scale) for pair in held_pairs]
         probes = seal.start_probes(fit_start, copies, seal_camera(scene), source)
@@ -1351,8 +1358,7 @@ def main(argv=None):
                 if trained is not None:
                     product = bundle_dir / start.name
                     entries, rows = mesh_bundle.decode(product.read_bytes())
-                    copy_entries, _ = mesh_bundle.decode(pathlib.Path(args.copies).read_bytes())
-                    replacements = write_colours(copy_entries, copy_colours.sets, trained)
+                    replacements = write_colours(placed, trained)
                     product.write_bytes(mesh_bundle.encode([*entries, *replacements], rows))
                 for path in bundle_dir.iterdir():
                     path.replace(out / path.name)
