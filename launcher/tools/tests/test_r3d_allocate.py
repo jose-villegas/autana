@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import mesh_import, simplify
 from r3d.geometry import BOX_FACES, bounds_diagonal
-from r3d.import_settings import SettingsError
+from r3d.import_settings import SettingsError, rotation_matrix
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail, stand_ins
 from r3d.procedural.wave_sheet import sheet
@@ -264,15 +264,21 @@ class SharedErrorTests(unittest.TestCase):
 
     def test_thin_walls_planks_and_sheets_keep_the_base_outline_resolution(self):
         wall, plank = (box(size) for size in ((200, 200, 5), (200, 20, 5)))
+        tilt_degrees = 30
+        rotation = np.asarray(rotation_matrix((0, -tilt_degrees, 0))).T
         wavy = sheet(10, size=40, shape="sine", amplitude=0.5)
         for name, points, faces in (("wall", wall.vertices, wall.faces), ("plank", plank.vertices, plank.faces),
+                                    ("tilted wall", wall.vertices @ rotation, wall.faces),
+                                    ("tilted plank", plank.vertices @ rotation, plank.faces),
                                     ("wavy sheet", wavy.positions, wavy.tris)):
             with self.subTest(shape=name):
-                self.assertEqual(owner.Piece(name, points, faces, 1)._outline_side, owner.OUTLINE_SIDE)
+                piece = owner.Piece(name, points, faces, 1)
+                self.assertEqual([side for side, _, _ in piece._source_outlines],
+                                 [owner.OUTLINE_SIDE] * len(owner.OUTLINE_VIEWS))
 
     def test_an_arch_keeps_its_curve_in_a_long_arcade(self):
         piece = owner.Piece("arcade", *arcade(64), 1)
-        self.assertGreater(piece._outline_side, owner.OUTLINE_SIDE)
+        self.assertGreater(max(side for side, _, _ in piece._source_outlines), owner.OUTLINE_SIDE)
         self.assertEqual(piece._source_depth[0].shape, (owner.OUTLINE_SIDE,) * 2)
         self.assertTrue(piece.matches_shape(*arcade(16)))
         self.assertFalse(piece.matches_shape(*arcade(2)))  # pointed, as a triangle stands for each arch
@@ -291,7 +297,7 @@ class SharedErrorTests(unittest.TestCase):
         thickness = [owner.outline_thickness(np.isfinite(view)) for view in piece._source_depth[::2]]
         self.assertLess(min(thickness), owner.OUTLINE_THICKNESS)
         self.assertGreaterEqual(max(thickness), owner.OUTLINE_THICKNESS)
-        self.assertGreater(piece._outline_side, owner.OUTLINE_SIDE)
+        self.assertGreater(max(side for side, _, _ in piece._source_outlines), owner.OUTLINE_SIDE)
         self.assertTrue(piece.matches_shape(*on_slab(16)))
         self.assertFalse(piece.matches_shape(*on_slab(2)))
 

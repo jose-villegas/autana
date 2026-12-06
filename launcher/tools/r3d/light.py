@@ -735,22 +735,6 @@ def to_srgb8(linear, tonemap_white):
     return encode_srgb8(linear / (1.0 + linear * tonemap_white))
 
 
-def face_samples(count, placement="stratified"):
-    """Barycentric weights of `count` fixed points over a triangle: one per
-    equal-area strip, staggered along it, or with placement "centroid" all at
-    the centroid."""
-    return _face_sample_weights(np.arange(count), count, placement)
-
-
-def _face_sample_weights(i, count, placement):
-    """Fixed barycentric weights for each sample's index and face count."""
-    if placement == "centroid":
-        return np.full((len(i), 3), 1.0 / 3.0)
-    r = np.sqrt((i + 0.5) / count)
-    t = (0.5 + i * 0.6180339887498949) % 1.0
-    return np.stack([1 - r, r * (1 - t), r * t], axis=1)
-
-
 def adaptive_sample_counts(areas, reference, cap, floor=1):
     """Samples per face: one for each `reference` of area it covers, rounded,
     at least `floor` and at most `cap`."""
@@ -758,11 +742,20 @@ def adaptive_sample_counts(areas, reference, cap, floor=1):
 
 
 def face_sample_points(positions, tris, areas, counts, placement="stratified"):
-    """Face ids, barycentric weights, areas, points and texture spacing, in face order."""
+    """Face ids, barycentric weights, areas, points and texture spacing, in face order.
+
+    Stratified points stagger across equal-area strips of each face.
+    """
     counts = np.broadcast_to(counts, len(tris))
     face = np.repeat(np.arange(len(tris)), counts)
-    index = np.arange(len(face)) - (np.cumsum(counts) - counts)[face]
-    weights = _face_sample_weights(index, counts[face], placement)
+    if placement == "centroid":
+        weights = np.full((len(face), 3), 1.0 / 3.0)
+    else:
+        index = np.arange(len(face)) - (np.cumsum(counts) - counts)[face]
+        golden_step = 0.6180339887498949
+        r = np.sqrt((index + 0.5) / counts[face])
+        t = (0.5 + index * golden_step) % 1.0
+        weights = np.stack([1 - r, r * (1 - t), r * t], axis=1)
     area = areas[face] / counts[face]
     points = np.einsum("ij,ijk->ik", weights, positions[tris[face]])
     return face, weights, area, points, np.sqrt(2 * area)

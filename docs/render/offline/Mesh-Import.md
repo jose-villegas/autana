@@ -517,7 +517,7 @@ below it.
 
 The checks use orthographic depth views along the three axes, `OUTLINE_SIDE` pixels wide.
 For outline spill, thin views refine independently up to `OUTLINE_SIDE_MAX`.
-Refinement stops when the mask is thick enough, fills its bounding box, or gains too little coverage per pixel of span.
+Refinement stops when the mask is thick enough, fills at least `OUTLINE_HULL_FILL` of its convex hull at both resolutions, or gains too little coverage per pixel of span.
 
 | Check, per view | Passes when |
 |---|---|

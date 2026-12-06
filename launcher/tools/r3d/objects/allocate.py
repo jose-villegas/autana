@@ -21,7 +21,7 @@ from r3d.import_settings import SettingsError
 from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
-from r3d.objects.view_raster import mask_iou, outline_spill, outline_thickness, polygon_depth
+from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
@@ -40,9 +40,11 @@ OUTLINE_SPILL_PIXELS = 1.0
 # An arcade's thin view needs more pixels to measure spill around its openings.
 OUTLINE_SIDE_MAX = 256
 OUTLINE_THICKNESS = 2 * OUTLINE_SPILL_PIXELS / OUTLINE_SPILL
-# Filled bands occupy the whole box; the thin arcade views that show arches fill at most 83%.
-OUTLINE_BOX_FILL = 0.9
-# Coverage per pixel of span stays flat for an edge-on wave and grows by at least 20% for the arch views.
+# At 64 px the tilted wall and plank fill at least 70% of their hulls, the arcade 52%, and the arch ring 33%.
+# The arcade on a slab dips to 57% at 128 px as its arches resolve.
+# A quarter-cylinder wall refines like an arch ring because their views have the same shape.
+OUTLINE_HULL_FILL = 0.60
+# From 64 to 128 px the edge-on wavy sheet's width stays flat. The arcade and arcade on a slab gain at least 20%.
 OUTLINE_WIDTH_GROWTH = 1.15
 # A 4% diagonal tolerance admits measured relief even along the thin axis.
 INSIDE_DEPTH = 0.04
@@ -124,25 +126,18 @@ class Piece:
             side, mask = OUTLINE_SIDE, np.isfinite(view)
             thickness = outline_thickness(mask)
             while side < OUTLINE_SIDE_MAX and thickness < OUTLINE_THICKNESS:
-                pixels = np.nonzero(mask)
-                if not len(pixels[0]):
-                    break
-                spans = np.ptp(pixels, axis=1) + 1
-                width = len(pixels[0]) / max(spans)
-                if width >= OUTLINE_BOX_FILL * min(spans):
+                width = coverage_width(mask)
+                if not width:
                     break
                 finer = np.isfinite(next(self._depth_views(self.positions, self.triangles, side * 2, axes=(axis,))))
-                pixels = np.nonzero(finer)
-                if not len(pixels[0]) or len(pixels[0]) / (np.ptp(pixels, axis=1).max() + 1) < OUTLINE_WIDTH_GROWTH * width:
+                if coverage_width(finer) < OUTLINE_WIDTH_GROWTH * width:
+                    break
+                if outline_fill(mask) >= OUTLINE_HULL_FILL and outline_fill(finer) >= OUTLINE_HULL_FILL:
                     break
                 side, mask = side * 2, finer
                 thickness = outline_thickness(mask)
             outlines.append((side, distance_transform_edt(~mask), max(OUTLINE_SPILL * thickness, OUTLINE_SPILL_PIXELS)))
         return tuple(outlines)
-
-    @property
-    def _outline_side(self):
-        return max(side for side, _, _ in self._source_outlines)
 
     def _outlines_stay(self, positions, triangles, views):
         for axis, (side, away, limit) in enumerate(self._source_outlines):
