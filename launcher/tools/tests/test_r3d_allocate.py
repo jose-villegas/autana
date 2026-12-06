@@ -36,6 +36,26 @@ FRACTIONAL_PLACEMENT = 128.00025
 
 
 
+def arch_ring(segments, outer=100., inner=85., depth=18.):
+    """Half a ring standing on the ground, `segments` pieces around."""
+    angles = np.linspace(0, np.pi, segments + 1)
+    rim = np.stack((np.cos(angles), np.sin(angles)), axis=1)
+    points = np.array([[x, *(radius * r)]
+                       for x in (-depth, depth) for radius in (outer, inner) for r in rim])
+    count = segments + 1
+    index = lambda side, layer, k: (2 * side + layer) * count + k
+    faces = []
+    for k in range(segments):
+        for side in (0, 1):  # the two faces of the ring
+            a, b, c, d = (index(side, 0, k), index(side, 0, k + 1), index(side, 1, k + 1), index(side, 1, k))
+            faces += [[a, b, c], [a, c, d]]
+        for layer in (0, 1):  # its outer and inner surfaces
+            a, b, c, d = (index(0, layer, k), index(0, layer, k + 1),
+                          index(1, layer, k + 1), index(1, layer, k))
+            faces += [[a, b, c], [a, c, d]]
+    return points, np.array(faces)
+
+
 def plaque(cells, relief, waves=3):
     """A closed 200-unit plaque: a flat back, walls up to a rim, and a front whose `waves` half-waves per side rise
     and sink by `relief` inside the rim, so every view keeps the same outline."""
@@ -214,12 +234,14 @@ class SharedErrorTests(unittest.TestCase):
                 self.assertGreaterEqual(iou, owner.OUTLINE_IOU)
 
     def test_thin_band_outline_allows_a_subpixel_collapse(self):
-        length, half_width = 10., .05
+        length = 10.
+        pixel = length / (owner.OUTLINE_SIDE_MAX - 1)
+        half_width = .3 * pixel
         points = np.array([[-length / 2, -half_width, 0.], [length / 2, -half_width, 0.],
                            [length / 2, half_width, 0.], [-length / 2, half_width, 0.], [0., 0., 0.]])
         faces = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
         faces_after = np.array([[0, 1, 2], [0, 2, 3]])
-        for offset in (0., length / (2 * (owner.OUTLINE_SIDE - 1))):
+        for offset in (0., pixel / 2):
             with self.subTest(offset=offset):
                 collapsed = points[:4] * [1., .2, 1.] + [0., offset, 0.], faces_after, None
                 piece = owner.Piece("band", points, faces, 1, lambda error: collapsed)
@@ -227,28 +249,22 @@ class SharedErrorTests(unittest.TestCase):
                 self.assertLess(owner.piece_count(piece, np.inf, owner.MAX_FLOOR_SHARE), len(faces))
 
     def test_arch_ring_floor_keeps_its_curve(self):
-        def ring(segments, outer=100., inner=85., depth=18.):
-            angles = np.linspace(0, np.pi, segments + 1)
-            rim = np.stack((np.cos(angles), np.sin(angles)), axis=1)
-            points = np.array([[x, *(radius * r)]
-                               for x in (-depth, depth) for radius in (outer, inner) for r in rim])
-            count = segments + 1
-            index = lambda side, layer, k: (2 * side + layer) * count + k
-            faces = []
-            for k in range(segments):
-                for side in (0, 1):  # the two faces of the ring
-                    a, b, c, d = (index(side, 0, k), index(side, 0, k + 1), index(side, 1, k + 1), index(side, 1, k))
-                    faces += [[a, b, c], [a, c, d]]
-                for layer in (0, 1):  # its outer and inner surfaces
-                    a, b, c, d = (index(0, layer, k), index(0, layer, k + 1),
-                                  index(1, layer, k + 1), index(1, layer, k))
-                    faces += [[a, b, c], [a, c, d]]
-            return points, np.array(faces)
-
-        piece = owner.Piece("arch", *ring(64), 1)
+        piece = owner.Piece("arch", *arch_ring(64), 1)
         # Polygonised to quarter turns, the ring overlaps itself enough for the IoU but cuts across its opening.
-        self.assertTrue(piece.matches_shape(*ring(16)))
-        self.assertFalse(piece.matches_shape(*ring(4)))
+        self.assertTrue(piece.matches_shape(*arch_ring(16)))
+        self.assertFalse(piece.matches_shape(*arch_ring(4)))
+
+    def test_an_arch_keeps_its_curve_in_a_long_arcade(self):
+        def arcade(segments, arches=10):
+            points, faces = arch_ring(segments)
+            return (np.concatenate([points + [0, 200 * k, 0] for k in range(arches)]),
+                    np.concatenate([faces + k * len(points) for k in range(arches)]))
+
+        piece = owner.Piece("arcade", *arcade(64), 1)
+        self.assertGreater(piece._outline_side, owner.OUTLINE_SIDE)
+        self.assertEqual(piece._source_depth[0].shape, (owner.OUTLINE_SIDE,) * 2)
+        self.assertTrue(piece.matches_shape(*arcade(16)))
+        self.assertFalse(piece.matches_shape(*arcade(2)))  # pointed, as a triangle stands for each arch
 
     def test_a_repeated_relief_keeps_its_depth_where_one_object_may_flatten(self):
         flat = plaque(1, 0.)

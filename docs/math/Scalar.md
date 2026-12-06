@@ -217,6 +217,9 @@ integers with `TRIG_SIN_SHIFT` fractional bits, at most `TRIG_SIN_MAX`.
 
 ## units.h
 
-`MATH_S_PER_MIN`, `MATH_MS_PER_MIN`, `MATH_MS_PER_S`, `MATH_US_PER_MS` and
-`MATH_US_PER_S` own integer time conversion factors between minutes, seconds,
-milliseconds and microseconds.
+| Conversion | Constants |
+|---|---|
+| Subseconds | `MATH_MS_PER_S`, `MATH_US_PER_MS`, `MATH_US_PER_S`, `MATH_NS_PER_US` |
+| Minutes | `MATH_S_PER_MIN`, `MATH_MS_PER_MIN` |
+| Hours | `MATH_MIN_PER_HOUR`, `MATH_S_PER_HOUR` |
+| Days | `MATH_HOURS_PER_DAY`, `MATH_S_PER_DAY` |

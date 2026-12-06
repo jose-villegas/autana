@@ -16,7 +16,9 @@ drawn ([the cull, seen](#the-cull-seen)).
 ```mermaid
 flowchart LR
     subgraph Offline["offline, at the bake"]
-        Vis["visibility<br/><i>triangles no camera<br/>pose sees</i>"]
+        direction TB
+        Vis["import visibility<br/><i>triangles no camera<br/>pose sees</i>"]
+        Vis --> Rest["fitted rest visibility<br/><i>finest triangles no<br/>free-space probe sees</i>"]
     end
     subgraph Census["the cull, raster_census(), both cores"]
         direction TB
@@ -37,6 +39,7 @@ flowchart LR
 | Stage | Test | Unit | Where | Saves |
 |---|---|---|---|---|
 | Visibility | no ray from the camera region or path reaches it | triangle | the importer, offline ([visibility](../scene/Scene-Files.md#visibility-camera_region)) | flash and every stage below |
+| Fitted rest visibility | no free-space probe in the camera region sees it, with the largest triangle kept if its cluster would be empty | finest triangle of the fitted rest | the levels stage, offline ([levels](Levels-of-Detail.md)) | flash and fine-level triangle work |
 | Batch | a chunk's sphere, then each copy's, is outside a frustum plane | chunk of copies, then copy | `expand_batch()` in [raster.c](../../../launcher/main/render/raster.c) | the copy's slot in the census list and every stage below |
 | Instance | its world box, then its root node's box, is outside a frustum plane | instance, each copy under its own model | `cull_slice()` in [raster.c](../../../launcher/main/render/raster.c), then `r3d_pipeline_cull()` from the root | the whole mesh; with the world box, its lens, its level pick and its walk too |
 | Level pick | each group's projected error against the tolerance, and its radius against the coverage cap ([the pick](Levels-of-Detail.md#the-pick)) | group of clusters | `r3d_lod_pick()` | the finer level's clusters |
@@ -45,6 +48,7 @@ flowchart LR
 | Rows | its transformed vertices span no row of this core's half | cluster, per core | `r3d_pipeline_draw()` | its triangles on that core |
 | Hidden cluster | the scene opts in and every pixel under its box holds nearer depth | cluster, per core | `r3d_pipeline_cluster_hidden()` | its triangle tests, set-up and depth-tested fill |
 | Triangle | behind the near plane, misses every pixel centre, or faces away ([per triangle](#per-triangle)) | triangle | `r3d_pipeline_draw()` | its set-up and fill |
+| Before clipping | all corners lie outside one plane of the draw's window | rebuilt triangle | `rebuilt_polygon()` | clipping and projection |
 | Depth | a nearer depth is already drawn | pixel | `r3d_span` | the pixel's write |
 
 What each stage costs on the board is
@@ -127,7 +131,7 @@ two rows; a draw with writers keeps them:
 | Test | Then | Counted as |
 |---|---|---|
 | every corner behind the near plane | dropped | `triangles_behind` |
-| a corner behind the near plane, or too far off screen to snap | rebuilt from the mesh and clipped to the near plane and a guard band | `triangles_clipped` |
+| a corner behind the near plane, or too far off screen to snap | rebuilt from the mesh, tested against the draw's window, then clipped to the near plane and a guard band if kept | `triangles_clipped` |
 | its bounding box holds no pixel centre of the target | dropped: off screen, or small and between centres | `triangles_missed` |
 | single-sided and wound clockwise on screen | dropped | `triangles_facing_away` |
 | none of these | set up and filled, each pixel depth-tested | `triangles_set_up` |

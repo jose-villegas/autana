@@ -1631,6 +1631,29 @@ class BuildWorktreeTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+class FlashFailureLineTests(unittest.TestCase):
+    def test_a_missing_install_names_the_reason_not_its_last_command(self):
+        import espressif
+
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            pin = project / espressif.IDF_PIN
+            pin.parent.mkdir(parents=True)
+            pin.write_text(json.dumps({"image": "espressif/idf:release-v6.1", "commit": "0" * 40}))
+            errors = io.StringIO()
+            environ = {key: value for key, value in os.environ.items() if not key.startswith("IDF_")}
+            with mock.patch.object(sys, "argv", ["espressif.py", "env", str(project)]), \
+                    mock.patch.dict(os.environ, environ, clear=True), contextlib.redirect_stderr(errors):
+                self.assertEqual(1, espressif.main())
+        reason = errors.getvalue().splitlines()[0]
+        self.assertTrue(reason.startswith("error: "), reason)
+        self.assertEqual(reason, device.flash_failure_line(errors.getvalue()))
+
+    def test_an_error_line_still_wins_over_the_last_line(self):
+        log = "ninja: build stopped\nA fatal error occurred: Could not open COM5\ntrailing line\n"
+        self.assertEqual("A fatal error occurred: Could not open COM5", device.flash_failure_line(log))
+
+
 class FlashCommandLineTests(unittest.TestCase):
     """main()'s own `flash` dispatch: --perf-scope becomes an extra_flags
     entry, the same way batch() and selftest() already build theirs."""
@@ -1654,6 +1677,7 @@ class FlashCommandLineTests(unittest.TestCase):
              mock.patch.object(device, "build_image", fake_build_image), \
              mock.patch.object(device, "write_image", side_effect=fake_write_image), \
              mock.patch.object(device, "await_console", side_effect=lambda args, board, build_id, acquired, connection: connection.close()), \
+             mock.patch.object(device, "sync_clock_after_flash"), \
              mock.patch.object(device.device_lock, "LockStore", return_value=store):
             device.main(argv)
         connection.close.assert_called_once_with()
@@ -1673,7 +1697,8 @@ class FlashCommandLineTests(unittest.TestCase):
                  mock.patch.object(device.device_lock, "LockStore", return_value=store), \
                  mock.patch.object(device, "run_to_end", side_effect=fake_flash.scripts()), \
                  mock.patch.object(device, "find_board", return_value=device.Board(BOARD, BOARD)), \
-                 mock.patch.object(device, "reconnect_after_reset", return_value=connection):
+                 mock.patch.object(device, "reconnect_after_reset", return_value=connection), \
+                 mock.patch.object(device, "sync_clock_after_flash"):
                 code = device.main(["--owner", "a", "flash", "--variant", "dev",
                                     "--worktree", str(worktree)])
             self.assertEqual(code, 0)

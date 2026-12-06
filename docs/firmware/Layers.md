@@ -62,6 +62,7 @@ flowchart TB
         end
         subgraph PowerRow["power"]
             Power["power/<br/><i>PMU keys, battery snapshots</i>"]:::hw
+            Clock["clock/<br/><i>RTC wall time</i>"]:::hw
         end
         subgraph R10["display"]
             Display["display/<br/><i>viewport, orientation, panel clock</i>"]:::hw
@@ -98,6 +99,7 @@ flowchart TB
 
 - Power: [the PMU owner](../../launcher/main/power/README.md); `power/` sits below
   `input/` and `audio/`.
+- Clock: [the wall clock](../../launcher/main/clock/README.md) supplies local time from the board RTC; `clock/` sits beside `power/` above `input/`.
 - Console: [the serial console](../../launcher/main/console/README.md) sits just
   above `core/`; a module's verbs live in a `console/` folder beside it.
 - Audio: [audio docs](../audio/README.md). The engine sound layer owns [the mixer,
