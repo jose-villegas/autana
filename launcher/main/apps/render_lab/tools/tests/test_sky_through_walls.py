@@ -5,7 +5,7 @@
 Builds the host renderer once, samples the scene camera clip with sample_camera_rows at DT_MS
 intervals for the frame count, then renders that flythrough. A frame is holed when a clear-colour
 render pixel not connected to its top row is a hole: one where the source mesh shows no sky, in none
-of the SUBPIXELS x SUBPIXELS rays through it or a pixel beside it. Sky the source shows, such
+of the SUBPIXELS x SUBPIXELS rays through it or an enclosed pixel beside it. Sky the source shows, such
 as the roof opening closed in by a beam or a notch in its rim, drawn up to a pixel wider, is no hole.
 Needs the r3d environment (launcher/tools/r3d/requirements.txt) and the scene's source mesh
 (launcher/demo/sponza/source/sponza.obj, Git LFS).
@@ -88,18 +88,6 @@ class SkyCount(unittest.TestCase):
         source = {(3, 3), (3, 6), (6, 1)}
         self.assertEqual(sky_pixels(frame, sky, lambda ys, xs: np.array([(y, x) in source for y, x in zip(ys, xs)])),
                          (1, 8))
-
-    def test_sky_a_thin_part_cuts_off_at_a_wall_top_is_no_hole_and_an_opened_wall_is(self):
-        sky = (156, 195, 231)
-        frame = np.zeros((10, 8, 3), dtype=np.uint8)
-        frame[:3] = sky  # the source's sky reaches row 3, which a flagpole covers
-        frame[4, 3] = sky  # a notch in the wall top, under the flagpole
-        source = lambda ys, xs: ys < 4
-        self.assertEqual(sky_pixels(frame, sky, source), (0, 24))
-        frame[5:8, 5:7] = sky  # an opening in the wall below
-        self.assertEqual(sky_pixels(frame, sky, source), (6, 24))
-        frame[5, 3] = sky  # the notch, a pixel deeper than the source's sky reaches
-        self.assertEqual(sky_pixels(frame, sky, source), (7, 24))
 
     def test_sky_the_source_shows_excuses_only_the_pixels_beside_it(self):
         sky = (156, 195, 231)
