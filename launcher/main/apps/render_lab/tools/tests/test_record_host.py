@@ -35,6 +35,11 @@ RECORDED = {
     "water": ["--quarter", "0", "--scene", "water", "--console", "0:water tour"],
     "sponza": ["--scene", "sponza"],
     "budget": ["--scene", "sponza", "--set", f"render.lod_triangle_budget={BUDGET_TRIANGLES}"],
+    # Built meshes whose curves and texturing the app adds, and feet contact shadows.
+    "curves": ["--scene", "stress-curve-cables"],
+    "textured": ["--scene", "stress-textured"],
+    "foliage": ["--scene", "stress-foliage-near"],
+    "contacts": ["--scene", "capybara-sponza"],
 }
 
 
