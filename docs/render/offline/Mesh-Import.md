@@ -521,8 +521,8 @@ Refinement stops when the mask is thick enough, fills at least `OUTLINE_HULL_FIL
 
 | Check, per view | Passes when |
 |---|---|
-| Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
-| Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
+| Outline IoU | The drawn and source masks overlap by at least `OUTLINE_IOU` in base views and `REFINED_OUTLINE_IOU` in refined views. |
+| Outline spill | The 95th-percentile spill may reach at most the greater of `OUTLINE_SPILL` times the base-view thickness and `OUTLINE_SPILL_PIXELS` base-view pixels. Finer views use the same allowance in source units. |
 | Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
 | Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels to agree in depth within one pixel of the 64-pixel view, so its relief survives. |
 | Shading, repeated piece | At least `REPEAT_SHADING_AGREEMENT`, 50%, of the source's pixels keep the normal of their depth slope within `REPEAT_SHADING_ANGLE`, 20 degrees. This keeps features that turn the surface but barely move it. |

@@ -283,6 +283,20 @@ class SharedErrorTests(unittest.TestCase):
         self.assertTrue(piece.matches_shape(*arcade(16)))
         self.assertFalse(piece.matches_shape(*arcade(2)))  # pointed, as a triangle stands for each arch
 
+    def test_outline_spill_limit_stays_in_source_units_when_a_view_refines(self):
+        points, faces = arcade(64)
+        base = owner.Piece("arcade", points, faces, 1)
+        refined = owner.Piece("arcade", points, faces, 1)
+        with patch.object(owner, "OUTLINE_SIDE_MAX", owner.OUTLINE_SIDE):
+            base_views = base._source_outlines
+        refined_views = refined._source_outlines
+        self.assertGreater(max(side for side, _, _ in refined_views), owner.OUTLINE_SIDE)
+        for axis, (coarse, fine) in enumerate(zip(base_views, refined_views, strict=True)):
+            with self.subTest(axis=axis):
+                coarse_side, _, coarse_limit = coarse
+                fine_side, _, fine_limit = fine
+                self.assertAlmostEqual(coarse_limit / (coarse_side - 1), fine_limit / (fine_side - 1))
+
     def test_an_arcade_on_a_thick_slab_keeps_its_arches_round(self):
         def on_slab(segments):
             points, faces = arcade(segments)

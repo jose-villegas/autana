@@ -31,10 +31,10 @@ MAX_FLOOR_SHARE = 0.2
 OUTLINE_SIDE = 64
 # At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
 OUTLINE_IOU = 0.45
+# A dominant slab can hide lost arc coverage at the base overlap threshold.
+REFINED_OUTLINE_IOU = 0.5
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
-# A collapse may draw outside each view's outline by this share of the outline's thickness, or one pixel:
-# a 548-triangle arch ring keeps its curve (1 px of 4.5 at 94 triangles) and loses its 62-triangle zigzag
-# stand-in (2 px). Drawing less, as pruning small separate parts does, spills nothing.
+# The base-view pixel size sets the minimum spill in source units even when finer views resolve apertures.
 OUTLINE_SPILL = 0.3
 OUTLINE_SPILL_PIXELS = 1.0
 # An arcade's thin view needs more pixels to measure spill around its openings.
@@ -125,6 +125,7 @@ class Piece:
         for axis, view in enumerate(self._source_depth[::2]):
             side, mask = OUTLINE_SIDE, np.isfinite(view)
             thickness = outline_thickness(mask)
+            base_spill = max(OUTLINE_SPILL * thickness, OUTLINE_SPILL_PIXELS)
             while side < OUTLINE_SIDE_MAX and thickness < OUTLINE_THICKNESS:
                 width = coverage_width(mask)
                 if not width:
@@ -136,14 +137,17 @@ class Piece:
                     break
                 side, mask = side * 2, finer
                 thickness = outline_thickness(mask)
-            outlines.append((side, distance_transform_edt(~mask), max(OUTLINE_SPILL * thickness, OUTLINE_SPILL_PIXELS)))
+            limit = base_spill * ((side - 1) / (OUTLINE_SIDE - 1))
+            outlines.append((side, distance_transform_edt(~mask), limit))
         return tuple(outlines)
 
     def _outlines_stay(self, positions, triangles, views):
         for axis, (side, away, limit) in enumerate(self._source_outlines):
             drawn = (views[2 * axis] if side == OUTLINE_SIDE
                      else next(self._depth_views(positions, triangles, side, axes=(axis,))))
-            if outline_spill(away, np.isfinite(drawn)) > limit:
+            mask = np.isfinite(drawn)
+            if (outline_spill(away, mask) > limit
+                    or (side != OUTLINE_SIDE and mask_iou(away == 0, mask) < REFINED_OUTLINE_IOU)):
                 return False
         return True
 
