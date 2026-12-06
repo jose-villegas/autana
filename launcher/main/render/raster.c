@@ -1224,6 +1224,9 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
     return draw_share;
 }
 
+/* Draws batch `index`: its clusters transform on the caller below
+ * R3D_TRANSFORM_FORK_VERTICES vertices and in one fork/join otherwise, then
+ * one draw fork/join in which each core draws every item in its rows. */
 static inline __attribute__((always_inline)) void
 draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     batch_t* batch = &work->batch;
