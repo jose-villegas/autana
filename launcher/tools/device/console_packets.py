@@ -29,7 +29,7 @@ class Packets:
 
     def __init__(self, tag, end):
         self.prefix = tag.encode("ascii") + b"_BIN "
-        self.recovery_end = re.compile(re.escape(end.encode("ascii")) + rb"[a-z_]+=\d+(?: [a-z_]+=\d+)*\r?\n")
+        self.end = re.compile(re.escape(end.encode("ascii")) + rb"[a-z_]+=\d+(?: [a-z_]+=\d+)*\r?\n")
         self.seeking = False
         self.pending = bytearray()
         self.partial = bytearray()  # a line's text before a packet that cut into it
@@ -41,7 +41,7 @@ class Packets:
             end = self.pending.find(b"\n")
             if end < 0:
                 return out
-            reply = self.recovery_end.search(self.pending, 0, end + 1)
+            reply = self.end.search(self.pending, 0, end + 1)
             if reply is not None:
                 out.append(("line", reply[0].rstrip(b"\r\n")))
                 del self.pending[:end + 1]
@@ -76,7 +76,7 @@ class Packets:
             count, crc = head
             payload = end + 1
             if len(self.pending) < payload + count:
-                reply = self.recovery_end.search(self.pending, payload)
+                reply = self.end.search(self.pending, payload)
                 if reply is None:
                     return out
                 error = PacketError(f"a {count}-byte packet arrived damaged: truncated before END")

@@ -2116,7 +2116,6 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
     if timed:
         lines = until_seconds(lines, args.seconds)
     import console_packets
-    # Every capture resyncs after a damaged packet, so the board is still read to its END.
     packets = console_packets.Packets(packet_tag or tag, f"{tag}_END ")
     ended = threading.Event()
     done = threading.Event()
