@@ -26,9 +26,9 @@ class LodAssetTests(unittest.TestCase):
 
     def test_header_and_mesh_refusals(self):
         blob = lod_asset.encode([(mesh_asset.LOD_NONE, 0)], [(0, 0, 0, 4, 2, 0)])
-        mesh = mesh_asset.BLOB_HEADER.pack(0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0)
+        mesh = mesh_asset.BLOB_HEADER.pack(0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0)
         lod_asset.validate_mesh(blob, mesh)
-        wrong = mesh_asset.BLOB_HEADER.pack(0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0)
+        wrong = mesh_asset.BLOB_HEADER.pack(0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0)
         with self.assertRaisesRegex(ValueError, "cluster"):
             lod_asset.validate_mesh(blob, wrong)
         for bad in (blob[:-1], blob + b"x", lod_asset.HEADER.pack(lod_asset.VERSION + 1, 1, 1) + blob[lod_asset.HEADER.size:],
@@ -77,28 +77,27 @@ class LodAssetTests(unittest.TestCase):
         from r3d.fit import stage
         from r3d.lit_mesh import write_lit_mesh
         from r3d.lod.levels_stage import levels
-        from test_mesh_bundle import bundle_fixture
+        from r3d.objects.budget import bundle_count
+        from test_mesh_bundle import bundle_fixture, keep_start
         from test_r3d_lod_bake import wavy_grid
         with tempfile.TemporaryDirectory() as folder:
             work = pathlib.Path(folder)
             source, _, _, job, scene = bundle_fixture(work)
             entries, copies = mesh_bundle.decode(source)
-            write_lit_mesh(work, job.asset_name, *wavy_grid())
+            grid = write_lit_mesh(work, job.asset_name, *wavy_grid())
             rest, _ = mesh_bundle.decode((work / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
             entries = [row for row in entries if row[0] != job.asset_name] + rest
             start = work / (job.asset_name + ".start" + mesh_bundle.SUFFIX)
             start.write_bytes(mesh_bundle.encode(entries, copies))
             job.settings.lod = True
-            job.renderer.variant = SimpleNamespace(name="fixture")
+            copy_triangles = sum(bundle_count(entries, [row["mesh"]]) for row in copies)
+            job.renderer.variant = SimpleNamespace(name="fixture", triangles=len(grid.tris) + copy_triangles)
             job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
-                                               surface_weight=0, surface_margin=0, budget=1)
+                                               surface_weight=0, surface_margin=0, budget=len(grid.tris))
             target = work / (job.asset_name + ".fit" + mesh_bundle.SUFFIX)
             def fit_main(args):
                 self.assertNotIn("--lod", args)
-                incoming = pathlib.Path(args[args.index("--start") + 1])
-                output = pathlib.Path(args[args.index("--out") + 1])
-                output.mkdir()
-                output.joinpath(incoming.name).write_bytes(incoming.read_bytes())
+                keep_start(args)
             with mock.patch.dict(sys.modules, {"r3d.appearance_simplify": SimpleNamespace(main=fit_main)}):
                 stage.fit(work / "scene.scene.toml", scene, job, work, start=start, target=target)
             fitted, _ = mesh_bundle.decode(target.read_bytes())

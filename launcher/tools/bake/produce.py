@@ -109,7 +109,7 @@ def check_environment(stages):
 
 def export_file(settings, lock, cache):
     """The export a .blend source's import reads: made here, or locked and fetched."""
-    key = keys.blend_key(settings, {stage: keys.tool_digest(stage) for stage in keys.STAGES})
+    key = keys.blend_key(settings, keys.tool_digests())
     row = made(key, cache) or lock.get(key)
     if row is None:
         raise keys.BakeMissing(f"{keys.relative(settings.source['path'])}: its export {key} is neither made here "
@@ -132,15 +132,16 @@ def with_source(job, path):
 
 
 def produce_mesh(bake, cache, lock):
+    from r3d.mesh_bundle import start_file
     from r3d.mesh_import import write_baked
 
     job = bake.job
     if keys.is_blend(job.settings):
         job = with_source(job, export_file(job.settings, lock, cache))
     with tempfile.TemporaryDirectory() as work:
-        name = job.asset_name
-        write_baked(job, bake.scene, pathlib.Path(work), name)
-        return record(bake, pathlib.Path(work) / (name + bake.suffix), cache)
+        start = start_file(job, work)
+        write_baked(job, bake.scene, work, job.asset_name)
+        return record(bake, start, cache)
 
 
 def blender_program(given=None):
@@ -261,6 +262,30 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
     return folder
 
 
+def held_out_set(job, scene, cache, tools=None, poses=None):
+    """Trace the camera path's held-out rows into their scoring cache folder (bake.held_out_key under the tool
+    digests `tools`, every stage's when None, with `poses` memoizing the sampled rows), each pose shared through
+    the pose store of the job's reference poses. Returns the folder."""
+    from process_tree import progressed
+    from r3d.import_settings import flight_camera
+    from r3d.reference_render import render_sets
+    from r3d.reference_set import HELD_OUT, held_out_rows, poses_text, reference_inputs
+
+    tools = keys.tool_digests() if tools is None else tools
+    folder = reference_folder(cache, keys.held_out_key(job, scene, tools, poses))
+    inputs = reference_inputs(job, scene)
+    store = PoseStore(cache, keys.stage_keys(job, scene, tools)["reference_pose"])
+
+    def render(partial):
+        poses, reference = (partial / name for name in HELD_OUT)
+        poses.write_text(poses_text(*held_out_rows(flight_camera(scene), job.renderer.fit.score)))
+        render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
+
+    keyed_folder(folder, render)
+    read_references(folder)
+    return folder
+
+
 def input_file(bake, cache, lock, dependency=None):
     """The input whose bytes `bake`'s key names (its start, or its reference set when `dependency` is "reference"),
     from the lock or, when this run made it, this cache."""
@@ -334,13 +359,15 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         return produce_sound(bake, cache)
     if bake.kind == "levels":
         check_environment(("levels",))
+        from r3d.import_settings import seal_camera
         from r3d.lod.levels_stage import levels
         with tempfile.TemporaryDirectory() as work:
             target = pathlib.Path(work) / bake.output
             fit = input_file(bake, cache, lock or {})
             start = input_file(bake.start, cache, lock or {})
             target.write_bytes(levels(fit.read_bytes(), bake.job.asset_name, bake.job.settings.lod,
-                                      bake.job.settings.meshlet_triangles, start=start.read_bytes()))
+                                      bake.job.settings.meshlet_triangles, start=start.read_bytes(),
+                                      camera=seal_camera(bake.scene)))
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))

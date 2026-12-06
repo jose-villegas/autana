@@ -4,7 +4,8 @@
 run_qemu_tests.sh builds the image and calls this; it also runs alone against
 a build directory that already exists:
 
-    launcher/test/qemu_run.py launcher/build.qemu [--icount] [--timeout S]
+    launcher/test/qemu_run.py launcher/build.qemu.shell [--jobs N] [--shard K/N] [--icount] [--timeout S]
+    launcher/test/qemu_run.py --merge-shards --workdir DIR
     launcher/test/qemu_run.py launcher/build.qemu.shell --suite run_gfx_suite
                               [--suite ...] [--touch down,184,224 --touch up,184,224]
                               [--screenshot shot.png]
@@ -12,15 +13,31 @@ a build directory that already exists:
 It merges the build's binaries into one flash image, writes the default eFuse
 block ESP-IDF's own `idf.py qemu` uses, and starts qemu-system-xtensa
 -M esp32s3 with the console on a local TCP socket, which it logs to a file.
+The image boots into the shell and waits for the console.
 
-With no --suite or --screenshot the image is expected to run its suites by
-itself (CONFIG_LAUNCHER_SELFTEST_AUTORUN) and the run ends at
-SELFTEST_COMPLETE. With either, the image is expected to boot into the shell
-instead: once the console listener is up, each --suite is sent as RUNSUITE
-and waited out to its RUNSUITE_COMPLETE, each --touch is left on the screen
-in turn, and then --screenshot sends SCREENSHOT and writes the frame as a
-PNG (and its state as .json) the way `autana screenshot` does from a board:
-turned to its default landscape view.
+With no --suite, --touch, --do or --screenshot the run is every suite a full
+run takes: the image lists its suites (RUNSUITE ?), and --jobs instances
+(default: one per two CPUs) each take the next one off a shared queue and run it
+as RUNSUITE, waited out to its RUNSUITE_COMPLETE. Suites go longest first by
+the seconds the last full run took, kept in qemu_suites.times in the work
+directory. A suite longer than half of one instance's part of the run is
+split into shares (RUNSUITE <suite> share=K/N, launcher/test/suites.h), so it
+does not finish alone after the rest. An instance whose suite never completes,
+or that stops answering, is replaced by a fresh one; each instance's console
+log is in its own qemu-<n>/ folder.
+
+--shard K/N runs the Kth of N parts of that run, so N machines share it: each
+plans the whole run for N times --jobs instances from the same times file,
+takes its part (each request to the part with the fewest seconds so far), and
+writes what it planned and ran to qemu_shard.K.json. --merge-shards then
+reads the records anywhere under --workdir, checks there is one per part and
+every request ran once, gives the verdict over every console log beside them,
+and keeps the seconds.
+
+Otherwise each --suite is sent as RUNSUITE and waited out, each --touch is
+left on the screen in turn, and then --screenshot sends SCREENSHOT and writes
+the frame as a PNG (and its state as .json) the way `autana screenshot` does
+from a board: turned to its default landscape view.
 
 --do drives that same image as a user would, one ordered step at a time, and
 runs after the --suite and --touch options and before --screenshot:
@@ -50,23 +67,27 @@ themselves. With
 docs/testing/QEMU.md covers repeatability and the limits of
 shared-core counts.
 
-Several instances run at once; give each its own build directory copy or
---workdir, since the flash image is written beside the log.
+Several runs go at once; give each its own --workdir, since the flash image
+is written beside the log.
 """
 
 import argparse
 import ast
 import base64
 import binascii
+import collections
 import glob
 import json
+import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -78,12 +99,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "gates"))
-from c_lexer import tokens  # noqa: E402
+from check_suite_guards import clean_source, platform_source, registrations  # noqa: E402
 import device_profile  # noqa: E402  (path must be set up first)
 from espressif import espressif_tools_root, idf_python, idf_path  # noqa: E402  (path must be set up first)
-from device_report import SUITE_COMPLETE_RE  # noqa: E402  (the board tool's own reading)
+from device_report import SUITE_COMPLETE_RE, SUITE_SKIP_RE, suite_was_skipped  # noqa: E402  (the board tool's own reading)
 from device_capture import (BOOTS_FROM_RESET, BUILD_ID_RE, BUILD_ID_REQUEST,  # noqa: E402
-                            crash_signs, results, suite_failure_signs)  # (the board tool's own verdict)
+                            SUITE_LIST_END, SUITE_LIST_REPLY, SUITE_LIST_REQUEST, crash_signs, parse_suite_list,
+                            results, suite_failure_signs)  # (the board tool's own verdict)
 from console_protocol import ANSI  # noqa: E402
 from local_port import free_port  # noqa: E402
 import screenshot as wire  # noqa: E402  (the board tool's own protocol)
@@ -95,15 +117,11 @@ ICOUNT_SHIFT = 0
 QEMU_PASS_RE = re.compile(r":PASS$", re.M)
 QEMU_IGNORE_RE = re.compile(r":IGNORE")
 
-SENTINEL = "SELFTEST_COMPLETE"
 LISTENING = "listening for 'screenshot'"
 
 
-SUITE_REGISTRATION = re.compile(r"^[ \t]*SUITE_REGISTER(_ON_REQUEST)?\(\s*([A-Za-z_]\w*)\s*\)", re.M)
-
-
 def registered_suites(root):
-    """{name: on request} for every SUITE_REGISTER line under launcher/, build output aside."""
+    """{name: on request} for each runnable suite under launcher/, build output aside."""
     found = {}
     for folder in sorted((Path(root) / "launcher").glob("*")):
         if folder.name.startswith("build"):
@@ -112,11 +130,12 @@ def registered_suites(root):
             if source.suffix != ".c":
                 continue
             text = source.read_text(encoding="utf-8", errors="replace")
-            matches = list(SUITE_REGISTRATION.finditer(text))
-            spans = list(tokens(text)) if matches else []
-            for match in matches:
-                if not any(start <= match.start(2) < end for _, start, end in spans):
-                    found[match[2]] = bool(match[1])
+            if "SUITE_" not in text:
+                continue
+            for registration in registrations(platform_source(clean_source(text), True)):
+                kind, name = registration.groups()
+                if not kind.startswith("HOST_ONLY"):
+                    found[name] = kind.endswith("_ON_REQUEST")
     return found
 
 
@@ -257,8 +276,8 @@ class Console:
         elif time.monotonic() >= self.deadline:
             self.ended = RUN_TIMED_OUT
 
-    def wait_for(self, needle):
-        for line in self.lines():
+    def wait_for(self, needle, seconds=None):
+        for line in self.lines(seconds):
             if needle in line:
                 return True
         return False
@@ -301,21 +320,30 @@ def take_screenshot(console, out_path):
 TOUCH_SETTLE_S = 0.6
 
 
-def run_suite(console, name, tests=None):
+def suite_failure(console, name, tests=None):
+    """Sends RUNSUITE and waits out its completion: None when it never came,
+    else why the request fails, or "" when it does not. `tests` is the
+    request's patterns or share."""
     console.send("RUNSUITE %s %s" % (name, tests) if tests else "RUNSUITE %s" % name)
     for line in console.lines():
         complete = SUITE_COMPLETE_RE.search(line)
         if complete is None or complete.group("name") != name:
             continue
         if complete.group("found") != "1":
-            print("suite %s: not registered in this image" % name)
-            return False
+            return "not registered in this image"
+        if suite_was_skipped(complete):
+            return "skipped on this platform"
         if int(complete.group("unmatched") or 0):
-            print("suite %s: selected no test" % name)
-            return False
-        return True
-    print("suite %s: never completed" % name)
-    return False
+            return "selected no test"
+        return ""
+    return None
+
+
+def run_suite(console, name, tests=None):
+    failure = suite_failure(console, name, tests)
+    if failure != "":
+        print("suite %s: %s" % (name, failure or "never completed"))
+    return failure == ""
 
 
 # A swipe is this many samples, each left in place long enough to be polled.
@@ -414,10 +442,21 @@ def drive_shell(console, actions):
     return ok
 
 
-def summarise(log_path):
+def read_log(log_path):
+    if not os.path.exists(log_path):
+        return ""
     with open(log_path, "rb") as fh:
-        text = ANSI.sub("", fh.read().decode("utf-8", errors="replace"))
-    text = text.replace("\r", "")
+        return ANSI.sub("", fh.read().decode("utf-8", errors="replace")).replace("\r", "")
+
+
+def summarise(log_paths):
+    """Prints the logs' results, as one run, and returns how many failures
+    they show: failed tests, crashes and the board tool's other failure signs.
+    Each log is one boot."""
+    texts = [read_log(path) for path in log_paths]
+    text = "".join(texts)
+    for name, why in SUITE_SKIP_RE.findall(text):
+        print(f"  {name} skipped: {why}")
     passed = len(QEMU_PASS_RE.findall(text))
     ignored = len(QEMU_IGNORE_RE.findall(text))
     failed = [(r["name"], r["message"] or "") for r in results(text) if r["status"] == "FAIL"]
@@ -426,16 +465,13 @@ def summarise(log_path):
         print("  " + line)
     for name, why in failed:
         print("  FAIL %s: %s" % (name, why[:120]))
-    # A run starts from QEMU's own power-on.
-    crashes = crash_signs(text, BOOTS_FROM_RESET)
+    # Each boot starts from QEMU's own power-on.
+    crashes = [sign for log in texts for sign in crash_signs(log, BOOTS_FROM_RESET)]
     signs = suite_failure_signs(text, len(failed))
     for sign in crashes + signs:
         print("  " + sign)
-    sentinel = re.search(r"^%s .*$" % SENTINEL, text, flags=re.M)
-    print("%d passed, %d failed, %d skipped%s" %
-          (passed, len(failed), ignored,
-           "; " + sentinel.group(0) if sentinel else ""))
-    return sentinel is not None, len(failed) + len(crashes) + len(signs)
+    print("%d passed, %d failed, %d skipped" % (passed, len(failed), ignored))
+    return len(failed) + len(crashes) + len(signs)
 
 
 # A console that stopped before the run finished gives QEMU this long to exit
@@ -472,17 +508,11 @@ def stop_text(ended, proc):
 
 
 def last_lines(path, count):
-    if not os.path.exists(path):
-        return []
-    with open(path, "rb") as fh:
-        text = ANSI.sub("", fh.read().decode("utf-8", errors="replace"))
-    return [line for line in text.splitlines() if line.strip()][-count:]
+    return [line for line in read_log(path).splitlines() if line.strip()][-count:]
 
 
-def verdict(log_path, finished, actions, stopped=None, qemu_output=None):
-    autorun_ended, failures = summarise(log_path)
-    if not actions and not autorun_ended:
-        print("NO %s - the run did not finish" % SENTINEL)
+def verdict(log_path, finished, stopped=None, qemu_output=None):
+    failures = summarise([log_path])
     if stopped:
         print("run stopped: %s" % stopped)
         for line in last_lines(log_path, 1):
@@ -495,8 +525,8 @@ def verdict(log_path, finished, actions, stopped=None, qemu_output=None):
 
 
 def run_qemu(cmd, port, log_path, qemu_output, timeout, actions):
-    """Start QEMU, follow its console to the sentinel or through `actions`,
-    and stop it: (finished, why it stopped early or None)."""
+    """Start QEMU, follow its console through `actions`, and stop it:
+    (finished, why it stopped early or None)."""
     # QEMU's own messages (an abort, an assertion) go to their own file: the
     # guest's console alone cannot say why QEMU stopped.
     with open(qemu_output, "wb") as output:
@@ -511,10 +541,7 @@ def run_qemu(cmd, port, log_path, qemu_output, timeout, actions):
                     raise
                 return False, stop_text(QEMU_EXITED_UNCONNECTED, proc)
             try:
-                if actions:
-                    finished = drive_shell(console, actions)
-                else:
-                    finished = console.wait_for(SENTINEL)
+                finished = drive_shell(console, actions)
             finally:
                 console.close()
             if not finished and console.ended:
@@ -543,14 +570,305 @@ def qemu_command(args, qemu, psram_mib, flash, efuse, port):
     return cmd
 
 
+# A full run: last run's seconds per suite, beside the run's other files.
+TIMES_FILE = "qemu_suites.times"
+# Each instance's flash, eFuse and logs, numbered in the order they boot.
+INSTANCE_FOLDER = "qemu-%d"
+INSTANCE_FOLDERS = "qemu-*"
+# RUNSUITE <suite> share=K/N, as launcher/test/suites.h names it.
+SHARE_PREFIX = re.search(r'#define SUITE_SHARE_PREFIX\s+"([^"]+)"',
+                         (Path(__file__).resolve().parent / "suites.h").read_text(encoding="utf-8")).group(1)
+# A suite past this part of one instance's seconds is split into shares, so
+# no suite is left running alone at the end.
+LONG_SUITE_PART = 0.5
+# Each instance runs both of the chip's cores, one host thread each. Instances
+# sharing a CPU stretch two-core and timed tests until they fail (a busy core 1
+# loses its steered share) and race QEMU itself ("Bad ram pointer").
+EMULATED_CORES = 2
+# From QEMU's start to the console listener; a boot takes about 10 s.
+BOOT_S = 120
+LISTING_S = 30
+
+# What one part of a full run planned and ran, for --merge-shards.
+SHARD_RECORD = "qemu_shard.%d.json"
+SHARD_RECORDS = "qemu_shard.*.json"
+
+Share = collections.namedtuple("Share", "suite share seconds")
+
+
+def request_text(share):
+    return share.suite + (" " + share.share if share.share else "")
+
+
+def split(shares, count):
+    """`shares` in `count` parts, each in plan order: each request goes to the
+    part with the fewest seconds so far. One no run has timed weighs as the
+    longest that has been."""
+    untimed = max((s.seconds for s in shares if s.seconds is not None), default=1.0)
+    parts, loads = [[] for _ in range(count)], [0.0] * count
+    for share in shares:
+        least = loads.index(min(loads))
+        parts[least].append(share)
+        loads[least] += untimed if share.seconds is None else share.seconds
+    return parts
+
+
+def merged_times(times, records):
+    """`times` with each suite the records ran to the end in every share
+    replaced by the seconds those shares took together."""
+    measured, cut_short, ran = collections.Counter(), set(), set()
+    for record in records:
+        for request, seconds, _ in record["ran"]:
+            suite = request.split(" ")[0]
+            ran.add(request)
+            if seconds is None:
+                cut_short.add(suite)
+            else:
+                measured[suite] += seconds
+    for record in records:
+        cut_short.update(request.split(" ")[0] for request in record["plan"] if request not in ran)
+    return {**times, **{suite: seconds for suite, seconds in measured.items() if suite not in cut_short}}
+
+
+def shard_problems(records):
+    """What keeps `records` from being one passing full run: a part missing
+    or there twice, one that planned another run, a request run twice or never,
+    or one that failed."""
+    records = sorted(records, key=lambda record: record["part"])
+    parts = records[0]["parts"]
+    if [record["part"] for record in records] != list(range(1, parts + 1)) or \
+            any(record["parts"] != parts for record in records):
+        return ["records for parts %s, of a run in %d" % (
+            " ".join("%d/%d" % (record["part"], record["parts"]) for record in records), parts)]
+    problems = []
+    planned = records[0]["plan"]
+    for record in records[1:]:
+        if record["plan"] != planned:
+            problems.append("part %d planned another run than part 1" % record["part"])
+    ran = collections.Counter(request for record in records for request, _, _ in record["ran"])
+    problems += ["%s ran %d times" % (request, n) for request, n in sorted(ran.items()) if n > 1]
+    problems += ["%s never ran" % request for request in planned if request not in ran]
+    problems += ["%s: %s" % (request, failure) for record in records for request, _, failure in record["ran"]
+                 if failure]
+    return problems
+
+
+def read_times(path):
+    """{suite: seconds} from a times file; empty when there is none."""
+    times = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                seconds, _, suite = line.strip().partition(" ")
+                if suite:
+                    times[suite] = float(seconds)
+    return times
+
+
+def write_times(path, times):
+    with open(path, "w", encoding="utf-8") as fh:
+        for suite, seconds in sorted(times.items()):
+            fh.write("%.1f %s\n" % (seconds, suite))
+
+
+def plan(suites, times, jobs):
+    """The requests a full run makes, in the order they are taken: suites no
+    run has timed first, as they may be long, then by seconds, longest first.
+    A suite past LONG_SUITE_PART of one instance's part of the run goes as
+    shares of the same size."""
+    part = sum(times.get(suite, 0) for suite in suites) / jobs * LONG_SUITE_PART
+    shares = []
+    for suite in suites:
+        seconds = times.get(suite)
+        count = 1
+        if seconds is not None and part > 0 and seconds > part:
+            count = min(jobs, math.ceil(seconds / part))
+        for k in range(1, count + 1):
+            share = "%s%d/%d" % (SHARE_PREFIX, k, count) if count > 1 else None
+            shares.append(Share(suite, share, None if seconds is None else seconds / count))
+    return sorted(shares, key=lambda s: (s.seconds is not None, -(s.seconds or 0)))
+
+
+class Instance:
+    """One QEMU booted into the shell, from its own copy of the flash and
+    eFuse images, in `folder`. `ready` once its console listens."""
+
+    def __init__(self, cmd_for, flash, efuse, folder, deadline):
+        os.makedirs(folder, exist_ok=True)
+        self.flash = os.path.join(folder, "qemu_flash.bin")
+        self.efuse = os.path.join(folder, "qemu_efuse.bin")
+        shutil.copyfile(flash, self.flash)
+        shutil.copyfile(efuse, self.efuse)
+        self.log = os.path.join(folder, "qemu_serial.log")
+        self.output_path = os.path.join(folder, "qemu_output.log")
+        self.output = open(self.output_path, "wb")
+        port = free_port()
+        self.proc = subprocess.Popen(cmd_for(self.flash, self.efuse, port), stdin=subprocess.DEVNULL,
+                                     stdout=self.output, stderr=subprocess.STDOUT)
+        self.console = None
+        try:
+            self.console = Console(self.proc, port, self.log, deadline)
+        except OSError:
+            pass
+        self.ready = self.console is not None and self.console.wait_for(LISTENING, BOOT_S)
+
+    def stop(self):
+        if self.console is not None:
+            self.console.close()
+        self.proc.kill()
+        self.proc.wait()
+        self.output.close()
+
+
+def list_suites(console):
+    """The suites the image registers, as parse_suite_list() gives them."""
+    console.send(SUITE_LIST_REQUEST)
+    replies = []
+    for line in console.lines(LISTING_S):
+        if line.startswith(SUITE_LIST_REPLY):
+            replies.append(line)
+            if line.startswith(SUITE_LIST_END):
+                break
+    return parse_suite_list(replies)
+
+
+def run_shares(shares, jobs, first, boot, deadline):
+    """Runs `shares` over `jobs` instances, `first` and others `boot(n)`
+    starts, each taking the next share as it finishes the last. Returns each
+    share's (share, failure or "", seconds or None when it never completed)
+    and every instance's console log."""
+    queue = collections.deque(shares)
+    lock = threading.Lock()
+    finished, logs, spare = [], [first.log], [first]
+    numbers = iter(range(1, 1 << 30))
+
+    def take():
+        with lock:
+            return queue.popleft() if queue else None
+
+    def work():
+        with lock:
+            instance = spare.pop() if spare else None
+        while (share := take()) is not None:
+            if time.monotonic() > deadline:
+                with lock:
+                    finished.append((share, RUN_TIMED_OUT, None))
+                continue
+            if instance is None:
+                with lock:
+                    number = next(numbers)
+                instance = boot(number)
+                with lock:
+                    logs.append(instance.log)
+            started = time.monotonic()
+            failure = suite_failure(instance.console, share.suite, share.share) if instance.ready else "the instance never booted"
+            completed = instance.ready and failure is not None
+            seconds = time.monotonic() - started if completed else None
+            if failure is None:
+                failure = "never completed: %s; console: %s" % (
+                    stop_text(instance.console.ended, instance.proc), instance.log)
+            if not instance.ready or not completed or not heartbeat(instance.console):
+                failure = failure or "no heartbeat after it; console: %s" % instance.log
+                instance.stop()
+                instance = None
+            with lock:
+                finished.append((share, failure, seconds))
+        if instance is not None:
+            instance.stop()
+
+    threads = [threading.Thread(target=work) for _ in range(jobs)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return finished, logs
+
+
+def run_every_suite(args, cmd_for, flash, efuse, workdir):
+    """Every suite a full run takes, or its args.shard part, over args.jobs
+    instances; the exit status."""
+    deadline = time.monotonic() + args.timeout
+    for old in glob.glob(os.path.join(workdir, INSTANCE_FOLDERS)):
+        shutil.rmtree(old)
+    for old in glob.glob(os.path.join(workdir, SHARD_RECORDS)):
+        os.remove(old)
+
+    def boot(number):
+        return Instance(cmd_for, flash, efuse, os.path.join(workdir, INSTANCE_FOLDER % number), deadline)
+
+    first = boot(0)
+    try:
+        listed = list_suites(first.console) if first.ready else None
+    except ValueError as error:
+        print("the image gave no suite listing (%s)" % error)
+        listed = None
+    if listed is None:
+        first.stop()
+        print("the first instance never listed its suites; console: %s" % first.log)
+        return 1
+    suites = [row["name"] for row in listed if not row["on_request"] and "skip_reason" not in row]
+    for row in listed:
+        if not row["on_request"] and "skip_reason" in row:
+            print("  %s skipped: %s" % (row["name"], row["skip_reason"]))
+
+    times_path = os.path.join(workdir, TIMES_FILE)
+    part, parts = args.shard
+    shares = plan(suites, read_times(times_path), args.jobs * parts)
+    mine = split(shares, parts)[part - 1]
+    started = time.monotonic()
+    finished, logs = run_shares(mine, args.jobs, first, boot, deadline)
+    failures = [(share, failure) for share, failure, _ in finished if failure]
+    for share, failure in failures:
+        print("  %s: %s" % (request_text(share), failure))
+    never = len(mine) - len(finished)
+    if never:
+        print("  %d of %d requests never ran" % (never, len(mine)))
+    record = {"part": part, "parts": parts, "plan": [request_text(s) for s in shares],
+              "ran": [[request_text(s), seconds, failure] for s, failure, seconds in finished]}
+    with open(os.path.join(workdir, SHARD_RECORD % part), "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=1)
+    # A suite's seconds are kept when every share of it completed, whatever its
+    # tests reported; the others keep last run's. A part leaves that to
+    # --merge-shards, which sees every share.
+    if parts == 1:
+        write_times(times_path, merged_times(read_times(times_path), [record]))
+    print("%d suites as %d requests over %d instances in %.0f s; consoles: %s"
+          % (len(suites), len(mine), args.jobs, time.monotonic() - started,
+             os.path.join(workdir, INSTANCE_FOLDERS)))
+    return 0 if summarise(sorted(logs)) == 0 and not failures and not never else 1
+
+
+def merge_shards(workdir):
+    """The verdict over the parts of a full run whose records and console logs
+    are under `workdir`; keeps their seconds in its times file."""
+    records = []
+    for path in glob.glob(os.path.join(workdir, "**", SHARD_RECORDS), recursive=True):
+        with open(path, encoding="utf-8") as fh:
+            records.append(json.load(fh))
+    problems = shard_problems(records) if records else ["no part left a record"]
+    times_path = os.path.join(workdir, TIMES_FILE)
+    write_times(times_path, merged_times(read_times(times_path), records))
+    for problem in problems:
+        print("  %s" % problem)
+    logs = sorted(glob.glob(os.path.join(workdir, "**", INSTANCE_FOLDERS, "qemu_serial.log"), recursive=True))
+    return 0 if logs and summarise(logs) == 0 and not problems else 1
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("build_dir")
+    parser.add_argument("build_dir", nargs="?")
     parser.add_argument("--icount", action="store_true",
                         help=f"count instructions: -icount shift={ICOUNT_SHIFT}")
     parser.add_argument("--icount-ratchet", action="store_true",
                         help="count instructions in every on-request run_*_icount_suite")
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 1) // EMULATED_CORES),
+                        help="instances a full run spreads its suites over (default: one per two CPUs)")
+    parser.add_argument("--shard", default="1/1", metavar="K/N",
+                        help="run the Kth of N parts of a full run (default: all of it)")
+    parser.add_argument("--merge-shards", action="store_true",
+                        help="check the parts under --workdir made one full run, "
+                             "and give its verdict")
     parser.add_argument("--suite", action="append", default=[],
                         help="run this registered suite by name (repeatable); "
                              "needs an image that boots into the shell")
@@ -584,6 +902,18 @@ def parse_args(argv):
     args = parser.parse_args(argv)
     if args.test and not args.suite:
         parser.error("--test narrows a --suite; give one")
+    if args.jobs < 1:
+        parser.error("--jobs takes at least one instance")
+    part, _, parts = args.shard.partition("/")
+    if not (part.isdigit() and parts.isdigit() and 1 <= int(part) <= int(parts)):
+        parser.error("--shard takes K/N with 1 <= K <= N")
+    args.shard = (int(part), int(parts))
+    if args.shard != (1, 1) and (args.suite or args.touch or args.do or args.screenshot):
+        parser.error("--shard splits a full run; it takes no --suite, --touch, --do or --screenshot")
+    if args.merge_shards and not args.workdir:
+        parser.error("--merge-shards reads a --workdir")
+    if not args.merge_shards and not args.build_dir:
+        parser.error("give the build directory")
     if args.icount_ratchet:
         args.icount = True
         try:
@@ -595,6 +925,8 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
+    if args.merge_shards:
+        return merge_shards(args.workdir)
     args.idf_path = args.idf_path or str(idf_path())
 
     actions = [" ".join(["suite", name] + ([args.test] if args.test else [])) for name in args.suite]
@@ -623,17 +955,21 @@ def main(argv):
     merge_flash(args.build_dir, flash, python)
     with open(efuse, "wb") as fh:
         fh.write(efuse_with_mac(default_efuse(args.idf_path)))
+    # The board's own PSRAM size: QEMU would happily offer more.
+    psram = psram_mib()
+    if not actions:
+        return run_every_suite(args, lambda flash, efuse, port: qemu_command(args, qemu, psram, flash, efuse, port),
+                               flash, efuse, workdir)
     if os.path.exists(log_path):
         os.remove(log_path)
 
-    # The board's own PSRAM size: QEMU would happily offer more.
     port = free_port()
-    cmd = qemu_command(args, qemu, psram_mib(), flash, efuse, port)
+    cmd = qemu_command(args, qemu, psram, flash, efuse, port)
 
     finished, stopped = run_qemu(cmd, port, log_path, qemu_output, args.timeout, actions)
 
     print("console: %s" % log_path)
-    return verdict(log_path, finished, actions, stopped, qemu_output)
+    return verdict(log_path, finished, stopped, qemu_output)
 
 
 if __name__ == "__main__":

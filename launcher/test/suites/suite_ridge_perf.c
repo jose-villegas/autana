@@ -285,11 +285,6 @@ run_ridge_perf_suite(void) {
     RUN_TEST(test_ridge_performance_slow_clock);
 }
 
-#else
-
-void
-run_ridge_perf_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_ridge_perf_suite);
+SUITE_DEVICE_ONLY(run_ridge_perf_suite, "measures ridge rendering on Xtensa");

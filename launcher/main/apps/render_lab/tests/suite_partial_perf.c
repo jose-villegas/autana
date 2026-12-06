@@ -175,11 +175,11 @@ test_partial_matches_full(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_partial_perf_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_partial_matches_full);
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_partial_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_partial_perf_suite, "compares partial redraw and device presentation");

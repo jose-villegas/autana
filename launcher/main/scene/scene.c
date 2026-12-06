@@ -208,7 +208,8 @@ open_lod_bits(scene_t* scene) {
     size_t words = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
-        words += R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * (size_t)drawn_copies(r);
+        words += r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * drawn_copies(r)
+                                  : r3d_lod_instance_words(&r->mesh);
     }
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -222,7 +223,8 @@ open_lod_bits(scene_t* scene) {
     uint32_t* next = scene->lod_bits;
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
-        const size_t copy_words = R3D_LOD_STATE_WORDS(r->mesh.lod_group_count);
+        const size_t copy_words =
+            r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) : r3d_lod_instance_words(&r->mesh);
         r->lod_words = (uint32_t)copy_words * (uint32_t)drawn_copies(r);
         r->lod_coarse = r->lod_words > 0 ? next : NULL;
         if (r->batch != NULL) {
@@ -252,28 +254,31 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
         const scene_asset_batch_t* row = &asset->batches[i];
         scene_renderer_t* r = &scene->renderers[row->renderer];
         const char* mesh = asset->renderers[row->renderer].mesh;
-        uint16_t sets = 0;
+        uint32_t sets = 0;
         for (int c = 0; c < row->copy_count; c++) {
-            sets = asset->places[row->first_copy + c].colour_set >= sets
-                       ? (uint16_t)(asset->places[row->first_copy + c].colour_set + 1U)
-                       : sets;
+            const uint32_t set = asset->places[row->first_copy + c].colour_set;
+            sets = set >= sets ? set + 1U : sets;
         }
-        /* The highest set opens only when every lower one is there too. */
-        r3d_lit_mesh_t highest = r->mesh;
-        highest.colors = NULL;
-        highest.face_colors = NULL;
-        const asset_status_t status = asset->renderers[row->renderer].colour_set != 0
-                                          ? ASSET_ERR_FORMAT
-                                          : r3d_lit_mesh_open_colours(pack, mesh, (uint16_t)(sets - 1U), &highest);
+        /* The highest set opens only when every lower one is there too; the
+         * sets' count fits the renderer's. */
+        const asset_status_t status =
+            r->mesh.curve_count != 0 || asset->renderers[row->renderer].colour_set != 0 || sets > UINT16_MAX
+                ? ASSET_ERR_FORMAT
+                : r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(sets - 1U), &r->mesh);
         if (status != ASSET_OK) {
             return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
         }
         r3d_batch_t* batch = &scene->batches[i];
         *batch = scene_asset_batch(asset, i, &r->mesh, scene->chunks);
-        r->batch = batch;
-        r->colour_sets = sets;
+        r->colour_sets = (uint16_t)sets;
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+static void*
+take_curve_errors(size_t bytes, size_t align) {
+    (void)align;
+    return scene_allocate_kept(bytes);
 }
 
 /* Opens renderer `i`'s mesh and its colours. */
@@ -283,7 +288,12 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
     const char* mesh =
         lit ? scene->asset.renderers[i].mesh : scene->asset.skinned_renderers[i - scene->asset.renderer_count].mesh;
     r3d_lit_mesh_t* view = &scene->renderers[i].mesh;
-    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view);
+    const memory_take_fn take = scene->renderers[i].batch == NULL ? take_curve_errors : NULL;
+    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view, take);
+    scene->renderers[i].opened_curve_errors = view->curve_errors;
+    if (status == ASSET_ERR_MEMORY) {
+        return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, mesh);
+    }
     if (status == ASSET_OK && lit && scene->asset.renderers[i].colour_set != SCENE_ASSET_COLOUR_SET_OWN) {
         status = r3d_lit_mesh_open_colours(pack, mesh, scene->asset.renderers[i].colour_set, view);
     }
@@ -300,6 +310,9 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
 /* Opens every renderer's mesh, then their coarse bits; stops at the first that fails. */
 static scene_failure_t
 open_meshes(scene_t* scene, const asset_pack_t* pack) {
+    for (int i = 0; i < scene->asset.batch_count; i++) {
+        scene->renderers[scene->asset.batches[i].renderer].batch = &scene->batches[i];
+    }
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_failure_t opened = open_mesh(scene, pack, i);
         if (opened.status != SCENE_OK) {
@@ -381,11 +394,31 @@ open_skins(scene_t* scene) {
 }
 
 static scene_failure_t
+open_probes(scene_t* scene, const asset_pack_t* pack) {
+    if (strlen(scene->root->id) + sizeof SH_PROBES_NAME_SUFFIX > ASSET_NAME_MAX) {
+        return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+    }
+    asset_view_t entry;
+    asset_status_t status =
+        r3d_lit_mesh_open_sibling(pack, scene->root->id, SH_PROBES_NAME_SUFFIX, SH_PROBES_ASSET, false, &entry);
+    if (status != ASSET_OK || entry.data == NULL) {
+        return scene_failure_make(status == ASSET_OK ? SCENE_OK : SCENE_ERR_ASSET, status, scene->root->id);
+    }
+    status = sh_probes_read(entry, &scene->owned_probes);
+    if (status != ASSET_OK) {
+        return scene_failure_make(SCENE_ERR_ASSET, status, scene->root->id);
+    }
+    scene_set_probes(scene->root->root, &scene->owned_probes);
+    return scene_failure_make(scene->probes != NULL ? SCENE_OK : SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
+}
+
+static scene_failure_t
 open_lights(scene_t* scene) {
     for (int i = 0; i < scene->asset.light_count; i++) {
         const scene_asset_light_t* row = &scene->asset.lights[i];
         if (!light_set_color(scene_row_entity(scene, row->entity), row->color)
-            || !light_set_intensity(scene_row_entity(scene, row->entity), row->intensity)) {
+            || !light_set_intensity(scene_row_entity(scene, row->entity), row->intensity)
+            || !light_set_mode(scene_row_entity(scene, row->entity), (light_mode_t)row->mode)) {
             return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->asset.names[row->entity].name);
         }
     }
@@ -444,6 +477,7 @@ free_columns(scene_t* scene) {
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_texturing_free(&scene->renderers[i]);
         scene_mesh_release(&scene->renderers[i]);
+        scene_free_kept((void*)scene->renderers[i].opened_curve_errors);
     }
     scene_hierarchy_release(scene);
     scene_free_kept(scene);
@@ -490,6 +524,9 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     }
     if (done.status == SCENE_OK) {
         done = open_animators(scene);
+    }
+    if (done.status == SCENE_OK) {
+        done = open_probes(scene, pack);
     }
     if (done.status == SCENE_OK) {
         done = open_skins(scene);
@@ -745,6 +782,16 @@ scene_unload_all(void) {
         forget(&scene_roots[i]);
     }
     scene_draw_release();
+}
+
+const char*
+scene_held_id(void) {
+    for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
+        if (!handle_is_none(scene_roots[i].root)) {
+            return scene_roots[i].id;
+        }
+    }
+    return NULL;
 }
 
 /* The index of the entity's renderer, or -1 when it draws nothing. */

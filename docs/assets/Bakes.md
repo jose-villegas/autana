@@ -97,20 +97,14 @@ and copies manifest, including when no shapes are carved.
 | CPU start | `<entry>.start.bundle` | Source and import recipe |
 | GPU reference set | `<entry>.reference.tar.xz` | Source, scene light and camera, pose size and spacing |
 | GPU fit | `<entry>.fit.bundle` | Locked start and reference set bytes; rest without levels |
-| CPU levels | `<entry>.bundle` | Locked fit bytes, `lod` and meshlet size |
+| CPU levels | `<entry>.bundle` | Locked fit and start bytes, `lod`, meshlet size, and the camera region and near plane |
 
 The fit trains only the rest. Both later stages pass copy meshes, colour
 sets and the [MCOP manifest](formats/MCOP.md) through unchanged. Only the final
 bundle enters the scene pack.
 
-The lock's `[[poses]]` rows hold the digest and count of each camera-path sampling.
-
-| Who | Does |
-|---|---|
-| a build whose poses rows are all locked | reads them; never builds or runs `track_host`, so needs no host C compiler |
-| a key whose row is missing | samples through `track_host` (a host C compiler), or leaves the bake unlocked, naming `bake.py lock` |
-| `bake.py lock` | samples every needed row again and writes it with its `host`, dropping the rest; the only writer |
-| `bake.py check` | samples every needed row again; a missing, unneeded or differing row fails, exactly |
+Camera-path references live in the held-out scoring cache, keyed by sampled poses.
+The bake lock covers the probe references, start, fit and levels.
 
 SH incident-radiance grids are a CPU bake kind, `sh_probes`, requested by a
 scene's sibling `<scene>.probes.toml`. They produce one `.shpr` payload per scene,

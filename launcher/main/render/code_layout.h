@@ -7,21 +7,21 @@
  * owner's code_layout.txt; measure and retune changed layouts on the board
  * before regenerating it. */
 
-#ifdef ESP_PLATFORM
+/* RENDER_PRIVATE_COPY keeps test copies free of placement attributes. */
+#if defined(ESP_PLATFORM) && !defined(RENDER_PRIVATE_COPY)
 #include "esp_attr.h"
 #include "sdkconfig.h"
 
 #define CODE_ENTRY_OFFSET(slots)                                                                                       \
     __attribute__((aligned(CONFIG_ESP32S3_INSTRUCTION_CACHE_LINE_SIZE), patchable_function_entry(slots, slots)))
-/* IRAM draw entry points avoid flash stalls that cost about a tenth of draw
- * cycles in dense scenes. The once-per-frame cull setup also misses the
- * instruction cache. IRAM entries need only 4-byte alignment.
- * IRAM budget: 7380 B */
+/* IRAM saves about a tenth of draw cycles in dense scenes and avoids
+ * instruction cache misses in cull setup. Entries need 4-byte alignment.
+ * IRAM budget: release 7132 B, dev 7128 B, diag 7128 B */
 #define RENDER_IRAM_ATTR   IRAM_ATTR __attribute__((aligned(4)))
 /* The draw path's copies for a view that skips clusters behind drawn depth
  * (render_view_t.skip_hidden), placed with the draw path. IRAM is granted per
  * measured ms saved per KB, the largest free internal block noted with it.
- * IRAM budget: release 4471 B, dev 4475 B, diag 4475 B */
+ * IRAM budget: release 3256 B, dev 3309 B, diag 3309 B */
 #define RENDER_SKIP_ATTR   RENDER_IRAM_ATTR
 /* The fill and row walk of a textured triangle that divides u and v by
  * depth, placed with the draw path as RENDER_SKIP_ATTR is: in IRAM they take

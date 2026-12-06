@@ -53,15 +53,18 @@ tearDown(void) {
 
 /* `host_tests --run "<suite> [patterns]"` (repeatable) is a RUNSUITE as the
  * board takes it, for the tooling tests that read its output. */
-static void
+static int
 run_requests(int argc, char** argv) {
+    int skipped = 0;
     for (int i = 1; i + 1 < argc; i++) {
         if (strcmp(argv[i], "--run") == 0) {
             suite_run_t run;
             suites_run_request(argv[i + 1], &run);
             suites_print_run(&run);
+            skipped += run.skipped;
         }
     }
+    return skipped;
 }
 
 /* A test that corrupts the heap, trips an assert or reads an unmapped page
@@ -109,13 +112,14 @@ main(int argc, char** argv) {
     pack_reads_begin();
     UNITY_BEGIN();
 
+    int failures = 0;
     if (argc > 1) {
-        run_requests(argc, argv);
+        failures = run_requests(argc, argv);
     } else {
         suites_run_all();
     }
 
-    int failures = UNITY_END();
+    failures += UNITY_END();
 
     /* A suite that did not fit is a test that did not run, so this run must
      * not come back green having quietly checked less than the whole set. */

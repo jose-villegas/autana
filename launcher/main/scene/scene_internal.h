@@ -23,9 +23,11 @@
 #include "render/probe/sh_probes.h"
 #include "render/r3d_instance.h"
 #include "render/skin/r3d_skin_light.h"
+#include "render/texture/r3d_texture.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/entity/entity.h"
+#include "scene/light/light.h"
 #include "scene/scene.h"
 #include "scene/skin/skin.h"
 #include "scene/skin/skin_contact.h"
@@ -45,6 +47,7 @@ typedef enum { SCENE_LIGHT_NONE, SCENE_LIGHT_DIRECTIONAL } scene_light_kind_t;
 
 typedef struct {
     scene_light_kind_t kind;
+    light_mode_t mode;
     vec3f_t color;
     float intensity;
 } scene_light_t;
@@ -80,15 +83,16 @@ typedef struct {
     scene_contact_t contact;
     box3f_t drawn_bounds; /* geometry and contact bounds when last drawn (render/partial) */
     scene_row_t entity;
-    bool placed;        /* false while the transform is the identity: drawn as it is */
-    bool changed;       /* its mesh or model changed since it was last drawn (render/partial) */
-    uint32_t lod_words; /* the level state held for the mesh opened: R3D_LOD_STATE_WORDS of its groups, a copy's each */
+    bool placed;                         /* false while the transform is the identity: drawn as it is */
+    bool changed;                        /* its mesh or model changed since it was last drawn (render/partial) */
+    uint32_t lod_words;                  /* capacity in the scene's shared allocation */
+    const uint16_t* opened_curve_errors; /* survives replacing the mesh descriptor */
     uint32_t* lod_coarse; /* into the scene's lod_bits, or NULL without levels; a batch's are its copies' */
     r3d_batch_t* batch;   /* its copies, or NULL: it draws its mesh once */
     uint16_t colour_sets; /* the sets its colour arrays hold from the one opened: 1, or its batch's highest plus one */
     vec3f_t contact_light;
-    void* texturing;      /* its pack mesh's textures once opened (render/texture/), at load when they cut, or NULL */
-    bool texturing_owner; /* the renderer that opened them: the scene holds one block per mesh id */
+    r3d_mesh_textures_t* texturing; /* its pack mesh's textures once opened, at load when they cut, or NULL */
+    bool texturing_owner;           /* the renderer that opened them: the scene holds one block per mesh id */
     /* Its static arrays are copied into PSRAM when it is first ACTIVE
      * (scene_mesh_take()); a renderer never shown takes none. */
     uint8_t resident_arrays; /* a bit per array it draws from a copy; SCENE_RESIDENT_ALL: nothing left to copy */
@@ -215,6 +219,7 @@ struct scene {
     int16_t animate_share, skin_share; /* core 1's, as core/job.h steers them */
     int light_count;
     r3d_skin_lights_t world_lights;
+    uint32_t light_revision;
     scene_light_t* lights;
     vec3f_t ambient_color;
     float ambient_intensity, tonemap_white;
@@ -222,6 +227,7 @@ struct scene {
     r3d_skin_light_table_t* light_table;
     int light_table_users;
     bool light_table_dirty;
+    sh_probes_t owned_probes;
     const sh_probes_t* probes;
     bool skins_pending; /* a bound skin may be ACTIVE without its buffers */
     int starved_count;  /* skins and renderers whose memory did not fit; root->failure says which */

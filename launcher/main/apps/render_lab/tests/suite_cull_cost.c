@@ -20,10 +20,10 @@
 
 #include "esp_log.h"
 
-#include "app/app_arena.h"
 #include "apps/render_lab/baked_families.h"
 #include "apps/render_lab/render_lab_view.h"
 #include "apps/render_lab/tests/one_core_draw.h"
+#include "apps/render_lab/tests/scene_suite.h"
 #include "asset/asset_store.h"
 #include "core/memory.h"
 #include "core/timing.h"
@@ -144,17 +144,15 @@ measure_family(const scene_baked_t* family) {
     }* const work = memory_alloc(sizeof *work, MEMORY_APP);
 
     TEST_ASSERT_NOT_NULL(work);
-    const size_t mark = app_arena_mark();
-    scene_failure_t why = {.status = SCENE_ERR_FULL}; /* what scene_load() leaves when it returns no root */
-    const entity_t scene = scene_load(family->scene);
-    (void)scene_failure(scene, &why);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(PENDING_READY, scene_state(scene), why.what);
+    scene_suite_t loaded = scene_suite_load(family->scene);
+    const entity_t scene = loaded.scene;
+    TEST_ASSERT_FALSE_MESSAGE(handle_is_none(scene), family->scene);
     const handle_t load = asset_store_load(family->scene);
     const asset_pack_t* pack = asset_store_loaded(load);
     const char* bake = family->bake;
     const entity_t entity = entity_find(scene, name_hash(bake));
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(entity), bake);
-    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(pack, renderer_mesh_id(entity), &work->mesh));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, r3d_lit_mesh_open(pack, renderer_mesh_id(entity), &work->mesh, NULL));
     const entity_t camera = entity_find(scene, name_hash(family->camera));
     TEST_ASSERT_FALSE(handle_is_none(camera));
     const lens_t* lens_of = camera_lens(entity_find(scene, name_hash(family->camera)));
@@ -199,8 +197,7 @@ measure_family(const scene_baked_t* family) {
     memory_free(work->raster.scratch);
     memory_free(halved_clusters);
     asset_store_release(load);
-    scene_release(scene);
-    app_arena_rewind(mark);
+    scene_suite_release(&loaded);
     memory_free(work);
 }
 
@@ -217,11 +214,6 @@ run_cull_cost_suite(void) {
     RUN_TEST(test_cull_cost_along_each_path);
 }
 
-#else /* !DEVICE_BUILD */
-
-void
-run_cull_cost_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER(run_cull_cost_suite);
+SUITE_DEVICE_ONLY(run_cull_cost_suite, "measures Xtensa culling paths");

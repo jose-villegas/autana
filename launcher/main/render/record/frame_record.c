@@ -57,7 +57,7 @@ typedef struct {
     const void* colours;
     const void* batch;
     mat4f_t model;
-    bool placed;
+    bool placed, textured;
 } recorded_slot_t;
 
 typedef struct {
@@ -280,10 +280,15 @@ moved(int index, const r3d_lit_mesh_t* mesh, const void* batch, const mat4f_t* m
         return true;
     }
     recorded_slot_t* slot = &rec->slots[index];
-    const recorded_slot_t now = {
-        mesh, mesh->positions, colours_of(mesh), batch, model != NULL ? *model : mat4f_identity(), model != NULL};
+    const recorded_slot_t now = {.mesh = mesh,
+                                 .positions = mesh->positions,
+                                 .colours = colours_of(mesh),
+                                 .batch = batch,
+                                 .model = model != NULL ? *model : mat4f_identity(),
+                                 .placed = model != NULL,
+                                 .textured = mesh->texturing != NULL};
     const bool same = slot->mesh == now.mesh && slot->positions == now.positions && slot->colours == now.colours
-                      && slot->batch == now.batch && slot->placed == now.placed
+                      && slot->batch == now.batch && slot->placed == now.placed && slot->textured == now.textured
                       && memcmp(&slot->model, &now.model, sizeof now.model) == 0;
     *slot = now;
     return !same;
@@ -360,7 +365,8 @@ record_mesh_place(int index, const r3d_instance_t* instance, const r3d_batch_t* 
     frame_record_mesh_t m = {.index = (uint16_t)index,
                              .kind = (uint8_t)kind,
                              .placed = instance->model != NULL,
-                             .faces = mesh->face_colors != NULL};
+                             .faces = mesh->face_colors != NULL,
+                             .textured = mesh->texturing != NULL};
     m.positions = where(positions);
     m.colours = where(colours_of(mesh));
     m.batch = where(batch != NULL ? (const void*)batch->places : NULL);
@@ -516,7 +522,7 @@ record_frame_head(const frame_record_context_t* context, const raster_t* raster,
         record(FRAME_RECORD_CHECK, &rec->check, sizeof rec->check);
     }
     const render_settings_t* settings = context->settings;
-    if (keyframe || memcmp(settings, &rec->settings, sizeof *settings) != 0) {
+    if (keyframe || !render_settings_equal(settings, &rec->settings)) {
         record(FRAME_RECORD_SETTINGS, settings, sizeof *settings);
         rec->settings = *settings;
     }
@@ -549,15 +555,20 @@ settle(bool taken, bool keyframe_due, bool keyframe) {
 
 static size_t
 snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_t* batch) {
-    const uint32_t words =
-        R3D_LOD_STATE_WORDS(instance->mesh->lod_group_count) * (batch != NULL ? batch->copy_count : 1);
+    const r3d_lit_mesh_t* mesh = instance->mesh;
+    const bool skinned = batch == NULL && skin_of(mesh) != NULL;
+    const bool built = batch == NULL && !skinned && built_of(mesh) != NULL;
+    const size_t each = frame_record_lod_words(mesh_kind(batch != NULL, skinned, built), mesh);
+    const size_t copies = batch != NULL ? batch->copy_count : 1;
+    const uint32_t words = (uint32_t)(each * copies);
     if (out != NULL) {
         const uint32_t* coarse = batch != NULL ? batch->lod_coarse : instance->lod_coarse;
         memcpy(out, &words, sizeof words);
+        out += sizeof words;
         if (coarse != NULL) {
-            memcpy(out + sizeof words, coarse, (size_t)words * sizeof *coarse);
+            memcpy(out, coarse, (size_t)words * sizeof(*coarse));
         } else {
-            memset(out + sizeof words, 0, (size_t)words * sizeof(uint32_t));
+            memset(out, 0, (size_t)words * sizeof(uint32_t));
         }
     }
     return sizeof words + ((size_t)words * sizeof(uint32_t));

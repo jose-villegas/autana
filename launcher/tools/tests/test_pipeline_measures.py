@@ -176,24 +176,24 @@ class PipelineMeasuresTests(unittest.TestCase):
     def test_importer_counts_real_stage_boundaries_without_gpu(self):
         import numpy as np
         from types import SimpleNamespace as NS
-        from r3d import mesh_import, lit_mesh
+        from r3d import mesh_import, lit_mesh, mesh_source
         source = NS(p=np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]]),
                     tri_o=np.zeros(4, dtype=int), object_names=["mesh"],
                     tri_v=np.array([[0, 1, 2], [1, 3, 2], [0, 1, 2], [0, 1, 2]]), tri_t=np.zeros((4, 3), dtype=int),
                     tri_m=np.array([0, 1, 0, 0]), uv=[], textures={}, names=["surface", "foliage"])
-        settings = NS(cards=None, seed=5, position_scale=None, alpha_keep=.5, thin=NS(material="foliage", keep=0),
+        settings = NS(cards=None, curves=False, seed=5, position_scale=None, alpha_keep=.5, thin=NS(material="foliage", keep=0),
                       simplify=None, double_sided=[], meshes=(), meshlet_triangles=lit_mesh.MESHLET_TRIANGLES, lod=False,
                       morph=False)
         job = NS(settings=settings, renderer=NS(visibility=object(), face_samples=None, variant=NS(triangles=None, ceiling=None)), bake=None)
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
         with patch.object(mesh_import, "load_source", return_value=source), \
-                patch.object(mesh_import, "drop_masked", return_value=(source.tri_v[:3], source.tri_t[:3], source.tri_m[:3], np.array([True, True, True, False]))), \
+                patch.object(mesh_source, "drop_masked", return_value=(source.tri_v[:3], source.tri_t[:3], source.tri_m[:3], np.array([True, True, True, False]))), \
                 patch.object(mesh_import, "RayQuery"), \
                 patch.object(mesh_import, "visible_triangles", return_value=np.array([True, True, False])), \
-                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t: (p, np.zeros_like(p), t)):
+                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):
             geometry = mesh_import.bake_geometry(job, None, recorder=recorder)
         mesh = NS(tris=geometry.tris, lod=None, groups=None)
-        with tempfile.TemporaryDirectory() as directory, patch.object(lit_mesh, "bake_lit_mesh", return_value=mesh), \
+        with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, "bake_lit_mesh", return_value=mesh), \
                 patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "fixture", geometry, recorder=recorder)
         self.assertEqual([row["step"] for row in recorder.rows],
@@ -206,7 +206,7 @@ class PipelineMeasuresTests(unittest.TestCase):
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
         job.renderer.face_samples = (1, 1, 1, 1)
         with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, "flat_colours", return_value=[]), \
-                patch.object(lit_mesh, "bake_lit_mesh", return_value=mesh), patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
+                patch.object(mesh_import, "bake_lit_mesh", return_value=mesh), patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "flat", geometry, recorder=recorder)
         self.assertEqual([row['step'] for row in recorder.rows], ['face colours', 'meshlets', 'write'])
 
@@ -214,13 +214,17 @@ class PipelineMeasuresTests(unittest.TestCase):
         from types import SimpleNamespace as NS
         from r3d import lit_mesh
         from r3d.fit import stage
-        job = NS(renderer=NS(variant=NS(name="fixture")))
+        from r3d.mesh_bundle import start_file
+        job = NS(asset_name="test.fixture")
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, 200), interval=None)
         with tempfile.TemporaryDirectory() as directory, \
-                patch.object(lit_mesh, "read_lit_mesh", side_effect=[NS(tris=[0]*12), NS(tris=[0]*8)]), \
+                patch.object(lit_mesh, "read_lit_mesh", side_effect=[NS(tris=[0]*12), NS(tris=[0]*8)]) as read, \
                 patch.object(stage, "fit", return_value=pathlib.Path(directory) / "fit.bundle"):
-            result = stage.fit_point({}, pathlib.Path(directory) / "work", None, None, job,
-                                     pathlib.Path(directory), recorder=recorder)
+            inputs = pathlib.Path(directory)
+            start = start_file(job, inputs)
+            start.touch()
+            result = stage.fit_point({}, inputs / "work", None, None, job, inputs, recorder=recorder)
+        self.assertEqual([call.args[0] for call in read.call_args_list], [start, pathlib.Path(result["mesh"])])
         self.assertEqual([(row["step"], row["triangles_in"], row["triangles_out"])
                           for row in recorder.rows], [("fit", 12, 8)])
         self.assertEqual(recorder.rows[0]["peak_vram_bytes"], 200)

@@ -12,13 +12,17 @@ double_sided = ["Foliage_Bux_Hedges46.DoubleSided", "Foliage_Flowers.DoubleSided
 seed = 1
 
 [geometry]
+curves = true
 alpha_mask = { keep_alpha = 0.5 }
 thin = { material = "Foliage_Paris_Flowers", keep = 0.3 }
-simplify = { dense_edge = 300.0, props = ["Streetlight_Metal"], props_share = 0.13, seal_seams = false, colour_deviation = 2.0 }
+# At 2.0 the floors exceed the budget's reserve; at 1.0 they fit with an unchanged lit look.
+simplify = { dense_edge = 300.0, seal_seams = false, colour_deviation = 1.0 }
+# The fit trains on probes over the street and scores held-out camera path views.
+probes = {}
 
-# The variant's triangles budget the rest and its fit; its ceiling caps the
-# rest plus every stored copy prototype.
 [[variants]]
 name = "bistro_fitted_full"
-triangles = 33178
-ceiling = 34500
+# The floors fit the 0.75 reserve with a 1% margin.
+# Thinned cut-out triangles scale with the budget and count as fixed.
+triangles = 80517
+ceiling = 74800

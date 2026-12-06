@@ -3,15 +3,14 @@
 
     python launcher/tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work DIR prepare
     python launcher/tools/r3d/fitted_variant.py SCENE.scene.toml --mesh NAME --work DIR fit
-    python launcher/tools/r3d/fitted_variant.py sweep SCENE.scene.toml --variant NAME --budgets 4000,6000 --out DIR
+    python launcher/tools/r3d/fitted_variant.py sweep SCENE.scene.toml --variant NAME --cost-weights 0,0.1 --out DIR
 
-A scene renderer with a `fit` table is not baked by mesh_import.py.
+A fitted renderer uses mesh_import.py to bake its CPU start.
 `prepare`, in the r3d environment, bakes its start (the import's geometry
-steps at the variant's `triangles`, lit by the scene's bake, flat when the
-renderer's shading is), samples the
-scene camera's path for training,
-held-out and pruning poses, and renders the training references with their
-normals into DIR. `fit`, in the GPU environment of appearance_simplify.py,
+steps under the variant's drawn and stored limits, lit by the scene's bake,
+with the renderer's shading mode), samples the camera path for training,
+held-out and coverage poses, and renders the training references and normals
+into DIR. `fit`, in the GPU environment of appearance_simplify.py,
 fits the start with the recipe's settings and writes the renderer's mesh
 into DIR (r3d/fit/stage.py). bake/bake.py bakes the start as a mesh
 of its own and the references once per ReferenceInputs into the bake cache,
@@ -20,7 +19,6 @@ keyed, and its lock records what the start and the fit made.
 
 import argparse
 import csv
-import hashlib
 import json
 import math
 import pathlib
@@ -29,12 +27,12 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.reference_set import (ReferenceInputs, POSE_SPACING, canonical,
-                               poses_text, split_poses, reference_inputs, prepare_references)
+from r3d.reference_set import (ReferenceInputs, HELD_OUT, poses_text, reference_inputs, prepare_references)
 from r3d import log  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene, source_digest  # noqa: E402
+from r3d.import_settings import SettingsError, load_scene  # noqa: E402
+from r3d.mesh_bundle import start_file
 
-CSV_FIELDS = ("budget", "cost_weight", "triangles", "mean_delta_e", "p95_delta_e", "predicted_ms", "board_ms")
+CSV_FIELDS = ("cost_weight", "triangles", "mean_delta_e", "p95_delta_e", "predicted_ms", "board_ms")
 BOARD_SCALE = 2
 # The host renderer that draws any scene file's objects along its camera path.
 VIEWER = pathlib.Path(__file__).resolve().parents[1] / "render/scene_viewer.sh"
@@ -66,7 +64,7 @@ def prepare(scene_path, scene, job, work, recorder=None):
 
     inputs = reference_inputs(job, scene)
     work.mkdir(parents=True, exist_ok=True)
-    start = write_baked(job, scene, work, job.renderer.variant.name, recorder=recorder)
+    start = write_baked(job, scene, work, job.asset_name, recorder=recorder)
     training = prepare_references(inputs, work)
     log(f"prepared {job.renderer.variant.name}: start of {len(start.tris)} triangles, {training} training poses")
 
@@ -76,14 +74,14 @@ def reference_digest(job, scene):
     bake keys."""
     from bake import bake
 
-    return bake.stage_keys(job, scene, {stage: bake.tool_digest(stage) for stage in bake.STAGES})["reference"]
+    return bake.stage_keys(job, scene, bake.tool_digests())["reference"]
 
 
 def sweep_references(scene_path, scene, job, work):
     """Prepare one reusable reference set for a sweep's unchanged inputs."""
     marker = pathlib.Path(work) / "references.json"
     digest = reference_digest(job, scene)
-    if marker.is_file() and json.loads(marker.read_text()).get("digest") == digest:
+    if start_file(job, work).is_file() and marker.is_file() and json.loads(marker.read_text()).get("digest") == digest:
         return
     prepare(scene_path, scene, job, work)
     marker.write_text(json.dumps({"digest": digest}, sort_keys=True) + "\n")
@@ -124,7 +122,7 @@ def write_sweep_csv(path, rows):
 
 
 def point_name(point):
-    return "budget-%d-cost-%g" % (point["budget"], point["cost_weight"])
+    return "cost-%g" % point["cost_weight"]
 
 
 def run_sweep_points(out, points, run_fit, executor=None, deferred=None):
@@ -162,24 +160,31 @@ def _score_mesh(args, name, mesh_path, score_dir, host, scene):
     return score(args, host, write_assets(name, mesh_path, score_dir, scene), score_dir)[:2]
 
 
-def held_out_score(job, mesh_path, work, host, scene, inputs=None):
-    """Mean and p95 DeltaE76 from the host renderer against held-out references."""
-    from types import SimpleNamespace
+def held_out_args(job, inputs, work, scene):
+    """Build a host draw from the same pose rows as the scoring references."""
     from r3d.poses import read_poses
 
-    fit = job.renderer.fit
-    inputs = pathlib.Path(work) if inputs is None else pathlib.Path(inputs)
-    _width, _height, _lens, _near, poses = read_poses(inputs / "held_out.txt")
+    width, height, lens, near, poses = read_poses(board_poses(inputs))
+    if not poses:
+        raise SettingsError("the camera path has no held-out views at the configured spacing")
+    posed = work / HELD_OUT[0]
+    posed.write_text(poses_text(width * BOARD_SCALE, height * BOARD_SCALE, lens, near, poses))
+    render_args = viewer_args(job, len(poses), job.renderer.fit.score.every_ms, scene).split()
+    render_args += ["--camera-poses", str(posed), "--size", f"{width * BOARD_SCALE}x{height * BOARD_SCALE}"]
+    return SimpleNamespace(render_args=render_args, reference=pathlib.Path(inputs) / HELD_OUT[1],
+                           reference_scale=BOARD_SCALE)
+
+
+def held_out_score(job, mesh_path, work, host, scene, inputs):
+    """Mean and p95 DeltaE76 from the host renderer against held-out references."""
     score_dir = work / "score"
     score_dir.mkdir(exist_ok=True)
-    args = SimpleNamespace(render_args=viewer_args(job, len(poses), fit.held_out_every_ms, scene), reference=inputs / "reference_held_out",
-                           reference_scale=BOARD_SCALE)
-    return _score_mesh(args, job.asset_name, mesh_path, score_dir, host, scene)
+    return _score_mesh(held_out_args(job, inputs, score_dir, scene), job.asset_name, mesh_path, score_dir, host, scene)
 
 
 def board_poses(work):
     """The held-out camera path at the board renderer's native size."""
-    return pathlib.Path(work) / "held_out.txt"
+    return pathlib.Path(work) / HELD_OUT[0]
 
 
 def plot_pareto(path, rows):
@@ -191,7 +196,7 @@ def plot_pareto(path, rows):
     figure, axis = plt.subplots(figsize=(8, 5), layout="constrained")
     for row in rows:
         axis.scatter(row["predicted_ms"], row["mean_delta_e"], color="tab:blue", zorder=2)
-        label = "%d, %g" % (row["budget"], row["cost_weight"])
+        label = "%g" % row["cost_weight"]
         axis.annotate(label, (row["predicted_ms"], row["mean_delta_e"]), xytext=(4, 4), textcoords="offset points",
                       fontsize=8, path_effects=[patheffects.withStroke(linewidth=3, foreground="white")])
     if front:
@@ -217,12 +222,11 @@ def comma_numbers(text, cast):
 
 
 def sweep_main(argv):
-    parser = argparse.ArgumentParser(description="Fit and score a recipe over triangle budgets and cost weights.")
+    parser = argparse.ArgumentParser(description="Fit and score a recipe over cost weights at its variant triangle budget.")
     parser.add_argument("scene")
     parser.add_argument("--variant", required=True, help="the fitted scene object, or its variant when only one object fits it")
-    parser.add_argument("--budgets", required=True, type=lambda text: comma_numbers(text, int))
     parser.add_argument("--cost-weights", default="0", type=lambda text: comma_numbers(text, float))
-    parser.add_argument("--board-ms", type=lambda text: comma_numbers(text, float), help="measurements in budget, cost-weight order")
+    parser.add_argument("--board-ms", type=lambda text: comma_numbers(text, float), help="measurements in cost-weight order")
     parser.add_argument("--out", required=True)
     parser.add_argument("--smoke", action="store_true", help="fit eight steps at each point")
     args = parser.parse_args(argv)
@@ -232,15 +236,16 @@ def sweep_main(argv):
         job = placed_variant(scene, args.variant)
     except SettingsError as error:
         parser.error(str(error))
-    if job.settings.fit.probes is not None:
-        parser.error("--budgets is refused with geometry.probes; the variant's triangles is the budget")
-    points = [{"budget": budget, "cost_weight": weight} for budget in args.budgets for weight in args.cost_weights]
-    variant = job.renderer.variant
-    if any(budget > variant.triangles for budget in args.budgets):
-        parser.error("--budgets cannot exceed the variant's start triangle count")
+    points = [{"cost_weight": weight} for weight in args.cost_weights]
     if args.board_ms is not None and len(args.board_ms) != len(points):
-        parser.error("--board-ms needs one value per budget and cost-weight point")
+        parser.error("--board-ms needs one value per cost weight")
+    from bake import bake, produce
+
+    cache = bake.default_cache()
+    tools, poses = bake.tool_digests(), bake.Poses()
+    score_work = produce.held_out_set(job, scene, cache, tools, poses)
     out = pathlib.Path(args.out).resolve()
+    score_dir = out / bake.held_out_key(job, scene, tools, poses)
     reference_work = out / "references"
     sweep_references(scene_path, scene, job, reference_work)
     host = None
@@ -254,26 +259,28 @@ def sweep_main(argv):
         from r3d.fit.stage import fit
 
         work = point_dir / "work"
-        mesh = fit(scene_path, scene, job, work, budget=point["budget"], cost_weight=point["cost_weight"],
-                   smoke=args.smoke, target=point_dir / f"{variant.name}.bundle", inputs=reference_work)
-        mean, p95 = held_out_score(job, mesh, work, host, inputs=reference_work, scene=scene_path)
+        work.mkdir(exist_ok=True)
+        mesh = fit(scene_path, scene, job, work, cost_weight=point["cost_weight"],
+                   smoke=args.smoke, target=start_file(job, point_dir), inputs=reference_work,
+                   start=start_file(job, reference_work))
+        mean, p95 = held_out_score(job, mesh, work, host, inputs=score_work, scene=scene_path)
         from r3d.cost_model import load, mesh_rows, predict
         from r3d.lit_mesh import finest_triangles, read_lit_mesh
 
         weights, _rows, _ms, _labels = load(pathlib.Path(__file__).with_name("board_cost_weights.txt"))
-        predicted = float(predict(weights, mesh_rows(mesh, board_poses(reference_work))).mean())
+        predicted = float(predict(weights, mesh_rows(mesh, board_poses(score_work))).mean())
         triangles = len(finest_triangles(read_lit_mesh(mesh))[2])
         return {"triangles": triangles, "mean_delta_e": mean, "p95_delta_e": p95, "predicted_ms": predicted}
 
-    run_sweep_points(out, points, run_point)
-    rows = sweep_rows(out, points)
+    run_sweep_points(score_dir, points, run_point)
+    rows = sweep_rows(score_dir, points)
     if args.board_ms is not None:
         for row, value in zip(rows, args.board_ms):
             row["board_ms"] = value
     write_sweep_csv(out / "sweep.csv", rows)
     plot_pareto(out / "pareto.png", rows)
     for row in rows:
-        print("budget %(budget)d, cost %(cost_weight)g: %(triangles)d triangles, mean dE76 %(mean_delta_e).3f, p95 %(p95_delta_e).3f, %(predicted_ms).3f ms" % row)
+        print("cost %(cost_weight)g: %(triangles)d triangles, mean dE76 %(mean_delta_e).3f, p95 %(p95_delta_e).3f, %(predicted_ms).3f ms" % row)
     return 0
 
 
@@ -299,7 +306,9 @@ def main(argv=None):
     else:
         from r3d.fit.stage import fit
 
-        fit(scene_path, scene, job, work)
+        fit_work = work / "fit"
+        fit_work.mkdir(exist_ok=True)
+        fit(scene_path, scene, job, fit_work, inputs=work, start=start_file(job, work))
     return 0
 
 

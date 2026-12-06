@@ -83,13 +83,11 @@ EXCLUDED_MAIN_FILES = {
         "- host gcc compiles it fine (report_crossflow.sh).",
 }
 
-# A file only a build VARIANT compiles is in no diagnostics compile database,
-# so it is measured with the command of a sibling in the same folder, the
-# flags it would have had, rather than excused from the gate. The variant's
-# own symbol is defined for it, since what such a file calls is often
-# declared only under that symbol.
+# Variant-only files borrow a diagnostics command with the required headers
+# and target flags. Add the variant's symbol when it gates declarations.
 VARIANT_ONLY_FILES = {
     "main/gfx/present/panel/gfx_null_panel_device.c": ("main/gfx/present/gfx_present.c", "CONFIG_LAUNCHER_QEMU"),
+    "packages/testkit/runner/idf_main.c": ("main/selftest/selftest.c", None),
 }
 
 VENDORED_DIR_NAMES = {"components", "managed_components", "third_party"}
@@ -511,7 +509,9 @@ def build_idf_entries(toolchain_root, vendored=False):
             if borrowed == entries[sibling]:
                 sys.exit(f"{sibling_rel}'s compile command does not name it; "
                          f"cannot borrow it for {rel}")
-            entries[target] = borrowed + [f"-D{variant_symbol}=1"]
+            if variant_symbol is not None:
+                borrowed.append(f"-D{variant_symbol}=1")
+            entries[target] = borrowed
     return entries
 
 

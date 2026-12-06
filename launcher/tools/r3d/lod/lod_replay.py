@@ -60,14 +60,17 @@ def placements(bundle, rest_name, matrix, position):
     """Every placed mesh of a fit bundle; each copy shape's levels are built once."""
     entries, rows = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
     data = {name: blob for name, _kind, blob in entries}
-    shapes = {name: mesh_levels(data[name], data.get(lod_asset.name_for_mesh(name))) for name in [rest_name, *dict.fromkeys(row["mesh"] for row in rows)]}
-    return placed_meshes(shapes, rows, rest_name, matrix, position)
+    rests = mesh_bundle.rest_parts(entries, rows)
+    if rests[0] != rest_name:
+        raise mesh_bundle.PackError(f"mesh bundle has no rest named {rest_name}")
+    names = [*rests, *dict.fromkeys(row["mesh"] for row in rows)]
+    shapes = {name: mesh_levels(data[name], data.get(lod_asset.name_for_mesh(name))) for name in names}
+    return placed_meshes(shapes, rows, rests, matrix, position)
 
 
-def placed_meshes(shapes, rows, rest_name, matrix, position):
-    """The rest, then each copy row's shape under the row's transform; all under the renderer's
-    (`matrix`, `position`), applied after the row's."""
-    placed = [pick.Placed(shapes[rest_name], matrix, position)]
+def placed_meshes(shapes, rows, rests, matrix, position):
+    """The rest parts and each copy shape, all under the renderer's transform."""
+    placed = [pick.Placed(shapes[name], matrix, position) for name in rests]
     for row in rows:
         local = np.asarray(row["matrix"], dtype=np.float64)
         placed.append(pick.Placed(shapes[row["mesh"]], matrix @ local, matrix @ np.asarray(row["position"]) + position))
@@ -178,8 +181,7 @@ def main(argv=None):
     camera = flight_camera(scene)
     if camera is None:
         parser.error("scene needs a camera path")
-    width, height, lens, near, poses = path_poses(camera, args.size or job.renderer.fit.size, args.every_ms,
-                                                  either_way_up=False)
+    width, height, lens, near, poses = path_poses(camera, args.size or job.renderer.fit.score.size, args.every_ms)
     if args.bundle is None:
         from bake import bake
 

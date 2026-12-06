@@ -47,6 +47,8 @@
 #define MOVE_TOLERANCE        0.2F
 #define CHANGE_ABOVE_CARD     17.0F
 #define CARD_ERROR            1
+#define EVEN_CULL_OFFSET      0
+#define UNEVEN_CULL_OFFSET    -1
 
 static void
 test_middle_out_and_one_band_despite_a_tiny_budget(void) {
@@ -294,6 +296,16 @@ fixture(int budget, bool levels, bool coarse_near) {
 
 static render_context_frame_t
 frame(raster_rig_t* r, const box3f_t* changed, int count) {
+    /* A held frame plans its rows from the cost a band taught it, measured in
+     * wall time, which QEMU or a busy board stretches: plan at a known one.
+     * An unmeasured cost stays 0, so a band that taught nothing still fails. */
+    if (f->c[0].settle.row_us != 0) {
+        f->c[0].settle.row_us = ROW_COST << RENDER_SETTLE_COST_FRAC_BITS;
+    }
+    /* QEMU or a busy board moves each context's learned core split: hold
+     * the settled one's apart from the live one's, as timing can. */
+    f->c[0].split.cull_offset = UNEVEN_CULL_OFFSET;
+    f->c[LIVE].split.cull_offset = EVEN_CULL_OFFSET;
     render_context_set_changed(&f->c[0], changed, count);
     render_context_set_changed(&f->c[LIVE], changed, count);
     for (int k = 0; k < CONTEXTS; k++) {
@@ -365,7 +377,7 @@ settle_held(int budget, bool levels, bool coarse_near) {
             card_bands += memcmp(f->picture[1] + offset, f->picture[LIVE] + offset, bytes) != 0;
             clamped |= assert_band_depth(first, end, live_near);
         }
-        TEST_ASSERT_EQUAL_MEMORY(&f->c[0].drawn_settings, &f->c[0].partial.settings, sizeof f->settings);
+        TEST_ASSERT_TRUE(render_settings_equal(&f->c[0].drawn_settings, &f->c[0].partial.settings));
     }
     if (levels && budget == 1) {
         TEST_ASSERT_GREATER_THAN_INT(1, card_bands);
@@ -417,11 +429,15 @@ assert_live_lod(void) {
     TEST_ASSERT_EQUAL_FLOAT(live->picked_tolerance_px, settled->picked_tolerance_px);
     TEST_ASSERT_EQUAL_INT(live->picked_coverage_permille, settled->picked_coverage_permille);
     TEST_ASSERT_EQUAL_INT(live->bin, settled->bin);
-    for (size_t i = 0; i < sizeof live->halves / sizeof live->halves[0]; i++) {
-        TEST_ASSERT_EQUAL_INT32_ARRAY(live->halves[i].saves, settled->halves[i].saves, R3D_LOD_BINS);
-        TEST_ASSERT_EQUAL_INT32(live->halves[i].finest, settled->halves[i].finest);
-        TEST_ASSERT_EQUAL_FLOAT(live->halves[i].unit, settled->halves[i].unit);
+    /* Each context learns its own core split from its own timings, so a
+     * triangle may count in either core's half: steering reads their sum. */
+    for (int b = 0; b < R3D_LOD_BINS; b++) {
+        TEST_ASSERT_EQUAL_INT32(live->halves[0].saves[b] + live->halves[1].saves[b],
+                                settled->halves[0].saves[b] + settled->halves[1].saves[b]);
     }
+    TEST_ASSERT_EQUAL_INT32(live->halves[0].finest + live->halves[1].finest,
+                            settled->halves[0].finest + settled->halves[1].finest);
+    TEST_ASSERT_EQUAL_FLOAT(live->halves[0].unit, settled->halves[0].unit);
     TEST_ASSERT_EQUAL_INT64(live->drawn, settled->drawn);
     TEST_ASSERT_EQUAL_INT(live->frames, settled->frames);
     TEST_ASSERT_EQUAL(live->settled, settled->settled);

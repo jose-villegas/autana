@@ -9,7 +9,7 @@ drawing it is [Mesh-Rendering.md](../Mesh-Rendering.md).
 flowchart TB
     subgraph Cut["1 · Choose triangles"]
     direction LR
-    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
+    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
     end
     subgraph Light["2 · Colour vertices"]
     direction LR
@@ -75,6 +75,33 @@ number of quantisation ticks per model unit.
 
 `[materials].double_sided` lists materials whose faces draw from both sides.
 
+A double-sided triangle carries what it shows from behind as well: its back colours, lit on the reversed
+normal, which the renderer picks by winding ([LMSH](../../assets/formats/LMSH.md)). Its front is lit on its
+normal alone.
+
+Cards share one texture across both faces. Cards made from double-sided materials use the brighter side's
+light for both faces.
+
+Cloth is often a closed shell, two skins joined at the hem. Given a camera region, the import collapses it to
+one sheet halfway between its skins, as midsurface abstraction does for thin walls<sup>[[152]](../../Citations.md#rezayat-1996)</sup><sup>[[153]](../../Citations.md#ye-2026-gmidsurf)</sup>.
+
+Faces joined by smooth welded edges share a skin label. Of the two dominant components, the one facing the
+camera region's centre more strongly by area is the near skin. Smaller components form the hem.
+
+Inward rays pair the skins and measure thickness<sup>[[154]](../../Citations.md#shapira-2008)</sup>.
+Pairs face back within `REACH` times the median thickness. The whole near skin stays, including faces whose rays miss.
+
+When a shell lacks two dominant components, each component faces the region as a unit. Ray hits identify
+the sheet, including unpaired patches enclosed by it. A shell without a thickness keeps both skins.
+
+Each sheet vertex moves halfway along its inward ray, or by half the median thickness where the ray misses.
+Where a move turns a triangle over, its corners take the mean move around them, as Laplacian smoothing
+does<sup>[[5]](../../Citations.md#sorkine-2005)</sup>. If needed, the corners of an identified near skin shorten
+their moves. A shell with a triangle still turned over keeps both skins.
+The far skin stays the source of its sheet's back colours, read where a vertex's ray meets it, or at its nearest
+point where the ray misses; a point farther from every sheet than half that shell's thickness reads its front.
+Simplification keeps the sheet's border on its border. The sheet casts the light; open sheets stay whole.
+
 ### Skin lighting
 
 | Option | Keys | What it does | Default | Constraint | Option link |
@@ -118,17 +145,23 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
+| `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
-| `geometry.probes` | `spacing`, `face` | Adds fit views from probes spread through the camera's region, for surface the path never shows. | Off. | Minutes / more triangles kept. | [probes](#probes) |
+| `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
 #### probes
 
-`geometry.probes` adds fit views from probes, for a fitted renderer whose camera
-can leave its path. One jittered probe sits in every `spacing` cell of the scene
-camera's region, or of the source's bounds without one. Probes against a wall
-are moved off it, and those still inside geometry are dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has six 90 degree
-cube faces, `face` pixels square. A face is kept while it shows source triangles
-that the path and the faces kept before it do not<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
+`geometry.probes` fits a renderer from probe faces. One jittered probe sits
+in each `spacing` cell of the camera region, or the source bounds when the
+camera has no region.
+
+A probe fit's start may use the scene's
+[`camera_region`](../scene/Scene-Files.md#visibility-camera_region).
+
+Probes move away from walls. A probe still inside geometry is
+dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has
+six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
+faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
 
 | Key | What it is | Default |
 |---|---|---|
@@ -139,7 +172,7 @@ Every probe ends in one of four fates:
 
 | Fate | Why |
 |---|---|
-| kept | At least one of its faces shows triangles the path and nothing kept before it show. |
+| kept | At least one face adds coverage of source triangles. |
 | dropped by the greedy pick | Its best face adds less than `PLATEAU` of the first pick's gain. |
 | dropped: inside geometry | More than `BACKFACE` of its rays still hit back faces after the move. |
 | dropped: a surface too near | A front face is still nearer than `MIN_FRONT_NEARS` near planes. |
@@ -161,14 +194,10 @@ Sponza's scene camera has none.
 
 ![Probe fates and their counts per scene](../../images/render/probe-fates.png)
 
-A camera without a path fits on probes alone.
+The scene camera's path supplies only a held-out score when present.
 
-A probe fit has no `fit.prune.budget`: its variant's `triangles` is the budget.
-The import spends it through [simplify](#simplify) with quadric edge collapse<sup>[[12]](../../Citations.md#garland-1997)</sup>
-and appearance attributes<sup>[[13]](../../Citations.md#hoppe-1999)</sup>.
-
-It keeps every triangle: one no coverage view shows may still face a camera they miss.
-A border point within the seam tolerance that the hold rule refuses stays at its start.
+A probe fit keeps the triangles set by the import's [shared shape error](#shared-shape-error).
+Border positions within the seam tolerance stay at their start where the hold rule pins them.
 
 A hole pixel shows no fitted surface where the reference differs from the clear
 colour by more than `HOLE_DE`. The closure gate rejects held-out hole growth of
@@ -190,19 +219,27 @@ alpha cutout that stand in for geometry, chosen greedily after Décoret et
 al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
 
 `geometry.alpha_mask` enables automatic billboard clouds. Each accepted
-material becomes a double-sided shape with vertex colours,
+group becomes a double-sided shape with vertex colours,
 [LUVS](../../assets/formats/LUVS.md) and [MASK1 LTEX](../../assets/formats/LTEX.md) pages.
 
 | Decision | Rule |
 |---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples, so leaves cut tight around each triangle count. This asks whether the material is a cut-out; `alpha_mask` still drops single triangles by their mean alpha. Carved and thinned materials are excluded. |
-| Accepted | Cards cover at least `CARD_COVERED_MIN` of the opaque surface's samples within their slabs, rectangles and kept texels, each weighted by area and by the probe weight the plane choice used. Samples no probe sees do not count. |
-| Ordinary geometry | Non-candidates and rejected candidates remain geometry. |
-| Overrides | `never` excludes a material; `always` bypasses the thresholds. Forcing a carved or thinned material, unknown names, or overlapping overrides is an error. |
+| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
+| Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
+| Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
+| Ordinary geometry | Excluded or rejected objects keep their geometry and follow the applicable mesh and [thin](#thin) rules. |
+| Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
-The greedy plane score follows Décoret et al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>:
-projected sample area earns coverage; an area cost and a per-card floor stop
-selection when another plane would not pay for itself.
+1. Select and bake planes by probe-weighted area. Resume selection by the
+   combined shortfall in individual object coverage or if the silhouettes
+   still fail.
+2. Leave objects below the coverage gate in the rest geometry and refit the
+   remaining objects. Rigid copies share a card shape and get separate lighting.
+3. Spill measures visible opaque texels whose probe rays see through the
+   alpha-tested source. Double slab half-depth and radius until the gates
+   pass or the limit `CARD_SLAB_DOUBLINGS` is reached.
+4. If the best slab fails a silhouette gate, test the crossed cards against
+   the same gates.
 
 Training probe faces weight samples by visible projected size, with depth
 floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
@@ -214,42 +251,81 @@ The near plane comes from the scene camera, else `PROBE_NEAR_SHARE` of the
 source diagonal. `geometry.probes.spacing` overrides spacing. Selection
 uses the seed in `reference_set.py` and does not read a camera path.
 
-Seen weights average one; unseen samples weigh zero. Rays use
+Seen weights average one per copy and are summed across copies. Unseen samples weigh zero. Rays use
 [per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
+
+Silhouette IoU counts views equally wherever the source or cards show the
+group. The comparison places all copies and preserves occlusion from the
+rest of the source. Held-out IoU is recorded separately.
+
+A scene camera region also sets the floor for a ring of
+`CARD_RING_VIEWS` azimuths about the group's first copy. The ring rises
+to the group's lower edge if needed and uses the median training
+distance to the nearest copy as its radius. Its visible-view IoU must
+reach `CARD_RING_SILHOUETTE_MIN`.
+
+Crossed cards share the opaque samples' area centroid. Their vertical planes
+are spaced evenly around world up, starting with the horizontal principal
+axis as a normal. A horizontal card completes the set.
+
+Each crossed mask projects the group's full depth onto the plane. An opaque
+sample counts toward coverage when its projection lands on a kept texel.
+The seen-area weights and coverage threshold apply to both card kinds.
 
 | Key | Meaning | Default |
 |---|---|---|
 | `never` | Material names kept as geometry. | `[]` |
-| `always` | Material names forced into cards. | `[]` |
-| `epsilon` | Slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
+| `always` | Material names eligible even without enough see-through samples. | `[]` |
+| `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
 | Sampling | Rule |
 |---|---|
-| Texel size | The median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
-| Slab hits | Only hits within ±`epsilon` of the plane set texels. |
+| Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
+| Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
 | Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |
 
-Cards keep their own `<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
+Copies share a mesh and pages per handedness. Each prototype has its own
+`<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
 Each cluster uses one page on chart zero; every triangle draws with that
 chart. No `textures.toml` entry is needed.
 
 | Budget | Rule |
 |---|---|
-| Ceiling | Card triangles are paid first; the rest gets `min(triangles, ceiling - card triangles)`. |
-| Fit | Accepted materials leave camera references and the fit; they remain in the light bake as occluders and bounce sources. |
+| Triangle limits | Each copy draws its card and each prototype stores it; both totals are charged before allocating the remaining geometry. |
+| Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
-The candidate and budget tables are generated from each scene's import
-record. Generate the CSV with `cards_report.py SCENE --object NAME --docs`;
-`render_doc_images.sh` renders it to a Markdown table.
+The CSV reports coverage, spill, IoU, accepted and rest object counts, and
+stored and drawn triangle costs per group. Generate it with
+`cards_report.py SCENE --object NAME --docs`.
+`render_doc_images.sh` turns it into a table.
 
-<!-- generated: sponza-atrium-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
+<!-- generated: sponza-atrium-fitted-full-cards sha256=ca34efb276ceb7f450027c8d5ca2f44fcc68d57b46b87256d455a00632138bf3 -->
+| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| leaf | leaf | fit | 50.6% | 87.6% | 80.8% | 62.7% | 63.9% | 63.8% | 5 | 1 | 236 | yes | 8 | 0 | 18.3% | 16435 | 118 | 236 | 2 | 21560 |
+| Material__57 | sponza_01 | crossed | 57.0% | 100.0% | 100.0% | 67.3% | 63.0% | 77.4% |  | 4 | 32 | yes | 4 | 0 | 8.8% | 888 | 4 | 8 | 1 | 10780 |
+| Material__57 | sponza_369 | crossed | 57.0% | 100.0% | 100.0% | 82.9% | 78.9% | 74.4% |  | 4 | 32 | yes | 4 | 0 | 6.9% | 800 | 4 | 8 | 1 | 10780 |
+
+requested 37988, ceiling 35500, rest budget 23550, emitted by the unlit import 35732
 <!-- /generated: sponza-atrium-fitted-full-cards -->
 
-<!-- generated: bistro-street-fitted-full-cards sha256=01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b -->
+<!-- generated: bistro-street-fitted-full-cards sha256=41bba62e7b96ae11bbbe6a366b8ec00c039a9732e5b6705c93b915cb2732d359 -->
+| Material | Group | Kind | See-through | Covered (seen) | Covered (all area) | Training IoU | Ring IoU | Held-out IoU | Epsilon | Copies | Drawn | Carded | Objects kept | Objects in rest | Spill | Replaced triangles | Baked cards | Stored card triangles | Pages | Texture bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| MASTER_Glass_Dirty_MASKED | MASTER_Glass_Dirty_MASKED |  | 100.0% | 0.0% | 0.0% |  |  |  | 5 | 0 | 0 | no | 0 | 13 | 0.0% | 0 | 0 | 0 | 0 | 0 |
+| Foliage_Flowers.DoubleSided | Foliage_Flowers.DoubleSided | fit | 38.7% | 77.9% | 76.7% | 73.7% | 32.3% | 36.7% | 5 | 1 | 16 | yes | 3 | 2 | 19.8% | 146 | 8 | 16 | 1 | 10780 |
+| MASTER_Forge_Metal | MASTER_Forge_Metal |  | 73.3% | 75.8% | 75.0% | 29.2% |  |  | 20 | 0 | 0 | no | 0 | 27 | 14.6% | 0 | 1 | 0 | 0 | 0 |
+| MASTER_Side_Letters | MASTER_Side_Letters |  | 58.3% | 30.2% | 29.0% | 1.0% | 0.0% |  | 40 | 0 | 0 | no | 0 | 1 | 17.9% | 0 | 2 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Orange_Leaves.DoubleSided |  | 64.6% | 66.7% | 72.6% | 41.7% | 43.8% |  | 20 | 0 | 0 | no | 0 | 1 | 23.0% | 0 | 1201 | 0 | 0 | 0 |
+| Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided | Foliage_Linde_Tree_Large_Green_Leaves.DoubleSided |  | 54.2% | 74.2% | 76.8% | 40.3% | 44.1% |  | 20 | 0 | 0 | no | 0 | 1 | 24.1% | 0 | 1385 | 0 | 0 | 0 |
+| Foliage_Ivy_leaf_a.DoubleSided | Foliage_Ivy_leaf_a.DoubleSided | fit | 51.5% | 86.1% | 85.2% | 48.3% | 46.1% |  | 5 | 1 | 534 | yes | 4 | 7 | 13.3% | 13958 | 267 | 534 | 3 | 32340 |
+| Foliage_Leaves.DoubleSided | Foliage_Leaves.DoubleSided | fit | 77.5% | 82.8% | 81.8% | 88.1% | 71.7% |  | 5 | 1 | 384 | yes | 3 | 4 | 0.6% | 13494 | 192 | 384 | 3 | 32340 |
+
+requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 73216
 <!-- /generated: bistro-street-fitted-full-cards -->
 
 #### thin
@@ -258,12 +334,43 @@ record. Generate the CSV with `cards_report.py SCENE --object NAME --docs`;
 Each kept piece grows by √(1/`keep`) about its centre, so the kept pieces cover the area all of them did<sup>[[140]](../../Citations.md#cook-2007)</sup>.
 It is for material whose geometry occupies more of the budget than it shows; `process.seed` makes the share repeatable.
 
-With `simplify` on, thin also runs without a rule on foliage: any object holding at least
-`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material. Its share is the budget over the triangles seen.
-Simplify's collapse would otherwise remove every small piece first, so it leaves thinned pieces whole and the rest
-of the mesh pays the budget. Materials drawn as cards are not thinned; carved meshes keep their own per-shape thinning.
+With `simplify` on, automatic thinning targets foliage with at least
+`AGGREGATE_PIECES_MIN` pieces of one alpha-tested material per object.
+
+The keep ratio is the triangle budget divided by the number of triangles seen.
+A piece's reach is the distance from its area centre to its farthest corner, scaled by √(1/keep ratio), the size a survivor grows to.
+
+Multiply the count of piece centres within reach, including its own, by the keep ratio to estimate survivors.
+The median must be at least one so sparse pieces, like window curtains, are not dropped.
+
+Simplify leaves thinned pieces whole to keep the collapse from removing them first.
+The rest of the mesh pays the budget.
+
+Thinning applies to the material's geometry left after card selection.
+Carved meshes keep their own per-shape thinning.
 
 ![thin off against on](../images/import-thin.png)
+
+#### curves
+
+`geometry.curves` takes long, thin connected parts such as poles and cables
+out of the start and stores them as lit curves beside the mesh, so
+simplification cannot drop or thicken them. How parts are chosen and drawn is
+[Thin-Curves.md](../Thin-Curves.md).
+
+```toml
+[geometry]
+curves = true
+```
+
+![the same Bistro bake without its curves and with them: the cables over the street come back](../../images/render/import-curves.png)
+
+The `curves` render setting enables drawing them. It defaults to off.
+
+Detection measures parts against the start's triangle budget, so every
+variant needs `triangles`. The material that [`thin`](#thin) thins out is
+never searched, so its parts stay triangles. An object whose shown triangles
+are all thin is refused: its curves need a mesh to belong to.
 
 #### simplify
 
@@ -274,54 +381,91 @@ with the baked colour as an appearance attribute<sup>[[13]](../../Citations.md#h
 | Key | Meaning |
 |---|---|
 | `dense_edge` | The longest unsplit edge. |
-| `props`, `props_share` | Materials that reserve the `props_share` part of the budget. |
 | `seal_seams` | See [seal_seams](#seal_seams). |
 | `colour_deviation` | Source units that price one panel colour step. |
 
-The baked colour steers which edges collapse: losing one colour step costs as
-much as moving a surface `colour_deviation` away, for `props` and the rest
-alike, at every budget. A smaller value keeps surfaces nearer their source
-planes and less colour detail: a trade, not a limit.
+The baked colour steers which edges collapse. Losing one panel colour step costs as much as moving
+the surface by `colour_deviation` source units. A smaller value favours shape over colour detail.
 
 Each `[[objects.meshes]]` rule carves out matching source objects:
 
 | Key | Meaning |
 |---|---|
 | `match` | Exactly `{ object = "glob" }` or `{ material = "glob" }`; must match. |
-| `triangles` | Optional pin on the shape budget, separate from the variant's rest budget; otherwise derived from the camera. |
-| `variants` | Optional `{ variant = triangles }`: a variant's own per-copy budget. |
-| `min_triangles` | Optional floor on the shape budget; at most `triangles` when pinned. Default 1. |
 | `seam` | Optional policy; touching defaults to `lock`, otherwise `free`. |
 | `shape` | Optional: `exact` (the default) matches copies by their vertices and triangles; `surface` also joins copies whose surfaces match within `SURFACE_TOLERANCE`, whatever their triangles and materials ([by surface](#objects-and-instances)). |
 
-A pinned rule uses its entry in `variants`, or round(`triangles` ×
-`objects_scale`), never below `min_triangles`.
-`import_settings.variant_meshes()` owns this scaling.
+Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
-The ceiling counts stored triangles: the rest and every copy prototype.
-Mirroring or a different per-face sidedness mask emits another prototype.
-`objects/budget.py` owns the split. The ceiling is hard; the rest floor is soft.
+The scene fit trains the rest and the unmasked copies' colours. Coarse copy rows take colours from the nearest
+finest rows on each stored side.
 
-| Renderer | The ceiling caps | Copies' room | Rest floor | Rest target |
-|---|---|---|---|---|
-| no `fit` | the baked mesh | `ceiling` − `triangles` | `triangles` | at most `triangles`, within the ceiling |
-| with `fit` | the fitted bundle; the start is uncapped | `ceiling` − `fit.prune.budget` | `fit.prune.budget` | `ceiling` − stored copies |
+Stand-in simplification uses geometry alone. The stand-ins' initial colours are fitted to the light across their faces<sup>[[159]](../../Citations.md#kavan-2011)</sup>, since a coarse piece keeps vertices in creases that are darker than the wall around them.
 
-Overlapping rules are rejected.
+### Shared shape error
 
-### Free repeats and derived detail
+Each carved prototype and each rest object contributes one piece. A piece
+simplifies at the smaller of the shared world-space error ε and its cap. The cap
+is the smaller of a share of its bounds diagonal and its outline limit.
 
-A carved bake automatically carves rigid repeats whose copies touch nothing.
-They need no rule. An uncarved geometry bake stores each placed copy and
-uses neither free repeats nor camera-derived budgets.
+```mermaid
+flowchart LR
+    Fixed[Charge cards<br/>and held faces] --> Measure[Measure<br/>piece curves]
+    Measure --> Floor[Solve<br/>floor share]
+    Floor --> Bisect[Bisect<br/>shared error]
+    Bisect --> Emit[Measure<br/>emission]
+    Bisect -->|Budget slack| Refine[Refine<br/>straddled steps]
+    Refine --> Bisect
+    Emit -->|Measured excess| Floor
+```
 
-| Step | Result |
+All piece counts come from measured two-sided levels on a bounds-scaled √2
+error grid. Each drawn copy pays in full. The stored total charges each distinct
+prototype mesh once, including mirrored and sidedness variants.
+
+| Constant in `objects/allocate.py` | Role |
 |---|---|
-| Near level | At the closest camera view of any copy, measured surface movement stays within `lod.tolerance_px`. With camera-path visibility, only views looking at a copy count. The shape is welded first, so source seams do not hold it back. A scene camera is required. |
-| Balance | Measured stand-ins pay for every emitted prototype. The shape whose next rung removes most triangles per pixel steps down first. |
-| Ceiling | After the last rungs, the rest may shrink below its floor. Copies that leave the rest no triangle fail with the room, total and ceiling. |
-| Authoring | `objects_report.py SCENE --object NAME --out DIR --authoring` writes the derived rows and an authoring table: the split, the rest's shortfall below its floor, the coarsest shapes and the shapes above the near-view tolerance. |
-| Carved | `objects_report.py SCENE --object NAME --out DIR --carved BUNDLE` lists each carved shape of a start or fit: copies, source, baked and drawn triangles, alpha-tested share and nearest eye, any and in view. A sheet sets source beside baked. |
+| `FLOOR_SHARE` | Finest floor, 5% of the piece's diagonal. |
+| `MAX_FLOOR_SHARE` | Coarsest floor, 20% of the diagonal. |
+| `FLOOR_BUDGET_SHARE` | Piece floors may take up to 75% of each budget left after fixed triangles. |
+| `REFINE_SLACK` | Refinement stops within 1% of a budget. |
+| `REFINE_STEPS` | At most eight rounds of extra measurements. |
+
+The importer chooses the smallest grid share whose floors fit both floor budgets.
+It adds geometric midpoints only for pieces whose count changes across the
+bisection bracket, then bisects again.
+
+Rest groups share a colour-aware pass. A lower cap, excessive error, or a
+floor restoration that changes the group's count or overruns the target
+requires its own pass. Error is measured both ways, including after leak locks.
+
+Each source object has a floor at the smaller of its source triangle count and
+its oriented box's count. A partially masked object keeps its floor on the
+remaining geometry. An entirely alpha-masked object emits nothing.
+
+A seen object under its floor uses its own mesh at the floor count. A mesh
+with locked vertices can retain its source triangles. With no visibility step,
+every object is treated as seen.
+
+| Pass | Count and emission | Locks across capped splits |
+|---|---|---|
+| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group |
+| Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
+| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy |
+| Seen object floor | A collapse targets the floor count, with spatial clustering if the mesh remains too dense. Source faces can fill gaps to reach the count. | Locked vertices keep the source |
+| Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
+| Fully masked object | The alpha mask rejects every source triangle. The object has no floor and emits zero triangles. | — |
+
+A target error below `UNLIMITED_ERROR` disables regularization. A pass with
+only a triangle target keeps its regularization settings.
+
+An overrun feeds measured costs back into allocation. If those estimates predict
+no fit, emission tries the loosest floor before the drawn and stored totals decide.
+An empty result measures the source piece's diagonal.
+
+Camera views do not enter the allocation. `objects_report.py SCENE --object
+NAME --out DIR --carved BUNDLE` shows counts, surface error and the finest floor with
+a source and baked comparison sheet.
 
 Objects touch when a vertex lies within `repair.seal_tolerance` of the other's
 surface. `objects/contact.py` owns the graph and both sides' border vertices.
@@ -329,18 +473,13 @@ The tolerance is the reciprocal of `output.position_scale`.
 
 | Policy | Simplification | Seam |
 |---|---|---|
-| `weld` | Join touched passes and sum budgets; shared vertices collapse together, touching unshared contacts are pinned. | Closed |
+| `weld` | Join touched objects in the rest. Shared vertices collapse together in a group. Unshared contacts follow the selected mesh policy. | Closed |
 | `lock` | Own pass; fix contact vertices on both sides. | Closed |
 | `free` | Own pass; only the rest's side of a contact is fixed. | May open on the mesh's side; the rest stays closed |
 
-A pillar standing on a floor, carved with each policy and the same configured
-budgets:
-
 ![A pillar's contact with the floor under weld, lock and free](../../images/render/import-mesh-contact.png)
 
-Weld and lock pin every contact vertex; weld shares one budget with the floor,
-so its pillar ends with fewer triangles than under lock. Free keeps only the
-floor's side pinned, and the pass spends what it frees up the shaft.
+Weld and lock pin the pillar and floor at their contact. Free pins the floor's side.
 
 Rigid copies share local simplification and their union of locks. Each copy
 is lit against the full source.
@@ -370,6 +509,27 @@ a host viewer. Its JSON reports contacts, budgets, copies and locked input
 vertices. Lock cost is emitted triangles above the pass target; locks can keep
 more than the target. Each affected contact gets a `free`/`lock` comparison
 and crops where pixels differ.
+
+#### Shape match
+
+A piece's outline limit is the coarsest error whose collapse still matches its
+shape: the coarsest matching grid error, refined by three geometric halvings
+toward the next grid error. Its count there is the outline floor: no piece goes
+below it.
+
+The checks use orthographic depth views along the three axes, `OUTLINE_SIDE` pixels wide.
+Outline spill doubles that up to `OUTLINE_SIDE_MAX` for a piece too thin to judge at `OUTLINE_SIDE`.
+
+| Check, per view | Passes when |
+|---|---|
+| Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
+| Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
+| Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
+| Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels to agree in depth within one pixel of the 64-pixel view, so its relief survives. |
+| Shading, repeated piece | At least `REPEAT_SHADING_AGREEMENT`, 50%, of the source's pixels keep the normal of their depth slope within `REPEAT_SHADING_ANGLE`, 20 degrees. This keeps features that turn the surface but barely move it. |
+
+Views rasterise conservatively: every pixel an edge crosses counts, so an
+edge-on strip keeps its outline.
 
 #### Stand-ins
 
@@ -410,8 +570,8 @@ Allocation mesh and pass rows include the choice:
 
 #### seal_seams
 
-`seal_seams = true` joins touching pieces before simplification, and simplifies
-again while a view shows sky through a wall.
+`seal_seams = true` joins touching pieces before simplification. After the
+passes, it probes the assembled mesh and re-runs passes that own leak pins.
 
 ```mermaid
 flowchart LR
@@ -433,7 +593,7 @@ flowchart LR
 |---|---|
 | Join | Welds border vertices within one quantisation step and splits border edges at the vertices lying on them, so a shared edge is one edge. |
 | Pass | Runs meshoptimizer with light regularizing instead of regularizing. |
-| Probe | Looks for holes (defined below) in views of the source and locks one source vertex per hole; the pass then runs again, up to [`ROUNDS`](../../../launcher/tools/r3d/leaks.py) times. |
+| Probe | Checks the assembled carved and rest output once. Locks one source vertex per hole and re-runs only the passes that own those vertices. Each round probes the assembled result again, up to [`ROUNDS`](../../../launcher/tools/r3d/leaks.py). |
 | Merge | Gives vertices at one quantised position one colour when they differ by at most one and a half RGB565 steps. |
 
 Joining cannot unite pieces that only overlap: a vault's end rim behind an arch
@@ -442,23 +602,21 @@ but chords curved borders and flattens curved pieces, so the piece behind stops
 covering the gap.
 
 The probe step runs for every renderer of a scene with a camera, lit or not. Its views are
-the cube faces of [probes](#probes) in the camera's region<sup>[[119]](../../Citations.md#majercik-2021)</sup>, and the camera
-path's frames when the renderer has [`seal_views`](../scene/Scene-Files.md#seal_views).
+the cube faces of [probes](#probes) in the camera's region<sup>[[119]](../../Citations.md#majercik-2021)</sup>.
 
 | Term | Meaning |
 |---|---|
-| Hole | In one view, a connected region of pixels where the simplified mesh shows sky that holds no pixel of the source's own sky. A region that reaches the source's sky is the outline moving. |
+| Hole | In one view, a connected region of sky flagged by either rule. Flag a sky region in full if it holds no pixel of the source's own sky. Also flag sky pixels beyond the outline allowance below. |
 | Lock | Of the source triangles seen through the hole, the vertex farthest from the simplified surface: the farthest-point step of line reduction<sup>[[141]](../../Citations.md#douglas-1973)</sup>, on a surface. meshoptimizer keeps a locked vertex in place. |
 
-A lock keeps triangles the rest of the mesh then goes without, so the rest is a
-little coarser. A round whose locks would leave the pass over its budget is tried again
-with half of them, the widest holes first, and the pass ends when none fits. Each round adds a ray trace and a
-simplify run to the bake.
+Flag sky more than [`REACH`](../../../launcher/tools/r3d/leaks.py) probe pixels from the source's sky.
+Simplification can shift an outline within that allowance, and a hole can extend beyond it while still joining the source's sky.
 
-A gap no view sees stays open: the probes bound what a free camera meets, and
-the path's frames close what the path shows. A pass is checked against the
-results of the passes before it and the source of those after it. A pass row of the allocation
-report says how it ended:
+A pass that exceeds its count or surface cap retries with half the new locks,
+farthest pins first. The next round traces only rays that can reach changed geometry.
+
+The allocation report records each pass's locks and the holes still showing
+its source triangles.
 
 | Field | Meaning |
 |---|---|
@@ -477,27 +635,20 @@ whose bake lets the view past more of the source than its pegged ceiling.
 
 ### Geometry variants
 
-| Option | Keys | What it does | Default | Cost (bake / frame) | Option link |
-|---|---|---|---|---|---|
-| `[[variants]]` | `name`; `triangles` | Names a geometry budget. | Required with `geometry.simplify`; otherwise optional (one mesh named by `output.name`). | Seconds each / set by the budget. | [variants](#variants) |
-| `[[variants]].triangles` | — | Sets a simplified mesh's triangle budget. | Required with `geometry.simplify`. | Seconds / set by the budget. | [variants triangles](#variants-triangles) |
-| `[[variants]].objects_scale` | — | Scales each pinned `[[objects.meshes]]` shape budget. | 1. | — / set by the budgets. | [variants objects_scale](#variants-objects_scale) |
-
-#### variants
-
-`[[variants]]` gives a geometry output its name and, with `simplify`, its
-triangle budget. Without variants, `output.name` names the single output.
+Each `[[variants]]` entry names a geometry output and sets its [shared error limits](#shared-shape-error).
+Without variants, `output.name` names the single unsimplified output.
 
 #### variants triangles
 
-`[[variants]].triangles` is the triangle budget `simplify` brings a variant to;
-a `fit` budget may not exceed it.
+`triangles` is the hard limit on drawn triangles, including the rest, cards and every copy.
+A simplified variant requires it. Optional `ceiling` caps stored triangles, counting each stored
+prototype once.
 
-#### variants objects_scale
+#### Split reserve
 
-`[[variants]].objects_scale` multiplies each pinned shape budget for this
-variant; a rule's `variants` entry or `min_triangles` overrides or floors the
-result. Derived budgets follow the camera and LOD tolerance instead.
+A fitted start keeps a share of its rest free in both its drawn and stored totals; the fit spends it on seam
+splits. The share is [`SPLIT_RATE`](../../../launcher/tools/r3d/objects/allocate.py). Every allocation trial charges
+the reserve, so a larger rest leaves less for the start.
 
 ## Objects and instances
 
@@ -506,7 +657,9 @@ A glTF object is a mesh node, placed by its world transform. A nameless
 node uses its index. Only vertices referenced by triangles belong to an object.
 
 [`objects/objects_report.py`](../../../launcher/tools/r3d/objects/objects_report.py)
-reports shared shapes after the import's alpha mask. Matching is rigid:
+reports shared shapes after the import's alpha mask.
+Its `--authoring` report projects the shared allocation's measured surface
+errors into pixels at the camera's near plane. Matching is rigid:
 scaled copies remain separate shapes. Reflections are recorded per instance.
 `--parts` matches every object's connected parts instead of whole objects,
 so a window inside a building-sized object is found. `--surface-floor D`
@@ -795,11 +948,15 @@ unknown key is an error.
 | `python launcher/tools/r3d/mesh_import.py SCENE` | Each renderer's mesh: a `bake = true` renderer traced with the scene's lights, camera visibility and tone map; an albedo renderer its import's shared mesh. |
 | `python launcher/tools/r3d/mesh_import.py PATH --mesh NAME` | That one mesh only. |
 | `python launcher/tools/r3d/build_pack.py -o DIR` | One [pack](../../assets/Building-Packs.md#packs) per root from the `.bundle` entries it names, baking each scene's [entry](../../assets/formats/SCNE.md) on the way. |
-| `python launcher/tools/r3d/rebake.py MESH.bundle` | The bundle's rest clusters and cluster tree in place, retaining copies; rerun `build_pack.py` to pack it. |
+| `python launcher/tools/r3d/rebake.py MESH.bundle` | The bundle's rest clusters and trees in place, retaining copies and applying the same index limits as import. |
 
 A cached `<name>.bundle` holds LMSH entries, their LCOL/LLOD siblings and a
 copies manifest. `build_pack.py` expands it into the [asset pack](../../assets/README.md).
 LMSH carries no normals: shading is already baked.
+
+At an LMSH index limit, import, fit and levels rebuild the rest in consecutive
+ranges of whole clusters. Counts and fitting cover every part. The pack places
+extra parts at the renderer's origin with its transform and their baked colours.
 
 ### Frames
 
@@ -843,6 +1000,16 @@ With only `[source]` and `[output]`:
 
 Scene-owned bake, visibility, shading and fit settings are described in
 [Scene-Files.md](../scene/Scene-Files.md#option-reference).
+
+Another program can read an import file through
+[`import_edit.py`](../../../launcher/tools/r3d/import_edit.py) `read`. It prints
+the tables as JSON in file order, each key with its value and line, and an array
+of tables item by item. `valid` and `error` give the import rules' verdict; an
+invalid file still lists its tables. The JSON shape is in the script's header.
+
+```sh
+python launcher/tools/r3d/import_edit.py read launcher/demo/bistro/bistro.import.toml --out bistro.json
+```
 
 Each tool and its module, `rebake.py` and when to rebake rather than bake in
 full, and the triangle-size report are in

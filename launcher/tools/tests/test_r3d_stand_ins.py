@@ -15,10 +15,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import gltf_preview, ray_query
 from r3d.meshopt import PERMISSIVE, REGULARIZE_LIGHT, simplify_with_update
 from r3d.objects import stand_ins
-from r3d.simplify import _shared_passes
+from r3d.simplify import Allocation, simplify
 from tests.soup import box, concatenate
-from tests.r3d_env import needs_llvm  # noqa: E402
 from tests.test_r3d_bake import grid
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 BUDGET = 24
 SHEET_QUADS = 24
@@ -79,6 +79,21 @@ class StandInTests(unittest.TestCase):
         iou = np.count_nonzero(source & simplified) / np.count_nonzero(source | simplified)
         self.assertGreaterEqual(iou, OUTLINE_IOU_MIN, f'front outline IoU {iou:.6f}')
 
+    @needs_llvm
+    def test_a_ray_sees_the_side_of_a_two_sided_face_it_meets(self):
+        """With back colours beside the front ones, a ray from behind draws the back."""
+        positions = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]])
+        tris = np.array([[0, 1, 2], [0, 2, 3]])
+        rgb = np.tile([[255., 0., 0., 0., 0., 255.]], (4, 1))
+        mesh = stand_ins.StandIn('source', positions, rgb, tris, np.zeros(2, dtype=int), None)
+        query = ray_query.RayQuery(positions, tris)
+        origins = np.array([[0.4, 0.6, 1.], [0.4, 0.6, -1.]])
+        directions = np.array([[0., 0., -1.], [0., 0., 1.]])
+        colours, covered = stand_ins._draw(mesh, query, origins, directions)
+        assert covered.all()
+        np.testing.assert_allclose(colours, [[1., 0., 0.], [0., 0., 1.]], atol=1e-6)
+
+    @needs_llvm
     def test_plank_table(self):
         with patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
             candidate, rows = choose(table())
@@ -99,7 +114,7 @@ class StandInTests(unittest.TestCase):
         tris = ConvexHull(points).simplices
         rgb, materials = np.full_like(points, 180.), np.zeros(len(tris), dtype=int)
         budget = 40
-        expected = simplify_with_update(points, rgb, tris, budget, 0.0, PERMISSIVE, vertex_lock=None)
+        expected = simplify_with_update(points, rgb, tris, budget, stand_ins.COLOUR_WEIGHT, PERMISSIVE, vertex_lock=None)
         with patch.object(stand_ins, 'view_error', side_effect=AssertionError('unexpected scoring')):
             result, rows = choose((points, rgb, tris, materials), budget)
         assert result.kind == 'regular'
@@ -140,22 +155,24 @@ class StandInTests(unittest.TestCase):
             assert stand_ins.view_error(source, hole) > 0.
 
 
+    @needs_llvm
     def test_shared_copies(self):
         p, c, t, m = table()
         offset = np.array([4., 0., 0.])
         pos, rgb = np.concatenate([p, p + offset]), np.concatenate([c, c])
         tris, labels = np.concatenate([t, t + len(p)]), np.concatenate([m, m])
         owners = np.repeat([0, 1], len(t))
-        rule = dict(triangles=BUDGET)
         shapes = []
+        report = {}
+        rule = {"match": {"object": "*"}, "seam": "free"}
+        allocation = Allocation(tri_o=owners, object_names=("table_a", "table_b"), meshes=(rule,),
+                                shapes=shapes, report=report)
         with patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
-            emitted, consumed, rows = _shared_passes(pos, rgb, tris, labels, owners, {0: rule, 1: rule},
-                {0: 'free', 1: 'free'}, [(owners == i, BUDGET) for i in range(2)],
-                np.zeros(len(pos), dtype=bool), PERMISSIVE, None, shapes)
-        assert not emitted
-        assert consumed == {0, 1}
-        assert rows[0]['stand_in'] == 'plane'
-        assert rows[0]['stand_ins'][1]['chosen']
+            _, _, rest, _ = simplify(pos, rgb, tris, labels, len(tris), colour_deviation=1, allocation=allocation)
+        assert not len(rest)
+        assert len(shapes) == 1
+        [row] = report['meshes']
+        [chosen] = [candidate for candidate in row['stand_ins'] if candidate['chosen']]
         copies = shapes[0]['copies']
         np.testing.assert_allclose(copies[1][1][0] - copies[0][1][0], np.broadcast_to(offset, copies[0][1][0].shape), atol=1e-6)
-        assert len(copies[0][1][2]) <= BUDGET
+        assert all(len(lit[2]) == chosen['triangles'] for _, lit in copies)

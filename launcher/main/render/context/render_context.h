@@ -56,11 +56,14 @@ typedef struct {
                         bool* listed);
     /* Optional. Over the composed picture, `width` by `height`, with draw/. */
     void (*overlay)(void* state, int width, int height);
+    /* True for a view that draws the scene's probe grid; in a scene without one the picture is the shaded one. */
+    bool needs_probes;
+    bool needs_curves;
 } render_debug_view_t;
 
 #define RENDER_DEBUG_VIEW_UNKNOWN -2
 #define RENDER_DEBUG_VIEW_SHADED  0
-#define RENDER_DEBUG_VIEW_COUNT   8 /* table rows; views run 0 to this */
+#define RENDER_DEBUG_VIEW_COUNT   10 /* table rows; views run 0 to this */
 
 typedef struct {
     raster_split_t split;
@@ -68,6 +71,7 @@ typedef struct {
     raster_t raster;       /* keeps its upscale maps from frame to frame */
     void* scratch;
     size_t scratch_bytes;
+    raster_curve_storage_t curve_storage;
     memory_take_fn take; /* where the scratch comes from; NULL is the heap */
     int scale_percent;
     resolution_step_t raster_size;

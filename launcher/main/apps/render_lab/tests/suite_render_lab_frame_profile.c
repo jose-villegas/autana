@@ -63,14 +63,16 @@ static const capybara_take_t capybara_blend = {"capybara-blend", "blend", CAPYBA
 #define CAPYBARA_ROW(take, ...) {&scene_capybara, CAPYBARA_SCENE, CAPYBARA_SUBJECT, &(take), false, __VA_ARGS__}
 
 /* Worst of a perf-scoped 5-seed capture on A308, 20E8 and 2124, + 1%; per
- * quarter, portrait then landscape. The table's order is the docs' row order. */
+ * quarter, portrait then landscape. Bistro's p95 ceilings are from a capture
+ * with render_lab.curves on, on 2124 and 20E8. The table's order is the docs'
+ * row order. */
 static const profile_scenario_t profile_scenarios[] = {
     {.scene = &scene_sponza, .quarters = {{48826, 60160}, {46066, 56159}}},
     CAPYBARA_ROW(capybara_home, {{20845, 21185}, {21592, 22018}}),
     CAPYBARA_ROW(capybara_close, {{22561, 23064}, {23551, 23948}}),
     CAPYBARA_ROW(capybara_blend, {{21149, 22049}, {21812, 22708}}),
-    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, false, {{36375, 54681}, {38062, 51881}}},
-    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, true, {{39282, 58474}, {41835, 54808}}},
+    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, false, {{36375, 57719}, {38062, 56503}}},
+    {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, true, {{39282, 61236}, {41835, 60529}}},
 };
 
 static const char* TAG = "render_lab_profile";
@@ -143,6 +145,16 @@ typedef struct {
     uint32_t duration_ms;
 } scenario_path_t;
 
+/* The test's scenario, its playback and its played profile, freed by the
+ * cleanup: on the heap, so the frames under the played and replayed draws
+ * stay small. */
+typedef struct {
+    scenario_path_t path;
+    frame_profile_scenario_t playback;
+    frame_profile_t profile;
+    int64_t remainder_us;
+} profile_run_t;
+
 /* report_path()'s heap, freed after a failed assertion too. */
 static frame_profile_peak_t* peaks;
 
@@ -156,11 +168,14 @@ release_report(void) {
  * evenly along the path for the counts' curves, then every peak's. A frame
  * of its own, so the test's stays small under the played frames. */
 static __attribute__((noinline)) void
-report_path(const scenario_path_t* path, const frame_profile_t* p) {
+report_path(const profile_run_t* state) {
+    const scenario_path_t* path = &state->path;
+    const frame_profile_t* p = &state->profile;
     const char* row = scenario_row();
     const char* quarter = lab_perf_quarters[quarter_index].name;
     frame_profile_log(TAG, row, p, quarter);
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, p->frames, "frame profile failed");
+    /* The harness can repeat a case to check for leaks. */
     const int count = frame_profile_peaks(&played, NULL, 0);
     suite_add_test_cleanup(release_report);
     peaks = memory_alloc((size_t)count * sizeof *peaks, MEMORY_APP);
@@ -170,11 +185,11 @@ report_path(const scenario_path_t* path, const frame_profile_t* p) {
     for (int i = 0; i < FRAME_PROFILE_PATH_POSES; i++) {
         render_lab_test_replay_pose(TAG, path->entity, path->duration_ms,
                                     (int32_t)((int64_t)path->duration_ms * i / FRAME_PROFILE_PATH_POSES), row, quarter,
-                                    NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS);
+                                    NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS, NULL);
     }
     for (int rank = 0; rank < count; rank++) {
         render_lab_test_replay_pose(TAG, path->entity, path->duration_ms, played.frame[peaks[rank].frame].path_ms, row,
-                                    quarter, NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS);
+                                    quarter, NULL, 0, NULL, 0, FRAME_PROFILE_REPLAY_DRAWS, NULL);
     }
     release_report();
 }
@@ -214,15 +229,6 @@ judge_profile(const frame_profile_t* p) {
                     &scenario->quarters[quarter_index], true);
 }
 
-/* The test's scenario, its playback and its played profile, freed by the
- * cleanup: on the heap, so the frames under the played and replayed draws
- * stay small. */
-typedef struct {
-    scenario_path_t path;
-    frame_profile_scenario_t playback;
-    int64_t remainder_us;
-} profile_run_t;
-
 static profile_run_t* run;
 
 static void
@@ -234,18 +240,17 @@ release_run(void) {
 static void
 test_real_time_frame_profile(void) {
     {
-        /* Its own scope, so its slot is the profile's below. */
         const scenario_path_t path = enter_scenario(); /* it sets the cleanups afresh */
         suite_add_test_cleanup(release_run);
         run = memory_alloc(sizeof *run, MEMORY_INTERNAL);
         TEST_ASSERT_NOT_NULL(run);
-        *run = (profile_run_t){path, {scenario_row(), (int64_t)path.duration_ms * MATH_US_PER_MS}, 0};
+        *run = (profile_run_t){.path = path, .playback = {scenario_row(), (int64_t)path.duration_ms * MATH_US_PER_MS}};
     }
-    const frame_profile_t p = frame_profile_play(&run->playback, lab_test_profile_frame, &run->remainder_us, &played);
-    frame_profile_log_laps(TAG, scenario_row(), &p, lab_perf_quarters[quarter_index].name); /* before the replays */
+    run->profile = frame_profile_play(&run->playback, lab_test_profile_frame, &run->remainder_us, &played);
+    frame_profile_log_laps(TAG, scenario_row(), &run->profile, lab_perf_quarters[quarter_index].name);
     /* The peaks first: a row over its budget is the one they explain. */
-    report_path(&run->path, &p);
-    judge_profile(&p);
+    report_path(run);
+    judge_profile(&run->profile);
     release_run();
     release_fixture();
     suite_clear_test_cleanup();
@@ -315,9 +320,9 @@ test_dynres_steps(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_render_lab_frame_profile_suite(void) {
-#ifdef DEVICE_BUILD
     for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
         for (quarter_index = 0; quarter_index < LAB_PERF_QUARTER_COUNT; quarter_index++) {
             scenario = &profile_scenarios[i];
@@ -325,15 +330,15 @@ run_render_lab_frame_profile_suite(void) {
                           lab_perf_quarters[quarter_index].name);
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_render_lab_frame_profile_suite);
+SUITE_DEVICE_ONLY(run_render_lab_frame_profile_suite, "profiles device frame cost and dynamic resolution");
 
 /* On request: every scenario at every ladder step, portrait only. */
+#ifdef DEVICE_BUILD
 void
 run_render_lab_dynres_steps_suite(void) {
-#ifdef DEVICE_BUILD
     quarter_index = 0;
     for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
         scenario = &profile_scenarios[i];
@@ -342,7 +347,7 @@ run_render_lab_dynres_steps_suite(void) {
                           render_lab_test_step_name(ladder_step));
         }
     }
-#endif
 }
+#endif
 
-SUITE_REGISTER_ON_REQUEST(run_render_lab_dynres_steps_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_render_lab_dynres_steps_suite, "profiles device frame cost and dynamic resolution");

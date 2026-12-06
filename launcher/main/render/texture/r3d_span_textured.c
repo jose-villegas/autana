@@ -41,7 +41,6 @@
 #define LEVEL_MAX    ((R3D_TEXTURE_LIGHT_LEVELS - 1) << LIGHT_FRAC)
 /* A Bayer threshold, 0..15, in 1/256 of a level. */
 #define DITHER_SHIFT (LIGHT_FRAC - 4)
-#define DEPTH_MAX    ((int32_t)R3D_DEPTH_NEAREST << R3D_DEPTH_SHIFT)
 /* Affine bends u and v by about the triangle's texel extent times the
  * relative spread of its inverse depth, divided by this. */
 #define BEND_SPREAD  4.0F
@@ -147,6 +146,8 @@ fill_masked(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_s
 /* u as 8.8, wrapped into [0, UV_WRAP) first so the half word holds it. */
 static inline int32_t
 fixed_uv(float u) {
+    /* Library call: fmodf only past MATHF_REPEAT_FAST_QUOTIENT. A span start
+     * wraps u and v once, never per pixel. */
     const float wrapped = mathf_repeat(u, UV_WRAP);
     return (int32_t)(wrapped * (float)UV_ONE) & (int32_t)UV_LOW_MASK;
 }
@@ -365,14 +366,15 @@ set_up_divide(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[
     su->t = r3d_span_plane_of(&f, t_q[0], t_q[1], t_q[2]);
 }
 
-/* Sets `su` up to fill the triangle's part in window box `box` affine, off
- * the row walks' stack chain: the frame lives only here. A far INDEX4 level
- * (is_far()) stops at its mip: r3d_span_triangle_mean() draws it. */
+/* Anchor the planes to the triangle's first visible pixel on a full canvas.
+ * A window-dependent origin rounds the depth and light differently at a split. */
 static __attribute__((noinline)) set_up_result_t
 set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS],
-       const vec2f_t uv[R3D_SPAN_CORNERS], const r3d_texture_t* texture, recti_t box, r3d_span_texture_setup_t* su) {
+       const vec2f_t uv[R3D_SPAN_CORNERS], const r3d_texture_t* texture, recti_t whole, r3d_span_texture_setup_t* su) {
+    const int x0 = mathi_max(whole.x, 0);
+    const int y0 = mathi_max(whole.y, 0);
     r3d_span_frame_t f;
-    if (!r3d_span_frame_of(v[0], v[1], v[2], box.x, box.y, &f)) {
+    if (!r3d_span_frame_of(v[0], v[1], v[2], x0, y0, &f)) {
         return SET_UP_EMPTY;
     }
     su->s = r3d_span_plane_of(&f, uv[0].x, uv[1].x, uv[2].x);
@@ -382,13 +384,14 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
         R3D_PATH_HIT(far);
         return SET_UP_FAR;
     }
-    su->x0 = box.x;
-    su->y0 = box.y;
-    const float depth_scale = (float)DEPTH_MAX;
+    su->x0 = x0;
+    su->y0 = y0;
+    const float depth_scale = (float)R3D_SPAN_DEPTH_MAX;
     su->z = r3d_span_plane_of(&f, v[0]->z * depth_scale, v[1]->z * depth_scale, v[2]->z * depth_scale);
-    const uint16_t cap =
-        target->skip_hidden ? r3d_span_depth_limit(mathf_max(v[0]->z, mathf_max(v[1]->z, v[2]->z))) : R3D_DEPTH_NEAREST;
-    su->depth_max = cap == R3D_DEPTH_NEAREST ? DEPTH_MAX : (((int32_t)cap << R3D_DEPTH_SHIFT) | 0xFF);
+    su->depth_max = R3D_SPAN_DEPTH_MAX;
+    if (target->skip_hidden) {
+        su->depth_max = r3d_span_depth_cap_max(r3d_span_depth_cap(v[0], v[1], v[2]));
+    }
     const float scale = 1.0F / (float)(1U << level);
     su->s = (r3d_span_plane_t){su->s.base * scale, su->s.dx * scale, su->s.dy * scale};
     su->t = (r3d_span_plane_t){su->t.base * scale, su->t.dx * scale, su->t.dy * scale};
@@ -477,7 +480,7 @@ r3d_span_textured_fill_with(const r3d_span_target_t* target, const r3d_span_vert
         return true;
     }
     const r3d_span_vertex_t* const corners[R3D_SPAN_CORNERS] = {a, b, c};
-    const set_up_result_t set = set_up(target, corners, uv, texture, box, su);
+    const set_up_result_t set = set_up(target, corners, uv, texture, whole, su);
     if (set != SET_UP_DONE) {
         return set == SET_UP_EMPTY;
     }

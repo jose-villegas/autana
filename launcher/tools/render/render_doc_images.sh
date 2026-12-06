@@ -258,6 +258,8 @@ run bash "$TOOLS_DIR/doc_images_demo.sh" "$OUT" "$WORK/demo" "$DEMO_SCENE" "$DEM
 # shellcheck source=../build/find_cc.sh
 . launcher/tools/build/find_cc.sh
 cc=$(find_cc) || exit 2
+run "$PYTHON" launcher/tools/input/contact_figures.py --cc "$cc" --button "$OUT/input/button-timeline.png" \
+    > "$WORK/button_timeline.log"
 run "$PYTHON" launcher/tools/input/shake_figures.py --cc "$cc" --out "$OUT/input/shake-level.png" \
     > "$WORK/shake_figures.log"
 run "$PYTHON" launcher/tools/input/gravity_figures.py --cc "$cc" --out "$OUT/input" \
@@ -266,6 +268,9 @@ run "$PYTHON" launcher/tools/input/gravity_figures.py --cc "$cc" --out "$OUT/inp
 run "$PYTHON" launcher/tools/input/motion_axes_figures.py --cc "$cc" --out "$OUT/input" \
     > "$WORK/motion_axes_figures.log"
 # --orphans scans this runner: motion-axes.png, motion-rotation.gif
+run "$PYTHON" launcher/tools/input/motion_calibration_figures.py --cc "$cc" --out "$OUT/input" \
+    > "$WORK/motion_calibration_figures.log"
+# --orphans scans this runner: motion-calibration-round.gif, motion-calibration-fit.png
 # The producers that declare their images (launcher/tools/docs/producer.py) and need only this machine and the
 # bake cache, in parallel. A run whose inputs match its record is skipped and leaves the committed images in
 # $OUT; deleting launcher/tools/results/doc_images/fingerprints.json runs them all.
@@ -392,15 +397,16 @@ run "$PYTHON" launcher/tools/render/frame_stages.py --present docs/render/data/p
 
 # What the cull keeps along each scene's camera path, from the cull view, and
 # what a cluster and a triangle cost, from the board capture beside the page.
-# A fifth word also draws that scene's overdraw sheet under that stem.
-for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro overdraw-bistro" \
+for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro --overdraw overdraw-bistro" \
     "$DEMO_SCENE atrium_fitted_full cull-sponza Sponza"; do
-    # shellcheck disable=SC2086 # four or five words: scene, object, stem, label, overdraw stem
+    # shellcheck disable=SC2086 # scene, object, stem, label and optional flags
     set -- $cull
-    run "$PYTHON" launcher/tools/render/cull_figures.py --scene "$1" --object "$2" --camera camera --stem "$3" \
-        --label "$4" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
-        ${5:+--overdraw "$5"} > "$WORK/$3.log"
-    run "$PYTHON" launcher/tools/docs/figures.py gif "$WORK/cull/$3-chase.avi" "$OUT/render/$3-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
+    scene=$1 object=$2 stem=$3 label=$4
+    shift 4
+    run "$PYTHON" launcher/tools/render/cull_figures.py --scene "$scene" --object "$object" --camera camera --stem "$stem" \
+        --label "$label" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
+        "$@" > "$WORK/$stem.log"
+    run "$PYTHON" launcher/tools/docs/figures.py gif "$WORK/cull/$stem-chase.avi" "$OUT/render/$stem-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
 done
 # --orphans scans this runner: cull-bistro-sheet.png, cull-bistro-counts.png, cull-bistro-chase.gif,
 # overdraw-bistro-sheet.png, cull-sponza-sheet.png, cull-sponza-counts.png, cull-sponza-chase.gif
@@ -416,6 +422,11 @@ run "$PYTHON" launcher/tools/render/depth_figures.py --scene launcher/demo/bistr
     --object street_fitted_full --object ground --camera camera --at-ms "$DEPTH_FIT_AT_MS" \
     --out "$OUT/render/depth-fit-bistro.png" --work "$WORK/depth" > "$WORK/depth.log"
 # --orphans scans this runner: depth-fit-bistro-diff.png, depth-fit-bistro-diff.crops.png, depth-fit-bistro.gif
+
+# The same locked bakes drawn with the view's curves off and on, cut where they add the most.
+run "$PYTHON" launcher/tools/render/curves_figures.py --scene launcher/demo/bistro/bistro.scene.toml \
+    --object street_fitted_full --object ground --camera camera \
+    --out "$OUT/render/import-curves.png" --work "$WORK/curves" > "$WORK/curves.log"
 
 # Each fitted scene's held-out error by source object part, from the rows
 # objects_report.py --held-out --docs keeps beside the page.

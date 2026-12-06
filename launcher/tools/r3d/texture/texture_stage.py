@@ -12,6 +12,9 @@ from r3d.texture.uv_transfer import textured_entries
 def texture(bundle, job, textures):
     """The pack of `job`'s entries drawing `textures` (texture_settings) over its packed mesh `bundle` (bytes)."""
     entries, copies = mesh_bundle.decode(bundle)
-    mesh = read_bundle_mesh(entries, mesh_bundle.rest_name(entries, copies))
     source = load_source(job.settings, np.float32)
-    return build_pack(textured_entries(mesh, job.asset_name, source, textures.materials, textures.size))
+    # LUVS cluster and LTEX material references are local to each LMSH.
+    return build_pack([row for index, part in enumerate(mesh_bundle.rest_parts(entries, copies))
+                       for row in textured_entries(read_bundle_mesh(entries, part),
+                                                   mesh_bundle.part_name(job.asset_name, index),
+                                                   source, textures.materials, textures.size)])

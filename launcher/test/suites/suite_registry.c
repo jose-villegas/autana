@@ -88,11 +88,6 @@ run_registry_suite(void) {
     RUN_TEST(test_new_entry_precedes_an_entry_with_equal_order);
 }
 
-#else
-
-void
-run_registry_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_registry_suite);
+SUITE_HOST_ONLY(run_registry_suite, "injects synthetic entries into the host registry");

@@ -1554,7 +1554,7 @@ sand_frame(uint32_t dt_ms, const input_t* input) {
 
     if (failed) {
         draw_clear(RGB565BE(0x1A0C0C));
-        draw_text(20, GFX_HEIGHT / 2, "no memory for the grid", RGB565BE(0xFF5C5C));
+        draw_text(20, GFX_HEIGHT / 2, "no memory for the grid", RGB565BE(UI_BAD_RGB));
         return;
     }
 

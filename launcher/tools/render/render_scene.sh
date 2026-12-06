@@ -36,6 +36,7 @@
 #                   measurement with its image.
 #                   --build-only compiles the renderer, prints `built <path>`
 #                   and renders nothing; tools/render/render_compare.sh uses it.
+#                   --no-packs leaves assets to the caller of a --build-only binary.
 #                   --deps compiles nothing: it prints `flags` and the compile
 #                   flags, then the compiler's -MM list (sources and project
 #                   headers; -MM omits system headers).
@@ -53,6 +54,7 @@
 #   scene_provider  OPTIONAL provider symbol; defaults to ${scene_name}_provider.
 #                   Empty builds render_host.c without main, as a library.
 #   scene_defines   OPTIONAL extra compiler flags
+#   scene_link_options OPTIONAL flags for linking the scene executable
 #   scene_out_dir   OPTIONAL; the default is results/render/<name> under the
 #                   nearest tools/ folder above the scene script
 #   scene_baseline  OPTIONAL; the default is <name>_render_baseline.txt
@@ -136,6 +138,7 @@ render_scene_build() {
     : "${scene_assets:=}"
     : "${scene_asset_file:=}"
     : "${scene_defines:=}"
+    : "${scene_link_options:=}"
     : "${scene_pin:=1}"
     scene_provider=${scene_provider-${scene_name}_provider}
 
@@ -155,7 +158,7 @@ render_scene_build() {
     _rs_tools="$_rs_launcher/tools"
     if [ "${scene_ui:-0}" = 1 ]; then
         render_scene_source "$_rs_tools/build/ui_sources.sh"
-        scene_sources="$scene_sources $UI_SOURCES"
+        scene_sources="$scene_sources $UI_RENDER_HOST_SOURCES"
     fi
 
     # Results belong to whichever tools/ folder owns the scene (the shared
@@ -169,6 +172,7 @@ render_scene_build() {
     _rs_repin=0
     _rs_video=0
     _rs_build_only=0
+    _rs_no_build_packs=0
     _rs_deps=0
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -176,13 +180,18 @@ render_scene_build() {
             --update-baseline) _rs_repin=1; shift ;;
             --video) _rs_video=1; shift ;;
             --build-only) _rs_build_only=1; shift ;;
+            --no-packs) _rs_no_build_packs=1; shift ;;
             --deps) _rs_deps=1; shift ;;
             --asset-file)
                 [ $# -ge 2 ] || { echo "--asset-file needs a scene file" >&2; return 2; }
                 scene_asset_file="$2"; shift 2 ;;
-            *) echo "usage: $0 [-o <dir>] [--update-baseline] [--video] [--build-only|--deps]" >&2; return 2 ;;
+            *) echo "usage: $0 [-o <dir>] [--update-baseline] [--video] [--build-only [--no-packs]|--deps]" >&2; return 2 ;;
         esac
     done
+    if [ "$_rs_no_build_packs" = 1 ] && [ "$_rs_build_only" = 0 ]; then
+        echo "--no-packs needs --build-only" >&2
+        return 2
+    fi
 
     # Beside the scene that owns it, so deleting an app takes its pinned
     # hashes with it.
@@ -212,7 +221,8 @@ render_scene_build() {
 
     render_scene_source "$_rs_launcher/../scripts/lib/native_path.sh"
     _rs_assets=
-    if [ "$_rs_deps" = 0 ] && { [ -n "$scene_assets" ] || [ -n "$scene_asset_file" ]; }; then
+    if [ "$_rs_deps" = 0 ] && [ "$_rs_no_build_packs" = 0 ] &&
+        { [ -n "$scene_assets" ] || [ -n "$scene_asset_file" ]; }; then
         render_scene_packs || return 1
     fi
     _rs_cmake_sources=
@@ -260,7 +270,7 @@ render_scene_build() {
         "-DSCENE_OUT_DIR=$(to_native "$(CDPATH= cd -- "$scene_out_dir" && pwd)")" \
         "-DSCENE_SOURCES=$_rs_cmake_sources" "-DSCENE_INCLUDES=$_rs_cmake_includes" \
         "-DSCENE_TARGET=${scene_target:-render_host_core}" "-DSCENE_DEFINES=$scene_defines" "-DSCENE_PROVIDER=$scene_provider" \
-        "-DSCENE_ASSET_DIR=${_rs_assets:-}" > "$_rs_configure_log" 2>&1; then
+        "-DSCENE_LINK_OPTIONS=$scene_link_options" "-DSCENE_ASSET_DIR=${_rs_assets:-}" > "$_rs_configure_log" 2>&1; then
         cat "$_rs_configure_log" >&2
         [ "$_rs_deps" = 0 ] || rm -rf "$_rs_build"
         return 1

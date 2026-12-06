@@ -27,13 +27,15 @@ try:
     from r3d.geometry import closest_point_on_triangles, nearest_triangles, triangle_areas, triangle_search, weld
     from r3d.light import adaptive_sample_counts, face_colours, light, merge_matching_colours, to_srgb8
     from r3d import lit_mesh, rebake
+    from r3d.procedural import wave_sheet
     from r3d.lit_mesh import (MESHLET_TRIANGLES, POSITION_SCALE, TREE_DEPTH_MAX, WELD_PER_TICK, bake_lit_mesh,
                               read_lit_mesh, validate, weld_quantised, write_lit_mesh)
     from r3d.meshopt import build_meshlets, simplify_with_update
     from r3d.cluster_tree import build_tree, flatten_tree, node_bounds
     from r3d.repair import _weld_borders, repair
     from r3d import simplify as simplify_module
-    from r3d.simplify import SEAM_COLOUR_TOLERANCE, _label_after, colour_weight, merge_close_colours, simplify
+    from r3d.meshopt import PERMISSIVE, REGULARIZE
+    from r3d.simplify import Allocation, SEAM_COLOUR_TOLERANCE, _label_after, _run_pass, colour_weight, merge_close_colours, simplify
     from r3d.tessellate import split_marked_edges
 except ImportError:
     np = None
@@ -81,13 +83,8 @@ def directed_edges(tris):
 def grid(n):
     """An n by n square of unit cells in the plane z = 0, two triangles each,
     counter-clockwise seen from +z."""
-    p = np.array([(x, y, 0.0) for y in range(n + 1) for x in range(n + 1)])
-    tris = []
-    for y in range(n):
-        for x in range(n):
-            v = y * (n + 1) + x
-            tris += [(v, v + 1, v + n + 2), (v, v + n + 2, v + n + 1)]
-    return p, np.array(tris, dtype=np.int64)
+    card = wave_sheet.sheet(n, size=n, centre=(n / 2, n / 2))
+    return card.positions, card.tris
 
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
@@ -248,6 +245,10 @@ class RepairStepTests(unittest.TestCase):
         rgb[2] = (80.0, 0.0, 0.0)  # the coarse piece's seam runs from vertex 1 to vertex 2, y = 0 to 4
         _, out, _, _ = repair(p, rgb, tris, np.zeros(len(tris), dtype=int), 0.01)
         self.assertEqual(sorted(out[len(p):, 0].tolist()), [20.0, 40.0, 60.0])
+        # Back colours beside the front ones (six channels) split along with them.
+        _, sided, _, _ = repair(p, np.concatenate([rgb, rgb / 2], axis=1), tris, np.zeros(len(tris), dtype=int), 0.01)
+        self.assertEqual(sided.shape[1], 6)
+        self.assertEqual(sorted(sided[len(p):, 3].tolist()), [10.0, 20.0, 30.0])
 
     def test_repairing_repaired_output_adds_and_moves_nothing(self):
         p, tris = two_pieces(gap=0.0625)
@@ -297,8 +298,9 @@ def seam_fixture():
 class SealSeamsTests(unittest.TestCase):
     def open_seam(self, seal, gap, scale):
         p, tris = two_pieces(gap)
-        sp, _, st, _ = simplify(p, np.full((len(p), 3), 100.0), tris, np.arange(len(tris)) % 2, 4, colour_deviation=1.0, seal_seams=seal,
-                                position_scale=scale)
+        budget = 6
+        sp, _, st, _ = simplify(p, np.full((len(p), 3), 100.0), tris, np.arange(len(tris)) % 2, budget, colour_deviation=1.0, seal_seams=seal,
+                                position_scale=scale, allocation=Allocation())
         return any(0.5 < (a[1] + b[1]) / 2 < 3.5 and abs(a[0] + b[0]) / 2 < gap + 0.3 for a, b in open_edges(sp, st))
 
     def test_pieces_offset_by_less_than_a_quantum_are_sealed_and_by_more_are_not(self):
@@ -309,7 +311,7 @@ class SealSeamsTests(unittest.TestCase):
 
     def seams(self, seal):
         corners, rgb, tris, labels = seam_fixture()
-        sp, sc, st, _ = simplify(corners, rgb, tris, labels, len(tris), colour_deviation=1.0, seal_seams=seal)
+        sp, sc, st, _ = simplify(corners, rgb, tris, labels, len(tris), colour_deviation=1.0, seal_seams=seal, allocation=Allocation())
         mesh = bake_lit_mesh(sp, np.rint(sc).astype(np.int64), st, np.zeros(len(st), dtype=int))
         return len(mesh.pos) - len({tuple(v) for v in mesh.pos.tolist()})
 
@@ -347,21 +349,6 @@ class ColourDeviationTests(unittest.TestCase):
         self.assertAlmostEqual(colour_weight(p * 10, tris, 8, 10.0), weight)  # the same model in other units
         self.assertAlmostEqual(colour_weight(p, tris, 8, 3.0), 3 * weight)
 
-    def test_each_part_weighs_colour_by_its_own_area_and_budget(self):
-        p, tris = grid(4)
-        labels = (np.arange(len(tris)) < 6).astype(int)  # a reserved part of six triangles, the rest twenty-six
-        seen = []
-
-        def record(pos, rgb, t, budget, weight, options):
-            seen.append((budget, weight, colour_weight(pos, t, budget, 2.0), triangle_areas(pos, t).sum()))
-            return simplify_with_update(pos, rgb, t, budget, weight, options)
-
-        with mock.patch.object(simplify_module, "simplify_with_update", side_effect=record):
-            simplify(p, np.full((len(p), 3), 100.0), tris, labels, 12, [({1}, 0.25)], colour_deviation=2.0)
-        self.assertEqual([budget for budget, _, _, _ in seen], [3, 9])
-        self.assertEqual([area for _, _, _, area in seen], [3.0, 13.0])
-        for _, weight, expected, _ in seen:
-            self.assertAlmostEqual(weight, expected)
 
     def test_a_part_with_no_area_weighs_colour_at_nothing(self):
         line = np.array([[0.0, 0, 0], [1, 0, 0], [2, 0, 0]])
@@ -371,7 +358,8 @@ class ColourDeviationTests(unittest.TestCase):
         pos, rgb, tris = banded_plane()
         error, uncovered = {}, {}
         for deviation in (1e-4, 1.0, 16.0):
-            sp, sc, st, _ = simplify(pos, rgb, tris, np.zeros(len(tris), dtype=int), 300, colour_deviation=deviation)
+            sp, sc, st, _ = _run_pass(pos, rgb, tris, np.zeros(len(tris), dtype=int), 300,
+                                      deviation, REGULARIZE | PERMISSIVE)
             error[deviation], uncovered[deviation] = against_plane(pos, rgb, sp, sc, st)
         self.assertLess(error[1.0], 0.6 * error[1e-4], error)
         # The other side of the trade: at the import's scale the plane stays whole, while colour priced far above it
@@ -627,6 +615,36 @@ class ClusterTreeTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class LitMeshTests(unittest.TestCase):
+    def test_back_colours_round_trip_for_double_sided_clusters_alone(self):
+        """A grid half single-sided, half double-sided: only the double-sided clusters' vertices (or triangles,
+        flat) store back colours, each run from its back_first in cluster order, and they read back as written."""
+        from r3d.mesh_asset import CLUSTER, BLOB_HEADER, back_entries
+        p, tris = grid(4)
+        double = (np.arange(len(tris)) % 2).astype(int)
+        front = np.tile([200, 40, 40], (len(p), 1))
+        back = np.tile([30, 180, 60], (len(p), 1))
+        for flat in (False, True):
+            with self.subTest(flat=flat), tempfile.TemporaryDirectory() as directory:
+                face = dict(face_rgb=np.tile([200, 40, 40], (len(tris), 1)),
+                            back_face_rgb=np.tile([30, 180, 60], (len(tris), 1))) if flat else dict(back_rgb=back)
+                write_lit_mesh(directory, "sheet", p, None if flat else front, tris, double, **face)
+                blob = parse_pack((pathlib.Path(directory) / "sheet.bundle").read_bytes())["sheet"][1]
+                read = read_lit_mesh(pathlib.Path(directory) / "sheet.bundle")
+                clusters_at = BLOB_HEADER.unpack_from(blob)[8]
+                runs = [(CLUSTER.unpack_from(blob, clusters_at + i * CLUSTER.size)[-1], c)
+                        for i, c in enumerate(read.clusters)]
+                stored = sum((c[3] if flat else c[1]) for _, c in runs if c[-1])
+                self.assertGreater(stored, 0)
+                self.assertEqual(back_entries(blob, not flat), stored)
+                self.assertTrue(all(first == 0 for first, c in runs if not c[-1]))
+                sides = read.back_face_colors if flat else read.back_rgb
+                fronts = read.face_colors if flat else read.rgb
+                for _, (vb, vc, tb, tc, *_, dbl) in runs:
+                    rows = slice(tb, tb + tc) if flat else slice(vb, vb + vc)
+                    want = ([30, 180, 60] if dbl else [200, 40, 40])
+                    np.testing.assert_allclose(sides[rows], np.tile(want, (len(sides[rows]), 1)), atol=8)
+                    np.testing.assert_allclose(fronts[rows], np.tile([200, 40, 40], (len(fronts[rows]), 1)), atol=8)
+
     def test_a_colourless_mesh_writes_and_reads_without_colour_arrays(self):
         p, tris = grid(1)
         with tempfile.TemporaryDirectory() as directory:
@@ -644,13 +662,13 @@ class LitMeshTests(unittest.TestCase):
         p = np.array([[0., 0, 0], [1, 0, 0], [0, 1, 0]])
         positions = p.astype(int) * scale
         arrays = [struct.pack('<9h', *positions.ravel()), struct.pack('<3H', 0, 1, 2),
-                  CLUSTER.pack(0, 3, 0, 1, 0, 0, 0, scale, scale, 0, 0),
+                  CLUSTER.pack(0, 3, 0, 1, 0, 0, 0, scale, scale, 0, 0, 0),
                   NODE.pack(0, 0, 0, scale, scale, 0, 0, 1, 1)]
         offsets, at = [], BLOB_HEADER.size
         for array in arrays:
             offsets.append(at)
             at += len(array) + (-len(array) % struct.calcsize('<I'))
-        expected = BLOB_HEADER.pack(3, 1, 1, 1, scale, offsets[0], 0, *offsets[1:], 0)
+        expected = BLOB_HEADER.pack(3, 1, 1, 1, scale, offsets[0], 0, *offsets[1:], 0, 0)
         expected += b''.join(array + bytes(-len(array) % struct.calcsize('<I')) for array in arrays)
         with tempfile.TemporaryDirectory() as directory:
             write_lit_mesh(directory, 'triangle', p, None, np.array([[0, 1, 2]]), np.zeros(1, dtype=int))
@@ -862,6 +880,37 @@ class FlatLightTests(unittest.TestCase):
         return face_colours(p, tris, np.zeros(len(tris), dtype=int), [0], set(), grey, intersector, lights, 0.5, 0.35, **kw)
 
     @needs_llvm
+    def test_a_flat_double_sided_face_gets_its_front_lit_alone_and_its_back_turned_over(self):
+        """In a scene with a double-sided material, a flat variant's colours hold the front, lit on the face normal
+        alone, then the back: the face turned over and lit single-sided with what it shows from behind; a
+        single-sided face's back is zero."""
+        from unittest import mock
+
+        from r3d import mesh_import
+
+        p, tris, intersector = walled_floors([0])
+        lights = lighting_lights(sun=[0.8, 1.0, 0.0], sun_intensity=1.0, sky_intensity=1.0, ambient=0.02)
+        geometry = SimpleNamespace(positions=p, tris=tris, tri_mat=np.array([0, 1]), intersector=intersector, bounce=None,
+                                   src=SimpleNamespace(names=["drape", "floor"], two_sided=True))
+        job = SimpleNamespace(settings=SimpleNamespace(double_sided=["drape"]),
+                              bake=SimpleNamespace(ray_offset=0.5, ao=None))
+        scene = SimpleNamespace(lights=lights, tonemap_white=0.35, indirect=SimpleNamespace(intensity=1.0))
+        grey = lambda points, spacing, m: np.full((len(points), 3), 0.3)
+        light = lambda points, spacing, m: np.full((len(points), 3), 0.6)
+        with mock.patch.object(mesh_import, "albedo_at", lambda src, points, spacing, m: grey(points, spacing, m)), \
+                mock.patch.object(mesh_import, "back_albedo_at",
+                                  lambda src, points, normals, front, spacing: light(points, spacing, 0)):
+            sided = mesh_import.flat_colours(job, scene, geometry, (1, 1, 1, None))
+        alone = face_colours(p, tris, geometry.tri_mat, [0, 1], set(), grey, intersector, lights, 0.5, 0.35, samples=1)
+        turned = face_colours(p, tris[:, ::-1], geometry.tri_mat, [0], set(), light, intersector, lights, 0.5, 0.35,
+                              samples=1)
+        self.assertEqual(sided.shape, (2, 6))
+        np.testing.assert_array_equal(sided[:, :3], alone)
+        np.testing.assert_array_equal(sided[0, 3:], turned[0])
+        np.testing.assert_array_equal(sided[1, 3:], 0)
+        self.assertFalse(np.array_equal(sided[0, 3:], sided[0, :3]))
+
+    @needs_llvm
     def test_coplanar_faces_with_the_same_surroundings_get_the_same_colour(self):
         c = self.colours([0, 64])
         self.assertEqual(c[:2].tolist(), c[2:].tolist())
@@ -1024,9 +1073,10 @@ def exact_output_digest(*values):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ExactSplitTests(unittest.TestCase):
-    # Output digests from main e9dc4d138f; metadata and midpoint order are part of the contract.
+    # Output digests from main e9dc4d138f; metadata and midpoint order are part of the contract. The densify
+    # digest is of that code on grid(3) in wave_sheet's triangle order.
     SPLIT_DIGEST = "a74966c8177e7b47bac53d43c28ca0b227228380559e3afce042183f7fc0a51a"
-    DENSIFY_DIGEST = "ac378455206752dbbc9f9ba3c9a377faefafc1ede98f0123e1c32c97e93e25ff"
+    DENSIFY_DIGEST = "7acfd388709e225dbd6a001eb2bcca2b02727368e819829ef98dd2212b6e3e26"
 
     def test_split_preserves_every_case_rotation_dtype_and_midpoint(self):
         outputs = []

@@ -213,15 +213,15 @@ test_skin_open_refusals(void) {
 }
 #endif
 
+#ifndef DEVICE_BUILD
 void
 suite_skeleton_skin(void) {
-#ifndef DEVICE_BUILD
     RUN_TEST(test_python_probe_views);
     RUN_TEST(test_truncated_entries);
     RUN_TEST(test_skeleton_open_refusals);
     RUN_TEST(test_skeleton_unit_boundary);
     RUN_TEST(test_skin_open_refusals);
-#endif
 }
+#endif
 
-SUITE_REGISTER(suite_skeleton_skin);
+SUITE_HOST_ONLY(suite_skeleton_skin, "reads the host-generated skin probe");

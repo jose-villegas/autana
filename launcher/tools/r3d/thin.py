@@ -2,6 +2,7 @@
 of them did (Cook et al. 2007)."""
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .geometry import triangle_areas, weld_keeping
 
@@ -23,15 +24,33 @@ def pieces(p, tri_v, tri_m):
     return connected_components(graph, directed=False)[1][:count]
 
 
-def thin_keep(tri_m, tri_o, piece, rule, cut, ratio, names, skip=()):
+def _piece_centres(corners, area, local, count):
+    weight = np.zeros(count)
+    np.add.at(weight, local, area)
+    centres = np.zeros((count, 3))
+    np.add.at(centres, local, area[:, None] * corners.mean(axis=1))
+    return centres / np.maximum(weight, 1e-30)[:, None]
+
+
+def thin_keep(tri_m, tri_o, piece, rule, cut, ratio, names, *, positions, triangles, skip=()):
     """Per triangle, the share of its pieces thinning keeps (1 where nothing is thinned): `rule`'s material at its
-    keep, and `ratio` for each object holding at least AGGREGATE_PIECES_MIN pieces of one `cut` material."""
+    keep, and `ratio` for dense aggregates of a `cut` material."""
     keep = np.ones(len(tri_m))
-    if ratio < 1:
+    if 0 < ratio < 1:
+        growth = 1 / np.sqrt(ratio)
         for material in np.flatnonzero(cut):
             for obj in np.unique(tri_o[tri_m == material]):
                 own = (tri_m == material) & (tri_o == obj)
-                if len(np.unique(piece[own])) >= AGGREGATE_PIECES_MIN:
+                ids, local = np.unique(piece[own], return_inverse=True)
+                if len(ids) < AGGREGATE_PIECES_MIN:
+                    continue
+                tris = triangles[own]
+                corners = positions[tris]
+                centres = _piece_centres(corners, triangle_areas(positions, tris), local, len(ids))
+                radii = np.zeros(len(ids))
+                np.maximum.at(radii, local, np.linalg.norm(corners - centres[local, None], axis=2).max(axis=1))
+                nearby = cKDTree(centres).query_ball_point(centres, radii * growth, return_length=True)
+                if np.median(nearby) * ratio >= 1:
                     keep[own] = ratio
     if rule is not None:
         keep[np.isin(tri_m, [i for i, name in enumerate(names) if name == rule.material])] = rule.keep
@@ -55,11 +74,7 @@ def thin(p, tri_v, piece, keep, rng):
     corners = p[tri_v[rows]]
     area = triangle_areas(p, tri_v[rows])
     local = np.searchsorted(ids, piece[rows])
-    weight = np.zeros(len(ids))
-    np.add.at(weight, local, area)
-    centre = np.zeros((len(ids), 3))
-    np.add.at(centre, local, area[:, None] * corners.mean(axis=1))
-    centre = centre / np.maximum(weight, 1e-30)[:, None]
+    centre = _piece_centres(corners, area, local, len(ids))
     scale = 1 / np.sqrt(keep[rows])
     placed = centre[local][:, None] + (corners - centre[local][:, None]) * scale[:, None, None]
     out = tri_v.copy()

@@ -33,13 +33,13 @@ from bake import bake, produce  # noqa: E402
 import http_get  # noqa: E402
 from r3d import build_pack  # noqa: E402
 from r3d.import_settings import load_scene  # noqa: E402
-from test_r3d_import import (FIT, HEAD, PATH, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object,  # noqa: E402
+from test_r3d_import import (FIT, HEAD, PROBES, REGION, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object,  # noqa: E402
                              write_import, write_scene)
 from anim_probe import build_sampler_once  # noqa: E402
 
 
 def setUpModule():
-    # Every fit and reference key samples its camera clip.
+    # Reuse the sampler for sealed starts and held-out scores.
     build_sampler_once()
 
 
@@ -125,7 +125,7 @@ class MeshCommandTests(unittest.TestCase):
         rows = []
         free = tuple(floor + capacity * cost for floor, cost in zip(budget.FLOORS, budget.BAKE_BYTES))
         with mock.patch.object(bake, "bakes", return_value=self.found), \
-                mock.patch.object(bake, "read_lock_tables", return_value={"bake": {}, "poses": {}}), \
+                mock.patch.object(bake, "read_lock", return_value={}), \
                 mock.patch.object(budget, "available_bytes", side_effect=OSError("no procfs") if memory_error else None,
                                   return_value=free), \
                 mock.patch.object(budget, "cores_available", return_value=4), \
@@ -623,6 +623,43 @@ class StageTests(unittest.TestCase):
         self.assertNotEqual(keys["fit"], bake.stage_keys(job, scene, TOOL_KEYS, AnyStart("f" * 64))["fit"])
         self.assertIsNone(bake.stage_keys(job, scene, TOOL_KEYS)["fit"])
 
+    def test_fit_keys_the_ceiling_and_seal_camera_with_identical_input_bytes(self):
+        job, scene = fitted_job()
+        starts = AnyStart()
+        keys = bake.stage_keys(job, scene, TOOL_KEYS, starts)
+        self.assertIsNotNone(keys["fit"])
+        raised = copy.deepcopy(job)
+        raised.renderer.variant.ceiling = (job.renderer.variant.ceiling or job.renderer.variant.triangles) + 1
+        moved = copy.deepcopy(scene)
+        moved.region = ((-1, -1, -1), (1, 1, 1))
+        moved.camera.component.region = moved.region
+        nearer = copy.deepcopy(scene)
+        nearer.camera.component.near_z /= 2
+        for field, variant, camera_scene in (("ceiling", raised, scene), ("region", job, moved),
+                                                ("near_z", job, nearer)):
+            with self.subTest(field=field):
+                changed = bake.stage_keys(variant, camera_scene, TOOL_KEYS, starts)
+                for digest in ("start_sha256", "reference_sha256"):
+                    self.assertEqual(changed[digest], keys[digest])
+                self.assertIsNotNone(changed["fit"])
+                self.assertNotEqual(changed["fit"], keys["fit"])
+
+    def test_levels_key_the_camera_region_with_fixed_fit_bytes(self):
+        job, scene = fitted_job()
+        moved = copy.deepcopy(scene)
+        moved.region = ((-1, -1, -1), (1, 1, 1))
+        starts = AnyStart()
+        before = bake.stage_keys(job, scene, TOOL_KEYS, starts)
+        digest = bake.digest
+        # Hold the far skins' start and the fit's seal fixed while varying the levels stage's region.
+        with mock.patch.object(bake, "mesh_recipe", return_value=bake.mesh_recipe(job, scene, TOOL_KEYS)), \
+                mock.patch.object(bake, "digest", side_effect=lambda recipe: before["fit"]
+                                  if recipe[0] == "fit" else digest(recipe)):
+            after = bake.stage_keys(job, moved, TOOL_KEYS, starts)
+        self.assertEqual({key: value for key, value in before.items() if key != "levels"},
+                         {key: value for key, value in after.items() if key != "levels"})
+        self.assertNotEqual(before["levels"], after["levels"])
+
     def test_a_fit_waits_for_reference_bytes_and_counts_them_independently_of_its_start(self):
         job, scene = fitted_job()
         keys = bake.stage_keys(job, scene, TOOL_KEYS)
@@ -636,16 +673,14 @@ class StageTests(unittest.TestCase):
     def test_the_reference_key_counts_every_field_its_render_reads(self):
         from r3d.fitted_variant import ReferenceInputs, reference_inputs
 
-        job, scene = fitted_job()
-        inputs = reference_inputs(job, scene)
-        fields = {field.name for field in dataclasses.fields(ReferenceInputs)}
-        unprobed = bake.reference_recipe(inputs, TOOL_KEYS, bake.Poses({}))
-        self.assertEqual(set(unprobed) - {"sources"}, fields - {"probes"}, "an import without probes changed the key")
-        inputs = dataclasses.replace(inputs, probes=types.SimpleNamespace(spacing=None, face=8))
-        recipe = bake.reference_recipe(inputs, TOOL_KEYS, bake.Poses({}))
-        self.assertEqual(set(recipe) - {"sources"}, fields)
-        brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
-        self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS, bake.Poses({}))))
+        with tempfile.TemporaryDirectory() as directory:
+            scene = load_scene(write_fitted_tree(pathlib.Path(directory)))
+            inputs = reference_inputs(scene.renderers[0], scene)
+            fields = {field.name for field in dataclasses.fields(ReferenceInputs)}
+            recipe = bake.reference_recipe(inputs, TOOL_KEYS)
+            self.assertEqual(set(recipe) - {"sources"}, fields)
+            brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
+            self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS)))
 
     def test_a_fit_brings_its_start_as_a_mesh_bake_no_pack_holds(self):
         found = bake.bakes([build_pack.DEFAULT_SEARCH])
@@ -659,15 +694,15 @@ class StageTests(unittest.TestCase):
                              fit.output.removesuffix(bake.FIT_MARKER + fit.suffix) + bake.START_MARKER + fit.suffix)
 
 
-def write_fitted_tree(root, names=("fit",), visibility=PATH):
-    """A scene placing one fitted renderer per name, all of one import, so they share a start. Their recipes
-    differ in their steps, so each fit is a bake of its own."""
-    write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + VARIANT)
+def write_fitted_tree(root, names=("fit",), visibility=REGION, extra=""):
+    """A scene placing one fitted renderer per name, all of one import, so they share a start, then `extra`
+    objects. Their recipes differ in their steps, so each fit is a bake of its own."""
+    write_import(root, output=VARIANT_OUTPUT, body=SIMPLIFY + PROBES + VARIANT)
     objects = "".join(
         renderer(name=name, extra='variant = "mesh"\nbake = true\n' + visibility
                  + FIT.replace(f"steps = {FIT_STEPS}", f"steps = {FIT_STEPS + index}"))
         for index, name in enumerate(names))
-    return write_scene(root, objects + sun_object() + camera(path=True, region=False), HEAD)
+    return write_scene(root, objects + extra + sun_object() + camera(path=True), HEAD)
 
 
 def row_of(item, sha256, **fields):
@@ -680,12 +715,13 @@ class FittedBakeCase(unittest.TestCase):
     """A temporary tree with fitted renderers, and the commands and keys over it."""
 
     names = ("fit",)
+    extra = ""
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.directory.name)
         self.cache = self.root / "cache"
-        self.scene_path = write_fitted_tree(self.root, self.names)
+        self.scene_path = write_fitted_tree(self.root, self.names, extra=self.extra)
         self.start = next(item for item in self.bakes({}) if item.kind == "mesh" and not item.packed)
         self.reference = next(item for item in self.bakes({}) if item.kind == "reference")
 
@@ -720,8 +756,8 @@ class FittedBakeCase(unittest.TestCase):
             return row_of(item, {"mesh": MADE_SHA256, "reference": REFERENCE_SHA256}.get(item.kind, FIT_SHA256))
 
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(bake, "read_lock_tables",
-                               return_value={"bake": lock, "poses": {}}), \
+        with mock.patch.object(bake, "read_lock",
+                               return_value=lock), \
                 mock.patch.object(bake, "write_lock", side_effect=lambda rows, **kwargs: written.append(rows)), \
                 mock.patch.object(bake, "runs_made", return_value=made or {}), \
                 mock.patch.object(bake, "run_status", return_value=status) as asked, \
@@ -746,7 +782,7 @@ class CarvedBakeTests(FittedBakeCase):
 
     def test_each_carved_renderer_has_its_own_bundle_start_and_byte_keyed_fit(self):
         path = self.root / "mesh.import.toml"
-        path.write_text(path.read_text() + '\n[[objects.meshes]]\nmatch = { material = "m" }\ntriangles = 4\n')
+        path.write_text(path.read_text() + '\n[[objects.meshes]]\nmatch = { material = "m" }\n')
         found = self.bakes(AnyStart())
         starts = [item for item in found if item.kind == "mesh"]
         fits = [item for item in found if item.kind == "fit"]
@@ -789,7 +825,7 @@ class FittedBakeTests(FittedBakeCase):
         source.mkdir()
         expected = write_reference_tree(source)
         reference = self.root / self.reference.output
-        reference.write_bytes(reference_set.pack_references(source, reference_set.fit_sets(True, False)))
+        reference.write_bytes(reference_set.pack_references(source, reference_set.fit_sets()))
         start = self.root / self.start.output
         start.write_bytes(b"locked start bundle")
         lock = {item.key: produce.record(item, path, self.cache)
@@ -956,39 +992,18 @@ class FittedBakeTests(FittedBakeCase):
         self.assertIsNotNone(self.fit(LOCKED_SHA256).key)
         self.assertNotEqual(self.fit(LOCKED_SHA256).key, self.fit(MADE_SHA256).key)
 
-    def reference_key(self, change):
-        scene = load_scene(self.scene_path)
-        job = copy.deepcopy(scene.renderers[0])
-        change(job)
-        return bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())["reference"]
-
-    def test_each_pose_spacing_field_changes_the_reference_key(self):
-        unchanged = self.reference_key(lambda job: None)
-        for field in ("train_every_ms", "held_out_every_ms", "coverage_every_ms"):
-            with self.subTest(field=field):
-                def step(job):
-                    setattr(job.renderer.fit, field, getattr(job.renderer.fit, field) + 1)
-
-                self.assertNotEqual(self.reference_key(step), unchanged)
-
-    def test_the_fit_pose_size_changes_the_reference_key(self):
-        def widen(job):
-            width, height = job.renderer.fit.size
-            job.renderer.fit.size = (width + 1, height)
-
-        self.assertNotEqual(self.reference_key(widen), self.reference_key(lambda job: None))
-
-
 class PosesTests(FittedBakeCase):
     def setUp(self):
         super().setUp()
         self.scene = load_scene(self.scene_path)
         self.job = self.scene.renderers[0]
 
-    def keys(self, rows=None):
-        poses = bake.Poses({}) if rows is None else rows
+    def keys(self, job=None):
+        return bake.stage_keys(job or self.job, self.scene, TOOL_KEYS, AnyStart())
+
+    def held_out(self, rows):
         tools = {**TOOL_KEYS, "poses": bake.tool_digest("poses")}
-        return bake.stage_keys(self.job, self.scene, tools, AnyStart(), poses)
+        return bake.held_out_key(self.job, self.scene, tools, rows)
 
     def test_sampler_closure_is_outside_consumers(self):
         excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py",
@@ -1036,25 +1051,25 @@ class PosesTests(FittedBakeCase):
                 self.assertNotIn("r3d/scene_asset.py",
                                  {path.relative_to(TOOLS).as_posix() for path in files})
 
-    def test_encoder_padding_changes_lock_row_key_but_keeps_stage_keys(self):
+    def test_encoder_padding_changes_the_rows_cache_key_but_keeps_the_held_out_key(self):
         from anim import tracks_asset
 
-        before_rows, after_rows = bake.Poses({}), bake.Poses({})
-        before = self.keys(before_rows)
+        before_rows, after_rows = bake.Poses(), bake.Poses()
+        before = self.held_out(before_rows)
         original = tracks_asset.encode
         with mock.patch.object(tracks_asset, "encode", side_effect=lambda *args, **kwargs:
                                original(*args, **kwargs) + bytes(1)):
-            after = self.keys(after_rows)
-        self.assertNotEqual(set(before_rows.used), set(after_rows.used))
-        self.assertEqual(sorted(row["poses"] for row in before_rows.used.values()),
-                         sorted(row["poses"] for row in after_rows.used.values()))
+            after = self.held_out(after_rows)
+        self.assertNotEqual(set(before_rows.rows), set(after_rows.rows))
+        self.assertEqual(sorted(before_rows.rows.values()),
+                         sorted(after_rows.rows.values()))
         self.assertEqual(before, after)
 
-    def test_native_refactor_changes_lock_row_key_but_keeps_stage_keys(self):
+    def test_native_refactor_changes_the_rows_cache_key_but_keeps_the_held_out_key(self):
         from anim import track_host
 
-        before_rows, after_rows = bake.Poses({}), bake.Poses({})
-        before = self.keys(before_rows)
+        before_rows, after_rows = bake.Poses(), bake.Poses()
+        before = self.held_out(before_rows)
         with tempfile.TemporaryDirectory() as directory:
             scratch = pathlib.Path(directory) / "track_host.c"
             original = TOOLS / "anim/track_host.c"
@@ -1071,35 +1086,44 @@ class PosesTests(FittedBakeCase):
             with mock.patch.object(track_host, "SOURCES", sources), mock.patch.object(bake, "native_inputs", side_effect=changed):
                 bake.tool_digest.cache_clear()
                 try:
-                    after = self.keys(after_rows)
+                    after = self.held_out(after_rows)
                 finally:
                     bake.tool_digest.cache_clear()
-        self.assertNotEqual(set(before_rows.used), set(after_rows.used))
-        self.assertEqual(sorted(row["poses"] for row in before_rows.used.values()),
-                         sorted(row["poses"] for row in after_rows.used.values()))
+        self.assertNotEqual(set(before_rows.rows), set(after_rows.rows))
+        self.assertEqual(sorted(before_rows.rows.values()),
+                         sorted(after_rows.rows.values()))
         self.assertEqual(before, after)
 
-    def test_real_pose_and_spacing_changes_rekey_consumers(self):
+    def test_bistro_path_changes_only_the_held_out_key(self):
+        from anim import tracks_asset
+
+        scene = load_scene(TOOLS.parent / "demo/bistro/bistro.scene.toml")
+        job = next(job for job in scene.renderers if job.renderer.fit is not None)
+        camera = scene.camera.component
+        clip = tracks_asset.bake(camera.path.animation)
+        rows = [(float(index),) * 6 for index in range(6)]
+
+        def sample(animation, node, every_ms, width, height, lens, near):
+            return width, height, lens, near, rows[:]
+
+        with mock.patch("r3d.poses.sample_camera_rows", side_effect=sample), mock.patch.object(
+            tracks_asset, "bake", side_effect=[clip, clip + b"changed", clip + b"held out"]
+        ):
+            before = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
+            scored = bake.held_out_key(job, scene, TOOL_KEYS)
+            rows[0] = (10.0,) * 6
+            self.assertEqual(bake.held_out_key(job, scene, TOOL_KEYS), scored, "the time-zero pose is not scored")
+            rows[5] = (11.0,) * 6
+            self.assertNotEqual(bake.held_out_key(job, scene, TOOL_KEYS), scored)
+            after = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
+
+        for stage in ("start", "reference", "reference_pose", "fit", "levels"):
+            self.assertIsNotNone(before[stage], stage)
+        self.assertEqual(after, before)
+
+    def test_a_sealed_start_is_keyed_by_the_camera_without_the_path(self):
         from anim_probe import write_camera_clip
 
-        rows = bake.Poses({})
-        before = self.keys(rows)
-        write_camera_clip(self.root, reach=2.0)
-        moved = bake.Poses({})
-        after = self.keys(moved)
-        self.assertNotEqual({row["poses"] for row in rows.used.values()}, {row["poses"] for row in moved.used.values()})
-        for stage in ("start", "reference"):
-            self.assertNotEqual(before[stage], after[stage])
-        self.assertEqual(before["fit"], after["fit"], "the locked input bytes stay the same")
-        self.job.renderer.visibility.every_ms += 1
-        spaced = self.keys()
-        self.assertNotEqual(after["start"], spaced["start"])
-        self.job.renderer.fit.train_every_ms += 1
-        trained = self.keys()
-        self.assertNotEqual(spaced["reference"], trained["reference"])
-        self.assertNotEqual(spaced["fit"], trained["fit"])
-
-    def test_a_sealed_start_is_keyed_by_the_camera_and_by_its_seal_views_poses(self):
         self.job.renderer.visibility = None
         self.job.settings.simplify.seal_seams = False
         unsealed = self.keys()
@@ -1110,41 +1134,42 @@ class PosesTests(FittedBakeCase):
         self.scene.camera.component.near_z += 1.0
         self.assertNotEqual(sealed["start"], self.keys()["start"], "the probes stand by the camera's near plane")
         sealed = self.keys()
-        rows = bake.Poses({})
-        self.job.renderer.seal_views = types.SimpleNamespace(every_ms=33, size=(8, 6))
-        viewed = self.keys(rows)
-        self.assertNotEqual(sealed["start"], viewed["start"])
-        self.assertTrue(rows.used, "the path's frames are counted by their sampled poses")
-        self.job.renderer.seal_views.every_ms += 1
-        spaced = self.keys()
-        self.assertNotEqual(viewed["start"], spaced["start"])
-        self.job.renderer.seal_views.size = (6, 8)
-        self.assertNotEqual(spaced["start"], self.keys()["start"])
+        write_camera_clip(self.root, reach=2.0)
+        self.assertEqual(sealed["start"], self.keys()["start"], "the seal samples probes in the region")
 
     def test_a_sealed_albedo_mesh_is_keyed_by_the_camera_too(self):
         self.job.bake = None
         self.job.settings.simplify.seal_seams = True
-        before = bake.mesh_recipe(self.job, self.scene, TOOL_KEYS, bake.Poses({}))
+        before = bake.mesh_recipe(self.job, self.scene, TOOL_KEYS)
         self.scene.camera.component.near_z += 1.0
-        self.assertNotEqual(before, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS, bake.Poses({})),
+        self.assertNotEqual(before, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS),
                             "the seal's probes stand by the camera whether the mesh is lit or not")
 
-    def test_clip_rename_keeps_keys_and_different_clip_or_node_rekeys(self):
-        from anim_probe import write_camera_clip
+    def test_a_double_sided_mesh_is_keyed_by_the_camera_region_alone(self):
+        self.job.renderer.visibility = None
+        self.job.settings.simplify.seal_seams = False
 
-        before = self.keys()
-        path = self.scene.camera.component.path
-        renamed = path.animation.with_name("renamed.anim.toml")
-        path.animation.rename(renamed)
-        path.animation = renamed
-        self.assertEqual(before, self.keys())
-        path.animation = write_camera_clip(self.root, name="different", reach=2.0, props=("still",))
-        moved = self.keys()
-        self.assertTrue(all(before[stage] != moved[stage] for stage in ("start", "reference")))
-        path.animation = write_camera_clip(self.root, name="node", reach=3.0, node="other")
-        path.node = "other"
-        still = self.keys()
-        self.assertTrue(all(moved[stage] != still[stage] for stage in ("start", "reference")))
+        def start_after(change):
+            before = self.keys()["start"]
+            change()
+            return before, self.keys()["start"]
+
+        def move_region():
+            low, high = self.scene.region
+            self.scene.region = (low, tuple(value + 1.0 for value in high))
+
+        def move_lens():
+            self.scene.camera.component.near_z += 1.0
+
+        self.scene.region = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+        self.job.settings.double_sided = set()
+        before, after = start_after(move_region)
+        self.assertEqual(before, after, "a mesh with no double_sided material reads no region")
+        self.job.settings.double_sided = {"m"}
+        before, after = start_after(move_region)
+        self.assertNotEqual(before, after, "a closed double_sided shell keeps the skin the camera region faces")
+        before, after = start_after(move_lens)
+        self.assertEqual(before, after, "the far skins read the region, not the lens")
 
     def test_bad_clip_naming_fails_load(self):
         from anim import clip_name
@@ -1154,104 +1179,15 @@ class PosesTests(FittedBakeCase):
                 with self.assertRaises((ValueError, bake.SettingsError)):
                     load_scene(self.scene_path)
 
-    def test_lock_hit_needs_no_sampler_and_miss_names_lock(self):
-        from anim import track_host
-
-        rows = bake.Poses({})
-        before = self.keys(rows)
-        with mock.patch.object(track_host, "program", side_effect=AssertionError("compiler unavailable")):
-            self.assertEqual(before, self.keys(bake.Poses(rows.used)))
-        with mock.patch.object(track_host, "program", side_effect=track_host.TrackHostError("no compiler")):
-            self.assertIsNone(self.keys(bake.Poses({}))["start"])
-
-    def test_check_resamples_and_rejects_forged_missing_and_unneeded_rows(self):
-        rows = bake.Poses({})
-        found = bake.bakes([self.root], AnyStart(), rows)
-        locked = {item.key: row_of(item, MADE_SHA256) for item in found}
-        self.assertEqual(bake.check_poses(found, rows.used), [])
-        key = next(iter(rows.used))
-        forged = {**rows.used, key: {**rows.used[key], "poses": "forged"}}
-        for held, message in ((forged, "differs"), ({}, "missing"),
-                              ({**rows.used, "unneeded": {**rows.used[key], "key": "unneeded"}}, "nothing needs")):
-            with self.subTest(message=message):
-                self.assertTrue(any(message in problem for problem in bake.check_poses(found, held)))
-
-    def test_lock_writes_needed_rows_and_drops_unneeded_rows(self):
-        rows = bake.Poses({})
-        found = bake.bakes([self.root], poses=rows)
-        starts = {item.key: MADE_SHA256 for item in found if not item.packed}
-        starts.update({item.key: MADE_SHA256 for item in bake.bakes([self.root], starts, rows) if item.key})
-        found = bake.bakes([self.root], starts, rows)
-        locked = {item.key: row_of(item, MADE_SHA256) for item in found}
-        path = self.root / "lock_row.lock"
-        bake.write_lock(list(locked.values()), path, poses=[*[{**row, "poses": "forged"} for row in rows.used.values()],
-                        {**next(iter(rows.used.values())), "key": "unneeded"}])
-        with mock.patch.object(bake, "LOCK", path), \
-                mock.patch.object(bake, "read_lock_tables", return_value={"bake": locked, "poses": bake.read_lock(path, table="poses")}):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(bake.main(["lock", str(self.root)]), 0)
-        held = bake.read_lock(path, table="poses")
-        self.assertEqual(set(held), set(rows.used))
-        self.assertEqual({key: row["poses"] for key, row in held.items()},
-                         {key: row["poses"] for key, row in rows.used.items()})
-        self.assertTrue(all(set(row) == set(bake.POSE_FIELDS) for row in held.values()))
-
-    def test_missing_sampler_leaves_only_camera_pack_unlocked(self):
-        from anim import track_host
-        from r3d import skin_pack
-
-        plain = self.root / "plain"
-        plain.mkdir()
-        imported = write_import(plain, name="plain.import.toml")
-        from test_engine_frame import write_mesh
-        write_mesh(imported.parent / "mesh.bundle")
-        packs, jobs = build_pack.pack_jobs([self.root])
-        rows = bake.Poses({})
-        found = bake.bakes_in(packs, jobs, {}, rows)
-        unaffected = [item for item in found if item.scene is None]
-        self.assertTrue(unaffected)
-        lock = {item.key: row_of(item, bake.file_sha256(item.tree), size=item.tree.stat().st_size) for item in unaffected}
-        for item in unaffected:
-            bake.store(item.tree, lock[item.key], item.suffix, self.cache)
-        for failure in (track_host.TrackHostError("no C compiler found; set CC"),
-                        track_host.TrackHostError("no sh"), FileNotFoundError("compiler unavailable")):
-            with self.subTest(failure=str(failure)), \
-                    mock.patch.object(track_host, "program", side_effect=failure), \
-                    mock.patch.object(bake, "read_lock_tables", return_value={"bake": lock, "poses": {}}):
-                missing = bake.bakes_in(packs, jobs)
-                self.assertTrue(all(item.key is None for item in missing if item.scene is not None))
-                with self.assertRaises(bake.BakeUnlocked) as raised:
-                    bake.fetch_all(missing, lock, self.cache, offline=True)
-                message = str(raised.exception)
-                for text in (str(self.scene.camera.component.path.animation), "node", "every_ms", "size",
-                             "bake.py lock", "C compiler", "track_host.py", "gh workflow run bakes.yml"):
-                    self.assertIn(text, message)
-                self.assertNotIn(str(failure), message)
-                skipped = []
-                with mock.patch.object(build_pack, "REPO", self.root), \
-                        mock.patch.object(build_pack, "pack_entry", side_effect=lambda key, *args, **kw: (key, build_pack.image_asset.TYPE, b"plain")), \
-                        mock.patch.object(skin_pack, "entries", return_value=[]):
-                    with contextlib.redirect_stderr(io.StringIO()) as err:
-                        self.assertEqual(build_pack.main([str(self.root), "-o", str(self.root / "out"),
-                                                             "--bake-cache", str(self.cache), "--offline"]), 2)
-                    self.assertIn("bake.py lock", err.getvalue())
-                    with self.assertRaises(bake.BakeUnlocked):
-                        build_pack.pack_bytes([self.root], cache=self.cache, offline=True)
-                    built = build_pack.pack_bytes([self.root], cache=self.cache, offline=True, unlocked=skipped)
-                self.assertEqual(sorted(built), [imported.name.removesuffix(build_pack.IMPORT)])
-                self.assertEqual(sorted(skipped), sorted(name for name in packs if name not in built))
-
     def test_missing_clip_is_not_a_sampler_failure(self):
         self.scene.camera.component.path.animation.unlink()
         with self.assertRaises((FileNotFoundError, bake.SettingsError)):
-            self.keys()
+            self.held_out(bake.Poses())
 
     def test_region_visibility_ignores_clip_changes(self):
         from anim_probe import write_camera_clip
 
         self.job.renderer.fit = None
-        self.job.renderer.visibility.source = "region"
         before = self.keys()
         write_camera_clip(self.root, reach=2.0)
         self.assertEqual(before, self.keys())
@@ -1303,7 +1239,7 @@ class CpuVendorTests(FittedBakeCase):
     def test_a_lock_names_no_vendor(self):
         path = self.root / "bakes.lock"
         path.write_text('mesh_cpu_vendor = "AuthenticAMD"\n')
-        self.assertEqual(set(bake.read_lock_tables(path)), {"bake", "poses"}, "an old lock's vendor line is not read")
+        self.assertEqual(bake.read_lock(path), {})
         bake.write_lock([row_of(self.start, MADE_SHA256, run=RUN)], path)
         self.assertNotIn("vendor", path.read_text())
 
@@ -1434,7 +1370,7 @@ class KeptWorkTests(FittedBakeCase):
             return produce.record(item, path, cache, on_gpu=True)
 
         argv = ["bake", "--kind", "fit", str(self.root), "--cache", str(cache), "--out", str(self.out)]
-        with mock.patch.object(bake, "read_lock_tables", return_value={"bake": self.lock, "poses": {}}), \
+        with mock.patch.object(bake, "read_lock", return_value=self.lock), \
                 mock.patch.object(bake, "cpu_vendor", return_value="AuthenticAMD"), \
                 mock.patch.object(bake, "gpu_name", return_value=gpu), \
                 mock.patch.object(bake, "run_files", side_effect=lambda run, folder: self.uploads[run]), \
@@ -1504,13 +1440,13 @@ class KeptWorkTests(FittedBakeCase):
     def test_a_bake_killed_mid_fit_leaves_every_finished_fit_uploadable(self):
         """A lost heavy lock stops the bake's whole process tree (device.run_to_end): no handler of its own runs."""
         script = textwrap.dedent("""
-            import pathlib, sys, time
+            import json, pathlib, sys, time
             from unittest import mock
             sys.path.insert(0, sys.argv[1])
             from bake import bake, produce
             root, lock_sha, last = pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-            lock = {item.key: {"output": item.output, "key": item.key, "sha256": lock_sha, "run": 1}
-                    for item in bake.bakes([root], {}) if item.kind in ("mesh", "reference")}
+            digests = json.loads(sys.argv[6])
+            lock = {}
 
             def stub(item, cache, lock=None, blender=None, fresh_references=None):
                 if item.output == last:
@@ -1520,13 +1456,18 @@ class KeptWorkTests(FittedBakeCase):
                 path.write_text(item.key, encoding="utf-8")
                 return produce.record(item, path, cache)
 
-            with (mock.patch.object(bake, "read_lock_tables", return_value={"bake": lock, "poses": {}}),
+            with (mock.patch.object(bake, "tool_digest", side_effect=digests.__getitem__),
+                  mock.patch.object(bake, "read_lock", return_value=lock),
                   mock.patch.object(bake, "gpu_name", return_value=None),
                   mock.patch.object(produce, "produce", side_effect=stub)):
+                lock.update({item.key: {"output": item.output, "key": item.key, "sha256": lock_sha, "run": 1}
+                             for item in bake.bakes([root]) if item.kind in ("mesh", "reference")})
                 bake.main(["bake", "--kind", "fit", str(root), "--cache", str(root / "cache"), "--out", sys.argv[5]])
             """)
+        # The deadline belongs to the fit interruption, with the fixture's tool hashes already available.
+        digests = json.dumps({stage: bake.tool_digest(stage) for stage in bake.STAGES})
         process = subprocess.Popen([sys.executable, "-c", script, str(TOOLS), str(self.root), LOCKED_SHA256,
-                                    self.outputs[2], str(self.out)],
+                                    self.outputs[2], str(self.out), digests],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 60
@@ -1698,7 +1639,7 @@ class LockTests(unittest.TestCase):
         found = [bake_of("k" * 64, self.tree), bake_of("n" * 64, other)]
         written = []
         with mock.patch.object(bake, "bakes", return_value=found), \
-                mock.patch.object(bake, "read_lock_tables", return_value={"bake": {"k" * 64: {**self.row, "run": 5}}, "poses": {}}), \
+                mock.patch.object(bake, "read_lock", return_value={"k" * 64: {**self.row, "run": 5}}), \
                 mock.patch.object(bake, "write_lock", side_effect=lambda rows, **kwargs: written.append(rows)), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(bake.main(["lock", "--seed", "--cache", str(self.cache)]), 0)
@@ -1706,6 +1647,40 @@ class LockTests(unittest.TestCase):
         self.assertEqual(rows["k" * 64]["run"], 5)
         self.assertNotIn("seeded", rows["k" * 64])
         self.assertIs(rows["n" * 64]["seeded"], True)
+
+    def seed_chain(self, lock):
+        """`lock --seed` over a start, its fit and the fit's levels, each keyed once the one before is known."""
+        names = ("one.bundle", "two.bundle", "three.bundle")
+
+        def found(paths, starts=None):
+            chain, before = [], None
+            for kind, key, name in zip(("mesh", "fit", "levels"), ("k" * 64, "n" * 64, "m" * 64), names):
+                known = before is None or before in starts
+                chain.append(bake.Bake(output=name, source=self.tree, holder=name, kind=kind, key=key if known else None,
+                                       suffix=bake.BUNDLE_SUFFIX, tree=self.root / name))
+                before = key if known else None
+            return chain
+
+        written, errors = [], io.StringIO()
+        with mock.patch.object(bake, "bakes", side_effect=found),                 mock.patch.object(bake, "read_lock", return_value=lock),                 mock.patch.object(bake, "write_lock", side_effect=lambda rows, **kwargs: written.append(rows)),                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            status = bake.main(["lock", "--seed", "--cache", str(self.cache)])
+        return status, {row["key"]: row for rows in written for row in rows}, errors.getvalue()
+
+    def test_one_seed_carries_a_rekeyed_start_its_fit_and_its_levels(self):
+        stale = {}
+        for old, name in zip(("o" * 64, "p" * 64, "q" * 64), ("one.bundle", "two.bundle", "three.bundle")):
+            stale[old] = {**self.row, "output": name, "key": old}
+            bake.store(self.tree, stale[old], bake.BUNDLE_SUFFIX, self.cache)
+        status, rows, _ = self.seed_chain(stale)
+        self.assertEqual(status, 0)
+        self.assertEqual(sorted(rows), ["k" * 64, "m" * 64, "n" * 64])
+        self.assertTrue(all(row["seeded"] for row in rows.values()))
+
+    def test_a_seed_with_no_bytes_to_carry_names_the_bake_and_writes_nothing(self):
+        status, rows, errors = self.seed_chain({})
+        self.assertNotEqual(status, 0)
+        self.assertEqual(rows, {})
+        self.assertRegex(errors, "(?s)cannot seed.*three.bundle  key")
 
     def test_a_file_not_yet_published_comes_from_the_run_that_made_it(self):
         upload = self.root / "upload"
@@ -1837,26 +1812,26 @@ class LockTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {bake.CACHE_VARIABLE: str(self.cache)}):
             self.assertEqual(bake.default_cache(), self.cache)
 
-    def test_a_rekeyed_output_keeps_the_bytes_its_stale_row_locked(self):
+    def test_a_rekeyed_output_keeps_the_bytes_its_stale_row_locked_and_the_run_that_made_them(self):
         refit = b"LMSH refit"
         stale = {**self.row, "key": "o" * 64, "sha256": hashlib.sha256(refit).hexdigest(), "size": len(refit), "run": 5}
         bake.place(refit, bake.cached(stale, bake.BUNDLE_SUFFIX, self.cache))
         found = [bake_of("k" * 64, self.tree)]
         written = []
         with mock.patch.object(bake, "bakes", return_value=found), \
-                mock.patch.object(bake, "read_lock_tables", return_value={"bake": {"o" * 64: stale}, "poses": {}}), \
+                mock.patch.object(bake, "read_lock", return_value={"o" * 64: stale}), \
                 mock.patch.object(bake, "write_lock", side_effect=lambda rows, **kwargs: written.append(rows)), \
                 mock.patch("urllib.request.urlopen") as network, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(bake.main(["lock", "--seed", "--cache", str(self.cache)]), 0)
         network.assert_not_called()
         self.assertEqual(written[0], [{"output": "one.bundle", "source": "a.scene.toml", "key": "k" * 64,
-                                       "sha256": stale["sha256"], "size": len(refit), "seeded": True}])
+                                       "sha256": stale["sha256"], "size": len(refit), "run": 5, "seeded": True}])
 
     def test_a_seeded_row_is_missing_so_a_run_makes_its_key_again(self):
         found = [bake_of("k" * 64, self.tree), bake_of("j" * 64, self.root / "two.bundle")]
         lock = {"k" * 64: {**self.row, "seeded": True}, "j" * 64: {**self.row, "key": "j" * 64, "run": 4}}
         with mock.patch.object(bake, "bakes", return_value=found), \
-                mock.patch.object(bake, "read_lock_tables", return_value={"bake": lock, "poses": {}}), \
+                mock.patch.object(bake, "read_lock", return_value=lock), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(bake.main(["list", "--missing"]), 0)
         self.assertEqual([line.split("\t")[2] for line in out.getvalue().splitlines()], ["k" * 64])
@@ -1864,7 +1839,7 @@ class LockTests(unittest.TestCase):
     def test_check_says_which_rows_are_seeded(self):
         found = [bake_of("k" * 64, self.tree)]
         with mock.patch.object(bake, "bakes", return_value=found), \
-                mock.patch.object(bake, "read_lock_tables", return_value={"bake": {"k" * 64: {**self.row, "seeded": True}}, "poses": {}}), \
+                mock.patch.object(bake, "read_lock", return_value={"k" * 64: {**self.row, "seeded": True}}), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(bake.main(["check"]), 0)
         self.assertIn("1 of 1 rows are seeded", out.getvalue())
@@ -1890,7 +1865,7 @@ class LockTests(unittest.TestCase):
             with self.subTest(case), \
                     mock.patch.dict("os.environ", {"GITHUB_RUN_ID": "7", **env}), \
                     mock.patch.object(bake, "bakes", return_value=found), \
-                    mock.patch.object(bake, "read_lock_tables", return_value={"bake": {}, "poses": {}}), \
+                    mock.patch.object(bake, "read_lock", return_value={}), \
                     contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(bake.main(["check"]), 1)
                 self.assertIn(says, err.getvalue())
@@ -2251,25 +2226,29 @@ def filled_cache(directory, test):
     return found, lock
 
 
+def first_mesh(found):
+    """The first packed mesh bundle: a pack also holds bakes of other kinds, such as a scene's probe grid."""
+    return next(item for item in found if item.output.endswith(bake.BUNDLE_SUFFIX))
+
+
 def current_lock(path):
     """Writes the lock the tree's own keys need to `path`, every row with a placeholder digest: what the
     key tests read instead of the repo's lock, which a re-keying change leaves stale until it is re-locked."""
-    poses = bake.Poses({}, resample=True)
     # A bake keys only once the bakes it follows are locked: placeholder rows, one pass per link of the chain.
     starts = {}
     while True:
-        found = bake.bakes([build_pack.DEFAULT_SEARCH], starts, poses)
+        found = bake.bakes([build_pack.DEFAULT_SEARCH], starts)
         keyed = {item.key: "0" * 64 for item in found if item.key}
         if keyed.keys() <= starts.keys():
             break
         starts.update(keyed)
     made = {item.key: {"output": item.output, "source": bake.relative(item.source), "key": item.key,
                        "sha256": "0" * 64, "size": 0, "run": 1} for item in found}
-    bake.write_lock(bake.lock_rows(found, {}, made), path, poses=poses.used.values())
+    bake.write_lock(bake.lock_rows(found, {}, made), path)
 
 
 class StdlibKeysTests(unittest.TestCase):
-    def test_list_and_check_need_no_numpy_with_held_or_missing_poses(self):
+    def test_list_and_check_need_no_numpy_or_path_poses(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             blocker = root / "numpy"
@@ -2288,7 +2267,7 @@ class StdlibKeysTests(unittest.TestCase):
                             "sys.path.insert(0, sys.argv[1]); "
                             "from bake import bake; "
                             "bake.LOCK = pathlib.Path(sys.argv[2]); "
-                            "bake.read_lock_tables.__defaults__ = (bake.LOCK,); "
+                            "bake.read_lock.__defaults__ = (bake.LOCK,); "
                             "raise SystemExit(bake.main([sys.argv[3]]))"
                         )
                         result = subprocess.run([sys.executable, "-c", script, str(TOOLS), str(lock), command],
@@ -2300,10 +2279,7 @@ class StdlibKeysTests(unittest.TestCase):
                             self.assertEqual(result.returncode, 0, output)
                         else:
                             self.assertIn(result.returncode, (0, 1), output)
-                            if lock == current:
-                                self.assertNotIn("  poses ", output)
-                            else:
-                                self.assertIn("  poses ", output)
+                            self.assertNotIn("  poses ", output)
 
     def test_list_lock_hit_imports_neither_poses_nor_track_host(self):
         script = (
@@ -2311,7 +2287,7 @@ class StdlibKeysTests(unittest.TestCase):
             "sys.modules['r3d.poses'] = None; sys.modules['anim.track_host'] = None; "
             "from bake import bake; "
             "bake.LOCK = pathlib.Path(sys.argv[2]); "
-            "bake.read_lock_tables.__defaults__ = (bake.LOCK,); "
+            "bake.read_lock.__defaults__ = (bake.LOCK,); "
             "raise SystemExit(bake.main(['list']))"
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -2334,7 +2310,7 @@ class TreeTests(unittest.TestCase):
     def test_a_mesh_no_bake_keys_fails_instead_of_taking_another_file(self):
         with tempfile.TemporaryDirectory() as directory:
             found, lock = filled_cache(directory, self)
-            dropped = found[0]
+            dropped = first_mesh(found)
             with mock.patch.object(bake, "bakes_in", return_value=[item for item in found if item is not dropped]), \
                     self.assertRaisesRegex(bake.BakeMissing, "no bake keys these meshes") as raised:
                 build_pack.pack_bytes([build_pack.DEFAULT_SEARCH], cache=pathlib.Path(directory), offline=True)
@@ -2344,7 +2320,7 @@ class TreeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             found, lock = filled_cache(root, self)
-            some_mesh = bake.cached(lock[found[0].key], bake.BUNDLE_SUFFIX, root).read_bytes()
+            some_mesh = bake.cached(lock[first_mesh(found).key], bake.BUNDLE_SUFFIX, root).read_bytes()
             (root / "tree").mkdir()
             imported = write_import(root / "tree")
             for entries in build_pack.pack_files([imported]).values():
@@ -2359,7 +2335,7 @@ class TreeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cache = pathlib.Path(directory)
             found, lock = filled_cache(cache, self)
-            scratch = found[0]
+            scratch = first_mesh(found)
             mesh = cache / "scratch.bundle"
             mesh.write_bytes(bake.cached(lock[scratch.key], bake.BUNDLE_SUFFIX, cache).read_bytes())
             name = scratch.output.removesuffix(bake.BUNDLE_SUFFIX)
