@@ -95,20 +95,25 @@ def weld_map(p, tolerance=WELD_TOLERANCE):
 
 
 def flap_vertices(positions, triangles):
-    """Mask the vertices of oppositely wound faces sharing three exact positions."""
-    # meshoptimizer folds these pairs at any error, forcing the measured fallback to keep the whole piece.
+    """Mask the vertices of lone back-to-back pairs after welding exact positions."""
+    # meshoptimizer folds a lone one-triangle flap at any error.
+    # Double-sided patches simplify as two sheets, so their vertices must stay free.
     _, welded = weld_map(positions, tolerance=None)
     corners = welded[triangles]
     distinct = distinct_corners(corners)
     corners = corners[distinct]
     a, b, c = corners.T
     reversed_winding = (a > b) ^ (a > c) ^ (b > c)
-    _, groups, counts = np.unique(np.sort(corners, axis=1), axis=0, return_inverse=True, return_counts=True)
+    faces, groups, counts = np.unique(np.sort(corners, axis=1), axis=0, return_inverse=True, return_counts=True)
     groups = groups.reshape(-1)
     reversed_counts = np.bincount(groups, weights=reversed_winding, minlength=len(counts))
     opposite = (reversed_counts > 0) & (reversed_counts < counts)
+    _, slots, uses = edge_uses(faces[opposite])
+    shared = (uses[slots] > 1).reshape(faces.shape[1], -1).any(axis=0)
+    lone = opposite.copy()
+    lone[opposite] = ~shared
     mask = np.zeros(len(positions), dtype=bool)
-    mask[triangles[distinct][opposite[groups]]] = True
+    mask[triangles[distinct][lone[groups]]] = True
     return mask
 
 

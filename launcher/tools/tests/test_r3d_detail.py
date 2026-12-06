@@ -78,6 +78,53 @@ class LevelTest(unittest.TestCase):
         expected = np.arange(len(positions)) != 3
         np.testing.assert_array_equal(geometry.flap_vertices(positions, opposite), expected)
 
+    def test_detector_leaves_double_sided_strip_free(self):
+        points, front = wavy_grid(n=2, height=0.0)
+        back = points[front[:, ::-1]].reshape(-1, 3)
+        positions = np.vstack((points, back))
+        triangles = np.vstack((front, len(points) + np.arange(back.shape[0]).reshape(front.shape)))
+        np.testing.assert_array_equal(geometry.flap_vertices(positions, triangles), False)
+
+    def test_detector_marks_lone_flap_off_a_sheet(self):
+        sheet, triangles = wavy_grid(n=2, height=0.0)
+        flap_height = 4.0
+        edge = triangles[0, :2]
+        tip = sheet[edge].mean(axis=0) + [0.0, 0.0, flap_height]
+        positions = np.vstack((sheet, tip))
+        flap = np.append(edge, len(sheet))
+        expected = np.isin(np.arange(len(positions)), flap)
+        np.testing.assert_array_equal(
+            geometry.flap_vertices(positions, np.vstack((triangles, flap, flap[::-1]))), expected)
+
+    def test_detector_marks_lone_flap_beside_double_sided_patch(self):
+        patch, front = wavy_grid(n=2, height=0.0)
+        positions = np.vstack((patch, [[-1.0, 0.0, 1.0], [0.0, -1.0, 0.0]]))
+        flap = np.array([0, len(patch), len(patch) + 1])
+        triangles = np.vstack((front, front[:, ::-1], flap, flap[::-1]))
+        expected = np.isin(np.arange(len(positions)), flap)
+        np.testing.assert_array_equal(geometry.flap_vertices(positions, triangles), expected)
+
+    def test_sheet_with_double_sided_patch_simplifies_and_keeps_lone_flap(self):
+        size = 8
+        sheet, front = wavy_grid(n=size, height=0.0)
+        patch_start = 1.0
+        patch = front[(sheet[front, 0] >= patch_start).all(axis=1)]
+        back_points, back = geometry.compact(sheet, patch[:, ::-1])
+        edge = front[0, :2]
+        tip = len(sheet)
+        flap_height = 4.0
+        positions = np.vstack((sheet, sheet[edge].mean(axis=0) + [0.0, 0.0, flap_height], back_points))
+        flap = np.append(edge, tip)
+        back_start = tip + 1
+        triangles = np.vstack((front, back + back_start, flap, flap[::-1]))
+
+        measured_error = 0.1
+        kept = detail.level(positions, triangles, measured_error)
+        self.assertIn(tip, kept)
+        minimum_reduction = len(triangles) // 8
+        self.assertLessEqual(len(kept), len(triangles) - minimum_reduction)
+        self.assertLess(np.count_nonzero((kept >= back_start).all(axis=1)), len(back))
+
     def test_flap_survives_clustering(self):
         positions = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 1.]])
         flap = np.array([[0, 1, 2], [1, 0, 2]])
