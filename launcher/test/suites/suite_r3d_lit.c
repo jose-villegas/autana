@@ -3296,7 +3296,8 @@ release_fixture(void) {
 static int
 transform_split_of(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, int count, int first_permille) {
     const r3d_pipeline_part_t part = {mesh, clusters, count, NULL};
-    return r3d_pipeline_transform_split(&part, 1, first_permille);
+    const int total = r3d_pipeline_vertex_count(&part, 1);
+    return r3d_pipeline_transform_split(&part, 1, total, first_permille);
 }
 
 /* A bounded cluster spanning rows y0 to y1, in pixels. */
@@ -3322,9 +3323,10 @@ test_parts_split_as_their_clusters_in_order(void) {
     const uint16_t both[] = {0, 1};
     const r3d_pipeline_rows_t rows[] = {pixel_rows(0, 9), pixel_rows(40, 49)};
     const r3d_pipeline_part_t halves[] = {{&mesh, &both[0], 1, rows}, {&mesh, &both[1], 1, rows}};
+    const int total = r3d_pipeline_vertex_count(halves, 2);
     for (int permille = 0; permille <= JOB_SHARE_PERMILLE; permille += JOB_SHARE_PERMILLE / 8) {
         TEST_ASSERT_EQUAL_INT(transform_split_of(&mesh, both, 2, permille),
-                              r3d_pipeline_transform_split(halves, 2, permille));
+                              r3d_pipeline_transform_split(halves, 2, total, permille));
         TEST_ASSERT_EQUAL_INT(draw_split_of(&mesh, both, rows, 2, 640, permille),
                               r3d_pipeline_draw_split(halves, 2, NULL, 640, permille));
     }
@@ -3332,14 +3334,14 @@ test_parts_split_as_their_clusters_in_order(void) {
 
 static void
 test_a_batch_below_the_fork_vertices_transforms_without_forking(void) {
-    const r3d_lit_cluster_t clusters[] = {{.vertex_count = R3D_TRANSFORM_FORK_VERTICES},
-                                          {.vertex_count = R3D_TRANSFORM_FORK_VERTICES - 1},
-                                          {.vertex_count = 1}};
+    const int below_threshold = (JOB_FORK_JOIN_NS - 1) / R3D_TRANSFORM_SPLIT_VERTEX_NS;
+    const r3d_lit_cluster_t clusters[] = {
+        {.vertex_count = below_threshold + 1}, {.vertex_count = below_threshold}, {.vertex_count = 1}};
     const r3d_lit_mesh_t mesh = {.clusters = clusters};
     const uint16_t visible[] = {1, 2};
     const r3d_pipeline_part_t parts[] = {{&mesh, &visible[0], 1, NULL}, {&mesh, &visible[1], 1, NULL}};
-    TEST_ASSERT_FALSE(r3d_pipeline_transform_forks(parts, 1));
-    TEST_ASSERT_TRUE(r3d_pipeline_transform_forks(parts, 2));
+    TEST_ASSERT_FALSE(r3d_pipeline_transform_forks(r3d_pipeline_vertex_count(parts, 1)));
+    TEST_ASSERT_TRUE(r3d_pipeline_transform_forks(r3d_pipeline_vertex_count(parts, 2)));
 }
 
 static void

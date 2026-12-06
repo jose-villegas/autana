@@ -294,8 +294,8 @@ fixture(int budget, bool levels, bool coarse_near) {
     return r;
 }
 
-static render_context_frame_t
-frame(raster_rig_t* r, const box3f_t* changed, int count) {
+static void
+pin_learned(void) {
     /* A held frame plans its rows from the cost a band taught it, measured in
      * wall time, which QEMU or a busy board stretches: plan at a known one.
      * An unmeasured cost stays 0, so a band that taught nothing still fails. */
@@ -306,6 +306,11 @@ frame(raster_rig_t* r, const box3f_t* changed, int count) {
      * the settled one's apart from the live one's, as timing can. */
     f->c[0].split.cull_offset = UNEVEN_CULL_OFFSET;
     f->c[LIVE].split.cull_offset = EVEN_CULL_OFFSET;
+}
+
+static render_context_frame_t
+frame(raster_rig_t* r, const box3f_t* changed, int count) {
+    pin_learned();
     render_context_set_changed(&f->c[0], changed, count);
     render_context_set_changed(&f->c[LIVE], changed, count);
     for (int k = 0; k < CONTEXTS; k++) {
@@ -695,6 +700,7 @@ test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     /* A held frame that only refines composes settled rows: that compose is not judged. */
     const int64_t refine_free[] = {0, 0, live_us};
     clock_fake_script(refine_free, sizeof refine_free / sizeof refine_free[0]);
+    pin_learned();
     render_context_set_changed(c, NULL, 0);
     TEST_ASSERT_TRUE(render_context_draw(c, r->instance, RASTER_RIG_QUADS, &f->view, 0));
     const int64_t settled_compose[] = {live_us, live_us + over_us};

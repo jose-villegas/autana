@@ -39,7 +39,7 @@ that field's table in the asset.
 | `cull` | `true` | `any` | basic | skips clusters and world boxes outside the picture |
 | `depth_fit` | `true` | `any` | advanced | depth steps go where the kept scene is, not to near_z; needs cull |
 | `curves` | `false` | `any` | basic | draws thin curves and fits their depth |
-| `batched` | `true` | `any` | advanced | one transform and one draw fork/join a batch, not an instance |
+| `batched` | `true` | `any` | advanced | groups instances for [transform and draw](Mesh-Rendering.md#on-both-cores) |
 | `partial_redraw` | `true` | `any` | basic | a still camera redraws only the rows that moved; the picture is the same |
 | `lod.tolerance_px` | `2.0` | `any` | basic | the projected error a group may have and still draw coarse; more saves, pops more |
 | `lod.hysteresis_px` | `0.5` | `any` | advanced | how far past the tolerance a coarse group's error goes before it turns fine |
@@ -113,7 +113,8 @@ with `cull` on.
 
 Batches group consecutive instances that fit the largest mesh's scratch,
 up to `RASTER_BATCH_INSTANCES`. Each batch forks the draw across both cores.
-The transform forks at `R3D_TRANSFORM_FORK_VERTICES` visible vertices or more.
+Batching changes scheduling. It changes no pixel.
+See [On both cores](Mesh-Rendering.md#on-both-cores) for the transform split.
 
 Mean and p95 frame time along each camera path on the board, batching on and
 off ([the captures](data/batched-board.log)):

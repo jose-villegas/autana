@@ -7,9 +7,7 @@
 #include <stdint.h>
 
 /* On the board, 4000 empty job_run_core1() and job_wait() round trips average
- * 23.2 us. A fit over 120 stress rows gives 25.6–26.1 us per batch plus
- * 190–215 ns per vertex split across both cores (R² = 0.996). A fork saves
- * at most half the transform work, so it pays at about 115 vertices. */
+ * 23.2 us. */
 #define JOB_FORK_JOIN_NS   23000
 
 #define JOB_CTX_MAX        128
@@ -17,6 +15,11 @@
 /* Gfx presents at priority 5; rendering must preempt engine work. */
 #define JOB_CORE1_PRIORITY 3
 #define JOB_CORE1          1
+
+static inline bool
+job_fork_pays(int items, int split_item_ns) {
+    return (int64_t)items * split_item_ns >= JOB_FORK_JOIN_NS;
+}
 
 typedef void (*job_fn_t)(void* ctx);
 
