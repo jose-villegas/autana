@@ -898,7 +898,11 @@ cull_shared_curves(void* ctx, int first, int end) {
     FRAME_LAP_END();
 }
 
-/* The largest set can dominate the instance split. Share it after its owner picks its LOD. */
+/* The fewest curves in a set the cores share: eight curve runs. Fewer are culled by their owner alone. */
+#define RASTER_SHARED_CURVES_MIN (8 * R3D_CURVE_RUN)
+
+/* The largest set can dominate the instance split. Share it after its owner picks its LOD, once it holds
+ * enough curves to pay for the second hand-off: a few dozen boxes cost less than the fork. */
 static int
 shared_curve_instance(const raster_t* raster) {
     size_t total = 0;
@@ -912,7 +916,7 @@ shared_curve_instance(const raster_t* raster) {
             instance = i;
         }
     }
-    return largest > 1 && (size_t)largest > total / 2 ? instance : -1;
+    return largest >= RASTER_SHARED_CURVES_MIN && (size_t)largest > total / 2 ? instance : -1;
 }
 
 static void
@@ -1444,7 +1448,9 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     begin_hidden_frame(raster, work);
 #endif
+    FRAME_COST_BEGIN(curved_from);
     prepare_curves(raster, view, work, stats);
+    FRAME_COST_END(curved_from, R3D_STAGE_CURVE_NAME);
     /* A list drawn with no census, or rewritten without its scale, fails here. */
     assert(*work->buffers.depth_near >= view->lens.near_z);
     uint16_t* culled = work->buffers.culled;
