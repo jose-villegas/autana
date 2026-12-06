@@ -2117,29 +2117,32 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
         lines = until_seconds(lines, args.seconds)
     import console_packets
     # Every capture resyncs after a damaged packet, so the board is still read to its END.
-    packets = console_packets.Packets(packet_tag or tag, recovery_end=f"{tag}_END ")
+    packets = console_packets.Packets(packet_tag or tag, f"{tag}_END ")
     ended = threading.Event()
     done = threading.Event()
     answer = []
     began = threading.Event()
-    consumer_failed = []
-    damaged = []  # without on_packet_error: the first damaged packet, after which no data is kept
+    # The first failure, after which no data is kept: a consumer's error, or a
+    # damaged packet when there is no on_packet_error.
+    capture_failed = []
 
     refusals = (f"{tag}_REFUSED",) if error_prefix is None else (f"{tag}_REFUSED", error_prefix)
 
+    def fail(error):
+        capture_failed.append(error)
+        done.set()
+
     def consume(handler, data):
-        if not consumer_failed:
+        if not capture_failed:
             try:
                 handler(data)
             except Exception as error:
-                consumer_failed.append(error)
-                done.set()
+                fail(error)
 
     def deliver(events):
         for kind, data in events:
             if kind == "data":
-                if not damaged:
-                    consume(on_data, data)
+                consume(on_data, data)
                 continue
             text = data.decode("utf-8", errors="replace")
             print(text, file=log, flush=True)
@@ -2165,9 +2168,10 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
                         deliver(error.events)
                         if on_packet_error is not None:
                             consume(on_packet_error, getattr(error, "packet", None))
-                        elif not damaged:
-                            damaged.append(error)
-                            done.set()
+                        elif not capture_failed:
+                            damage = RuntimeError(f"reading the board failed: {error}")
+                            damage.__cause__ = error
+                            fail(damage)
                         chunk = b""
         except Exception as error:  # noqa: BLE001  (any read failure ends the record, raised by its owner)
             failed.append(error)
@@ -2181,12 +2185,13 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
         while not ended.wait(STREAM_CHECK_SECONDS):
             require_unlost()
             if time.monotonic() > deadline:
-                raise RuntimeError(f"no {tag}_END within {RECORD_END_SECONDS} s of {tag} STOP")
-        if failed or damaged:
-            error = (failed + damaged)[0]
-            raise RuntimeError(f"reading the board failed: {error}") from error
-        if consumer_failed:
-            raise consumer_failed[0]
+                cause = capture_failed[0] if capture_failed else None
+                after = f", after {cause}" if cause else ""
+                raise RuntimeError(f"no {tag}_END within {RECORD_END_SECONDS} s of {tag} STOP{after}") from cause
+        if failed:
+            raise RuntimeError(f"reading the board failed: {failed[0]}") from failed[0]
+        if capture_failed:
+            raise capture_failed[0]
 
     with HeldLock(store, board, args.owner, tag.lower(), args.wait):
         steer(read, lines, opening=[opening or f"{tag} START"], closing=closing, done=done, interrupt_ends=True)

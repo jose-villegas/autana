@@ -3978,6 +3978,15 @@ class RecordFramesTests(unittest.TestCase):
                 self.record(RecordingBoard([], after_stop=[]), store=store)
         store.release.assert_called_once_with(BOARD, "token")
 
+    def test_a_board_that_never_ends_after_a_damaged_packet_names_the_damage(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        with mock.patch.object(device, "RECORD_END_SECONDS", 0.05), \
+                mock.patch.object(device, "STREAM_CHECK_SECONDS", 0.01):
+            with self.assertRaisesRegex(RuntimeError, "no FRAMEREC_END.*arrived damaged") as caught:
+                self.record(RecordingBoard([framerec_packet(self.FIRST), bytes(damaged)], after_stop=[]))
+        self.assertIn("arrived damaged", str(caught.exception.__cause__), "the damage is the timeout's cause")
+
     def test_a_refusal_fails_the_record_and_is_logged(self):
         store = mock_store()
         connection = RecordingBoard([b"FRAMEREC_REFUSED: no room in PSRAM\n"])
