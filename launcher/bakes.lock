@@ -120,6 +120,15 @@ run = 47623941641
 host = "Linux x86_64"
 
 [[bake]]
+output = "sponza.atrium_fitted_full.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "dfdf8251eedcf6d08c75a344f167e2c9b4ff2d3d4f23df03504a4f033c2b23cb"
+sha256 = "6f6c4da9bd5a919d902231a339578a5c97c609f85252683b5ac1d132844a6d0d"
+size = 1000068
+run = 47657682572
+host = "Linux x86_64"
+
+[[bake]]
 output = "sponza.atrium_fitted_full.fit.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
 key = "6d458af66b06ee4fcf7885b4c8f9fa168d5e007aab767c5d9fb4fb5357db750e"
