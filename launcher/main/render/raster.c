@@ -898,11 +898,8 @@ cull_shared_curves(void* ctx, int first, int end) {
     FRAME_LAP_END();
 }
 
-/* The fewest curves in a set the cores share: eight curve runs. Fewer are culled by their owner alone. */
-#define RASTER_SHARED_CURVES_MIN (8 * R3D_CURVE_RUN)
-
 /* The largest set can dominate the instance split. Share it after its owner picks its LOD, once it holds
- * enough curves to pay for the second hand-off: a few dozen boxes cost less than the fork. */
+ * RASTER_SHARED_CURVES_MIN curves. */
 static int
 shared_curve_instance(const raster_t* raster) {
     size_t total = 0;
@@ -1106,12 +1103,8 @@ grow_curve_storage(raster_curve_storage_t* storage, int needed) {
 }
 
 static __attribute__((noinline)) void
-prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats) {
-    work->curves.count = 0;
-    const size_t visible = raster_census_head(raster)->curve_segments;
-    if (!work->draw_curves || visible == 0) {
-        return;
-    }
+set_up_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats,
+              size_t visible) {
     raster_curve_storage_t* storage = raster->curve_storage;
     if (storage == NULL) {
         storage = &work->temporary_curves;
@@ -1170,6 +1163,19 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     r3d_curve_order(&work->curves, job->start, job->count);
     stats->segments_dropped += job->dropped[0] + job->dropped[1];
     R3D_PATH_ADD(curve_segments_dropped, stats->segments_dropped);
+}
+
+/* A frame with no curves to set up claims no frame-cost name. */
+static void
+prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats) {
+    work->curves.count = 0;
+    const size_t visible = raster_census_head(raster)->curve_segments;
+    if (!work->draw_curves || visible == 0) {
+        return;
+    }
+    FRAME_COST_BEGIN(set_up_from);
+    set_up_curves(raster, view, work, stats, visible);
+    FRAME_COST_END(set_up_from, R3D_STAGE_CURVE_NAME);
 }
 
 /* The writers of the attachments that write while drawn-list entry `index` is
@@ -1448,9 +1454,7 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     begin_hidden_frame(raster, work);
 #endif
-    FRAME_COST_BEGIN(curved_from);
     prepare_curves(raster, view, work, stats);
-    FRAME_COST_END(curved_from, R3D_STAGE_CURVE_NAME);
     /* A list drawn with no census, or rewritten without its scale, fails here. */
     assert(*work->buffers.depth_near >= view->lens.near_z);
     uint16_t* culled = work->buffers.culled;

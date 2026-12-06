@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "math/scalar/mathi.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
 
@@ -124,7 +125,11 @@ raster_census_count(const raster_t* raster) {
 
 /* Consecutive instances drawn with one transform and one draw fork/join:
  * as many as fit the buffers sized for the largest mesh, up to this many. */
-#define RASTER_BATCH_INSTANCES 16
+/* The fewest curves in a set the cores share, chosen as four curve runs: Sponza's 18 curves were measured
+ * cheaper culled by their owner alone than forked. */
+#define RASTER_SHARED_CURVES_MIN (4 * R3D_CURVE_RUN)
+
+#define RASTER_BATCH_INSTANCES   16
 
 /* The end of the batch that starts at entry `first` of the last census's
  * drawn list (raster_drawn_at()): past each following
