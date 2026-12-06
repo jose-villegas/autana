@@ -94,6 +94,24 @@ def weld_map(p, tolerance=WELD_TOLERANCE):
     return first, inverse.reshape(-1)
 
 
+def flap_vertices(positions, triangles):
+    """Mask the vertices of oppositely wound faces sharing three exact positions."""
+    # meshoptimizer folds these pairs at any error, forcing the measured fallback to keep the whole piece.
+    _, welded = weld_map(positions, tolerance=None)
+    corners = welded[triangles]
+    distinct = distinct_corners(corners)
+    corners = corners[distinct]
+    a, b, c = corners.T
+    reversed_winding = (a > b) ^ (a > c) ^ (b > c)
+    _, groups, counts = np.unique(np.sort(corners, axis=1), axis=0, return_inverse=True, return_counts=True)
+    groups = groups.reshape(-1)
+    reversed_counts = np.bincount(groups, weights=reversed_winding, minlength=len(counts))
+    opposite = (reversed_counts > 0) & (reversed_counts < counts)
+    mask = np.zeros(len(positions), dtype=bool)
+    mask[triangles[distinct][opposite[groups]]] = True
+    return mask
+
+
 def corner_edges(tris):
     """Each triangle's edges as directed pairs: every first edge, then every second, then every third."""
     return np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])

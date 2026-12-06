@@ -18,13 +18,11 @@ import numpy as np
 
 from native.shared_library import build_shared, find_compiler
 from r3d import log
-from r3d.meshopt import CACHE, SOURCE
+from r3d.meshopt import CACHE, SIMPLIFY_VERTEX_LOCK, SOURCE, vertex_locks
 
 # clusterlod takes 4..256 triangles a cluster.
 CLUSTER_TRIANGLES_MIN = 4
 CLUSTER_TRIANGLES_MAX = 256
-# meshoptimizer.h's meshopt_SimplifyVertex_Lock.
-SIMPLIFY_VERTEX_LOCK = 1
 CLUSTERLOD = pathlib.Path(__file__).with_name("clusterlod.cpp")
 
 
@@ -71,7 +69,8 @@ def build_levels(positions, triangles, cluster_triangles, locked=None, finest=No
     p = np.ascontiguousarray(positions, dtype=np.float32)
     i = np.ascontiguousarray(triangles, dtype=np.uint32).reshape(-1)
     c = ctypes.c_void_p
-    locks = None if locked is None else np.ascontiguousarray(np.where(locked, SIMPLIFY_VERTEX_LOCK, 0), dtype=np.uint8)
+    caller_locks = None if locked is None else np.where(locked, SIMPLIFY_VERTEX_LOCK, 0)
+    locks, _ = vertex_locks(positions, i.reshape(-1, 3), caller_locks)
     given = None if finest is None else np.ascontiguousarray(finest, dtype=np.uint32)
     lib.lod_build.restype = c
     handle = lib.lod_build(p.ctypes.data_as(c), ctypes.c_size_t(len(p)), i.ctypes.data_as(c), ctypes.c_size_t(len(i)),
