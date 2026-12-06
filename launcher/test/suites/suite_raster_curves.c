@@ -723,7 +723,8 @@ test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
 
 enum { RUN_LINES_MAX = (5 * R3D_CURVE_RUN) + 3 };
 
-_Static_assert(RUN_LINES_MAX >= RASTER_SHARED_CURVES_MIN, "the largest run test must reach the shared cull");
+_Static_assert(RUN_LINES_MAX >= (RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN),
+               "the largest run test must reach the shared cull");
 
 /* Rows of curves across and past the picture: a run starts in the view, outside it and across its edge. */
 static void
@@ -780,7 +781,7 @@ test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
 /* One curve short of the shared set: its owner culls it alone, with the same picture and boxes. */
 static void
 test_curve_runs_below_the_shared_floor_are_culled_by_their_owner_alike(void) {
-    check_curve_runs_out_of_view(RASTER_SHARED_CURVES_MIN - 1);
+    check_curve_runs_out_of_view((RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN) - 1);
 }
 
 static void

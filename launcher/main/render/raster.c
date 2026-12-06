@@ -899,7 +899,7 @@ cull_shared_curves(void* ctx, int first, int end) {
 }
 
 /* The largest set can dominate the instance split. Share it after its owner picks its LOD, once it holds
- * RASTER_SHARED_CURVES_MIN curves. */
+ * RASTER_SHARED_CURVE_RUNS runs. */
 static int
 shared_curve_instance(const raster_t* raster) {
     size_t total = 0;
@@ -913,7 +913,7 @@ shared_curve_instance(const raster_t* raster) {
             instance = i;
         }
     }
-    return largest >= RASTER_SHARED_CURVES_MIN && (size_t)largest > total / 2 ? instance : -1;
+    return largest >= RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN && (size_t)largest > total / 2 ? instance : -1;
 }
 
 static void
