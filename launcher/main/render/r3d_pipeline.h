@@ -193,13 +193,16 @@ typedef struct {
     const r3d_pipeline_rows_t* rows;
 } r3d_pipeline_part_t;
 
-/* Time saved per vertex when split. Across both cores, a fit over 120
- * stress rows gives 25.6–26.1 us per batch plus 190–215 ns per vertex
- * (R² = 0.996). A fork pays at about 115 vertices. */
+/* A fit of the forked transform gives 25.6–26.1 us per batch plus
+ * 190–215 ns per visible vertex (R² = 0.996). */
 #define R3D_TRANSFORM_SPLIT_VERTEX_NS 200
 
 int r3d_pipeline_vertex_count(const r3d_pipeline_part_t* parts, int part_count);
-bool r3d_pipeline_transform_forks(int count);
+
+static inline bool
+r3d_pipeline_transform_forks(int count) {
+    return job_fork_pays(count, R3D_TRANSFORM_SPLIT_VERTEX_NS);
+}
 
 /* The length of the shortest prefix of the parts' clusters, counted across
  * them in order, holding at least first_permille / JOB_SHARE_PERMILLE of their
