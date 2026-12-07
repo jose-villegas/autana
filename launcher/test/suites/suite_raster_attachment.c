@@ -732,6 +732,28 @@ test_zero_context_draws_shaded_and_meshlet_context_paints_colour(void) {
     free(c);
 }
 
+/* A view that shows curves draws them whenever it is picked, not only when a
+ * caller turned the curves setting on first; another view keeps the setting. */
+static void
+test_a_view_that_needs_curves_draws_them_when_picked(void) {
+    raster_rig_t* r = rig_open(NULL, 0);
+    render_context_t* c = calloc(1, sizeof(*c)); /* too big for the device stack */
+    TEST_ASSERT_NOT_NULL(c);
+    render_context_set_scale(c, 100);
+    TEST_ASSERT_FALSE(c->settings.curves);
+    const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_FALSE(c->drawn_settings.curves);
+    render_context_set_debug_view(c, render_context_debug_view_named("curve-lod"));
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_TRUE(c->drawn_settings.curves);
+    render_context_set_debug_view(c, render_context_debug_view_named("meshlets"));
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_FALSE(c->drawn_settings.curves);
+    render_context_release(c);
+    free(c);
+}
+
 #ifdef HOST_HEAP_ARENA
 typedef struct held_block {
     struct held_block* next;
@@ -1230,6 +1252,7 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_writer_slot_is_zeroed_before_each_hook);
     RUN_TEST(test_same_view_survives_frames_and_contexts_own_their_states);
     RUN_TEST(test_zero_context_draws_shaded_and_meshlet_context_paints_colour);
+    RUN_TEST(test_a_view_that_needs_curves_draws_them_when_picked);
     RUN_TEST(test_view_table_and_context_ownership);
     RUN_TEST(test_two_writing_attachments_each_record_the_instance_that_won);
     RUN_TEST(test_overdraw_counts_every_fill_and_each_win);
