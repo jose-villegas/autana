@@ -44,7 +44,8 @@ def _fitted_copy_colours(data, entries, copies):
     """Reuse fitted LCOL only when its placements and stored row layout match the start."""
     fitted = parse_pack(data)
     shapes = {row["mesh"] for row in copies}
-    colour_keys = {lcol_asset.name_for_mesh(shape) for shape in shapes}
+    far_shapes = {row["far"] for row in copies if row.get("far")}
+    colour_keys = {lcol_asset.name_for_mesh(shape) for shape in shapes | far_shapes}
     for key, (kind, _) in fitted.items():
         if kind == lcol_asset.TYPE and key not in colour_keys:
             raise SettingsError(f"fitted bundle LCOL {key} has no copy in the start")

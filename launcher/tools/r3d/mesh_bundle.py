@@ -15,17 +15,19 @@ from r3d.texture import luvs_layout, texture_asset
 SUFFIX = ".bundle"
 MANIFEST = "copies"
 MANIFEST_TYPE = b"MCOP"
-VERSION = 1
+VERSION = 2
 HEADER = struct.Struct("<HHIII")
 U16_MAX = (1 << 16) - 1
 NAME = struct.Struct(f"<{NAME_BYTES}s")
 TRANSFORM_AXES = 3
 TRANSFORM = struct.Struct(f"<{TRANSFORM_AXES * (TRANSFORM_AXES + 1)}f")
 RENDERER = struct.Struct(f"<H{NAME_BYTES}s")
+FAR = struct.Struct(f"<{NAME_BYTES}sf")
 METADATA = struct.Struct("<4I")
 METADATA_FIELDS = ("owner", "first", "source", "match")
 HASH_HEX_DIGITS = 8
 PART_SUFFIX = "~p"
+FAR_SUFFIX = "~far"
 
 
 def start_file(job, work):
@@ -33,13 +35,13 @@ def start_file(job, work):
     return Path(work) / (job.asset_name + SUFFIX)
 
 
-def shape_id(mesh, rule, first):
+def shape_id(mesh, rule, first, *, sibling=""):
     """A bounded shape id, stable under output ordering and copy count."""
     key = name_hash(json.dumps([mesh, rule, first], sort_keys=True))
     suffix = f".{key:0{HASH_HEX_DIGITS}x}"
     longest = max(len(NAME_SUFFIX), len(luvs_layout.NAME_SUFFIX),
                   len(f"{luvs_layout.TEXTURE_SUFFIX}{luvs_layout.MATERIALS_MAX - 1}"))
-    room = NAME_BYTES - 1 - len(suffix) - longest
+    room = NAME_BYTES - 1 - len(suffix) - len(sibling) - longest
     result = mesh.split(".", 1)[0][:max(room, 0)] + suffix
     return result
 
@@ -90,9 +92,11 @@ def encode_manifest(copies):
                 offsets[value] = len(strings)
                 strings.extend(value.encode("utf-8") + b"\0")
             metadata.append(offsets[value])
+        far = row.get("far", "")
         records.append(NAME.pack(field(row["name"], "copy")) +
                        TRANSFORM.pack(*[v for axis in row["matrix"] for v in axis], *row["position"]) +
                        RENDERER.pack(row["colour_set"], field(row["mesh"], "mesh")) +
+                       FAR.pack(field(far, "far mesh") if far else b"", row.get("far_error", 0.0)) +
                        METADATA.pack(*metadata))
     data = b"".join(records)
     result = HEADER.pack(VERSION, 0, len(copies), HEADER.size + len(data), len(strings)) + data + strings
@@ -106,7 +110,7 @@ def decode_manifest(data):
     version, reserved, count, at, size = HEADER.unpack_from(data)
     if version != VERSION:
         raise PackError("unknown mesh bundle manifest version")
-    stride = NAME.size + TRANSFORM.size + RENDERER.size + METADATA.size
+    stride = NAME.size + TRANSFORM.size + RENDERER.size + FAR.size + METADATA.size
     if reserved or count > U16_MAX or at != HEADER.size + count * stride or at + size != len(data):
         raise PackError("mesh bundle manifest sections are invalid")
     strings = data[at:]
@@ -120,10 +124,16 @@ def decode_manifest(data):
         offset += TRANSFORM.size
         colour_set, mesh = RENDERER.unpack_from(data, offset)
         offset += RENDERER.size
+        far, far_error = FAR.unpack_from(data, offset)
+        offset += FAR.size
         if name in names or not all(map(math.isfinite, transform)):
             raise PackError("mesh bundle copy row is invalid")
+        far = text_at(far, "far mesh") if any(far) else ""
+        if not math.isfinite(far_error) or far_error < 0 or (not far and far_error):
+            raise PackError("mesh bundle far error is invalid")
         names.add(name)
         row = dict(name=name, mesh=text_at(mesh, "mesh"), colour_set=colour_set,
+                   far=far, far_error=far_error,
                    matrix=[list(transform[i:i + TRANSFORM_AXES])
                            for i in range(0, TRANSFORM_AXES ** 2, TRANSFORM_AXES)],
                    position=list(transform[TRANSFORM_AXES ** 2:]))
@@ -186,11 +196,16 @@ def decode(data, *, rest_only=False):
                 raise PackError("LMOR sibling has no LMSH with levels")
             morph_asset.validate_mesh(blob, mesh[1])
     for row in copies:
-        mesh = entries.get(row["mesh"])
-        colours = entries.get(lcol_asset.name_for_mesh(row["mesh"]))
-        if mesh is None or mesh[0] != mesh_asset.TYPE or colours is None or colours[0] != lcol_asset.TYPE:
-            raise PackError("mesh bundle copy needs an LMSH and LCOL")
-        lcol_asset.validate_mesh(colours[1], mesh[1], row["colour_set"])
+        for mesh_id in filter(None, (row["mesh"], row["far"])):
+            mesh = entries.get(mesh_id)
+            colours = entries.get(lcol_asset.name_for_mesh(mesh_id))
+            if mesh is None or mesh[0] != mesh_asset.TYPE or colours is None or colours[0] != lcol_asset.TYPE:
+                raise PackError("mesh bundle copy needs an LMSH and LCOL")
+            lcol_asset.validate_mesh(colours[1], mesh[1], row["colour_set"])
+        far = row["far"]
+        if far and (entries.get(luvs_layout.name_for_mesh(far), (None,))[0] != texture_asset.UVS_TYPE
+                    or lod_asset.name_for_mesh(far) in entries):
+            raise PackError("mesh bundle far mesh needs LUVS and has no levels")
     return [(name, kind, blob) for name, (kind, blob) in sorted(entries.items())], copies
 
 
@@ -206,7 +221,7 @@ def part_names(name, meshes):
 
 def rest_parts(entries, copies, *, allow_empty=False):
     """The rest ids in cluster range order, excluding copy prototypes."""
-    shapes = {row["mesh"] for row in copies}
+    shapes = {mesh for row in copies for mesh in (row["mesh"], row.get("far")) if mesh}
     rests = sorted(key for key, kind, _ in entries if kind == mesh_asset.TYPE and key not in shapes)
     if not rests and not allow_empty:
         raise PackError("a mesh bundle needs a rest mesh")

@@ -4,6 +4,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -13,6 +14,7 @@ from r3d.objects.instances import Instance  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 SIDE = 8.0
+FAR_VIEW = 1024 * SIDE
 BOX = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
 BOX_TRIANGLES = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
                           [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
@@ -93,8 +95,85 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(positions[:, 0].max(), 1.01 * SIDE)
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
+    def bake_repeats(self, region):
+        from r3d import mesh_import
+        from r3d.import_settings import albedo_jobs, load_import_settings
+
+        source_of(self.root, {'first': (BOX * SIDE, BOX_TRIANGLES),
+                              'second': (BOX * SIDE + [2 * SIDE, 0, 0], BOX_TRIANGLES),
+                              'rest': plate(SIDE, SIDE, 3 * SIDE)})
+        path = self.root / 'mesh.import.toml'
+        path.write_text(path.read_text().replace('name = "mesh"\n', '') +
+                        '\nsimplify = { dense_edge = 8.0, seal_seams = false, colour_deviation = 1.0 }\n'
+                        '[[variants]]\nname = "mesh"\ntriangles = 96\n')
+        job, = albedo_jobs(load_import_settings(path))
+        camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=0.1, region=region)
+        scene = SimpleNamespace(camera=SimpleNamespace(component=camera), region=region)
+        geometry = mesh_import.bake_geometry(job, scene, carve=True)
+        return job, scene, geometry
+
+    def test_two_copies_share_the_far_mesh_and_its_pages(self):
+        from r3d import lcol_asset, lod_asset, mesh_asset, mesh_bundle, mesh_import
+        from r3d.texture import texture_asset
+
+        job, scene, geometry = self.bake_repeats(((0, 0, FAR_VIEW), (SIDE, SIDE, FAR_VIEW + SIDE)))
+        mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
+        entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+        first, second = rows
+        far, = [name for name, kind, _ in entries if kind == mesh_asset.TYPE and name.endswith('~far')]
+        self.assertEqual([row['far'] for row in rows], [far, far])
+        self.assertEqual(far, first['mesh'] + '~far')
+        self.assertEqual([first['colour_set'], second['colour_set']], [0, 1])
+        self.assertNotIn(lod_asset.name_for_mesh(far), {name for name, _, _ in entries})
+        page, = [texture_asset.decode(blob) for name, kind, blob in entries
+                 if kind == texture_asset.TYPE and name.startswith(far)]
+        self.assertLess(len(page.levels[0]), 256)
+        colours, = [blob for name, _, blob in entries if name == lcol_asset.name_for_mesh(far)]
+        self.assertEqual(len(lcol_asset.decode(colours)[3]), 2)
+        report, = geometry.mesh_report['impostors']
+        self.assertTrue(report['qualified'])
+        rest = len(geometry.tris)
+        self.assertEqual(geometry.mesh_report['scene_total'], rest + 2 * report['finest_triangles'])
+        self.assertEqual(geometry.mesh_report['stored_total'], rest + report['finest_triangles'] + report['impostor_triangles'])
+
+    def test_levels_rebuild_preserves_far_products_and_copy_rows(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.lod.levels_stage import levels
+
+        job, scene, geometry = self.bake_repeats(((0, 0, FAR_VIEW), (SIDE, SIDE, FAR_VIEW + SIDE)))
+        mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
+        start = (self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes()
+        entries, rows = mesh_bundle.decode(start)
+        far = rows[0]['far']
+        self.assertTrue(far)
+        rebuilt = levels(start, job.asset_name, job.settings.lod, job.settings.meshlet_triangles, start=start)
+        after, placed = mesh_bundle.decode(rebuilt)
+        self.assertEqual(placed, rows)
+        self.assertEqual([entry for entry in after if entry[0].startswith(far)],
+                         [entry for entry in entries if entry[0].startswith(far)])
+
+    def test_error_above_tolerance_and_missing_region_do_not_get_an_impostor(self):
+        for region in (((SIDE, 0, 0), (2 * SIDE, SIDE, SIDE)), None):
+            with self.subTest(region=region):
+                _, _, geometry = self.bake_repeats(region)
+                shape, = geometry.shapes
+                self.assertNotIn('impostor', shape)
+                report, = geometry.mesh_report['impostors']
+                self.assertFalse(report['qualified'])
+
 
 class ImpostorPageTests(unittest.TestCase):
+    def test_sized_page_can_stack_masks_beside_a_taller_mask(self):
+        from r3d.cards.pages import pack_pages
+
+        masks = [np.ones((16, 8), bool), np.ones((8, 8), bool), np.eye(8, dtype=bool)]
+        pages, rects = pack_pages(masks, side=None)
+        page, = pages
+        self.assertEqual(page.shape, (32, 32))
+        for mask, (index, x, y, width, height) in zip(masks, rects):
+            self.assertEqual(index, 0)
+            np.testing.assert_array_equal(page[y:y + height, x:x + width], mask)
+
     def test_a_sized_page_is_the_smallest_square_that_holds_the_masks(self):
         from r3d.cards.pages import pack_pages
 
