@@ -3,10 +3,10 @@
 [[bake]]
 output = "bistro.ground.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "89600a55d2bbca6009639db38039ce16e5b5a9ff81a714487c98d70e52aca4ff"
-sha256 = "fc8341319bc88963db24c03b887b4ad86aa7ff8dccb6e2a8eff66d4020dd67c9"
+key = "76877a87bd6e42d8e141e7d58a10ec0cd4564224205dbdb8c742e84a2c210db9"
+sha256 = "1bb34f37acff6b8fc70d6b835c1c8cf9e9c6da22339e3159ac09b4db904fe038"
 size = 288
-run = 47872142446
+run = 47903424112
 host = "Linux x86_64"
 
 [[bake]]
