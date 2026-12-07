@@ -3945,12 +3945,11 @@ class RecordFramesTests(unittest.TestCase):
         class Interrupted:
             Empty = device.queue.Empty
 
-            class Queue:
-                def get(self, timeout=None):
-                    raise KeyboardInterrupt
-
-                def put(self, item):
-                    pass
+            class Queue(device.queue.Queue):
+                def get(self, block=True, timeout=None):
+                    if timeout is not None:  # steer's wait for a console line
+                        raise KeyboardInterrupt
+                    return super().get(block, timeout)
 
         connection = RecordingBoard([framerec_packet(self.FIRST)])
         with mock.patch.object(device, "queue", Interrupted):
@@ -3995,6 +3994,29 @@ class RecordFramesTests(unittest.TestCase):
         self.assertEqual(written, b"")
         self.assertIn("FRAMEREC_REFUSED: no room in PSRAM", log)
         store.release.assert_called_once_with(BOARD, "token")
+
+    def test_a_stalled_sink_never_stops_the_board_being_read(self):
+        # A pipe nobody drains holds the sink's write; a board unread meanwhile loses USB packets.
+        connection = RecordingBoard([framerec_packet(self.FIRST), framerec_packet(self.SECOND)])
+
+        class StalledSink(io.BytesIO):
+            read_while_held = None
+
+            def write(self, data):
+                if self.read_while_held is None:
+                    deadline = time.monotonic() + 2
+                    while connection.chunks and time.monotonic() < deadline:
+                        time.sleep(0.001)
+                    self.read_while_held = not connection.chunks
+                return super().write(data)
+
+        sink, log = StalledSink(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        with mock.patch.object(device, "open_when_free", return_value=connection):
+            status = device.record_frames(args, mock_store(), BOARD, [], sink, log)
+        self.assertTrue(sink.read_while_held, "the board went unread while the sink was held")
+        self.assertEqual(status, 0)
+        self.assertEqual(sink.getvalue(), self.FIRST + self.SECOND)
 
     def test_a_refusal_after_begin_answers_a_typed_line_and_the_record_goes_on(self):
         connection = RecordingBoard([b"FRAMEREC_BEGIN ring=98304 keyframe_every=30\n", framerec_packet(self.FIRST),
