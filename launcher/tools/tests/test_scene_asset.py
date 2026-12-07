@@ -65,6 +65,93 @@ class SceneFiles(unittest.TestCase):
         return scene_asset.bake(self.scene(objects, head))
 
 
+class SceneFarTests(SceneFiles):
+    def expanded(self, far=True):
+        scene = load_scene(self.scene(renderer("a.import.toml")))
+        copies = [
+            dict(name=f"{shape}{index}", mesh=shape, matrix=build_pack.IDENTITY,
+                 position=[float(index), 0.0, 0.0], colour_set=index,
+                 **(dict(far=f"{shape}~far", far_error=0.25) if far else {}))
+            for shape in ("shape-a", "shape-b") for index in range(2)]
+        return scene, copies
+
+    def test_expanded_copies_add_far_renderers_only_when_named(self):
+        for far in (False, True):
+            with self.subTest(far=far):
+                scene, copies = self.expanded(far)
+                expanded = build_pack.expand_copies(scene, {"a": copies})
+                self.assertEqual(len(expanded.renderers), 5 if far else 3)
+                decoded = scene_asset.decode(scene_asset.encode(expanded))
+                for batch in decoded["batches"]:
+                    geometry = decoded["renderers"][batch["renderer"]]
+                    if far:
+                        alternate = decoded["renderers"][batch["far_renderer"]]
+                        self.assertEqual(alternate, dict(mesh=geometry["mesh"] + "~far",
+                                                         entity=geometry["entity"], colour_set=0))
+                        self.assertEqual(batch["far_error"], 0.25)
+                    else:
+                        self.assertIsNone(batch["far_renderer"])
+                        self.assertEqual(batch["far_error"], 0.0)
+
+    def test_shape_rows_agree_on_far_mesh_and_positive_f32_error(self):
+        for change in (dict(far=""), dict(far="other"), dict(far_error=0.5),
+                       dict(far_error=0.0), dict(far_error=-0.25), dict(far_error=math.inf),
+                       dict(far_error=math.nan), dict(far_error=1e-100), dict(far_error=1e100)):
+            with self.subTest(change=change):
+                scene, copies = self.expanded()
+                copies[1].update(change)
+                with self.assertRaisesRegex(ValueError, "far"):
+                    scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+
+    def test_bad_far_rows_are_refused(self):
+        scene, copies = self.expanded()
+        entry = scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+        decoded = scene_asset.decode(entry)
+        batches = decoded["batches"]
+        for part, row, field, fmt, value in (
+                ("batches", 0, 12, "H", len(batches)),
+                ("batches", 1, 12, "H", 0),
+                ("batches", 1, 12, "H", scene_asset.FAR_NONE),
+                ("batches", 0, 14, "H", 1),
+                ("fars", 0, 0, "H", len(decoded["renderers"])),
+                ("fars", 0, 0, "H", batches[0]["renderer"]),
+                ("fars", 0, 0, "H", batches[1]["renderer"]),
+                ("fars", 1, 0, "H", batches[0]["far_renderer"]),
+                ("fars", 0, 2, "H", 1),
+                ("fars", 0, 4, "f", 0.0),
+                ("fars", 0, 4, "f", -0.25),
+                ("fars", 0, 4, "f", math.inf),
+                ("fars", 0, 4, "f", math.nan)):
+            with self.subTest(part=part, row=row, field=field, value=value):
+                broken = bytearray(entry)
+                part_index = scene_asset.PARTS.index(part)
+                at = HEADER.unpack_from(entry)[1 + len(scene_asset.PARTS) + part_index]
+                struct.pack_into("<" + fmt, broken, at + row * scene_asset.ROWS[part_index].size + field, value)
+                with self.assertRaisesRegex(SceneError, "far|reserved"):
+                    scene_asset.decode(broken)
+
+    def test_far_mesh_needs_a_set_per_copy_and_each_referenced_set(self):
+        scene, copies = self.expanded()
+        entry = scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+        sufficient = {"shape-a~far": 2, "shape-b~far": 2}
+        scene_asset.decode(entry, colour_set_counts=sufficient)
+        for mesh in sufficient:
+            with self.subTest(mesh=mesh), self.assertRaisesRegex(SceneError, "far.*colour sets"):
+                scene_asset.decode(entry, colour_set_counts=sufficient | {mesh: 1})
+        broken = bytearray(entry)
+        part = scene_asset.PARTS.index("places")
+        at = HEADER.unpack_from(entry)[1 + len(scene_asset.PARTS) + part]
+        place = scene_asset.ROWS[part]
+        *offset, _ = place.unpack_from(entry, at)
+        place.pack_into(broken, at, *offset, sufficient["shape-a~far"])
+        with self.assertRaisesRegex(SceneError, "far.*colour sets"):
+            scene_asset.decode(broken, colour_set_counts=sufficient)
+
+    def test_v6_is_refused_with_the_version_message(self):
+        with self.assertRaisesRegex(SceneError, "version 6, this reads 7"):
+            scene_asset.decode(struct.pack("<H", 6))
+
+
 class SceneEntryTests(SceneFiles):
     def test_header_size_mismatch_raises_scene_error(self):
         owner_size = HEADER.size + 1
@@ -389,10 +476,6 @@ class SceneEntryRefusalTests(unittest.TestCase):
             struct.pack_into("<H", entry, parents + row * scene_asset.PARENT.size, parent)
             with self.subTest(row=row, parent=parent), self.assertRaisesRegex(SceneError, message):
                 scene_asset.decode(entry)
-        entry = bytearray(original)
-        entry[2 * (1 + len(scene_asset.PARTS))] = 1
-        with self.assertRaisesRegex(SceneError, "header's padding"):
-            scene_asset.decode(entry)
         skin = HEADER.unpack_from(original)[1 + len(scene_asset.PARTS) + scene_asset.PARTS.index("skinned_renderers")]
         for field, name in enumerate(("mesh", "skin", "skeleton")):
             for raw in (b"x" * NAME_BYTES, bytes(NAME_BYTES)):

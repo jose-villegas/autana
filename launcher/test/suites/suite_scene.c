@@ -1561,7 +1561,7 @@ enum {
     PAIR_PARENTS = PAIR_CAMERA + sizeof(scene_asset_camera_t) + sizeof(scene_asset_settings_t),
     PAIR_LAST_ROW_END = PAIR_PARENTS + 3 * sizeof(uint16_t),
     PAIR_BYTES = PAIR_PARENTS + 4 * sizeof(uint16_t), /* three rows, padded to 4 bytes */
-    PAIR_HEADER_PAD = SCENE_ASSET_AT_COUNTS + SCENE_ASSET_PART_COUNT * sizeof(uint16_t)
+    PAIR_FAR_COUNT = SCENE_ASSET_AT_COUNTS + SCENE_ASSET_FARS * sizeof(uint16_t)
 };
 
 /* One edit that breaks the pair's entry: `width` bytes of `value` at `at`,
@@ -1591,7 +1591,7 @@ static const breakage_t BREAKAGES[] = {
     {"a near plane that is not a number", PAIR_CAMERA + 8, 4, 0x7FC00000U, false, ASSET_ERR_FORMAT},
     {"an infinite field of view", PAIR_CAMERA + 4, 4, 0x7F800000U, false, ASSET_ERR_FORMAT},
     {"a clear colour past 0xFFFFFF", PAIR_CAMERA + 12, 4, 0x1000000U, false, ASSET_ERR_FORMAT},
-    {"the header's padding in use", PAIR_HEADER_PAD, 2, 1, false, ASSET_ERR_FORMAT},
+    {"far rows outside the entry", PAIR_FAR_COUNT, 2, 1, false, ASSET_ERR_BOUNDS},
     {"an entity its own parent", PAIR_PARENTS + 2, 2, 1, false, ASSET_ERR_FORMAT},
     {"a parent listed after its child", PAIR_PARENTS + 2, 2, 2, false, ASSET_ERR_FORMAT},
     {"a parent past the entities", PAIR_PARENTS + 4, 2, 3, false, ASSET_ERR_FORMAT},
@@ -2926,7 +2926,7 @@ put_batch_rows(uint8_t* entry, const uint32_t* offsets, uint16_t turn_count) {
     const scene_asset_renderer_t renderer = {.entity = 1, .colour_set = 0, .mesh = "red"};
     const scene_asset_camera_t camera = {.half_fov_short_tan = 1.0F, .near_z = 1.0F, .clear_rgb = CLEAR_RGB};
     const scene_asset_settings_t settings = {.ambient_color = SKIN_OPTIONS.ambient};
-    const scene_asset_batch_t batch = {.renderer = 0, .copy_count = BATCH_COPIES};
+    const scene_asset_batch_t batch = {.renderer = 0, .copy_count = BATCH_COPIES, .far = SCENE_ASSET_FAR_NONE};
     const r3d_copy_chunk_t chunk = {{BATCH_REACH, 0.0F, 0.0F}, BATCH_REACH};
     const r3d_copy_place_t places[BATCH_COPIES] = {{{-R3D_COPY_STEPS, 0, 0}, 0}, {{R3D_COPY_STEPS, 0, 0}, 1}};
     const r3d_copy_turn_t turns[BATCH_COPIES] = {{{0, 0, 0}, BATCH_LARGEST_W}, {{0, 0, 0}, BATCH_LARGEST_W}};

@@ -236,6 +236,53 @@ open_lod_bits(scene_t* scene) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
+static scene_failure_t
+open_copy_rungs(scene_t* scene) {
+    size_t words = 0;
+    for (int i = 0; i < scene->asset.batch_count; i++) {
+        const r3d_batch_t* batch = &scene->batches[i];
+        if (batch->far != NULL) {
+            words += R3D_COPY_RUNG_WORDS(batch->copy_count);
+        }
+    }
+    if (words != 0) {
+        scene->copy_rungs = scene_allocate(words * sizeof(*scene->copy_rungs), MEMORY_INTERNAL);
+        if (scene->copy_rungs == NULL) {
+            return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
+        }
+        scene->copy_rung_words = words;
+        memset(scene->copy_rungs, 0, words * sizeof(*scene->copy_rungs));
+        uint32_t* next = scene->copy_rungs;
+        for (int i = 0; i < scene->asset.batch_count; i++) {
+            r3d_batch_t* batch = &scene->batches[i];
+            if (batch->far != NULL) {
+                batch->rungs = next;
+                next += R3D_COPY_RUNG_WORDS(batch->copy_count);
+            }
+        }
+    }
+    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+static scene_failure_t
+open_batch_far(scene_t* scene, const asset_pack_t* pack, const scene_asset_far_t* far, r3d_batch_t* batch,
+               uint16_t sets) {
+    const char* mesh = scene->asset.renderers[far->renderer].mesh;
+    scene_renderer_t* r = &scene->renderers[far->renderer];
+    r->colour_sets = (uint16_t)mathi_max(sets, batch->copy_count);
+    const asset_status_t status =
+        r->mesh.lod_group_count != 0 || r->mesh.curve_count != 0
+            ? ASSET_ERR_FORMAT
+            : r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(r->colour_sets - 1U), &r->mesh);
+    if (status != ASSET_OK) {
+        return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
+    }
+    batch->far = &r->mesh;
+    batch->far_error = far->error;
+    batch->far_radius = r3d_batch_copy_radius(&r->mesh);
+    return scene_failure_make(SCENE_OK, ASSET_OK, mesh);
+}
+
 /* The copies of each batch: its renderer's mesh, opened at colour set 0,
  * checked against every copy's set; its chunks into internal RAM, the cull's
  * first read. */
@@ -271,8 +318,14 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
         r3d_batch_t* batch = &scene->batches[i];
         *batch = scene_asset_batch(asset, i, &r->mesh, scene->chunks);
         r->colour_sets = (uint16_t)sets;
+        if (row->far != SCENE_ASSET_FAR_NONE) {
+            const scene_failure_t opened = open_batch_far(scene, pack, &asset->fars[row->far], batch, r->colour_sets);
+            if (opened.status != SCENE_OK) {
+                return opened;
+            }
+        }
     }
-    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+    return open_copy_rungs(scene);
 }
 
 static void*
@@ -288,7 +341,8 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
     const char* mesh =
         lit ? scene->asset.renderers[i].mesh : scene->asset.skinned_renderers[i - scene->asset.renderer_count].mesh;
     r3d_lit_mesh_t* view = &scene->renderers[i].mesh;
-    const memory_take_fn take = scene->renderers[i].batch == NULL ? take_curve_errors : NULL;
+    const scene_renderer_t* r = &scene->renderers[i];
+    const memory_take_fn take = r->batch == NULL && !r->far_only ? take_curve_errors : NULL;
     asset_status_t status = r3d_lit_mesh_open(pack, mesh, view, take);
     scene->renderers[i].opened_curve_errors = view->curve_errors;
     if (status == ASSET_ERR_MEMORY) {
@@ -312,6 +366,9 @@ static scene_failure_t
 open_meshes(scene_t* scene, const asset_pack_t* pack) {
     for (int i = 0; i < scene->asset.batch_count; i++) {
         scene->renderers[scene->asset.batches[i].renderer].batch = &scene->batches[i];
+    }
+    for (int i = 0; i < scene->asset.far_count; i++) {
+        scene->renderers[scene->asset.fars[i].renderer].far_only = true;
     }
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_failure_t opened = open_mesh(scene, pack, i);
@@ -473,6 +530,7 @@ free_columns(scene_t* scene) {
     scene_animation_release(scene);
     memory_free(scene->light_transfer);
     memory_free(scene->lod_bits);
+    memory_free(scene->copy_rungs);
     memory_free(scene->chunks);
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_texturing_free(&scene->renderers[i]);
@@ -799,7 +857,7 @@ int
 scene_renderer_index(const scene_t* scene, scene_row_t entity) {
     assert(entity < scene->asset.entity_count);
     for (int i = 0; i < scene->renderer_count; i++) {
-        if (scene->renderers[i].entity == entity) {
+        if (scene->renderers[i].entity == entity && !scene->renderers[i].far_only) {
             return i;
         }
     }
@@ -822,6 +880,7 @@ scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene) {
     /* Each copy's level carries from frame to frame. Sized as allocated: a
      * renderer given a mesh with fewer levels keeps its words. */
     checkpoint_capture_at(saved, &scene->lod_bits, scene->lod_bit_words * sizeof(*scene->lod_bits));
+    checkpoint_capture_at(saved, &scene->copy_rungs, scene->copy_rung_words * sizeof(*scene->copy_rungs));
     scene_animation_checkpoint_capture(saved, scene);
 }
 #endif

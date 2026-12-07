@@ -44,13 +44,15 @@ r3d_batch_copy_radius(const r3d_lit_mesh_t* mesh) {
 
 spheref_t
 r3d_batch_chunk_sphere(const r3d_batch_t* batch, int chunk) {
-    return (spheref_t){batch->chunks[chunk].centre, batch->chunks[chunk].reach + batch->copy_radius};
+    return (spheref_t){batch->chunks[chunk].centre,
+                       batch->chunks[chunk].reach + mathf_max(batch->copy_radius, batch->far_radius)};
 }
 
 void
 r3d_batch_copy_mesh(const r3d_batch_t* batch, const r3d_lit_mesh_t* mesh, int copy, r3d_lit_mesh_t* out) {
     *out = *mesh;
-    const uint32_t at = (uint32_t)batch->places[copy].colour_set * batch->colour_stride;
+    const uint32_t stride = mesh == batch->far ? r3d_lit_mesh_colour_stride(mesh) : batch->colour_stride;
+    const uint32_t at = (uint32_t)batch->places[copy].colour_set * stride;
     if (out->colors != NULL) {
         out->colors += at;
     }

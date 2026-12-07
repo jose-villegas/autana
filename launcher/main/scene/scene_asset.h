@@ -28,7 +28,13 @@ typedef struct {
 typedef struct {
     uint16_t renderer, copy_count;
     uint32_t first_copy, first_chunk; /* into places and turns, and into chunks */
+    uint16_t far, reserved;
 } scene_asset_batch_t;
+
+typedef struct {
+    uint16_t renderer, reserved;
+    float error;
+} scene_asset_far_t;
 
 typedef struct {
     uint16_t entity, pad;
@@ -64,7 +70,7 @@ typedef struct {
 typedef struct {
     uint16_t entity_count, renderer_count, camera_count;
     uint16_t light_count, skinned_renderer_count, animator_count, clip_count;
-    uint16_t batch_count, chunk_count, copy_count;
+    uint16_t batch_count, chunk_count, copy_count, far_count;
     const scene_asset_name_t* names;
     const scene_asset_transform_t* transforms;
     const scene_asset_renderer_t* renderers;
@@ -79,6 +85,7 @@ typedef struct {
     const r3d_copy_chunk_t* chunks;
     const r3d_copy_place_t* places; /* copy_count */
     const r3d_copy_turn_t* turns;   /* copy_count */
+    const scene_asset_far_t* fars;
 } scene_asset_t;
 
 /* Checks every row once and returns the first failure: ASSET_ERR_VERSION,

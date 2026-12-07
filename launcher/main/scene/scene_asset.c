@@ -25,8 +25,9 @@ _Static_assert(sizeof(scene_asset_name_t) == SCENE_ASSET_NAME_SIZE
 _Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_renderer_t) == 36
                    && sizeof(scene_asset_camera_t) == 16 && sizeof(scene_asset_light_t) == 20
                    && sizeof(scene_asset_skinned_renderer_t) == 100 && sizeof(scene_asset_animator_t) == 12
-                   && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 12
-                   && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8 && sizeof(r3d_copy_turn_t) == 8,
+                   && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 16
+                   && sizeof(scene_asset_far_t) == 8 && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8
+                   && sizeof(r3d_copy_turn_t) == 8,
                "SCNE mapped row layouts");
 _Static_assert(SCENE_ASSET_AT_COUNTS == sizeof(uint16_t)
                    && SCENE_ASSET_AT_OFFSETS
@@ -144,7 +145,15 @@ settings_fit(const scene_asset_t* scene, const void* row) {
 static bool
 batch_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_batch_t* b = row;
-    return b->renderer < scene->renderer_count && b->copy_count > 0;
+    return b->renderer < scene->renderer_count && b->copy_count > 0 && b->reserved == 0
+           && (b->far == SCENE_ASSET_FAR_NONE || b->far < scene->far_count);
+}
+
+static bool
+far_fits(const scene_asset_t* scene, const void* row) {
+    const scene_asset_far_t* far = row;
+    return far->renderer < scene->renderer_count && far->reserved == 0 && isfinite(far->error) && far->error > 0.0F
+           && scene->renderers[far->renderer].colour_set == 0;
 }
 
 static bool
@@ -164,6 +173,7 @@ static bool
 batches_cover(const scene_asset_t* scene) {
     uint32_t copies = 0;
     uint32_t chunks = 0;
+    int fars = 0;
     for (int i = 0; i < scene->batch_count; i++) {
         const scene_asset_batch_t* b = &scene->batches[i];
         if (b->first_copy != copies || b->first_chunk != chunks) {
@@ -174,10 +184,24 @@ batches_cover(const scene_asset_t* scene) {
                 return false;
             }
         }
+        if (b->far != SCENE_ASSET_FAR_NONE) {
+            const uint16_t renderer = scene->fars[b->far].renderer;
+            if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity) {
+                return false;
+            }
+            for (int j = 0; j < scene->batch_count; j++) {
+                const scene_asset_batch_t* other = &scene->batches[j];
+                if (other->renderer == renderer
+                    || (j < i && other->far != SCENE_ASSET_FAR_NONE && scene->fars[other->far].renderer == renderer)) {
+                    return false;
+                }
+            }
+            fars++;
+        }
         copies += b->copy_count;
         chunks += (uint32_t)r3d_batch_chunks(b->copy_count);
     }
-    return copies == scene->copy_count && chunks == scene->chunk_count;
+    return copies == scene->copy_count && chunks == scene->chunk_count && fars == scene->far_count;
 }
 
 typedef struct {
@@ -201,7 +225,8 @@ static const part_layout_t LAYOUT[SCENE_ASSET_PART_COUNT] = {
     PART_LAYOUT(batches, batch_count),
     PART_LAYOUT(chunks, chunk_count),
     PART_LAYOUT(places, copy_count),
-    {sizeof(r3d_copy_turn_t), offsetof(scene_asset_t, turns), offsetof(scene_asset_t, copy_count)}};
+    {sizeof(r3d_copy_turn_t), offsetof(scene_asset_t, turns), offsetof(scene_asset_t, copy_count)},
+    PART_LAYOUT(fars, far_count)};
 
 static bool
 row_fits(const scene_asset_t* scene, int part, const void* row) {
@@ -220,6 +245,7 @@ row_fits(const scene_asset_t* scene, int part, const void* row) {
         case SCENE_ASSET_CHUNKS: return chunk_fits(row);
         case SCENE_ASSET_PLACES: return true;
         case SCENE_ASSET_TURNS: return turn_fits(row);
+        case SCENE_ASSET_FARS: return far_fits(scene, row);
         default: return false;
     }
 }
@@ -263,7 +289,7 @@ check_rows(const scene_asset_t* scene) {
 asset_status_t
 scene_asset_open(asset_view_t entry, scene_asset_t* out) {
     *out = (scene_asset_t){0};
-    /* A v1 entry may be shorter than the v2 header; report its version before its bounds. */
+    /* Older entries can have shorter headers, so check the version first. */
     if (entry.size >= sizeof(uint16_t) && asset_read_u16(entry.data) != SCENE_ASSET_VERSION) {
         return ASSET_ERR_VERSION;
     }

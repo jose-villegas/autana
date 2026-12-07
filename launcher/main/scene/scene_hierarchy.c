@@ -115,9 +115,11 @@ static void
 list_active_renderers(scene_t* scene) {
     scene->active_renderer_count = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
-        const scene_row_t e = scene->renderers[i].entity;
+        const scene_renderer_t* r = &scene->renderers[i];
+        const scene_row_t e = r->entity;
         /* A skin settled without its buffers did not fit: it is not drawn. */
-        if ((scene->flags[e] & SCENE_FLAG_ACTIVE) != 0 && !scene->skinned_renderers[e].starved && resident(scene, i)) {
+        if (!r->far_only && (scene->flags[e] & SCENE_FLAG_ACTIVE) != 0 && !scene->skinned_renderers[e].starved
+            && resident(scene, i)) {
             scene->active_renderers[scene->active_renderer_count++] = (uint16_t)i;
         }
     }
