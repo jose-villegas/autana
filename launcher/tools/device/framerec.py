@@ -50,7 +50,7 @@ AFTER_DROP = 2
 GENERATED = 4
 
 HEAD = struct.Struct("<HI")
-HEADER = struct.Struct("<HHHH32s")
+HEADER = struct.Struct(f"<HHHH{read_define(FORMAT_HEADER, 'FRAME_RECORD_BUILD_ID_BYTES')}s")
 PACK = struct.Struct("<BI32s")
 FRAME = struct.Struct("<IIBHHI")
 CHOICE = struct.Struct("<hBBHHH")

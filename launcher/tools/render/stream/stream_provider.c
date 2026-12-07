@@ -87,11 +87,11 @@ typedef struct {
 
 static struct {
     uint8_t* bytes;
-    size_t size, capacity, scanned;
+    size_t size, capacity, scanned, frame_bytes;
     bool header, checking;
     stream_status_t status;
     stream_frame_t* frames;
-    int frame_capacity, next, decoded;
+    int next, decoded;
     stream_pack_t* packs;
     size_t pack_count;
     size_t slots[FRAME_RECORD_NO_PACK];
@@ -345,19 +345,37 @@ index_header(size_t at) {
     return true;
 }
 
+/* `block` grown to hold `bytes`, or NULL (the block freed) when there is no
+ * memory for `what`. */
+static void*
+reserve(void* block, size_t* capacity, size_t bytes, const char* what) {
+    if (*capacity >= bytes && block != NULL) {
+        return block;
+    }
+    /* Doubled at least: a mesh rebuilt each frame (water) grows a little at
+     * a time, and a realloc per frame is what the frame watch reports. */
+    const size_t want = *capacity <= SIZE_MAX / 2 && bytes < *capacity * 2 ? *capacity * 2 : bytes;
+    void* grown = realloc(block, want > 0 ? want : 1);
+    if (grown == NULL) {
+        free(block);
+        *capacity = 0;
+        refuse("no memory for %s", what);
+        return NULL;
+    }
+    *capacity = want;
+    return grown;
+}
+
 static bool
 index_frame(frame_record_frame_t row, size_t begin, size_t end) {
     if (stream.status.frames == INT_MAX) {
         return refuse("too many frames");
     }
-    if (stream.status.frames == stream.frame_capacity) {
-        const int capacity = stream.frame_capacity < INT_MAX / 2 ? (stream.frame_capacity + 1) * 2 : INT_MAX;
-        void* grown = realloc(stream.frames, (size_t)capacity * sizeof *stream.frames);
-        if (grown == NULL) {
-            return refuse("no memory for frame index");
-        }
-        stream.frames = grown;
-        stream.frame_capacity = capacity;
+    stream.frames = reserve(stream.frames, &stream.frame_bytes,
+                            (size_t)(stream.status.frames + 1) * sizeof *stream.frames, "frame index");
+    if (stream.frames == NULL) {
+        stream.status.frames = 0;
+        return false;
     }
     if (stream.status.frames > 0 && stream.frames[stream.status.frames - 1].record.index >= row.index) {
         return refuse("frame indices must increase");
@@ -373,14 +391,10 @@ append_bytes(const uint8_t* bytes, size_t count) {
         return refuse("invalid stream size");
     }
     const size_t needed = stream.size + count;
-    if (needed > stream.capacity) {
-        const size_t capacity = needed <= SIZE_MAX / 2 ? needed * 2 : needed;
-        void* grown = realloc(stream.bytes, capacity);
-        if (grown == NULL) {
-            return refuse("no memory for stream bytes");
-        }
-        stream.bytes = grown;
-        stream.capacity = capacity;
+    stream.bytes = reserve(stream.bytes, &stream.capacity, needed, "stream bytes");
+    if (stream.bytes == NULL) {
+        stream.size = 0;
+        return false;
     }
     if (count > 0) {
         memcpy(stream.bytes + stream.size, bytes, count);
@@ -472,27 +486,6 @@ open_batch(stream_mesh_t* m, frame_record_where_t where) {
     return refuse("batch place does not name a batch row");
 }
 
-/* `block` grown to hold `bytes`, or NULL (the block freed) when there is no
- * memory for `what`. */
-static void*
-reserve(void* block, size_t* capacity, size_t bytes, const char* what) {
-    if (*capacity >= bytes && block != NULL) {
-        return block;
-    }
-    /* Doubled at least: a mesh rebuilt each frame (water) grows a little at
-     * a time, and a realloc per frame is what the frame watch reports. */
-    const size_t want = bytes > *capacity * 2 ? bytes : *capacity * 2;
-    void* grown = realloc(block, want > 0 ? want : 1);
-    if (grown == NULL) {
-        free(block);
-        *capacity = 0;
-        refuse("no memory for %s", what);
-        return NULL;
-    }
-    *capacity = want;
-    return grown;
-}
-
 static bool
 pose_mesh(stream_mesh_t* m) {
     if (m->pose_at == 0) {
@@ -516,7 +509,7 @@ pose_mesh(stream_mesh_t* m) {
     }
     mat4f_t* palette = m->palette;
     r3d_skin_output_t output;
-    if (palette == NULL || m->output == NULL || !r3d_skin_output_init(&m->mesh, m->output, output_bytes, &output)) {
+    if (!r3d_skin_output_init(&m->mesh, m->output, output_bytes, &output)) {
         return refuse("invalid skin output");
     }
     memcpy(palette, stream.bytes + m->pose_at + sizeof pose, palette_bytes);
@@ -650,8 +643,8 @@ build_mesh(stream_mesh_t* m) {
         return false;
     }
     r3d_dynamic_mesh_t built;
-    if (m->output == NULL || !r3d_dynamic_mesh_init(&built, m->output, bytes, capacity, row.position_scale)) {
-        return refuse("invalid dynamic capacity or no memory");
+    if (!r3d_dynamic_mesh_init(&built, m->output, bytes, capacity, row.position_scale)) {
+        return refuse("invalid dynamic capacity");
     }
     const size_t positions = (size_t)row.vertices * sizeof(vec3f_t);
     const size_t colours = (size_t)row.vertices * sizeof(uint8_t[3]);
