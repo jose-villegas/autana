@@ -102,8 +102,8 @@ job_run_paid(int16_t* core1_offset, int items, int split_item_ns, job_fn_t fn, v
     if (job_fork_pays(items, split_item_ns)) {
         return job_run_steered(core1_offset, fn, first_half, second_half, ctx_size);
     }
-    fn(first_half);
     fn((void*)second_half);
+    fn(first_half);
     return false;
 }
 

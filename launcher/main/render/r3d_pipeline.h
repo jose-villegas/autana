@@ -216,8 +216,8 @@ typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;
 
 /* A row assigning top_permille / JOB_SHARE_PERMILLE of estimated work to the
  * top slice, or the middle row with no work. The histogram weighs triangles
- * and ribbons per bucket. out_weight, when set, counts triangle-rows, with
- * a floor of R3D_DRAW_FORK_WEIGHT for any batch carrying curves. */
+ * and ribbons per bucket. out_weight, when set, counts the clusters'
+ * triangle-rows. */
 int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
                             int height, int top_permille, int* out_weight);
 

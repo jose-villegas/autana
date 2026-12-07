@@ -1219,15 +1219,18 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
     const int bottom = work->end_row;
     const bool every_row = top == 0 && bottom == raster->height;
     int mid;
+    int triangle_rows = 0;
     if (every_row) {
         mid = r3d_pipeline_draw_split(work->batch.parts, work->batch.count, last ? &work->curves : NULL, raster->height,
-                                      job_share_permille(draw_share), out_weight);
+                                      job_share_permille(draw_share), &triangle_rows);
     } else {
-        /* Partial redraws fork at the midpoint without walking the histogram. */
-        *out_weight = R3D_DRAW_FORK_WEIGHT;
         draw_share = NULL;
         mid = (top + bottom) / 2;
     }
+    /* Curve slices always gained from the fork, and partial redraws split at
+     * their midpoint without the walk that weighs them: both fork. */
+    const bool weighed = every_row && !(last && work->curves.count > 0);
+    *out_weight = weighed ? triangle_rows : R3D_DRAW_FORK_WEIGHT;
     mine->work_index = 1;
     other->work_index = 0;
     mine->target = &work->targets[1];

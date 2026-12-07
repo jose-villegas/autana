@@ -778,9 +778,7 @@ r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const 
         }
     }
     if (out_weight != NULL) {
-        const int mesh_weight = triangle_rows > INT_MAX ? INT_MAX : (int)triangle_rows;
-        /* Curve batches pay for a fork even when their mesh weight falls short. */
-        *out_weight = curves != NULL && curves->count > 0 ? mathi_max(mesh_weight, R3D_DRAW_FORK_WEIGHT) : mesh_weight;
+        *out_weight = triangle_rows > INT_MAX ? INT_MAX : (int)triangle_rows;
     }
     return draw_split_row(weight, height, top_permille);
 }

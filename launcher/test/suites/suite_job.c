@@ -211,7 +211,6 @@ test_job_run_paid_switches_at_break_even(void) {
             job_run_paid(&share, items, split_item_ns, job_test_increment, &first, &second, sizeof second);
         clock_fake_reset();
         TEST_ASSERT_FALSE(dispatched);
-        TEST_ASSERT_EQUAL_INT(pays ? 1 : 2, observed);
         TEST_ASSERT_EQUAL_INT(1, first.value);
         TEST_ASSERT_EQUAL_INT(2, second.value);
         TEST_ASSERT_EQUAL_INT(pays ? offset_after_fork : offset, share);

@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef DEVICE_BUILD
+#include "clock_fake.h"
+#endif
 #include "core/job.h"
 #include "core/memory.h"
 #include "image/pixel/rgb565.h"
@@ -880,25 +883,35 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
     TEST_ASSERT_LESS_THAN_INT(long_ribbon, curve_only);
 }
 
+#ifndef DEVICE_BUILD
+/* The wall's batch and the line's stub batch each weigh too little to fork
+ * their draw, so their shares hold; the line's ribbon, drawn in the last
+ * batch, makes that draw fork, and steering moves its share. */
 static void
-test_a_batch_with_curves_weighs_enough_to_fork(void) {
-    enum { FIRST_CLUSTER_ROW = 40, LAST_CLUSTER_ROW = 41 };
+test_a_batch_with_curves_forks_its_draw(void) {
+    enum { READINGS = 64 };
 
-    const r3d_lit_cluster_t cluster = {.triangle_count = 1};
-    const r3d_lit_mesh_t mesh = {.clusters = &cluster};
-    const uint16_t cluster_index = 0;
-    const r3d_pipeline_rows_t rows = {.y0 = FIRST_CLUSTER_ROW * R3D_SUBPIXEL, .y1 = LAST_CLUSTER_ROW * R3D_SUBPIXEL};
-    const r3d_pipeline_part_t part = {&mesh, &cluster_index, 1, &rows};
-    r3d_curve_segment_t segment = {.first_row = 0, .end_row = 1};
-    uint16_t order = 0;
-    r3d_curve_draw_list_t list = {&segment, &order, 1};
-    int mesh_weight;
-    int curve_weight;
-    (void)r3d_pipeline_draw_split(&part, 1, NULL, SIZE, JOB_SHARE_EVEN, &mesh_weight);
-    (void)r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN, &curve_weight);
-    TEST_ASSERT_FALSE(job_fork_pays(mesh_weight, R3D_DRAW_SPLIT_WEIGHT_NS));
-    TEST_ASSERT_TRUE(job_fork_pays(curve_weight, R3D_DRAW_SPLIT_WEIGHT_NS));
+    scene_t* s = line_over_wall(THICK, RED);
+    scene_raster(s, 2, false);
+    const int16_t offset = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+    /* Every timed half takes a different positive time, so any fork steers. */
+    int64_t readings_us[READINGS];
+    readings_us[0] = 0;
+    for (int i = 1; i < READINGS; i++) {
+        readings_us[i] = readings_us[i - 1] + READINGS - i;
+    }
+    for (int curves = 0; curves <= 1; curves++) {
+        raster_split_t split = {.top_offset = {offset, offset}};
+        s->raster.split = &split;
+        clock_fake_script(readings_us, READINGS);
+        draw_with_curves(s, curves != 0);
+        clock_fake_reset();
+        s->raster.split = NULL;
+        TEST_ASSERT_EQUAL_INT(offset, split.top_offset[0]);
+        TEST_ASSERT_EQUAL_INT(curves == 0, split.top_offset[1] == offset);
+    }
 }
+#endif
 
 static void
 test_curve_boxes_are_tested_once_even_without_depth_fit(void) {
@@ -1043,7 +1056,9 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
     RUN_TEST(test_widened_curves_reach_both_edge_rows);
     RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);
-    RUN_TEST(test_a_batch_with_curves_weighs_enough_to_fork);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_a_batch_with_curves_forks_its_draw);
+#endif
     RUN_TEST(test_curve_boxes_are_tested_once_even_without_depth_fit);
     RUN_TEST(test_curve_segment_setup_runs_once_across_slices_and_coverage);
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);

@@ -211,23 +211,31 @@ sequenceDiagram
     C0->>J: cull the dominant curve set's boxes, then set up visible ribbons, past each share
     Note over C0: the same before each share
     J-->>C0: job_wait() after each, the last before the first batch
-    alt fork pays
+    alt transform forks
         C0->>J: transform the clusters past the batch's share
         Note over C0: transform the clusters before that share
-        J-->>C0: job_wait()
+        J-->>C0: job_wait(), then steer the share by both halves' times
     else below the break-even
-        Note over C0: transform the whole batch
+        Note over C0: transform both halves
     end
     Note over C0: pick the row at the instance's top share
     alt draw forks
-        C0->>J: clear and draw the top rows
-        Note over C0: clear and draw the bottom rows
-        Note over C0,J: the last batch draws curves in each half
-        J-->>C0: job_wait()
+        C0->>J: clear and draw the top rows, the last batch's curves in them
+        Note over C0: the same for the bottom rows
+        J-->>C0: job_wait(), then steer the share by both halves' times
     else below the break-even
         Note over C0: clear and draw both halves
     end
-    Note over C0: job_share_update() steers each share by both halves' times
+```
+
+The app's `frame()` then upscales into the framebuffer once present has
+sent the previous frame:
+
+```mermaid
+sequenceDiagram
+    participant C0 as core 0, shell and app
+    participant J as core 1 job worker
+    participant P as present on core 1
     C0->>P: gfx_present_wait()
     Note over C0: frame()
     C0->>J: upscale the top rows at the upscale share
