@@ -333,3 +333,35 @@ def triangles_near(search, points, reach, pair_batch):
             sizes = np.fromiter(map(len, balls), dtype=int, count=len(batch))
             if sizes.any():
                 yield np.repeat(batch, sizes), rows[np.concatenate(balls).astype(int)]
+
+
+# Limit temporary arrays of candidate ray and triangle pairs.
+RAY_PAIR_BATCH = 1 << 16
+
+
+def segment_hits(search, origins, directions, reach):
+    """First triangle on each ray segment, as (hit, distance, triangle). Shared edges use opposite
+    signed edge tests and exact distance ties take the lowest triangle row."""
+    distance = np.full(len(origins), np.inf)
+    triangle = np.zeros(len(origins), dtype=int)
+    centre = origins + directions * (reach / 2)
+    radius = np.nextafter(reach / 2 * np.linalg.norm(directions, axis=1).max(initial=0), np.inf)
+    for rays, rows in triangles_near(search, centre, radius, RAY_PAIR_BATCH):
+        a, b, c = (search.corners[rows] - origins[rays, None]).transpose(1, 0, 2)
+        d = directions[rays]
+        ab = (np.cross(a, b) * d).sum(axis=1)
+        bc = (np.cross(b, c) * d).sum(axis=1)
+        ca = (np.cross(c, a) * d).sum(axis=1)
+        normal = np.cross(b - a, c - a)
+        denom = (normal * d).sum(axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (a * normal).sum(axis=1) / denom
+        inside = ((ab >= 0) & (bc >= 0) & (ca >= 0)) | ((ab <= 0) & (bc <= 0) & (ca <= 0))
+        keep = inside & (t >= 0) & (t <= reach)
+        t, rays, rows = t[keep], rays[keep], rows[keep]
+        first = np.lexsort((rows, t, rays))
+        first = first[np.r_[True, rays[first[1:]] != rays[first[:-1]]][:len(first)]]
+        t, rays, rows = t[first], rays[first], rows[first]
+        update = (t < distance[rays]) | ((t == distance[rays]) & (rows < triangle[rays]))
+        distance[rays[update]], triangle[rays[update]] = t[update], rows[update]
+    return np.isfinite(distance), distance, triangle

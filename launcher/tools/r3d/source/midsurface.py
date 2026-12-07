@@ -7,7 +7,7 @@ from typing import NamedTuple
 import numpy as np
 
 from r3d.geometry import (
-    WELD_TOLERANCE, edge_uses, face_normals, nearest_triangles, triangle_search, vertex_normals, weld_map,
+    WELD_TOLERANCE, edge_uses, face_normals, nearest_triangles, segment_hits, triangle_search, vertex_normals, weld_map,
 )
 
 # A pair's skins face each other: the dot of the two normals is below this.
@@ -54,6 +54,35 @@ def inward_hits(far_query, far_normals, far_piece, origins, normals, piece):
     at = np.where(hit, tri, 0)
     facing = np.einsum("ij,ij->i", normals, far_normals[at]) < FACING
     return hit & (distance > CONTACT) & facing & (far_piece[at] == piece), distance
+
+
+def vertex_hits(corners, far_normals, far_piece, origins, normals, piece, thickness):
+    """Inward vertex rays meet only their shell's far skin. At shared edges and vertices the double
+    precision segment test determines coverage and distance together."""
+    paired = np.zeros(len(origins), dtype=bool)
+    distance = np.zeros(len(origins))
+    for shell, median in thickness.items():
+        cast = np.flatnonzero(piece == shell)
+        faces = np.flatnonzero(far_piece == shell)
+        if not len(cast) or not len(faces):
+            continue
+        search = triangle_search(corners[faces])
+        reach = REACH * median
+        hit, t, row = segment_hits(search, origins[cast], -normals[cast], reach)
+        missed = ~hit & np.any(normals[cast] != 0, axis=1)
+        if missed.any():
+            # The shell's span bounds the full rays when no nearby part of the skin covers a vertex.
+            bounds = np.concatenate((search.corners.reshape(-1, 3), origins[cast[missed]]))
+            span = np.linalg.norm(np.ptp(bounds, axis=0))
+            speed = np.linalg.norm(normals[cast[missed]], axis=1).min()
+            span = np.nextafter(span / speed, np.inf)
+            if span > reach:
+                hit[missed], t[missed], row[missed] = segment_hits(search, origins[cast[missed]],
+                                                                 -normals[cast[missed]], span)
+        facing = (normals[cast] * far_normals[faces[row]]).sum(axis=1) < FACING
+        paired[cast] = hit & (t > CONTACT) & facing
+        distance[cast] = t
+    return paired, distance
 
 
 def within_reach(paired, distance, piece):
@@ -128,7 +157,7 @@ def untangled(p, tri_v, origin, shift, moved_tris, rows, *, shorten=None):
 
 def collapse(p, tri_v, far, piece, far_query, *, near=None):
     """The Midsurface of the shells `piece` marks (closed_shells(), -1 elsewhere) whose far skins `far` marks.
-    far_query(p, tris) is a ray intersector over those triangles (ray_query.RayQuery).
+    Face rays use far_query(p, tris). Vertex rays use a double-precision segment test on their shell's far skin.
 
     A shell with an identified `near` skin keeps that entire skin once inward rays find its thickness. Other
     shells use inward hits and enclosed() to identify the sheet. Each sheet vertex moves halfway along its
@@ -158,7 +187,8 @@ def collapse(p, tri_v, far, piece, far_query, *, near=None):
     vertex_piece = np.full(len(first), -1)
     vertex_piece[welded[tri_v[sheet_rows]].reshape(-1)] = np.repeat(piece[sheet_rows], 3)
     origin = p[first[cast]]
-    paired, distance = inward_hits(query, far_normals, far_piece, origin, normals[cast], vertex_piece[cast])
+    paired, distance = vertex_hits(p[tri_v[far_rows]], far_normals, far_piece, origin, normals[cast],
+                                   vertex_piece[cast], median)
     paired, _median = within_reach(paired, distance, vertex_piece[cast])
     fallback = np.array([median.get(shell, 0.0) for shell in vertex_piece[cast]])
     moved = np.full(len(first), -1)

@@ -87,6 +87,23 @@ def front_silhouette(source, sheet, thickness, samples=SILHOUETTE_SAMPLES):
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 @needs_llvm
 class MidsurfaceTests(unittest.TestCase):
+    def test_vertex_thickness_is_independent_of_accelerator_edge_hits(self):
+        points, tris, far = slab()
+        bottom = np.unique(tris[far])
+        points[bottom, 2] -= points[bottom, 0] * SLAB_THICKNESS
+        piece = np.zeros(len(tris), dtype=int)
+
+        class MissesVertices(RayQuery):
+            def first_hits(self, origins, directions):
+                hit, distance, tri = super().first_hits(origins, directions)
+                on_vertex = np.any(np.all(origins[:, None] == points[None, :], axis=2), axis=1)
+                return hit & ~on_vertex, distance, tri
+
+        measured = midsurface.collapse(points, tris, far, piece, RayQuery)
+        misses = midsurface.collapse(points, tris, far, piece, MissesVertices)
+        self.assertTrue(measured.sheet.any())
+        np.testing.assert_array_equal(misses.points, measured.points)
+
     def test_a_pleated_slab_collapses_without_slits(self):
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import connected_components
