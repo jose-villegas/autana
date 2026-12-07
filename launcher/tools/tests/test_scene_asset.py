@@ -238,7 +238,7 @@ class SceneEntryTests(SceneFiles):
         objects = renderer("a.import.toml", extra="bake = true\n") + sun_object() + lens()
         entry = self.entry(objects, HEAD)
         parents = -(-3 * scene_asset.PARENT.size // scene_asset.ALIGN) * scene_asset.ALIGN
-        size = (HEADER.size + 3 * (NAME.size + TRANSFORM.size) + RENDERER.size + CAMERA.size + scene_asset.LIGHT.size
+        size = (HEADER.size + 3 * (NAME.size + TRANSFORM.size) + -(-RENDERER.size // scene_asset.ALIGN) * scene_asset.ALIGN + CAMERA.size + scene_asset.LIGHT.size
                 + scene_asset.SETTINGS.size + parents)
         self.assertEqual(len(entry), size)
         self.assertIn(b"sun", entry)
@@ -318,6 +318,7 @@ def authored_entry():
         scene_asset.PARENT.pack(scene_asset.PARENT_ROOT) * 2]
     parts += [b""] * (len(scene_asset.PARTS) - len(parts))  # no batches
     counts = [len(part) // row.size for part, row in zip(parts, scene_asset.ROWS)]
+    parts = [part + bytes(-len(part) % scene_asset.ALIGN) for part in parts]
     offsets, at = [], HEADER.size
     for part in parts:
         offsets.append(at)
