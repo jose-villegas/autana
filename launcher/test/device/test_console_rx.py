@@ -13,6 +13,7 @@ import pytest
 
 from console_pytest import REPLY_TIMEOUT_S
 from device_capture import IMU_QUARTER_RE
+from local_port import free_port
 
 # The console's UART under QEMU (sdkconfig.defaults.qemu).
 UART0 = 0x60000000
@@ -31,9 +32,7 @@ SETTLE_STEP_S = 0.2
 
 @pytest.fixture
 def gdb_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+    return free_port()
 
 
 @pytest.fixture
