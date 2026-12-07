@@ -55,7 +55,7 @@ else `c++` or `g++`). The bake traces its rays on Mitsuba's LLVM variant, so it 
 needs libLLVM and Dr.Jit needs libatomic1 (`apt install libatomic1 llvm` on Linux); without them the bake stops with an error.
 On x86-64 Linux with AVX2 and FMA, [isa.py](isa.py) selects NumPy's AVX2 loops and OpenBLAS's Haswell kernels.
 It also sets Dr.Jit to x86-64-v3 with 8 lanes and caps Embree at AVX2, using the host C compiler
-(`CC`, else `cc`, `gcc` or `clang`). Embree's reciprocal estimate can differ by CPU.
+(`CC`, else `cc`, `gcc` or `clang`). LLVM lighting uses watertight Embree traversal and precise ray frames.
 Git LFS is a prerequisite for source bakes on Windows and Linux.
 From `launcher/`:
 

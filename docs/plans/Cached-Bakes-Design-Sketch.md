@@ -118,7 +118,7 @@ flowchart LR
 
 | Caller | Calls | When |
 |---|---|---|
-| `bakes.yml` CPU job on a PR (ubuntu, LFS cache, pinned Blender cached) | `produce` for missing `mesh`, `blend` and `sound` keys on an AMD runner (`vendor_id` checked, rerun on another vendor [A]: `r3d/isa.py` makes bytes per CPU vendor, and the hosted pool mixes AMD and Intel); uploads them and the lock they make as the run's artifact; fails when the committed `bakes.lock` differs, and the author runs `bake.py lock --from-run N` and commits | every PR; seconds when the lock already holds every key |
+| `bakes.yml` CPU job on a PR (ubuntu, LFS cache, pinned Blender cached) | `produce` for missing `mesh`, `blend` and `sound` keys on the pinned bake runner; uploads them and the lock they make as the run's artifact; fails when the committed `bakes.lock` differs, and the author runs `bake.py lock --from-run N` and commits | every PR; seconds when the lock already holds every key |
 | `bakes.yml` GPU job (self-hosted runner) | `produce` for a missing `fit`; its `reference` comes from the runner's own cache, made there first when absent | on a dispatch for the branch, when the maintainer's machine is up; skippable, and while skipped the lock check names the missing fit |
 | `bakes.yml` on main | `publish`: takes each locked file from its `run`'s artifact, checks its sha256, uploads it | every push to main |
 | host-tests, qemu-tests, build-release, doc-images, doc-images-gpu | `uses: ./.github/workflows/bakes.yml` first | so a PR's bakes exist before anything consumes them |
@@ -136,11 +136,9 @@ flowchart LR
 - **A change** to a source, recipe, camera clip or a baker's code is a new
   key, and only the stages after it rebake: a fitter edit refits but keeps
   the references. The PR's lock diff shows it.
-- **Locally with the tools:** `bake.py bake launcher/demo/sponza` makes the
-  missing keys into the local cache. Its bytes match CI's when the runner's
-  CPU vendor is the host's (`r3d/isa.py` pins the ray tracer's instruction set;
-  AMD and Intel still differ by an ulp; step 0); `fetch` prefers the locked
-  bytes and says when a local bake differs from the lock.
+- **Local bakes** write missing keys to the cache. [isa.py](../../launcher/tools/r3d/isa.py)
+  pins NumPy, OpenBLAS and the CPU ray tracer. `fetch` prefers the locked bytes
+  and reports a different local result.
 
 ## 4. Failing loudly
 
@@ -161,11 +159,9 @@ whose sha256 differs from the lock.
 
 ## 5. Migration
 
-0. **Reproducibility scope:** mesh bakes reproduce across hosts of the same
-   CPU vendor; fits reproduce on the same GPU model in the pinned environment.
-   Different GPUs may differ. The lock pins bytes for every kind of bake,
-   and the seed uses main's committed files. Windows clones fetch bakes;
-   local baking needs the documented Linux environment.
+0. **Reproducibility scope.** The lock pins the bytes for every bake. Use the
+   pinned Linux environment for local mesh bakes. A fit also depends on the
+   GPU model. Windows clones fetch the locked bakes.
 1. Add `bake.py`, the `.blend` converter, `bakes.yml` and the `uses` in the
    consumer workflows; `build_pack.py`, `fitted_variant.py`,
    `render_compare.sh` and `doc_stages.py` take keys and files from it.
