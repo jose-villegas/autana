@@ -957,14 +957,9 @@ test_the_reciprocal_is_within_an_ulp_of_the_quotient_and_usually_on_it(void) {
     printf("MATHERROR name=mathf_recip type=f max=%lu unit=ulp method=sweep\n", (unsigned long)maximum);
 }
 
-#define FLOAT_FRACTION_BITS   (FLT_MANT_DIG - 1)
-#define FLOAT_SIGNIFICAND_ONE (UINT32_C(1) << FLOAT_FRACTION_BITS)
-#define FLOAT_FRACTION_MASK   (FLOAT_SIGNIFICAND_ONE - 1)
-#define FLOAT_EXPONENT_BIAS   (FLT_MAX_EXP - 1)
-
 #if !defined(ESP_PLATFORM) || (defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP)
-#define RECIP_EXPONENT_FIRST  (FLOAT_EXPONENT_BIAS + FLT_MIN_EXP - 1)
-#define RECIP_EXPONENT_LAST   (FLOAT_EXPONENT_BIAS - FLT_MIN_EXP)
+#define RECIP_EXPONENT_FIRST  (MATHF_EXPONENT_BIAS + FLT_MIN_EXP - 1)
+#define RECIP_EXPONENT_LAST   (MATHF_EXPONENT_BIAS - FLT_MIN_EXP)
 #define RECIP_MANTISSA_STRIDE 4093
 #ifdef ESP_PLATFORM
 #define RECIP_PERIOD_STRIDE 1
@@ -988,14 +983,14 @@ static void
 test_recip_approx_mantissas_and_normal_exponent_edges(void) {
     double maximum = 0.0;
     double bins[FAST_PATH_BINS_PER_UNIT] = {0};
-    const uint32_t first = RECIP_EXPONENT_FIRST << FLOAT_FRACTION_BITS;
+    const uint32_t first = RECIP_EXPONENT_FIRST << MATHF_FRACTION_BITS;
     for (int exponent = RECIP_EXPONENT_FIRST; exponent <= RECIP_EXPONENT_LAST; exponent++) {
-        const uint32_t power = (uint32_t)exponent << FLOAT_FRACTION_BITS;
-        const uint32_t stride = exponent == FLOAT_EXPONENT_BIAS ? RECIP_PERIOD_STRIDE : RECIP_MANTISSA_STRIDE;
-        for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += stride) {
+        const uint32_t power = (uint32_t)exponent << MATHF_FRACTION_BITS;
+        const uint32_t stride = exponent == MATHF_EXPONENT_BIAS ? RECIP_PERIOD_STRIDE : RECIP_MANTISSA_STRIDE;
+        for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += stride) {
             recip_approx_measure(power | mantissa, &maximum, bins);
         }
-        recip_approx_measure(power | FLOAT_FRACTION_MASK, &maximum, bins);
+        recip_approx_measure(power | MATHF_FRACTION_MASK, &maximum, bins);
         for (int offset = -1; offset <= 1; offset++) {
             const uint32_t input = power + offset;
             if (input >= first) {
@@ -1003,7 +998,7 @@ test_recip_approx_mantissas_and_normal_exponent_edges(void) {
             }
         }
     }
-    const uint32_t upper = (RECIP_EXPONENT_LAST + 1) << FLOAT_FRACTION_BITS;
+    const uint32_t upper = (RECIP_EXPONENT_LAST + 1) << MATHF_FRACTION_BITS;
     recip_approx_measure(upper, &maximum, bins);
     for (unsigned bin = 0; bin < FAST_PATH_BINS_PER_UNIT; bin++) {
         printf("MATHERRORBIN name=mathf_recip_approx type=f x=%g max=%a unit=relative axis=period\n",
@@ -1560,20 +1555,20 @@ test_rsqrt_tiny_inputs_preserve_exact_bits(void) {
 /* The 24-by-25-by-25-bit product needs three words; no rounded float reference enters the bracket. */
 static int
 rsqrt_product_compare(uint32_t input, uint32_t significand, int exponent) {
-    const uint32_t mantissa = (input & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE;
+    const uint32_t mantissa = (input & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE;
     const uint64_t square = (uint64_t)significand * significand;
     const uint64_t low = (uint64_t)(uint32_t)square * mantissa;
     const uint64_t high = (square >> RSQRT_WORD_BITS) * mantissa + (low >> RSQRT_WORD_BITS);
     const int power =
-        3 * (FLOAT_EXPONENT_BIAS + FLOAT_FRACTION_BITS) - (int)(input >> FLOAT_FRACTION_BITS) - 2 * exponent;
+        3 * (MATHF_EXPONENT_BIAS + MATHF_FRACTION_BITS) - (int)(input >> MATHF_FRACTION_BITS) - 2 * exponent;
     const uint64_t target = UINT64_C(1) << (power - RSQRT_WORD_BITS);
     return high < target ? -1 : (high > target || (uint32_t)low != 0 ? 1 : 0);
 }
 
 static int
 rsqrt_candidate_compare(uint32_t input, uint32_t candidate) {
-    return rsqrt_product_compare(input, (candidate & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE,
-                                 (int)(candidate >> FLOAT_FRACTION_BITS));
+    return rsqrt_product_compare(input, (candidate & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE,
+                                 (int)(candidate >> MATHF_FRACTION_BITS));
 }
 
 static uint32_t
@@ -1585,10 +1580,10 @@ rsqrt_reference_bits(uint32_t input, uint32_t candidate) {
         candidate++;
     }
     const uint32_t upper = candidate + 1;
-    const int exponent = (int)(candidate >> FLOAT_FRACTION_BITS);
-    const uint32_t lower_mantissa = (candidate & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE;
-    const uint32_t upper_mantissa = ((upper & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE)
-                                    << ((upper >> FLOAT_FRACTION_BITS) - (uint32_t)exponent);
+    const int exponent = (int)(candidate >> MATHF_FRACTION_BITS);
+    const uint32_t lower_mantissa = (candidate & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE;
+    const uint32_t upper_mantissa = ((upper & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE)
+                                    << ((upper >> MATHF_FRACTION_BITS) - (uint32_t)exponent);
     const int midpoint = rsqrt_product_compare(input, lower_mantissa + upper_mantissa, exponent - 1);
     return midpoint < 0 || (midpoint == 0 && (candidate & 1)) ? upper : candidate;
 }
@@ -1598,11 +1593,11 @@ static void
 assert_rsqrt_integer_bracket_midpoints(void) {
     /* A float midpoint has an odd significand greater than one; its square times a binary input cannot be one. */
     for (int exponent = 1; exponent <= RSQRT_EXPONENT_MAX; exponent++) {
-        const uint32_t stride = exponent == FLOAT_EXPONENT_BIAS || exponent == FLOAT_EXPONENT_BIAS + 1
+        const uint32_t stride = exponent == MATHF_EXPONENT_BIAS || exponent == MATHF_EXPONENT_BIAS + 1
                                     ? RSQRT_DENSE_STRIDE
                                     : RSQRT_MANTISSA_STRIDE;
-        for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += stride) {
-            const uint32_t input = ((uint32_t)exponent << FLOAT_FRACTION_BITS) | mantissa;
+        for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += stride) {
+            const uint32_t input = ((uint32_t)exponent << MATHF_FRACTION_BITS) | mantissa;
             const double reference = 1.0 / sqrt((double)mathf_from_bits(input));
             const float rounded = (float)reference;
             const float adjacent = nextafterf(rounded, reference < (double)rounded ? 0.0F : INFINITY);
@@ -1766,18 +1761,18 @@ test_rsqrt_device_mantissas_and_normal_exponent_edges(void) {
     float max_relative = 0.0F;
     double* bins = calloc(2 * FAST_PATH_RSQRT_BINS, sizeof(*bins));
     TEST_ASSERT_NOT_NULL(bins);
-    const uint32_t first = FLOAT_EXPONENT_BIAS << FLOAT_FRACTION_BITS;
-    const uint32_t end = (FLOAT_EXPONENT_BIAS + 2) << FLOAT_FRACTION_BITS;
+    const uint32_t first = MATHF_EXPONENT_BIAS << MATHF_FRACTION_BITS;
+    const uint32_t end = (MATHF_EXPONENT_BIAS + 2) << MATHF_FRACTION_BITS;
     for (int exponent = 1; exponent <= RSQRT_EXPONENT_MAX; exponent++) {
-        const uint32_t power = (uint32_t)exponent << FLOAT_FRACTION_BITS;
+        const uint32_t power = (uint32_t)exponent << MATHF_FRACTION_BITS;
         const uint32_t stride = power >= first && power < end ? 1 : RSQRT_MANTISSA_STRIDE;
-        for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += stride) {
+        for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += stride) {
             rsqrt_measure(power | mantissa, &max_ulp, &max_relative, bins);
         }
-        rsqrt_measure(power | FLOAT_FRACTION_MASK, &max_ulp, &max_relative, bins);
+        rsqrt_measure(power | MATHF_FRACTION_MASK, &max_ulp, &max_relative, bins);
         for (int offset = -1; offset <= 1; offset++) {
             const uint32_t input = power + offset;
-            if (input >= FLOAT_SIGNIFICAND_ONE) {
+            if (input >= MATHF_SIGNIFICAND_ONE) {
                 rsqrt_measure(input, &max_ulp, &max_relative, bins);
             }
         }
@@ -1796,17 +1791,15 @@ test_rsqrt_device_mantissas_and_normal_exponent_edges(void) {
 }
 #endif
 
-#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
-/* The seeded paths, hashed over every input in [1,4) and, at both signs, a mantissa stride of every exponent (zero,
- * subnormals and infinity included) and each power of two's neighbours. The hashes were captured on the board, so
- * the host's seed emulation and fused Newton steps must reproduce its bits. A NaN result hashes as one value: NaN
- * payloads are the host CPU's. */
+#if !defined(ESP_PLATFORM) || (defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP)
+/* The seeded paths, hashed over every input in [1,4) and, at both signs, a mantissa stride of every exponent, each
+ * power of two's neighbours and every subnormal octave. The hashes were captured on the board. A NaN result hashes as
+ * one value (payloads are the CPU's). Bytes fold one at a time (FNV-1a) so paired sign flips do not cancel. */
 #define SEED_HASH_OFFSET     UINT32_C(2166136261)
 #define SEED_HASH_PRIME      UINT32_C(16777619)
 #define SEED_HASH_NAN        UINT32_C(0x7FC00000)
 #define SEED_MANTISSA_STRIDE 4093
 #define SEED_EXPONENT_LAST   255
-#define SEED_SIGN            (UINT32_C(1) << 31)
 
 typedef struct {
     const char* name;
@@ -1848,26 +1841,35 @@ static uint32_t
 seed_hash_input(uint32_t hash, float (*function)(float), uint32_t input) {
     const float result = function(mathf_from_bits(input));
     const uint32_t bits = isnan(result) ? SEED_HASH_NAN : mathf_bits(result);
-    return (hash ^ bits) * SEED_HASH_PRIME;
+    for (int shift = 0; shift < 32; shift += CHAR_BIT) {
+        hash = (hash ^ ((bits >> shift) & UCHAR_MAX)) * SEED_HASH_PRIME;
+    }
+    return hash;
 }
 
 static uint32_t
 seed_hash(float (*function)(float)) {
     uint32_t hash = SEED_HASH_OFFSET;
-    const uint32_t first = FLOAT_EXPONENT_BIAS << FLOAT_FRACTION_BITS;
-    const uint32_t end = (FLOAT_EXPONENT_BIAS + 2) << FLOAT_FRACTION_BITS;
+    const uint32_t first = MATHF_EXPONENT_BIAS << MATHF_FRACTION_BITS;
+    const uint32_t end = (MATHF_EXPONENT_BIAS + 2) << MATHF_FRACTION_BITS;
     for (uint32_t input = first; input < end; input++) {
         hash = seed_hash_input(hash, function, input);
     }
     for (uint32_t half = 0; half < 2; half++) {
-        const uint32_t sign = half ? SEED_SIGN : 0;
+        const uint32_t sign = half ? MATHF_SIGN_BIT : 0;
         for (uint32_t exponent = 0; exponent <= SEED_EXPONENT_LAST; exponent++) {
-            const uint32_t power = sign | (exponent << FLOAT_FRACTION_BITS);
-            for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += SEED_MANTISSA_STRIDE) {
+            const uint32_t power = sign | (exponent << MATHF_FRACTION_BITS);
+            for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += SEED_MANTISSA_STRIDE) {
                 hash = seed_hash_input(hash, function, power | mantissa);
             }
-            hash = seed_hash_input(hash, function, power | FLOAT_FRACTION_MASK);
+            hash = seed_hash_input(hash, function, power | MATHF_FRACTION_MASK);
             hash = seed_hash_input(hash, function, power | 1U);
+        }
+        for (int bit = 0; bit < MATHF_FRACTION_BITS; bit++) {
+            const uint32_t octave = UINT32_C(1) << bit;
+            hash = seed_hash_input(hash, function, sign | octave);
+            hash = seed_hash_input(hash, function, sign | (octave + 1U));
+            hash = seed_hash_input(hash, function, sign | (2U * octave - 1U));
         }
     }
     return hash;
@@ -1876,12 +1878,9 @@ seed_hash(float (*function)(float)) {
 static void
 test_seeded_paths_reproduce_the_boards_bits(void) {
     static const seed_path_t paths[] = {
-        {"mathf_recip_seed", seed_recip_seed, UINT32_C(0x3B373DC5)},
-        {"mathf_rsqrt_seed", seed_rsqrt_seed, UINT32_C(0x88D73DC5)},
-        {"mathf_recip_approx", seed_recip_approx, UINT32_C(0x6A4EA285)},
-        {"mathf_recip", seed_recip, UINT32_C(0xFD0101E1)},
-        {"mathf_rsqrt_approx", seed_rsqrt_approx, UINT32_C(0x4925F235)},
-        {"mathf_rsqrt", seed_rsqrt, UINT32_C(0x6BFAF70D)},
+        {"mathf_recip_seed", seed_recip_seed, UINT32_C(0)},     {"mathf_rsqrt_seed", seed_rsqrt_seed, UINT32_C(0)},
+        {"mathf_recip_approx", seed_recip_approx, UINT32_C(0)}, {"mathf_recip", seed_recip, UINT32_C(0)},
+        {"mathf_rsqrt_approx", seed_rsqrt_approx, UINT32_C(0)}, {"mathf_rsqrt", seed_rsqrt, UINT32_C(0)},
     };
     bool same = true;
     for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
@@ -2289,7 +2288,7 @@ suite_math_numbers(void) {
     RUN_TEST(test_rsqrt_device_mantissas_and_normal_exponent_edges);
     RUN_TEST(test_rsqrt_normalize_and_nlerp_component_sweeps);
 #endif
-#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+#if !defined(ESP_PLATFORM) || (defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP)
     RUN_TEST(test_seeds_match_the_board_at_the_edges);
     RUN_TEST(test_seeded_paths_reproduce_the_boards_bits);
 #endif

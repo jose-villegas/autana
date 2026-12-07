@@ -81,12 +81,8 @@ mathf_div(float a, float b) {
 #if !defined(__XTENSA__)
 /* The board's recip0.s and rsqrt0.s, read off it input by input: each seed is the leading mantissa bits' table entry,
  * a 7-bit mantissa, under an exponent derived from the input's. */
-#define MATHF_SEED_FRACTION_BITS  (FLT_MANT_DIG - 1)
-#define MATHF_SEED_EXPONENT_BIAS  (FLT_MAX_EXP - 1)
 #define MATHF_SEED_INDEX_BITS     7
-#define MATHF_SEED_INDEX_SHIFT    (MATHF_SEED_FRACTION_BITS - MATHF_SEED_INDEX_BITS)
-#define MATHF_SEED_SIGN           (UINT32_C(1) << 31)
-#define MATHF_SEED_INFINITY       (UINT32_C(0xFF) << MATHF_SEED_FRACTION_BITS)
+#define MATHF_SEED_INDEX_SHIFT    (MATHF_FRACTION_BITS - MATHF_SEED_INDEX_BITS)
 /* What rsqrt0.s gives for a negative input: a NaN. */
 #define MATHF_RSQRT_SEED_NEGATIVE UINT32_C(0xFFFF0000)
 
@@ -116,18 +112,17 @@ static const uint8_t mathf_rsqrt_seed_mantissas[1U << MATHF_SEED_INDEX_BITS] = {
  * subnormal is normalised, so its exponent is below one. */
 static inline uint32_t
 mathf_seed_fraction(uint32_t magnitude, int* exponent) {
-    const uint32_t fraction = magnitude & ((UINT32_C(1) << MATHF_SEED_FRACTION_BITS) - 1U);
-    *exponent = (int)(magnitude >> MATHF_SEED_FRACTION_BITS);
+    const uint32_t fraction = magnitude & MATHF_FRACTION_MASK;
+    *exponent = (int)(magnitude >> MATHF_FRACTION_BITS);
     if (*exponent != 0) {
         return fraction;
     }
-    const int shift = __builtin_clz(fraction) - (31 - MATHF_SEED_FRACTION_BITS);
+    const int shift = __builtin_clz(fraction) - (31 - MATHF_FRACTION_BITS);
     *exponent = 1 - shift;
-    return (fraction << shift) & ((UINT32_C(1) << MATHF_SEED_FRACTION_BITS) - 1U);
+    return (fraction << shift) & MATHF_FRACTION_MASK;
 }
 #endif
 
-/* Espressif QEMU has neither seed instruction nor a fused madd, so there the seeded paths divide. */
 /* recip0.s: on the board the instruction, elsewhere its bit-exact emulation (NaN inputs give a NaN). */
 static inline __attribute__((always_inline)) float
 mathf_recip_seed(float a) {
@@ -137,28 +132,27 @@ mathf_recip_seed(float a) {
     return y;
 #else
     const uint32_t bits = mathf_bits(a);
-    const uint32_t sign = bits & MATHF_SEED_SIGN;
-    const uint32_t magnitude = bits & ~MATHF_SEED_SIGN;
-    if (magnitude > MATHF_SEED_INFINITY) {
+    const uint32_t sign = bits & MATHF_SIGN_BIT;
+    const uint32_t magnitude = bits & ~MATHF_SIGN_BIT;
+    if (magnitude > MATHF_INFINITY_BITS) {
         return a;
     }
     if (magnitude == 0) {
-        return mathf_from_bits(sign | MATHF_SEED_INFINITY);
+        return mathf_from_bits(sign | MATHF_INFINITY_BITS);
     }
-    if (magnitude == MATHF_SEED_INFINITY) {
+    if (magnitude == MATHF_INFINITY_BITS) {
         return mathf_from_bits(sign);
     }
     int exponent;
     const uint32_t mantissa =
         mathf_recip_seed_mantissas[mathf_seed_fraction(magnitude, &exponent) >> MATHF_SEED_INDEX_SHIFT];
     /* 1/a's exponent: the seed for [1,2) lies in [1/2,1). */
-    const int result = (2 * MATHF_SEED_EXPONENT_BIAS - 1) - exponent;
-    if (result >= (int)(MATHF_SEED_INFINITY >> MATHF_SEED_FRACTION_BITS)) {
-        return mathf_from_bits(sign | MATHF_SEED_INFINITY);
+    const int result = (2 * MATHF_EXPONENT_BIAS - 1) - exponent;
+    if (result >= (int)(MATHF_INFINITY_BITS >> MATHF_FRACTION_BITS)) {
+        return mathf_from_bits(sign | MATHF_INFINITY_BITS);
     }
     if (result > 0) {
-        return mathf_from_bits(sign | ((uint32_t)result << MATHF_SEED_FRACTION_BITS)
-                               | (mantissa << MATHF_SEED_INDEX_SHIFT));
+        return mathf_from_bits(sign | ((uint32_t)result << MATHF_FRACTION_BITS) | (mantissa << MATHF_SEED_INDEX_SHIFT));
     }
     /* A subnormal seed: the significand, leading one included, shifted down; its low bits are zero, so it is exact. */
     const uint32_t significand = (UINT32_C(1) << MATHF_SEED_INDEX_BITS) | mantissa;
@@ -175,17 +169,17 @@ mathf_rsqrt_seed(float value) {
     return seed;
 #else
     const uint32_t bits = mathf_bits(value);
-    const uint32_t magnitude = bits & ~MATHF_SEED_SIGN;
-    if (magnitude > MATHF_SEED_INFINITY) {
+    const uint32_t magnitude = bits & ~MATHF_SIGN_BIT;
+    if (magnitude > MATHF_INFINITY_BITS) {
         return value;
     }
     if (magnitude == 0) {
-        return mathf_from_bits(bits | MATHF_SEED_INFINITY);
+        return mathf_from_bits(bits | MATHF_INFINITY_BITS);
     }
-    if (bits & MATHF_SEED_SIGN) {
+    if (bits & MATHF_SIGN_BIT) {
         return mathf_from_bits(MATHF_RSQRT_SEED_NEGATIVE);
     }
-    if (magnitude == MATHF_SEED_INFINITY) {
+    if (magnitude == MATHF_INFINITY_BITS) {
         return 0.0F;
     }
     int exponent;
@@ -194,11 +188,12 @@ mathf_rsqrt_seed(float value) {
     const uint32_t mantissa = mathf_rsqrt_seed_mantissas[((odd ^ 1U) << (MATHF_SEED_INDEX_BITS - 1))
                                                          | (fraction >> (MATHF_SEED_INDEX_SHIFT + 1))];
     /* 1/sqrt(v)'s exponent, rounded so the seed for [1,4) lies in [1/2,1): 126 - floor((e - 127) / 2). */
-    const uint32_t result = (uint32_t)(3 * MATHF_SEED_EXPONENT_BIAS - 1 - exponent) / 2U;
-    return mathf_from_bits((result << MATHF_SEED_FRACTION_BITS) | (mantissa << MATHF_SEED_INDEX_SHIFT));
+    const uint32_t result = (uint32_t)(3 * MATHF_EXPONENT_BIAS - 1 - exponent) / 2U;
+    return mathf_from_bits((result << MATHF_FRACTION_BITS) | (mantissa << MATHF_SEED_INDEX_SHIFT));
 #endif
 }
 
+/* Espressif QEMU has neither seed instruction nor a fused madd, so the seeded paths below divide there. */
 /* Nonzero inputs away from float range limits; CONFIG_MATH_FPU_RECIP enables the seed. */
 /* For nonzero input a, reciprocal seed y with two Newton corrections. | y = y + y(1 - ay) | signed magnitudes and power-of-two edges */
 

@@ -5,6 +5,14 @@
 #include <stdint.h>
 #include <string.h>
 
+/* binary32's layout: fraction field width, exponent bias, and the sign, fraction and infinity bit patterns. */
+#define MATHF_FRACTION_BITS   (FLT_MANT_DIG - 1)
+#define MATHF_EXPONENT_BIAS   (FLT_MAX_EXP - 1)
+#define MATHF_SIGNIFICAND_ONE (UINT32_C(1) << MATHF_FRACTION_BITS)
+#define MATHF_FRACTION_MASK   (MATHF_SIGNIFICAND_ONE - 1U)
+#define MATHF_SIGN_BIT        (UINT32_C(1) << 31)
+#define MATHF_INFINITY_BITS   (UINT32_C(0xFF) << MATHF_FRACTION_BITS)
+
 /* Xtensa bit transfers avoid spilling float values through the stack. */
 static inline __attribute__((always_inline)) uint32_t
 mathf_bits(float value) {
@@ -36,6 +44,5 @@ mathf_from_bits(uint32_t bits) {
  * read off the bits without a libm call. */
 static inline __attribute__((always_inline)) int
 mathf_exponent(float a) {
-    const uint32_t field = ((uint32_t)FLT_MAX_EXP * 2U) - 1U; /* the exponent's bits, all ones */
-    return (int)((mathf_bits(a) >> (FLT_MANT_DIG - 1)) & field) - (FLT_MAX_EXP - 2);
+    return (int)((mathf_bits(a) & ~MATHF_SIGN_BIT) >> MATHF_FRACTION_BITS) - (MATHF_EXPONENT_BIAS - 1);
 }

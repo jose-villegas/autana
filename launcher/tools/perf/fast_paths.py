@@ -137,7 +137,8 @@ def annotations(root=ROOT):
             if guard:
                 target = "Xtensa"
                 if "!defined(__XTENSA__)" in guard[0]:
-                    target = "portable; Xtensa needs seeds" if "FPU_RECIP" in guard[0] else "portable; Xtensa needs fused"
+                    _, ops = body_features(root, body)
+                    target = "portable; Xtensa needs " + ("seeds" if ops & set(bench.DEVICE_ONLY_FPU_OPS) else "fused")
             unit, method = contracts[key]
             result.append(Annotation(key, kind, fast, plain, limit_name, unit, method, target,
                                      header.relative_to(root), before.count("\n") + 1,
@@ -157,7 +158,10 @@ def validate_sections(text, items):
 
 
 def hardware_features(root, item):
-    body = function_bodies((root / item.header).read_text(encoding="utf-8"))[item.key]
+    return body_features(root, function_bodies((root / item.header).read_text(encoding="utf-8"))[item.key])
+
+
+def body_features(root, body):
     symbols = sorted(set(re.findall(r"CONFIG_MATH_\w+", body)))
     config = (root / "launcher/packages/math/Kconfig").read_text(encoding="utf-8") if symbols else ""
     expected = set()
@@ -172,7 +176,7 @@ def hardware_features(root, item):
 
 def validate_hardware(root, items, fpu):
     for item in items:
-        if item.target not in ("Xtensa", "portable; Xtensa needs seeds"):
+        if item.target == "portable":
             continue
         _, expected = hardware_features(root, item)
         observed = set(fpu[item.fast].partition(";")[0].split())
@@ -456,8 +460,9 @@ def render(root, items, rows, measured, errors, bins, sizes, fpu, target, source
         if len(groups[item.key]) > 1:
             link += f" ({item.fast.split('_', 1)[0]})"
         features = set(fpu[item.fast].partition(";")[0].split()) & set(bench.FPU_OPS)
-        if item.target == "portable; Xtensa needs fused":
-            features &= {"madd.s", "msub.s"}
+        if item.target.startswith("portable;"):
+            # A portable path names a device-only instruction only where its source asks for one.
+            features -= set(bench.DEVICE_ONLY_FPU_OPS) - hardware_features(root, item)[1]
         operations = ", ".join(f"`{op}`" for op in sorted(features, key=lambda op: (not op.endswith("0.s"), op)))
         hardware = item.target
         if operations and item.target != "portable":

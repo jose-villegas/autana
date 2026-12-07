@@ -138,11 +138,10 @@ test $`m(y+\tfrac12)^2 \le 2^{92}`$ for rounding to nearest.
 |---|---|---|
 | `mathf_recip_seed(x)` | `recip0.s` | the same bits, from a table of 128 7-bit mantissas by the input's leading 7 mantissa bits |
 | `mathf_rsqrt_seed(x)` | `rsqrt0.s` | the same bits, from a table by the exponent's parity and the leading 6 mantissa bits |
-| `mathf_seed_fraction(m, &e)` | not built | a magnitude's fraction and biased exponent, subnormals normalised |
 
-The tables were read off the board over every mantissa in [1,4), and the exponent rules hold over every exponent,
-subnormals, zero and infinity. The Newton steps below are `fmaf`, which the board compiles to the `madd.s` and
-`msub.s` its contracted products used, so host and board compute the same bits.
+The tables are the board's, checked over every mantissa in [1,4); the exponent rules cover every exponent,
+subnormals (normalised by `mathf_seed_fraction`), zero and infinity. The Newton steps below are `fmaf`, which the board
+compiles to `madd.s` and `msub.s`, so host and board compute the same bits; NaN payloads are left out of that.
 Espressif QEMU, which has neither the seed instructions nor a fused madd, divides.
 
 ## Reciprocal (`mathf.h`)
