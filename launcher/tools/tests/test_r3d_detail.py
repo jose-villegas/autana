@@ -96,6 +96,16 @@ class LevelTest(unittest.TestCase):
         np.testing.assert_array_equal(
             geometry.flap_vertices(positions, np.vstack((triangles, flap, flap[::-1]))), expected)
 
+    def test_detector_leaves_embedded_lone_pair_free(self):
+        size = 3
+        sheet, front = wavy_grid(n=size, height=0.0)
+        inner = ((sheet[:, :2] > 0) & (sheet[:, :2] < size)).all(axis=1)
+        middle = front[inner[front].all(axis=1)][0]
+        positions = np.vstack((sheet, sheet[middle[::-1]]))
+        back = len(sheet) + np.arange(len(middle))
+        triangles = np.vstack((front, back))
+        np.testing.assert_array_equal(geometry.flap_vertices(positions, triangles), False)
+
     def test_detector_marks_lone_flap_beside_double_sided_patch(self):
         patch, front = wavy_grid(n=2, height=0.0)
         positions = np.vstack((patch, [[-1.0, 0.0, 1.0], [0.0, -1.0, 0.0]]))
@@ -124,6 +134,18 @@ class LevelTest(unittest.TestCase):
         minimum_reduction = len(triangles) // 8
         self.assertLessEqual(len(kept), len(triangles) - minimum_reduction)
         self.assertLess(np.count_nonzero((kept >= back_start).all(axis=1)), len(back))
+
+    def test_sheet_with_embedded_lone_pairs_simplifies(self):
+        size = 8
+        sheet, front = wavy_grid(n=size, height=0.0)
+        inner = ((sheet[:, :2] > 0) & (sheet[:, :2] < size)).all(axis=1)
+        one_per_cell = front[:len(front) // 2]
+        back = one_per_cell[inner[one_per_cell].all(axis=1), ::-1]
+        triangles = np.vstack((front, back))
+
+        measured_error = 0.1
+        kept = detail.level(sheet, triangles, measured_error)
+        self.assertLess(len(kept), len(triangles) // 2)
 
     def test_flap_survives_clustering(self):
         positions = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 1.]])

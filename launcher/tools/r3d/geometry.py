@@ -95,9 +95,9 @@ def weld_map(p, tolerance=WELD_TOLERANCE):
 
 
 def flap_vertices(positions, triangles):
-    """Mask the vertices of lone back-to-back pairs after welding exact positions."""
-    # meshoptimizer folds a lone one-triangle flap at any error.
-    # Double-sided patches simplify as two sheets, so their vertices must stay free.
+    """Mask the vertices of lone back-to-back pairs with a free edge after welding exact positions."""
+    # A flap hangs off the mesh by at least one free edge, and meshoptimizer folds it at any error.
+    # An embedded double-sided triangle simplifies with its sheet. Double-sided patches simplify as two sheets.
     _, welded = weld_map(positions, tolerance=None)
     corners = welded[triangles]
     distinct = distinct_corners(corners)
@@ -113,7 +113,10 @@ def flap_vertices(positions, triangles):
     lone = opposite.copy()
     lone[opposite] = ~shared
     mask = np.zeros(len(positions), dtype=bool)
-    mask[triangles[distinct][lone[groups]]] = True
+    if lone.any():
+        _, slots, uses = edge_uses(faces)
+        free = (uses[slots] == 1).reshape(faces.shape[1], -1).any(axis=0)
+        mask[triangles[distinct][(lone & free)[groups]]] = True
     return mask
 
 
