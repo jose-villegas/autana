@@ -9,10 +9,10 @@ from scipy.sparse.csgraph import connected_components
 
 from render.colour_maths import lab
 from r3d import log
-from r3d.geometry import (BOX_FACES, bounds_diagonal, closest_point_on_triangles, face_normals, nearest_triangles,
-                          principal_frame, triangle_areas, triangle_search)
+from r3d.geometry import (BOX_FACES, bounds_diagonal, closest_point_on_triangles, face_normals, flap_groups,
+                          nearest_triangles, principal_frame, triangle_areas, triangle_search)
 from r3d.lit_mesh import RGB_CHANNELS
-from r3d.meshopt import PRUNE, simplify_sloppy, simplify_with_update
+from r3d.meshopt import PRUNE, merge_vertex_locks, simplify_sloppy, simplify_with_update, vertex_locks
 from r3d.objects.contact import surface_border
 from r3d.ray_query import RayQuery
 from r3d.simplify import _label_after, object_groups
@@ -105,20 +105,34 @@ def shape_at_floor(positions, rgb, tris, materials, options, lock=None):
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     if floor == len(tris) or (lock is not None and np.any(lock)):
         return source
-    stand = regular(positions, rgb, tris, materials, floor, options & ~PRUNE, None)
-    if len(stand.tris) == floor:
-        return stand
-    if len(stand.tris) > floor:
-        faces = simplify_sloppy(positions, tris, floor)
-        if len(faces):
-            faces, labels = _fill_sloppy_floor(positions, tris, materials, faces, floor)
-            if len(faces) == floor:
-                used, local = np.unique(faces, return_inverse=True)
-                return StandIn('regular', positions[used], rgb[used], local.reshape(-1, 3), labels, used)
+    groups = flap_groups(positions, tris)
+    locks = vertex_locks(positions, tris, flap_groups=groups)
+    stand = source
+    # Leave room for the sheet if flap faces alone would fill the floor.
+    if locks is None or np.count_nonzero(groups >= 0) < floor:
+        regular_floor = regular(positions, rgb, tris, materials, floor, options & ~PRUNE, locks)
+        if len(regular_floor.tris) == floor:
+            return regular_floor
+        if len(regular_floor.tris) > floor:
+            stand = regular_floor
+            faces = simplify_sloppy(positions, tris, floor, locks)
+            if len(faces):
+                faces, labels = _fill_sloppy_floor(positions, tris, materials, faces, floor)
+                if len(faces) == floor:
+                    used, local = np.unique(faces, return_inverse=True)
+                    return StandIn('regular', positions[used], rgb[used], local.reshape(-1, 3), labels, used)
+    if locks is None:
+        area = triangle_areas(stand.positions, stand.tris)
+        rows = np.argsort(-area, kind='stable')[:floor]
     else:
         stand = source
-    area = triangle_areas(stand.positions, stand.tris)
-    rows = np.sort(np.argsort(-area, kind='stable')[:floor])
+        sheet = np.flatnonzero(groups < 0)
+        area = triangle_areas(positions, tris[sheet])
+        rows = sheet[np.argsort(-area, kind='stable')[:floor]]
+        flaps = np.flatnonzero(groups >= 0)
+        _, slots, counts = np.unique(groups[flaps], return_inverse=True, return_counts=True)
+        rows = np.concatenate((rows, flaps[counts.cumsum()[slots] <= floor - len(rows)]))
+    rows.sort()
     used, faces = np.unique(stand.tris[rows], return_inverse=True)
     return StandIn('regular', stand.positions[used], stand.rgb[used], faces.reshape(-1, 3), stand.materials[rows],
                    stand.kept[used])
@@ -136,10 +150,10 @@ def _fill_sloppy_floor(positions, tris, materials, faces, floor):
     return np.concatenate([faces, tris[rows]]), np.concatenate([labels, materials[rows]])
 
 
-def plane(positions, rgb, tris, materials, budget, options, lock):
+def plane(positions, rgb, tris, materials, budget, options, lock, *, flaps=None):
     if lock is not None and np.any(lock):
         return None
-    parts = object_groups(positions, tris, np.arange(len(tris)))
+    parts = object_groups(positions.astype(np.float32), tris, np.arange(len(tris)))
     plates = []
     for part in np.unique(parts):
         faces = np.flatnonzero(parts == part)
@@ -185,8 +199,10 @@ def plane(positions, rgb, tris, materials, budget, options, lock):
         out_m.append(np.full(len(RECTANGLE_TRIS), values[np.argmax(counts)]))
     if np.any(remaining):
         used, local = np.unique(tris[remaining], return_inverse=True)
+        # Removing whole welded parts cannot expose a new flap.
         rest = regular(positions[used], rgb[used], local.reshape(-1, 3), materials[remaining],
-                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), options, None)
+                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), options,
+                       None if flaps is None else flaps[used])
         out_t.append(rest.tris + sum(len(p) for p in out_p))
         out_p.append(rest.positions)
         out_c.append(rest.rgb)
@@ -236,14 +252,14 @@ def view_error(source, candidate):
     return float(np.mean(errors))
 
 
-CANDIDATES = (regular, plane)
-
-
-def best_stand_in(positions, rgb, tris, materials, budget, options, lock, *, accept=None):
+def best_stand_in(positions, rgb, tris, materials, budget, options, lock, *, accept=None, surface=None):
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
-    candidates = [candidate for bake in CANDIDATES
-                  if (candidate := bake(positions, rgb, tris, materials, budget, options, lock)) is not None
-                  and (accept is None or accept(candidate))]
+    flaps = vertex_locks(positions, tris) if surface is None else surface.flap_locks
+    locks = merge_vertex_locks(positions, lock, flaps)
+    candidates = [regular(positions, rgb, tris, materials, budget, options, locks),
+                  plane(positions, rgb, tris, materials, budget, options, lock, flaps=flaps)]
+    candidates = [candidate for candidate in candidates
+                  if candidate is not None and (accept is None or accept(candidate))]
     if not candidates:
         return None, []
     errors = [view_error(source, candidate) for candidate in candidates] if len(candidates) > 1 else [None]
