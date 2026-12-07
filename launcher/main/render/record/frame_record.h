@@ -65,6 +65,7 @@ typedef struct {
 typedef struct {
     uint32_t frames;  /* written */
     uint32_t dropped; /* not written */
+    uint32_t resent;  /* CURVES or TEXTURING records sent again in an interval whose id table was full */
 } frame_record_counts_t;
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST

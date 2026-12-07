@@ -4,7 +4,6 @@
 #include <math.h>
 #include "image/pixel/rgb565.h"
 #include "math/scalar/mathf.h"
-#include "render/record/frame_record.h"
 
 /* Square roots of the Bayer thresholds divided by BAYER4_LEVELS, rounded to float. */
 static const float radius_roots[BAYER4_LEVELS] = {
@@ -340,7 +339,6 @@ contact_blobs_work_footprints(void* scratch) {
 void
 contact_blobs_draw(const r3d_span_target_t* target, const r3d_lens_t* lens, const contact_blob_t* footprints, int count,
                    void* scratch) {
-    frame_record_note_contacts(footprints, count);
     blob_work_t* work = scratch;
     blob_plane_t single_blob;
     blob_bounds_t single_bounds;

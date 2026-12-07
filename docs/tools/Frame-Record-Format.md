@@ -353,7 +353,7 @@ followed by its 32 × 32 coverage mask, `CONTACT_MASK_BYTES` bytes.
 | Rule | Detail |
 |---|---|
 | Keyframes | a full restart point, including pre-draw `LODSTATE`; every `FRAME_RECORD_KEYFRAME_EVERY` frames, and the frame after a drop: a `MESH` for every drawn mesh and every pack, curves and texturing named again; between them only a `MESH` whose mesh, arrays, matrix or texturing flag changed. A generated frame due one passes it to the next drawn frame |
-| A keyframe's picture | drawn from its own records: the recording forgets the rows partial redraw keeps and the rows settle refined, so every row draws live that frame |
+| A keyframe's picture | drawn from its own records: the recording forgets the rows partial redraw keeps and the rows settle refined, so every row draws live that frame, and a recorded keyframe costs a full redraw |
 | A frame is whole or absent | the sink takes a frame's bytes in one write or drops the frame; the next `FRAME` sets `FRAME_RECORD_AFTER_DROP` |
 | Pack identity | a `PACK`'s crc32 is the one its pack header states: a reader loads the same pack bytes and checks them against it |
 | Resident copies | a scene that copies pack meshes into its own memory tells the asset store (`asset_store_copies_add()`), so the copies are named by the entries they copy |

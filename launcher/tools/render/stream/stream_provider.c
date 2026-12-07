@@ -60,8 +60,10 @@ typedef struct {
     size_t source_bytes;
     void* textures;
     size_t texture_bytes;
-    void* curve_rows;     /* a built mesh's curves, copied from their CURVES record */
-    void* built_textures; /* a built mesh's texturing and materials, from their TEXTURING record */
+    void* curve_rows; /* a built mesh's curves, copied from their CURVES record */
+    size_t curve_row_bytes;
+    void* curve_block; /* a built mesh's knot errors (and run boxes), computed from its rows */
+    size_t curve_block_bytes;
     frame_record_where_t identity;
     handle_t identity_pack;
     uint32_t* lod;
@@ -120,15 +122,24 @@ refuse(const char* format, ...) {
     return false;
 }
 
+/* Frees a pack mesh's curve errors; a built mesh's live in its own curve block. */
+static void
+forget_curve_errors(stream_mesh_t* m) {
+    if (m->mesh.curve_errors != m->curve_block) {
+        free((void*)m->mesh.curve_errors);
+    }
+    m->mesh.curve_errors = NULL;
+}
+
 static void
 free_meshes(void) {
     for (int i = 0; i < stream.mesh_count; i++) {
         free(stream.meshes[i].output);
         free(stream.meshes[i].colours);
         free(stream.meshes[i].lod);
-        free((void*)stream.meshes[i].mesh.curve_errors);
+        forget_curve_errors(&stream.meshes[i]);
         free(stream.meshes[i].curve_rows);
-        free(stream.meshes[i].built_textures);
+        free(stream.meshes[i].curve_block);
         free(stream.meshes[i].palette);
         free(stream.meshes[i].source);
         free(stream.meshes[i].textures);
@@ -151,6 +162,8 @@ stream_forget(void) {
     free(stream.packs);
     free(stream.bytes);
     free(stream.frames);
+    free(stream.data);
+    free(stream.contacts);
     memset(&stream, 0, sizeof stream);
     stream.decoded = -1;
     stream.settings = (render_settings_t)RENDER_SETTINGS_DEFAULT;
@@ -536,39 +549,27 @@ attach_curves(stream_mesh_t* m, uint32_t id) {
     frame_record_curves_t row;
     memcpy(&row, stream.bytes + d->at, sizeof row);
     const size_t bytes = (size_t)row.curves * sizeof(r3d_curve_t) + (size_t)row.knots * sizeof(r3d_curve_knot_t);
-    free(m->curve_rows);
-    m->curve_rows = malloc(bytes);
-    if (m->curve_rows == NULL) {
-        return refuse("no memory for curves");
+    if (!reserve(&m->curve_rows, &m->curve_row_bytes, bytes)) {
+        return false;
     }
     memcpy(m->curve_rows, stream.bytes + d->at + sizeof row, bytes);
     const r3d_curve_set_t set = r3d_curve_set_at(m->curve_rows, row.curves);
     if (r3d_curve_knot_count(set) != row.knots) {
         return refuse("CURVES %08x knots differ from its rows", id);
     }
-    m->mesh.curves = set.curves;
-    m->mesh.curve_count = row.curves;
+    const size_t block_bytes = row.runs ? r3d_lit_mesh_curve_bytes(set) : row.knots * sizeof(uint16_t);
+    if (!reserve(&m->curve_block, &m->curve_block_bytes, block_bytes)) {
+        return false;
+    }
     if (row.runs) {
-        uint16_t* block = malloc(r3d_lit_mesh_curve_bytes(set));
-        if (block == NULL) {
-            return refuse("no memory for curve runs");
-        }
-        r3d_lit_mesh_attach_curves(&m->mesh, set, block);
+        r3d_lit_mesh_attach_curves(&m->mesh, set, m->curve_block);
         return true;
     }
-    uint16_t* errors = malloc(row.knots * sizeof *errors);
-    if (errors == NULL) {
-        return refuse("no memory for curve errors");
-    }
-    r3d_curve_knot_errors(set, errors);
-    m->mesh.curve_errors = errors;
+    r3d_lit_mesh_attach_curves(&m->mesh, set, NULL);
+    r3d_curve_knot_errors(set, m->curve_block);
+    m->mesh.curve_errors = m->curve_block;
     return true;
 }
-
-typedef struct {
-    r3d_mesh_texturing_t texturing;
-    r3d_texture_t materials[];
-} built_textures_t;
 
 /* The texturing the DYNMESH names, over the UVs its build copied. */
 static bool
@@ -586,13 +587,12 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
     }
     const size_t shifts = (size_t)row.cluster_rows * sizeof(int32_t);
     const size_t head =
-        mathi_size_ceil(sizeof(built_textures_t) + (size_t)row.materials * sizeof(r3d_texture_t), _Alignof(int32_t));
-    free(m->built_textures);
-    m->built_textures = calloc(1, head + shifts);
-    built_textures_t* block = m->built_textures;
-    if (block == NULL) {
-        return refuse("no memory for texturing");
+        mathi_size_ceil(sizeof(r3d_mesh_textures_t) + (size_t)row.materials * sizeof(r3d_texture_t), _Alignof(int32_t));
+    if (!reserve(&m->textures, &m->texture_bytes, head + shifts)) {
+        return false;
     }
+    r3d_mesh_textures_t* block = m->textures;
+    memset(block, 0, head);
     for (int i = 0; i < row.materials; i++) {
         frame_record_material_t material;
         memcpy(&material, at, sizeof material);
@@ -790,8 +790,7 @@ resolve_mesh(stream_mesh_t* m) {
     }
     frame_record_mesh_t row;
     memcpy(&row, stream.bytes + m->mesh_at, sizeof row);
-    free((void*)m->mesh.curve_errors);
-    m->mesh.curve_errors = NULL;
+    forget_curve_errors(m);
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
     m->placed = row.placed != 0;
@@ -923,7 +922,8 @@ read_data(uint16_t type, size_t at, size_t length) {
                 return refuse("short TEXTURING material");
             }
             memcpy(&material, body + expected, sizeof material);
-            if (material.levels > R3D_TEXTURE_LEVELS_MAX || material.size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX
+            if ((material.format != R3D_TEXTURE_INDEX4 && material.format != R3D_TEXTURE_MASK1)
+                || material.levels > R3D_TEXTURE_LEVELS_MAX || material.size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX
                 || material.levels > material.size_log2 + 1) {
                 return refuse("invalid TEXTURING material");
             }

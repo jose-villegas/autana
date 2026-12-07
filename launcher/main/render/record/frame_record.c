@@ -75,14 +75,19 @@ static notes_t* notes;
 /* A table of notes as the helpers below take it: its first note, stride and length. */
 #define NOTE_TABLE(field) notes->field, sizeof notes->field[0], (int)(sizeof notes->field / sizeof notes->field[0])
 
+/* Bytes in external RAM, grown by doubling. */
+typedef struct {
+    uint8_t* bytes;
+    size_t size, capacity;
+} record_buffer_t;
+
 typedef struct {
     frame_record_out_t out;
     uint32_t keyframe_every;
     uint32_t index;
     bool keyframe_next;
     bool after_drop;
-    uint8_t* bytes;
-    size_t size, capacity;
+    record_buffer_t frame; /* the frame being written */
     bool overflowed;
     uint8_t* lod_state;
     size_t lod_size, lod_capacity;
@@ -98,8 +103,8 @@ typedef struct {
     frame_record_counts_t counts;
     uint32_t sent[SENT_IDS_MAX]; /* CURVES and TEXTURING ids since the last keyframe */
     int sent_count;
-    uint8_t* contacts; /* this frame's CONTACT records, whole */
-    size_t contact_size, contact_capacity;
+    record_buffer_t contacts; /* this frame's CONTACT records, whole, put after its meshes */
+    bool contacts_lost;       /* a CONTACT record did not fit: the frame drops */
 } recording_t;
 
 static recording_t* rec;
@@ -213,39 +218,60 @@ built_of(const r3d_lit_mesh_t* mesh) {
     return notes != NULL ? note_find(NOTE_TABLE(built), mesh->positions, mesh->vertex_count) : NULL;
 }
 
+/* Room in `b` for `more` bytes past its size; false when external RAM is out. */
 static bool
-reserve(size_t more) {
-    if (rec->size + more <= rec->capacity) {
+buffer_reserve(record_buffer_t* b, size_t more) {
+    if (b->size + more <= b->capacity) {
         return true;
     }
-    size_t capacity = rec->capacity * 2;
-    while (capacity < rec->size + more) {
+    size_t capacity = b->capacity > 0 ? b->capacity * 2 : FRAME_BYTES_FIRST;
+    while (capacity < b->size + more) {
         capacity *= 2;
     }
     uint8_t* bigger = memory_alloc(capacity, MEMORY_PSRAM);
     if (bigger == NULL) {
-        rec->overflowed = true;
         return false;
     }
-    memcpy(bigger, rec->bytes, rec->size);
-    memory_free(rec->bytes);
-    rec->bytes = bigger;
-    rec->capacity = capacity;
+    if (b->size > 0) {
+        memcpy(bigger, b->bytes, b->size);
+    }
+    memory_free(b->bytes);
+    b->bytes = bigger;
+    b->capacity = capacity;
     return true;
+}
+
+static bool
+buffer_put(record_buffer_t* b, const void* bytes, size_t count) {
+    if (count == 0) {
+        return true;
+    }
+    if (!buffer_reserve(b, count)) {
+        return false;
+    }
+    memcpy(b->bytes + b->size, bytes, count);
+    b->size += count;
+    return true;
+}
+
+static bool
+buffer_head(record_buffer_t* b, frame_record_type_t type, size_t length) {
+    const frame_record_head_t h = {(uint16_t)type, (uint32_t)length};
+    return buffer_put(b, &h, sizeof h);
 }
 
 static void
 put(const void* bytes, size_t count) {
-    if (reserve(count)) {
-        memcpy(rec->bytes + rec->size, bytes, count);
-        rec->size += count;
+    if (!buffer_put(&rec->frame, bytes, count)) {
+        rec->overflowed = true;
     }
 }
 
 static void
 head(frame_record_type_t type, size_t length) {
-    const frame_record_head_t h = {(uint16_t)type, (uint32_t)length};
-    put(&h, sizeof h);
+    if (!buffer_head(&rec->frame, type, length)) {
+        rec->overflowed = true;
+    }
 }
 
 static void
@@ -254,29 +280,27 @@ record(frame_record_type_t type, const void* body, size_t length) {
     put(body, length);
 }
 
-/* Each part of a record's body: hashed into its id, or written. */
-typedef struct {
-    const void* bytes;
-    size_t count;
-} part_t;
+/* Takes a piece of a record's body. */
+typedef void (*part_t)(const void* bytes, size_t count, void* user);
+/* Gives a built mesh's record body to `part`, piece by piece, without copying it. */
+typedef void (*parts_t)(const r3d_lit_mesh_t* mesh, part_t part, void* user);
 
-static size_t
-parts_bytes(const part_t* parts, int count) {
-    size_t bytes = 0;
-    for (int i = 0; i < count; i++) {
-        bytes += parts[i].count;
-    }
-    return bytes;
+typedef struct {
+    uint32_t crc;
+    size_t bytes;
+} parts_sum_t;
+
+static void
+sum_part(const void* bytes, size_t count, void* user) {
+    parts_sum_t* sum = user;
+    sum->crc = crc32_update(sum->crc, bytes, count);
+    sum->bytes += count;
 }
 
-/* The crc32 of a record's head past its id, then its parts; never 0: 0 names nothing. */
-static uint32_t
-parts_id(const uint8_t* head_bytes, size_t head_size, const part_t* parts, int count) {
-    uint32_t crc = crc32_update(0, head_bytes + sizeof(uint32_t), head_size - sizeof(uint32_t));
-    for (int i = 0; i < count; i++) {
-        crc = crc32_update(crc, parts[i].bytes, parts[i].count);
-    }
-    return crc != 0 ? crc : 1U;
+static void
+put_part(const void* bytes, size_t count, void* user) {
+    (void)user;
+    put(bytes, count);
 }
 
 /* Whether this keyframe interval has carried `id`; notes it as carried. */
@@ -289,23 +313,34 @@ sent_before(uint32_t id) {
     }
     if (rec->sent_count < SENT_IDS_MAX) {
         rec->sent[rec->sent_count++] = id;
+    } else {
+        rec->counts.resent++;
     }
     return false;
 }
 
-/* `head` (its id first) and `parts` as one record, unless this keyframe interval carried the id. */
+/* `head` (its id first) and the mesh's `parts` as one record, unless this
+ * keyframe interval carried it. Its id is the crc32 of the head past the id,
+ * then the parts; never 0, which names nothing. */
 static uint32_t
-record_once(frame_record_type_t type, void* head_bytes, size_t head_size, const part_t* parts, int count) {
-    const uint32_t id = parts_id(head_bytes, head_size, parts, count);
+record_once(frame_record_type_t type, void* head_bytes, size_t head_size, parts_t parts, const r3d_lit_mesh_t* mesh) {
+    parts_sum_t sum = {crc32_update(0, (const uint8_t*)head_bytes + sizeof(uint32_t), head_size - sizeof(uint32_t)), 0};
+    parts(mesh, sum_part, &sum);
+    const uint32_t id = sum.crc != 0 ? sum.crc : 1U;
     memcpy(head_bytes, &id, sizeof id);
     if (!sent_before(id)) {
-        head(type, head_size + parts_bytes(parts, count));
+        head(type, head_size + sum.bytes);
         put(head_bytes, head_size);
-        for (int i = 0; i < count; i++) {
-            put(parts[i].bytes, parts[i].count);
-        }
+        parts(mesh, put_part, NULL);
     }
     return id;
+}
+
+static void
+curve_parts(const r3d_lit_mesh_t* mesh, part_t part, void* user) {
+    const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
+    part(set.curves, (size_t)set.curve_count * sizeof set.curves[0], user);
+    part(set.knots, r3d_curve_knot_count(set) * sizeof set.knots[0], user);
 }
 
 /* The curves an app attached to a built mesh, as a CURVES record. */
@@ -315,19 +350,37 @@ record_curves(const r3d_lit_mesh_t* mesh) {
         return 0;
     }
     const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
-    const size_t knots = r3d_curve_knot_count(set);
-    frame_record_curves_t c = {
-        .curves = (uint16_t)set.curve_count, .knots = (uint32_t)knots, .runs = mesh->curve_runs != NULL};
-    const part_t parts[] = {
-        {set.curves, (size_t)set.curve_count * sizeof set.curves[0]},
-        {set.knots, knots * sizeof set.knots[0]},
-    };
-    return record_once(FRAME_RECORD_CURVES, &c, sizeof c, parts, 2);
+    frame_record_curves_t c = {.curves = (uint16_t)set.curve_count,
+                               .knots = (uint32_t)r3d_curve_knot_count(set),
+                               .runs = mesh->curve_runs != NULL};
+    return record_once(FRAME_RECORD_CURVES, &c, sizeof c, curve_parts, mesh);
 }
 
-/* The materials a recorded texturing holds at most; a mesh with more drops its frame. */
-#define TEXTURING_MATERIALS_MAX 8
-#define TEXTURING_PARTS         (3 + (TEXTURING_MATERIALS_MAX * (1 + R3D_TEXTURE_LEVELS_MAX)))
+_Static_assert(sizeof(frame_record_material_t) == 3 + sizeof(((r3d_texture_t*)0)->colormap),
+               "a recorded material is its format, size and levels, then the texture's colormap");
+
+static size_t
+texturing_code_bytes(const r3d_lit_mesh_t* mesh) {
+    return ((size_t)mesh->triangle_count + R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE - 1U)
+           / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE;
+}
+
+static void
+texturing_parts(const r3d_lit_mesh_t* mesh, part_t part, void* user) {
+    const r3d_mesh_texturing_t* t = mesh->texturing;
+    for (int m = 0; m < t->material_count; m++) {
+        const r3d_texture_t* texture = &t->materials[m];
+        const uint8_t shape[] = {texture->format, texture->size_log2, texture->levels};
+        part(shape, sizeof shape, user);
+        part(texture->colormap, sizeof texture->colormap, user);
+        for (int l = 0; l < texture->levels; l++) {
+            part(texture->texels[l], r3d_texture_level_bytes(texture->format, texture->size_log2 - l), user);
+        }
+    }
+    part(t->cluster_material, (size_t)mesh->cluster_count * sizeof t->cluster_material[0], user);
+    part(t->cluster_shift, (size_t)mesh->cluster_count * sizeof t->cluster_shift[0], user);
+    part(t->triangle_code, texturing_code_bytes(mesh), user);
+}
 
 /* The texturing an app attached to a built mesh, as a TEXTURING record. */
 static uint32_t
@@ -342,31 +395,10 @@ record_texturing(const r3d_lit_mesh_t* mesh) {
         .triangles = t->triangle_count,
         .uvs = t->uv_count,
         .cluster_rows = (uint32_t)mesh->cluster_count,
-        .code_bytes = ((uint32_t)mesh->triangle_count + R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE - 1U)
-                      / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE,
+        .code_bytes = (uint32_t)texturing_code_bytes(mesh),
         .materials = (uint8_t)t->material_count,
     };
-    if (t->material_count > TEXTURING_MATERIALS_MAX) {
-        rec->overflowed = true;
-        return 0;
-    }
-    part_t parts[TEXTURING_PARTS];
-    int count = 0;
-    frame_record_material_t materials[TEXTURING_MATERIALS_MAX];
-    for (int m = 0; m < t->material_count; m++) {
-        const r3d_texture_t* texture = &t->materials[m];
-        materials[m] = (frame_record_material_t){texture->format, texture->size_log2, texture->levels, {{0}}};
-        memcpy(materials[m].colormap, texture->colormap, sizeof materials[m].colormap);
-        parts[count++] = (part_t){&materials[m], sizeof materials[m]};
-        for (int l = 0; l < texture->levels; l++) {
-            parts[count++] =
-                (part_t){texture->texels[l], r3d_texture_level_bytes(texture->format, texture->size_log2 - l)};
-        }
-    }
-    parts[count++] = (part_t){t->cluster_material, (size_t)h.cluster_rows * sizeof t->cluster_material[0]};
-    parts[count++] = (part_t){t->cluster_shift, (size_t)h.cluster_rows * sizeof t->cluster_shift[0]};
-    parts[count++] = (part_t){t->triangle_code, h.code_bytes};
-    return record_once(FRAME_RECORD_TEXTURING, &h, sizeof h, parts, count);
+    return record_once(FRAME_RECORD_TEXTURING, &h, sizeof h, texturing_parts, mesh);
 }
 
 _Static_assert(ASSET_STORE_MOUNTS_MAX <= 32, "packs_named holds a bit per asset_store slot");
@@ -578,18 +610,17 @@ frame_record_start(const frame_record_out_t* out, uint32_t keyframe_every) {
         return false;
     }
     *rec = (recording_t){.out = *out, .keyframe_every = keyframe_every > 0 ? keyframe_every : 1, .keyframe_next = true};
-    rec->bytes = memory_alloc(FRAME_BYTES_FIRST, MEMORY_PSRAM);
+    const bool framed = buffer_reserve(&rec->frame, FRAME_BYTES_FIRST);
     rec->slots = memory_alloc(RECORDED_SLOTS_MAX * sizeof *rec->slots, MEMORY_PSRAM);
     rec->tunables = count_tunables();
     rec->tuned = memory_alloc(((size_t)rec->tunables + 1) * sizeof *rec->tuned, MEMORY_PSRAM);
-    if (rec->bytes == NULL || rec->slots == NULL || rec->tuned == NULL) {
+    if (!framed || rec->slots == NULL || rec->tuned == NULL) {
         frame_record_stop();
         return false;
     }
-    rec->capacity = FRAME_BYTES_FIRST;
     rec->mounts_seen = asset_store_mount_epoch();
     record_header();
-    if (!rec->out.write(rec->out.sink, rec->bytes, rec->size)) {
+    if (!rec->out.write(rec->out.sink, rec->frame.bytes, rec->frame.size)) {
         frame_record_stop();
         return false;
     }
@@ -603,14 +634,14 @@ frame_record_stop(void) {
     }
     if (rec->checked) {
         /* The last keyframe's hash has no frame after it to ride in. */
-        rec->size = 0;
+        rec->frame.size = 0;
         record(FRAME_RECORD_CHECK, &rec->check, sizeof rec->check);
-        (void)rec->out.write(rec->out.sink, rec->bytes, rec->size);
+        (void)rec->out.write(rec->out.sink, rec->frame.bytes, rec->frame.size);
     }
     memory_free(rec->lod_state);
-    memory_free(rec->contacts);
+    memory_free(rec->contacts.bytes);
     memory_free(rec->tuned);
-    memory_free(rec->bytes);
+    memory_free(rec->frame.bytes);
     memory_free(rec->slots);
     memory_free(rec);
     rec = NULL;
@@ -780,8 +811,8 @@ frame_record_frame(const frame_record_context_t* context, const raster_t* raster
     const bool due = keyframe_due();
     /* A generated frame draws no meshes, so it cannot be a keyframe: the next drawn frame is. */
     const bool keyframe = due && !generated;
-    rec->size = 0;
-    rec->overflowed = false;
+    rec->frame.size = 0;
+    rec->overflowed = rec->contacts_lost;
     /* A pack mounted or unmounted since the last frame may hold a recorded
      * address now, or the same address in another pack (a scene switch frees
      * a slot and mounts the next scene there): every mesh and pack is
@@ -802,49 +833,23 @@ frame_record_frame(const frame_record_context_t* context, const raster_t* raster
         if (keyframe) {
             record_lod_state();
         }
-        put(rec->contacts, rec->contact_size);
+        put(rec->contacts.bytes, rec->contacts.size);
     }
-    rec->contact_size = 0;
+    rec->contacts.size = 0;
+    rec->contacts_lost = false;
     rec->index++;
     /* The FRAME record leads the bytes: its count of what follows it. */
     const size_t frame_end = sizeof(frame_record_head_t) + sizeof(frame_record_frame_t);
-    const uint32_t bytes = (uint32_t)(rec->size - frame_end);
+    const uint32_t bytes = (uint32_t)(rec->frame.size - frame_end);
     if (!rec->overflowed) {
-        memcpy(rec->bytes + frame_end - sizeof bytes, &bytes, sizeof bytes);
+        memcpy(rec->frame.bytes + frame_end - sizeof bytes, &bytes, sizeof bytes);
     }
-    const bool taken = !rec->overflowed && rec->out.write(rec->out.sink, rec->bytes, rec->size);
+    const bool taken = !rec->overflowed && rec->out.write(rec->out.sink, rec->frame.bytes, rec->frame.size);
     if (!generated) {
         clear_fresh(); /* a generated frame carried no pose or build: the next drawn one does */
     }
     settle(taken, due, keyframe);
     FRAME_COST_END(recorded_from, FRAME_RECORD_STAGE_NAME);
-}
-
-/* Grows the contact buffer by `more`, or marks the frame overflowed. */
-static bool
-reserve_contacts(size_t more) {
-    if (rec->contact_size + more <= rec->contact_capacity) {
-        return true;
-    }
-    const size_t capacity = (rec->contact_size + more) * 2;
-    uint8_t* bigger = memory_alloc(capacity, MEMORY_PSRAM);
-    if (bigger == NULL) {
-        rec->overflowed = true;
-        return false;
-    }
-    if (rec->contacts != NULL) {
-        memcpy(bigger, rec->contacts, rec->contact_size);
-    }
-    memory_free(rec->contacts);
-    rec->contacts = bigger;
-    rec->contact_capacity = capacity;
-    return true;
-}
-
-static void
-put_contact(const void* bytes, size_t count) {
-    memcpy(rec->contacts + rec->contact_size, bytes, count);
-    rec->contact_size += count;
 }
 
 void
@@ -856,25 +861,20 @@ frame_record_note_contacts(const contact_blob_t* blobs, int count) {
     for (int i = 0; i < count; i++) {
         length += sizeof(frame_record_blob_t) + (blobs[i].mask != NULL ? CONTACT_MASK_BYTES : 0U);
     }
-    if (!reserve_contacts(sizeof(frame_record_head_t) + length)) {
-        return;
-    }
-    const frame_record_head_t h = {(uint16_t)FRAME_RECORD_CONTACT, (uint32_t)length};
+    record_buffer_t* c = &rec->contacts;
     const uint16_t blob_count = (uint16_t)count;
-    put_contact(&h, sizeof h);
-    put_contact(&blob_count, sizeof blob_count);
-    for (int i = 0; i < count; i++) {
+    bool kept = buffer_head(c, FRAME_RECORD_CONTACT, length) && buffer_put(c, &blob_count, sizeof blob_count);
+    for (int i = 0; i < count && kept; i++) {
         const contact_blob_t* b = &blobs[i];
         const frame_record_blob_t row = {{b->centre.x, b->centre.y, b->centre.z},
                                          {b->u.x, b->u.y, b->u.z},
                                          {b->v.x, b->v.y, b->v.z},
                                          b->strength,
                                          b->mask != NULL};
-        put_contact(&row, sizeof row);
-        if (b->mask != NULL) {
-            put_contact(b->mask->coverage, CONTACT_MASK_BYTES);
-        }
+        kept = buffer_put(c, &row, sizeof row)
+               && (b->mask == NULL || buffer_put(c, b->mask->coverage, CONTACT_MASK_BYTES));
     }
+    rec->contacts_lost |= !kept;
 }
 
 void

@@ -51,8 +51,9 @@ ended(uint64_t sent, uint64_t packets, void* arg) {
     (void)packets;
     (void)arg;
     char line[FRAMEREC_LINE_MAX];
-    (void)snprintf(line, sizeof line, "FRAMEREC_END frames=%lu dropped=%lu bytes=%llu", (unsigned long)counts.frames,
-                   (unsigned long)counts.dropped, (unsigned long long)sent);
+    (void)snprintf(line, sizeof line, "FRAMEREC_END frames=%lu dropped=%lu resent=%lu bytes=%llu",
+                   (unsigned long)counts.frames, (unsigned long)counts.dropped, (unsigned long)counts.resent,
+                   (unsigned long long)sent);
     console_emit_line(line, "");
     stream = NULL;
 }
