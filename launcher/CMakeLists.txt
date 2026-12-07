@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.16)
 # their own; components/ holds vendored code.
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/packages")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# Floating point is never contracted into madd.s/msub.s: the host replays frames with the same rounding. A fused
+# step is written as fmaf, which both compilers keep.
+idf_build_set_property(COMPILE_OPTIONS "-ffp-contract=off" APPEND)
 project(launcher)
 
 # The diagnostics image keeps every object's stack frames (.su) and call graph
