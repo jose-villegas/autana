@@ -102,3 +102,5 @@ indirect test_boundaries>frame_profile_play test_invalid_duration>frame_profile_
 indirect suite_r3d_style_pipeline.c:draw_rebuilt constant_r3d_span_triangle_write : suite_r3d_style_pipeline.c:tag_where_won
 indirect hot_triangle_write : raster_attachment_tag
 indirect test_the_listing_names_every_suite_in_order_with_its_on_request_mark>suites_each : suite_suite_filter.c:list_one
+indirect frame_record.c:record_once : frame_record.c:curve_parts frame_record.c:texturing_parts
+indirect frame_record.c:curve_parts frame_record.c:texturing_parts : frame_record.c:sum_part frame_record.c:put_part

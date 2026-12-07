@@ -104,9 +104,9 @@ static struct {
     render_settings_t settings;
     size_t lod_at, lod_bytes;
     stream_data_t* data;
-    size_t data_count, data_capacity;
+    size_t data_count, data_bytes;
     size_t* contacts; /* the decoded frame's CONTACT records */
-    size_t contact_count, contact_capacity;
+    size_t contact_count, contact_bytes;
 } stream;
 
 static bool
@@ -940,14 +940,8 @@ read_data(uint16_t type, size_t at, size_t length) {
     if (find_data(type, id) != NULL) {
         return true;
     }
-    if (stream.data_count == stream.data_capacity) {
-        const size_t capacity = stream.data_capacity > 0 ? stream.data_capacity * 2 : 8;
-        stream_data_t* grown = realloc(stream.data, capacity * sizeof *grown);
-        if (grown == NULL) {
-            return refuse("no memory for built data");
-        }
-        stream.data = grown;
-        stream.data_capacity = capacity;
+    if (!reserve((void**)&stream.data, &stream.data_bytes, (stream.data_count + 1) * sizeof *stream.data)) {
+        return false;
     }
     stream.data[stream.data_count++] = (stream_data_t){id, type, at};
     return true;
@@ -976,14 +970,9 @@ read_contact(size_t at, size_t length) {
     if (length != expected) {
         return refuse("invalid CONTACT length");
     }
-    if (stream.contact_count == stream.contact_capacity) {
-        const size_t capacity = stream.contact_capacity > 0 ? stream.contact_capacity * 2 : 4;
-        size_t* grown = realloc(stream.contacts, capacity * sizeof *grown);
-        if (grown == NULL) {
-            return refuse("no memory for contacts");
-        }
-        stream.contacts = grown;
-        stream.contact_capacity = capacity;
+    if (!reserve((void**)&stream.contacts, &stream.contact_bytes,
+                 (stream.contact_count + 1) * sizeof *stream.contacts)) {
+        return false;
     }
     stream.contacts[stream.contact_count++] = at;
     return true;
