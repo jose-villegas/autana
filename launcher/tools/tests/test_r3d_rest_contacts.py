@@ -10,13 +10,16 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.geometry import edge_uses, weld_map
 from r3d.repair import seal_tolerance
-from r3d.objects.skirts import TRIANGLES_PER_QUAD
+from r3d.objects.contact import classify_contacts, contact_graph
+from r3d.objects.skirts import TRIANGLES_PER_QUAD, append_skirts, skirt_edges
+from r3d.ray_query import RayQuery
 from r3d.simplify import Allocation, simplify
-from soup import box, concatenate, subdivided
+from soup import Soup, box, concatenate, subdivided
 
 
 NAMES = ("left", "right")
 GAP = seal_tolerance() / 2
+FLOOR_SHIFT = 3 * seal_tolerance()
 LEFT_RGB = (60, 100, 140)
 RIGHT_RGB = (150, 100, 50)
 
@@ -72,21 +75,48 @@ class RestContactTests(unittest.TestCase):
         self.assertEqual(at_seam.sum(), 8)
 
     def test_partial_contact_adds_only_the_inward_skirt(self):
-        support = box((4, 6, 2))
-        support.apply_translation((-2, 0, -1))
+        support = Soup([[-4, -3, 0], [0, -3, 0], [0, 3, 0], [-4, 3, 0]], [[0, 1, 2], [0, 2, 3]])
         upright = open_box((2, 2, 2), (1, 0, 1), 2, 0)
         p, c, t, m, report = simplify_boxes((support, upright), (LEFT_RGB, RIGHT_RGB), extra_faces=2)
         source_count = len(upright.faces)
         self.assertEqual(report["object_triangles"][1], source_count + 2)
         self.assertEqual(sum(row["budget"] for row in report["passes"]), len(t))
         faces = t[m == 1]
-        skirts = faces[np.any(p[faces, 0] == seal_tolerance(), axis=1)]
-        self.assertEqual(len(skirts), 2)
-        np.testing.assert_array_equal(np.unique(p[skirts, 0]), (0, seal_tolerance()))
-        np.testing.assert_array_equal(np.unique(p[skirts, 2]), (0,))
+        skirts = faces[np.any(p[faces, 2] < 0, axis=1)]
+        self.assertEqual(len(skirts), TRIANGLES_PER_QUAD)
+        np.testing.assert_array_equal(np.unique(p[skirts, 0]), (0,))
+        np.testing.assert_array_equal(np.unique(p[skirts, 2]), (-seal_tolerance(), 0))
         np.testing.assert_array_equal(np.unique(c[skirts].reshape(-1, 3), axis=0), [RIGHT_RGB])
         a, b, d = p[skirts].transpose(1, 0, 2)
-        self.assertTrue(np.all(np.cross(b - a, d - a)[:, 2] < 0))
+        self.assertTrue(np.all(np.cross(b - a, d - a)[:, 0] < 0))
+
+    def test_skirt_closes_floor_slit_from_the_front(self):
+        points = np.array([[-1, 0, 0], [1, 0, 0], [0, 0, 1],
+                           [-2, -2, 0], [2, -2, 0], [0, 2, 0]], dtype=float)
+        faces = np.array([[0, 1, 2], [3, 4, 5]])
+        owners = np.arange(len(faces))
+        colours = np.zeros_like(points)
+        target = np.array([0.25, 0, -FLOOR_SHIFT / 2])
+        directions = np.array([[0, 1, 0], [0.5, 1, 0]])
+        origins = target - directions
+        opened = points.copy()
+        opened[faces[1], 2] -= FLOOR_SHIFT
+        transforms = (np.eye(3), np.diag([-1, 1, 1]), np.roll(np.eye(3), 1, axis=1))
+        for transform in transforms:
+            with self.subTest(transform=transform.tolist()):
+                source, simplified = points @ transform, opened @ transform
+                wound = faces if np.linalg.det(transform) > 0 else faces[:, ::-1]
+                links = contact_graph(source, wound, owners)
+                _, partners = classify_contacts(source, wound, owners, links, seal_tolerance())
+                borders = skirt_edges(simplified, wound, owners, partners)
+                p, _, t, _ = append_skirts(simplified, colours, wound, owners, borders)
+                eyes, rays = origins @ transform, directions @ transform
+                self.assertFalse(RayQuery(simplified, wound).first_hits(eyes, rays)[0].any())
+                hit, _, ids = RayQuery(p, t).first_hits(eyes, rays)
+                self.assertTrue(hit.all(), "rays passed through the slit")
+                self.assertTrue(np.all(ids >= len(faces)))
+                a, b, c = p[t[ids]].transpose(1, 0, 2)
+                self.assertTrue(np.all(np.sum(np.cross(b - a, c - a) * rays, axis=1) < 0))
 
     def test_folded_snap_is_rejected_and_locked(self):
         left, right = seam_boxes()

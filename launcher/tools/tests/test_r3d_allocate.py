@@ -659,7 +659,7 @@ class SharedErrorTests(unittest.TestCase):
         p, t, owners = self.two_objects(radius=TOUCHING_RADIUS, offset=(0, 1 + TOUCHING_RADIUS, 0))
         colours = np.broadcast_to(np.where(p[:, :1] > 0, 255., 0.), p.shape).copy()
 
-        def allocate(pieces, *args, charge=None):
+        def allocate(pieces, *args):
             counts = {piece.name: owner.piece_count(piece, self.maximum) for piece in pieces}
             return owner.SharedError(self.maximum, counts)
 
@@ -684,7 +684,7 @@ class SharedErrorTests(unittest.TestCase):
             cap = owner.FLOOR_SHARE * bounds_diagonal(collapse.points)
             apart += len(collapse.run(cap, np.isin(used - obj * len(self.positions), seam))[1])
 
-        def allocate(pieces, *args, charge=None):
+        def allocate(pieces, *args):
             (piece,) = pieces
             self.assertEqual(len(piece.triangles), len(t))
             self.assertEqual(piece.diagonal, bounds_diagonal(p))

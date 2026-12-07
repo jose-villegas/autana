@@ -465,35 +465,33 @@ Camera views do not enter the allocation. `objects_report.py SCENE --object
 NAME --out DIR --carved BUNDLE` shows counts, surface error and the finest floor with
 a source and baked comparison sheet.
 
-Objects touch when a vertex lies within `repair.seal_tolerance` of the other's
-surface. `objects/contact.py` owns the graph and both sides' border vertices.
-The tolerance is the reciprocal of `output.position_scale`.
+Contacts come from the prepared mesh after visibility, midsurfaces and any
+`seal_seams` repair. The graph describes the surfaces the collapse can move.
+The contact tolerance is one position tick, the reciprocal of
+`output.position_scale`.
 
 ```mermaid
 flowchart LR
-    Classify[Classify rest contacts] -->|Resting| Cover[Use the supporting surface]
-    Classify -->|Edge to edge| Snap[Snap before grouping]
-    Classify -->|Partial or point| Skirt[Skirt matching edges after collapse]
+    Classify[Classify open contact edges] -->|Matching borders| Snap[Snap before grouping]
+    Classify -->|Continuing support| Gap[Skirt gaps after collapse]
+    Classify -->|Partial contact| Skirt[Skirt the open edge]
 ```
 
-A resting edge sits on a surface that continues on both sides. Edge-to-edge
-contacts follow matching open borders. Snap each seam to a held position or
-the lowest-index vertex, keeping the separate corner attributes. Lock the seam
-component if held positions disagree or the move would fold a triangle.
+With `seal_seams`, repair welds nearby open borders and splits T-junctions.
+Rest contacts use the same weld for runs of matching edges. The weld keeps
+corner attributes and locks connected moves that conflict with held positions
+or would fold a triangle.
 
-A skirt follows an open edge of the simplified piece at a partial contact.
-Both endpoints and the midpoint must touch the partner's source surface.
+An open edge qualifies when its endpoints and midpoint touch the prepared
+partner. The skirt extends opposite the nearest partner face's normal. Its
+depth covers the edge's measured gap to the partner, with one tick as the
+minimum. [Ulrich 2002](../../Citations.md#ulrich-2002)
 
-The inward quad covers gaps at oblique angles
-[[160]](../../Citations.md#ulrich-2002). Its depth is the object's measured
-error, with a one-tick minimum.
+The parent face supplies winding, sidedness, material and final colours.
+The allocator counts both triangles of each strip in the drawn and stored
+costs. Outline and surface-error checks use the simplified surface.
 
-The skirt continues the adjacent face's winding and inherits its material and
-baked edge colours. Each quad costs two triangles in the drawn and stored
-counts, including the floor. Outline and surface-error checks use the
-simplified surface.
-
-Mesh selection follows its configured seam policy.
+Selected meshes follow these seam policies.
 
 | Policy | Simplification | Seam |
 |---|---|---|

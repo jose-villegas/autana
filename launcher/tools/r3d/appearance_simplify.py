@@ -36,14 +36,13 @@ from scipy.sparse.csgraph import connected_components
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import log, mesh_bundle  # noqa: E402
-from r3d.geometry import closest_point_on_triangles, corner_edges, triangle_areas  # noqa: E402
+from r3d.geometry import closest_point_on_triangles, corner_edges, open_edges, triangle_areas  # noqa: E402
 from r3d.fit.copies import hidden_cards, check_hidden_copies, hidden_copy_pixels, joined, matched, placed_copy_cuts  # noqa: E402
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_rest_mesh, turned  # noqa: E402
 from r3d.cost_model import load as load_cost  # noqa: E402
 from r3d.poses import camera_basis, read_poses  # noqa: E402
-from r3d.repair import _border_edges  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 
@@ -241,8 +240,8 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale
     to reuse them for sweep clearance."""
     from scipy.spatial import cKDTree
 
-    border = np.unique(_border_edges(mesh.vertex_point, mesh.tris))
     corners = mesh.vertex_point[mesh.tris]
+    border = np.unique(open_edges(corners)[0])
     candidates = []
     if len(corners):
         labels = start_parts(mesh)

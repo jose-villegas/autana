@@ -2,15 +2,12 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from enum import Enum
 from functools import cache, cached_property
 
 import numpy as np
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from r3d.geometry import (closest_point_on_triangles, edge_uses, face_normals, grouped_indices, nearest_triangles,
+from r3d.geometry import (closest_point_on_triangles, face_normals, grouped_indices, nearest_triangles, open_edges,
                           triangle_search, triangles_near, weld_map)
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.repair import seal_tolerance
@@ -129,14 +126,10 @@ def contact_graph(pos, tris, tri_o, position_scale=POSITION_SCALE):
     return contact_pairs(pos, tris, tri_o, position_scale)
 
 
+# A probe must step past the one-tick contact tolerance to identify an open border.
 CONTINUATION_TICKS = 2
+# Two adjoining matches distinguish a seam from a single coincident edge.
 MIN_SEAM_EDGES = 2
-
-
-class ContactKind(Enum):
-    RESTING = "resting"
-    EDGE = "edge-to-edge"
-    PARTIAL = "partial or point"
 
 
 @dataclass(frozen=True)
@@ -150,63 +143,54 @@ class _Surface:
     def query(self):
         return _face_query(self.points, self.faces, self.tolerance)
 
+    @property
+    def search(self):
+        return self.query[-2]
+
     @cached_property
     def normals(self):
         return face_normals(self.points, self.faces)[0]
 
     @cached_property
-    def edges(self):
-        return edge_uses(self.faces)
+    def border(self):
+        return open_edges(self.faces)[0]
 
     @cached_property
-    def border(self):
-        edges, _, uses = self.edges
-        return edges[(uses == 1) & (edges[:, 0] != edges[:, 1])]
+    def bounds(self):
+        return self.points.min(axis=0) - self.tolerance, self.points.max(axis=0) + self.tolerance
 
     def near(self, samples):
-        samples = np.asarray(samples).reshape(-1, 3)
-        if not len(samples):
-            return np.zeros(0, dtype=bool)
-        vertices = np.arange(len(samples))
-        points, inverse = np.unique(samples, axis=0, return_inverse=True)
-        hits, _, _ = _surface_border(vertices, points, inverse, self.query, self.tolerance)
-        return np.isin(vertices, list(hits))
+        samples = samples.reshape(-1, 3)
+        low, high = self.bounds
+        near = np.all((samples >= low) & (samples <= high), axis=1)
+        vertices = np.flatnonzero(near)
+        if len(vertices):
+            points, inverse = np.unique(samples[vertices], axis=0, return_inverse=True)
+            hits, _, _ = _surface_border(vertices, points, inverse, self.query, self.tolerance)
+            near[vertices] = np.isin(vertices, list(hits))
+        return near
 
-    def continues(self, ends):
-        if not len(ends):
-            return np.zeros(0, dtype=bool)
-        midpoint = ends.mean(axis=1)
-        *_, search, _reach = self.query
-        nearest, _, _ = nearest_triangles(midpoint, search)
-        sideways = np.cross(self.normals[nearest], ends[:, 1] - ends[:, 0])
+    def edge_contact(self, ends):
+        """Touching edge rows, continuation flags, partner normals and sample distances."""
+        samples = np.concatenate((ends, ends.mean(axis=1, keepdims=True)), axis=1)
+        rows = np.flatnonzero(self.near(samples).reshape(samples.shape[:2]).all(axis=1))
+        samples = samples[rows]
+        if not len(rows):
+            return rows, np.empty(0, bool), np.empty((0, 3)), samples, np.empty(samples.shape[:2])
+        nearest, _, distance = nearest_triangles(samples, self.search)
+        normals = self.normals[nearest.reshape(samples.shape[:2])[:, -1]]
+        sideways = np.cross(normals, ends[rows, 1] - ends[rows, 0])
         length = np.linalg.norm(sideways, axis=1)
         valid = length > 0
-        shift = np.divide(sideways, length[:, None], out=np.zeros_like(sideways), where=valid[:, None])
-        shift *= CONTINUATION_TICKS * self.tolerance
-        return valid & self.near(np.stack((midpoint + shift, midpoint - shift), axis=1)).reshape(-1, 2).all(axis=1)
-
-
-def _object_surfaces(points, faces, owners, involved, tolerance):
-    surfaces = {}
-    for owner, rows in grouped_indices(owners).items():
-        if owner in involved:
-            used, local = np.unique(faces[rows], return_inverse=True)
-            first, welded = weld_map(points[used].astype(np.float32), tolerance=None)
-            vertices = used[first]
-            surfaces[owner] = _Surface(points[vertices], welded[local.reshape(-1, 3)], vertices, tolerance)
-    return surfaces
-
-
-def _components(pairs):
-    nodes, local = np.unique(pairs, return_inverse=True)
-    a, b = local.reshape(-1, 2).T
-    graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(nodes),) * 2)
-    count, groups = connected_components(graph, directed=False)
-    return nodes, groups, count, a
+        shift = sideways[valid] * (CONTINUATION_TICKS * self.tolerance / length[valid, None])
+        mid = samples[valid, -1]
+        resting = np.zeros(len(rows), dtype=bool)
+        resting[valid] = self.near(np.stack((mid + shift, mid - shift), axis=1)).reshape(-1, 2).all(axis=1)
+        return rows, resting, normals, samples, distance.reshape(samples.shape[:2])
 
 
 def _seam_pairs(surface, partner):
-    """Keep vertex matches along consecutive edges of both open borders."""
+    """Match connected open borders where the partner surface ends."""
     edges = surface.border
     if not len(edges) or not len(partner.border):
         return np.empty((0, 2), dtype=int)
@@ -215,113 +199,36 @@ def _seam_pairs(surface, partner):
     targets = np.full(len(surface.points), -1, dtype=int)
     close = distance <= surface.tolerance
     targets[nodes[close]] = other[index[close]]
-    partner_edges = set(map(tuple, partner.border))
-    keep = [(min(a, b), max(a, b)) in partner_edges for a, b in targets[edges]]
-    edges = edges[keep]
+    partner_edges = set(map(tuple, np.sort(partner.border, axis=1)))
+    edges = edges[[(min(a, b), max(a, b)) in partner_edges for a, b in targets[edges]]]
     if not len(edges):
         return np.empty((0, 2), dtype=int)
-    nodes, groups, _, a = _components(edges)
-    nodes = nodes[np.bincount(groups[a])[groups] >= MIN_SEAM_EDGES]
+    touching, resting, *_ = partner.edge_contact(surface.points[edges])
+    edges = edges[touching[~resting]]
+    # A matched edge belongs to a seam if its component contains at least two edges.
+    degree = np.bincount(edges.ravel(), minlength=len(surface.points))
+    nodes = np.unique(edges[(degree[edges].sum(axis=1) - 1) >= MIN_SEAM_EDGES])
     return np.column_stack((nodes, targets[nodes]))
 
 
-def _classify(surface, partner):
-    touching = partner.near(surface.points)
-    edges = surface.edges[0]
-    edges = edges[touching[edges].all(axis=1) & (edges[:, 0] != edges[:, 1])]
-    ends = surface.points[edges]
-    on_partner = partner.near(ends.mean(axis=1))
-    resting = np.zeros(len(surface.points), dtype=bool)
-    resting[edges[on_partner][partner.continues(ends[on_partner])].ravel()] = True
-    joined = np.zeros(len(surface.points), dtype=bool)
-    joined[_seam_pairs(surface, partner)[:, 0]] = True
-    return {
-        ContactKind.RESTING: surface.vertices[touching & resting],
-        ContactKind.EDGE: surface.vertices[touching & ~resting & joined],
-        ContactKind.PARTIAL: surface.vertices[touching & ~resting & ~joined],
-    }
-
-
-def classify_contacts(source, points, faces, owners, position_scale):
-    """Classify source contacts and find their seam pairs on the prepared rest."""
-    source_points, source_faces, source_owners = source
-    source_rows = np.isin(source_owners, np.unique(owners))
-    source_faces, source_owners = source_faces[source_rows], source_owners[source_rows]
-    links = contact_graph(source_points, source_faces, source_owners, position_scale)
-    involved = {obj for link in links for obj in (link.a, link.b)}
-    tolerance = seal_tolerance(position_scale)
-    original = _object_surfaces(source_points, source_faces, source_owners, involved, tolerance)
-    prepared = _object_surfaces(points, faces, owners, involved, tolerance)
-    classes, partners = defaultdict(set), defaultdict(list)
+def classify_contacts(points, faces, owners, links, tolerance):
+    """Find seam snaps and cache the supporting surfaces of prepared rest objects."""
+    partners = defaultdict(list)
     pairs = set()
+    groups = grouped_indices(owners)
+
+    @cache
+    def surface(owner):
+        used, local = np.unique(faces[groups[owner]], return_inverse=True)
+        first, welded = weld_map(points[used].astype(np.float32), tolerance=None)
+        return _Surface(points[used[first]], welded[local.reshape(-1, 3)], used[first], tolerance)
+
     for link in links:
+        if link.a not in groups or link.b not in groups:
+            continue
         for owner, other in ((link.a, link.b), (link.b, link.a)):
-            partner = original[other]
-            for kind, vertices in _classify(original[owner], partner).items():
-                classes[kind].update((owner, i) for i in vertices)
-            a, b = prepared[owner], prepared[other]
+            a, b = surface(owner), surface(other)
             seam = _seam_pairs(a, b)
-            nearby = a.border[np.isin(a.border, seam[:, 0]).all(axis=1)]
-            supported = nearby[partner.continues(a.points[nearby])].ravel()
-            seam = seam[~np.isin(seam[:, 0], supported)]
             pairs.update((min(i, j), max(i, j)) for i, j in zip(a.vertices[seam[:, 0]], b.vertices[seam[:, 1]]))
-            partners[owner].append((partner, cKDTree(a.points[seam[:, 0]]) if len(seam) else None))
-    seen = set()
-    for kind in ContactKind:
-        classes[kind].difference_update(seen)
-        seen.update(classes[kind])
-    return classes, sorted(pairs), dict(partners)
-
-
-def partial_edges(ends, partners):
-    """Select border edges on a partner surface that neither continues nor forms a seam."""
-    samples = np.concatenate((ends, ends.mean(axis=1, keepdims=True)), axis=1)
-    resting = np.zeros(len(ends), dtype=bool)
-    partial = np.zeros(len(ends), dtype=bool)
-    for partner, seam in partners:
-        touching = partner.near(samples).reshape(len(ends), samples.shape[1]).all(axis=1)
-        if touching.any():
-            resting[touching] |= partner.continues(ends[touching])
-            if seam is not None:
-                touching &= ~(seam.query(ends)[0] <= partner.tolerance).all(axis=1)
-            partial |= touching
-    return partial & ~resting
-
-
-def snap_seams(points, triangles, pairs, held):
-    """Snap whole position components, keeping vertex attributes and locking rejected moves."""
-    first, same = weld_map(points.astype(np.float32), tolerance=None)
-    pairs = same[np.asarray(pairs, dtype=int).reshape(-1, 2)]
-    apart = pairs[pairs[:, 0] != pairs[:, 1]]
-    if not len(apart):
-        return points, held, 0, 0
-    nodes, groups, count, _ = _components(apart)
-    held_positions = np.full(len(first), len(points), dtype=int)
-    np.minimum.at(held_positions, same[held], np.flatnonzero(held))
-    pinned = held_positions[nodes] < len(points)
-    leaders = np.full(count, len(points), dtype=int)
-    np.minimum.at(leaders, groups[pinned], held_positions[nodes[pinned]])
-    free = leaders == len(points)
-    np.minimum.at(leaders, groups[free[groups]], first[nodes[free[groups]]])
-    stuck = np.bincount(groups[pinned], minlength=count) > 1
-    position_groups = np.full(len(first), -1, dtype=int)
-    position_groups[nodes] = groups
-    vertex_groups = position_groups[same]
-    incident = triangles[np.any(vertex_groups[triangles] >= 0, axis=1)]
-    before = points[incident]
-    normals = np.cross(before[:, 1] - before[:, 0], before[:, 2] - before[:, 0])
-    valid = np.any(normals != 0, axis=1)
-    snapped = points.copy()
-    while True:
-        moving = (vertex_groups >= 0) & ~stuck[vertex_groups]
-        snapped[moving] = points[leaders[vertex_groups[moving]]]
-        after = snapped[incident].astype(np.float32).astype(np.float64)
-        new_normals = np.cross(after[:, 1] - after[:, 0], after[:, 2] - after[:, 0])
-        folded = valid & moving[incident].any(axis=1) & (np.sum(normals * new_normals, axis=1) <= 0)
-        if not folded.any():
-            break
-        rejected = incident[folded]
-        stuck[vertex_groups[rejected[moving[rejected]]]] = True
-        snapped[:] = points
-    locked = held | ((vertex_groups >= 0) & stuck[vertex_groups])
-    return snapped, locked, int(np.count_nonzero(np.any(snapped != points, axis=1))), int(stuck.sum())
+            partners[owner].append((other, b, cKDTree(a.points[seam[:, 0]]) if len(seam) else None))
+    return sorted(pairs), dict(partners)

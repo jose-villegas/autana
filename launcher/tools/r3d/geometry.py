@@ -107,6 +107,14 @@ def edge_uses(tris):
     return edges, slot.reshape(-1), uses
 
 
+def open_edges(tris):
+    """Directed nondegenerate edges used once, and their parent triangle rows."""
+    edges, slots, uses = edge_uses(tris)
+    opened = (uses[slots] == 1) & (edges[slots, 0] != edges[slots, 1])
+    corners, rows = np.divmod(np.flatnonzero(opened), len(tris))
+    return tris[rows[:, None], np.column_stack((corners, (corners + 1) % tris.shape[1]))], rows
+
+
 def closed_shells(p, tris, tolerance=WELD_TOLERANCE):
     """Each triangle's closed shell, -1 for none: a piece, once positions within `tolerance` are welded and
     triangles joined across each edge exactly two of them use, each of whose edges two of its own triangles

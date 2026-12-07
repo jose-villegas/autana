@@ -40,7 +40,7 @@ from r3d.build_pack import pack_bytes, write_packs  # noqa: E402
 from r3d.lit_mesh import write_lit_mesh  # noqa: E402
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.mesh_bundle import start_file
-from r3d.mesh_import import REPO, bake_geometry, flat_colours  # noqa: E402
+from r3d.mesh_import import REPO, bake_geometry, finish_skirts, flat_colours  # noqa: E402
 
 LAUNCHER = REPO / "launcher"
 SCORE = re.compile(r"^frames mean: mean DeltaE76 ([\d.]+), p95 DeltaE76 ([\d.]+), luma SSIM ([\d.]+), edge DeltaE76 ([\d.]+), interior DeltaE76 ([\d.]+)",
@@ -101,6 +101,7 @@ def write_variant(job, scene, geometry, spec, out):
     median = float(np.median(triangle_areas(geometry.positions, geometry.tris)))
     samples, knobs = parse_spec(spec, declared_samples(renderer, median), median)
     face_rgb = flat_colours(job, scene, geometry, samples, **knobs)
+    geometry, face_rgb = finish_skirts(geometry, face_rgb)
     out.mkdir(parents=True, exist_ok=True)
     write_lit_mesh(out, job.asset_name, geometry.positions, None, geometry.tris, geometry.tri_double,
                    face_rgb=face_rgb, mesh_builder=bake_lit_mesh, lod=job.settings.lod, **geometry.scale)
