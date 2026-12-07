@@ -321,6 +321,16 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: tool-tests-ccache-windows-${{ matrix.shard }}-${{ github.run_id }}
           restore-keys: tool-tests-ccache-windows-${{ matrix.shard }}-
+      # A native crash past Python's own shutdown, where the faulthandler is off, leaves a minidump here (Windows
+      # Error Reporting's LocalDumps), uploaded below when the shard fails.
+      - name: Crash dumps
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\python.exe'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value "${{ runner.temp }}\crash-dumps" -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 1 -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 5 -Force | Out-Null
       - name: Tool tests
         if: ${{ !cancelled() }}
         env:
@@ -334,11 +344,18 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: tool-tests-ccache-windows-${{ matrix.shard }}-${{ github.run_id }}
-      # A native crash past Python's own shutdown, where the faulthandler is off, is named by Windows' crash record.
+      # Windows' crash record names the faulting module; event 1000 alone also matches other providers' events.
       - name: Crashed processes
         if: ${{ failure() }}
         shell: pwsh
-        run: Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+        run: Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'; Id=1000} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tool-tests-windows-crash-dumps-${{ matrix.shard }}
+          path: ${{ runner.temp }}/crash-dumps
+          retention-days: 14
+          if-no-files-found: ignore
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

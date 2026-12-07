@@ -49,6 +49,20 @@ class QuietSummaryTests(unittest.TestCase):
         self.assertIn("QUIET_ERROR_PATTERN=", text)
 
 
+class QuietFailedSectionTests(unittest.TestCase):
+    def test_a_failed_section_names_its_own_file_and_stops_before_the_next(self):
+        body = "".join(f"line {index}\n" for index in range(5))
+        log_text = f"== passed.py ==\nok\n== failed.py ==\n{body}Segmentation fault\n== next.py ==\nnext output\n"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "run.log"
+            log.write_text(log_text, encoding="utf-8")
+            script = (f'. "{SCRIPTS / "quiet.sh"}"\nQUIET_LOG="{log.as_posix()}" QUIET_STATUS=0 QUIET_LIMIT=3\n'
+                      "QUIET_ERROR_PATTERN='^FAIL: '\nquiet_record failed.py 139\nquiet_end sample\n")
+            done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+        shown = [line.strip() for line in done.stdout.splitlines()[1:]]
+        self.assertEqual(shown, ["== failed.py ==", "line 3", "line 4", "Segmentation fault"])
+
+
 class QuietTeeTests(unittest.TestCase):
     def test_the_command_status_survives_the_pipe_and_both_streams_are_kept(self):
         for code in (0, 3):

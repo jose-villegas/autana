@@ -65,8 +65,11 @@ quiet_error_lines() {
 
 quiet_failed_sections() {
     printf '%s\n' "$QUIET_FAILED_LABELS" | while IFS= read -r quiet_label; do
-        [ -z "$quiet_label" ] || sed -n "\\|^== $quiet_label ==$|,\\|^== |p" "$QUIET_LOG" |
-            tail -n "$QUIET_LIMIT"
+        [ -n "$quiet_label" ] || continue
+        # The label's header, then the end of its own output: the next section's header is not part of it.
+        echo "== $quiet_label =="
+        awk -v header="== $quiet_label ==" 'inside && /^== / { exit } inside { print } $0 == header { inside = 1 }' \
+            "$QUIET_LOG" | tail -n "$QUIET_LIMIT"
     done
 }
 
