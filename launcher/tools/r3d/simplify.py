@@ -211,7 +211,7 @@ class _Collapse:
                     restored.append(source)
                     continue
                 if floor_shape is None:
-                    floor_shape = shape_at_floor(*source, self.weight, self.options)
+                    floor_shape = shape_at_floor(*source, self.options)
                     self.minimums[owner] = used, source, minimum, floor_shape
                 restored.append((floor_shape.positions, floor_shape.rgb, floor_shape.tris, floor_shape.materials))
         if not restored:
@@ -306,7 +306,7 @@ def _mesh_passes(tri_o, selected, edges):
 
 
 def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, single, locks,
-                 deviation, options, budget, error, sample):
+                 options, budget, error, sample):
     from scipy.spatial import cKDTree
     from .objects.instances import place, place_triangles
     from .objects.surface_match import JoinedInstance
@@ -328,7 +328,7 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
             first_indices = indices
         placements.append((instance, indices))
     stand_in, candidates, budget, moved = stand_in_within(
-        positions, rgb[first_indices], triangles, shape.materials, budget, deviation, options,
+        positions, rgb[first_indices], triangles, shape.materials, budget, options,
         union if np.any(union) else None, error, sample)
     p, c, t, kept = stand_in.positions, stand_in.rgb, stand_in.tris, stand_in.kept
     row = dict(objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
@@ -454,7 +454,7 @@ def _seal_passes(probes, passes):
         run.row.update(leak_rounds=run.rounds, leak_locks=len(run.pins), leak_holes=int(holes_left))
 
 
-def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation, options,
+def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, options,
                    bundle, prototypes, single, budget, double_sided):
     from .objects.budget import prototype_groups, stored_count
 
@@ -471,7 +471,7 @@ def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, dev
                 held = locks.copy()
                 held[pins] = True
             carved, row = _carve_shape(
-                shape, pos, rgb, tris, labels, selected, policies, parts, single, held, deviation, options,
+                shape, pos, rgb, tris, labels, selected, policies, parts, single, held, options,
                 target, error, sample)
             meshes = [lit for _, lit in carved['copies']]
             if len(pins):
@@ -499,8 +499,8 @@ MIN_BUDGET_GROWTH = 1.25
 ALLOCATION_TRIALS = 3
 
 
-def stand_in_within(positions, rgb, tris, materials, budget, deviation, options, lock, error, sample=None):
-    """Grow a colour-aware stand-in's budget until it fits the measured error."""
+def stand_in_within(positions, rgb, tris, materials, budget, options, lock, error, sample=None):
+    """Grow a stand-in's budget until it fits the measured error."""
     from .objects.stand_ins import BOX_TRIANGLES, StandIn, best_stand_in, box_minimum, shape_at_floor
 
     current = budget
@@ -514,8 +514,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
                         and surface.error(stand.positions, stand.tris) <= error)
 
             surface = detail.SourceSurface(positions, tris)
-            weight = colour_weight(positions, tris, budget, deviation)
-            pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget, weight,
+            pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget,
                                         options, None, accept=fits)
             if pruned is not None:
                 return pruned, rows, budget, surface.error(pruned.positions, pruned.tris)
@@ -525,8 +524,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
         if asked != error:
             current = len(tris) if asked == 0 else min(
                 len(tris), math.ceil(max(current * MIN_BUDGET_GROWTH, max(budget, 1) * (error / asked) ** 2)))
-        stand, candidates = best_stand_in(positions, rgb, tris, materials, current,
-                                          colour_weight(positions, tris, current, deviation), options, lock)
+        stand, candidates = best_stand_in(positions, rgb, tris, materials, current, options, lock)
         return stand.positions, stand.tris, (stand, candidates)
 
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
@@ -552,8 +550,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
     if len(stand.tris) < min(len(tris), BOX_TRIANGLES):
         minimum = box_minimum(positions, tris)
         if len(stand.tris) < minimum:
-            stand = shape_at_floor(positions, rgb, tris, materials,
-                                   colour_weight(positions, tris, minimum, deviation), options, lock)
+            stand = shape_at_floor(positions, rgb, tris, materials, options, lock)
             moved = detail.surface_error(positions, tris, stand.positions, stand.tris)
             candidates = [dict(row, chosen=False) for row in candidates]
             candidates.append(dict(kind=stand.kind, triangles=len(stand.tris), error=None, chosen=True))
@@ -751,7 +748,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                    tuple(count + rest_excess for count in fixed), costs, splits)
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
                   if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
-        carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation,
+        carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks,
                                        options, allocation.shapes is not None, prototypes, single, budget,
                                        allocation.double_sided)
         rest_passes = _rest_pass(

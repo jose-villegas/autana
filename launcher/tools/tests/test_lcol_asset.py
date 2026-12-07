@@ -53,6 +53,13 @@ class LcolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 owner.name_for_mesh(mesh)
 
+    def test_header_only_entry_cannot_declare_empty_sets(self):
+        owner = lcol_asset
+        declared_sets = 1_000_000
+        entry = owner.HEADER.pack(owner.VERSION, owner.RGB888, declared_sets, 0, 0)
+        with self.assertRaisesRegex(ValueError, "LCOL sets do not match the entry size"):
+            owner.decode(entry)
+
     def test_a_renderers_colour_set_round_trips_through_the_scene(self):
         scene = authored_entry()
         at = scene_asset.HEADER.unpack_from(scene)[1 + len(scene_asset.PARTS) + scene_asset.PARTS.index("renderers")]

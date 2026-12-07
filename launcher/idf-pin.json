@@ -1,6 +1,6 @@
 {
-  "image": "espressif/idf:release-v6.1@sha256:b01a124db48eec9590d62b17cca58c99956077bac3cbe02b0cfb947f2a9ebf29",
-  "commit": "f0114250e205e33a945e2f3e7ec40085c5a029a2",
-  "image_date": "2026-11-06",
+  "image": "espressif/idf:release-v6.1@sha256:d6d65609da81fbff9da14624a78543d5b4016b42309cfb2726f01019293912c5",
+  "commit": "1c8a2feb8132737d08425a00a05b729c861c32e6",
+  "image_date": "2026-11-29",
   "esp_clang": "21.1.3"
 }

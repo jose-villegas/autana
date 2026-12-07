@@ -1,5 +1,6 @@
 """Start and stop commands as one process tree, so children holding pipes or locks die with them."""
 import contextlib
+import multiprocessing
 import os
 import queue
 import signal
@@ -16,6 +17,8 @@ PR_SET_PDEATHSIG = 1
 WATCH_SECONDS = 0.5
 STOP_SECONDS = 10
 READER_SECONDS = 2
+# Exit status of a Windows worker whose parent is gone: Linux's SIGKILL has no Windows counterpart.
+_PARENT_GONE_EXIT_CODE = 1
 
 # The environment variable naming the file a stage's guard (local_schedule.guard_stage) times progress by; a
 # tool under the guard calls progressed() each time a task or bake finishes.
@@ -112,6 +115,72 @@ def bind_parent_lifetime(parent_pid):
             os.kill(os.getpid(), signal.SIGKILL)
 
     return bind
+
+
+def end_with_parent(parent_pid=None):
+    """End this multiprocessing worker the moment its parent dies, even by SIGKILL or TerminateProcess.
+
+    Linux arms PR_SET_PDEATHSIG (bind_parent_lifetime) against `parent_pid`, by default the
+    current parent. Windows has no such flag: a daemon thread joins the parent's sentinel, which
+    spawn opened while the parent was alive, so a reused process id cannot stand in for it."""
+    if sys.platform.startswith("linux"):
+        bind_parent_lifetime(os.getppid() if parent_pid is None else parent_pid)()
+    elif os.name == "nt":
+        parent = multiprocessing.parent_process()
+        if parent is not None:
+            threading.Thread(target=_exit_after, args=(parent,), name="parent-death", daemon=True).start()
+
+
+def _exit_after(parent):
+    parent.join()
+    os._exit(_PARENT_GONE_EXIT_CODE)
+
+
+ERROR_ACCESS_DENIED = 5
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+STILL_ACTIVE = 259
+
+
+def windows_kernel32():
+    """kernel32 with the calls the process table and job code share typed:
+    an untyped HANDLE is truncated to 32 bits on a 64-bit build."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return kernel32
+
+
+def windows_process_alive(pid, kernel32=None):
+    """Never os.kill(pid, 0) on Windows: signal 0 there is CTRL_C_EVENT, so
+    CPython calls GenerateConsoleCtrlEvent and treats the pid as a console
+    process group. For a process on another console that fails with
+    ERROR_INVALID_PARAMETER: a live holder reads as dead and its lock is
+    taken, and for one sharing the caller's console it delivers Ctrl+C.
+    Asks the process table instead: a pid that cannot be opened for any
+    reason but access denied is gone, and an opened one is alive until it
+    reports an exit code."""
+    import ctypes
+    from ctypes import wintypes
+
+    if kernel32 is None:
+        kernel32 = windows_kernel32()
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
 
 
 def launch_process_tree(command, *, parent_lifetime=False, new_session=True, **options):

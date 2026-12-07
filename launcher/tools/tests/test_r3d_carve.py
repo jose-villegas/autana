@@ -52,9 +52,10 @@ class FreeRepeatTest(unittest.TestCase):
         self.assertTrue(all(rule is carve.FREE_REPEAT for rule in found.values()))
 
     def test_a_shape_with_one_touching_copy_stays_in_the_rest(self):
-        pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], [12, 0, 0])
-        self.assertEqual(carve.touching(pos, tri_v, tri_o, {0, 1, 2}, SCALE), {1, 2})
-        self.assertEqual(carve.free_repeats(pos, tri_v, tri_m, tri_o, names, {}, SCALE), {})
+        pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], [20, 0, 0], [22, 0, 0])
+        selected = {3: {"match": {"object": names[3]}}}
+        self.assertEqual(carve.touching(pos, tri_v, tri_o, {0, 1, 2}, SCALE), {2})
+        self.assertEqual(carve.free_repeats(pos, tri_v, tri_m, tri_o, names, selected, SCALE), {})
 
     def test_objects_a_rule_carves_are_left_to_it(self):
         pos, tri_v, tri_m, tri_o, names = scene([0, 0, 0], [10, 0, 0], [20, 0, 0])
@@ -93,9 +94,9 @@ class CarveWithinTest(unittest.TestCase):
         options = REGULARIZE | PERMISSIVE
         error = FLOOR_SHARE * bounds_diagonal(positions)
         floor = len(detail.level(positions, tris, error))
-        _, _, kept, unbounded = stand_in_within(positions, rgb, tris, materials, floor, 2.0, options, None, None)
+        _, _, kept, unbounded = stand_in_within(positions, rgb, tris, materials, floor, options, None, None)
         self.assertEqual(kept, floor)
-        _, _, budget, moved = stand_in_within(positions, rgb, tris, materials, floor, 2.0, options, None, error)
+        _, _, budget, moved = stand_in_within(positions, rgb, tris, materials, floor, options, None, error)
         self.assertLessEqual(moved, error)
         self.assertGreaterEqual(budget, floor)
         if unbounded > error:
