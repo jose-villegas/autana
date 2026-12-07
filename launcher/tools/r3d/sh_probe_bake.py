@@ -9,7 +9,6 @@ from r3d.geometry import face_normals
 from r3d.import_settings import PUNCTUAL_LIGHTS
 from r3d.light import AlphaTest, baked_lights, light_rays
 from r3d.mesh_source import load_source
-from r3d.mitsuba_reference import integrator
 from r3d.path_bake import PathLight, SEED
 from r3d.ray_query import LAUNCH, RayQuery
 from r3d.sh_probe_settings import load
@@ -103,8 +102,7 @@ def bake(job, scene):
     outside = state != 'inside'
     lights = baked_lights(scene.lights)
     transport = PathLight(source, lights, settings.double_sided, job.bake.indirect,
-                          scene.indirect.albedo_boost)
-    transport.integrator = transport.mi.load_dict({**integrator(job.bake.indirect.bounces + 1, transport.scene.masked), 'hide_emitters': False})
+                          scene.indirect.albedo_boost, query=query, hide_emitters=False)
     directions = sphere_directions(requested.directions)
     coefficients = np.zeros((len(points), COEFFICIENTS, CHANNELS))
     chunk_size = max(1, LAUNCH // requested.directions)

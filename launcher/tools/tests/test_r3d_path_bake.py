@@ -14,7 +14,7 @@ try:
 
     from r3d import mitsuba_reference, ray_query
     from r3d.geometry import corner_normals
-    from r3d.light import bounced_light, light, rows, vectors
+    from r3d.light import bounced_light, light, rows, tangent_frame, vectors
     from r3d.mitsuba_reference import ALBEDO_CEILING, boosted_albedo
     from r3d.path_bake import PathLight
     from r3d.import_settings import LIGHT_MODES, LIGHT_MODE_BAKED
@@ -46,6 +46,44 @@ def bounce_at_the_wall_foot(**kwargs):
 
 @needs_llvm
 class BounceTests(unittest.TestCase):
+    def test_llvm_sampling_frame_uses_precise_math(self):
+        import drjit as dr
+
+        mi = llvm()
+        rng = np.random.default_rng(42)
+        normals = vectors(mi.Vector3f, rng.normal(size=(1024, 3)))
+        with dr.scoped_set_flag(dr.JitFlag.FastMath, False):
+            expected = tangent_frame(normals)
+        with dr.scoped_set_flag(dr.JitFlag.FastMath, True):
+            actual = tangent_frame(normals)
+        for a, b in zip(actual, expected):
+            np.testing.assert_array_equal(np.array(a), np.array(b))
+
+    def test_llvm_bounced_light_selects_hits_through_ray_query(self):
+        path = path_light()
+
+        def native_sample(*args):
+            self.fail("the native path sampler selected the geometry")
+
+        path.integrator = SimpleNamespace(sample=native_sample)
+        self.assertGreater(bounce_at(path, [0.5])[0, 0], 0.1)
+
+    def test_llvm_bounce_samples_with_precise_math(self):
+        import drjit as dr
+
+        path = path_light(rays=4)
+        sampled = []
+
+        def sample(ray, sampler):
+            sampled.append(dr.flag(dr.JitFlag.FastMath))
+            return path.mi.Color3f(0)
+
+        path._trace_llvm = sample
+        with dr.scoped_set_flag(dr.JitFlag.FastMath, True):
+            bounce_at(path, [0.5])
+            path._radiance(np.array([[0.5, 0.1, 0.0]]), np.array([[0.0, 1.0, 0.0]]), 0)
+        self.assertEqual(sampled, [False, False])
+
     def test_the_same_scene_gives_the_same_bytes(self):
         self.assertEqual(bounce_at_the_wall_foot(bounces=2).tobytes(), bounce_at_the_wall_foot(bounces=2).tobytes())
 

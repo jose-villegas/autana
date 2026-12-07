@@ -1,7 +1,4 @@
-"""Checks that Mitsuba's CPU backend traces the same bits on every x86-64 Linux host of one vendor (r3d/isa.py): Dr.Jit
-compiles for x86-64-v3 at 8 lanes, Embree runs capped at AVX2, and the hit distances of a fixed triangle soup and the
-bounced light of a fixed corridor hash to what every pinned host of that vendor makes. Unpinned, an AVX-512 host moves
-both by an ulp; AMD and Intel differ because AVX2's reciprocal estimates are the vendor's own."""
+"""The dispatch and ray arithmetic shared by x86-64 Linux bake hosts."""
 
 import hashlib
 import os
@@ -23,21 +20,14 @@ try:
 except ImportError:
     np = None
 
-from bake.bake import cpu_vendor  # noqa: E402
 from tests.r3d_env import HAVE_MITSUBA, have_llvm  # noqa: E402
 
 PINNED = HAVE_MITSUBA and sys.platform == "linux" and platform.machine() == "x86_64" and isa.pin()
 needs_pin = unittest.skipIf(not (PINNED and have_llvm()), "the pin needs Linux on x86-64 with AVX2, FMA and libLLVM")
 
-# (hits, bounce) digests a pinned host of each vendor makes. An unpinned AVX-512 host misses them; an AVX2-only one
-# makes them unpinned too, so there they guard only against a Mitsuba or Dr.Jit change: after one, rerun on an x86-64
-# Linux host of each vendor and record the digests its failure prints.
-PINNED_SHA256 = {
-    "AuthenticAMD": ("9964d47fe885de30264b20514999d430405205570e324d60534c2b403e75245f",
-                     "5854477e09b11f55f4e3e43bd5fc28463479f271d2396c4c22e807f9a42654b9"),
-    "GenuineIntel": ("6e829de472b2bbba8a9b90115f072a73b3f8fa6e44f9476060ef34f8facc7487",
-                     "5c461dd692f0d5d7f54b85acff9c8ae5e36729832038580067625e0fd7059e16"),
-}
+# One digest per fixture, shared by AMD and Intel in the pinned environment.
+HIT_SHA256 = "e29d289bcecb55ad1ed733a98d131b88ecbe5e0d0b25462306befdb2738ed4a5"
+BOUNCE_SHA256 = "67739ebaf40125b8fc1e72331c01988b0c4f2d764ab9ed752ce535b750504e75"
 
 
 def digest(*arrays):
@@ -111,16 +101,18 @@ class PinnedIsa(unittest.TestCase):
         soup_hits()
         self.assertTrue(isa.embree_config().endswith("," + isa.EMBREE_CAP.decode()), isa.embree_config())
 
-    def pinned_sha256(self):
-        if cpu_vendor() not in PINNED_SHA256:
-            self.skipTest(f"no digests recorded for {cpu_vendor()}")
-        return PINNED_SHA256[cpu_vendor()]
+    def test_embree_scopes_watertight_traversal_to_the_lighting_scene(self):
+        source = corridor()
+        RayQuery(source.p, source.tri_v, robust=True)
+        self.assertTrue(isa.embree_robust())
+        RayQuery(source.p, source.tri_v)
+        self.assertFalse(isa.embree_robust())
 
     def test_hit_distances_are_the_pinned_bits(self):
-        self.assertEqual(digest(*soup_hits()), self.pinned_sha256()[0])
+        self.assertEqual(digest(*soup_hits()), HIT_SHA256)
 
     def test_bounced_light_is_the_pinned_bits(self):
-        self.assertEqual(digest(corridor_bounce()), self.pinned_sha256()[1])
+        self.assertEqual(digest(corridor_bounce()), BOUNCE_SHA256)
 
     def test_pinning_after_mitsuba_is_refused(self):
         with mock.patch.object(isa, "_state", None), self.assertRaisesRegex(RuntimeError, "before mitsuba"):

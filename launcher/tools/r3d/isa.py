@@ -1,9 +1,9 @@
 """CPU dispatch for offline mesh bakes and reference renders.
 
 On x86-64 Linux with AVX2 and FMA, importing r3d sets NPY_DISABLE_CPU_FEATURES before NumPy loads.
-X86_V4 and AVX512_ICL disable the AVX-512 loops in the pinned NumPy wheel, so its card fitting uses
-the same kernels on AVX2 hosts. OPENBLAS_CORETYPE selects Haswell kernels for BLAS and LAPACK
-operations such as the card fitter's matrix products and SVD.
+X86_V4 and AVX512_ICL disable the AVX-512 array loops in the pinned NumPy wheel. OPENBLAS_CORETYPE
+selects Haswell kernels for matrix products and SVD, so the card fitter uses the same BLAS and
+LAPACK dispatch on AVX2 and AVX-512 hosts.
 
 Two parts of Mitsuba's CPU backend choose their code by the host: Dr.Jit compiles its LLVM kernels for the host CPU
 (16 lanes and AVX-512 approximations where it has them), and Embree picks its intersection kernels by the host's
@@ -13,13 +13,18 @@ kernel for x86-64-v3 (AVX2 and FMA) at 8 lanes and caps Embree at AVX2, the same
 2015 on. It must run before `import mitsuba`; `mitsuba_reference.import_mitsuba` calls it, so every LLVM trace is
 pinned, a reference render's too: it costs about a tenth more time on an AVX-512 host.
 
-Embree's reciprocal estimate can differ by CPU. The ray mesh assigns coincident coverage to the lowest source id.
-Filters can select another covering source. Hit distance comes from that source plane using float32 division.
+LLVM's fast reciprocal square root differs by CPU vendor even with the ISA cap. The bake uses precise
+arithmetic for ray frames and bounce transport. LLVM lighting scenes use Embree's watertight traversal
+for rays that graze triangle edges.
+
+The ray mesh assigns coincident coverage to the lowest source id. Filters can select another covering source.
+Hit distance comes from that source plane using float32 division. Embree's reciprocal estimate can differ by CPU.
 
 The pin needs Linux on x86-64 with AVX2 and FMA, where it stops the process when it cannot build or bind (no C
 compiler: set CC, else cc, gcc or clang; a Dr.Jit or Mitsuba other than requirements.txt pins). Elsewhere it logs that
 bakes there may differ from other hosts' and leaves the defaults.
 """
+from contextlib import contextmanager, nullcontext
 import ctypes
 import importlib.util
 import os
@@ -44,8 +49,9 @@ SET_TARGET = "_Z19jit_llvm_set_targetPKcS0_j"
 TARGET_CPU = "_Z19jit_llvm_target_cpuv"
 TARGET_FEATURES = "_Z24jit_llvm_target_featuresv"
 VECTOR_WIDTH = "_Z21jit_llvm_vector_widthv"
-# Embree's device constructor as Mitsuba's build names it, which embree_cap.c defines over.
+# Mitsuba's Embree entry points, intercepted by embree_cap.c.
 NEW_DEVICE = "_ZN7mitsuba12rtcNewDeviceEPKc"
+SET_SCENE_FLAGS = "_ZN7mitsuba16rtcSetSceneFlagsEPNS_10RTCSceneTyENS_13RTCSceneFlagsE"
 
 _state = None
 
@@ -61,6 +67,15 @@ def pin_numpy():
     if {"avx2", "fma"} <= set(flags.split()):
         os.environ["NPY_DISABLE_CPU_FEATURES"] = NUMPY_DISABLED_FEATURES
         os.environ["OPENBLAS_CORETYPE"] = OPENBLAS_CORE
+
+
+def precise_ray_math(value):
+    """Use precise LLVM arithmetic where reciprocal square root moves a ray by vendor."""
+    import drjit as dr
+
+    if dr.backend_v(type(value)) == dr.JitBackend.LLVM:
+        return dr.scoped_set_flag(dr.JitFlag.FastMath, False)
+    return nullcontext()
 
 
 def _jit_core():
@@ -82,6 +97,24 @@ def jit_target():
 def embree_config():
     """The configuration of the last Embree device created through the cap, None when the pin is off."""
     return _state.embree_cap_last_config().decode() if _state else None
+
+
+@contextmanager
+def robust_scene(enabled):
+    """Select Embree's watertight traversal while building a lighting scene."""
+    if not enabled or not _state:
+        yield
+        return
+    previous = _state.embree_cap_set_robust(True)
+    try:
+        yield
+    finally:
+        _state.embree_cap_set_robust(previous)
+
+
+def embree_robust():
+    """Whether the last Embree scene requested watertight traversal."""
+    return bool(_state and _state.embree_cap_robust())
 
 
 def pin():
@@ -107,8 +140,12 @@ def pin():
     shim = build_shared("embree_cap", CACHE, (SOURCE,), find_compiler("CC", ("cc", "gcc", "clang"), "C"),
                         log=log, mode=ctypes.RTLD_GLOBAL)
     shim.embree_cap_last_config.restype = ctypes.c_char_p
+    shim.embree_cap_robust.restype = ctypes.c_bool
+    shim.embree_cap_set_robust.argtypes = (ctypes.c_bool,)
+    shim.embree_cap_set_robust.restype = ctypes.c_bool
     embree = ctypes.CDLL(str(mitsuba_dir / "libembree3.so"))
-    shim.embree_cap_bind(ctypes.cast(getattr(embree, NEW_DEVICE), ctypes.c_void_p), EMBREE_CAP)
+    shim.embree_cap_bind(ctypes.cast(getattr(embree, NEW_DEVICE), ctypes.c_void_p),
+                         ctypes.cast(getattr(embree, SET_SCENE_FLAGS), ctypes.c_void_p), EMBREE_CAP)
     getattr(core, SET_TARGET)(JIT_CPU.encode(), JIT_FEATURES.encode(), ctypes.c_uint32(JIT_LANES))
     _state = shim
     return True

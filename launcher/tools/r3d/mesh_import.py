@@ -376,12 +376,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     with recorder.step("visibility", len(tri_v)) as step:
         intersector = None
         visibility = renderer.visibility
-        if visibility or job.bake:
-            intersector = RayQuery(src.p, tri_v) if len(tri_v) else None
+        if visibility and len(tri_v):
+            intersector = RayQuery(src.p, tri_v)
         # Visibility is the drawn geometry's own; light also meets the replaced material.
         light_src = src if light_only is None else with_triangles(src, *(np.concatenate([a, b]) for a, b in
                                                                          zip((tri_v, tri_t, tri_m), light_only)))
-        occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
+        occluder = RayQuery(src.p, light_src.tri_v, robust=True) if job.bake and len(light_src.tri_v) else intersector
         double_names = settings.double_sided
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility and len(tri_v):
@@ -424,7 +424,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                                     assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
-        bounce = path_light_for(light_src, job, scene)
+        bounce = path_light_for(light_src, job, scene, query=occluder)
         curves = []
         for part in curve_parts:
             curve = fit_curve(src.p, src.tri_v, part)

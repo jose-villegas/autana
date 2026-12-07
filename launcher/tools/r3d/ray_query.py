@@ -17,6 +17,7 @@ from typing import NamedTuple
 import numpy as np
 
 from r3d.geometry import face_normals
+from r3d.isa import robust_scene
 from r3d.mitsuba_reference import LLVM_TRACES, import_mitsuba
 from r3d.ray_mesh import ray_mesh
 
@@ -83,7 +84,7 @@ def chunks(count, per):
 
 
 class RayQuery:
-    def __init__(self, positions, tris, variant=None, hit_filter=None):
+    def __init__(self, positions, tris, variant=None, hit_filter=None, *, robust=False):
         self.hit_filter = hit_filter
         variant = variant or VARIANT
         mi = import_mitsuba()
@@ -109,7 +110,8 @@ class RayQuery:
         params["vertex_positions"] = vertices.ravel()
         params["faces"] = faces.astype(np.uint32).ravel()
         params.update()
-        self.scene = mi.load_dict({"type": "scene", "mesh": mesh})
+        with robust_scene(robust and variant.startswith("llvm")):
+            self.scene = mi.load_dict({"type": "scene", "mesh": mesh})
         self.source_ids = None if source is None else mi.UInt32(source.astype(np.uint32))
         if source is None:
             self.vertex_positions, self.faces = params["vertex_positions"], params["faces"]

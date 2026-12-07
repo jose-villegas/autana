@@ -14,6 +14,7 @@ import numpy as np
 from . import log
 from .geometry import distinct_corners, hit_barycentrics, nearest_triangles, triangle_areas, triangle_search
 from .import_settings import LIGHT_FIELDS, LIGHT_MODE_BAKED, LOCAL_LIGHTS
+from .isa import precise_ray_math
 from .obj import alpha_tested
 from .ray_query import VARIANT, is_jit, rows, vectors
 
@@ -419,8 +420,10 @@ def tangent_frame(n):
     import drjit as dr
 
     kind = type(n)
-    tu = dr.normalize(dr.cross(n, dr.select(dr.abs(n.z) < 0.9, kind(0.0, 0.0, 1.0), kind(1.0, 0.0, 0.0))))
-    return tu, dr.cross(n, tu)
+    axis = dr.select(dr.abs(n.z) < 0.9, kind(0.0, 0.0, 1.0), kind(1.0, 0.0, 0.0))
+    with precise_ray_math(n.x):
+        tu = dr.normalize(dr.cross(n, axis))
+        return tu, dr.cross(n, tu)
 
 
 def fixed_frame(points, normals):

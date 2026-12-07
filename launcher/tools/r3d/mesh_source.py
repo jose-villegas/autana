@@ -82,7 +82,7 @@ def camera_filter(source, *, alpha=True):
 PATH_LIGHTS = {}
 
 
-def path_light_for(src, job, scene, variant=None):
+def path_light_for(src, job, scene, variant=None, *, query=None):
     """The bounced-light tracer of a renderer's source on `variant` (`ray_query.VARIANT` when None), built once per
     run: renderers of one import with the same lights, settings and variant share it. None when the renderer takes no
     bounced light. Only the latest is kept: each holds the source's textures a second time."""
@@ -96,5 +96,6 @@ def path_light_for(src, job, scene, variant=None):
            None if alpha is None else alpha.keep_alpha)
     if key not in PATH_LIGHTS:
         PATH_LIGHTS.clear()
-        PATH_LIGHTS[key] = PathLight(src, scene.lights, settings.double_sided, job.bake.indirect, boost, variant)
+        PATH_LIGHTS[key] = PathLight(src, scene.lights, settings.double_sided, job.bake.indirect, boost, variant,
+                                     query=query)
     return PATH_LIGHTS[key]

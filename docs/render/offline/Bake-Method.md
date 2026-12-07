@@ -101,9 +101,9 @@ the bounced light uses them:
 | past `range` | 0 | still inverse square |
 | a spot's edge, between the two angles | the squared ramp in cosine above | a linear ramp in angle |
 
-Each ray from a point is a path<sup>[[16]](../../Citations.md#kajiya-1986)</sup>: Mitsuba
-follows it for up to $K$ bounces, with a shadow ray toward the lights at every
-hit. What comes back holds the hit's own shadow, albedo and further bounces.
+Each path<sup>[[16]](../../Citations.md#kajiya-1986)</sup> follows up to $K$ bounces
+and samples a light at each hit. On LLVM, RayQuery chooses the surface and tests
+the shadow while Mitsuba evaluates the material and emitters.
 
 ![A floor point's rays, each coloured by the light its path gathers off the sunlit wall](../../images/render/bake-bounce-rays.png)
 

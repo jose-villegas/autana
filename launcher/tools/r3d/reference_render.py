@@ -284,7 +284,7 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     if not lit:
         return source
     source.intersector = RayQuery(source.p, source.tri_v, variant, hit_filter=source.alpha_test)
-    source.bounce = path_light_for(source, job, scene, variant)
+    source.bounce = path_light_for(source, job, scene, variant, query=source.intersector)
     return source
 
 
