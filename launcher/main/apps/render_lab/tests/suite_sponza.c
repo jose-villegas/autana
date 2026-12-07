@@ -26,8 +26,8 @@
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
-#include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
@@ -49,7 +49,7 @@ require_the_scene(void) {
 static void
 open_the_mesh(const char* id, r3d_lit_mesh_t* mesh) {
     TEST_ASSERT_NOT_NULL(id);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, mesh), id);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, mesh, NULL), id);
 }
 
 /* The pack id of the mesh the bake's entity draws. */
@@ -88,7 +88,7 @@ cluster_in_view(const r3d_lit_cluster_t* c, const r3d_lens_t* lens) {
 
 static void
 check_the_tree_walk_keeps_exactly_what_a_flat_test_keeps(const r3d_lit_mesh_t* mesh) {
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     r3d_pipeline_work_t* work = malloc(r3d_pipeline_work_bytes());
     TEST_ASSERT_NOT_NULL(work);
     uint16_t* walked = malloc(sizeof(*walked) * (size_t)mesh->cluster_count);
@@ -97,7 +97,7 @@ check_the_tree_walk_keeps_exactly_what_a_flat_test_keeps(const r3d_lit_mesh_t* m
     TEST_ASSERT_NOT_NULL(kept);
     for (uint32_t t = 0; t < period; t += 2500) {
         const viewport_t viewport = {SPONZA_RENDER_WIDTH, SPONZA_RENDER_HEIGHT, (int)(t / 2500) & 3};
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t);
+        director_seek(camera_entity, t);
         const render_view_t view = sponza_suite_view(flythrough, sponza, camera_entity, viewport);
         r3d_lens_t lens;
         r3d_lens_init(&lens, &view, mesh->position_scale);
@@ -218,9 +218,9 @@ clearance(const r3d_lit_mesh_t* mesh, v3 p) {
 
 static void
 check_the_flythrough_keeps_clear_of_every_triangle(const r3d_lit_mesh_t* mesh) {
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     for (uint32_t t = 0; t < period; t += 100) {
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t);
+        director_seek(camera_entity, t);
         const vec3f_t eye = transform_local(camera_entity).position;
         const float d = clearance(mesh, (v3){eye.x, eye.y, eye.z});
         if (d < SPONZA_FLYTHROUGH_CLEARANCE) {
@@ -269,7 +269,7 @@ select_camera(const char* name) {
     flythrough = camera_lens(entity_find(sponza, name_hash(name)));
     camera_entity = entity_find(sponza, name_hash(name));
     TEST_ASSERT_NOT_NULL_MESSAGE(flythrough, name);
-    TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(0, animator_clip_duration_ms(camera_entity, 0), name);
+    TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(0, director_duration_ms(camera_entity), name);
 }
 
 /* Kept out of line: the stack gate follows its calls through `check`. */
@@ -295,12 +295,12 @@ test_the_flythrough_moves_smoothly_and_closes_its_loop(void) {
     require_the_scene();
     for (int camera = 0; camera < SPONZA_CAMERA_COUNT; camera++) {
         select_camera(sponza_cameras[camera]);
-        const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+        const uint32_t period = director_duration_ms(camera_entity);
         const vec3f_t forward_axis = vec3f_unit_z();
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, 0);
+        director_seek(camera_entity, 0);
         vec3f_t previous = transform_local(camera_entity).position;
         for (uint32_t t = 10; t <= period + 100; t += 10) {
-            (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t);
+            director_seek(camera_entity, t);
             const transformf_t pose = transform_local(camera_entity);
             const vec3f_t eye = pose.position;
             const vec3f_t forward = quatf_rotate(pose.rotation, forward_axis);
@@ -316,7 +316,7 @@ test_the_flythrough_moves_smoothly_and_closes_its_loop(void) {
 /* The fraction of the picture covered at `t_ms` into the flythrough. */
 static float
 share_covered_at(const raster_t* raster, uint32_t t_ms) {
-    (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+    director_seek(camera_entity, t_ms);
     const render_view_t view =
         sponza_suite_view(flythrough, sponza, camera_entity, (viewport_t){raster->width, raster->height, 0});
     raster_draw(raster, &view);
@@ -341,7 +341,7 @@ check_the_flythrough_sees_mostly_building(const r3d_lit_mesh_t* mesh) {
     void* scratch = memory_alloc(raster_scratch_bytes(&raster), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(scratch);
     raster.scratch = scratch;
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     float sum = 0.0F;
     int samples = 0;
     for (uint32_t t = 0; t < period; t += SPONZA_POSE_EVERY_MS) {
@@ -368,13 +368,13 @@ test_the_scene_loads_from_its_pack_with_a_lit_mesh_and_its_path(void) {
     open_the_mesh(mesh_of_the_bake(), &opened);
     TEST_ASSERT_GREATER_THAN_INT(0, opened.triangle_count);
     TEST_ASSERT_NOT_NULL(flythrough);
-    TEST_ASSERT_GREATER_THAN_UINT32(0, animator_clip_duration_ms(camera_entity, 0));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera_entity));
 }
 
 static void
 run_sponza_suite(void) {
     sponza_suite_t loaded = sponza_suite_load();
-    sponza = loaded.scene;
+    sponza = loaded.base.scene;
     pack = asset_store_loaded(loaded.load);
     flythrough = loaded.lens;
     camera_entity = handle_is_none(sponza) ? ENTITY_NONE : entity_find(sponza, name_hash(sponza_cameras[0]));
@@ -385,7 +385,6 @@ run_sponza_suite(void) {
     RUN_TEST(test_the_flythrough_moves_smoothly_and_closes_its_loop);
     RUN_TEST(test_the_flythrough_keeps_clear_of_every_triangle);
     RUN_TEST(test_the_flythrough_sees_mostly_building);
-    loaded = (sponza_suite_t){sponza, loaded.load, flythrough, loaded.arena_mark};
     sponza_suite_release(&loaded);
     sponza = ENTITY_NONE;
     pack = NULL;

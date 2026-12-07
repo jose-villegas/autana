@@ -32,8 +32,6 @@ from test_engine_frame import mesh_entry, write_mesh
 from r3d import mesh_asset, skin_asset
 from anim import skeleton_asset
 from asset.engine_frame import to_engine
-from build.c_header import read_define  # noqa: E402
-BINDING_OWNER = TOOLS.parent / "main/anim/anim_binding.h"
 
 # What suite_scene.c checks: the placed renderer comes first, so an array
 # reversed or shifted is caught; it is turned a quarter about y and scaled
@@ -54,7 +52,11 @@ name = "camera"
 half_fov_short_tan = 0.75
 near_z = 1.5
 background = 0x336699
-path = { animation = "probe.anim.toml", node = "lamp" }
+[objects.director]
+timeline = "probe"
+wrap = "loop"
+play = true
+bind = { lamp = "camera" }
 
 [[objects]]
 name = "green"
@@ -65,8 +67,7 @@ mesh = "green.import.toml"
 
 def camera_entry():
     tracks, duration = tracks_asset.decode(probe_entry())
-    target = read_define(BINDING_OWNER, "ANIM_TARGET_SELF")
-    tracks = [dict(t, path=target) for t in tracks if t["path"] == "lamp" and t["component"] == tracks_asset.TRANSFORM]
+    tracks = [t for t in tracks if t["path"] == "lamp" and t["component"] == tracks_asset.TRANSFORM]
     return tracks_asset.encode(tracks, duration)
 
 
@@ -90,7 +91,7 @@ def authored_entries(root):
     keys.write_text("""animation = "blocks"
 duration = 1.5
 [[tracks]]
-object = "first"
+track = "performer"
 field = "clip"
 blocks = [{t = 0, clip = "idle"}, {t = 1.0025, clip = "walk", blend = 250}]
 """)
@@ -99,7 +100,8 @@ blocks = [{t = 0, clip = "idle"}, {t = 1.0025, clip = "walk", blend = 250}]
     timeline.write_text('source = "blocks.glb"\nanimation = "blocks"\n')
     with_blocks = root / "keys_blocks.scene.toml"
     with_blocks.write_text(path.read_text().replace('clips = ["idle"]', 'clips = ["idle", "walk"]')
-                           + '\n[timeline]\nclip = "blocks.anim.toml"\nwrap = "clamp"\n')
+                           .replace('[objects.animator]', '[objects.director]\ntimeline = "blocks"\n'
+                                    'bind = { performer = "first" }\n[objects.animator]', 1))
     with mock.patch('r3d.skin_pack.load_rig', return_value=(source, document, binary, 5)):
         scene_with_blocks = scene_asset.bake(with_blocks)
     positions = [skin_asset.quantize_position(p, POSITION_SCALE) for p in POSITIONS]
@@ -125,7 +127,6 @@ blocks = [{t = 0, clip = "idle"}, {t = 1.0025, clip = "walk", blend = 250}]
 
 
 def motion_entry(root):
-    timeline = '[timeline]\nclip = "probe.anim.toml"\nwrap = "loop"\n'
     fields = '''[objects.position_constraint]
 sources = [{ target = "red" }, { target = "green", weight = 0.25 }]
 binding_mode = "lock_to_target_with_world_up"
@@ -144,7 +145,7 @@ angle = 0.25
 
 '''
     path = root / "motion.scene.toml"
-    path.write_text(timeline + SCENE.replace('[[objects]]\nname = "green"', fields + '[[objects]]\nname = "green"'))
+    path.write_text(SCENE.replace('[[objects]]\nname = "green"', fields + '[[objects]]\nname = "green"'))
     return "motion", scene_asset.TYPE, scene_asset.bake(path)
 
 

@@ -7,6 +7,13 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 
+# Positions closer than this (model units) are one point.
+WELD_TOLERANCE = 1e-3
+# A box's twelve outward triangles over its corners in x, y, z bit order (corner k is at the bits of k, x highest).
+BOX_FACES = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                      [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+
+
 def grouped_indices(keys):
     """Indices for each integer key, preserving input order within each group."""
     keys = np.asarray(keys)
@@ -34,6 +41,21 @@ def hit_barycentrics(p, tri_v, hits, locations):
     return np.stack([wa, wb, 1.0 - wa - wb], axis=1)
 
 
+def principal_frame(points, weights=None):
+    """The optionally weighted centre and principal axes by rising extent, with points in those axes."""
+    if weights is not None:
+        weights = np.asarray(weights)
+        if weights.size and weights[0] != 0 and np.all(weights == weights[0]):
+            weights = None
+    centre = points.mean(axis=0) if weights is None else np.average(points, weights=weights, axis=0)
+    offset = points - centre
+    weighted = offset if weights is None else offset * weights[:, None]
+    _, axes = np.linalg.eigh(offset.T @ weighted)
+    local = offset @ axes
+    order = np.argsort(np.ptp(local, axis=0))
+    return centre, axes[:, order], local[:, order]
+
+
 def face_normals(p, tris):
     """Each triangle's unit normal and its area."""
     normal = np.cross(p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]])
@@ -51,7 +73,7 @@ def distinct_corners(tris):
     return (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2])
 
 
-def weld(p, tris, tolerance=1e-3):
+def weld(p, tris, tolerance=WELD_TOLERANCE):
     key = np.round(p / tolerance).astype(np.int64)
     _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
     tris = inverse.reshape(-1)[tris]
@@ -59,17 +81,63 @@ def weld(p, tris, tolerance=1e-3):
     return p[first], tris[good]
 
 
-def weld_keeping(p, tris, tolerance=1e-3):
+def weld_keeping(p, tris, tolerance=WELD_TOLERANCE):
     """Merges coincident vertices across materials; every triangle stays."""
     first, inverse = weld_map(p, tolerance)
     return p[first], inverse[tris]
 
 
-def weld_map(p, tolerance=1e-3):
-    """(first, inverse): one source vertex per position within `tolerance`, and each vertex's welded index."""
-    key = np.round(p / tolerance).astype(np.int64)
+def weld_map(p, tolerance=WELD_TOLERANCE):
+    """(first, inverse): vertex representatives and welded indices, using exact rows when tolerance is None."""
+    key = p if tolerance is None else np.round(p / tolerance).astype(np.int64)
     _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
     return first, inverse.reshape(-1)
+
+
+def corner_edges(tris):
+    """Each triangle's edges as directed pairs: every first edge, then every second, then every third."""
+    return np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+
+
+def edge_uses(tris):
+    """(edges, slot, uses): the distinct undirected edges of `tris`, the slot among them of each of
+    corner_edges(tris), and how many triangle edges lie on each."""
+    edges, slot, uses = np.unique(np.sort(corner_edges(tris), axis=1), axis=0, return_inverse=True,
+                                  return_counts=True)
+    return edges, slot.reshape(-1), uses
+
+
+def closed_shells(p, tris, tolerance=WELD_TOLERANCE):
+    """Each triangle's closed shell, -1 for none: a piece, once positions within `tolerance` are welded and
+    triangles joined across each edge exactly two of them use, each of whose edges two of its own triangles
+    use. A closed shell shows only its outside, whatever materials make it up; an edge three or more use,
+    where a shell touches another piece, joins nothing, and the shell stays closed."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    _first, welded = weld_map(p, tolerance)
+    _edges, slot, uses = edge_uses(welded[tris])
+    owner = np.tile(np.arange(len(tris)), 3)
+    # A triangle joins the node of each edge it shares with one other; the pieces are the graph's components.
+    shared = uses[slot] == 2
+    graph = coo_matrix((np.ones(int(shared.sum())), (owner[shared], len(tris) + slot[shared])),
+                       shape=(len(tris) + len(uses),) * 2)
+    _count, piece = connected_components(graph, directed=False)
+    piece = piece[:len(tris)]
+    _, within, own_uses = np.unique(piece[owner] * len(uses) + slot, return_inverse=True, return_counts=True)
+    open_pieces = piece[owner[own_uses[within.reshape(-1)] != 2]]
+    return np.where(np.isin(piece, open_pieces), -1, piece)
+
+
+def vertex_normals(p, tris, index=None, count=None):
+    """Area-weighted unit normals of `tris` at each point of `p`, or at each of `count` vertices `index` (one per
+    point) maps the points onto, as weld_map()'s inverse does."""
+    index = np.arange(len(p)) if index is None else index
+    cross = np.cross(p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]])
+    normals = np.zeros((len(p) if count is None else count, 3))
+    for k in range(3):
+        np.add.at(normals, index[tris[:, k]], cross)
+    return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-30)
 
 
 def corner_normals(p, tris, crease_deg=40.0):
@@ -161,12 +229,40 @@ def triangle_search(corners):
                                                           for chosen in groups))
 
 
+def triangles_within(search, point, reach):
+    """Indices of the triangles of `search` with a point within `reach` of `point`, in ascending order (exact): a
+    group's candidates are the centroids within its largest radius plus the reach, kept by their own radius."""
+    found = [chosen[near[distance <= radius[near] + reach]]
+             for tree, chosen, radius in search.groups
+             for near in [np.asarray(tree.query_ball_point(point, radius.max() + reach), dtype=int)] if len(near)
+             for distance in [np.linalg.norm(tree.data[near] - point, axis=1)]]
+    candidates = np.sort(np.concatenate(found)) if found else np.zeros(0, dtype=int)
+    if not len(candidates):
+        return candidates
+    tri = search.corners[candidates]
+    _, distance = closest_point_on_triangles(np.broadcast_to(point, (len(tri), 3)), *tri.transpose(1, 0, 2))
+    return candidates[distance <= reach]
+
+
 def nearest_triangles(points, search):
     """For each point, the nearest triangle of `search` (exact), the barycentrics of the nearest point on it and the
     distance to it. A triangle within d has its centroid within d plus its radius: all the candidates once any gives d."""
     points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     parts = [nearest_chunk(points[i:i + QUERY_CHUNK], search) for i in range(0, max(len(points), 1), QUERY_CHUNK)]
     return tuple(np.concatenate(part) for part in zip(*parts))
+
+
+def directed_distance(distances, percentile=None, *, groups=None):
+    """Maximum or percentile of the distances, optionally per group of sample counts."""
+
+    def summarize(values):
+        if percentile is None or not len(values):
+            return float(values.max(initial=0.0))
+        return float(np.percentile(values, percentile))
+
+    if groups is None:
+        return summarize(distances)
+    return [summarize(values) for values in np.split(distances, np.cumsum(groups)[:-1])]
 
 
 def nearest_chunk(points, search):
@@ -203,3 +299,25 @@ def majority(parts, values, count):
         if number > most[part]:
             best[part], most[part] = value, number
     return best
+
+
+def triangles_near(search, points, reach, pair_batch):
+    """Yield batches of point and triangle indices covering the centroid balls of radius plus reach.
+    Reach can be a scalar or a padding per triangle."""
+    points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    reach = np.broadcast_to(reach, (len(search.corners),))
+    for tree, rows, radii in search.groups:
+        ball = np.nextafter((radii + reach[rows]).max(), np.inf)
+        low = np.nextafter(tree.mins - ball, -np.inf)
+        high = np.nextafter(tree.maxes + ball, np.inf)
+        nearby = np.ones(len(points), dtype=bool)
+        for axis, coords in enumerate(points.T):
+            nearby &= (coords >= low[axis]) & (coords <= high[axis])
+        owners = np.flatnonzero(nearby)
+        step = max(1, pair_batch // len(rows))
+        for begin in range(0, len(owners), step):
+            batch = owners[begin:begin + step]
+            balls = tree.query_ball_point(points[batch], ball, return_sorted=False)
+            sizes = np.fromiter(map(len, balls), dtype=int, count=len(batch))
+            if sizes.any():
+                yield np.repeat(batch, sizes), rows[np.concatenate(balls).astype(int)]

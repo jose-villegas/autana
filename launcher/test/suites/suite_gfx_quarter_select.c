@@ -206,11 +206,6 @@ run_gfx_quarter_select_suite(void) {
     RUN_TEST(test_quarter_spread_cost);
 }
 
-#else
-
-void
-run_gfx_quarter_select_suite(void) {}
-
 #endif
 
-SUITE_REGISTER_ON_REQUEST(run_gfx_quarter_select_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_gfx_quarter_select_suite, "exercises the Xtensa quarter-select implementation");

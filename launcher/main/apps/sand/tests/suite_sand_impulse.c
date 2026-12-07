@@ -10,6 +10,7 @@
                      * but every file inherited suite_sand.c's own include
                      * block rather than being pruned by hand, to keep the
                      * split itself mechanical and low-risk */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,6 +29,7 @@
 #include "apps/sand/sand_controls.h"
 #include "apps/sand/sand_priv.h"
 #include "apps/sand/tests/suite_sand_common.h"
+#include "apps/sand/tests/suite_sand_scenes.h"
 #include "math/geometry/circlei.h"
 #include "math/scalar/fixed.h"
 #include "math/scalar/mathi.h"
@@ -1333,28 +1335,29 @@ test_a_sub_divisor_speed_impulse_never_moves_more_than_one_cell_a_step(void) {
      * single-mover scenes. */
     impulse_t buf[8];
 
-    sand_t g;
+    sand_t* const g = malloc(sizeof *g);
+    TEST_ASSERT_NOT_NULL(g);
     memset(cells, 0, (size_t)SUBDIV_W * SUBDIV_H);
-    sand_init(&g, cells, SUBDIV_W, SUBDIV_H, 4242U);
-    sand_enable_impulses(&g, buf, 8);
+    sand_init(g, cells, SUBDIV_W, SUBDIV_H, 4242U);
+    sand_enable_impulses(g, buf, 8);
 
     enum { SX = 1, SY = 2, DIR_RIGHT = 2 };
 
-    sand_fill_box(&g, 0, SUBDIV_H - 1, SUBDIV_W, SUBDIV_H, STONE);
-    sand_set(&g, SX, SY, STONE);
-    sand_impulse_dislodge(&g, SX, SY, DIR_RIGHT, SUBDIV_SPEED, 0);
+    sand_fill_box(g, 0, SUBDIV_H - 1, SUBDIV_W, SUBDIV_H, STONE);
+    sand_set(g, SX, SY, STONE);
+    sand_impulse_dislodge(g, SX, SY, DIR_RIGHT, SUBDIV_SPEED, 0);
 
     int prev_x = SX;
     long total_moved = 0;
     for (int i = 0; i < SUBDIV_STEPS; i++) {
-        sand_step(&g, 0, 1000, 0);
+        sand_step(g, 0, 1000, 0);
 
-        TEST_ASSERT_EQUAL_INT_MESSAGE(1, g.impulse_count,
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, g->impulse_count,
                                       "the mover must still be tracked every step of this sweep - it "
                                       "starts far from the floor and every wall, so nothing here "
                                       "should ever drop or settle it before SUBDIV_STEPS is up");
 
-        const int x = (int)((unsigned)g.impulse_buf[0].index % (unsigned)SUBDIV_W);
+        const int x = (int)((unsigned)g->impulse_buf[0].index % (unsigned)SUBDIV_W);
         const int dx = x - prev_x;
         char msg[192];
         snprintf(msg, sizeof msg,
@@ -1374,6 +1377,7 @@ test_a_sub_divisor_speed_impulse_never_moves_more_than_one_cell_a_step(void) {
                                      "the push roll must have succeeded at least once across "
                                      "SUBDIV_STEPS steps at speed SUBDIV_SPEED, or this sweep never "
                                      "actually exercised the one-cell-per-step path it claims to pin");
+    free(g);
 }
 
 /* THE POSITIVE CASE - a full-speed push clears SEVERAL cells in a single
@@ -1673,17 +1677,18 @@ test_a_chunk_bounces_off_the_grid_edge_instead_of_waiting_there_forever(void) {
     chunk_board_t board = chunk_board_open(EDGE_W, EDGE_H);
 
     for (uint32_t k = 1; k <= (uint32_t)EDGE_SEEDS; k++) {
-        sand_t g;
-        chunk_board_reset(&board, &g, k);
+        sand_t* const g = malloc(sizeof *g);
+        TEST_ASSERT_NOT_NULL(g);
+        chunk_board_reset(&board, g, k);
 
         enum { EDGE_X = EDGE_W - 1, SY = 1, DIR_RIGHT = 2 };
 
-        throw_chunk(&g, EDGE_X, SY, DIR_RIGHT, EDGE_MAX_STEPS);
+        throw_chunk(g, EDGE_X, SY, DIR_RIGHT, EDGE_MAX_STEPS);
 
         int fx = -1;
         for (int x = 0; x < EDGE_W; x++) {
             for (int y = 0; y < EDGE_H - 1; y++) {
-                if (CELL_MATERIAL(sand_at(&g, x, y)) == MAT_STONE) {
+                if (CELL_MATERIAL(sand_at(g, x, y)) == MAT_STONE) {
                     fx = x;
                 }
             }
@@ -1703,6 +1708,7 @@ test_a_chunk_bounces_off_the_grid_edge_instead_of_waiting_there_forever(void) {
                  "and the plain wait never changes direction",
                  (unsigned)k, EDGE_X);
         TEST_ASSERT_TRUE_MESSAGE(fx < EDGE_X, msg);
+        free(g);
     }
 
     chunk_board_close(&board);
@@ -1761,23 +1767,24 @@ test_a_chunk_dropped_on_flat_ground_still_settles_on_it(void) {
     chunk_board_t board = chunk_board_open(OPEN_W, OPEN_H);
 
     for (uint32_t k = 1; k <= (uint32_t)OPEN_SEEDS; k++) {
-        sand_t g;
-        chunk_board_reset(&board, &g, k);
+        sand_t* const g = malloc(sizeof *g);
+        TEST_ASSERT_NOT_NULL(g);
+        chunk_board_reset(&board, g, k);
 
         enum { SX = OPEN_W / 2, SY = 1, DIR_DOWN = 0 };
 
-        throw_chunk(&g, SX, SY, DIR_DOWN, OPEN_MAX_STEPS);
+        throw_chunk(g, SX, SY, DIR_DOWN, OPEN_MAX_STEPS);
 
         char msg[192];
         snprintf(msg, sizeof msg,
                  "seed %u: still airborne or bouncing after OPEN_MAX_STEPS "
                  "(%d) steps of an ordinary drop onto open, flat ground",
                  (unsigned)k, OPEN_MAX_STEPS);
-        TEST_ASSERT_EQUAL_INT_MESSAGE(0, g.impulse_count, msg);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, g->impulse_count, msg);
 
         int landed_y = -1;
         for (int x = 0; x < OPEN_W; x++) {
-            if (CELL_MATERIAL(sand_at(&g, x, OPEN_H - 2)) == MAT_STONE) {
+            if (CELL_MATERIAL(sand_at(g, x, OPEN_H - 2)) == MAT_STONE) {
                 landed_y = OPEN_H - 2;
             }
         }
@@ -1787,6 +1794,7 @@ test_a_chunk_dropped_on_flat_ground_still_settles_on_it(void) {
                  "sideways to a different row",
                  (unsigned)k, OPEN_H - 2);
         TEST_ASSERT_EQUAL_INT_MESSAGE(OPEN_H - 2, landed_y, msg);
+        free(g);
     }
 
     chunk_board_close(&board);
@@ -2615,8 +2623,11 @@ test_a_thrown_powder_grain_flings_water_out_of_the_pool_it_hits(void) {
     free(buf);
     free(cells);
 
-    char why[512];
-    snprintf(why, sizeof why,
+    enum { WHY_BYTES = 512 };
+
+    char* const why = malloc(WHY_BYTES);
+    TEST_ASSERT_NOT_NULL(why);
+    snprintf(why, WHY_BYTES,
              "summed across 200 seeds, water flung outside the pool's own "
              "original footprint must clear %d - measured 454 with transfer, "
              "387 for the same scene with transfer's own gate hard-mutated off "
@@ -2626,6 +2637,7 @@ test_a_thrown_powder_grain_flings_water_out_of_the_pool_it_hits(void) {
              "trips it",
              EJECTA_WATER_THRESHOLD);
     TEST_ASSERT_GREATER_THAN_MESSAGE(EJECTA_WATER_THRESHOLD, total, why);
+    free(why);
 }
 
 /* THE DETERMINISTIC HALF OF THE SAME CLAIM, and why the threshold above is
@@ -2771,24 +2783,25 @@ test_a_long_plow_through_a_wide_bank_never_exhausts_the_impulse_buffer(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(buf, "budget-guard impulse queue must fit in what the framebuffer "
                                       "leaves");
 
-    sand_t g;
+    sand_t* const g = malloc(sizeof *g);
+    TEST_ASSERT_NOT_NULL(g);
     memset(cells, 0, (size_t)BUDGET_W * BUDGET_H);
-    sand_init(&g, cells, BUDGET_W, BUDGET_H, 9U);
-    sand_enable_impulses(&g, buf, BUDGET_IMPULSE_MAX);
+    sand_init(g, cells, BUDGET_W, BUDGET_H, 9U);
+    sand_enable_impulses(g, buf, BUDGET_IMPULSE_MAX);
 
-    sand_fill_box(&g, 0, BUDGET_H - 1, BUDGET_W, BUDGET_H, STONE);
-    sand_fill_box(&g, 2, 0, BUDGET_W, 1, CELL_MAKE(MAT_DIRT, 0));
-    sand_set(&g, 1, 0, STONE);
+    sand_fill_box(g, 0, BUDGET_H - 1, BUDGET_W, BUDGET_H, STONE);
+    sand_fill_box(g, 2, 0, BUDGET_W, 1, CELL_MAKE(MAT_DIRT, 0));
+    sand_set(g, 1, 0, STONE);
 
     enum { DIR_RIGHT = 2 };
 
-    sand_impulse_dislodge(&g, 1, 0, DIR_RIGHT, 255, SAND_IMPULSE_SPEED_RAMP);
+    sand_impulse_dislodge(g, 1, 0, DIR_RIGHT, 255, SAND_IMPULSE_SPEED_RAMP);
 
     int max_seen = 0;
     for (int i = 0; i < BUDGET_STEPS; i++) {
-        sand_step(&g, 0, 1000, 0);
-        if (g.impulse_count > max_seen) {
-            max_seen = g.impulse_count;
+        sand_step(g, 0, 1000, 0);
+        if (g->impulse_count > max_seen) {
+            max_seen = g->impulse_count;
         }
         char why[192];
         snprintf(why, sizeof why,
@@ -2796,8 +2809,8 @@ test_a_long_plow_through_a_wide_bank_never_exhausts_the_impulse_buffer(void) {
                  "capacity (%d) - sand_impulse() should refuse silently before "
                  "this can ever happen, so reaching it means the per-step cap "
                  "did not hold",
-                 i, g.impulse_count, BUDGET_IMPULSE_MAX);
-        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(BUDGET_IMPULSE_MAX, g.impulse_count, why);
+                 i, g->impulse_count, BUDGET_IMPULSE_MAX);
+        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(BUDGET_IMPULSE_MAX, g->impulse_count, why);
     }
 
     TEST_ASSERT_GREATER_THAN_MESSAGE(0, max_seen,
@@ -2808,20 +2821,21 @@ test_a_long_plow_through_a_wide_bank_never_exhausts_the_impulse_buffer(void) {
     /* Still stepping normally afterwards - a fresh sand_impulse() must
      * still succeed once the plow's own entries have had room to clear,
      * proving this was never a permanently wedged buffer. */
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, g.impulse_count,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, g->impulse_count,
                                   "the plow's own entries must have fully cleared by the end of "
                                   "this run - otherwise the fresh sand_impulse() below is not "
                                   "actually testing an empty buffer draining, it is testing a "
                                   "still-busy one");
-    sand_set(&g, BUDGET_W - 2, BUDGET_H - 2, CELL_MAKE(MAT_SAND, 8));
-    sand_impulse(&g, BUDGET_W - 2, BUDGET_H - 2, DIR_RIGHT, 200);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, g.impulse_count,
+    sand_set(g, BUDGET_W - 2, BUDGET_H - 2, CELL_MAKE(MAT_SAND, 8));
+    sand_impulse(g, BUDGET_W - 2, BUDGET_H - 2, DIR_RIGHT, 200);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, g->impulse_count,
                                   "a fresh sand_impulse() queued after the plow's own run must "
                                   "still succeed - the shared buffer must drain as entries settle, "
                                   "not fill up and stay full");
 
     free(buf);
     free(cells);
+    free(g);
 }
 
 /*
@@ -2957,8 +2971,204 @@ test_shaking_spreads_a_pile_sideways(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(6, sand_count(&s), "and shaking must still conserve grains");
 }
 
+#ifndef DEVICE_BUILD
+static bool
+impulse_entries_equal(const impulse_t* a, const impulse_t* b) {
+    return a->index == b->index && a->cell == b->cell && a->dir == b->dir && a->speed == b->speed && a->ramp == b->ramp;
+}
+
+static void
+test_a_blast_skips_unrelated_live_impulses(void) {
+    enum { WIDTH = 64, HEIGHT = 64, RADIUS = 8, CX = WIDTH / 2, CY = 3 * HEIGHT / 4, CAP = 2048 };
+
+    const int disc = sand_disc_count(RADIUS);
+    const int live = CAP - disc;
+    uint8_t* cells;
+    uint8_t* blocks;
+    sand_t* const grid = sand_test_grid_open(&cells, &blocks, WIDTH, HEIGHT, 1U);
+    impulse_t* const entries = impulses_open(grid, CAP);
+    uint8_t* const stamps = malloc(sand_step_stamp_bytes(WIDTH, HEIGHT));
+    TEST_ASSERT_NOT_NULL(stamps);
+    sand_enable_step_stamps(grid, stamps);
+    for (int i = 0; i < live; i++) {
+        sand_set(grid, i % WIDTH, i / WIDTH, SAND_FIRST_SHADE);
+        sand_impulse(grid, i % WIDTH, i / WIDTH, ring_of(0, -1), SAND_EXPLODE_INITIAL_SPEED);
+    }
+    sand_fill_box(grid, CX - RADIUS, CY - RADIUS, CX + RADIUS + 1, CY + RADIUS + 1, SAND_FIRST_SHADE);
+
+    const impulse_t first = entries[0];
+    sand_stamps_arm(grid, SAND_BLOCK_W, SAND_BLOCK_H);
+    const bool impulse_leaked_into_chunk_stamps = sand_cell_stamped(grid, 0, 0);
+    sand_stamp_crossing(grid, SAND_BLOCK_W - 1, 0, SAND_BLOCK_W, 0);
+    sand_stamps_disarm(grid);
+
+    sand_impulse_index_checks = 0;
+    sand_explode(grid, CX, CY, RADIUS);
+    const int added = grid->impulse_count - live;
+    const unsigned checks = sand_impulse_index_checks;
+    sand_impulse(grid, 0, 0, ring_of(0, -1), SAND_EXPLODE_INITIAL_SPEED);
+    const bool retained_duplicate = grid->impulse_count != live + added;
+    const bool first_unchanged = impulse_entries_equal(&first, &entries[0]);
+    free(stamps);
+    free(entries);
+    free(blocks);
+    free(cells);
+    free(grid);
+
+    TEST_ASSERT_FALSE(impulse_leaked_into_chunk_stamps);
+    TEST_ASSERT_FALSE(retained_duplicate);
+    TEST_ASSERT_TRUE(first_unchanged);
+    TEST_ASSERT_EQUAL_INT(disc - 1, added);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(disc, checks, "a fresh blast should not walk unrelated live entries");
+}
+
+static void
+test_flight_skips_scanning_for_untracked_supports(void) {
+    enum { WIDTH = 64, HEIGHT = 64, CHUNK_ROW = HEIGHT / 2, SUPPORT_ROW = CHUNK_ROW + 1 };
+
+    enum { QUEUED, CLEARED, ARMS };
+
+    uint8_t* cells;
+    uint8_t* blocks;
+    sand_t* const grid = sand_test_grid_open(&cells, &blocks, WIDTH, HEIGHT, 1U);
+    impulse_t* const entries = impulses_open(grid, WIDTH);
+    uint8_t* const stamps = malloc(sand_step_stamp_bytes(WIDTH, HEIGHT));
+    TEST_ASSERT_NOT_NULL(stamps);
+    sand_enable_step_stamps(grid, stamps);
+    sand_fill_box(grid, 0, CHUNK_ROW, WIDTH, SUPPORT_ROW, STONE);
+    sand_fill_box(grid, 0, SUPPORT_ROW, WIDTH, SUPPORT_ROW + 1, WOOD);
+    int live[ARMS];
+    int kept[ARMS];
+    unsigned checks[ARMS];
+    for (int arm = 0; arm < ARMS; arm++) {
+        for (int x = 0; x < WIDTH; x++) {
+            sand_impulse_dislodge(grid, x, CHUNK_ROW, ring_of(0, 1), 0, SAND_IMPULSE_SPEED_RAMP);
+        }
+        if (arm == CLEARED) {
+            sand_impulse_stamps_clear(grid);
+        }
+        live[arm] = grid->impulse_count;
+        sand_impulse_index_checks = 0;
+        sand_step(grid, 0, SCENE_GRAVITY, 0);
+        kept[arm] = grid->impulse_count;
+        checks[arm] = sand_impulse_index_checks;
+    }
+    free(stamps);
+    free(entries);
+    free(blocks);
+    free(cells);
+    free(grid);
+
+    for (int arm = 0; arm < ARMS; arm++) {
+        TEST_ASSERT_EQUAL_INT(WIDTH, live[arm]);
+        TEST_ASSERT_EQUAL_INT(0, kept[arm]);
+    }
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0, checks[QUEUED], "untracked supports should cost no entry comparisons");
+    TEST_ASSERT_GREATER_THAN_UINT_MESSAGE(0, checks[CLEARED], "flight must scan when no queue has populated the map");
+}
+
+static const char*
+blast_step_difference(const sand_t* stamped, const sand_t* scanned) {
+    if (memcmp(stamped->cells, scanned->cells, REAL_W * REAL_H) != 0) {
+        return "cell grids";
+    }
+    if (stamped->impulse_count != scanned->impulse_count) {
+        return "impulse counts";
+    }
+    for (int i = 0; i < stamped->impulse_count; i++) {
+        if (!impulse_entries_equal(&stamped->impulse_buf[i], &scanned->impulse_buf[i])) {
+            return "impulse entries";
+        }
+    }
+    return NULL;
+}
+
+static void
+assert_blast_scene_stamp_equivalence(void (*build)(sand_t*), void (*pour)(sand_t*), int pour_every, uint32_t seed,
+                                     int cap, int steps) {
+    enum { STAMPED, SCANNED, ARMS };
+
+    suite_add_test_cleanup(release_fixture);
+    uint8_t* cells[ARMS];
+    uint8_t* blocks[ARMS];
+    sand_t* grids[ARMS];
+    for (int arm = 0; arm < ARMS; arm++) {
+        grids[arm] = sand_test_grid_open(&cells[arm], &blocks[arm], REAL_W, REAL_H, seed);
+        impulses_open(grids[arm], cap);
+        use_app_rates(grids[arm]);
+        build(grids[arm]);
+    }
+    sand_t* const stamped = grids[STAMPED];
+    sand_t* const scanned = grids[SCANNED];
+    board_bookkeeping_open(stamped);
+    /* The arms step in turn and can share scratch and the frame's redraw buffers. */
+    sand_enable_lane_scratch(scanned, stamped->lane_scratch);
+    sand_track_dirty_rows(scanned, stamped->dirty_rows);
+    sand_track_dirty_cols(scanned, stamped->dirty_x0, stamped->dirty_x1);
+    sand_enable_step_stamps(scanned, malloc(sand_step_stamp_bytes(REAL_W, REAL_H)));
+    TEST_ASSERT_NOT_NULL(scanned->step_stamps);
+    const two_core_scope_t core = two_core_scope_begin(true);
+    const split_passes_scope_t split = split_passes_scope_begin(0);
+    bool swept[ARMS] = {false};
+    bool blasted[ARMS] = {false};
+    int step;
+    const char* difference = NULL;
+    for (step = 1; step <= steps; step++) {
+        for (int arm = 0; arm < ARMS; arm++) {
+            sand_impulse_map_off_for_test = arm == SCANNED;
+            if (pour != NULL && (step - 1) % pour_every == 0) {
+                pour(grids[arm]);
+            }
+            const unsigned swept_before = sand_split_dispatches[SAND_SPLIT_SLOT_SWEEP];
+            sand_step(grids[arm], 0, SCENE_GRAVITY, 0);
+            swept[arm] |= sand_split_dispatches[SAND_SPLIT_SLOT_SWEEP] != swept_before;
+            blasted[arm] |= grids[arm]->explosions_this_step != 0;
+        }
+        difference = blast_step_difference(stamped, scanned);
+        if (difference != NULL) {
+            break;
+        }
+    }
+    sand_impulse_map_off_for_test = false;
+    split_passes_scope_end(split);
+    two_core_scope_end(core);
+    board_bookkeeping_close();
+    free(scanned->step_stamps);
+    for (int arm = 0; arm < ARMS; arm++) {
+        free(grids[arm]->impulse_buf);
+        free(blocks[arm]);
+        free(cells[arm]);
+        free(grids[arm]);
+    }
+    TEST_ASSERT_TRUE(swept[STAMPED] && swept[SCANNED]);
+    if (difference != NULL) {
+        char message[80];
+        snprintf(message, sizeof message, "%s differ at step %d", difference, step);
+        TEST_FAIL_MESSAGE(message);
+    }
+    TEST_ASSERT_TRUE(blasted[STAMPED] && blasted[SCANNED]);
+}
+
+static void
+test_acid_on_lava_agrees_with_and_without_impulse_map(void) {
+    assert_blast_scene_stamp_equivalence(build_acid_on_lava_scene, acid_on_lava_pour, ACID_ON_LAVA_POUR_EVERY,
+                                         ACID_ON_LAVA_SEED, ACID_ON_LAVA_IMPULSE_MAX,
+                                         ACID_ON_LAVA_SETTLE_STEPS + ACID_ON_LAVA_MEASURED_STEPS);
+}
+
+static void
+test_gas_ignition_agrees_with_and_without_impulse_map(void) {
+    const uint32_t seed = 71U;
+    assert_blast_scene_stamp_equivalence(build_gas_ignition_vessel_scene, NULL, 0, seed,
+                                         GAS_IGNITION_VESSEL_IMPULSE_MAX, GAS_IGNITION_VESSEL_MEASURED_STEPS);
+}
+#endif
+
 static void
 release_fixture(void) {
+#ifndef DEVICE_BUILD
+    sand_impulse_map_off_for_test = false;
+#endif
     free(impulse_buf);
     impulse_buf = NULL;
 }
@@ -2966,6 +3176,12 @@ release_fixture(void) {
 void
 run_sand_impulse_suite(void) {
     RUN_TEST(test_the_disc_count_table_matches_a_direct_lattice_count);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_a_blast_skips_unrelated_live_impulses);
+    RUN_TEST(test_flight_skips_scanning_for_untracked_supports);
+    RUN_TEST(test_acid_on_lava_agrees_with_and_without_impulse_map);
+    RUN_TEST(test_gas_ignition_agrees_with_and_without_impulse_map);
+#endif
     RUN_TEST(test_a_blast_inside_a_sealed_vessel_stays_inside_it);
     RUN_TEST(test_a_strong_close_blast_can_breach_a_wall);
     RUN_TEST(test_a_dislodged_wall_keeps_falling_even_if_its_first_push_roll_fails);

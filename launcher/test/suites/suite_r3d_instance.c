@@ -56,7 +56,7 @@ make_quad(quad_t* q, uint8_t red, uint8_t green, uint8_t blue, int16_t cx) {
     q->triangles[1][0] = 0;
     q->triangles[1][1] = 2;
     q->triangles[1][2] = 3;
-    q->cluster = (r3d_lit_cluster_t){0, 4, 0, 2, {{(int16_t)(cx - 1), -1, 0}, {(int16_t)(cx + 1), 1, 0}}, true};
+    q->cluster = (r3d_lit_cluster_t){0, 4, 0, 2, {{(int16_t)(cx - 1), -1, 0}, {(int16_t)(cx + 1), 1, 0}}, true, 0, 0};
     q->node = (r3d_lit_node_t){{{(int16_t)(cx - 1), -1, 0}, {(int16_t)(cx + 1), 1, 0}}, 0, 1, true};
     q->mesh = (r3d_lit_mesh_t){.positions = q->positions,
                                .colors = q->colors,
@@ -84,22 +84,25 @@ typedef struct {
 static drawn_t
 draw_set(const r3d_instance_t* instances, int count, const r3d_batch_draw_t* batches, int batch_count,
          const render_settings_t* settings) {
-    raster_t raster = {.instances = instances,
-                       .instance_count = count,
-                       .batches = batches,
-                       .batch_count = batch_count,
-                       .width = SIZE,
-                       .height = SIZE,
-                       .clear = CLEAR,
-                       .settings = settings};
-    drawn_t out = {.scratch = malloc(raster_scratch_bytes(&raster))};
+    raster_t* const raster = malloc(sizeof *raster);
+    TEST_ASSERT_NOT_NULL(raster);
+    *raster = (raster_t){.instances = instances,
+                         .instance_count = count,
+                         .batches = batches,
+                         .batch_count = batch_count,
+                         .width = SIZE,
+                         .height = SIZE,
+                         .clear = CLEAR,
+                         .settings = settings};
+    drawn_t out = {.scratch = malloc(raster_scratch_bytes(raster))};
     TEST_ASSERT_NOT_NULL(out.scratch);
-    raster.scratch = out.scratch;
-    const render_view_t frame_view = render_view_fixture(&CAMERA, &raster, 0);
-    out.stats = raster_draw(&raster, &frame_view);
-    out.color = raster_color(&raster);
-    out.depth = raster_depth(&raster);
-    out.drawn_count = raster_drawn_count(&raster);
+    raster->scratch = out.scratch;
+    const render_view_t frame_view = render_view_fixture(&CAMERA, raster, 0);
+    out.stats = raster_draw(raster, &frame_view);
+    out.color = raster_color(raster);
+    out.depth = raster_depth(raster);
+    out.drawn_count = raster_drawn_count(raster);
+    free(raster);
     return out;
 }
 
@@ -142,12 +145,19 @@ test_a_mesh_with_no_model_draws_where_it_is(void) {
 
 static void
 test_two_instances_appear_at_their_own_models(void) {
-    quad_t red;
-    quad_t green;
-    make_quad(&red, 255, 0, 0, 0);
-    make_quad(&green, 0, 255, 0, 0);
-    const r3d_instance_t red_alone = {&red.mesh, NULL, NULL, NULL};
-    const r3d_instance_t green_alone = {&green.mesh, NULL, NULL, NULL};
+    struct {
+        quad_t red;
+        quad_t green;
+        mat4f_t left;
+        mat4f_t right;
+    }* const work = malloc(sizeof *work);
+
+    TEST_ASSERT_NOT_NULL(work);
+
+    make_quad(&work->red, 255, 0, 0, 0);
+    make_quad(&work->green, 0, 255, 0, 0);
+    const r3d_instance_t red_alone = {&work->red.mesh, NULL, NULL, NULL};
+    const r3d_instance_t green_alone = {&work->green.mesh, NULL, NULL, NULL};
     drawn_t alone = draw(&red_alone, 1);
     const uint16_t red_pixel = pixel(alone.color, 0.0F);
     free(alone.scratch);
@@ -156,34 +166,42 @@ test_two_instances_appear_at_their_own_models(void) {
     free(alone.scratch);
     TEST_ASSERT_NOT_EQUAL_HEX16(red_pixel, green_pixel);
 
-    const mat4f_t left = placed(-3.0F, 0.0F, 1.0F);
-    const mat4f_t right = placed(3.0F, 0.0F, 1.0F);
-    const r3d_instance_t both[] = {{&red.mesh, &left, NULL, NULL}, {&green.mesh, &right, NULL, NULL}};
+    work->left = placed(-3.0F, 0.0F, 1.0F);
+    work->right = placed(3.0F, 0.0F, 1.0F);
+    const r3d_instance_t both[] = {{&work->red.mesh, &work->left, NULL, NULL},
+                                   {&work->green.mesh, &work->right, NULL, NULL}};
     const drawn_t drawn = draw(both, 2);
     TEST_ASSERT_EQUAL_HEX16(red_pixel, pixel(drawn.color, -3.0F));
     TEST_ASSERT_EQUAL_HEX16(green_pixel, pixel(drawn.color, 3.0F));
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 0.0F));
     free(drawn.scratch);
+    free(work);
 }
 
 static void
 test_position_ticks_keep_a_placed_instance_in_model_units(void) {
     enum { POSITION_SCALE = 8 };
 
-    quad_t unit, ticks;
-    make_quad(&unit, 255, 0, 0, 0);
-    make_quad(&ticks, 255, 0, 0, 0);
+    struct {
+        quad_t unit;
+        quad_t ticks;
+    }* const work = malloc(sizeof *work);
+
+    TEST_ASSERT_NOT_NULL(work);
+    make_quad(&work->unit, 255, 0, 0, 0);
+    make_quad(&work->ticks, 255, 0, 0, 0);
     for (int i = 0; i < 4; i++) {
         for (int axis = 0; axis < 3; axis++) {
-            ticks.positions[i][axis] *= POSITION_SCALE;
+            work->ticks.positions[i][axis] *= POSITION_SCALE;
         }
     }
-    ticks.cluster.bounds.lo = vec3s_scale(ticks.cluster.bounds.lo, POSITION_SCALE);
-    ticks.cluster.bounds.hi = vec3s_scale(ticks.cluster.bounds.hi, POSITION_SCALE);
-    ticks.node.bounds = ticks.cluster.bounds;
-    ticks.mesh.position_scale = POSITION_SCALE;
+    work->ticks.cluster.bounds.lo = vec3s_scale(work->ticks.cluster.bounds.lo, POSITION_SCALE);
+    work->ticks.cluster.bounds.hi = vec3s_scale(work->ticks.cluster.bounds.hi, POSITION_SCALE);
+    work->ticks.node.bounds = work->ticks.cluster.bounds;
+    work->ticks.mesh.position_scale = POSITION_SCALE;
     const mat4f_t model = placed(3.0F, 0.0F, 1.0F);
-    const r3d_instance_t reference = {&unit.mesh, &model, NULL, NULL}, scaled = {&ticks.mesh, &model, NULL, NULL};
+    const r3d_instance_t reference = {&work->unit.mesh, &model, NULL, NULL},
+                         scaled = {&work->ticks.mesh, &model, NULL, NULL};
     const drawn_t expected = draw(&reference, 1);
     const drawn_t actual = draw(&scaled, 1);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(actual.color, 3.0F));
@@ -191,6 +209,7 @@ test_position_ticks_keep_a_placed_instance_in_model_units(void) {
     TEST_ASSERT_EQUAL_HEX16_ARRAY(expected.color, actual.color, SIZE * SIZE);
     free(expected.scratch);
     free(actual.scratch);
+    free(work);
 }
 
 static void
@@ -252,13 +271,17 @@ test_a_rotation_turns_an_instance_about_its_position(void) {
 
 static void
 test_a_nearer_instance_covers_a_farther_one_whichever_is_drawn_first(void) {
-    quad_t red;
+    struct {
+        quad_t red;
+    }* const work = malloc(sizeof *work);
+
+    TEST_ASSERT_NOT_NULL(work);
     quad_t green;
-    make_quad(&red, 255, 0, 0, 0);
+    make_quad(&work->red, 255, 0, 0, 0);
     make_quad(&green, 0, 255, 0, 0);
     const mat4f_t nearer = placed(0.0F, -2.0F, 1.0F);
-    const r3d_instance_t near_first[] = {{&green.mesh, &nearer, NULL, NULL}, {&red.mesh, NULL, NULL, NULL}};
-    const r3d_instance_t far_first[] = {{&red.mesh, NULL, NULL, NULL}, {&green.mesh, &nearer, NULL, NULL}};
+    const r3d_instance_t near_first[] = {{&green.mesh, &nearer, NULL, NULL}, {&work->red.mesh, NULL, NULL, NULL}};
+    const r3d_instance_t far_first[] = {{&work->red.mesh, NULL, NULL, NULL}, {&green.mesh, &nearer, NULL, NULL}};
     drawn_t drawn = draw(near_first, 2);
     const uint16_t first = pixel(drawn.color, 0.0F);
     free(drawn.scratch);
@@ -267,6 +290,7 @@ test_a_nearer_instance_covers_a_farther_one_whichever_is_drawn_first(void) {
     free(drawn.scratch);
     TEST_ASSERT_EQUAL_HEX16(first, second);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, first);
+    free(work);
 }
 
 /* Copies at many poses: off screen, behind the camera, crossing each edge,
@@ -440,18 +464,23 @@ test_a_world_box_with_no_model_is_the_root_box_in_model_units(void) {
     box3f_expect_within(0.0F, want, r3d_lit_mesh_world_bounds(&q.mesh, NULL));
 }
 
+/* The model that doubles, turns by twice `half_angle` about z and moves by (5, 6, 7). */
+static mat4f_t
+doubled_turned_moved(float half_angle) {
+    transformf_t pose = transformf_identity();
+    transformf_set_rotation(&pose, (quatf_t){0.0F, 0.0F, sinf(half_angle), cosf(half_angle)});
+    transformf_set_scale(&pose, (vec3f_t){2.0F, 2.0F, 2.0F});
+    transformf_set_position(&pose, (vec3f_t){5.0F, 6.0F, 7.0F});
+    return transformf_compute_matrix(&pose);
+}
+
 /* An eighth of a turn about z, doubled and moved: the quad's corners land on
  * a diamond, and the box holds all four, not only the corners of its own box. */
 static void
 test_a_world_box_through_a_model_holds_every_transformed_corner(void) {
     quad_t q;
     make_quad(&q, 255, 0, 0, 3);
-    transformf_t pose = transformf_identity();
-    const float half_angle = 0.39269908F /* an eighth of pi */;
-    transformf_set_rotation(&pose, (quatf_t){0.0F, 0.0F, sinf(half_angle), cosf(half_angle)});
-    transformf_set_scale(&pose, (vec3f_t){2.0F, 2.0F, 2.0F});
-    transformf_set_position(&pose, (vec3f_t){5.0F, 6.0F, 7.0F});
-    const mat4f_t model = transformf_compute_matrix(&pose);
+    const mat4f_t model = doubled_turned_moved(0.39269908F /* an eighth of pi */);
     const float root_half = sqrtf(0.5F); /* x - y and x + y over both, from 1 to 5 */
     const box3f_t want = {{2.0F * root_half + 5.0F, 2.0F * root_half + 6.0F, 7.0F},
                           {10.0F * root_half + 5.0F, 10.0F * root_half + 6.0F, 7.0F}};
@@ -461,13 +490,94 @@ test_a_world_box_through_a_model_holds_every_transformed_corner(void) {
 static void
 test_a_mesh_s_bounding_sphere_is_centred_on_its_box_and_reaches_its_furthest_vertex(void) {
     static const int16_t corners[4][3] = {{0, 0, 0}, {8, 0, 0}, {8, 4, 0}, {0, 2, 0}};
-    static const r3d_lit_cluster_t cluster = {0, 4, 0, 2, {{0, 0, 0}, {8, 4, 0}}, false};
+    static const r3d_lit_cluster_t cluster = {0, 4, 0, 2, {{0, 0, 0}, {8, 4, 0}}, false, 0, 0};
     static const r3d_lit_node_t node = {{{0, 0, 0}, {8, 4, 0}}, 0, 1, true};
     r3d_lit_mesh_t mesh = r3d_quad_mesh(corners, NULL, NULL, &cluster, &node);
     mesh.position_scale = 2; /* ticks per unit: the box is 4 by 2 units */
     const spheref_t sphere = r3d_lit_mesh_bounding_sphere(&mesh);
     TEST_ASSERT_TRUE(vec3f_equal((vec3f_t){2.0F, 1.0F, 0.0F}, sphere.centre));
     TEST_ASSERT_FLOAT_WITHIN(1.0E-6F, sqrtf(5.0F), sphere.radius); /* corner (4, 2) or (0, 0): 2 by 1 from the centre */
+}
+
+/* A mesh at two ticks a unit whose one curve box reaches out of the root box on every axis it can: x and y below it,
+ * z above it, the root being flat. */
+enum { CURVE_BOX_TICKS = 2 };
+
+static const int16_t BOXED_CORNERS[4][3] = {{0, 0, 0}, {8, 0, 0}, {8, 4, 0}, {0, 2, 0}};
+static const r3d_lit_cluster_t BOXED_CLUSTER = {0, 4, 0, 2, {{0, 0, 0}, {8, 4, 0}}, false, 0, 0};
+static const r3d_lit_node_t BOXED_NODE = {{{0, 0, 0}, {8, 4, 0}}, 0, 1, true};
+static const r3d_curve_t BOXED_CURVE = {0, 2, {-10, -3, -4}, {-2, 3, 4}};
+
+static r3d_lit_mesh_t
+mesh_with_a_curve_box(void) {
+    r3d_lit_mesh_t mesh = r3d_quad_mesh(BOXED_CORNERS, NULL, NULL, &BOXED_CLUSTER, &BOXED_NODE);
+    mesh.position_scale = CURVE_BOX_TICKS;
+    mesh.curves = &BOXED_CURVE;
+    mesh.curve_count = 1;
+    return mesh;
+}
+
+/* Corner `k` of the curve box in model units. */
+static vec3f_t
+curve_corner(int k) {
+    const float units = 1.0F / (float)CURVE_BOX_TICKS;
+    return (vec3f_t){(float)BOXED_CURVE.lo[0] * units
+                         + (float)(k & 1) * (float)(BOXED_CURVE.hi[0] - BOXED_CURVE.lo[0]) * units,
+                     (float)BOXED_CURVE.lo[1] * units
+                         + (float)((k >> 1) & 1) * (float)(BOXED_CURVE.hi[1] - BOXED_CURVE.lo[1]) * units,
+                     (float)BOXED_CURVE.lo[2] * units
+                         + (float)((k >> 2) & 1) * (float)(BOXED_CURVE.hi[2] - BOXED_CURVE.lo[2]) * units};
+}
+
+static void
+test_a_world_box_holds_a_curve_box_outside_the_root_box(void) {
+    const r3d_lit_mesh_t mesh = mesh_with_a_curve_box();
+    const box3f_t box = r3d_lit_mesh_world_bounds(&mesh, NULL);
+    for (int k = 0; k < BOX3_CORNERS; k++) {
+        TEST_ASSERT_TRUE(box3f_contains_point(box, curve_corner(k)));
+    }
+    for (int k = 0; k < 4; k++) {
+        TEST_ASSERT_TRUE(
+            box3f_contains_point(box, vec3f_scale(vec3f_from_vec3s(vec3s_from_array(BOXED_CORNERS[k]), 1.0F),
+                                                  1.0F / (float)CURVE_BOX_TICKS)));
+    }
+}
+
+/* Doubled, turned a quarter about z and moved: every corner of the curve box lands inside the box through the model. */
+static void
+test_a_world_box_through_a_model_holds_a_curve_box_outside_the_root_box(void) {
+    const r3d_lit_mesh_t mesh = mesh_with_a_curve_box();
+    const mat4f_t model = doubled_turned_moved(0.78539816F /* a quarter of pi */);
+    const box3f_t box = r3d_lit_mesh_world_bounds(&mesh, &model);
+    const float slack = 1e-4F;
+    for (int k = 0; k < BOX3_CORNERS; k++) {
+        const vec3f_t corner = mat4f_apply(&model, curve_corner(k));
+        TEST_ASSERT_TRUE(corner.x >= box.lo.x - slack && corner.x <= box.hi.x + slack);
+        TEST_ASSERT_TRUE(corner.y >= box.lo.y - slack && corner.y <= box.hi.y + slack);
+        TEST_ASSERT_TRUE(corner.z >= box.lo.z - slack && corner.z <= box.hi.z + slack);
+    }
+}
+
+/* The furthest point of the curve box from the sphere's centre is further than any vertex, so the sphere is
+ * as big as the box makes it, and its centre is that of the box holding both. */
+static void
+test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box(void) {
+    const r3d_lit_mesh_t mesh = mesh_with_a_curve_box();
+    const spheref_t sphere = r3d_lit_mesh_bounding_sphere(&mesh);
+    const box3f_t both = r3d_lit_mesh_world_bounds(&mesh, NULL);
+    vec3f_expect_within(1e-6F, box3f_centre(both), sphere.centre);
+    float furthest = 0.0F;
+    for (int k = 0; k < BOX3_CORNERS; k++) {
+        const vec3f_t d = vec3f_sub(curve_corner(k), sphere.centre);
+        furthest = fmaxf(furthest, sqrtf(vec3f_dot(d, d)));
+    }
+    for (int v = 0; v < mesh.vertex_count; v++) {
+        const vec3f_t d = vec3f_sub(
+            vec3f_scale(vec3f_from_vec3s(vec3s_from_array(mesh.positions[v]), 1.0F), 1.0F / (float)CURVE_BOX_TICKS),
+            sphere.centre);
+        TEST_ASSERT_TRUE_MESSAGE(sqrtf(vec3f_dot(d, d)) < furthest, "a curve corner is the furthest point");
+    }
+    TEST_ASSERT_FLOAT_WITHIN(1e-5F, furthest, sphere.radius);
 }
 
 /* Batches: copies of one quad from packed rows, each drawn as the instance
@@ -568,6 +678,31 @@ test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
 }
 
 static void
+test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours(void) {
+    /* Two sets of a mesh with two vertices and one back colour: each set its
+     * front colours, then its back ones, colour_stride elements apart. */
+    enum { VERTICES = 2, BACKS = 1, STRIDE = VERTICES + BACKS, SETS = 2 };
+
+    static const uint8_t colours[SETS * STRIDE][3] = {{1, 0, 0}, {2, 0, 0}, {3, 0, 0}, {4, 0, 0}, {5, 0, 0}, {6, 0, 0}};
+    static const uint16_t faces[SETS * STRIDE] = {10, 20, 30, 40, 50, 60};
+    static const r3d_copy_place_t places[] = {{{0, 0, 0}, 0}, {{0, 0, 0}, 1}};
+    const r3d_batch_t batch = {.places = places, .colour_stride = STRIDE, .copy_count = SETS};
+    const r3d_lit_mesh_t mesh = {.colors = colours,
+                                 .back_colors = colours + VERTICES,
+                                 .face_colors = faces,
+                                 .back_face_colors = faces + VERTICES,
+                                 .back_count = BACKS};
+    r3d_lit_mesh_t copy;
+    r3d_batch_copy_mesh(&batch, &mesh, 1, &copy);
+    TEST_ASSERT_EQUAL_UINT8(4, copy.colors[0][0]);
+    TEST_ASSERT_EQUAL_UINT8(6, copy.back_colors[0][0]);
+    TEST_ASSERT_EQUAL_UINT16(40, copy.face_colors[0]);
+    TEST_ASSERT_EQUAL_UINT16(60, copy.back_face_colors[0]);
+    r3d_batch_copy_mesh(&batch, &mesh, 0, &copy);
+    TEST_ASSERT_EQUAL_UINT8(3, copy.back_colors[0][0]);
+}
+
+static void
 test_a_chunk_off_screen_draws_none_of_its_copies(void) {
     batch_rig_t* rig = batch_rig();
     /* One chunk far to the side, a full one, then one copy in view. */
@@ -634,7 +769,11 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_world_box_with_no_model_is_the_root_box_in_model_units);
     RUN_TEST(test_a_world_box_through_a_model_holds_every_transformed_corner);
     RUN_TEST(test_a_mesh_s_bounding_sphere_is_centred_on_its_box_and_reaches_its_furthest_vertex);
+    RUN_TEST(test_a_world_box_holds_a_curve_box_outside_the_root_box);
+    RUN_TEST(test_a_world_box_through_a_model_holds_a_curve_box_outside_the_root_box);
+    RUN_TEST(test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_batch_draws_each_copy_as_the_instance_its_rows_place);
+    RUN_TEST(test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours);
     RUN_TEST(test_a_chunk_off_screen_draws_none_of_its_copies);
     RUN_TEST(test_a_copy_off_screen_in_a_kept_chunk_is_skipped);
 }

@@ -10,13 +10,18 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(SCENE_PROVIDER)
     add_compile_definitions("RENDER_HOST_PROVIDER=${SCENE_PROVIDER}")
 endif()
+# Only the file store reads the folder; on every source it would make each build folder's objects differ.
 if(SCENE_ASSET_DIR)
-    add_compile_definitions("ASSET_DIR_DEFAULT_PATH=\"${SCENE_ASSET_DIR}\"")
+    get_filename_component(asset_store_file "${CMAKE_CURRENT_SOURCE_DIR}/../../../main/asset/asset_store_file.c" ABSOLUTE)
+    set_source_files_properties("${asset_store_file}" PROPERTIES
+                                COMPILE_DEFINITIONS "ASSET_DIR_DEFAULT_PATH=\"${SCENE_ASSET_DIR}\"")
 endif()
 add_subdirectory(.. render_host)
 add_executable(render_scene ${SCENE_SOURCES})
 target_include_directories(render_scene PRIVATE ${SCENE_INCLUDES})
 target_link_libraries(render_scene PRIVATE autana::${SCENE_TARGET})
+separate_arguments(scene_link_options NATIVE_COMMAND "${SCENE_LINK_OPTIONS}")
+target_link_options(render_scene PRIVATE ${scene_link_options})
 # The generator expression prevents multi-config generators adding a config subfolder.
 set_target_properties(render_scene PROPERTIES
     OUTPUT_NAME "${SCENE_NAME}_render"

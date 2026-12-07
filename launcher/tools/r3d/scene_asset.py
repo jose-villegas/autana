@@ -8,11 +8,12 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import NAME_BYTES
-from anim import tracks_asset
+from anim import scene_fields, tracks_asset
 from build.c_header import read_define
 from build.name_hash import NONE as HASH_NONE, name_hash
-from r3d.import_settings import (ANIM_WRAPS, BINDING_MODES, CONSTRAINT_SOURCES_MAX, WORLD_UP_OBJECT_TYPES,
-                                 WORLD_UP_TYPES, SettingsError, color_fits, load_scene, rotation_matrix)
+from r3d.import_settings import (ANIM_WRAPS, BINDING_MODES, CONSTRAINT_SOURCES_MAX, DIRECTOR_WRAP_NAMES,
+                                 LIGHT_MODES, LOCAL_LIGHTS, WORLD_UP_OBJECT_TYPES, WORLD_UP_TYPES, SettingsError, color_fits, load_scene,
+                                 rotation_matrix)
 from r3d import skin_pack
 from r3d.float32 import f32
 from r3d.mesh_asset import checked_struct
@@ -27,6 +28,7 @@ TYPE = b"SCNE"
 VERSION = read_define(OWNER, "SCENE_ASSET_VERSION")
 DIRECTIONAL = read_define(OWNER, "SCENE_LIGHT_KIND_DIRECTIONAL")
 LIGHT_KINDS = {"directional": DIRECTIONAL}
+LIGHT_MODE_BYTES = {name: read_define(OWNER, "SCENE_LIGHT_MODE_" + name.upper()) for name in LIGHT_MODES}
 DEFAULT_COLOR = read_define(INTERNAL, "SCENE_LIGHT_COLOR_DEFAULT")
 AMBIENT_NONE = read_define(INTERNAL, "SCENE_AMBIENT_INTENSITY_NONE")
 TONEMAP_NONE = read_define(INTERNAL, "SCENE_TONEMAP_WHITE_NONE")
@@ -36,10 +38,14 @@ SCALE_TOLERANCE = read_define(OWNER.parents[2] / "packages/math/include/math/lin
                               "TRANSFORMF_MATRIX_TOLERANCE")
 WRAPS = {name: read_define(ANIM_OWNER, "ANIM_WRAP_" + name.upper()) for name in ANIM_WRAPS}
 PARTS = ("names", "transforms", "renderers", "cameras", "lights", "skinned_renderers", "animators", "clips", "settings",
-         "parents", "batches", "chunks", "places", "turns", "timeline", "position_constraints", "aim_constraints",
-         "sources", "hinges")
+         "parents", "batches", "chunks", "places", "turns", "directors", "director_bindings",
+         "position_constraints", "aim_constraints", "sources", "hinges")
 ALIGN = 4
-HEADER = struct.Struct(f"<{1 + len(PARTS)}H{-2 * (1 + len(PARTS)) % ALIGN}x{len(PARTS)}I")
+COUNTS_AT = read_define(OWNER, "SCENE_ASSET_AT_COUNTS")
+OFFSETS_AT = read_define(OWNER, "SCENE_ASSET_AT_OFFSETS")
+VERSION_FIELD = struct.Struct("<H")
+COUNTS_END = COUNTS_AT + len(PARTS) * VERSION_FIELD.size
+HEADER = struct.Struct(f"<{1 + len(PARTS)}H{OFFSETS_AT - COUNTS_END}x{len(PARTS)}I")
 CAMERA = struct.Struct("<HHffI")
 LIGHT = struct.Struct("<HBB4f")
 SKINNED_RENDERER = struct.Struct(f"<HH{NAME_BYTES}s{NAME_BYTES}s{NAME_BYTES}s")
@@ -54,10 +60,14 @@ HINGE_AXIS_TOLERANCE = read_define(OWNER, "SCENE_ASSET_HINGE_AXIS_TOLERANCE")
 
 
 VECTOR = f"{TRANSFORM_AXES}f"
-TIMELINE_PAD_BYTES = read_define(OWNER, "SCENE_ASSET_TIMELINE_PAD_BYTES")
-TIMELINE = checked_struct(OWNER, "SCENE_ASSET_TIMELINE",
-                          (("CLIP", f"{NAME_BYTES}s"), ("WRAP", "B"), ("PAD", f"{TIMELINE_PAD_BYTES}s")),
-                          size_suffix="SIZE")
+DIRECTOR_PLAY = read_define(OWNER, "SCENE_ASSET_DIRECTOR_PLAY")
+DIRECTOR_WRAPS = {name: WRAPS[wrap] for name, wrap in DIRECTOR_WRAP_NAMES.items()}
+DIRECTOR = checked_struct(
+    OWNER, "SCENE_ASSET_DIRECTOR",
+    (("ENTITY", "H"), ("BINDING_FIRST", "H"), ("BINDING_COUNT", "B"), ("WRAP", "B"), ("FLAGS", "B"),
+     ("PAD", "B"), ("CLIP", f"{NAME_BYTES}s")), size_suffix="SIZE")
+DIRECTOR_BINDING = checked_struct(OWNER, "SCENE_ASSET_DIRECTOR_BINDING",
+                                  (("TRACK", "I"), ("ENTITY", "H"), ("PAD", "H")), size_suffix="SIZE")
 POSITION_CONSTRAINT = checked_struct(
     OWNER, "SCENE_ASSET_POSITION_CONSTRAINT",
     (("ENTITY", "H"), ("BINDING_MODE", "B"), ("SOURCE_COUNT", "B"), ("SOURCE_FIRST", "H"), ("PAD", "H"),
@@ -74,13 +84,15 @@ HINGE = checked_struct(OWNER, "SCENE_ASSET_HINGE",
                        size_suffix="SIZE")
 
 ROWS = (NAME, TRANSFORM, RENDERER, CAMERA, LIGHT, SKINNED_RENDERER, ANIMATOR, CLIP, SETTINGS, PARENT,
-        copy_batches.BATCH, copy_batches.CHUNK, copy_batches.PLACE, copy_batches.TURN, TIMELINE,
+        copy_batches.BATCH, copy_batches.CHUNK, copy_batches.PLACE, copy_batches.TURN, DIRECTOR, DIRECTOR_BINDING,
         POSITION_CONSTRAINT, AIM_CONSTRAINT, CONSTRAINT_SOURCE, HINGE)
 # A batch's renderer row opens its mesh at this colour set; each copy names its own.
 BATCH_COLOUR_SET = 0
 
 
 def check_header(owner_size):
+    if COUNTS_AT != VERSION_FIELD.size or OFFSETS_AT != COUNTS_END + (-COUNTS_END % ALIGN):
+        raise SceneError(f"scene header counts or offsets differ from {OWNER}")
     if HEADER.size != owner_size:
         raise SceneError(f"scene header size {HEADER.size} differs from {owner_size} in {OWNER}")
 
@@ -98,9 +110,6 @@ def encode(scene, cache=None, offline=False):
     index = {obj.name: i for i, obj in enumerate(objects)}
     rows = {part: [] for part in PARTS}
     rows["names"] = name_rows(objects)
-    timeline = getattr(scene, "timeline", None)
-    if timeline:
-        rows["timeline"].append((field(timeline.clip, "timeline clip"), WRAPS[timeline.wrap], b""))
     rows["parents"] = [(parent_index(obj, index),) for obj in objects]
     drawn = {item.object.name for item in scene.renderers}
     placements = fold_parent_scales(objects, [parent for (parent,) in rows["parents"]], drawn)
@@ -108,7 +117,7 @@ def encode(scene, cache=None, offline=False):
     for item in scene.renderers:
         obj, mesh = item.object, item.asset_name
         entity = index[obj.name]
-        if obj.kind == "skinned_renderer":
+        if "skinned_renderer" in obj.components:
             skin, skeleton = skin_pack.rig_ids(mesh, item.settings, cache, offline)
             rows["skinned_renderers"].append((entity, 0, field(mesh, "mesh id"),
                 field(skin, "skin id"), field(skeleton, "skeleton id")))
@@ -124,13 +133,20 @@ def encode(scene, cache=None, offline=False):
             rows["renderers"].append((entity, COLOUR_SET_OWN if colour_set is None else colour_set, field(mesh, "mesh id")))
     for obj in objects:
         entity = index[obj.name]
-        animator = getattr(obj, "animator", None)
-        position = getattr(obj, "position_constraint", None)
+        animator = obj.components.get("animator")
+        director = obj.components.get("director")
+        if director is not None:
+            rows["directors"].append((entity, len(rows["director_bindings"]), len(director.bind),
+                                     DIRECTOR_WRAPS[director.wrap], DIRECTOR_PLAY if director.play else 0,
+                                     0, field(director.clip, "director clip")))
+            rows["director_bindings"].extend((name_hash(role), index[target], 0)
+                                             for role, target in director.bind.items())
+        position = obj.components.get("position_constraint")
         if position is not None:
             count, first = append_constraint_sources(rows["sources"], position, index, f"{obj.name}.position_constraint")
             rows["position_constraints"].append((entity, BINDS[position.binding_mode], count, first, 0,
                                                  position.weight, *position.translation_offset))
-        aim = getattr(obj, "aim_constraint", None)
+        aim = obj.components.get("aim_constraint")
         if aim is not None:
             where = f"{obj.name}.aim_constraint"
             count, first = append_constraint_sources(rows["sources"], aim, index, where)
@@ -142,19 +158,20 @@ def encode(scene, cache=None, offline=False):
             rotation = copy_batches.quaternion(rotation_matrix(aim.rotation_offset))
             rows["aim_constraints"].append((entity, WORLD_UP[aim.world_up_type], count, first, up_object,
                                             aim.weight, *aim.aim_vector, *aim.up_vector, *aim.world_up_vector, *rotation))
-        hinge = getattr(obj, "hinge", None)
+        hinge = obj.components.get("hinge")
         if hinge is not None:
             rows["hinges"].append((entity, 0, *hinge.axis, hinge.min, hinge.max, hinge.angle))
-        if obj.kind == "light":
-            light = obj.component
+        # A point or spot light is baked only: its light is in the vertex colours and probes, not the light rows.
+        components = obj.components
+        light = components.get("light")
+        if light is not None and light["type"] not in LOCAL_LIGHTS:
             if light["type"] not in LIGHT_KINDS:
                 raise SceneError(f"unknown light kind {light['type']!r}")
-            rows["lights"].append((entity, LIGHT_KINDS[light["type"]], 0, *light["color"], light["intensity"]))
-        if obj.kind == "camera":
-            lens = obj.component
+            rows["lights"].append((entity, LIGHT_KINDS[light["type"]],
+                                    LIGHT_MODE_BYTES[light["mode"]], *light["color"], light["intensity"]))
+        lens = components.get("camera")
+        if lens is not None:
             rows["cameras"].append((entity, 0, lens.half_fov_short_tan, lens.near_z, lens.background))
-            if lens.path:
-                animator = SimpleNamespace(clips=[lens.path.clip], default_clip=lens.path.clip, wrap="loop")
         if animator:
             clips = animator.clips
             default = DEFAULT_CLIP_NONE if animator.default_clip is None else clips.index(animator.default_clip)
@@ -212,8 +229,9 @@ def parent_index(obj, index):
         return PARENT_ROOT
     if parent not in index or index[parent] >= index[obj.name]:
         raise SceneError(f"{obj.name}: parent {parent!r} must be an entity listed before it")
-    if obj.kind in ("camera", "light", "skinned_renderer"):
-        raise SceneError(f"{obj.name}: a {obj.kind} has no parent yet")
+    for kind in ("camera", "light", "skinned_renderer"):
+        if kind in obj.components:
+            raise SceneError(f"{obj.name}: a {kind} has no parent yet")
     return index[parent]
 
 
@@ -240,27 +258,77 @@ def scale_is_even(scales):
     return max(scales) - min(scales) <= SCALE_TOLERANCE * max(abs(s) for s in scales)
 
 
-def check_clip_scales(scene, clips):
-    """Refuse uneven parent scale curves: they would shear turned children, whose worlds hold TRS.
+def resolve_track(rows, director, path):
+    """The target entity index of a track relative to a director's bindings."""
+    role, *children = path.split("/")
+    role = name_hash(role)
+    first = director["binding_first"]
+    bindings = rows["director_bindings"][first:first + director["binding_count"]]
+    target = next((binding["entity"] for binding in bindings if binding["track"] == role), None)
+    for child in children:
+        if target is None or not child:
+            return None
+        target = next((index for index, row in enumerate(rows["entities"])
+                       if row["parent"] == target and row["name"] == child), None)
+    return target
 
-    Clips absent from this pack are skipped.
-    """
-    entities = scene["entities"]
-    parents = {row["parent"] for row in entities if row["parent"] is not None}
-    parent_hashes = {entities[index]["name_hash"] for index in parents}
-    owners = [(row["clip"], None) for row in scene.get("timeline", ())]
+
+def clip_owners(scene):
+    """Each owner and the clip ids it can play."""
+    for director in scene.get("directors", ()):
+        yield director["entity"], director, (director["clip"],)
     for animator in scene["animators"]:
         first = animator["first_clip"]
-        owners.extend((clip, entities[animator["entity"]]["name"])
-                      for clip in scene["clips"][first:first + animator["clip_count"]])
-    for clip, owner in owners:
-        for track in clips.get(clip, []):
-            if (track["root"] != tracks_asset.ROOT_SCENE or track["component"] != tracks_asset.TRANSFORM
-                    or track["field"] != "scale"):
+        yield animator["entity"], None, scene["clips"][first:first + animator["clip_count"]]
+
+
+def owned_tracks(scene, clips, owner, director, names):
+    """Scene tracks and their resolved targets for one director or animator."""
+    hashed = {row["name_hash"]: index for index, row in enumerate(scene["entities"])}
+    for clip in names:
+        for track in clips.get(clip, ()):
+            if track["root"] != tracks_asset.ROOT_SCENE:
                 continue
-            target = owner if track["path"] == tracks_asset.TARGET_SELF else track["path"]
-            if target is None or name_hash(target) not in parent_hashes:
+            path = track["path"]
+            if director is not None:
+                target = resolve_track(scene, director, path)
+            else:
+                target = owner if path == tracks_asset.TARGET_SELF else hashed.get(name_hash(path))
+            yield clip, track, target
+
+
+def check_writers(scene, clips):
+    """Refuse competing writers. An animator's alternative clips share its claims."""
+    claimed = set()
+    skins = {row["entity"] for row in scene["skinned_renderers"]}
+    skinned_animators = skins & {row["entity"] for row in scene["animators"]}
+    for owner, director, names in clip_owners(scene):
+        if director is None and owner in skins:
+            continue
+        owned = set()
+        for clip, track, target in owned_tracks(scene, clips, owner, director, names):
+            if target is None:
+                raise SceneError(f"clip {clip}: unresolved track {track['path']!r}")
+            if track["component"] == scene_fields.ANIMATOR and (director is None or target not in skinned_animators):
+                raise SceneError(f"clip {clip}: {track['name']} needs a director and a target with skinned_renderer and animator")
+            field = (target, track["component"], track["field"])
+            if field in claimed or (director is not None and field in owned):
+                raise SceneError(f"clip {clip}: multiple writers for {scene['entities'][target]['name']}.{track['field']}")
+            owned.add(field)
+        claimed.update(owned)
+
+
+def check_clip_scales(scene, clips):
+    """Refuse uneven parent scale curves that would shear turned children."""
+    entities = scene["entities"]
+    parents = {row["parent"] for row in entities if row["parent"] is not None}
+    for owner, director, names in clip_owners(scene):
+        for clip, track, target in owned_tracks(scene, clips, owner, director, names):
+            if track["component"] != tracks_asset.TRANSFORM or track["field"] != "scale":
                 continue
+            if target not in parents:
+                continue
+            target = entities[target]["name"]
             runs = tracks_asset.CUBIC_RUNS if track["interpolation"] == "CUBICSPLINE" else 1
             for index, value in enumerate(track["values"]):
                 if not scale_is_even(value):
@@ -318,11 +386,13 @@ def nonnegative(value):
 
 
 def decode(entry):
-    if len(entry) >= 2 and struct.unpack_from("<H", entry)[0] != VERSION:
-        raise SceneError(f"version {struct.unpack_from('<H', entry)[0]}, this reads {VERSION}")
+    if len(entry) >= VERSION_FIELD.size:
+        version, = VERSION_FIELD.unpack_from(entry)
+        if version != VERSION:
+            raise SceneError(f"version {version}, this reads {VERSION}")
     if len(entry) < HEADER.size:
         raise SceneError("shorter than a header")
-    if any(entry[2 * (1 + len(PARTS)):HEADER.size - 4 * len(PARTS)]):
+    if any(entry[COUNTS_END:OFFSETS_AT]):
         raise SceneError("the header's padding is not zero")
     _, *header = HEADER.unpack_from(entry)
     counts, offsets = header[:len(PARTS)], header[len(PARTS):]
@@ -336,9 +406,6 @@ def decode(entry):
     for (_, end, left), (start, _, right) in zip(ranges, ranges[1:]):
         if end > start:
             raise SceneError(f"{left} and {right}: sections overlap")
-    timeline = PARTS.index("timeline")
-    if counts[timeline] > 1:
-        raise SceneError("timeline: at most one row")
     parents_end = offsets[parents] + counts[parents] * PARENT.size
     if any(entry[parents_end:parents_end + (-parents_end % ALIGN)]):
         raise SceneError("the padding after the parents is not zero")
@@ -357,7 +424,7 @@ def decode(entry):
         seen = set()
         for row in rows[part]:
             entity = row[0]
-            if entity >= counts[0] or (entity in seen and part in ("lights", "animators", "skinned_renderers")):
+            if entity >= counts[0] or (entity in seen and part in ("cameras", "lights", "animators", "skinned_renderers")):
                 raise SceneError(f"{part}: entity out of range or duplicate")
             if part in ("cameras", "lights", "skinned_renderers") and out["entities"][entity]["parent"] is not None:
                 raise SceneError(f"{part}: entity {entity} has a parent, which this part does not allow yet")
@@ -370,10 +437,10 @@ def decode(entry):
                 out[part].append(dict(entity=entity, clip_count=count, first_clip=first, default_clip=default, wrap=wrap))
                 continue
             if part == "lights":
-                _, kind, pad, *values = row
-                if pad or kind != DIRECTIONAL or not color_fits(values[:3]) or not nonnegative(values[3]):
-                    raise SceneError("light: invalid kind, colour, intensity or padding")
-                out[part].append(dict(entity=entity, kind=kind, color=values[:3], intensity=values[3]))
+                _, kind, mode, *values = row
+                if mode not in LIGHT_MODE_BYTES.values() or kind != DIRECTIONAL or not color_fits(values[:3]) or not nonnegative(values[3]):
+                    raise SceneError("light: invalid kind, colour, intensity or mode")
+                out[part].append(dict(entity=entity, kind=kind, mode=mode, color=values[:3], intensity=values[3]))
                 continue
             if part != "renderers" and row[1]:
                 raise SceneError(f"{part}: padding out of range")
@@ -400,13 +467,31 @@ def decode(entry):
 
 
 def decode_motion_rows(rows, out):
-    for clip, wrap, pad in rows["timeline"]:
-        if any(pad):
-            raise SceneError("timeline: invalid padding")
-        if wrap not in WRAPS.values():
-            raise SceneError("timeline: invalid wrap")
-        out["timeline"].append(dict(clip=text_at(clip, "timeline clip"), wrap=wrap))
     entities = out["entities"]
+    for track, entity, pad in rows["director_bindings"]:
+        if pad or track == HASH_NONE or entity >= len(entities):
+            raise SceneError("director_binding: invalid track, entity or padding")
+        out["director_bindings"].append(dict(track=track, entity=entity))
+    first = 0
+    seen = set()
+    for entity, start, count, wrap, flags, pad, clip in rows["directors"]:
+        if entity >= len(entities) or entity in seen:
+            raise SceneError("director: entity out of range or duplicate")
+        if pad or flags & ~DIRECTOR_PLAY:
+            raise SceneError("director: invalid flags or padding")
+        if wrap not in DIRECTOR_WRAPS.values():
+            raise SceneError("director: invalid wrap")
+        if start != first or first + count > len(rows["director_bindings"]):
+            raise SceneError("director: invalid binding range")
+        tracks = {row["track"] for row in out["director_bindings"][first:first + count]}
+        if len(tracks) != count:
+            raise SceneError("director: duplicate binding")
+        out["directors"].append(dict(entity=entity, binding_first=start, binding_count=count, wrap=wrap,
+                                     play=bool(flags & DIRECTOR_PLAY), clip=text_at(clip, "director clip")))
+        first += count
+        seen.add(entity)
+    if first != len(rows["director_bindings"]):
+        raise SceneError("director: unused bindings")
     targets = {row["name_hash"] for row in entities}
     for target, weight in rows["sources"]:
         if target not in targets or not 0 <= weight <= 1:

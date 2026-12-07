@@ -60,17 +60,17 @@ def contact_cameras(src, edges, direction, position_scale):
         radius = max(np.linalg.norm(high - low) / 2, MIN_VIEW_TICKS / position_scale)
         right, up, forward = camera_basis(direction)
         eye = centre - forward * radius * VIEW_MARGIN / DEFAULT_LENS
-        cameras.append(SimpleNamespace(name=f'contact{index}', kind='camera', position=eye,
+        cameras.append(SimpleNamespace(name=f'contact{index}', position=eye,
                         matrix=np.column_stack([right, up, -forward]),
-                        component=SimpleNamespace(half_fov_short_tan=DEFAULT_LENS, near_z=radius * NEAR_RADIUS_RATIO,
-                                                  background=BACKGROUND, path=None),
+                        components={"camera": SimpleNamespace(half_fov_short_tan=DEFAULT_LENS, near_z=radius * NEAR_RADIUS_RATIO,
+                                                  background=BACKGROUND)},
                         border=src.p[np.unique(np.concatenate([edge.vertices_a, edge.vertices_b]))]))
     return cameras
 
 
 def render_contacts(out, host, job, scene, cameras, geometries):
     render_job = copy(job)
-    render_job.object = SimpleNamespace(name=MESH_NAME, kind='mesh_renderer', position=np.zeros(3), matrix=np.eye(3))
+    render_job.object = SimpleNamespace(name=MESH_NAME, components={"mesh_renderer": None}, position=np.zeros(3), matrix=np.eye(3))
     render_job.asset_name = MESH_NAME
     view_scene = SimpleNamespace(objects=[render_job.object, *cameras], renderers=[render_job],
                                  lights=scene.lights, tonemap_white=scene.tonemap_white)
@@ -89,7 +89,7 @@ def render_contacts(out, host, job, scene, cameras, geometries):
             image_path = folder / f'{camera.name}.bmp'
             with Image.open(image_path) as image:
                 pose = np.concatenate([camera.position, -camera.matrix[:, 2]])
-                pixels, _ = project_points(camera.border, pose, image.size, DEFAULT_LENS, camera.component.near_z)
+                pixels, _ = project_points(camera.border, pose, image.size, DEFAULT_LENS, camera.components["camera"].near_z)
                 low = np.maximum(0, np.floor(pixels.min(axis=0)).astype(int) - CONTACT_MARGIN)
                 high = np.minimum(image.size, np.ceil(pixels.max(axis=0)).astype(int) + CONTACT_MARGIN)
                 if np.any(high <= low):
@@ -120,7 +120,7 @@ def main(argv=None):
         parser.error('--direction must be finite and not parallel to world up')
     scene = load_scene(args.scene)
     original = next((j for j in scene.renderers if j.object.name == args.object), None)
-    if original is None or original.object.kind != 'mesh_renderer':
+    if original is None or 'mesh_renderer' not in original.object.components:
         parser.error('--object must name a mesh renderer')
     job = copy(original)
     job.settings = load_import_settings(args.settings)

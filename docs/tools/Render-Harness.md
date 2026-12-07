@@ -53,6 +53,12 @@ model matrix, one hue per mesh. `--set boxview.copies=2` keeps only meshes drawn
 more than once; edges behind the drawn depth are left out, and
 `--set boxview.behind=1` dims them instead (2 draws them in full).
 
+`--view probes` draws the scene's [probe grid](../render/frame/Light-Probes.md)
+over the picture; `--set probeview.size=N` sets each sphere's radius in
+hundredths of the grid spacing. `--set skin.albedo=1` lights every skin as
+white, so its colour is the light alone, and `--set skin.direct=0` leaves out
+the realtime lights, so a skin takes only its ambient or probe light.
+
 `--set owner.name=value` sets any registered tunable before drawing; repeat it
 for several values. Invalid names, values and ranges fail the render.
 `--set render.FIELD=value` sets a render setting instead, as a pack's
@@ -198,7 +204,7 @@ made once.
 | Reference set | `bake.py`'s reference key | `reference/<key>/`, shared with `bake.py bake` |
 | Start | `bake.py`'s start key, and the code in `doc_stages.py` that makes it | `doc/<digest>/` |
 | Fit, sweep point or look | `bake.py`'s fit key for the point's recipe and the start's bytes, the cost model when the point weights it, and the code | `doc/<digest>/` |
-| GI bake | `bake.py`'s mesh key, the path cull's sampling and poses, and the code | `doc/<digest>/` |
+| Path scoring references | `bake.py`’s held-out key | `reference/<key>/` |
 
 A `doc/` folder also holds the steps recorded by the run that made it, which
 the bake-steps chart shows. Measures, sheets and the occlusion map run every
@@ -314,21 +320,11 @@ Sweep result records are the resume markers. A worker failure prints its
 traceback, kills the other workers and fails the stage. SIGTERM kills the
 workers too; workers die with their parent.
 
-Reference poses share the loaded source through copy-on-write, and every
-pose's rays are fixed, so a pose renders the same in any worker. A source with
-bounced light renders its poses in the main process, where Mitsuba's threads use
-every core. Standalone reference renders size their pool from available memory.
-An admitted prepare sizes its pool from its own admission estimate
-(`PREPARE_BYTES`, or `SMOKE_PREPARE_BYTES` for a smoke prepare). At pool
-creation, live WSL and cgroup memory also cap the worker count, using the
-memory floors while retaining at least one worker. The pool logs the chosen
-worker count, both capacities and the parent's resident size.
-`worker reference_poses` reports `pose_peak_pss_bytes` and `pose_workers`.
-The PSS value sums each worker's maximum end-of-pose sample from Linux
-`smaps_rollup`; it is not a simultaneous pool high-water mark. PSS shares
-copy-on-write pages proportionally. Unavailable PSS samples report zero.
-Bake and visibility sampling are serial. Platforms without fork render
-poses serially.
+Reference poses render one after another in one process: on the GPU a launch
+fills the device, and on the CPU Mitsuba's threads trace one pose on every core.
+`worker reference_poses` reports `pose_peak_pss_bytes`, the process's largest
+end-of-pose PSS sample from Linux `smaps_rollup` (zero where unavailable).
+Bake and visibility sampling are serial.
 
 The rest belong to apps, and each app's `tools/README.md` says what its
 images show.
@@ -382,6 +378,7 @@ allocation hooks. `launcher/tools/render/engine_sources.cmake` owns that list, a
 `launcher/main/renderer_sources.cmake` lists, and answers `display_quarter_now()`
 (`display/display.h`) with the run's quarter (`render_host_quarter.c`); a `render_host_core`
 consumer defines its own. The scene-file provider is `scene_target=scene_provider` (`scene_viewer.c`).
+UI scenes link `render_host_haptics.c` for device-free `haptic_pulse()` calls.
 
 A host consumer adds `launcher/tools/render` with `add_subdirectory()` and links
 the chosen target. Its interface sources compile with the consumer's defines;

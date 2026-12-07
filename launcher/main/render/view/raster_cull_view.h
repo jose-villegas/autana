@@ -19,6 +19,7 @@
 
 #include "collections/bits.h"
 #include "gfx/gfx.h"
+#include "render/lod/r3d_lod.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
 #include "render/view/r3d_pipeline_count.h"
@@ -41,6 +42,7 @@ typedef enum {
     RASTER_FATE_CULLED,
     RASTER_FATE_NOT_SET_UP,
     RASTER_FATE_HIDDEN,
+    RASTER_FATE_SKIPPED,
     RASTER_FATE_DRAWN,
     RASTER_FATE_COUNT,
 } raster_cluster_fate_t;
@@ -103,7 +105,8 @@ typedef struct {
     X(vertices_stacked, counts.vertices_stacked)                                                                       \
     X(stacked_centipixels, counts.stacked_centipixels)                                                                 \
     X(triangles_covering, triangles_covering)                                                                          \
-    R3D_SIZES_FIELDS(RASTER_CULL_SIZE_FIELD, X, )
+    R3D_SIZES_FIELDS(RASTER_CULL_SIZE_FIELD, X, )                                                                      \
+    X(clusters_skipped, clusters[RASTER_FATE_SKIPPED])
 
 typedef struct {
     raster_cull_from_t from;
@@ -121,15 +124,21 @@ typedef struct {
      * slot k in the arrays below; a tag names a mesh index, which the list finds. */
     uint16_t drawn[RASTER_CULL_CLUSTERS_MAX];
     uint8_t fate[RASTER_CULL_CLUSTERS_MAX];
+    /* The draw slices run concurrently, so each owns its own bits. */
+    uint32_t skipped[2][BITS32_WORDS(RASTER_CULL_CLUSTERS_MAX)];
 
-    /* One array for three steps of the frame, each done with it before the next. */
+    /* Scratch reused after drawing, counting, and tallying. */
     union {
-        uint16_t set_up[RASTER_CULL_CLUSTERS_MAX]; /* counting: an instance's kept clusters' set-up triangles */
+        uint16_t drawn_head[RASTER_CULL_CLUSTERS_MAX]; /* drawing: each entry's header in drawn */
+        uint16_t set_up[RASTER_CULL_CLUSTERS_MAX];     /* counting: an instance's kept clusters' set-up triangles */
         uint32_t triangle_first[RASTER_CULL_CLUSTERS_MAX / 2]; /* tallying: each drawn pair's first drawn triangle */
         uint16_t node[RASTER_CULL_CLUSTERS_MAX];               /* painting: each slot's node at cullview.level */
     };
 
     r3d_pipeline_count_walk_t walk;
+    r3d_lit_mesh_t count_mesh;
+    r3d_lens_t count_lens;
+    r3d_lod_morph_t count_morph;
     /* The tree walks' pending nodes, here rather than on the drawing task's stack. */
     uint16_t walk_node[R3D_LIT_WALK_STACK_MAX], walk_shown[R3D_LIT_WALK_STACK_MAX];
     uint8_t walk_depth[R3D_LIT_WALK_STACK_MAX];

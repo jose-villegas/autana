@@ -1,4 +1,4 @@
-/* scene_stress: a pool of static or generated copies, or a pack's own baked mesh, before a moving camera. */
+/* scene_stress: a pool of static or generated copies, or a pack's own baked mesh, before a moving or held camera. */
 
 #include "apps/render_lab/stress/scene_stress.h"
 
@@ -21,9 +21,11 @@
 #include "math/scalar/units.h"
 #include "profile/frame_cost.h"
 #include "render/context/render_context.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/probe/sh_probes.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
@@ -42,6 +44,7 @@ static entity_t camera; /* the swing the copies are placed for */
 static entity_t viewer; /* the camera shown: the one the start named, else the swing */
 static entity_t* slots; /* the pool's copies, in name order */
 static int pool;
+static bool curves_before;
 #define STRESS_WING_SIDES 2
 static const char wing_suffix[STRESS_WING_SIDES] = {'l', 'r'};
 static entity_t* wings;
@@ -50,15 +53,16 @@ static stress_buffers_t buffers[STRESS_MIX_LEVELS];
 static r3d_dynamic_mesh_t mesh[STRESS_MIX_LEVELS];
 static uint32_t wave_ms;
 static bool held;
-#define STRESS_PROBE_SIDE         2
-#define STRESS_PROBE_COUNT        (STRESS_PROBE_SIDE * STRESS_PROBE_SIDE * STRESS_PROBE_SIDE)
-#define STRESS_PROBE_SCALE        (1.0F / 1024.0F)
-#define STRESS_PROBE_EXTENT       10.0F
-#define STRESS_PROBE_BASE         0.5F
-#define STRESS_PROBE_STEP         0.1F
-#define STRESS_PROBE_UP           0.25F
-#define STRESS_GROUND_WIDTH_SCALE 1.5F
-#define STRESS_GROUND_ROTATION    (-0.25F * MATH_TAU)
+#define STRESS_PROBE_SIDE              2
+#define STRESS_PROBE_COUNT             (STRESS_PROBE_SIDE * STRESS_PROBE_SIDE * STRESS_PROBE_SIDE)
+#define STRESS_PROBE_SCALE             (1.0F / 1024.0F)
+#define STRESS_PROBE_EXTENT            10.0F
+#define STRESS_PROBE_BASE              0.5F
+#define STRESS_PROBE_STEP              0.1F
+#define STRESS_PROBE_UP                0.25F
+#define STRESS_CONTACT_LIGHT_ELEVATION (35.0F * MATH_PI / 180.0F)
+#define STRESS_GROUND_WIDTH_SCALE      1.5F
+#define STRESS_GROUND_ROTATION         (-0.25F * MATH_TAU)
 static int16_t probe_coefficients[STRESS_PROBE_COUNT][SH_PROBES_COMPONENTS];
 static sh_probes_t probes;
 static int skinned_count;
@@ -133,6 +137,18 @@ find_pool(void) {
     return true;
 }
 
+static void
+set_contact_light(entity_t root) {
+    if (shown->contact_shape == SCENE_CONTACT_BLOB && !shown->contact_warp) {
+        return;
+    }
+    const entity_t light = entity_find(root, name_hash(CAPYBARA_LIGHT));
+    transformf_t pose = transform_local(light);
+    transformf_set_rotation(&pose,
+                            quatf_from_axis_angle(vec3f_unit_x(), (MATH_PI / 2) - STRESS_CONTACT_LIGHT_ELEVATION));
+    transform_set_local(light, pose);
+}
+
 static bool
 load_skins(void) {
     for (int i = 0; i < pool; i++) {
@@ -171,14 +187,17 @@ load_skins(void) {
             }
         }
         scene_set_probes(slots[i], &probes);
-        scene_set_contact_blob(skin, transform_world(grounds[i]).position.y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT);
+        set_contact_light(slots[i]);
     }
     return true;
 }
 
 static int
 mesh_count(void) {
-    return shown->shape == STRESS_SHAPE_GRID ? STRESS_MIX_LEVELS : 1;
+    if (shown->shape == STRESS_SHAPE_GRID) {
+        return STRESS_MIX_LEVELS;
+    }
+    return 1 + stress_copy_mesh(shown, shown->copies - 1);
 }
 
 static bool
@@ -247,6 +266,28 @@ take_texture(void) {
     return true;
 }
 
+/* renderer_set_mesh() copies the descriptor, so attach the curves before binding it. */
+static bool
+take_curves(void) {
+    void* block = lab_scene_take(stress_curve_bytes(shown));
+    if (block == NULL) {
+        fail("no memory for stress curves");
+        return false;
+    }
+    const r3d_curve_set_t set = stress_curves(shown, block);
+    uint16_t* levels = lab_scene_take(r3d_lit_mesh_curve_bytes(set));
+    if (levels == NULL) {
+        fail("no memory for curve levels");
+        return false;
+    }
+    r3d_lit_mesh_attach_curves(&mesh[0].mesh, set, levels);
+    if (!renderer_reserve_lod(slots[0], r3d_lod_instance_words(&mesh[0].mesh))) {
+        fail("no memory for curve levels");
+        return false;
+    }
+    return true;
+}
+
 static bool
 build(void) {
     for (int i = 0; i < mesh_count(); i++) {
@@ -260,7 +301,9 @@ build(void) {
         }
     }
     for (int i = 0; i < shown->copies; i++) {
-        (void)renderer_set_mesh(slots[i], &mesh[i % mesh_count()].mesh);
+        if (!renderer_set_mesh(slots[i], &mesh[stress_copy_mesh(shown, i)].mesh)) {
+            return false;
+        }
     }
     return true;
 }
@@ -268,9 +311,7 @@ build(void) {
 /* The asset's longest side becomes one unit, centred like a generated primitive. */
 static transformf_t
 static_shape(void) {
-    const entity_t subject = shown->surface == STRESS_SURFACE_SKINNED_SH_BLOBS
-                                 ? entity_find(slots[0], name_hash(CAPYBARA_SUBJECT))
-                                 : slots[0];
+    const entity_t subject = stress_skinned(shown) ? entity_find(slots[0], name_hash(CAPYBARA_SUBJECT)) : slots[0];
     const r3d_lit_mesh_t* asset = renderer_mesh(subject);
     box3f_t box = r3d_lit_mesh_world_bounds(asset, NULL);
     for (entity_t e = entity_next(loaded, ENTITY_NONE); !handle_is_none(e); e = entity_next(loaded, e)) {
@@ -306,7 +347,9 @@ copy_local(int i, stress_framing_t seen, const transformf_t* shape) {
 static void __attribute__((noinline))
 copy_extras(int i) {
     if (shown->surface == STRESS_SURFACE_CONTACT_BLOBS) {
-        scene_set_contact_blob(slots[i], transform_world(slots[i]).position.y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT);
+        const scene_contact_t contact = {transform_world(slots[i]).position.y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT,
+                                         SCENE_CONTACT_BLOB, false};
+        scene_set_contact(slots[i], &contact);
     }
     if (stress_skinned(shown)) {
         const box3f_t bounds = scene_bounds(slots[i]);
@@ -318,6 +361,10 @@ copy_extras(int i) {
         floor.rotation = quatf_from_axis_angle(vec3f_unit_x(), STRESS_GROUND_ROTATION);
         floor.scale = (vec3f_t){width, width, width};
         transform_set_local(grounds[i], floor);
+        const entity_t subject = entity_find(slots[i], name_hash(CAPYBARA_SUBJECT));
+        const scene_contact_t contact = {floor.position.y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, shown->contact_shape,
+                                         shown->contact_warp};
+        scene_set_contact(subject, &contact);
         entity_set_enabled(grounds[i], true);
     }
 }
@@ -329,7 +376,7 @@ place_copies(void) {
     if (shown->copies == 0) {
         return; /* a pack without a pool shows its meshes where it placed them */
     }
-    (void)animator_seek(camera, ANIMATOR_CURRENT, 0);
+    director_seek(camera, 0);
     const vec3f_t eye = transform_world(camera).position;
     const lens_t* lens = camera_lens(camera);
     const stress_framing_t seen = {sqrtf(vec3f_dot(eye, eye)), lens->half_fov_short_tan};
@@ -390,6 +437,33 @@ put_back_settings(void) {
 }
 
 static bool
+load_geometry(void) {
+    if (stress_skinned(shown)) {
+        return take_mesh() && build() && load_skins();
+    }
+    if (!stress_baked(shown) && !take_mesh()) {
+        fail("no memory for stress");
+        return false;
+    }
+    if (shown->copies > pool) {
+        fail("too few stress copies");
+        return false;
+    }
+    if (stress_draws_curves(shown) && !take_curves()) {
+        return false;
+    }
+    if (stress_textured(shown) && !take_texture()) {
+        fail("no memory for the stress texture");
+        return false;
+    }
+    if (!stress_baked(shown) && !build()) {
+        fail("stress mesh did not fit");
+        return false;
+    }
+    return true;
+}
+
+static bool
 load(void) {
     loaded = lab_scene_load(TAG, failure, sizeof failure, shown->scene != NULL ? shown->scene : STRESS_SCENE, "stress");
     if (handle_is_none(loaded)) {
@@ -404,31 +478,16 @@ load(void) {
     if (!find_pool()) {
         return false;
     }
-    if (stress_skinned(shown)) {
-        return take_mesh() && build() && load_skins();
-    }
-    if (!stress_baked(shown) && !take_mesh()) {
-        fail("no memory for stress");
-        return false;
-    }
-    if (shown->copies > pool) {
-        fail("too few stress copies");
-        return false;
-    }
-    if (stress_textured(shown) && !take_texture()) {
-        fail("no memory for the stress texture");
-        return false;
-    }
-    if (!stress_baked(shown) && !build()) {
-        fail("stress mesh did not fit");
-        return false;
-    }
-    return true;
+    return load_geometry();
 }
 
 static void
 scene_stress_enter(const lab_scene_t* self) {
     shown = self->data;
+    if (stress_draws_curves(shown)) {
+        curves_before = render_lab_curves_on();
+        (void)render_lab_curves_set_on(true);
+    }
     draw_clear(RGB565BE(UI_BACKGROUND));
     failure[0] = '\0';
     wave_ms = 0;
@@ -444,11 +503,17 @@ scene_stress_enter(const lab_scene_t* self) {
     for (int i = 0; i < mathi_min(shown->copies, pool); i++) {
         copy_extras(i);
     }
+    if (shown->hold_camera) {
+        director_pause(viewer);
+    }
     apply_settings();
 }
 
 static void
 scene_stress_exit(void) {
+    if (stress_draws_curves(shown)) {
+        (void)render_lab_curves_set_on(curves_before);
+    }
     put_back_settings();
     for (int i = 0; i < skinned_count; i++) {
         scene_release(slots[i]);
@@ -499,10 +564,11 @@ scene_stress_update(uint32_t dt_ms) {
 
 static bool
 seek_flap(uint32_t time_ms) {
-    if (handle_is_none(loaded) || failure[0] != '\0' || !animator_seek(camera, ANIMATOR_CURRENT, time_ms)) {
+    if (handle_is_none(loaded) || failure[0] != '\0' || director_duration_ms(camera) == 0) {
         return false;
     }
-    (void)animator_set_paused(camera, ANIMATOR_CURRENT, true);
+    director_seek(camera, time_ms);
+    director_pause(camera);
     wave_ms = time_ms;
     held = true;
     flap();
@@ -512,7 +578,7 @@ seek_flap(uint32_t time_ms) {
 static void
 play_flap(void) {
     held = false;
-    (void)animator_set_paused(camera, ANIMATOR_CURRENT, false);
+    director_play(camera);
 }
 
 /* The shell has already drawn the scene into the framebuffer. */
@@ -535,7 +601,7 @@ scene_stress_path(void) {
     if (!handle_is_none(loaded) && shown->surface == STRESS_SURFACE_HINGED) {
         path.seek = seek_flap;
         path.play = play_flap;
-        path.duration_ms = animator_clip_duration_ms(camera, animator_current_clip(camera));
+        path.duration_ms = director_duration_ms(camera);
     }
     return path;
 }

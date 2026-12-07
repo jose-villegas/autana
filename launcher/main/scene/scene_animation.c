@@ -11,6 +11,7 @@
 #include "profile/frame_cost.h"
 #include "render/context/render_context.h"
 #include "render/record/frame_record.h"
+#include "render/skin/r3d_skin_light_tune.h"
 #include "scene/scene_anim_stages.h"
 #include "scene/scene_internal.h"
 
@@ -107,13 +108,13 @@ advance_animator(scene_animator_t* a, uint32_t dt_ms) {
     const uint32_t current = a->layer.current.playhead.t_ms;
     const uint32_t previous = a->layer.previous.playhead.t_ms;
     const uint32_t blended = a->layer.blended_ms;
-    if (a->timeline_driver == 0) {
+    if (a->director_driver == 0) {
         anim_layer_advance(&a->layer, dt_ms);
     }
-    const bool changed = a->dirty || a->timeline_pose_pending || current != a->layer.current.playhead.t_ms
+    const bool changed = a->dirty || a->director_pose_pending || current != a->layer.current.playhead.t_ms
                          || previous != a->layer.previous.playhead.t_ms || blended != a->layer.blended_ms;
     a->dirty = false;
-    a->timeline_pose_pending = false;
+    a->director_pose_pending = false;
     return changed;
 }
 
@@ -122,7 +123,7 @@ static bool
 paced(const scene_t* scene, scene_row_t e) {
     const scene_animator_t* a = &scene->animators[e];
     return a->storage != NULL && a->root == ANIM_ROOT_SKELETON
-           && (a->timeline_driver != 0 || a->layer.current.clip != ANIM_LAYER_CLIP_NONE)
+           && (a->director_driver != 0 || a->layer.current.clip != ANIM_LAYER_CLIP_NONE)
            && (scene->flags[e] & SCENE_FLAG_ACTIVE);
 }
 
@@ -153,7 +154,7 @@ scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const 
         const bool due = pose_due(scene, e, settings);
         /* A zero-time repose belongs to its dirty copy; others keep their debt. */
         if (!force && (dt_ms == 0 || !due)) {
-            if (a->timeline_driver == 0) {
+            if (a->director_driver == 0) {
                 a->owed_ms += dt_ms;
             }
             continue;
@@ -202,20 +203,39 @@ lens_keys_fit(const anim_track_t* curve) {
 
 scene_failure_t
 scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets, const anim_tracks_t* tracks,
-                           const char* clip, int self, scene_field_mask_t* owned) {
+                           const char* clip, int self, scene_field_mask_t* owned,
+                           const scene_asset_director_t* director) {
     for (int i = 0; i < tracks->count; i++) {
         anim_binding_t binding;
         (void)anim_tracks_binding_at(tracks, i, &binding);
+        const char* path = binding.path;
+        int target = self;
+        if (director != NULL) {
+            const scene_row_t row = scene_director_target(claims->asset, director, binding.path);
+            if (row == SCENE_ROW_NONE) {
+                return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
+            }
+            target = row;
+            binding.path = ANIM_TARGET_SELF;
+        }
         anim_binding_location_t location;
-        if (anim_bind_locate(&binding, targets->targets, targets->count, self, &location) != ANIM_BIND_OK) {
-            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
+        const anim_bind_status_t status =
+            anim_bind_locate(&binding, targets->targets, targets->count, target, &location);
+        binding.path = path;
+        if (status != ANIM_BIND_OK) {
+            return binding.component == ANIM_COMPONENT_ANIMATOR
+                       ? scene_binding_failure(ASSET_ERR_FORMAT, &binding)
+                       : scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
         }
         const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
         const scene_row_t entity = location.target;
         if ((binding.component == ANIM_COMPONENT_ANIMATOR && owned != NULL)
             || (binding.component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding.curve))
             || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
-            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
+            return binding.component == ANIM_COMPONENT_ANIMATOR
+                       ? scene_binding_failure(ASSET_ERR_FORMAT, &binding)
+                       : scene_failure_field(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, claims->asset->names[entity].name,
+                                             binding.field);
         }
         if (owned != NULL) {
             owned[entity] |= bit;
@@ -335,7 +355,9 @@ static int
 skin_stage_prepare(scene_t* scene) {
     const int entities = scene->asset.entity_count;
     int clusters = 0;
-    const bool lights_dirty = skin_lights_changed(scene);
+    const uint32_t revision = r3d_skin_lights_tune(NULL);
+    const bool lights_dirty = skin_lights_changed(scene) || revision != scene->light_revision;
+    scene->light_revision = revision;
     scene->light_table_dirty |= lights_dirty;
     for (int i = 0; i < scene->staged_count; i++) {
         const scene_row_t e = scene->staged[i];
@@ -406,7 +428,7 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
 void
 scene_animation_step(scene_t* scene, uint32_t dt_ms) {
     scene_skins_settle(scene);
-    scene_timeline_step(scene, dt_ms);
+    scene_director_step(scene, dt_ms);
     scene_animation_repose(scene, dt_ms);
     scene->animation_frame++;
     /* Only a draw between steps can supply the next step's visible size. */
@@ -435,6 +457,10 @@ scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene) {
                 : (size_t)((uint8_t*)(skin->normal_palette + joints) - (uint8_t*)skin->light_storage);
         checkpoint_capture_at(saved, &skin->storage, internal_bytes);
         checkpoint_capture_at(saved, &skin->light_storage, light_bytes);
+        checkpoint_capture_at(saved, &skin->contact_joints,
+                              skin->contact_joints == NULL ? 0 : joints * sizeof *skin->contact_joints);
+        checkpoint_capture_at(saved, &skin->contact_mask.coverage,
+                              skin->contact_mask.coverage == NULL ? 0 : CONTACT_MASK_BYTES);
     }
 }
 #endif

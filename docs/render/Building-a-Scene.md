@@ -75,11 +75,12 @@ python launcher/tools/scene/scene_edit.py set capybara.scene.toml --set capybara
 
 ## 3. Light it
 
-Light is part of the scene file: `[bake]` traces it into baked renderers, and
-skinned renderers apply the directional lights, ambient and `tonemap_white`
-at run time. A
-directional sun is an object whose rotation points it; sky and
-ambient are scene settings; `tonemap_white` sets how bright the result is.
+Light is part of the scene file. A directional object defaults to realtime;
+`mode = "baked"` includes it in surface and probe bakes. Skinned renderers
+apply realtime lights alongside probes, or all lights without probes.
+
+A sun's rotation points it. Sky and ambient are scene settings;
+`tonemap_white` sets how bright the result is.
 
 ```toml
 tonemap_white = 0.35
@@ -103,17 +104,15 @@ rotation = [30.0, -45.0, 0.0]    # pitch, yaw, roll: a sun 30 degrees off overhe
 
 [objects.light]
 type = "directional"
+mode = "baked"
 color = [1.0, 0.92, 0.78]
 intensity = 3.0
 ```
 
 ## 4. Add a camera
 
-The camera object has the lens and, if it flies a glTF animation, the clip:
-its `NAME.anim.toml`, relative to the scene file, and the node that is the
-camera ([Animation-Tracks.md](animation/Animation-Tracks.md)). A `region` (the box
-region `visibility` culls against) belongs here only when a placed mesh has
-that step:
+The camera component holds the lens. Add a `region` when a placed mesh
+uses it for visibility or probe placement.
 
 ```toml
 [[objects]]
@@ -122,7 +121,17 @@ name = "camera"
 [objects.camera]
 half_fov_short_tan = 0.62
 near_z = 6.0
-# path = { animation = "flight.anim.toml", node = "camera" }
+```
+
+A flight adds a director. This example plays `flight.anim.toml` and binds its
+`camera` track to the camera object. See [Animation Tracks](animation/Animation-Tracks.md).
+
+```toml
+[objects.director]
+timeline = "flight"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 ```
 
 ## 5. Bake

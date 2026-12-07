@@ -13,8 +13,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import ray_query
 from r3d.meshopt import PERMISSIVE, simplify_with_update
 from r3d.objects import stand_ins
-from r3d.simplify import _shared_passes
+from r3d.simplify import Allocation, simplify
 from tests.soup import box, concatenate
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 BUDGET = 24
 WEIGHT = 0.01
@@ -39,8 +40,23 @@ def choose(data, budget=BUDGET, lock=None):
 
 
 class StandInTests(unittest.TestCase):
+    @needs_llvm
+    def test_a_ray_sees_the_side_of_a_two_sided_face_it_meets(self):
+        """With back colours beside the front ones, a ray from behind draws the back."""
+        positions = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]])
+        tris = np.array([[0, 1, 2], [0, 2, 3]])
+        rgb = np.tile([[255., 0., 0., 0., 0., 255.]], (4, 1))
+        mesh = stand_ins.StandIn('source', positions, rgb, tris, np.zeros(2, dtype=int), None)
+        query = ray_query.RayQuery(positions, tris)
+        origins = np.array([[0.4, 0.6, 1.], [0.4, 0.6, -1.]])
+        directions = np.array([[0., 0., -1.], [0., 0., 1.]])
+        colours, covered = stand_ins._draw(mesh, query, origins, directions)
+        assert covered.all()
+        np.testing.assert_allclose(colours, [[1., 0., 0.], [0., 0., 1.]], atol=1e-6)
+
+    @needs_llvm
     def test_plank_table(self):
-        with patch.object(ray_query, 'VARIANT', 'scalar_rgb'):
+        with patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
             candidate, rows = choose(table())
         assert candidate.kind == 'plane'
         assert rows[1]['error'] < rows[0]['error']
@@ -90,31 +106,34 @@ class StandInTests(unittest.TestCase):
         assert candidate is not None
 
 
+    @needs_llvm
     def test_self_and_hole_error(self):
         p, c, t, m = table()
         source = stand_ins.StandIn('source', p, c, t, m, None)
         hole = stand_ins.StandIn('hole', p, c, t[12:], m[12:], None)
-        with patch.object(ray_query, 'VARIANT', 'scalar_rgb'):
+        with patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
             assert stand_ins.view_error(source, source) == 0.
             assert stand_ins.view_error(source, hole) > 0.
 
 
+    @needs_llvm
     def test_shared_copies(self):
         p, c, t, m = table()
         offset = np.array([4., 0., 0.])
         pos, rgb = np.concatenate([p, p + offset]), np.concatenate([c, c])
         tris, labels = np.concatenate([t, t + len(p)]), np.concatenate([m, m])
         owners = np.repeat([0, 1], len(t))
-        rule = dict(triangles=BUDGET)
         shapes = []
-        with patch.object(ray_query, 'VARIANT', 'scalar_rgb'):
-            emitted, consumed, rows = _shared_passes(pos, rgb, tris, labels, owners, {0: rule, 1: rule},
-                {0: 'free', 1: 'free'}, [(owners == i, BUDGET) for i in range(2)],
-                np.zeros(len(pos), dtype=bool), 1., PERMISSIVE, None, shapes)
-        assert not emitted
-        assert consumed == {0, 1}
-        assert rows[0]['stand_in'] == 'plane'
-        assert rows[0]['stand_ins'][1]['chosen']
+        report = {}
+        rule = {"match": {"object": "*"}, "seam": "free"}
+        allocation = Allocation(tri_o=owners, object_names=("table_a", "table_b"), meshes=(rule,),
+                                shapes=shapes, report=report)
+        with patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb'):
+            _, _, rest, _ = simplify(pos, rgb, tris, labels, len(tris), colour_deviation=1, allocation=allocation)
+        assert not len(rest)
+        assert len(shapes) == 1
+        [row] = report['meshes']
+        [chosen] = [candidate for candidate in row['stand_ins'] if candidate['chosen']]
         copies = shapes[0]['copies']
         np.testing.assert_allclose(copies[1][1][0] - copies[0][1][0], np.broadcast_to(offset, copies[0][1][0].shape), atol=1e-6)
-        assert len(copies[0][1][2]) <= BUDGET
+        assert all(len(lit[2]) == chosen['triangles'] for _, lit in copies)

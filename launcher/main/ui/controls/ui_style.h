@@ -23,10 +23,11 @@
 #define UI_SHELL_TEXT         0xE6EAF2
 #define UI_SHELL_BUTTON       0x161A28
 #define UI_SHELL_BUTTON_HOVER 0x232A40
-#define UI_SHELL_ACCENT       0x3DDC97
+#define UI_SHELL_ACCENT       UI_GOOD_RGB
 #define UI_SHELL_PANEL_FACE   0x10141F
 #define UI_SHELL_CAPTION      0x8C96AA
 #define UI_SHELL_MUTED        0x4B5266
+
 /* An icon beside a label, in pixels: half again the label's line. */
 #define UI_SHELL_ICON_SIDE    24
 
@@ -143,7 +144,8 @@ typedef struct {
 
 /* PLAIN is 1, SHADOWED is 2, OUTLINED is 9 (8 halo offsets + the ink); the
  * largest of the three sizes the buffer for all of them. */
-#define UI_TEXT_MAX_PASSES 9
+#define UI_TEXT_SHADOW_PASSES 2
+#define UI_TEXT_MAX_PASSES    9
 
 /* The passes making up one styled string, back to front. Returns how
  * many were written, or 0 if `max` cannot hold them all, the same
@@ -163,12 +165,12 @@ ui_text_passes(ui_text_style_t style, ui_text_pass_t* out, int max) {
             return 1;
 
         case UI_TEXT_SHADOWED:
-            if (max < 2) {
+            if (max < UI_TEXT_SHADOW_PASSES) {
                 return 0;
             }
             out[0] = (ui_text_pass_t){1, 1, false};
             out[1] = (ui_text_pass_t){0, 0, true};
-            return 2;
+            return UI_TEXT_SHADOW_PASSES;
 
         case UI_TEXT_OUTLINED: {
             if (max < UI_TEXT_MAX_PASSES) {

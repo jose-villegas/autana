@@ -30,6 +30,9 @@ extern const r3d_span_small_fill_t r3d_span_small_fill_default;
 void r3d_span_small_fill_resolve(r3d_span_small_fill_t* resolved, render_small_fill_settings_t fill);
 
 typedef struct r3d_span_writer r3d_span_writer_t;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+typedef struct r3d_hidden_slice r3d_hidden_slice_t;
+#endif
 
 /* A fill's face colour by value, in the target's format, or this for the
  * vertex colours: never a pointer, so no caller's frame holds it in memory. */
@@ -44,8 +47,9 @@ typedef struct r3d_span_writer r3d_span_writer_t;
  * drawn; and what a further attachment writes beside them. */
 typedef struct r3d_span_target {
     const r3d_span_writer_t* writers; /* writer_count of them; none: colour and depth only */
-    int writer_count;
-    bool skip_hidden; /* render_view_t.skip_hidden: fills cap their depth, and writers follow */
+    uint16_t writer_count;
+    uint16_t clear;   /* the colour behind empty depth, which a coverage fill mixes over */
+    bool skip_hidden; /* enable hidden-cluster tests and bound fill and writer depth */
     /* The draw's render_texture_settings_t: divide_px, affine_bend in
      * 1/RENDER_TEXTURE_BEND_STEPS texel, affine_level and far_level, the two levels
      * sharing a byte so the target keeps its size. */
@@ -53,7 +57,11 @@ typedef struct r3d_span_target {
     uint8_t texture_bend_steps;
     uint8_t texture_affine_level : R3D_SPAN_LEVEL_BITS;
     uint8_t texture_far_level    : R3D_SPAN_LEVEL_BITS;
+
     const r3d_span_small_fill_t* small_fill;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    const r3d_hidden_slice_t* hidden;
+#endif
 
     union {
         gfx_target_t rows;
@@ -66,6 +74,7 @@ typedef struct r3d_span_target {
 #define R3D_SPAN_SCREEN_BIT(x, y)                                                                                      \
     ((((y) & (R3D_SPAN_SCREEN_SIDE - 1)) * R3D_SPAN_SCREEN_SIDE) + ((x) & (R3D_SPAN_SCREEN_SIDE - 1)))
 
+_Static_assert(GFX_ATTACHMENTS_FURTHER_MAX <= UINT16_MAX, "attachment writers fit their count");
 _Static_assert(RENDER_TEXTURE_DIVIDE_PX_MAX <= UINT8_MAX, "texture.divide_px fits its byte");
 _Static_assert(RENDER_TEXTURE_BEND_MAX* RENDER_TEXTURE_BEND_STEPS <= UINT8_MAX, "texture.affine_bend fits its byte");
 _Static_assert(RENDER_TEXTURE_LEVEL_MAX < (1 << R3D_SPAN_LEVEL_BITS),
@@ -85,7 +94,8 @@ r3d_span_set_texture(r3d_span_target_t* target, const render_texture_settings_t*
 static inline r3d_span_target_t
 r3d_span_target(gfx_color_t* color, uint16_t* depth, int width, int row0, int row1) {
     r3d_span_target_t target = {.small_fill = &r3d_span_small_fill_default};
-    r3d_span_set_texture(&target, &RENDER_SETTINGS_DEFAULT.texture);
+    const render_texture_settings_t texture = RENDER_SETTINGS_DEFAULT.texture;
+    r3d_span_set_texture(&target, &texture);
     gfx_target_of_color_depth(&target.rows, color, depth, width, row1 - row0, row0);
     assert(target.rows.attachment[GFX_ATTACHMENT_DEPTH].pitch == target.rows.attachment[GFX_ATTACHMENT_COLOR].pitch);
     return target;
@@ -152,16 +162,41 @@ void r3d_span_capped_triangle(const r3d_span_target_t* target, const r3d_span_ve
 /* Right after either fill of the same triangle into the same target: its
  * writers over the pixels it covers. `solid` must say whether that fill used a
  * face colour: the small-triangle choice depends on it, and the writers must
- * take the same path as the fill, capped when target->skip_hidden.
+ * take the same path as the fill, including the vertex limit when target->skip_hidden.
  * A caller with no writers never calls it, so the fill itself carries none
  * of their cost. */
 void r3d_span_triangle_write(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                              const r3d_span_vertex_t* c, bool solid);
 
+#define R3D_SPAN_COVERAGE_FULL   UINT8_MAX
+#define R3D_SPAN_COVERAGE_OPAQUE (R3D_SPAN_COVERAGE_FULL + 1U)
+#define R3D_SPAN_RIBBON_CORNERS  4
+#define R3D_SPAN_LINE_ENDS       2
+
+typedef struct {
+    int16_t x, y;
+    float z;
+} r3d_span_ribbon_vertex_t;
+
+/* Walks rows of a convex ribbon. False leaves exceptional geometry for the triangle fill. */
+bool r3d_span_ribbon(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS],
+                     recti_t box, uint16_t color, unsigned coverage);
+
+/* A line one pixel wide from ends[0] to ends[1] (subpixels, inside the picture), taller than wide: one pixel a row
+ * (Bresenham 1965, here a fixed-point DDA), half a pixel past each end, its depth stepped between the ends' and
+ * tested; `coverage` mixes as r3d_span_triangle_cover() does, R3D_SPAN_COVERAGE_OPAQUE writes. Only the target's
+ * rows are drawn. */
+void r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS],
+                   uint16_t color, unsigned coverage);
+
+/* `color` mixed by `coverage` over what is behind it, where depth tested; the depth stays, but an empty pixel
+ * takes the mix over target->clear and the triangle's depth, so it is shown. */
+void r3d_span_triangle_cover(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
+                             const r3d_span_vertex_t* c, uint16_t color, unsigned coverage);
 /* Either fill, or with `write` the target's writers, through a screen mask:
  * bit R3D_SPAN_SCREEN_BIT(x, y) set draws that pixel, a clear bit skips it.
- * Capped as r3d_span_capped_triangle() when target->skip_hidden. The rarer
- * path, for a level fading in over another; the fast fills test no mask. */
+ * With target->skip_hidden, steep slivers respect their vertex limit.
+ * The fast fills test no mask. */
 void r3d_span_screen_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                               const r3d_span_vertex_t* c, uint32_t face, uint16_t mask, bool write);
 

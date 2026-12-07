@@ -25,6 +25,7 @@ from r3d.objects import object_error as error
 from r3d import fitted_variant, mesh_bundle, bake_fidelity
 from r3d import appearance_simplify
 from r3d.fit import copies
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 try:
     import torch
@@ -39,7 +40,7 @@ class AlphaConsumerTests(unittest.TestCase):
         self.root = pathlib.Path(directory.name)
         self.source = checker_source(directory.name)
         self.source.alpha_test = AlphaTest(self.source, KEEP_ALPHA)
-        self.variant = patch.object(ray_query, 'VARIANT', 'scalar_rgb')
+        self.variant = patch.object(ray_query, 'VARIANT', 'llvm_ad_rgb')
         self.variant.start()
         self.addCleanup(self.variant.stop)
 
@@ -64,10 +65,11 @@ class AlphaConsumerTests(unittest.TestCase):
             reference_buffers(self.source, carved, [matrix], [(4, 4)], 'cpu')
             renderer.assert_called_once()
 
+    @needs_llvm
     def test_instances_figure_queries_through_alpha_holes(self):
         job = NS(settings=NS(alpha_keep=KEEP_ALPHA), object=NS(matrix=np.eye(3), position=np.zeros(3), name='mesh'))
-        camera = NS(name='view', component=NS(path=NS(animation=None, node=None),
-                                             half_fov_short_tan=.4, near_z=.01))
+        lens = NS(half_fov_short_tan=.4, near_z=.01)
+        camera = NS(name='view', components={"camera": lens})
         calls = []
         def choose(boxes, owners, poses, size, lens, near, query):
             where, _, _ = query.first_hit(*checker_rays())
@@ -77,14 +79,15 @@ class AlphaConsumerTests(unittest.TestCase):
         with patch.object(figure, 'load_source', return_value=self.source), \
                 patch.object(figure, 'sample_camera_path', return_value=(*figure.DOC_SIZE, .4, .01, [np.zeros(6)])), \
                 patch.object(figure, 'choose_view', side_effect=choose):
-            figure.generate(NS(path=pathlib.Path('fixture.scene.toml')), job, [camera], 'host', self.root/'figure.png',
+            figure.generate(NS(path=pathlib.Path('fixture.scene.toml')), job, [(camera, ('unused', 'view'))], 'host',
+                            self.root/'figure.png',
                             1, host_render=lambda *args: Image.new('RGB', figure.DOC_SIZE))
         self.assertIsInstance(calls[0], AlphaTest)
 
     def test_seams_report_keeps_full_alpha_source_for_contacts(self):
         settings = NS(alpha_keep=KEEP_ALPHA, meshes=[dict(match=dict(material='card'))], position_scale=None,
                       variants=[NS(name='full')])
-        job = NS(settings=settings, object=NS(name='mesh', kind='mesh_renderer'), renderer=NS(variant=NS(name='full')))
+        job = NS(settings=settings, object=NS(name='mesh', components={'mesh_renderer': None}), renderer=NS(variant=NS(name='full')))
         geometry = NS(mesh_report={})
         with patch.object(seams, 'load_scene', return_value=NS(renderers=[job])), \
                 patch.object(seams, 'load_import_settings', return_value=settings), \
@@ -99,10 +102,12 @@ class AlphaConsumerTests(unittest.TestCase):
         self.assertEqual(len(self.source.tri_v), 4)
         self.assertIsInstance(self.source.alpha_test, AlphaTest)
 
+    @needs_llvm
     def test_held_out_error_assigns_parts_through_alpha_holes(self):
         source = self.source
         job = NS(settings=NS(alpha_keep=KEEP_ALPHA, double_sided=[]), asset_name='mesh', bake=None, object=NS(name='mesh'))
-        mesh = NS(points=source.p, vertex_point=np.arange(len(source.p)), tris=source.tri_v, flat=False)
+        mesh = NS(points=source.p, vertex_point=np.arange(len(source.p)), tris=source.tri_v, flat=False,
+                  rgb=np.zeros((len(source.p), 3)))
         bundle = self.root/'mesh.bundle'
         bundle.write_bytes(b'')
         seen = []

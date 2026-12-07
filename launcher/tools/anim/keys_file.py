@@ -12,6 +12,7 @@ from anim.tracks_asset import (BLEND_FIELD, CLIP_FIELD, DURATION_EXTRA, DURATION
                                check_block_timing, seconds_to_ms)
 from build.c_enum import ASSET_TAG_WIDTH, read_define, tag_text, tag_value
 from build.name_hash import NONE, name_hash
+from build.identifier import is_identifier
 from geometry.vectors import qmul, qrot, unit
 from gltf.gltf_write import build_glb
 
@@ -290,21 +291,26 @@ def tracks_glb(values):
 
     nodes, indices, channels = [], {}, []
     authored, expanded, animator_curves = {}, {}, {}
-    required = {"object", "field", "interp", "keys"}
+    required = {"track", "field", "interp", "keys"}
     extension = scene_fields.SCENE_FIELDS_EXTENSION
     fields = scene_fields.fields()
     for i, track in enumerate(tracks):
         if not isinstance(track, dict):
             raise ValueError(f"track {i} key 0: expected a table")
-        obj, field = track.get("object", "<object>"), track.get("field", "<field>")
-        label = f"{obj}.{field}"
+        role, field = track.get("track", "<track>"), track.get("field", "<field>")
+        label = f"{role}.{field}"
         where = f"{label} key 0"
         blocks = "blocks" in track
-        if (blocks and track.keys() != {"object", "field", "blocks"}
-                or not blocks and (not required <= track.keys() or track.keys() - (required | {"offset"}))):
+        if (blocks and track.keys() - {"path"} != {"track", "field", "blocks"}
+                or not blocks and (not required <= track.keys() or track.keys() - (required | {"path", "offset"}))):
             raise ValueError(f"{where}: missing or unexpected track entries")
-        if not isinstance(obj, str) or not obj or "\0" in obj:
-            raise ValueError(f"{where}: object must be a nonempty name without NUL")
+        if not is_identifier(role):
+            raise ValueError(f"{where}: track must be an identifier")
+        path = track.get("path")
+        if "path" in track and (not isinstance(path, str) or any(
+                segment in ("", ".", "..") or "\0" in segment for segment in path.split("/"))):
+            raise ValueError(f"{where}: path must contain relative names separated by /")
+        obj = role if path is None else f"{role}/{path}"
         component, field = resolve_field(field, fields, where)
         binding = (obj, component, field)
         if blocks:

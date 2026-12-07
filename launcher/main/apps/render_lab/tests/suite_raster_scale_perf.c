@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "esp_log.h"
@@ -46,8 +47,8 @@
 #include "render/r3d_stages.h"
 #include "render/raster_internal.h"
 #include "render/resolution/resolution.h"
-#include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/scene_shell.h"
@@ -148,11 +149,11 @@ measure_size(raster_t* raster, gfx_color_t* destination, resolution_step_t size,
     raster->width = size.width;
     raster->height = size.height;
     frame_cost_take_clear(); /* forget whatever ran before */
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     int poses = 0;
     int64_t triangles = 0;
     for (uint32_t t_ms = 0; t_ms < period && poses < POSES_MAX; t_ms += POSE_EVERY_MS) {
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+        director_seek(camera_entity, t_ms);
         triangles += timed_pose(raster, destination, &frame_us[poses++]);
     }
     (void)frame_cost_take_report((uint32_t)poses, report, FRAME_COST_REPORT_MAX);
@@ -161,7 +162,7 @@ measure_size(raster_t* raster, gfx_color_t* destination, resolution_step_t size,
     TEST_ASSERT_NOT_NULL(spans);
     *spans = (span_split_t){0};
     for (uint32_t t_ms = 0; t_ms < period && t_ms / POSE_EVERY_MS < POSES_MAX; t_ms += POSE_EVERY_MS) {
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+        director_seek(camera_entity, t_ms);
         add_span_split(raster, spans);
     }
 
@@ -249,9 +250,9 @@ count_along_path(raster_t* raster, gfx_color_t* destination, int bracket, const 
     const int index = frame_cost_event_index(event);
     TEST_ASSERT_TRUE(index >= 0);
     frame_cost_shared_post_arm(bracket, index);
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     for (uint32_t t_ms = 0; t_ms < period && t_ms / POSE_EVERY_MS < POSES_MAX; t_ms += POSE_EVERY_MS) {
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+        director_seek(camera_entity, t_ms);
         const render_view_t view =
             sponza_suite_view(lens, scene, camera_entity, raster_viewport(raster, perf_quarter->quarter));
         (void)raster_draw(raster, &view);
@@ -274,36 +275,37 @@ test_raster_counters(void) {
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(scene), "the scene did not load: see the log above");
     const r3d_instance_t instance = {&mesh, NULL, NULL, NULL};
     const resolution_step_t size = render_lab_render_size(GFX_WIDTH, GFX_HEIGHT);
-    raster_t raster = {.instances = &instance,
-                       .instance_count = 1,
-                       .upscaled = true,
-                       .width = size.width,
-                       .height = size.height,
-                       .destination_width = GFX_WIDTH,
-                       .destination_height = GFX_HEIGHT};
-    ESP_LOGI(TAG, "raster=%dx%d present=%d" LAB_PERF_QUARTER_FORMAT, raster.width, raster.height,
+    raster_t* raster = suite_test_calloc(1, sizeof(*raster));
+    *raster = (raster_t){.instances = &instance,
+                         .instance_count = 1,
+                         .upscaled = true,
+                         .width = size.width,
+                         .height = size.height,
+                         .destination_width = GFX_WIDTH,
+                         .destination_height = GFX_HEIGHT};
+    ESP_LOGI(TAG, "raster=%dx%d present=%d" LAB_PERF_QUARTER_FORMAT, raster->width, raster->height,
              lab_view_present(&render_lab_view_tunables), perf_quarter->name);
-    raster.scratch = memory_alloc(raster_scratch_bytes(&raster), MEMORY_APP);
+    raster->scratch = memory_alloc(raster_scratch_bytes(raster), MEMORY_APP);
     gfx_color_t* destination = memory_alloc(GFX_FRAMEBUFFER_BYTES, MEMORY_APP);
     int32_t* frame_us = malloc(sizeof(*frame_us) * POSES_MAX);
     char* report = malloc(FRAME_COST_REPORT_MAX);
-    TEST_ASSERT_NOT_NULL(raster.scratch);
+    TEST_ASSERT_NOT_NULL(raster->scratch);
     TEST_ASSERT_NOT_NULL(destination);
     TEST_ASSERT_NOT_NULL(frame_us);
     TEST_ASSERT_NOT_NULL(report);
-    const int64_t mean_us = measure_size(&raster, destination, size, frame_us, report);
+    const int64_t mean_us = measure_size(raster, destination, size, frame_us, report);
     ESP_LOGI(TAG, "raster both cores: mean %lldus" LAB_PERF_QUARTER_FORMAT, (long long)mean_us, perf_quarter->name);
     const int bracket = frame_cost_shared_name_index(R3D_STAGE_DRAW_NAME);
     TEST_ASSERT_TRUE(bracket >= 0);
     /* Counters cover core 0's half of the draw. */
     for (size_t event = 0; event < sizeof counter_events / sizeof counter_events[0]; event++) {
-        count_along_path(&raster, destination, bracket, counter_events[event], report);
+        count_along_path(raster, destination, bracket, counter_events[event], report);
         ESP_LOGI(TAG, "%s" LAB_PERF_QUARTER_FORMAT, report, perf_quarter->name);
     }
     free(report);
     free(frame_us);
     memory_free(destination);
-    memory_free(raster.scratch);
+    memory_free(raster->scratch);
 #endif
 }
 
@@ -339,7 +341,7 @@ calibrate(const resolution_config_t* config, resolution_model_t* model) {
     raster->height = config->steps[0].height;
     raster->destination_width = GFX_WIDTH;
     raster->destination_height = GFX_HEIGHT;
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     const int poses = (int)((period + POSE_EVERY_MS - 1) / POSE_EVERY_MS);
     raster->scratch = memory_alloc(raster_scratch_bytes(raster), MEMORY_APP);
     gfx_color_t* destination = memory_alloc(GFX_FRAMEBUFFER_BYTES, MEMORY_APP);
@@ -354,7 +356,7 @@ calibrate(const resolution_config_t* config, resolution_model_t* model) {
             raster->height =
                 raster_present_size(config->steps[step], lab_view_present(&render_lab_view_tunables)).height;
             for (uint32_t t_ms = 0; t_ms < period; t_ms += POSE_EVERY_MS) {
-                (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+                director_seek(camera_entity, t_ms);
                 *view = sponza_suite_view(lens, scene, camera_entity,
                                           (viewport_t){GFX_WIDTH, GFX_HEIGHT, perf_quarter->quarter});
                 const int64_t start = timing_now_us();
@@ -424,7 +426,7 @@ fly(const char* camera, const char* policy, const ladder_t* ladder, const resolu
     TEST_ASSERT_TRUE(camera_activate(entity_find(flown, camera_name)));
     TEST_ASSERT_TRUE(render_lab_apply_camera_settings(flown_camera));
     TEST_ASSERT_NOT_NULL(camera_lens(entity_find(flown, camera_name)));
-    const uint32_t period = animator_clip_duration_ms(flown_camera, 0);
+    const uint32_t period = director_duration_ms(flown_camera);
     const int frames = (int)((period + FRAME_DT_MS - 1) / FRAME_DT_MS);
     TEST_ASSERT_TRUE(frames > 0 && frames <= FRAMES_MAX);
     render_lab_apply_raster_settings();
@@ -555,7 +557,7 @@ test_dynamic_resolution_refit_cost(void) {
 void
 run_raster_scale_perf_suite(void) {
     sponza_suite_t loaded = sponza_suite_load();
-    scene = loaded.scene;
+    scene = loaded.base.scene;
     pack = asset_store_loaded(loaded.load);
     lens = loaded.lens;
     camera_entity = handle_is_none(scene) ? ENTITY_NONE : entity_find(scene, name_hash(sponza_cameras[0]));
@@ -563,10 +565,10 @@ run_raster_scale_perf_suite(void) {
     if (!handle_is_none(scene)) {
         const entity_t bake = entity_find(scene, name_hash(baked_sponza.bake));
         const char* id = handle_is_none(bake) ? NULL : renderer_mesh_id(bake);
-        if (id == NULL || r3d_lit_mesh_open(pack, id, &mesh) != ASSET_OK) {
+        if (id == NULL || r3d_lit_mesh_open(pack, id, &mesh, NULL) != ASSET_OK) {
             ESP_LOGE(TAG, "the scene's bake did not open");
             scene_release(scene);
-            scene = ENTITY_NONE;
+            scene = loaded.base.scene = ENTITY_NONE;
         }
     }
     RUN_TEST(test_dynamic_resolution_refit_cost);
@@ -576,18 +578,12 @@ run_raster_scale_perf_suite(void) {
         RUN_TEST_CASE(test_raster_counters, perf_quarter->name);
         RUN_TEST_CASE(test_dynamic_resolution_policies_along_the_path, perf_quarter->name);
     }
-    loaded = (sponza_suite_t){scene, loaded.load, lens, loaded.arena_mark};
     sponza_suite_release(&loaded);
     scene = ENTITY_NONE;
     pack = NULL;
     lens = NULL;
 }
 
-#else /* !DEVICE_BUILD */
-
-void
-run_raster_scale_perf_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER_ON_REQUEST(run_raster_scale_perf_suite);
+SUITE_DEVICE_ONLY_ON_REQUEST(run_raster_scale_perf_suite, "measures device raster performance");

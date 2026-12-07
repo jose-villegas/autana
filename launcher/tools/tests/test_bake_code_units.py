@@ -720,19 +720,23 @@ class StageTests(unittest.TestCase):
                 self.assertTrue(units)
                 self.assertEqual([(bake.relative(path), line, name) for path, line, name in unresolved], [])
 
-    def test_every_function_produce_calls_from_a_stage_module_is_a_stage_entry(self):
+    def test_every_bake_import_from_a_stage_module_is_a_stage_entry(self):
         tree = ast.parse((TOOLS / "bake" / "produce.py").read_text(encoding="utf-8"))
         entries = {entry for names in bake.STAGES.values() for entry in names if ":" in entry}
         modules = {entry.partition(":")[0] for entry in entries}
-        for node in ast.walk(tree):
-            module = f"{node.module.replace('.', '/')}.py" if isinstance(node, ast.ImportFrom) and node.module else None
-            if module in modules:
-                for alias in node.names:
-                    self.assertIn(f"{module}:{alias.name}", entries)
+        for statement in tree.body:
+            if isinstance(statement, ast.FunctionDef) and statement.name == "held_out_set":
+                continue
+            for node in ast.walk(statement):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    module = f"{node.module.replace('.', '/')}.py"
+                    if module in modules:
+                        for alias in node.names:
+                            self.assertIn(f"{module}:{alias.name}", entries)
 
     def test_an_edit_to_a_reached_helper_re_keys_the_reference_stage(self):
         units = bake.stage_units("reference")[0]
-        helper = next(unit for unit in units if unit.path.name == "mesh_source.py" and unit.names == {"camera_path_poses"})
+        helper = next(unit for unit in units if unit.path.name == "reference_set.py" and unit.names == {"probe_poses"})
         before = bake.digest(sorted(bake.units_digests(units)))
         original = bake.line_tokens
 
@@ -749,6 +753,7 @@ class StageTests(unittest.TestCase):
         self.assertIn(("reference_set.py", "prepare_references"), kept)
         self.assertIn(("reference_render.py", "render_sets"), kept)
         self.assertNotIn(("reference_render.py", "main"), kept)
+        self.assertNotIn(("reference_set.py", "held_out_rows"), kept)
         self.assertFalse({name for path, name in kept if path == "mesh_bundle.py"})
 
 

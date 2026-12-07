@@ -19,9 +19,11 @@ scores), the share of transformed vertices blended, and the vertices whose
 targets' level was itself blending, with the most pixels that put them off
 the surface they meet. Beside the raw scores it gives each over luma averaged
 on the screen door's 4x4 tile, where a dither averages to its blend: the mean
-difference, and each arm's peak change in the square and frames where the
-switches pop most, taken only next to a frame whose coarse clusters drawn
-change: a pop anywhere else is no level switch's. With --doc it writes the table into the page's
+difference, and each level switch's pop. A switch is a frame where the switched arm's
+coarse clusters drawn change; its pop is an arm's largest square change beyond the
+finest level's within SWITCH_AROUND frames of it, so a blend that spreads the switch
+over its ramp scores its fade's largest step. The table gives the mean and the worst
+pop over the path's switches. With --doc it writes the table into the page's
 generated block.
 """
 import argparse
@@ -43,9 +45,10 @@ sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE.parents[1] / "render"))
 from build.c_enum import read_enum  # noqa: E402
 from check_avi import read_video  # noqa: E402
-from coverage_table import ROOT, build, scored  # noqa: E402
+from coverage_table import ROOT, scored  # noqa: E402
 from generated_blocks import replace_block  # noqa: E402
 from morph_packs import morph_packs  # noqa: E402
+from render.host_build import build_host  # noqa: E402
 from render_compare import _box_mean  # noqa: E402
 from render_temporal import TEMPORAL_BLOCK_SIDE  # noqa: E402
 
@@ -71,8 +74,9 @@ def blended(name, ramp):
     return (f"render.lod_blend={BLEND[name]}",) + ramped
 BLOCK = "lod-morph"
 POP_SQUARE = 64  # pixels a side of the square a pop is measured over
-POP_AROUND = 15  # frames either side of the switches' worst pop over which each arm's own peak there is taken
-SWITCH_NEAR = 1  # frames from a change in the coarse clusters drawn within which a pop counts as a switch's
+# Frames either side of a level switch scored as its pop: on the slow dolly the table is drawn on, longer than a
+# blend's ramp and its lead (R3D_LOD_BLEND_LEAD) take, so each arm's whole fade falls inside.
+SWITCH_AROUND = 20
 RAW, AVERAGED = 1, TEMPORAL_BLOCK_SIDE  # luma per pixel, or over the screen door's tile, so a dither averages out
 
 
@@ -98,37 +102,34 @@ def switch_frames(rows):
     return [f for f in range(1, len(rows)) if rows[f]["clusters_coarse"] != rows[f - 1]["clusters_coarse"]]
 
 
-def worst_pop(finest, arm, side, switches=None):
-    """(change /255, frame, top, left) of the square and frame where `arm` pops most beyond the finest; with
-    `switches`, only within SWITCH_NEAR frames of one of them, as a pop elsewhere is no level switch's."""
-    best = (-1.0, 0, 0, 0)
-    for t, (_, squares) in enumerate(square_changes(finest, arm, side), start=1):
-        if not near_switch(t, switches):
-            continue
-        top, left = np.unravel_index(int(np.argmax(squares)), squares.shape)
-        if squares[top, left] > best[0]:
-            best = (float(squares[top, left]), t, int(top), int(left))
-    return best
+def switch_events(switches, count):
+    """[first, last] frames scored per level switch: SWITCH_AROUND either side of each, overlapping spans merged, so
+    switches a few frames apart are one event."""
+    events = []
+    for frame in switches:
+        first, last = max(1, frame - SWITCH_AROUND), min(count - 1, frame + SWITCH_AROUND)
+        if events and first <= events[-1][1]:
+            events[-1][1] = max(events[-1][1], last)
+        else:
+            events.append([first, last])
+    return events
 
 
 def frames(path):
     return read_video(path)[1]
 
 
-def near_switch(frame, switches):
-    return switches is None or any(abs(frame - f) <= SWITCH_NEAR for f in switches)
+def mean(values):
+    return float(np.mean(values)) if values else 0.0
 
 
-def pop_at(finest, arm, side, at, switches):
-    """(mean difference /255, the arm's peak change /255 in the square of `at` within POP_AROUND frames of it, at
-    frames next to one of `switches`)."""
-    _, t, top, left = at
-    differences, peak = [], 0.0
-    for frame, (difference, squares) in enumerate(square_changes(finest, arm, side), start=1):
+def switch_pops(finest, arm, side, events):
+    """(mean difference /255, each event's pop /255): the largest square change beyond the finest within it."""
+    differences, peaks = [], [0.0]
+    for difference, squares in square_changes(finest, arm, side):
         differences.append(difference)
-        if abs(frame - t) <= POP_AROUND and near_switch(frame, switches):
-            peak = max(peak, float(squares[top, left]))
-    return float(np.mean(differences)), peak
+        peaks.append(float(squares.max()))
+    return float(np.mean(differences)), [max(peaks[first:last + 1]) for first, last in events]
 
 
 def render(renderer, args, sets, assets, out):
@@ -167,31 +168,27 @@ def arms(variants, ramps):
 
 
 def table(renderer, renders, variants, ramps, work):
-    lines = ["| Path | Arm | Blocks popping | Mean difference /255 | 4×4 | Worst switch pop /255 | 4×4 "
-             "| Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Path | Arm | Switch events | Blocks popping | Mean difference /255 | 4×4 | Mean switch pop /255 | 4×4 "
+             "| Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for label, args in renders:
         first = variants[0][1]
         finest = work / label / "finest"
         render(renderer, args, FINEST, first, finest)
-        worst, switches = {}, None
+        events = None
         for arm, sets, assets in arms(variants, ramps):
             out = work / label / re.sub(r"[^\w.]+", "-", arm)
             rows = render(renderer, args, sets, assets, out)
             popping, difference = scored(finest / "path.avi", out / "path.avi")
-            pops = []
-            # The switches come first: the frames their pick switches at, and their worst pop there, are where
-            # every arm is measured.
-            switches = switch_frames(rows) if switches is None else switches
-            for side in (RAW, AVERAGED):
-                if side not in worst:
-                    worst[side] = worst_pop(frames(finest / "path.avi"), frames(out / "path.avi"), side, switches)
-                pops.append(pop_at(frames(finest / "path.avi"), frames(out / "path.avi"), side, worst[side],
-                                   switches))
+            # The switches come first: the frames their pick switches at are where every arm is measured.
+            events = switch_events(switch_frames(rows), len(rows)) if events is None else events
+            raw, averaged = (switch_pops(frames(finest / "path.avi"), frames(out / "path.avi"), side, events)
+                             for side in (RAW, AVERAGED))
             (out / "path.avi").unlink()
             vertices, frames_stacked, stacked, most = blend_shares(rows)
-            lines.append(f"| {label} | {arm} | {popping:.4f}% | {difference:.3f} | {pops[1][0]:.3f} "
-                         f"| {pops[0][1]:.2f} | {pops[1][1]:.2f} | {vertices:.1f}% | {frames_stacked:.1f}% "
+            lines.append(f"| {label} | {arm} | {len(events)} | {popping:.4f}% | {difference:.3f} | {averaged[0]:.3f} "
+                         f"| {mean(raw[1]):.2f} | {mean(averaged[1]):.2f} | {max(raw[1], default=0.0):.2f} "
+                         f"| {max(averaged[1], default=0.0):.2f} | {vertices:.1f}% | {frames_stacked:.1f}% "
                          f"| {stacked:.2f}% | {most:.2f} |")
         (finest / "path.avi").unlink()
     return "\n".join(lines)
@@ -217,7 +214,7 @@ def main():
         work = pathlib.Path(options.work or temporary)
         if options.morph:
             variants.append(("morph", morph_packs(options.morph, work / "morph-packs")))
-        renderer = options.renderer or build(options.script, work / "build")
+        renderer = options.renderer or str(build_host(options.script, work / "build", cwd=ROOT))
         body = table(renderer, options.render, variants, options.ramp or [None], work)
     print(body)
     if options.doc:

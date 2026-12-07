@@ -20,6 +20,7 @@ from gltf.gltf_write import build_glb
 from r3d.gltf_mesh import load_gltf_mesh
 from r3d.obj import Texture, load_obj
 from r3d.import_settings import SettingsError, load_import_settings, load_scene
+from r3d.objects import contact
 from r3d.objects.instances import (MATCH_TOLERANCE, SourceObject, bounds_diagonal, match_instances, place, rigid_fit,
                                    source_objects)
 from r3d.objects.surface_match import FLOOR_CAP, SURFACE_TOLERANCE, limit, merge, nearest, surface
@@ -30,6 +31,7 @@ from r3d.objects.object_error import (PLANAR_AREA_SHARE, PLANAR_DEGREES, SHEET_D
 from r3d.objects.objects_report import main, masked_objects
 from r3d.mesh_import import load_source
 from test_r3d_import import camera, renderer, write_import, write_scene
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 SHAPE = Soup([[0., 0., 0.], [3., 0., 0.], [0., 2., 0.], [0., 0., 1.]],
              [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
@@ -55,6 +57,17 @@ def pair_shapes(points=POINTS, triangles=TRIANGLES, materials=MATERIALS, toleran
 
 
 class ObjectsTests(unittest.TestCase):
+    def test_contact_sweep_matches_all_pairs_including_touching_boxes(self):
+        for seed in (0, 1, 2):
+            lows = np.random.default_rng(seed).integers(-4, 5, size=(32, 3)).astype(float)
+            lows[:4] = [[0, 0, 0], [2, 0, 0], [1, 1, 1], [20, 20, 20]]
+            highs = lows + 2
+            for incident in (np.ones(len(lows), bool), np.arange(len(lows)) % 3 == 0, np.zeros(len(lows), bool)):
+                expected = [(a, b) for a in range(len(lows)) for b in range(a + 1, len(lows))
+                            if (incident[a] or incident[b]) and not
+                            (np.any(lows[a] > highs[b]) or np.any(lows[b] > highs[a]))]
+                self.assertEqual(sorted(contact._overlapping_pairs(lows, highs, incident)), expected)
+
     def test_obj_rotated_instance(self):
         rotation = Rotation.from_rotvec(np.array([1., 2., 3.]) * 0.37).as_matrix()
         shapes = pair_shapes(POINTS @ rotation.T + [7, 4, 9])
@@ -494,16 +507,18 @@ class InstancesFigureTests(unittest.TestCase):
             np.testing.assert_allclose(projected[0], [pixel % size[0] + 0.5, pixel // size[0] + 0.5])
             self.assertGreater(depth[0], 1.)
 
+    @needs_llvm
     def test_edge_occlusion_wall(self):
         from r3d.objects.instances_figure import edge_visibility
         from r3d.ray_query import RayQuery
 
         wall = np.array([[-5., -5., -5.], [5., -5., -5.], [5., 5., -5.], [-5., 5., -5.]])
-        query = RayQuery(wall, np.array([[0, 1, 2], [0, 2, 3]]), variant='scalar_rgb')
+        query = RayQuery(wall, np.array([[0, 1, 2], [0, 2, 3]]), variant='llvm_ad_rgb')
         for z, expected in ((-10., False), (-2., True)):
             _, visible = edge_visibility(query, np.zeros(3), np.array([-1., 0., z]), np.array([1., 0., z]), 0.001)
             self.assertTrue((visible == expected).all())
 
+    @needs_llvm
     def test_visible_segments_near_plane(self):
         from r3d.objects.instances_figure import edge_visibility, project_points, visible_segments
         from r3d.ray_query import RayQuery
@@ -511,7 +526,7 @@ class InstancesFigureTests(unittest.TestCase):
         pose, size, lens, near = np.array([0., 0., 0., 0., 0., -1.]), (100, 80), 0.6, 1.
         edge = np.array([[0.2, 0.1, -0.5], [0.2, 0.1, -2.]])
         boxes = np.tile(edge, (1, 4, 1))
-        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='scalar_rgb')
+        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='llvm_ad_rgb')
         with patch('r3d.objects.instances_figure.BOX_EDGES', ((0, 1),)), \
                 patch('r3d.objects.instances_figure.edge_visibility', wraps=edge_visibility) as sampled:
             segments, owners = visible_segments(boxes, np.array([7]), pose, size, lens, near, query)
@@ -521,13 +536,14 @@ class InstancesFigureTests(unittest.TestCase):
         np.testing.assert_allclose(segments[-1, 1], expected[1])
         self.assertTrue((owners == 7).all())
 
+    @needs_llvm
     def test_visible_segments_picture_border(self):
         from r3d.objects.instances_figure import visible_segments
         from r3d.ray_query import RayQuery
 
         size = (100, 80)
         boxes = np.tile(np.array([[0., 0., -2.], [10., 0., -2.]]), (1, 4, 1))
-        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='scalar_rgb')
+        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='llvm_ad_rgb')
         with patch('r3d.objects.instances_figure.BOX_EDGES', ((0, 1),)):
             segments, owners = visible_segments(boxes, np.array([3]), np.array([0., 0., 0., 0., 0., -1.]),
                                                size, 0.6, 1., query)
@@ -537,11 +553,12 @@ class InstancesFigureTests(unittest.TestCase):
         self.assertTrue((segments <= size).all())
         self.assertTrue((owners == 3).all())
 
+    @needs_llvm
     def test_visible_segments_offscreen_and_behind_eye(self):
         from r3d.objects.instances_figure import visible_segments
         from r3d.ray_query import RayQuery
 
-        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='scalar_rgb')
+        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='llvm_ad_rgb')
         for offset in ([100., 0., -5.], [0., 0., 5.]):
             with self.subTest(offset=offset):
                 boxes = np.array([np.array(list(product((-1., 1.), repeat=3))) + offset])
@@ -550,13 +567,14 @@ class InstancesFigureTests(unittest.TestCase):
                 self.assertEqual(segments.shape, (0, 2, 2))
                 self.assertEqual(owners.shape, (0,))
 
+    @needs_llvm
     def test_visible_segments_owners_after_culling(self):
         from r3d.objects.instances_figure import visible_segments
         from r3d.ray_query import RayQuery
 
         boxes = np.array([np.array(list(product((-1., 1.), repeat=3))) + offset
                           for offset in ([100., 0., -5.], [-2., 0., -10.], [0., 0., 5.], [2., 0., -10.])])
-        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='scalar_rgb')
+        query = RayQuery(POINTS + [1000, 0, 0], TRIANGLES, variant='llvm_ad_rgb')
         segments, owners = visible_segments(boxes, np.array([11, 23, 37, 49]),
                                            np.array([0., 0., 0., 0., 0., -1.]), (100, 80), 0.6, 1., query)
         self.assertEqual(set(owners), {23, 49})
@@ -619,6 +637,7 @@ class InstancesFigureTests(unittest.TestCase):
                 self.assertEqual([call.args[2] for call in drawn.call_args_list], [label] * count + [overflow])
                 self.assertTrue(all(call.args[1][0] >= picture.width + PADDING for call in drawn.call_args_list))
 
+    @needs_llvm
     def test_generate_with_blank_host_image(self):
         from PIL import Image
         from r3d.objects.instances_figure import DOC_SIZE, generate
@@ -630,9 +649,9 @@ class InstancesFigureTests(unittest.TestCase):
         job = SimpleNamespace(settings=SimpleNamespace(alpha_keep=None),
                               object=SimpleNamespace(matrix=np.eye(3), position=np.zeros(3), name='mesh'))
         scene = SimpleNamespace(path=pathlib.Path('test.scene.toml'))
-        component = SimpleNamespace(path=SimpleNamespace(animation='unused', node='camera'),
-                                    half_fov_short_tan=0.6, near_z=1.)
-        cameras = [SimpleNamespace(name=name, component=component) for name in ('far', 'near')]
+        component = SimpleNamespace(half_fov_short_tan=0.6, near_z=1.)
+        camera_flights = [(SimpleNamespace(name=name, components={"camera": component}), ('unused', name))
+                          for name in ('far', 'near')]
         pose = np.array([2., 3., 20., 0., 0., -1.])
         calls = []
 
@@ -646,7 +665,7 @@ class InstancesFigureTests(unittest.TestCase):
                     (*DOC_SIZE, 0.6, 1., [pose + [0, 0, 20, 0, 0, 0]]),
                     (*DOC_SIZE, 0.6, 1., [pose + [0, 0, 20, 0, 0, 0], pose])]):
             out = pathlib.Path(directory) / 'figure.png'
-            generate(scene, job, cameras, pathlib.Path('unused'), out, 1000, host_render=blank)
+            generate(scene, job, camera_flights, pathlib.Path('unused'), out, 1000, host_render=blank)
             self.assertTrue(out.exists())
             with Image.open(out) as image:
                 self.assertEqual(image.height, DOC_SIZE[1])

@@ -86,14 +86,14 @@ test_console_handles_status_and_declines_other_commands(void) {
 }
 #endif
 
+#ifndef DEVICE_BUILD
 void
 suite_app_examples(void) {
-#ifndef DEVICE_BUILD
     RUN_TEST(test_hello_registers_and_draws_text_on_its_background);
     RUN_TEST(test_arena_callbacks_borrow_memory_until_the_shell_rewinds);
     RUN_TEST(test_arena_exhaustion_keeps_a_null_fallback);
     RUN_TEST(test_console_handles_status_and_declines_other_commands);
-#endif
 }
+#endif
 
-SUITE_REGISTER(suite_app_examples);
+SUITE_HOST_ONLY(suite_app_examples, "uses the host fake input and presentation harness");

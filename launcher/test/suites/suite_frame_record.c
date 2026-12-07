@@ -24,6 +24,7 @@
 #include "render/context/render_context.h"
 #include "render/record/frame_record.h"
 #include "render/record/frame_record_format.h"
+#include "render/texture/r3d_texture.h"
 
 #ifndef DEVICE_BUILD
 #include <stdio.h>
@@ -394,6 +395,28 @@ test_a_mesh_lit_per_face_is_recorded_as_lit_per_face(void) {
     memcpy(&lit_per_vertex, mesh_record(0, FRAME_RECORD_MESH, 1)->body, sizeof lit_per_vertex);
     TEST_ASSERT_TRUE(lit_per_face.faces);
     TEST_ASSERT_FALSE(lit_per_vertex.faces);
+}
+
+static void
+test_mesh_records_follow_texturing_changes(void) {
+    static const uint8_t cluster_material[][R3D_TEXTURE_CHARTS] = {{R3D_TEXTURE_NONE}};
+    static const r3d_mesh_texturing_t texturing = {.cluster_material = cluster_material};
+    open_recording(-1);
+    rig->quad[0].mesh.texturing = &texturing;
+    draw_frame();
+    rig->quad[0].mesh.texturing = NULL;
+    draw_frame();
+    find_records();
+
+    frame_record_mesh_t textured, plain;
+    memcpy(&textured, mesh_record(0, FRAME_RECORD_MESH, 0)->body, sizeof textured);
+    memcpy(&plain, mesh_record(0, FRAME_RECORD_MESH, 1)->body, sizeof plain);
+    TEST_ASSERT_EQUAL_UINT8(1, textured.textured);
+    TEST_ASSERT_EQUAL_UINT8(0, plain.textured);
+    const found_t* changed = mesh_record(1, FRAME_RECORD_MESH, 0);
+    TEST_ASSERT_NOT_NULL(changed);
+    memcpy(&plain, changed->body, sizeof plain);
+    TEST_ASSERT_EQUAL_UINT8(0, plain.textured);
 }
 
 static void
@@ -817,6 +840,7 @@ run_frame_record_suite(void) {
     RUN_TEST(test_a_keyframes_lodstate_carries_the_contexts_steer_and_the_rasters_pick_round);
     RUN_TEST(test_a_mesh_in_no_pack_is_named_by_no_pack_and_no_pack_is_named);
     RUN_TEST(test_a_mesh_lit_per_face_is_recorded_as_lit_per_face);
+    RUN_TEST(test_mesh_records_follow_texturing_changes);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_a_pack_mounted_in_a_freed_slot_between_keyframes_is_named_again);
 #endif

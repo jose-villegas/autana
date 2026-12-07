@@ -25,6 +25,7 @@
 #define BOARD_IMU_AXIS_Z              {0, 0, (-1)}
 #define BOARD_PMU_CHIP                power_chip_axp2101
 #define BOARD_PMU_I2C_ADDR            52
+#define BOARD_RTC_CHIP                clock_chip_pcf85063
 #define BOARD_RTC_I2C_ADDR            81
 #define BOARD_IO_EXPANDER_I2C_ADDR    32
 #define BOARD_AUDIO_CODEC_I2C_ADDR    24

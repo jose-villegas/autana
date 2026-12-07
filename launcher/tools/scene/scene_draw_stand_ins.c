@@ -11,6 +11,7 @@
 #include "render/context/render_context.h"
 #include "render/r3d_pipeline.h"
 #include "render/record/frame_record.h"
+#include "render/skin/r3d_skin_light_tune.h"
 #include "scene/scene_internal.h"
 
 render_context_t*
@@ -43,6 +44,13 @@ render_anim_settings_tune(render_anim_settings_t* anim) {
     (void)anim;
 }
 
+/* Nothing here sets a development override, so the skin lights read as the scene set them. */
+uint32_t
+r3d_skin_lights_tune(r3d_skin_lights_t* lights) {
+    (void)lights;
+    return 0;
+}
+
 void
 scene_draw_forget(const scene_t* scene) {
     (void)scene;
@@ -51,10 +59,11 @@ scene_draw_forget(const scene_t* scene) {
 void
 scene_draw_release(void) {}
 
-void
+bool
 scene_draw_camera_cut(const scene_t* scene, scene_row_t entity) {
     (void)scene;
     (void)entity;
+    return false;
 }
 
 void

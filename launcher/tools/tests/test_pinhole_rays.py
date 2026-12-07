@@ -9,10 +9,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from tests.r3d_env import needs_mitsuba
+from tests.r3d_env import needs_llvm
 
 
-@needs_mitsuba
+@needs_llvm
 class PinholeRays(unittest.TestCase):
     def setUp(self):
         import numpy as np
@@ -23,11 +23,12 @@ class PinholeRays(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
         self.pose = [0, 0, 0, 0, 0, -1]
-        camera = SimpleNamespace(background=0, path=SimpleNamespace(animation='camera.anim.toml', node='camera'),
+        camera = SimpleNamespace(background=0,
                                  half_fov_short_tan=1.0, near_z=0.1)
-        fit = SimpleNamespace(size=(5, 3), coverage_every_ms=100)
-        job = SimpleNamespace(object=SimpleNamespace(name='wall'), renderer=SimpleNamespace(fit=fit))
-        self.scene = SimpleNamespace(objects=[SimpleNamespace(kind='camera', component=camera)], renderers=[job])
+        settings = SimpleNamespace(fit=SimpleNamespace(probes=SimpleNamespace(face=5)))
+        job = SimpleNamespace(object=SimpleNamespace(name='wall'), renderer=SimpleNamespace(fit=True), settings=settings)
+        camera_object = SimpleNamespace(components={"camera": camera})
+        self.scene = SimpleNamespace(camera=camera_object, objects=[camera_object], renderers=[job])
 
     def mesh(self, name, positions, double=None):
         np = self.np
@@ -48,6 +49,8 @@ class PinholeRays(unittest.TestCase):
         poses = 'size 5 5\nlens 1 0.1\npose 0 0 0 0 0 1\npose 0 0 0 0 0 -1\n'
         output = io.StringIO()
         with mock.patch.object(self.tool, 'load_scene', return_value=self.scene), \
+             mock.patch.object(self.tool, 'flight_camera',
+                               return_value=(self.scene.camera, ('camera.anim.toml', 'camera'))), \
              mock.patch.object(self.tool, 'read_video', return_value=(30, iter([frame]))), \
              mock.patch.object(self.tool.track_host, 'poses', return_value=poses) as sample, \
              contextlib.redirect_stdout(output):
@@ -57,20 +60,14 @@ class PinholeRays(unittest.TestCase):
         self.assertEqual(sample.call_args.kwargs['until_ms'], 66)
 
     def test_shown_excludes_hidden_triangle(self):
-        import drjit as dr
         mesh = self.mesh('stack', [[-4, -4, -2], [4, -4, -2], [0, 4, -2],
                                    [-4, -4, -3], [4, -4, -3], [0, 4, -3]])
-        for variant in ('scalar_rgb', self.tool.LLVM_VARIANT):
-            with self.subTest(variant=variant):
-                if variant == self.tool.LLVM_VARIANT and not dr.has_backend(dr.JitBackend.LLVM):
-                    self.skipTest('the LLVM variant needs libLLVM')
-                self.assertEqual(self.tool.count_shown(mesh, (5, 5, 1, 0.1, [self.pose]), (5, 5), variant=variant),
-                                 (1, 2))
+        self.assertEqual(self.tool.count_shown(mesh, (5, 5, 1, 0.1, [self.pose]), (5, 5)), (1, 2))
 
     def first_hit(self, mesh):
-        query, normals, double = self.tool.mesh_query(mesh, 'scalar_rgb')
+        drawn = self.tool.mesh_query(mesh)
         origin, direction = self.tool.pose_rays(1, 1, 1, 0.1, self.pose)
-        tri, depth = self.tool.front_hits(query, normals, double, origin, direction)
+        tri, depth = self.tool.front_hits(drawn, self.pose[:3], origin, direction)
         self.assertGreaterEqual(tri[0], 0)
         return depth[0]
 
@@ -80,15 +77,14 @@ class PinholeRays(unittest.TestCase):
                                    [-4, -4, -2], [4, -4, -2], [0, 4, -2]])
         self.assertAlmostEqual(self.first_hit(mesh), 1.9, places=5)
 
-    def test_shown_uses_fit_spacing_and_square_coverage_view(self):
+    def test_shown_counts_training_probe_faces(self):
         output = io.StringIO()
-        with mock.patch.object(self.tool, 'sample_camera_rows', return_value=(5, 3, 1, 0.1, [self.pose])) as sample, \
+        with mock.patch("r3d.reference_set.probe_views", return_value=SimpleNamespace(face_lens=1, training=[self.pose])), \
              mock.patch.object(self.tool, 'count_shown', return_value=(1, 2)) as count, \
              mock.patch.object(self.tool, 'load_scene', return_value=self.scene), \
              contextlib.redirect_stdout(output):
             self.assertEqual(self.tool.main(['shown', 'scene.scene.toml', '--object', 'wall', 'start.bundle']), 0)
-        self.assertEqual(sample.call_args.args[2:5], (100, 5, 3))
-        self.assertEqual(count.call_args.args[1][:4], (5, 5, 5 / 3, 0.1))
+        self.assertEqual(count.call_args.args[1][:4], (5, 5, 1, 0.1))
         self.assertIn('triangles 2; shown 1', output.getvalue())
 
     def test_against_depth_categories(self):

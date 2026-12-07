@@ -1,6 +1,6 @@
 # Scene Files
 
-A scene file holds transformed objects, renderer, light and camera components,
+A scene file holds transformed objects and their components,
 optional animators, and ambient and tone-map settings. The offline importer bakes the lit meshes
 the scene places ([Mesh-Import.md](../offline/Mesh-Import.md)); the pack build bakes the
 [scene entry](../../assets/formats/SCNE.md) it reads at run time.
@@ -40,7 +40,11 @@ half_fov_short_tan = 0.62
 near_z = 6.0
 background = 0x9CC0E6
 region = { min = [-1400.0, 20.0, -620.0], max = [1270.0, 1250.0, 550.0] }
-path = { animation = "../assets/flight.anim.toml", node = "camera" }
+[objects.director]
+timeline = "../assets/flight"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 
 [[objects]]
 name = "hall"
@@ -52,8 +56,8 @@ bake = true
 visibility = { source = "camera_region", rounds = 160 }
 
 [objects.mesh_renderer.fit]      # fitted to reference renders of the source
-prune = { budget = 13313, coverage_every_ms = 20 }
-poses = { size = [184, 224], train_every_ms = 1000, held_out_every_ms = 5000 }
+poses = { samples = 4, denoise = true }
+score = { every_ms = 5000, size = [184, 224] }
 
 [objects.mesh_renderer.fit.optimise]
 steps = 2000
@@ -66,10 +70,17 @@ surface_margin = 0.25
 
 ## Objects
 
-Every object has a unique `name`, an optional transform and one primary
-component table: `mesh_renderer`, `skinned_renderer`, `light` or `camera`.
-A skinned renderer may also have an animator. A scene needs a mesh renderer
-or skinned renderer.
+An object has a unique `name`, a transform, and any compatible component
+tables. An object without components can group its children. Each scene
+needs a mesh or skinned renderer.
+
+| Rule | Where it applies |
+|---|---|
+| An object may carry one component of each type. | Every object. |
+| An object may carry one renderer. | `mesh_renderer` and `skinned_renderer` share this slot. |
+| An animator requires a skinned renderer. | Both components belong to the same object. |
+| A camera, light or skinned renderer must be at the root. | Each of these rules applies even on an object with other components. |
+| Every animated field has one writer. | All directors and animators in the scene share the field claims. |
 
 | Key | Meaning |
 |---|---|
@@ -80,22 +91,23 @@ or skinned renderer.
 
 | Component | Fields | What it is |
 |---|---|---|
-| `mesh_renderer` | `mesh`, `variant`, `bake`, `shading`, `visibility`, `seal_views`, `fit`, `indirect` | Draws a mesh asset. `mesh` names an import file beside the scene; `variant` chooses its geometry variant. |
+| `mesh_renderer` | `mesh`, `variant`, `bake`, `shading`, `visibility`, `fit`, `indirect` | Draws a mesh asset. `mesh` names an import file beside the scene; `variant` chooses its geometry variant. |
 | `skinned_renderer` | `mesh`, `variant` | Draws imported albedo with its skin and skeleton, lit at runtime. Takes no `bake`. |
 | `animator` | `clips`, `default_clip`, `wrap` | Selects a skinned renderer's clips and playback. |
-| `light` | `type`, `color`, `intensity`; `mode` | A directional light; see [light](#light). |
-| `camera` | `half_fov_short_tan`, `near_z`, `region`, `path`, `background` | The view; see [camera](#camera). Only the active camera renders. |
+| `director` | `timeline`, `bind`, `wrap`, `play` | Plays a timeline on bound objects. See [Director](#director). |
+| `light` | `type`, `color`, `intensity`; `mode`; `range`, `inner_angle`, `outer_angle` | A directional, point or spot light; see [light](#light). |
+| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | The view; see [camera](#camera). Only the active camera renders. |
 
 ## What the scene must carry
 
 | A scene with | Must carry | May also carry |
 |---|---|---|
-| a baked renderer (`bake = true`) | a light (a directional object, `[sky]` or `[ambient]`), `tonemap_white` and `[bake]`; the camera `region` for region visibility, its `path` for path visibility and `seal_views` | `[indirect]`, when a renderer bakes `[bake].indirect` |
-| a fitted renderer (`fit`) | `[bake]`'s `aa_samples` and `denoise`, beside what a baked renderer carries | |
+| a baked renderer (`bake = true`) | a light (a directional, point or spot object, `[sky]` or `[ambient]`), `tonemap_white` and `[bake]`; the camera `region` for region visibility | `[indirect]`, when a renderer bakes `[bake].indirect` |
 | skinned renderers only | nothing | directional lights, `[ambient]`, `tonemap_white` |
+| a mesh whose import lists `double_sided` | nothing | the camera `region`: its closed shells keep the skin the region faces ([Mesh-Import](../offline/Mesh-Import.md#materials)) |
 
 The importer rejects a light, `tonemap_white`, a region or `[indirect]` that no
-placed renderer reads; `[sky]` is read only by a bake.
+placed renderer reads; `[sky]` and point and spot lights are read only by a bake.
 
 ## Option reference
 
@@ -106,7 +118,7 @@ is in [Mesh-Import.md](../offline/Mesh-Import.md#import-options).
 
 | Option | Keys | What it does | Default | Option link |
 |---|---|---|---|---|
-| `[bake]` | `ray_offset`, `colour_merge_step`; `indirect = { bounces, rays }`, `ao = { distance, rays; strength, indirect }`, `aa_samples`, `denoise` | Scene-wide tracing settings. | Required by a baked renderer; `aa_samples` and `denoise` required by a fitted renderer, rejected without one. | [bake](#bake) |
+| `[bake]` | `ray_offset`, `colour_merge_step`; `indirect = { bounces, rays }`, `ao = { distance, rays; strength, indirect }` | Scene-wide tracing settings. | Required by a baked renderer. | [bake](#bake) |
 | `[indirect]` | `; intensity, albedo_boost` | Sets the appearance of the baked bounced light. | `1.0 each`; rejected unless a baked renderer uses [bake].indirect. | [indirect](#indirect) |
 | `[sky]` | `color`, `intensity`, `rays` | Hemisphere light for bakes. | Rejected unless a renderer bakes. | [sky](#sky) |
 | `[ambient]` | `color`, `intensity` | Constant linear light for bakes and skinned renderers. | Absent: zero intensity. | [ambient](#ambient) |
@@ -121,24 +133,6 @@ the bake. The image compares albedo with the result of a renderer whose
 `bake = true` light is then [fitted](../offline/Appearance-Fit.md).
 
 ![Albedo against the fitted bake](../../images/render/import-light.png)
-
-#### bake: reference traces
-
-`aa_samples` and `denoise` set how the reference renders a fit learns from are
-traced ([Bake-Method.md](../offline/Bake-Method.md#fidelity-against-a-reference)).
-A fitted renderer needs both. They are in the reference set's bake key and not
-in a vertex bake's, which never reads them.
-
-| Field | Meaning |
-|---|---|
-| `aa_samples` | Rays per pixel along each side, at least 1: `aa_samples`² primary rays per pixel. |
-| `denoise` | `true` filters each render with Open Image Denoise<sup>[[143]](../../Citations.md#oidn)</sup>, guided by the pixel's albedo and normal. |
-
-```toml
-[bake]
-aa_samples = 4      # 4 x 4 rays per pixel
-denoise = true      # OIDN with albedo + normal guides
-```
 
 #### bake: indirect
 
@@ -211,14 +205,13 @@ at $w = 1$ and none at $w = 0$.
 An example `fit` recipe, grouped below its renderer's `fit` table:
 
 ```toml
-[objects.mesh_renderer.fit.prune]
-budget = 8672
-coverage_every_ms = 100
-
 [objects.mesh_renderer.fit.poses]
+samples = 4         # 4 x 4 rays per pixel
+denoise = true      # OIDN with albedo + normal guides
+
+[objects.mesh_renderer.fit.score]
+every_ms = 5000
 size = [184, 224]
-train_every_ms = 1000
-held_out_every_ms = 5000
 
 [objects.mesh_renderer.fit.optimise]
 steps = 2000
@@ -235,19 +228,17 @@ normal_weight = 1.0
 | `variant` | name | Chooses a named geometry variant. | Required when the import has variants. | [variant](#variant) |
 | `colour_set` | nonnegative integer | Selects an external LCOL set on a colourless mesh. | Mesh-owned colours. | [colour_set](#colour_set) |
 | `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from any point in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
-| `visibility: camera_path` | `source = "camera_path"`, `every_ms`, `size`; `samples`, `margin` | Keeps triangles first seen from sampled camera-path views. | Off. | [visibility: camera_path](#visibility-camera_path) |
-| `seal_views` | `every_ms`, `size` | Adds the camera path's frames to the views a sealed import is checked from. | Off: probes in the camera's region alone. | [seal_views](#seal_views) |
 | `shading: smooth` | `"smooth"` | Stores baked colour at vertices. | `"smooth"`. | [shading: smooth](#shading-smooth) |
 | `shading: flat` | `flat = { fixed = N }` / `flat = { auto = { min, max, area } }` | Stores one averaged RGB565 colour per face. | Off. | [shading: flat](#shading-flat) |
-| `fit.prune` | `budget`, `coverage_every_ms` | Prunes the fitted mesh to the triangle budget. | Required in `fit`; the cost weight is `fitted_variant.py sweep --cost-weights`, not a scene key. | [fit.prune](#fitprune) |
-| `fit.poses` | `size`, `train_every_ms`, `held_out_every_ms` | Selects training and held-out camera-path poses. | Required in `fit`. | [fit.poses](#fitposes) |
+| `fit.poses` | `samples`, `denoise` | Configures reference rendering. | Required in `fit`. | [fit.poses](#fitposes) |
+| `fit.score` | `every_ms`, `size` | Configures held-out path scoring. | Required in `fit`. | [fit.score](#fitscore) |
 | `fit.optimise` | `steps`, `batch`, `laplacian`, `normal_weight`, `surface_weight`, `surface_margin` | Sets optimiser steps, batch size and loss weights. | Required in `fit`. | [fit.optimise](#fitoptimise) |
 | `indirect: off` | `indirect = false` | Bakes this renderer without bounce light. | Bounce light on when the scene recipe is present. | [indirect: off](#indirect-off) |
 
 #### bake renderer
 
 `bake = true` writes this renderer's lit mesh; otherwise it draws the shared
-imported albedo mesh. `shading`, `visibility`, `seal_views`, `fit`, and `indirect` require
+imported albedo mesh. `shading`, `visibility`, `fit`, and `indirect` require
 `bake = true`. A baked renderer's transform must be identity. Its output is
 `<scene>.<object>.bundle`; an albedo renderer uses `<variant>.bundle`. An import is
 packed only through the scenes that place it. The same import can have
@@ -267,40 +258,21 @@ validation checks ownership, set range, encoding and element count.
 #### visibility: camera_region
 
 `source` defaults to `"camera_region"`. The region source casts from points in
-the camera's `region`; use it when the camera may occupy the box without a
-defined path. `rounds` is how many random tries each triangle gets. A try tests
-one point of the triangle plus one for each whole multiple of the mean triangle area,
-so a large face is kept by how much of it shows, not by where a single point
-lands.
+the camera's `region`. It is the visibility source for probe-fit starts.
+
+`rounds` is how many random tries each triangle gets. A try tests one point of
+the triangle plus one for each whole multiple of the mean triangle area of the
+source as loaded, so a large face is kept by how much of it shows, not by where a
+single point lands.
+
+Each try's points come from a key made of the triangle's corners and the seed.
+Removing other faces, as cards do, leaves a triangle's tries unchanged: only
+what occludes it changes its verdict.
 
 The image is the same import with the cull off above and on below, cropped
 where they differ most: without the cull the budget goes to hidden surfaces.
 
 ![Visibility cull off against on](../images/import-visibility.png)
-
-#### visibility: camera_path
-
-The path source retains a triangle when a sampled camera view can draw it.
-Poses $v$ are sampled along the path; $s^2$ rays are a pixel apart across the
-view widened by $m$ pixels on each side from the near plane, and a triangle is
-kept if the first face some ray would draw is it. Here $`d_r(u)`$ is ray $r$'s
-distance to face $u$, `double(u)` says that face is double-sided, and
-$`\hat r`$ is the ray direction:
-
-```math
-\mathrm{keep}(t) \iff \exists\, v,\ \exists\, r \in \mathrm{rays}(v, s, m):\;
-t = \underset{u \in \mathrm{hits}(r),\ \mathrm{drawn}(u, r)}{\mathrm{arg\,min}}\ d_r(u)
-\qquad
-\mathrm{drawn}(u, r) \iff \mathrm{double}(u) \,\lor\, n_u \cdot \hat{r} < 0
-```
-
-A single-sided face seen from behind does not stop a ray; its twin wound the
-other way is what the ray sees. Faces within a small distance of the first
-drawn face are kept too, since the depth test picks among coincident faces.
-
-The views are square, as wide as the longer side of `size`, so the panel held
-either way up is covered; `margin` and the pose spacing cover geometry that
-enters between samples.
 
 #### shading: smooth
 
@@ -314,17 +286,27 @@ lighting points per face; `auto` chooses a count from face area. One point light
 from one place, so a shadow edge lands on whole faces. A flat bake's sky rays
 are the sky light's `rays`; `bake_fidelity.py` scores your own settings.
 
-#### fit.prune
+#### fit
 
-`budget` is the triangle count the fitted mesh keeps, at most the variant's
-`triangles`; `coverage_every_ms` spaces the camera-path poses pruning counts
-pixels over. How a fit runs: [Appearance-Fit.md](../offline/Appearance-Fit.md#stages).
+The import must have [`geometry.probes`](../offline/Mesh-Import.md#probes).
+The variant's limits cover the fitted rest and its copies. The fit keeps every start triangle.
+[Fit stages](../offline/Appearance-Fit.md#stages)
 
 #### fit.poses
 
-`size = [width, height]` sets the pose resolution; `train_every_ms` spaces the
-training poses along the camera path, and poses at multiples of
-`held_out_every_ms` are held out and only scored ([Poses](../offline/Appearance-Fit.md#poses)).
+`samples` and `denoise` set how the reference renders are traced
+([Bake-Method.md](../offline/Bake-Method.md#fidelity-against-a-reference)):
+
+| Field | Meaning |
+|---|---|
+| `samples` | Rays per pixel along each side, at least 1: `samples`² primary rays per pixel. |
+| `denoise` | `true` filters each render with Open Image Denoise<sup>[[143]](../../Citations.md#oidn)</sup>, guided by the pixel's albedo and normal. |
+
+#### fit.score
+
+The first camera with a path supplies the held-out score. Samples start at
+`every_ms` and are spaced that far apart. `size = [width, height]` sets the
+scoring resolution. Probe faces use `geometry.probes.face`.
 
 #### fit.optimise
 
@@ -373,9 +355,10 @@ animator's clips. `default_clip` names one of those clips; absent, nothing plays
 `wrap` is `loop` (default) or `clamp`. Without an animator the skin uses its
 rest pose. Each component occurs once per entity.
 
-A timeline [clip block track](../animation/Animation-Tracks.md#clip-blocks)
-selects clips by name and owns the animator's clip table and playback controls.
-A missing clip fails scene load with the object name and clip hash.
+A director's [clip block track](../animation/Animation-Tracks.md#clip-blocks)
+owns clip selection and playback on its bound animator. Runtime animator
+setters return false while the director owns `clip`. Scene load reports the
+role path, field and clip hash if a clip name cannot resolve.
 
 | Sample | Rule |
 |---|---|
@@ -385,7 +368,7 @@ A missing clip fails scene load with the object name and clip hash.
 | Interrupted blend | Use the immediately preceding block as the blend source. |
 
 Before the first block, the skin uses its rest pose. At each millisecond, seek
-matches the timeline's written values and playback layer state. Seek poses
+matches the director's written values and playback layer state. Seek poses
 immediately. The skin palette matches play on frames when its pose tier poses.
 
 A clip may animate the scale of an entity with children only if its three axes
@@ -394,22 +377,52 @@ stay equal (within the scale tolerance) at every key and every cubic tangent.
 Child worlds compose as exact TRS only under an even parent scale; pack builds
 refuse clips that break this rule.
 
-### Timeline
+### Director
 
-The scene root owns one clip on one clock. Set `clip` to an `.anim.toml`
-path relative to the scene file. The clip travels in the scene's pack and
-addresses transforms, camera lenses and skinned animators by object name.
+A director plays a timeline clip from the scene's pack. Its clock and bindings
+belong to its object. Different directors can share one clip.
 
 ```toml
-[timeline]
-clip = "demo.anim.toml"
-wrap = "loop"
+[[objects]]
+name = "shot"
+
+[objects.director]
+timeline = "demo"
+wrap = "hold"
+play = true
+bind = { camera = "camera", lead = "subject" }
 ```
 
-The default wrap is `"clamp"`, which holds the clip's final frame.
-`"loop"` wraps to the first frame at the duration. A property animator
-and the timeline must write separate fields. Load fails naming
-`object.field` when both claim that field.
+| Key | Meaning |
+|---|---|
+| `timeline` | The path to a `NAME.anim.toml`, relative to the scene and written without the suffix. |
+| `bind` | Track roles mapped to object names in this scene. `lead/head` targets the direct child `head` of the object bound to `lead`. |
+| `wrap` | `hold` retains the final frame. `loop` returns to the start at the duration. Default `hold`. |
+| `play` | Start playing when loaded. Default `false`. |
+
+A timeline can drive transforms, camera lenses and skinned animators. Scene
+load rejects missing roles, missing child paths and competing field writers.
+Animator roles require both `skinned_renderer` and `animator` on their target.
+Author role names in the [keys file](../animation/Animation-Tracks.md#keys-files).
+
+For a flight, bind the camera track to the camera object. The camera can
+carry its own director. Held-out scoring samples the first camera with a
+bound flight, and camera-region bakes use the first camera's lens and region.
+
+### Editing components
+
+`launcher/tools/scene/scene_edit.py read SCENE.scene.toml` returns each
+object's name, parent, transform, components and edit locks. Locks use a
+component or `component.field` key, such as `transform` for baked renderers, lights and cameras.
+
+| Command after `scene_edit.py` | Effect |
+|---|---|
+| `set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE` | Set a TOML value. Use `NAME.transform.position` for position. |
+| `add-component SCENE.scene.toml NAME COMPONENT` | Add a component table containing the supplied fields. Pass `--set COMPONENT.FIELD=VALUE` for required fields or overrides. The loader supplies defaults. |
+| `remove-component SCENE.scene.toml NAME COMPONENT` | Remove the specified table. |
+
+Edits preserve comments and restore the file when validation rejects the
+result.
 
 ### Constraint and hinge
 
@@ -441,18 +454,18 @@ angle = 0.0
 
 | Component | Field | Meaning and default |
 |---|---|---|
-| Both constraints | `weight` | Constraint influence, 0..1. Defaults to 1. <sup>[[144]](../../Citations.md#unity-position-constraint)</sup> <sup>[[145]](../../Citations.md#unity-position-constraint-api)</sup> <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> |
-| Both constraints | `sources` | Ordered list of 1 through `SCENE_CONSTRAINT_SOURCES_MAX` sources. Unity averages their contributions by weight. <sup>[[148]](../../Citations.md#unity-constraints)</sup> <sup>[[145]](../../Citations.md#unity-position-constraint-api)</sup> |
-| Source | `target` | Required name of a scene object. <sup>[[144]](../../Citations.md#unity-position-constraint)</sup> <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[148]](../../Citations.md#unity-constraints)</sup> |
-| Source | `weight` | Source influence, 0..1. Defaults to 1. <sup>[[148]](../../Citations.md#unity-constraints)</sup> <sup>[[145]](../../Citations.md#unity-position-constraint-api)</sup> |
-| Position | `translation_offset` | Offset from the blended position. Defaults to `[0, 0, 0]`. <sup>[[144]](../../Citations.md#unity-position-constraint)</sup> <sup>[[145]](../../Citations.md#unity-position-constraint-api)</sup> |
-| Position | `binding_mode` | Frame of the offset. Defaults to `world_space`. `lock_to_target` uses the target frame and `lock_to_target_with_world_up` uses its yaw around world up. <sup>[[149]](../../Citations.md#unity-cinemachine-follow)</sup> |
-| Aim | `aim_vector` | Nonzero local direction toward the target. Defaults to authored `[0, 0, -1]`, the camera's forward axis. The pack mirrors it to engine +Z. <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> |
-| Aim | `up_vector` | Nonzero local up direction. Defaults to `[0, 1, 0]`. <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> |
-| Aim | `world_up_type` | Up reference. Defaults to `scene_up`. Other choices are `object_up`, `object_rotation_up`, `vector` and `none`. <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[147]](../../Citations.md#unity-aim-world-up-type)</sup> |
-| Aim | `world_up_vector` | Up reference vector. Defaults to `[0, 1, 0]`. <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[147]](../../Citations.md#unity-aim-world-up-type)</sup> |
-| Aim | `world_up_object` | Name of a scene object. Required for `object_up` and `object_rotation_up` and forbidden for the other types. <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[147]](../../Citations.md#unity-aim-world-up-type)</sup> |
-| Aim | `rotation_offset` | Euler degrees in the same order as `rotation`. Defaults to `[0, 0, 0]`. <sup>[[146]](../../Citations.md#unity-aim-constraint)</sup> |
+| Both constraints | `weight` | Constraint influence, 0..1. Defaults to 1. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+| Both constraints | `sources` | Ordered list of 1 through `SCENE_CONSTRAINT_SOURCES_MAX` sources. Unity averages their contributions by weight. <sup>[[162]](../../Citations.md#unity-constraints)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
+| Source | `target` | Required name of a scene object. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[162]](../../Citations.md#unity-constraints)</sup> |
+| Source | `weight` | Source influence, 0..1. Defaults to 1. <sup>[[162]](../../Citations.md#unity-constraints)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
+| Position | `translation_offset` | Offset from the blended position. Defaults to `[0, 0, 0]`. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
+| Position | `binding_mode` | Frame of the offset. Defaults to `world_space`. `lock_to_target` uses the target frame and `lock_to_target_with_world_up` uses its yaw around world up. <sup>[[144]](../../Citations.md#unity-cinemachine-binding)</sup> |
+| Aim | `aim_vector` | Nonzero local direction toward the target. Defaults to authored `[0, 0, -1]`, the camera's forward axis. The pack mirrors it to engine +Z. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+| Aim | `up_vector` | Nonzero local up direction. Defaults to `[0, 1, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+| Aim | `world_up_type` | Up reference. Defaults to `scene_up`. Other choices are `object_up`, `object_rotation_up`, `vector` and `none`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
+| Aim | `world_up_vector` | Up reference vector. Defaults to `[0, 1, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
+| Aim | `world_up_object` | Name of a scene object. Required for `object_up` and `object_rotation_up` and forbidden for the other types. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
+| Aim | `rotation_offset` | Euler degrees in the same order as `rotation`. Defaults to `[0, 0, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
 
 A hinge takes a unit axis and ordered bounds in radians.
 Its starting angle defaults to zero.
@@ -461,47 +474,76 @@ Its starting angle defaults to zero.
 
 | Option | Keys | What it does | Default | Option link |
 |---|---|---|---|---|
-| `light` | `type`, `color`, `intensity`; `mode` | A directional light with realtime or baked mode. | Required for an object with this component. | [light](#light) |
+| `light` | `type`, `color`, `intensity`; `mode`; `range`, `inner_angle`, `outer_angle` | A directional light, realtime or baked; a point or spot light, baked. | Directional, white, intensity 1, realtime. Point and spot require a range. Spot also requires cone angles. | [light](#light) |
 
 #### light
 
 `mode` is `"realtime"` by default or `"baked"`. Realtime lights stay out of
-surface and probe bakes. A baked light contributes at runtime only when the
-scene has no probes.
+surface and probe bakes. A baked directional light contributes at runtime
+only when the scene has no probes.
 
-Only directional lights are scene objects; `point` and `spot` are reserved.
-Its direction toward the light is the object's +Y axis turned by its rotation.
-Position and scale do not matter. The lights a bake sees are the directional
-objects with `mode = "baked"` in file order, then `[sky]`, then `[ambient]`. The sun is a point
-source, so its shadows are hard. A double-sided face is lit on both sides and
-keeps the brighter.
+| `type` | Placed by | Keys besides `color`, `intensity` | Modes |
+|---|---|---|---|
+| `directional` | its rotation: the light shines from the object's +Y axis turned by it | none | realtime, baked |
+| `point` | its position | `range` | baked |
+| `spot` | its position, shining along its −Y axis turned by its rotation | `range`, `inner_angle`, `outer_angle` | baked |
 
-#### seal_views
+```toml
+[[objects]]
+name = "lamp"
+position = [0.0, 2.5, 0.0]
 
-An import with [`seal_seams`](../offline/Mesh-Import.md#seal_seams) is checked for sky showing through its
-walls from probes in the camera's `region`. `seal_views` adds the camera path's own frames to those views:
-one every `every_ms`. `size` is the panel's width and height in pixels, and each frame is traced through a
-square view that covers it, as for [path visibility](#visibility-camera_path). A gap only a path pose sees is
-then closed too. It needs a camera with a `path`.
+[objects.light]
+type = "spot"
+mode = "baked"
+color = [1.0, 0.9, 0.7]
+intensity = 4.0
+range = 6.0          # world units; the light reaches zero there
+inner_angle = 20.0   # degrees from the axis: full light inside
+outer_angle = 35.0   # degrees: no light outside
+```
+
+![A floor, a box and a pillar baked under a warm point light and a cool spot: each casts a hard shadow, the spot inside its cone](../../images/render/light-point-spot.png)
+
+A point or spot light falls off by inverse square to zero at `range`; a spot
+fades from `inner_angle` to `outer_angle`. The formula is in
+[Bake-Method.md](../offline/Bake-Method.md#point-and-spot-lights). The keys follow
+glTF's punctual lights<sup>[[147]](../../Citations.md#khr-lights-punctual)</sup>.
+
+| Rule | Refused otherwise |
+|---|---|
+| a point or spot light is `mode = "baked"` | realtime: only directional lights light movers at runtime |
+| `range` > 0 | zero or negative |
+| 0 ≤ `inner_angle` < `outer_angle` ≤ 90 | any other pair |
+| a point or spot light has no `parent` | a parent: the bake places a light by its own transform |
+| a point or spot light is read by a baked renderer | a scene with no baked renderer: nothing reads the light |
+
+Point and spot lights stay out of the scene's runtime lights. Their light is in
+the baked colours, and skinned renderers see it through the scene's probes; a
+scene without probes gives them none of it.
+
+A directional light's position and scale do not matter. The lights a bake sees
+are the light objects with `mode = "baked"` in file order, then `[sky]`, then
+`[ambient]`. Every light from an object is a point source, so its shadows are
+hard. A double-sided face is lit on both sides and keeps the brighter.
 
 ### Camera options
 
 | Option | Keys | What it does | Default | Option link |
 |---|---|---|---|---|
-| `camera` | `half_fov_short_tan`, `near_z`; `region`, `path`, `background` | Defines the scene view. | — | [camera](#camera) |
+| `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | Defines the scene view. | Lens tangent `CAMERA_HALF_FOV_SHORT_TAN`, near plane `CAMERA_NEAR_Z`, black background. | [camera](#camera) |
 
 #### camera
 
 A scene may hold many cameras; only one renders at a time, the active one
-selected by `camera_activate()`. Camera-region visibility, camera-path
-visibility and fitted variants read the scene's first camera. A region on
-any other camera is refused because no bake step reads it.
+selected by `camera_activate()`. Camera-region visibility and fitted variants
+read the scene's first camera. A region on any other camera is refused because
+no bake step reads it.
 
 | Key | Meaning |
 |---|---|
-| `region = { min, max }` | the box the camera may occupy; region visibility casts from points inside it, and a sealed import's probes stand in it |
-| `path = { animation, node }` | the clip the camera flies: `animation` is its `NAME.anim.toml` ([Animation-Tracks.md](../animation/Animation-Tracks.md)), relative to the scene file, and `node` the glTF node in it that is the camera. The clip's id is `NAME` and it travels in the scene's pack; `<node>/translation` must fit a track name's 31 bytes |
+| `region = { min, max }` | the box the camera may occupy. Region visibility casts from random points inside it. A sealed import's probes, and the ones that cull a fitted rest's finest triangles, stand in it. |
 | `background` | 0xRRGGBB, default black: the colour a pixel no mesh covers shows, on the panel and in the source reference |
 
-Without a path the camera sits at its transform, looking down its own -z in the
-source frame; the pack carries it in the engine frame ([Mesh-Import.md](../offline/Mesh-Import.md#the-offline-tools)).
+The camera looks down its own -z in the source frame. The pack carries its
+transform in the [engine frame](../offline/Mesh-Import.md#the-offline-tools).
