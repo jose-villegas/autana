@@ -42,7 +42,9 @@ typedef struct {
                                    * head's first field (raster_census_head_t) */
     uint16_t* culled;                         /* raster_culled_length() entries */
     r3d_pipeline_curve_row_t* visible_curves; /* one count and index list per mesh carrying curves */
-    void* draw;                               /* raster-owned instance and slice state */
+    r3d_batch_draw_t* copies;
+    raster_instance_order_t* order;
+    void* draw; /* raster-owned instance and slice state */
 
     union {
         gfx_target_t picture;
@@ -61,8 +63,7 @@ typedef struct {
 
 raster_lengths_t raster_lengths(const raster_t* raster);
 
-/* The head of the census's share: its depth scale, then where its kept
- * copies are and how many, which the census writes. */
+/* The head of the census's share: its depth scale, kept copies and instance order. */
 typedef struct {
     float depth_near;
     int copy_count;
@@ -106,14 +107,16 @@ raster_census_head(const raster_t* raster) {
     return (raster_census_head_t*)raster->scratch;
 }
 
-/* Places the kept copies for `raster`'s instances and batches in its head
- * and returns them. A census does this before filling them. */
-static inline r3d_batch_draw_t*
-raster_census_place(const raster_t* raster) {
-    r3d_batch_draw_t* copies =
-        (r3d_batch_draw_t*)((uintptr_t)raster->scratch + raster_census_copies_at(raster_lengths(raster)));
-    raster_census_head(raster)->copies = copies;
-    return copies;
+/* Start with no kept copies and the instances in census order. */
+static inline void
+raster_census_place(const raster_t* raster, const raster_buffers_t* buffers) {
+    raster_census_head_t* head = raster_census_head(raster);
+    head->copies = buffers->copies;
+    head->copy_count = 0;
+    head->order = buffers->order;
+    for (int i = 0; i < raster->instance_count; i++) {
+        head->order[i].entry = i;
+    }
 }
 
 /* The kept copy entry `i` of the drawn list is, or NULL: the list is each
@@ -138,11 +141,12 @@ raster_census_count(const raster_t* raster) {
 
 /* Consecutive instances drawn with one transform and one draw fork/join:
  * as many as fit the buffers sized for the largest mesh, up to this many. */
-#define RASTER_BATCH_INSTANCES   16
+#define RASTER_BATCH_INSTANCES    16
+#define RASTER_INSERTION_SORT_MAX 64
 
 /* The fewest curve runs in a set the cores share, chosen: Sponza's 18 curves (3 runs) were measured
  * cheaper culled by their owner alone than forked. */
-#define RASTER_SHARED_CURVE_RUNS 4
+#define RASTER_SHARED_CURVE_RUNS  4
 
 /* The end of the batch starting at position `first` in the last census's
  * draw order: past each following
@@ -176,6 +180,8 @@ raster_carve(const raster_t* raster) {
     b.culled = (uint16_t*)(p + RASTER_CULLED_AT);
     const raster_lengths_t lengths = raster_lengths(raster);
     b.visible_curves = (r3d_pipeline_curve_row_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
+    b.copies = (r3d_batch_draw_t*)(p + raster_census_copies_at(lengths));
+    b.order = (raster_instance_order_t*)(p + raster_census_order_at(lengths));
     p += raster_culled_bytes_of(lengths);
     const raster_capacity_t capacity = raster_capacity(raster);
     b.cs = (r3d_pipeline_vertex_t*)p;

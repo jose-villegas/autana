@@ -124,6 +124,16 @@ clear(const raster_attachment_t* self, const raster_t* raster, void* pixels, siz
 static void
 begin(const raster_attachment_t* self, const raster_t* raster, const render_view_t* view) {
     raster_cull_t* s = self->state;
+    if (s->pass != RASTER_CULL_PASS_KEPT) {
+        const int count = raster_drawn_count(raster);
+        assert(count <= RASTER_CULL_CLUSTERS_MAX);
+        uint32_t first = 1U;
+        for (int i = 0; i < count; i++) {
+            const r3d_lit_mesh_t* mesh = raster_drawn_at(raster, i)->mesh;
+            s->tag_base[i] = first;
+            first += (uint32_t)(s->spectating ? mesh->cluster_count : mesh->triangle_count);
+        }
+    }
     if (s->spectating) {
         return;
     }
@@ -159,14 +169,9 @@ hidden_skipped(void* state, int entry, int cluster, unsigned slice) {
 static bool
 writer(const raster_attachment_t* self, int entry, r3d_span_writer_t* out) {
     const raster_cull_t* s = self->state;
-    uint32_t first = 1U;
-    for (int i = 0; i < entry; i++) {
-        const r3d_lit_mesh_t* mesh = raster_drawn_at(s->raster, i)->mesh;
-        first += (uint32_t)(s->spectating ? mesh->cluster_count : mesh->triangle_count);
-    }
     *out = (r3d_span_writer_t){.span = raster_attachment_tag,
                                .step = s->spectating ? R3D_SPAN_STEP_CLUSTER : R3D_SPAN_STEP_TRIANGLE,
-                               .value = first};
+                               .value = s->tag_base[entry]};
     return true;
 }
 

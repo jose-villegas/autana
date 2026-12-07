@@ -136,16 +136,15 @@ test_every_attachment_is_carved_at_the_drawn_size(void) {
     raster_t plain = r->raster;
     plain.attachment_count = 0;
     TEST_ASSERT_EQUAL_size_t(raster_scratch_bytes(&plain) + (4U * W * H), raster_scratch_bytes(&r->raster));
-    const raster_buffers_t small_buffers = raster_carve(&r->raster);
-    const gfx_target_t* small = &small_buffers.picture;
+    raster_buffers_t buffers = raster_carve(&r->raster);
+    const gfx_target_t* picture = &buffers.picture;
+    TEST_ASSERT_EQUAL_PTR((char*)picture->attachment[1].pixels + (2U * W * H), picture->attachment[2].pixels);
     r->raster.width = 2 * W;
     r->raster.height = 2 * H;
-    const raster_buffers_t large_buffers = raster_carve(&r->raster);
-    const gfx_target_t* large = &large_buffers.picture;
-    TEST_ASSERT_EQUAL_INT(2 * W, large->attachment[0].width);
-    TEST_ASSERT_EQUAL_INT(2 * H, large->attachment[0].height);
-    TEST_ASSERT_EQUAL_PTR((char*)small->attachment[1].pixels + (2U * W * H), small->attachment[2].pixels);
-    TEST_ASSERT_EQUAL_PTR((char*)large->attachment[1].pixels + (8U * W * H), large->attachment[2].pixels);
+    buffers = raster_carve(&r->raster);
+    TEST_ASSERT_EQUAL_INT(2 * W, picture->attachment[0].width);
+    TEST_ASSERT_EQUAL_INT(2 * H, picture->attachment[0].height);
+    TEST_ASSERT_EQUAL_PTR((char*)picture->attachment[1].pixels + (8U * W * H), picture->attachment[2].pixels);
 }
 
 static void
@@ -555,8 +554,8 @@ test_copies_take_their_first_instance_and_each_shape_its_own_id(void) {
     raster_t raster = {.instances = instances, .instance_count = MESHES};
     raster.scratch = malloc(raster_culled_bytes(&raster));
     TEST_ASSERT_NOT_NULL(raster.scratch);
-    (void)raster_census_place(&raster);
-    raster_census_head(&raster)->copy_count = 0;
+    const raster_buffers_t buffers = raster_carve(&raster);
+    raster_census_place(&raster, &buffers);
     raster_copies_t state = {0};
     const raster_attachment_t view = raster_copies_view(&state);
     const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
@@ -580,11 +579,14 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     static const r3d_lit_mesh_t copied = {.cluster_count = 3};
     static const r3d_lit_mesh_t past = {.cluster_count = 7};
     const r3d_instance_t instances[] = {{.mesh = &placed}, {.mesh = &past}};
-    raster_t raster = {.instances = instances, .instance_count = 1};
-    raster.scratch =
-        malloc(raster_culled_bytes_of((raster_lengths_t){.copies = 1, .culled = raster_lengths(&raster).culled}));
+    const r3d_batch_t batch = {.copy_count = 1};
+    const r3d_batch_draw_t packed = {.instance = {.mesh = &copied}, .batch = &batch};
+    raster_t raster = {.instances = instances, .instance_count = 1, .batches = &packed, .batch_count = 1};
+    raster.scratch = malloc(raster_culled_bytes(&raster));
     TEST_ASSERT_NOT_NULL(raster.scratch);
-    raster_census_place(&raster)[0] = (r3d_batch_draw_t){.instance = {.mesh = &copied}};
+    const raster_buffers_t buffers = raster_carve(&raster);
+    raster_census_place(&raster, &buffers);
+    buffers.copies[0] = packed;
     raster_census_head(&raster)->copy_count = 1;
     raster_meshlets_t state = {0};
     const raster_attachment_t view = raster_meshlets_view(&state);

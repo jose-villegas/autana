@@ -191,6 +191,8 @@ scene_raster(scene_t* s, int count, bool upscaled) {
                            .destination_height = upscaled ? SIZE : 0};
     s->raster.scratch = memory_alloc(raster_scratch_bytes(&s->raster), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(s->raster.scratch);
+    const raster_buffers_t buffers = raster_carve(&s->raster);
+    raster_census_place(&s->raster, &buffers);
 }
 
 static void

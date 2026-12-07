@@ -23,8 +23,6 @@
 
 R3D_PATH(curve_segments_dropped, "curve.segments_dropped");
 
-#define RASTER_INSERTION_SORT_MAX 64
-
 /* One instance of a batch: its lens, the clusters culling kept, where its
  * vertices and cluster rows start in the shared buffers, and its writers. */
 typedef struct {
@@ -720,15 +718,15 @@ expand_batch(const world_cull_t* world, const r3d_batch_draw_t* draw, r3d_batch_
  * there are batches. Not inlined: the batches' locals stay off the cull's
  * frame, and its code in flash, as a frame without batches never calls it. */
 static __attribute__((noinline)) void
-expand_batches(const raster_t* raster, const world_cull_t* world, const raster_buffers_t* buffers) {
-    r3d_batch_draw_t* copies = raster_census_place(raster);
+expand_batches(const raster_t* raster, const world_cull_t* world) {
+    raster_census_head_t* head = raster_census_head(raster);
     int count = 0;
     for (int i = 0; i < raster->batch_count; i++) {
         if (!world_cull_skips(world, &raster->batches[i].instance)) {
-            count = expand_batch(world, &raster->batches[i], copies, count);
+            count = expand_batch(world, &raster->batches[i], head->copies, count);
         }
     }
-    raster_census_head(raster)->copy_count = count;
+    head->copy_count = count;
 }
 
 static RENDER_IRAM_ATTR level_pick_t
@@ -877,7 +875,8 @@ cull_slice(void* ctx, int from, int to) {
         const bool curves = job->settings.curves && has_curves;
         const bool skip = world_cull_skips(&job->world, instance);
         if (copy == NULL) {
-            job->order[i] = (raster_instance_order_t){.culled = culled, .depth = INFINITY, .entry = i};
+            job->order[i].culled = culled;
+            job->order[i].depth = INFINITY;
         }
         if (has_curves) {
             visible->index = 0;
@@ -959,11 +958,10 @@ cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view)
     picture_lens_init(picture, raster, view, false);
     world_cull_init(&job->world, picture, view, job->settings.cull);
     job->shared_visible = NULL;
-    job->order = (void*)((uintptr_t)raster->scratch + raster_census_order_at(raster_lengths(raster)));
-    raster_census_head(raster)->order = job->order;
-    raster_census_head(raster)->copy_count = 0;
-    if (raster->batch_count != 0) { /* placing the copies walks every instance */
-        expand_batches(raster, &job->world, &work->buffers);
+    raster_census_place(raster, job->buffers);
+    job->order = job->buffers->order;
+    if (raster->batch_count != 0) {
+        expand_batches(raster, &job->world);
     }
     job->drawn_count = raster_census_count(raster);
     /* Library call: one level pick copy, once per frame in the cull setup. */
