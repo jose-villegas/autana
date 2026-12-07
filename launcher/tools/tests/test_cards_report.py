@@ -77,7 +77,7 @@ class CardsReportTests(unittest.TestCase):
             for seed in SEEDS:
                 job.settings.seed = seed
                 with patch.object(cards_report, 'REPO', tmp_path), patch.object(cards_report, 'load_scene',
-                                  return_value=SimpleNamespace(renderers=[job])):
+                                  return_value=SimpleNamespace(renderers=[job], camera=None)):
                     assert cards_report.main([str(scene), '--object', job.object.name, '--docs']) == 0
                 with (data / 'leaves-fitted-full-cards.csv').open(newline='') as stream:
                     reader = csv.DictReader(stream)
