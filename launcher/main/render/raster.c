@@ -898,7 +898,8 @@ cull_shared_curves(void* ctx, int first, int end) {
     FRAME_LAP_END();
 }
 
-/* The largest set can dominate the instance split. Share it after its owner picks its LOD. */
+/* The largest set can dominate the instance split. Share it after its owner picks its LOD, once it holds
+ * RASTER_SHARED_CURVE_RUNS runs. */
 static int
 shared_curve_instance(const raster_t* raster) {
     size_t total = 0;
@@ -912,7 +913,7 @@ shared_curve_instance(const raster_t* raster) {
             instance = i;
         }
     }
-    return largest > 1 && (size_t)largest > total / 2 ? instance : -1;
+    return largest >= RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN && (size_t)largest > total / 2 ? instance : -1;
 }
 
 static void
@@ -1102,12 +1103,8 @@ grow_curve_storage(raster_curve_storage_t* storage, int needed) {
 }
 
 static __attribute__((noinline)) void
-prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats) {
-    work->curves.count = 0;
-    const size_t visible = raster_census_head(raster)->curve_segments;
-    if (!work->draw_curves || visible == 0) {
-        return;
-    }
+set_up_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats,
+              size_t visible) {
     raster_curve_storage_t* storage = raster->curve_storage;
     if (storage == NULL) {
         storage = &work->temporary_curves;
@@ -1168,6 +1165,19 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     R3D_PATH_ADD(curve_segments_dropped, stats->segments_dropped);
 }
 
+/* A frame with no curves to set up claims no frame-cost name. */
+static void
+prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats) {
+    work->curves.count = 0;
+    const size_t visible = raster_census_head(raster)->curve_segments;
+    if (!work->draw_curves || visible == 0) {
+        return;
+    }
+    FRAME_COST_BEGIN(set_up_from);
+    set_up_curves(raster, view, work, stats, visible);
+    FRAME_COST_END(set_up_from, R3D_STAGE_CURVE_NAME);
+}
+
 /* The writers of the attachments that write while drawn-list entry `index` is
  * drawn; returns how many. */
 static int
@@ -1224,8 +1234,8 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
     return draw_share;
 }
 
-/* Draws batch `index`: one transform fork/join over every item's clusters,
- * then one draw fork/join in which each core draws every item in its rows. */
+/* Draws batch `index`: the transform forks when the vertex count covers its
+ * cost. Then one draw fork/join lets each core draw every item in its rows. */
 static inline __attribute__((always_inline)) void
 draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     batch_t* batch = &work->batch;
@@ -1238,21 +1248,27 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     }
     /* Batches past the retained state split evenly and forget it. */
     const bool retained = raster->split != NULL && index < RASTER_SPLIT_INSTANCES;
-    int16_t* transform_share = retained ? &raster->split->transform_offset[index] : NULL;
     int16_t* draw_share = retained ? &raster->split->top_offset[index] : NULL;
     FRAME_COST_BEGIN(transformed_from);
-    FRAME_LAP("r3d.transform.split");
-    const int half = r3d_pipeline_transform_split(batch->parts, batch->count,
-                                                  JOB_SHARE_PERMILLE - job_share_permille(transform_share));
     slice_t* mine = &work->mine;
     slice_t* other = &work->other;
     *mine = (slice_t){
-        .raster = raster, .batch = batch, .count = half, .clear = index == 0, .last = last, .buffers = &work->buffers};
+        .raster = raster, .batch = batch, .count = count, .clear = index == 0, .last = last, .buffers = &work->buffers};
     *other = *mine;
-    other->first = half;
-    other->count = count - half;
-    job_run_steered(transform_share, transform_slice, mine, other, sizeof *mine);
-    FRAME_LAP_SINCE("r3d.transform.wait");
+    const int vertices = r3d_pipeline_vertex_count(batch->parts, batch->count);
+    if (!r3d_pipeline_transform_forks(vertices)) {
+        transform_slice(mine);
+    } else {
+        FRAME_LAP("r3d.transform.split");
+        int16_t* transform_share = retained ? &raster->split->transform_offset[index] : NULL;
+        const int half = r3d_pipeline_transform_split(batch->parts, batch->count, vertices,
+                                                      JOB_SHARE_PERMILLE - job_share_permille(transform_share));
+        mine->count = half;
+        other->first = half;
+        other->count = count - half;
+        job_run_steered(transform_share, transform_slice, mine, other, sizeof *mine);
+        FRAME_LAP_SINCE("r3d.transform.wait");
+    }
     FRAME_COST_END(transformed_from, R3D_STAGE_TRANSFORM_NAME);
 
     FRAME_COST_BEGIN(drawn_from);

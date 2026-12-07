@@ -23,13 +23,13 @@ class Packets:
     `tag`_BIN packets carry. feed() takes any chunk as it was read and
     returns ("line", bytes) and ("data", bytes) in arrival order; a line is
     returned once its newline has arrived, a packet once all its bytes have.
-    A damaged packet raises PacketError with any events already split.
-    With recovery_end, resume at the next packet head or end reply."""
+    A damaged packet raises PacketError with any events already split; the
+    next feed() resumes at the next packet head or at the `end` reply (such as
+    "FRAMEREC_END "), which comes out as a line."""
 
-    def __init__(self, tag, recovery_end=None):
+    def __init__(self, tag, end):
         self.prefix = tag.encode("ascii") + b"_BIN "
-        self.recovery_end = (re.compile(re.escape(recovery_end.encode("ascii")) + rb"[a-z_]+=\d+(?: [a-z_]+=\d+)*\r?\n")
-                             if recovery_end is not None else None)
+        self.end = re.compile(re.escape(end.encode("ascii")) + rb"[a-z_]+=\d+(?: [a-z_]+=\d+)*\r?\n")
         self.seeking = False
         self.pending = bytearray()
         self.partial = bytearray()  # a line's text before a packet that cut into it
@@ -41,16 +41,14 @@ class Packets:
             end = self.pending.find(b"\n")
             if end < 0:
                 return out
-            if self.recovery_end is not None:
-                reply = self.recovery_end.search(self.pending, 0, end + 1)
-                if reply is not None:
-                    out.append(("line", reply[0].rstrip(b"\r\n")))
-                    del self.pending[:end + 1]
-                    self.partial.clear()
-                    self.seeking = False
-                    continue
-            find_head = self.pending.rfind if self.recovery_end is not None else self.pending.find
-            start = find_head(self.prefix, 0, end)
+            reply = self.end.search(self.pending, 0, end + 1)
+            if reply is not None:
+                out.append(("line", reply[0].rstrip(b"\r\n")))
+                del self.pending[:end + 1]
+                self.partial.clear()
+                self.seeking = False
+                continue
+            start = self.pending.rfind(self.prefix, 0, end)
             try:
                 head = self.parse_head(start, end)
             except PacketError as error:
@@ -58,7 +56,7 @@ class Packets:
                     del self.pending[:end + 1]
                     continue
                 del self.pending[:end + 1]
-                self.seeking = self.recovery_end is not None
+                self.seeking = True
                 error.events = out
                 raise
             if self.seeking:
@@ -78,7 +76,7 @@ class Packets:
             count, crc = head
             payload = end + 1
             if len(self.pending) < payload + count:
-                reply = self.recovery_end.search(self.pending, payload) if self.recovery_end is not None else None
+                reply = self.end.search(self.pending, payload)
                 if reply is None:
                     return out
                 error = PacketError(f"a {count}-byte packet arrived damaged: truncated before END")
@@ -89,8 +87,8 @@ class Packets:
             data = bytes(self.pending[payload:payload + count])
             self.partial.extend(self.pending[:start])
             if zlib.crc32(data) != crc:
-                self.seeking = self.recovery_end is not None
-                del self.pending[:end + 1 if self.seeking else end + 1 + count]
+                self.seeking = True
+                del self.pending[:end + 1]
                 error = PacketError(f"a {count}-byte packet arrived damaged: crc32 {zlib.crc32(data):08x}, "
                                     f"the board sent {crc:08x}")
                 error.events = out
