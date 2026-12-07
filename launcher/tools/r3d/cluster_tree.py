@@ -22,9 +22,9 @@ def build_tree(lo, hi, weights, leaf_weight, max_items, fanout, max_depth, node_
     more. A leaf holds at most max_items items and, unless it is one item, weights summing to leaf_weight.
     Each split is the cheapest cut of the items sorted by box centre along one axis, the one nearest the
     middle among equal costs; the binary splits then collapse into nodes of up to `fanout` children, the
-    largest child opening first. A tree deeper than `max_depth` below its root is built again by median
-    splits, and says so: those reach a leaf of at most max_items items within it, its weights no longer held
-    to leaf_weight."""
+    largest child opening first. A subtree deeper than the levels `max_depth` leaves it is built again by
+    median splits within them, as deep as its items fit, and the tree says so: those reach a leaf of at most
+    max_items items, its weights no longer held to leaf_weight. Every other subtree keeps its cuts."""
     lo = np.asarray(lo, dtype=np.float64)
     hi = np.asarray(hi, dtype=np.float64)
     weights = np.asarray(weights)
@@ -64,14 +64,14 @@ def build_tree(lo, hi, weights, leaf_weight, max_items, fanout, max_depth, node_
             return {"leaf": members}
         return {"children": [by_area(order[:k], depth + 1), by_area(order[k:], depth + 1)]}
 
-    def by_median(members, depth):
+    def by_median(members, levels):
         fits = len(members) <= max_items and weights[members].sum() <= leaf_weight
-        if len(members) == 1 or fits or depth == max_depth:
+        if len(members) == 1 or fits or levels == 0:
             return {"leaf": members}
         axis = int(np.argmax(np.ptp(centres[members], axis=0)))
         order = members[np.argsort(centres[members, axis], kind="stable")]
         half = len(order) // 2
-        return {"children": [by_median(order[:half], depth + 1), by_median(order[half:], depth + 1)]}
+        return {"children": [by_median(order[:half], levels - 1), by_median(order[half:], levels - 1)]}
 
     def box(node):
         if "leaf" in node:
@@ -98,16 +98,40 @@ def build_tree(lo, hi, weights, leaf_weight, max_items, fanout, max_depth, node_
     def depth(node):
         return 0 if "leaf" in node else 1 + max(depth(child) for child in node["children"])
 
+    def members_of(node):
+        return node["leaf"] if "leaf" in node else np.concatenate([members_of(child) for child in node["children"]])
+
+    def within(node, levels, rebuilt):
+        """The subtree held to `levels` below it, or None when its items cannot fit them."""
+        if depth(node) <= levels:
+            return node
+        members = members_of(node)
+        if len(members) > max_items << levels:
+            return None
+        if levels > 0:
+            children = [within(child, levels - 1, rebuilt) for child in node["children"]]
+            if all(child is not None for child in children):
+                boxes = [box(child) for child in children]
+                return {"children": children, "lo": np.min([b[0] for b in boxes], axis=0),
+                        "hi": np.max([b[1] for b in boxes], axis=0)}
+        rebuilt.append(len(members))
+        return collapse(by_median(members, levels))
+
     items = np.arange(len(lo))
     try:
         root = collapse(by_area(items, 0))
         if depth(root) <= max_depth:
             return root
         found = f"depth {depth(root)}"
+        rebuilt = []
+        root = within(root, max_depth, rebuilt)
+        print(f"cluster tree: {len(items)} items, surface area tree {found} past {max_depth}; "
+              f"{len(rebuilt)} subtrees of {sum(rebuilt)} items built by median splits")
+        return root
     except TooDeep:
         found = f"over {max_depth * int(np.log2(fanout))} binary levels"
     print(f"cluster tree: {len(items)} items, surface area tree {found} past {max_depth}; built by median splits")
-    return collapse(by_median(items, 0))
+    return collapse(by_median(items, max_depth))
 
 
 def flatten_tree(root):

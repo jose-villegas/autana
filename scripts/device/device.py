@@ -2092,7 +2092,8 @@ def record_frames(args, store, board, lines=None, out=None, log=None):
     console lines from stdin go to the board as they arrive (FREEZE, STEP,
     RESUME). When stdin ends, or after args.seconds, FRAMEREC STOP and the
     board's FRAMEREC_END. Exits 1 when the board refused; fails when a packet
-    arrived damaged, keeping nothing after it, once STOP has the board's END."""
+    arrived damaged, keeping nothing after it, once STOP has the board's END,
+    and when the board abandoned the record because nothing drained its stream."""
     import framerec
 
     with contextlib.ExitStack() as files:
@@ -2103,6 +2104,9 @@ def record_frames(args, store, board, lines=None, out=None, log=None):
             sink.flush()
 
         answer = capture_stream(args, store, board, framerec.TAG, consume, lines, log)
+    if " abandoned=1" in answer:
+        raise RuntimeError(f"the board abandoned the record mid-frame: its stream waited out its wait for room, "
+                           f"so nothing was reading it ({answer})")
     return int(answer.startswith(f"{framerec.TAG}_REFUSED"))
 
 
@@ -2121,8 +2125,8 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
     done = threading.Event()
     answer = []
     began = threading.Event()
-    # The first failure, after which no data is kept: a consumer's error, or a
-    # damaged packet when there is no on_packet_error.
+    # The first failure, after which no data is kept: a consumer's error, a
+    # damaged packet when there is no on_packet_error, or the record itself failing.
     capture_failed = []
     damaged = []  # a damaged packet's failure, queued but maybe not yet handed on
 
@@ -2136,10 +2140,9 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
     # pipe nobody drains) never stops the port being read, which loses USB packets.
     # The queue is unbounded, so a sink stalled for good holds what the board sends in memory.
     outbox = queue.Queue()
-    abandoned = threading.Event()
 
     def hand_on():
-        while (item := outbox.get()) is not None and not abandoned.is_set():
+        while (item := outbox.get()) is not None:
             handler, data = item
             if not capture_failed:
                 try:
@@ -2220,9 +2223,9 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
     try:
         with HeldLock(store, board, args.owner, tag.lower(), args.wait):
             steer(read, lines, opening=[opening or f"{tag} START"], closing=closing, done=done, interrupt_ends=True)
-    except BaseException:
+    except BaseException as error:
         # The record failed: what is still queued is dropped, never waited for.
-        abandoned.set()
+        capture_failed.append(error)
         outbox.put(None)
         raise
     handed()

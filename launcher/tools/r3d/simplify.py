@@ -14,7 +14,7 @@ from .geometry import corner_edges, grouped_indices, triangle_areas, weld_keepin
 from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
 from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
-                      prune_components, simplify_with_update)
+                      merge_vertex_locks, prune_components, simplify_with_update)
 from .objects import allocate, detail
 from .repair import repair, seal_tolerance
 from .tessellate import split_marked_edges
@@ -229,14 +229,15 @@ class _Collapse:
         options = _pass_options(self.options, error)
         rounded = points.astype(np.float32)
         face_labels, lookup = self.face_labels
+        locks = merge_vertex_locks(points, held, self.surface.flap_locks)
 
         def collapse(asked):
             p, c, t, kept = simplify_with_update(points, self.colours, triangles, target, self.weight, options,
-                                                 vertex_lock=held, target_error=asked)
+                                                 vertex_lock=locks, target_error=asked)
             # PRUNE may discard entire components containing locked vertices.
             if options & PRUNE and held is not None and np.any(held & ~np.isin(np.arange(len(points)), kept)):
                 p, c, t, kept = simplify_with_update(points, self.colours, triangles, target, self.weight,
-                                                     options & ~PRUNE, vertex_lock=held, target_error=asked)
+                                                     options & ~PRUNE, vertex_lock=locks, target_error=asked)
             if target >= len(triangles) and len(t) == len(triangles):
                 return whole
             unchanged = np.all(p == rounded[kept], axis=1)
@@ -505,6 +506,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, options, lock, erro
 
     current = budget
     options = _pass_options(options, error)
+    surface = detail.SourceSurface(positions, tris)
     floor = allocate.Piece("", positions, tris, 1) if sample is not None and lock is None else None
     if floor is not None and budget < len(tris):
         keep = prune_components(positions, tris, error)
@@ -513,7 +515,6 @@ def stand_in_within(positions, rgb, tris, materials, budget, options, lock, erro
                 return (len(stand.tris) == budget and floor.matches_shape(stand.positions, stand.tris)
                         and surface.error(stand.positions, stand.tris) <= error)
 
-            surface = detail.SourceSurface(positions, tris)
             pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget,
                                         options, None, accept=fits)
             if pruned is not None:
@@ -524,7 +525,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, options, lock, erro
         if asked != error:
             current = len(tris) if asked == 0 else min(
                 len(tris), math.ceil(max(current * MIN_BUDGET_GROWTH, max(budget, 1) * (error / asked) ** 2)))
-        stand, candidates = best_stand_in(positions, rgb, tris, materials, current, options, lock)
+        stand, candidates = best_stand_in(positions, rgb, tris, materials, current, options, lock, surface=surface)
         return stand.positions, stand.tris, (stand, candidates)
 
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
@@ -533,7 +534,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, options, lock, erro
         candidate = run(None)
         moved = detail.surface_error(positions, tris, *candidate[:2])
     else:
-        candidate, moved = detail.measured(positions, tris, error, run, whole)
+        candidate, moved = surface.measured(error, run, whole)
     stand, candidates = candidate[2]
     # A stand-in under its budget keeps its moved vertices; only one over it or off the shape takes the measured level.
     if floor is not None and (len(stand.tris) > budget or not floor.matches_shape(stand.positions, stand.tris)):

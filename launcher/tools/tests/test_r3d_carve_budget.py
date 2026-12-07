@@ -28,24 +28,24 @@ class DerivedDetailTests(unittest.TestCase):
     def test_level_halves_the_requested_error_even_when_measurement_barely_misses(self):
         p, t = sphere()
         asked = []
-        def keep(p, t, error):
+        def keep(p, t, error, *, vertex_lock):
             asked.append(error)
             if len(asked) > 40:
                 self.fail('shrink did not reach float32 resolution')
             return t[:1]
         with patch.object(detail, 'simplify_to_error', side_effect=keep), \
-                patch.object(detail, 'surface_error', return_value=1.00001):
+                patch.object(detail.SourceSurface, 'error', return_value=1.00001):
             detail.level(p, t, 1.0)
         self.assertTrue(all(b <= a * detail.MAX_ERROR_SHRINK for a, b in zip(asked, asked[1:])))
 
     def test_stand_in_budget_grows_geometrically_when_measurement_barely_misses(self):
         p, t = sphere()
         asks = []
-        def stand(p, rgb, t, mat, budget, *args):
+        def stand(p, rgb, t, mat, budget, *args, **kwargs):
             asks.append(budget)
-            return NS(positions=p, tris=t[:1]), []
+            return NS(kind='regular', positions=p, tris=t[:1]), []
         with patch('r3d.objects.stand_ins.best_stand_in', side_effect=stand), \
-                patch.object(detail, 'surface_error', side_effect=lambda *args: 1.00001 if len(asks) < 2 else 0):
+                patch.object(detail.SourceSurface, 'error', side_effect=lambda *args, **kwargs: 1.00001 if len(asks) < 2 else 0):
             simplify.stand_in_within(p, p, t, np.zeros(len(t)), 100, 0, None, 1)
         self.assertGreaterEqual(asks[1], asks[0] * simplify.MIN_BUDGET_GROWTH)
 

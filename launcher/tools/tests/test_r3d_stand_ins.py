@@ -54,6 +54,25 @@ def choose(data, budget=BUDGET, lock=None):
 
 
 class StandInTests(unittest.TestCase):
+    def test_floor_keeps_sheet_when_detached_flaps_exceed_budget(self):
+        positions, sheet = grid(8)
+        positions[:, 2] = np.sin(positions[:, 0]) * np.cos(positions[:, 1])
+        flap_count = 7
+        flap_extent = 8.0
+        flap = np.array([[0., 0., 0.], [flap_extent, 0., 0.], [0., 0., flap_extent]])
+        offsets = 2 * flap_extent * np.arange(1, flap_count + 1)
+        flap_points = (flap + offsets[:, None, None] * [1., 0., 0.]).reshape(-1, 3)
+        front = len(positions) + np.arange(len(flap_points)).reshape(-1, len(flap))
+        positions = np.vstack((positions, flap_points))
+        tris = np.vstack((sheet, front, front[:, ::-1]))
+        rgb = np.full_like(positions, 180.)
+        sheet_material, flap_material = 0, 1
+        materials = np.repeat([sheet_material, flap_material], [len(sheet), 2 * flap_count])
+
+        result = stand_ins.shape_at_floor(positions, rgb, tris, materials, PERMISSIVE)
+        self.assertEqual(len(result.tris), stand_ins.BOX_TRIANGLES)
+        np.testing.assert_array_equal(result.materials, sheet_material)
+
     def test_coloured_hem_keeps_the_front_outline(self):
         positions, tris = grid(SHEET_QUADS)
         u, v = positions[:, :2].T / SHEET_QUADS
@@ -103,6 +122,28 @@ class StandInTests(unittest.TestCase):
         top = candidate.positions[candidate.positions[:, 2] > 1.]
         assert np.ptp(top[:, 0]) >= 1.451 - 1e-6
         assert np.ptp(top[:, 1]) >= 0.8
+
+
+    def test_plank_table_with_leg_flap_offers_plane(self):
+        points, _, tris, materials = table()
+        leg_corner = 0.025
+        edge = np.flatnonzero(np.isclose(points[:, :2], leg_corner).all(axis=1))
+        assert len(edge) == 2
+        tip = points[edge].mean(axis=0)
+        tip[0] -= leg_corner
+        flap = np.r_[edge, len(points)]
+        points = np.vstack((points, tip))
+        tris = np.vstack((tris, flap, flap[::-1]))
+        flap_material = materials.max() + 1
+        materials = np.r_[materials, flap_material, flap_material]
+        data = points, np.full_like(points, 180.), tris, materials
+
+        with patch.object(stand_ins, 'view_error', return_value=0.) as score:
+            _, rows = choose(data)
+
+        assert [row['kind'] for row in rows] == ['regular', 'plane']
+        plane = score.call_args.args[1]
+        assert np.count_nonzero(plane.materials == flap_material) == 2
 
 
     def test_organic_regular_is_identical_and_unscored(self):
