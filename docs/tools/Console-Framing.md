@@ -67,7 +67,7 @@ sequenceDiagram
     Note over H,D: log lines from other tasks land between packets
     H->>D: FRAMEREC STOP\n
     D-->>H: FRAMEREC_BIN ... (what the ring still held)
-    D-->>H: FRAMEREC_END frames=F dropped=D bytes=B
+    D-->>H: FRAMEREC_END frames=F dropped=D resent=R bytes=B
     Note over H,D: or one FRAMEREC_REFUSED: reason instead
 ```
 
@@ -75,7 +75,7 @@ sequenceDiagram
 |---|---|
 | `FRAMEREC_BEGIN ring=N keyframe_every=K` | the send ring's bytes and the keyframe interval |
 | `FRAMEREC_BIN n crc32` | `n` raw stream bytes follow the newline; `crc32` is theirs, in hex |
-| `FRAMEREC_END frames=F dropped=D bytes=B` | frames sent, frames dropped, stream bytes sent |
+| `FRAMEREC_END frames=F dropped=D resent=R bytes=B` | frames sent, frames dropped, built curves or texturing sent again within a keyframe interval because its id table was full, stream bytes sent |
 | `FRAMEREC_REFUSED:` | the reason: already recording, not recording, no memory for the stream (with PSRAM's largest block) or the recorder, or neither START nor STOP |
 
 | Rule | Why | Where |

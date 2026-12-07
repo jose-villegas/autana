@@ -48,7 +48,13 @@ class FormatTests(unittest.TestCase):
             with self.subTest(flag=name):
                 self.assertEqual(getattr(framerec, name), read_define(FORMAT_HEADER, "FRAME_RECORD_" + name))
 
-        self.assertEqual(framerec.MESH.size, read_define(FORMAT_HEADER, "FRAME_RECORD_MESH_BYTES"))
+        sizes = {name: int(n) for name, n in re.findall(r"#define FRAME_RECORD_(\w+)_BYTES (\d+)", text)}
+        layouts = {name: getattr(framerec, name) for name in sizes
+                   if isinstance(getattr(framerec, name, None), struct.Struct)}
+        self.assertGreater(len(layouts), 0)
+        for name, layout in layouts.items():
+            with self.subTest(layout=name):
+                self.assertEqual(layout.size, sizes[name])
 
 
 class RecordTests(unittest.TestCase):

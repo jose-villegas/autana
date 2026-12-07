@@ -506,6 +506,158 @@ test_a_textured_built_mesh_carries_its_uvs_after_its_triangles(void) {
     TEST_ASSERT_EQUAL_MEMORY(triangle_uvs, dyn->body + before_uvs, sizeof triangle_uvs);
 }
 
+/* Two curves of two knots each, rows then knots as an LCRV holds them. */
+static const struct {
+    r3d_curve_t rows[2];
+    r3d_curve_knot_t knots[4];
+} two_curves = {{{0, 2, {0, 0, 0}, {4, 4, 0}}, {2, 2, {0, 0, 0}, {4, 4, 0}}},
+                {{0, 0, 0, 1, 7}, {4, 4, 0, 1, 7}, {0, 4, 0, 1, 7}, {4, 0, 0, 1, 7}}};
+
+/* Builds the rig's second quad from the triangle `frames` times, curves attached, recording each. */
+static void
+draw_built_with_curves(int frames) {
+    rig->quad[1].mesh.curves = two_curves.rows;
+    rig->quad[1].mesh.curve_count = 2;
+    for (int i = 0; i < frames; i++) {
+        frame_record_note_built(&rig->quad[1].mesh, &triangle, true);
+        draw_frame();
+    }
+    find_records();
+}
+
+static void
+test_a_built_meshs_curves_go_once_a_keyframe_interval_named_by_their_id(void) {
+    open_recording(-1);
+    suite_set_test_cleanup(forget_notes);
+    draw_built_with_curves(KEYFRAME_EVERY + 1);
+    const found_t* sent = first_in_frame(0, FRAME_RECORD_CURVES);
+    frame_record_curves_t head;
+    memcpy(&head, sent->body, sizeof head);
+    TEST_ASSERT_EQUAL_UINT16(2, head.curves);
+    TEST_ASSERT_EQUAL_UINT32(4, head.knots);
+    TEST_ASSERT_EQUAL_UINT8(0, head.runs);
+    TEST_ASSERT_EQUAL_UINT32(sizeof head + sizeof two_curves, sent->length);
+    TEST_ASSERT_EQUAL_MEMORY(&two_curves, sent->body + sizeof head, sizeof two_curves);
+    TEST_ASSERT_NOT_EQUAL_UINT32(0, head.id);
+    for (int k = 0; k <= KEYFRAME_EVERY; k++) {
+        frame_record_dynmesh_t built;
+        memcpy(&built, mesh_record(k, FRAME_RECORD_DYNMESH, 1)->body, sizeof built);
+        TEST_ASSERT_EQUAL_UINT32(head.id, built.curves);
+        TEST_ASSERT_EQUAL_UINT32(0, built.texturing);
+        TEST_ASSERT_EQUAL_INT(k % KEYFRAME_EVERY == 0, count_in_frame(k, FRAME_RECORD_CURVES));
+    }
+}
+
+static void
+test_curves_in_a_dropped_frame_go_again_in_the_keyframe_after_it(void) {
+    open_recording(1); /* the header, then frame 0 with the curves */
+    suite_set_test_cleanup(forget_notes);
+    draw_built_with_curves(2);
+    TEST_ASSERT_EQUAL_UINT32(1, frame_of(0).index);
+    TEST_ASSERT_EQUAL_INT(1, count_in_frame(0, FRAME_RECORD_CURVES));
+}
+
+/* An INDEX4 material of one 4 x 4 level, for a built mesh's texturing. */
+#define TEXTURED_SIZE_LOG2 2
+#define TEXTURED_CLUSTERS  4 /* at least the rig quad's */
+static const uint8_t texel_level[8] = {0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe};
+static const r3d_texture_t one_material = {.texels = {texel_level},
+                                           .format = R3D_TEXTURE_INDEX4,
+                                           .size_log2 = TEXTURED_SIZE_LOG2,
+                                           .levels = 1,
+                                           .colormap = {[1] = {0x1234, 0x5678}}};
+static const uint8_t cluster_charts[TEXTURED_CLUSTERS][R3D_TEXTURE_CHARTS] = {
+    {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}};
+static const int32_t cluster_shifts[TEXTURED_CLUSTERS] = {3, 5, 7, 9};
+static const uint8_t plain_codes[TEXTURED_CLUSTERS] = {0};
+static const int16_t zero_uvs[8][2] = {{0}};
+
+static void
+test_a_built_meshs_texturing_goes_as_its_material_then_charts_shifts_and_codes(void) {
+    open_recording(-1);
+    suite_set_test_cleanup(forget_notes);
+    r3d_lit_mesh_t* mesh = &rig->quad[1].mesh;
+    TEST_ASSERT_TRUE(mesh->cluster_count <= TEXTURED_CLUSTERS);
+    TEST_ASSERT_TRUE(mesh->vertex_count <= (int)(sizeof zero_uvs / sizeof zero_uvs[0]));
+    const r3d_mesh_texturing_t texturing = {.uvs = zero_uvs,
+                                            .cluster_material = cluster_charts,
+                                            .cluster_shift = cluster_shifts,
+                                            .triangle_code = plain_codes,
+                                            .materials = &one_material,
+                                            .material_count = 1,
+                                            .vertex_count = (uint32_t)mesh->vertex_count,
+                                            .cluster_count = (uint32_t)mesh->cluster_count,
+                                            .triangle_count = (uint32_t)mesh->triangle_count,
+                                            .uv_count = (uint32_t)mesh->vertex_count};
+    mesh->texturing = &texturing;
+    frame_record_note_built(mesh, &triangle, true);
+    draw_frame();
+    find_records();
+    const found_t* sent = first_in_frame(0, FRAME_RECORD_TEXTURING);
+    frame_record_texturing_t head;
+    memcpy(&head, sent->body, sizeof head);
+    const size_t rows = (size_t)mesh->cluster_count;
+    const size_t codes =
+        ((size_t)mesh->triangle_count + R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE - 1U) / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE;
+    TEST_ASSERT_EQUAL_UINT8(1, head.materials);
+    TEST_ASSERT_EQUAL_UINT32(rows, head.cluster_rows);
+    TEST_ASSERT_EQUAL_UINT32(codes, head.code_bytes);
+    const uint8_t* at = sent->body + sizeof head;
+    const uint8_t shape[] = {R3D_TEXTURE_INDEX4, TEXTURED_SIZE_LOG2, 1};
+    TEST_ASSERT_EQUAL_MEMORY(shape, at, sizeof shape);
+    at += sizeof shape;
+    TEST_ASSERT_EQUAL_MEMORY(one_material.colormap, at, sizeof one_material.colormap);
+    at += sizeof one_material.colormap;
+    TEST_ASSERT_EQUAL_MEMORY(texel_level, at, sizeof texel_level);
+    at += sizeof texel_level;
+    TEST_ASSERT_EQUAL_MEMORY(cluster_charts, at, rows * R3D_TEXTURE_CHARTS);
+    at += rows * R3D_TEXTURE_CHARTS;
+    TEST_ASSERT_EQUAL_MEMORY(cluster_shifts, at, rows * sizeof cluster_shifts[0]);
+    at += rows * sizeof cluster_shifts[0];
+    TEST_ASSERT_EQUAL_MEMORY(plain_codes, at, codes);
+    TEST_ASSERT_EQUAL_UINT32((size_t)(at + codes - sent->body), sent->length);
+    frame_record_dynmesh_t built;
+    memcpy(&built, mesh_record(0, FRAME_RECORD_DYNMESH, 1)->body, sizeof built);
+    TEST_ASSERT_EQUAL_UINT32(head.id, built.texturing);
+}
+
+static void
+test_contact_footprints_drawn_in_a_frame_go_as_one_contact_record_in_it(void) {
+    open_recording(-1);
+    contact_mask_t* mask = calloc(1, sizeof *mask);
+    TEST_ASSERT_NOT_NULL(mask);
+    mask->coverage = calloc(1, CONTACT_MASK_BYTES);
+    TEST_ASSERT_NOT_NULL(mask->coverage);
+    mask->coverage[0] = 9;
+    mask->coverage[CONTACT_MASK_BYTES - 1] = 7;
+    const contact_blob_t blobs[2] = {{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, 0.5f, NULL},
+                                     {{-1, -2, -3}, {1, 0, 0}, {0, 0, 1}, 0.25f, mask}};
+    frame_record_note_contacts(blobs, 2);
+    draw_frame();
+    draw_frame();
+    find_records();
+    TEST_ASSERT_EQUAL_INT(1, count_in_frame(0, FRAME_RECORD_CONTACT));
+    TEST_ASSERT_EQUAL_INT(0, count_in_frame(1, FRAME_RECORD_CONTACT));
+    const found_t* sent = first_in_frame(0, FRAME_RECORD_CONTACT);
+    uint16_t count;
+    memcpy(&count, sent->body, sizeof count);
+    TEST_ASSERT_EQUAL_UINT16(2, count);
+    TEST_ASSERT_EQUAL_UINT32(sizeof count + (2 * FRAME_RECORD_BLOB_BYTES) + CONTACT_MASK_BYTES, sent->length);
+    frame_record_blob_t first, second;
+    memcpy(&first, sent->body + sizeof count, sizeof first);
+    memcpy(&second, sent->body + sizeof count + FRAME_RECORD_BLOB_BYTES, sizeof second);
+    TEST_ASSERT_EQUAL_FLOAT(3.0f, first.centre[2]);
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, first.strength);
+    TEST_ASSERT_EQUAL_UINT8(0, first.masked);
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f, second.centre[0]);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, second.v[2]);
+    TEST_ASSERT_EQUAL_UINT8(1, second.masked);
+    TEST_ASSERT_EQUAL_MEMORY(mask->coverage, sent->body + sizeof count + (2 * FRAME_RECORD_BLOB_BYTES),
+                             CONTACT_MASK_BYTES);
+    free(mask->coverage);
+    free(mask);
+}
+
 /* The frame the context just drew, recorded as a generated one: it reuses the
  * last drawn frame's picture and draws no meshes. */
 static void
@@ -847,6 +999,10 @@ run_frame_record_suite(void) {
     RUN_TEST(test_a_posed_mesh_names_its_bind_and_its_palette_rides_each_keyframe_and_each_new_pose);
     RUN_TEST(test_a_built_mesh_carries_its_source_whole_each_keyframe_and_each_build);
     RUN_TEST(test_a_textured_built_mesh_carries_its_uvs_after_its_triangles);
+    RUN_TEST(test_a_built_meshs_curves_go_once_a_keyframe_interval_named_by_their_id);
+    RUN_TEST(test_curves_in_a_dropped_frame_go_again_in_the_keyframe_after_it);
+    RUN_TEST(test_a_built_meshs_texturing_goes_as_its_material_then_charts_shifts_and_codes);
+    RUN_TEST(test_contact_footprints_drawn_in_a_frame_go_as_one_contact_record_in_it);
     RUN_TEST(test_a_generated_frame_on_a_keyframes_turn_hands_the_keyframe_to_the_next_drawn_frame);
     RUN_TEST(test_generated_frames_after_a_drop_wait_for_a_drawn_keyframe);
     RUN_TEST(test_a_hash_whose_frame_is_dropped_rides_the_next_frame_taken);

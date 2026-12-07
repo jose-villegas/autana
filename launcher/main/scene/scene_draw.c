@@ -15,6 +15,7 @@
 #include "render/context/render_context.h"
 #include "render/lod/r3d_lod.h"
 #include "render/r3d_pipeline.h"
+#include "render/record/frame_record.h"
 #include "scene/camera/camera.h"
 #include "scene/scene_internal.h"
 
@@ -474,6 +475,7 @@ post_draw(const r3d_span_target_t* target, const r3d_lens_t* lens, void* work, v
                 contact_blob_t* footprints =
                     r->contact.shape == SCENE_CONTACT_FEET ? contact_blobs_work_footprints(work) : &single;
                 const int count = scene_contact_blobs(scene, r, r->contact_light, footprints);
+                frame_record_note_contacts(footprints, count);
                 contact_blobs_draw(target, lens, footprints, count, work);
             }
         }

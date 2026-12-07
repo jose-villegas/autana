@@ -492,8 +492,8 @@ record_stop(void) {
     frame_record_stop();
     const bool closed = fclose(host.record) == 0;
     host.record = NULL;
-    fprintf(stderr, "RECORD %s frames=%lu dropped=%lu\n", host.record_path, (unsigned long)counts.frames,
-            (unsigned long)counts.dropped);
+    fprintf(stderr, "RECORD %s frames=%lu dropped=%lu resent=%lu\n", host.record_path, (unsigned long)counts.frames,
+            (unsigned long)counts.dropped, (unsigned long)counts.resent);
     return closed && counts.dropped == 0;
 }
 
