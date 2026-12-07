@@ -12,8 +12,9 @@ import time
 import pytest
 
 from console_pytest import REPLY_TIMEOUT_S
-from device_capture import BUILD_ID_RE, BUILD_ID_REQUEST
+from device_capture import IMU_QUARTER_RE
 
+# The console's UART under QEMU (sdkconfig.defaults.qemu).
 UART0 = 0x60000000
 INT_RAW = UART0 + 0x4
 INT_ENA = UART0 + 0xC
@@ -22,8 +23,10 @@ STATUS = UART0 + 0x1C
 RXFIFO_FULL = 1 << 0
 RXFIFO_TOUT = 1 << 8
 RXFIFO_CNT_MASK = 0xFF
-# Long enough for the line to reach QEMU and its RX timeout to fire.
-SETTLE_S = 1.0
+# A request whose reply nothing else prints: the boot's BUILD_ID could stand in for it.
+REQUEST = "IMU quarter 1"
+# How long the guest runs between looks at the UART while the line settles.
+SETTLE_STEP_S = 0.2
 
 
 @pytest.fixture
@@ -100,13 +103,20 @@ def test_a_line_whose_rx_timeout_was_cleared_is_still_read(console, gdb_port):
     gdb = GdbStub(gdb_port)
     enabled = gdb.read32(INT_ENA)
     gdb.write32(INT_ENA, enabled & ~(RXFIFO_FULL | RXFIFO_TOUT))
-    console.dut.write(BUILD_ID_REQUEST)
-    gdb.run_for(SETTLE_S)
-    waiting = gdb.read32(STATUS) & RXFIFO_CNT_MASK
-    assert waiting == len(BUILD_ID_REQUEST) + 1, waiting
-    assert gdb.read32(INT_RAW) & RXFIFO_TOUT, "the RX timeout did not fire"
+    console.dut.write(REQUEST)
+    line = len(REQUEST) + 1
+    deadline = time.monotonic() + REPLY_TIMEOUT_S
+    while True:
+        gdb.run_for(SETTLE_STEP_S)
+        waiting = gdb.read32(STATUS) & RXFIFO_CNT_MASK
+        fired = gdb.read32(INT_RAW) & RXFIFO_TOUT
+        if (waiting == line and fired) or time.monotonic() > deadline:
+            break
+    assert waiting == line, waiting
+    assert fired, "the RX timeout did not fire"
     gdb.write32(INT_CLR, RXFIFO_TOUT)
     gdb.write32(INT_ENA, enabled)
     gdb.detach()
 
-    console.dut.expect(BUILD_ID_RE.pattern.encode(), timeout=REPLY_TIMEOUT_S)
+    reply = console.dut.expect(IMU_QUARTER_RE.pattern.encode(), timeout=REPLY_TIMEOUT_S)
+    assert reply[1] == b"1", reply[0]
