@@ -40,7 +40,10 @@ RECORDED = {
     "textured": ["--scene", "stress-textured"],
     "foliage": ["--scene", "stress-foliage-near"],
     "contacts": ["--scene", "capybara-sponza"],
+    # A held camera: settle refines quiet rows between keyframes.
+    "held": ["--scene", "stress-curve-dense"],
 }
+BUILT_DATA = ("curves", "textured", "foliage", "contacts", "held")
 
 
 class RecordHost(unittest.TestCase):
@@ -112,6 +115,49 @@ class RecordHost(unittest.TestCase):
                              capture_output=True, text=True, env=env, timeout=600)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("CHECK 0 DIFFERS", run.stderr)
+
+    def replay(self, path, *args):
+        binary = build_host(ROOT / "launcher/tools/render/stream_render.sh", self.out / "replay")
+        return subprocess.run([str(binary), "--stream", str(path), "--quarter", "1", "-o",
+                               str(path.with_suffix(".bmp")), *args],
+                              capture_output=True, text=True, timeout=600,
+                              env=dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets")))
+
+    def from_keyframe(self, name, keep=lambda kind: True):
+        """The stream's header, then its frames from its second keyframe on, records `keep` passes."""
+        data = (self.out / (name + ".frec")).read_bytes()
+        start = next(f.index for f in self.stream(name).frames if f.keyframe and f.index > 0)
+        _, length = framerec.HEAD.unpack_from(data, 0)
+        out = bytearray(data[:framerec.HEAD.size + length])
+        for frame in self.stream(name).frames:
+            if frame.index < start:
+                continue
+            rows = [(kind, body) for kind, body in frame.records if keep(framerec.RECORD_TYPES.get(kind, kind))]
+            payload = b"".join(framerec.HEAD.pack(framerec.RECORD_TYPES.get(kind, kind), len(body)) + body
+                               for kind, body in rows)
+            head = framerec.FRAME.pack(frame.index, frame.dt_ms, frame.flags, frame.instances, frame.batches,
+                                       len(payload))
+            out += framerec.HEAD.pack(framerec.RECORD_TYPES["FRAME"], len(head)) + head + payload
+        return start, bytes(out)
+
+    def test_a_stream_cut_at_a_keyframe_needs_nothing_before_it(self):
+        for name in BUILT_DATA:
+            with self.subTest(scene=name):
+                start, data = self.from_keyframe(name)
+                path = self.out / (name + "-cut.frec")
+                path.write_bytes(data)
+                run = self.replay(path, "--check")
+                self.assertEqual(run.returncode, 0, run.stderr[-4000:])
+                matched = [int(i) for i in re.findall(r"CHECK (\d+) SAME", run.stderr)]
+                self.assertEqual(matched, [i for i in sorted(self.stream(name).checks) if i >= start])
+
+    def test_a_dynmesh_naming_curves_the_stream_lacks_is_refused(self):
+        _, data = self.from_keyframe("curves", lambda kind: kind != framerec.RECORD_TYPES["CURVES"])
+        path = self.out / "curves-lost.frec"
+        path.write_bytes(data)
+        run = self.replay(path)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("names unknown CURVES", run.stderr)
 
     def test_keyframe_carries_pre_draw_lod_state(self):
         for name in ("herd", "sponza", "budget"):

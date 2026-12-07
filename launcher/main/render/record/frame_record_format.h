@@ -135,6 +135,9 @@ typedef struct __attribute__((packed)) {
     uint32_t texturing; /* the TEXTURING id of the texturing the app attached, or 0 */
 } frame_record_dynmesh_t;
 
+#define FRAME_RECORD_DYNMESH_BYTES 25 /* DYNMESH content head, as Frame-Record-Format.md draws it */
+_Static_assert(sizeof(frame_record_dynmesh_t) == FRAME_RECORD_DYNMESH_BYTES, "DYNMESH layout moved");
+
 /* The rows follow, then the knots, as r3d_curve_set_at() reads them; `runs`
  * when the mesh has each run's box, which the reader computes again. */
 typedef struct __attribute__((packed)) {
@@ -143,6 +146,9 @@ typedef struct __attribute__((packed)) {
     uint32_t knots;
     uint8_t runs;
 } frame_record_curves_t;
+
+#define FRAME_RECORD_CURVES_BYTES 11
+_Static_assert(sizeof(frame_record_curves_t) == FRAME_RECORD_CURVES_BYTES, "CURVES layout moved");
 
 /* `materials` frame_record_material_t follow, each with its levels' texels,
  * then u8[R3D_TEXTURE_CHARTS] and i32 for each of `cluster_rows` clusters,
@@ -155,10 +161,16 @@ typedef struct __attribute__((packed)) {
     uint8_t materials;
 } frame_record_texturing_t;
 
+#define FRAME_RECORD_TEXTURING_BYTES 29
+_Static_assert(sizeof(frame_record_texturing_t) == FRAME_RECORD_TEXTURING_BYTES, "TEXTURING layout moved");
+
 typedef struct __attribute__((packed)) {
     uint8_t format, size_log2, levels;
     uint16_t colormap[R3D_TEXTURE_LIGHT_LEVELS][R3D_TEXTURE_COLOURS];
 } frame_record_material_t;
+
+#define FRAME_RECORD_MATERIAL_BYTES 1027
+_Static_assert(sizeof(frame_record_material_t) == FRAME_RECORD_MATERIAL_BYTES, "material layout moved");
 
 /* A contact footprint; CONTACT_MASK_BYTES of coverage follow when `masked`. */
 typedef struct __attribute__((packed)) {
@@ -166,6 +178,9 @@ typedef struct __attribute__((packed)) {
     float strength;
     uint8_t masked;
 } frame_record_blob_t;
+
+#define FRAME_RECORD_BLOB_BYTES 41
+_Static_assert(sizeof(frame_record_blob_t) == FRAME_RECORD_BLOB_BYTES, "CONTACT blob layout moved");
 
 typedef struct __attribute__((packed)) {
     char name[FRAME_RECORD_TUNE_NAME];

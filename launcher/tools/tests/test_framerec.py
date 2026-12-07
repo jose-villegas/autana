@@ -48,7 +48,9 @@ class FormatTests(unittest.TestCase):
             with self.subTest(flag=name):
                 self.assertEqual(getattr(framerec, name), read_define(FORMAT_HEADER, "FRAME_RECORD_" + name))
 
-        self.assertEqual(framerec.MESH.size, read_define(FORMAT_HEADER, "FRAME_RECORD_MESH_BYTES"))
+        for name in ("MESH", "DYNMESH", "CURVES", "TEXTURING", "MATERIAL", "BLOB"):
+            with self.subTest(layout=name):
+                self.assertEqual(getattr(framerec, name).size, read_define(FORMAT_HEADER, f"FRAME_RECORD_{name}_BYTES"))
 
 
 class RecordTests(unittest.TestCase):

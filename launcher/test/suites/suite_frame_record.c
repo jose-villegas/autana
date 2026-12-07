@@ -506,6 +506,57 @@ test_a_textured_built_mesh_carries_its_uvs_after_its_triangles(void) {
     TEST_ASSERT_EQUAL_MEMORY(triangle_uvs, dyn->body + before_uvs, sizeof triangle_uvs);
 }
 
+/* Two curves of two knots each, rows then knots as an LCRV holds them. */
+static const struct {
+    r3d_curve_t rows[2];
+    r3d_curve_knot_t knots[4];
+} two_curves = {{{0, 2, {0, 0, 0}, {4, 4, 0}}, {2, 2, {0, 0, 0}, {4, 4, 0}}},
+                {{0, 0, 0, 1, 7}, {4, 4, 0, 1, 7}, {0, 4, 0, 1, 7}, {4, 0, 0, 1, 7}}};
+
+/* Builds the rig's second quad from the triangle `frames` times, curves attached, recording each. */
+static void
+draw_built_with_curves(int frames) {
+    rig->quad[1].mesh.curves = two_curves.rows;
+    rig->quad[1].mesh.curve_count = 2;
+    for (int i = 0; i < frames; i++) {
+        frame_record_note_built(&rig->quad[1].mesh, &triangle, true);
+        draw_frame();
+    }
+    find_records();
+}
+
+static void
+test_a_built_meshs_curves_go_once_a_keyframe_interval_named_by_their_id(void) {
+    open_recording(-1);
+    suite_set_test_cleanup(forget_notes);
+    draw_built_with_curves(KEYFRAME_EVERY + 1);
+    const found_t* sent = first_in_frame(0, FRAME_RECORD_CURVES);
+    frame_record_curves_t head;
+    memcpy(&head, sent->body, sizeof head);
+    TEST_ASSERT_EQUAL_UINT16(2, head.curves);
+    TEST_ASSERT_EQUAL_UINT32(4, head.knots);
+    TEST_ASSERT_EQUAL_UINT8(0, head.runs);
+    TEST_ASSERT_EQUAL_UINT32(sizeof head + sizeof two_curves, sent->length);
+    TEST_ASSERT_EQUAL_MEMORY(&two_curves, sent->body + sizeof head, sizeof two_curves);
+    TEST_ASSERT_NOT_EQUAL_UINT32(0, head.id);
+    for (int k = 0; k <= KEYFRAME_EVERY; k++) {
+        frame_record_dynmesh_t built;
+        memcpy(&built, mesh_record(k, FRAME_RECORD_DYNMESH, 1)->body, sizeof built);
+        TEST_ASSERT_EQUAL_UINT32(head.id, built.curves);
+        TEST_ASSERT_EQUAL_UINT32(0, built.texturing);
+        TEST_ASSERT_EQUAL_INT(k % KEYFRAME_EVERY == 0, count_in_frame(k, FRAME_RECORD_CURVES));
+    }
+}
+
+static void
+test_curves_in_a_dropped_frame_go_again_in_the_keyframe_after_it(void) {
+    open_recording(1); /* the header, then frame 0 with the curves */
+    suite_set_test_cleanup(forget_notes);
+    draw_built_with_curves(2);
+    TEST_ASSERT_EQUAL_UINT32(1, frame_of(0).index);
+    TEST_ASSERT_EQUAL_INT(1, count_in_frame(0, FRAME_RECORD_CURVES));
+}
+
 /* The frame the context just drew, recorded as a generated one: it reuses the
  * last drawn frame's picture and draws no meshes. */
 static void
@@ -847,6 +898,8 @@ run_frame_record_suite(void) {
     RUN_TEST(test_a_posed_mesh_names_its_bind_and_its_palette_rides_each_keyframe_and_each_new_pose);
     RUN_TEST(test_a_built_mesh_carries_its_source_whole_each_keyframe_and_each_build);
     RUN_TEST(test_a_textured_built_mesh_carries_its_uvs_after_its_triangles);
+    RUN_TEST(test_a_built_meshs_curves_go_once_a_keyframe_interval_named_by_their_id);
+    RUN_TEST(test_curves_in_a_dropped_frame_go_again_in_the_keyframe_after_it);
     RUN_TEST(test_a_generated_frame_on_a_keyframes_turn_hands_the_keyframe_to_the_next_drawn_frame);
     RUN_TEST(test_generated_frames_after_a_drop_wait_for_a_drawn_keyframe);
     RUN_TEST(test_a_hash_whose_frame_is_dropped_rides_the_next_frame_taken);

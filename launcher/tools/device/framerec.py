@@ -35,6 +35,7 @@ TAG = read_define(Path(__file__).resolve().parents[2] / "main/shell/console/cons
 RECORD_TYPES = {
     "HEADER": 1, "PACK": 2, "FRAME": 3, "VIEW": 4, "CHOICE": 5,
     "MESH": 6, "POSE": 7, "DYNMESH": 8, "TUNE": 9, "CHECK": 10, "SETTINGS": 11, "LODSTATE": 12,
+    "CURVES": 13, "TEXTURING": 14, "CONTACT": 15,
 }
 RECORD_NAMES = {number: name for name, number in RECORD_TYPES.items()}
 # frame_record_kind_t: where a MESH's mesh came from
@@ -52,7 +53,11 @@ FRAME = struct.Struct("<IIBHHI")
 CHOICE = struct.Struct("<hBBHHH")
 MESH = struct.Struct("<HBBBB" + "BII" * 3 + "16f")
 POSE = struct.Struct("<HHH" + "BII")
-DYNMESH = struct.Struct("<HBBiIIB")
+DYNMESH = struct.Struct("<HBBiIIBII")
+CURVES = struct.Struct("<IHIB")
+TEXTURING = struct.Struct("<IIIIIIIB")
+MATERIAL = struct.Struct("<BBB512H")
+BLOB = struct.Struct("<10fB")
 TUNE = struct.Struct("<32si")
 CHECK = struct.Struct("<IHHI")
 MATRIX = struct.Struct("<16f")

@@ -234,7 +234,7 @@ class StreamProvider(unittest.TestCase):
         no_place = (NO_PACK, NO_ENTRY, 0)
         mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, 0, *no_place, *no_place, *no_place,
                                  *([0.0] * MATRIX_ELEMENTS))
-        source = framerec.DYNMESH.pack(0, 1, 0, 1, 1, 1, 0)
+        source = framerec.DYNMESH.pack(0, 1, 0, 1, 1, 1, 0, 0, 0)
         source += struct.pack("<3f3B3H", 0, 0, 1, 255, 255, 255, 65535, 65535, 65535)
         rows = [(name, body) for name, body in frame.records if name not in ("MESH", "POSE", "LODSTATE")]
         rows += [("MESH", mesh), ("DYNMESH", source)]
