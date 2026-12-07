@@ -472,21 +472,25 @@ open_batch(stream_mesh_t* m, frame_record_where_t where) {
     return refuse("batch place does not name a batch row");
 }
 
-static bool
-reserve(void** block, size_t* capacity, size_t bytes) {
-    if (*capacity >= bytes && *block != NULL) {
-        return true;
+/* `block` grown to hold `bytes`, or NULL (the block freed) when there is no
+ * memory for `what`. */
+static void*
+reserve(void* block, size_t* capacity, size_t bytes, const char* what) {
+    if (*capacity >= bytes && block != NULL) {
+        return block;
     }
     /* Doubled at least: a mesh rebuilt each frame (water) grows a little at
      * a time, and a realloc per frame is what the frame watch reports. */
     const size_t want = bytes > *capacity * 2 ? bytes : *capacity * 2;
-    void* grown = realloc(*block, want > 0 ? want : 1);
+    void* grown = realloc(block, want > 0 ? want : 1);
     if (grown == NULL) {
-        return refuse("no memory for replay mesh");
+        free(block);
+        *capacity = 0;
+        refuse("no memory for %s", what);
+        return NULL;
     }
-    *block = grown;
     *capacity = want;
-    return true;
+    return grown;
 }
 
 static bool
@@ -505,8 +509,9 @@ pose_mesh(stream_mesh_t* m) {
     }
     const size_t palette_bytes = (size_t)pose.joints * sizeof(mat4f_t);
     const size_t output_bytes = r3d_skin_output_bytes(&m->mesh);
-    if (!reserve(&m->palette, &m->palette_bytes, palette_bytes)
-        || !reserve(&m->output, &m->output_bytes, output_bytes)) {
+    m->palette = reserve(m->palette, &m->palette_bytes, palette_bytes, "skin palette");
+    m->output = reserve(m->output, &m->output_bytes, output_bytes, "skinned mesh");
+    if (m->palette == NULL || m->output == NULL) {
         return false;
     }
     mat4f_t* palette = m->palette;
@@ -520,7 +525,8 @@ pose_mesh(stream_mesh_t* m) {
     m->mesh = output.mesh;
     if (pose.lit > 0) {
         const size_t bytes = (size_t)pose.lit * sizeof m->mesh.colors[0];
-        if (!reserve(&m->colours, &m->colour_bytes, bytes)) {
+        m->colours = reserve(m->colours, &m->colour_bytes, bytes, "posed colours");
+        if (m->colours == NULL) {
             return false;
         }
         memcpy(m->colours, stream.bytes + m->pose_at + sizeof pose + palette_bytes, bytes);
@@ -549,7 +555,8 @@ attach_curves(stream_mesh_t* m, uint32_t id) {
     frame_record_curves_t row;
     memcpy(&row, stream.bytes + d->at, sizeof row);
     const size_t bytes = (size_t)row.curves * sizeof(r3d_curve_t) + (size_t)row.knots * sizeof(r3d_curve_knot_t);
-    if (!reserve(&m->curve_rows, &m->curve_row_bytes, bytes)) {
+    m->curve_rows = reserve(m->curve_rows, &m->curve_row_bytes, bytes, "curve rows");
+    if (m->curve_rows == NULL) {
         return false;
     }
     memcpy(m->curve_rows, stream.bytes + d->at + sizeof row, bytes);
@@ -558,7 +565,8 @@ attach_curves(stream_mesh_t* m, uint32_t id) {
         return refuse("CURVES %08x knots differ from its rows", id);
     }
     const size_t block_bytes = row.runs ? r3d_lit_mesh_curve_bytes(set) : row.knots * sizeof(uint16_t);
-    if (!reserve(&m->curve_block, &m->curve_block_bytes, block_bytes)) {
+    m->curve_block = reserve(m->curve_block, &m->curve_block_bytes, block_bytes, "curve errors");
+    if (m->curve_block == NULL) {
         return false;
     }
     if (row.runs) {
@@ -588,7 +596,8 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
     const size_t shifts = (size_t)row.cluster_rows * sizeof(int32_t);
     const size_t head =
         mathi_size_ceil(sizeof(r3d_mesh_textures_t) + (size_t)row.materials * sizeof(r3d_texture_t), _Alignof(int32_t));
-    if (!reserve(&m->textures, &m->texture_bytes, head + shifts)) {
+    m->textures = reserve(m->textures, &m->texture_bytes, head + shifts, "built texturing");
+    if (m->textures == NULL) {
         return false;
     }
     r3d_mesh_textures_t* block = m->textures;
@@ -636,7 +645,8 @@ build_mesh(stream_mesh_t* m) {
     r3d_dynamic_capacity_t capacity = r3d_dynamic_capacity_for((int)row.vertices, (int)row.triangles);
     capacity.textured = row.textured != 0;
     const size_t bytes = r3d_dynamic_mesh_bytes(capacity);
-    if (!reserve(&m->output, &m->output_bytes, bytes)) {
+    m->output = reserve(m->output, &m->output_bytes, bytes, "dynamic mesh");
+    if (m->output == NULL) {
         return false;
     }
     r3d_dynamic_mesh_t built;
@@ -654,7 +664,8 @@ build_mesh(stream_mesh_t* m) {
     for (size_t i = 0; i < STREAM_SOURCE_ARRAYS; i++) {
         offsets[i] = mem_carve(&source_bytes, sizes[i], alignment);
     }
-    if (!reserve(&m->source, &m->source_bytes, source_bytes)) {
+    m->source = reserve(m->source, &m->source_bytes, source_bytes, "dynamic mesh source");
+    if (m->source == NULL) {
         return false;
     }
     void* p = (uint8_t*)m->source + offsets[STREAM_SOURCE_POSITIONS];
@@ -714,7 +725,8 @@ open_mesh_texturing(stream_mesh_t* m, const asset_pack_t* pack, const char* mesh
         if (r3d_texture_open_uvs(pack, mesh_id, &uvs) != ASSET_OK || uvs.data == NULL) {
             return refuse("cannot open UVs for mesh %s", mesh_id);
         }
-        if (!reserve(&m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs))) {
+        m->textures = reserve(m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs), "mesh texturing");
+        if (m->textures == NULL) {
             return false;
         }
         block = m->textures;
@@ -940,7 +952,9 @@ read_data(uint16_t type, size_t at, size_t length) {
     if (find_data(type, id) != NULL) {
         return true;
     }
-    if (!reserve((void**)&stream.data, &stream.data_bytes, (stream.data_count + 1) * sizeof *stream.data)) {
+    stream.data = reserve(stream.data, &stream.data_bytes, (stream.data_count + 1) * sizeof *stream.data, "data index");
+    if (stream.data == NULL) {
+        stream.data_count = 0;
         return false;
     }
     stream.data[stream.data_count++] = (stream_data_t){id, type, at};
@@ -970,8 +984,10 @@ read_contact(size_t at, size_t length) {
     if (length != expected) {
         return refuse("invalid CONTACT length");
     }
-    if (!reserve((void**)&stream.contacts, &stream.contact_bytes,
-                 (stream.contact_count + 1) * sizeof *stream.contacts)) {
+    stream.contacts = reserve(stream.contacts, &stream.contact_bytes,
+                              (stream.contact_count + 1) * sizeof *stream.contacts, "contact index");
+    if (stream.contacts == NULL) {
+        stream.contact_count = 0;
         return false;
     }
     stream.contacts[stream.contact_count++] = at;
