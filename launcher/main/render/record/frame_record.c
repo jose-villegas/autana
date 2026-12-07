@@ -591,19 +591,13 @@ record_mesh(int index, const r3d_instance_t* instance, const r3d_batch_t* batch,
     }
 }
 
-#if TUNE_ENABLED
-/* Each tunable the recording counted, `i` (from 0) its index in registry order. */
-#define EACH_TUNABLE(e, i)                                                                                             \
-    for (const tune_entry_t* e = tune_shared()->first; e != NULL && (i) < rec->tunables; e = e->next, (i)++)
-#endif
-
 /* On a keyframe each tunable off its initial value, else each that changed:
  * a reader starts from the same build's initial values. */
 static void
 record_tunables(bool keyframe) {
 #if TUNE_ENABLED
     int i = 0;
-    EACH_TUNABLE(e, i) {
+    for (const tune_entry_t* e = tune_shared()->first; e != NULL && i < rec->tunables; e = e->next, i++) {
         const int32_t value = rec->tune_now[i];
         if (keyframe ? value != e->initial : value != rec->tuned[i]) {
             frame_record_tune_t t = {.value = value};
@@ -625,7 +619,9 @@ static void
 read_tunables(void) {
 #if TUNE_ENABLED
     int i = 0;
-    EACH_TUNABLE(e, i) { rec->tune_now[i] = *e->value; }
+    for (const tune_entry_t* e = tune_shared()->first; e != NULL && i < rec->tunables; e = e->next, i++) {
+        rec->tune_now[i] = *e->value;
+    }
 #endif
 }
 
