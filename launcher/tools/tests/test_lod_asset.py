@@ -75,10 +75,11 @@ class LodAssetTests(unittest.TestCase):
         from types import SimpleNamespace
         from r3d import mesh_bundle
         from r3d.fit import stage
+        from r3d.import_settings import SettingsError
         from r3d.lit_mesh import write_lit_mesh
         from r3d.lod.levels_stage import levels
         from r3d.objects.budget import bundle_count
-        from test_mesh_bundle import bundle_fixture
+        from test_mesh_bundle import bundle_fixture, keep_start
         from test_r3d_lod_bake import wavy_grid
         with tempfile.TemporaryDirectory() as folder:
             work = pathlib.Path(folder)
@@ -97,10 +98,7 @@ class LodAssetTests(unittest.TestCase):
             target = work / (job.asset_name + ".fit" + mesh_bundle.SUFFIX)
             def fit_main(args):
                 self.assertNotIn("--lod", args)
-                incoming = pathlib.Path(args[args.index("--start") + 1])
-                output = pathlib.Path(args[args.index("--out") + 1])
-                output.mkdir()
-                output.joinpath(incoming.name).write_bytes(incoming.read_bytes())
+                keep_start(args)
             with mock.patch.dict(sys.modules, {"r3d.appearance_simplify": SimpleNamespace(main=fit_main)}):
                 stage.fit(work / "scene.scene.toml", scene, job, work, start=start, target=target)
             fitted, _ = mesh_bundle.decode(target.read_bytes())
@@ -111,15 +109,13 @@ class LodAssetTests(unittest.TestCase):
             self.assertEqual(final_copies, copies)
             self.assertEqual([row for row in fitted if row[0] != job.asset_name],
                              [row for row in final if row[0] not in (job.asset_name, lod_asset.name_for_mesh(job.asset_name))])
-            # A fit that kept none of its start's copies levels into the bundle a fit that kept them gives: the
-            # copies come from the start.
-            seeded = mesh_bundle.encode([row for row in fitted if row[0] == job.asset_name], [])
+            rest_only = mesh_bundle.encode([row for row in fitted if row[0] == job.asset_name], [])
+            with self.assertRaisesRegex(SettingsError, "manifest differs from the start"):
+                levels(rest_only, job.asset_name, True, job.settings.meshlet_triangles, start=start.read_bytes())
             kept = levels(target.read_bytes(), job.asset_name, True, job.settings.meshlet_triangles,
                           start=start.read_bytes())
-            self.assertEqual(levels(seeded, job.asset_name, True, job.settings.meshlet_triangles,
-                                    start=start.read_bytes()), kept)
             self.assertEqual(kept, levels(target.read_bytes(), job.asset_name, True, job.settings.meshlet_triangles))
-            # A fit whose kept copy holds an LLOD this tool no longer reads levels the same: only its rest is read.
+            # Fitted colours depend on the exact copy LLOD row layout.
             from asset.asset_pack import build_pack, parse_pack
             packed = parse_pack(target.read_bytes())
             older = lod_asset.HEADER.pack(lod_asset.VERSION - 1, 1, 0)
@@ -127,8 +123,8 @@ class LodAssetTests(unittest.TestCase):
             older_fit = build_pack(sorted((name, kind, blob) for name, (kind, blob) in packed.items()))
             with self.assertRaisesRegex(ValueError, "LLOD version"):
                 mesh_bundle.decode(older_fit)
-            self.assertEqual(levels(older_fit, job.asset_name, True, job.settings.meshlet_triangles,
-                                    start=start.read_bytes()), kept)
+            with self.assertRaisesRegex(SettingsError, "copy .*: LLOD differs from the start"):
+                levels(older_fit, job.asset_name, True, job.settings.meshlet_triangles, start=start.read_bytes())
 
     def test_bundle_entry_id_is_part_of_the_mesh_key(self):
         import copy

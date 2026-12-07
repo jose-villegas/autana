@@ -49,8 +49,12 @@ class StandIn:
     kept: np.ndarray | None
 
 
-def regular(positions, rgb, tris, materials, budget, weight, options, lock):
-    p, c, t, kept = simplify_with_update(positions, rgb, tris, budget, weight, options, vertex_lock=lock)
+# The fit sets the stand-in and copy colours, so collapses price shape alone while simplify_with_update carries colours.
+COLOUR_WEIGHT = 0.0
+
+
+def regular(positions, rgb, tris, materials, budget, options, lock):
+    p, c, t, kept = simplify_with_update(positions, rgb, tris, budget, COLOUR_WEIGHT, options, vertex_lock=lock)
     return StandIn('regular', p, c, t, _label_after(tris, materials, kept, t), kept)
 
 
@@ -95,13 +99,13 @@ def box_stand_in(positions, rgb, tris, materials):
     return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
 
 
-def shape_at_floor(positions, rgb, tris, materials, weight, options, lock=None):
+def shape_at_floor(positions, rgb, tris, materials, options, lock=None):
     """Use the object's surface at its floor count, preserving locked vertices."""
     floor = box_minimum(positions, tris)
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     if floor == len(tris) or (lock is not None and np.any(lock)):
         return source
-    stand = regular(positions, rgb, tris, materials, floor, weight, options & ~PRUNE, None)
+    stand = regular(positions, rgb, tris, materials, floor, options & ~PRUNE, None)
     if len(stand.tris) == floor:
         return stand
     if len(stand.tris) > floor:
@@ -132,7 +136,7 @@ def _fill_sloppy_floor(positions, tris, materials, faces, floor):
     return np.concatenate([faces, tris[rows]]), np.concatenate([labels, materials[rows]])
 
 
-def plane(positions, rgb, tris, materials, budget, weight, options, lock):
+def plane(positions, rgb, tris, materials, budget, options, lock):
     if lock is not None and np.any(lock):
         return None
     parts = object_groups(positions, tris, np.arange(len(tris)))
@@ -182,7 +186,7 @@ def plane(positions, rgb, tris, materials, budget, weight, options, lock):
     if np.any(remaining):
         used, local = np.unique(tris[remaining], return_inverse=True)
         rest = regular(positions[used], rgb[used], local.reshape(-1, 3), materials[remaining],
-                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), weight, options, None)
+                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), options, None)
         out_t.append(rest.tris + sum(len(p) for p in out_p))
         out_p.append(rest.positions)
         out_c.append(rest.rgb)
@@ -235,10 +239,10 @@ def view_error(source, candidate):
 CANDIDATES = (regular, plane)
 
 
-def best_stand_in(positions, rgb, tris, materials, budget, weight, options, lock, *, accept=None):
+def best_stand_in(positions, rgb, tris, materials, budget, options, lock, *, accept=None):
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     candidates = [candidate for bake in CANDIDATES
-                  if (candidate := bake(positions, rgb, tris, materials, budget, weight, options, lock)) is not None
+                  if (candidate := bake(positions, rgb, tris, materials, budget, options, lock)) is not None
                   and (accept is None or accept(candidate))]
     if not candidates:
         return None, []
@@ -252,5 +256,5 @@ def best_stand_in(positions, rgb, tris, materials, budget, weight, options, lock
     result = candidates[chosen]
     error_text = 'unscored' if errors[chosen] is None else f'error {errors[chosen]:.6g}'
     log(f'  simplified {len(tris)} -> {len(result.tris)} triangles '
-        f'(budget {budget}, colour weight {weight:.3g}, {result.kind}, {error_text})')
+        f'(budget {budget}, {result.kind}, {error_text})')
     return result, rows

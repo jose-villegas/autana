@@ -693,11 +693,6 @@ r3d_pipeline_vertex_count(const r3d_pipeline_part_t* parts, int part_count) {
     return total;
 }
 
-bool
-r3d_pipeline_transform_forks(int count) {
-    return job_fork_pays(count, R3D_TRANSFORM_SPLIT_VERTEX_NS);
-}
-
 int
 r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int total, int first_permille) {
     int prefix = 0;

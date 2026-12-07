@@ -338,7 +338,7 @@ class FittedClothTests(unittest.TestCase):
         mesh, exact = meshes
         train = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.TRAIN_VIEWS, 0.0), "cuda")
         held_out = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.HELD_OUT_VIEWS, 0.5), "cuda")
-        points, rgb, _history = optimise(mesh, train, wave_sweep.VIEW_SIZE, report=0, device="cuda",
+        points, rgb, _history, _ = optimise(mesh, train, wave_sweep.VIEW_SIZE, report=0, device="cuda",
                                          clear=wave_sweep.CLEAR,
                                          source=SimpleNamespace(p=cloth.positions, tri_v=cloth.tris),
                                          **dict(wave_sweep.FIT_DEFAULTS, steps=FIT_STEPS))

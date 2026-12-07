@@ -114,7 +114,7 @@ class SeenTrianglesTests(unittest.TestCase):
         rest, _ = rest_bundle_entries(NAME, positions, np.full(positions.shape, 80), tris, np.zeros(len(tris), int))
         copies_assets = [row for row in parts if row[0] != job.asset_name]
         start = mesh_bundle.encode(copies_assets + rest, copies)
-        data = mesh_bundle.encode(rest, [])
+        data = start
         baseline = levels(data, NAME, True, MESHLET_TRIANGLES, start=start)
         culled = levels(data, NAME, True, MESHLET_TRIANGLES, start=start, camera=CAMERA)
         self.assertLess(len(finest(culled)[1]), len(finest(baseline)[1]))
