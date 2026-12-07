@@ -4018,6 +4018,58 @@ class RecordFramesTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(sink.getvalue(), self.FIRST + self.SECOND)
 
+    def test_a_damaged_packet_stops_the_board_without_waiting_for_a_stalled_sink(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        connection = RecordingBoard([framerec_packet(self.FIRST), bytes(damaged), framerec_packet(self.FIRST)])
+        quiet = threading.Event()
+
+        def lines():  # stdin stays open: only the damage ends the record
+            quiet.wait(STREAM_WAIT_SECONDS)
+            yield from ()
+
+        class StalledSink(io.BytesIO):
+            stopped_while_held = None
+
+            def write(self, data):
+                if self.stopped_while_held is None:
+                    deadline = time.monotonic() + 2
+                    while b"FRAMEREC STOP\n" not in connection.writes and time.monotonic() < deadline:
+                        time.sleep(0.001)
+                    self.stopped_while_held = b"FRAMEREC STOP\n" in connection.writes
+                return super().write(data)
+
+        sink, log = StalledSink(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    self.assertRaisesRegex(RuntimeError, "arrived damaged"):
+                device.record_frames(args, mock_store(), BOARD, lines(), sink, log)
+        finally:
+            quiet.set()
+        self.assertTrue(sink.stopped_while_held, "STOP waited for the sink to take the data before the damage")
+        self.assertEqual(sink.getvalue(), self.FIRST, "the data before the damage is kept, nothing after")
+
+    def test_a_failed_record_does_not_wait_for_a_stalled_sink(self):
+        held = threading.Event()
+
+        class StalledSink(io.BytesIO):
+            def write(self, data):
+                held.wait(10)
+                return super().write(data)
+
+        connection = RecordingBoard([framerec_packet(self.FIRST)], after_stop=[])  # the board never ends
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        started = time.monotonic()
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    mock.patch.object(device, "RECORD_END_SECONDS", 0.05), \
+                    self.assertRaisesRegex(RuntimeError, "no FRAMEREC_END"):
+                device.record_frames(args, mock_store(), BOARD, [], StalledSink(), io.StringIO())
+        finally:
+            held.set()
+        self.assertLess(time.monotonic() - started, 5, "the failure waited for the stalled sink")
+
     def test_a_refusal_after_begin_answers_a_typed_line_and_the_record_goes_on(self):
         connection = RecordingBoard([b"FRAMEREC_BEGIN ring=98304 keyframe_every=30\n", framerec_packet(self.FIRST),
                                      b"FRAMEREC_REFUSED: already recording\n", framerec_packet(self.SECOND)])
