@@ -27,6 +27,7 @@
 #include "math/linear/mat4f.h"
 #include "render/context/render_context.h"
 #include "render/r3d_lit_mesh.h"
+#include "render/r3d_pipeline.h"
 #include "render/raster.h"
 #include "render/raster_internal.h"
 #include "render/view/raster_copies.h"
@@ -1098,7 +1099,7 @@ test_a_tiny_batch_keeps_its_transform_offset(void) {
     r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
     const raster_stats_t stats = raster_census(&r->raster, &r->view);
     TEST_ASSERT_EQUAL_INT(1, stats.clusters);
-    TEST_ASSERT_FALSE(job_fork_pays(r->quad[0].cluster.vertex_count, R3D_TRANSFORM_SPLIT_VERTEX_NS));
+    TEST_ASSERT_FALSE(r3d_pipeline_transform_forks(r->quad[0].cluster.vertex_count));
 
     /* Steering moves the offset when the two halves take different positive times. */
     const int64_t readings_us[] = {0, 8, 15, 21, 26, 30, 33, 35, 36};

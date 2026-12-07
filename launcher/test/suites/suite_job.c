@@ -222,19 +222,14 @@ test_empty_fork_join_cost(void) {
     TEST_ASSERT_TRUE(job_try_core1(job_test_empty, NULL, 0));
     TEST_ASSERT_TRUE(job_wait(JOB_TEST_WAIT_MS));
 
-    int completed = 0;
     const int64_t began_us = timing_now_us();
-    for (; completed < rounds; completed++) {
-        if (!job_run_core1(job_test_empty, NULL, 0) || !job_wait(JOB_TEST_WAIT_MS)) {
-            break;
-        }
+    for (int round = 0; round < rounds; round++) {
+        TEST_ASSERT_TRUE(job_try_core1(job_test_empty, NULL, 0));
+        TEST_ASSERT_TRUE(job_wait(JOB_TEST_WAIT_MS));
     }
     const int64_t elapsed_us = timing_now_us() - began_us;
-    if (completed == rounds) {
-        (void)perf_goal("job.fork_join", elapsed_us / rounds, goal_us);
-    }
-    TEST_ASSERT_EQUAL_INT(rounds, completed);
     TEST_ASSERT_GREATER_THAN_INT64(0, elapsed_us);
+    (void)perf_goal("job.fork_join", elapsed_us / rounds, goal_us);
 }
 
 typedef struct {
