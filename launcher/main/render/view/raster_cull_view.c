@@ -124,8 +124,6 @@ clear(const raster_attachment_t* self, const raster_t* raster, void* pixels, siz
 static void
 begin(const raster_attachment_t* self, const raster_t* raster, const render_view_t* view) {
     raster_cull_t* s = self->state;
-    s->next_cluster = 0;
-    s->next_triangle = 0;
     if (s->spectating) {
         return;
     }
@@ -160,18 +158,15 @@ hidden_skipped(void* state, int entry, int cluster, unsigned slice) {
  * its cluster; both count from 1 across the drawn list. */
 static bool
 writer(const raster_attachment_t* self, int entry, r3d_span_writer_t* out) {
-    raster_cull_t* s = self->state;
-    const r3d_lit_mesh_t* mesh = raster_drawn_at(s->raster, entry)->mesh;
-    *out = (r3d_span_writer_t){.span = raster_attachment_tag};
-    if (s->spectating) {
-        out->step = R3D_SPAN_STEP_CLUSTER;
-        out->value = 1U + (uint32_t)s->next_cluster;
-    } else {
-        out->step = R3D_SPAN_STEP_TRIANGLE;
-        out->value = 1U + (uint32_t)s->next_triangle;
+    const raster_cull_t* s = self->state;
+    uint32_t first = 1U;
+    for (int i = 0; i < entry; i++) {
+        const r3d_lit_mesh_t* mesh = raster_drawn_at(s->raster, i)->mesh;
+        first += (uint32_t)(s->spectating ? mesh->cluster_count : mesh->triangle_count);
     }
-    s->next_cluster += mesh->cluster_count;
-    s->next_triangle += mesh->triangle_count;
+    *out = (r3d_span_writer_t){.span = raster_attachment_tag,
+                               .step = s->spectating ? R3D_SPAN_STEP_CLUSTER : R3D_SPAN_STEP_TRIANGLE,
+                               .value = first};
     return true;
 }
 

@@ -2836,7 +2836,7 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     build_wall_and_stack(wall);
     parts_t* const card = parts_buffer(&other_parts);
     parts_begin(card);
-    parts_add_rect(card, 0, 0, 40, 30, 200, 200);
+    parts_add_rect(card, 0, 0, 40, 30, -20, 200);
     TEST_ASSERT_TRUE(BATCH_COPIES * card->mesh.vertex_count <= wall->mesh.vertex_count);
     mat4f_t* models = frame_held.models = malloc(sizeof(*models) * BATCH_COPIES);
     TEST_ASSERT_NOT_NULL(models);
@@ -2861,10 +2861,9 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     memcpy(want, raster_color(&work->raster), sizeof(*want) * W * H);
     memcpy(want + (W * H), raster_depth(&work->raster), sizeof(*want) * W * H);
     work->raster.settings = NULL;
-    /* The large mesh alone, then as many copies a batch as its clusters hold. */
-    const int per_batch = mathi_min(BATCH_COPIES, wall->mesh.cluster_count / card->mesh.cluster_count);
-    TEST_ASSERT_EQUAL_INT(1 + per_batch, raster_batch_end(&work->raster, 1));
-    TEST_ASSERT_LESS_THAN_INT(1 + BATCH_COPIES, raster_batch_count(&work->raster));
+    /* The visible cards share the first batch. The culled card sorts last. */
+    TEST_ASSERT_EQUAL_INT(BATCH_COPIES - 1, raster_batch_end(&work->raster, 0));
+    TEST_ASSERT_EQUAL_INT(3, raster_batch_count(&work->raster));
     raster_draw(&work->raster, &work->view);
     raster_cull_frame_compose(&work->frame, &work->raster, false);
     TEST_ASSERT_EQUAL_INT(raster_batch_count(&work->raster), work->frame.transform_batches);

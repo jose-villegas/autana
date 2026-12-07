@@ -656,6 +656,19 @@ pixels_of(const scene_t* s, uint32_t rgb) {
 }
 
 static void
+test_cull_view_writer_tags_follow_census_entry(void) {
+    scene_t* s = scene_open();
+    scene_draw(s);
+    const raster_attachment_t attachment = raster_cull_view(s->context.debug_view_state);
+    r3d_span_writer_t tag;
+    for (int entry = SCENE_QUADS - 1; entry >= 0; entry--) {
+        TEST_ASSERT_TRUE(attachment.writer(&attachment, entry, &tag));
+        TEST_ASSERT_EQUAL_UINT32(1 + entry * TRIANGLES_PER_QUAD, tag.value);
+        TEST_ASSERT_EQUAL_INT(R3D_SPAN_STEP_TRIANGLE, tag.step);
+    }
+}
+
+static void
 test_cull_view_gives_each_cluster_its_fate(void) {
     scene_t* s = scene_open();
     scene_draw(s);
@@ -1506,6 +1519,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_triangle_sort_adds_to_the_counts_it_is_given);
     RUN_TEST(test_the_draw_fills_the_triangles_the_count_sets_up);
     RUN_TEST(test_per_triangle_writer_tags_the_triangle_that_won_each_pixel);
+    RUN_TEST(test_cull_view_writer_tags_follow_census_entry);
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
     RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);

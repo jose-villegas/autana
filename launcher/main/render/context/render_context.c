@@ -291,31 +291,30 @@ current_step(const render_context_t* c) {
     return c->policy == RENDER_STEPPED ? c->control.step : c->predict.step;
 }
 
-raster_attachment_t
+image_format_t
 render_context_debug_view_widest(void) {
-    raster_attachment_t widest = {0};
+    image_format_t widest = 0;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     for (size_t i = 0; i < sizeof views / sizeof views[0]; i++) {
-        const raster_attachment_t attachment = views[i].attachment(NULL);
-        if (IMAGE_PITCH(attachment.format, 1) > IMAGE_PITCH(widest.format, 1)) {
-            widest.format = attachment.format;
-        }
-        if (attachment.writer != NULL) {
-            widest.writer = attachment.writer;
+        const image_format_t format = views[i].attachment(NULL).format;
+        if (IMAGE_PITCH(format, 1) > IMAGE_PITCH(widest, 1)) {
+            widest = format;
         }
     }
 #endif
     return widest;
 }
 
-/* Reserve space for changing debug views without taking a larger block.
- * Keep the attachment locals off the raster draw's stack chain. */
+/* The scratch the raster needs as it stands, and in a build that can show a
+ * debug view no less than with the widest view's pixels: showing a view, or
+ * another after it, then needs no larger block. Keep the attachment
+ * locals off the raster draw's stack chain. */
 static __attribute__((noinline)) size_t
 scratch_bytes_with_view(render_context_t* c) {
     size_t needed = raster_scratch_bytes(&c->raster);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     if (c->raster.attachment_count <= (int)(sizeof c->debug_view_attached / sizeof c->debug_view_attached[0])) {
-        const raster_attachment_t widest = render_context_debug_view_widest();
+        const raster_attachment_t widest = {.format = render_context_debug_view_widest()};
         const raster_attachment_t* const attached[] = {&widest};
         const raster_attachment_t* const* shown = c->raster.attachments;
         const int count = c->raster.attachment_count;

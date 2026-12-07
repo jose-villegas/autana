@@ -52,9 +52,9 @@ in the panel's quarter turn, fits the lens to the shorter picture side,
 ignores the pose's scale and keeps its roll. Poses follow
 [math/linear's conventions](../math/Conventions.md#conventions).
 
-Mesh instances share one depth buffer. The raster draws them in order of
-their nearest bound in view depth, then draws the packed batch copies.
-Near instances can hide farther clusters before triangle setup.
+Mesh instances share one depth buffer. The raster orders them by the nearest
+depth of each root box past the near plane, then draws the packed batch
+copies. Near instances can hide farther clusters before triangle setup.
 
 `r3d_lens_place()` composes an instance's model matrix with the lens
 `r3d_lens_init()` built, so culling, the vertex transform and near clipping

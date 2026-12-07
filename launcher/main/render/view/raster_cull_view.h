@@ -110,11 +110,10 @@ typedef struct {
 
 typedef struct {
     raster_cull_from_t from;
-    bool spectating;                 /* drawing from the spectator */
-    bool spectated;                  /* this frame drew from the spectator: an observer or cullview.from */
-    int pass;                        /* raster_cull_pass_t: which of the frame's draws is next */
-    int clusters, triangles;         /* drawn this frame, the level each instance drew */
-    int next_cluster, next_triangle; /* the next instance's first IDs, as the draw reaches it */
+    bool spectating;         /* drawing from the spectator */
+    bool spectated;          /* this frame drew from the spectator: an observer or cullview.from */
+    int pass;                /* raster_cull_pass_t: which of the frame's draws is next */
+    int clusters, triangles; /* drawn this frame, the level each instance drew */
     const raster_t* raster;
     render_view_t camera, spectator;
     transformf_t spectator_pose; /* what `spectator` was made from, exactly: render_view_pose() only to rounding */
