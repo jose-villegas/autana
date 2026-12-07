@@ -1,9 +1,12 @@
-# A square of ground 600 m across, just below the street, to the horizon in every view.
+# A square of ground 600 m across, below the street, to the horizon in every view.
+# The street's surface lies about 50 cm above it. A 16-bit inverse-depth step at view depth z is
+# z^2 / (65535 * near_z), near_z 6 cm, so the street stays a step in front of the ground out to about 44 m;
+# within a step the two tie and the ground shows through the street in dashes.
 mtllib ground.mtl
-v -30000 10 -30000
-v 30000 10 -30000
-v 30000 10 30000
-v -30000 10 30000
+v -30000 -40 -30000
+v 30000 -40 -30000
+v 30000 -40 30000
+v -30000 -40 30000
 vt 0 0
 vt 1 0
 vt 1 1
