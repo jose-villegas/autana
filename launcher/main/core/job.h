@@ -6,7 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Measured empty core-1 round-trip cost. The job.fork_join row reports to 1 us. */
+/* 4000 empty job_run_core1() and job_wait() round trips average 23.2 us. The
+ * job.fork_join perf row reports to 1 us. */
 #define JOB_FORK_JOIN_NS   23000
 
 #define JOB_CTX_MAX        128
