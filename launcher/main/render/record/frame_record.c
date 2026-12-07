@@ -22,6 +22,8 @@
 #define RECORDED_SLOTS_MAX 512
 /* A frame's bytes before the buffer grows. */
 #define FRAME_BYTES_FIRST  (32U * 1024U)
+/* CURVES and TEXTURING ids a keyframe interval has carried; a full table sends again. */
+#define SENT_IDS_MAX       16
 
 /* Keyed by positions: a scene draws its own copy of the mesh struct. The
  * bind is kept by value, and a drawn mesh matches a note only with the same
@@ -94,6 +96,10 @@ typedef struct {
     frame_record_check_t check;
     render_settings_t settings; /* as last recorded */
     frame_record_counts_t counts;
+    uint32_t sent[SENT_IDS_MAX]; /* CURVES and TEXTURING ids since the last keyframe */
+    int sent_count;
+    uint8_t* contacts; /* this frame's CONTACT records, whole */
+    size_t contact_size, contact_capacity;
 } recording_t;
 
 static recording_t* rec;
@@ -248,6 +254,121 @@ record(frame_record_type_t type, const void* body, size_t length) {
     put(body, length);
 }
 
+/* Each part of a record's body: hashed into its id, or written. */
+typedef struct {
+    const void* bytes;
+    size_t count;
+} part_t;
+
+static size_t
+parts_bytes(const part_t* parts, int count) {
+    size_t bytes = 0;
+    for (int i = 0; i < count; i++) {
+        bytes += parts[i].count;
+    }
+    return bytes;
+}
+
+/* The crc32 of a record's head past its id, then its parts; never 0: 0 names nothing. */
+static uint32_t
+parts_id(const uint8_t* head_bytes, size_t head_size, const part_t* parts, int count) {
+    uint32_t crc = crc32_update(0, head_bytes + sizeof(uint32_t), head_size - sizeof(uint32_t));
+    for (int i = 0; i < count; i++) {
+        crc = crc32_update(crc, parts[i].bytes, parts[i].count);
+    }
+    return crc != 0 ? crc : 1U;
+}
+
+/* Whether this keyframe interval has carried `id`; notes it as carried. */
+static bool
+sent_before(uint32_t id) {
+    for (int i = 0; i < rec->sent_count; i++) {
+        if (rec->sent[i] == id) {
+            return true;
+        }
+    }
+    if (rec->sent_count < SENT_IDS_MAX) {
+        rec->sent[rec->sent_count++] = id;
+    }
+    return false;
+}
+
+/* `head` (its id first) and `parts` as one record, unless this keyframe interval carried the id. */
+static uint32_t
+record_once(frame_record_type_t type, void* head_bytes, size_t head_size, const part_t* parts, int count) {
+    const uint32_t id = parts_id(head_bytes, head_size, parts, count);
+    memcpy(head_bytes, &id, sizeof id);
+    if (!sent_before(id)) {
+        head(type, head_size + parts_bytes(parts, count));
+        put(head_bytes, head_size);
+        for (int i = 0; i < count; i++) {
+            put(parts[i].bytes, parts[i].count);
+        }
+    }
+    return id;
+}
+
+/* The curves an app attached to a built mesh, as a CURVES record. */
+static uint32_t
+record_curves(const r3d_lit_mesh_t* mesh) {
+    if (mesh->curve_count == 0) {
+        return 0;
+    }
+    const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
+    const size_t knots = r3d_curve_knot_count(set);
+    frame_record_curves_t c = {
+        .curves = (uint16_t)set.curve_count, .knots = (uint32_t)knots, .runs = mesh->curve_runs != NULL};
+    const part_t parts[] = {
+        {set.curves, (size_t)set.curve_count * sizeof set.curves[0]},
+        {set.knots, knots * sizeof set.knots[0]},
+    };
+    return record_once(FRAME_RECORD_CURVES, &c, sizeof c, parts, 2);
+}
+
+/* The materials a recorded texturing holds at most; a mesh with more drops its frame. */
+#define TEXTURING_MATERIALS_MAX 8
+#define TEXTURING_PARTS         (3 + (TEXTURING_MATERIALS_MAX * (1 + R3D_TEXTURE_LEVELS_MAX)))
+
+/* The texturing an app attached to a built mesh, as a TEXTURING record. */
+static uint32_t
+record_texturing(const r3d_lit_mesh_t* mesh) {
+    const r3d_mesh_texturing_t* t = mesh->texturing;
+    if (t == NULL) {
+        return 0;
+    }
+    frame_record_texturing_t h = {
+        .vertices = t->vertex_count,
+        .clusters = t->cluster_count,
+        .triangles = t->triangle_count,
+        .uvs = t->uv_count,
+        .cluster_rows = (uint32_t)mesh->cluster_count,
+        .code_bytes = ((uint32_t)mesh->triangle_count + R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE - 1U)
+                      / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE,
+        .materials = (uint8_t)t->material_count,
+    };
+    if (t->material_count > TEXTURING_MATERIALS_MAX) {
+        rec->overflowed = true;
+        return 0;
+    }
+    part_t parts[TEXTURING_PARTS];
+    int count = 0;
+    frame_record_material_t materials[TEXTURING_MATERIALS_MAX];
+    for (int m = 0; m < t->material_count; m++) {
+        const r3d_texture_t* texture = &t->materials[m];
+        materials[m] = (frame_record_material_t){texture->format, texture->size_log2, texture->levels, {{0}}};
+        memcpy(materials[m].colormap, texture->colormap, sizeof materials[m].colormap);
+        parts[count++] = (part_t){&materials[m], sizeof materials[m]};
+        for (int l = 0; l < texture->levels; l++) {
+            parts[count++] =
+                (part_t){texture->texels[l], r3d_texture_level_bytes(texture->format, texture->size_log2 - l)};
+        }
+    }
+    parts[count++] = (part_t){t->cluster_material, (size_t)h.cluster_rows * sizeof t->cluster_material[0]};
+    parts[count++] = (part_t){t->cluster_shift, (size_t)h.cluster_rows * sizeof t->cluster_shift[0]};
+    parts[count++] = (part_t){t->triangle_code, h.code_bytes};
+    return record_once(FRAME_RECORD_TEXTURING, &h, sizeof h, parts, count);
+}
+
 _Static_assert(ASSET_STORE_MOUNTS_MAX <= 32, "packs_named holds a bit per asset_store slot");
 
 /* Where `address` sits in a pack, naming the pack first if this keyframe
@@ -319,10 +440,12 @@ record_pose(int index, const r3d_lit_mesh_t* posed, noted_skin_t* skin, bool key
 }
 
 static void
-record_built(int index, noted_built_t* b, bool keyframe) {
+record_built(int index, const r3d_lit_mesh_t* drawn, noted_built_t* b, bool keyframe) {
     if (!keyframe && !b->fresh) {
         return;
     }
+    const uint32_t curves = record_curves(drawn);
+    const uint32_t texturing = record_texturing(drawn);
     const r3d_mesh_source_t* s = &b->source;
     const size_t positions = (size_t)s->vertex_count * sizeof s->positions[0];
     const size_t colours = (size_t)s->vertex_count * sizeof s->colors[0];
@@ -334,7 +457,9 @@ record_built(int index, noted_built_t* b, bool keyframe) {
                                          .position_scale = b->position_scale,
                                          .vertices = (uint32_t)s->vertex_count,
                                          .triangles = (uint32_t)s->triangle_count,
-                                         .textured = s->uvs != NULL};
+                                         .textured = s->uvs != NULL,
+                                         .curves = curves,
+                                         .texturing = texturing};
     head(FRAME_RECORD_DYNMESH, sizeof mesh + positions + colours + triangles + uvs);
     put(&mesh, sizeof mesh);
     put(s->positions, positions);
@@ -398,7 +523,7 @@ record_mesh(int index, const r3d_instance_t* instance, const r3d_batch_t* batch,
     if (skin != NULL) {
         record_pose(index, mesh, skin, keyframe);
     } else if (b != NULL) {
-        record_built(index, b, keyframe);
+        record_built(index, mesh, b, keyframe);
     }
 }
 
@@ -483,6 +608,7 @@ frame_record_stop(void) {
         (void)rec->out.write(rec->out.sink, rec->bytes, rec->size);
     }
     memory_free(rec->lod_state);
+    memory_free(rec->contacts);
     memory_free(rec->tuned);
     memory_free(rec->bytes);
     memory_free(rec->slots);
@@ -601,6 +727,11 @@ keyframe_due(void) {
     return rec->keyframe_next || (rec->index % rec->keyframe_every == 0);
 }
 
+bool
+frame_record_keyframe_due(void) {
+    return rec != NULL && keyframe_due();
+}
+
 static void
 snapshot_lod_state(const frame_record_context_t* context, const raster_t* raster) {
     frame_record_lodstate_t state = {.pick_round = raster->pick_round};
@@ -663,6 +794,7 @@ frame_record_frame(const frame_record_context_t* context, const raster_t* raster
     }
     if (keyframe) {
         rec->packs_named = 0;
+        rec->sent_count = 0;
     }
     record_frame_head(context, raster, dt_ms, keyframe);
     if (!generated) {
@@ -670,7 +802,9 @@ frame_record_frame(const frame_record_context_t* context, const raster_t* raster
         if (keyframe) {
             record_lod_state();
         }
+        put(rec->contacts, rec->contact_size);
     }
+    rec->contact_size = 0;
     rec->index++;
     /* The FRAME record leads the bytes: its count of what follows it. */
     const size_t frame_end = sizeof(frame_record_head_t) + sizeof(frame_record_frame_t);
@@ -684,6 +818,63 @@ frame_record_frame(const frame_record_context_t* context, const raster_t* raster
     }
     settle(taken, due, keyframe);
     FRAME_COST_END(recorded_from, FRAME_RECORD_STAGE_NAME);
+}
+
+/* Grows the contact buffer by `more`, or marks the frame overflowed. */
+static bool
+reserve_contacts(size_t more) {
+    if (rec->contact_size + more <= rec->contact_capacity) {
+        return true;
+    }
+    const size_t capacity = (rec->contact_size + more) * 2;
+    uint8_t* bigger = memory_alloc(capacity, MEMORY_PSRAM);
+    if (bigger == NULL) {
+        rec->overflowed = true;
+        return false;
+    }
+    if (rec->contacts != NULL) {
+        memcpy(bigger, rec->contacts, rec->contact_size);
+    }
+    memory_free(rec->contacts);
+    rec->contacts = bigger;
+    rec->contact_capacity = capacity;
+    return true;
+}
+
+static void
+put_contact(const void* bytes, size_t count) {
+    memcpy(rec->contacts + rec->contact_size, bytes, count);
+    rec->contact_size += count;
+}
+
+void
+frame_record_note_contacts(const contact_blob_t* blobs, int count) {
+    if (rec == NULL || count <= 0) {
+        return;
+    }
+    size_t length = sizeof(uint16_t);
+    for (int i = 0; i < count; i++) {
+        length += sizeof(frame_record_blob_t) + (blobs[i].mask != NULL ? CONTACT_MASK_BYTES : 0U);
+    }
+    if (!reserve_contacts(sizeof(frame_record_head_t) + length)) {
+        return;
+    }
+    const frame_record_head_t h = {(uint16_t)FRAME_RECORD_CONTACT, (uint32_t)length};
+    const uint16_t blob_count = (uint16_t)count;
+    put_contact(&h, sizeof h);
+    put_contact(&blob_count, sizeof blob_count);
+    for (int i = 0; i < count; i++) {
+        const contact_blob_t* b = &blobs[i];
+        const frame_record_blob_t row = {{b->centre.x, b->centre.y, b->centre.z},
+                                         {b->u.x, b->u.y, b->u.z},
+                                         {b->v.x, b->v.y, b->v.z},
+                                         b->strength,
+                                         b->mask != NULL};
+        put_contact(&row, sizeof row);
+        if (b->mask != NULL) {
+            put_contact(b->mask->coverage, CONTACT_MASK_BYTES);
+        }
+    }
 }
 
 void

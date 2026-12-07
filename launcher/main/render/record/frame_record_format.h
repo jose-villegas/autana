@@ -9,14 +9,20 @@
  * Packs are named once each, by PACK, and a mesh then names its pack by slot
  * and its entry by index: the reader loads the same pack bytes, which the
  * PACK's crc32 proves. Floats are the engine's own, matrices whole.
+ *
+ * What an app adds to a built mesh, its curves and its texturing, goes as a
+ * CURVES or TEXTURING record named by an id, the crc32 of its bytes. A
+ * DYNMESH names them by id. Each goes before the first DYNMESH naming it
+ * since the last keyframe, so a keyframe still holds everything a redraw needs.
  */
 #pragma once
 
 #include <stdint.h>
 
 #include "render/lod/r3d_lod.h"
+#include "render/texture/r3d_texture.h"
 
-#define FRAME_RECORD_VERSION        3
+#define FRAME_RECORD_VERSION        4
 #define FRAME_RECORD_BUILD_ID_BYTES 32
 #define FRAME_RECORD_PACK_NAME      32
 #define FRAME_RECORD_MATRIX         16 /* floats of a mat4f_t */
@@ -36,13 +42,16 @@ typedef enum {
     FRAME_RECORD_VIEW = 4, /* the frame's render_view_t, as the engine holds it */
     FRAME_RECORD_CHOICE = 5,
     FRAME_RECORD_MESH = 6,
-    FRAME_RECORD_POSE = 7,      /* frame_record_pose_t, then float[16] per joint, then u8[3] per lit vertex */
-    FRAME_RECORD_DYNMESH = 8,   /* frame_record_dynmesh_t, then float[3] and u8[3] per vertex, u16[3] per triangle,
+    FRAME_RECORD_POSE = 7,       /* frame_record_pose_t, then float[16] per joint, then u8[3] per lit vertex */
+    FRAME_RECORD_DYNMESH = 8,    /* frame_record_dynmesh_t, then float[3] and u8[3] per vertex, u16[3] per triangle,
                                * then a textured mesh's i16[2] UV per vertex */
-    FRAME_RECORD_TUNE = 9,      /* a tunable's value: on a keyframe each off its initial, else each that changed */
-    FRAME_RECORD_CHECK = 10,    /* the crc32 of a keyframe's composed picture, in a later frame's records */
-    FRAME_RECORD_SETTINGS = 11, /* the context's render_settings_t, as the engine holds it: each keyframe and change */
-    FRAME_RECORD_LODSTATE = 12, /* pre-draw pick phase and steering, then coarse word counts and words */
+    FRAME_RECORD_TUNE = 9,       /* a tunable's value: on a keyframe each off its initial, else each that changed */
+    FRAME_RECORD_CHECK = 10,     /* the crc32 of a keyframe's composed picture, in a later frame's records */
+    FRAME_RECORD_SETTINGS = 11,  /* the context's render_settings_t, as the engine holds it: each keyframe and change */
+    FRAME_RECORD_LODSTATE = 12,  /* pre-draw pick phase and steering, then coarse word counts and words */
+    FRAME_RECORD_CURVES = 13,    /* frame_record_curves_t, then the curve rows and their knots, as an LCRV holds them */
+    FRAME_RECORD_TEXTURING = 14, /* frame_record_texturing_t, then each material, cluster charts, shifts and codes */
+    FRAME_RECORD_CONTACT = 15,   /* one contact_blobs_draw(): u16 count, then a frame_record_blob_t and mask each */
 } frame_record_type_t;
 
 /* Where a drawn mesh came from. */
@@ -55,8 +64,7 @@ typedef enum {
 
 static inline size_t
 frame_record_lod_words(frame_record_kind_t kind, const r3d_lit_mesh_t* mesh) {
-    return kind == FRAME_RECORD_BATCH || kind == FRAME_RECORD_BUILT ? R3D_LOD_STATE_WORDS(mesh->lod_group_count)
-                                                                    : r3d_lod_instance_words(mesh);
+    return kind == FRAME_RECORD_BATCH ? R3D_LOD_STATE_WORDS(mesh->lod_group_count) : r3d_lod_instance_words(mesh);
 }
 
 typedef struct __attribute__((packed)) {
@@ -122,8 +130,42 @@ typedef struct __attribute__((packed)) {
     uint8_t fitted, double_sided;
     int32_t position_scale;
     uint32_t vertices, triangles;
-    uint8_t textured; /* its UVs follow the triangles, in LUVS's form */
+    uint8_t textured;   /* its UVs follow the triangles, in LUVS's form */
+    uint32_t curves;    /* the CURVES id of the curves the app attached, or 0 */
+    uint32_t texturing; /* the TEXTURING id of the texturing the app attached, or 0 */
 } frame_record_dynmesh_t;
+
+/* The rows follow, then the knots, as r3d_curve_set_at() reads them; `runs`
+ * when the mesh has each run's box, which the reader computes again. */
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    uint16_t curves;
+    uint32_t knots;
+    uint8_t runs;
+} frame_record_curves_t;
+
+/* `materials` frame_record_material_t follow, each with its levels' texels,
+ * then u8[R3D_TEXTURE_CHARTS] and i32 for each of `cluster_rows` clusters,
+ * then `code_bytes` of triangle codes. The four counts are the texturing's
+ * own; its UVs are the ones the mesh's build copied. */
+typedef struct __attribute__((packed)) {
+    uint32_t id;
+    uint32_t vertices, clusters, triangles, uvs;
+    uint32_t cluster_rows, code_bytes;
+    uint8_t materials;
+} frame_record_texturing_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t format, size_log2, levels;
+    uint16_t colormap[R3D_TEXTURE_LIGHT_LEVELS][R3D_TEXTURE_COLOURS];
+} frame_record_material_t;
+
+/* A contact footprint; CONTACT_MASK_BYTES of coverage follow when `masked`. */
+typedef struct __attribute__((packed)) {
+    float centre[3], u[3], v[3];
+    float strength;
+    uint8_t masked;
+} frame_record_blob_t;
 
 typedef struct __attribute__((packed)) {
     char name[FRAME_RECORD_TUNE_NAME];
