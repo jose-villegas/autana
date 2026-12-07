@@ -58,6 +58,7 @@ typedef struct {
     void (*overlay)(void* state, int width, int height);
     /* True for a view that draws the scene's probe grid; in a scene without one the picture is the shaded one. */
     bool needs_probes;
+    /* True for a view of the curves: while it is picked, each frame draws them, whatever render.curves says. */
     bool needs_curves;
 } render_debug_view_t;
 
