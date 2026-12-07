@@ -52,21 +52,34 @@ def candidates(src, settings, rules) -> list[CardGroup]:
             share = see_through_share(src, ids, settings.alpha_keep, settings.seed)
             if share < CARD_SEE_THROUGH_MIN:
                 continue
-        owners = src.tri_o[ids]
-        carved = np.isin(owners, list(rules))
-        if carved.any():
-            names = [str(i) for i in range(len(src.object_names))]
-            for partition in (ids[carved], ids[~carved]):
-                partition_owners = src.tri_o[partition]
-                by_object = grouped_indices(partition_owners)
-                objects = source_objects(src.p, src.tri_v[partition], src.tri_m[partition], partition_owners, names)
-                for shape in match_instances(objects):
-                    first = int(shape.instances[0].object_name)
-                    out.append(CardGroup(material, share, shape.instances, partition[by_object[first]]))
-        else:
-            identity = Instance(str(owners[0]), np.eye(3), np.zeros(3), False, 0.0)
-            out.append(CardGroup(material, share, (identity,), ids))
+        carved = np.isin(src.tri_o[ids], list(rules))
+        out.extend(shape_groups(src, material, share, ids[carved], keep_single=True))
+        out.extend(shape_groups(src, material, share, ids[~carved], keep_single=False))
     return out
+
+
+def shape_groups(src, material, share, ids, *, keep_single):
+    """One group per rigid shape of `ids`' objects, drawn by each of its copies. Unless `keep_single`, objects
+    whose shape has no other copy stay together in one identity group, as one card set in world space."""
+    if not len(ids):
+        return []
+    owners = src.tri_o[ids]
+    if not keep_single and len(np.unique(owners)) == 1:
+        return [CardGroup(material, share, (Instance(str(owners[0]), np.eye(3), np.zeros(3), False, 0.0),), ids)]
+    by_object = grouped_indices(owners)
+    names = [str(i) for i in range(len(src.object_names))]
+    groups, single = [], []
+    for shape in match_instances(source_objects(src.p, src.tri_v[ids], src.tri_m[ids], owners, names)):
+        first = int(shape.instances[0].object_name)
+        if keep_single or len(shape.instances) > 1:
+            groups.append(CardGroup(material, share, shape.instances, ids[by_object[first]]))
+        else:
+            single.append(ids[by_object[first]])
+    if single:
+        rest = np.sort(np.concatenate(single))
+        identity = Instance(str(src.tri_o[rest[0]]), np.eye(3), np.zeros(3), False, 0.0)
+        groups.append(CardGroup(material, share, (identity,), rest))
+    return groups
 
 
 def coverage_passes(covered):

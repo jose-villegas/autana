@@ -862,6 +862,17 @@ class CardTests(unittest.TestCase):
         self.assertEqual({frozenset(int(copy.object_name) for copy in group.copies) for group in groups},
                          {frozenset(carved), frozenset(set(range(len(transforms))) - carved)})
 
+    def test_free_repeats_make_one_card_group_per_shape_and_unique_objects_share_one(self):
+        from r3d.cards.decide import candidates
+
+        settings, src, transforms = self.repeated_card_fixture(distinct=True)
+        settings.cards.always = ['leaf']
+        repeated, unique = sorted(candidates(src, settings, {}), key=lambda group: -len(group.copies))
+        self.assertEqual({int(copy.object_name) for copy in repeated.copies}, set(range(len(transforms))))
+        np.testing.assert_array_equal(repeated.triangles, np.flatnonzero(src.tri_o == 0))
+        self.assertEqual(len(unique.copies), 1)
+        np.testing.assert_array_equal(unique.triangles, np.flatnonzero(src.tri_o == len(transforms)))
+
     def test_always_accepts_a_carved_candidate(self):
         from r3d.cards.decide import candidates
 
