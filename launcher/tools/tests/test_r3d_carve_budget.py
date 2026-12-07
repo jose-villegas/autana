@@ -12,8 +12,9 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from r3d import mesh_bundle, mesh_import, simplify
+from r3d import lcol_asset, mesh_bundle, mesh_import, simplify
 from r3d.fit import stage
+from r3d.fit.copies import drawn_copies
 from r3d.import_settings import SettingsError
 from r3d.objects import detail, objects_report
 from test_mesh_bundle import bundle_fixture
@@ -45,7 +46,7 @@ class DerivedDetailTests(unittest.TestCase):
             return NS(positions=p, tris=t[:1]), []
         with patch('r3d.objects.stand_ins.best_stand_in', side_effect=stand), \
                 patch.object(detail, 'surface_error', side_effect=lambda *args: 1.00001 if len(asks) < 2 else 0):
-            simplify.stand_in_within(p, p, t, np.zeros(len(t)), 100, 1, 0, None, 1)
+            simplify.stand_in_within(p, p, t, np.zeros(len(t)), 100, 0, None, 1)
         self.assertGreaterEqual(asks[1], asks[0] * simplify.MIN_BUDGET_GROWTH)
 
 
@@ -110,14 +111,19 @@ class FitCeilingTests(unittest.TestCase):
             calls.append(command)
             out = work / 'fitted'
             out.mkdir()
-            fitted = pathlib.Path(command[command.index('--start') + 1]).read_bytes()
+            rest = pathlib.Path(command[command.index('--start') + 1])
+            fitted, rows = mesh_bundle.decode(rest.read_bytes())
             if output_extra:
                 from r3d.lit_mesh import build_lit_mesh, bundle_entries
                 positions = np.concatenate([geometry.positions + [i * 8, 0, 0] for i in range(3)])
                 triangles = np.concatenate([geometry.tris + i * len(geometry.positions) for i in range(3)])
                 mesh = build_lit_mesh(positions, np.tile(geometry.rgb, (3, 1)), triangles, np.zeros(3, dtype=int))
-                fitted = mesh_bundle.encode(bundle_entries(job.asset_name, mesh), [])
-            (out / (job.asset_name + '.bundle')).write_bytes(fitted)
+                fitted = bundle_entries(job.asset_name, mesh)
+            source = pathlib.Path(command[command.index('--copies') + 1])
+            entries, copies = mesh_bundle.decode(source.read_bytes())
+            colours = {lcol_asset.name_for_mesh(row['mesh']) for row in drawn_copies(entries, copies)}
+            fitted.extend(entry for entry in entries if entry[1] == lcol_asset.TYPE and entry[0] in colours)
+            (out / rest.name).write_bytes(mesh_bundle.encode(fitted, rows))
         with patch('r3d.appearance_simplify.main', side_effect=fake_fit):
             stage.fit('scene', scene, job, work, start=start)
         return calls

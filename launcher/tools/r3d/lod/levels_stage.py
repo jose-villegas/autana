@@ -1,6 +1,9 @@
 """CPU levels stage: rebake a fit's rest mesh beside its start's copy entries."""
-from r3d import mesh_bundle, morph_asset
+from asset.asset_pack import PackError, parse_pack
+from r3d import lcol_asset, lod_asset, mesh_bundle, morph_asset
 from r3d.curves import curve_format
+from r3d.fit.copies import drawn_copies
+from r3d.import_settings import SettingsError
 from r3d.lit_mesh import finest_triangles, read_rest_mesh, rest_bundle_entries
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
@@ -8,14 +11,21 @@ from r3d.lod.seen_triangles import cull_rest
 
 
 def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **options):
-    """The bundle `data` with its rest `name` rebaked with levels. Every other entry and the copy rows come from
-    `start`, the bytes the fit began from, when given: the fit only moves the rest, so a fit that kept a start's
-    copies, levelled or not, in this LLOD or an older one, gives the same bundle. The rest's curves stay, and
-    so do its morph targets when the bundle the entries come from had them. With `camera` (region, near plane),
-    trim finest triangles that free-space probes cannot see, keeping each cluster nonempty."""
-    fitted, fitted_copies = mesh_bundle.decode(data, rest_only=start is not None)
+    """Rebake the fitted rest with levels beside the start's copy geometry and curves.
+
+    Fitted copy colours require the start's copy layout. Keep the rest's morph targets.
+    With `camera`, trim finest triangles that free-space probes cannot see, keeping each cluster nonempty."""
+    if start is not None:
+        entries, copies = mesh_bundle.decode(start)
+    try:
+        if start is not None and copies:
+            entries = _fitted_copy_colours(data, entries, copies)
+        fitted, fitted_copies = mesh_bundle.decode(data, rest_only=start is not None)
+    except PackError as error:
+        raise SettingsError(f"fitted bundle: {error}") from error
     mesh = read_rest_mesh(fitted, fitted_copies)
-    entries, copies = (fitted, fitted_copies) if start is None else mesh_bundle.decode(start)
+    if start is None:
+        entries, copies = fitted, fitted_copies
     entries = mesh_bundle.rename_rest(entries, copies, name)
     rest_assets = mesh_bundle.rest_asset_names(entries, mesh_bundle.rest_parts(entries, copies))
     replaced = {key for key, kind, _ in entries if key in rest_assets and kind != curve_format.TYPE}
@@ -28,3 +38,40 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     if camera is not None:
         rest = cull_rest(rest, camera, build_morph)
     return mesh_bundle.encode([row for row in entries if row[0] not in replaced] + rest, copies)
+
+
+def _fitted_copy_colours(data, entries, copies):
+    """Reuse fitted LCOL only when its placements and stored row layout match the start."""
+    fitted = parse_pack(data)
+    shapes = {row["mesh"] for row in copies}
+    colour_keys = {lcol_asset.name_for_mesh(shape) for shape in shapes}
+    for key, (kind, _) in fitted.items():
+        if kind == lcol_asset.TYPE and key not in colour_keys:
+            raise SettingsError(f"fitted bundle LCOL {key} has no copy in the start")
+    manifest = fitted.get(mesh_bundle.MANIFEST)
+    if manifest != (mesh_bundle.MANIFEST_TYPE, mesh_bundle.encode_manifest(copies)):
+        raise SettingsError(f"fitted bundle copy manifest differs from the start ({', '.join(sorted(shapes))})")
+    start = {name: (kind, blob) for name, kind, blob in entries}
+    selected = {}
+    for row in drawn_copies(entries, copies):
+        shape = row["mesh"]
+        selected[shape] = max(row["colour_set"], selected.get(shape, 0))
+    replacements = {}
+    for shape, colour_set in selected.items():
+        lod = lod_asset.name_for_mesh(shape)
+        key = lcol_asset.name_for_mesh(shape)
+        try:
+            if fitted.get(shape) != start[shape]:
+                raise ValueError("LMSH differs from the start")
+            if fitted.get(lod) != start.get(lod):
+                raise ValueError("LLOD differs from the start")
+            kind, blob = fitted.get(key, (None, None))
+            if kind != lcol_asset.TYPE:
+                raise ValueError("fitted LCOL is missing or has the wrong type")
+            if blob[:lcol_asset.HEADER.size] != start[key][1][:lcol_asset.HEADER.size]:
+                raise ValueError("LCOL layout differs from the start")
+            lcol_asset.validate_mesh(blob, start[shape][1], colour_set)
+        except ValueError as error:
+            raise SettingsError(f"copy {shape}: {error}") from error
+        replacements[key] = blob
+    return [(name, kind, replacements.get(name, blob)) for name, kind, blob in entries]
