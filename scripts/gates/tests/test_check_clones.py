@@ -275,6 +275,12 @@ class CloneTests(unittest.TestCase):
                            "launcher/main/b.c": rows}, 80)
         self.assertEqual(pairs, [])
 
+    def test_a_literal_tables_declarator_and_designators_are_ignored_but_a_copy_beside_them_is_not(self):
+        rows = "            0x7f, 0x7d, 0x7b, 0x79, 0x77, 0x75, 0x74, 0x72,\n" * 4
+        self.assert_ignored_declaration("static const uint8_t seeds[KINDS][1U << BITS] = {\n    [SEED_RECIP] =\n"
+                                        "        {\n" + rows + "        },\n    [SEED_RSQRT] =\n        {\n" + rows)
+        self.assert_ignored_declaration("};\n\nstatic const uint16_t font_letters[26] = {\n" + rows)
+
     def assert_ignored_declaration(self, declaration):
         self.assertEqual(gate.filter_pairs([self.pair(fragment=declaration)]), [])
         copied = self.pair(fragment=BLOCK + declaration)
