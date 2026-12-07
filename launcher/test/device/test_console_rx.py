@@ -47,6 +47,8 @@ class GdbStub:
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=REPLY_TIMEOUT_S)
         self.pending = b""
         self.command("?")
+        # Debug accesses write RAM only; physical ones reach the UART's registers.
+        assert self.command("Qqemu.PhyMemMode:1") == "OK"
 
     def _byte(self):
         if not self.pending:
