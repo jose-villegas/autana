@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -285,6 +286,12 @@ class CloneTests(unittest.TestCase):
         rows = "    0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B, 0x5BED, 0x7497, 0x126A,\n" * 3
         self.assert_ignored_declaration(rows + "};\n\n/* the next table */\nstatic const uint8_t")
         self.assert_ignored_declaration(rows + "};\n// a function\nstatic uint16_t")
+
+    def test_stacked_comments_after_a_statement_are_read_in_linear_time(self):
+        fragment = "};\n" + "/* c */\n" * 200 + "foo("
+        started = time.monotonic()
+        gate.filter_pairs([self.pair(fragment=fragment)])
+        self.assertLess(time.monotonic() - started, 1.0)
 
     def assert_ignored_declaration(self, declaration):
         self.assertEqual(gate.filter_pairs([self.pair(fragment=declaration)]), [])

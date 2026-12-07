@@ -10,8 +10,9 @@ already held (code moved out of it). A surviving shrink gives no headroom.
 checking new pairs. MIN_TOKENS is 80: longer copied helpers and test setup
 are detected, including renamed identifiers and changed literal values.
 A shorter Python function pairs with another whose body is the same up to
-the names it binds (see function_shape). Literal-only fragments, counting a table's declarator and
-designators and a next declaration's cut-off first words as literal, and exact self-matches are excluded. Literal-only and renaming object-like #defines are blanked on both sides
+the names it binds (see function_shape). Literal-only fragments, counting a table's declarator
+and designators and a next declaration's cut-off first words as literal, and exact self-matches
+are excluded. Literal-only and renaming object-like #defines are blanked on both sides
 before matching, preserving line numbers; a declaration statement is written
 one declarator per statement and parentheses after no name, `)` or `]` are
 blanked, so neither a split nor an added grouping counts as copying. The pinned
@@ -104,7 +105,7 @@ C_LITERAL = (r'''(?:[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|'''
 TABLE_NAMES = re.compile(r"(?:[A-Za-z_]\w*[ \t]+)*[A-Za-z_]\w*(?:\s*\[[^\]\n]*\])+\s*=\s*\{|\[\s*[A-Za-z_]\w*\s*\]\s*=")
 # A fragment that ends after a statement or block in bare words holds only the first words of the next
 # declaration, cut off at the fragment's edge: they name no code either.
-CUT_DECLARATION = re.compile(r"(?<=[;}])((?:\s|/\*.*?\*/|//[^\n]*)*)(?:[A-Za-z_]\w*[ \t]+)*[A-Za-z_]\w*\s*\Z", re.DOTALL)
+CUT_DECLARATION = re.compile(r"(?<=[;}])((?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*)(?:[A-Za-z_]\w*[ \t]+)*[A-Za-z_]\w*\s*\Z", re.DOTALL)
 # A define naming one identifier only renames it, as a test renames the code it includes.
 LITERAL_BODY = re.compile(rf"\s*(?:{C_LITERAL}|[A-Za-z_]\w*|\{{\s*(?:{C_LITERAL}(?:\s*,\s*{C_LITERAL})*\s*,?)?\s*\}})\s*")
 
