@@ -10,9 +10,11 @@ import threading
 import traceback
 import signal
 import sys
-import ctypes
 import contextlib
 from collections import deque
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/lib"))
+from process_tree import end_with_parent  # noqa: E402
 
 GIB = 1024 ** 3
 WSL_MEMORY_REQUIRED_BYTES = 6 * GIB
@@ -140,15 +142,6 @@ def gpu_resident_bytes():
     return gpu
 
 
-def parent_death_signal(parent_pid):
-    if sys.platform == "linux":
-        library = ctypes.CDLL(None, use_errno=True)
-        if library.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG failed")
-        if os.getppid() != parent_pid:
-            os.kill(os.getpid(), signal.SIGKILL)
-
-
 def peak_rss(pid=None):
     return status_bytes(pid or os.getpid(), "VmHWM")
 
@@ -262,7 +255,7 @@ def function_name(function):
 
 def _task(connection, function, args, estimates=FIT_BYTES, parent_pid=None):
     global _task_reservation
-    parent_death_signal(parent_pid if parent_pid is not None else os.getppid())
+    end_with_parent(parent_pid)
     if hasattr(os, "setsid"):
         os.setsid()
     _task_reservation = estimates
@@ -281,6 +274,20 @@ def _task(connection, function, args, estimates=FIT_BYTES, parent_pid=None):
               f"peak_rss_bytes={peak_rss()} "
               f"peak_gpu_reserved_bytes={device}", flush=True)
         connection.close()
+
+
+def worker_pool(max_workers=None, initializer=None, initargs=(), context=None):
+    """A process pool whose workers end with this process (spawn unless `context` is given).
+
+    Every pool in the tools starts here, so none can miss the parent-death hook."""
+    return concurrent.futures.ProcessPoolExecutor(max_workers, mp_context=context or multiprocessing.get_context("spawn"),
+                                                  initializer=_pool_worker_init, initargs=(initializer, initargs))
+
+
+def _pool_worker_init(initializer, initargs):
+    end_with_parent()
+    if initializer is not None:
+        initializer(*initargs)
 
 
 class TaskExecutor:

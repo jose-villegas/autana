@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "perf_budget.h"
 #endif
 
 typedef struct {
@@ -209,6 +210,28 @@ test_a_host_try_refuses_rather_than_running_inline(void) {
 #endif
 
 #ifdef DEVICE_BUILD
+static void
+job_test_empty(void* ctx) {
+    (void)ctx;
+}
+
+static void
+test_empty_fork_join_cost(void) {
+    const int rounds = 4000;
+    const int64_t goal_us = 0;
+    TEST_ASSERT_TRUE(job_try_core1(job_test_empty, NULL, 0));
+    TEST_ASSERT_TRUE(job_wait(JOB_TEST_WAIT_MS));
+
+    const int64_t began_us = timing_now_us();
+    for (int round = 0; round < rounds; round++) {
+        TEST_ASSERT_TRUE(job_try_core1(job_test_empty, NULL, 0));
+        TEST_ASSERT_TRUE(job_wait(JOB_TEST_WAIT_MS));
+    }
+    const int64_t elapsed_us = timing_now_us() - began_us;
+    TEST_ASSERT_GREATER_THAN_INT64(0, elapsed_us);
+    (void)perf_goal("job.fork_join", elapsed_us / rounds, goal_us);
+}
+
 typedef struct {
     volatile bool* finished;
 } job_slow_ctx_t;
@@ -315,6 +338,7 @@ suite_job(void) {
     RUN_TEST(test_a_try_on_an_idle_worker_reaches_core_1);
     RUN_TEST(test_a_try_refuses_while_a_job_is_outstanding);
     RUN_TEST(test_a_task_holding_core_1_steers_work_off_it);
+    RUN_TEST(test_empty_fork_join_cost);
 #endif
 }
 

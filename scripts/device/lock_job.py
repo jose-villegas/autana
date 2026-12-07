@@ -12,8 +12,8 @@ import os
 import sys
 import time
 
-import device_lock
-from process_tree import create_kill_on_close_job
+import device_lock  # noqa: F401  (puts scripts/lib on the path for process_tree)
+from process_tree import PROCESS_QUERY_LIMITED_INFORMATION, create_kill_on_close_job, windows_kernel32
 
 GRACE_SECONDS = 2.0
 POLL_SECONDS = 0.05
@@ -21,7 +21,6 @@ BASIC_PROCESS_ID_LIST = 3
 MAX_MEMBERS = 256
 ERROR_MORE_DATA = 234
 PROCESS_TERMINATE = 0x0001
-PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 _job = None
 _kernel32 = None
@@ -41,7 +40,7 @@ def binding():
     if _kernel32 is None:
         import ctypes
         from ctypes import wintypes
-        kernel32 = device_lock.windows_kernel32()
+        kernel32 = windows_kernel32()
         kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         kernel32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
                                                        ctypes.c_void_p, wintypes.DWORD,

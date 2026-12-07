@@ -182,12 +182,16 @@ app exits.
 ### On both cores
 
 The work before the framebuffer runs in the app's `update()`, overlapped
-with sending the previous frame. Each stage is split between the two cores:
+with sending the previous frame.
+
+The transform forks when the batch's visible vertex count ×
+`R3D_TRANSFORM_SPLIT_VERTEX_NS` reaches `JOB_FORK_JOIN_NS`. Below that
+threshold, the caller transforms the whole batch and keeps its learned split.
 
 - Core 1's half is dispatched through `core/job.h`. It runs inline when
   core 1 is busy, and always on a host.
-- Present shares core 1, so `job_run_steered()` times both halves of every
-  stage and moves work toward the faster core.
+- Present shares core 1, so `job_run_steered()` times both halves of each
+  forked stage and moves work toward the faster core.
 
 ```mermaid
 sequenceDiagram
@@ -202,9 +206,13 @@ sequenceDiagram
     C0->>J: cull the dominant curve set's boxes, then set up visible ribbons, past each share
     Note over C0: the same before each share
     J-->>C0: job_wait() after each, the last before the first batch
-    C0->>J: transform the clusters past the instance's transform share
-    Note over C0: transform the clusters before it
-    J-->>C0: job_wait()
+    alt fork pays
+        C0->>J: transform the clusters past the batch's share
+        Note over C0: transform the clusters before that share
+        J-->>C0: job_wait()
+    else below the break-even
+        Note over C0: transform the whole batch
+    end
     Note over C0: pick the row at the instance's top share
     C0->>J: clear depth and draw the rows above it
     Note over C0: clear depth and draw the rows below it

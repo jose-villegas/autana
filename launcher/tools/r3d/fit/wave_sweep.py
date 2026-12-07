@@ -194,7 +194,7 @@ def run_one(mode, shape, amplitude, frequency, fit, device="cuda"):
                                       double=np.full(len(coarse.tris), int(double)))
         mesh = start_mesh(path)
     source = SimpleNamespace(p=truth.positions, tri_v=truth.tris)
-    points, rgb, _history = optimise(mesh, train, VIEW_SIZE, report=0, device=device, clear=CLEAR, source=source, **fit)
+    points, rgb, _history, _ = optimise(mesh, train, VIEW_SIZE, report=0, device=device, clear=CLEAR, source=source, **fit)
     fitted = mesh._replace(points=points, rgb=rgb)
     row = {"mode": mode, "shape": shape, "amplitude": amplitude, "frequency": frequency}
     row.update(shape_measures(coarse.surface, mesh.points, points, mesh.vertex_point[mesh.tris]))
