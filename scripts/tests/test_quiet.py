@@ -1,6 +1,7 @@
 """quiet_end's failure summary lists the pattern's lines, not text a passing test printed."""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,6 +62,28 @@ class QuietFailedSectionTests(unittest.TestCase):
             done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
         shown = [line.strip() for line in done.stdout.splitlines()[1:]]
         self.assertEqual(shown, ["== failed.py ==", "line 3", "line 4", "Segmentation fault"])
+
+    def test_a_label_with_a_dot_and_a_backslash_is_matched_as_written(self):
+        label = r"dir\a.b"
+        log_text = f"== dirxaxb ==\nwrong\n== {label} ==\nright\n"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "run.log"
+            log.write_text(log_text, encoding="utf-8")
+            script = (f'. "{SCRIPTS / "quiet.sh"}"\nQUIET_LOG="{log.as_posix()}" QUIET_STATUS=0\n'
+                      "QUIET_ERROR_PATTERN='^FAIL: '\nquiet_record 'dir\\a.b' 1\nquiet_end sample\n")
+            done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+        self.assertEqual([line.strip() for line in done.stdout.splitlines()[1:]], [f"== {label} ==", "right"])
+
+
+class CrashReportedUnittestTests(unittest.TestCase):
+    def test_it_runs_unittest_with_the_arguments_given(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "test_one.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n", encoding="utf-8")
+            done = subprocess.run([sys.executable, str(SCRIPTS / "lib" / "crash_reported_unittest.py"), "discover",
+                                   "-s", directory, "-p", "test_one.py"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Ran 1 test", done.stderr)
 
 
 class QuietTeeTests(unittest.TestCase):

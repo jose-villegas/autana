@@ -321,12 +321,16 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: tool-tests-ccache-windows-${{ matrix.shard }}-${{ github.run_id }}
           restore-keys: tool-tests-ccache-windows-${{ matrix.shard }}-
-      # A native crash past Python's own shutdown, where the faulthandler is off, leaves a minidump here (Windows
-      # Error Reporting's LocalDumps), uploaded below when the shard fails.
+      # A native crash in any process, past Python's own shutdown too where the faulthandler is off, leaves a
+      # minidump here (Windows Error Reporting's LocalDumps, no dialog), uploaded below when the shard fails.
+      # TOOL_TESTS_CRASH_REPORTS has run-tool-tests.sh let its Python crashes through to Windows Error Reporting.
       - name: Crash dumps
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\python.exe'
+          $wer = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+          New-ItemProperty -Path $wer -Name DontShowUI -PropertyType DWord -Value 1 -Force | Out-Null
+          $key = "$wer\LocalDumps"
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value "${{ runner.temp }}\crash-dumps" -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 1 -Force | Out-Null
@@ -334,6 +338,7 @@ jobs:
       - name: Tool tests
         if: ${{ !cancelled() }}
         env:
+          TOOL_TESTS_CRASH_REPORTS: "1"
           CCACHE_DIR: ${{ runner.temp }}/ccache
           # A full run's objects take under 0.1 GB (`ccache --show-stats` at the log's end).
           CCACHE_MAXSIZE: 256M
