@@ -52,8 +52,11 @@ sink_write(void* state, const uint8_t* bytes, size_t count) {
     if (console_stream_write(state, bytes, count, FRAMEREC_HELD_WAIT_MS)) {
         return true;
     }
-    static const bool stop = false;
-    (void)console_frame_post(console_frame_slots(), &console_framerec_slot, &stop);
+    /* Only a frame's write stops the record: START and STOP end it themselves. */
+    if (stream != NULL && !stopping) {
+        static const bool stop = false;
+        (void)console_frame_post(console_frame_slots(), &console_framerec_slot, &stop);
+    }
     return false;
 }
 
@@ -86,14 +89,13 @@ start(void) {
     }
     stopping = false;
     counts = (frame_record_counts_t){0};
-    stream = opened;
     const frame_record_out_t out = {sink_fits, sink_write, opened, CONSOLE_PACKET_BYTES_MAX};
     if (!frame_record_start(&out, FRAME_RECORD_KEYFRAME_EVERY)) {
         console_emit_line("FRAMEREC_REFUSED: the recorder has no memory", "");
-        stream = NULL;
         console_stream_close(opened, NULL, NULL);
         return;
     }
+    stream = opened;
     char line[FRAMEREC_LINE_MAX];
     (void)snprintf(line, sizeof line, "FRAMEREC_BEGIN ring=%u keyframe_every=%d", (unsigned)FRAMEREC_RING_BYTES,
                    FRAME_RECORD_KEYFRAME_EVERY);
@@ -106,9 +108,9 @@ answer(const void* payload) {
     if (starting) {
         start();
     } else if (stream != NULL && !stopping) {
+        stopping = true;
         counts = frame_record_counts();
         frame_record_stop();
-        stopping = true;
         console_stream_close(stream, ended, NULL);
     } else {
         console_emit_line("FRAMEREC_REFUSED: not recording", "");

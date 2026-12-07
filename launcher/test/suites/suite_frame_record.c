@@ -1,6 +1,6 @@
 /* frame_record against a render context drawing the raster rig: the stream
  * opens with its header, keyframes carry every mesh and the frames between
- * only what moved, a frame the sink refuses is dropped whole and counted
+ * only what moved, a frame the sink has no room for is dropped whole and counted
  * with the next one a keyframe, a changed tunable rides in the next frame,
  * a keyframe's composed picture is hashed into a CHECK that waits for a
  * frame the sink takes, a generated frame is never a keyframe, and a mesh
@@ -49,13 +49,14 @@ typedef struct {
     uint8_t* bytes;
     size_t size;
     int writes;
-    int asked;      /* frames between keyframes the recorder asked about */
-    int no_room;    /* the asked frame (0 is the first) with no room, or -1 */
-    int gone;       /* the write (0 is the header's first) the reader is gone at, or -1 */
-    size_t ring;    /* a link's ring this many bytes long, which the reader drains when full; 0: none */
-    size_t queued;  /* in the ring, not yet drained */
-    size_t largest; /* the most bytes one write handed over */
-    int waits;      /* writes that waited for the reader to drain the ring */
+    int asked;            /* frames between keyframes the recorder asked about */
+    int no_room;          /* the asked frame (0 is the first) with no room, or -1 */
+    int gone;             /* the write (0 is the header's first) the reader is gone at, or -1 */
+    size_t ring;          /* a link's ring this many bytes long, which the reader drains when full; 0: none */
+    size_t queued;        /* in the ring, not yet drained */
+    size_t largest;       /* the most bytes one write handed over */
+    int waits;            /* writes that waited for the reader to drain the ring */
+    void (*on_ask)(void); /* runs as the recorder asks for room: between a frame's two walks */
 } sink_t;
 
 typedef struct {
@@ -73,6 +74,9 @@ static int found_count;
 static bool
 fits(void* state, size_t count) {
     sink_t* s = state;
+    if (s->on_ask != NULL) {
+        s->on_ask();
+    }
     return s->asked++ != s->no_room && (s->ring == 0 || s->queued + count <= s->ring);
 }
 
@@ -294,6 +298,34 @@ test_a_keyframe_larger_than_the_links_ring_crosses_it_in_slices(void) {
     TEST_ASSERT_TRUE(sink->waits > 0);
 }
 
+/* A frame between keyframes goes when the ring holds it, to the byte, and
+ * drops before its first byte when the ring is one byte short. */
+static void
+test_a_frame_between_keyframes_drops_when_the_ring_is_one_byte_short(void) {
+    open_recording(-1);
+    draw_frame();
+    size_t before = sink->size;
+    draw_frame();
+    const size_t delta = sink->size - before;
+    sink->ring = delta - 1;
+    sink->queued = 0; /* the reader caught up between frames */
+    const int writes = sink->writes;
+    draw_frame();
+    TEST_ASSERT_EQUAL_INT(writes, sink->writes);
+    TEST_ASSERT_EQUAL_UINT32(1, frame_record_counts().dropped);
+    sink->ring = 0;
+    draw_frame(); /* the keyframe after the drop */
+    draw_frame(); /* the interval's own keyframe */
+    sink->ring = delta;
+    sink->queued = 0;
+    const int waits = sink->waits;
+    before = sink->size;
+    draw_frame();
+    TEST_ASSERT_EQUAL_size_t(delta, sink->size - before);
+    TEST_ASSERT_EQUAL_INT(waits, sink->waits);
+    TEST_ASSERT_EQUAL_UINT32(5, frame_record_counts().frames);
+}
+
 /* The reader goes away while a keyframe crosses: half a frame cannot be
  * dropped, so the recording stops there and writes nothing more. */
 static void
@@ -365,6 +397,45 @@ test_a_changed_tunable_rides_in_the_next_frame_and_every_keyframe_while_off_its_
     recorded = 0;
     TEST_ASSERT_EQUAL_INT(1, tunes_named(KEYFRAME_EVERY, knob->name, &recorded));
     TEST_ASSERT_EQUAL_INT32(value, recorded);
+}
+
+/* Whether each FRAME record's `bytes` counts the records up to the next one. */
+static bool
+frames_whole(void) {
+    for (int k = 0; frame_at(k) >= 0; k++) {
+        size_t after = 0;
+        for (int i = frame_at(k) + 1; i < found_count && found[i].type != FRAME_RECORD_FRAME; i++) {
+            after += sizeof(frame_record_head_t) + found[i].length;
+        }
+        if (after != frame_of(k).bytes) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void
+set_knob_off_initial(void) {
+    (void)tune_set(tune_shared(), knob->name, knob->initial != knob->low ? knob->low : knob->high);
+}
+
+/* `autana tune` sets a value from the console's task: one set between a
+ * frame's sizing and sending walks still leaves the frame whole. */
+static void
+test_a_tunable_set_between_a_frames_two_walks_leaves_the_frame_whole(void) {
+    knob = tune_find(tune_shared(), TUNE_NAME(render, cull));
+    TEST_ASSERT_NOT_NULL(knob);
+    open_recording(-1);
+    suite_set_test_cleanup(reset_knob);
+    sink->on_ask = set_knob_off_initial; /* asked first for frame 1 */
+    draw_frame();
+    draw_frame();
+    draw_frame();
+    TEST_ASSERT_FALSE(frame_record_counts().abandoned);
+    find_records();
+    TEST_ASSERT_TRUE(frames_whole());
+    int32_t recorded = 0;
+    TEST_ASSERT_EQUAL_INT(1, tunes_named(1, knob->name, &recorded) + tunes_named(2, knob->name, &recorded));
 }
 
 static void
@@ -1044,8 +1115,10 @@ run_frame_record_suite(void) {
     RUN_TEST(test_keyframes_carry_every_mesh_and_the_frames_between_only_one_that_moved);
     RUN_TEST(test_a_frame_with_no_room_is_dropped_whole_and_counted_and_the_next_is_a_keyframe);
     RUN_TEST(test_a_keyframe_larger_than_the_links_ring_crosses_it_in_slices);
+    RUN_TEST(test_a_frame_between_keyframes_drops_when_the_ring_is_one_byte_short);
     RUN_TEST(test_a_reader_gone_mid_frame_abandons_the_recording);
     RUN_TEST(test_a_changed_tunable_rides_in_the_next_frame_and_every_keyframe_while_off_its_initial);
+    RUN_TEST(test_a_tunable_set_between_a_frames_two_walks_leaves_the_frame_whole);
     RUN_TEST(test_a_keyframes_picture_is_hashed_into_the_next_frame_and_the_last_one_at_stop);
     RUN_TEST(test_a_keyframe_without_a_snapshot_drops_instead_of_reusing_lod_state);
     RUN_TEST(test_a_second_start_is_refused_while_recording);
