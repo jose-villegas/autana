@@ -1264,15 +1264,19 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
         .raster = raster, .batch = batch, .count = count, .clear = index == 0, .last = last, .buffers = &work->buffers};
     *other = *mine;
     const int vertices = r3d_pipeline_vertex_count(batch->parts, batch->count);
-    FRAME_LAP("r3d.transform.split");
-    int16_t* transform_share = retained ? &raster->split->transform_offset[index] : NULL;
-    const int half = r3d_pipeline_transform_split(batch->parts, batch->count, vertices,
-                                                  JOB_SHARE_PERMILLE - job_share_permille(transform_share));
-    mine->count = half;
-    other->first = half;
-    other->count = count - half;
-    if (job_run_paid(transform_share, vertices, R3D_TRANSFORM_SPLIT_VERTEX_NS, transform_slice, mine, other,
-                     sizeof *other)) {
+    /* Below break-even one call transforms the whole batch: splitting it and
+     * transforming both halves here cost more than the fork saved. */
+    if (!job_fork_pays(vertices, R3D_TRANSFORM_SPLIT_VERTEX_NS)) {
+        transform_slice(mine);
+    } else {
+        FRAME_LAP("r3d.transform.split");
+        int16_t* transform_share = retained ? &raster->split->transform_offset[index] : NULL;
+        const int half = r3d_pipeline_transform_split(batch->parts, batch->count, vertices,
+                                                      JOB_SHARE_PERMILLE - job_share_permille(transform_share));
+        mine->count = half;
+        other->first = half;
+        other->count = count - half;
+        job_run_steered(transform_share, transform_slice, mine, other, sizeof *mine);
         FRAME_LAP_SINCE("r3d.transform.wait");
     }
     FRAME_COST_END(transformed_from, R3D_STAGE_TRANSFORM_NAME);
