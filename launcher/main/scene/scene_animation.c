@@ -15,9 +15,18 @@
 #include "scene/scene_anim_stages.h"
 #include "scene/scene_internal.h"
 
-#define SCENE_COMPONENT_TABLE(name, table, count, prior) [SCENE_COMPONENT_##name] = &table,
+#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer) [SCENE_COMPONENT_##name] = &table,
 static const anim_component_fields_t* const SCENE_COMPONENTS[SCENE_COMPONENT_COUNT] = {
     SCENE_COMPONENT_LIST(SCENE_COMPONENT_TABLE)};
+
+bool
+scene_component_director_only(int component) {
+#define SCENE_WRITER_ANY_WRITER                                   false
+#define SCENE_WRITER_DIRECTOR_ONLY                                true
+#define SCENE_COMPONENT_WRITER(name, table, count, prior, writer) [SCENE_COMPONENT_##name] = SCENE_WRITER_##writer,
+    static const bool director_only[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_WRITER)};
+    return director_only[component];
+}
 
 scene_anim_targets_t
 scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
@@ -108,7 +117,7 @@ advance_animator(scene_animator_t* a, uint32_t dt_ms) {
     const uint32_t current = a->layer.current.playhead.t_ms;
     const uint32_t previous = a->layer.previous.playhead.t_ms;
     const uint32_t blended = a->layer.blended_ms;
-    if (a->director_driver == 0) {
+    if (!scene_animator_directed(a)) {
         anim_layer_advance(&a->layer, dt_ms);
     }
     const bool changed = a->dirty || a->director_pose_pending || current != a->layer.current.playhead.t_ms
@@ -123,7 +132,7 @@ static bool
 paced(const scene_t* scene, scene_row_t e) {
     const scene_animator_t* a = &scene->animators[e];
     return a->storage != NULL && a->root == ANIM_ROOT_SKELETON
-           && (a->director_driver != 0 || a->layer.current.clip != ANIM_LAYER_CLIP_NONE)
+           && (scene_animator_directed(a) || a->layer.current.clip != ANIM_LAYER_CLIP_NONE)
            && (scene->flags[e] & SCENE_FLAG_ACTIVE);
 }
 
@@ -136,9 +145,8 @@ pose_due(const scene_t* scene, scene_row_t e, const render_anim_settings_t* sett
         return true;
     }
     scene_animator_t* a = &scene->animators[e];
-    a->interval =
-        scene_animator_due(scene->animation_frame, a) ? animation_interval(a, settings) : tier_every(a->tier, settings);
-    return scene_animator_due(scene->animation_frame, a);
+    a->interval = scene_animator_due(scene, a) ? animation_interval(a, settings) : tier_every(a->tier, settings);
+    return scene_animator_due(scene, a);
 }
 
 void
@@ -154,7 +162,7 @@ scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const 
         const bool due = pose_due(scene, e, settings);
         /* A zero-time repose belongs to its dirty copy; others keep their debt. */
         if (!force && (dt_ms == 0 || !due)) {
-            if (a->director_driver == 0) {
+            if (!scene_animator_directed(a)) {
                 a->owed_ms += dt_ms;
             }
             continue;
@@ -213,7 +221,7 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
         if (director != NULL) {
             const scene_row_t row = scene_director_target(claims->asset, director, binding.path);
             if (row == SCENE_ROW_NONE) {
-                return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
+                return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
             }
             target = row;
             binding.path = ANIM_TARGET_SELF;
@@ -223,19 +231,14 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
             anim_bind_locate(&binding, targets->targets, targets->count, target, &location);
         binding.path = path;
         if (status != ANIM_BIND_OK) {
-            return director == NULL || binding.component == ANIM_COMPONENT_ANIMATOR
-                       ? scene_binding_failure(ASSET_ERR_FORMAT, &binding)
-                       : scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
+            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
         const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
         const scene_row_t entity = location.target;
-        if ((binding.component == ANIM_COMPONENT_ANIMATOR && owned != NULL)
+        if ((scene_component_director_only(location.component) && director == NULL)
             || (binding.component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding.curve))
             || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
-            return binding.component == ANIM_COMPONENT_ANIMATOR
-                       ? scene_binding_failure(ASSET_ERR_FORMAT, &binding)
-                       : scene_failure_field(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, claims->asset->names[entity].name,
-                                             binding.field);
+            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
         if (owned != NULL) {
             owned[entity] |= bit;

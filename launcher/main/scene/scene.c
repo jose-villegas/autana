@@ -179,8 +179,6 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
                 director->drivers = drivers;
                 director->times_ms = times_ms;
                 director->slots = slots;
-                memcpy(times_ms, blocks->times_ms, blocks->time_keys * sizeof *times_ms);
-                memcpy(slots, blocks->times_ms + blocks->time_keys, blocks->clip_keys);
                 drivers += blocks->drivers;
                 times_ms += blocks->time_keys;
                 slots += blocks->clip_keys;
@@ -227,29 +225,17 @@ request_pack_async(const char* id, asset_id_t parts, entity_t root) {
     return asset_store_load_async(pack, NULL, root);
 }
 
-static size_t
+static void
 copy_id(char* out, size_t capacity, const char* id) {
     const size_t length = mathi_clamp_u64(strlen(id), 0, capacity - 1U);
     (void)memcpy(out, id, length);
     out[length] = '\0';
-    return length;
 }
 
 scene_failure_t
 scene_failure_make(scene_status_t status, asset_status_t asset, const char* what) {
     scene_failure_t out = {status, asset, ""};
     copy_id(out.what, sizeof out.what, what);
-    return out;
-}
-
-scene_failure_t
-scene_failure_field(scene_status_t status, asset_status_t asset, const char* name, const char* field) {
-    scene_failure_t out = {status, asset, ""};
-    const size_t field_bytes = mathi_clamp_u64(strlen(field), 0, sizeof out.what - sizeof ".");
-    const size_t name_bytes = copy_id(out.what, sizeof out.what - field_bytes - 1U, name);
-    out.what[name_bytes] = '.';
-    const size_t field_start = name_bytes + 1U;
-    copy_id(out.what + field_start, sizeof out.what - field_start, field);
     return out;
 }
 
@@ -635,19 +621,23 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, director_loa
         const scene_asset_director_t* row = &asset->directors[d];
         result = scene_animation_claim_clip(&claims, &targets, &load->clips[d].tracks, row->clip, ANIM_BIND_NO_SELF,
                                             NULL, row);
-        if (result.status == SCENE_OK) {
-            scene_director_blocks_t* blocks = &load->clips[d].blocks;
-            result = scene_director_resolve_blocks(asset, row, &load->clips[d].tracks, blocks);
-            load->driver_count += blocks->drivers;
-            load->block_fields += blocks->field_count;
-            if (blocks->time_keys > SIZE_MAX / sizeof(uint32_t) - load->time_keys
-                || blocks->clip_keys > SIZE_MAX - load->clip_keys) {
-                result = scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, row->clip);
-                break;
-            }
-            load->time_keys += blocks->time_keys;
-            load->clip_keys += blocks->clip_keys;
+        if (result.status != SCENE_OK) {
+            break;
         }
+        scene_director_blocks_t* blocks = &load->clips[d].blocks;
+        result = scene_director_check_blocks(asset, row, &load->clips[d].tracks, blocks);
+        if (result.status != SCENE_OK) {
+            break;
+        }
+        if (blocks->time_keys > SIZE_MAX / sizeof(uint32_t) - load->time_keys
+            || blocks->clip_keys > SIZE_MAX - load->clip_keys) {
+            result = scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, row->clip);
+            break;
+        }
+        load->driver_count += blocks->drivers;
+        load->block_fields += blocks->field_count;
+        load->time_keys += blocks->time_keys;
+        load->clip_keys += blocks->clip_keys;
     }
     scene_field_mask_t* owned = scratch + asset->entity_count;
     for (int a = first; result.status == SCENE_OK && a < asset->animator_count;
@@ -692,11 +682,6 @@ open_columns(scene_root_t* record, const asset_pack_t* pack, scene_t** opened) {
     }
     if (failure.status == SCENE_OK) {
         *opened = instantiate(&asset, &directors);
-    }
-    if (directors.clips != NULL) {
-        for (int d = 0; d < asset.director_count; d++) {
-            memory_free(directors.clips[d].blocks.times_ms);
-        }
     }
     memory_free(directors.clips);
     if (failure.status != SCENE_OK) {

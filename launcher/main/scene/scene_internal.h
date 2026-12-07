@@ -143,15 +143,15 @@ enum {
 extern const anim_component_fields_t ANIMATOR_FIELDS;
 
 #define SCENE_COMPONENT_LIST(X)                                                                                        \
-    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE)                                    \
-    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM)                                                                  \
-    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS)
+    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER)                        \
+    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER)                                                      \
+    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY)
 
-#define SCENE_COMPONENT_ID(name, table, count, prior) SCENE_COMPONENT_##name,
+#define SCENE_COMPONENT_ID(name, table, count, prior, writer) SCENE_COMPONENT_##name,
 
 enum { SCENE_COMPONENT_LIST(SCENE_COMPONENT_ID) SCENE_COMPONENT_COUNT };
 
-#define SCENE_COMPONENT_RANGE(name, table, count, prior)                                                               \
+#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer)                                                       \
     SCENE_FIELD_BASE_##name = SCENE_FIELD_END_##prior, SCENE_FIELD_END_##name = SCENE_FIELD_BASE_##name + count,
 
 enum { SCENE_FIELD_END_NONE = 0, SCENE_COMPONENT_LIST(SCENE_COMPONENT_RANGE) };
@@ -163,13 +163,15 @@ _Static_assert(SCENE_FIELD_BASE_ANIMATOR + ANIMATOR_FIELD_COUNT <= sizeof(scene_
 
 static inline scene_field_mask_t
 scene_field_bit(int component, int field) {
-#define SCENE_COMPONENT_BIT(name, table, count, prior)                                                                 \
+#define SCENE_COMPONENT_BIT(name, table, count, prior, writer)                                                         \
     case SCENE_COMPONENT_##name: return (scene_field_mask_t)(1U << (SCENE_FIELD_BASE_##name + field));
     switch (component) {
         SCENE_COMPONENT_LIST(SCENE_COMPONENT_BIT)
         default: return 0;
     }
 }
+
+bool scene_component_director_only(int component);
 
 typedef struct {
     anim_blocks_t blocks;
@@ -178,7 +180,6 @@ typedef struct {
 
 typedef struct {
     size_t clip_keys, time_keys;
-    uint32_t* times_ms;
     uint16_t drivers, field_count;
 } scene_director_blocks_t;
 
@@ -190,8 +191,8 @@ typedef struct {
     bool dirty;
     uint16_t field_first, field_count, driver_count;
     scene_director_driver_t* drivers;
-    const uint32_t* times_ms;
-    const uint8_t* slots;
+    uint32_t* times_ms;
+    uint8_t* slots;
 } scene_director_t;
 
 /* Temporary component references let the binder address scene columns directly. */
@@ -436,8 +437,8 @@ asset_status_t scene_animator_read_clip(const asset_pack_t* pack, const char* id
 bool scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_id, const char* const* ids,
                               int count, bool replace, scene_failure_t* why);
 scene_row_t scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* director, const char* path);
-scene_failure_t scene_director_resolve_blocks(const scene_asset_t* asset, const scene_asset_director_t* director,
-                                              const anim_tracks_t* tracks, scene_director_blocks_t* blocks);
+scene_failure_t scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_director_t* director,
+                                            const anim_tracks_t* tracks, scene_director_blocks_t* blocks);
 scene_failure_t scene_director_bind(scene_t* scene);
 void scene_director_step(scene_t* scene, uint32_t dt_ms);
 /* An animator or light now exists on `entity`: adds it to `staged` once. A
@@ -451,8 +452,13 @@ void scene_animation_repose(scene_t* scene, uint32_t dt_ms);
 /* Whether `a` picks its pose tier, and so needs its drawn size, at the next
  * step: on the frames its current tier poses it, or before it has a tier. */
 static inline bool
-scene_animator_due(uint32_t frame, const scene_animator_t* a) {
-    return a->interval == 0 || (frame + a->phase) % (uint32_t)a->interval == 0;
+scene_animator_due(const scene_t* scene, const scene_animator_t* a) {
+    return a->interval == 0 || (scene->animation_frame + a->phase) % (uint32_t)a->interval == 0;
+}
+
+static inline bool
+scene_animator_directed(const scene_animator_t* a) {
+    return a->director_driver != 0;
 }
 
 /* Animates staged[first, first + count). */
@@ -491,7 +497,6 @@ void scene_skin_mask_refresh(scene_t* scene, const scene_renderer_t* renderer);
 
 scene_failure_t scene_binding_failure(asset_status_t status, const anim_binding_t* binding);
 scene_failure_t scene_failure_make(scene_status_t status, asset_status_t asset, const char* what);
-scene_failure_t scene_failure_field(scene_status_t status, asset_status_t asset, const char* name, const char* field);
 /* Entity `entity`'s memory for `doing` did not fit when it became ACTIVE: it
  * is not drawn, and scene_failure() names it, until scene_unstarve() as it
  * stops being ACTIVE. */

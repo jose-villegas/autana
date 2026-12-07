@@ -468,7 +468,7 @@ test_seek_matches_play_at_the_same_millisecond(void) {
                 TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected, director_time_ms(director_owner(played)), message);
                 TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected, director_time_ms(director_owner(sought)), message);
                 const scene_animator_t* anim = &a->animators[SUBJECT];
-                const bool due = scene_animator_due(a->animation_frame - 1, anim);
+                const bool due = anim->posed;
                 TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(1, anim->interval, message);
                 assert_director_pose(a, b, due, message);
                 posed |= due;
@@ -620,20 +620,75 @@ test_director_resolves_a_child_under_its_bound_entity(void) {
     TEST_ASSERT_EQUAL_FLOAT(4.0F, scene->locals[SUBJECT].position.x);
 }
 
+static const test_track_t WRITER_TRACKS[SCENE_COMPONENT_COUNT] = {
+    [SCENE_COMPONENT_TRANSFORM] = {CAMERA_NAME, POSITION, ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES,
+                                   CAMERA_VALUES, KEYS, ANIM_LINEAR},
+    [SCENE_COMPONENT_LENS] = {CAMERA_NAME, "near_z", ANIM_COMPONENT_CAMERA, ANIM_VALUE_FLOAT, TIMES, NEAR_VALUES, KEYS,
+                              ANIM_LINEAR},
+    [SCENE_COMPONENT_ANIMATOR] = {"red", "clip", ANIM_COMPONENT_ANIMATOR, ANIM_VALUE_NAME, TIMES, BLOCK_NAMES, 1,
+                                  ANIM_STEP},
+};
+
+static void
+put_writer_track(test_pack_t* writer, int component) {
+    uint8_t* clip = writer->bytes + writer->end - test_pack_aligned(CLIP_BYTES);
+    test_tracks_header(clip, 1, DURATION);
+    test_track_row(clip, 0, &WRITER_TRACKS[component]);
+    if (component == SCENE_COMPONENT_ANIMATOR) {
+        float value[ANIM_NAME_WIDTH];
+        anim_name_encode(name_hash("idle"), value);
+        test_pack_put_floats(clip + BLOCK_NAMES, value, ANIM_NAME_WIDTH);
+    }
+}
+
+static void
+test_component_writer_policy_follows_the_column(void) {
+#define TEST_WRITER_ANY_WRITER                         false
+#define TEST_WRITER_DIRECTOR_ONLY                      true
+#define TEST_WRITER(name, table, count, prior, writer) [SCENE_COMPONENT_##name] = TEST_WRITER_##writer,
+    const bool director_only[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(TEST_WRITER)};
+#undef TEST_WRITER
+#undef TEST_WRITER_DIRECTOR_ONLY
+#undef TEST_WRITER_ANY_WRITER
+    for (int component = 0; component < SCENE_COMPONENT_COUNT; component++) {
+        TEST_ASSERT_EQUAL_INT(director_only[component], scene_component_director_only(component));
+        test_pack_t writer;
+        fixture(&writer, 0, 0, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
+        put_writer_track(&writer, component);
+        asset_pack_t pack;
+        open_pack(&writer, &pack);
+        const char* clips[] = {CLIP};
+        const bool bound = animator_set_clips(director_owner(load(&pack)), NULL, clips, 1, NULL);
+        TEST_ASSERT_EQUAL_INT(!director_only[component], bound);
+        release_fixture();
+    }
+}
+
 static void
 test_two_directors_cannot_write_the_same_field(void) {
-    test_pack_t writer;
-    uint8_t* entry = fixture(&writer, 2, 0, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
-    uint8_t* clip = writer.bytes + writer.end - test_pack_aligned(CLIP_BYTES);
-    test_pack_put16(clip + ANIM_TRACKS_AT_COUNT, 1);
-    uint8_t* second = part_row(entry, SCENE_ASSET_DIRECTOR_BINDINGS) + ROLE_COUNT * SCENE_ASSET_DIRECTOR_BINDING_SIZE;
-    test_pack_put16(second + SCENE_ASSET_DIRECTOR_BINDING_AT_ENTITY, CAMERA);
-    asset_pack_t pack;
-    open_pack(&writer, &pack);
-    scene_failure_t failure;
-    TEST_ASSERT_TRUE(scene_failure(load(&pack), &failure));
-    TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, failure.status);
-    TEST_ASSERT_EQUAL_STRING("camera.position", failure.what);
+    const struct {
+        int component;
+        const char* what;
+    } cases[] = {
+        {SCENE_COMPONENT_ANIMATOR, "red:ANMR.clip"},
+        {SCENE_COMPONENT_TRANSFORM, "camera:TRNS.position"},
+    };
+
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        test_pack_t writer;
+        uint8_t* entry = fixture(&writer, 2, 0, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
+        put_writer_track(&writer, cases[i].component);
+        uint8_t* second =
+            part_row(entry, SCENE_ASSET_DIRECTOR_BINDINGS) + ROLE_COUNT * SCENE_ASSET_DIRECTOR_BINDING_SIZE;
+        test_pack_put16(second + SCENE_ASSET_DIRECTOR_BINDING_AT_ENTITY, CAMERA);
+        asset_pack_t pack;
+        open_pack(&writer, &pack);
+        scene_failure_t failure;
+        TEST_ASSERT_TRUE(scene_failure(load(&pack), &failure));
+        TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, failure.status);
+        TEST_ASSERT_EQUAL_STRING(cases[i].what, failure.what);
+        release_fixture();
+    }
 }
 
 static void
@@ -713,11 +768,11 @@ test_load_names_the_failing_clip_field_or_table(void) {
         bool missing, property, position, aim, hinge;
     } cases[] = {
         {CAMERA_NAME, POSITION, "missing", .missing = true},
-        {.path = "missing", .field = POSITION, .what = CLIP},
-        {.path = "camera/missing", .field = POSITION, .what = CLIP},
-        {.path = CAMERA_NAME, .field = "missing", .what = CLIP},
-        {.path = ANIM_TARGET_SELF, .field = POSITION, .what = CLIP},
-        {CAMERA_NAME, POSITION, "camera.position", .property = true},
+        {.path = "missing", .field = POSITION, .what = "missing:TRNS.position"},
+        {.path = "camera/missing", .field = POSITION, .what = "camera/missing:TRNS.position"},
+        {.path = CAMERA_NAME, .field = "missing", .what = "camera:TRNS.missing"},
+        {.path = ANIM_TARGET_SELF, .field = POSITION, .what = ANIM_TARGET_SELF ":TRNS.position"},
+        {CAMERA_NAME, POSITION, ANIM_TARGET_SELF ":TRNS.position", .property = true},
         {CAMERA_NAME, POSITION, "constraint", .position = true},
         {CAMERA_NAME, POSITION, "constraint", .aim = true},
         {CAMERA_NAME, POSITION, "hinge", .hinge = true},
@@ -900,7 +955,7 @@ test_runtime_animator_cannot_take_director_field(void) {
     const char* clips[] = {CLIP};
     scene_failure_t failure;
     TEST_ASSERT_FALSE(animator_set_clips(scene_row_entity(scene, CAMERA), NULL, clips, 1, &failure));
-    TEST_ASSERT_EQUAL_STRING("camera.position", failure.what);
+    TEST_ASSERT_EQUAL_STRING("camera:TRNS.position", failure.what);
     director_seek(director_owner(root), DURATION / 2);
     const transformf_t at_middle = scene->locals[CAMERA];
     director_seek(director_owner(root), DURATION / 2);
@@ -981,7 +1036,7 @@ test_director_refuses_duplicate_tracks(void) {
     open_pack(&writer, &pack);
     scene_failure_t failure;
     TEST_ASSERT_TRUE(scene_failure(load(&pack), &failure));
-    TEST_ASSERT_EQUAL_STRING("camera.position", failure.what);
+    TEST_ASSERT_EQUAL_STRING("camera:TRNS.position", failure.what);
 }
 
 static void
@@ -1003,7 +1058,7 @@ test_scene_writers_refuse_bad_lens_keys(void) {
             const entity_t camera = scene_row_entity(columns(root), CAMERA);
             TEST_ASSERT_FALSE(animator_set_clips(camera, NULL, clips, 1, &failure));
         }
-        TEST_ASSERT_EQUAL_STRING("camera.near_z", failure.what);
+        TEST_ASSERT_EQUAL_STRING("camera:CAMR.near_z", failure.what);
         release_fixture();
     }
 }
@@ -1180,7 +1235,7 @@ test_refused_scene_leaves_lender_untouched(void) {
         const entity_t refused = load(&pack);
         scene_failure_t failure;
         TEST_ASSERT_TRUE(scene_failure(refused, &failure));
-        TEST_ASSERT_EQUAL_STRING("camera.position", failure.what);
+        TEST_ASSERT_EQUAL_STRING(ANIM_TARGET_SELF ":TRNS.position", failure.what);
         TEST_ASSERT_EQUAL_size_t(0, arena_used);
         for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
             TEST_ASSERT_NULL(scene_roots[i].scene);
@@ -1402,6 +1457,7 @@ suite_scene_director(void) {
     RUN_TEST(test_seek_matches_play_for_camera_and_manual_animator);
     RUN_TEST(test_directors_share_tracks_and_keep_independent_clocks);
     RUN_TEST(test_director_resolves_a_child_under_its_bound_entity);
+    RUN_TEST(test_component_writer_policy_follows_the_column);
     RUN_TEST(test_two_directors_cannot_write_the_same_field);
     RUN_TEST(test_clock_and_immediate_seek);
     RUN_TEST(test_zero_duration_loop_holds_zero);

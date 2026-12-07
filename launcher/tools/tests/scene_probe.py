@@ -93,7 +93,7 @@ duration = 1.5
 [[tracks]]
 track = "performer"
 field = "clip"
-blocks = [{t = 0, clip = "idle"}, {t = 1.0025, clip = "walk", blend = 250}]
+blocks = [{t = 0, clip = "idle"}, {t = 1.0025, clip = "walk", blend_ms = 250}]
 """)
     (root / "blocks.glb").write_bytes(keys_file.load_glb_bytes(keys))
     timeline = root / "blocks.anim.toml"

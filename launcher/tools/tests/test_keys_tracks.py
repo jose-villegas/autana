@@ -477,8 +477,8 @@ class DecodedCurveTests(KeysTracksTestCase):
 
 
 BLOCK_TRACK = dict(track="rig", field="clip", blocks=[
-    dict(t=0, clip="idle"), dict(t=0.4, clip="walk", speed=1.25, blend=250),
-    dict(t=0.6, clip="gallop", blend=300),
+    dict(t=0, clip="idle"), dict(t=0.4, clip="walk", speed=1.25, blend_ms=250),
+    dict(t=0.6, clip="gallop", blend_ms=300),
 ])
 
 
@@ -510,7 +510,7 @@ class ClipBlockTests(KeysTracksTestCase):
             ([dict(track="rig", field="speed", interp="linear", keys=[dict(t=0, v=2)])], "step"),
             ([dict(track="rig", field="clip", interp="step", keys=[dict(t=0, v=1)])], "name"),
             ([dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle", speed=-1)])], "speed"),
-            ([dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle", blend=-1)])], "blend"),
+            ([dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle", blend_ms=-1)])], "blend"),
         ]:
             with self.subTest(tracks=tracks, message=message):
                 with self.assertRaisesRegex(ValueError, message):
@@ -519,7 +519,7 @@ class ClipBlockTests(KeysTracksTestCase):
     def test_block_only_duration_keeps_the_last_block(self):
         for blocks in [
             [dict(t=0, clip="idle", speed=0)],
-            [dict(t=0, clip="idle"), dict(t=1, clip="walk", blend=250)],
+            [dict(t=0, clip="idle"), dict(t=1, clip="walk", blend_ms=250)],
             [dict(t=0, clip="idle"), dict(t=1, clip="idle")],
         ]:
             with self.subTest(blocks=blocks):
@@ -537,7 +537,7 @@ duration = 1.5
 [[tracks]]
 track = "rig"
 field = "clip"
-blocks = [{t = 0, clip = "idle"}, {t = 1, clip = "walk", blend = 250}]
+blocks = [{t = 0, clip = "idle"}, {t = 1, clip = "walk", blend_ms = 250}]
 """)
                     args = ["--from", 1000, "--every", 499, "--until", 2000]
                     for mode, last in (([], "idle"), (["--clamp"], "walk")):
@@ -550,8 +550,8 @@ blocks = [{t = 0, clip = "idle"}, {t = 1, clip = "walk", blend = 250}]
         for duration, blocks, message in [
             (None, [dict(t=0, clip="idle")], "duration"),
             (1, [dict(t=0, clip="idle"), dict(t=1, clip="walk")], "duration"),
-            (1.1, [dict(t=0, clip="idle"), dict(t=1, clip="walk", blend=250)], "blend"),
-            (2, [dict(t=0, clip="idle", blend=250)], "first block"),
+            (1.1, [dict(t=0, clip="idle"), dict(t=1, clip="walk", blend_ms=250)], "blend"),
+            (2, [dict(t=0, clip="idle", blend_ms=250)], "first block"),
             (2, [dict(t=0, clip="idle"), dict(t=0, clip="walk")], "strictly"),
             (2, [dict(t=0, clip="idle"), dict(t=1, clip="walk"), dict(t=0.5, clip="idle")], "strictly"),
             (2, [dict(t=0, clip="")], "nonempty name"),
@@ -583,7 +583,7 @@ blocks = [{t = 0, clip = "idle"}, {t = 1, clip = "walk", blend = 250}]
     def test_glb_import_checks_block_timing(self):
         for end, message in [(None, "block must start"), (1100, "blend ends")]:
             with self.subTest(end=end, message=message):
-                track = dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle"), dict(t=1, clip="walk", blend=250)])
+                track = dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle"), dict(t=1, clip="walk", blend_ms=250)])
                 values = dict(animation="path", duration=1.5, tracks=[track])
                 doc, binary = gltf_read.parse_glb(keys_file.build(values))
                 animation = doc["animations"][0]

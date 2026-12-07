@@ -12,12 +12,14 @@ collapses to one key. Standard library only.
 """
 
 from bisect import bisect_right
+from ctypes import c_uint32
 import math
 import pathlib
 import re
 import statistics
 import struct
 from build.c_enum import ASSET_TAG_WIDTH, read_define, tag_text, tag_value
+from build.math_constants import integer_defines
 from build.name_hash import name_hash, NONE
 import sys
 import tomllib
@@ -37,6 +39,7 @@ VERSION = read_define(OWNER, "ANIM_TRACKS_VERSION")
 HEADER = struct.Struct("<HHIIIBxH")
 ROW = struct.Struct("<HHIIIIIHBB")
 BINDING_OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/anim/anim_binding.h"
+PLAYHEAD_OWNER = scene_fields.MAIN / "anim/playback/anim_playhead.h"
 TARGET_SELF = read_define(BINDING_OWNER, "ANIM_TARGET_SELF")
 HEADER_SIZE, ROW_SIZE, AT_VERSION, AT_ROOT, AT_PAD, HEADER_PAD_SIZE, AT_GROUND, GROUND_PER_M = [
     read_define(OWNER, "ANIM_TRACKS_" + name)
@@ -52,7 +55,13 @@ DURATION_EXTRA = "autana_duration_ms"
 MS_PER_S = read_define(scene_fields.MAIN.parent / "packages/math/include/math/scalar/units.h", "MATH_MS_PER_S")
 F32 = struct.Struct("<f")
 CLIP_FIELD, SPEED_FIELD, BLEND_FIELD = "clip", "speed", "blend_ms"
-DURATION_MAX = read_define(OWNER, "ANIM_TRACKS_DURATION_MAX")
+assert {field for component, field in scene_fields.discover(scene_fields.ANIMATOR_HEADER.parent)
+        if component == scene_fields.ANIMATOR} == {
+    CLIP_FIELD, SPEED_FIELD, BLEND_FIELD}
+TIME_LIMITS = integer_defines((OWNER.read_text(encoding="utf-8"), PLAYHEAD_OWNER.read_text(encoding="utf-8"),
+                               f"#define UINT32_MAX {c_uint32(-1).value}"))
+DURATION_MAX = TIME_LIMITS["ANIM_TRACKS_DURATION_MAX"]
+PLAYHEAD_SPEED_MAX = TIME_LIMITS["ANIM_PLAYHEAD_SPEED_MAX"]
 # Poses a second the ground speed is measured at: fine enough that a stance's
 # slide reads as a straight line between samples.
 GROUND_SAMPLES_PER_S = 120

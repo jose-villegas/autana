@@ -228,9 +228,11 @@ first key at the end to close the loop.
 
 #### Clip blocks
 
-A timeline's `clip` track can use `blocks`. Bind its role to an object with
-`skinned_renderer` and `animator` in the [director](../scene/Scene-Files.md#director).
-Each block starts at `t` seconds and names an entry in that animator's `clips`.
+A timeline's `clip` track can use `blocks` on a role bound to an object with
+`skinned_renderer` and `animator`. See [director bindings](../scene/Scene-Files.md#director).
+
+Each block starts at `t` seconds, names a clip from the target animator's
+`clips`, and accepts an optional transition length, `blend_ms`.
 
 ```toml
 animation = "performance"
@@ -241,8 +243,8 @@ track = "lead"
 field = "clip"
 blocks = [
     { t = 0, clip = "idle" },
-    { t = 6.5, clip = "glance", speed = 1, blend = 250 },
-    { t = 8, clip = "walk", speed = 1.15, blend = 300 },
+    { t = 6.5, clip = "glance", speed = 1, blend_ms = 250 },
+    { t = 8, clip = "walk", speed = 1.15, blend_ms = 300 },
 ]
 
 [[tracks]]

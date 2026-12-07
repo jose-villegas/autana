@@ -747,6 +747,28 @@ class ClipScaleTests(unittest.TestCase):
 class ScenePackTests(SceneFiles):
     """build_pack: a scene's pack holds its entry, its meshes and its camera's clip."""
 
+    def test_pack_checks_clip_names_against_the_target_animator(self):
+        source = write_import(self.root, "rig.import.toml", source='[source]\npath = "rig.glb"\ncredit = "test"\n',
+                              body=NO_LEVELS)
+        actor = (renderer("rig.import.toml", name="actor").replace("mesh_renderer", "skinned_renderer")
+                 + '[objects.animator]\nclips = ["move"]\n')
+        camera = lens("clips/fly.anim.toml", role="performer").replace('performer = "camera"', 'performer = "actor"')
+        document, binary = rig()
+        with mock.patch("r3d.skin_pack.load_rig", return_value=(source, document, binary, 5)):
+            scene = self.entry(actor + camera)
+        rows = [("hall", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))]
+        for selected in ("move", "missing"):
+            with self.subTest(selected=selected):
+                track = dict(track="performer", field="clip", blocks=[dict(t=0, clip=selected)])
+                doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="fly", duration=1, tracks=[track])))
+                clip = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+                entries = rows + [("fly", tracks_asset.TYPE, to_engine(tracks_asset.TYPE, clip))]
+                if selected == "move":
+                    build_pack.validate_scene_tracks(entries)
+                else:
+                    with self.assertRaisesRegex(SettingsError, r"hall.*fly.*performer:ANMR\.clip.*actor"):
+                        build_pack.validate_scene_tracks(entries)
+
     def test_pack_refuses_animator_role_on_unskinned_entity(self):
         self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml", role="performer"))
         track = dict(track="performer", field="clip", blocks=[dict(t=0, clip="idle")])

@@ -244,7 +244,7 @@ settled_playhead(entity_t entity, animator_slot_t slot) {
     scene_row_t row;
     scene_t* scene = scene_entity_row(entity, &row);
     scene_animator_t* a = scene == NULL ? NULL : animator_of(scene, row);
-    if (a != NULL && a->director_driver != 0) {
+    if (a != NULL && scene_animator_directed(a)) {
         return NULL;
     }
     if (a != NULL) {
@@ -286,7 +286,7 @@ scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_i
     if (row >= scene->asset.entity_count || !clip_count_fits(count, skeleton_id)) {
         return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_BOUNDS, scene->root->id);
     }
-    if (replace && scene->animators[row].director_driver != 0) {
+    if (replace && scene_animator_directed(&scene->animators[row])) {
         return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_FORMAT, scene->asset.names[row].name);
     }
     scene_animator_t a = {.root = skeleton_id == NULL ? ANIM_ROOT_SCENE : ANIM_ROOT_SKELETON, .wrap = ANIM_LOOP};
@@ -345,7 +345,7 @@ animator_play(entity_t entity, int clip, uint32_t blend_ms) {
         return false;
     }
     scene_animator_t* a = animator_of(scene, row);
-    if (a == NULL || a->director_driver != 0 || clip < 0 || clip >= a->layer.clip_count
+    if (a == NULL || scene_animator_directed(a) || clip < 0 || clip >= a->layer.clip_count
         || (a->root == ANIM_ROOT_SCENE && blend_ms != 0)) {
         return false;
     }
@@ -444,7 +444,7 @@ animator_seek(entity_t entity, animator_slot_t slot, uint32_t t_ms) {
     }
     scene_animator_t* a = animator_of(scene, row);
     anim_slot_t* selected = a == NULL ? NULL : slot_of(a, slot);
-    if (selected == NULL || a->director_driver != 0 || selected->clip == ANIM_LAYER_CLIP_NONE) {
+    if (selected == NULL || scene_animator_directed(a) || selected->clip == ANIM_LAYER_CLIP_NONE) {
         return false;
     }
     scene_animator_settle(a);

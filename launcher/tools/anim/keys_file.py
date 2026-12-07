@@ -8,7 +8,7 @@ import tomllib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from anim import scene_fields
-from anim.tracks_asset import (BLEND_FIELD, CLIP_FIELD, DURATION_EXTRA, DURATION_MAX, SPEED_FIELD,
+from anim.tracks_asset import (BLEND_FIELD, CLIP_FIELD, DURATION_EXTRA, DURATION_MAX, F32, PLAYHEAD_SPEED_MAX, SPEED_FIELD,
                                check_block_timing, seconds_to_ms)
 from build.c_enum import ASSET_TAG_WIDTH, read_define, tag_text, tag_value
 from build.name_hash import NONE, name_hash
@@ -20,11 +20,10 @@ INTERPOLATIONS = {"step": "STEP", "linear": "LINEAR", "cubic": "CUBICSPLINE"}
 QUAT_UNIT_TOLERANCE = 1e-5
 IDENTITY_ROTATION = (0, 0, 0, 1)
 ZERO_TRANSLATION = (0, 0, 0)
-F32 = struct.Struct("<f")
 CUBIC_ROWS = 3
 CUBIC_VALUE = 1
 ANIMATOR_LIMITS = {
-    SPEED_FIELD: read_define(scene_fields.MAIN / "anim/playback/anim_playhead.h", "ANIM_PLAYHEAD_SPEED_MAX"),
+    SPEED_FIELD: PLAYHEAD_SPEED_MAX,
     BLEND_FIELD: read_define(scene_fields.ANIMATOR_HEADER, "ANIMATOR_BLEND_MS_MAX"),
 }
 
@@ -258,11 +257,12 @@ def block_tracks(track, label):
         raise ValueError(f"{label} key 0: blocks must be a nonempty list")
     columns = {CLIP_FIELD: [], SPEED_FIELD: [], BLEND_FIELD: []}
     for i, block in enumerate(blocks):
-        if not isinstance(block, dict) or not {"t", "clip"} <= block.keys() or block.keys() - {
-            "t", "clip", "speed", "blend"
+        if not isinstance(block, dict) or not {"t", CLIP_FIELD} <= block.keys() or block.keys() - {
+            "t", *columns
         }:
-            raise ValueError(f"{label} key {i}: block needs t and clip, with optional speed and blend")
-        for field, value in zip(columns, (block["clip"], block.get("speed", 1), block.get("blend", 0))):
+            raise ValueError(f"{label} key {i}: block needs t and {CLIP_FIELD}, with optional {SPEED_FIELD} and {BLEND_FIELD}")
+        values = (block[CLIP_FIELD], block.get(SPEED_FIELD, 1), block.get(BLEND_FIELD, 0))
+        for field, value in zip(columns, values):
             columns[field].append(dict(t=block["t"], v=value))
     key_times(blocks, label, start_at_zero=False)
     return {field: dict(interp="step", keys=keys) for field, keys in columns.items()}
