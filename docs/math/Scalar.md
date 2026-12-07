@@ -132,6 +132,19 @@ test $`m(y+\tfrac12)^2 \le 2^{92}`$ for rounding to nearest.
 
 `MATH_FLOAT_INT_LIMIT` is the largest float below 2^31 that converts to int32.
 
+## FPU seeds (`mathf.h`)
+
+| Function | Board | Host |
+|---|---|---|
+| `mathf_recip_seed(x)` | `recip0.s` | the same bits, from a table of 128 7-bit mantissas by the input's leading 7 mantissa bits |
+| `mathf_rsqrt_seed(x)` | `rsqrt0.s` | the same bits, from a table by the exponent's parity and the leading 6 mantissa bits |
+
+The tables are the board's, checked over every mantissa in [1,4); the exponent rules cover every exponent,
+subnormals (normalised by `mathf_seed_fraction`), zero and infinity. On the board the compiler contracts each Newton
+step below into `madd.s` and `msub.s`; the host spells those steps with `fmaf`, so host and board compute the same
+bits, NaN payloads aside.
+Espressif QEMU, which has neither the seed instructions nor a fused madd, divides.
+
 ## Reciprocal (`mathf.h`)
 
 | Function | Board formula | Bound source |
@@ -139,7 +152,7 @@ test $`m(y+\tfrac12)^2 \le 2^{92}`$ for rounding to nearest.
 | `mathf_recip(x)` | `recip0.s` seed, two Newton steps | `MATHF_RECIP_ULP_LIMIT` in `mathf.h` |
 | `mathf_recip_approx(x)` | `recip0.s` seed, one Newton step | `MATHF_RECIP_APPROX_RELATIVE_LIMIT` / `MATHF_RECIP_APPROX_BITS` in `mathf.h` |
 
-Both accept normal inputs with normal reciprocals, of either sign; host and QEMU use `1.0F / x`.
+Both accept normal inputs with normal reciprocals, of either sign; QEMU uses `1.0F / x`.
 
 ## Reciprocal square root (`mathf.h`)
 
@@ -147,13 +160,13 @@ Both accept normal inputs with normal reciprocals, of either sign; host and QEMU
 |---|---|---|
 | `mathf_rsqrt(x)` | `rsqrt0.s` seed, two Newton steps | `MATHF_RSQRT_ULP_LIMIT` in `mathf.h` |
 | `mathf_rsqrt_approx(x)` | `rsqrt0.s` seed, one Newton step | `MATHF_RSQRT_APPROX_RELATIVE_LIMIT` in `mathf.h` |
-| `mathf_rsqrt_normal(x)` | `mathf_rsqrt` without the subnormal fallback, for positive normal `x` (Xtensa FPU builds only) | `MATHF_RSQRT_ULP_LIMIT` in `mathf.h` |
+| `mathf_rsqrt_normal(x)` | `mathf_rsqrt` without the subnormal fallback, for positive normal `x` (not on QEMU) | `MATHF_RSQRT_ULP_LIMIT` in `mathf.h` |
 
 Newton-Raphson reciprocal square root uses
 $`y_{n+1}=y_n+\tfrac12 y_n\,(1-(xy_n)y_n)`$.<sup>[[85]](../Citations.md#muller-2018)</sup>
 The approximate path evaluates its single correction as $`y_0\,(1.5-0.5xy_0^2)`$.
 
-`CONFIG_MATH_FPU_RECIP` enables the board seed. Host and QEMU use
+`CONFIG_MATH_FPU_RECIP` enables the board seed; QEMU uses
 `1.0F / sqrtf(x)`. For `x < FLT_MIN`, including zero and subnormals,
 `mathf_rsqrt` uses that same formula and preserves its bits.
 
