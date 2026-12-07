@@ -66,7 +66,6 @@ import hashlib
 from importlib import import_module, util
 import io
 import json
-import multiprocessing
 import os
 import pathlib
 import re
@@ -96,6 +95,7 @@ from build.c_header import read_define  # noqa: E402
 from bake import code_units  # noqa: E402
 from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
+from r3d.process_budget import worker_pool  # noqa: E402
 from r3d.import_settings import (  # noqa: E402
     BLEND_SUFFIX, SettingsError, content_checksum, far_skin_region, flight_camera, seal_camera, source_digest,
 )
@@ -1369,8 +1369,7 @@ def _mesh_rows(found, cache, lock, blender, again, keep):
             for item in pending:
                 rows[item.key] = keep(produce.produce(item, cache, lock, blender))
         else:
-            executor = concurrent.futures.ProcessPoolExecutor(max_workers=workers,
-                                                              mp_context=multiprocessing.get_context("spawn"))
+            executor = worker_pool(workers)
             active = {}
             remaining = iter(pending)
             try:
