@@ -145,7 +145,7 @@ class SeamHoldTests(unittest.TestCase):
             triangles = np.vstack([triangles, np.arange(len(mesh.points), len(points))])
         source = SimpleNamespace(p=points, tri_v=triangles)
         with mock.patch.object(appearance, "hold_seams", wraps=appearance.hold_seams) as hold:
-            fitted, _, _ = appearance.optimise(mesh, [], (1, 1), steps=0, batch=1, lr_position=0, lr_colour=0,
+            fitted, _, _, _ = appearance.optimise(mesh, [], (1, 1), steps=0, batch=1, lr_position=0, lr_colour=0,
                                                laplacian=0, device="cpu", report=0, source=source)
         return fitted[0], mesh.points[0], hold.call_args.args[1]
 
@@ -191,8 +191,8 @@ class SeamHoldTests(unittest.TestCase):
         options = dict(steps=1, batch=1, lr_position=0.15, lr_colour=0, laplacian=0, device="cpu", report=0)
 
         with mock.patch.object(appearance, "Renderer", return_value=render):
-            free, _, _ = appearance.optimise(mesh, views, (1, 1), source=clear, **options)
-            crossing, _, _ = appearance.optimise(mesh, views, (1, 1), source=source, **options)
+            free, _, _, _ = appearance.optimise(mesh, views, (1, 1), source=clear, **options)
+            crossing, _, _, _ = appearance.optimise(mesh, views, (1, 1), source=source, **options)
 
         self.assertLess(free[0, 2], blocker[0, 2])
         np.testing.assert_array_equal(crossing, free)
@@ -467,15 +467,17 @@ class AppearanceMeshTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             bundle = pathlib.Path(folder) / "copy.bundle"
             bundle.write_bytes(mesh_bundle.encode(entries, rows))
-            fine, cuts = placed_copy_cuts(bundle, False)
+            copies = placed_copy_cuts(bundle, False)
             bundle.write_bytes(mesh_bundle.encode(entries, []))
-            alone, alone_cuts = placed_copy_cuts(bundle, False)
+            alone = placed_copy_cuts(bundle, False)
         copy_tris = len(grid_mesh(1, 1.0)[1])
-        self.assertEqual(len(cuts), cut_count)
-        for placed in (fine, *cuts):
-            self.assertEqual(len(placed.tris), copy_tris + tube, "every cut draws its copy level and the curves")
-        self.assertEqual(len(alone.tris), tube)
-        self.assertEqual(alone_cuts, (alone,))
+        self.assertEqual(len(copies.cuts), cut_count)
+        for cut in (copies.fine, *copies.cuts):
+            self.assertEqual(len(cut.mesh.tris), copy_tris + tube, "every cut draws its copy level and the curves")
+            self.assertEqual(len(cut.front), len(cut.mesh.rgb) - len(alone.fine.mesh.rgb))
+        self.assertEqual(len(alone.fine.mesh.tris), tube)
+        self.assertEqual(alone.cuts, (alone.fine,))
+        self.assertIsNone(alone.rgb)
 
     def test_copy_cuts_keep_the_middle_level_when_group_errors_tie(self):
         from r3d import lod_asset
@@ -491,6 +493,31 @@ class AppearanceMeshTests(unittest.TestCase):
         mesh = SimpleNamespace(lod=lod, groups=groups, position_scale=1)
 
         np.testing.assert_array_equal(object_cuts(mesh), np.eye(len(lod), dtype=bool))
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    def test_copy_colours_fit_the_reference(self):
+        from r3d import appearance_simplify as appearance
+        from r3d.fit.copies import CopyCut, NO_BACK_ROW, PlacedCopies
+
+        points, rgb, tris = grid(1)
+        rest = FitMesh(points, rgb / 255, tris, np.ones(len(tris)), 64, np.arange(len(points)))
+        copy = rest._replace(points=rest.points + [0, 0, 1], rgb=np.full_like(rest.rgb, 0.7))
+        placed = np.zeros(len(copy.rgb), dtype=int)
+        cut = CopyCut(copy, placed, np.full_like(placed, NO_BACK_ROW))
+        copies = PlacedCopies(cut, (cut,), copy.rgb[:1])
+        target = np.full((1, len(copy.rgb), 3), 0.3, dtype=np.float32)
+        render = mock.Mock(side_effect=lambda points, colours, *args: colours[len(rest.rgb):][None])
+        with mock.patch.object(appearance, "Renderer", return_value=render):
+            _, _, history, trained = appearance.optimise(
+                rest, [(np.eye(4), target)], (len(copy.rgb), 1), steps=60, batch=1, lr_position=0,
+                lr_colour=0.05, laplacian=0, report=0, device="cpu", seam_margin=0,
+                copies=copies)
+        before = history[0]
+        result = torch.as_tensor(trained[placed][None], dtype=torch.float32)
+        after = float(appearance.delta_e76(result, torch.from_numpy(target)).mean())
+        print(f"copy colour training, mean dE76: {before:.4f} -> {after:.4f}")
+        self.assertLess(after, before / 10)
+        self.assertEqual(trained.shape, copies.rgb.shape)
 
     @unittest.skipIf(torch is None, "needs PyTorch")
     def test_fit_rejects_nonfinite_loss_without_reporting(self):
@@ -621,7 +648,7 @@ class AppearanceMeshTests(unittest.TestCase):
         with mock.patch.object(appearance, "Renderer", return_value=render):
             for seed in (1, 7, 19):
                 with self.subTest(seed=seed):
-                    fitted, _, history = appearance.optimise(
+                    fitted, _, history, _ = appearance.optimise(
                         mesh, views, (len(tiny), 1), steps=60, batch=1, lr_position=0.001,
                         lr_colour=0, laplacian=40, report=0, device="cpu", seed=seed, seam_margin=0)
                     final = np.linalg.norm(fitted[edges[:, 0]] - fitted[edges[:, 1]], axis=1)
@@ -653,7 +680,7 @@ class AppearanceMeshTests(unittest.TestCase):
                 tolerance = np.finfo(np.float32).eps * diagonal
                 np.testing.assert_allclose(step_scale[tiny_count:], 1)
                 with mock.patch.object(appearance, "Renderer", return_value=render):
-                    fitted, _, _ = appearance.optimise(
+                    fitted, _, _, _ = appearance.optimise(
                         mesh, views, (len(points), 1), steps=1, batch=1, lr_position=lr_position,
                         lr_colour=0, laplacian=0, report=0, device="cpu", seam_margin=0)
                 displacement = np.linalg.norm(fitted - points, axis=1)
@@ -801,6 +828,7 @@ class FitAndCostTests(unittest.TestCase):
 
     def test_all_scores_use_the_bundle_after_a_flat_split_collapses(self):
         from r3d import appearance_simplify as appearance
+        from r3d.fit.copies import CopyCut, PlacedCopies
         from r3d.fit import seal
         from tests.test_fit_seal import mesh
 
@@ -810,12 +838,13 @@ class FitAndCostTests(unittest.TestCase):
         points[3] = (2 * seal.T_JUNCTION_DISTANCE, 0, 0)
         fitted = start._replace(points=points)
         calls = mock.Mock()
-        calls.optimise.return_value = (points, start.rgb, [1.0])
+        calls.optimise.return_value = (points, start.rgb, [1.0], None)
         calls.write_mesh.side_effect = write_mesh
         calls.hole_pixels.return_value = 0
         calls.held_out_line.return_value = "held-out score"
         calls.hidden_copy_pixels.return_value = (np.zeros(1), np.zeros(1))
         copies = start
+        cut = CopyCut(copies)
         source = SimpleNamespace(object_names=["copy"], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
         job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None)))
         reference_render = SimpleNamespace(source_for=mock.Mock(return_value=(source, job)))
@@ -826,7 +855,7 @@ class FitAndCostTests(unittest.TestCase):
             with self.patch_fit(start, optimise=calls.optimise, seal=seal_stub,
                                 write_mesh=calls.write_mesh,
                                 hole_pixels=calls.hole_pixels, held_out_line=calls.held_out_line,
-                                placed_copy_cuts=mock.Mock(return_value=(copies, (copies,))),
+                                placed_copy_cuts=mock.Mock(return_value=PlacedCopies(cut, (cut,))),
                                 match_meshes=mock.Mock(return_value=[0]),
                                 hidden_copy_pixels=calls.hidden_copy_pixels, check_hidden_copies=mock.Mock()), \
                     mock.patch.dict(sys.modules, {"r3d.reference_render": reference_render}):
@@ -846,6 +875,48 @@ class FitAndCostTests(unittest.TestCase):
             with self.subTest(score=name):
                 self.assertEqual(len(actual.tris), len(reference.tris))
                 np.testing.assert_array_equal(actual.points, reference.points)
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    def test_held_out_score_uses_the_stored_flat_copy_colour(self):
+        from r3d import appearance_simplify as appearance, lcol_asset, mesh_bundle
+        from r3d.fit.copies import placed_copies
+        from test_mesh_bundle import bundle_fixture
+
+        with tempfile.TemporaryDirectory() as folder:
+            directory = pathlib.Path(folder)
+            data, _, _, job, _ = bundle_fixture(folder, flat=True)
+            bundle = directory / (job.asset_name + mesh_bundle.SUFFIX)
+            rest = start_mesh(bundle)
+            entries, copies = mesh_bundle.decode(data)
+            rows = {name: blob for name, _, blob in entries}
+            target = np.array([7, 3, 7], dtype=np.float32) / lcol_asset.STORED_CHANNEL_MAX
+            trained = np.tile(target, (len(copies), 1))
+            held_out = mock.Mock(return_value="held-out score")
+            source = SimpleNamespace(object_names=["copy"], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
+            settings = SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None))
+            reference = SimpleNamespace(source_for=mock.Mock(return_value=(source, SimpleNamespace(settings=settings))))
+            out = directory / "fit"
+            with self.patch_fit(rest, optimise=mock.Mock(return_value=(rest.points, rest.rgb, [0.0], trained)),
+                                match_meshes=mock.Mock(return_value=[0]), seal=stub_seal(mock.Mock()),
+                                hidden_copy_pixels=mock.Mock(return_value=(np.zeros(1), np.zeros(1))),
+                                held_out_line=held_out), mock.patch.dict(sys.modules, {"r3d.reference_render": reference}):
+                appearance.main(["--scene", "scene.toml", "--start", str(bundle), "--poses", "train",
+                                 "--reference", "target", "--out", str(out), "--object", "rest",
+                                 "--copies", str(bundle), "--copy-poses", "held",
+                                 "--held-out-poses", "held", "--held-out-reference", "held-target"])
+            products, _ = mesh_bundle.decode((out / bundle.name).read_bytes())
+            shipped = {name: (kind, blob) for name, kind, blob in products}
+            rebuilt = [(name, *shipped.get(name, (kind, blob))) for name, kind, blob in entries]
+            bundle.write_bytes(mesh_bundle.encode(rebuilt, copies))
+            decoded = placed_copies(bundle, flat=True).rgb
+            scored = held_out.call_args.args[0].rgb[-len(decoded):]
+            for row in copies:
+                key = lcol_asset.name_for_mesh(row["mesh"])
+                self.assertNotEqual(rows[key], shipped[key][1])
+            np.testing.assert_array_equal(decoded, np.zeros_like(trained))
+            np.testing.assert_array_equal(scored, decoded)
+            error = appearance.delta_e76(torch.as_tensor(scored, dtype=torch.float32), torch.from_numpy(trained))
+            self.assertGreater(float(error.mean()), 0)
 
     @needs_llvm
     def test_the_presplit_closes_a_t_junction_crack_before_points_move_back(self):
@@ -869,7 +940,7 @@ class FitAndCostTests(unittest.TestCase):
             self.assertTrue(probes.holes(*seal.geometry(fitted, None), reach=seal.SNAP_BACK_REACH))
 
             with tempfile.TemporaryDirectory() as out, \
-                    self.patch_fit(start, optimise=mock.Mock(return_value=(points, start.rgb, [1.0])),
+                    self.patch_fit(start, optimise=mock.Mock(return_value=(points, start.rgb, [1.0], None)),
                                    write_mesh=mock.Mock(return_value=len(start.tris) + 1)), \
                     mock.patch.object(appearance, "seal_camera", return_value=CAMERA):
                 appearance.main(["--scene", "scene.toml", "--start", "wall.bundle", "--poses", "poses.txt",
@@ -904,7 +975,7 @@ class FitAndCostTests(unittest.TestCase):
             with self.patch_fit(mesh, optimise=mock.DEFAULT,
                                 write_mesh=mock.DEFAULT, seal=seal) as calls, \
                     mock.patch.dict(sys.modules, {"r3d.reference_render": SimpleNamespace(source_for=source_for)}):
-                calls["optimise"].return_value = (points, rgb, [1.0])
+                calls["optimise"].return_value = (points, rgb, [1.0], None)
                 calls["write_mesh"].return_value = len(mesh.tris)
                 appearance.main(["--scene", "scene.toml", "--start", "start.bundle", "--poses", "poses.txt",
                                  "--reference", "reference", "--out", directory,
@@ -1184,7 +1255,7 @@ class AppearanceFitTests(unittest.TestCase):
                         self.assertEqual(np.asarray(actual).tobytes(), np.asarray(expected).tobytes())
                     with tempfile.TemporaryDirectory() as directory:
                         outputs = [pathlib.Path(directory) / name for name in ("first", "second")]
-                        for output, (positions, colours, _history) in zip(outputs, (first, second)):
+                        for output, (positions, colours, _history, _) in zip(outputs, (first, second)):
                             write_mesh(output, "card", mesh._replace(points=positions, rgb=colours))
                         self.assertEqual((outputs[0] / "card.bundle").read_bytes(), (outputs[1] / "card.bundle").read_bytes())
 
@@ -1197,7 +1268,7 @@ class AppearanceFitTests(unittest.TestCase):
             matrix = projection([0.2, -0.1, 3.0], [0.0, 0.0, -1.0], 24, 20, 0.62, 0.5)
             truth = Renderer(mesh[2], mesh[3], mesh[5], size, "cuda")
             target = draw(truth, mesh[0] * [1.3, 0.8, 1.0], mesh[1][::-1].copy(), matrix)
-            _points, _rgb, history = optimise(mesh, [(matrix, target)], size, steps=150, batch=1, lr_position=0.01,
+            _points, _rgb, history, _ = optimise(mesh, [(matrix, target)], size, steps=150, batch=1, lr_position=0.01,
                                               lr_colour=0.05, laplacian=0.0, report=0, seam_margin=0)
             self.assertLess(np.mean(history[-10:]), 0.5 * np.mean(history[:3]))
 
@@ -1212,7 +1283,7 @@ class AppearanceFitTests(unittest.TestCase):
         # The target's colour boundary sits a third of a column to the right of the start's.
         shifted = mesh.points + np.where(np.abs(mesh.points[:, :1]) < 0.4, [[0.15, 0.0, 0.0]], 0.0)
         target = draw(truth, shifted, mesh.rgb, matrix)
-        points, rgb, history = optimise(mesh, [(matrix, target)], size, steps=150, batch=1, lr_position=0.005,
+        points, rgb, history, _ = optimise(mesh, [(matrix, target)], size, steps=150, batch=1, lr_position=0.005,
                                         lr_colour=0.0, laplacian=0.0, report=0, seam_margin=0)
         self.assertEqual(rgb.shape, mesh.rgb.shape)
         self.assertLess(np.mean(history[-10:]), 0.5 * np.mean(history[:3]), "the colour edge did not move")
@@ -1250,7 +1321,7 @@ class AppearanceFitTests(unittest.TestCase):
         target = draw(truth, positions, wanted, matrix)
         start = np.full((count, 3), 0.5)
         mesh = FitMesh(positions, start, tris, double, 64, vertex_point, True)
-        _points, rgb, _history = optimise(mesh, [(matrix, target)], size, steps=400, batch=1, lr_position=0.0, lr_colour=0.05,
+        _points, rgb, _history, _ = optimise(mesh, [(matrix, target)], size, steps=400, batch=1, lr_position=0.0, lr_colour=0.05,
                                           laplacian=0.0, report=0, seam_margin=0)
         with torch.no_grad():
             ids = truth.visible_ids(cuda(positions), cuda(matrix)).cpu().numpy()
@@ -1276,7 +1347,7 @@ class AppearanceFitTests(unittest.TestCase):
             target = draw(truth, mesh[0] * [1.3, 0.8, 1.0], mesh[1][::-1].copy(), matrix)
             self.assertEqual(target.shape[:2], (2 * height, 2 * width))
             views.append((matrix, target))
-        _points, _rgb, history = optimise(mesh, views, None, steps=150, batch=2, lr_position=0.01, lr_colour=0.05,
+        _points, _rgb, history, _ = optimise(mesh, views, None, steps=150, batch=2, lr_position=0.01, lr_colour=0.05,
                                           laplacian=0.0, report=0, seam_margin=0)
         self.assertLess(np.mean(history[-10:]), 0.5 * np.mean(history[:3]))
 
@@ -1293,7 +1364,7 @@ class AppearanceFitTests(unittest.TestCase):
         colour = draw(render, mesh[0], mesh[1], matrix)
         view = (matrix, colour, reference, eye)
         before = normal_error(mesh, [view], size)
-        points, _rgb, _history = optimise(mesh, [view], size, steps=200, batch=1, lr_position=0.02, lr_colour=0.0,
+        points, _rgb, _history, _ = optimise(mesh, [view], size, steps=200, batch=1, lr_position=0.02, lr_colour=0.0,
                                           laplacian=0.0, report=0, normal_weight=1.0, seam_margin=0)
         after = normal_error(mesh._replace(points=points), [view], size)
         self.assertLess(after, 0.5 * before)
@@ -1309,20 +1380,22 @@ class AppearanceFitTests(unittest.TestCase):
 
     def test_copies_drawn_in_front_hide_the_rest_from_the_fit(self):
         from r3d.appearance_simplify import Renderer, optimise
+        from r3d.fit.copies import CopyCut, PlacedCopies
 
         rest, copy = self.card(0.0), self.card(1.0, half=2.0)
         size = (48, 40)
         matrix = projection([0.0, 0.0, 3.0], [0.0, 0.0, -1.0], 24, 20, 0.62, 0.5)
         target = draw(Renderer(rest.tris, rest.double, rest.vertex_point, size, "cuda"), rest.points,
                       np.zeros_like(rest.rgb), matrix)
+        cut = CopyCut(copy)
         fits = {copies is None: optimise(rest, [(matrix, target)], size, steps=20, batch=1, lr_position=0.0,
                                          lr_colour=0.05, laplacian=0.0, report=0, seam_margin=0, copies=copies)[1]
-                for copies in (None, (copy,))}
+                for copies in (None, PlacedCopies(cut, (cut,)))}
         self.assertLess(fits[True].max(), 0.4, "without copies the rest is fitted to the target")
         np.testing.assert_array_equal(fits[False], rest.rgb, "a rest behind a copy is not fitted")
 
     def fit_copy_gap(self, cut_count):
-        from r3d import appearance_simplify as appearance, mesh_bundle, reference_render
+        from r3d import appearance_simplify as appearance, lcol_asset, mesh_bundle, reference_render
 
         copy_name, bright = COPY_NAME, COPY_BRIGHT
         rest = self.card(0.0, half=0.5, rgb=0.0)
@@ -1334,22 +1407,34 @@ class AppearanceFitTests(unittest.TestCase):
         views = [(matrix, draw(renderer, rest.points, np.full_like(rest.rgb, bright), matrix)) for matrix in matrices]
         source = SimpleNamespace(object_names=[copy_name], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
         job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None)))
-        write = mock.Mock(return_value=len(rest.tris))
         with tempfile.TemporaryDirectory() as folder:
-            bundle = pathlib.Path(folder) / "copy.bundle"
+            directory = pathlib.Path(folder)
+            out = directory / "fit"
+            start = directory / "rest.bundle"
+            write_lit_mesh(directory, start.stem, rest.points, rest.rgb, rest.tris, rest.double)
+            bundle = directory / "copy.bundle"
             bundle.write_bytes(mesh_bundle.encode(entries, rows))
             with mock.patch.object(reference_render, "source_for", return_value=(source, job)), mock.patch.multiple(
-                    appearance, load_scene=mock.Mock(return_value=fit_scene()), start_mesh=mock.Mock(return_value=rest),
+                    appearance, load_scene=mock.Mock(return_value=fit_scene()),
                     load_views=mock.Mock(return_value=(views, size)), match_meshes=mock.Mock(return_value=[0]),
-                    seal=stub_seal(mock.Mock()), seal_camera=mock.Mock(), write_mesh=write,
+                    seal=stub_seal(mock.Mock()), seal_camera=mock.Mock(),
                     hidden_copy_pixels=mock.Mock(return_value=(np.zeros(1), np.zeros(1)))):
-                appearance.main(["--scene", "fixture.toml", "--start", "rest.bundle", "--poses", "train",
-                                 "--reference", "target", "--out", folder, "--object", "rest",
+                appearance.main(["--scene", "fixture.toml", "--start", str(start), "--poses", "train",
+                                 "--reference", "target", "--out", str(out), "--object", "rest",
                                  "--copies", str(bundle), "--copy-poses", "held", "--steps", "36",
                                  "--lr-position", "0", "--lr-colour", "0.1", "--seam-margin", "0"])
-        fitted = write.call_args.args[2]
-        self.assertGreater(fitted.rgb[rest.points[:, 0] > 0].min(), GAP_COLOUR_MIN,
+            fitted_bundle = out / start.name
+            fitted = start_mesh(fitted_bundle)
+            fitted_entries, _ = mesh_bundle.decode(fitted_bundle.read_bytes())
+        exposed = fitted.points[fitted.vertex_point, 0] > 0
+        self.assertGreater(fitted.rgb[exposed].min(), GAP_COLOUR_MIN,
                            "rest vertices exposed by a copy level must fit toward the bright reference")
+        key = lcol_asset.name_for_mesh(copy_name)
+        original_colours = {(name, kind): data for name, kind, data in entries}
+        fitted_colours = {(name, kind): data for name, kind, data in fitted_entries}
+        self.assertNotEqual(lcol_asset.decode(original_colours[key, lcol_asset.TYPE])[3],
+                            lcol_asset.decode(fitted_colours[key, lcol_asset.TYPE])[3],
+                            "the fitted bundle must store updated copy colours")
 
     def test_copy_coarse_cut_exposes_rest_to_the_colour_fit(self):
         self.fit_copy_gap(cut_count=2)
@@ -1416,14 +1501,17 @@ class AppearanceFitTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(normal).all())
         self.assertLessEqual(float(values.grad.abs().max()), 1.0 / NORMAL_FLOOR)
 
-    def gbuffer_fit(self, rest, shown, source, carved, copies=None, **weights):
+    def gbuffer_fit(self, rest, shown, source, carved, copy=None, **weights):
         """The rest fitted on positions alone to one view of `shown`, the mesh the reference shows: its points."""
         from r3d.appearance_simplify import Renderer, optimise
+        from r3d.fit.copies import CopyCut, PlacedCopies
 
         size = (48, 40)
         matrix = projection([0.0, 0.0, 3.0], [0.0, 0.0, -1.0], 24, 20, 0.62, 0.5)
         target = draw(Renderer(shown.tris, shown.double, shown.vertex_point, size, "cuda"), shown.points, shown.rgb,
                       matrix)
+        cut = None if copy is None else CopyCut(copy)
+        copies = None if cut is None else PlacedCopies(cut, (cut,))
         return optimise(rest, [(matrix, target)], size, steps=200, batch=1, lr_position=0.01, lr_colour=0.0,
                         laplacian=0.0, report=0, seam_margin=0, copies=copies, source=source, carved=carved,
                         **weights)[0]
@@ -1433,7 +1521,7 @@ class AppearanceFitTests(unittest.TestCase):
         source = SimpleNamespace(p=copy.points, tri_v=copy.tris)
         carved = np.ones(len(copy.tris), dtype=bool)
         # The rest takes the copy's colour, so the colour term alone has no reason to move it.
-        points = {weight: self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copies=(copy,),
+        points = {weight: self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copy=copy,
                                            front_weight=weight)
                   for weight in (0.0, 10.0)}
         # In front means nearer than the copy's distance 3 by more than IN_FRONT of it, z above 0.3.
@@ -1477,7 +1565,7 @@ class AppearanceFitTests(unittest.TestCase):
                                     dtype=torch.float32, device="cuda")]
         views = GeometryViews([None], matrices, reference_buffers(source, carved, matrices, [size], "cuda"), size)
         # The surface term reads its own source reference every step the geometry views add their front loss.
-        points = self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copies=(copy,),
+        points = self.gbuffer_fit(self.card(0.5, half=0.5, rgb=0.2), copy, source, carved, copy=copy,
                                   front_weight=10.0, geometry_views=views, surface_weight=1e-3, surface_margin=0.25)
         self.assertLess(points[:, 2].max(), 0.3)
 

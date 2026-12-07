@@ -124,7 +124,11 @@ raster_census_count(const raster_t* raster) {
 
 /* Consecutive instances drawn with one transform and one draw fork/join:
  * as many as fit the buffers sized for the largest mesh, up to this many. */
-#define RASTER_BATCH_INSTANCES 16
+#define RASTER_BATCH_INSTANCES   16
+
+/* The fewest curve runs in a set the cores share, chosen: Sponza's 18 curves (3 runs) were measured
+ * cheaper culled by their owner alone than forked. */
+#define RASTER_SHARED_CURVE_RUNS 4
 
 /* The end of the batch that starts at entry `first` of the last census's
  * drawn list (raster_drawn_at()): past each following

@@ -397,8 +397,14 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
-A copy's colours are final: the GPU fit recolours the rest mesh only. A copy's and a missing object's stand-in's
-colours are fitted to the light across their faces<sup>[[164]](../../Citations.md#kavan-2011)</sup>, since a coarse piece keeps vertices in creases that are darker than the wall around them.
+The scene fit trains the rest and the unmasked copies' colours. Coarse copy rows take colours from the nearest
+finest rows on each stored side.
+
+Collapses price geometry alone for stand-ins, carved shapes, and small rest objects restored by
+`_Collapse.keep_objects` through `shape_at_floor`.
+
+Stand-in candidates are compared by rendered colour error. Their initial colours are fitted to the light
+across their faces<sup>[[164]](../../Citations.md#kavan-2011)</sup>, since coarse vertices can sit in darker creases.
 
 ### Shared shape error
 

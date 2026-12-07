@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef DEVICE_BUILD
+#include "clock_fake.h"
+#endif
 #include "math/scalar/mathf_round.h"
 #include "raster_rig.h"
 #include "render_view_fixture.h"
@@ -24,6 +27,7 @@
 #include "math/linear/mat4f.h"
 #include "render/context/render_context.h"
 #include "render/r3d_lit_mesh.h"
+#include "render/r3d_pipeline.h"
 #include "render/raster.h"
 #include "render/raster_internal.h"
 #include "render/view/raster_copies.h"
@@ -728,6 +732,28 @@ test_zero_context_draws_shaded_and_meshlet_context_paints_colour(void) {
     free(c);
 }
 
+/* A view that shows curves draws them whenever it is picked, not only when a
+ * caller turned the curves setting on first; another view keeps the setting. */
+static void
+test_a_view_that_needs_curves_draws_them_when_picked(void) {
+    raster_rig_t* r = rig_open(NULL, 0);
+    render_context_t* c = calloc(1, sizeof(*c)); /* too big for the device stack */
+    TEST_ASSERT_NOT_NULL(c);
+    render_context_set_scale(c, 100);
+    TEST_ASSERT_FALSE(c->settings.curves);
+    const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_FALSE(c->drawn_settings.curves);
+    render_context_set_debug_view(c, render_context_debug_view_named("curve-lod"));
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_TRUE(c->drawn_settings.curves);
+    render_context_set_debug_view(c, render_context_debug_view_named("meshlets"));
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_FALSE(c->drawn_settings.curves);
+    render_context_release(c);
+    free(c);
+}
+
 #ifdef HOST_HEAP_ARENA
 typedef struct held_block {
     struct held_block* next;
@@ -1086,6 +1112,25 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
 }
 
 #ifndef DEVICE_BUILD
+static void
+test_a_tiny_batch_keeps_its_transform_offset(void) {
+    raster_rig_t* r = raster_rig_open(raster_rig_wall_and_card, 1, 0, W, H, 0);
+    const int16_t offset = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+    raster_split_t split = {.transform_offset = {offset}};
+    r->raster.split = &split;
+    r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+    const raster_stats_t stats = raster_census(&r->raster, &r->view);
+    TEST_ASSERT_EQUAL_INT(1, stats.clusters);
+    TEST_ASSERT_FALSE(r3d_pipeline_transform_forks(r->quad[0].cluster.vertex_count));
+
+    /* Steering moves the offset when the two halves take different positive times. */
+    const int64_t readings_us[] = {0, 8, 15, 21, 26, 30, 33, 35, 36};
+    clock_fake_script(readings_us, sizeof readings_us / sizeof readings_us[0]);
+    raster_draw_culled(&r->raster, &r->view);
+    clock_fake_reset();
+    TEST_ASSERT_EQUAL_INT(offset, split.transform_offset[0]);
+}
+
 static int* observed_top;
 
 static void
@@ -1181,6 +1226,7 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_triangle_attachment_stores_and_shows_ids_wider_than_uint16);
     RUN_TEST(test_context_owns_and_forgets_split);
 #ifndef DEVICE_BUILD
+    RUN_TEST(test_a_tiny_batch_keeps_its_transform_offset);
     RUN_TEST(test_draw_retains_only_the_drawn_instance_and_bounds_state);
 #endif
     RUN_TEST(test_split_state_forgets_every_share);
@@ -1206,6 +1252,7 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_writer_slot_is_zeroed_before_each_hook);
     RUN_TEST(test_same_view_survives_frames_and_contexts_own_their_states);
     RUN_TEST(test_zero_context_draws_shaded_and_meshlet_context_paints_colour);
+    RUN_TEST(test_a_view_that_needs_curves_draws_them_when_picked);
     RUN_TEST(test_view_table_and_context_ownership);
     RUN_TEST(test_two_writing_attachments_each_record_the_instance_that_won);
     RUN_TEST(test_overdraw_counts_every_fill_and_each_win);

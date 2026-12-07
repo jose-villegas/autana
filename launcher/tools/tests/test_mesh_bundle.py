@@ -200,7 +200,7 @@ class MeshBundleTests(unittest.TestCase):
                     self.assertEqual(canonical(np.rint(world * mesh.position_scale), mesh.tris),
                                      canonical(np.rint(original * mesh.position_scale), faces))
                     expected = np.full((count, 3), 80 + manifest.index(row))
-                    packed = mesh_import.panel_colour(expected).tobytes() if flat else expected.astype('u1').tobytes()
+                    packed = lit_mesh.panel_colour(expected).tobytes() if flat else expected.astype('u1').tobytes()
                     self.assertEqual(sets[row['colour_set']], packed)
             self.assertTrue(all(row["owner"] == job.object.name for row in manifest))
             self.assertEqual([row["source"] for row in manifest], geometry.src.object_names)
@@ -410,6 +410,7 @@ class MeshBundleTests(unittest.TestCase):
             self.assertEqual(len(mesh.tris), 2)
             mesh.rgb[:] = 1
             write_mesh(output, incoming.stem, mesh)
+            keep_start(args, output / incoming.name)
 
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
@@ -438,6 +439,73 @@ class MeshBundleTests(unittest.TestCase):
                     [row for row in entries if row[0] not in mesh_bundle.rest_asset_names(
                         entries, mesh_bundle.rest_parts(entries, copies))])
                 self.assertTrue(np.all(lit_mesh.read_rest_mesh(actual, copies).rgb == 255))
+
+    def test_levels_reject_mismatched_fitted_copy_colours(self):
+        self.check_levels_refuse_fitted_colours(
+            lambda encoding, count, backs, sets: lcol_asset.encode(encoding, count, backs, [*sets, sets[0]]),
+            "LCOL layout differs")
+
+    def test_levels_reject_copy_colours_with_a_mismatched_manifest(self):
+        from r3d.lod.levels_stage import levels
+
+        with tempfile.TemporaryDirectory() as folder:
+            start, _, _, job, _ = bundle_fixture(folder)
+            entries, copies = mesh_bundle.decode(start)
+            shape = copies[0]["mesh"]
+            fitted = mesh_bundle.encode(entries, [row for row in copies if row["mesh"] != shape])
+            with self.assertRaises(SettingsError) as caught:
+                levels(fitted, job.asset_name, True, MESHLET_TRIANGLES, start=start)
+            self.assertIn(shape, str(caught.exception))
+            self.assertIn("manifest differs from the start", str(caught.exception))
+
+    def test_levels_reject_truncated_fitted_copy_colours(self):
+        self.check_levels_refuse_fitted_colours(
+            lambda encoding, count, backs, sets: lcol_asset.encode(encoding, count, backs, sets)[:-1],
+            "LCOL sets do not match the entry size")
+
+    def test_levels_reject_foreign_fitted_copy_colours(self):
+        from r3d.lod.levels_stage import levels
+
+        with tempfile.TemporaryDirectory() as folder:
+            start, _, _, job, _ = bundle_fixture(folder)
+            entries, copies = mesh_bundle.decode(start)
+            rest = mesh_bundle.rest_asset_names(entries, mesh_bundle.rest_parts(entries, copies))
+            colour = next(blob for _, kind, blob in entries if kind == lcol_asset.TYPE)
+            foreign = lcol_asset.name_for_mesh("foreign")
+            fitted = mesh_bundle.encode([row for row in entries if row[0] in rest]
+                                        + [(foreign, lcol_asset.TYPE, colour)], [])
+            with self.assertRaisesRegex(SettingsError, "foreign"):
+                levels(fitted, job.asset_name, True, MESHLET_TRIANGLES, start=start)
+
+    def test_levels_reject_truncated_fitted_bundle(self):
+        from r3d.lod.levels_stage import levels
+
+        with tempfile.TemporaryDirectory() as folder:
+            start, _, _, job, _ = bundle_fixture(folder)
+            with self.assertRaisesRegex(SettingsError, "fitted bundle.*size"):
+                levels(start[:-1], job.asset_name, True, MESHLET_TRIANGLES, start=start)
+
+    def test_levels_check_fitted_copy_layout_before_decoding_sets(self):
+        declared_sets = 1_000_000
+        self.check_levels_refuse_fitted_colours(
+            lambda encoding, count, backs, _: lcol_asset.HEADER.pack(
+                lcol_asset.VERSION, encoding, declared_sets, count, backs),
+            "LCOL layout differs")
+
+    def check_levels_refuse_fitted_colours(self, change, reason):
+        from r3d.lod.levels_stage import levels
+
+        with tempfile.TemporaryDirectory() as folder:
+            start, _, _, job, _ = bundle_fixture(folder)
+            entries, copies = mesh_bundle.decode(start)
+            copy = copies[0]["mesh"]
+            key = lcol_asset.name_for_mesh(copy)
+            fitted = mesh_bundle.encode([(name, kind, change(*lcol_asset.decode(blob)) if name == key else blob)
+                                         for name, kind, blob in entries], copies)
+            with self.assertRaises(SettingsError) as caught:
+                levels(fitted, job.asset_name, True, MESHLET_TRIANGLES, start=start)
+            self.assertIn(copy, str(caught.exception))
+            self.assertIn(reason, str(caught.exception))
 
     def test_repeated_bakes_are_byte_identical(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -507,7 +575,9 @@ class MeshBundleTests(unittest.TestCase):
                 run_fit(directory, lambda args: asked.append('--lod' in args) or keep_start(args), lod=lod)
                 self.assertEqual(asked, [False])
 
-    def test_fit_changes_only_the_rest_of_a_start_bundle(self):
+    def test_fit_replaces_the_rest_and_copy_colours(self):
+        from r3d.lod.levels_stage import levels
+
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             fixture_job = bundle_fixture(directory)[3]
@@ -522,10 +592,18 @@ class MeshBundleTests(unittest.TestCase):
                 blob[mesh_asset.read_mesh_header(blob).colors_at] ^= 1
                 out = pathlib.Path(args[args.index('--out') + 1])
                 out.mkdir()
-                (out / raw.name).write_bytes(mesh_bundle.encode([(products[0][0], mesh_asset.TYPE, blob)], copied))
+                entries, _ = mesh_bundle.decode(start_path(work, fixture_job).read_bytes())
+                colours = [(name, kind, data[:lcol_asset.HEADER.size] + bytes(len(data) - lcol_asset.HEADER.size))
+                           for name, kind, data in entries if kind == lcol_asset.TYPE]
+                (out / raw.name).write_bytes(
+                    mesh_bundle.encode([(products[0][0], mesh_asset.TYPE, blob), *colours], copied))
             data, job, target = run_fit(directory, fit_main)
+            final = parse_pack(levels(target.read_bytes(), job.asset_name, True, MESHLET_TRIANGLES, start=data))
             before, after = parse_pack(data), parse_pack(target.read_bytes())
             self.assertNotEqual(before.pop(job.asset_name), after.pop(job.asset_name))
+            for name in [name for name, (kind, _) in before.items() if kind == lcol_asset.TYPE]:
+                self.assertEqual(final[name], after[name])
+                self.assertNotEqual(before.pop(name), after.pop(name))
             self.assertEqual(before, after)
 
 
@@ -542,12 +620,16 @@ def start_path(work, job):
     return work / (job.asset_name + '.start' + mesh_bundle.SUFFIX)
 
 
-def keep_start(args):
-    """A fit that writes its start back unchanged."""
+def keep_start(args, rest=None):
+    """A fit that carries the start colours alongside an optional fitted rest."""
     raw = pathlib.Path(args[args.index('--start') + 1])
     out = pathlib.Path(args[args.index('--out') + 1])
-    out.mkdir()
-    (out / raw.name).write_bytes(raw.read_bytes())
+    out.mkdir(exist_ok=True)
+    entries, rows = mesh_bundle.decode((raw if rest is None else rest).read_bytes())
+    if '--copies' in args:
+        copies, _ = mesh_bundle.decode(pathlib.Path(args[args.index('--copies') + 1]).read_bytes())
+        entries.extend(entry for entry in copies if entry[1] == lcol_asset.TYPE)
+    (out / raw.name).write_bytes(mesh_bundle.encode(entries, rows))
 
 
 def run_fit(directory, fit_main, lod=None, path=True, fixture=None, triangles=None):
@@ -587,6 +669,22 @@ class FitCommandTests(unittest.TestCase):
     @staticmethod
     def values(args, flag):
         return [args[i + 1] for i, arg in enumerate(args) if arg == flag]
+
+    def test_fit_reports_missing_drawn_copy_colour_sets(self):
+        def rest_only(args):
+            start = pathlib.Path(args[args.index("--start") + 1])
+            out = pathlib.Path(args[args.index("--out") + 1])
+            out.mkdir()
+            (out / start.name).write_bytes(start.read_bytes())
+
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = bundle_fixture(folder)
+            _, copies = mesh_bundle.decode(fixture[0])
+            with self.assertRaisesRegex(SettingsError, "fit output must contain the colour sets of the drawn copies") as caught:
+                run_fit(folder, rest_only, fixture=fixture)
+            self.assertIn("missing", str(caught.exception))
+            for row in copies:
+                self.assertIn(lcol_asset.name_for_mesh(row["mesh"]), str(caught.exception))
 
     def test_a_probe_fit_with_a_path_trains_on_probes(self):
         args = self.command()
@@ -668,6 +766,96 @@ class FitCopiesTests(unittest.TestCase):
         self.assertEqual((len(mesh.rgb), len(mesh.tris)), (len(copies), len(copies)))
         face = rgb888(panel_colour(np.full((1, 3), 80)))[0]
         np.testing.assert_array_equal(np.rint(mesh.rgb * 255), np.tile(face, (len(copies), 1)))
+
+    def test_placements_share_parameters_only_with_their_own_mesh_and_set(self):
+        from r3d.fit.copies import placed_copy_cuts
+
+        with tempfile.TemporaryDirectory() as folder:
+            for flat in (False, True):
+                with self.subTest(flat=flat):
+                    data, *_ = bundle_fixture(folder, flat=flat)
+                    entries, (first, second, mirrored) = mesh_bundle.decode(data)
+                    shared = {**second, "colour_set": first["colour_set"]}
+                    shared["name"] += "-shared"
+                    path = pathlib.Path(folder) / "copies.bundle"
+                    path.write_bytes(mesh_bundle.encode(entries, [first, shared, second, mirrored]))
+                    copies = placed_copy_cuts(path, flat)
+                    first_ids, shared_ids, second_ids, mirrored_ids = np.split(copies.fine.front, 4)
+                    np.testing.assert_array_equal(first_ids, shared_ids)
+                    self.assertFalse(set(first_ids) & set(second_ids))
+                    self.assertFalse(set(first_ids) & set(mirrored_ids))
+                    trained = copies.rgb.copy()
+                    trained[first_ids] = 0.25
+                    trained[second_ids] = 0.75
+                    np.testing.assert_array_equal(copies.rgb[copies.fine.front], copies.fine.mesh.rgb)
+                    np.testing.assert_array_equal(trained[shared_ids], trained[first_ids])
+                    self.assertTrue(np.all(trained[second_ids] != trained[first_ids]))
+
+    def test_copy_colours_round_trip_across_levels(self):
+        from r3d.fit.copies import placed_copy_cuts, write_colours
+        from r3d.lit_mesh import back_rows, panel_colour
+        from r3d.lod.bake_levels import bake_lit_mesh
+        from test_r3d_lod_bake import wavy_grid
+
+        for flat in (False, True):
+            with self.subTest(flat=flat), tempfile.TemporaryDirectory() as folder:
+                points, rgb, triangles, double = wavy_grid()
+                mesh = lit_mesh.build_lit_mesh(points, None if flat else rgb, triangles, double, lod=True,
+                                               face_rgb=rgb[triangles[:, 0]] if flat else None,
+                                               colourless=True, mesh_builder=bake_lit_mesh)
+                encoding = lcol_asset.RGB565 if flat else lcol_asset.RGB888
+                positions = mesh.pos[mesh.tris].sum(axis=1) if flat else mesh.pos
+                level0 = np.zeros(len(positions), dtype=bool)
+                for (vb, vc, tb, tc, *_), (own, _) in zip(mesh.clusters, mesh.lod):
+                    if own == mesh_asset.LOD_NONE:
+                        base, count = (tb, tc) if flat else (vb, vc)
+                        level0[base:base + count] = True
+                self.assertTrue((~level0).any())
+                backs = back_rows(mesh.clusters, np.arange(len(positions)), not flat)
+                self.assertTrue(level0[backs].any())
+                self.assertTrue((~level0[backs]).any())
+                original = bytes((len(positions) + len(backs)) * lcol_asset.STRIDES[encoding])
+                data, *_ = bundle_fixture(folder)
+                _, (row, *_) = mesh_bundle.decode(data)
+                row = {**row, "mesh": "prototype", "colour_set": 0}
+                key = lcol_asset.name_for_mesh(row["mesh"])
+                geometry = bundle_entries(row["mesh"], mesh)
+                entries = [*geometry, (key, lcol_asset.TYPE,
+                                       lcol_asset.encode(encoding, len(positions), len(backs), [original, original]))]
+                path = pathlib.Path(folder) / "copies.bundle"
+                path.write_bytes(mesh_bundle.encode(entries, [row]))
+                copies = placed_copy_cuts(path, flat)
+                fine_positions = positions[level0]
+                _, position_key = np.unique(fine_positions, axis=0, return_inverse=True)
+                front = np.repeat((position_key.reshape(-1) % 256)[:, None], 3, axis=1)
+                back = 255 - front
+                rgb = np.concatenate([front, back], axis=1)
+                self.assertEqual(rgb.shape, copies.rgb.shape)
+                replacements = write_colours(copies, rgb)
+                loaded, rows = mesh_bundle.decode(mesh_bundle.encode([*geometry, *replacements], [row]))
+                self.assertEqual(rows, [row])
+                self.assertEqual([entry for entry in loaded if entry[0] != key], sorted(geometry))
+                got_encoding, count, back_count, sets = lcol_asset.decode(next(blob for name, _, blob in loaded if name == key))
+                self.assertEqual((got_encoding, count, list(map(len, sets))),
+                                 (encoding, len(positions), [len(original)] * 2))
+                self.assertEqual(back_count, len(backs))
+                self.assertEqual(sets[1], original)
+                actual = np.frombuffer(sets[0], "<u2" if flat else "u1")
+                if not flat:
+                    actual = actual.reshape(-1, 3)
+                for stored_rows, values in ((np.arange(count), front), (backs, back)):
+                    actual_rows = actual[:count] if values is front else actual[count:]
+                    is_fine = level0[stored_rows]
+                    fine = stored_rows[is_fine]
+                    expected = values[np.searchsorted(np.flatnonzero(level0), fine)]
+                    if flat:
+                        expected = panel_colour(expected)[:, None]
+                        actual_rows = actual_rows[:, None]
+                    np.testing.assert_array_equal(actual_rows[is_fine], expected)
+                    distance = ((positions[stored_rows[~is_fine], None] - positions[fine]) ** 2).sum(-1)
+                    nearest = distance == distance.min(axis=1, keepdims=True)
+                    matches = (actual_rows[~is_fine, None] == expected[None]).all(axis=-1)
+                    self.assertTrue((nearest & matches).any(axis=1).all())
 
     def test_copy_levels_draw_the_finest_clusters_as_stored(self):
         from r3d.fit.copies import placed_copies
