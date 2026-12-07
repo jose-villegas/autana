@@ -5,8 +5,8 @@ would be black however bright the wall it stands for. Least-squares vertex bakin
 points spread over each face and solves for the vertex colours whose interpolation comes closest to them."""
 import numpy as np
 
-from r3d.geometry import face_normals
-from r3d.light import adaptive_sample_counts, face_samples
+from r3d.geometry import face_normals, triangle_areas
+from r3d.light import adaptive_sample_counts, face_sample_points
 
 # Samples per face: one per 1 / SAMPLES_PER_MEAN_FACE of the mean face area, in these bounds.
 SAMPLES_PER_MEAN_FACE = 16
@@ -15,19 +15,22 @@ MIN_SAMPLES, MAX_SAMPLES = 4, 256
 PULL = 0.05
 
 
-def face_points(p, normals, tris, query, ray_offset):
-    """(face, barycentric weights, area, points, normals) of samples spread over every face that has an area, to be
-    lit as the surface they stand for. A simplified face can run inside the solid it stands for, where no light
-    reaches: its sample moves out along its normal to the surface `query` finds from behind, up to the face's longest
-    edge away. A sample nearer to a surface it stands on stays, whatever hangs in front of it."""
-    area = face_normals(p, tris)[1]
-    faces = np.flatnonzero(area > 0)
-    counts = adaptive_sample_counts(area[faces], area[faces].sum() / max(len(faces) * SAMPLES_PER_MEAN_FACE, 1),
-                                    MAX_SAMPLES, MIN_SAMPLES)
-    face, area = np.repeat(faces, counts), np.repeat(area[faces] / counts, counts)
-    weights = np.concatenate([np.empty((0, 3)), *map(face_samples, counts)])
-    points, turned = (np.einsum("ij,ijk->ik", weights, rows[tris[face]]) for rows in (p, normals))
+def face_points(p, normals, tris, query=None, ray_offset=0):
+    """Face ids, weights, areas, points, normals and texture spacing for the fit.
+
+    With a ray query, buried samples move to the surface along their normal, up to the face's longest edge away.
+    A nearer surface behind the sample keeps it in place."""
+    areas = triangle_areas(p, tris)
+    positive = areas > 0
+    drawn = areas[positive]
+    counts = np.zeros(len(tris), dtype=int)
+    counts[positive] = adaptive_sample_counts(drawn, drawn.sum() / max(drawn.size * SAMPLES_PER_MEAN_FACE, 1),
+                                              MAX_SAMPLES, MIN_SAMPLES)
+    face, weights, area, points, spacing = face_sample_points(p, tris, areas, counts)
+    turned = np.einsum("ij,ijk->ik", weights, normals[tris[face]])
     turned /= np.maximum(np.linalg.norm(turned, axis=1, keepdims=True), 1e-30)
+    if query is None:
+        return face, weights, area, points, turned, spacing
     origin = points + turned * ray_offset  # where the light's rays start: clear of a surface the sample lies on
 
     def surface(side):
@@ -43,7 +46,7 @@ def face_points(p, normals, tris, query, ray_offset):
     buried = (ahead <= reach) & (ahead < surface(-1)[0])
     points[buried] += turned[buried] * ahead[buried, None]
     turned[buried] = facing[buried]
-    return face, weights, area, points, turned
+    return face, weights, area, points, turned, spacing
 
 
 def vertex_colours(vertices, tris, face, weights, area, colours):
