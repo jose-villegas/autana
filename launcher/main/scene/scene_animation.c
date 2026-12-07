@@ -223,7 +223,7 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
             anim_bind_locate(&binding, targets->targets, targets->count, target, &location);
         binding.path = path;
         if (status != ANIM_BIND_OK) {
-            return binding.component == ANIM_COMPONENT_ANIMATOR
+            return director == NULL || binding.component == ANIM_COMPONENT_ANIMATOR
                        ? scene_binding_failure(ASSET_ERR_FORMAT, &binding)
                        : scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
         }
