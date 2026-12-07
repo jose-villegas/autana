@@ -38,14 +38,12 @@ def skirt_edges(points, faces, owners, partners):
         if owner not in partners:
             continue
         border = ends[indices]
-        a, b = border.transpose(1, 0, 2)
         parent_normals = face_normals(points, faces[parents[indices]])[0]
         for other, source, seam in partners[owner]:
             if other not in groups:
                 continue
-            touching, resting, normal, samples, source_distance = source.edge_contact(border)
-            direction = (b - a)[touching]
-            keep = np.sum(np.cross(direction, normal) * parent_normals[touching], axis=1) > 0
+            touching, resting, normal, samples, source_distance = source.edge_contact(border, parent_normals)
+            keep = np.ones(len(touching), dtype=bool)
             if seam is not None:
                 keep &= ~(seam.query(border[touching])[0] <= source.tolerance).all(axis=1)
             if not keep.any():

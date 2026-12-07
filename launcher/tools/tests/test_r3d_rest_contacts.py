@@ -14,7 +14,7 @@ from r3d.objects.contact import classify_contacts, contact_graph
 from r3d.objects.skirts import TRIANGLES_PER_QUAD, append_skirts, skirt_edges
 from r3d.ray_query import RayQuery
 from r3d.simplify import Allocation, simplify
-from soup import Soup, box, concatenate, subdivided
+from soup import box, concatenate, subdivided
 
 
 NAMES = ("left", "right")
@@ -75,11 +75,12 @@ class RestContactTests(unittest.TestCase):
         self.assertEqual(at_seam.sum(), 8)
 
     def test_partial_contact_adds_only_the_inward_skirt(self):
-        support = Soup([[-4, -3, 0], [0, -3, 0], [0, 3, 0], [-4, 3, 0]], [[0, 1, 2], [0, 2, 3]])
+        support = box((4, 6, 2))
+        support.apply_translation((-2, 0, -1))
         upright = open_box((2, 2, 2), (1, 0, 1), 2, 0)
-        p, c, t, m, report = simplify_boxes((support, upright), (LEFT_RGB, RIGHT_RGB), extra_faces=2)
+        p, c, t, m, report = simplify_boxes((support, upright), (LEFT_RGB, RIGHT_RGB), extra_faces=TRIANGLES_PER_QUAD)
         source_count = len(upright.faces)
-        self.assertEqual(report["object_triangles"][1], source_count + 2)
+        self.assertEqual(report["object_triangles"][1], source_count + TRIANGLES_PER_QUAD)
         self.assertEqual(sum(row["budget"] for row in report["passes"]), len(t))
         faces = t[m == 1]
         skirts = faces[np.any(p[faces, 2] < 0, axis=1)]

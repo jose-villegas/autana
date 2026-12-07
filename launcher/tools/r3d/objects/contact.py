@@ -170,7 +170,28 @@ class _Surface:
             near[vertices] = np.isin(vertices, list(hits))
         return near
 
-    def edge_contact(self, ends):
+    def _front_normals(self, midpoint, distance, direction, normals, fronts):
+        front = np.sum(np.cross(direction, normals) * fronts, axis=1) > 0
+        away = np.flatnonzero(~front)
+        if not len(away):
+            return front
+        # A crease can have two nearest faces, with only one that continues the parent winding.
+        points = midpoint[away]
+        reach = distance[away] + self.tolerance * np.finfo(np.float32).eps
+        chosen = np.full(len(points), len(self.faces), dtype=int)
+        for owner, candidate in triangles_near(self.search, points, reach.max(), PAIR_BATCH):
+            rows = away[owner]
+            facing = np.sum(np.cross(direction[rows], self.normals[candidate]) * fronts[rows], axis=1) > 0
+            owner, candidate = owner[facing], candidate[facing]
+            _, gap = closest_point_on_triangles(points[owner], *self.search.corners[candidate].transpose(1, 0, 2))
+            tied = gap <= reach[owner]
+            np.minimum.at(chosen, owner[tied], candidate[tied])
+        found = chosen < len(self.faces)
+        normals[away[found]] = self.normals[chosen[found]]
+        front[away[found]] = True
+        return front
+
+    def edge_contact(self, ends, fronts=None):
         """Touching edge rows, continuation flags, partner normals and sample distances."""
         samples = np.concatenate((ends, ends.mean(axis=1, keepdims=True)), axis=1)
         rows = np.flatnonzero(self.near(samples).reshape(samples.shape[:2]).all(axis=1))
@@ -178,15 +199,21 @@ class _Surface:
         if not len(rows):
             return rows, np.empty(0, bool), np.empty((0, 3)), samples, np.empty(samples.shape[:2])
         nearest, _, distance = nearest_triangles(samples, self.search)
+        distance = distance.reshape(samples.shape[:2])
         normals = self.normals[nearest.reshape(samples.shape[:2])[:, -1]]
-        sideways = np.cross(normals, ends[rows, 1] - ends[rows, 0])
+        direction = ends[rows, 1] - ends[rows, 0]
+        if fronts is not None:
+            front = self._front_normals(samples[:, -1], distance[:, -1], direction, normals, fronts[rows])
+            rows, samples, normals = rows[front], samples[front], normals[front]
+            distance, direction = distance[front], direction[front]
+        sideways = np.cross(normals, direction)
         length = np.linalg.norm(sideways, axis=1)
         valid = length > 0
         shift = sideways[valid] * (CONTINUATION_TICKS * self.tolerance / length[valid, None])
         mid = samples[valid, -1]
         resting = np.zeros(len(rows), dtype=bool)
         resting[valid] = self.near(np.stack((mid + shift, mid - shift), axis=1)).reshape(-1, 2).all(axis=1)
-        return rows, resting, normals, samples, distance.reshape(samples.shape[:2])
+        return rows, resting, normals, samples, distance
 
 
 def _seam_pairs(surface, partner):
