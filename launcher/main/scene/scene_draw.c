@@ -233,8 +233,9 @@ fill_scene(scene_t* scene, size_measure_t* measure, int* count, int* batches) {
 
 /* Every drawn scene's active renderers with something to draw, as the raster
  * draws them, into `drawn`: the instances, returning their count, and the
- * batches, `*batches` of them. scene_resolve() has listed them. */
-static int
+ * batches, `*batches` of them. scene_resolve() has listed them. Kept out of
+ * render_frame(), so its frame is gone before the draw's chain starts. */
+static __attribute__((noinline)) int
 fill_instances(int* batches) {
     size_measure_t measure = {.ready = false};
     int count = 0;
