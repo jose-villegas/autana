@@ -5,6 +5,11 @@
 #include "suites.h"
 #include "unity.h"
 
+#ifndef DEVICE_BUILD
+#include "clock_fake.h"
+#include "job_calls.h"
+#endif
+
 #include "core/job.h"
 #include "core/timing.h"
 
@@ -187,6 +192,34 @@ test_a_null_share_splits_evenly_and_steers_nothing(void) {
 
 #ifndef DEVICE_BUILD
 static void
+test_job_run_paid_switches_at_break_even(void) {
+    const int split_item_ns = JOB_FORK_JOIN_NS / 2;
+    const int items_at_break_even = JOB_FORK_JOIN_NS / split_item_ns;
+    const int16_t offset = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+    const int64_t readings_us[] = {0, 1, 2};
+    for (int items = items_at_break_even - 1; items <= items_at_break_even; items++) {
+        const bool pays = items == items_at_break_even;
+        int16_t share = offset;
+        int observed = 0;
+        job_test_ctx_t first = {.value = 0, .observed = &observed};
+        job_test_ctx_t second = {.value = 1, .observed = &observed};
+        const int offset_after_fork = job_share_update(JOB_SHARE_MAX, 1, 1) - JOB_SHARE_EVEN;
+        const int calls = job_calls_count();
+
+        clock_fake_script(readings_us, sizeof readings_us / sizeof readings_us[0]);
+        const bool dispatched =
+            job_run_paid(&share, items, split_item_ns, job_test_increment, &first, &second, sizeof second);
+        clock_fake_reset();
+        TEST_ASSERT_FALSE(dispatched);
+        TEST_ASSERT_EQUAL_INT(pays ? 1 : 2, observed);
+        TEST_ASSERT_EQUAL_INT(1, first.value);
+        TEST_ASSERT_EQUAL_INT(2, second.value);
+        TEST_ASSERT_EQUAL_INT(pays ? offset_after_fork : offset, share);
+        TEST_ASSERT_EQUAL_INT(calls + pays, job_calls_count());
+    }
+}
+
+static void
 test_a_host_split_reports_inline_and_finishes_both_ranges(void) {
     int first = 0;
     int second = 0;
@@ -332,6 +365,7 @@ suite_job(void) {
 #ifndef DEVICE_BUILD
     RUN_TEST(test_a_host_try_refuses_rather_than_running_inline);
     RUN_TEST(test_a_host_split_reports_inline_and_finishes_both_ranges);
+    RUN_TEST(test_job_run_paid_switches_at_break_even);
 #endif
 #ifdef DEVICE_BUILD
     RUN_TEST(test_an_idle_worker_split_runs_both_halves_on_device);

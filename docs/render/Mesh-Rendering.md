@@ -184,9 +184,14 @@ app exits.
 The work before the framebuffer runs in the app's `update()`, overlapped
 with sending the previous frame.
 
-The transform forks when the batch's visible vertex count ×
-`R3D_TRANSFORM_SPLIT_VERTEX_NS` reaches `JOB_FORK_JOIN_NS`. Below that
-threshold, the caller transforms the whole batch and keeps its learned split.
+A batch forks when the estimated savings reach `JOB_FORK_JOIN_NS`.
+Transform savings are visible vertices × `R3D_TRANSFORM_SPLIT_VERTEX_NS`.
+Draw savings are visible triangles × each cluster's clamped row span,
+summed over the batch and scaled by `R3D_DRAW_SPLIT_WEIGHT_NS`.
+
+Batches with curve segments and partial redraws always fork the draw.
+A partial redraw splits at the midpoint of its row window without steering.
+When the savings fall short, the caller runs both halves and keeps the learned share.
 
 - Core 1's half is dispatched through `core/job.h`. It runs inline when
   core 1 is busy, and always on a host.
@@ -214,10 +219,14 @@ sequenceDiagram
         Note over C0: transform the whole batch
     end
     Note over C0: pick the row at the instance's top share
-    C0->>J: clear depth and draw the rows above it
-    Note over C0: clear depth and draw the rows below it
-    Note over C0,J: the last batch then draws each half's curves in its rows
-    J-->>C0: job_wait()
+    alt draw forks
+        C0->>J: clear and draw the top rows
+        Note over C0: clear and draw the bottom rows
+        Note over C0,J: the last batch draws curves in each half
+        J-->>C0: job_wait()
+    else below the break-even
+        Note over C0: clear and draw both halves
+    end
     Note over C0: job_share_update() steers each share by both halves' times
     C0->>P: gfx_present_wait()
     Note over C0: frame()

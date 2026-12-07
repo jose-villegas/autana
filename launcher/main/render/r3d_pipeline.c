@@ -8,6 +8,7 @@
 
 #include <assert.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -719,17 +720,20 @@ draw_split_add(int* weight, int height, int first, int last, int cost) {
     weight[bucket_last + 1] -= cost;
 }
 
-static void
+static int64_t
 draw_split_histogram(int* weight, const r3d_pipeline_part_t* part, int height) {
     const r3d_lit_mesh_t* mesh = part->mesh;
     const uint16_t* clusters = part->clusters;
+    int64_t triangle_rows = 0;
     for (int i = 0; i < part->count; i++) {
         const r3d_pipeline_rows_t* r = &part->rows[clusters[i]];
         const int first = mathi_clamp(r->unbounded ? 0 : r->y0 / R3D_SUBPIXEL, 0, height - 1);
         const int last = mathi_clamp(r->unbounded ? height - 1 : r->y1 / R3D_SUBPIXEL, 0, height - 1);
         const int cost = mesh->clusters[clusters[i]].triangle_count;
         draw_split_add(weight, height, first, last, cost);
+        triangle_rows += (int64_t)cost * (last - first + 1);
     }
+    return triangle_rows;
 }
 
 static int
@@ -760,17 +764,23 @@ draw_split_row(const int* weight, int height, int top_permille) {
 
 int
 r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
-                        int height, int top_permille) {
+                        int height, int top_permille, int* out_weight) {
     assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
     int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
+    int64_t triangle_rows = 0;
     for (int p = 0; p < part_count; p++) {
-        draw_split_histogram(weight, &parts[p], height);
+        triangle_rows += draw_split_histogram(weight, &parts[p], height);
     }
     if (curves != NULL) {
         for (int i = 0; i < curves->count; i++) {
             const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
             draw_split_add(weight, height, segment->first_row, segment->end_row - 1, 1);
         }
+    }
+    if (out_weight != NULL) {
+        const int mesh_weight = triangle_rows > INT_MAX ? INT_MAX : (int)triangle_rows;
+        /* Curve batches pay for a fork even when their mesh weight falls short. */
+        *out_weight = curves != NULL && curves->count > 0 ? mathi_max(mesh_weight, R3D_DRAW_FORK_WEIGHT) : mesh_weight;
     }
     return draw_split_row(weight, height, top_permille);
 }

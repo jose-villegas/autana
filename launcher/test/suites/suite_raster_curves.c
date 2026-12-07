@@ -851,11 +851,11 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
     r3d_curve_segment_t segment = {.first_row = 0, .end_row = SHORT};
     uint16_t order = 0;
     r3d_curve_draw_list_t list = {&segment, &order, 1};
-    const int mesh_only = r3d_pipeline_draw_split(&part, 1, NULL, SIZE, JOB_SHARE_EVEN);
-    const int short_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN);
+    const int mesh_only = r3d_pipeline_draw_split(&part, 1, NULL, SIZE, JOB_SHARE_EVEN, NULL);
+    const int short_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN, NULL);
     segment.end_row = LONG;
-    const int long_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN);
-    const int curve_only = r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN);
+    const int long_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN, NULL);
+    const int curve_only = r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN, NULL);
     TEST_ASSERT_EQUAL_INT((FIRST_CLUSTER_ROW + LAST_CLUSTER_ROW + 1) / 2, mesh_only);
     TEST_ASSERT_LESS_THAN_INT(mesh_only, short_ribbon);
     TEST_ASSERT_LESS_THAN_INT(short_ribbon, long_ribbon);

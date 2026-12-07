@@ -1036,7 +1036,7 @@ test_split_state_forgets_every_share(void) {
 static int
 first_instance_split(const r3d_lit_mesh_t* mesh, const raster_buffers_t* buffers, int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, buffers->culled + 1, buffers->culled[0], buffers->rows};
-    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille, NULL);
 }
 
 typedef struct {
@@ -1091,15 +1091,15 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
 
 #ifndef DEVICE_BUILD
 static void
-test_a_tiny_batch_keeps_its_transform_offset(void) {
+test_a_tiny_batch_keeps_its_transform_and_draw_offsets(void) {
     raster_rig_t* r = raster_rig_open(raster_rig_wall_and_card, 1, 0, W, H, 0);
     const int16_t offset = JOB_SHARE_MAX - JOB_SHARE_EVEN;
-    raster_split_t split = {.transform_offset = {offset}};
+    raster_split_t split = {.top_offset = {offset}, .transform_offset = {offset}};
     r->raster.split = &split;
     r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
     const raster_stats_t stats = raster_census(&r->raster, &r->view);
     TEST_ASSERT_EQUAL_INT(1, stats.clusters);
-    TEST_ASSERT_FALSE(r3d_pipeline_transform_forks(r->quad[0].cluster.vertex_count));
+    TEST_ASSERT_FALSE(job_fork_pays(r->quad[0].cluster.vertex_count, R3D_TRANSFORM_SPLIT_VERTEX_NS));
 
     /* Steering moves the offset when the two halves take different positive times. */
     const int64_t readings_us[] = {0, 8, 15, 21, 26, 30, 33, 35, 36};
@@ -1107,6 +1107,7 @@ test_a_tiny_batch_keeps_its_transform_offset(void) {
     raster_draw_culled(&r->raster, &r->view);
     clock_fake_reset();
     TEST_ASSERT_EQUAL_INT(offset, split.transform_offset[0]);
+    TEST_ASSERT_EQUAL_INT(offset, split.top_offset[0]);
 }
 
 static int* observed_top;
@@ -1204,7 +1205,7 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_triangle_attachment_stores_and_shows_ids_wider_than_uint16);
     RUN_TEST(test_context_owns_and_forgets_split);
 #ifndef DEVICE_BUILD
-    RUN_TEST(test_a_tiny_batch_keeps_its_transform_offset);
+    RUN_TEST(test_a_tiny_batch_keeps_its_transform_and_draw_offsets);
     RUN_TEST(test_draw_retains_only_the_drawn_instance_and_bounds_state);
 #endif
     RUN_TEST(test_split_state_forgets_every_share);

@@ -199,24 +199,23 @@ typedef struct {
 
 int r3d_pipeline_vertex_count(const r3d_pipeline_part_t* parts, int part_count);
 
-static inline bool
-r3d_pipeline_transform_forks(int count) {
-    return job_fork_pays(count, R3D_TRANSFORM_SPLIT_VERTEX_NS);
-}
-
 /* The length of the shortest prefix of the parts' clusters, counted across
  * them in order, holding at least first_permille / JOB_SHARE_PERMILLE of their
  * vertices; 0 when there are none. */
 int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int total, int first_permille);
 
-/* A row between 1 and height - 1 assigning top_permille / JOB_SHARE_PERMILLE
- * of estimated draw weight to the top slice, interpolated within its bucket.
- * A cluster adds its triangle count per bucket and a ribbon adds one across its row span.
- * With no weight, returns the middle row. */
+/* Nanoseconds saved per triangle-row when split, from a break-even near 183. */
+#define R3D_DRAW_SPLIT_WEIGHT_NS 125
+#define R3D_DRAW_FORK_WEIGHT     ((JOB_FORK_JOIN_NS + R3D_DRAW_SPLIT_WEIGHT_NS - 1) / R3D_DRAW_SPLIT_WEIGHT_NS)
+
 typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;
 
+/* A row assigning top_permille / JOB_SHARE_PERMILLE of estimated work to the
+ * top slice, or the middle row with no work. The histogram weighs triangles
+ * and ribbons per bucket. out_weight, when set, counts triangle-rows, with
+ * a floor of R3D_DRAW_FORK_WEIGHT for any batch carrying curves. */
 int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
-                            int height, int top_permille);
+                            int height, int top_permille, int* out_weight);
 
 /* Pointer-bearing state needs host alignment without widening the board's
  * four-byte carve. */

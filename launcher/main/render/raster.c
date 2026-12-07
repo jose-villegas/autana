@@ -1197,22 +1197,24 @@ raster_drew_every_row(const raster_t* raster) {
     return work->first_row == 0 && work->end_row == raster->height;
 }
 
-/* Splits the rows this draw redraws between the two cores' slices, and
- * returns the share to steer by: the split's own, or NULL for some rows only
- * (render/partial), which split at their middle and steer nothing. Not
- * inlined: its locals stay off the draw chain's frame. */
+/* Keep the row planning locals off the draw chain's frame. */
 static __attribute__((noinline)) int16_t*
-plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, bool last) {
+plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, bool last, int* out_weight) {
     slice_t* mine = &work->mine;
     slice_t* other = &work->other;
     const int top = work->first_row;
     const int bottom = work->end_row;
     const bool every_row = top == 0 && bottom == raster->height;
-    draw_share = every_row ? draw_share : NULL;
-    const int mid = every_row
-                        ? r3d_pipeline_draw_split(work->batch.parts, work->batch.count, last ? &work->curves : NULL,
-                                                  raster->height, job_share_permille(draw_share))
-                        : (top + bottom) / 2;
+    int mid;
+    if (every_row) {
+        mid = r3d_pipeline_draw_split(work->batch.parts, work->batch.count, last ? &work->curves : NULL, raster->height,
+                                      job_share_permille(draw_share), out_weight);
+    } else {
+        /* Partial redraws fork at the midpoint without walking the histogram. */
+        *out_weight = R3D_DRAW_FORK_WEIGHT;
+        draw_share = NULL;
+        mid = (top + bottom) / 2;
+    }
     mine->work_index = 1;
     other->work_index = 0;
     mine->target = &work->targets[1];
@@ -1224,8 +1226,6 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
     return draw_share;
 }
 
-/* Draws batch `index`: the transform forks when the vertex count covers its
- * cost. Then one draw fork/join lets each core draw every item in its rows. */
 static inline __attribute__((always_inline)) void
 draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     batch_t* batch = &work->batch;
@@ -1246,26 +1246,26 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
         .raster = raster, .batch = batch, .count = count, .clear = index == 0, .last = last, .buffers = &work->buffers};
     *other = *mine;
     const int vertices = r3d_pipeline_vertex_count(batch->parts, batch->count);
-    if (!r3d_pipeline_transform_forks(vertices)) {
-        transform_slice(mine);
-    } else {
-        FRAME_LAP("r3d.transform.split");
-        int16_t* transform_share = retained ? &raster->split->transform_offset[index] : NULL;
-        const int half = r3d_pipeline_transform_split(batch->parts, batch->count, vertices,
-                                                      JOB_SHARE_PERMILLE - job_share_permille(transform_share));
-        mine->count = half;
-        other->first = half;
-        other->count = count - half;
-        job_run_steered(transform_share, transform_slice, mine, other, sizeof *mine);
+    FRAME_LAP("r3d.transform.split");
+    int16_t* transform_share = retained ? &raster->split->transform_offset[index] : NULL;
+    const int half = r3d_pipeline_transform_split(batch->parts, batch->count, vertices,
+                                                  JOB_SHARE_PERMILLE - job_share_permille(transform_share));
+    mine->count = half;
+    other->first = half;
+    other->count = count - half;
+    if (job_run_paid(transform_share, vertices, R3D_TRANSFORM_SPLIT_VERTEX_NS, transform_slice, mine, other,
+                     sizeof *other)) {
         FRAME_LAP_SINCE("r3d.transform.wait");
     }
     FRAME_COST_END(transformed_from, R3D_STAGE_TRANSFORM_NAME);
 
     FRAME_COST_BEGIN(drawn_from);
     FRAME_LAP("r3d.draw.split");
-    draw_share = plan_draw_rows(raster, work, draw_share, last);
-    job_run_steered(draw_share, draw_slice, mine, other, sizeof *mine);
-    FRAME_LAP_SINCE("r3d.draw.wait");
+    int weight;
+    draw_share = plan_draw_rows(raster, work, draw_share, last, &weight);
+    if (job_run_paid(draw_share, weight, R3D_DRAW_SPLIT_WEIGHT_NS, draw_slice, mine, other, sizeof *other)) {
+        FRAME_LAP_SINCE("r3d.draw.wait");
+    }
     FRAME_COST_END(drawn_from, R3D_STAGE_DRAW_NAME);
 }
 
