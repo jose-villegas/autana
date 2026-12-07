@@ -150,7 +150,7 @@ class CurveTests(unittest.TestCase):
         pool.__exit__ = Mock(side_effect=shutdown)
         pool.map.side_effect = run_tasks
         with patch.object(owner, "_worker_pieces", (), create=True), \
-                patch.object(owner, "ProcessPoolExecutor", side_effect=executor), \
+                patch.object(owner, "worker_pool", side_effect=executor), \
                 patch.object(owner.Piece, "_sample", new=measure):
             owner.allocate([small, large], len(faces), None)
         prefix = owner.GRID_FINE_STEPS + 2

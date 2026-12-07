@@ -26,6 +26,13 @@ from http import HTTPStatus
 from unittest import mock
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
+
+
+def tool_path(path):
+    """A closure file's path from launcher/tools; files the closure reaches outside it (scripts/lib) start with ../."""
+    return pathlib.Path(os.path.relpath(path, TOOLS)).as_posix()
+
+
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
@@ -545,7 +552,7 @@ class ClosureTests(unittest.TestCase):
 
 class StageTests(unittest.TestCase):
     def names(self, stage):
-        return {path.relative_to(TOOLS).as_posix() for path in bake.stage_files(stage)}
+        return {tool_path(path) for path in bake.stage_files(stage)}
 
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
@@ -560,7 +567,7 @@ class StageTests(unittest.TestCase):
         for stage in ("mesh", "reference"):
             self.assertTrue(set(expected) <= self.names(stage), stage)
             units, _ = bake.stage_units(stage)
-            reached = {(unit.path.relative_to(TOOLS).as_posix(), name) for unit in units for name in unit.names}
+            reached = {(tool_path(unit.path), name) for unit in units for name in unit.names}
             for path, name in expected.items():
                 self.assertIn((path, name), reached, stage)
 
@@ -1010,7 +1017,7 @@ class PosesTests(FittedBakeCase):
                     "build/packages.py"}
         for stage in ("mesh", "reference", "fit"):
             files = bake.stage_files(stage)
-            self.assertFalse(excluded & {path.relative_to(TOOLS).as_posix() for path in files})
+            self.assertFalse(excluded & {tool_path(path) for path in files})
             native = bake.native_inputs(files)
             self.assertFalse(any(path.startswith(("launcher/main/anim/", "launcher/main/asset/",
                                                  "launcher/packages/math/"))
@@ -1049,7 +1056,7 @@ class PosesTests(FittedBakeCase):
             with self.subTest(stage=stage):
                 files = bake.stage_files(stage)
                 self.assertNotIn("r3d/scene_asset.py",
-                                 {path.relative_to(TOOLS).as_posix() for path in files})
+                                 {tool_path(path) for path in files})
 
     def test_encoder_padding_changes_the_rows_cache_key_but_keeps_the_held_out_key(self):
         from anim import tracks_asset
