@@ -1878,9 +1878,12 @@ seed_hash(float (*function)(float)) {
 static void
 test_seeded_paths_reproduce_the_boards_bits(void) {
     static const seed_path_t paths[] = {
-        {"mathf_recip_seed", seed_recip_seed, UINT32_C(0)},     {"mathf_rsqrt_seed", seed_rsqrt_seed, UINT32_C(0)},
-        {"mathf_recip_approx", seed_recip_approx, UINT32_C(0)}, {"mathf_recip", seed_recip, UINT32_C(0)},
-        {"mathf_rsqrt_approx", seed_rsqrt_approx, UINT32_C(0)}, {"mathf_rsqrt", seed_rsqrt, UINT32_C(0)},
+        {"mathf_recip_seed", seed_recip_seed, UINT32_C(0xAF5E2F65)},
+        {"mathf_rsqrt_seed", seed_rsqrt_seed, UINT32_C(0x81141D9C)},
+        {"mathf_recip_approx", seed_recip_approx, UINT32_C(0x19AD76A6)},
+        {"mathf_recip", seed_recip, UINT32_C(0x2B8E729E)},
+        {"mathf_rsqrt_approx", seed_rsqrt_approx, UINT32_C(0x096EA251)},
+        {"mathf_rsqrt", seed_rsqrt, UINT32_C(0xBE823EBB)},
     };
     bool same = true;
     for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
