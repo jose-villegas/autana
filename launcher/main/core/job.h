@@ -6,8 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* 4000 empty job_run_core1() and job_wait() round trips average 23.2 us. The
- * job.fork_join perf row reports to 1 us. */
+/* On the board, 4000 empty job_run_core1() and job_wait() round trips average
+ * 23.2 us; the job.fork_join perf row reports them in whole microseconds. */
 #define JOB_FORK_JOIN_NS   23000
 
 #define JOB_CTX_MAX        128

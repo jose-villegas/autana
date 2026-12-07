@@ -561,6 +561,11 @@ aim_raster(render_context_t* c, const r3d_instance_t* instances, int count, cons
     r->steer = &c->steer;
     r->picks_levels = true;
     c->drawn_settings = render_settings_tuned(&c->settings);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    /* A view that shows curves draws them, picked when the run opened or mid-run alike. */
+    const render_debug_view_t* shown = render_context_debug_view(c->debug_view);
+    c->drawn_settings.curves |= shown != NULL && shown->needs_curves;
+#endif
     r->settings = &c->drawn_settings;
     r->instances = instances;
     r->instance_count = count;

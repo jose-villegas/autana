@@ -193,7 +193,8 @@ typedef struct {
     const r3d_pipeline_rows_t* rows;
 } r3d_pipeline_part_t;
 
-/* A fit of the forked transform gives 25.6–26.1 us per batch plus
+/* Core-0 time each visible vertex saves when the transform splits: a fit of
+ * the forked transform over the stress rows gives 25.6–26.1 us per batch plus
  * 190–215 ns per visible vertex (R² = 0.996). */
 #define R3D_TRANSFORM_SPLIT_VERTEX_NS 200
 

@@ -721,29 +721,35 @@ test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
     TEST_ASSERT_EQUAL_UINT(3, r3d_path_hits("curve.segments_setup"));
 }
 
-/* Five rows of curves across and past the picture: a run starts in the view, outside it and across its edge. */
+enum { RUN_LINES_MAX = (5 * R3D_CURVE_RUN) + 3 };
+
+_Static_assert(RUN_LINES_MAX >= (RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN),
+               "the largest run test must reach the shared cull");
+
+/* Rows of curves across and past the picture: a run starts in the view, outside it and across its edge. */
 static void
-test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
-    enum { LINES = (5 * R3D_CURVE_RUN) + 3, STEP = 24, FIRST_X = -600, LINE_TOP = 40 };
+check_curve_runs_out_of_view(int lines) {
+    enum { STEP = 24, FIRST_X = -600, LINE_TOP = 40 };
 
     struct {
-        line_t lines[LINES];
-        uint16_t levels[(2 * LINES) + (R3D_CURVE_RUNS(LINES) * (int)(sizeof(box3s_t) / sizeof(uint16_t)))];
-        uint32_t state[R3D_LOD_CURVE_WORDS(LINES, 2 * LINES)];
+        line_t lines[RUN_LINES_MAX];
+        uint16_t
+            levels[(2 * RUN_LINES_MAX) + (R3D_CURVE_RUNS(RUN_LINES_MAX) * (int)(sizeof(box3s_t) / sizeof(uint16_t)))];
+        uint32_t state[R3D_LOD_CURVE_WORDS(RUN_LINES_MAX, 2 * RUN_LINES_MAX)];
         uint16_t picture[PIXELS];
     }* b = calloc(1, sizeof *b);
 
     test_block = b;
     TEST_ASSERT_NOT_NULL(b);
     scene_t* s = scene_open();
-    for (int i = 0; i < LINES; i++) {
+    for (int i = 0; i < lines; i++) {
         const int16_t x = (int16_t)(FIRST_X + (i * STEP));
         b->lines[i] = (line_t){x, -LINE_TOP, (int16_t)(x + STEP), LINE_TOP, LINE_Z, THICK, RED};
     }
-    part_lines(&s->curve[0], b->lines, LINES);
+    part_lines(&s->curve[0], b->lines, lines);
     r3d_lit_mesh_t* mesh = &s->curve[0].quad.mesh;
     const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
-    TEST_ASSERT_EQUAL_UINT(sizeof b->levels, r3d_lit_mesh_curve_bytes(set));
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(sizeof b->levels, r3d_lit_mesh_curve_bytes(set));
     r3d_lit_mesh_attach_curves(mesh, set, b->levels);
     place(s, 0, &s->curve[0], &s->model[0]);
     s->instance[0].lod_coarse = b->state;
@@ -759,11 +765,23 @@ test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
 
     mesh->curve_runs = NULL;
     count_curves(s);
-    TEST_ASSERT_EQUAL_UINT(LINES, r3d_path_hits("curve.boxes"));
-    TEST_ASSERT_LESS_THAN_UINT(LINES, boxes);
+    TEST_ASSERT_EQUAL_UINT(lines, r3d_path_hits("curve.boxes"));
+    TEST_ASSERT_LESS_THAN_UINT(lines, boxes);
     TEST_ASSERT_EQUAL_UINT(segments, r3d_path_hits("curve.segments_setup"));
     TEST_ASSERT_EQUAL_FLOAT(depth_near, raster_depth_near(&s->raster));
     TEST_ASSERT_EQUAL_MEMORY(b->picture, raster_color(&s->raster), sizeof b->picture);
+}
+
+/* Five rows of curves, a set both cores cull. */
+static void
+test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
+    check_curve_runs_out_of_view(RUN_LINES_MAX);
+}
+
+/* One curve short of the shared set: its owner culls it alone, with the same picture and boxes. */
+static void
+test_curve_runs_below_the_shared_floor_are_culled_by_their_owner_alike(void) {
+    check_curve_runs_out_of_view((RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN) - 1);
 }
 
 static void
@@ -1001,6 +1019,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
     RUN_TEST(test_curve_only_changes_invalidate_rows_on_pick_frames);
     RUN_TEST(test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested);
+    RUN_TEST(test_curve_runs_below_the_shared_floor_are_culled_by_their_owner_alike);
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
     RUN_TEST(test_widened_curves_reach_both_edge_rows);
     RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);
