@@ -680,6 +680,40 @@ test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
     free(rig);
 }
 
+/* A backdrop batch's copies draw as backdrops: as the same copies drawn one
+ * by one with the flag, each storing half the depth it would without it. */
+static void
+test_a_backdrop_batch_draws_each_copy_as_a_backdrop(void) {
+    batch_rig_t* rig = batch_rig();
+    static const r3d_copy_chunk_t chunk = {{0.0F, 0.0F, 0.0F}, CHUNK_REACH};
+
+    enum { COPIES = 2 };
+
+    rig->places[0] = place_at(-3.0F, 0);
+    rig->places[1] = place_at(3.0F, 0);
+    rig->turns[0] = turn_about_z(0.0F);
+    rig->turns[1] = turn_about_z(0.0F);
+    const r3d_batch_t batch = batch_of(&rig->q, &chunk, rig->places, rig->turns, COPIES);
+    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, true}, &batch, 0};
+    const drawn_t got = draw_with(NULL, 0, &batched, 1);
+    for (int i = 0; i < COPIES; i++) {
+        rig->models[i] = r3d_batch_copy_model(&batch, i);
+        r3d_batch_copy_mesh(&batch, &rig->q.mesh, i, &rig->views[i]);
+        rig->one_each[i] = (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL, true};
+    }
+    const drawn_t want = draw(rig->one_each, COPIES);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(want.depth, got.depth, SIZE * SIZE);
+    rig->one_each[0].backdrop = false;
+    const drawn_t plain = draw(rig->one_each, 1);
+    const uint16_t stored = pixel(got.depth, -3.0F);
+    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, stored);
+    TEST_ASSERT_UINT16_WITHIN(1, pixel(plain.depth, -3.0F) / 2, stored);
+    free(want.scratch);
+    free(got.scratch);
+    free(plain.scratch);
+    free(rig);
+}
+
 static void
 test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours(void) {
     /* Two sets of a mesh with two vertices and one back colour: each set its
@@ -776,6 +810,7 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_world_box_through_a_model_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_batch_draws_each_copy_as_the_instance_its_rows_place);
+    RUN_TEST(test_a_backdrop_batch_draws_each_copy_as_a_backdrop);
     RUN_TEST(test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours);
     RUN_TEST(test_a_chunk_off_screen_draws_none_of_its_copies);
     RUN_TEST(test_a_copy_off_screen_in_a_kept_chunk_is_skipped);

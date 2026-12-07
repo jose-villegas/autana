@@ -82,6 +82,9 @@
 #define PICTURE_HEIGHT     (SIZE / 2)
 #define GREEN_PIXEL_OFFSET 6
 #define CAMERA_DISTANCE    10
+/* Under a tenth of one depth step at CAMERA_DISTANCE, z^2 / (65535 depth_near)
+ * with depth_near at most CAMERA_DISTANCE. */
+#define BACKDROP_TIE_GAP   1e-5F
 #define PIXELS_PER_UNIT    ((float)CENTER / CAMERA_DISTANCE)
 #define CLEAR_RGB          0x336699
 #define QUAD_BYTES         (R3D_LIT_MESH_HEADER_BYTES + 88)
@@ -472,6 +475,17 @@ static const scene_spec_t SCENES[] = {
      2,
      1,
      {{"camera", CAMERA_AT(0)}, {"red", IDENTITY}, {"green", AT(0, 0, CAMERA_DISTANCE / 2)}},
+     {{1, "red", true}, {2, "green", false}},
+     {{0, CLEAR_RGB, ""}},
+     false,
+     false},
+    /* a red backdrop quad and a green quad in front of it by a small part of
+     * one depth step: they would tie, and the red drawn first would win */
+    {"test_backdrop_tie",
+     3,
+     2,
+     1,
+     {{"camera", CAMERA_AT(0)}, {"red", IDENTITY}, {"green", AT(0, 0, -BACKDROP_TIE_GAP)}},
      {{1, "red", true}, {2, "green", false}},
      {{0, CLEAR_RGB, ""}},
      false,
@@ -3166,6 +3180,16 @@ static void
 test_a_backdrop_loses_to_what_is_within_twice_its_distance(void) {
     fixture();
     show("test_backdrop_near");
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(0.0F));
+}
+
+/* Two surfaces closer than one depth step apart: the one in front of the
+ * backdrop wins, where without the flag the first drawn would. */
+static void
+test_a_surface_on_a_backdrop_wins_within_one_depth_step(void) {
+    fixture();
+    show("test_backdrop_tie");
     frame(16);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(0.0F));
 }
@@ -9570,6 +9594,7 @@ run_scene_suite(void) {
     RUN_TEST(test_leaving_the_app_unloads_every_scene_and_frees_the_scratch);
     RUN_TEST(test_a_backdrop_loses_to_what_is_within_twice_its_distance);
     RUN_TEST(test_a_backdrop_hides_what_is_beyond_twice_its_distance);
+    RUN_TEST(test_a_surface_on_a_backdrop_wins_within_one_depth_step);
     RUN_TEST(test_a_turned_non_square_scene_places_the_coloured_instance);
     RUN_TEST(test_a_scaled_context_preserves_the_non_square_views_destination);
     RUN_TEST(test_scene_render_draws_into_scratch_and_leaves_the_framebuffer_alone);

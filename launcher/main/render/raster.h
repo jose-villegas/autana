@@ -134,7 +134,8 @@ uint16_t* raster_depth(const raster_t* raster);
 /* The depth encoding's scale that picture was drawn with: a stored depth d
  * is the view depth raster_depth_near() R3D_DEPTH_NEAREST / d. Each draw
  * fits it to the nearest bound of what it kept, never under the view's
- * near_z, so far surfaces keep their depth steps (r3d_lens_set_depth_near()). */
+ * near_z, so far surfaces keep their depth steps (r3d_lens_set_depth_near()).
+ * A backdrop's pixel reads as 1 / R3D_BACKDROP_DEPTH_GAIN times its depth. */
 float raster_depth_near(const raster_t* raster);
 
 /* Whether a census since the last draw changed an instance's cut or the
