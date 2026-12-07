@@ -39,14 +39,15 @@ indirect ui_draw_icon : measure_text_width measure_text_height
 indirect render_context_draw : app_arena_take raster_cull_second_view
 
 # A recording's sink: the board's stream, the stress suite's and this suite's.
-indirect frame_record_frame : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
+indirect frame_record.c:flush : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
+indirect frame_record_frame : console_framerec.c:sink_fits suite_stress_perf.c:discard_fits suite_frame_record.c:fits
+indirect suite_frame_record.c:fits : suite_frame_record.c:set_knob_off_initial
 indirect scene_allocate_kept scene_allocate_kept_optional scene.c:take_curve_errors : app_arena_take
 
 indirect draw_post : scene_draw.c:post_draw
 
 indirect console_tune_line : console_reply_stdio suite_tune.c:collect
 indirect console_panelcap_start : console_emit_line_bounded
-indirect frame_record_start frame_record_stop : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
 indirect post_layout.c:fits_at suite_post_ui.c:walk_report suite_post_ui.c:test_no_placed_line_ends_outside_the_body_in_either_orientation : post_ui.c:drawn_detail suite_post_ui.c:listed_detail
 indirect power_cache_load power_cache_store : power_device.c:cache_enter power_device.c:cache_leave suite_power.c:enter suite_power.c:leave
 indirect shell_apply_full_redraw : ui_invalidate app_sand.c:sand_invalidate
