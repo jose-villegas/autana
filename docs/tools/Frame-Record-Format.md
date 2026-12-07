@@ -354,12 +354,12 @@ followed by its 32 × 32 coverage mask, `CONTACT_MASK_BYTES` bytes.
 |---|---|
 | Keyframes | a full restart point, including pre-draw `LODSTATE`; every `FRAME_RECORD_KEYFRAME_EVERY` frames, and the frame after a drop: a `MESH` for every drawn mesh and every pack, curves and texturing named again; between them only a `MESH` whose mesh, arrays, matrix or texturing flag changed. A generated frame due one passes it to the next drawn frame |
 | A keyframe's picture | drawn from its own records: the recording forgets the rows partial redraw keeps and the rows settle refined, so every row draws live that frame, and a recorded keyframe costs a full redraw |
-| A frame is whole or absent | the sink takes a frame's bytes in one write or drops the frame; the next `FRAME` sets `FRAME_RECORD_AFTER_DROP` |
+| A frame is whole or absent | the recorder sizes a frame, then hands it over in slices or drops it before its first byte; the next `FRAME` sets `FRAME_RECORD_AFTER_DROP`. A stream cut mid-frame (the board abandoned it) ends in a frame its `FRAME` count says is not whole |
 | Pack identity | a `PACK`'s crc32 is the one its pack header states: a reader loads the same pack bytes and checks them against it |
 | Resident copies | a scene that copies pack meshes into its own memory tells the asset store (`asset_store_copies_add()`), so the copies are named by the entries they copy |
 | Generated frames | a `FRAME` flagged `FRAME_RECORD_GENERATED` was warped from the last drawn frame and has no `MESH` |
 | Picture check | `CHECK` hashes the half picture or the framebuffer, whichever the compose wrote, rows top to bottom; a host redraw is compared against it, as apitrace compares replayed images with references<sup>[[124]](../Citations.md#apitrace-usage)</sup> |
-| Live drops | a board drops whole frames when its send ring is full and counts them, as target tracers count what their buffer lost<sup>[[125]](../Citations.md#segger-systemview)</sup>; while FREEZE holds the picture it waits up to `FRAMEREC_HELD_WAIT_MS` for room first |
+| Live drops | a board drops whole frames between keyframes when its send ring is full and counts them, as target tracers count what their buffer lost<sup>[[125]](../Citations.md#segger-systemview)</sup>; a keyframe, or a frame while FREEZE holds the picture, waits for room instead |
 | Reading | a stream that does not open with a `HEADER` of its fixed length is refused from that first head, before any length it claims is waited on; a `HEADER` of another `FRAME_RECORD_VERSION` is refused too |
 | Builds | development and host builds only: in a release build every `frame_record_*` call is an empty inline |
 | Owners | type numbers, flags and sizes: [`frame_record_format.h`](../../launcher/main/render/record/frame_record_format.h); the interval and stage name: [`frame_record.h`](../../launcher/main/render/record/frame_record.h) |

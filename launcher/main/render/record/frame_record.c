@@ -20,8 +20,8 @@
 
 /* Drawn meshes whose last recorded place a delta frame compares against. */
 #define RECORDED_SLOTS_MAX 512
-/* A frame's bytes before the buffer grows. */
-#define FRAME_BYTES_FIRST  (32U * 1024U)
+/* A buffer's bytes before it grows. */
+#define BUFFER_BYTES_FIRST (32U * 1024U)
 /* CURVES and TEXTURING ids a keyframe interval has carried; a full table sends again. */
 #define SENT_IDS_MAX       16
 
@@ -87,14 +87,20 @@ typedef struct {
     uint32_t index;
     bool keyframe_next;
     bool after_drop;
-    record_buffer_t frame; /* the frame being written */
-    bool overflowed;
+    uint8_t* stage; /* out.slice bytes, filled then handed to the sink */
+    size_t staged;
+    bool sizing;       /* this walk of the frame only adds up its bytes */
+    size_t sized;      /* the bytes the sizing walk added up */
+    size_t sent_bytes; /* the bytes the sending walk put: the same, or the stream is broken */
+    bool lost;         /* a write failed: the reader is gone */
+    bool overflowed;   /* the frame cannot be whole: it drops before any byte goes */
     uint8_t* lod_state;
     size_t lod_size, lod_capacity;
     recorded_slot_t* slots;
     uint32_t packs_named; /* bit per asset_store slot, since the last keyframe or mount change */
     uint32_t mounts_seen; /* asset_store_mount_epoch() when the meshes were last all recorded */
     int32_t* tuned;       /* each tunable's value as last recorded, in registry order */
+    int32_t* tune_now;    /* each tunable's value this frame, read once for both walks */
     int tunables;
     bool check_due; /* the last frame was a keyframe the sink took: hash what composes from it */
     bool checked;   /* `check` holds a hash for the next frame's records */
@@ -224,7 +230,7 @@ buffer_reserve(record_buffer_t* b, size_t more) {
     if (b->size + more <= b->capacity) {
         return true;
     }
-    size_t capacity = b->capacity > 0 ? b->capacity * 2 : FRAME_BYTES_FIRST;
+    size_t capacity = b->capacity > 0 ? b->capacity * 2 : BUFFER_BYTES_FIRST;
     while (capacity < b->size + more) {
         capacity *= 2;
     }
@@ -260,18 +266,42 @@ buffer_head(record_buffer_t* b, frame_record_type_t type, size_t length) {
     return buffer_put(b, &h, sizeof h);
 }
 
+/* Hands the staged bytes to the sink. */
+static void
+flush(void) {
+    if (rec->staged > 0 && !rec->lost) {
+        rec->lost = !rec->out.write(rec->out.sink, rec->stage, rec->staged);
+    }
+    rec->staged = 0;
+}
+
+/* Every byte a recording writes passes here: added up while sizing, else
+ * staged and handed over a slice at a time. */
 static void
 put(const void* bytes, size_t count) {
-    if (!buffer_put(&rec->frame, bytes, count)) {
-        rec->overflowed = true;
+    if (rec->sizing) {
+        rec->sized += count;
+        return;
+    }
+    rec->sent_bytes += count;
+    const uint8_t* from = bytes;
+    while (count > 0 && !rec->lost) {
+        const size_t room = rec->out.slice - rec->staged;
+        const size_t n = count < room ? count : room;
+        memcpy(rec->stage + rec->staged, from, n);
+        rec->staged += n;
+        from += n;
+        count -= n;
+        if (rec->staged == rec->out.slice) {
+            flush();
+        }
     }
 }
 
 static void
 head(frame_record_type_t type, size_t length) {
-    if (!buffer_head(&rec->frame, type, length)) {
-        rec->overflowed = true;
-    }
+    const frame_record_head_t h = {(uint16_t)type, (uint32_t)length};
+    put(&h, sizeof h);
 }
 
 static void
@@ -443,7 +473,9 @@ moved(int index, const r3d_lit_mesh_t* mesh, const void* batch, const mat4f_t* m
     const bool same = slot->mesh == now.mesh && slot->positions == now.positions && slot->colours == now.colours
                       && slot->batch == now.batch && slot->placed == now.placed && slot->textured == now.textured
                       && memcmp(&slot->model, &now.model, sizeof now.model) == 0;
-    *slot = now;
+    if (!rec->sizing) {
+        *slot = now;
+    }
     return !same;
 }
 
@@ -566,17 +598,30 @@ record_tunables(bool keyframe) {
 #if TUNE_ENABLED
     int i = 0;
     for (const tune_entry_t* e = tune_shared()->first; e != NULL && i < rec->tunables; e = e->next, i++) {
-        const int32_t value = *e->value;
+        const int32_t value = rec->tune_now[i];
         if (keyframe ? value != e->initial : value != rec->tuned[i]) {
             frame_record_tune_t t = {.value = value};
             const size_t length = strlen(e->name);
             memcpy(t.name, e->name, length < sizeof t.name ? length : sizeof t.name);
             record(FRAME_RECORD_TUNE, &t, sizeof t);
         }
-        rec->tuned[i] = value;
+        if (!rec->sizing) {
+            rec->tuned[i] = value;
+        }
     }
 #else
     (void)keyframe;
+#endif
+}
+
+/* The console's task sets tunables: a value read once is the same in both walks. */
+static void
+read_tunables(void) {
+#if TUNE_ENABLED
+    int i = 0;
+    for (const tune_entry_t* e = tune_shared()->first; e != NULL && i < rec->tunables; e = e->next, i++) {
+        rec->tune_now[i] = *e->value;
+    }
 #endif
 }
 
@@ -610,17 +655,20 @@ frame_record_start(const frame_record_out_t* out, uint32_t keyframe_every) {
         return false;
     }
     *rec = (recording_t){.out = *out, .keyframe_every = keyframe_every > 0 ? keyframe_every : 1, .keyframe_next = true};
-    const bool framed = buffer_reserve(&rec->frame, FRAME_BYTES_FIRST);
+    rec->stage = out->slice > 0 ? memory_alloc(out->slice, MEMORY_PSRAM) : NULL;
     rec->slots = memory_alloc(RECORDED_SLOTS_MAX * sizeof *rec->slots, MEMORY_PSRAM);
     rec->tunables = count_tunables();
-    rec->tuned = memory_alloc(((size_t)rec->tunables + 1) * sizeof *rec->tuned, MEMORY_PSRAM);
-    if (!framed || rec->slots == NULL || rec->tuned == NULL) {
+    /* The last recorded values, then this frame's. */
+    rec->tuned = memory_alloc(2 * ((size_t)rec->tunables + 1) * sizeof *rec->tuned, MEMORY_PSRAM);
+    if (rec->stage == NULL || rec->slots == NULL || rec->tuned == NULL) {
         frame_record_stop();
         return false;
     }
+    rec->tune_now = rec->tuned + rec->tunables + 1;
     rec->mounts_seen = asset_store_mount_epoch();
     record_header();
-    if (!rec->out.write(rec->out.sink, rec->frame.bytes, rec->frame.size)) {
+    flush();
+    if (rec->lost) {
         frame_record_stop();
         return false;
     }
@@ -632,16 +680,15 @@ frame_record_stop(void) {
     if (rec == NULL) {
         return;
     }
-    if (rec->checked) {
+    if (rec->checked && !rec->counts.abandoned) {
         /* The last keyframe's hash has no frame after it to ride in. */
-        rec->frame.size = 0;
         record(FRAME_RECORD_CHECK, &rec->check, sizeof rec->check);
-        (void)rec->out.write(rec->out.sink, rec->frame.bytes, rec->frame.size);
+        flush();
     }
     memory_free(rec->lod_state);
     memory_free(rec->contacts.bytes);
     memory_free(rec->tuned);
-    memory_free(rec->frame.bytes);
+    memory_free(rec->stage);
     memory_free(rec->slots);
     memory_free(rec);
     rec = NULL;
@@ -659,7 +706,8 @@ frame_record_counts(void) {
 
 /* The frame's own records: FRAME, VIEW, CHOICE, a pending CHECK, the tunables. */
 static void
-record_frame_head(const frame_record_context_t* context, const raster_t* raster, uint32_t dt_ms, bool keyframe) {
+record_frame_head(const frame_record_context_t* context, const raster_t* raster, uint32_t dt_ms, bool keyframe,
+                  uint32_t bytes) {
     const bool generated = context->frame->generated;
     const frame_record_frame_t frame = {
         .index = rec->index,
@@ -668,6 +716,7 @@ record_frame_head(const frame_record_context_t* context, const raster_t* raster,
                            | (generated ? FRAME_RECORD_GENERATED : 0U)),
         .instances = generated ? 0U : (uint16_t)raster->instance_count,
         .batches = generated ? 0U : (uint16_t)raster->batch_count,
+        .bytes = bytes,
     };
     record(FRAME_RECORD_FRAME, &frame, sizeof frame);
     record(FRAME_RECORD_VIEW, context->view, sizeof *context->view);
@@ -681,7 +730,9 @@ record_frame_head(const frame_record_context_t* context, const raster_t* raster,
     const render_settings_t* settings = context->settings;
     if (keyframe || !render_settings_equal(settings, &rec->settings)) {
         record(FRAME_RECORD_SETTINGS, settings, sizeof *settings);
-        rec->settings = *settings;
+        if (!rec->sizing) {
+            rec->settings = *settings;
+        }
     }
     record_tunables(keyframe);
 }
@@ -793,12 +844,71 @@ record_lod_state(void) {
         return;
     }
     record(FRAME_RECORD_LODSTATE, rec->lod_state, rec->lod_size);
-    rec->lod_size = 0;
+    if (!rec->sizing) {
+        rec->lod_size = 0;
+    }
+}
+
+/* The frame's records, `bytes` the count its FRAME record carries. */
+static void
+record_composed(const frame_record_context_t* context, const raster_t* raster, uint32_t dt_ms, bool keyframe,
+                uint32_t bytes) {
+    record_frame_head(context, raster, dt_ms, keyframe, bytes);
+    if (!context->frame->generated) {
+        record_meshes(raster, keyframe);
+        if (keyframe) {
+            record_lod_state();
+        }
+        put(rec->contacts.bytes, rec->contacts.size);
+    }
+}
+
+/* What a walk of the frame changes that a later record in the same frame
+ * reads: the sizing walk's changes are put back before the sending walk.
+ * `sent` entries past `sent_count` stay, and the sending walk writes them
+ * the same. */
+typedef struct {
+    uint32_t packs_named;
+    int sent_count;
+    frame_record_counts_t counts;
+} walk_state_t;
+
+/* Sized, then sent in slices unless it drops: a frame between keyframes
+ * drops whole when it does not fit, and a keyframe goes anyway, waiting for
+ * room. Whether it was taken. */
+static bool
+record_sized(const frame_record_context_t* context, const raster_t* raster, uint32_t dt_ms, bool keyframe) {
+    const walk_state_t before = {rec->packs_named, rec->sent_count, rec->counts};
+    rec->sizing = true;
+    rec->sized = 0;
+    record_composed(context, raster, dt_ms, keyframe, 0);
+    rec->sizing = false;
+    rec->packs_named = before.packs_named;
+    rec->sent_count = before.sent_count;
+    rec->counts = before.counts;
+    if (rec->overflowed || !(keyframe || rec->out.fits(rec->out.sink, rec->sized))) {
+        return false;
+    }
+    /* The FRAME record leads the bytes: its count of what follows it. */
+    const size_t frame_end = sizeof(frame_record_head_t) + sizeof(frame_record_frame_t);
+    rec->sent_bytes = 0;
+    record_composed(context, raster, dt_ms, keyframe, (uint32_t)(rec->sized - frame_end));
+    flush();
+    if (!rec->lost && rec->sent_bytes != rec->sized) {
+        /* A record read something that changed between the walks. */
+        ESP_LOGE("frame_record", "frame sized %u bytes, sent %u", (unsigned)rec->sized, (unsigned)rec->sent_bytes);
+        rec->lost = true;
+    }
+    rec->counts.abandoned = rec->lost;
+    if (rec->lost && rec->out.abandon != NULL) {
+        rec->out.abandon(rec->out.sink);
+    }
+    return !rec->lost;
 }
 
 void
 frame_record_frame(const frame_record_context_t* context, const raster_t* raster, uint32_t dt_ms) {
-    if (rec == NULL) {
+    if (rec == NULL || rec->counts.abandoned) {
         return;
     }
     if (context->frame->generated && (rec->after_drop || rec->counts.frames == 0)) {
@@ -811,7 +921,6 @@ frame_record_frame(const frame_record_context_t* context, const raster_t* raster
     const bool due = keyframe_due();
     /* A generated frame draws no meshes, so it cannot be a keyframe: the next drawn frame is. */
     const bool keyframe = due && !generated;
-    rec->frame.size = 0;
     rec->overflowed = rec->contacts_lost;
     /* A pack mounted or unmounted since the last frame may hold a recorded
      * address now, or the same address in another pack (a scene switch frees
@@ -827,24 +936,11 @@ frame_record_frame(const frame_record_context_t* context, const raster_t* raster
         rec->packs_named = 0;
         rec->sent_count = 0;
     }
-    record_frame_head(context, raster, dt_ms, keyframe);
-    if (!generated) {
-        record_meshes(raster, keyframe);
-        if (keyframe) {
-            record_lod_state();
-        }
-        put(rec->contacts.bytes, rec->contacts.size);
-    }
+    read_tunables();
+    const bool taken = record_sized(context, raster, dt_ms, keyframe);
     rec->contacts.size = 0;
     rec->contacts_lost = false;
     rec->index++;
-    /* The FRAME record leads the bytes: its count of what follows it. */
-    const size_t frame_end = sizeof(frame_record_head_t) + sizeof(frame_record_frame_t);
-    const uint32_t bytes = (uint32_t)(rec->frame.size - frame_end);
-    if (!rec->overflowed) {
-        memcpy(rec->frame.bytes + frame_end - sizeof bytes, &bytes, sizeof bytes);
-    }
-    const bool taken = !rec->overflowed && rec->out.write(rec->out.sink, rec->frame.bytes, rec->frame.size);
     if (!generated) {
         clear_fresh(); /* a generated frame carried no pose or build: the next drawn one does */
     }

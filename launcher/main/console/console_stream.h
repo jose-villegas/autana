@@ -36,6 +36,9 @@ void console_stream_wake(console_stream_t* stream);
  * leaves none of them queued. From one writer at a time. */
 bool console_stream_write(console_stream_t* stream, const uint8_t* bytes, size_t count, unsigned wait_ms);
 
+/* Bytes the ring takes now without waiting. */
+size_t console_stream_room(console_stream_t* stream);
+
 /* Stop producing bytes before closing. The task drains the stream, calls
  * `ended` (unless NULL) and frees the stream. */
 void console_stream_close(console_stream_t* stream, console_stream_ended_fn ended, void* arg);

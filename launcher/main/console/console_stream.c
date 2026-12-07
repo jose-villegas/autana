@@ -138,6 +138,11 @@ console_stream_wake(console_stream_t* stream) {
     xTaskNotifyGive(stream->task);
 }
 
+size_t
+console_stream_room(console_stream_t* stream) {
+    return xRingbufferGetCurFreeSize(stream->ring);
+}
+
 bool
 console_stream_write(console_stream_t* stream, const uint8_t* bytes, size_t count, unsigned wait_ms) {
     return xRingbufferSend(stream->ring, bytes, count, pdMS_TO_TICKS(wait_ms)) == pdTRUE;

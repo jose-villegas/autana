@@ -34,9 +34,20 @@
 #include "render/render_view.h"
 #include "render/settings/render_settings.h"
 
+/* Where a recording goes, a slice at a time: a frame is sized first, then
+ * handed over in slices, so no frame waits whole in memory. */
 typedef struct {
-    bool (*write)(void* sink, const uint8_t* bytes, size_t count); /* false: sink full, the frame is dropped */
+    /* Whether `count` bytes go without waiting, or the sink waits for them
+     * anyway; a frame between keyframes that does not go is dropped whole. */
+    bool (*fits)(void* sink, size_t count);
+    /* Queues at most `slice` bytes, waiting for room; false: the reader is
+     * gone, and the recording is abandoned mid-frame. */
+    bool (*write)(void* sink, const uint8_t* bytes, size_t count);
+    /* Once, when the recording is abandoned (a write failed, or a frame sent
+     * differs from its size): the sink ends the stream. NULL: nothing to end. */
+    void (*abandon)(void* sink);
     void* sink;
+    size_t slice;
 } frame_record_out_t;
 
 /* A keyframe every this many frames: the most a reader seeking a frame
@@ -66,11 +77,13 @@ typedef struct {
     uint32_t frames;  /* written */
     uint32_t dropped; /* not written */
     uint32_t resent;  /* CURVES or TEXTURING records sent again in an interval whose id table was full */
+    bool abandoned;   /* a write failed, or a frame sent differs from its size: nothing is recorded after it */
 } frame_record_counts_t;
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 /* Writes the stream header and records from the next frame on; false when
- * recording already runs or there is no memory for the frame buffer. */
+ * recording already runs, there is no memory for a slice, or the header
+ * does not go. */
 bool frame_record_start(const frame_record_out_t* out, uint32_t keyframe_every);
 void frame_record_stop(void);
 bool frame_record_active(void);
