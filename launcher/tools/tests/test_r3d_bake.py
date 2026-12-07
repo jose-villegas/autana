@@ -54,6 +54,14 @@ WIDE_FANOUT = 4
 # The depth bound of the cutoff tests: a balanced tree of 1 << (CUTOFF_DEPTH * log2(fanout)) identical boxes
 # needs exactly the cutoff's binary levels.
 CUTOFF_DEPTH = 2
+# Groups of NESTED_COPIES boxes at NESTED_RATIO steps plus NESTED_EXTRA at the origin, leaves of NESTED_LEAF_ITEMS
+# under NESTED_DEPTH levels of WIDE_FANOUT: a subtree passes the bound, then its parent is too full for it too.
+NESTED_GROUPS = 7
+NESTED_RATIO = 1.5
+NESTED_COPIES = 3
+NESTED_EXTRA = 2
+NESTED_LEAF_ITEMS = 3
+NESTED_DEPTH = 3
 # What a leaf holds and weighs in the median tests: a median tree of MEDIAN_ITEMS items under MEDIAN_DEPTH levels
 # of two fills every leaf.
 MEDIAN_LEAF_ITEMS = 3
@@ -506,6 +514,15 @@ class ClusterTreeTests(unittest.TestCase):
         changed = [items for items in self.leaf_items(order, nodes) if tuple(items) not in kept]
         self.assertLess(rebuilt, LOPSIDED_ITEMS)
         self.assertEqual(rebuilt, sum(len(items) for items in changed))
+
+    def test_a_subtree_rebuilt_inside_a_rebuilt_parent_is_counted_once(self):
+        positions = np.repeat(NESTED_RATIO ** np.arange(NESTED_GROUPS), NESTED_COPIES)
+        lo = self.along(0, np.concatenate([positions, np.zeros(NESTED_EXTRA)]))
+        order, nodes, said = self.built(lo, max_items=NESTED_LEAF_ITEMS, fanout=WIDE_FANOUT, max_depth=NESTED_DEPTH)
+        rebuilt = int(re.search(rf"subtrees of (\d+) items {MEDIAN_LINE}", said)[1])
+        self.assertLessEqual(rebuilt, len(lo))
+        self.assertLessEqual(self.depth(nodes), NESTED_DEPTH)
+        self.assertEqual(sorted(order), list(range(len(lo))))
 
     def test_a_collapsed_depth_equal_to_the_bound_is_kept_as_built(self):
         lo = self.along(0, 2.0 ** np.arange(LOPSIDED_ITEMS))

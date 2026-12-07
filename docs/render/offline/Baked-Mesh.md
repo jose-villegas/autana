@@ -41,6 +41,7 @@ in [`cluster_tree.py`](../../../launcher/tools/r3d/cluster_tree.py), come below 
 a run over `LEAF_TRIANGLES` triangles always splits.
 The binary splits then collapse into nodes of up to `R3D_LIT_NODE_CHILDREN_MAX` children;
 a subtree past `R3D_LIT_TREE_DEPTH_MAX` is built again by median splits within the levels it has left, and the bake log says so.
+When the binary splits alone pass that bound counted in binary levels, the whole tree is built by median splits.
 Coarse clusters hang in runs under nodes of their own.
 
 ![The clusterizer cutting a small flat patch into meshlets, one per step](../../images/render/meshlet-build.gif)

@@ -102,18 +102,16 @@ def build_tree(lo, hi, weights, leaf_weight, max_items, fanout, max_depth, node_
         return node["leaf"] if "leaf" in node else np.concatenate([members_of(child) for child in node["children"]])
 
     def within(node, levels, rebuilt):
-        """The subtree held to `levels` below it, or None when its items cannot fit them."""
+        """The subtree held to `levels` below it; its items fit them (max_items << levels)."""
         if depth(node) <= levels:
             return node
-        members = members_of(node)
-        if len(members) > max_items << levels:
-            return None
-        if levels > 0:
+        if levels > 0 and all(depth(child) < levels or len(members_of(child)) <= max_items << (levels - 1)
+                              for child in node["children"]):
             children = [within(child, levels - 1, rebuilt) for child in node["children"]]
-            if all(child is not None for child in children):
-                boxes = [box(child) for child in children]
-                return {"children": children, "lo": np.min([b[0] for b in boxes], axis=0),
-                        "hi": np.max([b[1] for b in boxes], axis=0)}
+            boxes = [box(child) for child in children]
+            return {"children": children, "lo": np.min([b[0] for b in boxes], axis=0),
+                    "hi": np.max([b[1] for b in boxes], axis=0)}
+        members = members_of(node)
         rebuilt.append(len(members))
         return collapse(by_median(members, levels))
 
