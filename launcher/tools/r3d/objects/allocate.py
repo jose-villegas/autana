@@ -4,7 +4,7 @@ import math
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
@@ -279,11 +279,12 @@ def split_reserve(rest, rate=SPLIT_RATE) -> int:
 
 @dataclass(frozen=True)
 class SharedError:
-    """The selected error, each piece's nominal count and the floor share."""
+    """The selected error and costs, including each piece's supplemental faces."""
 
     error: float
     counts: dict[str, int]
     floor_share: float = FLOOR_SHARE
+    extras: dict[str, int] = field(default_factory=dict)
 
 
 def _init_worker(path, layout):
@@ -393,24 +394,30 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), *, charge=None) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
-    triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
+    triangles outside the pieces. Charge supplemental faces at the selected geometry sample before reserving splits."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
 
     def trial(error, share, full=False):
-        counts = {}
+        counts, extras = {}, {}
         actual_drawn, actual_stored = fixed
         for piece in pieces:
             count = len(piece.triangles) - piece.fixed if full else piece_count(piece, error, share)
+            if charge is not None and piece.measure is not None:
+                sampled = 0.0 if full else sample_error(piece, piece_error(piece, error, share))
+                extra_faces = charge(piece.name, sampled)
+                if extra_faces:
+                    extras[piece.name] = extra_faces
+                    count += extra_faces
             counts[piece.name] = count
             extra, stored_meshes = costs.get(piece.name, (0, 1))
             actual_drawn += piece.copies * (count + extra)
             actual_stored += stored_meshes * (count + extra)
         reserve = split_reserve(sum(counts[name] for name in splits.pieces) + splits.held, splits.rate)
-        return SharedError(error, counts, share), actual_drawn + reserve, actual_stored + reserve
+        return SharedError(error, counts, share, extras), actual_drawn + reserve, actual_stored + reserve
 
     def fits(result):
         return within(result[1], result[2], drawn, stored)

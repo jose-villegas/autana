@@ -469,6 +469,30 @@ Objects touch when a vertex lies within `repair.seal_tolerance` of the other's
 surface. `objects/contact.py` owns the graph and both sides' border vertices.
 The tolerance is the reciprocal of `output.position_scale`.
 
+```mermaid
+flowchart LR
+    Classify[Classify rest contacts] -->|Resting| Cover[Use the supporting surface]
+    Classify -->|Edge to edge| Snap[Snap before grouping]
+    Classify -->|Partial or point| Skirt[Skirt matching edges after collapse]
+```
+
+A resting edge sits on a surface that continues on both sides. Edge-to-edge
+contacts follow matching open borders. Snap each seam to a held position or
+the lowest-index vertex, keeping the separate corner attributes. Lock the seam
+component if held positions disagree or the move would fold a triangle.
+
+A partial contact gets an inward skirt where both endpoints and the midpoint
+of a simplified open edge still touch the partner's source surface. Following
+Ulrich [[160]](../../Citations.md#ulrich-2002), the quad covers the gap at
+oblique angles. Its depth is the object's measured error, with a one-tick minimum.
+
+The skirt continues the adjacent face's winding and inherits its material and
+baked edge colours. Each quad costs two triangles in the drawn and stored
+counts, including the floor. Outline and surface-error checks use the
+simplified surface.
+
+Mesh selection follows its configured seam policy.
+
 | Policy | Simplification | Seam |
 |---|---|---|
 | `weld` | Join touched objects in the rest. Shared vertices collapse together in a group. Unshared contacts follow the selected mesh policy. | Closed |
