@@ -1859,7 +1859,8 @@ seed_hash(float (*function)(float)) {
     for (uint32_t input = first; input < end; input++) {
         hash = seed_hash_input(hash, function, input);
     }
-    for (uint32_t sign = 0; sign <= SEED_SIGN; sign += SEED_SIGN) {
+    for (uint32_t half = 0; half < 2; half++) {
+        const uint32_t sign = half ? SEED_SIGN : 0;
         for (uint32_t exponent = 0; exponent <= SEED_EXPONENT_LAST; exponent++) {
             const uint32_t power = sign | (exponent << FLOAT_FRACTION_BITS);
             for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += SEED_MANTISSA_STRIDE) {
