@@ -19,6 +19,7 @@
 #include "apps/render_lab/render_lab_view.h"
 #include "apps/render_lab/stress/scene_stress.h"
 #include "apps/render_lab/tests/render_lab_test.h"
+#include "console/console.h"
 #include "core/tune.h"
 #include "frame/test_frame.h"
 #include "frame_profile.h"
@@ -279,6 +280,13 @@ report_goals(const stress_goal_t* goal, const int64_t sums[STRESS_PERF_SAMPLED_S
 
 /* The recorder's sink for a timed run: takes every frame and keeps nothing. */
 static bool
+discard_fits(void* sink, size_t count) {
+    (void)sink;
+    (void)count;
+    return true;
+}
+
+static bool
 discard_frame(void* sink, const uint8_t* bytes, size_t count) {
     (void)sink;
     (void)bytes;
@@ -342,7 +350,8 @@ configure_stress(const stress_params_t* params) {
         TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render_lab, upscale), UPSCALE_FILTER_SURFACE));
     }
     if (params->record) {
-        static const frame_record_out_t discard = {discard_frame, NULL};
+        /* The board's slice, so the cost measured is the board's. */
+        static const frame_record_out_t discard = {discard_fits, discard_frame, NULL, CONSOLE_PACKET_BYTES_MAX};
         TEST_ASSERT_TRUE_MESSAGE(frame_record_start(&discard, FRAME_RECORD_KEYFRAME_EVERY),
                                  "the recorder did not start");
     }

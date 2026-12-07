@@ -67,7 +67,7 @@ sequenceDiagram
     Note over H,D: log lines from other tasks land between packets
     H->>D: FRAMEREC STOP\n
     D-->>H: FRAMEREC_BIN ... (what the ring still held)
-    D-->>H: FRAMEREC_END frames=F dropped=D resent=R bytes=B
+    D-->>H: FRAMEREC_END frames=F dropped=D resent=R abandoned=A bytes=B
     Note over H,D: or one FRAMEREC_REFUSED: reason instead
 ```
 
@@ -75,15 +75,15 @@ sequenceDiagram
 |---|---|
 | `FRAMEREC_BEGIN ring=N keyframe_every=K` | the send ring's bytes and the keyframe interval |
 | `FRAMEREC_BIN n crc32` | `n` raw stream bytes follow the newline; `crc32` is theirs, in hex |
-| `FRAMEREC_END frames=F dropped=D resent=R bytes=B` | frames sent, frames dropped, built curves or texturing sent again within a keyframe interval because its id table was full, stream bytes sent |
+| `FRAMEREC_END frames=F dropped=D resent=R abandoned=A bytes=B` | frames sent, frames dropped, built curves or texturing sent again within a keyframe interval because its id table was full, 1 when the board gave up mid-frame (below), stream bytes sent |
 | `FRAMEREC_REFUSED:` | the reason: already recording, not recording, no memory for the stream (with PSRAM's largest block) or the recorder, or neither START nor STOP |
 
 | Rule | Why | Where |
 |---|---|---|
 | A packet's line and bytes go out in one `console_emit_packet()` write of at most `CONSOLE_PACKET_MAX` | no other task's output lands inside a packet | [`console.c`](../../launcher/main/console/console.c) |
 | A stream's task starts with FRAMEREC START, sends what the ring holds after STOP, then `FRAMEREC_END`, and ends itself | a STOP drains the ring before the totals; a START before `FRAMEREC_END` is refused | [`console_stream.c`](../../launcher/main/console/console_stream.c), [`console_framerec.c`](../../launcher/main/shell/console/console_framerec.c) |
-| A frame goes into the ring whole or not at all; a full ring drops it and counts it | a dropped frame never leaves half a record; the next frame is a keyframe | [`console_framerec.c`](../../launcher/main/shell/console/console_framerec.c) |
-| While FREEZE holds the picture, a frame waits up to `FRAMEREC_HELD_WAIT_MS` for room | a STEP's frame is sent, never dropped | same file |
+| A frame is sized first, then goes into the ring a packet's worth at a time; a frame between keyframes that does not fit is dropped and counted | no frame is too big for the ring; a dropped frame never leaves half a record; the next frame is a keyframe | [`frame_record.c`](../../launcher/main/render/record/frame_record.c), [`console_framerec.c`](../../launcher/main/shell/console/console_framerec.c) |
+| A keyframe, or any frame while FREEZE holds the picture, waits for room; a wait past `FRAMEREC_HELD_WAIT_MS` abandons the record and ends the stream with `abandoned=1` | a keyframe is never dropped for room; a reader gone away holds the loop for one wait at most | same files |
 | Development builds only | the verb and the recorder are not in a release image | [`frame_record.h`](../../launcher/main/render/record/frame_record.h) |
 
 On the host, [`console_packets.py`](../../launcher/tools/device/console_packets.py)
