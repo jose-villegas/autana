@@ -75,15 +75,45 @@ class QuietFailedSectionTests(unittest.TestCase):
         self.assertEqual([line.strip() for line in done.stdout.splitlines()[1:]], [f"== {label} ==", "right"])
 
 
+HELPER = SCRIPTS / "lib" / "crash_reported_unittest.py"
+SEM_NOGPFAULTERRORBOX = 0x2
+
+
+def run_helper(directory, test_source):
+    """The helper discovering one test file in a tests/ folder under `directory`, run from `directory`."""
+    tests = Path(directory, "tests")
+    tests.mkdir()
+    Path(tests, "test_one.py").write_text(test_source, encoding="utf-8")
+    return subprocess.run([sys.executable, str(HELPER), "discover", "-s", str(tests), "-p", "test_one.py"],
+                          cwd=directory, capture_output=True, text=True)
+
+
 class CrashReportedUnittestTests(unittest.TestCase):
-    def test_it_runs_unittest_with_the_arguments_given(self):
+    def test_a_package_beside_the_working_directory_imports_as_under_dash_m(self):
         with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "test_one.py").write_text(
-                "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n", encoding="utf-8")
-            done = subprocess.run([sys.executable, str(SCRIPTS / "lib" / "crash_reported_unittest.py"), "discover",
-                                   "-s", directory, "-p", "test_one.py"], capture_output=True, text=True)
+            Path(directory, "sibling").mkdir()
+            Path(directory, "sibling", "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+            done = run_helper(directory, "import unittest\nfrom sibling import VALUE\n"
+                                         "class T(unittest.TestCase):\n    def test_x(self):\n"
+                                         "        self.assertEqual(VALUE, 1)\n")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("Ran 1 test", done.stderr)
+
+    @unittest.skipUnless(sys.platform == "win32", "the error mode is Windows'")
+    def test_a_crash_is_left_to_windows_error_reporting(self):
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        before = kernel32.SetErrorMode(kernel32.GetErrorMode() | SEM_NOGPFAULTERRORBOX)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                done = run_helper(directory, "import ctypes, unittest\nclass T(unittest.TestCase):\n"
+                                             "    def test_x(self):\n"
+                                             f"        mode = ctypes.windll.kernel32.GetErrorMode()\n"
+                                             f"        self.assertEqual(mode & {SEM_NOGPFAULTERRORBOX}, 0)\n")
+        finally:
+            kernel32.SetErrorMode(before)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class QuietTeeTests(unittest.TestCase):
