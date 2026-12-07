@@ -2630,6 +2630,43 @@ wall_and_stack_raster(r3d_instance_t* instance) {
 }
 
 static void
+record_skipped_cluster(void* state, int entry, int cluster, unsigned slice) {
+    unsigned* skipped = state;
+    (void)cluster;
+    skipped[slice] |= 1U << entry;
+}
+
+static void
+test_a_near_part_hides_a_far_part_listed_first(void) {
+    parts_t* const far = parts_buffer(&shared_parts);
+    parts_begin(far);
+    parts_add_rect(far, -50, -50, 50, 50, 100, 200);
+    parts_t* const near = parts_buffer(&other_parts);
+    parts_begin(near);
+    parts_add_rect(near, -300, -300, 300, 300, 0, 100);
+    const r3d_instance_t instances[] = {{.mesh = &far->mesh}, {.mesh = &near->mesh}};
+    unsigned skipped[2] = {0};
+    const raster_attachment_t observer = {.hidden_skipped = record_skipped_cluster, .state = skipped};
+    const raster_attachment_t* const attachments[] = {&observer};
+    raster_t raster = {.instances = instances,
+                       .instance_count = 2,
+                       .width = W,
+                       .height = H,
+                       .attachments = attachments,
+                       .attachment_count = 1};
+    frame_held.scratch = malloc(raster_scratch_bytes(&raster));
+    suite_set_test_cleanup(release_fixture);
+    TEST_ASSERT_NOT_NULL(frame_held.scratch);
+    raster.scratch = frame_held.scratch;
+    const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
+    render_view_t view = render_view_fixture(&camera, &raster, 0);
+    view.skip_hidden = true;
+    const raster_stats_t stats = raster_draw(&raster, &view);
+    TEST_ASSERT_EQUAL_INT(2, stats.clusters);
+    TEST_ASSERT_EQUAL_UINT(1U, skipped[0] | skipped[1]);
+}
+
+static void
 test_cull_off_keeps_every_cluster(void) {
     r3d_instance_t instance;
     raster_t raster = wall_and_stack_raster(&instance);
@@ -2799,7 +2836,7 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     build_wall_and_stack(wall);
     parts_t* const card = parts_buffer(&other_parts);
     parts_begin(card);
-    parts_add_rect(card, 0, 0, 40, 30, -20, 200);
+    parts_add_rect(card, 0, 0, 40, 30, 200, 200);
     TEST_ASSERT_TRUE(BATCH_COPIES * card->mesh.vertex_count <= wall->mesh.vertex_count);
     mat4f_t* models = frame_held.models = malloc(sizeof(*models) * BATCH_COPIES);
     TEST_ASSERT_NOT_NULL(models);
@@ -3514,6 +3551,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_the_frame_carves_its_scratch_without_overlap);
     RUN_TEST(test_the_two_core_frame_matches_one_full_draw);
     RUN_TEST(test_cull_off_keeps_every_cluster);
+    RUN_TEST(test_a_near_part_hides_a_far_part_listed_first);
     RUN_TEST(test_a_census_list_draws_what_raster_draw_draws_at_any_size);
     RUN_TEST(test_a_census_list_steps_by_each_instances_own_mesh);
     RUN_TEST(test_a_census_that_moves_the_depth_scale_redraws_every_row);

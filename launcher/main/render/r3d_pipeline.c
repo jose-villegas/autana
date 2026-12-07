@@ -143,13 +143,6 @@ farther(child_depth_t a, child_depth_t b) {
 
 SORT_DEFINE_INSERTION(children, child_depth_t, farther)
 
-/* Lens space's z is view depth: the plane z = 0, read in mesh ticks. */
-static inline planef_t
-lens_depth_plane(const r3d_lens_t* lens) {
-    const float* f = lens->m.m[2];
-    return (planef_t){{f[0], f[1], f[2]}, f[3]};
-}
-
 /* Children go on the stack farthest first, so the nearest pops first and
  * the walk visits leaves roughly front to back. Inlined into each walk: the
  * blending copy made GCC call it from the plain one. */
@@ -157,7 +150,7 @@ static inline __attribute__((always_inline)) int
 push_children(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lit_node_t* node, unsigned mask,
               walk_entry_t* stack, int top) {
     child_depth_t order[R3D_LIT_NODE_CHILDREN_MAX];
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
     const int n = node->count;
     assert(n <= R3D_LIT_NODE_CHILDREN_MAX);
     for (int i = 0; i < n; i++) {
@@ -269,7 +262,7 @@ cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse, const uint32_t*
 static void
 curve_frustum(const r3d_lens_t* lens, float padding, planef_t planes[PLANE_FRUSTUM_COUNT]) {
     r3d_lens_frustum(lens, planes);
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
     for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
         planes[p].normal = vec3f_add(planes[p].normal, vec3f_scale(depth.normal, padding));
         planes[p].d += padding * depth.d;
@@ -300,7 +293,7 @@ r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_
     const uint32_t* runs = r3d_lod_curve_runs(mesh, curve_state);
     planef_t* planes = work->cull.planes;
     curve_frustum(lens, row_padding, planes);
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
     int count = 0;
     int run = -1;
     unsigned crossing = PLANE_FRUSTUM_ALL; /* the planes the run's box crosses, all its curves can */
@@ -344,7 +337,7 @@ cull_walk(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lo
           uint16_t* out, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit) {
     planef_t* planes = work->cull.planes;
     r3d_lens_frustum(lens, planes);
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
 
     walk_entry_t* stack = work->cull.stack;
     int top = 0;

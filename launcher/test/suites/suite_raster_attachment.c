@@ -600,14 +600,11 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     free(raster.scratch);
 }
 
-/* The wall alone covers the corner; the centre is covered by both quads, and
- * the card in front wins its test in either order, while the wall wins it
- * only when drawn first. */
+/* Both quads test the centre. The card writes it first in either input order. */
 static void
 test_overdraw_counts_every_fill_and_each_win(void) {
     static const int16_t (*const card_first[RASTER_RIG_QUADS])[3] = {raster_rig_card, raster_rig_wall};
     const int16_t (*const* const orders[])[3] = {raster_rig_wall_and_card, card_first};
-    const uint8_t centre_written[] = {2, 1};
     const int centre = (H / 2 * W) + (W / 2);
     const int corner = (2 * W) + 2;
     for (int i = 0; i < 2; i++) {
@@ -619,7 +616,7 @@ test_overdraw_counts_every_fill_and_each_win(void) {
         draw(r);
         const raster_overdraw_px_t* layers = raster_rig_attachment(r, 0);
         TEST_ASSERT_EQUAL_UINT8(2, layers[centre].tested);
-        TEST_ASSERT_EQUAL_UINT8(centre_written[i], layers[centre].written);
+        TEST_ASSERT_EQUAL_UINT8(1, layers[centre].written);
         TEST_ASSERT_EQUAL_UINT8(1, layers[corner].tested);
         TEST_ASSERT_EQUAL_UINT8(1, layers[corner].written);
         int32_t both = 0;
@@ -631,9 +628,9 @@ test_overdraw_counts_every_fill_and_each_win(void) {
         const raster_overdraw_frame_t f = raster_overdraw_frame(&state);
         TEST_ASSERT_EQUAL_INT32(W * H, f.pixels);
         TEST_ASSERT_EQUAL_INT64(W * H + both, f.tested);
-        TEST_ASSERT_EQUAL_INT64(i == 0 ? W * H + both : W * H, f.written);
+        TEST_ASSERT_EQUAL_INT64(W * H, f.written);
         TEST_ASSERT_EQUAL_INT(2, f.tested_max);
-        TEST_ASSERT_EQUAL_INT(centre_written[i], f.written_max);
+        TEST_ASSERT_EQUAL_INT(1, f.written_max);
         TEST_ASSERT_TRUE(raster_color(&r->raster)[centre] != raster_color(&r->raster)[corner]);
         raster_rig_release();
     }

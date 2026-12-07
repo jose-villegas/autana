@@ -3942,7 +3942,7 @@ test_the_scratch_is_the_finest_steps_raster_block(void) {
     raster_t finest = c->raster;
     finest.width = LADDER[0].width;
     finest.height = LADDER[0].height;
-    const raster_attachment_t view_pixels = {.format = render_context_debug_view_widest()};
+    const raster_attachment_t view_pixels = render_context_debug_view_widest();
     const raster_attachment_t* const attached[] = {&view_pixels};
     finest.attachments = attached;
     finest.attachment_count = 1;

@@ -15,6 +15,12 @@
 #include "sdkconfig.h"
 #endif
 
+typedef struct {
+    uint16_t* culled;
+    float depth;
+    int entry;
+} raster_instance_order_t;
+
 /* One way of the data cache: addresses this far apart share a cache set. */
 #if defined(ESP_PLATFORM)
 #define RASTER_CACHE_WAY (CONFIG_ESP32S3_DATA_CACHE_SIZE / CONFIG_ESP32S3_DCACHE_ASSOCIATED_WAYS)
@@ -50,6 +56,7 @@ typedef struct {
     size_t copies;
     size_t culled;
     size_t curve_rows;
+    size_t ordered_instances;
 } raster_lengths_t;
 
 raster_lengths_t raster_lengths(const raster_t* raster);
@@ -62,6 +69,7 @@ typedef struct {
     size_t curve_segments;
     bool curve_levels;
     r3d_batch_draw_t* copies;
+    raster_instance_order_t* order;
 } raster_census_head_t;
 
 /* Where the census list starts, past the head. */
@@ -75,11 +83,17 @@ raster_census_copies_at(raster_lengths_t lengths) {
                            _Alignof(r3d_batch_draw_t));
 }
 
-/* The census's share of the scratch block: its head, raster_culled_length()
- * entries and the copies it keeps, rounded up to whole cache ways. */
+static inline size_t
+raster_census_order_at(raster_lengths_t lengths) {
+    return mathi_size_ceil(raster_census_copies_at(lengths) + sizeof(r3d_batch_draw_t) * lengths.copies,
+                           _Alignof(raster_instance_order_t));
+}
+
+/* The census's share of scratch, rounded up to whole cache ways. */
 static inline size_t
 raster_culled_bytes_of(raster_lengths_t lengths) {
-    return mathi_size_ceil(raster_census_copies_at(lengths) + (sizeof(r3d_batch_draw_t) * lengths.copies),
+    return mathi_size_ceil(raster_census_order_at(lengths)
+                               + sizeof(raster_instance_order_t) * lengths.ordered_instances,
                            RASTER_CACHE_WAY);
 }
 
@@ -130,8 +144,8 @@ raster_census_count(const raster_t* raster) {
  * cheaper culled by their owner alone than forked. */
 #define RASTER_SHARED_CURVE_RUNS 4
 
-/* The end of the batch that starts at entry `first` of the last census's
- * drawn list (raster_drawn_at()): past each following
+/* The end of the batch starting at position `first` in the last census's
+ * draw order: past each following
  * instance while their vertices and clusters fit those buffers, at most
  * RASTER_BATCH_INSTANCES, and one with render.batched off. */
 int raster_batch_end(const raster_t* raster, int first);
