@@ -7,7 +7,7 @@ from r3d.objects.instances import match_instances, source_objects
 
 # The rule a free repeat is carved by: its seams free, since it touches nothing.
 FREE_REPEAT = {"match": {"repeat": "touches nothing"}, "seam": "free"}
-# A rigid copy needs a second object to be one.
+# Carve a shape only when enough free copies can share its prototype and save storage.
 MIN_COPIES = 2
 
 
@@ -19,8 +19,8 @@ def touching(pos, tri_v, tri_o, candidates, position_scale):
 
 
 def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
-    """{object: FREE_REPEAT} for every object outside `selected` that is a rigid copy of another, has no triangle
-    of a `masked` (alpha-tested) material, and whose shape's copies all touch nothing."""
+    """{object: FREE_REPEAT} for shapes with at least MIN_COPIES copies and no touching copies.
+    Objects in `selected` or with a triangle of a `masked` (alpha-tested) material are ineligible."""
     names = [str(i) for i in range(len(object_names))]
     cut = tri_o[np.isin(tri_m, masked)]
     rest = ~np.isin(tri_o, [*selected, *cut])

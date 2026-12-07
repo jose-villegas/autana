@@ -2091,8 +2091,8 @@ def record_frames(args, store, board, lines=None, out=None, log=None):
     stdout) and its other lines to `log` (stderr), as stream() steers it:
     console lines from stdin go to the board as they arrive (FREEZE, STEP,
     RESUME). When stdin ends, or after args.seconds, FRAMEREC STOP and the
-    board's FRAMEREC_END. Exits 1 when the board refused or a packet arrived
-    damaged."""
+    board's FRAMEREC_END. Exits 1 when the board refused; fails when a packet
+    arrived damaged, keeping nothing after it, once STOP has the board's END."""
     import framerec
 
     with contextlib.ExitStack() as files:
@@ -2116,22 +2116,48 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
     if timed:
         lines = until_seconds(lines, args.seconds)
     import console_packets
-    packets = console_packets.Packets(packet_tag or tag, recovery_end=f"{tag}_END " if on_packet_error else None)
+    packets = console_packets.Packets(packet_tag or tag, f"{tag}_END ")
     ended = threading.Event()
     done = threading.Event()
     answer = []
     began = threading.Event()
-    consumer_failed = []
+    # The first failure, after which no data is kept: a consumer's error, or a
+    # damaged packet when there is no on_packet_error.
+    capture_failed = []
+    damaged = []  # a damaged packet's failure, queued but maybe not yet handed on
 
     refusals = (f"{tag}_REFUSED",) if error_prefix is None else (f"{tag}_REFUSED", error_prefix)
 
+    def fail(error):
+        capture_failed.append(error)
+        done.set()
+
+    # Handlers run on their own thread, in arrival order: a sink that stalls (a
+    # pipe nobody drains) never stops the port being read, which loses USB packets.
+    # The queue is unbounded, so a sink stalled for good holds what the board sends in memory.
+    outbox = queue.Queue()
+    abandoned = threading.Event()
+
+    def hand_on():
+        while (item := outbox.get()) is not None and not abandoned.is_set():
+            handler, data = item
+            if not capture_failed:
+                try:
+                    handler(data)
+                except Exception as error:
+                    fail(error)
+
+    handing = threading.Thread(target=hand_on, daemon=True)
+
+    def handed():
+        """Waits until every handler queued has run."""
+        if handing.is_alive():
+            outbox.put(None)
+            handing.join()
+
     def consume(handler, data):
-        if not consumer_failed:
-            try:
-                handler(data)
-            except Exception as error:
-                consumer_failed.append(error)
-                done.set()
+        if not capture_failed and not damaged:
+            outbox.put((handler, data))
 
     def deliver(events):
         for kind, data in events:
@@ -2160,9 +2186,14 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
                         break
                     except console_packets.PacketError as error:
                         deliver(error.events)
-                        if on_packet_error is None:
-                            raise
-                        consume(on_packet_error, getattr(error, "packet", None))
+                        if on_packet_error is not None:
+                            consume(on_packet_error, getattr(error, "packet", None))
+                        elif not capture_failed and not damaged:
+                            damage = RuntimeError(f"reading the board failed: {error}")
+                            damage.__cause__ = error
+                            consume(fail, damage)  # queued, so the data before it is kept
+                            damaged.append(damage)
+                            done.set()  # STOP now, not once the sink has caught up
                         chunk = b""
         except Exception as error:  # noqa: BLE001  (any read failure ends the record, raised by its owner)
             failed.append(error)
@@ -2176,14 +2207,25 @@ def capture_stream(args, store, board, tag, on_data, lines=None, log=None, openi
         while not ended.wait(STREAM_CHECK_SECONDS):
             require_unlost()
             if time.monotonic() > deadline:
-                raise RuntimeError(f"no {tag}_END within {RECORD_END_SECONDS} s of {tag} STOP")
+                cause = (capture_failed or damaged or [None])[0]
+                after = f", after {cause}" if cause else ""
+                raise RuntimeError(f"no {tag}_END within {RECORD_END_SECONDS} s of {tag} STOP{after}") from cause
         if failed:
             raise RuntimeError(f"reading the board failed: {failed[0]}") from failed[0]
-        if consumer_failed:
-            raise consumer_failed[0]
+        handed()
+        if capture_failed:
+            raise capture_failed[0]
 
-    with HeldLock(store, board, args.owner, tag.lower(), args.wait):
-        steer(read, lines, opening=[opening or f"{tag} START"], closing=closing, done=done, interrupt_ends=True)
+    handing.start()
+    try:
+        with HeldLock(store, board, args.owner, tag.lower(), args.wait):
+            steer(read, lines, opening=[opening or f"{tag} START"], closing=closing, done=done, interrupt_ends=True)
+    except BaseException:
+        # The record failed: what is still queued is dropped, never waited for.
+        abandoned.set()
+        outbox.put(None)
+        raise
+    handed()
     return answer[0] if answer else ""
 
 

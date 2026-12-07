@@ -158,7 +158,7 @@ class CurveTests(unittest.TestCase):
         pool.__exit__ = Mock(side_effect=shutdown)
         pool.map.side_effect = run_tasks
         with patch.object(owner, "_worker_pieces", (), create=True), \
-                patch.object(owner, "ProcessPoolExecutor", side_effect=executor), \
+                patch.object(owner, "worker_pool", side_effect=executor), \
                 patch.object(owner.Piece, "_sample", new=measure):
             owner.allocate([small, large], len(faces), None)
         prefix = owner.GRID_FINE_STEPS + 2
@@ -418,7 +418,7 @@ class SharedErrorTests(unittest.TestCase):
         count = owner.piece_count(piece, floor, owner.MAX_FLOOR_SHARE)
         sample = owner.sample_error(piece, floor)
         emitted, _, _, _ = simplify.stand_in_within(
-            points, np.full_like(points, 128.), faces, materials, count, 1.,
+            points, np.full_like(points, 128.), faces, materials, count,
             simplify.PERMISSIVE, None, floor, sample)
         self.assertEqual(len(emitted.tris), count)
         bowl_piece = owner.Piece("bowl surface", bowl_points, bowl_faces, 1)
@@ -438,7 +438,7 @@ class SharedErrorTests(unittest.TestCase):
 
         with patch.object(stand_ins, "best_stand_in", side_effect=short):
             emitted, _, _, _ = simplify.stand_in_within(
-                positions, np.full_like(positions, 128.), self.tris, np.zeros(len(self.tris), dtype=int), count, 1.,
+                positions, np.full_like(positions, 128.), self.tris, np.zeros(len(self.tris), dtype=int), count,
                 simplify.PERMISSIVE, None, floor, owner.sample_error(piece, floor))
         self.assertEqual(emitted.kind, "regular")
         self.assertLess(len(emitted.tris), count)
@@ -1070,17 +1070,26 @@ class SharedErrorTests(unittest.TestCase):
         p, t, owners = self.two_objects()
         large = owner.Piece("large", self.positions, self.tris, 1)
         limit = owner.piece_count(large, np.inf) + len(self.tris) + 8
-        # A hard albedo boundary competes with surface error in the stand-in.
         colours = np.broadcast_to(np.where(p[:, :1] > 3, 255., 0.), p.shape).copy()
         colours[:len(self.positions)] = 0
+        floor = owner.cap(self.small, owner.FLOOR_SHARE)
+        shared_error = 2 * floor
+
+        def allocate_at_error(pieces, *_limits):
+            counts = {piece.name: owner.piece_count(piece, shared_error) for piece in pieces}
+            return owner.SharedError(shared_error, counts)
+
         shapes = []
-        _, report = self.emit_scene(p, t, owners, ("large", "small"), limit, colours=colours,
-                                    selection={1: {"match": {"object": "small"}}}, shapes=shapes)
+        with patch.object(owner, "allocate", side_effect=allocate_at_error):
+            _, report = self.emit_scene(p, t, owners, ("large", "small"), limit, colours=colours,
+                                        selection={1: {"match": {"object": "small"}}}, shapes=shapes)
         (shape,) = shapes
-        self.assertGreater(report["error"], owner.cap(self.small, report["floor_share"]))
+        (prototype,) = report["meshes"]
+        self.assertEqual(report["error"], shared_error)
+        self.assertAlmostEqual(prototype["error"], floor)
         _, (placed, _, faces, _) = shape["copies"][0]
         moved = detail.surface_error(p, t[owners == 1], placed, faces)
-        self.assertLessEqual(moved, owner.cap(self.small, report["floor_share"]))
+        self.assertLessEqual(moved, floor)
 
     def test_full_detail_keeps_the_original_counts_at_zero_error(self):
         positions = np.array([[x, y, 0.] for y in range(3) for x in range(3)])
