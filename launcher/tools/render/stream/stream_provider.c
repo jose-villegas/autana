@@ -87,11 +87,11 @@ typedef struct {
 
 static struct {
     uint8_t* bytes;
-    size_t size, capacity, scanned;
+    size_t size, capacity, scanned, frame_bytes;
     bool header, checking;
     stream_status_t status;
     stream_frame_t* frames;
-    int frame_capacity, next, decoded;
+    int next, decoded;
     stream_pack_t* packs;
     size_t pack_count;
     size_t slots[FRAME_RECORD_NO_PACK];
@@ -345,19 +345,37 @@ index_header(size_t at) {
     return true;
 }
 
+/* `block` grown to hold `bytes`, or NULL (the block freed) when there is no
+ * memory for `what`. */
+static void*
+reserve(void* block, size_t* capacity, size_t bytes, const char* what) {
+    if (*capacity >= bytes && block != NULL) {
+        return block;
+    }
+    /* Doubled at least: a mesh rebuilt each frame (water) grows a little at
+     * a time, and a realloc per frame is what the frame watch reports. */
+    const size_t want = *capacity <= SIZE_MAX / 2 && bytes < *capacity * 2 ? *capacity * 2 : bytes;
+    void* grown = realloc(block, want > 0 ? want : 1);
+    if (grown == NULL) {
+        free(block);
+        *capacity = 0;
+        refuse("no memory for %s", what);
+        return NULL;
+    }
+    *capacity = want;
+    return grown;
+}
+
 static bool
 index_frame(frame_record_frame_t row, size_t begin, size_t end) {
     if (stream.status.frames == INT_MAX) {
         return refuse("too many frames");
     }
-    if (stream.status.frames == stream.frame_capacity) {
-        const int capacity = stream.frame_capacity < INT_MAX / 2 ? (stream.frame_capacity + 1) * 2 : INT_MAX;
-        void* grown = realloc(stream.frames, (size_t)capacity * sizeof *stream.frames);
-        if (grown == NULL) {
-            return refuse("no memory for frame index");
-        }
-        stream.frames = grown;
-        stream.frame_capacity = capacity;
+    stream.frames = reserve(stream.frames, &stream.frame_bytes,
+                            (size_t)(stream.status.frames + 1) * sizeof *stream.frames, "frame index");
+    if (stream.frames == NULL) {
+        stream.status.frames = 0;
+        return false;
     }
     if (stream.status.frames > 0 && stream.frames[stream.status.frames - 1].record.index >= row.index) {
         return refuse("frame indices must increase");
@@ -373,14 +391,10 @@ append_bytes(const uint8_t* bytes, size_t count) {
         return refuse("invalid stream size");
     }
     const size_t needed = stream.size + count;
-    if (needed > stream.capacity) {
-        const size_t capacity = needed <= SIZE_MAX / 2 ? needed * 2 : needed;
-        void* grown = realloc(stream.bytes, capacity);
-        if (grown == NULL) {
-            return refuse("no memory for stream bytes");
-        }
-        stream.bytes = grown;
-        stream.capacity = capacity;
+    stream.bytes = reserve(stream.bytes, &stream.capacity, needed, "stream bytes");
+    if (stream.bytes == NULL) {
+        stream.size = 0;
+        return false;
     }
     if (count > 0) {
         memcpy(stream.bytes + stream.size, bytes, count);
@@ -473,23 +487,6 @@ open_batch(stream_mesh_t* m, frame_record_where_t where) {
 }
 
 static bool
-reserve(void** block, size_t* capacity, size_t bytes) {
-    if (*capacity >= bytes && *block != NULL) {
-        return true;
-    }
-    /* Doubled at least: a mesh rebuilt each frame (water) grows a little at
-     * a time, and a realloc per frame is what the frame watch reports. */
-    const size_t want = bytes > *capacity * 2 ? bytes : *capacity * 2;
-    void* grown = realloc(*block, want > 0 ? want : 1);
-    if (grown == NULL) {
-        return refuse("no memory for replay mesh");
-    }
-    *block = grown;
-    *capacity = want;
-    return true;
-}
-
-static bool
 pose_mesh(stream_mesh_t* m) {
     if (m->pose_at == 0) {
         return refuse("skinned mesh has no POSE");
@@ -505,13 +502,14 @@ pose_mesh(stream_mesh_t* m) {
     }
     const size_t palette_bytes = (size_t)pose.joints * sizeof(mat4f_t);
     const size_t output_bytes = r3d_skin_output_bytes(&m->mesh);
-    if (!reserve(&m->palette, &m->palette_bytes, palette_bytes)
-        || !reserve(&m->output, &m->output_bytes, output_bytes)) {
+    m->palette = reserve(m->palette, &m->palette_bytes, palette_bytes, "skin palette");
+    m->output = reserve(m->output, &m->output_bytes, output_bytes, "skinned mesh");
+    if (m->palette == NULL || m->output == NULL) {
         return false;
     }
     mat4f_t* palette = m->palette;
     r3d_skin_output_t output;
-    if (palette == NULL || m->output == NULL || !r3d_skin_output_init(&m->mesh, m->output, output_bytes, &output)) {
+    if (!r3d_skin_output_init(&m->mesh, m->output, output_bytes, &output)) {
         return refuse("invalid skin output");
     }
     memcpy(palette, stream.bytes + m->pose_at + sizeof pose, palette_bytes);
@@ -520,7 +518,8 @@ pose_mesh(stream_mesh_t* m) {
     m->mesh = output.mesh;
     if (pose.lit > 0) {
         const size_t bytes = (size_t)pose.lit * sizeof m->mesh.colors[0];
-        if (!reserve(&m->colours, &m->colour_bytes, bytes)) {
+        m->colours = reserve(m->colours, &m->colour_bytes, bytes, "posed colours");
+        if (m->colours == NULL) {
             return false;
         }
         memcpy(m->colours, stream.bytes + m->pose_at + sizeof pose + palette_bytes, bytes);
@@ -549,7 +548,8 @@ attach_curves(stream_mesh_t* m, uint32_t id) {
     frame_record_curves_t row;
     memcpy(&row, stream.bytes + d->at, sizeof row);
     const size_t bytes = (size_t)row.curves * sizeof(r3d_curve_t) + (size_t)row.knots * sizeof(r3d_curve_knot_t);
-    if (!reserve(&m->curve_rows, &m->curve_row_bytes, bytes)) {
+    m->curve_rows = reserve(m->curve_rows, &m->curve_row_bytes, bytes, "curve rows");
+    if (m->curve_rows == NULL) {
         return false;
     }
     memcpy(m->curve_rows, stream.bytes + d->at + sizeof row, bytes);
@@ -558,7 +558,8 @@ attach_curves(stream_mesh_t* m, uint32_t id) {
         return refuse("CURVES %08x knots differ from its rows", id);
     }
     const size_t block_bytes = row.runs ? r3d_lit_mesh_curve_bytes(set) : row.knots * sizeof(uint16_t);
-    if (!reserve(&m->curve_block, &m->curve_block_bytes, block_bytes)) {
+    m->curve_block = reserve(m->curve_block, &m->curve_block_bytes, block_bytes, "curve errors");
+    if (m->curve_block == NULL) {
         return false;
     }
     if (row.runs) {
@@ -588,7 +589,8 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
     const size_t shifts = (size_t)row.cluster_rows * sizeof(int32_t);
     const size_t head =
         mathi_size_ceil(sizeof(r3d_mesh_textures_t) + (size_t)row.materials * sizeof(r3d_texture_t), _Alignof(int32_t));
-    if (!reserve(&m->textures, &m->texture_bytes, head + shifts)) {
+    m->textures = reserve(m->textures, &m->texture_bytes, head + shifts, "built texturing");
+    if (m->textures == NULL) {
         return false;
     }
     r3d_mesh_textures_t* block = m->textures;
@@ -636,12 +638,13 @@ build_mesh(stream_mesh_t* m) {
     r3d_dynamic_capacity_t capacity = r3d_dynamic_capacity_for((int)row.vertices, (int)row.triangles);
     capacity.textured = row.textured != 0;
     const size_t bytes = r3d_dynamic_mesh_bytes(capacity);
-    if (!reserve(&m->output, &m->output_bytes, bytes)) {
+    m->output = reserve(m->output, &m->output_bytes, bytes, "dynamic mesh");
+    if (m->output == NULL) {
         return false;
     }
     r3d_dynamic_mesh_t built;
-    if (m->output == NULL || !r3d_dynamic_mesh_init(&built, m->output, bytes, capacity, row.position_scale)) {
-        return refuse("invalid dynamic capacity or no memory");
+    if (!r3d_dynamic_mesh_init(&built, m->output, bytes, capacity, row.position_scale)) {
+        return refuse("invalid dynamic capacity");
     }
     const size_t positions = (size_t)row.vertices * sizeof(vec3f_t);
     const size_t colours = (size_t)row.vertices * sizeof(uint8_t[3]);
@@ -654,7 +657,8 @@ build_mesh(stream_mesh_t* m) {
     for (size_t i = 0; i < STREAM_SOURCE_ARRAYS; i++) {
         offsets[i] = mem_carve(&source_bytes, sizes[i], alignment);
     }
-    if (!reserve(&m->source, &m->source_bytes, source_bytes)) {
+    m->source = reserve(m->source, &m->source_bytes, source_bytes, "dynamic mesh source");
+    if (m->source == NULL) {
         return false;
     }
     void* p = (uint8_t*)m->source + offsets[STREAM_SOURCE_POSITIONS];
@@ -714,7 +718,8 @@ open_mesh_texturing(stream_mesh_t* m, const asset_pack_t* pack, const char* mesh
         if (r3d_texture_open_uvs(pack, mesh_id, &uvs) != ASSET_OK || uvs.data == NULL) {
             return refuse("cannot open UVs for mesh %s", mesh_id);
         }
-        if (!reserve(&m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs))) {
+        m->textures = reserve(m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs), "mesh texturing");
+        if (m->textures == NULL) {
             return false;
         }
         block = m->textures;
@@ -940,7 +945,9 @@ read_data(uint16_t type, size_t at, size_t length) {
     if (find_data(type, id) != NULL) {
         return true;
     }
-    if (!reserve((void**)&stream.data, &stream.data_bytes, (stream.data_count + 1) * sizeof *stream.data)) {
+    stream.data = reserve(stream.data, &stream.data_bytes, (stream.data_count + 1) * sizeof *stream.data, "data index");
+    if (stream.data == NULL) {
+        stream.data_count = 0;
         return false;
     }
     stream.data[stream.data_count++] = (stream_data_t){id, type, at};
@@ -970,8 +977,10 @@ read_contact(size_t at, size_t length) {
     if (length != expected) {
         return refuse("invalid CONTACT length");
     }
-    if (!reserve((void**)&stream.contacts, &stream.contact_bytes,
-                 (stream.contact_count + 1) * sizeof *stream.contacts)) {
+    stream.contacts = reserve(stream.contacts, &stream.contact_bytes,
+                              (stream.contact_count + 1) * sizeof *stream.contacts, "contact index");
+    if (stream.contacts == NULL) {
+        stream.contact_count = 0;
         return false;
     }
     stream.contacts[stream.contact_count++] = at;

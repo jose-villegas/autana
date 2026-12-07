@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "launcher/tools"))
 
 import framerec  # noqa: E402
 from build.c_header import read_define  # noqa: E402
+from build.math_constants import INTEGER_DEFINE, blank_comments  # noqa: E402
 
 FORMAT_HEADER = ROOT / "launcher/main/render/record/frame_record_format.h"
 
@@ -38,7 +39,7 @@ def frame(index, flags=0):
 
 
 class FormatTests(unittest.TestCase):
-    def test_the_type_numbers_and_flags_are_the_firmware_header_s(self):
+    def test_the_reader_s_type_numbers_kinds_and_flags_are_the_header_s(self):
         text = FORMAT_HEADER.read_text(encoding="utf-8")
         for table, enum in ((framerec.RECORD_TYPES, "frame_record_type_t"), (framerec.MESH_KINDS, "frame_record_kind_t")):
             with self.subTest(enum=enum):
@@ -48,13 +49,23 @@ class FormatTests(unittest.TestCase):
             with self.subTest(flag=name):
                 self.assertEqual(getattr(framerec, name), read_define(FORMAT_HEADER, "FRAME_RECORD_" + name))
 
-        sizes = {name: int(n) for name, n in re.findall(r"#define FRAME_RECORD_(\w+)_BYTES (\d+)", text)}
-        layouts = {name: getattr(framerec, name) for name in sizes
-                   if isinstance(getattr(framerec, name, None), struct.Struct)}
-        self.assertGreater(len(layouts), 0)
-        for name, layout in layouts.items():
-            with self.subTest(layout=name):
-                self.assertEqual(layout.size, sizes[name])
+    def test_every_bytes_define_is_a_reader_layout_of_that_size_or_a_field_width(self):
+        text = blank_comments(FORMAT_HEADER.read_text(encoding="utf-8"))
+        sizes = {define.removeprefix("FRAME_RECORD_").removesuffix("_BYTES"): int(value.strip())
+                 for define, value in INTEGER_DEFINE.findall(text)
+                 if define.startswith("FRAME_RECORD_") and define.endswith("_BYTES")}
+        self.assertIn("MESH", sizes)
+        widths = {int(n) for layout in vars(framerec).values() if isinstance(layout, struct.Struct)
+                  for n in re.findall(r"(\d+)s", layout.format)}
+        for name, size in sizes.items():
+            with self.subTest(define=name):
+                if hasattr(framerec, name):
+                    layout = getattr(framerec, name)
+                    self.assertIsInstance(layout, struct.Struct)
+                    self.assertEqual(layout.size, size)
+                else:
+                    self.assertIn(size, widths, f"FRAME_RECORD_{name}_BYTES is neither a layout nor a field width")
+        self.assertEqual(re.findall(r"(\d+)s", framerec.HEADER.format), [str(sizes["BUILD_ID"])])
 
 
 class RecordTests(unittest.TestCase):

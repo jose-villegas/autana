@@ -49,6 +49,7 @@ suites on request. That fragment:
 
 - drops the 120 MHz flash setting, which QEMU's flash model cannot follow (such an image resets silently in the second-stage bootloader);
 - moves the console to UART0, the port QEMU exposes (the runner reaches it as a local TCP socket);
+  one byte there raises the FIFO-full interrupt, since QEMU's one-shot RX timeout can expire inside the driver's interrupt on a slow host and strand a line. The image carries this, not a QEMU patch, so Windows' prebuilt QEMU gets it too;
 - sets `CONFIG_LAUNCHER_QEMU`. No panel, I/O expander or touch controller exists, so `gfx_present.c` gives the unidentified board a null panel (`gfx_null_panel_device.c`).
 
 The null panel keeps what the code depends on: a strip occupies the bus for
