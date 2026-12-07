@@ -101,7 +101,7 @@ C_LITERAL = (r'''(?:[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|'''
              r'''\.\d+(?:[eE][+-]?\d+)?)[uUlLfF]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')''')
 # A table's declarator (`static const uint8_t name[ROWS][1U << BITS] = {`) and its designators (`[KIND] =`) name
 # the data, not code: two literal tables pair on them and their rows alone, and have no owner to extract.
-TABLE_NAMES = re.compile(r"(?:[A-Za-z_]\w*\s+)*[A-Za-z_]\w*(?:\s*\[[^\]\n]*\])+\s*=\s*\{|\[\s*[A-Za-z_]\w*\s*\]\s*=")
+TABLE_NAMES = re.compile(r"(?:[A-Za-z_]\w*[ \t]+)*[A-Za-z_]\w*(?:\s*\[[^\]\n]*\])+\s*=\s*\{|\[\s*[A-Za-z_]\w*\s*\]\s*=")
 # A define naming one identifier only renames it, as a test renames the code it includes.
 LITERAL_BODY = re.compile(rf"\s*(?:{C_LITERAL}|[A-Za-z_]\w*|\{{\s*(?:{C_LITERAL}(?:\s*,\s*{C_LITERAL})*\s*,?)?\s*\}})\s*")
 
