@@ -5,12 +5,14 @@
 #include "asset/asset_pack.h"
 
 #define SCENE_ASSET                   ASSET_TYPE('S', 'C', 'N', 'E')
-#define SCENE_ASSET_VERSION           6U
+#define SCENE_ASSET_VERSION           7U
 #define SCENE_LIGHT_KIND_DIRECTIONAL  1U
 #define SCENE_LIGHT_MODE_REALTIME     0U
 #define SCENE_LIGHT_MODE_BAKED        1U
 #define SCENE_ASSET_DEFAULT_CLIP_NONE 0xFFFFU
 #define SCENE_ASSET_COLOUR_SET_OWN    0xFFFFU
+/* A renderers row flag: its mesh is drawn as a backdrop (R3D_BACKDROP_DEPTH_GAIN). */
+#define SCENE_RENDERER_BACKDROP       0x0001U
 #define SCENE_ASSET_PARENT_ROOT       0xFFFFU /* an entity_parents row: no parent */
 #define SCENE_ASSET_HEADER_SIZE       88U
 #define SCENE_ASSET_AT_COUNTS         2U

@@ -15,7 +15,8 @@ assert (NAME.size == read_define(OWNER, "SCENE_ASSET_NAME_SIZE") and read_define
         and read_define(OWNER, "SCENE_ASSET_NAME_AT_TEXT") == struct.calcsize("<I"))
 TRANSFORM_AXES = 3
 TRANSFORM = struct.Struct(f"<{TRANSFORM_AXES * (TRANSFORM_AXES + 1)}f")
-RENDERER = struct.Struct(f"<HH{NAME_BYTES}s")
+RENDERER = struct.Struct(f"<HHH{NAME_BYTES}s")  # entity, colour set, flags, mesh id
+BACKDROP = read_define(OWNER, "SCENE_RENDERER_BACKDROP")
 
 
 class SceneError(ValueError):

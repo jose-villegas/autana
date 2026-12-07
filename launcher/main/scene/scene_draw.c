@@ -213,15 +213,19 @@ drawn_radius(box3f_t bounds, size_measure_t* m) {
 static void
 fill_scene(scene_t* scene, size_measure_t* measure, int* count, int* batches) {
     for (int i = 0; i < scene->active_renderer_count; i++) {
-        scene_renderer_t* r = &scene->renderers[scene->active_renderers[i]];
+        const int index = scene->active_renderers[i];
+        scene_renderer_t* r = &scene->renderers[index];
         if (r->mesh.node_count == 0) {
             continue;
         }
+        const bool backdrop =
+            index < scene->asset.renderer_count && (scene->asset.renderers[index].flags & SCENE_RENDERER_BACKDROP) != 0;
         scene_animator_t* a = &scene->animators[r->entity];
         if (scene->skinned_renderers[r->entity].bound && scene_animator_due(scene, a)) {
             a->drawn_radius_px = drawn_radius(r->world_bounds, measure);
         }
-        const r3d_instance_t instance = {&r->mesh, r->placed ? &r->model : NULL, &r->world_bounds, r->lod_coarse};
+        const r3d_instance_t instance = {&r->mesh, r->placed ? &r->model : NULL, &r->world_bounds, r->lod_coarse,
+                                         backdrop};
         if (r->batch != NULL) {
             drawn.batch_draws[(*batches)++] = (r3d_batch_draw_t){instance, r->batch, 0};
         } else {

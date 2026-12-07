@@ -233,6 +233,7 @@ typedef struct {
     struct {
         int entity;
         const char* mesh;
+        bool backdrop;
     } renderers[CROWD_QUADS];
 
     struct {
@@ -262,7 +263,7 @@ static const scene_spec_t SCENES[] = {
      2,
      1,
      {{"camera", CAMERA_AT(0)}, {"red", IDENTITY}, {"green", AT(4, 0, 0)}},
-     {{1, "red"}, {2, "green"}},
+     {{1, "red", false}, {2, "green", false}},
      {{0, CLEAR_RGB, ""}},
      false,
      false},
@@ -272,7 +273,7 @@ static const scene_spec_t SCENES[] = {
      1,
      1,
      {{"eye", CAMERA_AT(0)}, {"blue", IDENTITY}},
-     {{1, "blue"}},
+     {{1, "blue", false}},
      {{0, CLEAR_RGB, ""}},
      false,
      false},
@@ -282,19 +283,27 @@ static const scene_spec_t SCENES[] = {
      1,
      1,
      {{"eye", CAMERA_AT(0)}, {"blue", IDENTITY}},
-     {{1, "blue"}},
+     {{1, "blue", false}},
      {{0, 0x996633, ""}},
      false,
      false},
     /* names a mesh the pack does not hold */
-    {"test_broken", 2, 2, 0, {{"red", IDENTITY}, {"gone", IDENTITY}}, {{0, "red"}, {1, "gone"}}, {{0}}, false, false},
+    {"test_broken",
+     2,
+     2,
+     0,
+     {{"red", IDENTITY}, {"gone", IDENTITY}},
+     {{0, "red", false}, {1, "gone", false}},
+     {{0}},
+     false,
+     false},
     /* a camera that flies the clip "flight", and a red quad */
     {"test_flight",
      2,
      1,
      1,
      {{"camera", IDENTITY}, {"red", IDENTITY}},
-     {{1, "red"}},
+     {{1, "red", false}},
      {{0, CLEAR_RGB, "flight"}},
      false,
      false},
@@ -304,7 +313,7 @@ static const scene_spec_t SCENES[] = {
      1,
      2,
      {{"left", CAMERA_AT(0)}, {"right", CAMERA_AT(4)}, {"red", IDENTITY}},
-     {{2, "red"}},
+     {{2, "red", false}},
      {{0, CLEAR_RGB, ""}, {1, CLEAR_RGB, ""}},
      false,
      false},
@@ -314,7 +323,7 @@ static const scene_spec_t SCENES[] = {
      1,
      2,
      {{"visitor", CAMERA_AT(0)}, {"camera", IDENTITY}, {"red", IDENTITY}},
-     {{2, "red"}},
+     {{2, "red", false}},
      {{0, CLEAR_RGB, ""}, {1, CLEAR_RGB, "flight"}},
      false,
      false},
@@ -330,7 +339,7 @@ static const scene_spec_t SCENES[] = {
      1,
      1,
      {{"camera", IDENTITY}, {"red", IDENTITY}},
-     {{1, "red"}},
+     {{1, "red", false}},
      {{0, CLEAR_RGB, "nowhere"}},
      false,
      false},
@@ -340,7 +349,7 @@ static const scene_spec_t SCENES[] = {
      1,
      1,
      {{"camera", IDENTITY}, {"red", IDENTITY}},
-     {{1, "red"}},
+     {{1, "red", false}},
      {{0, CLEAR_RGB, "skewed"}},
      false,
      false},
@@ -349,7 +358,7 @@ static const scene_spec_t SCENES[] = {
      1,
      1,
      {{"camera", IDENTITY}, {"red", IDENTITY}},
-     {{1, "red"}},
+     {{1, "red", false}},
      {{0, CLEAR_RGB, "unturned"}},
      false,
      false},
@@ -360,14 +369,14 @@ static const scene_spec_t SCENES[] = {
      .renderer_count = 1,
      .camera_count = 1,
      .entities = {{"camera", CAMERA_AT(0)}, {"red", IDENTITY}, {"sun", IDENTITY}},
-     .renderers = {{1, "red"}},
+     .renderers = {{1, "red", false}},
      .cameras = {{0, CLEAR_RGB, ""}}},
     {.id = "test_mixed",
      .skinned = true,
      .entity_count = 2,
      .renderer_count = 2,
      .entities = {{"red", IDENTITY}, {"copy", AT(4, 0, 0)}},
-     .renderers = {{1, "red"}, {0, "red"}}},
+     .renderers = {{1, "red", false}, {0, "red", false}}},
     {.id = "test_herd",
      .skinned = HERD_POOL,
      .entity_count = HERD_POOL,
@@ -385,14 +394,14 @@ static const scene_spec_t SCENES[] = {
      .entity_count = 2,
      .renderer_count = 1,
      .entities = {{"red", IDENTITY}, {"lamp", IDENTITY}},
-     .renderers = {{0, "red"}}},
+     .renderers = {{0, "red", false}}},
     /* a red quad 2 units left, carrying a green one 4 units to its right */
     {.id = "test_family",
      .entity_count = 3,
      .renderer_count = 2,
      .camera_count = 1,
      .entities = {{"camera", CAMERA_AT(0)}, {"red", AT(-2, 0, 0)}, {"green", AT(4, 0, 0)}}, /* green's parent: red */
-     .renderers = {{1, "red"}, {2, "green"}},
+     .renderers = {{1, "red", false}, {2, "green", false}},
      .cameras = {{0, CLEAR_RGB, ""}}},
     /* a scaled root, a turned child, a grandchild that draws; and a second root carrying a quad */
     {.id = "test_tree",
@@ -403,19 +412,19 @@ static const scene_spec_t SCENES[] = {
                   {"hand", AT(1, 0, 0)},
                   {"other", AT(0, 0, 5)},
                   {"cup", AT(0, 1, 0)}},
-     .renderers = {{2, "red"}, {4, "green"}}},
+     .renderers = {{2, "red", false}, {4, "green", false}}},
     /* a root scaled 2 along x only, carrying a quad */
     {.id = "test_uneven",
      .entity_count = 2,
      .renderer_count = 1,
      .entities = {{"stretched", {{{{2, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, {0, 0, 0}}}, {"quad", AT(1, 0, 0)}},
-     .renderers = {{1, "red"}}},
+     .renderers = {{1, "red", false}}},
     /* a red quad turned inside out */
     {.id = "test_mirror",
      .entity_count = 1,
      .renderer_count = 1,
      .entities = {{"mirror", MIRRORED}},
-     .renderers = {{0, "red"}}},
+     .renderers = {{0, "red", false}}},
     /* its own camera and nine red quads side by side, a unit apart, centred */
     {.id = "test_crowd",
      .entity_count = CROWD_ENTITIES,
@@ -431,15 +440,22 @@ static const scene_spec_t SCENES[] = {
                   {"q6", AT(2, 0, 0)},
                   {"q7", AT(3, 0, 0)},
                   {"q8", AT(4, 0, 0)}},
-     .renderers =
-         {{1, "red"}, {2, "red"}, {3, "red"}, {4, "red"}, {5, "red"}, {6, "red"}, {7, "red"}, {8, "red"}, {9, "red"}},
+     .renderers = {{1, "red", false},
+                   {2, "red", false},
+                   {3, "red", false},
+                   {4, "red", false},
+                   {5, "red", false},
+                   {6, "red", false},
+                   {7, "red", false},
+                   {8, "red", false},
+                   {9, "red", false}},
      .cameras = {{0, CLEAR_RGB, ""}}},
     {"hall",
      2,
      1,
      1,
      {{"camera", CAMERA_AT(0)}, {"statue", IDENTITY}},
-     {{1, "red"}},
+     {{1, "red", false}},
      {{0, CLEAR_RGB, ""}},
      false,
      false},
@@ -448,7 +464,28 @@ static const scene_spec_t SCENES[] = {
      .entity_count = 2,
      .renderer_count = 1,
      .entities = {{"subject", IDENTITY}, {"lamp", IDENTITY}},
-     .renderers = {{0, "red"}}},
+     .renderers = {{0, "red", false}}},
+    /* a red backdrop quad at the origin and a green quad half as far again
+     * behind it: nearer than twice the backdrop's distance, so it shows */
+    {"test_backdrop_near",
+     3,
+     2,
+     1,
+     {{"camera", CAMERA_AT(0)}, {"red", IDENTITY}, {"green", AT(0, 0, CAMERA_DISTANCE / 2)}},
+     {{1, "red", true}, {2, "green", false}},
+     {{0, CLEAR_RGB, ""}},
+     false,
+     false},
+    /* the same, the green quad three times as far as the backdrop: hidden */
+    {"test_backdrop_far",
+     3,
+     2,
+     1,
+     {{"camera", CAMERA_AT(0)}, {"red", IDENTITY}, {"green", AT(0, 0, 2 * CAMERA_DISTANCE)}},
+     {{1, "red", true}, {2, "green", false}},
+     {{0, CLEAR_RGB, ""}},
+     false,
+     false},
 };
 
 /* The bytes of an entity_parents part, padded as the writer pads every part. */
@@ -514,13 +551,13 @@ static uint32_t
 scene_entry_size(const scene_spec_t* s) {
     return SCENE_ASSET_HEADER_SIZE
            + ((uint32_t)s->entity_count * (sizeof(scene_asset_name_t) + sizeof(scene_asset_transform_t)))
-           + ((uint32_t)s->renderer_count * sizeof(scene_asset_renderer_t))
+           + (uint32_t)mathi_size_ceil((size_t)(s->renderer_count - s->skinned) * sizeof(scene_asset_renderer_t),
+                                       sizeof(uint32_t))
            + ((uint32_t)s->camera_count * sizeof(scene_asset_camera_t)) + sizeof(scene_asset_settings_t)
            + camera_clip_count(s) * (sizeof(scene_asset_animator_t) + ASSET_NAME_MAX)
            + (s->lit ? sizeof(scene_asset_light_t) : 0)
            + (uint32_t)s->skinned
-                 * (sizeof(scene_asset_skinned_renderer_t) - sizeof(scene_asset_renderer_t)
-                    + sizeof(scene_asset_animator_t) + 2 * ASSET_NAME_MAX)
+                 * (sizeof(scene_asset_skinned_renderer_t) + sizeof(scene_asset_animator_t) + 2 * ASSET_NAME_MAX)
            + parents_size(s->entity_count);
 }
 
@@ -574,7 +611,9 @@ make_scene_entry_with_skin(uint8_t* entry, const scene_spec_t* s, const skin_fix
         test_pack_put16(entry + offsets[SCENE_ASSET_PARENTS] + sizeof(uint16_t) * i, parent_index(s, i));
     }
     for (int i = 0; i < s->renderer_count - skins; i++) {
-        const scene_asset_renderer_t row = {.entity = s->renderers[i].entity, .colour_set = SCENE_ASSET_COLOUR_SET_OWN};
+        const scene_asset_renderer_t row = {.entity = s->renderers[i].entity,
+                                            .colour_set = SCENE_ASSET_COLOUR_SET_OWN,
+                                            .flags = s->renderers[i].backdrop ? SCENE_RENDERER_BACKDROP : 0U};
         uint8_t* bytes = entry + offsets[SCENE_ASSET_RENDERERS] + sizeof row * i;
         memcpy(bytes, &row, sizeof row);
         memcpy(bytes + offsetof(scene_asset_renderer_t, mesh), s->renderers[i].mesh, strlen(s->renderers[i].mesh));
@@ -1584,7 +1623,9 @@ static const breakage_t BREAKAGES[] = {
     {"an empty entity name", PAIR_NAME_TEXT, 1, 0, true, ASSET_ERR_FORMAT},
     {"a name hash not the name's", PAIR_NAMES + SCENE_ASSET_NAME_AT_HASH, 1, 0x5A, false, ASSET_ERR_FORMAT},
     {"a name changed under its hash", PAIR_NAME_TEXT, 1, 'r', false, ASSET_ERR_FORMAT},
-    {"an empty mesh id", PAIR_RENDERERS + 4, 1, 0, true, ASSET_ERR_FORMAT},
+    {"an empty mesh id", PAIR_RENDERERS + offsetof(scene_asset_renderer_t, mesh), 1, 0, true, ASSET_ERR_FORMAT},
+    {"a renderer flag it does not know", PAIR_RENDERERS + offsetof(scene_asset_renderer_t, flags), 2,
+     SCENE_RENDERER_BACKDROP << 1, false, ASSET_ERR_FORMAT},
     {"a camera of no entity", PAIR_CAMERA, 2, 3, false, ASSET_ERR_FORMAT},
     {"a camera's padding in use", PAIR_CAMERA + 2, 2, 1, false, ASSET_ERR_FORMAT},
     {"a field of view of 0", PAIR_CAMERA + 4, 4, 0, false, ASSET_ERR_FORMAT},
@@ -3119,6 +3160,24 @@ test_batch_refusals(void) {
     }
 }
 
+/* A backdrop stores its depth as if twice as far: a surface up to that far
+ * behind it still shows through, one beyond stays hidden. */
+static void
+test_a_backdrop_loses_to_what_is_within_twice_its_distance(void) {
+    fixture();
+    show("test_backdrop_near");
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(0.0F));
+}
+
+static void
+test_a_backdrop_hides_what_is_beyond_twice_its_distance(void) {
+    fixture();
+    show("test_backdrop_far");
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+}
+
 static void
 test_the_active_camera_draws_its_scenes_renderers(void) {
     fixture();
@@ -3928,7 +3987,7 @@ test_the_scratch_is_the_finest_steps_raster_block(void) {
     entity_t scene = show("test_pair");
     r3d_instance_t* instances = fx.instances;
     for (int i = 0; i < INSTANCES_MAX; i++) {
-        instances[i] = (r3d_instance_t){&columns(scene)->renderers[0].mesh, NULL, NULL, NULL};
+        instances[i] = (r3d_instance_t){&columns(scene)->renderers[0].mesh, NULL, NULL, NULL, false};
     }
     const resolution_config_t config = resolution_config(LADDER, 3, 3, 2000);
     render_context_t* c = render_context_main();
@@ -9509,6 +9568,8 @@ run_scene_suite(void) {
     RUN_TEST(test_a_scale_renders_smaller_and_the_picture_is_upscaled_to_the_target);
     RUN_TEST(test_the_stats_count_what_the_last_draw_kept);
     RUN_TEST(test_leaving_the_app_unloads_every_scene_and_frees_the_scratch);
+    RUN_TEST(test_a_backdrop_loses_to_what_is_within_twice_its_distance);
+    RUN_TEST(test_a_backdrop_hides_what_is_beyond_twice_its_distance);
     RUN_TEST(test_a_turned_non_square_scene_places_the_coloured_instance);
     RUN_TEST(test_a_scaled_context_preserves_the_non_square_views_destination);
     RUN_TEST(test_scene_render_draws_into_scratch_and_leaves_the_framebuffer_alone);
