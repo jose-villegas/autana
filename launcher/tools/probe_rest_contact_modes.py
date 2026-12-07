@@ -216,3 +216,39 @@ def weld_seams(points, colours, triangles, labels, pairs, held, *, weld):
     locks = lock(np.concatenate((distinct[~compatible].ravel(), nodes[reject])))
     locks[remap[locks]] = True
     return result, locks, int(np.count_nonzero(remap[nodes] != nodes))
+
+
+def snap_seams(points, triangles, pairs, held):
+    """Move each seam pair onto one position, keeping both vertices and their attributes, and lock what cannot move."""
+    pairs = np.asarray(pairs, dtype=int).reshape(-1, 2)
+    _, same_position = weld_map(points.astype(np.float32), tolerance=None)
+    apart = pairs[same_position[pairs[:, 0]] != same_position[pairs[:, 1]]]
+    if not len(apart):
+        return points, held, 0, 0
+    nodes, corners = np.unique(apart, return_inverse=True)
+    a, b = corners.reshape(-1, 2).T
+    size, components = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(len(nodes),) * 2),
+                                            directed=False)
+    held_nodes = held[nodes]
+    held_positions = defaultdict(set)
+    for component, position in zip(components[held_nodes], same_position[nodes[held_nodes]]):
+        held_positions[component].add(position)
+    leaders = np.full(size, len(points), dtype=int)
+    np.minimum.at(leaders, components[held_nodes], nodes[held_nodes])
+    free = leaders[components] == len(points)
+    np.minimum.at(leaders, components[free], nodes[free])
+    stuck = np.array([len(held_positions[c]) > 1 for c in range(size)], dtype=bool)
+    snapped = points.copy()
+    moving = ~stuck[components]
+    snapped[nodes[moving]] = points[leaders[components][moving]]
+    _, after = weld_map(snapped.astype(np.float32), tolerance=None)
+    before_ok = distinct_corners(same_position[triangles])
+    folded = before_ok & ~distinct_corners(after[triangles])
+    if folded.any():
+        bad = np.isin(nodes, triangles[folded].ravel())
+        stuck[np.unique(components[bad])] = True
+        moving = ~stuck[components]
+        snapped = points.copy()
+        snapped[nodes[moving]] = points[leaders[components][moving]]
+    locks = held | np.isin(same_position, same_position[nodes[~moving]])
+    return snapped, locks, int(np.count_nonzero(moving & (nodes != leaders[components]))), int(stuck.sum())

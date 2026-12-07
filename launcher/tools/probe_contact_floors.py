@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 from scipy.spatial import cKDTree
 
-from probe_rest_contact_modes import classify_contacts, object_surfaces, partial_edge_count, weld_seams
+from probe_rest_contact_modes import classify_contacts, object_surfaces, partial_edge_count, snap_seams, weld_seams
 from r3d import mesh_import, simplify
 from r3d.geometry import edge_uses, grouped_indices, weld_map
 from r3d.lit_mesh import POSITION_SCALE
@@ -199,7 +199,7 @@ def prepare_floors(mesh, simplify_meshes=simplify._simplify_meshes):
     raise RuntimeError("geometry ended before floor preparation")
 
 
-def measure_classified(source, links, mesh, workers):
+def measure_classified(source, links, mesh, workers, snap_only=False):
     pos, rgb, tris, labels, owners, _, settings, _, _, scale, held_locks, *_ = mesh
     (pieces, budget, fixed, splits), prepared = prepare_floors(mesh)
     owner_by_label = np.unique(np.column_stack([owners, labels]), axis=0)[:, 0]
@@ -227,6 +227,8 @@ def measure_classified(source, links, mesh, workers):
         stronger = held | lock_mask[prepared[id(collapse)]]
         return piece if np.array_equal(held, stronger) else replace(piece, measure=partial(collapse.run, held=stronger))
 
+    if snap_only:
+        return measure_snaps(mesh, pieces, seam_pairs, owner_by_label, source_group, baseline, charge, workers)
     _, lock_mask, _ = weld_seams(pos, rgb, tris, labels, seam_pairs, held_locks, weld=False)
     print_floors("Classified locks", list(map(lock_piece, pieces)), allocate.FLOOR_SHARES, fixed, splits,
                  budget, workers, charge, baseline, settings.object_names, max_share_first=True)
@@ -256,6 +258,30 @@ def measure_classified(source, links, mesh, workers):
                  budget, workers, charge, counts, settings.object_names, max_share_first=True)
 
 
+def measure_snaps(mesh, pieces, seam_pairs, owner_by_label, source_group, baseline, charge, workers):
+    pos, _, tris, *_ = mesh
+    held_locks = mesh[10]
+    _, same = weld_map(pos.astype(np.float32), tolerance=None)
+    pairs = np.asarray(seam_pairs, int).reshape(-1, 2)
+    print(f"Seam pairs: {len(pairs):,}; one vertex: {int((pairs[:, 0] == pairs[:, 1]).sum()):,}; "
+          f"bit-equal: {int((same[pairs[:, 0]] == same[pairs[:, 1]]).sum()):,}", flush=True)
+    snapped, locks, moved, stuck = snap_seams(pos, tris, pairs, held_locks)
+    print(f"Classified snaps moved vertices: {moved:,}; components left locked: {stuck:,}; "
+          f"extra locks: {int((locks & ~held_locks).sum()):,}", flush=True)
+    snap_mesh = (snapped, *mesh[1:10], locks, *mesh[11:])
+    (snap_pieces, budget, fixed, splits), _ = prepare_floors(snap_mesh)
+    print(f"Pieces: {len(pieces):,} before, {len(snap_pieces):,} after snapping", flush=True)
+    counts = {}
+    for piece in snap_pieces:
+        if piece.measure is None:
+            counts[piece.name] = baseline[piece.name]
+            continue
+        groups = {source_group[obj] for obj in owner_by_label[piece.measure.func.__self__.labels]}
+        counts[piece.name] = sum(baseline[name] for name in groups)
+    print_floors("Classified snaps + skirts", snap_pieces, allocate.FLOOR_SHARES, fixed, splits,
+                 budget, workers, charge, counts, mesh[6].object_names, max_share_first=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", type=Path)
@@ -263,6 +289,7 @@ def main():
     parser.add_argument("--workers", type=int, required=True)
     parser.add_argument("--hybrid-skirt-object")
     parser.add_argument("--classified-only", action="store_true")
+    parser.add_argument("--snap-only", action="store_true")
     args = parser.parse_args()
     if not args.classified_only and not args.hybrid_skirt_object:
         parser.error("--hybrid-skirt-object is required for baseline, skirts and hybrid")
@@ -281,7 +308,7 @@ def main():
     def record_mesh(pos, rgb, tris, labels, owners, budget, settings, *rest):
         mesh = pos, rgb, tris, labels, owners, budget, settings, *rest
         if args.classified_only:
-            measure_classified(source, edges, mesh, args.workers)
+            measure_classified(source, edges, mesh, args.workers, args.snap_only)
             raise FloorsMeasured
         form_a = form_a_locks(pos, tris, source, touching, scale)
         owner_by_label = np.unique(np.column_stack([owners, labels]), axis=0)[:, 0]
