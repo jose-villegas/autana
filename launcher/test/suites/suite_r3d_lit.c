@@ -2696,13 +2696,27 @@ expect_equal_depths_keep_census_order(int count) {
     }
     raster_t raster = census_raster(instances, count);
     const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
-    const render_view_t view = render_view_fixture(&camera, &raster, 0);
+    render_view_t view = render_view_fixture(&camera, &raster, 0);
+    view.skip_hidden = true;
     const raster_stats_t stats = raster_census(&raster, &view);
     TEST_ASSERT_EQUAL_INT(count, stats.clusters);
     const raster_instance_order_t* order = raster_census_head(&raster)->order;
     for (int i = 0; i < count; i++) {
         TEST_ASSERT_EQUAL_INT(i, order[i].entry);
     }
+}
+
+static void
+test_census_without_hidden_skip_has_no_instance_order(void) {
+    parts_t* const part = parts_buffer(&shared_parts);
+    parts_begin(part);
+    parts_add_rect(part, -50, -50, 50, 50, 100, 200);
+    const r3d_instance_t instances[] = {{.mesh = &part->mesh}, {.mesh = &part->mesh}};
+    raster_t raster = census_raster(instances, sizeof instances / sizeof instances[0]);
+    const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
+    const render_view_t view = render_view_fixture(&camera, &raster, 0);
+    (void)raster_census(&raster, &view);
+    TEST_ASSERT_NULL(raster_census_head(&raster)->order);
 }
 
 static void
@@ -2898,6 +2912,7 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     TEST_ASSERT_NOT_NULL(want);
     const fixture_camera_t camera = camera_down_plus_z(150.0f, -400, 1.0f);
     work->view = render_view_fixture(&camera, &work->raster, 0);
+    work->view.skip_hidden = true;
     render_settings_t one_at_a_time = RENDER_SETTINGS_DEFAULT;
     one_at_a_time.batched = false;
     work->raster.settings = &one_at_a_time;
@@ -3600,6 +3615,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_near_part_hides_a_far_part_listed_first);
     RUN_TEST(test_overlapping_roots_behind_the_eye_still_sort_near_first);
     RUN_TEST(test_equal_depths_keep_census_order_at_the_sort_boundary);
+    RUN_TEST(test_census_without_hidden_skip_has_no_instance_order);
     RUN_TEST(test_a_census_list_draws_what_raster_draw_draws_at_any_size);
     RUN_TEST(test_a_census_list_steps_by_each_instances_own_mesh);
     RUN_TEST(test_a_census_that_moves_the_depth_scale_redraws_every_row);

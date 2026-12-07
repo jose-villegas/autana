@@ -70,7 +70,7 @@ typedef struct {
     size_t curve_segments;
     bool curve_levels;
     r3d_batch_draw_t* copies;
-    raster_instance_order_t* order;
+    raster_instance_order_t* order; /* NULL when the draw walks census order */
 } raster_census_head_t;
 
 /* Where the census list starts, past the head. */
@@ -107,16 +107,12 @@ raster_census_head(const raster_t* raster) {
     return (raster_census_head_t*)raster->scratch;
 }
 
-/* Start with no kept copies and the instances in census order. */
 static inline void
 raster_census_place(const raster_t* raster, const raster_buffers_t* buffers) {
     raster_census_head_t* head = raster_census_head(raster);
     head->copies = buffers->copies;
     head->copy_count = 0;
-    head->order = buffers->order;
-    for (int i = 0; i < raster->instance_count; i++) {
-        head->order[i].entry = i;
-    }
+    head->order = NULL;
 }
 
 /* The kept copy entry `i` of the drawn list is, or NULL: the list is each

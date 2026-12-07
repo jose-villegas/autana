@@ -615,7 +615,9 @@ test_overdraw_counts_every_fill_and_each_win(void) {
         const raster_attachment_t* one[] = {&view};
         raster_rig_t* r = raster_rig_open(orders[i], RASTER_RIG_QUADS, 0, W, H, 0);
         raster_rig_attach(r, one, 1);
-        draw(r);
+        r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+        r->view.skip_hidden = true;
+        raster_draw(&r->raster, &r->view);
         const raster_overdraw_px_t* layers = raster_rig_attachment(r, 0);
         TEST_ASSERT_EQUAL_UINT8(2, layers[centre].tested);
         TEST_ASSERT_EQUAL_UINT8(1, layers[centre].written);
