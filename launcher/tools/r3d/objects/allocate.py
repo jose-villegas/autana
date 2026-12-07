@@ -31,7 +31,8 @@ MAX_FLOOR_SHARE = 0.2
 OUTLINE_SIDE = 64
 # At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
 OUTLINE_IOU = 0.45
-# A dominant slab can hide lost arc coverage at the base overlap threshold.
+# A dominant slab hides lost arcs at the base threshold: an arcade on a slab with two-segment arches
+# overlaps its base view at 0.74, its refined view at 0.46; sixteen-segment arches reach 0.99 there.
 REFINED_OUTLINE_IOU = 0.5
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
 # A collapse may draw outside each view's outline by this share of the outline's thickness, or one pixel:
@@ -42,6 +43,7 @@ OUTLINE_SPILL = 0.3
 OUTLINE_SPILL_PIXELS = 1.0
 # An arcade's thin view needs more pixels to measure spill around its openings.
 OUTLINE_SIDE_MAX = 256
+# The base thickness at which OUTLINE_SPILL of it spans 2 * OUTLINE_SPILL_PIXELS.
 OUTLINE_THICKNESS = 2 * OUTLINE_SPILL_PIXELS / OUTLINE_SPILL
 # At 64 px the tilted wall and plank fill at least 70% of their hulls, the arcade 52%, and the arch ring 33%.
 # The arcade on a slab dips to 57% at 128 px as its arches resolve.
