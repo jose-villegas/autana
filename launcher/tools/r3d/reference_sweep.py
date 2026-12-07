@@ -20,14 +20,16 @@ import sys
 import threading
 import time
 
-import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 
+from r3d import mitsuba_reference
+
+import numpy as np
+
 from r3d.host_memory import windows_memory
 from r3d.process_budget import PeakSampler
-from r3d import mitsuba_reference
 from r3d.import_settings import load_scene
 from r3d.poses import read_poses
 from r3d.reference_render import device_picture, source_for

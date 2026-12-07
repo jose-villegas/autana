@@ -4,8 +4,10 @@ bounced light of a fixed corridor hash to what every pinned host of that vendor 
 both by an ulp; AMD and Intel differ because AVX2's reciprocal estimates are the vendor's own."""
 
 import hashlib
+import os
 import pathlib
 import platform
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -63,6 +65,39 @@ def corridor_bounce():
     normals = np.tile([0.0, 1.0, 0.0], (len(points), 1))
     with mock.patch.object(ray_query, "VARIANT", "llvm_ad_rgb"):
         return path_light(corridor(), bounces=2, rays=64, lights=(SUN,)).bounce(points, normals, 0.5)
+
+
+@unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64", "needs Linux x86-64")
+class BakeDispatch(unittest.TestCase):
+    def test_bake_entry_points_pin_before_numpy_import(self):
+        tools = pathlib.Path(__file__).resolve().parents[1]
+        script = """
+import os
+import runpy
+import sys
+
+class CheckDispatch:
+    def find_spec(self, name, path=None, target=None):
+        if name == 'numpy':
+            assert os.environ.get('NPY_DISABLE_CPU_FEATURES') == 'X86_V4 AVX512_ICL', os.environ.get(
+                'NPY_DISABLE_CPU_FEATURES')
+            assert os.environ.get('OPENBLAS_CORETYPE') == 'Haswell', os.environ.get('OPENBLAS_CORETYPE')
+            raise SystemExit(0)
+
+sys.meta_path.insert(0, CheckDispatch())
+if sys.argv[1].endswith('/bake/bake.py'):
+    runpy.run_path(sys.argv[1])
+    import numpy
+else:
+    runpy.run_path(sys.argv[1], run_name='__main__')
+raise AssertionError('entry point did not import NumPy')
+"""
+        env = dict(os.environ, NPY_DISABLE_CPU_FEATURES="", OPENBLAS_CORETYPE="")
+        for entry in ("bake/bake.py", "r3d/mesh_import.py", "r3d/reference_render.py", "r3d/reference_sweep.py"):
+            with self.subTest(entry=entry):
+                run = subprocess.run([sys.executable, "-c", script, str(tools / entry)],
+                                     capture_output=True, text=True, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
 
 
 @unittest.skipIf(np is None, "needs numpy")

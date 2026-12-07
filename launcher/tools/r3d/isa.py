@@ -1,4 +1,9 @@
-"""One instruction set for every ray Mitsuba traces, so a bake's bytes do not depend on the CPU it ran on.
+"""CPU dispatch for offline mesh bakes and reference renders.
+
+On x86-64 Linux with AVX2 and FMA, importing r3d sets NPY_DISABLE_CPU_FEATURES before NumPy loads.
+X86_V4 and AVX512_ICL disable the AVX-512 loops in the pinned NumPy wheel, so its card fitting uses
+the same kernels on AVX2 hosts. OPENBLAS_CORETYPE selects Haswell kernels for BLAS and LAPACK
+operations such as the card fitter's matrix products and SVD.
 
 Two parts of Mitsuba's CPU backend choose their code by the host: Dr.Jit compiles its LLVM kernels for the host CPU
 (16 lanes and AVX-512 approximations where it has them), and Embree picks its intersection kernels by the host's
@@ -24,8 +29,6 @@ import sys
 
 from native.shared_library import build_shared, find_compiler
 
-from . import log
-
 HERE = pathlib.Path(__file__).resolve().parent
 CACHE = HERE / ".cache"
 SOURCE = HERE / "embree_cap.c"
@@ -33,6 +36,9 @@ JIT_CPU = "x86-64-v3"
 JIT_FEATURES = "+avx2,+fma"
 JIT_LANES = 8
 EMBREE_CAP = b"max_isa=avx2"
+CPUINFO = pathlib.Path("/proc/cpuinfo")
+NUMPY_DISABLED_FEATURES = "X86_V4 AVX512_ICL"
+OPENBLAS_CORE = "Haswell"
 # Dr.Jit's C++ entry points in libdrjit-core, which its Python module does not wrap.
 SET_TARGET = "_Z19jit_llvm_set_targetPKcS0_j"
 TARGET_CPU = "_Z19jit_llvm_target_cpuv"
@@ -42,6 +48,19 @@ VECTOR_WIDTH = "_Z21jit_llvm_vector_widthv"
 NEW_DEVICE = "_ZN7mitsuba12rtcNewDeviceEPKc"
 
 _state = None
+
+
+def pin_numpy():
+    """Select the bake's NumPy and BLAS dispatch before either library loads."""
+    if sys.platform != "linux" or platform.machine() != "x86_64":
+        return
+    try:
+        flags = next(line.partition(":")[2] for line in CPUINFO.read_text().splitlines() if line.startswith("flags"))
+    except (OSError, StopIteration):
+        return
+    if {"avx2", "fma"} <= set(flags.split()):
+        os.environ["NPY_DISABLE_CPU_FEATURES"] = NUMPY_DISABLED_FEATURES
+        os.environ["OPENBLAS_CORETYPE"] = OPENBLAS_CORE
 
 
 def _jit_core():
@@ -67,6 +86,8 @@ def embree_config():
 
 def pin():
     """Pins Dr.Jit's LLVM target and caps Embree, once per process. Returns whether the pin is on."""
+    from . import log
+
     global _state
     if _state is not None:
         return bool(_state)

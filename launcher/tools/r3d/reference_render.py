@@ -22,12 +22,13 @@ import shutil
 import sys
 from typing import NamedTuple
 
-import numpy as np
-from PIL import Image
-
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import mesh_source, mitsuba_reference, ray_query
+
+import numpy as np
+from PIL import Image
+
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.geometry import corner_normals
 from r3d.import_settings import load_scene
