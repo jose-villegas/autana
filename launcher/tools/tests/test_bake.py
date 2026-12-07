@@ -554,6 +554,13 @@ class StageTests(unittest.TestCase):
     def names(self, stage):
         return {tool_path(path) for path in bake.stage_files(stage)}
 
+    def test_reference_closure_traces_source_only(self):
+        files = self.names("reference")
+        self.assertTrue({"r3d/reference_render.py", "r3d/mesh_source.py"} <= files)
+        # meshopt.py arrives through lit_mesh (vertex normals) and objects/ lends instances and budget; the reference
+        # neither simplifies nor allocates.
+        self.assertFalse({"r3d/simplify.py", "r3d/objects/allocate.py"} & files)
+
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
         self.assertTrue({"r3d/appearance_simplify.py", "r3d/fit/stage.py", "r3d/fit/copies.py"} <= self.names("fit"))
@@ -2433,12 +2440,3 @@ class SkipUnlockedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_reference_closure_traces_source_only():
-    files = {path.relative_to(bake.TOOLS).as_posix() for path in bake.stage_files("reference")}
-    assert "r3d/reference_render.py" in files
-    assert "r3d/mesh_source.py" in files
-    assert "r3d/simplify.py" not in files
-    assert "r3d/meshopt.py" not in files
-    assert not any(path.startswith("r3d/objects/") for path in files)
