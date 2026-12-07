@@ -481,10 +481,12 @@ contacts follow matching open borders. Snap each seam to a held position or
 the lowest-index vertex, keeping the separate corner attributes. Lock the seam
 component if held positions disagree or the move would fold a triangle.
 
-A partial contact gets an inward skirt where both endpoints and the midpoint
-of a simplified open edge still touch the partner's source surface. Following
-Ulrich [[160]](../../Citations.md#ulrich-2002), the quad covers the gap at
-oblique angles. Its depth is the object's measured error, with a one-tick minimum.
+A skirt follows an open edge of the simplified piece at a partial contact.
+Both endpoints and the midpoint must touch the partner's source surface.
+
+The inward quad covers gaps at oblique angles
+[[160]](../../Citations.md#ulrich-2002). Its depth is the object's measured
+error, with a one-tick minimum.
 
 The skirt continues the adjacent face's winding and inherits its material and
 baked edge colours. Each quad costs two triangles in the drawn and stored

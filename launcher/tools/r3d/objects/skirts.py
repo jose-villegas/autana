@@ -20,21 +20,22 @@ class SkirtEdges:
 
 
 def skirt_edges(points, faces, owners, partners):
-    """Keep the original directed corners of each matching per-object border."""
+    """Keep the directed corners of each matching open edge in the simplified piece."""
     borders = {}
     _, welded = weld_map(points.astype(np.float32), tolerance=None)
-    for owner, rows in grouped_indices(owners).items():
+    edges, slots, uses = edge_uses(welded[faces])
+    open_edge = (uses[slots] == 1) & (edges[slots, 0] != edges[slots, 1])
+    adjacent = np.flatnonzero(open_edge) % len(faces)
+    corners = corner_edges(faces)[open_edge]
+    for owner, rows in grouped_indices(owners[adjacent]).items():
         if owner not in partners:
             continue
-        own = faces[rows]
-        edges, slots, uses = edge_uses(welded[own])
-        open_edge = (uses[slots] == 1) & (edges[slots, 0] != edges[slots, 1])
-        adjacent = np.flatnonzero(open_edge) % len(own)
-        corners = corner_edges(own)[open_edge]
-        normals, areas = face_normals(points, own[adjacent])
-        keep = (areas > 0) & partial_edges(points[corners], partners[owner])
+        parent = adjacent[rows]
+        ends = corners[rows]
+        normals, areas = face_normals(points, faces[parent])
+        keep = (areas > 0) & partial_edges(points[ends], partners[owner])
         if np.any(keep):
-            borders[owner] = SkirtEdges(corners[keep], rows[adjacent[keep]], normals[keep])
+            borders[owner] = SkirtEdges(ends[keep], parent[keep], normals[keep])
     return borders
 
 
