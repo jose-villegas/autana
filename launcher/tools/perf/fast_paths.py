@@ -135,7 +135,9 @@ def annotations(root=ROOT):
             guard = re.search(r"^#(?:if|elif).*defined\(__XTENSA__\).*CONFIG_MATH_.*$", body, re.M)
             target = "portable"
             if guard:
-                target = "portable; Xtensa needs fused" if "!defined(__XTENSA__)" in guard[0] else "Xtensa"
+                target = "Xtensa"
+                if "!defined(__XTENSA__)" in guard[0]:
+                    target = "portable; Xtensa needs seeds" if "FPU_RECIP" in guard[0] else "portable; Xtensa needs fused"
             unit, method = contracts[key]
             result.append(Annotation(key, kind, fast, plain, limit_name, unit, method, target,
                                      header.relative_to(root), before.count("\n") + 1,
@@ -170,7 +172,7 @@ def hardware_features(root, item):
 
 def validate_hardware(root, items, fpu):
     for item in items:
-        if item.target != "Xtensa":
+        if item.target not in ("Xtensa", "portable; Xtensa needs seeds"):
             continue
         _, expected = hardware_features(root, item)
         observed = set(fpu[item.fast].partition(";")[0].split())
@@ -454,7 +456,7 @@ def render(root, items, rows, measured, errors, bins, sizes, fpu, target, source
         if len(groups[item.key]) > 1:
             link += f" ({item.fast.split('_', 1)[0]})"
         features = set(fpu[item.fast].partition(";")[0].split()) & set(bench.FPU_OPS)
-        if item.target.startswith("portable;"):
+        if item.target == "portable; Xtensa needs fused":
             features &= {"madd.s", "msub.s"}
         operations = ", ".join(f"`{op}`" for op in sorted(features, key=lambda op: (not op.endswith("0.s"), op)))
         hardware = item.target

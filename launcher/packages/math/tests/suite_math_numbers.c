@@ -1796,6 +1796,133 @@ test_rsqrt_device_mantissas_and_normal_exponent_edges(void) {
 }
 #endif
 
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+/* The seeded paths, hashed over every input in [1,4) and, at both signs, a mantissa stride of every exponent (zero,
+ * subnormals and infinity included) and each power of two's neighbours. The hashes were captured on the board, so
+ * the host's seed emulation and fused Newton steps must reproduce its bits. A NaN result hashes as one value: NaN
+ * payloads are the host CPU's. */
+#define SEED_HASH_OFFSET     UINT32_C(2166136261)
+#define SEED_HASH_PRIME      UINT32_C(16777619)
+#define SEED_HASH_NAN        UINT32_C(0x7FC00000)
+#define SEED_MANTISSA_STRIDE 4093
+#define SEED_EXPONENT_LAST   255
+#define SEED_SIGN            (UINT32_C(1) << 31)
+
+typedef struct {
+    const char* name;
+    float (*function)(float);
+    uint32_t board_hash;
+} seed_path_t;
+
+static float
+seed_recip_seed(float x) {
+    return mathf_recip_seed(x);
+}
+
+static float
+seed_rsqrt_seed(float x) {
+    return mathf_rsqrt_seed(x);
+}
+
+static float
+seed_recip_approx(float x) {
+    return mathf_recip_approx(x);
+}
+
+static float
+seed_recip(float x) {
+    return mathf_recip(x);
+}
+
+static float
+seed_rsqrt_approx(float x) {
+    return mathf_rsqrt_approx(x);
+}
+
+static float
+seed_rsqrt(float x) {
+    return mathf_rsqrt(x);
+}
+
+static uint32_t
+seed_hash_input(uint32_t hash, float (*function)(float), uint32_t input) {
+    const float result = function(mathf_from_bits(input));
+    const uint32_t bits = isnan(result) ? SEED_HASH_NAN : mathf_bits(result);
+    return (hash ^ bits) * SEED_HASH_PRIME;
+}
+
+static uint32_t
+seed_hash(float (*function)(float)) {
+    uint32_t hash = SEED_HASH_OFFSET;
+    const uint32_t first = FLOAT_EXPONENT_BIAS << FLOAT_FRACTION_BITS;
+    const uint32_t end = (FLOAT_EXPONENT_BIAS + 2) << FLOAT_FRACTION_BITS;
+    for (uint32_t input = first; input < end; input++) {
+        hash = seed_hash_input(hash, function, input);
+    }
+    for (uint32_t sign = 0; sign <= SEED_SIGN; sign += SEED_SIGN) {
+        for (uint32_t exponent = 0; exponent <= SEED_EXPONENT_LAST; exponent++) {
+            const uint32_t power = sign | (exponent << FLOAT_FRACTION_BITS);
+            for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += SEED_MANTISSA_STRIDE) {
+                hash = seed_hash_input(hash, function, power | mantissa);
+            }
+            hash = seed_hash_input(hash, function, power | FLOAT_FRACTION_MASK);
+            hash = seed_hash_input(hash, function, power | 1U);
+        }
+    }
+    return hash;
+}
+
+static void
+test_seeded_paths_reproduce_the_boards_bits(void) {
+    static const seed_path_t paths[] = {
+        {"mathf_recip_seed", seed_recip_seed, UINT32_C(0)},     {"mathf_rsqrt_seed", seed_rsqrt_seed, UINT32_C(0)},
+        {"mathf_recip_approx", seed_recip_approx, UINT32_C(0)}, {"mathf_recip", seed_recip, UINT32_C(0)},
+        {"mathf_rsqrt_approx", seed_rsqrt_approx, UINT32_C(0)}, {"mathf_rsqrt", seed_rsqrt, UINT32_C(0)},
+    };
+    bool same = true;
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        const uint32_t hash = seed_hash(paths[i].function);
+        printf("SEEDHASH name=%s hash=%08lx board=%08lx\n", paths[i].name, (unsigned long)hash,
+               (unsigned long)paths[i].board_hash);
+        same = same && hash == paths[i].board_hash;
+    }
+    TEST_ASSERT_TRUE(same);
+}
+
+/* Seeds and one-step roots the board gave at the edges: zero, subnormals, powers of two, the range limits and
+ * infinity. */
+static void
+test_seeds_match_the_board_at_the_edges(void) {
+    static const struct {
+        uint32_t input, rsqrt_seed, recip_seed, rsqrt_approx;
+    } edges[] = {
+        {0x00000000, 0x7F800000, 0x7F800000, 0x7FC00000}, {0x80000000, 0xFF800000, 0xFF800000, 0x7FC00000},
+        {0x00000001, 0x64B40000, 0x7F800000, 0x65070000}, {0x00400000, 0x5F340000, 0x7EFF0000, 0x5F3502C0},
+        {0x007FFFFF, 0x5F000000, 0x7E810000, 0x5F000000}, {0x00800000, 0x5EFF0000, 0x7E7F0000, 0x5EFFFE80},
+        {0x00800001, 0x5EFF0000, 0x7E7F0000, 0x5EFFFE80}, {0x01000000, 0x5EB40000, 0x7DFF0000, 0x5EB502C0},
+        {0x0A000000, 0x5A340000, 0x74FF0000, 0x5A3502C0}, {0x34000000, 0x45340000, 0x4AFF0000, 0x453502C0},
+        {0x3F7FFFFF, 0x3F800000, 0x3F810000, 0x3F800000}, {0x3F800000, 0x3F7F0000, 0x3F7F0000, 0x3F7FFE80},
+        {0x40000000, 0x3F340000, 0x3EFF0000, 0x3F3502C0}, {0x40800000, 0x3EFF0000, 0x3E7F0000, 0x3EFFFE80},
+        {0x4B000000, 0x39B40000, 0x33FF0000, 0x39B502C0}, {0x5F000000, 0x2FB40000, 0x1FFF0000, 0x2FB502C0},
+        {0x7E800000, 0x1FFF0000, 0x007F8000, 0x1FFFFE80}, {0x7F000000, 0x1FB40000, 0x003FC000, 0x1FB502C0},
+        {0x7F7FFFFF, 0x1F800000, 0x00204000, 0x1F800000}, {0x7F800000, 0x00000000, 0x00000000, 0x7FC00000},
+        {0xBF800000, 0xFFFF0000, 0xBF7F0000, 0xFFFF0000}, {0xFF800000, 0xFFFF0000, 0x80000000, 0xFFFF0000},
+    };
+
+    for (size_t i = 0; i < sizeof edges / sizeof edges[0]; i++) {
+        const float x = mathf_from_bits(edges[i].input);
+        TEST_ASSERT_EQUAL_HEX32(edges[i].rsqrt_seed, mathf_bits(mathf_rsqrt_seed(x)));
+        TEST_ASSERT_EQUAL_HEX32(edges[i].recip_seed, mathf_bits(mathf_recip_seed(x)));
+        const float approx = mathf_rsqrt_approx(x);
+        if (isnan(approx)) {
+            TEST_ASSERT_TRUE(isnan(mathf_from_bits(edges[i].rsqrt_approx)));
+        } else {
+            TEST_ASSERT_EQUAL_HEX32(edges[i].rsqrt_approx, mathf_bits(approx));
+        }
+    }
+}
+#endif
+
 /* The exponent matches frexpf's over every normal exponent, at a power of
  * two and just below the next. */
 static void
@@ -2157,6 +2284,10 @@ suite_math_numbers(void) {
 #if defined(ESP_PLATFORM) && defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
     RUN_TEST(test_rsqrt_device_mantissas_and_normal_exponent_edges);
     RUN_TEST(test_rsqrt_normalize_and_nlerp_component_sweeps);
+#endif
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+    RUN_TEST(test_seeds_match_the_board_at_the_edges);
+    RUN_TEST(test_seeded_paths_reproduce_the_boards_bits);
 #endif
     RUN_TEST(test_mathf_lerp);
     RUN_TEST(test_ease_smoothstep);

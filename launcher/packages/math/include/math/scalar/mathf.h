@@ -12,6 +12,8 @@
 #include <math.h>
 #include <stdint.h>
 
+#include "math/scalar/float_bits.h"
+
 #ifdef __XTENSA__
 #include "sdkconfig.h"
 #endif
@@ -76,6 +78,127 @@ mathf_div(float a, float b) {
     return a / b;
 }
 
+#if !defined(__XTENSA__)
+/* The board's recip0.s and rsqrt0.s, read off it input by input: each seed is the leading mantissa bits' table entry,
+ * a 7-bit mantissa, under an exponent derived from the input's. */
+#define MATHF_SEED_FRACTION_BITS  (FLT_MANT_DIG - 1)
+#define MATHF_SEED_EXPONENT_BIAS  (FLT_MAX_EXP - 1)
+#define MATHF_SEED_INDEX_BITS     7
+#define MATHF_SEED_INDEX_SHIFT    (MATHF_SEED_FRACTION_BITS - MATHF_SEED_INDEX_BITS)
+#define MATHF_SEED_SIGN           (UINT32_C(1) << 31)
+#define MATHF_SEED_INFINITY       (UINT32_C(0xFF) << MATHF_SEED_FRACTION_BITS)
+/* What rsqrt0.s gives for a negative input: a NaN. */
+#define MATHF_RSQRT_SEED_NEGATIVE UINT32_C(0xFFFF0000)
+
+/* recip0.s mantissas by the input's leading 7 mantissa bits. */
+static const uint8_t mathf_recip_seed_mantissas[1U << MATHF_SEED_INDEX_BITS] = {
+    0x7f, 0x7d, 0x7b, 0x79, 0x77, 0x75, 0x74, 0x72, 0x70, 0x6e, 0x6d, 0x6b, 0x69, 0x68, 0x66, 0x64, 0x63, 0x61, 0x60,
+    0x5e, 0x5d, 0x5b, 0x5a, 0x58, 0x57, 0x55, 0x54, 0x53, 0x51, 0x50, 0x4f, 0x4d, 0x4c, 0x4b, 0x4a, 0x48, 0x47, 0x46,
+    0x45, 0x44, 0x42, 0x41, 0x40, 0x3f, 0x3e, 0x3d, 0x3c, 0x3b, 0x3a, 0x39, 0x38, 0x37, 0x36, 0x35, 0x34, 0x33, 0x32,
+    0x31, 0x30, 0x2f, 0x2e, 0x2d, 0x2c, 0x2b, 0x2a, 0x29, 0x28, 0x28, 0x27, 0x26, 0x25, 0x24, 0x23, 0x23, 0x22, 0x21,
+    0x20, 0x1f, 0x1f, 0x1e, 0x1d, 0x1c, 0x1c, 0x1b, 0x1a, 0x19, 0x19, 0x18, 0x17, 0x17, 0x16, 0x15, 0x15, 0x14, 0x13,
+    0x13, 0x12, 0x11, 0x11, 0x10, 0x0f, 0x0f, 0x0e, 0x0e, 0x0d, 0x0c, 0x0c, 0x0b, 0x0b, 0x0a, 0x09, 0x09, 0x08, 0x08,
+    0x07, 0x07, 0x06, 0x05, 0x05, 0x04, 0x04, 0x03, 0x03, 0x02, 0x02, 0x01, 0x01, 0x01,
+};
+
+/* rsqrt0.s mantissas: odd biased exponents ([1,2)) then even ([2,4)), each by the input's leading 6 mantissa bits. */
+static const uint8_t mathf_rsqrt_seed_mantissas[1U << MATHF_SEED_INDEX_BITS] = {
+    0x7f, 0x7d, 0x7b, 0x79, 0x77, 0x76, 0x74, 0x72, 0x71, 0x6f, 0x6d, 0x6c, 0x6a, 0x69, 0x67, 0x66, 0x64, 0x63, 0x61,
+    0x60, 0x5f, 0x5d, 0x5c, 0x5b, 0x5a, 0x58, 0x57, 0x56, 0x55, 0x54, 0x53, 0x52, 0x50, 0x4f, 0x4e, 0x4d, 0x4c, 0x4b,
+    0x4a, 0x49, 0x48, 0x47, 0x46, 0x46, 0x45, 0x44, 0x43, 0x42, 0x41, 0x40, 0x3f, 0x3f, 0x3e, 0x3d, 0x3c, 0x3b, 0x3b,
+    0x3a, 0x39, 0x38, 0x38, 0x37, 0x36, 0x35, 0x34, 0x33, 0x32, 0x30, 0x2f, 0x2e, 0x2c, 0x2b, 0x2a, 0x29, 0x28, 0x27,
+    0x26, 0x25, 0x23, 0x22, 0x21, 0x20, 0x1f, 0x1e, 0x1e, 0x1d, 0x1c, 0x1b, 0x1a, 0x19, 0x18, 0x17, 0x17, 0x16, 0x15,
+    0x14, 0x13, 0x13, 0x12, 0x11, 0x10, 0x10, 0x0f, 0x0e, 0x0e, 0x0d, 0x0c, 0x0c, 0x0b, 0x0a, 0x0a, 0x09, 0x09, 0x08,
+    0x07, 0x07, 0x06, 0x06, 0x05, 0x04, 0x04, 0x03, 0x03, 0x02, 0x02, 0x01, 0x01, 0x00,
+};
+
+/* For a nonzero finite magnitude, its fraction bits with the leading one dropped, and its biased exponent; a
+ * subnormal is normalised, so its exponent is below one. */
+static inline uint32_t
+mathf_seed_fraction(uint32_t magnitude, int* exponent) {
+    const uint32_t fraction = magnitude & ((UINT32_C(1) << MATHF_SEED_FRACTION_BITS) - 1U);
+    *exponent = (int)(magnitude >> MATHF_SEED_FRACTION_BITS);
+    if (*exponent != 0) {
+        return fraction;
+    }
+    const int shift = __builtin_clz(fraction) - (31 - MATHF_SEED_FRACTION_BITS);
+    *exponent = 1 - shift;
+    return (fraction << shift) & ((UINT32_C(1) << MATHF_SEED_FRACTION_BITS) - 1U);
+}
+#endif
+
+/* Espressif QEMU has neither seed instruction nor a fused madd, so there the seeded paths divide. */
+/* recip0.s: on the board the instruction, elsewhere its bit-exact emulation (NaN inputs give a NaN). */
+static inline __attribute__((always_inline)) float
+mathf_recip_seed(float a) {
+#if defined(__XTENSA__)
+    float y;
+    __asm__("recip0.s %0, %1" : "=f"(y) : "f"(a));
+    return y;
+#else
+    const uint32_t bits = mathf_bits(a);
+    const uint32_t sign = bits & MATHF_SEED_SIGN;
+    const uint32_t magnitude = bits & ~MATHF_SEED_SIGN;
+    if (magnitude > MATHF_SEED_INFINITY) {
+        return a;
+    }
+    if (magnitude == 0) {
+        return mathf_from_bits(sign | MATHF_SEED_INFINITY);
+    }
+    if (magnitude == MATHF_SEED_INFINITY) {
+        return mathf_from_bits(sign);
+    }
+    int exponent;
+    const uint32_t mantissa =
+        mathf_recip_seed_mantissas[mathf_seed_fraction(magnitude, &exponent) >> MATHF_SEED_INDEX_SHIFT];
+    /* 1/a's exponent: the seed for [1,2) lies in [1/2,1). */
+    const int result = (2 * MATHF_SEED_EXPONENT_BIAS - 1) - exponent;
+    if (result >= (int)(MATHF_SEED_INFINITY >> MATHF_SEED_FRACTION_BITS)) {
+        return mathf_from_bits(sign | MATHF_SEED_INFINITY);
+    }
+    if (result > 0) {
+        return mathf_from_bits(sign | ((uint32_t)result << MATHF_SEED_FRACTION_BITS)
+                               | (mantissa << MATHF_SEED_INDEX_SHIFT));
+    }
+    /* A subnormal seed: the significand, leading one included, shifted down; its low bits are zero, so it is exact. */
+    const uint32_t significand = (UINT32_C(1) << MATHF_SEED_INDEX_BITS) | mantissa;
+    return mathf_from_bits(sign | (significand << (MATHF_SEED_INDEX_SHIFT - 1 + result)));
+#endif
+}
+
+/* rsqrt0.s: on the board the instruction, elsewhere its bit-exact emulation (NaN inputs give a NaN). */
+static inline __attribute__((always_inline)) float
+mathf_rsqrt_seed(float value) {
+#if defined(__XTENSA__)
+    float seed;
+    __asm__("rsqrt0.s %0, %1" : "=f"(seed) : "f"(value));
+    return seed;
+#else
+    const uint32_t bits = mathf_bits(value);
+    const uint32_t magnitude = bits & ~MATHF_SEED_SIGN;
+    if (magnitude > MATHF_SEED_INFINITY) {
+        return value;
+    }
+    if (magnitude == 0) {
+        return mathf_from_bits(bits | MATHF_SEED_INFINITY);
+    }
+    if (bits & MATHF_SEED_SIGN) {
+        return mathf_from_bits(MATHF_RSQRT_SEED_NEGATIVE);
+    }
+    if (magnitude == MATHF_SEED_INFINITY) {
+        return 0.0F;
+    }
+    int exponent;
+    const uint32_t fraction = mathf_seed_fraction(magnitude, &exponent);
+    const uint32_t odd = (uint32_t)exponent & 1U;
+    const uint32_t mantissa = mathf_rsqrt_seed_mantissas[((odd ^ 1U) << (MATHF_SEED_INDEX_BITS - 1))
+                                                         | (fraction >> (MATHF_SEED_INDEX_SHIFT + 1))];
+    /* 1/sqrt(v)'s exponent, rounded so the seed for [1,4) lies in [1/2,1): 126 - floor((e - 127) / 2). */
+    const uint32_t result = (uint32_t)(3 * MATHF_SEED_EXPONENT_BIAS - 1 - exponent) / 2U;
+    return mathf_from_bits((result << MATHF_SEED_FRACTION_BITS) | (mantissa << MATHF_SEED_INDEX_SHIFT));
+#endif
+}
+
 /* Nonzero inputs away from float range limits; CONFIG_MATH_FPU_RECIP enables the seed. */
 /* For nonzero input a, reciprocal seed y with two Newton corrections. | y = y + y(1 - ay) | signed magnitudes and power-of-two edges */
 
@@ -85,11 +208,10 @@ mathf_div(float a, float b) {
 
 static inline float
 mathf_recip(float a) {
-#if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
-    float y;
-    __asm__("recip0.s %0, %1" : "=f"(y) : "f"(a));
-    y += y * (1.0F - (a * y));
-    return y + (y * (1.0F - (a * y)));
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+    float y = mathf_recip_seed(a);
+    y = fmaf(y, fmaf(-a, y, 1.0F), y);
+    return fmaf(y, fmaf(-a, y, 1.0F), y);
 #else
     return 1.0F / a;
 #endif
@@ -104,10 +226,9 @@ mathf_recip(float a) {
 
 static inline __attribute__((always_inline)) float
 mathf_recip_approx(float a) {
-#if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
-    float y;
-    __asm__("recip0.s %0, %1" : "=f"(y) : "f"(a));
-    return y + y * (1.0F - a * y);
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+    const float y = mathf_recip_seed(a);
+    return fmaf(y, fmaf(-a, y, 1.0F), y);
 #else
     return 1.0F / a;
 #endif
@@ -136,23 +257,21 @@ mathf_recip_approx(float a) {
 
 static inline __attribute__((always_inline)) float
 mathf_rsqrt_approx(float value) {
-#if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
-    float seed;
-    __asm__("rsqrt0.s %0, %1" : "=f"(seed) : "f"(value));
-    return seed * (1.5F - 0.5F * value * seed * seed);
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+    const float seed = mathf_rsqrt_seed(value);
+    return fmaf(-(0.5F * value * seed), seed, 1.5F) * seed;
 #else
     return 1.0F / sqrtf(value);
 #endif
 }
 
-#if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
 /* Positive normal inputs need no subnormal fallback. */
 static inline __attribute__((always_inline)) float
 mathf_rsqrt_normal(float value) {
-    float seed;
-    __asm__("rsqrt0.s %0, %1" : "=f"(seed) : "f"(value));
-    seed += (0.5F * seed) * (1.0F - (value * seed) * seed);
-    return seed + (0.5F * seed) * (1.0F - (value * seed) * seed);
+    float seed = mathf_rsqrt_seed(value);
+    seed = fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
+    return fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
 }
 #endif
 
@@ -165,7 +284,7 @@ mathf_rsqrt_normal(float value) {
 
 static inline __attribute__((always_inline)) float
 mathf_rsqrt(float value) {
-#if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
     if (value < FLT_MIN) {
         return 1.0F / sqrtf(value);
     }
