@@ -31,7 +31,7 @@ These take and return plain integers, not structs.
 | `mathi_in_disc(dx, dy, r)` | closed disc predicate; squared sum must fit int64 | $`dx^2+dy^2\le r^2`$ |
 | `mathi_zero()`, `mathi_one()` | integer constants | $`0, 1`$ |
 | `mathi_add(a, b)`, `mathi_sub(a, b)`, `mathi_neg(a)`, `mathi_mul(a, b)` | int32 arithmetic that wraps | $`a+b`$, $`a-b`$, $`-a`$, $`ab`$ |
-| `mathi_wadd(a, b)`, `mathi_wmul(a, b)` | widened int64 sum and product | $`a+b`$, $`ab`$ |
+| `mathi_wadd(a, b)`, `mathi_wmul(a, b)`, `mathi_wmadd(a, b, acc)` | widened int64 sum, product and product added to `acc` | $`a+b`$, $`ab`$, $`acc+ab`$ |
 | `mathi_abs(v)`, `mathi_sign(v)` | magnitude and sign | $`\lvert v\rvert`$, $`-1, 0, 1`$ |
 | `mathi_len(x, y)` | length without a square root, within about 4% | $`\max+\lfloor 2\min/5\rfloor`$ of $`\lvert x\rvert,\lvert y\rvert`$ |
 | `mathi_even_floor(v)`, `mathi_even_ceil(v)` | round down or up to an even value | $`2\lfloor v/2\rfloor`$, $`2\lceil v/2\rceil`$ |
@@ -50,10 +50,10 @@ These take and return plain integers, not structs.
 | `mathf_repeat(v, len)` | into `[0, len)`; `len > 0`; a remainder rounded to `len` maps to zero | $`v - \lfloor v/len\rfloor len`$ |
 | `mathf_wrap(v, lo, hi)` | into `[lo, hi)`; `lo < hi` | $`lo + \mathrm{repeat}(v-lo,hi-lo)`$ |
 | `mathf_add(a, b)`, `mathf_sub(a, b)`, `mathf_neg(a)`, `mathf_mul(a, b)`, `mathf_div(a, b)` | arithmetic the vector templates call | $`a+b`$, $`a-b`$, $`-a`$, $`ab`$, $`a/b`$ |
-| `mathf_wadd(a, b)`, `mathf_wmul(a, b)` | the wide forms are the same in float | $`a+b`$, $`ab`$ |
+| `mathf_wadd(a, b)`, `mathf_wmul(a, b)`, `mathf_wmadd(a, b, acc)` | the wide forms are the same in float; `wmadd` rounds once (`fmaf`) | $`a+b`$, $`ab`$, $`acc+ab`$ |
 | `mathf_sqrt(a)` | square root | $`\sqrt a`$ |
 | `mathf_half_sin(angle)`, `mathf_half_cos(angle)` | sine and cosine of half a radian angle | $`\sin(a/2)`$, $`\cos(a/2)`$ |
-| `mathf_dot2c(a0, b0, a1, b1, c)`, `mathf_dot3c(a0, b0, a1, b1, a2, b2, c)` | products summed left to right plus `c` | $`\sum a_ib_i+c`$ |
+| `mathf_dot2c(a0, b0, a1, b1, c)`, `mathf_dot3c(a0, b0, a1, b1, a2, b2, c)` | each product added to `c` with one rounding (`fmaf`), first product first | $`\sum a_ib_i+c`$ |
 
 ## maths.h
 
@@ -66,7 +66,7 @@ Lerp and range helpers widen to `mathi.h`; lerp weights are int32 and the step t
 | `maths_saturate(v)` | int32 clamped into int16 | $`\min(\max(v,-2^{15}),2^{15}-1)`$ |
 | `maths_zero()`, `maths_one()` | int16 constants | $`0, 1`$ |
 | `maths_add(a, b)`, `maths_sub(a, b)`, `maths_neg(a)`, `maths_mul(a, b)` | arithmetic that saturates to int16 | $`\mathrm{sat}(a+b)`$, $`\mathrm{sat}(a-b)`$, $`\mathrm{sat}(-a)`$, $`\mathrm{sat}(ab)`$ |
-| `maths_wadd(a, b)`, `maths_wmul(a, b)` | widened int64 sum and product | $`a+b`$, $`ab`$ |
+| `maths_wadd(a, b)`, `maths_wmul(a, b)`, `maths_wmadd(a, b, acc)` | widened int64 sum, product and product added to `acc` | $`a+b`$, $`ab`$, $`acc+ab`$ |
 
 ## mathx.h
 
@@ -86,7 +86,7 @@ Lerp and range helpers widen to `mathi.h`; lerp weights are int32 and the step t
 | `mathx_sqrt(v)` | square root; a negative value gives 0 | $`\sqrt v`$ |
 | `mathx_sin_turns(turns)`, `mathx_cos_turns(turns)` | sine and cosine of a Q16.16 turn count, from `trig.h` | $`\sin 2\pi t`$, $`\cos 2\pi t`$ |
 | `mathx_half_sin(turns)`, `mathx_half_cos(turns)` | sine and cosine of half the turn count | $`\sin \pi t`$, $`\cos \pi t`$ |
-| `mathx_wadd(a, b)`, `mathx_wmul(a, b)` | the wide forms saturate like `mathx_add` and `mathx_mul` | $`\mathrm{sat}(a+b)`$, $`\mathrm{sat}(ab)`$ |
+| `mathx_wadd(a, b)`, `mathx_wmul(a, b)`, `mathx_wmadd(a, b, acc)` | the wide forms saturate like `mathx_add` and `mathx_mul` | $`\mathrm{sat}(a+b)`$, $`\mathrm{sat}(ab)`$, $`\mathrm{sat}(acc+\mathrm{sat}(ab))`$ |
 | `mathx_dot2c(...)`, `mathx_dot3c(...)` | products floored to Q16.16, the 32-bit sum wraps; inputs inside $`\pm 2^{15}`$ | $`\sum\lfloor a_ib_i/2^{16}\rfloor+c`$ |
 | `mathx_dot3_narrow(a0, b0, a1, b1, a2, b2, c, shift)` | 32-bit products and sum, shifted right; the caller proves the sum fits int32 | $`(\sum a_ib_i+c)\gg shift`$ |
 | `mathx_normalize_n(in, out, n, t, q)` | scales up to four components to unit length and `t` by the same factor into `q`; zero input gives zero | $`out_i=in_i/L`$, $`q=t/L`$ |

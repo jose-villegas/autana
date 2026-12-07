@@ -56,6 +56,11 @@ maths_wmul(int16_t a, int16_t b) {
     return (int64_t)a * (int64_t)b;
 }
 
+static inline int64_t
+maths_wmadd(int16_t a, int16_t b, int64_t acc) {
+    return acc + maths_wmul(a, b);
+}
+
 static inline int16_t
 maths_lerp(int16_t a, int16_t b, int32_t t, int32_t n) {
     return (int16_t)mathi_lerp(a, b, t, n);

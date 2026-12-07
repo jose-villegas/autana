@@ -285,6 +285,11 @@ mathx_wmul(int32_t a, int32_t b) {
 }
 
 static inline int32_t
+mathx_wmadd(int32_t a, int32_t b, int32_t acc) {
+    return mathx_wadd(acc, mathx_wmul(a, b));
+}
+
+static inline int32_t
 mathx_lerp(int32_t a, int32_t b, int32_t t) {
     return mathx_add(a, mathx_mul(mathx_sub(b, a), t));
 }

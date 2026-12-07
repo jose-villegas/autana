@@ -190,21 +190,27 @@ mathf_half_cos(float angle) {
     return cosf(angle * 0.5F);
 }
 
-/* a0 * b0 + a1 * b1 + c, summed left to right. */
+/* a0 * b0 + a1 * b1 + c: each product added to c with one rounding (fmaf), first product first. */
 static inline float
 mathf_dot2c(float a0, float b0, float a1, float b1, float c) {
-    return ((a0 * b0) + (a1 * b1)) + c;
+    return fmaf(a1, b1, fmaf(a0, b0, c));
 }
 
-/* a0 * b0 + a1 * b1 + a2 * b2 + c, summed left to right. */
+/* a0 * b0 + a1 * b1 + a2 * b2 + c: each product added to c with one rounding (fmaf), first product first. */
 static inline float
 mathf_dot3c(float a0, float b0, float a1, float b1, float a2, float b2, float c) {
-    return (((a0 * b0) + (a1 * b1)) + (a2 * b2)) + c;
+    return fmaf(a2, b2, fmaf(a1, b1, fmaf(a0, b0, c)));
 }
 
 static inline float
 mathf_wadd(float a, float b) {
     return a + b;
+}
+
+/* acc + a * b with one rounding. */
+static inline float
+mathf_wmadd(float a, float b, float acc) {
+    return fmaf(a, b, acc);
 }
 
 static inline float

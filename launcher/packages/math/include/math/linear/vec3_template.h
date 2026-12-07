@@ -61,7 +61,7 @@
                                                                                                                        \
     /* dot = ax*bx + ay*by + az*bz, summed in the wide type W so integer products cannot wrap. */                      \
     static inline W P##_dot(P##_t a, P##_t b) {                                                                        \
-        return OPS##_wadd(OPS##_wadd(OPS##_wmul(a.x, b.x), OPS##_wmul(a.y, b.y)), OPS##_wmul(a.z, b.z));               \
+        return OPS##_wmadd(a.z, b.z, OPS##_wmadd(a.y, b.y, OPS##_wmul(a.x, b.x)));                                     \
     }                                                                                                                  \
                                                                                                                        \
     /* equal = (ax == bx && ay == by && az == bz), exact, no tolerance. */                                             \

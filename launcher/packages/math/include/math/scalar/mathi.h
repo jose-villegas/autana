@@ -60,6 +60,11 @@ mathi_wmul(int32_t a, int32_t b) {
     return (int64_t)a * (int64_t)b;
 }
 
+static inline int64_t
+mathi_wmadd(int32_t a, int32_t b, int64_t acc) {
+    return acc + mathi_wmul(a, b);
+}
+
 static inline int
 mathi_abs(int v) {
     return v < 0 ? -v : v;
