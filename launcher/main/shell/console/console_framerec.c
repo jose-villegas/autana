@@ -52,12 +52,15 @@ sink_write(void* state, const uint8_t* bytes, size_t count) {
     if (console_stream_write(state, bytes, count, FRAMEREC_HELD_WAIT_MS)) {
         return true;
     }
-    /* Only a frame's write stops the record: START and STOP end it themselves. */
-    if (stream != NULL && !stopping) {
-        static const bool stop = false;
-        (void)console_frame_post(console_frame_slots(), &console_framerec_slot, &stop);
-    }
     return false;
+}
+
+/* The recorder gave up: the stream ends as a STOP would end it. */
+static void
+sink_abandon(void* state) {
+    (void)state;
+    static const bool stop = false;
+    (void)console_frame_post(console_frame_slots(), &console_framerec_slot, &stop);
 }
 
 /* From the stream's task, once it has sent everything. */
@@ -89,7 +92,7 @@ start(void) {
     }
     stopping = false;
     counts = (frame_record_counts_t){0};
-    const frame_record_out_t out = {sink_fits, sink_write, opened, CONSOLE_PACKET_BYTES_MAX};
+    const frame_record_out_t out = {sink_fits, sink_write, sink_abandon, opened, CONSOLE_PACKET_BYTES_MAX};
     if (!frame_record_start(&out, FRAME_RECORD_KEYFRAME_EVERY)) {
         console_emit_line("FRAMEREC_REFUSED: the recorder has no memory", "");
         console_stream_close(opened, NULL, NULL);

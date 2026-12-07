@@ -57,6 +57,7 @@ typedef struct {
     size_t largest;       /* the most bytes one write handed over */
     int waits;            /* writes that waited for the reader to drain the ring */
     void (*on_ask)(void); /* runs as the recorder asks for room: between a frame's two walks */
+    int abandons;         /* times the recorder said it gave up */
 } sink_t;
 
 typedef struct {
@@ -101,6 +102,11 @@ take(void* state, const uint8_t* bytes, size_t count) {
 }
 
 static void
+abandon(void* state) {
+    ((sink_t*)state)->abandons++;
+}
+
+static void
 release(void) {
     frame_record_stop();
     if (sink != NULL) {
@@ -139,7 +145,7 @@ open_recording(int no_room) {
     sink->no_room = no_room;
     sink->gone = -1;
     render_context_set_scale(context, 100);
-    const frame_record_out_t out = {fits, take, sink, SINK_SLICE};
+    const frame_record_out_t out = {fits, take, abandon, sink, SINK_SLICE};
     TEST_ASSERT_TRUE(frame_record_start(&out, KEYFRAME_EVERY));
 }
 
@@ -343,6 +349,31 @@ test_a_reader_gone_mid_frame_abandons_the_recording(void) {
     TEST_ASSERT_EQUAL_UINT32(1, counts.dropped);
     frame_record_stop();
     TEST_ASSERT_EQUAL_INT(sink->gone + 1, sink->writes);
+    TEST_ASSERT_EQUAL_INT(1, sink->abandons);
+}
+
+static void
+note_a_contact(void) {
+    static const contact_blob_t blob = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, 0.5f, NULL};
+    frame_record_note_contacts(&blob, 1);
+}
+
+/* A contact noted between a frame's two walks makes the frame it sends
+ * longer than the frame it sized: the recording ends there, as when the
+ * reader is gone, rather than send a frame a reader cannot walk. */
+static void
+test_a_frame_sent_longer_than_it_was_sized_abandons_the_recording(void) {
+    open_recording(-1);
+    sink->on_ask = note_a_contact; /* asked first for frame 1 */
+    draw_frame();
+    draw_frame();
+    const int writes = sink->writes;
+    draw_frame();
+    const frame_record_counts_t counts = frame_record_counts();
+    TEST_ASSERT_TRUE(counts.abandoned);
+    TEST_ASSERT_EQUAL_UINT32(1, counts.frames);
+    TEST_ASSERT_EQUAL_INT(1, sink->abandons);
+    TEST_ASSERT_EQUAL_INT(writes, sink->writes);
 }
 
 static const tune_entry_t* knob;
@@ -1037,7 +1068,7 @@ test_a_keyframes_lodstate_carries_the_contexts_steer_and_the_rasters_pick_round(
 static void
 test_a_second_start_is_refused_while_recording(void) {
     open_recording(-1);
-    const frame_record_out_t out = {fits, take, sink, SINK_SLICE};
+    const frame_record_out_t out = {fits, take, abandon, sink, SINK_SLICE};
     TEST_ASSERT_FALSE(frame_record_start(&out, KEYFRAME_EVERY));
     TEST_ASSERT_TRUE(frame_record_active());
     frame_record_stop();
@@ -1117,6 +1148,7 @@ run_frame_record_suite(void) {
     RUN_TEST(test_a_keyframe_larger_than_the_links_ring_crosses_it_in_slices);
     RUN_TEST(test_a_frame_between_keyframes_drops_when_the_ring_is_one_byte_short);
     RUN_TEST(test_a_reader_gone_mid_frame_abandons_the_recording);
+    RUN_TEST(test_a_frame_sent_longer_than_it_was_sized_abandons_the_recording);
     RUN_TEST(test_a_changed_tunable_rides_in_the_next_frame_and_every_keyframe_while_off_its_initial);
     RUN_TEST(test_a_tunable_set_between_a_frames_two_walks_leaves_the_frame_whole);
     RUN_TEST(test_a_keyframes_picture_is_hashed_into_the_next_frame_and_the_last_one_at_stop);

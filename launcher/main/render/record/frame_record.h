@@ -43,6 +43,9 @@ typedef struct {
     /* Queues at most `slice` bytes, waiting for room; false: the reader is
      * gone, and the recording is abandoned mid-frame. */
     bool (*write)(void* sink, const uint8_t* bytes, size_t count);
+    /* Once, when the recording is abandoned (a write failed, or a frame sent
+     * differs from its size): the sink ends the stream. NULL: nothing to end. */
+    void (*abandon)(void* sink);
     void* sink;
     size_t slice;
 } frame_record_out_t;
@@ -74,7 +77,7 @@ typedef struct {
     uint32_t frames;  /* written */
     uint32_t dropped; /* not written */
     uint32_t resent;  /* CURVES or TEXTURING records sent again in an interval whose id table was full */
-    bool abandoned;   /* a write failed mid-frame: nothing is recorded after it */
+    bool abandoned;   /* a write failed, or a frame sent differs from its size: nothing is recorded after it */
 } frame_record_counts_t;
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST

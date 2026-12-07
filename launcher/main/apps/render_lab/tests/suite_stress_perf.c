@@ -351,7 +351,7 @@ configure_stress(const stress_params_t* params) {
     }
     if (params->record) {
         /* The board's slice, so the cost measured is the board's. */
-        static const frame_record_out_t discard = {discard_fits, discard_frame, NULL, CONSOLE_PACKET_BYTES_MAX};
+        static const frame_record_out_t discard = {discard_fits, discard_frame, NULL, NULL, CONSOLE_PACKET_BYTES_MAX};
         TEST_ASSERT_TRUE_MESSAGE(frame_record_start(&discard, FRAME_RECORD_KEYFRAME_EVERY),
                                  "the recorder did not start");
     }

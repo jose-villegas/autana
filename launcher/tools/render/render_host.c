@@ -481,7 +481,7 @@ record_write(void* sink, const uint8_t* bytes, size_t count) {
 static bool
 record_start(void) {
     host.record = fopen(host.record_path, "wb");
-    const frame_record_out_t out = {record_fits, record_write, host.record, RECORD_SLICE_BYTES};
+    const frame_record_out_t out = {record_fits, record_write, NULL, host.record, RECORD_SLICE_BYTES};
     if (host.record == NULL || !frame_record_start(&out, host.record_keyframe_every)) {
         fprintf(stderr, "%s: cannot record to %s\n", host.provider->name, host.record_path);
         if (host.record != NULL) {

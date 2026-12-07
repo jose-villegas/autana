@@ -40,7 +40,7 @@ indirect render_context_draw : app_arena_take raster_cull_second_view
 
 # A recording's sink: the board's stream, the stress suite's and this suite's.
 indirect frame_record.c:flush : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
-indirect frame_record_frame : console_framerec.c:sink_fits suite_stress_perf.c:discard_fits suite_frame_record.c:fits
+indirect frame_record_frame : console_framerec.c:sink_fits suite_stress_perf.c:discard_fits suite_frame_record.c:fits console_framerec.c:sink_abandon suite_frame_record.c:abandon
 indirect suite_frame_record.c:fits : suite_frame_record.c:set_knob_off_initial
 indirect scene_allocate_kept scene_allocate_kept_optional scene.c:take_curve_errors : app_arena_take
 
