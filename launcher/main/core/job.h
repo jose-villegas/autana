@@ -94,19 +94,6 @@ job_share_core1_count(const int16_t* core1_offset, int total) {
  * that core less. An empty half still runs, so its time can win work back. */
 bool job_run_steered(int16_t* core1_offset, job_fn_t fn, void* first_half, const void* second_half, size_t ctx_size);
 
-/* Below break-even both halves run here in order, preserving the share for
- * the next fork. Returns whether the worker ran the second half. */
-static inline bool
-job_run_paid(int16_t* core1_offset, int items, int split_item_ns, job_fn_t fn, void* first_half,
-             const void* second_half, size_t ctx_size) {
-    if (job_fork_pays(items, split_item_ns)) {
-        return job_run_steered(core1_offset, fn, first_half, second_half, ctx_size);
-    }
-    fn((void*)second_half);
-    fn(first_half);
-    return false;
-}
-
 /* Work over items [from, to). */
 typedef void (*job_range_fn_t)(void* ctx, int from, int to);
 

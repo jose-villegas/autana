@@ -1243,7 +1243,7 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
 }
 
 /* Draws batch `index`: the transform and the draw each fork only when their
- * weight pays for the fork/join. */
+ * weight pays for the fork/join, and otherwise run here. */
 static inline __attribute__((always_inline)) void
 draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     batch_t* batch = &work->batch;
@@ -1264,8 +1264,8 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
         .raster = raster, .batch = batch, .count = count, .clear = index == 0, .last = last, .buffers = &work->buffers};
     *other = *mine;
     const int vertices = r3d_pipeline_vertex_count(batch->parts, batch->count);
-    /* Below break-even one call transforms the whole batch: splitting it and
-     * transforming both halves here cost more than the fork saved. */
+    /* Below break-even one call transforms the whole batch, with no split
+     * walk and no per-half setup. */
     if (!job_fork_pays(vertices, R3D_TRANSFORM_SPLIT_VERTEX_NS)) {
         transform_slice(mine);
     } else {
@@ -1285,7 +1285,13 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     FRAME_LAP("r3d.draw.split");
     int weight;
     draw_share = plan_draw_rows(raster, work, draw_share, last, &weight);
-    if (job_run_paid(draw_share, weight, R3D_DRAW_SPLIT_WEIGHT_NS, draw_slice, mine, other, sizeof *other)) {
+    if (!job_fork_pays(weight, R3D_DRAW_SPLIT_WEIGHT_NS)) {
+        /* Both halves draw here, in job_run_steered()'s inline order; the
+         * share keeps what the last fork learned. */
+        draw_slice(other);
+        draw_slice(mine);
+    } else {
+        job_run_steered(draw_share, draw_slice, mine, other, sizeof *other);
         FRAME_LAP_SINCE("r3d.draw.wait");
     }
     FRAME_COST_END(drawn_from, R3D_STAGE_DRAW_NAME);

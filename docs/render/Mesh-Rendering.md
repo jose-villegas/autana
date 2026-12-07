@@ -191,8 +191,8 @@ summed over the batch and scaled by `R3D_DRAW_SPLIT_WEIGHT_NS`.
 
 Batches with curve segments and partial redraws always fork the draw.
 A partial redraw splits at the midpoint of its row window without steering.
-When the savings fall short, the caller transforms the whole batch or draws
-both halves, and keeps the learned share.
+Below the break-even the caller transforms the whole batch in one call, or
+draws both halves itself, and keeps the learned share.
 
 - Core 1's half is dispatched through `core/job.h`. It runs inline when
   core 1 is busy, and always on a host.
