@@ -132,11 +132,11 @@ def annotations(root=ROOT):
                     raise ValueError(f"unknown fast-path source: {name}")
             citations = tuple(citation_names[name] for name in names)
             body = function_bodies(text)[key]
-            guard = re.search(r"^#(?:if|elif).*defined\(__XTENSA__\).*CONFIG_MATH_.*$", body, re.M)
+            guards = "\n".join(re.findall(r"^#(?:if|elif)\b.*$", body, re.M))
             target = "portable"
-            if guard:
+            if "defined(__XTENSA__)" in guards and "CONFIG_MATH_" in guards:
                 target = "Xtensa"
-                if "!defined(__XTENSA__)" in guard[0]:
+                if "!defined(__XTENSA__)" in guards:
                     _, ops = body_features(root, body)
                     target = "portable; Xtensa needs " + ("seeds" if ops & set(bench.DEVICE_ONLY_FPU_OPS) else "fused")
             unit, method = contracts[key]

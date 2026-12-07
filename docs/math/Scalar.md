@@ -140,8 +140,9 @@ test $`m(y+\tfrac12)^2 \le 2^{92}`$ for rounding to nearest.
 | `mathf_rsqrt_seed(x)` | `rsqrt0.s` | the same bits, from a table by the exponent's parity and the leading 6 mantissa bits |
 
 The tables are the board's, checked over every mantissa in [1,4); the exponent rules cover every exponent,
-subnormals (normalised by `mathf_seed_fraction`), zero and infinity. The Newton steps below are `fmaf`, which the board
-compiles to `madd.s` and `msub.s`, so host and board compute the same bits; NaN payloads are left out of that.
+subnormals (normalised by `mathf_seed_fraction`), zero and infinity. On the board the compiler contracts each Newton
+step below into `madd.s` and `msub.s`; the host spells those steps with `fmaf`, so host and board compute the same
+bits, NaN payloads aside.
 Espressif QEMU, which has neither the seed instructions nor a fused madd, divides.
 
 ## Reciprocal (`mathf.h`)

@@ -193,7 +193,8 @@ mathf_rsqrt_seed(float value) {
 #endif
 }
 
-/* Espressif QEMU has neither seed instruction nor a fused madd, so the seeded paths below divide there. */
+/* The board's compiler contracts each Newton step into madd.s/msub.s; the host spells them with fmaf, so
+ * both compute the same bits. Espressif QEMU, lacking the seeds and a fused madd, divides. */
 /* Nonzero inputs away from float range limits; CONFIG_MATH_FPU_RECIP enables the seed. */
 /* For nonzero input a, reciprocal seed y with two Newton corrections. | y = y + y(1 - ay) | signed magnitudes and power-of-two edges */
 
@@ -203,10 +204,14 @@ mathf_rsqrt_seed(float value) {
 
 static inline float
 mathf_recip(float a) {
-#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+#if !defined(__XTENSA__)
     float y = mathf_recip_seed(a);
     y = fmaf(y, fmaf(-a, y, 1.0F), y);
     return fmaf(y, fmaf(-a, y, 1.0F), y);
+#elif CONFIG_MATH_FPU_RECIP
+    float y = mathf_recip_seed(a);
+    y += y * (1.0F - (a * y));
+    return y + (y * (1.0F - (a * y)));
 #else
     return 1.0F / a;
 #endif
@@ -221,9 +226,12 @@ mathf_recip(float a) {
 
 static inline __attribute__((always_inline)) float
 mathf_recip_approx(float a) {
-#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+#if !defined(__XTENSA__)
     const float y = mathf_recip_seed(a);
     return fmaf(y, fmaf(-a, y, 1.0F), y);
+#elif CONFIG_MATH_FPU_RECIP
+    const float y = mathf_recip_seed(a);
+    return y + y * (1.0F - a * y);
 #else
     return 1.0F / a;
 #endif
@@ -252,9 +260,12 @@ mathf_recip_approx(float a) {
 
 static inline __attribute__((always_inline)) float
 mathf_rsqrt_approx(float value) {
-#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+#if !defined(__XTENSA__)
     const float seed = mathf_rsqrt_seed(value);
     return fmaf(-(0.5F * value * seed), seed, 1.5F) * seed;
+#elif CONFIG_MATH_FPU_RECIP
+    const float seed = mathf_rsqrt_seed(value);
+    return seed * (1.5F - 0.5F * value * seed * seed);
 #else
     return 1.0F / sqrtf(value);
 #endif
@@ -265,8 +276,13 @@ mathf_rsqrt_approx(float value) {
 static inline __attribute__((always_inline)) float
 mathf_rsqrt_normal(float value) {
     float seed = mathf_rsqrt_seed(value);
+#if !defined(__XTENSA__)
     seed = fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
     return fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
+#else
+    seed += (0.5F * seed) * (1.0F - (value * seed) * seed);
+    return seed + (0.5F * seed) * (1.0F - (value * seed) * seed);
+#endif
 }
 #endif
 
