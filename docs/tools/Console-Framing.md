@@ -88,7 +88,9 @@ sequenceDiagram
 
 On the host, [`console_packets.py`](../../launcher/tools/device/console_packets.py)
 splits lines from packets however the reads cut them. It joins a line that a
-packet landed inside, and refuses a packet whose crc32 differs.
+packet landed inside, and refuses a packet whose crc32 differs. After a
+refused packet, `autana record` keeps no more data. It sends `FRAMEREC STOP`
+and reads on to `FRAMEREC_END`, so the board is not left recording, then fails.
 [`framerec.py`](../../launcher/tools/device/framerec.py) reads the records.
 `autana record` holds the port and writes the joined stream to a file or
 stdout ([Watch](../cli/Watch.md)).
