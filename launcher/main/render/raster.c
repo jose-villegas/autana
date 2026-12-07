@@ -844,9 +844,8 @@ cull_admitted(cull_job_t* job, picture_lens_t* picture, const r3d_instance_t* in
     if (raster->instance_count > 1 && copy == NULL && culled[0] != 0) {
         const box3f_t bounds = box3f_from_box3s(instance->mesh->nodes[0].bounds, 1.0F);
         const planef_t depth = r3d_lens_depth_plane(&lens);
-        planef_t near = depth;
-        near.d -= lens.project.near_z;
-        job->order[i].depth = box3f_plane_distance_min_inside(bounds, depth, near);
+        /* When the eye is inside a box, sorting by its reach behind the eye gives the fewest walks on Bistro. */
+        job->order[i].depth = box3f_plane_distance_min(bounds, depth);
     }
     if (curves && i == job->shared_curves) {
         job->shared_visible = visible;
