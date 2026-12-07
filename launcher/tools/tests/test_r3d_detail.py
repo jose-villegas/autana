@@ -69,6 +69,32 @@ class LevelTest(unittest.TestCase):
         self.assertLess(terminal.size // 3, len(tris) // 2)
         np.testing.assert_array_equal(np.unique(terminal[np.isin(terminal, tips)], return_counts=True)[1], [2, 2])
 
+    def test_split_flaps_weld_at_native_precision(self):
+        sheet, tris = wavy_grid(n=12)
+        bases = np.array([[6, 7], [158, 159]])
+        tips = np.arange(len(sheet), len(sheet) + len(bases))
+        front = np.column_stack((bases, tips))
+        points = np.vstack((sheet, sheet[bases].mean(axis=1) + [0.0, 0.0, 4.0]))
+        back_points = np.nextafter(points[front[:, ::-1]].reshape(-1, 3), np.inf)
+        back = np.arange(len(points), len(points) + len(back_points)).reshape(front.shape)
+        np.testing.assert_array_equal(back_points.astype(np.float32), points[front[:, ::-1]].reshape(-1, 3).astype(np.float32))
+        positions = np.vstack((points, back_points))
+        triangles = np.vstack((tris, front, back))
+
+        locks = meshopt.vertex_locks(positions, triangles)
+        kept = meshopt.simplify_to_error(positions, triangles, 0.8, vertex_lock=locks)
+        for flap in np.vstack((front, back)):
+            self.assertTrue(any(np.array_equal(np.roll(face, offset), flap)
+                                for face in kept for offset in range(len(flap))), flap)
+
+    def test_sloppy_zero_target_keeps_nested_list_flap(self):
+        positions = [[0., 0., 0.], [1., 0., 0.], [0., 1., 1.]]
+        flap = [[0, 1, 2], [1, 0, 2]]
+        locks = meshopt.vertex_locks(positions, flap)
+        kept = meshopt.simplify_sloppy(positions, flap, 0, locks)
+        self.assertEqual(len(kept), len(flap))
+        self.assertTrue(np.all(geometry.face_normals(np.asarray(positions), kept)[0].sum(axis=0) == 0))
+
     def test_detector_matches_split_corners_and_requires_opposite_winding(self):
         points = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], dtype=float)
         positions = np.concatenate((points, points[:3]))
@@ -150,7 +176,7 @@ class LevelTest(unittest.TestCase):
     def test_flap_survives_clustering(self):
         positions = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 1.]])
         flap = np.array([[0, 1, 2], [1, 0, 2]])
-        faces = meshopt.simplify_sloppy(positions, flap, 1)
+        faces = meshopt.simplify_sloppy(positions, flap, 1, meshopt.vertex_locks(positions, flap))
         np.testing.assert_array_equal(np.sort(faces), np.sort(flap))
         self.assertFalse(np.array_equal(faces[0], faces[1]))
 
@@ -177,6 +203,7 @@ class LevelTest(unittest.TestCase):
         # Lock the plain triangle so an edge collapse cannot satisfy the pruning assertion.
         locks = np.zeros(len(positions), dtype=np.uint8)
         locks[plain_start:flapped_start] = meshopt.SIMPLIFY_VERTEX_LOCK
+        locks = meshopt.vertex_locks(positions, triangles, locks)
         error_faces = meshopt.simplify_to_error(positions, triangles, error, options, locks)
         _, _, faces, kept = meshopt.simplify_with_update(
             positions, positions, triangles, 0, 1 / 255, options, locks, target_error=error)
@@ -189,14 +216,19 @@ class LevelTest(unittest.TestCase):
             with self.subTest(path=path, component="small sheet with flap"):
                 self.assertFalse(np.any(output >= flapped_start))
 
-    def test_no_flap_keeps_the_same_triangle_indices(self):
+    def test_no_flap_mask_matches_simplification_without_locks(self):
         positions, tris = wavy_grid(n=4)
-        faces = meshopt.simplify_to_error(positions, tris, 0.4)
-        np.testing.assert_array_equal(faces, [[20, 4, 24], [0, 4, 20]])
+        locks = meshopt.vertex_locks(positions, tris, np.zeros(len(positions), dtype=np.uint8))
+        np.testing.assert_array_equal(locks, 0)
+        error = 0.4
+        np.testing.assert_array_equal(meshopt.simplify_to_error(positions, tris, error, vertex_lock=locks),
+                                      meshopt.simplify_to_error(positions, tris, error))
 
-        _, _, faces, _ = meshopt.simplify_with_update(positions, positions, tris, len(tris) // 4, 1 / 255)
-        np.testing.assert_array_equal(faces, [[0, 1, 2], [0, 2, 3], [2, 1, 6], [0, 3, 4],
-                                             [3, 2, 6], [0, 4, 5], [3, 6, 4], [4, 6, 5]])
+        target, weight = len(tris) // 4, 1 / 255
+        with_locks = meshopt.simplify_with_update(positions, positions, tris, target, weight, vertex_lock=locks)
+        without_locks = meshopt.simplify_with_update(positions, positions, tris, target, weight)
+        for actual, expected in zip(with_locks, without_locks, strict=True):
+            np.testing.assert_array_equal(actual, expected)
 
     def test_sloppy_simplification_returns_source_indices_within_the_target(self):
         positions, tris = sphere(rings=8)

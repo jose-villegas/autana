@@ -44,13 +44,18 @@ def load_library():
     return _lib
 
 
-def vertex_locks(positions, triangles, vertex_lock=None):
-    """Combine the caller's meshoptimizer flags with flap locks."""
+def _lock_array(positions, vertex_lock):
     locks = None if vertex_lock is None else np.ascontiguousarray(vertex_lock, dtype=np.uint8)
     if locks is not None and locks.shape != (len(positions),):
         raise ValueError("vertex_lock must have one entry per vertex")
+    return locks
+
+
+def vertex_locks(positions, triangles, vertex_lock=None, *, flap_groups=None):
+    """Combine the caller's meshoptimizer flags with flap locks."""
+    locks = _lock_array(positions, vertex_lock)
     # Flap locks stop edge collapses. Pruning can still remove a whole small component, including its flaps.
-    flaps = flap_vertices(positions, triangles)
+    flaps = flap_vertices(positions, triangles, groups=flap_groups)
     if flaps.any():
         flap_locks = flaps.astype(np.uint8) * SIMPLIFY_VERTEX_LOCK
         locks = flap_locks if locks is None else locks | flap_locks
@@ -73,7 +78,7 @@ def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, option
     i = np.ascontiguousarray(np.asarray(tris).reshape(-1), dtype=np.uint32).copy()
     channels = a.shape[1]
     w = np.full(channels, colour_weight * 255.0, dtype=np.float32)  # meshoptimizer sees colour as 0..1
-    locks = vertex_locks(pos, np.asarray(tris).reshape(-1, 3), vertex_lock)
+    locks = _lock_array(pos, vertex_lock)
     c = ctypes.c_void_p
     n = fn(i.ctypes.data_as(c), ctypes.c_size_t(len(i)), p.ctypes.data_as(c), ctypes.c_size_t(len(p)),
            ctypes.c_size_t(12), a.ctypes.data_as(c), ctypes.c_size_t(4 * channels), w.ctypes.data_as(c),
@@ -92,18 +97,13 @@ def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE, verte
     i = np.ascontiguousarray(np.asarray(triangles).reshape(-1), dtype=np.uint32)
     out = np.empty_like(i)
     c = ctypes.c_void_p
-    locks = vertex_locks(positions, i.reshape(-1, 3), vertex_lock)
-    mesh = (out.ctypes.data_as(c), i.ctypes.data_as(c), ctypes.c_size_t(len(i)), p.ctypes.data_as(c),
-            ctypes.c_size_t(len(p)), ctypes.c_size_t(12))
-    target = (ctypes.c_size_t(0), ctypes.c_float(error), ctypes.c_uint(options), None)
-    if locks is None:
-        fn = lib.meshopt_simplify
-        fn.restype = ctypes.c_size_t
-        n = fn(*mesh, *target)
-    else:
-        fn = lib.meshopt_simplifyWithAttributes
-        fn.restype = ctypes.c_size_t
-        n = fn(*mesh, None, ctypes.c_size_t(0), None, ctypes.c_size_t(0), locks.ctypes.data_as(c), *target)
+    locks = _lock_array(positions, vertex_lock)
+    fn = lib.meshopt_simplifyWithAttributes
+    fn.restype = ctypes.c_size_t
+    n = fn(out.ctypes.data_as(c), i.ctypes.data_as(c), ctypes.c_size_t(len(i)), p.ctypes.data_as(c),
+           ctypes.c_size_t(len(p)), ctypes.c_size_t(12), None, ctypes.c_size_t(0), None,
+           ctypes.c_size_t(0), None if locks is None else locks.ctypes.data_as(c), ctypes.c_size_t(0),
+           ctypes.c_float(error), ctypes.c_uint(options), None)
     return out[:n].reshape(-1, 3).astype(np.int64)
 
 
@@ -124,19 +124,17 @@ def prune_components(positions, triangles, error):
     return np.isin(triangles[:, 0], out.reshape(-1)[:size])
 
 
-def simplify_sloppy(positions, triangles, target_triangles):
-    """Cluster vertices spatially to simplify unlocked geometry, returning source vertex indices."""
-    if not len(triangles):
-        return triangles[:0].astype(np.int64)
-    locks = vertex_locks(positions, triangles)
-    if target_triangles <= 0 and locks is None:
-        return triangles[:0].astype(np.int64)
+def simplify_sloppy(positions, triangles, target_triangles, vertex_lock=None):
+    """Cluster vertices spatially, keeping locked triangles even at a target of zero."""
+    indices = np.ascontiguousarray(triangles, dtype=np.uint32).reshape(-1, 3)
+    locks = _lock_array(positions, vertex_lock)
+    if not len(indices) or (target_triangles <= 0 and locks is None):
+        return indices[:0].astype(np.int64)
     fn = load_library().meshopt_simplifySloppy
     fn.restype = ctypes.c_size_t
     p = np.ascontiguousarray(positions, dtype=np.float32)
-    indices = np.ascontiguousarray(triangles, dtype=np.uint32)
     out = np.empty_like(indices)
-    count = min(max(target_triangles, 0), len(triangles)) * indices.shape[1]
+    count = min(max(target_triangles, 0), len(indices)) * indices.shape[1]
     c = ctypes.c_void_p
     n = fn(c(out.ctypes.data), c(indices.ctypes.data), ctypes.c_size_t(indices.size), c(p.ctypes.data),
            ctypes.c_size_t(len(p)), ctypes.c_size_t(p.strides[0]),
