@@ -124,6 +124,28 @@ class StandInTests(unittest.TestCase):
         assert np.ptp(top[:, 1]) >= 0.8
 
 
+    def test_plank_table_with_leg_flap_offers_plane(self):
+        points, _, tris, materials = table()
+        leg_corner = 0.025
+        edge = np.flatnonzero(np.isclose(points[:, :2], leg_corner).all(axis=1))
+        assert len(edge) == 2
+        tip = points[edge].mean(axis=0)
+        tip[0] -= leg_corner
+        flap = np.r_[edge, len(points)]
+        points = np.vstack((points, tip))
+        tris = np.vstack((tris, flap, flap[::-1]))
+        flap_material = materials.max() + 1
+        materials = np.r_[materials, flap_material, flap_material]
+        data = points, np.full_like(points, 180.), tris, materials
+
+        with patch.object(stand_ins, 'view_error', return_value=0.) as score:
+            _, rows = choose(data)
+
+        assert [row['kind'] for row in rows] == ['regular', 'plane']
+        plane = score.call_args.args[1]
+        assert np.count_nonzero(plane.materials == flap_material) == 2
+
+
     def test_organic_regular_is_identical_and_unscored(self):
         from itertools import product
 

@@ -53,13 +53,18 @@ def _lock_array(positions, vertex_lock):
 
 def vertex_locks(positions, triangles, vertex_lock=None, *, flap_groups=None):
     """Combine the caller's meshoptimizer flags with flap locks."""
-    locks = _lock_array(positions, vertex_lock)
     # Flap locks stop edge collapses. Pruning can still remove a whole small component, including its flaps.
     flaps = flap_vertices(positions, triangles, groups=flap_groups)
-    if flaps.any():
-        flap_locks = flaps.astype(np.uint8) * SIMPLIFY_VERTEX_LOCK
-        locks = flap_locks if locks is None else locks | flap_locks
-    return locks
+    flap_locks = flaps.astype(np.uint8) * SIMPLIFY_VERTEX_LOCK if flaps.any() else None
+    return merge_vertex_locks(positions, vertex_lock, flap_locks)
+
+
+def merge_vertex_locks(positions, vertex_lock, flap_locks):
+    """Combine caller flags with previously computed meshoptimizer flap flags."""
+    locks = _lock_array(positions, vertex_lock)
+    if flap_locks is None:
+        return locks
+    return flap_locks if locks is None else locks | flap_locks
 
 
 def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, options=REGULARIZE | PERMISSIVE, vertex_lock=None,
@@ -67,6 +72,7 @@ def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, option
     """Simplifies to about target_triangles, keeping colour (0..255 per
     channel, any number of channels, `colour_weight` per level) as an attribute and moving the
     surviving vertices and colours to where they best preserve the appearance.
+    Pass any flap locks in `vertex_lock`.
     Returns (pos, rgb, tris, kept): kept[i] is the input vertex output
     vertex i came from."""
     target_triangles = min(target_triangles, len(tris))
@@ -91,7 +97,8 @@ def simplify_with_update(pos, rgb, tris, target_triangles, colour_weight, option
 
 def simplify_to_error(positions, triangles, error, options=ERROR_ABSOLUTE, vertex_lock=None):
     """The triangles that remain once no vertex can go without moving the surface more than `error` model units:
-    just enough triangles for that error, with no triangle target."""
+    just enough triangles for that error, with no triangle target.
+    Pass any flap locks in `vertex_lock`."""
     lib = load_library()
     p = np.ascontiguousarray(positions, dtype=np.float32)
     i = np.ascontiguousarray(np.asarray(triangles).reshape(-1), dtype=np.uint32)
@@ -125,7 +132,8 @@ def prune_components(positions, triangles, error):
 
 
 def simplify_sloppy(positions, triangles, target_triangles, vertex_lock=None):
-    """Cluster vertices spatially, keeping locked triangles even at a target of zero."""
+    """Cluster vertices spatially, keeping locked triangles even at a target of zero.
+    Pass any flap locks in `vertex_lock`."""
     indices = np.ascontiguousarray(triangles, dtype=np.uint32).reshape(-1, 3)
     locks = _lock_array(positions, vertex_lock)
     if not len(indices) or (target_triangles <= 0 and locks is None):

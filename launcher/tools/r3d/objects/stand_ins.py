@@ -12,7 +12,7 @@ from r3d import log
 from r3d.geometry import (BOX_FACES, bounds_diagonal, closest_point_on_triangles, face_normals, flap_groups,
                           nearest_triangles, principal_frame, triangle_areas, triangle_search)
 from r3d.lit_mesh import RGB_CHANNELS
-from r3d.meshopt import PRUNE, simplify_sloppy, simplify_with_update, vertex_locks
+from r3d.meshopt import PRUNE, merge_vertex_locks, simplify_sloppy, simplify_with_update, vertex_locks
 from r3d.objects.contact import surface_border
 from r3d.ray_query import RayQuery
 from r3d.simplify import _label_after, object_groups
@@ -150,7 +150,7 @@ def _fill_sloppy_floor(positions, tris, materials, faces, floor):
     return np.concatenate([faces, tris[rows]]), np.concatenate([labels, materials[rows]])
 
 
-def plane(positions, rgb, tris, materials, budget, options, lock):
+def plane(positions, rgb, tris, materials, budget, options, lock, *, flaps=None):
     if lock is not None and np.any(lock):
         return None
     parts = object_groups(positions.astype(np.float32), tris, np.arange(len(tris)))
@@ -199,9 +199,10 @@ def plane(positions, rgb, tris, materials, budget, options, lock):
         out_m.append(np.full(len(RECTANGLE_TRIS), values[np.argmax(counts)]))
     if np.any(remaining):
         used, local = np.unique(tris[remaining], return_inverse=True)
-        # Plane candidates have no flap locks, and removing whole welded parts cannot expose a flap.
+        # Removing whole welded parts cannot expose a new flap.
         rest = regular(positions[used], rgb[used], local.reshape(-1, 3), materials[remaining],
-                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), options, None)
+                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), options,
+                       None if flaps is None else flaps[used])
         out_t.append(rest.tris + sum(len(p) for p in out_p))
         out_p.append(rest.positions)
         out_c.append(rest.rgb)
@@ -251,17 +252,14 @@ def view_error(source, candidate):
     return float(np.mean(errors))
 
 
-CANDIDATES = (regular, plane)
-
-
 def best_stand_in(positions, rgb, tris, materials, budget, options, lock, *, accept=None, surface=None):
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     flaps = vertex_locks(positions, tris) if surface is None else surface.flap_locks
-    if flaps is not None:
-        lock = flaps if lock is None else flaps | lock
-    candidates = [candidate for bake in CANDIDATES
-                  if (candidate := bake(positions, rgb, tris, materials, budget, options, lock)) is not None
-                  and (accept is None or accept(candidate))]
+    locks = merge_vertex_locks(positions, lock, flaps)
+    candidates = [regular(positions, rgb, tris, materials, budget, options, locks),
+                  plane(positions, rgb, tris, materials, budget, options, lock, flaps=flaps)]
+    candidates = [candidate for candidate in candidates
+                  if candidate is not None and (accept is None or accept(candidate))]
     if not candidates:
         return None, []
     errors = [view_error(source, candidate) for candidate in candidates] if len(candidates) > 1 else [None]

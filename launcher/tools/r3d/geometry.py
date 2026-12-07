@@ -151,9 +151,7 @@ def edge_uses(tris):
     low, high = edges.T
     corner_bits = np.iinfo(np.uint32).bits
     corner_max = np.iinfo(np.uint32).max
-    if low.min(initial=0) < 0 or high.max(initial=0) > corner_max:
-        edges, slot, uses = np.unique(edges, axis=0, return_inverse=True, return_counts=True)
-        return edges, slot.reshape(-1), uses
+    assert low.min(initial=0) >= 0 and high.max(initial=0) <= corner_max
     keys = (low.astype(np.uint64) << corner_bits) | high.astype(np.uint64)
     keys, slot, uses = np.unique(keys, return_inverse=True, return_counts=True)
     edges = np.column_stack((keys >> corner_bits, keys & corner_max)).astype(edges.dtype)

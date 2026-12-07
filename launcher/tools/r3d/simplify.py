@@ -14,7 +14,7 @@ from .geometry import corner_edges, grouped_indices, triangle_areas, weld_keepin
 from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
 from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
-                      prune_components, simplify_with_update)
+                      merge_vertex_locks, prune_components, simplify_with_update)
 from .objects import allocate, detail
 from .repair import repair, seal_tolerance
 from .tessellate import split_marked_edges
@@ -229,10 +229,7 @@ class _Collapse:
         options = _pass_options(self.options, error)
         rounded = points.astype(np.float32)
         face_labels, lookup = self.face_labels
-        flaps = self.surface.flap_locks
-        locks = held
-        if flaps is not None:
-            locks = flaps if held is None else flaps | held
+        locks = merge_vertex_locks(points, held, self.surface.flap_locks)
 
         def collapse(asked):
             p, c, t, kept = simplify_with_update(points, self.colours, triangles, target, self.weight, options,
