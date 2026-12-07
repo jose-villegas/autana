@@ -225,6 +225,13 @@ class RepairStepTests(unittest.TestCase):
             out, _, _, _ = repair(p, np.zeros_like(p), tris, np.zeros(len(tris), dtype=int), tolerance)
             self.assertEqual(bool(np.array_equal(out[1], out[3])), welded, f"offset {offset}")
 
+    def test_repair_welds_a_border_edge_shorter_than_tolerance(self):
+        tolerance = 0.125
+        p = np.array([(0, 0, 0), (tolerance / 2, 0, 0), (0, 1, 0)], dtype=float)
+        faces = np.array([(0, 1, 2)])
+        out, _, _, _ = repair(p, np.zeros_like(p), faces, np.zeros(len(faces), dtype=int), tolerance)
+        np.testing.assert_array_equal(out[0], out[1])
+
     def test_a_weld_closes_the_seam_between_pieces_offset_by_less_than_the_tolerance(self):
         p, tris = two_pieces(gap=0.0625)
         rp, _, rt, _ = repair(p, np.zeros((len(p), 3)), tris, np.zeros(len(tris), dtype=int), 0.125)

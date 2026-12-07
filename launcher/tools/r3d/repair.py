@@ -23,7 +23,7 @@ def seal_tolerance(position_scale=POSITION_SCALE):
     return 1.0 / position_scale
 
 
-def weld_borders(points, triangles, pairs, held):
+def weld_borders(points, triangles, pairs, held, *, collapse_edges=False):
     """Snap whole position components, keeping vertex attributes and locking rejected moves."""
     first, same = weld_map(points.astype(np.float32), tolerance=None)
     pairs = same[np.asarray(pairs, dtype=int).reshape(-1, 2)]
@@ -55,7 +55,12 @@ def weld_borders(points, triangles, pairs, held):
         snapped[moving] = points[leaders[vertex_groups[moving]]]
         after = snapped[incident].astype(np.float32).astype(np.float64)
         new_normals = np.cross(after[:, 1] - after[:, 0], after[:, 2] - after[:, 0])
-        folded = valid & moving[incident].any(axis=1) & (np.sum(normals * new_normals, axis=1) <= 0)
+        folded = np.sum(normals * new_normals, axis=1) <= 0
+        if collapse_edges:
+            # Seam repair can merge the ends of a short edge before simplification.
+            collapsed = np.any(np.all(after == np.roll(after, 1, axis=1), axis=2), axis=1)
+            folded &= ~collapsed
+        folded &= valid & moving[incident].any(axis=1)
         if not folded.any():
             break
         rejected = incident[folded]
@@ -120,7 +125,8 @@ def repair(pos, rgb, tris, labels, tolerance, *, held=None):
     duplicates = np.flatnonzero(representatives != np.arange(len(pos)))
     copies = np.column_stack((duplicates, representatives[duplicates]))
     held = np.zeros(len(pos), dtype=bool) if held is None else held
-    pos, _, _, _ = weld_borders(pos, tris, np.concatenate((first[border[pairs]], copies)), held)
+    pos, _, _, _ = weld_borders(pos, tris, np.concatenate((first[border[pairs]], copies)), held,
+                                collapse_edges=True)
     first, ids = weld_map(pos, tolerance=None)
     edges, _ = open_edges(ids[tris])
     stand = pos[first]
