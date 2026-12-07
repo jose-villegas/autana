@@ -20,7 +20,7 @@ from r3d.import_settings import SettingsError
 from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
-from r3d.objects.view_raster import mask_iou, outline_spill, outline_thickness, polygon_depth
+from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
 from r3d.process_budget import worker_pool
 
 # The finest floor reserves more detail for each individual piece.
@@ -31,16 +31,24 @@ MAX_FLOOR_SHARE = 0.2
 OUTLINE_SIDE = 64
 # At 0.45 the street light keeps its post and arms (IoU 0.86 to 0.88 with them, 0.43 to 0.46 without), with the fewest floor triangles among measured thresholds.
 OUTLINE_IOU = 0.45
+# A dominant slab can hide lost arc coverage at the base overlap threshold.
+REFINED_OUTLINE_IOU = 0.5
 OUTLINE_VIEWS = ((1, 2), (0, 2), (0, 1))
 # A collapse may draw outside each view's outline by this share of the outline's thickness, or one pixel:
 # a 548-triangle arch ring keeps its curve (1 px of 4.5 at 94 triangles) and loses its 62-triangle zigzag
-# stand-in (2 px). Drawing less, as pruning small separate parts does, spills nothing.
+# stand-in (2 px). Drawing less, as pruning small separate parts does, spills nothing. The limit is set on
+# the base view and held in source units when a view refines, so a floor follows the outline, not the side.
 OUTLINE_SPILL = 0.3
 OUTLINE_SPILL_PIXELS = 1.0
-# A thin piece is viewed finer, up to this side, until the share spans two pixels: across a whole arcade at 64 an
-# arch ring is 4 pixels thick, and its zigzag stand-in spills one.
+# An arcade's thin view needs more pixels to measure spill around its openings.
 OUTLINE_SIDE_MAX = 256
 OUTLINE_THICKNESS = 2 * OUTLINE_SPILL_PIXELS / OUTLINE_SPILL
+# At 64 px the tilted wall and plank fill at least 70% of their hulls, the arcade 52%, and the arch ring 33%.
+# The arcade on a slab dips to 57% at 128 px as its arches resolve.
+# A quarter-cylinder wall refines like an arch ring because their views have the same shape.
+OUTLINE_HULL_FILL = 0.60
+# From 64 to 128 px the edge-on wavy sheet's width stays flat. The arcade and arcade on a slab gain at least 20%.
+OUTLINE_WIDTH_GROWTH = 1.15
 # A 4% diagonal tolerance admits measured relief even along the thin axis.
 INSIDE_DEPTH = 0.04
 # The lowest measured agreement, 0.30, needs the smallest budgets in both dense scenes.
@@ -115,28 +123,36 @@ class Piece:
 
     @cached_property
     def _source_outlines(self):
-        """Spill resolution and per-view distances to the source mask and allowed spill."""
-        side = OUTLINE_SIDE
-        views = self._source_depth
-        while True:
-            masks = tuple(np.isfinite(view) for view in views[::2])
-            thickness = tuple(map(outline_thickness, masks))
-            if side >= OUTLINE_SIDE_MAX or max(thickness) >= OUTLINE_THICKNESS:
-                break
-            side *= 2
-            views = tuple(self._depth_views(self.positions, self.triangles, side))
-        return side, tuple((distance_transform_edt(~mask), max(OUTLINE_SPILL * width, OUTLINE_SPILL_PIXELS))
-                           for mask, width in zip(masks, thickness, strict=True))
-
-    @property
-    def _outline_side(self):
-        return self._source_outlines[0]
+        """Each spill view's resolution, distances to the source mask and allowed spill."""
+        outlines = []
+        for axis, view in enumerate(self._source_depth[::2]):
+            side, mask = OUTLINE_SIDE, np.isfinite(view)
+            thickness = outline_thickness(mask)
+            base_spill = max(OUTLINE_SPILL * thickness, OUTLINE_SPILL_PIXELS)
+            while side < OUTLINE_SIDE_MAX and thickness < OUTLINE_THICKNESS:
+                width = coverage_width(mask)
+                if not width:
+                    break
+                finer = np.isfinite(next(self._depth_views(self.positions, self.triangles, side * 2, axes=(axis,))))
+                if coverage_width(finer) < OUTLINE_WIDTH_GROWTH * width:
+                    break
+                if outline_fill(mask) >= OUTLINE_HULL_FILL and outline_fill(finer) >= OUTLINE_HULL_FILL:
+                    break
+                side, mask = side * 2, finer
+                thickness = outline_thickness(mask)
+            limit = base_spill * ((side - 1) / (OUTLINE_SIDE - 1))
+            outlines.append((side, distance_transform_edt(~mask), limit))
+        return tuple(outlines)
 
     def _outlines_stay(self, positions, triangles, views):
-        if self._outline_side != OUTLINE_SIDE:
-            views = tuple(self._depth_views(positions, triangles, self._outline_side))
-        return all(outline_spill(away, np.isfinite(drawn)) <= limit
-                   for (away, limit), drawn in zip(self._source_outlines[1], views[::2], strict=True))
+        for axis, (side, away, limit) in enumerate(self._source_outlines):
+            drawn = (views[2 * axis] if side == OUTLINE_SIDE
+                     else next(self._depth_views(positions, triangles, side, axes=(axis,))))
+            mask = np.isfinite(drawn)
+            if (outline_spill(away, mask) > limit
+                    or (side != OUTLINE_SIDE and mask_iou(away == 0, mask) < REFINED_OUTLINE_IOU)):
+                return False
+        return True
 
     def _outline_iou(self, views):
         return tuple(mask_iou(np.isfinite(source), np.isfinite(drawn))
@@ -145,17 +161,18 @@ class Piece:
     def outline_iou(self, positions, triangles):
         return self._outline_iou(tuple(self._depth_views(positions, triangles)))
 
-    def _depth_views(self, positions, triangles, side=OUTLINE_SIDE):
+    def _depth_views(self, positions, triangles, side=OUTLINE_SIDE, *, axes=range(len(OUTLINE_VIEWS))):
         corners = self._view_triangles(positions, triangles)
         depth_scale = self._outline_frame[1] / self.diagonal
-        for axis, plane in enumerate(OUTLINE_VIEWS):
-            pixels = corners[:, :, plane] * (side - 1)
+        for axis in axes:
+            pixels = corners[:, :, OUTLINE_VIEWS[axis]] * (side - 1)
             depths = corners[:, :, axis] * depth_scale
             yield from polygon_depth(pixels, depths, side, conservative=True)
 
-    def _pixel_depth(self, side):
-        """One pixel of a `side` view in the depth views' units."""
-        return self._outline_frame[1] / self.diagonal / (side - 1)
+    @cached_property
+    def _pixel_depth(self):
+        """One pixel of the base view in the depth views' units."""
+        return self._outline_frame[1] / self.diagonal / (OUTLINE_SIDE - 1)
 
     @cached_property
     def _source_depth(self):
@@ -165,7 +182,7 @@ class Piece:
         if views is None:
             views = self._depth_views(positions, triangles)
         if self.copies > 1:
-            tolerance, agreement = self._pixel_depth(OUTLINE_SIDE), REPEAT_INSIDE_AGREEMENT
+            tolerance, agreement = self._pixel_depth, REPEAT_INSIDE_AGREEMENT
         else:
             tolerance, agreement = INSIDE_DEPTH, INSIDE_AGREEMENT
         for source, drawn in zip(self._source_depth, views, strict=True):
@@ -177,7 +194,7 @@ class Piece:
 
     def _view_normals(self, views):
         """Each pixel's surface normal from its depth slope, NaN where a neighbour is uncovered."""
-        spacing = self._pixel_depth(OUTLINE_SIDE)
+        spacing = self._pixel_depth
         for depth in views:
             rows, columns = np.gradient(np.where(np.isfinite(depth), depth, np.nan), spacing)
             normal = np.stack((-columns, -rows, np.ones_like(rows)), axis=-1)

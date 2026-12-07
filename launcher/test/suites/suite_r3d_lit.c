@@ -3312,7 +3312,7 @@ static int
 draw_split_of(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, const r3d_pipeline_rows_t* rows, int count,
               int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, clusters, count, rows};
-    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille, NULL);
 }
 
 static void
@@ -3328,8 +3328,34 @@ test_parts_split_as_their_clusters_in_order(void) {
         TEST_ASSERT_EQUAL_INT(transform_split_of(&mesh, both, 2, permille),
                               r3d_pipeline_transform_split(halves, 2, total, permille));
         TEST_ASSERT_EQUAL_INT(draw_split_of(&mesh, both, rows, 2, 640, permille),
-                              r3d_pipeline_draw_split(halves, 2, NULL, 640, permille));
+                              r3d_pipeline_draw_split(halves, 2, NULL, 640, permille, NULL));
     }
+}
+
+static void
+test_draw_weight_sums_triangle_rows_across_parts(void) {
+    enum { HEIGHT = 12, BOUNDED_ROWS = 4, FIRST_ROW = 2, TOP_ROWS = 2, BOTTOM_ROWS = 3 };
+
+    enum { BOUNDED_TRIANGLES = 7, UNBOUNDED_TRIANGLES = 2, TOP_TRIANGLES = 3, BOTTOM_TRIANGLES = 5 };
+
+    const r3d_lit_cluster_t clusters[] = {{.triangle_count = BOUNDED_TRIANGLES},
+                                          {.triangle_count = UNBOUNDED_TRIANGLES},
+                                          {.triangle_count = TOP_TRIANGLES},
+                                          {.triangle_count = BOTTOM_TRIANGLES}};
+    const r3d_lit_mesh_t mesh = {.clusters = clusters};
+    const uint16_t visible[] = {0, 1, 2, 3};
+    const r3d_pipeline_rows_t rows[] = {
+        pixel_rows(FIRST_ROW, FIRST_ROW + BOUNDED_ROWS - 1),
+        UNBOUNDED_ROWS,
+        pixel_rows(-TOP_ROWS, TOP_ROWS - 1),
+        pixel_rows(HEIGHT - BOTTOM_ROWS, HEIGHT + BOTTOM_ROWS),
+    };
+    const r3d_pipeline_part_t parts[] = {{&mesh, visible, 2, rows}, {&mesh, visible + 2, 2, rows}};
+    int weight;
+    (void)r3d_pipeline_draw_split(parts, 2, NULL, HEIGHT, JOB_SHARE_EVEN, &weight);
+    TEST_ASSERT_EQUAL_INT(BOUNDED_TRIANGLES * BOUNDED_ROWS + UNBOUNDED_TRIANGLES * HEIGHT + TOP_TRIANGLES * TOP_ROWS
+                              + BOTTOM_TRIANGLES * BOTTOM_ROWS,
+                          weight);
 }
 
 static void
@@ -3340,8 +3366,8 @@ test_a_batch_below_the_fork_vertices_transforms_without_forking(void) {
     const r3d_lit_mesh_t mesh = {.clusters = clusters};
     const uint16_t visible[] = {1, 2};
     const r3d_pipeline_part_t parts[] = {{&mesh, &visible[0], 1, NULL}, {&mesh, &visible[1], 1, NULL}};
-    TEST_ASSERT_FALSE(r3d_pipeline_transform_forks(r3d_pipeline_vertex_count(parts, 1)));
-    TEST_ASSERT_TRUE(r3d_pipeline_transform_forks(r3d_pipeline_vertex_count(parts, 2)));
+    TEST_ASSERT_FALSE(job_fork_pays(r3d_pipeline_vertex_count(parts, 1), R3D_TRANSFORM_SPLIT_VERTEX_NS));
+    TEST_ASSERT_TRUE(job_fork_pays(r3d_pipeline_vertex_count(parts, 2), R3D_TRANSFORM_SPLIT_VERTEX_NS));
 }
 
 static void
@@ -3505,6 +3531,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_batch_below_the_fork_vertices_transforms_without_forking);
     RUN_TEST(test_the_transform_split_is_the_shortest_prefix_holding_its_share_of_the_vertices);
     RUN_TEST(test_parts_split_as_their_clusters_in_order);
+    RUN_TEST(test_draw_weight_sums_triangle_rows_across_parts);
     RUN_TEST(test_the_draw_split_of_no_work_is_the_middle_row);
     RUN_TEST(test_the_draw_split_falls_inside_the_rows_the_work_covers);
 }

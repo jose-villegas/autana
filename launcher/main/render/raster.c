@@ -1207,22 +1207,30 @@ raster_drew_every_row(const raster_t* raster) {
     return work->first_row == 0 && work->end_row == raster->height;
 }
 
-/* Splits the rows this draw redraws between the two cores' slices, and
- * returns the share to steer by: the split's own, or NULL for some rows only
- * (render/partial), which split at their middle and steer nothing. Not
- * inlined: its locals stay off the draw chain's frame. */
+/* Splits the rows this draw redraws between the two cores' slices and sets
+ * the batch's draw weight; returns the share to steer by, or NULL for some
+ * rows only (render/partial). Not inlined: its locals stay off the draw
+ * chain's frame. */
 static __attribute__((noinline)) int16_t*
-plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, bool last) {
+plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, bool last, int* out_weight) {
     slice_t* mine = &work->mine;
     slice_t* other = &work->other;
     const int top = work->first_row;
     const int bottom = work->end_row;
     const bool every_row = top == 0 && bottom == raster->height;
-    draw_share = every_row ? draw_share : NULL;
-    const int mid = every_row
-                        ? r3d_pipeline_draw_split(work->batch.parts, work->batch.count, last ? &work->curves : NULL,
-                                                  raster->height, job_share_permille(draw_share))
-                        : (top + bottom) / 2;
+    int mid;
+    int triangle_rows = 0;
+    if (every_row) {
+        mid = r3d_pipeline_draw_split(work->batch.parts, work->batch.count, last ? &work->curves : NULL, raster->height,
+                                      job_share_permille(draw_share), &triangle_rows);
+    } else {
+        draw_share = NULL;
+        mid = (top + bottom) / 2;
+    }
+    /* Curve slices always gained from the fork, and partial redraws split at
+     * their midpoint without the walk that weighs them: both fork. */
+    const bool weighed = every_row && !(last && work->curves.count > 0);
+    *out_weight = weighed ? triangle_rows : R3D_DRAW_FORK_WEIGHT;
     mine->work_index = 1;
     other->work_index = 0;
     mine->target = &work->targets[1];
@@ -1234,8 +1242,8 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
     return draw_share;
 }
 
-/* Draws batch `index`: the transform forks when the vertex count covers its
- * cost. Then one draw fork/join lets each core draw every item in its rows. */
+/* Draws batch `index`: the transform and the draw each fork only when their
+ * weight pays for the fork/join, and otherwise run here. */
 static inline __attribute__((always_inline)) void
 draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     batch_t* batch = &work->batch;
@@ -1256,7 +1264,9 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
         .raster = raster, .batch = batch, .count = count, .clear = index == 0, .last = last, .buffers = &work->buffers};
     *other = *mine;
     const int vertices = r3d_pipeline_vertex_count(batch->parts, batch->count);
-    if (!r3d_pipeline_transform_forks(vertices)) {
+    /* Below break-even one call transforms the whole batch, with no split
+     * walk and no per-half setup. */
+    if (!job_fork_pays(vertices, R3D_TRANSFORM_SPLIT_VERTEX_NS)) {
         transform_slice(mine);
     } else {
         FRAME_LAP("r3d.transform.split");
@@ -1273,9 +1283,17 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
 
     FRAME_COST_BEGIN(drawn_from);
     FRAME_LAP("r3d.draw.split");
-    draw_share = plan_draw_rows(raster, work, draw_share, last);
-    job_run_steered(draw_share, draw_slice, mine, other, sizeof *mine);
-    FRAME_LAP_SINCE("r3d.draw.wait");
+    int weight;
+    draw_share = plan_draw_rows(raster, work, draw_share, last, &weight);
+    if (!job_fork_pays(weight, R3D_DRAW_SPLIT_WEIGHT_NS)) {
+        /* Both halves draw here, in job_run_steered()'s inline order; the
+         * share keeps what the last fork learned. */
+        draw_slice(other);
+        draw_slice(mine);
+    } else {
+        job_run_steered(draw_share, draw_slice, mine, other, sizeof *other);
+        FRAME_LAP_SINCE("r3d.draw.wait");
+    }
     FRAME_COST_END(drawn_from, R3D_STAGE_DRAW_NAME);
 }
 

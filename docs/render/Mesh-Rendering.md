@@ -184,9 +184,15 @@ app exits.
 The work before the framebuffer runs in the app's `update()`, overlapped
 with sending the previous frame.
 
-The transform forks when the batch's visible vertex count ×
-`R3D_TRANSFORM_SPLIT_VERTEX_NS` reaches `JOB_FORK_JOIN_NS`. Below that
-threshold, the caller transforms the whole batch and keeps its learned split.
+A batch forks when the estimated savings reach `JOB_FORK_JOIN_NS`.
+Transform savings are visible vertices × `R3D_TRANSFORM_SPLIT_VERTEX_NS`.
+Draw savings are visible triangles × each cluster's clamped row span,
+summed over the batch and scaled by `R3D_DRAW_SPLIT_WEIGHT_NS`.
+
+Batches with curve segments and partial redraws always fork the draw.
+A partial redraw splits at the midpoint of its row window without steering.
+Below the break-even the caller transforms the whole batch in one call, or
+draws both halves itself, and keeps the learned share.
 
 - Core 1's half is dispatched through `core/job.h`. It runs inline when
   core 1 is busy, and always on a host.
@@ -206,19 +212,31 @@ sequenceDiagram
     C0->>J: cull the dominant curve set's boxes, then set up visible ribbons, past each share
     Note over C0: the same before each share
     J-->>C0: job_wait() after each, the last before the first batch
-    alt fork pays
+    alt transform forks
         C0->>J: transform the clusters past the batch's share
         Note over C0: transform the clusters before that share
-        J-->>C0: job_wait()
+        J-->>C0: job_wait(), then steer the share by both halves' times
     else below the break-even
         Note over C0: transform the whole batch
     end
     Note over C0: pick the row at the instance's top share
-    C0->>J: clear depth and draw the rows above it
-    Note over C0: clear depth and draw the rows below it
-    Note over C0,J: the last batch then draws each half's curves in its rows
-    J-->>C0: job_wait()
-    Note over C0: job_share_update() steers each share by both halves' times
+    alt draw forks
+        C0->>J: clear and draw the top rows, the last batch's curves in them
+        Note over C0: the same for the bottom rows
+        J-->>C0: job_wait(), then steer the share by both halves' times
+    else below the break-even
+        Note over C0: clear and draw both halves
+    end
+```
+
+The app's `frame()` then upscales into the framebuffer once present has
+sent the previous frame:
+
+```mermaid
+sequenceDiagram
+    participant C0 as core 0, shell and app
+    participant J as core 1 job worker
+    participant P as present on core 1
     C0->>P: gfx_present_wait()
     Note over C0: frame()
     C0->>J: upscale the top rows at the upscale share
