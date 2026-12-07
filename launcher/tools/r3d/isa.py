@@ -8,9 +8,8 @@ kernel for x86-64-v3 (AVX2 and FMA) at 8 lanes and caps Embree at AVX2, the same
 2015 on. It must run before `import mitsuba`; `mitsuba_reference.import_mitsuba` calls it, so every LLVM trace is
 pinned, a reference render's too: it costs about a tenth more time on an AVX-512 host.
 
-Embree's AVX2 and SSE kernels start reciprocals from rcpps, whose estimate differs between AMD and Intel.
-`RayQuery.device_hits` computes the distance from the hit plane with float32 division and selects the lowest-id
-solid triangle at a coincident hit, making those distances and ties independent of the reciprocal estimate.
+Embree's reciprocal estimate can differ by CPU. The ray mesh assigns coincident coverage to the lowest source id.
+Filters can select another covering source. Hit distance comes from that source plane using float32 division.
 
 The pin needs Linux on x86-64 with AVX2 and FMA, where it stops the process when it cannot build or bind (no C
 compiler: set CC, else cc, gcc or clang; a Dr.Jit or Mitsuba other than requirements.txt pins). Elsewhere it logs that

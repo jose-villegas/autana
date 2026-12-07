@@ -3,7 +3,6 @@ variant the bake runs on, plus the edges: launch sizes, far coordinates, multi-h
 guard and the missing-runtime errors."""
 
 import io
-from itertools import product
 import pathlib
 import sys
 import unittest
@@ -210,6 +209,37 @@ class QueryChecks(SoupFixture):
 class LlvmQueryTests(QueryChecks, unittest.TestCase):
     VARIANT = "llvm_ad_rgb"
 
+    def test_partial_overlap_clips_the_higher_face_without_opening_a_seam(self):
+        x = np.float32(1)
+        across = [np.nextafter(x, np.float32(0)), x, np.nextafter(x, np.float32(2))]
+        for tilt in (0, 0.375):
+            with self.subTest(tilt=tilt):
+                xy = np.array([[-2, 0], [1, -3], [1, 3], [0, -1], [3, 0], [0, 1]])
+                positions = np.column_stack((xy, 1 + tilt * xy[:, 1]))
+                query = RayQuery(positions, [[0, 1, 2], [3, 4, 5]], variant=self.VARIANT)
+                self.assertGreater(query.scene.shapes()[0].face_count(), 2)
+                origins = [[u, v, 0] for v in np.linspace(-0.6, 0.6, 101) for u in across]
+                hit, _, prim = query.first_hits(origins, [[0, 0, 1]] * len(origins))
+                np.testing.assert_array_equal(hit, True)
+                np.testing.assert_array_equal(prim[::3], 0)
+                np.testing.assert_array_equal(prim[2::3], 1)
+
+    def test_identical_twins_store_one_face(self):
+        positions, tris, _, _ = stack(2, 0.0, z0=1.0)
+        for twins in (tris, tris[[0, 0]]):
+            with self.subTest(twins=twins.tolist()):
+                query = RayQuery(positions, twins, variant=self.VARIANT)
+                self.assertEqual(query.scene.shapes()[0].face_count(), 1)
+
+    def test_two_lower_faces_cover_the_higher_face(self):
+        positions = [[0, 0, 1], [2, 0, 1], [2, 2, 1], [0, 2, 1],
+                     [0.25, 0.25, 1], [1.75, 0.5, 1], [0.5, 1.75, 1]]
+        query = RayQuery(positions, [[0, 1, 2], [0, 2, 3], [4, 5, 6]], variant=self.VARIANT)
+        self.assertEqual(query.scene.shapes()[0].face_count(), 2)
+        hit, _, prim = query.first_hits([[1, 0.75, 0], [0.75, 1, 0]], [[0, 0, 1]] * 2)
+        np.testing.assert_array_equal(hit, True)
+        np.testing.assert_array_equal(prim, [0, 1])
+
     def test_coincident_hits_choose_the_lowest_id_and_its_plane(self):
         nearer = np.nextafter(np.float32(1), np.float32(0))
         positions, tris, origin, direction = stack(2, 0.0, z0=1.0)
@@ -238,7 +268,7 @@ class LlvmQueryTests(QueryChecks, unittest.TestCase):
         hit, _, tri = query.first_hits([[0.25, 0.25, 0], [0.75, 0.75, 0]], [[0, 0, 1]] * 2)
         np.testing.assert_array_equal(hit, True)
         np.testing.assert_array_equal(tri, [0, 1])
-        self.assertIsNone(query.partner_ids)
+        self.assertIsNone(query.source_ids)
 
     def test_opaque_partner_blocks_when_the_nearer_triangle_is_transparent(self):
         from r3d.light import AlphaTest
@@ -270,8 +300,8 @@ class LlvmQueryTests(QueryChecks, unittest.TestCase):
         origins = np.vstack((origin, origin + [0.25, 0, 0.5]))
         directions = np.repeat(direction, len(origins), axis=0)
         reference = (1 - origins[:, 2]).astype(np.float32)
-        for target, prim in product((-np.inf, np.inf), (0, 1)):
-            preliminary = mock.Mock(prim_index=query.mi.UInt32([prim] * len(origins)),
+        for target in (-np.inf, np.inf):
+            preliminary = mock.Mock(prim_index=query.mi.UInt32([0] * len(origins)),
                                     t=query.mi.Float(np.nextafter(reference, np.float32(target))))
             preliminary.is_valid.return_value = query.mi.Bool(True)
             with mock.patch.object(query, "scene") as scene:
