@@ -6,6 +6,7 @@ from functools import cache
 import numpy as np
 
 from r3d.geometry import closest_point_on_triangles, grouped_indices, triangle_search, triangles_near
+from r3d.geometry import overlapping_pairs as _overlapping_pairs
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.repair import seal_tolerance
 
@@ -77,18 +78,6 @@ def _mark_border(points, owner, candidate, corners, centres, radii, tolerance, t
                                   points[owner, None].astype(np.float32), axis=2), axis=1)
         shared[owner[on_corner]] = True
         hit[candidate] = True
-
-
-def _overlapping_pairs(lows, highs, incident):
-    """Array-based sort and sweep (Ericson, Real-Time Collision Detection, section 7.5.2)."""
-    order = np.argsort(lows[:, 0], kind="stable")
-    ends = np.searchsorted(lows[order, 0], highs[order, 0], side="right")
-    for start, (a, end) in enumerate(zip(order, ends), 1):
-        others = order[start:end]
-        others = others[(incident[a] | incident[others]) &
-                        ~np.any(lows[a, 1:] > highs[others, 1:], axis=1) &
-                        ~np.any(lows[others, 1:] > highs[a, 1:], axis=1)]
-        yield from ((min(a, b), max(a, b)) for b in others)
 
 
 def contact_pairs(pos, tris, tri_o, position_scale=POSITION_SCALE, among=None):

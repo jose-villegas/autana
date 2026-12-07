@@ -27,6 +27,18 @@ def bounds_diagonal(positions):
     return float(np.linalg.norm(np.ptp(positions, axis=0)))
 
 
+def overlapping_pairs(lows, highs, incident):
+    """Array-based sort and sweep (Ericson, Real-Time Collision Detection, section 7.5.2)."""
+    order = np.argsort(lows[:, 0], kind="stable")
+    ends = np.searchsorted(lows[order, 0], highs[order, 0], side="right")
+    for start, (a, end) in enumerate(zip(order, ends), 1):
+        others = order[start:end]
+        others = others[(incident[a] | incident[others]) &
+                        ~np.any(lows[a, 1:] > highs[others, 1:], axis=1) &
+                        ~np.any(lows[others, 1:] > highs[a, 1:], axis=1)]
+        yield from ((min(a, b), max(a, b)) for b in others)
+
+
 def triangle_areas(p, tris):
     return 0.5 * np.linalg.norm(np.cross(p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]]), axis=1)
 

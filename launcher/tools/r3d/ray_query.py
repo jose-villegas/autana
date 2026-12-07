@@ -4,20 +4,20 @@
 whether a ray is blocked, and hit rounds a caller can retire rays from. `RayQuery` answers them on Dr.Jit arrays
 (`device_hits`, `device_blocked`), where the reference trace keeps a whole pose on the device, and on NumPy arrays
 (`first_hit`, `first_hits`, `blocked`, `hit_rounds`) for callers that hold their rays on the host. Triangle ids are
-the row numbers of the `tris` given, and every triangle is hit from both sides. An optional `hit_filter` (a
-light.AlphaTest) says which hits are solid; every query steps past the rest on the device, so a cut-out texel hides
-nothing behind it.
+the row numbers of the `tris` given, and every triangle is hit from both sides. The lowest-id solid triangle at a
+coincident hit supplies its plane and id. An optional `hit_filter` (a light.AlphaTest) says which hits are solid.
 
-A query traces on the LLVM variant `VARIANT` unless its caller names another: Embree builds one tree per mesh, so a
-mesh bake repeats byte for byte on one CPU model. A reference set names the fastest variant instead, CUDA on a GPU
+A query traces on the LLVM variant `VARIANT` unless its caller names another. A reference set names CUDA on a GPU
 (reference_render.reference_variant; README, "Reference on the GPU"). Both are JIT variants: the queries run as
 Dr.Jit kernels of at most `LAUNCH` rays, a constant, so a result never depends on the device's memory.
 """
 import sys
+from itertools import batched, chain
 from typing import NamedTuple
 
 import numpy as np
 
+from r3d.geometry import face_normals, overlapping_pairs, triangle_search
 from r3d.mitsuba_reference import LLVM_TRACES, import_mitsuba
 
 VARIANT = "llvm_ad_rgb"
@@ -35,6 +35,18 @@ LAUNCH = 1 << 22
 STEP = 1e-4
 STEP_RELATIVE = 1e-6
 MAX_HITS = 100
+# The plane test also checks every corner, so this allows slight normal error on thin faces.
+PARALLEL_COS = 0.9999
+# Mesh vertices arrive at the tracer as float32, so allow a few spacings along the plane normal.
+PLANE_SPACINGS = 4
+# Inward SAT margin relative to the smaller face's radius, to exclude edge contact.
+OVERLAP_EPSILON = np.finfo(np.float32).eps
+# Signed barycentric margin for a point reconstructed using float32 ray arithmetic.
+POINT_EDGE_EPSILON = 8 * float(np.finfo(np.float32).eps)
+# Bounds temporary triangle pairs within spatial blocks.
+PAIR_BATCH = 1 << 20
+# Small centroid blocks keep the bounds sweep cheap and their cross products sparse.
+BOUNDS_BLOCK = 16
 
 
 class DeviceHit(NamedTuple):
@@ -80,6 +92,77 @@ def chunks(count, per):
     return [(start, min(per, count - start)) for start in range(0, count, per)]
 
 
+def _positive_overlap(a, b, normal, margin):
+    """Positive overlap of paired triangles projected off the dominant normal axis."""
+    axis = np.abs(normal).argmax(axis=1)
+    axes = (axis[:, None] + [1, 2]) % 3
+    origin = a[:, :1]
+    a = np.take_along_axis(a - origin, axes[:, None], axis=2)
+    b = np.take_along_axis(b - origin, axes[:, None], axis=2)
+    edges = np.concatenate((np.roll(a, -1, axis=1) - a, np.roll(b, -1, axis=1) - b), axis=1)
+    perpendicular = edges[:, :, ::-1] * [-1, 1]
+    pa = a @ perpendicular.transpose(0, 2, 1)
+    pb = b @ perpendicular.transpose(0, 2, 1)
+    depth = np.minimum(pa.max(axis=1), pb.max(axis=1)) - np.maximum(pa.min(axis=1), pb.min(axis=1))
+    return np.all(depth > margin[:, None] * np.linalg.norm(edges, axis=2), axis=1)
+
+
+def _triangle_bounds_pairs(lows, highs, order):
+    """Yield overlapping triangle boxes after a sweep over blocks of spatially ordered triangles."""
+    count = len(order)
+    padding = (-count) % BOUNDS_BLOCK
+    ids = np.pad(order, (0, padding), constant_values=count).reshape(-1, BOUNDS_BLOCK)
+    lows = np.vstack((lows, [np.inf] * 3))[ids]
+    highs = np.vstack((highs, [-np.inf] * 3))[ids]
+    blocks = np.arange(len(ids))
+    slots = np.arange(BOUNDS_BLOCK)
+    upper = slots[:, None] < slots
+    pairs = overlapping_pairs(lows.min(axis=1), highs.max(axis=1), np.ones(len(ids), bool))
+    for batch in batched(chain(zip(blocks, blocks), pairs), PAIR_BATCH // BOUNDS_BLOCK**2):
+        left, right = np.asarray(batch).T
+        inside = (left[:, None, None] != right[:, None, None]) | upper
+        for axis in range(3):
+            inside &= (lows[left, :, axis, None] <= highs[right, None, :, axis])
+            inside &= (lows[right, None, :, axis] <= highs[left, :, axis, None])
+        pair, a, b = np.nonzero(inside)
+        a, b = ids[left[pair], a], ids[right[pair], b]
+        yield np.minimum(a, b), np.maximum(a, b)
+
+
+def _coincident_partners(corners, normals):
+    """CSR offsets and ids for both directions of every coplanar, overlapping pair."""
+    count = len(corners)
+    search = triangle_search(corners)
+    lows, highs = corners.min(axis=1), corners.max(axis=1)
+    padding = np.spacing(np.maximum(np.abs(lows), np.abs(highs)).astype(np.float32)).astype(np.float64)
+    padding *= PLANE_SPACINGS
+    radii = np.empty(count)
+    for _, ids, radius in search.groups:
+        radii[ids] = radius
+    pairs = []
+    for a, b in _triangle_bounds_pairs(lows - padding, highs + padding, search.tree.indices):
+        parallel = np.abs((normals[a] * normals[b]).sum(axis=1)) >= PARALLEL_COS
+        a, b = a[parallel], b[parallel]
+        spacing = np.maximum(padding[a], padding[b])
+        delta_ab = corners[b] - corners[a, :1]
+        delta_ba = corners[a] - corners[b, :1]
+        na, nb = normals[a], normals[b]
+        planar = ((np.abs(delta_ab @ na[:, :, None]).max(axis=1)[:, 0] <= (spacing * np.abs(na)).sum(axis=1))
+                  & (np.abs(delta_ba @ nb[:, :, None]).max(axis=1)[:, 0] <= (spacing * np.abs(nb)).sum(axis=1)))
+        a, b = a[planar], b[planar]
+        margin = OVERLAP_EPSILON * np.minimum(radii[a], radii[b])
+        overlap = _positive_overlap(corners[a], corners[b], normals[a], margin)
+        if np.any(overlap):
+            pairs.append(np.column_stack((a[overlap], b[overlap])))
+    if not pairs:
+        return None, None
+    a, b = np.concatenate(pairs).T
+    a, b = np.concatenate((a, b)), np.concatenate((b, a))
+    order = np.lexsort((b, a))
+    offsets = np.concatenate(([0], np.cumsum(np.bincount(a, minlength=count))))
+    return offsets.astype(np.uint32), b[order].astype(np.uint32)
+
+
 class RayQuery:
     def __init__(self, positions, tris, variant=None, hit_filter=None):
         self.hit_filter = hit_filter
@@ -100,12 +183,21 @@ class RayQuery:
         self.positions, self.tris = np.asarray(positions, dtype=np.float64), np.asarray(tris, dtype=np.int64)
         mesh = mi.Mesh("query", len(self.positions), len(self.tris))
         params = mi.traverse(mesh)
-        params["vertex_positions"] = self.positions.astype(np.float32).ravel()
+        positions32 = self.positions.astype(np.float32)
+        params["vertex_positions"] = positions32.ravel()
         params["faces"] = self.tris.astype(np.uint32).ravel()
         params.update()
         # The device copies the mesh keeps: corners for barycentrics and facing.
         self.vertex_positions, self.faces = params["vertex_positions"], params["faces"]
         self.scene = mi.load_dict({"type": "scene", "mesh": mesh})
+        mesh_positions = positions32.astype(np.float64)
+        normals, _ = face_normals(mesh_positions, self.tris)
+        corners = mesh_positions[self.tris]
+        self.plane_origins = vectors(mi.Point3f, corners[:, 0])
+        self.plane_normals = vectors(mi.Vector3f, normals)
+        offsets, ids = _coincident_partners(corners, normals)
+        self.partner_offsets = None if offsets is None else mi.UInt32(offsets)
+        self.partner_ids = None if ids is None else mi.UInt32(ids)
 
     def _check_variant(self):
         if self.mi.variant() != self.variant:
@@ -135,9 +227,59 @@ class RayQuery:
         wb = dr.sum(dr.abs(dr.cross(c - where, a - where))) / total
         return wa, wb, 1.0 - wa - wb
 
+    def _plane_hit(self, o, d, prim, active):
+        dr, mi = self.dr, self.mi
+        a = dr.gather(mi.Point3f, self.plane_origins, prim, active)
+        n = dr.gather(mi.Vector3f, self.plane_normals, prim, active)
+        with dr.scoped_set_flag(dr.JitFlag.FastMath, False):
+            t = dr.dot(n, a - o) / dr.dot(n, d)
+        return t, o + d * t
+
+    def _contains(self, prim, where, active):
+        dr = self.dr
+        a, b, c = self.corners(prim, active)
+        n = dr.cross(b - a, c - a)
+        margin = -POINT_EDGE_EPSILON * dr.squared_norm(n)
+        return ((dr.dot(dr.cross(b - a, where - a), n) >= margin)
+                & (dr.dot(dr.cross(c - b, where - b), n) >= margin)
+                & (dr.dot(dr.cross(a - c, where - c), n) >= margin))
+
+    def _canonical_hit(self, ray, prim, valid, solid, passes):
+        dr, mi = self.dr, self.mi
+
+        def keeps(candidate, at, active):
+            if solid is not None:
+                active = active & solid(candidate, at, active)
+            if passes is not None:
+                active = active & ~passes(candidate, at, ray.d, active)
+            return active
+
+        t, at = self._plane_hit(ray.o, ray.d, prim, valid)
+        keep = keeps(prim, at, valid)
+        if self.partner_ids is None:
+            return DeviceHit(keep, t, prim, at)
+
+        start = dr.gather(mi.UInt32, self.partner_offsets, prim, valid)
+        end = dr.gather(mi.UInt32, self.partner_offsets, prim + 1, valid)
+
+        def consider(index, chosen, hit_t, where, found, active):
+            other = dr.gather(mi.UInt32, self.partner_ids, index, active)
+            # The sorted row cannot improve on an accepted id.
+            eligible = active & (~found | (other < chosen))
+            inside = eligible & self._contains(other, at, eligible)
+            other_t, other_at = self._plane_hit(ray.o, ray.d, other, inside)
+            accept = keeps(other, other_at, inside)
+            return (index + 1, dr.select(accept, other, chosen), dr.select(accept, other_t, hit_t),
+                    dr.select(accept, other_at, where), found | accept, eligible & ~accept)
+
+        _, prim, t, at, keep, _ = dr.while_loop(
+            (start, prim, t, at, keep, valid),
+            lambda index, chosen, hit_t, where, found, active: active & (index < end), consider)
+        return DeviceHit(keep, t, prim, at)
+
     def device_hits(self, ray, active=True, passes=None):
-        """The first solid hit along each ray nearer than its `maxt` (a DeviceHit). With a `hit_filter`, or a `passes(prim, where, ray,
-        active)` that returns the hits a caller looks through, a ray steps past every other hit by the larger of
+        """The first solid hit along each ray nearer than its `maxt` (a DeviceHit). A `hit_filter` or
+        `passes(prim, where, direction, active)` can reject candidates. A ray steps past non-solid hits by the larger of
         `STEP` and its coordinate-scaled `STEP_RELATIVE`, up to `MAX_HITS` hits; rays still crossing then are cut off
         and reported on stderr."""
         self._check_variant()
@@ -149,55 +291,42 @@ class RayQuery:
         solid = None if self.hit_filter is None else self.hit_filter.device(self)
         if solid is None and passes is None:
             hit = self.scene.ray_intersect_preliminary(ray, active=active)
-            valid = active & hit.is_valid()
-            return DeviceHit(valid, hit.t, hit.prim_index, ray(hit.t))
+            return self._canonical_hit(ray, hit.prim_index, active & hit.is_valid(), solid, passes)
         d = mi.Vector3f(ray.d)
         o0 = mi.Point3f(ray.o)
         maxt = mi.Float(ray.maxt)
 
-        def body(o, alive, found, prim, where, rounds):
+        def body(o, alive, found, prim, rounds):
             # Each step keeps the reach left of the ray's maxt, so a ray stops stepping at it.
             step_ray = mi.Ray3f(o, d)
             step_ray.maxt = maxt - dr.dot(o - o0, d) / dr.squared_norm(d)
             hit = self.scene.ray_intersect_preliminary(step_ray, active=alive)
             valid = alive & hit.is_valid()
-            at = o + d * hit.t
-            keep = valid
-            if solid is not None:
-                keep = keep & solid(hit.prim_index, at, valid)
-            if passes is not None:
-                keep = keep & ~passes(hit.prim_index, at, d, keep)
-            found = found | keep
-            prim = dr.select(keep, hit.prim_index, prim)
-            where = dr.select(keep, at, where)
-            step = dr.maximum(STEP, STEP_RELATIVE * dr.max(dr.abs(at)))
-            o = dr.select(valid & ~keep, at + d * step, o)
+            chosen = self._canonical_hit(step_ray, hit.prim_index, valid, solid, passes)
+            found = found | chosen.valid
+            prim = dr.select(chosen.valid, chosen.prim, prim)
+            step = dr.maximum(STEP, STEP_RELATIVE * dr.max(dr.abs(chosen.where)))
+            o = dr.select(valid & ~chosen.valid, chosen.where + d * step, o)
             rounds = rounds + 1
-            return o, valid & ~keep, found, prim, where, rounds
+            return o, valid & ~chosen.valid, found, prim, rounds
 
         width = dr.width(ray.d)
         state = (mi.Point3f(o0), active & dr.full(mi.Bool, True, width), dr.zeros(mi.Bool, width),
-                 dr.zeros(mi.UInt32, width), dr.zeros(mi.Point3f, width), mi.UInt32(0))
-        o, alive, found, prim, where, _ = dr.while_loop(
-            state, lambda o, alive, found, prim, where, rounds: alive & (rounds < MAX_HITS), body,
-            labels=("o", "alive", "found", "prim", "where", "rounds"))
-        dr.eval(alive, found, prim, where)
+                 dr.zeros(mi.UInt32, width), mi.UInt32(0))
+        _, alive, found, prim, _ = dr.while_loop(
+            state, lambda o, alive, found, prim, rounds: alive & (rounds < MAX_HITS), body,
+            labels=("o", "alive", "found", "prim", "rounds"))
+        dr.eval(alive, found, prim)
         cut = true_count(dr, alive)
         if cut:
             print(f"ray query: {cut} rays still crossing triangles after {MAX_HITS} hits were cut off",
                   file=sys.stderr)
-        t = dr.dot(where - o0, d) / dr.squared_norm(d)
+        t, where = self._plane_hit(o0, d, prim, found)
         return DeviceHit(found, t, prim, where)
 
     def device_blocked(self, ray, active=True):
         """True for each ray that hits a solid part of the mesh (every hit without a `hit_filter`) nearer than its
         `maxt`."""
-        self._check_variant()
-        if not self.dr.width(ray.d):
-            return self.dr.zeros(self.mi.Bool, 0)
-        if self.hit_filter is None:
-            active = self.mi.Bool(active)
-            return active & self.scene.ray_test(ray, active=active)
         return self.device_hits(ray, active).valid
 
     # Host queries: NumPy in and out, in launches of at most LAUNCH rays.

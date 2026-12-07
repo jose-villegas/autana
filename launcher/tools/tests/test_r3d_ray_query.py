@@ -3,9 +3,11 @@ variant the bake runs on, plus the edges: launch sizes, far coordinates, multi-h
 guard and the missing-runtime errors."""
 
 import io
+from itertools import product
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -208,6 +210,77 @@ class QueryChecks(SoupFixture):
 class LlvmQueryTests(QueryChecks, unittest.TestCase):
     VARIANT = "llvm_ad_rgb"
 
+    def test_coincident_hits_choose_the_lowest_id_and_its_plane(self):
+        nearer = np.nextafter(np.float32(1), np.float32(0))
+        positions, tris, origin, direction = stack(2, 0.0, z0=1.0)
+        positions[tris[1], 0] += 0.25
+        tris[1] = tris[1, ::-1]
+        origin[0, 2], direction[0, 2] = 0.0, 1.5
+        origins = np.vstack((origin, [-0.9, 0.2, 0], [1.0, 0.2, 0]))
+        directions = np.repeat(direction, len(origins), axis=0)
+        for order in (tris, tris[::-1]):
+            for z in (np.float32(1), nearer):
+                with self.subTest(order=order.tolist(), z=z):
+                    positions[order[1], 2] = z
+                    positions[order[0], 2] = 1.0
+                    query = RayQuery(positions, order, variant=self.VARIANT)
+                    hit, distance, tri = query.first_hits(origins, directions)
+                    unshifted = int(order[0, 0] != 0)
+                    expected = [0, unshifted, 1 - unshifted]
+                    np.testing.assert_array_equal(hit, True)
+                    np.testing.assert_array_equal(tri, expected)
+                    reference = positions[order[expected, 0], 2] / directions[:, 2]
+                    np.testing.assert_array_equal(distance, reference.astype(np.float32))
+
+    def test_edge_adjacent_triangles_are_not_partners(self):
+        positions = [[0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]]
+        query = RayQuery(positions, [[0, 1, 2], [2, 1, 3]], variant=self.VARIANT)
+        hit, _, tri = query.first_hits([[0.25, 0.25, 0], [0.75, 0.75, 0]], [[0, 0, 1]] * 2)
+        np.testing.assert_array_equal(hit, True)
+        np.testing.assert_array_equal(tri, [0, 1])
+        self.assertIsNone(query.partner_ids)
+
+    def test_opaque_partner_blocks_when_the_nearer_triangle_is_transparent(self):
+        from r3d.light import AlphaTest
+
+        nearer = np.nextafter(np.float32(1), np.float32(0))
+        positions, tris, origin, direction = stack(2, 0.0, z0=1.0)
+        positions[tris[1], 2] = nearer
+        texture = SimpleNamespace(levels=[np.zeros((1, 1, 4))])
+        source = SimpleNamespace(uv=np.zeros((len(positions), 2)), textures=[None, texture])
+        for order in (tris, tris[::-1]):
+            opaque = int(order[0, 0] != 0)
+            source.tri_v = source.tri_t = order
+            source.tri_m = np.array([opaque, 1 - opaque])
+            query = RayQuery(positions, order, variant=self.VARIANT, hit_filter=AlphaTest(source, 0.5))
+            hit, distance, tri = query.first_hits(origin, direction)
+            self.assertTrue(hit[0])
+            self.assertTrue(query.blocked(origin, direction)[0])
+            self.assertEqual((tri[0], distance[0]), (opaque, 1.0))
+
+            query = RayQuery(positions, order, variant=self.VARIANT)
+            found = query.device_hits(query.rays(origin, direction),
+                                      passes=lambda prim, where, d, active: prim != opaque)
+            self.assertTrue(found.valid[0])
+            self.assertEqual((found.prim[0], found.t[0]), (opaque, 1.0))
+
+    def test_canonical_hits_ignore_preliminary_distance_ulps(self):
+        positions, tris, origin, direction = stack(2, 0.0, z0=1.0)
+        query = RayQuery(positions, tris, variant=self.VARIANT)
+        origins = np.vstack((origin, origin + [0.25, 0, 0.5]))
+        directions = np.repeat(direction, len(origins), axis=0)
+        reference = (1 - origins[:, 2]).astype(np.float32)
+        for target, prim in product((-np.inf, np.inf), (0, 1)):
+            preliminary = mock.Mock(prim_index=query.mi.UInt32([prim] * len(origins)),
+                                    t=query.mi.Float(np.nextafter(reference, np.float32(target))))
+            preliminary.is_valid.return_value = query.mi.Bool(True)
+            with mock.patch.object(query, "scene") as scene:
+                scene.ray_intersect_preliminary.return_value = preliminary
+                hit, distance, tri = query.first_hits(origins, directions)
+            np.testing.assert_array_equal(hit, True)
+            np.testing.assert_array_equal(tri, 0)
+            np.testing.assert_array_equal(distance, reference)
+
     def test_the_crossings_survive_far_from_the_origin(self):
         shift = np.array([1400.0, 0.0, 1400.0])
         positions, origins = [(a + shift).astype(np.float32).astype(np.float64) for a in (self.positions, self.origins)]
@@ -223,8 +296,6 @@ class LlvmQueryTests(QueryChecks, unittest.TestCase):
     def test_a_filter_is_stepped_past_on_the_device(self):
         """first_hits, blocked and hit_rounds look through the hits a filter rejects, however many lie in front of
         the solid one, and each filter keeps its own mask."""
-        from types import SimpleNamespace
-
         from r3d.light import AlphaTest
 
         positions, tris, origin, direction = stack(4, 1.0)
