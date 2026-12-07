@@ -881,6 +881,26 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
 }
 
 static void
+test_a_batch_with_curves_weighs_enough_to_fork(void) {
+    enum { FIRST_CLUSTER_ROW = 40, LAST_CLUSTER_ROW = 41 };
+
+    const r3d_lit_cluster_t cluster = {.triangle_count = 1};
+    const r3d_lit_mesh_t mesh = {.clusters = &cluster};
+    const uint16_t cluster_index = 0;
+    const r3d_pipeline_rows_t rows = {.y0 = FIRST_CLUSTER_ROW * R3D_SUBPIXEL, .y1 = LAST_CLUSTER_ROW * R3D_SUBPIXEL};
+    const r3d_pipeline_part_t part = {&mesh, &cluster_index, 1, &rows};
+    r3d_curve_segment_t segment = {.first_row = 0, .end_row = 1};
+    uint16_t order = 0;
+    r3d_curve_draw_list_t list = {&segment, &order, 1};
+    int mesh_weight;
+    int curve_weight;
+    (void)r3d_pipeline_draw_split(&part, 1, NULL, SIZE, JOB_SHARE_EVEN, &mesh_weight);
+    (void)r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN, &curve_weight);
+    TEST_ASSERT_FALSE(job_fork_pays(mesh_weight, R3D_DRAW_SPLIT_WEIGHT_NS));
+    TEST_ASSERT_TRUE(job_fork_pays(curve_weight, R3D_DRAW_SPLIT_WEIGHT_NS));
+}
+
+static void
 test_curve_boxes_are_tested_once_even_without_depth_fit(void) {
     scene_t* s = line_over_wall(THICK, RED);
     scene_raster(s, 2, false);
@@ -1023,6 +1043,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
     RUN_TEST(test_widened_curves_reach_both_edge_rows);
     RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);
+    RUN_TEST(test_a_batch_with_curves_weighs_enough_to_fork);
     RUN_TEST(test_curve_boxes_are_tested_once_even_without_depth_fit);
     RUN_TEST(test_curve_segment_setup_runs_once_across_slices_and_coverage);
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);

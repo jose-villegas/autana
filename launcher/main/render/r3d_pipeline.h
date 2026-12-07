@@ -205,8 +205,11 @@ int r3d_pipeline_vertex_count(const r3d_pipeline_part_t* parts, int part_count);
  * vertices; 0 when there are none. */
 int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int total, int first_permille);
 
-/* Nanoseconds saved per triangle-row when split, from a break-even near 183. */
+/* Core-0 time each triangle-row saves when the draw splits: timed forked
+ * against one core drawing every row, batches break even near 183
+ * triangle-rows (a triangle-row is one triangle times one row it spans). */
 #define R3D_DRAW_SPLIT_WEIGHT_NS 125
+/* The least draw weight whose fork pays. */
 #define R3D_DRAW_FORK_WEIGHT     ((JOB_FORK_JOIN_NS + R3D_DRAW_SPLIT_WEIGHT_NS - 1) / R3D_DRAW_SPLIT_WEIGHT_NS)
 
 typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;

@@ -1207,7 +1207,10 @@ raster_drew_every_row(const raster_t* raster) {
     return work->first_row == 0 && work->end_row == raster->height;
 }
 
-/* Keep the row planning locals off the draw chain's frame. */
+/* Splits the rows this draw redraws between the two cores' slices and sets
+ * the batch's draw weight; returns the share to steer by, or NULL for some
+ * rows only (render/partial). Not inlined: its locals stay off the draw
+ * chain's frame. */
 static __attribute__((noinline)) int16_t*
 plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, bool last, int* out_weight) {
     slice_t* mine = &work->mine;
@@ -1236,6 +1239,8 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
     return draw_share;
 }
 
+/* Draws batch `index`: the transform and the draw each fork only when their
+ * weight pays for the fork/join. */
 static inline __attribute__((always_inline)) void
 draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     batch_t* batch = &work->batch;
