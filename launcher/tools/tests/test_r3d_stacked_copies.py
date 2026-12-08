@@ -58,9 +58,27 @@ class StackedCopiesTests(unittest.TestCase):
         objects = np.concatenate([objects, [1]])
         self.assertFalse(stacked_copies(points, tris, objects, TOLERANCE).drop.any())
 
-    def test_a_copy_is_kept_by_an_object_that_stays(self):
-        result = stacked_copies(*squares(0.0, 0.01, 0.02, 0.03), TOLERANCE)
-        self.assertTrue(set(result.kept_by.values()).isdisjoint(result.kept_by))
+    def test_a_copy_on_an_object_that_stays_drops_though_that_object_was_a_candidate(self):
+        points, tris, objects = squares(0.0, 0.01)
+        points[4:8, 0] += SIDE / 2
+        on_b = np.array([[12, 1, 0.02], [14, 1, 0.02], [14, 3, 0.02]], dtype=float)
+        points = np.concatenate([points, on_b])
+        tris = np.concatenate([tris, [[8, 9, 10]]])
+        objects = np.concatenate([objects, [2]])
+        result = stacked_copies(points, tris, objects, TOLERANCE)
+        self.assertEqual(result.drop.tolist(), [False, False, False, False, True])
+        self.assertEqual(result.kept_by, {2: 1})
+
+    def test_in_a_chain_the_middle_drops_and_the_bottom_keeps_its_faces(self):
+        sizes, heights = (2.0, 4.0, 8.0), (0.0, 0.2, 0.4)
+        points = np.array([[1, 1, z] for z in heights], dtype=float).repeat(3, axis=0)
+        for k, size in enumerate(sizes):
+            points[3 * k + 1, 0] += size
+            points[3 * k + 2, 1] += size
+        tris = np.arange(9).reshape(3, 3)
+        result = stacked_copies(points, tris, np.arange(3), TOLERANCE)
+        self.assertEqual(result.drop.tolist(), [False, True, False])
+        self.assertEqual(result.kept_by, {1: 2})
 
     def test_a_face_across_a_hole_stays_though_every_sample_lands_on_some_face(self):
         outer = [(0, 0), (SIDE, 0), (SIDE, SIDE), (0, SIDE)]
