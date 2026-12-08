@@ -1,6 +1,7 @@
 /* contact_blob: ground footprints darken covered RGB565 pixels once. */
 #include "render/contact/contact_blob.h"
 
+#include <float.h>
 #include <math.h>
 #include "image/pixel/rgb565.h"
 #include "math/scalar/mathf.h"
@@ -252,6 +253,10 @@ draw_rows(const r3d_span_target_t* target, const r3d_lens_t* lens, blob_plane_t*
     }
 }
 
+/* The least sin^2 of the angle between a footprint's axes: the dual axes divide rounded dot products by
+ * uu*vv*sin^2, so past this their relative error would exceed a quarter. Nearer-parallel axes are refused. */
+#define CONTACT_BLOB_SINE_SQUARED_MIN (4.0F * FLT_EPSILON)
+
 static bool
 project_shape(const r3d_lens_t* lens, const contact_blob_t* footprint, blob_plane_t* blob, bool single, vec3f_t* out_up,
               float* out_radius) {
@@ -262,7 +267,7 @@ project_shape(const r3d_lens_t* lens, const contact_blob_t* footprint, blob_plan
      * zero for parallel axes, where the dot-product form can round to a positive residual. */
     const vec3f_t normal = vec3f_cross(footprint->u, footprint->v);
     const float determinant = vec3f_dot(normal, normal);
-    if (!(determinant > 0)) {
+    if (!(determinant > uu * vv * CONTACT_BLOB_SINE_SQUARED_MIN)) {
         return false;
     }
     blob->circular = uu == vv && uv == 0;
