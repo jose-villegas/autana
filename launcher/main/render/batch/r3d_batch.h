@@ -17,7 +17,7 @@ typedef struct r3d_lens r3d_lens_t; /* r3d_pipeline.h */
 #define R3D_BATCH_CHUNK_COPIES 16
 /* A copy's offset from its chunk's centre and the three smaller components of
  * its rotation's unit quaternion, each over this many steps of its range. */
-#define R3D_COPY_STEPS         32767
+#define R3D_COPY_STEPS         INT16_MAX
 /* 1/sqrt(2): no smaller component of a unit quaternion is larger in magnitude. */
 #define R3D_COPY_TURN_RANGE    0.70710678F
 

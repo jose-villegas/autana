@@ -55,6 +55,15 @@ test_sphere_closed_queries(void) {
     TEST_ASSERT_TRUE(spheref_contains_point((spheref_t){vec3f_unit_x(), 0}, vec3f_unit_x()));
 }
 
+/* Off the origin and wider than one: the box reaches the radius out on every axis. */
+static void
+test_spheref_bounds_reach_the_radius_on_every_axis(void) {
+    const spheref_t s = {{1.0F, -2.0F, 3.0F}, 2.5F};
+    const box3f_t box = spheref_bounds(s);
+    TEST_ASSERT_TRUE(vec3f_equal((vec3f_t){-1.5F, -4.5F, 0.5F}, box.lo));
+    TEST_ASSERT_TRUE(vec3f_equal((vec3f_t){3.5F, 0.5F, 5.5F}, box.hi));
+}
+
 static void
 test_sphere_segment_roots_and_tangency(void) {
     float t = -mathf_one();
@@ -216,6 +225,7 @@ test_sphere_contains_ball_depth(void) {
 void
 suite_sphere(void) {
     RUN_TEST(test_spheres_ticks);
+    RUN_TEST(test_spheref_bounds_reach_the_radius_on_every_axis);
     RUN_TEST(test_spheref_contains_ball);
     RUN_TEST(test_spheres_contains_ball);
     RUN_TEST(test_spheres_contains_ball_extremes);
