@@ -26,11 +26,11 @@
 #define TURN_DPS             (QUARTER_TURN_DEG * MATH_MS_PER_S / TURN_MS)
 #define FLOAT_TOLERANCE      (1.0F / INPUT_ACCEL_ONE_G)
 #define ANGLE_TOLERANCE_DEG  (GRAVITY_REJECT_DEG / 10.0F)
-#define TURN_TOLERANCE       (ANGLE_TOLERANCE_DEG * MATH_PI / (2.0F * QUARTER_TURN_DEG))
+#define TURN_TOLERANCE       (ANGLE_TOLERANCE_DEG * MATH_RADIANS_PER_DEGREE)
 #define SHAKE_G              (GRAVITY_TRUST_NONE_G + GRAVITY_TRUST_FULL_G)
 #define BIAS_DPS             IMU_GYRO_OFFSET_TOL_DPS
 #define BIAS_TOLERANCE       (BIAS_DPS / 50.0F)
-#define CORRECTION_ANGLE_RAD (GRAVITY_REJECT_DEG * MATH_PI / (4.0F * QUARTER_TURN_DEG))
+#define CORRECTION_ANGLE_RAD (GRAVITY_REJECT_DEG / 2.0F * MATH_RADIANS_PER_DEGREE)
 #define PARTIAL_TRUST_G      ((GRAVITY_TRUST_FULL_G + GRAVITY_TRUST_NONE_G) / 2.0F)
 #define CLAMP_OFFSET_DPS     (IMU_GYRO_BIAS_MAX_DPS + IMU_GYRO_OFFSET_TOL_DPS / 4.0F)
 #define STALLED_MS           (GRAVITY_MAX_DT_MS * 20U)
@@ -44,8 +44,7 @@ fixture(void) {
 
 static void
 test_rejection_cosine_matches_angle(void) {
-    const float radians_per_degree = MATH_PI / (2.0F * QUARTER_TURN_DEG);
-    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, cosf(GRAVITY_REJECT_DEG * radians_per_degree), GRAVITY_REJECT_COS);
+    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, cosf(GRAVITY_REJECT_DEG * MATH_RADIANS_PER_DEGREE), GRAVITY_REJECT_COS);
 }
 
 static input_motion_t
@@ -62,7 +61,7 @@ sample(vec3f_t a, vec3f_t w) {
 static float
 angle_error(vec3f_t expected, vec3f_t actual) {
     const vec3f_t cross = vec3f_cross(expected, actual);
-    return atan2f(vec3f_length(cross), vec3f_dot(expected, actual)) * (2.0F * QUARTER_TURN_DEG) / MATH_PI;
+    return atan2f(vec3f_length(cross), vec3f_dot(expected, actual)) * MATH_DEGREES_PER_RADIAN;
 }
 
 static void
@@ -91,7 +90,7 @@ test_fast_turn_batch_retains_between_frame_rotation(void) {
             const float rate =
                 fminf(i + 1 == batch->count ? last_rate : FAST_TURN_DPS, (QUARTER_TURN_DEG - angle) / sample_s);
             angle += rate * sample_s;
-            const float radians = angle * MATH_PI / (2.0F * QUARTER_TURN_DEG);
+            const float radians = angle * MATH_RADIANS_PER_DEGREE;
             truth = (vec3f_t){0, -sinf(radians), -cosf(radians)};
             batch->samples[i] = sample(truth, (vec3f_t){rate, 0, 0});
         }
@@ -404,7 +403,7 @@ test_shake_preserves_down_and_reports_linear(void) {
     fixture();
     const vec3f_t down = vec3f_back();
     hold(sample(down, vec3f_zero()), STEP_MS);
-    const float min_dot = cosf(ANGLE_TOLERANCE_DEG * MATH_PI / (2.0F * QUARTER_TURN_DEG));
+    const float min_dot = cosf(ANGLE_TOLERANCE_DEG * MATH_RADIANS_PER_DEGREE);
     for (uint32_t elapsed = 0; elapsed < GRAVITY_RECOVER_MS; elapsed += STEP_MS) {
         const float shake = (elapsed / STEP_MS) % 2U ? SHAKE_G : -SHAKE_G;
         const input_motion_t m = sample((vec3f_t){shake, 0, -1}, vec3f_zero());
@@ -427,7 +426,7 @@ test_perpendicular_bias_converges(void) {
             TEST_ASSERT_TRUE(vec3f_dot(down, g.down) >= GRAVITY_REJECT_COS);
         }
         assert_vector(offsets[i], g.gyro_bias, BIAS_TOLERANCE);
-        const float min_dot = cosf(ANGLE_TOLERANCE_DEG * MATH_PI / (2.0F * QUARTER_TURN_DEG));
+        const float min_dot = cosf(ANGLE_TOLERANCE_DEG * MATH_RADIANS_PER_DEGREE);
         TEST_ASSERT_TRUE(vec3f_dot(down, gravity_down(&g)) >= min_dot);
     }
 }
@@ -621,7 +620,7 @@ test_pull_time_constant(void) {
 
 static void
 test_strength_uses_both_plane_axes(void) {
-    const float angle = GRAVITY_REJECT_DEG * MATH_PI / QUARTER_TURN_DEG;
+    const float angle = 2.0F * GRAVITY_REJECT_DEG * MATH_RADIANS_PER_DEGREE;
     const float plane = sinf(angle) / sqrtf(2.0F);
     g = (gravity_t){.primed = true, .down = {plane, plane, -cosf(angle)}};
     TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, sinf(angle), gravity_strength(&g));
@@ -768,7 +767,7 @@ check_gyro_range_sample(int axis, int counts, bool under) {
     TEST_ASSERT_EQUAL_INT(!under, g.recovering);
     TEST_ASSERT_EQUAL_UINT32((under ? 0 : GRAVITY_RECOVER_MS) * MATH_US_PER_MS, g.distrust_us);
     const float dt = (float)STEP_MS / MATH_MS_PER_S;
-    const float angle = (float)counts / INPUT_ROTATION_ONE_DPS * MATH_PI / (2.0F * QUARTER_TURN_DEG) * dt;
+    const float angle = (float)counts / INPUT_ROTATION_ONE_DPS * MATH_RADIANS_PER_DEGREE * dt;
     const vec3f_t expected = vec3f_normalize((vec3f_t){axis == 1 ? angle : 0, axis == 0 ? -angle : 0, -1});
     assert_vector(expected, g.down, FLOAT_TOLERANCE);
     if (!under) {
