@@ -63,7 +63,7 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
     shape = dict(positions=p, tris=t, materials=labels, rule=rule, copies=copies)
     geometry = SimpleNamespace(positions=p, rgb=rgb, tris=t, tri_double=labels, tri_mat=labels,
                                scale={}, shapes=[dict(shape, rule={'match': {'object': f'prop_{k}'}}) for k in range(shapes)],
-                               src=SimpleNamespace(names=['prop', 'leaf'], object_names=['a', 'b', 'c']))
+                               src=SimpleNamespace(names=['prop', 'leaf'], object_names=['a', 'b', 'c']), skirts=None)
     obj = SimpleNamespace(name='atrium', matrix=np.diag([2., 3, 4]).tolist(), position=[5., 6, 7],
                           kind='mesh_renderer', animator=None)
     renderer = SimpleNamespace(face_samples=(1, 1, 1, None) if flat else None, bake=True, fit=fit)

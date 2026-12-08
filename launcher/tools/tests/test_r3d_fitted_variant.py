@@ -48,7 +48,7 @@ class WriteBakedTests(unittest.TestCase):
 
         positions = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
         geometry = SimpleNamespace(positions=positions, rgb=np.full((4, 3), 100), tris=np.array([[0, 1, 2], [0, 2, 3]]),
-                                   tri_double=np.zeros(2, dtype=int), scale={"position_scale": 8})
+                                   tri_double=np.zeros(2, dtype=int), scale={"position_scale": 8}, skirts=None)
         job = SimpleNamespace(renderer=SimpleNamespace(face_samples=face_samples),
                               settings=SimpleNamespace(meshlet_triangles=MESHLET_TRIANGLES, lod=False, morph=False))
         faces = np.array([[255.0, 0.0, 0.0], [0.0, 0.0, 255.0]])
