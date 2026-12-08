@@ -2685,6 +2685,28 @@ test_overlapping_roots_behind_the_eye_still_sort_near_first(void) {
 }
 
 static void
+test_backdrop_surrounding_eye_sorts_after_foreground(void) {
+    enum { EYE_Z = -400, BACKDROP_ROOT_Z = EYE_Z - 20 };
+
+    parts_t* const backdrop = parts_buffer(&shared_parts);
+    parts_begin(backdrop);
+    parts_add_rect(backdrop, -50, -50, 50, 50, 100, 200);
+    backdrop->node.bounds.lo.z = BACKDROP_ROOT_Z;
+    parts_t* const foreground = parts_buffer(&other_parts);
+    parts_begin(foreground);
+    parts_add_rect(foreground, -50, -50, 50, 50, 0, 100);
+    const r3d_instance_t instances[] = {{.mesh = &backdrop->mesh, .backdrop = true}, {.mesh = &foreground->mesh}};
+    raster_t raster = census_raster(instances, sizeof instances / sizeof instances[0]);
+    const fixture_camera_t camera = camera_down_plus_z(0, EYE_Z, 1.0f);
+    render_view_t view = render_view_fixture(&camera, &raster, 0);
+    view.skip_hidden = true;
+    const raster_stats_t stats = raster_census(&raster, &view);
+    TEST_ASSERT_EQUAL_INT(2, stats.clusters);
+    const raster_instance_order_t* order = raster_census_head(&raster)->order;
+    TEST_ASSERT_EQUAL_INT(1, order[0].entry);
+}
+
+static void
 expect_equal_depths_keep_census_order(int count) {
     parts_t* const part = parts_buffer(&shared_parts);
     parts_begin(part);
@@ -3615,6 +3637,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_cull_off_keeps_every_cluster);
     RUN_TEST(test_a_near_part_hides_a_far_part_listed_first);
     RUN_TEST(test_overlapping_roots_behind_the_eye_still_sort_near_first);
+    RUN_TEST(test_backdrop_surrounding_eye_sorts_after_foreground);
     RUN_TEST(test_equal_depths_keep_census_order_at_the_sort_boundary);
     RUN_TEST(test_census_without_hidden_skip_has_no_instance_order);
     RUN_TEST(test_a_census_list_draws_what_raster_draw_draws_at_any_size);

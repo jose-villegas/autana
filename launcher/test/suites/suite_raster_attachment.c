@@ -545,7 +545,7 @@ test_copies_take_their_first_instance_and_each_shape_its_own_id(void) {
 
     enum { MESHES = sizeof meshes / sizeof meshes[0] };
 
-    r3d_instance_t instances[MESHES];
+    r3d_instance_t* instances = suite_test_calloc(MESHES, sizeof(*instances));
     for (int i = 0; i < MESHES; i++) {
         instances[i] = (r3d_instance_t){.mesh = &meshes[i]};
     }

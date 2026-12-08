@@ -993,8 +993,9 @@ order_instances(const raster_t* raster, draw_work_t* work) {
     const int count = raster->instance_count;
     for (int i = 0; i < count; i++) {
         const r3d_instance_t* instance = &raster->instances[i];
+        /* A backdrop surrounds the eye. Draw it after foreground depth can hide its clusters. */
         float depth = INFINITY;
-        if (culled[0] != 0) {
+        if (culled[0] != 0 && !instance->backdrop) {
             r3d_lens_t lens;
             instance_lens(&work->picture, instance, NULL, &lens);
             const box3f_t bounds = box3f_from_box3s(instance->mesh->nodes[0].bounds, 1.0F);
