@@ -17,7 +17,6 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 
 import argparse
 from dataclasses import asdict, replace
-from itertools import product
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -60,8 +59,7 @@ from r3d.objects import allocate
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
-from r3d.cards.impostor import make_impostor, measured_switch, shape_sphere, with_switch_error
-from r3d.poses import focal_px
+from r3d.cards.impostor import coarsest_shape, make_impostor, measured_switch, with_switch_error
 from r3d.scene_asset import world_placement
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
@@ -512,6 +510,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
         step["triangles_out"] = len(tris)
+    geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
+                               tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
+                               mesh_report=mesh_report, curves=curves)
     far_stored = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
@@ -525,8 +526,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         size = panel if score is None else score.size
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         for shape in shapes:
-            row, stored = bake_far_level(original_src, job, scene, shape, occluder, bounce, full_query,
-                                         size, tolerance, placement, sweep_details)
+            row, stored = bake_far_level(original_src, job, scene, geometry, shape, full_query,
+                                         size, tolerance, placement, sweep_details, recorder)
             rows.append(row)
             far_stored += stored
     for group, card_shape, _ in accepted_cards:
@@ -552,28 +553,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     stored = mesh_report.get('stored_total', len(tris) + card_triangles[1]) + far_stored
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
-    return SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris, tri_double=tri_double,
-                           tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes, curves=curves)
+    geometry.shapes = shapes
+    return geometry
 
 
-def far_level_fits(impostor, shape, camera, size, tolerance, placement):
-    """Test the smallest projected error each copy can reach in the camera region."""
-    focal = focal_px(*size, camera.half_fov_short_tan)
-    eyes = np.asarray(list(product(*zip(*camera.region))))
-    scale = np.linalg.norm(placement.matrix, ord=2) if placement is not None else 1.0
-    centre, radius = shape_sphere(shape)
-    for instance, _ in shape['copies']:
-        world = place(centre[None], instance.linear, instance.position)[0]
-        if placement is not None:
-            world = place(world[None], placement.matrix, placement.position)[0]
-        farthest = np.linalg.norm(eyes - world, axis=1).max()
-        if impostor.error * scale * focal <= tolerance * max(farthest - radius * scale, camera.near_z):
-            return True
-    return False
-
-
-def bake_far_level(src, job, scene, shape, occluder, bounce, query, size, tolerance, placement, sweep_details):
-    """Attach the masked sibling if it saves triangles and can be picked."""
+def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, placement, sweep_details, recorder):
+    """Attach the masked sibling if it saves triangles and matches the coarsest cut."""
     copies = shape['copies']
     finest = len(copies[0][1][2])
     name = src.object_names[int(copies[0][0].object_name)]
@@ -583,20 +568,29 @@ def bake_far_level(src, job, scene, shape, occluder, bounce, query, size, tolera
     details = sweep_details(name) if impostor is not None and sweep_details is not None else None
     switch, sweep = None, []
     if candidate or details is not None:
-        switch, sweep = measured_switch(src, shape, impostor, scene, query, tolerance, size=size,
+        double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
+        groups = prototype_groups(shape, double_sided)
+        coarsest, meshes = {}, {}
+        for (mirrored, _), group in groups.items():
+            first, _ = group[0]
+            reflect = np.diag([-1 if mirrored else 1, 1, 1])
+            mesh, width = shape_mesh(job, scene, geometry, shape, group, reflect, double_sided, recorder)
+            meshes[id(first)] = mesh, width
+            cut = coarsest_shape(mesh, reflect)
+            coarsest.update((int(instance.object_name), cut) for instance, _ in group)
+        shape['level_meshes'] = meshes
+        switch, sweep = measured_switch(src, shape, impostor, scene, query, coarsest, size=size,
                                         placement=placement, details=details)
         impostor = with_switch_error(impostor, shape, switch, tolerance)
-    qualified = candidate and far_level_fits(impostor, shape, scene.camera.component, size, tolerance, placement)
+    qualified = candidate and switch is not None
     stored = texture_bytes = 0
     if qualified:
         material = int(impostor.shape['labels'][0])
         group = SimpleNamespace(material=material, copies=[instance for instance, _ in copies])
-        shade_cards(src, job, scene, group, impostor.shape, occluder, bounce)
+        shade_cards(src, job, scene, group, impostor.shape, geometry.intersector, geometry.bounce)
         shape['impostor'] = impostor
-        double_sided = [i for i, material in enumerate(src.names) if material in job.settings.double_sided]
-        groups = len(prototype_groups(shape, double_sided))
-        stored = triangles * groups
-        texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * groups
+        stored = triangles * len(groups)
+        texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
     row = dict(shape=name, copies=len(copies), finest_triangles=finest, impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,
@@ -729,6 +723,7 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
     groups = prototype_groups(shape, double_sided)
     impostor = shape.get('impostor')
+    meshes = shape.get('level_meshes', {})
     far_lit = {} if impostor is None else {id(instance): lit for instance, lit in impostor.shape['copies']}
     entries, rows = [], []
     for (mirrored, _), copies in sorted(groups.items(), key=lambda group: group[0][0]):
@@ -737,29 +732,32 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
         suffix = mesh_bundle.FAR_SUFFIX if impostor is not None else ""
         mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name, sibling=suffix)
         reflect = np.diag([-1 if mirrored else 1, 1, 1])
-        entries.extend(shape_products(job, scene, geometry, shape, copies, mesh_id, reflect, double_sided, recorder))
-        far = ""
+        built = meshes.get(id(first))
+        if built is None:
+            built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
+        entries.extend(shape_products(job, shape, mesh_id, built))
         if impostor is not None:
             far = mesh_id + suffix
             far_copies = [(instance, far_lit[id(instance)]) for instance, _ in copies]
-            entries.extend(shape_products(job, scene, geometry, impostor.shape, far_copies, far, reflect,
-                                          double_sided, recorder))
+            built = shape_mesh(job, scene, geometry, impostor.shape, far_copies, reflect, double_sided, recorder)
+            entries.extend(shape_products(job, impostor.shape, far, built))
         for index, (instance, _) in enumerate(copies):
-            rows.append(dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index), mesh=mesh_id,
-                             matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
-                             colour_set=index, owner=job.object.name if job.object else name,
-                             match=shape["rule"]["match"], first=first_name,
-                             source=geometry.src.object_names[int(instance.object_name)],
-                             far=far, far_error=impostor.error if impostor is not None else 0.0))
+            row = dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index), mesh=mesh_id,
+                       matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
+                       colour_set=index, owner=job.object.name if job.object else name,
+                       match=shape["rule"]["match"], first=first_name,
+                       source=geometry.src.object_names[int(instance.object_name)])
+            if impostor is not None:
+                row.update(far=far, far_error=impostor.error)
+            rows.append(row)
     return entries, rows
 
 
-def shape_products(job, scene, geometry, shape, copies, mesh_id, reflect, double_sided, recorder):
-    """Emit one stored prototype with colour sets in copy row order."""
+def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder):
+    """Build the stored prototype and its levels with colour sets in copy row order."""
     masked = "vertex_uvs" in shape
     flat = job.renderer.face_samples and not masked
     first, lit = copies[0]
-    entries = []
     p, _, t, labels = lit
     local = place(p[t].reshape(-1, 3) - first.position, first.linear.T, 0.0) * np.diag(reflect)
     tris = np.arange(len(local)).reshape(-1, 3)
@@ -783,6 +781,15 @@ def shape_products(job, scene, geometry, shape, copies, mesh_id, reflect, double
                           colourless=True, recorder=recorder, mesh_builder=bake_lit_mesh,
                           meshlet_triangles=job.settings.meshlet_triangles, lod=job.settings.lod and not masked,
                           **geometry.scale, **options)
+    return mesh, width
+
+
+def shape_products(job, shape, mesh_id, built):
+    """Emit one stored prototype with colour sets in copy row order."""
+    mesh, width = built
+    masked = "vertex_uvs" in shape
+    flat = job.renderer.face_samples and not masked
+    entries = []
     if masked:
         luvs = uv_transfer.card_luvs(mesh, mesh.vertex_uvs, mesh.page_of_cluster)
         entries.append((uv_transfer.name_for_mesh(mesh_id), uv_transfer.TYPE, uv_transfer.pack_luvs(luvs)))

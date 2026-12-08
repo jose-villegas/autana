@@ -2,7 +2,8 @@
 """Report where a scene renderer's carved copies can switch to impostors.
 
 Writes switch.md, switch.csv and crops.png under --out. Each --shape
-substring matches the name of a carved shape's first copy.
+substring matches a carved shape's first copy. A rung passes when the
+impostor matches or beats the coarsest level on front IoU and depth order.
 """
 
 import argparse
@@ -17,11 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from r3d.cards.impostor import BACKGROUND_ID, SwitchRow  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
-from r3d.mesh_import import REPO, bake_geometry, bake_inputs  # noqa: E402
+from r3d.mesh_import import REPO, bake_geometry  # noqa: E402
 
-FIELDS = ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'wrong_order', 'silhouette_px',
-          'perimeter', 'pass', 'distance_min', 'distance_max')
-PANELS = ('Source', 'Impostor', 'Wrong order')
+FIELDS = ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou', 'wrong_order', 'level_wrong_order',
+          'pass', 'distance_min', 'distance_max')
+PANELS = ('Source', 'Coarsest level', 'Impostor', 'Impostor wrong order')
 MIN_CROP_HEIGHT = 96
 LABEL_GAP = 6
 CANVAS = '#20242b'
@@ -32,10 +33,8 @@ COPY = (112, 200, 219)
 WRONG_ORDER = (246, 94, 74)
 
 
-def report_tables(out, shapes, details, tolerance):
-    lines = ['# Impostor switch sweep', '',
-             f'Each error count may use up to {tolerance:g} pixels per source boundary pixel.',
-             'Eye distances are in source units.']
+def report_tables(out, shapes, details):
+    lines = ['# Impostor switch sweep', '', 'Eye distances are in source units.']
     with (out / 'switch.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()
@@ -43,21 +42,19 @@ def report_tables(out, shapes, details, tolerance):
             name, depth, switch = (shape[key] for key in ('shape', 'depth', 'switch_px'))
             title = name.replace('\n', ' ')
             lines += ['', f'## {title}', '', f'Depth error {depth:.4g} source units.']
-            if switch is None:
-                lines += ['', 'No ladder height has a view inside the camera region.']
-                continue
-            lines += [f'Switch at {switch} px.', '',
-                      '| Height (px) | IoU | Wrong order | Silhouette change | Perimeter | Pass | Eye distance |',
+            lines += ['', '| Height (px) | Impostor IoU | Level IoU | Impostor wrong order | Level wrong order |'
+                      ' Pass | Eye distance |',
                       '|---:|---:|---:|---:|---:|:---:|---:|']
             for entry in shape['sweep']:
                 row = SwitchRow(**entry)
                 distances = details[name][row.pixels].distances
                 near, far = min(distances), max(distances)
-                passed = row.passes(tolerance)
+                passed = row.passes()
                 writer.writerow(dict(shape=name, depth_error=depth, switch_px=switch, **entry,
                                      **{'pass': passed}, distance_min=near, distance_max=far))
-                lines.append(f'| {row.pixels} | {row.iou:.3f} | {row.wrong_order} | {row.silhouette_px} | '
-                             f'{row.perimeter:g} | {"yes" if passed else "no"} | {near:.4g}–{far:.4g} |')
+                lines.append(f'| {row.pixels} | {row.iou:.3f} | {row.level_iou:.3f} | {row.wrong_order} | '
+                             f'{row.level_wrong_order} | {"yes" if passed else "no"} | {near:.4g}–{far:.4g} |')
+            lines += ['', 'No switch: keeps its geometry.' if switch is None else f'Switch at {switch} px.']
     (out / 'switch.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
@@ -72,15 +69,17 @@ def report_crops(path, shapes, details):
     strips = []
     for shape in shapes:
         name, switch = shape['shape'], shape['switch_px']
-        if switch is None:
-            continue
         heights = [step['pixels'] for step in shape['sweep']]
-        step = heights.index(switch)
-        for pixels in heights[max(0, step - 1):step + 1][::-1]:
-            source, actual, wrong, object_id = details[name][pixels].crop
+        if switch is None:
+            selected = heights[:1]
+        else:
+            step = heights.index(switch)
+            selected = heights[max(0, step - 1):step + 1][::-1]
+        for pixels in selected:
+            source, level, actual, wrong, object_id = details[name][pixels].crop
             tinted = colour_ids(actual, object_id)
             tinted[wrong] = WRONG_ORDER
-            images = (colour_ids(source, object_id), colour_ids(actual, object_id), tinted)
+            images = (colour_ids(source, object_id), colour_ids(level, object_id), colour_ids(actual, object_id), tinted)
             strips.append((f'{name} | {pixels} px', images))
     font = ImageFont.load_default()
     _, top, _, bottom = font.getbbox('Ag')
@@ -135,9 +134,8 @@ def main(argv=None):
     report = bake_geometry(job, scene, carve=True, sweep_details=collect).mesh_report
     shapes = sorted((shape for shape in report['impostors'] if shape['shape'] in details),
                     key=lambda shape: -shape['depth'])
-    _, tolerance = bake_inputs()
     out.mkdir(parents=True, exist_ok=True)
-    report_tables(out, shapes, details, tolerance)
+    report_tables(out, shapes, details)
     report_crops(out / 'crops.png', shapes, details)
     return 0
 

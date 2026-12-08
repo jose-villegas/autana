@@ -1,5 +1,6 @@
 """Checks the impostor level: a carved prototype's crossed cards, their silhouette and depth errors, and their pages."""
 
+import csv
 import pathlib
 import sys
 import tempfile
@@ -16,6 +17,8 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 
 SIDE = 8.0
 FAR_VIEW = 1024 * SIDE
+SHARED_VIEW_REGION = ((SIDE / 2, SIDE / 2, SIDE), (2.5 * SIDE, SIDE / 2, FAR_VIEW))
+BEYOND_LADDER_REGION = ((0, 0, FAR_VIEW), (SIDE, SIDE, FAR_VIEW + SIDE))
 BOX = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
 SWEEP_TOLERANCE = 2.0
 SWEEP_LENS = 0.5
@@ -30,6 +33,13 @@ def plate(width, height, z):
     p = np.array([[0, 0, z], [width, 0, z], [0, height, z], [width, height, z]], float)
     t = np.array([[0, 1, 2], [2, 1, 3], [0, 2, 1], [2, 3, 1]])
     return p, t
+
+
+def open_frame():
+    parts = (plate(SIDE, SIDE / 2, 0.), plate(SIDE, SIDE, SIDE), plate(SIDE / 8, SIDE / 2, SIDE / 2))
+    positions = np.concatenate([p for p, _ in parts])
+    triangles = np.concatenate([t + index * len(p) for index, (p, t) in enumerate(parts)])
+    return positions, triangles
 
 
 def source_of(root, objects):
@@ -77,15 +87,12 @@ class ImpostorTests(unittest.TestCase):
     def test_an_open_deep_shape_has_more_depth_error_and_openness_than_a_solid_one_of_its_size(self):
         from r3d.cards.impostor import make_impostor
 
-        front, front_t = plate(SIDE, SIDE / 2, 0.)
-        back, back_t = plate(SIDE, SIDE, SIDE)
-        leg, leg_t = plate(SIDE / 8, SIDE / 2, SIDE / 2)
-        frame = np.concatenate([front, back, leg]), np.concatenate([front_t, back_t + 4, leg_t + 8])
+        frame = open_frame()
         settings, src = source_of(self.root, {'box': (BOX * SIDE, BOX_FACES), 'frame': frame})
         box = make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed)
-        open_frame = make_impostor(src, carved_of(src, 1), settings.alpha_keep, settings.seed)
-        self.assertGreater(open_frame.depth, box.depth)
-        self.assertGreater(open_frame.openness, box.openness)
+        frame_impostor = make_impostor(src, carved_of(src, 1), settings.alpha_keep, settings.seed)
+        self.assertGreater(frame_impostor.depth, box.depth)
+        self.assertGreater(frame_impostor.openness, box.openness)
 
     def test_the_impostor_lies_in_the_first_copys_frame(self):
         from r3d.cards.impostor import make_impostor
@@ -98,28 +105,35 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(positions[:, 0].max(), 1.01 * SIDE)
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
-    def sweep(self, objects):
+    def sweep(self, objects, coarse=None):
         from r3d.cards.impostor import make_impostor, measured_switch
         from r3d.light import AlphaTest
         from r3d.ray_query import RayQuery
 
         settings, src = source_of(self.root, objects)
         carved = carved_of(src, 0)
-        carved['positions'] = BOX * SIDE
+        positions, triangles = next(iter(objects.values()))
+        carved['positions'] = positions
         impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
         camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR,
                                  region=((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE)))
         scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-        return measured_switch(src, carved, impostor, scene, query, SWEEP_TOLERANCE, size=SWEEP_RENDER_SIZE)
+        return measured_switch(src, carved, impostor, scene, query, {0: coarse or (positions, triangles)},
+                               size=SWEEP_RENDER_SIZE)
 
-    def test_solid_box_switches_within_two_steps_of_largest_height(self):
+    def test_slab_switches_at_largest_height_when_coarse_loses_outline(self):
         from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS
 
-        switch, rows = self.sweep({'box': (BOX * SIDE, BOX_FACES)})
-        self.assertIn(switch, IMPOSTOR_SWEEP_PIXELS[:3])
+        slab = BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES
+        coarse = plate(SIDE / 2, SIDE / 2, SIDE / 8)
+        switch, rows = self.sweep({'slab': slab}, coarse)
+        self.assertEqual(switch, IMPOSTOR_SWEEP_PIXELS[0])
         self.assertEqual([row.pixels for row in rows], list(IMPOSTOR_SWEEP_PIXELS))
-        self.assertTrue(all(row.wrong_order == 0 for row in rows))
+        for row in rows:
+            self.assertGreater(row.iou, row.level_iou)
+            self.assertEqual(row.wrong_order, row.level_wrong_order)
+            self.assertTrue(row.passes())
 
     def test_a_flat_slab_seen_face_on_keeps_its_outline_at_every_height(self):
         slab = BOX * [SIDE, SIDE, SIDE / 8]
@@ -129,18 +143,18 @@ class ImpostorTests(unittest.TestCase):
         worst = min(resolved, key=lambda row: row.iou)
         self.assertGreater(worst.iou, SLAB_IOU_MIN, f"face-on outline lost at {worst.pixels} px")
 
-    def test_interleaving_plate_changes_depth_order_and_delays_switch(self):
-        box = {'box': (BOX * SIDE, BOX_FACES)}
-        alone, _ = self.sweep(box)
-        obscured, rows = self.sweep(box | {'neighbour': plate(SIDE, SIDE, SIDE * 0.75)})
-        self.assertGreater(rows[0].wrong_order, 0)
-        self.assertLess(obscured, alone)
+    def test_interleaving_plate_breaks_depth_order_at_the_smallest_height(self):
+        frame = open_frame()
+        switch, rows = self.sweep({'frame': frame, 'neighbour': plate(SIDE, SIDE, SIDE * 0.75)})
+        self.assertIsNone(switch)
+        self.assertGreater(rows[-1].wrong_order, rows[-1].level_wrong_order)
+        self.assertEqual(rows[-1].level_wrong_order, 0)
 
     def test_switch_raises_error_to_the_tolerance_at_its_projected_height(self):
         from r3d.cards.impostor import Impostor, with_switch_error
 
         radius = np.sqrt(BOX.shape[1]) * SIDE / 2
-        switch, _ = self.sweep({'box': (BOX * SIDE, BOX_FACES)})
+        switch, _ = self.sweep({'box': (BOX * SIDE, BOX_FACES)}, plate(SIDE / 2, SIDE / 2, SIDE))
         impostor = Impostor({}, 0., 0., 0., 0.)
         raised = with_switch_error(impostor, dict(positions=BOX * SIDE), switch, SWEEP_TOLERANCE)
         self.assertAlmostEqual(raised.error * switch / (2 * radius), SWEEP_TOLERANCE)
@@ -149,7 +163,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(raised.error, retained.error)
 
     def test_sweep_cli_writes_tables_and_crops(self):
-        from r3d.cards.impostor_sweep import main
+        from r3d.cards.impostor_sweep import COPY, LABEL_GAP, PANELS, main
         from PIL import Image
 
         self.repeated_source()
@@ -162,36 +176,67 @@ class ImpostorTests(unittest.TestCase):
         out = self.root / 'output'
         self.assertEqual(main([str(scene), '--object', 'mesh', '--out', str(out), '--shape', 'first']), 0)
         self.assertIn('## first', (out / 'switch.md').read_text())
-        self.assertIn('wrong_order', (out / 'switch.csv').read_text())
-        with Image.open(out / 'crops.png') as crops:
-            self.assertGreater(crops.width, crops.height)
+        with (out / 'switch.csv').open(newline='') as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertTrue(rows)
+        self.assertEqual(tuple(rows[0]), ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou',
+                                          'wrong_order', 'level_wrong_order', 'pass', 'distance_min', 'distance_max'))
 
-    def repeated_source(self):
-        source_of(self.root, {'first': (BOX * SIDE, BOX_FACES),
-                              'second': (BOX * SIDE + [2 * SIDE, 0, 0], BOX_FACES),
-                              'rest': plate(SIDE, SIDE, 3 * SIDE)})
+        self.assertEqual(PANELS, ('Source', 'Coarsest level', 'Impostor', 'Impostor wrong order'))
+        with Image.open(out / 'crops.png') as crops:
+            panel_stride = (crops.width - LABEL_GAP) // len(PANELS)
+            for column in range(len(PANELS)):
+                left = LABEL_GAP + column * panel_stride
+                self.assertIn(COPY, list(crops.crop((left, 0, left + panel_stride, crops.height)).getdata()))
+
+    def repeated_source(self, prototype=None, rest=None):
+        positions, triangles = (BOX * SIDE, BOX_FACES) if prototype is None else prototype
+        source_of(self.root, {'first': (positions, triangles),
+                              'second': (positions + [2 * SIDE, 0, 0], triangles),
+                              'rest': plate(SIDE, SIDE, 3 * SIDE) if rest is None else rest})
         path = self.root / 'mesh.import.toml'
         path.write_text(path.read_text().replace('name = "mesh"\n', '') +
                         '\nsimplify = { dense_edge = 8.0, seal_seams = false, colour_deviation = 1.0 }\n'
                         '[[variants]]\nname = "mesh"\ntriangles = 96\n')
         return path
 
-    def bake_repeats(self, region):
+    def bake_repeats(self, region, **source):
         from r3d import mesh_import
         from r3d.import_settings import albedo_jobs, load_import_settings
 
-        path = self.repeated_source()
+        path = self.repeated_source(**source)
         job, = albedo_jobs(load_import_settings(path))
         camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=0.1, region=region)
         scene = SimpleNamespace(camera=SimpleNamespace(component=camera), region=region)
         geometry = mesh_import.bake_geometry(job, scene, carve=True)
         return job, scene, geometry
 
+    def test_depth_order_failure_writes_no_far_mesh_or_copy_fields(self):
+        from r3d import mesh_bundle, mesh_import
+
+        region = ((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, FAR_VIEW))
+        job, scene, geometry = self.bake_repeats(region, prototype=open_frame(),
+                                                rest=plate(SIDE, SIDE, SIDE * 0.75))
+        mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
+        entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+        report, = geometry.mesh_report['impostors']
+        smallest = report['sweep'][-1]
+        self.assertGreater(smallest['wrong_order'], smallest['level_wrong_order'])
+        self.assertIsNone(report['switch_px'])
+        _, written = mesh_import.write_shape(job, scene, self.root, job.asset_name, geometry, geometry.shapes[0],
+                                             mesh_import.NULL_RECORDER)
+        for row in written:
+            self.assertNotIn('far', row)
+            self.assertNotIn('far_error', row)
+        self.assertFalse(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(not row['far'] and not row['far_error'] for row in rows))
+
     def test_two_copies_share_the_far_mesh_and_its_pages(self):
         from r3d import lcol_asset, lod_asset, mesh_asset, mesh_bundle, mesh_import
         from r3d.texture import texture_asset
 
-        job, scene, geometry = self.bake_repeats(((SIDE / 2, SIDE / 2, SIDE), (2.5 * SIDE, SIDE / 2, FAR_VIEW)))
+        job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
         entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
         first, second = rows
@@ -218,7 +263,7 @@ class ImpostorTests(unittest.TestCase):
         from r3d import mesh_bundle, mesh_import
         from r3d.lod.levels_stage import levels
 
-        job, scene, geometry = self.bake_repeats(((0, 0, FAR_VIEW), (SIDE, SIDE, FAR_VIEW + SIDE)))
+        job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
         start = (self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes()
         entries, rows = mesh_bundle.decode(start)
@@ -230,14 +275,16 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual([entry for entry in after if entry[0].startswith(far)],
                          [entry for entry in entries if entry[0].startswith(far)])
 
-    def test_error_above_tolerance_and_missing_region_do_not_get_an_impostor(self):
-        for region in (((SIDE, 0, 0), (2 * SIDE, SIDE, SIDE)), None):
+    def test_a_region_without_measured_eyes_does_not_get_an_impostor(self):
+        for region in (((SIDE, 0, 0), (2 * SIDE, SIDE, SIDE)), BEYOND_LADDER_REGION, None):
             with self.subTest(region=region):
                 _, _, geometry = self.bake_repeats(region)
                 shape, = geometry.shapes
                 self.assertNotIn('impostor', shape)
                 report, = geometry.mesh_report['impostors']
                 self.assertFalse(report['qualified'])
+                self.assertIsNone(report['switch_px'])
+                self.assertEqual(report['sweep'], [])
 
 
 class ImpostorPageTests(unittest.TestCase):

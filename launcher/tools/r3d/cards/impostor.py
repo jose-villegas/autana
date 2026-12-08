@@ -14,6 +14,8 @@ from r3d.cards.emit import card_corners, masked_shape
 from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
 from r3d.geometry import compact
 from r3d.light import AlphaTest
+from r3d.lit_mesh import object_cuts
+from r3d.mesh_source import with_triangles
 from r3d.objects.instances import place
 from r3d.poses import camera_rays, focal_px
 from r3d.ray_query import RayQuery
@@ -40,19 +42,18 @@ class Impostor:
 class SwitchRow:
     pixels: int
     iou: float
+    level_iou: float
     wrong_order: int
-    silhouette_px: int
-    perimeter: float
+    level_wrong_order: int
 
-    def passes(self, tolerance_px):
-        allowance = tolerance_px * self.perimeter
-        return max(self.wrong_order, self.silhouette_px) <= allowance
+    def passes(self):
+        return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
 
 
 @dataclass
 class SwitchDetail:
     distances: list[float]
-    crop: tuple[np.ndarray, np.ndarray, np.ndarray, int]
+    crop: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]
     rank: tuple[int, ...]
 
 
@@ -118,9 +119,22 @@ def first_ids(query, owners, origins, directions):
     return np.where(hit, owners[np.where(hit, tri, 0)], BACKGROUND_ID)
 
 
-def sweep_view(query, predicted, owners, replacement_owners, object_id, eye, centre, extent, camera, size,
-               to_source):
-    """First-hit IDs in a pixel-aligned crop containing both versions of the copy."""
+def coarsest_shape(mesh, reflect):
+    """The stored coarsest cut in the prototype frame shared by the impostor."""
+    tris = np.concatenate([mesh.tris[base:base + count]
+                           for (_, _, base, count, *_), shown in zip(mesh.clusters, object_cuts(mesh)[-1]) if shown])
+    return compact((mesh.pos / mesh.position_scale) * np.diag(reflect), tris)
+
+
+def switch_counts(source, actual, object_id):
+    before, after = source == object_id, actual == object_id
+    wrong = (before ^ after) & (source != BACKGROUND_ID) & (actual != BACKGROUND_ID)
+    counts = tuple(int(np.count_nonzero(mask)) for mask in (before & after, before | after, wrong))
+    return counts, wrong
+
+
+def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source):
+    """First-hit IDs in a pixel-aligned crop shared by all three versions of the copy."""
     width, height = size
     distance = np.linalg.norm(centre - eye)
     if extent < distance:
@@ -136,18 +150,14 @@ def sweep_view(query, predicted, owners, replacement_owners, object_id, eye, cen
     if to_source is not None:
         matrix, offset = to_source
         origins, directions = place(origins, matrix, offset), place(directions, matrix, 0)
-    source = first_ids(query, owners, origins, directions).reshape(pixels.shape)
-    actual = first_ids(predicted, replacement_owners, origins, directions).reshape(pixels.shape)
-    before, after = source == object_id, actual == object_id
-    different = before ^ after
-    silhouette = different & ((source == BACKGROUND_ID) | (actual == BACKGROUND_ID))
-    wrong = different & ~silhouette
-    perimeter = before & ~binary_erosion(before)
-    counts = tuple(int(np.count_nonzero(mask)) for mask in (before & after, before | after, wrong, silhouette, perimeter))
-    return counts, (source, actual, wrong, object_id)
+    source, level, actual = [first_ids(query, owners, origins, directions).reshape(pixels.shape)
+                             for query, owners in versions]
+    impostor_counts, wrong = switch_counts(source, actual, object_id)
+    level_counts, _ = switch_counts(source, level, object_id)
+    return (impostor_counts, level_counts), (source, level, actual, wrong, object_id)
 
 
-def measured_switch(src, carved, impostor, scene, query, tolerance_px, *, size=(board.PANEL_WIDTH, board.PANEL_HEIGHT),
+def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(board.PANEL_WIDTH, board.PANEL_HEIGHT),
                     placement=None, details=None) -> tuple[int | None, list[SwitchRow]]:
     camera = getattr(getattr(scene, 'camera', None), 'component', None)
     if camera is None or camera.region is None:
@@ -179,21 +189,29 @@ def measured_switch(src, carved, impostor, scene, query, tolerance_px, *, size=(
             continue
         keep = src.tri_o != object_id
         replacement = replace_with_cards(src, impostor.shape, [copy], keep, nearest=True, source_alpha=bool(alpha))
-        added = len(impostor.shape['tris'])
-        owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
-        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), replacement.p[len(src.p):]])
+        level_points, level_tris = coarsest[object_id]
+        level_points = place(level_points, copy.linear, copy.position)
+        level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
+                               np.concatenate([src.tri_t[keep], np.zeros_like(level_tris)]),
+                               np.concatenate([src.tri_m[keep], np.full(len(level_tris), len(src.textures))]),
+                               p=np.concatenate([src.p, level_points]), textures=[*src.textures, None])
+        versions = [(query, src.tri_o)]
+        for model, added, cutoff in ((level, len(level_tris), alpha),
+                                     (replacement, len(impostor.shape['tris']), alpha or MASK_CUT)):
+            masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
+            owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
+            versions.append((RayQuery(model.p, model.tri_v, variant=query.variant,
+                                      hit_filter=AlphaTest(model, cutoff, masked)), owners))
+        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), replacement.p[len(src.p):], level_points])
         extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
-        masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
-        predicted = RayQuery(replacement.p, replacement.tri_v, variant=query.variant,
-                             hit_filter=AlphaTest(replacement, alpha or MASK_CUT, masked))
         for pixels, views in zip(steps, eyes):
             for eye in views:
-                values, crop = sweep_view(query, predicted, src.tri_o, owners, object_id, eye, world_centre, extent,
-                                          camera, size, to_source)
-                total = counts.setdefault(pixels, np.zeros(len(values), dtype=np.int64))
+                values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, size, to_source)
+                total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
                 if details is not None:
-                    rank = values[2:]
+                    common, union, wrong = values[0]
+                    rank = wrong, union - common - wrong
                     detail = details.setdefault(pixels, SwitchDetail([], crop, rank))
                     where = eye if to_source is None else place(eye[None], *to_source)[0]
                     detail.distances.append(float(np.linalg.norm(where - source_centre)))
@@ -202,13 +220,12 @@ def measured_switch(src, carved, impostor, scene, query, tolerance_px, *, size=(
     rows = []
     for pixels in IMPOSTOR_SWEEP_PIXELS:
         if pixels in counts:
-            common, union, wrong, silhouette, perimeter = counts[pixels].tolist()
-            rows.append(SwitchRow(pixels, common / union if union else 1.0, wrong, silhouette, float(perimeter)))
-    if not rows:
-        return None, rows
-    switch = rows[-1].pixels
+            (common, union, wrong), (level_common, level_union, level_wrong) = counts[pixels].tolist()
+            rows.append(SwitchRow(pixels, common / union if union else 1.0,
+                                  level_common / level_union if level_union else 1.0, wrong, level_wrong))
+    switch = None
     for row in reversed(rows):
-        if not row.passes(tolerance_px):
+        if not row.passes():
             break
         switch = row.pixels
     return switch, rows
