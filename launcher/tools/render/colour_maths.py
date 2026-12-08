@@ -19,18 +19,19 @@ GAMMA = 2.2
 SRGB_TO_XYZ = ((0.4124564, 0.3575761, 0.1804375), (0.2126729, 0.7151522, 0.0721750), (0.0193339, 0.1191920, 0.9503041))
 D65_WHITE = (0.95047, 1.0, 1.08883)
 
+# srgb.h's defines, as literals: reading them from the header would put the header reader in every bake's key.
 SRGB_ENCODED_CUTOFF, SRGB_LINEAR_CUTOFF, SRGB_SLOPE, SRGB_OFFSET, SRGB_GAMMA = 0.04045, 0.0031308, 12.92, 0.055, 2.4
 SRGB_BYTE_MAX = 255
-LINEAR_TO_LMS = np.array([[0.4122214708, 0.5363325363, 0.0514459929],
+_LINEAR_TO_LMS = np.array([[0.4122214708, 0.5363325363, 0.0514459929],
                           [0.2119034982, 0.6806995451, 0.1073969566],
                           [0.0883024619, 0.2817188376, 0.6299787005]])
-LMS_TO_OKLAB = np.array([[0.2104542553, 0.7936177850, -0.0040720468],
+_LMS_TO_OKLAB = np.array([[0.2104542553, 0.7936177850, -0.0040720468],
                          [1.9779984951, -2.4285922050, 0.4505937099],
                          [0.0259040371, 0.7827717662, -0.8086757660]])
-OKLAB_TO_LMS = np.array([[1.0, 0.3963377774, 0.2158037573],
+_OKLAB_TO_LMS = np.array([[1.0, 0.3963377774, 0.2158037573],
                          [1.0, -0.1055613458, -0.0638541728],
                          [1.0, -0.0894841775, -1.2914855480]])
-LMS_TO_LINEAR = np.array([[4.0767416621, -3.3077115913, 0.2309699292],
+_LMS_TO_LINEAR = np.array([[4.0767416621, -3.3077115913, 0.2309699292],
                           [-1.2684380046, 2.6097574011, -0.3413193965],
                           [-0.0041960863, -0.7034186147, 1.7076147010]])
 
@@ -78,9 +79,9 @@ def srgb_encode_byte(linear):
 
 def oklab_from_linear(linear):
     """Linear sRGB to OKLab (l, a, b), unscaled: white is (1, 0, 0)."""
-    return np.cbrt(np.asarray(linear, np.float64) @ LINEAR_TO_LMS.T) @ LMS_TO_OKLAB.T
+    return np.cbrt(np.asarray(linear, np.float64) @ _LINEAR_TO_LMS.T) @ _LMS_TO_OKLAB.T
 
 
 def oklab_to_linear(lab):
     """OKLab to linear sRGB; out-of-gamut colours fall outside [0, 1] for the caller to clamp or reject."""
-    return (np.asarray(lab, np.float64) @ OKLAB_TO_LMS.T) ** 3 @ LMS_TO_LINEAR.T
+    return (np.asarray(lab, np.float64) @ _OKLAB_TO_LMS.T) ** 3 @ _LMS_TO_LINEAR.T

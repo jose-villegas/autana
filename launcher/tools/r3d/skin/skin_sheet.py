@@ -19,6 +19,7 @@ import pathlib
 import sys
 import tempfile
 
+import numpy as np
 from PIL import ImageDraw
 
 TOOLS = pathlib.Path(__file__).resolve().parents[2]
@@ -26,8 +27,8 @@ sys.path.insert(0, str(TOOLS))
 from docs.figures import index_hue, save_png  # noqa: E402
 from r3d import gltf_preview, skin_asset  # noqa: E402
 from r3d.skin.skin_frame import DEFAULT_POSITION_SCALE, INFLUENCES, EngineSkin  # noqa: E402
-from render.colour_maths import srgb_encode_byte  # noqa: E402
 from r3d.skin_light.skin_light_sheet import TILE, VIEW, grid, heat, label, parse_clip  # noqa: E402
+from render.colour_maths import srgb_encode_byte  # noqa: E402
 
 JOINT_RADIUS = 3
 BONE_WIDTH = 2
@@ -165,7 +166,7 @@ def main():
     asset, name, poses = clip.asset, clip.name, clip.poses
     rest = asset.sample(None, 0)
     weights = blended_colours(asset)
-    colours = asset.colors and [tuple(int(v) for v in srgb_encode_byte(rgb[:3])) for rgb in asset.colors]
+    colours = asset.colors and [tuple(rgb) for rgb in srgb_encode_byte(np.asarray(asset.colors)[:, :3]).tolist()]
     mixed = [heat((1.0 - max(w) / (sum(w) or 1.0)) / MIXED_FULL) for w in asset.weights]
     _, radius = gltf_preview.bounds(asset.positions)
 

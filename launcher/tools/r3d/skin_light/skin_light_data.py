@@ -64,7 +64,7 @@ def write(asset, path, sheet):
     out += struct.pack("<6I", len(asset.positions), len(asset.joints), len(sampled), sampled.index((clip, time)),
                        sampled.index((clip, 0.0)), frame_count(asset, clip))
     for normal, joints, weights, colour in zip(asset.normals, asset.joint_indices, asset.weights, colours):
-        out += struct.pack("<3f4B4f4B", *normal, *joints, *weights, *(int(v) for v in srgb_encode_byte(colour[:3])), 0)
+        out += struct.pack("<3f4B4f4B", *normal, *joints, *weights, *srgb_encode_byte(colour[:3]), 0)
     for clip, time in sampled:
         for m in asset.joint_matrices(asset.sample(clip, time)):
             out += struct.pack("<9f", *m[0:3], *m[4:7], *m[8:11])
