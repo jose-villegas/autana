@@ -21,6 +21,7 @@ from asset.asset_pack import build_pack
 from build import packages
 from gltf import gltf_read
 from r3d import gltf_preview, gltf_skin, lit_mesh, skin_asset
+from render.colour_maths import srgb_encode_byte
 from scene import scene_host
 sys.path.insert(0, str(TOOLS / "render"))
 import render_compare
@@ -64,7 +65,7 @@ class EngineSkin:
         self.asset = gltf_skin.SkinnedAsset(self.document, self.binary)
         self.mesh_node = next(i for i, n in enumerate(self.document["nodes"]) if "skin" in n and "mesh" in n)
         self.ordered, _, self.skeleton_name = skeleton_asset.rig(self.document, self.mesh_node)
-        self.colors = [tuple(round(gltf_preview.linear_to_srgb(c) * 255) for c in rgb[:3])
+        self.colors = [tuple(int(v) for v in srgb_encode_byte(rgb[:3]))
                        for rgb in (self.asset.colors or [(0.6,) * 3] * len(self.asset.positions))]
         self.scale = scale
         self.mesh = lit_mesh.bake_lit_mesh(self.asset.positions, self.colors, self.asset.triangles,

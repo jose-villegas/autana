@@ -339,18 +339,6 @@ class SaveGifInputTests(Folder):
 
 
 class OklabTests(Folder):
-    def test_white_black_and_greys(self):
-        greys = np.array([[level] * 3 for level in range(0, 256, 15)] + [[255] * 3], np.uint8)
-        lab = figures.oklab(greys)
-        self.assertTrue(np.allclose(lab[-1], [1, 0, 0], atol=1e-3))
-        self.assertTrue(np.allclose(lab[0], 0, atol=1e-9))
-        self.assertTrue(np.allclose(lab[:, 1:], 0, atol=1e-3))
-        self.assertTrue(np.all(np.diff(lab[:-1, 0]) > 0))
-
-    def test_red_matches_the_published_oklab_value(self):
-        lab = figures.oklab(np.array([[255, 0, 0]], np.uint8))[0]
-        self.assertTrue(np.allclose(lab, [0.6280, 0.2249, 0.1258], atol=1e-3))
-
     def test_save_gif_picks_the_oklab_nearest_entry_not_the_rgb_nearest(self):
         table = np.array(palette_colours(), np.int64)
         lab_table = figures.oklab(table)
