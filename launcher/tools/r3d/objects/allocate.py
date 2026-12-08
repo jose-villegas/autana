@@ -26,8 +26,6 @@ from r3d.process_budget import worker_pool
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
-# Each Windows spawn imports its own NumPy and SciPy runtime.
-WINDOWS_WORKER_LIMIT = 4
 # A 488-triangle cafe chair held its shape at 0.2 of its diagonal
 # and broke into eight shards at 0.4.
 MAX_FLOOR_SHARE = 0.2
@@ -450,21 +448,23 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
                 set_forkserver_preload([__name__, "r3d.simplify"])
             directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
             path = Path(directory) / "pieces"
-            options = {"max_workers": WINDOWS_WORKER_LIMIT} if sys.platform == "win32" else {}
             return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
-                                                   context=get_context(method), **options))
+                                                   context=get_context(method)))
+
+        # Windows spawn imports SciPy in every process and can exhaust the page-file commit limit.
+        measure_pool = None if sys.platform == "win32" else pool
 
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),
                                key=lambda i: -len(pieces[i].triangles))
-        if len(need_outlines) > 1:
-            for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
+        if measure_pool is not None and len(need_outlines) > 1:
+            for index, floor in zip(need_outlines, measure_pool().map(_outline_piece, need_outlines)):
                 pieces[index].__dict__["_outline_floor"] = floor
 
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
             high = max(caps, default=0.0)
-            _measure(pieces, caps, pool)
+            _measure(pieces, caps, measure_pool)
             floors = trial(high, share)
             if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
