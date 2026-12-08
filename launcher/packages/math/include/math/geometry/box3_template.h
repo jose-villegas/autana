@@ -66,10 +66,10 @@
     static inline V##_t P##_half_extent(P##_t b) { return V##_scale(V##_sub(b.hi, b.lo), OPS##_half()); }              \
                                                                                                                        \
     /* radius = sum |n_k| * half_extent_k, the reach of the box along the normal. */                                   \
+    /* Real box3 is instantiated for f and x, where dot's W equals T. */                                               \
     static inline T _##P##_plane_radius(V##_t half_extent, L##_t plane) {                                              \
-        return OPS##_add(OPS##_add(OPS##_mul(OPS##_abs(plane.normal.x), half_extent.x),                                \
-                                   OPS##_mul(OPS##_abs(plane.normal.y), half_extent.y)),                               \
-                         OPS##_mul(OPS##_abs(plane.normal.z), half_extent.z));                                         \
+        return V##_dot((V##_t){OPS##_abs(plane.normal.x), OPS##_abs(plane.normal.y), OPS##_abs(plane.normal.z)},       \
+                       half_extent);                                                                                   \
     }                                                                                                                  \
                                                                                                                        \
     /* distance_min = plane(centre) - radius. */                                                                       \

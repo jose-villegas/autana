@@ -81,8 +81,8 @@ to_step(float step) {
 }
 
 static inline __attribute__((always_inline)) void
-gradient(const r3d_span_frame_t* p, float va, float vb, float vc, int k, gradients_t* out) {
-    const r3d_span_plane_t q = r3d_span_plane_of(p, va, vb, vc);
+gradient(const r3d_span_frame_t* p, float va, float vb, float vc, float scale, int k, gradients_t* out) {
+    const r3d_span_plane_t q = r3d_span_plane_scaled(p, va, vb, vc, scale);
     out->dx[k] = to_step(q.dx);
     out->dy[k] = to_step(q.dy);
     out->base[k] = (int32_t)mathf_clamp(q.base, -2.0e9F, 2.0e9F);
@@ -93,9 +93,9 @@ gradient(const r3d_span_frame_t* p, float va, float vb, float vc, int k, gradien
 static void
 colour_gradients(const r3d_span_frame_t* p, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                  const r3d_span_vertex_t* c, gradients_t* out) {
-    gradient(p, a->r * R3D_SPAN_COLOR_SCALE, b->r * R3D_SPAN_COLOR_SCALE, c->r * R3D_SPAN_COLOR_SCALE, 1, out);
-    gradient(p, a->g * R3D_SPAN_COLOR_SCALE, b->g * R3D_SPAN_COLOR_SCALE, c->g * R3D_SPAN_COLOR_SCALE, 2, out);
-    gradient(p, a->b * R3D_SPAN_COLOR_SCALE, b->b * R3D_SPAN_COLOR_SCALE, c->b * R3D_SPAN_COLOR_SCALE, 3, out);
+    gradient(p, a->r, b->r, c->r, R3D_SPAN_COLOR_SCALE, 1, out);
+    gradient(p, a->g, b->g, c->g, R3D_SPAN_COLOR_SCALE, 2, out);
+    gradient(p, a->b, b->b, c->b, R3D_SPAN_COLOR_SCALE, 3, out);
 }
 
 static inline __attribute__((always_inline)) void
@@ -286,17 +286,17 @@ ribbon_depth(const r3d_span_ribbon_vertex_t c[R3D_SPAN_RIBBON_CORNERS], recti_t 
     }
     const float ax = r3d_span_pixels(c[0].x + c[1].x) * 0.5F;
     const float ay = r3d_span_pixels(c[0].y + c[1].y) * 0.5F;
-    const float dx = (r3d_span_pixels(c[2].x + c[3].x) * 0.5F) - ax;
-    const float dy = (r3d_span_pixels(c[2].y + c[3].y) * 0.5F) - ay;
-    const float length_squared = (dx * dx) + (dy * dy);
+    const float dx = fmaf(r3d_span_pixels(c[2].x + c[3].x), 0.5F, -ax);
+    const float dy = fmaf(r3d_span_pixels(c[2].y + c[3].y), 0.5F, -ay);
+    const float length_squared = vec2f_dot((vec2f_t){dx, dy}, (vec2f_t){dx, dy});
     if (length_squared == 0.0F) {
         return false;
     }
     const float step = ((c[2].z - c[0].z) * DEPTH_SCALE) / length_squared;
     const float zx = step * dx;
     const float zy = step * dy;
-    const float base = z + (zx * ((float)box.x + 0.5F - ax)) + (zy * ((float)box.y + 0.5F - ay));
-    const float reach = (fabsf(zx) * (float)box.w) + (fabsf(zy) * (float)box.h);
+    const float base = mathf_dot2c(zx, (float)box.x + 0.5F - ax, zy, (float)box.y + 0.5F - ay, z);
+    const float reach = fmaf(fabsf(zy), (float)box.h, fabsf(zx) * (float)box.w);
     if (!(fabsf(base) + reach < (float)INT32_MAX && fabsf(zx) <= STEP_MAX && fabsf(zy) <= STEP_MAX)) {
         return false;
     }
@@ -1068,7 +1068,7 @@ set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3
         p = (r3d_span_frame_t){0};
         set_flat(f, v[0], v[1], v[2]);
     } else if (r3d_span_frame_of(v[0], v[1], v[2], box.x, y_anchor, &p)) {
-        gradient(&p, v[0]->z * DEPTH_SCALE, v[1]->z * DEPTH_SCALE, v[2]->z * DEPTH_SCALE, 0, g);
+        gradient(&p, v[0]->z, v[1]->z, v[2]->z, DEPTH_SCALE, 0, g);
         g->base[0] = first_row_value(g, 0, box.y, y_anchor);
     } else {
         return false;
@@ -1206,7 +1206,7 @@ triangle_write_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, c
     if (f.shading == FILL_FLAT) {
         set_flat(&f, a, b, c);
     } else if (r3d_span_frame_of(a, b, c, box.x, y_anchor, &p)) {
-        gradient(&p, a->z * DEPTH_SCALE, b->z * DEPTH_SCALE, c->z * DEPTH_SCALE, 0, &g);
+        gradient(&p, a->z, b->z, c->z, DEPTH_SCALE, 0, &g);
         g.base[0] = first_row_value(&g, 0, box.y, y_anchor);
         g.in_range = r3d_span_plane_in_range(g.base[0], g.dx[0], g.dy[0], value_max[0], box);
         if (capped) {
