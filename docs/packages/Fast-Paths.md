@@ -35,14 +35,14 @@ Measured target: esp32s3 (Xtensa, LX7_ESP32_S3_MP).
 
 | Fast path | Warm cycles: fast / plain (×) | Cold cycles: fast / plain | Max error |
 |---|---|---|---|
-| [`mathf_recip`](#mathf-recip) | 26 / 59 (2.3×) | 2500 / 4500 | 1 step |
-| [`mathf_rsqrt`](#mathf-rsqrt) | 38 / 120 (3.1×) | 4000 / 9900 | 1 step |
-| [`mathf_rsqrt_approx`](#mathf-rsqrt-approx) | 24 / 120 (4.9×) | 2500 / 9900 | 5.9e-5 rel |
+| [`mathf_recip`](#mathf-recip) | 26 / 59 (2.3×) | 2400 / 4600 | 1 step |
+| [`mathf_rsqrt`](#mathf-rsqrt) | 38 / 120 (3.1×) | 4000 / 9500 | 1 step |
+| [`mathf_rsqrt_approx`](#mathf-rsqrt-approx) | 24 / 120 (4.9×) | 2400 / 9500 | 5.9e-5 rel |
 | [`mathx_rsqrt_q30`](#mathx-rsqrt-q30) (normalize) | 330 / 1100 (3.3×) | 28000 / 77000 | 4.6e-10 rel (host) |
-| [`mathx_rsqrt_q30`](#mathx-rsqrt-q30) (nlerp) | 660 / 720 (1.1×) | 60000 / 60000 | 4.6e-10 rel (host) |
-| [`mathf_repeat`](#mathf-repeat) | 63 / 140 (2.2×) | 6800 / 14000 | 0 steps |
-| [`trig_sin`](#trig-sin) | 31 / 220 (7.3×) | 4500 / 24000 | 4.6 lsb |
-| [`mathf_recip_approx`](#mathf-recip-approx) | 18 / 59 (3.3×) | 2000 / 4500 | 6.1e-5 rel |
+| [`mathx_rsqrt_q30`](#mathx-rsqrt-q30) (nlerp) | 660 / 720 (1.1×) | 59000 / 60000 | 4.6e-10 rel (host) |
+| [`mathf_repeat`](#mathf-repeat) | 63 / 140 (2.2×) | 6700 / 14000 | 0 steps |
+| [`trig_sin`](#trig-sin) | 31 / 220 (7.3×) | 4400 / 24000 | 4.6 lsb |
+| [`mathf_recip_approx`](#mathf-recip-approx) | 18 / 59 (3.3×) | 2000 / 4600 | 6.1e-5 rel |
 
 ### Size and builds
 

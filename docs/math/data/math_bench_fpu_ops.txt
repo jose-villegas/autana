@@ -1,5 +1,5 @@
 # Device ELF wrapper and direct-callee mnemonics; wrapper call targets.
-# ELF sha256=001f81aec37420d3afca8346c3140611648ac00849abdd3d1bb49290f0a18c02
+# ELF sha256=e2d2b2a39e51c07b2e0cb532a30aac68f6414ff53bdc07287004fc9c125e3882
 add_f	add (vec3)	f	64	vector	-
 add_i	add (vec3)	i	64	vector	-
 add_s	add (vec3)	s	64	vector	-
@@ -15,7 +15,7 @@ cosf_f	cosf	f	64	libm	calls _cosf
 div_recip_f	div_recip	f	64	scalar	calls __divsf3
 div_rsqrt_f	div_rsqrt	f	64	scalar	calls __divsf3, sqrtf
 dot_f	dot (vec3)	f	64	vector	madd.s
-dot_f32_n256_f	dot_f32_n256	f	1	calibration	-
+dot_f32_n256_f	dot_f32_n256	f	1	calibration	madd.s
 dot_i	dot (vec3)	i	64	vector	-
 dot_s	dot (vec3)	s	64	vector	-
 dot_x	dot (vec3)	x	64	vector	-

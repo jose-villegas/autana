@@ -1,4 +1,4 @@
-# ELF sha256=001f81aec37420d3afca8346c3140611648ac00849abdd3d1bb49290f0a18c02
+# ELF sha256=e2d2b2a39e51c07b2e0cb532a30aac68f6414ff53bdc07287004fc9c125e3882
 # row	symbol	bytes	region; sizes belong to the --from-elf build
 add_f	math_bench_add_f	60	flash
 add_i	math_bench_add_i	46	flash
@@ -20,7 +20,7 @@ div_rsqrt_f	__divsf3	-	ROM
 div_rsqrt_f	math_bench_div_rsqrt_f	50	flash
 div_rsqrt_f	sqrtf	16	flash
 dot_f	math_bench_dot_f	54	flash
-dot_f32_n256_f	math_bench_dot_f32_n256_f	43	flash
+dot_f32_n256_f	math_bench_dot_f32_n256_f	40	flash
 dot_i	math_bench_dot_i	74	flash
 dot_s	math_bench_dot_s	81	flash
 dot_x	math_bench_dot_x	499	flash
