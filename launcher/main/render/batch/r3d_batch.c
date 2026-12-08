@@ -39,7 +39,7 @@ r3d_batch_copy_radius(const r3d_lit_mesh_t* mesh) {
     const box3f_t root = box3f_from_box3s(mesh->nodes[0].bounds, 1.0F / (float)mesh->position_scale);
     const vec3f_t centre = box3f_centre(root);
     const vec3f_t half = box3f_half_extent(root);
-    return mathf_sqrt(vec3f_dot(centre, centre)) + mathf_sqrt(vec3f_dot(half, half));
+    return vec3f_length(centre) + vec3f_length(half);
 }
 
 spheref_t

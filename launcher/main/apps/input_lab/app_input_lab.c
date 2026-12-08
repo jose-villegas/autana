@@ -698,7 +698,7 @@ update_imu_round(uint32_t dt_ms, const input_t* input) {
         LOG_IMU_LINE("turn ms %u down %.*f %.*f %.*f accel %.*f %.*f %.*f gyro_deg %.1f", (unsigned)imu_round.trace_ms,
                      IMU_GRAVITY_DIGITS, (double)down.x, IMU_GRAVITY_DIGITS, (double)down.y, IMU_GRAVITY_DIGITS,
                      (double)down.z, IMU_GRAVITY_DIGITS, (double)direction.x, IMU_GRAVITY_DIGITS, (double)direction.y,
-                     IMU_GRAVITY_DIGITS, (double)direction.z, (double)sqrtf(vec3f_dot(turn_gyro_deg, turn_gyro_deg)));
+                     IMU_GRAVITY_DIGITS, (double)direction.z, (double)vec3f_length(turn_gyro_deg));
     }
     if (previous != IMU_PROBE_DONE && imu_round.step == IMU_PROBE_DONE) {
         imu_flash_ms = IMU_DONE_FLASH_MS;

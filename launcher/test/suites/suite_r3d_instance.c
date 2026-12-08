@@ -572,13 +572,13 @@ test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box(void) {
     float furthest = 0.0F;
     for (int k = 0; k < BOX3_CORNERS; k++) {
         const vec3f_t d = vec3f_sub(curve_corner(k), sphere.centre);
-        furthest = fmaxf(furthest, sqrtf(vec3f_dot(d, d)));
+        furthest = fmaxf(furthest, vec3f_length(d));
     }
     for (int v = 0; v < mesh.vertex_count; v++) {
         const vec3f_t d = vec3f_sub(
             vec3f_scale(vec3f_from_vec3s(vec3s_from_array(mesh.positions[v]), 1.0F), 1.0F / (float)CURVE_BOX_TICKS),
             sphere.centre);
-        TEST_ASSERT_TRUE_MESSAGE(sqrtf(vec3f_dot(d, d)) < furthest, "a curve corner is the furthest point");
+        TEST_ASSERT_TRUE_MESSAGE(vec3f_length(d) < furthest, "a curve corner is the furthest point");
     }
     TEST_ASSERT_FLOAT_WITHIN(1e-5F, furthest, sphere.radius);
 }

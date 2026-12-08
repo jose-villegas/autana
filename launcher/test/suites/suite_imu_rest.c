@@ -14,12 +14,10 @@
 
 static bool
 rest_test_update(imu_rest_t* rest, const input_motion_t* sample, uint32_t dt, vec3i_t* mean) {
-    const imu_rest_stage_t stage =
-        imu_rest_step(rest, sample, dt,
-                      sample != NULL
-                          && gravity_accel_trusted(sqrtf(vec3f_dot(vec3f_from_vec3i(sample->acceleration),
-                                                                   vec3f_from_vec3i(sample->acceleration)))
-                                                   / INPUT_ACCEL_ONE_G));
+    const imu_rest_stage_t stage = imu_rest_step(
+        rest, sample, dt,
+        sample != NULL
+            && gravity_accel_trusted(vec3f_length(vec3f_from_vec3i(sample->acceleration)) / INPUT_ACCEL_ONE_G));
     if (stage == IMU_REST_DONE) {
         *mean = imu_rest_mean(rest).rotation;
     }

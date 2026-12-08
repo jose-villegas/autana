@@ -689,7 +689,7 @@ placed_sphere(const mat4f_t* model, spheref_t sphere) {
         return sphere;
     }
     const vec3f_t x = {model->m[0][0], model->m[1][0], model->m[2][0]};
-    return (spheref_t){mat4f_apply(model, sphere.centre), sphere.radius * mathf_sqrt(vec3f_dot(x, x))};
+    return (spheref_t){mat4f_apply(model, sphere.centre), sphere.radius * vec3f_length(x)};
 }
 
 /* Appends to `copies` each copy of `draw`'s batch whose chunk's sphere and

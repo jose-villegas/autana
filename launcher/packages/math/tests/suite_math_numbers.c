@@ -241,7 +241,7 @@ test_normalize_divide_zero_and_float(void) {
         float q;
         const vec3f_t divided = vec3f_normalize_divide(A, float_numerators[i], &q);
         TEST_ASSERT_TRUE(vec3f_equal(normalized, divided));
-        TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, float_numerators[i] / sqrtf(vec3f_dot(A, A)), q);
+        TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, float_numerators[i] / vec3f_length(A), q);
     }
 }
 
@@ -1757,7 +1757,7 @@ static void
 rsqrt_normalize_direction(vec3f_t direction, uint32_t* maximum) {
     for (int exponent = RSQRT_MAGNITUDE_MIN; exponent <= RSQRT_MAGNITUDE_MAX; exponent += RSQRT_MAGNITUDE_STEP) {
         const vec3f_t v = vec3f_scale(direction, ldexpf(1.0F, exponent));
-        const vec3f_t want = vec3f_scale(v, 1.0F / sqrtf(vec3f_dot(v, v)));
+        const vec3f_t want = vec3f_scale(v, 1.0F / vec3f_length(v));
         const vec3f_t got = vec3f_normalize(v);
         rsqrt_track_component(want.x, got.x, maximum);
         rsqrt_track_component(want.y, got.y, maximum);

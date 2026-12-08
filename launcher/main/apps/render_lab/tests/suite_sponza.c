@@ -193,7 +193,7 @@ box_distance(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* c, v3 p) {
     const vec3f_t point = {p.x, p.y, p.z};
     const vec3f_t closest = box3f_closest_point(box3f_from_box3s(c->bounds, s), point);
     const vec3f_t delta = vec3f_sub(closest, point);
-    return sqrtf(vec3f_dot(delta, delta));
+    return vec3f_length(delta);
 }
 
 static float
@@ -306,7 +306,7 @@ test_the_flythrough_moves_smoothly_and_closes_its_loop(void) {
             const vec3f_t forward = quatf_rotate(pose.rotation, forward_axis);
             const vec3f_t step = vec3f_sub(eye, previous);
             TEST_ASSERT_TRUE_MESSAGE(vec3f_dot(step, step) < 2.0F * 2.0F, camera_name);
-            TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.001F, 1.0F, sqrtf(vec3f_dot(forward, forward)), camera_name);
+            TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.001F, 1.0F, vec3f_length(forward), camera_name);
             previous = eye;
         }
     }

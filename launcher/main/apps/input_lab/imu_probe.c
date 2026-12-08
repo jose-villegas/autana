@@ -102,7 +102,7 @@ gravity_aligned(const imu_probe_round_t* round, input_motion_t sample) {
     const vec3i_t direction = imu_probe_pose_direction(pose, round->quarter);
     if (round->step == IMU_PROBE_UPRIGHT) {
         const vec3f_t acceleration = vec3f_from_vec3i(sample.acceleration);
-        const float magnitude = sqrtf(vec3f_dot(acceleration, acceleration));
+        const float magnitude = vec3f_length(acceleration);
         return magnitude > 0.0F
                && (float)vec3i_dot(direction, sample.acceleration) >= IMU_PROBE_UPRIGHT_MIN * magnitude;
     }

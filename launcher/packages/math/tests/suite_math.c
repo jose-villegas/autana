@@ -338,7 +338,7 @@ test_rotate_around_what_it_faces_keeps_facing_it_at_the_same_distance(void) {
     transformf_look_at(&t, point, vec3f_unit_y());
     transformf_rotate_around(&t, point, (vec3f_t){0.3F, 1.0F, -0.5F}, 1.1F);
     const vec3f_t to_point = vec3f_sub(point, t.position);
-    const float reach = sqrtf(vec3f_dot(to_point, to_point));
+    const float reach = vec3f_length(to_point);
     TEST_ASSERT_FLOAT_WITHIN(SLACK, 5.0F, reach);
     assert_vec3f(vec3f_scale(to_point, 1.0F / reach), quatf_rotate(t.rotation, vec3f_unit_z()));
 }

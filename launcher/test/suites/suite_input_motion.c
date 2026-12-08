@@ -236,7 +236,7 @@ test_free_fall_and_held_recovery(void) {
     input_fake_motion(&motion);
     clock_fake_set(TEST_STEP_US);
     down = input_gravity();
-    TEST_ASSERT_FLOAT_WITHIN(TEST_EPSILON, 1, sqrtf(vec3f_dot(down, down)));
+    TEST_ASSERT_FLOAT_WITHIN(TEST_EPSILON, 1, vec3f_length(down));
     input_fake_motion(NULL);
 }
 

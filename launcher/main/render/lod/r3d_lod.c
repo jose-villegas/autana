@@ -50,7 +50,7 @@ lod_view(const r3d_lens_t* lens) {
 static float
 bounds_nearest(const lod_view_t* v, vec3f_t centre, float radius, float near_z) {
     centre = mat4f_apply(&v->view, centre);
-    return mathf_max(mathf_sqrt(vec3f_dot(centre, centre)) - (radius * v->units_per_tick), near_z);
+    return mathf_max(vec3f_length(centre) - (radius * v->units_per_tick), near_z);
 }
 
 r3d_lod_measure_t
@@ -68,7 +68,7 @@ r3d_lod_bounds_pixels(box3f_t bounds, const r3d_lod_measure_t* measure) {
     }
     const lod_view_t v = measure->view;
     const vec3f_t extent = box3f_half_extent(bounds);
-    const float radius = mathf_sqrt(vec3f_dot(extent, extent));
+    const float radius = vec3f_length(extent);
     return radius * v.units_per_tick * v.focal / bounds_nearest(&v, box3f_centre(bounds), radius, measure->near_z);
 }
 
@@ -164,8 +164,7 @@ none_can_coarsen(const r3d_lit_mesh_t* mesh, const lod_view_t* v, float near_z, 
     const vec3f_t half =
         vec3f_add(box3f_half_extent(root),
                   (vec3f_t){GROUP_CENTRE_ROUNDING_TICKS, GROUP_CENTRE_ROUNDING_TICKS, GROUP_CENTRE_ROUNDING_TICKS});
-    const float farthest = mathf_max(
-        mathf_sqrt(vec3f_dot(centre, centre)) + (mathf_sqrt(vec3f_dot(half, half)) * v->units_per_tick), near_z);
+    const float farthest = mathf_max(vec3f_length(centre) + (vec3f_length(half) * v->units_per_tick), near_z);
     const float px = (float)mesh->lod_error_least * v->units_per_tick * v->focal / farthest;
     return px > leave * (1.0F + LOD_BOUND_SLACK);
 }
@@ -650,7 +649,7 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
         const r3d_curve_t* curve = &mesh->curves[i];
         const box3f_t box = box3f_from_box3s(r3d_curve_box(curve), 1.0F);
         const vec3f_t extent = box3f_half_extent(box);
-        const float radius = mathf_sqrt(vec3f_dot(extent, extent));
+        const float radius = vec3f_length(extent);
         const float nearest = bounds_nearest(&view, box3f_centre(box), radius, lens->project.near_z);
         const float pixels_per_tick = focal_ticks / nearest;
         const float drop_at = bits32_get(curve_state, i) ? limits.leave : limits.enter;
