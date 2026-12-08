@@ -296,7 +296,7 @@ def split_reserve(rest, rate=SPLIT_RATE) -> int:
 
 @dataclass(frozen=True)
 class SharedError:
-    """The selected error and estimated triangle counts."""
+    """The selected error, each piece's nominal count and the floor share."""
 
     error: float
     counts: dict[str, int]
@@ -361,7 +361,7 @@ def piece_error(piece, error, share=FLOOR_SHARE) -> float:
 
 
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
-    """Count a piece at its capped error."""
+    """Count a piece at its capped error, excluding faces charged separately."""
     error = piece_error(piece, error, share)
     _measure((piece,), (error,))
     errors, counts = piece._measured_curve
@@ -412,7 +412,7 @@ def _refine(pieces, below, best):
 
 def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
-    triangles outside the pieces."""
+    triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
