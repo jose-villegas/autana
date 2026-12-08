@@ -581,6 +581,28 @@ test_mesh_records_follow_texturing_changes(void) {
 }
 
 static void
+test_mesh_records_follow_backdrop_changes(void) {
+    open_recording(-1);
+    rig->instance[0].backdrop = true;
+    draw_frame();
+    rig->instance[0].backdrop = false;
+    draw_frame();
+    find_records();
+
+    const found_t* changed = mesh_record(1, FRAME_RECORD_MESH, 0);
+    TEST_ASSERT_NOT_NULL(changed);
+    TEST_ASSERT_EQUAL_INT(1, count_in_frame(1, FRAME_RECORD_MESH));
+
+    frame_record_mesh_t backdrop, plain, toggled;
+    memcpy(&backdrop, mesh_record(0, FRAME_RECORD_MESH, 0)->body, sizeof backdrop);
+    memcpy(&plain, mesh_record(0, FRAME_RECORD_MESH, 1)->body, sizeof plain);
+    memcpy(&toggled, changed->body, sizeof toggled);
+    TEST_ASSERT_EQUAL_UINT8(1, backdrop.backdrop);
+    TEST_ASSERT_EQUAL_UINT8(0, plain.backdrop);
+    TEST_ASSERT_EQUAL_UINT8(0, toggled.backdrop);
+}
+
+static void
 test_a_posed_mesh_names_its_bind_and_its_palette_rides_each_keyframe_and_each_new_pose(void) {
     open_recording(-1);
     suite_set_test_cleanup(forget_notes);
@@ -1160,6 +1182,7 @@ run_frame_record_suite(void) {
     RUN_TEST(test_a_mesh_in_no_pack_is_named_by_no_pack_and_no_pack_is_named);
     RUN_TEST(test_a_mesh_lit_per_face_is_recorded_as_lit_per_face);
     RUN_TEST(test_mesh_records_follow_texturing_changes);
+    RUN_TEST(test_mesh_records_follow_backdrop_changes);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_a_pack_mounted_in_a_freed_slot_between_keyframes_is_named_again);
 #endif
