@@ -179,11 +179,8 @@ span_carry(const r3d_span_texture_setup_t* su, int y, int first, int last, bool 
     c->duv = pack_uv((int32_t)(su->s.dx * (float)UV_ONE), 0) + (uint32_t)(int32_t)(su->t.dx * (float)UV_ONE);
 }
 
-/* An INDEX4 span whose u and v divide by depth every su->divide pixels,
- * from s = u q, t = v q and q at its first pixel. u and v wrap once at the
- * start and then step in fixed point; each divide aims the next segment's
- * step at the true u and v, unwrapped, from where the steps so far reached.
- * In IRAM (RENDER_DIVIDE_ATTR). */
+/* Wrap u and v once, then aim each fixed-point segment at the next unwrapped divide.
+ * Keep reciprocal refinement in the IRAM segment loop. */
 static RENDER_DIVIDE_ATTR __attribute__((noinline, flatten)) void
 fill_divided(const r3d_span_texture_setup_t* su, uint16_t* depth, uint16_t* color, int count, carry_t* c, float s,
              float t, float q, int x, int y) {
@@ -323,13 +320,9 @@ r3d_texture_segment_px(int divide_px, float affine_bend, float extent, float z_n
     return divide;
 }
 
-/* Whether an INDEX4 triangle set up affine in `su` divides, and how far
- * apart, judged on `whole`, its unclipped box, so every window that draws a
- * part of it maps u and v alike. When it does, its u and v planes become
- * u q and v q, from the texture's tile holding vertex 0, so a far tile's
- * large u keeps its fraction through the products and divides; the level
- * stays the affine planes' pick. It sits at the flash tail, apart from
- * set_up(). */
+/* Use the unclipped box so every window picks the same divide interval.
+ * The planes use u q and v q relative to vertex 0's tile to preserve fractions in far tiles.
+ * Keep tile reduction and fused plane setup together at the flash tail. */
 static RENDER_TAIL_ATTR __attribute__((noinline, flatten)) void
 set_up_divide(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS],
               const vec2f_t uv[R3D_SPAN_CORNERS], const r3d_texture_t* texture, recti_t whole,
@@ -433,6 +426,7 @@ walk_rows(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, r
     }
 }
 
+/* Keep edge stepping and span carry setup in the plain row loop. */
 static __attribute__((noinline, flatten)) void
 walk_plain(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, recti_t box,
            const r3d_span_vertex_t* v0, const r3d_span_vertex_t* v1, const r3d_span_vertex_t* v2, bool long_on_left) {
@@ -446,7 +440,7 @@ walk_divided(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su
     walk_rows(target, su, box, v0, v1, v2, long_on_left, WALK_DIVIDED);
 }
 
-/* At the flash tail, as fill_masked(). */
+/* Keep edge stepping and span carry setup in the row loop beside fill_masked() at the flash tail. */
 static RENDER_TAIL_ATTR __attribute__((noinline, flatten)) void
 walk_cut(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, recti_t box, const r3d_span_vertex_t* v0,
          const r3d_span_vertex_t* v1, const r3d_span_vertex_t* v2, bool long_on_left) {

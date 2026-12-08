@@ -4,5 +4,5 @@ idf_component_register(SRCS ${test_sources}
     "../../../testkit/runner/idf_main.c" "../../../testkit/runner/lifecycle.c" REQUIRES math testkit
     INCLUDE_DIRS "../../tests" WHOLE_ARCHIVE)
 
-# Match the engine compiler pass used for benchmark kernels.
+# The project sets contraction for all components. Match the engine's benchmark kernel pass here.
 target_compile_options(${COMPONENT_LIB} PRIVATE -fno-ext-dce)

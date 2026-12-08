@@ -168,7 +168,7 @@ ten times a float's cost.
 | Firmware: `main` and each package | `-Werror=double-promotion -Werror=float-conversion` | a float widened to double, or a double constant in float maths, does not compile |
 | `diag` objects | `launcher/tools/build/check_no_soft_double.py` | fails a function that calls a soft-double routine unless it also logs or formats |
 | Firmware, host tests, render, camera-path sampler | `-ffp-contract=off` | the compiler leaves separate multiplications and additions separate |
-| QEMU | `MATH_FPU_RECIP=n`, `MATH_FPU_FUSED_MADD=n` | QEMU lacks the reciprocal seeds and rounds the fused product |
+| QEMU | `MATH_FPU_RECIP=n`, `MATH_FPU_FUSED_MADD=n` | Reciprocal helpers use division. QEMU's `madd.s` rounds the product and then the sum, so `fmaf` rounds twice. |
 
 - Code that needs a double on purpose casts it explicitly, in the function
   that logs it. A `%f` argument is a double by the language, hence the logging

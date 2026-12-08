@@ -60,23 +60,24 @@
                                                                                                                        \
     /* With u = (qx, qy, qz) and t = 2 (u x v): v' = v + qw*t + u x t, which is q v q^-1 */                            \
     /* expanded for a unit `q`. */                                                                                     \
+    /* Keep the cross products and multiply-add at the vector rotation site. */                                        \
     static inline __attribute__((always_inline)) V##_t P##_rotate(P##_t q, V##_t v) {                                  \
         const V##_t u = {q.x, q.y, q.z};                                                                               \
         const V##_t t = V##_scale(V##_cross(u, v), OPS##_two());                                                       \
         return V##_add(V##_madd(t, q.w, v), V##_cross(u, t));                                                          \
     }
 
-#define MATH_DEFINE_QUAT_NORMALIZE(P, V, T, OPS, DOT)                                                                  \
+#define MATH_DEFINE_QUAT_NORMALIZE(P, V, T, OPS, Q)                                                                    \
     /* normalize = q * (1 / sqrt(qx*qx + qy*qy + qz*qz + qw*qw)). Precondition: `q` is not zero. */                    \
     static inline P##_t P##_normalize(P##_t q) {                                                                       \
-        const T k = OPS##_rsqrt(DOT(q, q));                                                                            \
+        const T k = OPS##_rsqrt(Q##_dot(q, q));                                                                        \
         return (P##_t){OPS##_mul(q.x, k), OPS##_mul(q.y, k), OPS##_mul(q.z, k), OPS##_mul(q.w, k)};                    \
     }                                                                                                                  \
                                                                                                                        \
     /* normalize(a (1 - t) + b t). b is negated when a . b < 0: q and -q are one */                                    \
     /* rotation, and that takes the shorter arc. */                                                                    \
     static inline P##_t P##_nlerp(P##_t a, P##_t b, T t) {                                                             \
-        const T dot = DOT(a, b);                                                                                       \
+        const T dot = Q##_dot(a, b);                                                                                   \
         if (dot < OPS##_zero()) {                                                                                      \
             b = (P##_t){OPS##_neg(b.x), OPS##_neg(b.y), OPS##_neg(b.z), OPS##_neg(b.w)};                               \
         }                                                                                                              \

@@ -61,6 +61,7 @@ maths_wmul(int16_t a, int16_t b) {
     return mathi_wmul(a, b);
 }
 
+/* The caller must keep the sum of acc and the widened product inside int64. */
 static inline int64_t
 maths_wmadd(int16_t a, int16_t b, int64_t acc) {
     return mathi_wmadd(a, b, acc);

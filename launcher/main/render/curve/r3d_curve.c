@@ -47,6 +47,7 @@ typedef struct {
     float x, y, z;
 } corner_t;
 
+/* Keep the reciprocal and fused screen offsets at each knot's projection site. */
 static inline __attribute__((always_inline)) void
 project_knot(knot_t* knot, const r3d_lens_t* lens) {
     if (knot->point.z >= lens->project.near_z) {
@@ -66,6 +67,7 @@ knot_at(const r3d_curve_knot_t* knot, const r3d_lens_t* lens) {
     return result;
 }
 
+/* Keep the fused interpolations and projection together when clipping a near-plane crossing. */
 static inline __attribute__((always_inline)) knot_t
 knot_between(knot_t a, knot_t b, const r3d_lens_t* lens) {
     const float near = lens->project.near_z;

@@ -921,6 +921,7 @@ test_seeded_reciprocal_and_root_compose_named_steps(void) {
     }
 }
 
+/* The accuracy oracle assumes single rounding, while QEMU's madd.s rounds the product first. */
 static void
 test_diff_products_exact_cancellation_and_double_reference(void) {
     const float factors[] = {0.1F, 1.0F / 3.0F, 1e-20F, 1e20F};
@@ -945,14 +946,6 @@ test_diff_products_exact_cancellation_and_double_reference(void) {
 }
 
 static void
-test_wmadd_rounds_float_once(void) {
-    const float a = 0x1.000002p0F, b = 0x1.fffffep-1F, acc = -1.0F;
-    const float expected = (float)((double)a * b + acc);
-    TEST_ASSERT_TRUE(expected != a * b + acc);
-    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_wmadd(a, b, acc)));
-}
-
-static void
 test_wmadd_widens_integer_products(void) {
     const int64_t acc = INT64_C(1) << 32;
     TEST_ASSERT_EQUAL_INT64((int64_t)INT32_MIN * INT32_MIN + acc, mathi_wmadd(INT32_MIN, INT32_MIN, acc));
@@ -968,6 +961,19 @@ test_wmadd_saturates_fixed_product_before_saturating_sum(void) {
     TEST_ASSERT_EQUAL_INT32(INT32_MIN, mathx_wmadd(-one, one, INT32_MIN));
 }
 #endif
+
+static void
+test_wmadd_rounds_float_once(void) {
+#if defined(__XTENSA__) && !CONFIG_MATH_FPU_FUSED_MADD
+    TEST_IGNORE_MESSAGE("QEMU's madd.s rounds the product before the sum");
+#else
+    const volatile float input = 0x1.000002p0F;
+    const float a = input, b = 0x1.fffffep-1F, acc = -1.0F;
+    const float expected = 0x1.fffffcp-25F;
+    TEST_ASSERT_TRUE(expected != a * b + acc);
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_wmadd(a, b, acc)));
+#endif
+}
 
 /* Within an ulp of the quotient, measured on the side the result landed:
  * both signs, a geometric sweep over 2^-20..2^20 and each octave's edges (a
@@ -2451,10 +2457,10 @@ suite_math_numbers(void) {
 #ifndef ESP_PLATFORM
     RUN_TEST(test_seeded_reciprocal_and_root_compose_named_steps);
     RUN_TEST(test_diff_products_exact_cancellation_and_double_reference);
-    RUN_TEST(test_wmadd_rounds_float_once);
     RUN_TEST(test_wmadd_widens_integer_products);
     RUN_TEST(test_wmadd_saturates_fixed_product_before_saturating_sum);
 #endif
+    RUN_TEST(test_wmadd_rounds_float_once);
     RUN_TEST(test_the_reciprocal_is_within_an_ulp_of_the_quotient_and_usually_on_it);
 }
 

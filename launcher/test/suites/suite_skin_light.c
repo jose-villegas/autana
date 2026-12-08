@@ -398,11 +398,30 @@ test_normal_palette_refuses_nonfinite_inverse(void) {
 }
 
 static void
-test_normal_palette_refuses_identical_rows(void) {
-    const mat4f_t palette = {
-        {{1.0F, 0.8F, 0.9F, 0.0F}, {1.0F, 0.8F, 0.9F, 0.0F}, {1.0F, 0.8F, 0.9F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
-    mat3f_t normal;
-    TEST_ASSERT_FALSE(r3d_skin_normal_palette(&palette, 1, mat4f_identity(), &normal));
+test_normal_palette_refuses_proportional_rows(void) {
+    const vec3f_t repeated = {2.0F, 0.9F, 0.2F};
+    const vec3f_t distinct = {0.2F, 2.0F, 0.1F};
+    const float factors[] = {1.0F, -2.0F, 3.0F};
+    for (size_t i = 0; i < sizeof factors / sizeof factors[0]; i++) {
+        const vec3f_t scaled = vec3f_scale(repeated, factors[i]);
+        unsigned accepted = 0;
+        for (int row = 0; row < MAT3F_AXES; row++) {
+            mat4f_t palette = mat4f_identity();
+            const vec3f_t rows[] = {distinct, repeated, scaled};
+            for (int offset = 0; offset < MAT3F_AXES; offset++) {
+                const vec3f_t v = rows[offset];
+                const int r = (row + offset) % MAT3F_AXES;
+                palette.m[r][0] = v.x;
+                palette.m[r][1] = v.y;
+                palette.m[r][2] = v.z;
+            }
+            mat3f_t normal;
+            if (r3d_skin_normal_palette(&palette, 1, mat4f_identity(), &normal)) {
+                accepted |= 1U << row;
+            }
+        }
+        TEST_ASSERT_EQUAL_UINT(0, accepted);
+    }
 }
 
 static void
@@ -872,7 +891,7 @@ suite_skin_light(void) {
     RUN_TEST(test_irradiance_table_preserves_range_and_matches_float);
     RUN_TEST(test_default_direct_preserves_blended_normal_length);
     RUN_TEST(test_normal_palette_refuses_nonfinite_inverse);
-    RUN_TEST(test_normal_palette_refuses_identical_rows);
+    RUN_TEST(test_normal_palette_refuses_proportional_rows);
     RUN_TEST(test_distinct_joint_determinants_preserve_weights);
     RUN_TEST(test_joint_nonuniform_scale);
     RUN_TEST(test_entity_nonuniform_scale);

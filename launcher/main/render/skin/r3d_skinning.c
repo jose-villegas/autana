@@ -1,5 +1,6 @@
 #include "render/skin/r3d_skinning.h"
 #include <assert.h>
+#include <float.h>
 #include <limits.h>
 #include <string.h>
 #include "math/scalar/mathf_round.h"
@@ -64,7 +65,15 @@ r3d_skin_normal_palette(const mat4f_t* palette, int joints, mat4f_t world, mat3f
         const mat3f_t matrix = mat3f_mul(linear, mat3f_from_mat4(palette[joint]));
         const mat3f_t cofactor = mat3f_cofactor(matrix);
         const float det = mat3f_det(matrix);
-        if (det == 0.0F || !isfinite(det)) {
+        /* Dependent rows can leave a rounding residual in the expansion, at the scale of its terms. */
+        const float expansion_slack = 4.0F * FLT_EPSILON;
+        float tolerance = 0.0F;
+        for (int row = 0; row < MAT3F_AXES; row++) {
+            for (int col = 0; col < MAT3F_AXES; col++) {
+                tolerance += (expansion_slack * fabsf(matrix.m[row][col])) * fabsf(cofactor.m[row][col]);
+            }
+        }
+        if (fabsf(det) <= tolerance || !isfinite(det)) {
             return false;
         }
         const float reciprocal = world_scale / det;

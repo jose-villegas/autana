@@ -79,8 +79,8 @@ r3d_span_plane_of(const r3d_span_frame_t* f, float va, float vb, float vc) {
 
 static inline r3d_span_plane_t
 r3d_span_plane_scaled(const r3d_span_frame_t* f, float va, float vb, float vc, float scale) {
-    const float base = va * scale;
-    return r3d_span_plane_from_differences(f, base, fmaf(vb, scale, -base), fmaf(vc, scale, -base));
+    /* A constant attribute must step by exactly zero even when its scaled value rounds. */
+    return r3d_span_plane_from_differences(f, va * scale, (vb - va) * scale, (vc - va) * scale);
 }
 
 /* An upper bound on the depth a triangle writes inside `box`, as the

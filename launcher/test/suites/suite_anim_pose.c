@@ -91,12 +91,8 @@ assert_blend_vec3_matches_reference(vec3f_t a, vec3f_t b, float to, vec3f_t actu
     const float lhs[] = {a.x, a.y, a.z}, rhs[] = {b.x, b.y, b.z};
     const float got[] = {actual.x, actual.y, actual.z};
     for (unsigned i = 0; i < sizeof got / sizeof got[0]; i++) {
-#ifdef ESP_PLATFORM
         const float expected = lhs[i] * (1.0F - to) + rhs[i] * to;
-#else
-        const float expected = (float)(lhs[i] * (1.0 - (double)to) + rhs[i] * (double)to);
-#endif
-        /* The weight complement and the first product each round before the fused sum. */
+        /* Allow the separate product and sum in the reference to round differently from the fused step. */
         const float slack = 2.0F * FLT_EPSILON * (fabsf(lhs[i]) + fabsf(rhs[i]));
         TEST_ASSERT_FLOAT_WITHIN(slack, expected, got[i]);
     }

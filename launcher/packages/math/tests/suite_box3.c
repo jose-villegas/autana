@@ -324,12 +324,7 @@ test_box3_empty_operands_never_overlap(void) {
 
 static float
 plane_radius_reference(vec3f_t e, planef_t plane) {
-#ifdef ESP_PLATFORM
     return fabsf(plane.normal.x) * e.x + fabsf(plane.normal.y) * e.y + fabsf(plane.normal.z) * e.z;
-#else
-    return (float)((double)fabsf(plane.normal.x) * e.x + (double)fabsf(plane.normal.y) * e.y
-                   + (double)fabsf(plane.normal.z) * e.z);
-#endif
 }
 
 static bool

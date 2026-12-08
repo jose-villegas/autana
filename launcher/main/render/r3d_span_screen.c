@@ -20,6 +20,7 @@ typedef struct {
     float at, dx, dy;
 } screen_plane_t;
 
+/* Share the edge differences across the fused depth and RGB gradient setup. */
 static inline __attribute__((always_inline)) screen_plane_t
 screen_plane(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, float area2, float va,
              float vb, float vc) {

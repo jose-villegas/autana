@@ -117,6 +117,7 @@ Always an explicit call named for destination and source, both `vec2` and `vec3`
 | `P_identity()` | the no-rotation quaternion | $`(0,\ 0,\ 0,\ 1)`$ |
 | `P_from_axis_angle(axis, angle)` | rotation of `angle` about unit `axis` | $`u = \mathit{axis}\,\sin\tfrac{\mathit{angle}}{2}`$<br> $`w = \cos\tfrac{\mathit{angle}}{2}`$<br> $`(u_x,\ u_y,\ u_z,\ w)`$ |
 | `P_conjugate(q)` | inverse of a unit rotation | $`(-q_x, -q_y, -q_z, q_w)`$ |
+| `P_dot(a, b)` | four-component dot product in the quaternion's scalar type | $`a_x b_x + a_y b_y + a_z b_z + a_w b_w`$ |
 | `P_mul(a, b)` | composition: `b` first, then `a` | $`a\,b = (a_w \vec b + b_w \vec a + \vec a \times \vec b,\ a_w b_w - \vec a \cdot \vec b)`$<br> with $`\vec a = (a_x, a_y, a_z)`$ |
 | `P_from_euler(angles)` | Z, then X, then Y; `angles` is a vec3 of radians (`f`) or turns (`x`) | $`q_y\,q_x\,q_z`$<br> with $`q_k`$ the rotation by $`\mathit{angles}_k`$ about axis $`k`$ |
 | `quatf_to_euler(q)` | the angles `quatf_from_euler` takes back from unit `q` (`quatf_euler.h`; `f` only); at pitch $`\pm\frac{\pi}{2}`$ (cos pitch below `QUATF_EULER_LOCK`) roll is 0 and yaw takes the whole turn | with $`R = R_y R_x R_z`$:<br> $`\mathit{pitch} = \mathrm{atan2}(-R_{12},\ \sqrt{R_{10}^2 + R_{11}^2})`$<br> $`\mathit{yaw} = \mathrm{atan2}(R_{02}, R_{22})`$, $`\mathit{roll} = \mathrm{atan2}(R_{10}, R_{11})`$<br> locked: $`\mathit{yaw} = \mathrm{atan2}(-R_{20}, R_{00})`$ |
