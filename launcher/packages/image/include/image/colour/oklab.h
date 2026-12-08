@@ -34,3 +34,12 @@ oklabf_to_linear(oklabf_t lab) {
                      (-1.2684380046F * l3) + (2.6097574011F * m3) - (0.3413193965F * s3),
                      (-0.0041960863F * l3) - (0.7034186147F * m3) + (1.7076147010F * s3)};
 }
+
+/* Squared Euclidean distance: OKLab's own colour difference, squared. */
+static inline float
+oklabf_distance_squared(oklabf_t p, oklabf_t q) {
+    const float dl = p.l - q.l;
+    const float da = p.a - q.a;
+    const float db = p.b - q.b;
+    return (dl * dl) + (da * da) + (db * db);
+}

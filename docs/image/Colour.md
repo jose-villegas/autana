@@ -18,6 +18,8 @@ e = \begin{cases} 12.92\,c & c \le 0.0031308 \\ 1.055\,c^{1/2.4} - 0.055 & \text
 | `srgbf_encode` | Linear light to an encoded value, clamped to $`[0, 1]`$ first; NaN gives 0 |
 | `srgbf_decode_byte` | An 8-bit encoded channel to linear light |
 | `srgbf_encode_byte` | Linear light to the nearest 8-bit encoded channel; every byte round-trips |
+| `srgbf_decode_rgb888` | `0xRRGGBB` to linear light, red in `x` |
+| `srgbf_encode_rgb888` | Linear light to `0xRRGGBB`, each channel as `srgbf_encode_byte` |
 
 [`oklab.h`](../../launcher/packages/image/include/image/colour/oklab.h) converts between linear-light sRGB and OKLab with Ottosson's
 matrices.<sup>[[35]](../Citations.md#ottosson-2020)</sup> `oklabf_t` holds
@@ -28,6 +30,7 @@ $`(1, 0, 0)`$.
 |---|---|
 | `oklabf_from_linear` | Linear sRGB to OKLab |
 | `oklabf_to_linear` | OKLab to linear sRGB; out-of-gamut colours fall outside $`[0, 1]`$ for the caller to clamp or reject |
+| `oklabf_distance_squared` | Squared Euclidean distance, OKLab's colour difference squared; black to white is 1 |
 
 ## Example
 
@@ -39,13 +42,9 @@ $`(1, 0, 0)`$.
 
 uint32_t
 colour_example_lighten(uint32_t rgb, float step) {
-    const vec3f_t linear = {srgbf_decode_byte((uint8_t)(rgb >> 16)), srgbf_decode_byte((uint8_t)(rgb >> 8)),
-                            srgbf_decode_byte((uint8_t)rgb)};
-    oklabf_t lab = oklabf_from_linear(linear);
+    oklabf_t lab = oklabf_from_linear(srgbf_decode_rgb888(rgb));
     lab.l += step;
-    const vec3f_t out = oklabf_to_linear(lab); /* may leave [0, 1]; encode clamps */
-    return ((uint32_t)srgbf_encode_byte(out.x) << 16) | ((uint32_t)srgbf_encode_byte(out.y) << 8)
-           | srgbf_encode_byte(out.z);
+    return srgbf_encode_rgb888(oklabf_to_linear(lab)); /* may leave [0, 1]; encode clamps */
 }
 ```
 <!-- /generated: image-colour-example -->

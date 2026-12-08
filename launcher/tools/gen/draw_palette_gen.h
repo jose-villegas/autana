@@ -1,7 +1,6 @@
 /*
  * draw_palette_gen, host-only build-time helpers for GFX_LAYOUT_INDEXED: the
- * OKLab colour space every palette generator measures with, and the tables
- * derived from a finished palette (the reverse RGB565 -> index map and the
+ * tables derived from a finished palette (the reverse RGB565 -> index map and the
  * per-(index, Bayer phase) dither tables gfx_indexed.h reads). Choosing the
  * palette's colours is the generator's own work and stays out of this file;
  * nearest entries are found in OKLab so two entries close together do not
@@ -16,25 +15,6 @@
 #include "gfx/target/gfx_color.h"
 #include "image/palette/palette.h"
 #include "image/pixel/bayer.h"
-
-/* OKLab (Ottosson 2020), scaled by 100 so a distance reads like a CIE
- * delta E (about 1-2 is a just noticeable difference), from linear-light
- * sRGB. Exported so every palette generator measures colour the same way. */
-typedef struct {
-    double l, a, b;
-} gfx_lab_t;
-
-typedef struct {
-    double r, g, b;
-} gfx_lin_t;
-
-/* 0xRRGGBB to linear light. */
-gfx_lin_t gfx_rgb_to_lin(uint32_t rgb888);
-
-gfx_lab_t gfx_lin_to_lab(gfx_lin_t c);
-
-/* Squared OKLab distance. */
-double gfx_lab_dist2(gfx_lab_t p, gfx_lab_t q);
 
 /* Nearest-OKLab index of every one of the 65536 possible native RGB565
  * keys among `palette->entries[first_index .. palette->count)`, a plain

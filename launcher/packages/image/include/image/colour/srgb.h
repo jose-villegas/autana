@@ -4,6 +4,8 @@
 #include <math.h>
 #include <stdint.h>
 
+#include "math/linear/vec3f.h"
+
 #define SRGB_ENCODED_CUTOFF 0.04045F
 #define SRGB_LINEAR_CUTOFF  0.0031308F
 #define SRGB_SLOPE          12.92F
@@ -38,4 +40,18 @@ srgbf_decode_byte(uint8_t encoded) {
 static inline uint8_t
 srgbf_encode_byte(float linear) {
     return (uint8_t)((srgbf_encode(linear) * SRGB_BYTE_MAX) + 0.5F);
+}
+
+/* 0xRRGGBB to linear light, one channel per component. */
+static inline vec3f_t
+srgbf_decode_rgb888(uint32_t rgb) {
+    return (vec3f_t){srgbf_decode_byte((uint8_t)(rgb >> 16)), srgbf_decode_byte((uint8_t)(rgb >> 8)),
+                     srgbf_decode_byte((uint8_t)rgb)};
+}
+
+/* Linear light to 0xRRGGBB, each channel clamped and rounded as srgbf_encode_byte. */
+static inline uint32_t
+srgbf_encode_rgb888(vec3f_t linear) {
+    return ((uint32_t)srgbf_encode_byte(linear.x) << 16) | ((uint32_t)srgbf_encode_byte(linear.y) << 8)
+           | srgbf_encode_byte(linear.z);
 }

@@ -31,9 +31,7 @@ typedef struct {
 
 static inline ridge_oklch_t
 ridge_theme_to_oklch(uint32_t rgb) {
-    const oklabf_t lab =
-        oklabf_from_linear((vec3f_t){srgbf_decode_byte((uint8_t)(rgb >> 16)), srgbf_decode_byte((uint8_t)(rgb >> 8)),
-                                     srgbf_decode_byte((uint8_t)rgb)});
+    const oklabf_t lab = oklabf_from_linear(srgbf_decode_rgb888(rgb));
     return (ridge_oklch_t){lab.l, sqrtf((lab.a * lab.a) + (lab.b * lab.b)), atan2f(lab.b, lab.a)};
 }
 
@@ -44,9 +42,7 @@ ridge_oklch_to_linear(float l, float c, float h) {
 
 static inline uint32_t
 ridge_theme_from_oklch(float l, float c, float h) {
-    const vec3f_t rgb = ridge_oklch_to_linear(l, c, h);
-    return ((uint32_t)srgbf_encode_byte(rgb.x) << 16) | ((uint32_t)srgbf_encode_byte(rgb.y) << 8)
-           | (uint32_t)srgbf_encode_byte(rgb.z);
+    return srgbf_encode_rgb888(ridge_oklch_to_linear(l, c, h));
 }
 
 static inline bool

@@ -97,6 +97,31 @@ test_every_byte_round_trips(void) {
     }
 }
 
+/* 0xRRGGBB packs red highest: each channel decodes on its own and every
+ * channel byte round-trips. */
+static void
+test_rgb888_keeps_channel_order_and_round_trips(void) {
+    const vec3f_t c = srgbf_decode_rgb888(0x80FF00u);
+    TEST_ASSERT_EQUAL_FLOAT(srgbf_decode_byte(128), c.x);
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, c.y);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, c.z);
+    const uint32_t colours[] = {0x000000u, 0xFFFFFFu, 0x123456u, 0xFE01A7u};
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_HEX32(colours[i], srgbf_encode_rgb888(srgbf_decode_rgb888(colours[i])));
+    }
+}
+
+/* Black to white is the whole lightness axis: distance 1, squared 1. */
+static void
+test_distance_squared_is_symmetric_and_spans_lightness(void) {
+    const oklabf_t black = oklabf_from_linear(vec3f_zero());
+    const oklabf_t white = oklabf_from_linear(vec3f_one());
+    const oklabf_t red = oklabf_from_linear(vec3f_unit_x());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, oklabf_distance_squared(red, red));
+    TEST_ASSERT_EQUAL_FLOAT(oklabf_distance_squared(red, white), oklabf_distance_squared(white, red));
+    TEST_ASSERT_FLOAT_WITHIN(OKLAB_TOLERANCE, 1.0F, oklabf_distance_squared(black, white));
+}
+
 /* Ottosson's sRGB primaries, as CSS Color 4 tabulates them. */
 static void
 test_primaries_match_published_oklab(void) {
@@ -155,6 +180,8 @@ suite_image_colour(void) {
     RUN_TEST(test_every_byte_decodes_to_the_curve);
 #endif
     RUN_TEST(test_every_byte_round_trips);
+    RUN_TEST(test_rgb888_keeps_channel_order_and_round_trips);
+    RUN_TEST(test_distance_squared_is_symmetric_and_spans_lightness);
     RUN_TEST(test_primaries_match_published_oklab);
     RUN_TEST(test_published_oklab_returns_its_primary);
     RUN_TEST(test_greys_have_no_chroma_and_out_of_gamut_is_not_clamped);
