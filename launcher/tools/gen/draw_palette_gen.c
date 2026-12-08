@@ -42,8 +42,8 @@ draw_palette_gen_nearest(const oklabf_t* lab, int count, oklabf_t target) {
     return (draw_palette_dither_t){(uint8_t)i, (uint8_t)i, 0, sqrt(d), 0.0};
 }
 
-/* Every achievable level between entries i and j that try_dither_pair()'s
- * comment names, keeping *best and *best_cost if one of them wins. */
+/* Between entries i and j, the level nearest the target's projection onto
+ * their segment and one on each side, keeping *best and *best_cost if one wins. */
 static void
 try_dither_pair(const vec3f_t* lin, const oklabf_t* lab, int i, int j, int levels, double grain_charge, oklabf_t target,
                 vec3f_t target_lin, double* best_cost, draw_palette_dither_t* best) {
