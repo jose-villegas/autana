@@ -1,4 +1,7 @@
-/* srgb: the sRGB transfer function of IEC 61966-2-1, between linear light and encoded [0, 1]. */
+/*
+ * srgb: the sRGB transfer function of IEC 61966-2-1 between linear light and
+ * encoded [0, 1], per channel and as 0xRRGGBB.
+ */
 #pragma once
 
 #include <math.h>

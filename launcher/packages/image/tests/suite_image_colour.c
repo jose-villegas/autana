@@ -122,6 +122,17 @@ test_distance_squared_is_symmetric_and_spans_lightness(void) {
     TEST_ASSERT_FLOAT_WITHIN(OKLAB_TOLERANCE, 1.0F, oklabf_distance_squared(black, white));
 }
 
+/* The nearest entry wins, and the first of two equally near ones. */
+static void
+test_nearest_takes_the_first_of_equally_near_entries(void) {
+    const oklabf_t set[] = {{0.9F, 0.0F, 0.0F}, {0.4F, 0.1F, 0.0F}, {0.4F, -0.1F, 0.0F}};
+    float d = 0.0F;
+    TEST_ASSERT_EQUAL_INT(0, oklabf_nearest(set, 3, (oklabf_t){1.0F, 0.0F, 0.0F}, &d));
+    TEST_ASSERT_FLOAT_WITHIN(OKLAB_TOLERANCE, 0.01F, d);
+    TEST_ASSERT_EQUAL_INT(1, oklabf_nearest(set, 3, (oklabf_t){0.4F, 0.0F, 0.0F}, &d));
+    TEST_ASSERT_EQUAL_INT(2, oklabf_nearest(set, 3, (oklabf_t){0.4F, -0.2F, 0.0F}, &d));
+}
+
 /* Ottosson's sRGB primaries, as CSS Color 4 tabulates them. */
 static void
 test_primaries_match_published_oklab(void) {
@@ -182,6 +193,7 @@ suite_image_colour(void) {
     RUN_TEST(test_every_byte_round_trips);
     RUN_TEST(test_rgb888_keeps_channel_order_and_round_trips);
     RUN_TEST(test_distance_squared_is_symmetric_and_spans_lightness);
+    RUN_TEST(test_nearest_takes_the_first_of_equally_near_entries);
     RUN_TEST(test_primaries_match_published_oklab);
     RUN_TEST(test_published_oklab_returns_its_primary);
     RUN_TEST(test_greys_have_no_chroma_and_out_of_gamut_is_not_clamped);

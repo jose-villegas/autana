@@ -31,6 +31,7 @@ $`(1, 0, 0)`$.
 | `oklabf_from_linear` | Linear sRGB to OKLab |
 | `oklabf_to_linear` | OKLab to linear sRGB; out-of-gamut colours fall outside $`[0, 1]`$ for the caller to clamp or reject |
 | `oklabf_distance_squared` | Squared Euclidean distance, OKLab's colour difference squared; black to white is 1 |
+| `oklabf_nearest` | The index of a set's entry nearest a colour, the first on a tie, and its squared distance |
 
 ## Example
 

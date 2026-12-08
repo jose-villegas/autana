@@ -768,7 +768,10 @@ paint_frame(const uint8_t* grid, gfx_color_t* fb, uint8_t* grp, uint32_t time_ms
 
 /* dE: OKLab distance x100, reading like a CIE delta E (about 1-2 is a just
  * noticeable difference); every error this report prints is one. */
-#define DE_PER_OKLAB 100.0
+#define DE_PER_OKLAB              100.0
+
+/* A swatch lighter than this OKLab lightness takes black ink, else white. */
+#define SWATCH_DARK_INK_LIGHTNESS 0.6F
 
 static double
 delta_e(oklabf_t p, oklabf_t q) {
@@ -811,15 +814,8 @@ lloyd_assign(const gq_t* q, const oklabf_t* c, int k, int* assign, int iter, dou
     bool moved = false;
     *sse = 0.0;
     for (int i = 0; i < q->n; i++) {
-        int best = 0;
-        double bd = oklabf_distance_squared(q->p[i], c[0]);
-        for (int j = 1; j < k; j++) {
-            const double d = oklabf_distance_squared(q->p[i], c[j]);
-            if (d < bd) {
-                bd = d;
-                best = j;
-            }
-        }
+        float bd;
+        const int best = oklabf_nearest(c, k, q->p[i], &bd);
         if (iter == 0 || assign[i] != best) {
             moved = true;
         }
@@ -869,11 +865,8 @@ static double
 group_max_error(const gq_t* q) {
     double worst = 0.0;
     for (int i = 0; i < q->n; i++) {
-        double bd = oklabf_distance_squared(q->p[i], q->c[0]);
-        for (int j = 1; j < q->k; j++) {
-            const double d = oklabf_distance_squared(q->p[i], q->c[j]);
-            bd = d < bd ? d : bd;
-        }
+        float bd;
+        oklabf_nearest(q->c, q->k, q->p[i], &bd);
         worst = bd > worst ? bd : worst;
     }
     return sqrt(worst);
@@ -893,11 +886,8 @@ plan_next(gq_t* q) {
     int worst = -1;
     double wd = 0.0;
     for (int i = 0; i < q->n; i++) {
-        double bd = oklabf_distance_squared(q->p[i], q->c[0]);
-        for (int j = 1; j < q->k; j++) {
-            const double d = oklabf_distance_squared(q->p[i], q->c[j]);
-            bd = d < bd ? d : bd;
-        }
+        float bd;
+        oklabf_nearest(q->c, q->k, q->p[i], &bd);
         const double score = minimax ? bd : bd * q->w[i];
         if (score > wd) {
             wd = score;
@@ -1633,7 +1623,7 @@ write_swatches(const char* dir) {
         }
         const uint32_t c = key_rgb888(palette[i]);
         fill(rgb, w, x0 + 1, y0 + 1, x0 + SWATCH_W - 1, y0 + SWATCH_H - 1, c);
-        const uint32_t ink = key_lab[palette[i]].l > 0.6F ? 0x000000 : 0xFFFFFF;
+        const uint32_t ink = key_lab[palette[i]].l > SWATCH_DARK_INK_LIGHTNESS ? 0x000000 : 0xFFFFFF;
         char label[8];
         snprintf(label, sizeof label, "%d", i);
         draw_text(rgb, w, x0 + 4, y0 + 5, label, 3, ink);
@@ -1648,7 +1638,6 @@ write_swatches(const char* dir) {
 /* 16 colours, ordered dither */
 
 #define EGA_ENTRIES      16
-#define EGA_LEVELS       16
 #define EGA_REFINE_PASS  8
 #define EGA_POINTS_MAX   4096
 
@@ -1663,11 +1652,8 @@ typedef struct {
     oklabf_t lab[EGA_ENTRIES];
 } ega_palette_t;
 
-typedef struct {
-    uint8_t lo, hi, level;
-    double error; /* perceived: the pattern's linear-light average */
-    double grain; /* distance between the two entries it alternates */
-} ega_choice_t;
+/* draw_palette_gen's dither, its error and grain in dE. */
+typedef draw_palette_dither_t ega_choice_t;
 
 typedef struct {
     int n;
@@ -1682,60 +1668,23 @@ ega_set(ega_palette_t* pal, int i, uint16_t key) {
     pal->lab[i] = key_lab[key];
 }
 
-/* The single nearest entry, never a blend: where ega_choose() starts its
- * search, and the dither exploration's variant (e). */
 static ega_choice_t
-ega_nearest_single(const ega_palette_t* pal, oklabf_t target) {
-    ega_choice_t best = {0, 0, 0, 1e30, 0.0};
-    for (int i = 0; i < EGA_ENTRIES; i++) {
-        const double e = delta_e(target, pal->lab[i]);
-        if (e < best.error) {
-            best = (ega_choice_t){(uint8_t)i, (uint8_t)i, 0, e, 0.0};
-        }
-    }
-    return best;
+ega_in_de(ega_choice_t ch) {
+    ch.error *= DE_PER_OKLAB;
+    ch.grain *= DE_PER_OKLAB;
+    return ch;
 }
 
-/* Every achievable dither level between entries i and j (the level nearest
- * the target's least-squares projection onto that segment, plus one on
- * each side), keeping best/best_cost if one of them wins. */
-static void
-ega_try_pair(const ega_palette_t* pal, vec3f_t c, oklabf_t target, int i, int j, double* best_cost,
-             ega_choice_t* best) {
-    const vec3f_t d = vec3f_sub(pal->lin[j], pal->lin[i]);
-    const double den = vec3f_dot(d, d);
-    if (den <= 0.0) {
-        return;
-    }
-    const double t = vec3f_dot(vec3f_sub(c, pal->lin[i]), d) / den;
-    const int centre = (int)lround(t * EGA_LEVELS);
-    const double grain = delta_e(pal->lab[i], pal->lab[j]);
-    for (int level = centre - 1; level <= centre + 1; level++) {
-        if (level < 1 || level >= EGA_LEVELS) {
-            continue;
-        }
-        const vec3f_t mix = vec3f_madd(d, (float)level / EGA_LEVELS, pal->lin[i]);
-        const double e = delta_e(target, oklabf_from_linear(mix));
-        const double cost = e + (EGA_GRAIN_CHARGE * grain);
-        if (cost < *best_cost) {
-            *best_cost = cost;
-            *best = (ega_choice_t){(uint8_t)i, (uint8_t)j, (uint8_t)level, e, grain};
-        }
-    }
+/* The single nearest entry, never a blend: the dither exploration's variant (e). */
+static ega_choice_t
+ega_nearest_single(const ega_palette_t* pal, oklabf_t target) {
+    return ega_in_de(draw_palette_gen_nearest(pal->lab, EGA_ENTRIES, target));
 }
 
 static ega_choice_t
 ega_choose(const ega_palette_t* pal, uint16_t key) {
-    const vec3f_t c = key_lin[key];
-    const oklabf_t target = key_lab[key];
-    ega_choice_t best = ega_nearest_single(pal, target);
-    double best_cost = best.error;
-    for (int i = 0; i < EGA_ENTRIES; i++) {
-        for (int j = i + 1; j < EGA_ENTRIES; j++) {
-            ega_try_pair(pal, c, target, i, j, &best_cost, &best);
-        }
-    }
-    return best;
+    return ega_in_de(draw_palette_gen_choose_dither(pal->lin, pal->lab, EGA_ENTRIES, BAYER4_LEVELS, EGA_GRAIN_CHARGE,
+                                                    key_lab[key], key_lin[key]));
 }
 
 static double
@@ -1756,11 +1705,8 @@ ega_farthest_seed(oklabf_t* c, const ega_points_t* pts) {
         int far = 0;
         double fd = -1.0;
         for (int i = 0; i < pts->n; i++) {
-            double bd = 1e30;
-            for (int m = 0; m < j; m++) {
-                const double d = oklabf_distance_squared(key_lab[pts->key[i]], c[m]);
-                bd = d < bd ? d : bd;
-            }
+            float bd;
+            oklabf_nearest(c, j, key_lab[pts->key[i]], &bd);
             if (bd * pts->w[i] > fd) {
                 fd = bd * pts->w[i];
                 far = i;
@@ -1779,12 +1725,8 @@ ega_lloyd(oklabf_t* c, const ega_points_t* pts) {
         double sw[EGA_ENTRIES] = {0};
         for (int i = 0; i < pts->n; i++) {
             const oklabf_t p = key_lab[pts->key[i]];
-            int best = 0;
-            for (int j = 1; j < EGA_ENTRIES; j++) {
-                if (oklabf_distance_squared(p, c[j]) < oklabf_distance_squared(p, c[best])) {
-                    best = j;
-                }
-            }
+            float d;
+            const int best = oklabf_nearest(c, EGA_ENTRIES, p, &d);
             sl[best] += pts->w[i] * p.l;
             sa[best] += pts->w[i] * p.a;
             sb[best] += pts->w[i] * p.b;

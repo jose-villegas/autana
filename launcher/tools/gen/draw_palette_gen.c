@@ -29,79 +29,54 @@ draw_palette_gen_build_index_map(const palette_t* palette, int first_index, uint
 
     for (int k = 0; k < 65536; k++) {
         const oklabf_t target = rgb565_native_to_lab((uint16_t)k);
-        int best = first_index;
-        double best_d = 1e30;
-        for (int i = first_index; i < palette->count; i++) {
-            const double d = oklabf_distance_squared(target, entry_lab[i]);
-            if (d < best_d) {
-                best_d = d;
-                best = i;
-            }
-        }
-        out_map[k] = (uint8_t)best;
+        float d;
+        out_map[k] =
+            (uint8_t)(first_index + oklabf_nearest(entry_lab + first_index, palette->count - first_index, target, &d));
     }
 }
 
-/* One 16-colour palette entry's dither choice for a target colour: the
- * single nearest entry, or the finest-matching point along the segment
- * between the two entries whose linear-light blend comes closest, the
- * same two-stage search main/apps/sand/tools/shading_palette.c's own
- * ega_choose() used before this was generalised out of it. */
-typedef struct {
-    uint8_t lo, hi, level; /* level: 0-16, sixteenths of the way to `hi` */
-} dither_choice_t;
-
-/* Stage one of choose_dither(), and GFX_DITHER_NONE's own whole answer:
- * the single nearest entry, never a blend. */
-static dither_choice_t
-nearest_choice(const oklabf_t* lab, int count16, oklabf_t target, double* out_cost) {
-    dither_choice_t best = {0, 0, 0};
-    double best_cost = 1e30;
-    for (int i = 0; i < count16; i++) {
-        const double e = sqrt(oklabf_distance_squared(target, lab[i]));
-        if (e < best_cost) {
-            best_cost = e;
-            best = (dither_choice_t){(uint8_t)i, (uint8_t)i, 0};
-        }
-    }
-    *out_cost = best_cost;
-    return best;
+draw_palette_dither_t
+draw_palette_gen_nearest(const oklabf_t* lab, int count, oklabf_t target) {
+    float d;
+    const int i = oklabf_nearest(lab, count, target, &d);
+    return (draw_palette_dither_t){(uint8_t)i, (uint8_t)i, 0, sqrt(d), 0.0};
 }
 
-/* Every achievable dither level between entries i and j (the level nearest
- * the target's least-squares projection onto that segment, plus one on
- * each side), keeping best/best_cost if one of them wins. */
+/* Every achievable level between entries i and j that try_dither_pair()'s
+ * comment names, keeping *best and *best_cost if one of them wins. */
 static void
-try_dither_pair(const vec3f_t* lin, int i, int j, oklabf_t target, vec3f_t target_lin, double* best_cost,
-                dither_choice_t* best) {
+try_dither_pair(const vec3f_t* lin, const oklabf_t* lab, int i, int j, int levels, double grain_charge, oklabf_t target,
+                vec3f_t target_lin, double* best_cost, draw_palette_dither_t* best) {
     const vec3f_t d = vec3f_sub(lin[j], lin[i]);
     const double den = vec3f_dot(d, d);
     if (den <= 0.0) {
         return;
     }
     const double t = vec3f_dot(vec3f_sub(target_lin, lin[i]), d) / den;
-    const int centre = (int)lround(t * 16.0);
+    const int centre = (int)lround(t * levels);
+    const double grain = sqrt(oklabf_distance_squared(lab[i], lab[j]));
     for (int level = centre - 1; level <= centre + 1; level++) {
-        if (level < 1 || level >= 16) {
+        if (level < 1 || level >= levels) {
             continue;
         }
-        const vec3f_t mix = vec3f_madd(d, (float)level / 16.0F, lin[i]);
+        const vec3f_t mix = vec3f_madd(d, (float)level / (float)levels, lin[i]);
         const double e = sqrt(oklabf_distance_squared(target, oklabf_from_linear(mix)));
-        if (e < *best_cost) {
-            *best_cost = e;
-            *best = (dither_choice_t){(uint8_t)i, (uint8_t)j, (uint8_t)level};
+        const double cost = e + (grain_charge * grain);
+        if (cost < *best_cost) {
+            *best_cost = cost;
+            *best = (draw_palette_dither_t){(uint8_t)i, (uint8_t)j, (uint8_t)level, e, grain};
         }
     }
 }
 
-static dither_choice_t
-choose_dither(const vec3f_t* lin, const oklabf_t* lab, int count16, oklabf_t target, vec3f_t target_lin) {
-    double best_cost;
-    dither_choice_t best = nearest_choice(lab, count16, target, &best_cost);
-
-    for (int i = 0; i < count16; i++) {
-        for (int j = i + 1; j < count16; j++) {
-            try_dither_pair(lin, i, j, target, target_lin, &best_cost, &best);
+draw_palette_dither_t
+draw_palette_gen_choose_dither(const vec3f_t* lin, const oklabf_t* lab, int count, int levels, double grain_charge,
+                               oklabf_t target, vec3f_t target_lin) {
+    draw_palette_dither_t best = draw_palette_gen_nearest(lab, count, target);
+    double best_cost = best.error;
+    for (int i = 0; i < count; i++) {
+        for (int j = i + 1; j < count; j++) {
+            try_dither_pair(lin, lab, i, j, levels, grain_charge, target, target_lin, &best_cost, &best);
         }
     }
     return best;
@@ -119,12 +94,12 @@ lin_lab_of_palette16(const palette_t* palette16, vec3f_t out_lin[16], oklabf_t o
 /* palette256 entry `i`'s own dither choice against palette16, the one
  * step every build function below shares; only how each lays lo/hi/level
  * onto pixels or cells differs. */
-static dither_choice_t
+static draw_palette_dither_t
 dither_choice_of_entry(const palette_t* palette256, int i, const vec3f_t* lin16, const oklabf_t* lab16, int count16) {
     const uint32_t rgb888 = rgb565be_to_rgb888(palette256->entries[i]);
     const vec3f_t target_lin = srgbf_decode_rgb888(rgb888);
     const oklabf_t target_lab = oklabf_from_linear(target_lin);
-    return choose_dither(lin16, lab16, count16, target_lab, target_lin);
+    return draw_palette_gen_choose_dither(lin16, lab16, count16, BAYER4_LEVELS, 0.0, target_lab, target_lin);
 }
 
 /* palette256 entry `i`'s own NEAREST palette16 entry, never a blend:
@@ -133,8 +108,7 @@ static uint8_t
 nearest_index_of_entry(const palette_t* palette256, int i, const oklabf_t* lab16, int count16) {
     const uint32_t rgb888 = rgb565be_to_rgb888(palette256->entries[i]);
     const oklabf_t target_lab = lab_of_rgb888(rgb888);
-    double cost;
-    return nearest_choice(lab16, count16, target_lab, &cost).lo;
+    return draw_palette_gen_nearest(lab16, count16, target_lab).lo;
 }
 
 void
@@ -145,7 +119,7 @@ draw_palette_gen_build_dither16(const palette_t* palette256, const palette_t* pa
     lin_lab_of_palette16(palette16, lin16, lab16);
 
     for (int i = 0; i < palette256->count; i++) {
-        const dither_choice_t ch = dither_choice_of_entry(palette256, i, lin16, lab16, palette16->count);
+        const draw_palette_dither_t ch = dither_choice_of_entry(palette256, i, lin16, lab16, palette16->count);
         const uint8_t alpha = ch.level == 0 ? 0u : (uint8_t)(ch.level * 16u);
 
         for (int py = 0; py < 4; py++) {
@@ -182,7 +156,7 @@ draw_palette_gen_build_dither_cell(const palette_t* palette256, const palette_t*
     static const uint8_t bayer2x2[4] = {0, 8, 12, 4};
 
     for (int i = 0; i < palette256->count; i++) {
-        const dither_choice_t ch = dither_choice_of_entry(palette256, i, lin16, lab16, palette16->count);
+        const draw_palette_dither_t ch = dither_choice_of_entry(palette256, i, lin16, lab16, palette16->count);
         if (!bayer2) {
             /* checker: solid when the search found no worthwhile blend,
              * else alternating; matches
@@ -207,7 +181,7 @@ draw_palette_gen_build_dither_checker2(const palette_t* palette256, const palett
     lin_lab_of_palette16(palette16, lin16, lab16);
 
     for (int i = 0; i < palette256->count; i++) {
-        const dither_choice_t ch = dither_choice_of_entry(palette256, i, lin16, lab16, palette16->count);
+        const draw_palette_dither_t ch = dither_choice_of_entry(palette256, i, lin16, lab16, palette16->count);
         for (int py = 0; py < 2; py++) {
             for (int px = 0; px < 2; px++) {
                 const bool hi = ch.level != 0 && ((px + py) & 1) != 0;
