@@ -161,7 +161,7 @@ def sided_light(points, normals, double, front_albedo, back_albedo, intersector,
     return np.concatenate([front, back], axis=1)
 
 
-def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, preserve_corners=False, keep_faces=False):
+def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, preserve_corners=False):
     """Vertices split along creases and lit on their own normals, near colours merged. With `preserve_corners`,
     for geometry already simplified, the colours are fitted to its faces instead (face_fit) and no vertex merges. In a scene with a
     double-sided material (src.two_sided) colours have six channels: the front, lit on the normal, and the back,
@@ -191,7 +191,7 @@ def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *,
         return corner_pos, vrgb[inverse], np.arange(len(corner_pos)).reshape(-1, 3), labels
     welded = np.unique(np.round(vpos * grid).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
     vrgb = lit(vpos, vn, vertex_spacing(vpos, vtris), welded)
-    return merge_matching_colours(vpos, vrgb, vtris, grid, job.bake.colour_merge_step, labels=labels, keep_faces=keep_faces)
+    return merge_matching_colours(vpos, vrgb, vtris, grid, job.bake.colour_merge_step, labels=labels)
 
 
 def shade_unlit(src, material, mp, mt, double):
@@ -281,7 +281,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
         else:
             stand = shape_at_floor(*mesh, PERMISSIVE)
         stand_ins[obj] = shade_placed(source, job, scene, stand.positions, stand.rgb, stand.tris, stand.materials,
-                                    occluder, bounce, preserve_corners=True, lit=job.bake is not None)
+                                    occluder, bounce, preserve_corners=True, lit=job.bake is not None)[0]
     return stand_ins
 
 
@@ -494,27 +494,27 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     # Cards are paid first: each copy draws its card and each prototype stores it.
     card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
                       sum(report['triangles'] for _, _, report in accepted_cards))
-    skirt_records = []
+    deferred_skirts: skirts.SkirtEdges | None = None
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners):
             steps = settings.simplify
-            positions, rgb, tris, tri_mat = simplify(positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
-                                                   allocation=Allocation(tri_o=owners, object_names=src.object_names,
-                                                                         material_names=src.names, selection=selected,
-                                                                         double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
-                                                                         ceiling=ceiling, fixed=card_triangles,
-                                                                         split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
-                                                                         shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,
-                                                                                                             occluder, bounce, **kw)) if job.bake else None,
-                                                                         shade_shared=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m,
-                                                                                                             occluder, bounce, preserve_corners=True, **kw))
-                                                                                      if job.bake and carve else None,
-                                                                         report=mesh_report, shapes=shapes,
-                                                                         held=np.concatenate(all_held) if all_held else None,
-                                                                         stand_ins=stand_ins,
-                                                                         skirt_records=skirt_records,
-                                                                         camera=seal_camera(scene) if steps.seal_seams else None),
-                                                   colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
+            allocation = Allocation(
+                tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
+                double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
+                ceiling=ceiling, fixed=card_triangles,
+                split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
+                shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce, **kw))
+                      if job.bake else None,
+                shade_shared=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce,
+                                                                   preserve_corners=True, **kw))
+                             if job.bake and carve else None,
+                report=mesh_report, shapes=shapes, held=np.concatenate(all_held) if all_held else None,
+                stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
+                camera=seal_camera(scene) if steps.seal_seams else None)
+            positions, rgb, tris, tri_mat = simplify(
+                positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
+                allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
+            deferred_skirts = allocation.skirts
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
         step["triangles_out"] = len(tris)
@@ -543,7 +543,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
     return SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris, tri_double=tri_double,
                            tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes,
-                           curves=curves, skirt_records=skirt_records)
+                           curves=curves, skirts=deferred_skirts)
 
 
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
@@ -569,8 +569,8 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
 
 
 def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bounce, *, preserve_corners=False,
-                 groups=None, lit=True, keep_order=False):
-    """Light placed triangles in material groups against the source occluder."""
+                 groups=None, lit=True):
+    """Light placed triangles in material groups and return their source face rows."""
     out_p, out_c, out_t, out_rows = [], [], [], []
     base = 0
     groups = labels if groups is None else groups
@@ -580,9 +580,8 @@ def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bou
         p, t = compact(positions, tris[rows])
         double = src.names[material] in job.settings.double_sided
         if lit:
-            options = dict(keep_faces=True) if keep_order else {}
             p, c, t, rows = shade_lit(src, job, scene, material, p, t, double, intersector, bounce,
-                                      labels=rows, preserve_corners=preserve_corners, **options)
+                                      labels=rows, preserve_corners=preserve_corners)
         else:
             p, c, t = shade_unlit(src, material, p, t, double)
         out_p.append(p)
@@ -591,11 +590,8 @@ def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bou
         out_rows.append(rows)
         base += len(p)
     rows = np.concatenate(out_rows)
-    faces = np.concatenate(out_t)
-    if keep_order:
-        order = np.argsort(rows)
-        faces, rows = faces[order], rows[order]
-    return np.concatenate(out_p), np.concatenate(out_c), faces, labels[rows]
+    mesh = np.concatenate(out_p), np.concatenate(out_c), np.concatenate(out_t), labels[rows]
+    return mesh, rows
 
 
 def flat_colours(job, scene, geometry, face_samples, **knobs):
@@ -631,16 +627,14 @@ def flat_colours(job, scene, geometry, face_samples, **knobs):
 
 def finish_skirts(geometry, face_rgb):
     """Append skirts after the surface colours have been sampled."""
-    records = getattr(geometry, "skirt_records", ())
-    if not records:
+    borders = geometry.skirts
+    if borders is None:
         return geometry, face_rgb
-    borders, = records
     labels = np.column_stack((geometry.tri_double, geometry.tri_mat))
     p, c, t, labels = skirts.append_skirts(geometry.positions, geometry.rgb, geometry.tris, labels, borders)
     double, materials = labels.T
-    if face_rgb is not None:
-        face_rgb = np.concatenate((face_rgb, np.repeat(face_rgb[borders.adjacent], skirts.TRIANGLES_PER_QUAD, axis=0)))
-    fields = dict(positions=p, rgb=c, tris=t, tri_double=double, tri_mat=materials, skirt_records=())
+    face_rgb = np.concatenate((face_rgb, np.repeat(face_rgb[borders.adjacent], skirts.TRIANGLES_PER_QUAD, axis=0)))
+    fields = dict(positions=p, rgb=c, tris=t, tri_double=double, tri_mat=materials, skirts=None)
     return SimpleNamespace(**(vars(geometry) | fields)), face_rgb
 
 
@@ -658,7 +652,7 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
     if renderer.face_samples and len(geometry.tris):
         with recorder.step("face colours", len(geometry.tris)):
             face_rgb = flat_colours(job, scene, geometry, renderer.face_samples)
-    geometry, face_rgb = finish_skirts(geometry, face_rgb)
+        geometry, face_rgb = finish_skirts(geometry, face_rgb)
     entries = []
     mesh = SimpleNamespace(pos=geometry.positions, tris=geometry.tris, clusters=[], nodes=[])
     if len(geometry.tris):

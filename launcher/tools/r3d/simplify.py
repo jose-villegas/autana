@@ -1,7 +1,7 @@
 """Collapse lit geometry under shared shape error, preserving contacts and placed copies."""
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 import math
 import pathlib
@@ -16,6 +16,7 @@ from .lit_mesh import POSITION_SCALE
 from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
                       merge_vertex_locks, prune_components, simplify_with_update)
 from .objects import allocate, contact, detail, skirts
+from .objects.skirts import SkirtEdges
 from .repair import repair, seal_tolerance, weld_borders
 from .tessellate import split_marked_edges
 
@@ -108,7 +109,8 @@ class Allocation:
     double_sided: tuple = ()
     held: object = None
     stand_ins: dict | None = None
-    skirt_records: list[skirts.SkirtEdges] | None = None
+    defer_skirts: bool = False
+    skirts: SkirtEdges | None = field(init=False, default=None)
 
 
 def object_groups(pos, tris, tri_o, *, welded=None):
@@ -795,27 +797,11 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                  for (_, piece), row in zip(prototypes, shared)}
     allocate.check(drawn + reserve, stored + reserve, triangles, allocation.ceiling)
 
-    if borders is not None:
-        rest_budget += skirt_triangles
-        offset = 0
-        for run in rest_passes:
-            row = run.row
-            owners = run.result[1]
-            local = borders.adjacent - offset
-            local = local[(local >= 0) & (local < len(owners))]
-            ids, counts = np.unique(owners[local], return_counts=True)
-            added = len(local) * skirts.TRIANGLES_PER_QUAD
-            row['object_triangles'].update({int(obj): row['object_triangles'][obj] + int(count) * skirts.TRIANGLES_PER_QUAD
-                                            for obj, count in zip(ids, counts)})
-            row['output_triangles'] += added
-            row['budget'] += added
-            offset += len(owners)
-
     shade = allocation.shade_shared or allocation.shade
     for shape in shapes:
         if shade is not None:
             # Shared copies shade in prototype material order, which their triangle list shares.
-            shape['copies'] = [(instance, shade(*lit, groups=shape['materials'])) for instance, lit in shape['copies']]
+            shape['copies'] = [(instance, shade(*lit, groups=shape['materials'])[0]) for instance, lit in shape['copies']]
     emitted = []
     if rest_mesh is not None:
         p, c, t, m = rest_mesh
@@ -823,8 +809,23 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             first, welded = weld_map(np.column_stack([p, c]), tolerance=None)
             p, c, t = p[first], c[first], welded[t]
         if len(t) and shade is not None and np.any(np.isin(tri_o[rest], list(selected))):
-            options = dict(keep_order=True) if borders is not None else {}
-            p, c, t, m = shade(p, c, t, m, **options)
+            source_count = len(t)
+            (p, c, t, m), source_rows = shade(p, c, t, m)
+            removed = source_count - len(t)
+            if borders is not None:
+                rows = np.full(source_count, -1, dtype=int)
+                rows[source_rows] = np.arange(len(t))
+                adjacent = rows[borders.adjacent]
+                keep = adjacent >= 0
+                borders = SkirtEdges(adjacent[keep], borders.corners[keep], borders.normals[keep],
+                                     borders.depth[keep]) if keep.any() else None
+                skirted = int(keep.sum())
+                kept_triangles = skirted * skirts.TRIANGLES_PER_QUAD
+                removed += skirt_triangles - kept_triangles
+                skirt_triangles = kept_triangles
+            drawn -= removed
+            stored -= removed
+            reserve = allocate.split_reserve(rest_count - removed, allocation.split_rate)
         emitted.append((p, c, t, m))
     emitted.extend(stand_ins.values())
     if allocation.shapes is None:
@@ -857,8 +858,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         rounded = np.clip(np.rint(colours), 0, 255)
         colours = merge_close_colours(np.round(positions * position_scale).astype(np.int64), rounded,
                                       SEAM_COLOUR_TOLERANCE)
-    if borders is not None and allocation.skirt_records is not None:
-        allocation.skirt_records.append(borders)
+    if allocation.defer_skirts:
+        allocation.skirts = borders
     else:
         positions, colours, triangles, materials = skirts.append_skirts(positions, colours, triangles, materials, borders)
     return positions, colours, triangles, materials

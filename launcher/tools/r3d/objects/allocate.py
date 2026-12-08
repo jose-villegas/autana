@@ -1,6 +1,7 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
+import sys
 from bisect import bisect_right
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -25,6 +26,8 @@ from r3d.process_budget import worker_pool
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05
+# Each Windows spawn imports its own NumPy and SciPy runtime.
+WINDOWS_WORKER_LIMIT = 4
 # A 488-triangle cafe chair held its shape at 0.2 of its diagonal
 # and broke into eight shards at 0.4.
 MAX_FLOOR_SHARE = 0.2
@@ -447,8 +450,9 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
                 set_forkserver_preload([__name__, "r3d.simplify"])
             directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
             path = Path(directory) / "pieces"
+            options = {"max_workers": WINDOWS_WORKER_LIMIT} if sys.platform == "win32" else {}
             return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
-                                                   context=get_context(method)))
+                                                   context=get_context(method), **options))
 
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),

@@ -2,19 +2,24 @@
 
 import pathlib
 import sys
+import tempfile
 import unittest
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.geometry import edge_uses, weld_map
+from r3d import mesh_import
+from r3d.import_settings import albedo_jobs, load_import_settings
+from r3d.lit_mesh import write_lit_mesh
+from r3d.geometry import bounds_diagonal, edge_uses, weld_map
 from r3d.repair import seal_tolerance
 from r3d.objects.contact import classify_contacts, contact_graph
 from r3d.objects.skirts import TRIANGLES_PER_QUAD, append_skirts, skirt_edges
 from r3d.ray_query import RayQuery
 from r3d.simplify import Allocation, simplify
 from soup import box, concatenate, subdivided
+from test_r3d_import import write_import
 from tests.r3d_env import needs_llvm
 
 
@@ -35,6 +40,12 @@ def open_box(extents, centre, axis, opening):
 def seam_boxes():
     return (open_box((2, 2, 2), (-1, 0, 0), 0, 0),
             open_box((2, 2, 2), (1 + GAP, 0, 0), 0, (1 + GAP) - 1))
+
+
+def partial_contact_boxes():
+    support = box((4, 6, 2))
+    support.apply_translation((-2, 0, -1))
+    return support, open_box((2, 2, 2), (1, 0, 1), 2, 0)
 
 
 def simplify_boxes(parts, colours, *, extra_faces=0, budget=None):
@@ -76,13 +87,13 @@ class RestContactTests(unittest.TestCase):
         self.assertEqual(at_seam.sum(), 8)
 
     def test_partial_contact_adds_only_the_inward_skirt(self):
-        support = box((4, 6, 2))
-        support.apply_translation((-2, 0, -1))
-        upright = open_box((2, 2, 2), (1, 0, 1), 2, 0)
+        support, upright = partial_contact_boxes()
         p, c, t, m, report = simplify_boxes((support, upright), (LEFT_RGB, RIGHT_RGB), extra_faces=TRIANGLES_PER_QUAD)
         source_count = len(upright.faces)
-        self.assertEqual(report["object_triangles"][1], source_count + TRIANGLES_PER_QUAD)
-        self.assertEqual(sum(row["budget"] for row in report["passes"]), len(t))
+        self.assertEqual(report["object_triangles"][1], source_count)
+        self.assertEqual(report["rest_contacts"]["skirt_triangles"], TRIANGLES_PER_QUAD)
+        self.assertEqual(sum(row["output_triangles"] for row in report["passes"]), len(t) - TRIANGLES_PER_QUAD)
+        self.assertEqual(sum(row["budget"] for row in report["passes"]), report["rest_budget"])
         faces = t[m == 1]
         skirts = faces[np.any(p[faces, 2] < 0, axis=1)]
         self.assertEqual(len(skirts), TRIANGLES_PER_QUAD)
@@ -91,6 +102,29 @@ class RestContactTests(unittest.TestCase):
         np.testing.assert_array_equal(np.unique(c[skirts].reshape(-1, 3), axis=0), [RIGHT_RGB])
         a, b, d = p[skirts].transpose(1, 0, 2)
         self.assertTrue(np.all(np.cross(b - a, d - a)[:, 0] < 0))
+
+    def test_bake_geometry_writes_partial_contact_skirt(self):
+        parts = partial_contact_boxes()
+        mesh = concatenate(parts)
+        budget = len(mesh.faces) + TRIANGLES_PER_QUAD
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            path = write_import(root, output="[output]\n",
+                                body=f"[geometry]\nsimplify = {{ dense_edge = {bounds_diagonal(mesh.vertices)}, "
+                                     f"seal_seams = true, colour_deviation = 1.0 }}\n[[variants]]\nname = 'rest'\ntriangles = {budget}\n")
+            rows = ["mtllib m.mtl", *("v %s %s %s" % tuple(point) for point in mesh.vertices)]
+            offset = 0
+            for name, part in zip(NAMES, parts):
+                rows.extend((f"o {name}", "usemtl m"))
+                rows.extend("f %s %s %s" % tuple(face) for face in mesh.faces[offset:offset + len(part.faces)] + 1)
+                offset += len(part.faces)
+            (root / "m.obj").write_text("\n".join(rows) + "\n")
+            job, = albedo_jobs(load_import_settings(path))
+            geometry = mesh_import.bake_geometry(job, None)
+            written = write_lit_mesh(root, job.asset_name, geometry.positions, geometry.rgb, geometry.tris,
+                                     geometry.tri_double, **geometry.scale)
+            self.assertEqual(geometry.mesh_report["rest_contacts"]["skirt_triangles"], TRIANGLES_PER_QUAD)
+            self.assertEqual(len(written.tris), budget)
 
     @needs_llvm
     def test_skirt_closes_floor_slit_from_the_front(self):

@@ -3,11 +3,12 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import cache, cached_property
+from typing import NamedTuple
 
 import numpy as np
 from scipy.spatial import cKDTree
 
-from r3d.geometry import (closest_point_on_triangles, face_normals, grouped_indices, nearest_triangles, open_edges,
+from r3d.geometry import (TriangleSearch, closest_point_on_triangles, face_normals, grouped_indices, nearest_triangles, open_edges,
                           triangle_search, triangles_near, weld_map)
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.repair import seal_tolerance
@@ -36,6 +37,15 @@ def surface_border(pos, vertices, faces, tolerance):
     return _surface_border(vertices, points, inverse, _face_query(pos, faces, tolerance), tolerance)
 
 
+class _FaceQuery(NamedTuple):
+    faces: np.ndarray
+    corners: np.ndarray
+    centres: np.ndarray
+    radii: np.ndarray
+    search: TriangleSearch
+    reach: float | np.ndarray
+
+
 def _face_query(pos, faces, tolerance):
     corners = pos[faces]
     search = triangle_search(corners)
@@ -54,7 +64,7 @@ def _face_query(pos, faces, tolerance):
         reach = np.maximum(0, np.maximum(np.sqrt(precision.tiny), threshold * (1 + np.sqrt(precision.eps)))
                            + centre_shift - radii)
         radii = native_radii
-    return faces, corners, centres, radii, search, reach
+    return _FaceQuery(faces, corners, centres, radii, search, reach)
 
 
 def _surface_border(vertices, points, inverse, query, tolerance):
@@ -145,7 +155,7 @@ class _Surface:
 
     @property
     def search(self):
-        return self.query[-2]
+        return self.query.search
 
     @cached_property
     def normals(self):

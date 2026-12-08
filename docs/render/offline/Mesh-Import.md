@@ -486,9 +486,10 @@ The contact tolerance is one position tick, the reciprocal of
 
 ```mermaid
 flowchart LR
-    Classify[Classify open contact edges] -->|Matching borders| Snap[Snap before grouping]
-    Classify -->|Continuing support| Gap[Skirt gaps after collapse]
-    Classify -->|Partial contact| Skirt[Skirt the open edge]
+    Contact[Open contact edges] -->|Matching seam| Snap[Snap before grouping]
+    Contact -->|Other touching edges| Exposed{Exposed after collapse?}
+    Exposed -->|Yes| Skirt[Add a skirt]
+    Exposed -->|No| Keep[Keep the edge]
 ```
 
 With `seal_seams`, repair welds nearby open borders and splits T-junctions.
@@ -499,11 +500,12 @@ or would fold a triangle.
 An open edge qualifies when its endpoints and midpoint touch the prepared
 partner. The skirt extends opposite the nearest partner face's normal. Its
 depth covers the edge's measured gap to the partner, with one tick as the
-minimum. [Ulrich 2002](../../Citations.md#ulrich-2002)
+minimum.<sup>[[161]](../../Citations.md#ulrich-2002)</sup>
 
 The parent face supplies winding, sidedness, material and final colours.
 The allocator counts both triangles of each strip in the drawn and stored
-costs. Outline and surface-error checks use the simplified surface.
+costs. The report lists them under rest contacts. Outline and surface-error
+checks use the simplified surface.
 
 Selected meshes follow these seam policies.
 
