@@ -9,7 +9,7 @@ drawing it is [Mesh-Rendering.md](../Mesh-Rendering.md).
 flowchart TB
     subgraph Cut["1 · Choose triangles"]
     direction LR
-    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
+    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Copies["Drop stacked copies"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
     end
     subgraph Light["2 · Colour vertices"]
     direction LR
@@ -668,6 +668,13 @@ the reserve, so a larger rest leaves less for the start.
 An OBJ object is an `o` or `g` group; an ungrouped file uses its stem.
 A glTF object is a mesh node, placed by its world transform. A nameless
 node uses its index. Only vertices referenced by triangles belong to an object.
+
+A source can place the same object several times on one spot, and the copies tie in depth pixel by pixel. An
+object is dropped when each of its faces lies on one face of a larger object: same facing, parallel within
+`COINCIDENT_PARALLEL`, within one position-scale unit.
+
+Of equal objects the lower index stays, so the surface is still drawn once. An object only partly on another stays
+whole, and so does a copy triangulated another way. The import log names each dropped copy and the object it lies on.
 
 [`objects/objects_report.py`](../../../launcher/tools/r3d/objects/objects_report.py)
 reports shared shapes after the import's alpha mask.

@@ -3,8 +3,10 @@
 #include <assert.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "collections/sort.h"
 #include "core/job.h"
 #include "core/memory.h"
 #include "profile/frame_cost.h"
@@ -59,8 +61,12 @@ raster_batch_end(const raster_t* raster, int first) {
     int end = first;
     /* A batch holds instances or kept copies, never both. */
     if (first < raster->instance_count) {
-        while (end < raster->instance_count && end - first < most
-               && batch_fits(raster->instances[end].mesh, vertex_capacity, cluster_capacity, &vertices, &clusters)) {
+        const raster_instance_order_t* order = raster_census_head(raster)->order;
+        while (end < raster->instance_count && end - first < most) {
+            const int entry = order != NULL ? order[end].entry : end;
+            if (!batch_fits(raster->instances[entry].mesh, vertex_capacity, cluster_capacity, &vertices, &clusters)) {
+                break;
+            }
             end++;
         }
     } else {
@@ -718,15 +724,15 @@ expand_batch(const world_cull_t* world, const r3d_batch_draw_t* draw, r3d_batch_
  * there are batches. Not inlined: the batches' locals stay off the cull's
  * frame, and its code in flash, as a frame without batches never calls it. */
 static __attribute__((noinline)) void
-expand_batches(const raster_t* raster, const world_cull_t* world, const raster_buffers_t* buffers) {
-    r3d_batch_draw_t* copies = raster_census_place(raster);
+expand_batches(const raster_t* raster, const world_cull_t* world) {
+    raster_census_head_t* head = raster_census_head(raster);
     int count = 0;
     for (int i = 0; i < raster->batch_count; i++) {
         if (!world_cull_skips(world, &raster->batches[i].instance)) {
-            count = expand_batch(world, &raster->batches[i], copies, count);
+            count = expand_batch(world, &raster->batches[i], head->copies, count);
         }
     }
-    raster_census_head(raster)->copy_count = count;
+    head->copy_count = count;
 }
 
 static RENDER_IRAM_ATTR level_pick_t
@@ -948,16 +954,64 @@ cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view)
     picture_lens_init(picture, raster, view, false);
     world_cull_init(&job->world, picture, view, job->settings.cull);
     job->shared_visible = NULL;
-    raster_census_head(raster)->copy_count = 0;
-    if (raster->batch_count != 0) { /* placing the copies walks every instance */
-        expand_batches(raster, &job->world, &work->buffers);
+    int copy_count = 0;
+    if (raster->batch_count != 0) {
+        expand_batches(raster, &job->world);
+        copy_count = raster_census_head(raster)->copy_count;
     }
-    job->drawn_count = raster_census_count(raster);
+    job->drawn_count = raster->instance_count + copy_count;
     /* Library call: one level pick copy, once per frame in the cull setup. */
     job->pick = level_pick_init(raster, picture, view, &job->settings.lod);
     for (int h = 0; h < 2; h++) {
         job->halves[h] = (cull_half_t){.fit = {view->lens.near_z, INFINITY}};
     }
+}
+
+static inline bool
+instance_nearer(raster_instance_order_t a, raster_instance_order_t b) {
+    return a.depth < b.depth;
+}
+
+SORT_DEFINE_INSERTION(instance_order, raster_instance_order_t, instance_nearer)
+
+static int
+instance_order_compare(const void* first, const void* second) {
+    const raster_instance_order_t* a = first;
+    const raster_instance_order_t* b = second;
+    if (instance_nearer(*a, *b)) {
+        return -1;
+    }
+    if (instance_nearer(*b, *a)) {
+        return 1;
+    }
+    return a->entry - b->entry;
+}
+
+static __attribute__((noinline)) void
+order_instances(const raster_t* raster, draw_work_t* work) {
+    raster_instance_order_t* order = work->buffers.order;
+    uint16_t* culled = work->buffers.culled;
+    const int count = raster->instance_count;
+    for (int i = 0; i < count; i++) {
+        const r3d_instance_t* instance = &raster->instances[i];
+        /* A backdrop surrounds the eye. Draw it after foreground depth can hide its clusters. */
+        float depth = INFINITY;
+        if (culled[0] != 0 && !instance->backdrop) {
+            r3d_lens_t lens;
+            instance_lens(&work->picture, instance, NULL, &lens);
+            const box3f_t bounds = box3f_from_box3s(instance->mesh->nodes[0].bounds, 1.0F);
+            /* A root behind the eye can still cover farther clusters. Keep its full depth as the key. */
+            depth = box3f_plane_distance_min(bounds, r3d_lens_depth_plane(&lens));
+        }
+        order[i] = (raster_instance_order_t){.culled = culled, .depth = depth, .entry = i};
+        culled += 1 + (size_t)instance->mesh->cluster_count;
+    }
+    if (count <= RASTER_INSERTION_SORT_MAX) {
+        instance_order_sort(order, (size_t)count);
+    } else {
+        qsort(order, (size_t)count, sizeof *order, instance_order_compare);
+    }
+    raster_census_head(raster)->order = order;
 }
 
 /* Adds both cores' counts to `stats`, ORs their level changes into
@@ -994,6 +1048,7 @@ static inline __attribute__((always_inline)) float
 cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t* stats, draw_work_t* work) {
     FRAME_LAP("r3d.cull.split");
     raster_census_head(raster)->curve_levels = raster->picks_levels && !raster->finest_levels;
+    raster_census_place(raster, &work->buffers);
     cull_begin(work, raster, view);
     work->cull.shared_curves = work->cull.settings.curves ? shared_curve_instance(raster) : -1;
     int16_t* share = raster->split != NULL ? &raster->split->cull_offset : NULL;
@@ -1005,6 +1060,9 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
     FRAME_LAP("r3d.cull.split");
     bool levels_changed = false;
     const float depth_near = cull_end(&work->cull, stats, &levels_changed, view->lens.near_z);
+    if (view->skip_hidden && raster->instance_count > 1) {
+        order_instances(raster, work);
+    }
     raster_census_head(raster)->curve_segments =
         work->cull.halves[0].curve_segments + work->cull.halves[1].curve_segments;
     if (!raster->finest_levels) {
@@ -1335,22 +1393,16 @@ batch_blend(const picture_lens_t* picture, batch_t* batch, r3d_lod_morph_t* morp
     }
 }
 
-/* Adds drawn entry `first`, `instance`, kept copy `copy` when not NULL, to
- * the draw's batch when its census list at `culled` kept any of it, at
- * `*vertices` and `*clusters` into the batch, and moves those past it;
- * returns past its list. Inlined into each of the draw's two loops, so an
- * instances' batch draws as a batch-less scene always did. */
+/* Inline into both loops so the instance path specializes for no copy. */
 static inline __attribute__((always_inline)) uint16_t*
-batch_add(const raster_t* raster, draw_work_t* work, int first, const r3d_instance_t* instance,
+batch_add(const raster_t* raster, draw_work_t* work, int entry, const r3d_instance_t* instance,
           const r3d_batch_draw_t* copy, uint16_t* culled, int* vertices, int* clusters) {
     batch_t* batch = &work->batch;
     const r3d_lit_mesh_t* mesh = instance->mesh;
-    /* A writer may number clusters across every instance, so it sees
-     * this one even when it kept nothing; that one's slot is reused. */
     batch_item_t* item = &batch->items[batch->count];
-    item->writer_count = instance_writers(raster, first, item->writers);
+    item->writer_count = instance_writers(raster, entry, item->writers);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    work->drawn_entries[batch->count] = first;
+    work->drawn_entries[batch->count] = entry;
 #endif
     if (culled[0] > 0) {
         batch->count++;
@@ -1374,22 +1426,24 @@ batch_add(const raster_t* raster, draw_work_t* work, int first, const r3d_instan
     return culled + 1 + (size_t)mesh->cluster_count;
 }
 
-/* Draw entries first..end-1 into the work's batch: instances, or kept copies,
- * never both. Returns the culled list past theirs. */
 static inline __attribute__((always_inline)) uint16_t*
 batch_fill(const raster_t* raster, draw_work_t* work, int first, int end, uint16_t* culled) {
     int vertices = 0;
     int clusters = 0;
     work->batch.count = 0;
     if (first < raster->instance_count) {
+        const raster_instance_order_t* order = raster_census_head(raster)->order;
+        uint16_t* next = culled;
         for (int i = first; i < end; i++) {
-            culled = batch_add(raster, work, i, &raster->instances[i], NULL, culled, &vertices, &clusters);
+            const int entry = order != NULL ? order[i].entry : i;
+            uint16_t* list = order != NULL ? order[i].culled : next;
+            next = batch_add(raster, work, entry, &raster->instances[entry], NULL, list, &vertices, &clusters);
         }
-    } else {
-        for (int i = first; i < end; i++) {
-            const r3d_batch_draw_t* copy = raster_census_copy(raster, i);
-            culled = batch_add(raster, work, i, &copy->instance, copy, culled, &vertices, &clusters);
-        }
+        return order != NULL ? culled : next;
+    }
+    for (int i = first; i < end; i++) {
+        const r3d_batch_draw_t* copy = raster_census_copy(raster, i);
+        culled = batch_add(raster, work, i, &copy->instance, copy, culled, &vertices, &clusters);
     }
     return culled;
 }
@@ -1489,6 +1543,11 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
     /* A list drawn with no census, or rewritten without its scale, fails here. */
     assert(*work->buffers.depth_near >= view->lens.near_z);
     uint16_t* culled = work->buffers.culled;
+    const raster_census_head_t* head = raster_census_head(raster);
+    if (head->order != NULL && head->copy_count != 0) {
+        r3d_pipeline_curve_row_t* visible = work->buffers.visible_curves;
+        cull_list_seek(raster, raster->instance_count, &culled, &visible);
+    }
     picture_lens_init(&work->picture, raster, view, true);
     /* Off, no instance blends: the morph state is set up only when it may. */
     work->blends = blend_on(raster);
@@ -1523,7 +1582,9 @@ raster_draw(const raster_t* raster, const render_view_t* view) {
 
 raster_lengths_t
 raster_lengths(const raster_t* raster) {
-    raster_lengths_t lengths = {0};
+    raster_lengths_t lengths = {
+        .ordered_instances = (size_t)raster->instance_count,
+    };
     for (int i = 0; i < raster->instance_count; i++) {
         const r3d_lit_mesh_t* mesh = raster->instances[i].mesh;
         lengths.culled += 1 + (size_t)mesh->cluster_count;

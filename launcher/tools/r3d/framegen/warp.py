@@ -19,13 +19,9 @@ import numpy as np
 TOOLS = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TOOLS), str(TOOLS / "device")]
 import gfx_color  # noqa: E402
-from build.c_header import read_define  # noqa: E402
 from r3d.poses import camera_basis  # noqa: E402
+from r3d.depth_code import R3D_DEPTH_EMPTY, R3D_DEPTH_NEAREST  # noqa: E402
 
-SPAN_HEADER = TOOLS.parent / "main" / "render" / "r3d_span.h"
-R3D_DEPTH_EMPTY = read_define(SPAN_HEADER, "R3D_DEPTH_EMPTY")
-# UINT16_MAX in the header: the largest a depth word holds.
-R3D_DEPTH_NEAREST = int(np.iinfo(np.uint16).max)
 
 # The dump's header (render_lab_render_host.c --dump): width and height as int32,
 # then the frame's depth scale as float32.

@@ -55,11 +55,13 @@ from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import place, place_triangles
 from r3d.objects.carve import free_repeats
 from r3d.objects import allocate
+from r3d.objects.stacked_copies import stacked_copies
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
+from r3d.repair import seal_tolerance
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import midsurface  # noqa: E402
@@ -295,6 +297,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = len(src.tri_v)
     visibility_unit = mean_area(src.p, src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
+    position_scale = POSITION_SCALE if settings.position_scale is None else settings.position_scale
     kept_src, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)
     tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
     # Objects drawn wholly in another form, cards or curves, keep their shape there and need no rest triangles.
@@ -357,6 +360,20 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
+    with recorder.step("stacked copies", len(tri_v)) as step:
+        # The same surface placed twice ties with itself in depth: one copy stays and draws it.
+        copies = stacked_copies(src.p, tri_v, src.tri_o, seal_tolerance(position_scale))
+        copy_objects = np.unique(src.tri_o[copies.drop])
+        for obj in copy_objects:
+            log(f"stacked copies: {src.object_names[obj]} ({int((src.tri_o[copies.drop] == obj).sum())} faces) "
+                f"lies on {src.object_names[copies.kept_by[int(obj)]]}")
+        if copies.drop.any():
+            keep = ~copies.drop
+            tri_v, tri_m = tri_v[keep], tri_m[keep]
+            tri_t = None if tri_t is None else tri_t[keep]
+            src.tri_o = src.tri_o[keep]
+            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
+        step["triangles_out"] = len(tri_v)
     thinned = thinned_triangles(settings.thin, tri_m, src.names)
     curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
     excluded = np.zeros(len(tri_v), dtype=bool)
@@ -367,7 +384,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         remaining = set(src.tri_o.tolist())
         selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
     if carve and settings.simplify and scene is not None:
-        position_scale = POSITION_SCALE if settings.position_scale is None else settings.position_scale
         masked = np.flatnonzero(alpha_tested(src.textures))
         selected |= free_repeats(src.p, tri_v, tri_m, src.tri_o, src.object_names, selected, position_scale, masked)
     carved_keep = thin_meshes(src, selected, settings.thin, settings.seed) if selected else None
@@ -417,9 +433,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         step["triangles_out"] = int(seen.sum())
     shown_v, shown_m, shown_o, shown_h = tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]
     boxes = []
-    mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes)
-    required_owners = np.setdiff1d(source_owners, np.union1d(masked_objects, drawn_elsewhere),
-                                    assume_unique=True).astype(int)
+    mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes,
+                       copy_objects=[src.object_names[obj] for obj in copy_objects])
+    required_owners = np.setdiff1d(source_owners, np.union1d(np.union1d(masked_objects, drawn_elsewhere),
+                                                             copy_objects), assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)

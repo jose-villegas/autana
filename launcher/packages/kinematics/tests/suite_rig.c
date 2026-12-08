@@ -165,8 +165,7 @@ test_look_uses_fixed_up_at_both_poles(void) {
         const quatf_t look = rig_look_rotation(vec3f_zero(), poles[i], poles[i]);
         const vec3f_t up = quatf_rotate(look, vec3f_up());
         const vec3f_t axis = vec3f_normalize(poles[i]);
-        const vec3f_t expected =
-            vec3f_normalize(vec3f_sub(substitutes[i], vec3f_scale(axis, vec3f_dot(axis, substitutes[i]))));
+        const vec3f_t expected = vec3f_normalize(vec3f_reject(substitutes[i], axis));
         TEST_ASSERT_FLOAT_WITHIN(TOLERANCE, 0.0F, vec3f_length(vec3f_sub(up, expected)));
     }
 }

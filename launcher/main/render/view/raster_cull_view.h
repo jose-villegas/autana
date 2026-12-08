@@ -110,11 +110,10 @@ typedef struct {
 
 typedef struct {
     raster_cull_from_t from;
-    bool spectating;                 /* drawing from the spectator */
-    bool spectated;                  /* this frame drew from the spectator: an observer or cullview.from */
-    int pass;                        /* raster_cull_pass_t: which of the frame's draws is next */
-    int clusters, triangles;         /* drawn this frame, the level each instance drew */
-    int next_cluster, next_triangle; /* the next instance's first IDs, as the draw reaches it */
+    bool spectating;         /* drawing from the spectator */
+    bool spectated;          /* this frame drew from the spectator: an observer or cullview.from */
+    int pass;                /* raster_cull_pass_t: which of the frame's draws is next */
+    int clusters, triangles; /* drawn this frame, the level each instance drew */
     const raster_t* raster;
     render_view_t camera, spectator;
     transformf_t spectator_pose; /* what `spectator` was made from, exactly: render_view_pose() only to rounding */
@@ -123,6 +122,7 @@ typedef struct {
      * ascending. The k-th drawn cluster, counting across the instances, has
      * slot k in the arrays below; a tag names a mesh index, which the list finds. */
     uint16_t drawn[RASTER_CULL_CLUSTERS_MAX];
+    uint32_t tag_base[RASTER_CULL_CLUSTERS_MAX];
     uint8_t fate[RASTER_CULL_CLUSTERS_MAX];
     /* The draw slices run concurrently, so each owns its own bits. */
     uint32_t skipped[2][BITS32_WORDS(RASTER_CULL_CLUSTERS_MAX)];

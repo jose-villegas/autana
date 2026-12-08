@@ -38,6 +38,13 @@ typedef struct r3d_lens {
     float focal_x, focal_y; /* pixels a view unit spans at unit depth, as m's rows apply them */
 } r3d_lens_t;
 
+/* Lens space's z is view depth: the plane z = 0, read in mesh ticks. */
+static inline planef_t
+r3d_lens_depth_plane(const r3d_lens_t* lens) {
+    const float* f = lens->m.m[2];
+    return (planef_t){{f[0], f[1], f[2]}, f[3]};
+}
+
 /* 8 bytes: the screen position is snapped to r3d_span's subpixels once, so
  * every test on it is exact. A triangle with a vertex that has no position
  * here is rebuilt from the mesh, as near clipping needs. */
@@ -53,7 +60,8 @@ void r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_sca
 /* The inverse-depth encoding's scale: a point at view depth z stores
  * depth_near / z, so depth_near is the nearest depth the 16 bits can tell
  * apart and the steps per unit at z are R3D_DEPTH_NEAREST depth_near / z^2.
- * Every instance of one picture must share it; the clip plane stays near_z. */
+ * Every instance of one picture is set from the picture's one value, a
+ * backdrop with R3D_BACKDROP_DEPTH_GAIN of it; the clip plane stays near_z. */
 static inline void
 r3d_lens_set_depth_near(r3d_lens_t* lens, float depth_near) {
     lens->depth_near = depth_near;

@@ -52,7 +52,7 @@
         if (length == OPS##_zero() || projection >= OPS##_zero()) {                                                    \
             return false;                                                                                              \
         }                                                                                                              \
-        const V##_t perpendicular = V##_sub(m, V##_scale(v, OPS##_div(projection, length)));                           \
+        const V##_t perpendicular = V##_reject(m, v);                                                                  \
         const T discriminant = OPS##_sub(OPS##_mul(s.radius, s.radius), V##_dot(perpendicular, perpendicular));        \
         if (discriminant < OPS##_zero()) {                                                                             \
             return false;                                                                                              \
