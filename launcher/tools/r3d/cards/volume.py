@@ -3,7 +3,7 @@
 import numpy as np
 
 from r3d.cards import decide, CARD_RING_VIEWS
-from r3d.cards.choose import card_from
+from r3d.cards.choose import card_from, plane_axes
 from r3d.cards.pages import PAGE_SIDE
 from r3d.geometry import principal_frame
 from r3d.light import AlphaTest
@@ -29,7 +29,23 @@ def crossed_planes(points, area):
     return [(centre, sign * axes[:, axis]) for axis in order for sign in (1, -1)]
 
 
-def crossed_cards(points, area, bounds):
+def bounded_card(card, bounds, up):
+    """Keep the upright and top quads inside the source bounds."""
+    normal, centre = card['n'], card['c']
+    a, b = plane_axes(normal)
+    if abs(normal @ up) < 1:
+        b = up if b @ up > 0 else -up
+    bounds = np.stack([bounds.min(axis=0), bounds.max(axis=0)]) - centre
+    limits = []
+    for axis in (a, b):
+        used = np.abs(axis) > np.finfo(float).eps
+        distances = bounds[:, used] / axis[used]
+        limits.append((distances.min(axis=0).max(), distances.max(axis=0).min()))
+    lo, hi = np.asarray(limits).T
+    return dict(card, a=a, b=b, lo=lo, hi=hi) if (hi > lo).all() else card
+
+
+def crossed_cards(points, area, bounds, *, bounded=False):
     """Silhouette cards through the opaque centroid, with depth reaching the source vertices."""
     if not area.sum():
         return []
@@ -47,11 +63,18 @@ def crossed_cards(points, area, bounds):
     cards = []
     for normal in (*normals, up):
         card = card_from(centre, normal, points, epsilon=0.)
+        if bounded:
+            card = bounded_card(card, bounds, up)
         if not (card['hi'] > card['lo']).all():
             continue
         depth = (bounds - card['c']) @ normal
         cards.append(dict(card, depth=(depth.min() - padding, depth.max() + padding), silhouette=True))
     return cards
+
+
+def ring_directions():
+    azimuths = np.linspace(0., 2 * np.pi, CARD_RING_VIEWS, endpoint=False)
+    return np.column_stack([np.cos(azimuths), np.zeros_like(azimuths), np.sin(azimuths)])
 
 
 def ring_views(points, area, copies, training, camera_floor):
@@ -66,8 +89,7 @@ def ring_views(points, area, copies, training, camera_floor):
     radius = np.median(np.linalg.norm(eyes[:, None] - centres, axis=2).min(axis=1))
     if not radius:
         return []
-    azimuths = np.linspace(0., 2 * np.pi, CARD_RING_VIEWS, endpoint=False)
-    eyes = centre + radius * np.column_stack([np.cos(azimuths), np.zeros_like(azimuths), np.sin(azimuths)])
+    eyes = centre + radius * ring_directions()
     eyes[:, 1] = max(camera_floor, points[:, 1].min())
     return np.column_stack([eyes, centre - eyes])
 

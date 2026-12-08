@@ -14,7 +14,7 @@ from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
                        PROBE_WEIGHT_FLOOR)
-from r3d.cards.pages import pack_pages
+from r3d.cards.pages import PAGE_SIDE, pack_pages
 from r3d.cards.volume import crossed_cards, crossed_planes, ring_views, score_views, silhouette_iou
 from r3d.texture.texture_asset import mask_texture, pack_ltex
 from r3d.texture.uv_transfer import UV_SHIFT
@@ -205,11 +205,9 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             texels = ((projected[inside] - card['lo']) / (card['hi'] - card['lo']) * mask_size).astype(int)
             texels = np.minimum(texels, mask_size - 1)
             represented[inside] |= mask[texels[:, 1], texels[:, 0]]
-            xy = card['lo'] + QUAD_CORNERS * (card['hi'] - card['lo'])
-            positions.append(card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b'])
-            rgb = corner_colours(mask, albedo, coverage)
-            colours.append(rgb * (np.asarray(kd) if src.textures[material] is not None else
-                                  albedo_from_uv(None, kd, rgb, None)))
+            quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material])
+            positions.append(quad)
+            colours.append(rgb)
             masks.append(mask)
             planes.append(card)
             y, x = np.nonzero(mask)
@@ -262,9 +260,17 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     return shape, report
 
 
-def masked_shape(name, material, positions, colours, masks, planes):
+def card_corners(card, mask, albedo, coverage, kd, texture):
+    """Card positions and linear albedo in quad vertex order."""
+    xy = card['lo'] + QUAD_CORNERS * (card['hi'] - card['lo'])
+    positions = card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b']
+    rgb = corner_colours(mask, albedo, coverage)
+    return positions, rgb * (np.asarray(kd) if texture is not None else albedo_from_uv(None, kd, rgb, None))
+
+
+def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE):
     """Pack a snapshot of the baked quads for scoring and mesh emission."""
-    pages, rects = pack_pages(masks)
+    pages, rects = pack_pages(masks, side=side)
     textures = [mask_texture(page, CARD_MIP_LEVELS) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +

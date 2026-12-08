@@ -17,6 +17,7 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 
 import argparse
 from dataclasses import replace
+from itertools import product
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -58,6 +59,9 @@ from r3d.objects import allocate
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
+from r3d.cards.impostor import make_impostor
+from r3d.poses import focal_px
+from r3d.scene_asset import world_placement
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.ray_query import RayQuery  # noqa: E402
@@ -68,13 +72,21 @@ from r3d.curves.curve_fit import fit_curve, light_curve
 from r3d.curves import curve_asset, curve_format
 from r3d.simplify import Allocation, densify, simplify  # noqa: E402
 from r3d.thin import pieces, thin, thin_keep
+import device.board as board
+from render.settings import settings_toml
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
+LOD_TOLERANCE_SETTING = "lod.tolerance_px"
 
 # A nearly right-angle edge separates the sides of a narrow hem from the skins.
 SKIN_EDGE_COS = 0.03
 # A skin accounts for a substantial share even when the two sides differ in area.
 MIN_SKIN_AREA_SHARE = 1 / 3
+
+
+def bake_inputs():
+    """Render defaults that determine whether a prototype can use an impostor."""
+    return (board.PANEL_WIDTH, board.PANEL_HEIGHT), settings_toml.default_value(LOD_TOLERANCE_SETTING)
 
 
 def vertex_spacing(vpos, vtris):
@@ -291,7 +303,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     rng = np.random.default_rng(settings.seed)
     recorder = NULL_RECORDER if recorder is None else recorder
     with recorder.step("source load", 0) as step:
-        src = load_source(settings)
+        original_src = src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
     visibility_unit = mean_area(src.p, src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
@@ -344,7 +356,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             log(f"midsurface: {int(shell.sum())} triangles of the {len(shells)} closed shells of "
                 f"{', '.join(sorted({src.names[m] for m in tri_m[shell]}))}: {len(far_rows)} far skin and {rim} rim "
                 f"dropped, the rest moved halfway to the far skin; {kept} shells keep both skins")
-            src.p = sheet.points
+            src = with_triangles(src, tri_v, tri_t, tri_m, p=sheet.points)
             # A glTF source colours its points: the moved ones take their source point's colour.
             src.colors = None if src.colors is None else src.colors[sheet.source]
             far_src = with_triangles(src, tri_v[far_rows], tri_t[far_rows], tri_m[far_rows])
@@ -499,6 +511,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
         step["triangles_out"] = len(tris)
+    far_stored = 0
+    if shapes is not None:
+        rows = mesh_report['impostors'] = []
+        for shape in shapes:
+            row, stored = bake_far_level(original_src, job, scene, shape, occluder, bounce)
+            rows.append(row)
+            far_stored += stored
     for group, card_shape, _ in accepted_cards:
         shade_cards(src, job, scene, group, card_shape, occluder, bounce)
         shapes = [] if shapes is None else shapes
@@ -519,11 +538,62 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
                                           for obj in stand_ins if obj in visibility_culled}
     drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0])
-    stored = mesh_report.get('stored_total', len(tris) + card_triangles[1])
+    stored = mesh_report.get('stored_total', len(tris) + card_triangles[1]) + far_stored
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
     return SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris, tri_double=tri_double,
                            tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes, curves=curves)
+
+
+def far_level_fits(impostor, shape, job, scene, region):
+    """Test the smallest projected error each copy can reach in the camera region."""
+    camera = scene.camera.component
+    fit = getattr(job.renderer, 'fit', None)
+    panel, tolerance = bake_inputs()
+    width, height = fit.score.size if fit is not None else panel
+    focal = focal_px(width, height, camera.half_fov_short_tan)
+    eyes = np.asarray(list(product(*zip(*region))))
+    placement = world_placement(scene, job.object) if job.object is not None else None
+    scale = np.linalg.norm(placement.matrix, ord=2) if placement is not None else 1.0
+    positions = shape['positions']
+    centre = (positions.min(axis=0) + positions.max(axis=0)) / 2
+    radius = np.linalg.norm(positions - centre, axis=1).max() * scale
+    for instance, _ in shape['copies']:
+        world = place(centre[None], instance.linear, instance.position)[0]
+        if placement is not None:
+            world = place(world[None], placement.matrix, placement.position)[0]
+        farthest = np.linalg.norm(eyes - world, axis=1).max()
+        if impostor.error * scale * focal <= tolerance * max(farthest - radius, camera.near_z):
+            return True
+    return False
+
+
+def bake_far_level(src, job, scene, shape, occluder, bounce):
+    """Attach the masked sibling if it saves triangles and can be picked."""
+    copies = shape['copies']
+    finest = len(copies[0][1][2])
+    camera = getattr(getattr(scene, 'camera', None), 'component', None)
+    region = getattr(camera, 'region', None)
+    impostor = make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed) if region is not None else None
+    triangles = len(impostor.shape['tris']) if impostor is not None else 0
+    qualified = triangles > 0 and finest > triangles and far_level_fits(impostor, shape, job, scene, region)
+    stored = texture_bytes = 0
+    if qualified:
+        material = int(impostor.shape['labels'][0])
+        group = SimpleNamespace(material=material, copies=[instance for instance, _ in copies])
+        shade_cards(src, job, scene, group, impostor.shape, occluder, bounce)
+        shape['impostor'] = impostor
+        double_sided = [i for i, material in enumerate(src.names) if material in job.settings.double_sided]
+        groups = len(prototype_groups(shape, double_sided))
+        stored = triangles * groups
+        texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * groups
+    row = dict(copies=len(copies), finest_triangles=finest, impostor_triangles=triangles,
+               silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
+               openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,
+               qualified=qualified, texture_bytes=texture_bytes)
+    log(f"impostor: {src.object_names[int(copies[0][0].object_name)]}: " +
+        ", ".join(f"{key}={value}" for key, value in row.items()))
+    return row, stored
 
 
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
@@ -646,70 +716,88 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
 def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     """One local mesh per handedness and double-sided mask (copies joined by surface keep their own materials,
     which may differ in sidedness), with colour sets following its baked array order."""
-    masked = "vertex_uvs" in shape
-    flat = job.renderer.face_samples and not masked
     double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
     groups = prototype_groups(shape, double_sided)
+    impostor = shape.get('impostor')
+    far_lit = {} if impostor is None else {id(instance): lit for instance, lit in impostor.shape['copies']}
     entries, rows = [], []
     for (mirrored, _), copies in sorted(groups.items(), key=lambda group: group[0][0]):
-        first, lit = copies[0]
+        first, _ = copies[0]
         first_name = geometry.src.object_names[int(first.object_name)]
-        mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name)
+        suffix = mesh_bundle.FAR_SUFFIX if impostor is not None else ""
+        mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name, sibling=suffix)
         reflect = np.diag([-1 if mirrored else 1, 1, 1])
-        p, _, t, labels = lit
-        local = place(p[t].reshape(-1, 3) - first.position, first.linear.T, 0.0) * np.diag(reflect)
-        tris = np.arange(len(local)).reshape(-1, 3)
-        double = np.isin(labels, double_sided).astype(int)
-        if masked:
-            double[:] = 1
-        options = dict(vertex_uvs=shape['vertex_uvs'][t].reshape(-1, 2),
-                       vertex_pages=np.repeat(shape['page_of_card'], len(QUAD_CORNERS))[t].ravel()) if masked else {}
-        colours = []
-        for instance, (p, rgb, t, labels) in copies:
-            if flat:
-                placed = SimpleNamespace(**vars(geometry))
-                placed.positions, placed.tris, placed.tri_mat = p, t, labels
-                colours.append(flat_colours(job, scene, placed, job.renderer.face_samples))
-            else:
-                colours.append(rgb[t].reshape(-1, rgb.shape[1]))
-        width = colours[0].shape[1]
-        keys = np.concatenate(colours, axis=1)
-        mesh = build_lit_mesh(local, None if flat else keys,
-                              tris, double, face_rgb=keys if flat else None,
-                              colourless=True, recorder=recorder, mesh_builder=bake_lit_mesh,
-                              meshlet_triangles=job.settings.meshlet_triangles, lod=job.settings.lod and not masked,
-                              **geometry.scale, **options)
-        if masked:
-            luvs = uv_transfer.card_luvs(mesh, mesh.vertex_uvs, mesh.page_of_cluster)
-            entries.append((uv_transfer.name_for_mesh(mesh_id), uv_transfer.TYPE, uv_transfer.pack_luvs(luvs)))
-            coloured = SimpleNamespace(**vars(mesh))
-            coloured.rgb = mesh.colour_keys[:, :lcol_asset.STRIDES[lcol_asset.RGB888]]
-            for page, texture in enumerate(shape['pages']):
-                tint = uv_transfer.drawn_tint(coloured, luvs, page)
-                texture = replace(texture, tint=tuple(int(round(c)) for c in tint))
-                entries.append((uv_transfer.texture_name(mesh_id, page), texture_asset.TYPE,
-                                texture_asset.pack_ltex(texture)))
-        encoding = lcol_asset.RGB565 if flat else lcol_asset.RGB888
-        keys = mesh.face_keys if flat else mesh.colour_keys
-        channels = lcol_asset.STRIDES[lcol_asset.RGB888]
-        # A set is a copy's front colours, then its back colours on the double-sided clusters (LCOL v2).
-        sided = width > channels and any(cluster[-1] for cluster in mesh.clusters)
-
-        sets, back_count = [], 0
-        for k in range(0, keys.shape[1], width):
-            back = back_rows(mesh.clusters, keys[:, k + channels:k + width], not flat) if sided else keys[:0, :channels]
-            back_count = len(back)
-            sets.append(lcol_asset.pack_rows(encoding, keys[:, k:k + channels]) + lcol_asset.pack_rows(encoding, back))
-        entries.extend(bundle_entries(mesh_id, mesh, morph_blob if job.settings.morph else None))
-        entries.append((lcol_asset.name_for_mesh(mesh_id), lcol_asset.TYPE,
-                        lcol_asset.encode(encoding, len(keys), back_count, sets)))
+        entries.extend(shape_products(job, scene, geometry, shape, copies, mesh_id, reflect, double_sided, recorder))
+        far = ""
+        if impostor is not None:
+            far = mesh_id + suffix
+            far_copies = [(instance, far_lit[id(instance)]) for instance, _ in copies]
+            entries.extend(shape_products(job, scene, geometry, impostor.shape, far_copies, far, reflect,
+                                          double_sided, recorder))
         for index, (instance, _) in enumerate(copies):
             rows.append(dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index), mesh=mesh_id,
                              matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
                              colour_set=index, owner=job.object.name if job.object else name,
                              match=shape["rule"]["match"], first=first_name,
-                             source=geometry.src.object_names[int(instance.object_name)]))
+                             source=geometry.src.object_names[int(instance.object_name)],
+                             far=far, far_error=impostor.error if impostor is not None else 0.0))
     return entries, rows
+
+
+def shape_products(job, scene, geometry, shape, copies, mesh_id, reflect, double_sided, recorder):
+    """Emit one stored prototype with colour sets in copy row order."""
+    masked = "vertex_uvs" in shape
+    flat = job.renderer.face_samples and not masked
+    first, lit = copies[0]
+    entries = []
+    p, _, t, labels = lit
+    local = place(p[t].reshape(-1, 3) - first.position, first.linear.T, 0.0) * np.diag(reflect)
+    tris = np.arange(len(local)).reshape(-1, 3)
+    double = np.isin(labels, double_sided).astype(int)
+    if masked:
+        double[:] = 1
+    options = dict(vertex_uvs=shape['vertex_uvs'][t].reshape(-1, 2),
+                   vertex_pages=np.repeat(shape['page_of_card'], len(QUAD_CORNERS))[t].ravel()) if masked else {}
+    colours = []
+    for instance, (p, rgb, t, labels) in copies:
+        if flat:
+            placed = SimpleNamespace(**vars(geometry))
+            placed.positions, placed.tris, placed.tri_mat = p, t, labels
+            colours.append(flat_colours(job, scene, placed, job.renderer.face_samples))
+        else:
+            colours.append(rgb[t].reshape(-1, rgb.shape[1]))
+    width = colours[0].shape[1]
+    keys = np.concatenate(colours, axis=1)
+    mesh = build_lit_mesh(local, None if flat else keys,
+                          tris, double, face_rgb=keys if flat else None,
+                          colourless=True, recorder=recorder, mesh_builder=bake_lit_mesh,
+                          meshlet_triangles=job.settings.meshlet_triangles, lod=job.settings.lod and not masked,
+                          **geometry.scale, **options)
+    if masked:
+        luvs = uv_transfer.card_luvs(mesh, mesh.vertex_uvs, mesh.page_of_cluster)
+        entries.append((uv_transfer.name_for_mesh(mesh_id), uv_transfer.TYPE, uv_transfer.pack_luvs(luvs)))
+        coloured = SimpleNamespace(**vars(mesh))
+        coloured.rgb = mesh.colour_keys[:, :lcol_asset.STRIDES[lcol_asset.RGB888]]
+        for page, texture in enumerate(shape['pages']):
+            tint = uv_transfer.drawn_tint(coloured, luvs, page)
+            texture = replace(texture, tint=tuple(int(round(c)) for c in tint))
+            entries.append((uv_transfer.texture_name(mesh_id, page), texture_asset.TYPE,
+                            texture_asset.pack_ltex(texture)))
+    encoding = lcol_asset.RGB565 if flat else lcol_asset.RGB888
+    keys = mesh.face_keys if flat else mesh.colour_keys
+    channels = lcol_asset.STRIDES[lcol_asset.RGB888]
+    # A set is a copy's front colours, then its back colours on the double-sided clusters (LCOL v2).
+    sided = width > channels and any(cluster[-1] for cluster in mesh.clusters)
+
+    sets, back_count = [], 0
+    for k in range(0, keys.shape[1], width):
+        back = back_rows(mesh.clusters, keys[:, k + channels:k + width], not flat) if sided else keys[:0, :channels]
+        back_count = len(back)
+        sets.append(lcol_asset.pack_rows(encoding, keys[:, k:k + channels]) + lcol_asset.pack_rows(encoding, back))
+    entries.extend(bundle_entries(mesh_id, mesh, morph_blob if job.settings.morph else None))
+    entries.append((lcol_asset.name_for_mesh(mesh_id), lcol_asset.TYPE,
+                    lcol_asset.encode(encoding, len(keys), back_count, sets)))
+    return entries
 
 
 def bake(job, scene, out_dir):
