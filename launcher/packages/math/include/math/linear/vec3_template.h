@@ -88,7 +88,12 @@
     }                                                                                                                  \
                                                                                                                        \
     /* normalize = a * (1 / sqrt(dot(a, a))). Precondition: `a` is not the zero vector. */                             \
-    static inline P##_t P##_normalize(P##_t a) { return P##_scale(a, OPS##_rsqrt(P##_dot(a, a))); }
+    static inline P##_t P##_normalize(P##_t a) { return P##_scale(a, OPS##_rsqrt(P##_dot(a, a))); }                    \
+                                                                                                                       \
+    /* reject = a - b * (dot(a, b) / dot(b, b)), a's part perpendicular to b. Precondition: b is nonzero. */           \
+    static inline P##_t P##_reject(P##_t a, P##_t b) {                                                                 \
+        return P##_sub(a, P##_scale(b, OPS##_div(P##_dot(a, b), P##_dot(b, b))));                                      \
+    }
 
 #define MATH_DEFINE_VEC3_MADD(P, T, OPS)                                                                               \
     static inline P##_t P##_madd(P##_t a, T scale, P##_t acc) {                                                        \
