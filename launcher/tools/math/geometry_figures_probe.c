@@ -314,8 +314,7 @@ main(int argc, char** argv) {
         printf("]");
     }
     printf("],\"samples\":[");
-    const vec3f_t side_up =
-        vec3f_normalize(vec3f_sub(vec3f_up(), vec3f_scale(unit.normal, vec3f_dot(vec3f_up(), unit.normal))));
+    const vec3f_t side_up = vec3f_normalize(vec3f_reject(vec3f_up(), unit.normal));
     for (size_t i = 0; i < sizeof DISTANCE_SAMPLES / sizeof DISTANCE_SAMPLES[0]; i++) {
         const vec3f_t point = DISTANCE_SAMPLES[i];
         printf("%s[", i ? "," : "");
