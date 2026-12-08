@@ -1726,16 +1726,11 @@ rsqrt_component_error(float expected, float actual) {
     return a > b ? a - b : b - a;
 }
 
-/* The sweep isolates the rsqrt error: its dot products and interpolation take quatf_dot's and quatf_nlerp's
- * fused steps, and only the normalization is exact. */
-static float
-rsqrt_fused_dot(quatf_t a, quatf_t b) {
-    return fmaf(a.w, b.w, fmaf(a.z, b.z, fmaf(a.y, b.y, a.x * b.x)));
-}
-
+/* The sweep isolates the rsqrt error: its dot products are quatf_dot and its interpolation takes
+ * quatf_nlerp's fused steps, so only the normalization is exact. */
 static quatf_t
 rsqrt_exact_quaternion(quatf_t q) {
-    const float d = rsqrt_fused_dot(q, q);
+    const float d = quatf_dot(q, q);
     const float k = 1.0F / sqrtf(d);
     return (quatf_t){q.x * k, q.y * k, q.z * k, q.w * k};
 }
@@ -1767,7 +1762,7 @@ rsqrt_nlerp_direction(vec3f_t direction, uint32_t* maximum) {
         const float angle = (float)pair * MATH_TAU / RSQRT_QUATERNION_STEPS;
         quatf_t b = {sinf(angle), 0.0F, 0.0F, cosf(angle)};
         const quatf_t input_b = b;
-        if (rsqrt_fused_dot(a, b) < 0.0F) {
+        if (quatf_dot(a, b) < 0.0F) {
             b = (quatf_t){-b.x, -b.y, -b.z, -b.w};
         }
         for (int step = 0; step <= RSQRT_QUATERNION_STEPS; step++) {
