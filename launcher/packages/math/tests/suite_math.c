@@ -76,7 +76,7 @@ test_mat3_repeated_rows_cancel_exactly(void) {
 static void
 test_dot_products_keep_accumulation_order(void) {
     const vec3f_t a = {0x1p25F, -0x1p25F, 1.0F};
-    const vec3f_t b = {1.0F, 1.0F, 1.0F};
+    const vec3f_t b = vec3f_one();
     const float acc = 0.5F;
     const float dot = fmaf(a.z, b.z, fmaf(a.y, b.y, a.x * b.x));
     const float dot3c = fmaf(a.z, b.z, fmaf(a.y, b.y, fmaf(a.x, b.x, acc)));
