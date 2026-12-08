@@ -367,10 +367,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
         for obj in copy_objects:
             log(f"stacked copies: {src.object_names[obj]} ({int((src.tri_o[copies.drop] == obj).sum())} faces) "
                 f"lies on {src.object_names[copies.kept_by[int(obj)]]}")
-        keep = ~copies.drop
-        tri_v, tri_t, tri_m = tri_v[keep], tri_t[keep], tri_m[keep]
-        src.tri_o = src.tri_o[keep]
-        src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
+        if copies.drop.any():
+            keep = ~copies.drop
+            tri_v, tri_m = tri_v[keep], tri_m[keep]
+            tri_t = None if tri_t is None else tri_t[keep]
+            src.tri_o = src.tri_o[keep]
+            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
         step["triangles_out"] = len(tri_v)
     thinned = thinned_triangles(settings.thin, tri_m, src.names)
     curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []

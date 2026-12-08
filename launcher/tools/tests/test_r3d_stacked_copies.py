@@ -21,6 +21,13 @@ def squares(*heights, flip=()):
     return points, tris, np.repeat(np.arange(len(heights)), len(TWO))
 
 
+def with_face(scene, corners, obj):
+    """`scene` with one more face, at `corners`, in object `obj`."""
+    points, tris, objects = scene
+    return (np.concatenate([points, np.asarray(corners, dtype=float)]),
+            np.concatenate([tris, [len(points) + np.arange(3)]]), np.append(objects, obj))
+
+
 class StackedCopiesTests(unittest.TestCase):
     def test_copies_on_one_spot_leave_the_lowest_index(self):
         result = stacked_copies(*squares(0.0, 0.01, 0.02), TOLERANCE)
@@ -28,12 +35,8 @@ class StackedCopiesTests(unittest.TestCase):
         self.assertEqual(result.kept_by, {1: 0, 2: 0})
 
     def test_the_larger_object_stays(self):
-        points, tris, objects = squares(0.0, 0.01)
-        tail = np.array([[SIDE, 0, 0.01], [2 * SIDE, 0, 0.01], [2 * SIDE, SIDE, 0.01]])
-        points = np.concatenate([points, tail])
-        tris = np.concatenate([tris, [[8, 9, 10]]])
-        objects = np.concatenate([objects, [1]])
-        result = stacked_copies(points, tris, objects, TOLERANCE)
+        scene = with_face(squares(0.0, 0.01), [[SIDE, 0, 0.01], [2 * SIDE, 0, 0.01], [2 * SIDE, SIDE, 0.01]], 1)
+        result = stacked_copies(*scene, TOLERANCE)
         self.assertEqual(result.drop.tolist(), [True, True, False, False, False])
         self.assertEqual(result.kept_by, {0: 1})
 
@@ -43,29 +46,18 @@ class StackedCopiesTests(unittest.TestCase):
                 self.assertFalse(stacked_copies(*scene, TOLERANCE).drop.any())
 
     def test_an_object_partly_on_another_stays_whole(self):
-        points, tris, objects = squares(0.0, 5.0)
-        part = np.array([[2, 2, 0], [6, 2, 0], [6, 6, 0]], dtype=float)
-        points = np.concatenate([points, part])
-        tris = np.concatenate([tris, [[8, 9, 10]]])
-        objects = np.concatenate([objects, [1]])
-        self.assertFalse(stacked_copies(points, tris, objects, TOLERANCE).drop.any())
+        scene = with_face(squares(0.0, 5.0), [[2, 2, 0], [6, 2, 0], [6, 6, 0]], 1)
+        self.assertFalse(stacked_copies(*scene, TOLERANCE).drop.any())
 
     def test_a_face_hanging_past_the_other_object_stays(self):
-        points, tris, objects = squares(0.0)
-        overhang = np.array([[5, 2, 0.01], [3 * SIDE, 2, 0.01], [5, 6, 0.01]], dtype=float)
-        points = np.concatenate([points, overhang])
-        tris = np.concatenate([tris, [[4, 5, 6]]])
-        objects = np.concatenate([objects, [1]])
-        self.assertFalse(stacked_copies(points, tris, objects, TOLERANCE).drop.any())
+        scene = with_face(squares(0.0), [[5, 2, 0.01], [3 * SIDE, 2, 0.01], [5, 6, 0.01]], 1)
+        self.assertFalse(stacked_copies(*scene, TOLERANCE).drop.any())
 
     def test_a_copy_on_an_object_that_stays_drops_though_that_object_was_a_candidate(self):
         points, tris, objects = squares(0.0, 0.01)
         points[4:8, 0] += SIDE / 2
-        on_b = np.array([[12, 1, 0.02], [14, 1, 0.02], [14, 3, 0.02]], dtype=float)
-        points = np.concatenate([points, on_b])
-        tris = np.concatenate([tris, [[8, 9, 10]]])
-        objects = np.concatenate([objects, [2]])
-        result = stacked_copies(points, tris, objects, TOLERANCE)
+        scene = with_face((points, tris, objects), [[12, 1, 0.02], [14, 1, 0.02], [14, 3, 0.02]], 2)
+        result = stacked_copies(*scene, TOLERANCE)
         self.assertEqual(result.drop.tolist(), [False, False, False, False, True])
         self.assertEqual(result.kept_by, {2: 1})
 
