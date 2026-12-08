@@ -1,14 +1,14 @@
-# ELF sha256=70eac0197d1e7648c179216eb574c08c8e22f3e72aefbfd888123909cba7bf53
+# ELF sha256=001f81aec37420d3afca8346c3140611648ac00849abdd3d1bb49290f0a18c02
 # row	symbol	bytes	region; sizes belong to the --from-elf build
 add_f	math_bench_add_f	60	flash
 add_i	math_bench_add_i	46	flash
 add_s	math_bench_add_s	87	flash
-add_x	math_bench_add_x	233	flash
+add_x	math_bench_add_x	235	flash
 atan2f_f	atan2f	397	flash
 atan2f_f	math_bench_atan2f_f	43	flash
 convert_f_to_i	math_bench_convert_f_to_i	246	flash
-convert_f_to_s	math_bench_convert_f_to_s	269	flash
-convert_f_to_x	math_bench_convert_f_to_x	254	flash
+convert_f_to_s	math_bench_convert_f_to_s	267	flash
+convert_f_to_x	math_bench_convert_f_to_x	258	flash
 convert_i_to_f	math_bench_convert_i_to_f	46	flash
 convert_s_to_f	math_bench_convert_s_to_f	63	flash
 convert_x_to_f	math_bench_convert_x_to_f	61	flash
@@ -20,7 +20,7 @@ div_rsqrt_f	__divsf3	-	ROM
 div_rsqrt_f	math_bench_div_rsqrt_f	50	flash
 div_rsqrt_f	sqrtf	16	flash
 dot_f	math_bench_dot_f	54	flash
-dot_f32_n256_f	math_bench_dot_f32_n256_f	40	flash
+dot_f32_n256_f	math_bench_dot_f32_n256_f	43	flash
 dot_i	math_bench_dot_i	74	flash
 dot_s	math_bench_dot_s	81	flash
 dot_x	math_bench_dot_x	499	flash
@@ -28,10 +28,9 @@ lerp_f	math_bench_lerp_f	73	flash
 lerp_i	math_bench_lerp_i	269	flash
 lerp_s	math_bench_lerp_s	102	flash
 lerp_x	math_bench_lerp_x	561	flash
-mat4_mul_f	math_bench_mat4_mul_f	170	flash
-mat4_mul_f	memcpy	245	ROM
-mat4_mul_x	math_bench_mat4_mul_x	823	flash
-mat4_mul_x	memcpy	245	ROM
+mat4_mul_f	math_bench_mat4_mul_f	579	flash
+mat4_mul_x	math_bench_mat4_mul_x	10142	flash
+mathf_recip_approx_f	math_bench_mathf_recip_approx_f	48	flash
 mathf_recip_f	math_bench_mathf_recip_f	57	flash
 mathf_rsqrt_approx_f	math_bench_mathf_rsqrt_approx_f	61	flash
 mathf_rsqrt_f	__divsf3	-	ROM
@@ -62,7 +61,7 @@ normalize_x	__assert_func	236	IRAM
 normalize_x	math_bench_normalize_x	665	flash
 normalize_x	mathx_rsqrt_q30	1002	flash
 quat_mul_f	math_bench_quat_mul_f	108	flash
-quat_mul_x	math_bench_quat_mul_x	2467	flash
+quat_mul_x	math_bench_quat_mul_x	2471	flash
 scale_f	math_bench_scale_f	54	flash
 scale_i	math_bench_scale_i	45	flash
 scale_s	math_bench_scale_s	84	flash
@@ -70,18 +69,18 @@ scale_x	math_bench_scale_x	356	flash
 sinf_f	_sinf	119	flash
 sinf_f	math_bench_sinf_f	52	flash
 slerp_f	__divsf3	-	ROM
-slerp_f	math_bench_slerp_f	781	flash
+slerp_f	math_bench_slerp_f	821	flash
 slerp_f	sqrtf	16	flash
 sqrtf_f	math_bench_sqrtf_f	34	flash
 sqrtf_f	sqrtf	16	flash
-transform_compute_matrix_f	math_bench_transform_compute_matrix_f	222	flash
+transform_compute_matrix_f	math_bench_transform_compute_matrix_f	218	flash
 transform_compute_matrix_x	mat4x_from_trs	7316	flash
 transform_compute_matrix_x	math_bench_transform_compute_matrix_x	80	flash
 transform_compute_matrix_x	memcpy	245	ROM
 trig_sin_i	math_bench_trig_sin_i	192	flash
-trig_sin_i	trig_sin_quarter	390	rodata
+trig_sin_i	trig_sin_quarter	520	rodata
 wrap_f	fmodf	342	flash
-wrap_f	math_bench_wrap_f	253	flash
+wrap_f	math_bench_wrap_f	257	flash
 wrap_fmodf_f	fmodf	342	flash
 wrap_fmodf_f	math_bench_wrap_fmodf_f	101	flash
 wrap_i	math_bench_wrap_i	34	flash

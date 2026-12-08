@@ -1,5 +1,5 @@
 # Device ELF wrapper and direct-callee mnemonics; wrapper call targets.
-# ELF sha256=172583edfb89ab63df1936e8592045c8dae2e5894fcfbfbb3c0aaf6b9c5a69ca
+# ELF sha256=001f81aec37420d3afca8346c3140611648ac00849abdd3d1bb49290f0a18c02
 add_f	add (vec3)	f	64	vector	-
 add_i	add (vec3)	i	64	vector	-
 add_s	add (vec3)	s	64	vector	-
@@ -15,7 +15,7 @@ cosf_f	cosf	f	64	libm	calls _cosf
 div_recip_f	div_recip	f	64	scalar	calls __divsf3
 div_rsqrt_f	div_rsqrt	f	64	scalar	calls __divsf3, sqrtf
 dot_f	dot (vec3)	f	64	vector	madd.s
-dot_f32_n256_f	dot_f32_n256	f	1	calibration	madd.s
+dot_f32_n256_f	dot_f32_n256	f	1	calibration	-
 dot_i	dot (vec3)	i	64	vector	-
 dot_s	dot (vec3)	s	64	vector	-
 dot_x	dot (vec3)	x	64	vector	-
@@ -23,8 +23,8 @@ lerp_f	lerp (vec3)	f	64	vector	madd.s
 lerp_i	lerp (vec3)	i	64	vector	-
 lerp_s	lerp (vec3)	s	64	vector	-
 lerp_x	lerp (vec3)	x	64	vector	-
-mat4_mul_f	mat4 mul	f	64	matrix	madd.s; calls memcpy
-mat4_mul_x	mat4 mul	x	64	matrix	calls memcpy
+mat4_mul_f	mat4 mul	f	64	matrix	madd.s
+mat4_mul_x	mat4 mul	x	64	matrix	-
 mathf_recip_approx_f	mathf_recip_approx	f	64	scalar	madd.s msub.s recip0.s
 mathf_recip_f	mathf_recip	f	64	scalar	madd.s msub.s recip0.s
 mathf_rsqrt_approx_f	mathf_rsqrt_approx	f	64	scalar	msub.s rsqrt0.s
@@ -50,7 +50,7 @@ scale_x	scale (vec3)	x	64	vector	-
 sinf_f	sinf	f	64	libm	calls _sinf
 slerp_f	slerp	f	64	quaternion	madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf
 sqrtf_f	sqrtf	f	64	libm	calls sqrtf
-transform_compute_matrix_f	transform compute_matrix	f	64	matrix	madd.s msub.s
+transform_compute_matrix_f	transform compute_matrix	f	64	matrix	-
 transform_compute_matrix_x	transform compute_matrix	x	64	matrix	calls mat4x_from_trs, memcpy
 trig_sin_i	trig_sin	i	64	scalar	-
 wrap_f	wrap	f	64	scalar	madd.s msub.s recip0.s; calls fmodf
