@@ -180,7 +180,7 @@ span_carry(const r3d_span_texture_setup_t* su, int y, int first, int last, bool 
 }
 
 /* Wrap u and v once, then aim each fixed-point segment at the next unwrapped divide.
- * Keep reciprocal refinement in the IRAM segment loop. */
+ * Keep segment bounds and UV packing in the IRAM loop. */
 static RENDER_DIVIDE_ATTR __attribute__((noinline, flatten)) void
 fill_divided(const r3d_span_texture_setup_t* su, uint16_t* depth, uint16_t* color, int count, carry_t* c, float s,
              float t, float q, int x, int y) {
