@@ -1933,12 +1933,23 @@ class NightlyTests(unittest.TestCase):
         self.assertTrue(suites)
         self.assertEqual(suites[0][suites[0].index("--runs") + 1], "1")
 
-    def test_invalid_history_and_range(self):
-        with self.assertRaisesRegex(ValueError, "last_measured"):
-            chain.deal(self.repo, "HEAD", {"last_measured": "missing"}, [], None)
-        self.record_through("missing")
-        with self.assertRaisesRegex(ValueError, "night record's tip"):
-            chain.night_queue(self.repo, "HEAD", self.args.data)
+    def test_rewritten_history_starts_as_a_first_night_and_says_so(self):
+        # A history rewrite leaves the saved cursors naming commits the tip's history no longer holds.
+        tip = self.commits[-1]
+        rewritten = "1265fbd5b86fb6e399877578be14b239a2292e74"
+        self.record_through(rewritten)
+        with patch("sys.stderr", new_callable=io.StringIO) as log:
+            queue = chain.night_queue(self.repo, tip, self.args.data)
+            steps, rest = chain.deal(self.repo, tip, {"last_measured": rewritten}, queue, None)
+        self.assertEqual([step.commit for step in queue], [tip])
+        self.assertEqual([(step.role, step.commit) for step in steps], [("new", tip)])
+        self.assertEqual(rest, [])
+        self.assertIn("the night record's tip 1265fbd5b86f is not on the tip's first-parent history; "
+                      "starting from the tip, as a first night", log.getvalue())
+        self.assertIn("last_measured 1265fbd5b86f is not on the tip's first-parent history; "
+                      "starting from no anchor, as a board's first night", log.getvalue())
+
+    def test_invalid_range(self):
         chain.git(self.repo, "checkout", "-qb", "off", self.commits[0])
         chain.git(self.repo, "commit", "--allow-empty", "-qm", "off history")
         off = chain.git(self.repo, "rev-parse", "HEAD")

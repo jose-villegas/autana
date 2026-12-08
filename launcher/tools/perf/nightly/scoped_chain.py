@@ -196,6 +196,16 @@ def on_history(history, commit, name):
     return found
 
 
+def kept_on_history(history, commit, name, fallback):
+    """The step of a saved cursor `commit`, or None when the tip's history no longer holds it (history was
+    rewritten): the night logs that it starts from `fallback` instead of failing."""
+    found = next((step for step in history if step.commit == commit), None)
+    if found is None:
+        print(f"scoped_chain: {name} {commit[:REPORT_SHA_DIGITS]} is not on the tip's first-parent history; "
+              f"starting from {fallback}", file=sys.stderr)
+    return found
+
+
 def night_queue(repo, tip, data, from_sha=None):
     """The night's new steps, oldest first: what the last night record still owes, then every commit after its tip;
     `--from` replaces it with history from that commit on. No commit is dropped, a commit may be measured twice."""
@@ -206,9 +216,10 @@ def night_queue(repo, tip, data, from_sha=None):
     saved = read_last_night_record(data)
     if saved:
         key, record = saved
-        through = on_history(history, record["through"], "the night record's tip").position
+        through = kept_on_history(history, record["through"], "the night record's tip", "the tip, as a first night")
+        after = history[through.position:] if through else history[-1:]
         owed = {*(commit for dealt in record["dealt"].values() for commit in dealt), *record["rest"],
-                *(step.commit for step in history[through:])}
+                *(step.commit for step in after)}
         settled = attempted(manifests_since(data, key))
     else:
         owed, settled = {history[-1].commit}, set()  # the first night ever takes the tip
@@ -263,7 +274,8 @@ def deal(repo, tip, previous, queue, count):
     (all with None)."""
     history = history_steps(repo, tip)
     anchor = previous and previous.get("last_measured")
-    anchors = [Step(**dict(asdict(on_history(history, anchor, "last_measured")), role="anchor"))] if anchor else []
+    found = anchor and kept_on_history(history, anchor, "last_measured", "no anchor, as a board's first night")
+    anchors = [Step(**dict(asdict(found), role="anchor"))] if found else []
     new = [step for step in queue if step.commit != anchor]
     dealt = new[:count] if count is not None else new
     return anchors + dealt, [step for step in queue if step not in dealt]
