@@ -641,6 +641,21 @@ batch_rig(void) {
     return rig;
 }
 
+/* The batch drawn whole, into `got`, and its copies drawn one by one as
+ * instances, into `want`, each with `backdrop`. */
+static void
+draw_batch_and_each(batch_rig_t* rig, const r3d_batch_t* batch, int copies, bool backdrop, drawn_t* got,
+                    drawn_t* want) {
+    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, backdrop}, batch, 0};
+    *got = draw_with(NULL, 0, &batched, 1);
+    for (int i = 0; i < copies; i++) {
+        rig->models[i] = r3d_batch_copy_model(batch, i);
+        r3d_batch_copy_mesh(batch, &rig->q.mesh, i, &rig->views[i]);
+        rig->one_each[i] = (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL, backdrop};
+    }
+    *want = draw(rig->one_each, copies);
+}
+
 static void
 test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
     batch_rig_t* rig = batch_rig();
@@ -657,15 +672,10 @@ test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
     rig->turns[1] = turn_about_z(eighth);
     rig->turns[2] = turn_about_z(eighth / 2.0F);
     const r3d_batch_t batch = batch_of(&rig->q, &chunk, rig->places, rig->turns, COPIES);
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, false}, &batch, 0};
-    const drawn_t got = draw_with(NULL, 0, &batched, 1);
+    drawn_t got;
+    drawn_t want;
+    draw_batch_and_each(rig, &batch, COPIES, false, &got, &want);
     TEST_ASSERT_EQUAL_INT(COPIES, got.drawn_count);
-    for (int i = 0; i < COPIES; i++) {
-        rig->models[i] = r3d_batch_copy_model(&batch, i);
-        r3d_batch_copy_mesh(&batch, &rig->q.mesh, i, &rig->views[i]);
-        rig->one_each[i] = (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL, false};
-    }
-    const drawn_t want = draw(rig->one_each, COPIES);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want.color, got.color, SIZE * SIZE);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want.depth, got.depth, SIZE * SIZE);
     /* The rows decode to the placements they were made from. */
@@ -684,24 +694,18 @@ test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
  * by one with the flag, each storing half the depth it would without it. */
 static void
 test_a_backdrop_batch_draws_each_copy_as_a_backdrop(void) {
-    batch_rig_t* rig = batch_rig();
-    static const r3d_copy_chunk_t chunk = {{0.0F, 0.0F, 0.0F}, CHUNK_REACH};
-
     enum { COPIES = 2 };
 
-    rig->places[0] = place_at(-3.0F, 0);
-    rig->places[1] = place_at(3.0F, 0);
-    rig->turns[0] = turn_about_z(0.0F);
-    rig->turns[1] = turn_about_z(0.0F);
-    const r3d_batch_t batch = batch_of(&rig->q, &chunk, rig->places, rig->turns, COPIES);
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, true}, &batch, 0};
-    const drawn_t got = draw_with(NULL, 0, &batched, 1);
-    for (int i = 0; i < COPIES; i++) {
-        rig->models[i] = r3d_batch_copy_model(&batch, i);
-        r3d_batch_copy_mesh(&batch, &rig->q.mesh, i, &rig->views[i]);
-        rig->one_each[i] = (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL, true};
+    static const r3d_copy_chunk_t centre = {{0.0F, 0.0F, 0.0F}, CHUNK_REACH};
+    batch_rig_t* rig = batch_rig();
+    for (int i = 0; i < COPIES; i++) { /* unturned, at x = -3 and 3 */
+        rig->places[i] = place_at(6.0F * (float)i - 3.0F, 0);
+        rig->turns[i] = turn_about_z(0.0F);
     }
-    const drawn_t want = draw(rig->one_each, COPIES);
+    const r3d_batch_t batch = batch_of(&rig->q, &centre, rig->places, rig->turns, COPIES);
+    drawn_t got;
+    drawn_t want;
+    draw_batch_and_each(rig, &batch, COPIES, true, &got, &want);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want.depth, got.depth, SIZE * SIZE);
     rig->one_each[0].backdrop = false;
     const drawn_t plain = draw(rig->one_each, 1);
