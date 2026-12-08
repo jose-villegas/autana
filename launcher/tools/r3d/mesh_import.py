@@ -71,21 +71,14 @@ from r3d.curves.curve_fit import fit_curve, light_curve
 from r3d.curves import curve_asset, curve_format
 from r3d.simplify import Allocation, densify, simplify  # noqa: E402
 from r3d.thin import pieces, thin, thin_keep
-import device.board as board
-from render.settings import settings_toml
+from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
-LOD_TOLERANCE_SETTING = "lod.tolerance_px"
 
 # A nearly right-angle edge separates the sides of a narrow hem from the skins.
 SKIN_EDGE_COS = 0.03
 # A skin accounts for a substantial share even when the two sides differ in area.
 MIN_SKIN_AREA_SHARE = 1 / 3
-
-
-def bake_inputs():
-    """Render defaults that determine whether a prototype can use an impostor."""
-    return (board.PANEL_WIDTH, board.PANEL_HEIGHT), settings_toml.default_value(LOD_TOLERANCE_SETTING)
 
 
 def vertex_spacing(vpos, vtris):
@@ -521,7 +514,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         full_query = (RayQuery(original_src.p, original_src.tri_v,
                                hit_filter=AlphaTest(original_src, settings.alpha_keep))
                       if shapes and region is not None else None)
-        panel, tolerance = bake_inputs()
+        panel, tolerance = switch_inputs()
         score = getattr(getattr(renderer, 'fit', None), 'score', None)
         size = panel if score is None else score.size
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
