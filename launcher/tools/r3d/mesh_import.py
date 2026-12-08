@@ -584,7 +584,11 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
         # The impostor stands in at every height, so the prototype's mesh levels leave the bake.
         shape['cards_only'] = True
         level_triangles = sum(len(mesh.tris) for mesh, _ in meshes.values())
-        level_bytes = sum(len(data) for built in meshes.values() for _, _, data in shape_products(job, shape, name, built))
+        for group in groups.values():
+            first = geometry.src.object_names[int(group[0][0].object_name)]
+            mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first,
+                                           sibling=mesh_bundle.FAR_SUFFIX)
+            level_bytes += sum(len(data) for _, _, data in shape_products(job, shape, mesh_id, meshes[id(group[0][0])]))
         stored -= finest * len(groups)
         drawn = len(copies) * (triangles - finest)
     if qualified:

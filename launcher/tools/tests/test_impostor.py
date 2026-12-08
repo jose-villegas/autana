@@ -245,9 +245,9 @@ class ImpostorTests(unittest.TestCase):
                 left = LABEL_GAP + column * panel_stride
                 self.assertIn(COPY, list(crops.crop((left, 0, left + panel_stride, crops.height)).getdata()))
 
-    def repeated_source(self, prototype=None, rest=None):
+    def repeated_source(self, prototype=None, rest=None, first='first'):
         positions, triangles = (BOX * SIDE, BOX_FACES) if prototype is None else prototype
-        source_of(self.root, {'first': (positions, triangles),
+        source_of(self.root, {first: (positions, triangles),
                               'second': (positions + [2 * SIDE, 0, 0], triangles),
                               'rest': plate(SIDE, SIDE, 3 * SIDE) if rest is None else rest})
         path = self.root / 'mesh.import.toml'
@@ -325,10 +325,12 @@ class ImpostorTests(unittest.TestCase):
             _, rows = measured(*args, **kwargs)
             return rows[0].pixels, rows
 
-        job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+        # A source name longer than a pack name, as the dropped levels are counted under their stored mesh id.
+        first = 'prototype_' * 8
+        job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION, first=first)
         kept = geometry.mesh_report
         with patch('r3d.mesh_import.measured_switch', every_height):
-            job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+            job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION, first=first)
         report, = geometry.mesh_report['impostors']
         self.assertTrue(report['cards_only'])
         self.assertGreater(report['dropped_triangles'], 0)
