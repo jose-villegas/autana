@@ -104,8 +104,7 @@ typedef struct {
 
 static lod_limits_t
 lod_limits(const render_lod_settings_t* lod, const r3d_lens_t* lens, float scale) {
-    return (lod_limits_t){(lod->tolerance_px - lod->hysteresis_px) * scale,
-                          (lod->tolerance_px + lod->hysteresis_px) * scale,
+    return (lod_limits_t){r3d_lod_limit_px(lod, false) * scale, r3d_lod_limit_px(lod, true) * scale,
                           ((float)lod->coverage_permille / (float)R3D_LOD_PERMILLE) * (float)lens->height};
 }
 

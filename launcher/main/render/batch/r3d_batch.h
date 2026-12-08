@@ -42,14 +42,6 @@ typedef struct {
     uint16_t largest; /* 0..3: x, y, z, w */
 } r3d_copy_turn_t;
 
-#define R3D_COPY_RUNG_BITS         2
-#define R3D_COPY_RUNG_WORDS(count) BITS32_WORDS((size_t)(count) * R3D_COPY_RUNG_BITS)
-
-typedef enum {
-    R3D_COPY_RUNG_LEVELS,
-    R3D_COPY_RUNG_FAR,
-} r3d_copy_rung_t;
-
 typedef struct {
     const r3d_copy_chunk_t* chunks; /* chunk_count, the batch's frame */
     const r3d_copy_place_t* places; /* copy_count */
@@ -58,7 +50,7 @@ typedef struct {
     uint32_t colour_stride;         /* elements of one colour set, front and back; the mesh view holds set 0 */
     float copy_radius;              /* a copy's sphere about its position, whatever its turn: r3d_batch_copy_radius() */
     const r3d_lit_mesh_t* far;      /* NULL for batches that only draw geometry */
-    uint32_t* rungs;                /* R3D_COPY_RUNG_BITS a copy, NULL without far */
+    uint32_t* rungs;                /* a bit a copy, set while it draws far; NULL without far */
     float far_error;                /* model units, as copy_radius */
     float far_radius;               /* the impostor's enclosing sphere in model units */
     uint16_t copy_count, chunk_count, lod_words;

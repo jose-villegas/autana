@@ -293,7 +293,6 @@ title Content: turn, 8 bytes a copy from turns_off
 | Content: chunks | `chunks_off` | 16 bytes each, each batch's chunks in turn |
 | Content: places | `places_off` | 8 bytes a copy, each batch's copies in turn |
 | Content: turns | `turns_off` | 8 bytes a copy, in the places' order; the count equals the places' |
-
 | Content: fars | `fars_off` | 8 bytes each, one for each batch with an impostor |
 
 | Rule | Detail |
@@ -318,7 +317,7 @@ title Content: turn, 8 bytes a copy from turns_off
 
 ## Batches
 
-A batch draws copies of a geometry mesh and may share an impostor across those copies. The cull tests each chunk’s sphere, then each copy’s sphere.
+A batch draws copies of one mesh from packed rows: one renderer and one entity, not one each, and may draw an impostor for copies far enough away. `render/batch/r3d_batch.h` owns the constants and decodes the rows; the cull tests each chunk's sphere, then each copy's, and draws the copies it keeps.
 
 ```mermaid
 flowchart LR
@@ -338,4 +337,4 @@ flowchart LR
 | Chunks | a batch's copy *k* is in its chunk *k* / 16; `centre` is finite, `reach` at least 0 and no copy's position farther from `centre`. The writer orders a batch's copies by the Morton code of their positions, so a chunk's copies are near each other |
 | Position | `centre + offset * reach / R3D_COPY_STEPS`, the batch's frame |
 | Turn | the three smaller components of the copy's unit quaternion, each in `R3D_COPY_STEPS` steps of `R3D_COPY_TURN_RANGE`, and `largest` (0 to 3: x, y, z, w) the one left out, never negative, rebuilt from the others. A copy turns and moves only: the writer refuses one that scales, shears or reflects |
-| Colour set | each copy uses the same LCOL index in both meshes. The far mesh must hold at least one set per copy and cover the highest referenced set. Set *s* starts at *s* times its mesh’s set length. |
+| Colour set | each copy uses the same LCOL index in both meshes. The far mesh must hold at least one set per copy and cover the highest referenced set. Set *s* starts at *s* times its mesh's set length. |

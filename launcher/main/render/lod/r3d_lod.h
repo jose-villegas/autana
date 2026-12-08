@@ -312,6 +312,13 @@ r3d_lod_nearest(vec3f_t centre_from_eye, float radius, float near_z) {
     return mathf_max(mathf_sqrt(vec3f_dot(centre_from_eye, centre_from_eye)) - radius, near_z);
 }
 
+/* The pixel limit a coarse pick holds under: tolerance less the hysteresis to
+ * turn coarse, plus it to stay coarse once `coarse`. */
+static inline float
+r3d_lod_limit_px(const render_lod_settings_t* lod, bool coarse) {
+    return coarse ? lod->tolerance_px + lod->hysteresis_px : lod->tolerance_px - lod->hysteresis_px;
+}
+
 /* Adds the triangles saved at the bin of an error in picture pixels. */
 void r3d_lod_histogram_add(r3d_lod_histogram_t* histogram, float px, int triangles);
 

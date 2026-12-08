@@ -66,9 +66,9 @@ Flat shading samples once per face. Both prefer the nearest level-0 surface faci
 | Each instance every `lod.pick_every` frames, all on a scene's first | the cull walk only reads the bits |
 
 Settings: [`lod.*`](../Render-Settings.md#lod). The rest mesh is one
-hierarchy across welded objects. Each copy shape draws its shared mesh levels, then its impostor as the projected error falls. A shape whose
-impostor passes the switch test, its cards within a pixel of its geometry, at every height up to the full picture draws only its
-impostor.
+hierarchy across welded objects. Each copy shape draws its shared mesh levels, then its impostor as the projected error falls;
+one whose impostor passes the [switch test](../offline/Mesh-Import.md) at every measured height up to the panel's draws only
+the impostor.
 
 Each coverage cap along the paths, against the finest level. Blocks popping is
 frame-to-frame change beyond the finest level's own; triangles are those submitted.

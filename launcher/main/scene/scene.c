@@ -201,8 +201,8 @@ drawn_copies(const scene_renderer_t* r) {
 }
 
 /* One block of coarse bits for the meshes with levels, each renderer's
- * words its own and each copy's its own, all clear: every mesh starts at its
- * finest. */
+ * words its own and each copy's its own, then a far bit a copy for each batch
+ * with an impostor, all clear: every mesh starts at its finest. */
 static scene_failure_t
 open_lod_bits(scene_t* scene) {
     size_t words = 0;
@@ -210,6 +210,9 @@ open_lod_bits(scene_t* scene) {
         const scene_renderer_t* r = &scene->renderers[i];
         words += r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * drawn_copies(r)
                                   : r3d_lod_instance_words(&r->mesh);
+    }
+    for (int i = 0; i < scene->asset.batch_count; i++) {
+        words += scene->batches[i].far != NULL ? BITS32_WORDS(scene->batches[i].copy_count) : 0U;
     }
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -233,32 +236,11 @@ open_lod_bits(scene_t* scene) {
         }
         next += r->lod_words;
     }
-    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
-}
-
-static scene_failure_t
-open_copy_rungs(scene_t* scene) {
-    size_t words = 0;
     for (int i = 0; i < scene->asset.batch_count; i++) {
-        const r3d_batch_t* batch = &scene->batches[i];
+        r3d_batch_t* batch = &scene->batches[i];
         if (batch->far != NULL) {
-            words += R3D_COPY_RUNG_WORDS(batch->copy_count);
-        }
-    }
-    if (words != 0) {
-        scene->copy_rungs = scene_allocate(words * sizeof(*scene->copy_rungs), MEMORY_INTERNAL);
-        if (scene->copy_rungs == NULL) {
-            return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
-        }
-        scene->copy_rung_words = words;
-        memset(scene->copy_rungs, 0, words * sizeof(*scene->copy_rungs));
-        uint32_t* next = scene->copy_rungs;
-        for (int i = 0; i < scene->asset.batch_count; i++) {
-            r3d_batch_t* batch = &scene->batches[i];
-            if (batch->far != NULL) {
-                batch->rungs = next;
-                next += R3D_COPY_RUNG_WORDS(batch->copy_count);
-            }
+            batch->rungs = next;
+            next += BITS32_WORDS(batch->copy_count);
         }
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -325,7 +307,7 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
             }
         }
     }
-    return open_copy_rungs(scene);
+    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
 static void*
@@ -531,7 +513,6 @@ free_columns(scene_t* scene) {
     scene_animation_release(scene);
     memory_free(scene->light_transfer);
     memory_free(scene->lod_bits);
-    memory_free(scene->copy_rungs);
     memory_free(scene->chunks);
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_texturing_free(&scene->renderers[i]);
@@ -881,7 +862,6 @@ scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene) {
     /* Each copy's level carries from frame to frame. Sized as allocated: a
      * renderer given a mesh with fewer levels keeps its words. */
     checkpoint_capture_at(saved, &scene->lod_bits, scene->lod_bit_words * sizeof(*scene->lod_bits));
-    checkpoint_capture_at(saved, &scene->copy_rungs, scene->copy_rung_words * sizeof(*scene->copy_rungs));
     scene_animation_checkpoint_capture(saved, scene);
 }
 #endif

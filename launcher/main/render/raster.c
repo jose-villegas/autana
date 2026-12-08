@@ -710,24 +710,19 @@ level_pick_due(const level_pick_t* pick, int index) {
     return every <= 1 || pick->round == 0 || ((uint32_t)index + pick->round) % (uint32_t)every == 0;
 }
 
+/* Whether kept copy `kept` draws its batch's impostor: its far error,
+ * projected at its sphere, inside the LOD band its rung bit holds it to.
+ * Writes core 0's half alone, as the copies are placed before the cull splits. */
 static bool
 pick_far(cull_job_t* job, r3d_batch_draw_t* kept, vec3f_t centre, float radius, float error, int index) {
     const r3d_batch_t* batch = kept->batch;
-    const size_t bit = (size_t)kept->copy * R3D_COPY_RUNG_BITS;
-    uint32_t* word = &batch->rungs[bit / BITS32_WORD_BITS];
-    const unsigned shift = (unsigned)(bit % BITS32_WORD_BITS);
-    const uint32_t mask = bits32_run(shift, R3D_COPY_RUNG_BITS);
-    const bool was_far = ((*word & mask) >> shift) == R3D_COPY_RUNG_FAR;
+    const bool was_far = bits32_get(batch->rungs, (size_t)kept->copy);
     if (!job->pick.picks) {
         return was_far;
     }
     const float nearest = r3d_lod_nearest(vec3f_sub(centre, job->view->position), radius, job->view->lens.near_z);
-    const render_lod_settings_t* lod = &job->pick.lod;
-    const bool far = was_far ? !(error > (lod->tolerance_px + lod->hysteresis_px) * nearest)
-                             : error < (lod->tolerance_px - lod->hysteresis_px) * nearest;
-    if (far != was_far) {
-        const r3d_copy_rung_t rung = far ? R3D_COPY_RUNG_FAR : R3D_COPY_RUNG_LEVELS;
-        *word = (*word & ~mask) | ((uint32_t)rung << shift);
+    const bool far = error < r3d_lod_limit_px(&job->pick.lod, was_far) * nearest;
+    if (bits32_put(batch->rungs, (size_t)kept->copy, far)) {
         job->halves[0].levels_changed = true;
     }
     if (far && job->pick.steer != NULL && level_pick_due(&job->pick, index)) {
