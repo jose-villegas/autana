@@ -457,27 +457,31 @@ colours_of(const r3d_lit_mesh_t* mesh) {
     return mesh->face_colors != NULL ? (const void*)mesh->face_colors : (const void*)mesh->colors;
 }
 
+/* What a MESH says about instance `instance` drawn through `batch`, and what moved() compares. */
+static recorded_slot_t
+slot_of(const r3d_instance_t* instance, const void* batch) {
+    const r3d_lit_mesh_t* mesh = instance->mesh;
+    return (recorded_slot_t){.mesh = mesh,
+                             .positions = mesh->positions,
+                             .colours = colours_of(mesh),
+                             .batch = batch,
+                             .model = instance->model != NULL ? *instance->model : mat4f_identity(),
+                             .placed = instance->model != NULL,
+                             .textured = mesh->texturing != NULL,
+                             .backdrop = instance->backdrop};
+}
+
 static bool
-moved(int index, const r3d_instance_t* instance, const void* batch) {
+moved(int index, const recorded_slot_t* now) {
     if (index >= RECORDED_SLOTS_MAX) {
         return true;
     }
     recorded_slot_t* slot = &rec->slots[index];
-    const r3d_lit_mesh_t* mesh = instance->mesh;
-    const mat4f_t* model = instance->model;
-    const recorded_slot_t now = {.mesh = mesh,
-                                 .positions = mesh->positions,
-                                 .colours = colours_of(mesh),
-                                 .batch = batch,
-                                 .model = model != NULL ? *model : mat4f_identity(),
-                                 .placed = model != NULL,
-                                 .textured = mesh->texturing != NULL,
-                                 .backdrop = instance->backdrop};
-    const bool same = slot->mesh == now.mesh && slot->positions == now.positions && slot->colours == now.colours
-                      && slot->batch == now.batch && slot->placed == now.placed && slot->textured == now.textured
-                      && slot->backdrop == now.backdrop && memcmp(&slot->model, &now.model, sizeof now.model) == 0;
+    const bool same = slot->mesh == now->mesh && slot->positions == now->positions && slot->colours == now->colours
+                      && slot->batch == now->batch && slot->placed == now->placed && slot->textured == now->textured
+                      && slot->backdrop == now->backdrop && memcmp(&slot->model, &now->model, sizeof now->model) == 0;
     if (!rec->sizing) {
-        *slot = now;
+        *slot = *now;
     }
     return !same;
 }
@@ -549,22 +553,21 @@ clear_fresh(void) {
     }
 }
 
-/* A MESH record: where instance `index`'s mesh, colours and batch come from, and its place. */
+/* A MESH record: where instance `index`'s mesh, colours and batch come from, and its place, as `now` says. */
 static void
-record_mesh_place(int index, const r3d_instance_t* instance, const r3d_batch_t* batch, frame_record_kind_t kind,
+record_mesh_place(int index, const recorded_slot_t* now, const r3d_batch_t* batch, frame_record_kind_t kind,
                   const void* positions) {
-    const r3d_lit_mesh_t* mesh = instance->mesh;
+    const r3d_lit_mesh_t* mesh = now->mesh;
     frame_record_mesh_t m = {.index = (uint16_t)index,
                              .kind = (uint8_t)kind,
-                             .placed = instance->model != NULL,
+                             .placed = now->placed,
                              .faces = mesh->face_colors != NULL,
-                             .textured = mesh->texturing != NULL,
-                             .backdrop = instance->backdrop};
+                             .textured = now->textured,
+                             .backdrop = now->backdrop};
     m.positions = where(positions);
-    m.colours = where(colours_of(mesh));
+    m.colours = where(now->colours);
     m.batch = where(batch != NULL ? (const void*)batch->places : NULL);
-    const mat4f_t model = instance->model != NULL ? *instance->model : mat4f_identity();
-    memcpy(m.model, &model, sizeof m.model);
+    memcpy(m.model, &now->model, sizeof m.model);
     record(FRAME_RECORD_MESH, &m, sizeof m);
 }
 
@@ -584,8 +587,9 @@ record_mesh(int index, const r3d_instance_t* instance, const r3d_batch_t* batch,
     const r3d_lit_mesh_t* mesh = instance->mesh;
     noted_skin_t* skin = skin_of(mesh);
     noted_built_t* b = skin == NULL ? built_of(mesh) : NULL;
-    if (moved(index, instance, batch) || keyframe) {
-        record_mesh_place(index, instance, batch, mesh_kind(batch != NULL, skin != NULL, b != NULL),
+    const recorded_slot_t now = slot_of(instance, batch);
+    if (moved(index, &now) || keyframe) {
+        record_mesh_place(index, &now, batch, mesh_kind(batch != NULL, skin != NULL, b != NULL),
                           skin != NULL ? skin->bind_positions : (const void*)mesh->positions);
     }
     if (skin != NULL) {
