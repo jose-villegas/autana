@@ -15,6 +15,24 @@
 MATH_DEFINE_QUAT(quatf, vec3f, float, mathf)
 MATH_DEFINE_QUAT_NORMALIZE(quatf, vec3f, float, mathf, quatf)
 
+/* The unit quaternion whose components other than `largest` (0..3: x, y, z, w)
+ * are `rest`, in order; the largest takes what is left of unit length, never
+ * negative: the smallest-three packing's decode. */
+static inline quatf_t
+quatf_from_smallest_three(vec3f_t rest, int largest) {
+    const float smaller[3] = {rest.x, rest.y, rest.z};
+    float q[4];
+    float left = 1.0F;
+    for (int i = 0, k = 0; i < 4; i++) {
+        if (i != largest) {
+            q[i] = smaller[k++];
+            left -= q[i] * q[i];
+        }
+    }
+    q[largest] = mathf_sqrt(mathf_max(left, 0.0F));
+    return (quatf_t){q[0], q[1], q[2], q[3]};
+}
+
 /* Shortest-arc interpolation, t in 0..1; b is negated when a . b < 0, so q and
  * -q give one path. Nearly parallel inputs take nlerp; the rest Eberly's series
  * in cos - 1 (Eberly 2011), on half the arc past a 120-degree

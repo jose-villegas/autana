@@ -568,6 +568,28 @@ test_vecf_wrap_offset_bounds(void) {
     CHECK_VEC3(TEST_ASSERT_EQUAL_FLOAT, 1, got3, 3.5F, 1.5F, 1.5F);
 }
 
+/* Each slot dropped and put back: the three kept come back as given and the
+ * dropped one, taken positive, from the unit length. */
+static void
+test_quatf_from_smallest_three_restores_each_slot(void) {
+    const float q[4] = {-0.5F, 0.5F, 0.5F, 0.5F};
+    for (int largest = 0; largest < 4; largest++) {
+        float rest[3];
+        for (int i = 0, k = 0; i < 4; i++) {
+            if (i != largest) {
+                rest[k++] = q[i];
+            }
+        }
+        const quatf_t got = quatf_from_smallest_three((vec3f_t){rest[0], rest[1], rest[2]}, largest);
+        const float c[4] = {got.x, got.y, got.z, got.w};
+        for (int i = 0; i < 4; i++) {
+            TEST_ASSERT_FLOAT_WITHIN(SLACK, i == largest ? fabsf(q[i]) : q[i], c[i]);
+        }
+    }
+    const quatf_t overfull = quatf_from_smallest_three((vec3f_t){0.8F, 0.8F, 0.0F}, 3);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, overfull.w);
+}
+
 static void
 test_quatf_conjugate(void) {
     const quatf_t q = quatf_from_euler((vec3f_t){0.3F, -0.7F, 1.1F});
@@ -1015,6 +1037,7 @@ test_transformf_aims_with_quatf_pole_roll(void) {
 
 void
 suite_math(void) {
+    RUN_TEST(test_quatf_from_smallest_three_restores_each_slot);
     RUN_TEST(test_quatf_from_to_near_antiparallel);
     RUN_TEST(test_quatf_from_to_uses_least_aligned_axis_near_opposition);
     RUN_TEST(test_quatf_looking_keeps_roll_across_both_poles);

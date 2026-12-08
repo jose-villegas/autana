@@ -675,10 +675,7 @@ raster_lod_morph(const raster_t* raster, const render_view_t* view, const r3d_in
 /* Whether culling skips a sphere, in world units, whole. */
 static bool
 world_cull_skips_sphere(const world_cull_t* world, spheref_t sphere) {
-    const vec3f_t r = {sphere.radius, sphere.radius, sphere.radius};
-    return world->cull
-           && world_bounds_outside((box3f_t){vec3f_sub(sphere.centre, r), vec3f_add(sphere.centre, r)}, world->planes,
-                                   world->eye_reach);
+    return world->cull && world_bounds_outside(spheref_bounds(sphere), world->planes, world->eye_reach);
 }
 
 /* `sphere`, in the batch's frame, where `model` puts it; its radius grows by

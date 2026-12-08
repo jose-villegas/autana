@@ -15,6 +15,12 @@
         return (P##_t){B##_centre(b), V##_length(e)};                                                                  \
     }                                                                                                                  \
                                                                                                                        \
+    /* bounds = (centre - r, centre + r), the enclosing box. */                                                        \
+    static inline B##_t P##_bounds(P##_t s) {                                                                          \
+        const V##_t r = {s.radius, s.radius, s.radius};                                                                \
+        return (B##_t){V##_sub(s.centre, r), V##_add(s.centre, r)};                                                    \
+    }                                                                                                                  \
+                                                                                                                       \
     /* overlaps_box = |closest_point(box, centre) - centre|^2 <= radius^2 (Arvo 1990). */                              \
     static inline bool P##_overlaps_box(P##_t s, B##_t b) {                                                            \
         return P##_contains_point(s, B##_closest_point(b, s.centre));                                                  \
