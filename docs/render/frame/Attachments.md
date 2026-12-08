@@ -47,13 +47,16 @@ as far as it is (set where `raster.c` gives each instance its depth scale):
 
 | Behind the backdrop, along a ray | Shows |
 |---|---|
-| In front of it | the surface, by at least a factor of two in stored depth, at any distance |
+| In front of it | the surface, by at least a factor of two in stored depth |
 | Up to twice its distance | the surface |
 | Beyond twice its distance | the backdrop |
 
 The ratio holds at every distance, where a fixed gap under the ground does
-not. The backdrop still bounds the fit like any instance, so its stored
-depth stays within 16 bits.
+not. It keeps the two a whole step apart while the backdrop is nearer than
+$`(1 - g) \cdot 65535 \cdot d_{near}`$, with $`g`$ the gain: about
+32 768 $`d_{near}`$. Past that both round to the same step. The backdrop
+still bounds the fit like any instance, so its stored depth stays within 16
+bits.
 
 Readers of the depth buffer see a backdrop pixel at twice its distance:
 

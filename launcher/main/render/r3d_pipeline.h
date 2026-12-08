@@ -53,7 +53,8 @@ void r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_sca
 /* The inverse-depth encoding's scale: a point at view depth z stores
  * depth_near / z, so depth_near is the nearest depth the 16 bits can tell
  * apart and the steps per unit at z are R3D_DEPTH_NEAREST depth_near / z^2.
- * Every instance of one picture must share it; the clip plane stays near_z. */
+ * Every instance of one picture is set from the picture's one value, a
+ * backdrop with R3D_BACKDROP_DEPTH_GAIN of it; the clip plane stays near_z. */
 static inline void
 r3d_lens_set_depth_near(r3d_lens_t* lens, float depth_near) {
     lens->depth_near = depth_near;
