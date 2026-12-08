@@ -672,7 +672,6 @@
 7	launcher/main/apps/sand/tools/rng_low_bits.c:196	build_sealed_pocket
 7	launcher/main/apps/sand/tools/sand_menu_render_host.c:53	options
 7	launcher/main/apps/sand/tools/sand_sim_render_host.c:156	drive_tilt
-7	launcher/main/apps/sand/tools/shading_palette.c:1749	ega_try_pair
 7	launcher/main/apps/sand/tools/shading_palette.c:2736	main
 7	launcher/main/apps/sand/tools/shading_palette.c:964	palette_distinct
 7	launcher/main/apps/sand/tools/shading_palette.c:1288	ramp_finish
@@ -1743,7 +1742,6 @@
 3	launcher/main/apps/sand/tools/shading_palette.c:1647	draw_text
 3	launcher/main/apps/sand/tools/shading_palette.c:1897	ega_build
 3	launcher/main/apps/sand/tools/shading_palette.c:1774	ega_choose
-3	launcher/main/apps/sand/tools/shading_palette.c:2402	ega_nearest
 3	launcher/main/apps/sand/tools/shading_palette.c:1734	ega_nearest_single
 3	launcher/main/apps/sand/tools/shading_palette.c:228	enumerate_liquid_gravity_step
 3	launcher/main/apps/sand/tools/shading_palette.c:209	enumerate_liquid_masks
@@ -1925,8 +1923,6 @@
 3	launcher/test/suites/suite_ui_widgets.c:140	test_a_reachable_touch_outside_a_button_submits_it
 3	launcher/test/suites/suite_ui_widgets.c:964	test_a_slider_drag_survives_a_backdrop_repaint
 3	launcher/test/suites/suite_upscale_perf.c:48	report_case
-3	launcher/tools/gen/draw_palette_gen.c:147	choose_dither
-3	launcher/tools/gen/draw_palette_gen.c:104	nearest_choice
 3	launcher/tools/r3d/triangle_sizes.c:59	clamp_int
 3	launcher/tools/r3d/triangle_sizes.c:136	read_floats
 2	launcher/components/microui/src/microui.c:1068	hover_beats

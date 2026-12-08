@@ -18,8 +18,8 @@ This header-only package uses math for rectangles and `vec3f_t`; its tests run w
 <!-- generated: package-image-headers check: python launcher/tools/gen/package_headers.py --check -->
 | Header | Purpose |
 |---|---|
-| [include/image/colour/oklab.h](include/image/colour/oklab.h) | oklab: the OKLab perceptual colour space (Ottosson 2020) from and to linear-light sRGB. |
-| [include/image/colour/srgb.h](include/image/colour/srgb.h) | srgb: the sRGB transfer function of IEC 61966-2-1, between linear light and encoded [0, 1]. |
+| [include/image/colour/oklab.h](include/image/colour/oklab.h) | oklab: the OKLab perceptual colour space (Ottosson 2020) from and to linear-light sRGB, and distance in it. |
+| [include/image/colour/srgb.h](include/image/colour/srgb.h) | srgb: the sRGB transfer function of IEC 61966-2-1 between linear light and encoded [0, 1], per channel and as 0xRRGGBB. |
 | [include/image/image.h](include/image/image.h) | image: strided pixel views without allocation or copying. |
 | [include/image/palette/palette.h](include/image/palette/palette.h) | palette: named RGB565 entries and lookup through a caller-owned reverse map. |
 | [include/image/pixel/bayer.h](include/image/pixel/bayer.h) | bayer: ordered dithering at absolute pixel coordinates. |
