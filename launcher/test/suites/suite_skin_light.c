@@ -162,7 +162,7 @@ test_rsqrt_dense_normals_match_exact_light_bytes(void) {
         const vec3f_t unit = {radius * cosf(angle), radius * sinf(angle), z};
         for (int length = 1; length <= LENGTHS; length++) {
             const vec3f_t n = vec3f_scale(unit, exp2f((float)length - LENGTHS / 2));
-            const vec3f_t exact = vec3f_scale(n, 1.0F / sqrtf(vec3f_dot(n, n)));
+            const vec3f_t exact = vec3f_scale(n, 1.0F / vec3f_length(n));
             const float squared = vec3f_dot(n, n);
             const float exact_recip = 1.0F / sqrtf(squared);
             TEST_ASSERT_FLOAT_WITHIN(exact_recip * MATHF_RSQRT_APPROX_RELATIVE_LIMIT, exact_recip,
@@ -361,7 +361,7 @@ assert_scaled_lighting(bool joint_scale, bool rotate, bool distinct) {
         const float first = (float)(R3D_SKIN_WEIGHT_SUM / 2 + 1) * R3D_SKIN_WEIGHT_RECIP;
         expected = (vec3f_t){first + (1 - first) / joint.scale.x, 1, 0};
     }
-    const float facing = fmaxf(0, expected.y / sqrtf(vec3f_dot(expected, expected)));
+    const float facing = fmaxf(0, expected.y / vec3f_length(expected));
     fixture_light(f, r3d_skin_clusters_renormalised);
     for (int v = 0; v < VERTICES; v++) {
         TEST_ASSERT_UINT8_WITHIN(2, skin_light_reference_encode(facing, 0), f->out[v][0]);

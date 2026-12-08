@@ -7576,7 +7576,7 @@ test_runtime_scale_and_reflection_match_float_reference(void) {
         scene_animation_step(columns(scene), 0);
         TEST_ASSERT_TRUE(columns(scene)->animators[row_of(entity)].posed);
         const vec3f_t normal = {1 / scales[i], 0, 1};
-        const float facing = normal.z / sqrtf(vec3f_dot(normal, normal));
+        const float facing = normal.z / vec3f_length(normal);
         const float albedo = powf(skin->bind.colors[0][0] / (float)R3D_SKIN_LIGHT_BYTE_SCALE, R3D_SKIN_LIGHT_GAMMA);
         const int expected = (int)lrintf(R3D_SKIN_LIGHT_BYTE_SCALE * powf(albedo * facing, 1 / R3D_SKIN_LIGHT_GAMMA));
         TEST_ASSERT_UINT8_WITHIN(2, expected, skin->colors[0][0]);

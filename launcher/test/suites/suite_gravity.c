@@ -62,7 +62,7 @@ sample(vec3f_t a, vec3f_t w) {
 static float
 angle_error(vec3f_t expected, vec3f_t actual) {
     const vec3f_t cross = vec3f_cross(expected, actual);
-    return atan2f(sqrtf(vec3f_dot(cross, cross)), vec3f_dot(expected, actual)) * (2.0F * QUARTER_TURN_DEG) / MATH_PI;
+    return atan2f(vec3f_length(cross), vec3f_dot(expected, actual)) * (2.0F * QUARTER_TURN_DEG) / MATH_PI;
 }
 
 static void

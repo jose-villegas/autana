@@ -95,7 +95,7 @@ transformf_from_mat(mat4f_t matrix, transformf_t* out) {
     float scale[3];
     for (int c = 0; c < 3; c++) {
         axes[c] = (vec3f_t){matrix.m[0][c], matrix.m[1][c], matrix.m[2][c]};
-        scale[c] = sqrtf(vec3f_dot(axes[c], axes[c]));
+        scale[c] = vec3f_length(axes[c]);
         if (!isfinite(scale[c]) || scale[c] <= 0.0F) {
             return false;
         }
