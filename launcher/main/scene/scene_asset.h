@@ -20,6 +20,7 @@ typedef struct {
 
 typedef struct {
     uint16_t entity, colour_set;
+    uint16_t flags; /* SCENE_RENDERER_BACKDROP or 0 */
     char mesh[ASSET_NAME_MAX];
 } scene_asset_renderer_t;
 

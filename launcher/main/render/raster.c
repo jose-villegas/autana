@@ -527,6 +527,13 @@ instance_lens(picture_lens_t* picture, const r3d_instance_t* instance, const r3d
     place(instance, copy, lens);
 }
 
+/* Sets the picture's depth scale on drawn `instance`'s lens: a backdrop's
+ * is R3D_BACKDROP_DEPTH_GAIN of it. */
+static void
+instance_depth_near(r3d_lens_t* lens, const r3d_instance_t* instance, float depth_near) {
+    r3d_lens_set_depth_near(lens, instance->backdrop ? depth_near * R3D_BACKDROP_DEPTH_GAIN : depth_near);
+}
+
 /* Aims `item` at kept copy `copy` of drawn entry `instance`: its mesh,
  * written into `copy_mesh` with its colour set, and its lens. Not inlined:
  * the draw's frame stays as a batch-less draw needs it. */
@@ -1053,7 +1060,7 @@ curve_setup_slice(void* ctx) {
         const r3d_instance_t* instance = &raster->instances[cursor.instance];
         if (cursor.instance != installed) {
             instance_lens(picture, instance, NULL, lens);
-            r3d_lens_set_depth_near(lens, job->depth_near);
+            instance_depth_near(lens, instance, job->depth_near);
             setup.radius_scale = r3d_curve_radius_scale(lens);
             setup.state = curve_levels(instance, raster_census_head(raster)->curve_levels);
             installed = cursor.instance;
@@ -1353,7 +1360,7 @@ batch_add(const raster_t* raster, draw_work_t* work, int first, const r3d_instan
         } else {
             copy_aim(&work->picture, copy, item, &copy_meshes(work)[batch->count - 1]);
         }
-        r3d_lens_set_depth_near(&item->lens, *work->buffers.depth_near);
+        instance_depth_near(&item->lens, instance, *work->buffers.depth_near);
         item->morph = NULL;
         item->visible = culled + 1;
         item->visible_count = culled[0];
