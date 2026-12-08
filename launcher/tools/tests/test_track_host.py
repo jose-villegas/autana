@@ -80,7 +80,7 @@ class TrackHostTests(unittest.TestCase):
         with these arguments on Windows, verify it on Linux, then replace expected.
         """
         animation = TOOLS.parent / "demo" / "sponza" / "flythrough.anim.toml"
-        expected = "628db85829a1b605971821b49eac046f2701cf9a8ef1cdb40319d503301ae3fc"
+        expected = "36c716bd1cc88c623487558bd346a0392c6f92720f4e52cfb30d4f31cfbe8102"
         self.assertEqual(digest(list(sample_camera_rows(animation, "camera", 5, 184, 224, 0.62, 6.0))), expected)
 
     def test_poses_are_the_clip_sampled_every_step_at_the_lens_given(self):

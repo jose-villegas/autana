@@ -38,6 +38,32 @@ The scale is stored beside the census list, so a draw at another render
 size encodes with the census's. Snapping to a power of two keeps it still
 while the bound drifts, so ties do not flip from frame to frame.
 
+### Backdrop
+
+A ground under the whole scene lies a few units below surfaces that sit on
+it, too few steps apart from far or high up. A backdrop renderer encodes its
+depth with $`d_{near}`$ times `R3D_BACKDROP_DEPTH_GAIN` (½), as if it were twice
+as far as it is (set where `raster.c` gives each instance its depth scale):
+
+| Behind the backdrop, along a ray | Shows |
+|---|---|
+| In front of it | the surface, by at least a factor of two in stored depth, at any distance |
+| Up to twice its distance | the surface |
+| Beyond twice its distance | the backdrop |
+
+The ratio holds at every distance, where a fixed gap under the ground does
+not. The backdrop still bounds the fit like any instance, so its stored
+depth stays within 16 bits.
+
+Readers of the depth buffer see a backdrop pixel at twice its distance:
+
+| Reader | What it sees |
+|---|---|
+| Frame generation | the backdrop moves with half its parallax in a generated frame |
+| Contact shadows | nothing changes: they refuse only nearer depths, and a backdrop's is farther |
+| Development line overlay | lines up to twice the backdrop's distance behind it show |
+| Upscale | nothing changes: it tests only for empty pixels |
+
 Looking down from 26 m, the nearest roof is metres away while `near_z` is
 6 cm. The fitted scale gives the street about a hundred times the steps. Below,
 the same six frames have depth scaled by `near_z` (top) and by the fit

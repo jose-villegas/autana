@@ -5,11 +5,10 @@
  *
  *   FRAMEREC_BIN <bytes> <crc32 hex>\n<bytes of the stream>
  *
- * Each packet goes out in one console write, so a log line from another
- * task lands between packets, never inside one. Frames go out as they come,
- * and a frame the ring has no room for is dropped whole and counted. While
- * FREEZE holds the loop, the frame a STEP lets past waits for room instead,
- * so a held frame arrives whole. Development only, like every console verb.
+ * A packet goes out in one console write, so a log line never lands inside
+ * one. Frames enter the ring a packet at a time; one between keyframes
+ * with no room drops whole, while a keyframe or a held frame waits, and a
+ * wait that runs out abandons the record. Development only.
  */
 #include "console/console.h"
 #include "console/console_frame_request.h"
@@ -27,7 +26,7 @@
  * PSRAM outside the app's region has 225 to 245 KB in its largest block
  * beside a scene, and the recorder's own buffers come from there too. */
 #define FRAMEREC_RING_BYTES   (96U * 1024U)
-/* How long a held frame waits for ring room before it is dropped after all:
+/* How long a write waits for ring room before the recording is abandoned:
  * long enough for a reader to drain the ring, short enough that a reader
  * gone away does not hold the loop. */
 #define FRAMEREC_HELD_WAIT_MS 5000U
@@ -41,8 +40,27 @@ static bool stopping;                /* STOP taken, the stream draining */
 static frame_record_counts_t counts; /* the recorder's, taken at STOP */
 
 static bool
+sink_fits(void* state, size_t count) {
+    return console_freeze_held() || console_stream_room(state) >= count;
+}
+
+static void answer(const void* payload);
+CONSOLE_FRAME_SLOT(console_framerec_slot, bool, false, answer)
+
+static bool
 sink_write(void* state, const uint8_t* bytes, size_t count) {
-    return console_stream_write(state, bytes, count, console_freeze_held() ? FRAMEREC_HELD_WAIT_MS : 0U);
+    if (console_stream_write(state, bytes, count, FRAMEREC_HELD_WAIT_MS)) {
+        return true;
+    }
+    return false;
+}
+
+/* The recorder gave up: the stream ends as a STOP would end it. */
+static void
+sink_abandon(void* state) {
+    (void)state;
+    static const bool stop = false;
+    (void)console_frame_post(console_frame_slots(), &console_framerec_slot, &stop);
 }
 
 /* From the stream's task, once it has sent everything. */
@@ -51,9 +69,9 @@ ended(uint64_t sent, uint64_t packets, void* arg) {
     (void)packets;
     (void)arg;
     char line[FRAMEREC_LINE_MAX];
-    (void)snprintf(line, sizeof line, "FRAMEREC_END frames=%lu dropped=%lu resent=%lu bytes=%llu",
+    (void)snprintf(line, sizeof line, "FRAMEREC_END frames=%lu dropped=%lu resent=%lu abandoned=%d bytes=%llu",
                    (unsigned long)counts.frames, (unsigned long)counts.dropped, (unsigned long)counts.resent,
-                   (unsigned long long)sent);
+                   counts.abandoned, (unsigned long long)sent);
     console_emit_line(line, "");
     stream = NULL;
 }
@@ -74,13 +92,13 @@ start(void) {
     }
     stopping = false;
     counts = (frame_record_counts_t){0};
-    stream = opened;
-    if (!frame_record_start(&(frame_record_out_t){sink_write, opened}, FRAME_RECORD_KEYFRAME_EVERY)) {
+    const frame_record_out_t out = {sink_fits, sink_write, sink_abandon, opened, CONSOLE_PACKET_BYTES_MAX};
+    if (!frame_record_start(&out, FRAME_RECORD_KEYFRAME_EVERY)) {
         console_emit_line("FRAMEREC_REFUSED: the recorder has no memory", "");
-        stream = NULL;
         console_stream_close(opened, NULL, NULL);
         return;
     }
+    stream = opened;
     char line[FRAMEREC_LINE_MAX];
     (void)snprintf(line, sizeof line, "FRAMEREC_BEGIN ring=%u keyframe_every=%d", (unsigned)FRAMEREC_RING_BYTES,
                    FRAME_RECORD_KEYFRAME_EVERY);
@@ -93,16 +111,14 @@ answer(const void* payload) {
     if (starting) {
         start();
     } else if (stream != NULL && !stopping) {
+        stopping = true;
         counts = frame_record_counts();
         frame_record_stop();
-        stopping = true;
         console_stream_close(stream, ended, NULL);
     } else {
         console_emit_line("FRAMEREC_REFUSED: not recording", "");
     }
 }
-
-CONSOLE_FRAME_SLOT(console_framerec_slot, bool, false, answer)
 
 static void
 console_verb_framerec(const char* args, console_reply_fn reply) {

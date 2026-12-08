@@ -304,6 +304,7 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
         return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
     }
     scene->renderers[i].colour_sets = 1;
+    scene->renderers[i].backdrop = lit && (scene->asset.renderers[i].flags & SCENE_RENDERER_BACKDROP) != 0;
     return scene_failure_make(SCENE_OK, ASSET_OK, mesh);
 }
 

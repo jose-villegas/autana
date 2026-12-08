@@ -1,4 +1,4 @@
-"""SCNE v6 entities, parents, settings, lights, renderers, animators and copy batches, validated against the mapped C reader."""
+"""SCNE v7 entities, parents, settings, lights, renderers, animators and copy batches, validated against the mapped C reader."""
 
 import math
 import pathlib
@@ -14,7 +14,7 @@ from build.name_hash import NONE as HASH_NONE, name_hash
 from r3d.import_settings import ANIM_WRAPS, LIGHT_MODES, LOCAL_LIGHTS, SettingsError, color_fits, load_scene
 from r3d import skin_pack
 from r3d.batch import copy_batches
-from r3d.scene_rows import (CLIP, COLOUR_SET_OWN, NAME, RENDERER, TRANSFORM, TRANSFORM_AXES, U16_MAX,
+from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, NAME, RENDERER, TRANSFORM, TRANSFORM_AXES, U16_MAX,
                             SceneError, decode_transform, field, text_at)
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/scene/scene_format.h"
@@ -78,16 +78,19 @@ def encode(scene, cache=None, offline=False):
             skin, skeleton = skin_pack.rig_ids(mesh, item.settings, cache, offline)
             rows["skinned_renderers"].append((entity, 0, field(mesh, "mesh id"),
                 field(skin, "skin id"), field(skeleton, "skeleton id")))
-        elif getattr(item.renderer, "copies", None):
+            continue
+        flags = BACKDROP if getattr(item.renderer, "backdrop", False) else 0
+        if getattr(item.renderer, "copies", None):
             chunks, places, turns = copy_batches.pack(item.renderer.copies)
             rows["batches"].append((len(rows["renderers"]), len(places), len(rows["places"]), len(rows["chunks"])))
-            rows["renderers"].append((entity, BATCH_COLOUR_SET, field(mesh, "mesh id")))
+            rows["renderers"].append((entity, BATCH_COLOUR_SET, flags, field(mesh, "mesh id")))
             rows["chunks"].extend(chunks)
             rows["places"].extend(places)
             rows["turns"].extend(turns)
         else:
             colour_set = getattr(item.renderer, "colour_set", None)
-            rows["renderers"].append((entity, COLOUR_SET_OWN if colour_set is None else colour_set, field(mesh, "mesh id")))
+            rows["renderers"].append((entity, COLOUR_SET_OWN if colour_set is None else colour_set, flags,
+                                      field(mesh, "mesh id")))
     for obj in objects:
         entity = index[obj.name]
         animator = getattr(obj, "animator", None)
@@ -306,11 +309,15 @@ def decode(entry):
                 if not (math.isfinite(tan) and tan > 0 and math.isfinite(near) and near > 0) or clear > 0xFFFFFF:
                     raise SceneError(f"camera {entity}: a field holds a value the entry does not allow")
                 out[part].append(dict(entity=entity, half_fov_short_tan=tan, near_z=near, clear_rgb=clear))
+            elif part == "renderers":
+                _, colour_set, flags, raw = row
+                if flags & ~BACKDROP:
+                    raise SceneError(f"renderer of entity {entity}: unknown flags {flags:#x}")
+                out[part].append(dict(entity=entity, mesh=text_at(raw, "mesh id"), colour_set=colour_set,
+                                      backdrop=bool(flags & BACKDROP)))
             else:
-                names = ("mesh",) if part == "renderers" else ("mesh", "skin", "skeleton")
+                names = ("mesh", "skin", "skeleton")
                 out[part].append(dict(entity=entity, **{key: text_at(raw, key + " id") for key, raw in zip(names, row[2:])}))
-                if part == "renderers":
-                    out[part][-1]["colour_set"] = row[1]
     out["batches"] = decode_batches(rows, out["renderers"])
     for part in ("chunks", "places", "turns"):
         del out[part]

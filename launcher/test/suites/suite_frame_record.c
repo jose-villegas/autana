@@ -1,6 +1,6 @@
 /* frame_record against a render context drawing the raster rig: the stream
  * opens with its header, keyframes carry every mesh and the frames between
- * only what moved, a frame the sink refuses is dropped whole and counted
+ * only what moved, a frame the sink has no room for is dropped whole and counted
  * with the next one a keyframe, a changed tunable rides in the next frame,
  * a keyframe's composed picture is hashed into a CHECK that waits for a
  * frame the sink takes, a generated frame is never a keyframe, and a mesh
@@ -42,12 +42,22 @@
 #define SINK_BYTES     (32 * 1024)
 #define RECORDS_MAX    256
 #define DT_MS          16
+/* The most bytes the recorder hands the sink at once: less than a rig frame. */
+#define SINK_SLICE     64
 
 typedef struct {
     uint8_t* bytes;
     size_t size;
     int writes;
-    int refused; /* this write (0 is the header) is refused, or -1 */
+    int asked;            /* frames between keyframes the recorder asked about */
+    int no_room;          /* the asked frame (0 is the first) with no room, or -1 */
+    int gone;             /* the write (0 is the header's first) the reader is gone at, or -1 */
+    size_t ring;          /* a link's ring this many bytes long, which the reader drains when full; 0: none */
+    size_t queued;        /* in the ring, not yet drained */
+    size_t largest;       /* the most bytes one write handed over */
+    int waits;            /* writes that waited for the reader to drain the ring */
+    void (*on_ask)(void); /* runs as the recorder asks for room: between a frame's two walks */
+    int abandons;         /* times the recorder said it gave up */
 } sink_t;
 
 typedef struct {
@@ -63,16 +73,37 @@ static found_t* found; /* RECORDS_MAX, taken per test: on-chip RAM is scarce */
 static int found_count;
 
 static bool
+fits(void* state, size_t count) {
+    sink_t* s = state;
+    if (s->on_ask != NULL) {
+        s->on_ask();
+    }
+    return s->asked++ != s->no_room && (s->ring == 0 || s->queued + count <= s->ring);
+}
+
+static bool
 take(void* state, const uint8_t* bytes, size_t count) {
     sink_t* s = state;
     const int n = s->writes++;
-    if (n == s->refused) {
+    TEST_ASSERT_TRUE(count <= SINK_SLICE);
+    if (n == s->gone) {
         return false;
     }
+    if (s->ring > 0 && s->queued + count > s->ring) {
+        s->queued = 0; /* the reader catches up */
+        s->waits++;
+    }
+    s->queued += count;
+    s->largest = count > s->largest ? count : s->largest;
     TEST_ASSERT_TRUE(s->size + count <= SINK_BYTES);
     memcpy(s->bytes + s->size, bytes, count);
     s->size += count;
     return true;
+}
+
+static void
+abandon(void* state) {
+    ((sink_t*)state)->abandons++;
 }
 
 static void
@@ -94,10 +125,10 @@ release(void) {
     raster_rig_release();
 }
 
-/* The rig's two quads, both placed, recording from here with `refused` the
- * write the sink turns down. */
+/* The rig's two quads, both placed, recording from here with `no_room` the
+ * frame between keyframes the sink has no room for. */
 static void
-open_recording(int refused) {
+open_recording(int no_room) {
     rig = raster_rig_open(raster_rig_wall_and_card, RASTER_RIG_QUADS, 3U, W, H, 0);
     suite_set_test_cleanup(release);
     for (int i = 0; i < RASTER_RIG_QUADS; i++) {
@@ -111,9 +142,10 @@ open_recording(int refused) {
     TEST_ASSERT_NOT_NULL(sink->bytes);
     found = calloc(RECORDS_MAX, sizeof(*found));
     TEST_ASSERT_NOT_NULL(found);
-    sink->refused = refused;
+    sink->no_room = no_room;
+    sink->gone = -1;
     render_context_set_scale(context, 100);
-    const frame_record_out_t out = {take, sink};
+    const frame_record_out_t out = {fits, take, abandon, sink, SINK_SLICE};
     TEST_ASSERT_TRUE(frame_record_start(&out, KEYFRAME_EVERY));
 }
 
@@ -237,8 +269,8 @@ test_keyframes_carry_every_mesh_and_the_frames_between_only_one_that_moved(void)
 }
 
 static void
-test_a_refused_frame_is_dropped_whole_and_counted_and_the_next_is_a_keyframe(void) {
-    open_recording(2); /* the header, frame 0, then frame 1 */
+test_a_frame_with_no_room_is_dropped_whole_and_counted_and_the_next_is_a_keyframe(void) {
+    open_recording(0); /* frame 1, the first after the keyframe */
     for (int i = 0; i < 3; i++) {
         draw_frame();
     }
@@ -252,6 +284,96 @@ test_a_refused_frame_is_dropped_whole_and_counted_and_the_next_is_a_keyframe(voi
     TEST_ASSERT_EQUAL_UINT8(FRAME_RECORD_KEYFRAME | FRAME_RECORD_AFTER_DROP, after.flags);
     TEST_ASSERT_EQUAL_INT(RASTER_RIG_QUADS, count_in_frame(1, FRAME_RECORD_MESH));
     TEST_ASSERT_EQUAL_INT(-1, frame_at(2));
+}
+
+/* A ring smaller than the rig's keyframe, which is a few hundred bytes. */
+#define SMALL_RING 128
+
+static void
+test_a_keyframe_larger_than_the_links_ring_crosses_it_in_slices(void) {
+    open_recording(-1);
+    sink->ring = SMALL_RING;
+    draw_frame();
+    const frame_record_counts_t counts = frame_record_counts();
+    TEST_ASSERT_EQUAL_UINT32(1, counts.frames);
+    TEST_ASSERT_EQUAL_UINT32(0, counts.dropped);
+    find_records();
+    TEST_ASSERT_EQUAL_UINT8(FRAME_RECORD_KEYFRAME, frame_of(0).flags);
+    TEST_ASSERT_EQUAL_INT(RASTER_RIG_QUADS, count_in_frame(0, FRAME_RECORD_MESH));
+    TEST_ASSERT_TRUE(sink->size > SMALL_RING);
+    TEST_ASSERT_TRUE(sink->waits > 0);
+}
+
+/* A frame between keyframes goes when the ring holds it, to the byte, and
+ * drops before its first byte when the ring is one byte short. */
+static void
+test_a_frame_between_keyframes_drops_when_the_ring_is_one_byte_short(void) {
+    open_recording(-1);
+    draw_frame();
+    size_t before = sink->size;
+    draw_frame();
+    const size_t delta = sink->size - before;
+    sink->ring = delta - 1;
+    sink->queued = 0; /* the reader caught up between frames */
+    const int writes = sink->writes;
+    draw_frame();
+    TEST_ASSERT_EQUAL_INT(writes, sink->writes);
+    TEST_ASSERT_EQUAL_UINT32(1, frame_record_counts().dropped);
+    sink->ring = 0;
+    draw_frame(); /* the keyframe after the drop */
+    draw_frame(); /* the interval's own keyframe */
+    sink->ring = delta;
+    sink->queued = 0;
+    const int waits = sink->waits;
+    before = sink->size;
+    draw_frame();
+    TEST_ASSERT_EQUAL_size_t(delta, sink->size - before);
+    TEST_ASSERT_EQUAL_INT(waits, sink->waits);
+    TEST_ASSERT_EQUAL_UINT32(5, frame_record_counts().frames);
+}
+
+/* The reader goes away while a keyframe crosses: half a frame cannot be
+ * dropped, so the recording stops there and writes nothing more. */
+static void
+test_a_reader_gone_mid_frame_abandons_the_recording(void) {
+    open_recording(-1);
+    sink->gone = sink->writes + 1; /* frame 0's second slice */
+    static const uint16_t picture[W * H];
+    draw_frame();
+    frame_record_note_shown(picture, W, H);
+    draw_frame();
+    draw_frame();
+    const frame_record_counts_t counts = frame_record_counts();
+    TEST_ASSERT_TRUE(counts.abandoned);
+    TEST_ASSERT_EQUAL_UINT32(0, counts.frames);
+    TEST_ASSERT_EQUAL_UINT32(1, counts.dropped);
+    frame_record_stop();
+    TEST_ASSERT_EQUAL_INT(sink->gone + 1, sink->writes);
+    TEST_ASSERT_EQUAL_INT(1, sink->abandons);
+}
+
+static void
+note_a_contact(void) {
+    static const contact_blob_t blob = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, 0.5f, NULL};
+    frame_record_note_contacts(&blob, 1);
+}
+
+/* A contact noted between a frame's two walks makes the frame it sends
+ * longer than the frame it sized: the recording ends there, as when the
+ * reader is gone, rather than send a frame a reader cannot walk. */
+static void
+test_a_frame_sent_longer_than_it_was_sized_abandons_the_recording(void) {
+    open_recording(-1);
+    sink->on_ask = note_a_contact; /* asked first for frame 1 */
+    draw_frame();
+    draw_frame();
+    const int writes = sink->writes;
+    draw_frame();
+    const frame_record_counts_t counts = frame_record_counts();
+    TEST_ASSERT_TRUE(counts.abandoned);
+    TEST_ASSERT_EQUAL_UINT32(1, counts.frames);
+    TEST_ASSERT_EQUAL_INT(1, sink->abandons);
+    TEST_ASSERT_EQUAL_INT(writes, sink->writes);
 }
 
 static const tune_entry_t* knob;
@@ -306,6 +428,45 @@ test_a_changed_tunable_rides_in_the_next_frame_and_every_keyframe_while_off_its_
     recorded = 0;
     TEST_ASSERT_EQUAL_INT(1, tunes_named(KEYFRAME_EVERY, knob->name, &recorded));
     TEST_ASSERT_EQUAL_INT32(value, recorded);
+}
+
+/* Whether each FRAME record's `bytes` counts the records up to the next one. */
+static bool
+frames_whole(void) {
+    for (int k = 0; frame_at(k) >= 0; k++) {
+        size_t after = 0;
+        for (int i = frame_at(k) + 1; i < found_count && found[i].type != FRAME_RECORD_FRAME; i++) {
+            after += sizeof(frame_record_head_t) + found[i].length;
+        }
+        if (after != frame_of(k).bytes) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void
+set_knob_off_initial(void) {
+    (void)tune_set(tune_shared(), knob->name, knob->initial != knob->low ? knob->low : knob->high);
+}
+
+/* `autana tune` sets a value from the console's task: one set between a
+ * frame's sizing and sending walks still leaves the frame whole. */
+static void
+test_a_tunable_set_between_a_frames_two_walks_leaves_the_frame_whole(void) {
+    knob = tune_find(tune_shared(), TUNE_NAME(render, cull));
+    TEST_ASSERT_NOT_NULL(knob);
+    open_recording(-1);
+    suite_set_test_cleanup(reset_knob);
+    sink->on_ask = set_knob_off_initial; /* asked first for frame 1 */
+    draw_frame();
+    draw_frame();
+    draw_frame();
+    TEST_ASSERT_FALSE(frame_record_counts().abandoned);
+    find_records();
+    TEST_ASSERT_TRUE(frames_whole());
+    int32_t recorded = 0;
+    TEST_ASSERT_EQUAL_INT(1, tunes_named(1, knob->name, &recorded) + tunes_named(2, knob->name, &recorded));
 }
 
 static void
@@ -550,11 +711,12 @@ test_a_built_meshs_curves_go_once_a_keyframe_interval_named_by_their_id(void) {
 
 static void
 test_curves_in_a_dropped_frame_go_again_in_the_keyframe_after_it(void) {
-    open_recording(1); /* the header, then frame 0 with the curves */
+    open_recording(0); /* frame 1, the first with the curves */
     suite_set_test_cleanup(forget_notes);
+    draw_frame();
     draw_built_with_curves(2);
-    TEST_ASSERT_EQUAL_UINT32(1, frame_of(0).index);
-    TEST_ASSERT_EQUAL_INT(1, count_in_frame(0, FRAME_RECORD_CURVES));
+    TEST_ASSERT_EQUAL_UINT32(2, frame_of(1).index);
+    TEST_ASSERT_EQUAL_INT(1, count_in_frame(1, FRAME_RECORD_CURVES));
 }
 
 /* An INDEX4 material of one 4 x 4 level, for a built mesh's texturing. */
@@ -683,7 +845,7 @@ test_a_generated_frame_on_a_keyframes_turn_hands_the_keyframe_to_the_next_drawn_
 
 static void
 test_generated_frames_after_a_drop_wait_for_a_drawn_keyframe(void) {
-    open_recording(2); /* the header, frame 0, then frame 1 */
+    open_recording(0); /* frame 1 */
     draw_frame();
     draw_frame();
     generate_frame();
@@ -700,7 +862,7 @@ test_generated_frames_after_a_drop_wait_for_a_drawn_keyframe(void) {
 
 static void
 test_a_hash_whose_frame_is_dropped_rides_the_next_frame_taken(void) {
-    open_recording(2); /* the header, frame 0, then frame 1, which carries frame 0's hash */
+    open_recording(0); /* frame 1, which carries frame 0's hash */
     static const uint16_t picture[W * H];
     draw_frame();
     frame_record_note_shown(picture, W, H);
@@ -906,7 +1068,7 @@ test_a_keyframes_lodstate_carries_the_contexts_steer_and_the_rasters_pick_round(
 static void
 test_a_second_start_is_refused_while_recording(void) {
     open_recording(-1);
-    const frame_record_out_t out = {take, sink};
+    const frame_record_out_t out = {fits, take, abandon, sink, SINK_SLICE};
     TEST_ASSERT_FALSE(frame_record_start(&out, KEYFRAME_EVERY));
     TEST_ASSERT_TRUE(frame_record_active());
     frame_record_stop();
@@ -982,8 +1144,13 @@ void
 run_frame_record_suite(void) {
     RUN_TEST(test_a_stream_opens_with_its_header_then_each_frame_with_frame_view_and_choice);
     RUN_TEST(test_keyframes_carry_every_mesh_and_the_frames_between_only_one_that_moved);
-    RUN_TEST(test_a_refused_frame_is_dropped_whole_and_counted_and_the_next_is_a_keyframe);
+    RUN_TEST(test_a_frame_with_no_room_is_dropped_whole_and_counted_and_the_next_is_a_keyframe);
+    RUN_TEST(test_a_keyframe_larger_than_the_links_ring_crosses_it_in_slices);
+    RUN_TEST(test_a_frame_between_keyframes_drops_when_the_ring_is_one_byte_short);
+    RUN_TEST(test_a_reader_gone_mid_frame_abandons_the_recording);
+    RUN_TEST(test_a_frame_sent_longer_than_it_was_sized_abandons_the_recording);
     RUN_TEST(test_a_changed_tunable_rides_in_the_next_frame_and_every_keyframe_while_off_its_initial);
+    RUN_TEST(test_a_tunable_set_between_a_frames_two_walks_leaves_the_frame_whole);
     RUN_TEST(test_a_keyframes_picture_is_hashed_into_the_next_frame_and_the_last_one_at_stop);
     RUN_TEST(test_a_keyframe_without_a_snapshot_drops_instead_of_reusing_lod_state);
     RUN_TEST(test_a_second_start_is_refused_while_recording);

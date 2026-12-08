@@ -451,14 +451,22 @@ A seen object under its floor uses its own mesh at the floor count. A mesh
 with locked vertices can retain its source triangles. With no visibility step,
 every object is treated as seen.
 
-| Pass | Count and emission | Locks across capped splits |
+Both windings of a lone flap with a free edge lock their corners at
+meshoptimizer's position precision.
+
+| Pass | Count and emission | Locks |
 |---|---|---|
-| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group |
-| Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
-| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy |
-| Seen object floor | A collapse targets the floor count, with spatial clustering if the mesh remains too dense. Source faces can fill gaps to reach the count. | Locked vertices keep the source |
+| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group, and lone flaps with a free edge |
+| Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects, and lone flaps with a free edge |
+| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy and lone flaps with a free edge |
+| Seen object floor | A collapse targets the floor count, with spatial clustering if the mesh remains too dense. Source faces can fill gaps to reach the count. | Explicit locks keep the source. Collapse and the sloppy floor lock lone flaps with a free edge. A trim gives sheet faces priority and keeps flap pairs whole. |
 | Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
+| Source reduction | Each source part collapses to its error limit. | Lone flaps with a free edge |
+| Cluster levels | Cluster groups simplify to coarser levels. | Group borders and lone flaps with a free edge |
 | Fully masked object | The alpha mask rejects every source triangle. The object has no floor and emits zero triangles. | — |
+
+With flap locks, `simplify_sloppy` keeps the flap triangles even at a target
+of zero.
 
 A target error below `UNLIMITED_ERROR` disables regularization. A pass with
 only a triangle target keeps its regularization settings.
@@ -522,12 +530,13 @@ toward the next grid error. Its count there is the outline floor: no piece goes
 below it.
 
 The checks use orthographic depth views along the three axes, `OUTLINE_SIDE` pixels wide.
-Outline spill doubles that up to `OUTLINE_SIDE_MAX` for a piece too thin to judge at `OUTLINE_SIDE`.
+For outline spill, thin views refine independently up to `OUTLINE_SIDE_MAX`.
+Refinement stops when the mask is thick enough, fills at least `OUTLINE_HULL_FILL` of its convex hull at both resolutions, or gains too little coverage per pixel of span.
 
 | Check, per view | Passes when |
 |---|---|
-| Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
-| Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
+| Outline IoU | The drawn and source masks overlap by at least `OUTLINE_IOU` in base views and `REFINED_OUTLINE_IOU` in refined views. |
+| Outline spill | The 95th-percentile spill may reach at most the greater of `OUTLINE_SPILL` times the base-view thickness and `OUTLINE_SPILL_PIXELS` base-view pixels. Finer views use the same allowance in source units. |
 | Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
 | Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels to agree in depth within one pixel of the 64-pixel view, so its relief survives. |
 | Shading, repeated piece | At least `REPEAT_SHADING_AGREEMENT`, 50%, of the source's pixels keep the normal of their depth slope within `REPEAT_SHADING_ANGLE`, 20 degrees. This keeps features that turn the surface but barely move it. |

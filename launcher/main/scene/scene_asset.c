@@ -22,7 +22,7 @@ _Static_assert(sizeof(scene_asset_name_t) == SCENE_ASSET_NAME_SIZE
                    && offsetof(scene_asset_name_t, hash) == SCENE_ASSET_NAME_AT_HASH
                    && offsetof(scene_asset_name_t, name) == SCENE_ASSET_NAME_AT_TEXT,
                "SCNE names row layout");
-_Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_renderer_t) == 36
+_Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_renderer_t) == 38
                    && sizeof(scene_asset_camera_t) == 16 && sizeof(scene_asset_light_t) == 20
                    && sizeof(scene_asset_skinned_renderer_t) == 100 && sizeof(scene_asset_animator_t) == 12
                    && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 12
@@ -100,7 +100,7 @@ parent_fits(const scene_asset_t* scene, const void* row) {
 static bool
 renderer_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_renderer_t* r = row;
-    return r->entity < scene->entity_count && text_fits(r->mesh);
+    return r->entity < scene->entity_count && (r->flags & ~SCENE_RENDERER_BACKDROP) == 0 && text_fits(r->mesh);
 }
 
 static bool

@@ -69,9 +69,9 @@ Symbols: nonzero input `a`; reciprocal seed `y`.
 
 Sweep: signed magnitudes and power-of-two edges.
 
-Target: Xtensa: `recip0.s`, `madd.s`, `msub.s`.
+Target: portable; Xtensa needs seeds `recip0.s`, `madd.s`, `msub.s`.
 
-Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host plain.
+Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host fast.
 
 Callers: `render`.
 
@@ -93,9 +93,9 @@ Symbols: positive input `v`; reciprocal-root seed `y`.
 
 Proof: all mantissas in `[1,4)`, normal exponent strides and edges.
 
-Target: Xtensa: `rsqrt0.s`, `madd.s`, `msub.s`.
+Target: portable; Xtensa needs seeds `rsqrt0.s`, `madd.s`, `msub.s`.
 
-Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host plain.
+Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host fast.
 
 Callers: `anim`, `apps (not named)`, `input`, `kinematics`, `render`, `scene`.
 
@@ -117,9 +117,9 @@ Symbols: positive input `v`; reciprocal-root seed `y`.
 
 Proof: all mantissas in `[1,4)`, normal exponent strides and edges.
 
-Target: Xtensa: `rsqrt0.s`, `msub.s`.
+Target: portable; Xtensa needs seeds `rsqrt0.s`, `msub.s`.
 
-Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host plain.
+Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host fast.
 
 Callers: `render`.
 
@@ -221,9 +221,9 @@ Symbols: nonzero input `a`; reciprocal seed `y`.
 
 Proof: all mantissas in `[1,2)`, both signs, normal exponent strides and edges.
 
-Target: Xtensa: `recip0.s`, `madd.s`, `msub.s`.
+Target: portable; Xtensa needs seeds `recip0.s`, `madd.s`, `msub.s`.
 
-Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host plain.
+Builds: `CONFIG_MATH_FPU_RECIP`; QEMU plain; host fast.
 
 Callers: `render`.
 
