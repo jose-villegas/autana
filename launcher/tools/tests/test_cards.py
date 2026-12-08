@@ -49,6 +49,15 @@ DOME_LEAVES_AROUND = 24
 DOME_BANDS = 5
 
 
+# Candidate calls a carded() fold may make before the test calls it a loop.
+FOLD_CALL_LIMIT = 16
+
+
+def fold_shape(extent):
+    """A tetrahedron `extent` SIDE units long; each extent is a shape no other extent copies."""
+    return SIDE * np.array([[0, 0, 0], [extent, 0, 0], [0, extent + 1, 0], [0, 0, extent + 2]], float)
+
+
 def unsimplified(p, rgb, t, m, *_args, allocation, **_options):
     """simplify that keeps every triangle and reports each object's count, as simplify does."""
     objects, counts = np.unique(allocation.tri_o, return_counts=True)
@@ -914,6 +923,101 @@ class CardTests(unittest.TestCase):
         self.assertEqual([candidate.world for candidate in tried], [False, True])
         np.testing.assert_array_equal(group.triangles, np.arange(len(src.tri_m)))
 
+    def repeated_shapes_fixture(self, shapes, always):
+        """Two translated copies of each (points, material) shape, one object per copy, every material always carded."""
+        settings, src = self.import_fixture()
+        t = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]])
+        positions, triangles, materials, objects, vertices = [], [], [], [], 0
+        for shape, (p, material) in enumerate(shapes):
+            for copy in range(2):
+                positions.append(p + SIDE * np.array([20 * shape + 5 * copy, 0, 0]))
+                triangles.append(t + vertices)
+                materials.append(np.full(len(t), src.names.index(material)))
+                objects.append(np.full(len(t), len(triangles) - 1))
+                vertices += len(p)
+        count = len(triangles)
+        src = with_triangles(src, np.concatenate(triangles), np.tile(t, (count, 1)), np.concatenate(materials),
+                             p=np.concatenate(positions), tri_o=np.concatenate(objects),
+                             object_names=[f'copy_{i}' for i in range(count)])
+        settings.cards.always = list(always)
+        return settings, src
+
+    def scripted_make(self, src, keep):
+        """A make that keeps the object IDs `keep(group)` returns; a group keeping none is rejected. Every call is
+        recorded, and the calls are bounded, so a loop fails rather than hangs."""
+        tried = []
+
+        def make(group):
+            tried.append(group)
+            if len(tried) > FOLD_CALL_LIMIT:
+                raise AssertionError('carded does not end')
+            kept = sorted(keep(group))
+            shape = dict(rule=dict(match=dict(material=src.names[group.material])), tris=np.zeros((0, 3), int),
+                         labels=[])
+            report = dict(covered=1.0 if kept else 0.0, seen_area=1., covered_area=1., opaque_area=1., spill=0.,
+                          silhouette=1., ring_iou=None, epsilon=None, objects_kept=kept)
+            return shape, report
+        return tried, make
+
+    def test_rejected_repeats_of_one_material_fold_into_one_world_group(self):
+        from r3d.cards import decide
+
+        settings, src = self.repeated_shapes_fixture([(fold_shape(2), 'leaf'), (fold_shape(3), 'leaf')], ['leaf'])
+        tried, make = self.scripted_make(src, keep=lambda group: set())
+        accepted, _ = decide.carded(src, settings, {}, make)
+        self.assertEqual(accepted, [])
+        world, = [group for group in tried if group.world]
+        self.assertEqual([group.repeat for group in tried if not group.world], [True, True])
+        np.testing.assert_array_equal(world.triangles, np.flatnonzero(src.tri_m == src.names.index('leaf')))
+
+    def test_rejected_repeats_of_two_materials_fold_per_material(self):
+        from r3d.cards import decide
+
+        shapes = [(fold_shape(2), 'leaf'), (fold_shape(3), 'leaf'), (fold_shape(4), 'solid'), (fold_shape(5), 'solid')]
+        settings, src = self.repeated_shapes_fixture(shapes, ['leaf', 'solid'])
+        tried, make = self.scripted_make(src, keep=lambda group: set())
+        decide.carded(src, settings, {}, make)
+        worlds = {group.material: group.triangles for group in tried if group.world}
+        self.assertEqual(sorted(worlds), sorted(src.names.index(name) for name in ('leaf', 'solid')))
+        for name in ('leaf', 'solid'):
+            material = src.names.index(name)
+            np.testing.assert_array_equal(worlds[material], np.flatnonzero(src.tri_m == material))
+
+    def test_an_accepted_repeat_keeping_every_copy_folds_nothing(self):
+        from r3d.cards import decide
+
+        settings, src = self.repeated_shapes_fixture([(fold_shape(2), 'leaf')], ['leaf'])
+        tried, make = self.scripted_make(src, keep=lambda group: {int(copy.object_name) for copy in group.copies})
+        accepted, _ = decide.carded(src, settings, {}, make)
+        self.assertEqual([group.world for group in tried], [False])
+        self.assertEqual([len(group.copies) for group, _, _ in accepted], [2])
+
+    def test_an_accepted_repeat_drops_its_unkept_copies_into_the_world_group(self):
+        from r3d.cards import decide
+
+        settings, src = self.repeated_shapes_fixture([(fold_shape(2), 'leaf')], ['leaf'])
+
+        def keep_first(group):
+            return set() if group.world else {int(group.copies[0].object_name)}
+
+        tried, make = self.scripted_make(src, keep=keep_first)
+        accepted, _ = decide.carded(src, settings, {}, make)
+        (group, _, _), = accepted
+        kept, = {int(copy.object_name) for copy in group.copies}
+        dropped = 1 - kept
+        world, = [candidate for candidate in tried if candidate.world]
+        np.testing.assert_array_equal(world.triangles, np.flatnonzero((src.tri_m == src.names.index('leaf'))
+                                                                    & (src.tri_o == dropped)))
+
+    def test_a_folded_world_group_that_is_rejected_ends_the_fold(self):
+        from r3d.cards import decide
+
+        settings, src = self.repeated_shapes_fixture([(fold_shape(2), 'leaf'), (fold_shape(3), 'leaf')], ['leaf'])
+        tried, make = self.scripted_make(src, keep=lambda group: set())
+        accepted, _ = decide.carded(src, settings, {}, make)
+        self.assertEqual(accepted, [])
+        self.assertEqual([group.world for group in tried], [False, False, True])
+
     def test_always_accepts_a_carved_candidate(self):
         from r3d.cards.decide import candidates
 
@@ -1130,6 +1234,34 @@ class CardTests(unittest.TestCase):
                                  tri_m=np.array([0, 0]), tri_o=np.array([0, 1]))
         with self.assertRaisesRegex(ValueError, "duplicate.*leaf_copy"):
             camera_hidden(source, None, hidden_cards=[dict(material='leaf', objects=['leaf_copy'])])
+
+    def test_object_match_without_material_replaces_its_objects_in_every_material(self):
+        from r3d.cards import decide
+
+        src = SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
+                              tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+        np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(objects=['a'])]),
+                                      [True, True, False, False])
+
+    def test_material_match_restricts_the_object_and_material_replacement(self):
+        from r3d.cards import decide
+
+        src = SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
+                              tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+        np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(material='leaf', objects=['a'])]),
+                                      [True, False, False, False])
+        np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(material='leaf')]),
+                                      [True, False, True, False])
+
+    def test_card_match_naming_an_unknown_object_is_refused(self):
+        from r3d.cards import decide
+        from r3d.import_settings import SettingsError
+
+        src = SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
+                              tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+        for match in (dict(objects=['missing']), dict(material='leaf', objects=['missing'])):
+            with self.subTest(match=match), self.assertRaisesRegex(SettingsError, 'object missing'):
+                decide.replaced_triangles(src, [match])
 
     def test_sponza_leaf_cards_keep_the_thin_fallback(self):
         from r3d.import_settings import load_import_settings
