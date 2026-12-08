@@ -73,6 +73,21 @@ mathf_mul(float a, float b) {
     return a * b;
 }
 
+/* Equal products of finite inputs cancel to exactly +0 when the rounded product is finite. The correction takes
+ * about four FPU operations against two for a difference using one fmaf. */
+/* source: Jeannerod et al. 2013 */
+static inline float
+mathf_diff_products(float a, float b, float c, float d) {
+    const float cd = c * d;
+    const float residual = fmaf(-c, d, cd);
+    return fmaf(a, b, -cd) + residual;
+}
+
+static inline float
+mathf_wmsub(float a, float b, float acc) {
+    return fmaf(-a, b, acc);
+}
+
 static inline float
 mathf_div(float a, float b) {
     return a / b;
@@ -193,8 +208,29 @@ mathf_rsqrt_seed(float value) {
 #endif
 }
 
-/* The board's compiler contracts each Newton step into madd.s/msub.s; the host spells them with fmaf, so
- * both compute the same bits. Espressif QEMU, lacking the seeds and a fused madd, divides. */
+/* Each Newton correction is one step function spelled with fmaf: the board runs it as madd.s/msub.s and the
+ * host rounds it the same way, so both compute the same bits. Espressif QEMU, lacking the seeds and a fused
+ * madd, divides. */
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+/* y + y(1 - ay): one correction of reciprocal estimate y of a. */
+static inline __attribute__((always_inline)) float
+mathf_recip_step(float a, float y) {
+    return fmaf(y, fmaf(-a, y, 1.0F), y);
+}
+
+/* y + (y/2)(1 - vy^2): one correction of reciprocal-root estimate y of v. */
+static inline __attribute__((always_inline)) float
+mathf_rsqrt_step(float value, float y) {
+    return fmaf(0.5F * y, fmaf(-(value * y), y, 1.0F), y);
+}
+
+/* y(3/2 - (v/2)y^2): the single correction mathf_rsqrt_approx makes. */
+static inline __attribute__((always_inline)) float
+mathf_rsqrt_approx_step(float value, float y) {
+    return fmaf(-(0.5F * value * y), y, 1.5F) * y;
+}
+#endif
+
 /* Nonzero inputs away from float range limits; CONFIG_MATH_FPU_RECIP enables the seed. */
 /* For nonzero input a, reciprocal seed y with two Newton corrections. | y = y + y(1 - ay) | signed magnitudes and power-of-two edges */
 
@@ -202,16 +238,11 @@ mathf_rsqrt_seed(float value) {
 /* exact: y = 1/a */
 /* FAST_PATH(mathf_recip_f, div_recip_f, MATHF_RECIP_ULP_LIMIT) */
 
-static inline float
+static inline __attribute__((always_inline)) float
 mathf_recip(float a) {
-#if !defined(__XTENSA__)
-    float y = mathf_recip_seed(a);
-    y = fmaf(y, fmaf(-a, y, 1.0F), y);
-    return fmaf(y, fmaf(-a, y, 1.0F), y);
-#elif CONFIG_MATH_FPU_RECIP
-    float y = mathf_recip_seed(a);
-    y += y * (1.0F - (a * y));
-    return y + (y * (1.0F - (a * y)));
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+    const float y = mathf_recip_seed(a);
+    return mathf_recip_step(a, mathf_recip_step(a, y));
 #else
     return 1.0F / a;
 #endif
@@ -226,12 +257,8 @@ mathf_recip(float a) {
 
 static inline __attribute__((always_inline)) float
 mathf_recip_approx(float a) {
-#if !defined(__XTENSA__)
-    const float y = mathf_recip_seed(a);
-    return fmaf(y, fmaf(-a, y, 1.0F), y);
-#elif CONFIG_MATH_FPU_RECIP
-    const float y = mathf_recip_seed(a);
-    return y + y * (1.0F - a * y);
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+    return mathf_recip_step(a, mathf_recip_seed(a));
 #else
     return 1.0F / a;
 #endif
@@ -260,12 +287,8 @@ mathf_recip_approx(float a) {
 
 static inline __attribute__((always_inline)) float
 mathf_rsqrt_approx(float value) {
-#if !defined(__XTENSA__)
-    const float seed = mathf_rsqrt_seed(value);
-    return fmaf(-(0.5F * value * seed), seed, 1.5F) * seed;
-#elif CONFIG_MATH_FPU_RECIP
-    const float seed = mathf_rsqrt_seed(value);
-    return seed * (1.5F - 0.5F * value * seed * seed);
+#if !defined(__XTENSA__) || CONFIG_MATH_FPU_RECIP
+    return mathf_rsqrt_approx_step(value, mathf_rsqrt_seed(value));
 #else
     return 1.0F / sqrtf(value);
 #endif
@@ -275,14 +298,8 @@ mathf_rsqrt_approx(float value) {
 /* Positive normal inputs need no subnormal fallback. */
 static inline __attribute__((always_inline)) float
 mathf_rsqrt_normal(float value) {
-    float seed = mathf_rsqrt_seed(value);
-#if !defined(__XTENSA__)
-    seed = fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
-    return fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
-#else
-    seed += (0.5F * seed) * (1.0F - (value * seed) * seed);
-    return seed + (0.5F * seed) * (1.0F - (value * seed) * seed);
-#endif
+    const float seed = mathf_rsqrt_seed(value);
+    return mathf_rsqrt_step(value, mathf_rsqrt_step(value, seed));
 }
 #endif
 
@@ -320,21 +337,27 @@ mathf_half_cos(float angle) {
     return cosf(angle * 0.5F);
 }
 
-/* a0 * b0 + a1 * b1 + c, summed left to right. */
+/* a0 * b0 + a1 * b1 + c: each product added to c with one rounding (fmaf), first product first. */
 static inline float
 mathf_dot2c(float a0, float b0, float a1, float b1, float c) {
-    return ((a0 * b0) + (a1 * b1)) + c;
+    return fmaf(a1, b1, fmaf(a0, b0, c));
 }
 
-/* a0 * b0 + a1 * b1 + a2 * b2 + c, summed left to right. */
+/* a0 * b0 + a1 * b1 + a2 * b2 + c: each product added to c with one rounding (fmaf), first product first. */
 static inline float
 mathf_dot3c(float a0, float b0, float a1, float b1, float a2, float b2, float c) {
-    return (((a0 * b0) + (a1 * b1)) + (a2 * b2)) + c;
+    return fmaf(a2, b2, fmaf(a1, b1, fmaf(a0, b0, c)));
 }
 
 static inline float
 mathf_wadd(float a, float b) {
     return a + b;
+}
+
+/* acc + a * b with one rounding. */
+static inline float
+mathf_wmadd(float a, float b, float acc) {
+    return fmaf(a, b, acc);
 }
 
 static inline float
@@ -344,7 +367,7 @@ mathf_wmul(float a, float b) {
 
 static inline float
 mathf_lerp(float a, float b, float t) {
-    return a + (b - a) * t;
+    return fmaf(b - a, t, a);
 }
 
 static inline float

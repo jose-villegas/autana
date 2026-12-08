@@ -90,7 +90,7 @@ Warm cycles per op, generated from the committed capture.
 
 | function | type | cycles/op warm | cold cycles/call (I-cache refill) | board insn/op | QEMU insn/op | cycles/insn | fused/approx ops; calls | max error |
 |---|---|---:|---:|---:|---:|---:|---|---|
-| mat4 mul | f | 735.3 | 48605.0 | 504.5 | 506.4 | 1.5 | madd.s; calls memcpy | - |
+| mat4 mul | f | 735.3 | 48605.0 | 504.5 | 179.7 | 1.5 | madd.s; calls memcpy | - |
 | mat4 mul | x | 2389.4 | 159039.0 | 1637.0 | 1640.4 | 1.5 | calls memcpy | - |
 | transform compute_matrix | f | 67.3 | 6193.0 | 67.5 | 67.4 | 1.0 | madd.s msub.s | - |
 | transform compute_matrix | x | 854.4 | 75912.0 | 660.1 | 661.4 | 1.3 | calls mat4x_from_trs, memcpy | - |

@@ -18,16 +18,18 @@
 #include "render/path/r3d_path.h"
 #include "render/r3d_span.h"
 
-#define R3D_CURVE_FILL_LAP       "r3d.curve.fill"
+#define R3D_CURVE_FILL_LAP          "r3d.curve.fill"
 
 /* Span colour channels are fixed point with this many fraction bits (8.8). */
-#define R3D_SPAN_COLOR_FRAC_BITS 8
-#define R3D_SPAN_COLOR_SCALE     ((float)(1 << R3D_SPAN_COLOR_FRAC_BITS))
+#define R3D_SPAN_COLOR_FRAC_BITS    8
+#define R3D_SPAN_COLOR_SCALE        ((float)(1 << R3D_SPAN_COLOR_FRAC_BITS))
 
 /* A position's pixels from its subpixels. */
+#define R3D_SPAN_PIXEL_PER_SUBPIXEL (1.0F / (float)R3D_SUBPIXEL)
+
 static inline float
 r3d_span_pixels(int32_t subpixels) {
-    return (float)subpixels * (1.0F / (float)R3D_SUBPIXEL);
+    return (float)subpixels * R3D_SPAN_PIXEL_PER_SUBPIXEL;
 }
 
 /* What every attribute's plane over a triangle shares: the edges from corner
@@ -49,11 +51,11 @@ r3d_span_frame_of(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const 
                   int y_anchor, r3d_span_frame_t* f) {
     const float ax = r3d_span_pixels(a->x);
     const float ay = r3d_span_pixels(a->y);
-    f->e1x = r3d_span_pixels(b->x) - ax;
-    f->e1y = r3d_span_pixels(b->y) - ay;
-    f->e2x = r3d_span_pixels(c->x) - ax;
-    f->e2y = r3d_span_pixels(c->y) - ay;
-    const float area2 = (f->e1x * f->e2y) - (f->e2x * f->e1y);
+    f->e1x = fmaf((float)b->x, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ax);
+    f->e1y = fmaf((float)b->y, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ay);
+    f->e2x = fmaf((float)c->x, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ax);
+    f->e2y = fmaf((float)c->y, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ay);
+    const float area2 = fmaf(f->e1x, f->e2y, -(f->e2x * f->e1y));
     if (area2 > -1e-6F && area2 < 1e-6F) {
         return false;
     }
@@ -63,14 +65,22 @@ r3d_span_frame_of(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const 
     return true;
 }
 
-/* The plane of an attribute worth va, vb, vc at the frame's corners. */
 static inline __attribute__((always_inline)) r3d_span_plane_t
+r3d_span_plane_from_differences(const r3d_span_frame_t* f, float va, float d1, float d2) {
+    const float ddx = fmaf(d1, f->e2y, -(d2 * f->e1y)) * f->inv;
+    const float ddy = fmaf(d2, f->e1x, -(d1 * f->e2x)) * f->inv;
+    return (r3d_span_plane_t){mathf_dot2c(ddx, f->ox, ddy, f->oy, va), ddx, ddy};
+}
+
+static inline r3d_span_plane_t
 r3d_span_plane_of(const r3d_span_frame_t* f, float va, float vb, float vc) {
-    const float d1 = vb - va;
-    const float d2 = vc - va;
-    const float ddx = ((d1 * f->e2y) - (d2 * f->e1y)) * f->inv;
-    const float ddy = ((d2 * f->e1x) - (d1 * f->e2x)) * f->inv;
-    return (r3d_span_plane_t){va + (ddx * f->ox) + (ddy * f->oy), ddx, ddy};
+    return r3d_span_plane_from_differences(f, va, vb - va, vc - va);
+}
+
+static inline r3d_span_plane_t
+r3d_span_plane_scaled(const r3d_span_frame_t* f, float va, float vb, float vc, float scale) {
+    /* A constant attribute must step by exactly zero even when its scaled value rounds. */
+    return r3d_span_plane_from_differences(f, va * scale, (vb - va) * scale, (vc - va) * scale);
 }
 
 /* An upper bound on the depth a triangle writes inside `box`, as the

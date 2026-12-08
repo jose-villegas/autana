@@ -365,6 +365,7 @@ Each lane first repeats its own board's last measured anchor.
 | Owed | The steps the last night record (`scoped/nights/` in the data) dealt or left, that no night manifest since has attempted |
 | New | Every commit after the tip that night planned at |
 | First night ever | The tip only |
+| Rewritten history | A night record tip off the tip's history starts as a first night, keeping owed steps still on it; a board's last measured commit off it gives no anchor; the night logs both |
 | `--from` | History from that commit on; the night keeps no record |
 | Attempted | Measured, skipped as the same image, or failed to build; a failed capture is owed again |
 | Unsized override | Each board takes an even run of the queue |

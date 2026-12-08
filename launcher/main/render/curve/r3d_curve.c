@@ -47,13 +47,14 @@ typedef struct {
     float x, y, z;
 } corner_t;
 
-static void
+/* Keep the reciprocal and fused screen offsets at each knot's projection site. */
+static inline __attribute__((always_inline)) void
 project_knot(knot_t* knot, const r3d_lens_t* lens) {
     if (knot->point.z >= lens->project.near_z) {
         R3D_PATH_ADD(curve_projection_divisions, 1);
         knot->inverse_z = mathf_recip(knot->point.z);
-        knot->x = lens->project.cx + (knot->point.x * knot->inverse_z);
-        knot->y = lens->project.cy + (knot->point.y * knot->inverse_z);
+        knot->x = fmaf(knot->point.x, knot->inverse_z, lens->project.cx);
+        knot->y = fmaf(knot->point.y, knot->inverse_z, lens->project.cy);
     }
 }
 
@@ -66,13 +67,14 @@ knot_at(const r3d_curve_knot_t* knot, const r3d_lens_t* lens) {
     return result;
 }
 
-static knot_t
+/* Keep the fused interpolations and projection together when clipping a near-plane crossing. */
+static inline __attribute__((always_inline)) knot_t
 knot_between(knot_t a, knot_t b, const r3d_lens_t* lens) {
     const float near = lens->project.near_z;
     const float t = (near - a.point.z) / (b.point.z - a.point.z);
-    a.point = vec3f_add(a.point, vec3f_scale(vec3f_sub(b.point, a.point), t));
+    a.point = vec3f_lerp(a.point, b.point, t);
     a.point.z = near;
-    a.radius += t * (b.radius - a.radius);
+    a.radius = mathf_lerp(a.radius, b.radius, t);
     project_knot(&a, lens);
     return a;
 }
@@ -97,7 +99,7 @@ clip_plane(const corner_t* vertices, int count, corner_t* next, int plane, const
         const float db = screen_distance(b, plane, lens);
         if ((da >= 0) != (db >= 0)) {
             const float t = da / (da - db);
-            next[kept++] = (corner_t){a.x + (t * (b.x - a.x)), a.y + (t * (b.y - a.y)), a.z + (t * (b.z - a.z))};
+            next[kept++] = (corner_t){mathf_lerp(a.x, b.x, t), mathf_lerp(a.y, b.y, t), mathf_lerp(a.z, b.z, t)};
         }
         if (db >= 0) {
             next[kept++] = b;
@@ -187,7 +189,7 @@ snap_ribbon(const corner_t* corners, int count, int pad, r3d_curve_segment_t* ou
 /* A coverage fraction as the span fill's level: past 1, opaque. */
 static uint16_t
 coverage_level(float coverage) {
-    return coverage < 1.0F ? (uint16_t)((coverage * R3D_SPAN_COVERAGE_FULL) + CURVE_HALF) : R3D_SPAN_COVERAGE_OPAQUE;
+    return coverage < 1.0F ? (uint16_t)(fmaf(coverage, R3D_SPAN_COVERAGE_FULL, CURVE_HALF)) : R3D_SPAN_COVERAGE_OPAQUE;
 }
 
 static r3d_span_ribbon_vertex_t*
@@ -257,21 +259,21 @@ ribbon_corners(const knot_t* a, const knot_t* b, float length_squared, float ah,
         ex = b->x;
         ey = b->y;
     }
-    const float au = ux * ah;
-    const float av = uy * ah;
-    const float bu = ux * bh;
-    const float bv = uy * bh;
-    corners[0] = (corner_t){a->x - au - av, a->y - av + au, az};
-    corners[1] = (corner_t){a->x - au + av, a->y - av - au, az};
-    corners[2] = (corner_t){ex + bu + bv, ey + bv - bu, bz};
-    corners[3] = (corner_t){ex + bu - bv, ey + bv + bu, bz};
+    const float ax = fmaf(-ux, ah, a->x);
+    const float ay = fmaf(-uy, ah, a->y);
+    const float bx = fmaf(ux, bh, ex);
+    const float by = fmaf(uy, bh, ey);
+    corners[0] = (corner_t){fmaf(-uy, ah, ax), fmaf(ux, ah, ay), az};
+    corners[1] = (corner_t){fmaf(uy, ah, ax), fmaf(-ux, ah, ay), az};
+    corners[2] = (corner_t){fmaf(uy, bh, bx), fmaf(-ux, bh, by), bz};
+    corners[3] = (corner_t){fmaf(-uy, bh, bx), fmaf(ux, bh, by), bz};
 }
 
 static inline float
 projected_length_squared(const knot_t* a, const knot_t* b) {
     const float dx = b->x - a->x;
     const float dy = b->y - a->y;
-    return (dx * dx) + (dy * dy);
+    return vec2f_dot((vec2f_t){dx, dy}, (vec2f_t){dx, dy});
 }
 
 /* The part of a->b inside the picture, as parameters along it (Liang and Barsky 1984); false when none is. */
@@ -318,11 +320,16 @@ line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, co
     }
     const float dx = b->x - a->x;
     const float dy = b->y - a->y;
-    const float coverage = ink * mathf_sqrt((dx * dx) + (dy * dy)) * mathf_recip(mathf_abs(dy));
+    const float coverage =
+        ink * mathf_sqrt(vec2f_dot((vec2f_t){dx, dy}, (vec2f_t){dx, dy})) * mathf_recip(mathf_abs(dy));
     const float ts[R3D_SPAN_LINE_ENDS] = {t0, t1};
     corner_t ends[R3D_SPAN_LINE_ENDS];
+
+    enum { LINE_ENDS = R3D_SPAN_LINE_ENDS };
+
+#pragma GCC unroll LINE_ENDS
     for (int i = 0; i < R3D_SPAN_LINE_ENDS; i++) {
-        ends[i] = (corner_t){a->x + (ts[i] * dx), a->y + (ts[i] * dy), az + (ts[i] * (bz - az))};
+        ends[i] = (corner_t){fmaf(ts[i], dx, a->x), fmaf(ts[i], dy, a->y), mathf_lerp(az, bz, ts[i])};
     }
     /* A line's pixels reach half a pixel past its ends' centres. */
     if (!snap_ribbon(ends, R3D_SPAN_LINE_ENDS, R3D_SUBPIXEL / 2, out, NULL)) {

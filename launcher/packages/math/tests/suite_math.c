@@ -18,6 +18,7 @@
 #include "math/linear/transformf.h"
 #include "math/linear/transformx.h"
 #include "math/linear/vec_convert.h"
+#include "math/scalar/float_bits.h"
 #include "math/scalar/rng.h"
 
 #define HALF_PI 1.57079632679F
@@ -38,6 +39,53 @@ assert_mat4(const mat4f_t* want, const mat4f_t* got) {
         }
     }
 }
+
+#ifndef ESP_PLATFORM
+static void
+test_cross_cancels_parallel_vectors_and_is_antisymmetric(void) {
+    const vec3f_t v = {0.1F, 1.0F / 3.0F, 0.7F};
+    const float scales[] = {1.0F, 2.0F, -1.0F};
+    for (unsigned i = 0; i < sizeof scales / sizeof scales[0]; i++) {
+        const vec3f_t got = vec3f_cross(v, vec3f_scale(v, scales[i]));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(got.x));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(got.y));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(got.z));
+    }
+
+    const vec3f_t other = {nextafterf(v.x, 1.0F), nextafterf(v.y, 1.0F), nextafterf(v.z, 1.0F)};
+    const vec3f_t ab = vec3f_cross(v, other), ba = vec3f_cross(other, v);
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(-ab.x), mathf_bits(ba.x));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(-ab.y), mathf_bits(ba.y));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(-ab.z), mathf_bits(ba.z));
+}
+
+static void
+test_mat3_repeated_rows_cancel_exactly(void) {
+    const mat3f_t rank_two = {{{1.0F, 2.0F, 3.0F}, {0.1F, 0.7F, 0.3F}, {0.1F, 0.7F, 0.3F}}};
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(mat3f_det(rank_two)));
+
+    const mat3f_t rank_one = {{{0.1F, 0.7F, 0.3F}, {0.2F, 1.4F, 0.6F}, {-0.1F, -0.7F, -0.3F}}};
+    const mat3f_t cofactors = mat3f_cofactor(rank_one);
+    for (int r = 0; r < MAT3F_AXES; r++) {
+        for (int c = 0; c < MAT3F_AXES; c++) {
+            TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(cofactors.m[r][c]));
+        }
+    }
+}
+
+static void
+test_dot_products_keep_accumulation_order(void) {
+    const vec3f_t a = {0x1p25F, -0x1p25F, 1.0F};
+    const vec3f_t b = vec3f_one();
+    const float acc = 0.5F;
+    const float dot = fmaf(a.z, b.z, fmaf(a.y, b.y, a.x * b.x));
+    const float dot3c = fmaf(a.z, b.z, fmaf(a.y, b.y, fmaf(a.x, b.x, acc)));
+    TEST_ASSERT_TRUE(dot != fmaf(a.x, b.x, fmaf(a.y, b.y, a.z * b.z)));
+    TEST_ASSERT_TRUE(dot3c != fmaf(a.x, b.x, fmaf(a.y, b.y, fmaf(a.z, b.z, acc))));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(dot), mathf_bits(vec3f_dot(a, b)));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(dot3c), mathf_bits(mathf_dot3c(a.x, b.x, a.y, b.y, a.z, b.z, acc)));
+}
+#endif
 
 static void
 test_view_from_axes_maps_the_eye_and_frame_axes(void) {
@@ -393,21 +441,31 @@ test_in_place_affine_products_are_mul_affine_bit_for_bit(void) {
     assert_mat4_exact(&want, &pre);
 }
 
+static mat4f_t
+affine_left(void) {
+    return mat4f_from_trs((vec3f_t){1.0F, -2.0F, 3.0F}, quatf_from_euler((vec3f_t){0.4F, -0.3F, 0.2F}),
+                          (vec3f_t){2.0F, 1.0F, 0.5F});
+}
+
+static mat4f_t
+affine_right(void) {
+    return mat4f_from_trs((vec3f_t){-3.0F, 1.0F, 2.0F}, quatf_from_euler((vec3f_t){-0.2F, 0.5F, 0.3F}),
+                          (vec3f_t){0.5F, 3.0F, 2.0F});
+}
+
 static void
-test_affine_product_and_inverse_match_full_matrices(void) {
-    const mat4f_t a = mat4f_from_trs((vec3f_t){1.0F, -2.0F, 3.0F}, quatf_from_euler((vec3f_t){0.4F, -0.3F, 0.2F}),
-                                     (vec3f_t){2.0F, 1.0F, 0.5F});
-    const mat4f_t b = mat4f_from_trs((vec3f_t){-3.0F, 1.0F, 2.0F}, quatf_from_euler((vec3f_t){-0.2F, 0.5F, 0.3F}),
-                                     (vec3f_t){0.5F, 3.0F, 2.0F});
-    {
-        const mat4f_t full = mat4f_mul(a, b), affine = mat4f_mul_affine(a, b);
-        assert_vec3(mat4f_apply(&a, mat4f_apply(&b, vec3f_one())), mat4f_apply(&full, vec3f_one()));
-        assert_mat4(&full, &affine);
-    }
-    {
-        const mat4f_t identity = mat4f_identity(), round_trip = mat4f_mul(mat4f_invert_affine(a), a);
-        assert_mat4(&identity, &round_trip);
-    }
+test_affine_product_matches_the_full_product(void) {
+    const mat4f_t a = affine_left(), b = affine_right();
+    const mat4f_t full = mat4f_mul(a, b), affine = mat4f_mul_affine(a, b);
+    assert_vec3(mat4f_apply(&a, mat4f_apply(&b, vec3f_one())), mat4f_apply(&full, vec3f_one()));
+    assert_mat4(&full, &affine);
+}
+
+static void
+test_affine_inverse_undoes_the_matrix(void) {
+    const mat4f_t a = affine_left();
+    const mat4f_t identity = mat4f_identity(), round_trip = mat4f_mul(mat4f_invert_affine(a), a);
+    assert_mat4(&identity, &round_trip);
 }
 
 static void
@@ -931,6 +989,17 @@ test_quatf_looking_keeps_roll_across_both_poles(void) {
 }
 
 static void
+test_quatf_looking_parallel_up_keeps_fallback_roll(void) {
+    const vec3f_t forward = {1.0F, 0.8F, 0.9F};
+    const quatf_t fallback = quatf_looking(forward, vec3f_back());
+    const quatf_t parallel = quatf_looking(forward, forward);
+    const quatf_t opposite = quatf_looking(forward, vec3f_scale(forward, -1.0F));
+    const vec3f_t up = vec3f_up();
+    assert_vec3(quatf_rotate(fallback, up), quatf_rotate(parallel, up));
+    assert_vec3(quatf_rotate(fallback, up), quatf_rotate(opposite, up));
+}
+
+static void
 test_transformf_aims_with_quatf_pole_roll(void) {
     const vec3f_t position = {1, 2, 3};
     const vec3f_t down = vec3f_down();
@@ -949,6 +1018,7 @@ suite_math(void) {
     RUN_TEST(test_quatf_from_to_near_antiparallel);
     RUN_TEST(test_quatf_from_to_uses_least_aligned_axis_near_opposition);
     RUN_TEST(test_quatf_looking_keeps_roll_across_both_poles);
+    RUN_TEST(test_quatf_looking_parallel_up_keeps_fallback_roll);
     RUN_TEST(test_transformf_aims_with_quatf_pole_roll);
     RUN_TEST(test_quatf_from_to_rotates_directions_at_any_scale);
     RUN_TEST(test_quatf_from_to_handles_half_turns);
@@ -1016,6 +1086,11 @@ suite_math(void) {
     RUN_TEST(test_quatf_nlerp);
     RUN_TEST(test_quatx_nlerp);
 
+#ifndef ESP_PLATFORM
+    RUN_TEST(test_cross_cancels_parallel_vectors_and_is_antisymmetric);
+    RUN_TEST(test_mat3_repeated_rows_cancel_exactly);
+    RUN_TEST(test_dot_products_keep_accumulation_order);
+#endif
     RUN_TEST(test_view_from_axes_maps_the_eye_and_frame_axes);
     RUN_TEST(test_scale_rows_and_columns_match_diagonal_products_exactly);
     RUN_TEST(test_mat3_scale_multiplies_every_entry);
@@ -1023,7 +1098,8 @@ suite_math(void) {
     RUN_TEST(test_mat3_from_nonsymmetric_mat4_preserves_rows);
     RUN_TEST(test_cofactor_random_matrices_and_reflection);
     RUN_TEST(test_affine_inverse_preserves_small_and_large_scales);
-    RUN_TEST(test_affine_product_and_inverse_match_full_matrices);
+    RUN_TEST(test_affine_product_matches_the_full_product);
+    RUN_TEST(test_affine_inverse_undoes_the_matrix);
     RUN_TEST(test_in_place_affine_products_are_mul_affine_bit_for_bit);
     RUN_TEST(test_a_quarter_turn_about_y_takes_z_to_x);
     RUN_TEST(test_a_quarter_turn_about_x_takes_y_to_z_and_about_z_takes_x_to_y);

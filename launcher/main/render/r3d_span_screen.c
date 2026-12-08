@@ -20,20 +20,21 @@ typedef struct {
     float at, dx, dy;
 } screen_plane_t;
 
-static screen_plane_t
+/* Share the edge differences across the fused depth and RGB gradient setup. */
+static inline __attribute__((always_inline)) screen_plane_t
 screen_plane(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, float area2, float va,
              float vb, float vc) {
     const float ux = (float)(b->x - a->x);
     const float uy = (float)(b->y - a->y);
     const float wx = (float)(c->x - a->x);
     const float wy = (float)(c->y - a->y);
-    return (screen_plane_t){va, (((vb - va) * wy) - ((vc - va) * uy)) / area2,
-                            (((vc - va) * ux) - ((vb - va) * wx)) / area2};
+    return (screen_plane_t){va, fmaf(vb - va, wy, -((vc - va) * uy)) / area2,
+                            fmaf(vc - va, ux, -((vb - va) * wx)) / area2};
 }
 
 static inline float
 screen_value(const screen_plane_t* p, float x, float y) {
-    return p->at + (p->dx * x) + (p->dy * y);
+    return mathf_dot2c(p->dx, x, p->dy, y, p->at);
 }
 
 /* The bits of one row of the screen mask's tile. */

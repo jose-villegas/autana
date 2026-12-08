@@ -264,8 +264,8 @@ curve_frustum(const r3d_lens_t* lens, float padding, planef_t planes[PLANE_FRUST
     r3d_lens_frustum(lens, planes);
     const planef_t depth = r3d_lens_depth_plane(lens);
     for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
-        planes[p].normal = vec3f_add(planes[p].normal, vec3f_scale(depth.normal, padding));
-        planes[p].d += padding * depth.d;
+        planes[p].normal = vec3f_madd(depth.normal, padding, planes[p].normal);
+        planes[p].d = fmaf(padding, depth.d, planes[p].d);
     }
 }
 
@@ -416,9 +416,9 @@ typedef struct {
 
 /* The one place a position becomes a biased screen position, so both paths
  * snap alike. x and y are in subpixels; r is 1/z. */
-static inline biased_t
+static inline __attribute__((always_inline)) biased_t
 biased_screen(const r3d_lens_t* lens, float x, float y, float r) {
-    return (biased_t){lens->snap_cx + (x * r), lens->snap_cy + (y * r)};
+    return (biased_t){fmaf(x, r, lens->snap_cx), fmaf(y, r, lens->snap_cy)};
 }
 
 static inline __attribute__((always_inline)) vec3f_t
@@ -799,10 +799,9 @@ clip_to_plane(const planef_t* p, const clip_vertex_t* in, int n, clip_vertex_t* 
         }
         if ((da >= 0.0F) != (db >= 0.0F)) {
             const float t = da / (da - db);
-            out[m++] =
-                (clip_vertex_t){a->x + ((b->x - a->x) * t), a->y + ((b->y - a->y) * t), a->z + ((b->z - a->z) * t),
-                                a->r + ((b->r - a->r) * t), a->g + ((b->g - a->g) * t), a->b + ((b->b - a->b) * t),
-                                a->u + ((b->u - a->u) * t), a->v + ((b->v - a->v) * t)};
+            out[m++] = (clip_vertex_t){mathf_lerp(a->x, b->x, t), mathf_lerp(a->y, b->y, t), mathf_lerp(a->z, b->z, t),
+                                       mathf_lerp(a->r, b->r, t), mathf_lerp(a->g, b->g, t), mathf_lerp(a->b, b->b, t),
+                                       mathf_lerp(a->u, b->u, t), mathf_lerp(a->v, b->v, t)};
         }
     }
     return m;

@@ -898,6 +898,83 @@ test_fast_path_period_bins_and_fractional_ulp(void) {
 
 #endif
 
+#ifndef ESP_PLATFORM
+static void
+test_seeded_reciprocal_and_root_compose_named_steps(void) {
+    const float powers[] = {0x1p-20F, 0.5F, 1.0F, 2.0F, 4.0F, 0x1p20F};
+    for (unsigned i = 0; i < sizeof powers / sizeof powers[0]; i++) {
+        const float samples[] = {nextafterf(powers[i], 0.0F), powers[i], nextafterf(powers[i], INFINITY)};
+        for (unsigned j = 0; j < sizeof samples / sizeof samples[0]; j++) {
+            for (int sign = -1; sign <= 1; sign += 2) {
+                const float x = sign * samples[j];
+                const float recip = mathf_recip_step(x, mathf_recip_seed(x));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(recip), mathf_bits(mathf_recip_approx(x)));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(mathf_recip_step(x, recip)), mathf_bits(mathf_recip(x)));
+
+                const float root = mathf_rsqrt_seed(x);
+                const float approx = mathf_rsqrt_approx_step(x, root);
+                const float normal = mathf_rsqrt_step(x, mathf_rsqrt_step(x, root));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(approx), mathf_bits(mathf_rsqrt_approx(x)));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(normal), mathf_bits(mathf_rsqrt_normal(x)));
+            }
+        }
+    }
+}
+
+/* The accuracy oracle assumes single rounding, while QEMU's madd.s rounds the product first. */
+static void
+test_diff_products_exact_cancellation_and_double_reference(void) {
+    const float factors[] = {0.1F, 1.0F / 3.0F, 1e-20F, 1e20F};
+    for (unsigned i = 0; i < sizeof factors / sizeof factors[0]; i++) {
+        const float a = factors[i], b = factors[(i + 1) % (sizeof factors / sizeof factors[0])];
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(mathf_diff_products(a, b, a, b)));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(mathf_diff_products(a, b, b, a)));
+    }
+
+    const float cases[][4] = {
+        {0.1F, 0.7F, 0.2F, 1.0F / 3.0F},
+        {-0.3F, 1.7F, 0.4F, 0.6F},
+        {0x1.000002p0F, 0x1.fffffep-1F, 1.0F, 1.0F},
+        {1e-20F, 1e20F, 0.3F, 3.0F},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        const float a = cases[i][0], b = cases[i][1], c = cases[i][2], d = cases[i][3];
+        const double exact = (double)a * b - (double)c * d;
+        const float got = mathf_diff_products(a, b, c, d);
+        TEST_ASSERT_TRUE(fast_path_fractional_ulp(got, exact) <= 1.0);
+    }
+}
+
+static void
+test_wmadd_widens_integer_products(void) {
+    const int64_t acc = INT64_C(1) << 32;
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT32_MIN * INT32_MIN + acc, mathi_wmadd(INT32_MIN, INT32_MIN, acc));
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT16_MIN * INT16_MIN + acc, maths_wmadd(INT16_MIN, INT16_MIN, acc));
+}
+
+static void
+test_wmadd_saturates_fixed_product_before_saturating_sum(void) {
+    const int32_t one = mathx_one(), two = mathx_two();
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX - one, mathx_wmadd(INT32_MIN, -two, -one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN + one, mathx_wmadd(INT32_MIN, two, one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, mathx_wmadd(one, one, INT32_MAX));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, mathx_wmadd(-one, one, INT32_MIN));
+}
+#endif
+
+static void
+test_wmadd_rounds_float_once(void) {
+#if defined(__XTENSA__) && !CONFIG_MATH_FPU_FUSED_MADD
+    TEST_IGNORE_MESSAGE("QEMU's madd.s rounds the product before the sum");
+#else
+    const volatile float input = 0x1.000002p0F;
+    const float a = input, b = 0x1.fffffep-1F, acc = -1.0F;
+    const float expected = 0x1.fffffcp-25F;
+    TEST_ASSERT_TRUE(expected != a * b + acc);
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_wmadd(a, b, acc)));
+#endif
+}
+
 /* Within an ulp of the quotient, measured on the side the result landed:
  * both signs, a geometric sweep over 2^-20..2^20 and each octave's edges (a
  * power of two, its neighbours, the largest mantissa below it). On the
@@ -2377,6 +2454,13 @@ suite_math_numbers(void) {
     RUN_TEST(test_every_swizzle_family_moves_the_named_components_for_every_number_type);
     RUN_TEST(test_a_cross_dimension_swizzle_returns_the_other_vector_type);
     RUN_TEST(test_a_vec3_from_a_vec2_and_z_keeps_every_component_for_every_number_type);
+#ifndef ESP_PLATFORM
+    RUN_TEST(test_seeded_reciprocal_and_root_compose_named_steps);
+    RUN_TEST(test_diff_products_exact_cancellation_and_double_reference);
+    RUN_TEST(test_wmadd_widens_integer_products);
+    RUN_TEST(test_wmadd_saturates_fixed_product_before_saturating_sum);
+#endif
+    RUN_TEST(test_wmadd_rounds_float_once);
     RUN_TEST(test_the_reciprocal_is_within_an_ulp_of_the_quotient_and_usually_on_it);
 }
 
