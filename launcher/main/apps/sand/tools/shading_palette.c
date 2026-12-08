@@ -1746,9 +1746,9 @@ static bool
 ega_try_move(ega_palette_t* pal, const ega_points_t* pts, int j, int axis, int sign, double step, double* cost) {
     oklabf_t moved = pal->lab[j];
     const double delta = sign * step / DE_PER_OKLAB;
-    moved.l += axis == 0 ? delta : 0.0;
-    moved.a += axis == 1 ? delta : 0.0;
-    moved.b += axis == 2 ? delta : 0.0;
+    moved.l = (float)(moved.l + (axis == 0 ? delta : 0.0));
+    moved.a = (float)(moved.a + (axis == 1 ? delta : 0.0));
+    moved.b = (float)(moved.b + (axis == 2 ? delta : 0.0));
     const uint16_t key = lab_to_key(moved);
     if (key == pal->key[j]) {
         return false;
