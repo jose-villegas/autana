@@ -258,7 +258,7 @@ project_shape(const r3d_lens_t* lens, const contact_blob_t* footprint, blob_plan
     const float uu = vec3f_dot(footprint->u, footprint->u);
     const float vv = vec3f_dot(footprint->v, footprint->v);
     const float uv = vec3f_dot(footprint->u, footprint->v);
-    const float determinant = mathf_diff_products(uu, vv, uv, uv);
+    const float determinant = fmaf(uu, vv, -(uv * uv));
     if (!(determinant > 0)) {
         return false;
     }

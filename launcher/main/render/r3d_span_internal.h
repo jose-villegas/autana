@@ -55,7 +55,7 @@ r3d_span_frame_of(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const 
     f->e1y = fmaf((float)b->y, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ay);
     f->e2x = fmaf((float)c->x, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ax);
     f->e2y = fmaf((float)c->y, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ay);
-    const float area2 = mathf_diff_products(f->e1x, f->e2y, f->e2x, f->e1y);
+    const float area2 = fmaf(f->e1x, f->e2y, -(f->e2x * f->e1y));
     if (area2 > -1e-6F && area2 < 1e-6F) {
         return false;
     }
