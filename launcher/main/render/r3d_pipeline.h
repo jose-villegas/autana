@@ -38,6 +38,13 @@ typedef struct r3d_lens {
     float focal_x, focal_y; /* pixels a view unit spans at unit depth, as m's rows apply them */
 } r3d_lens_t;
 
+/* Lens space's z is view depth: the plane z = 0, read in mesh ticks. */
+static inline planef_t
+r3d_lens_depth_plane(const r3d_lens_t* lens) {
+    const float* f = lens->m.m[2];
+    return (planef_t){{f[0], f[1], f[2]}, f[3]};
+}
+
 /* 8 bytes: the screen position is snapped to r3d_span's subpixels once, so
  * every test on it is exact. A triangle with a vertex that has no position
  * here is rebuilt from the mesh, as near clipping needs. */

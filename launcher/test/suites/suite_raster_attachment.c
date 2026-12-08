@@ -136,16 +136,15 @@ test_every_attachment_is_carved_at_the_drawn_size(void) {
     raster_t plain = r->raster;
     plain.attachment_count = 0;
     TEST_ASSERT_EQUAL_size_t(raster_scratch_bytes(&plain) + (4U * W * H), raster_scratch_bytes(&r->raster));
-    const raster_buffers_t small_buffers = raster_carve(&r->raster);
-    const gfx_target_t* small = &small_buffers.picture;
+    raster_buffers_t buffers = raster_carve(&r->raster);
+    const gfx_target_t* picture = &buffers.picture;
+    TEST_ASSERT_EQUAL_PTR((char*)picture->attachment[1].pixels + (2U * W * H), picture->attachment[2].pixels);
     r->raster.width = 2 * W;
     r->raster.height = 2 * H;
-    const raster_buffers_t large_buffers = raster_carve(&r->raster);
-    const gfx_target_t* large = &large_buffers.picture;
-    TEST_ASSERT_EQUAL_INT(2 * W, large->attachment[0].width);
-    TEST_ASSERT_EQUAL_INT(2 * H, large->attachment[0].height);
-    TEST_ASSERT_EQUAL_PTR((char*)small->attachment[1].pixels + (2U * W * H), small->attachment[2].pixels);
-    TEST_ASSERT_EQUAL_PTR((char*)large->attachment[1].pixels + (8U * W * H), large->attachment[2].pixels);
+    buffers = raster_carve(&r->raster);
+    TEST_ASSERT_EQUAL_INT(2 * W, picture->attachment[0].width);
+    TEST_ASSERT_EQUAL_INT(2 * H, picture->attachment[0].height);
+    TEST_ASSERT_EQUAL_PTR((char*)picture->attachment[1].pixels + (8U * W * H), picture->attachment[2].pixels);
 }
 
 static void
@@ -546,7 +545,7 @@ test_copies_take_their_first_instance_and_each_shape_its_own_id(void) {
 
     enum { MESHES = sizeof meshes / sizeof meshes[0] };
 
-    r3d_instance_t instances[MESHES];
+    r3d_instance_t* instances = suite_test_calloc(MESHES, sizeof(*instances));
     for (int i = 0; i < MESHES; i++) {
         instances[i] = (r3d_instance_t){.mesh = &meshes[i]};
     }
@@ -555,8 +554,8 @@ test_copies_take_their_first_instance_and_each_shape_its_own_id(void) {
     raster_t raster = {.instances = instances, .instance_count = MESHES};
     raster.scratch = malloc(raster_culled_bytes(&raster));
     TEST_ASSERT_NOT_NULL(raster.scratch);
-    (void)raster_census_place(&raster);
-    raster_census_head(&raster)->copy_count = 0;
+    const raster_buffers_t buffers = raster_carve(&raster);
+    raster_census_place(&raster, &buffers);
     raster_copies_t state = {0};
     const raster_attachment_t view = raster_copies_view(&state);
     const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
@@ -580,11 +579,14 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     static const r3d_lit_mesh_t copied = {.cluster_count = 3};
     static const r3d_lit_mesh_t past = {.cluster_count = 7};
     const r3d_instance_t instances[] = {{.mesh = &placed}, {.mesh = &past}};
-    raster_t raster = {.instances = instances, .instance_count = 1};
-    raster.scratch =
-        malloc(raster_culled_bytes_of((raster_lengths_t){.copies = 1, .culled = raster_lengths(&raster).culled}));
+    const r3d_batch_t batch = {.copy_count = 1};
+    const r3d_batch_draw_t packed = {.instance = {.mesh = &copied}, .batch = &batch};
+    raster_t raster = {.instances = instances, .instance_count = 1, .batches = &packed, .batch_count = 1};
+    raster.scratch = malloc(raster_culled_bytes(&raster));
     TEST_ASSERT_NOT_NULL(raster.scratch);
-    raster_census_place(&raster)[0] = (r3d_batch_draw_t){.instance = {.mesh = &copied}};
+    const raster_buffers_t buffers = raster_carve(&raster);
+    raster_census_place(&raster, &buffers);
+    buffers.copies[0] = packed;
     raster_census_head(&raster)->copy_count = 1;
     raster_meshlets_t state = {0};
     const raster_attachment_t view = raster_meshlets_view(&state);
@@ -600,14 +602,11 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     free(raster.scratch);
 }
 
-/* The wall alone covers the corner; the centre is covered by both quads, and
- * the card in front wins its test in either order, while the wall wins it
- * only when drawn first. */
+/* Both quads test the centre. The card writes it first in either input order. */
 static void
 test_overdraw_counts_every_fill_and_each_win(void) {
     static const int16_t (*const card_first[RASTER_RIG_QUADS])[3] = {raster_rig_card, raster_rig_wall};
     const int16_t (*const* const orders[])[3] = {raster_rig_wall_and_card, card_first};
-    const uint8_t centre_written[] = {2, 1};
     const int centre = (H / 2 * W) + (W / 2);
     const int corner = (2 * W) + 2;
     for (int i = 0; i < 2; i++) {
@@ -616,10 +615,12 @@ test_overdraw_counts_every_fill_and_each_win(void) {
         const raster_attachment_t* one[] = {&view};
         raster_rig_t* r = raster_rig_open(orders[i], RASTER_RIG_QUADS, 0, W, H, 0);
         raster_rig_attach(r, one, 1);
-        draw(r);
+        r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+        r->view.skip_hidden = true;
+        raster_draw(&r->raster, &r->view);
         const raster_overdraw_px_t* layers = raster_rig_attachment(r, 0);
         TEST_ASSERT_EQUAL_UINT8(2, layers[centre].tested);
-        TEST_ASSERT_EQUAL_UINT8(centre_written[i], layers[centre].written);
+        TEST_ASSERT_EQUAL_UINT8(1, layers[centre].written);
         TEST_ASSERT_EQUAL_UINT8(1, layers[corner].tested);
         TEST_ASSERT_EQUAL_UINT8(1, layers[corner].written);
         int32_t both = 0;
@@ -631,9 +632,9 @@ test_overdraw_counts_every_fill_and_each_win(void) {
         const raster_overdraw_frame_t f = raster_overdraw_frame(&state);
         TEST_ASSERT_EQUAL_INT32(W * H, f.pixels);
         TEST_ASSERT_EQUAL_INT64(W * H + both, f.tested);
-        TEST_ASSERT_EQUAL_INT64(i == 0 ? W * H + both : W * H, f.written);
+        TEST_ASSERT_EQUAL_INT64(W * H, f.written);
         TEST_ASSERT_EQUAL_INT(2, f.tested_max);
-        TEST_ASSERT_EQUAL_INT(centre_written[i], f.written_max);
+        TEST_ASSERT_EQUAL_INT(1, f.written_max);
         TEST_ASSERT_TRUE(raster_color(&r->raster)[centre] != raster_color(&r->raster)[corner]);
         raster_rig_release();
     }
