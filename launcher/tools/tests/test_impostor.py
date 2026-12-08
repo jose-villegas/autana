@@ -170,12 +170,22 @@ class ImpostorTests(unittest.TestCase):
         from r3d.cards.impostor import card_deviation
 
         box = BOX * [SIDE, SIDE, SIDE / 8] - [SIDE / 2, SIDE / 2, SIDE / 16]
+        triangles = BOX_FACES
         face = dict(c=np.zeros(3), n=np.array([0., 0., 1.]))
         side = dict(c=np.zeros(3), n=np.array([1., 0., 0.]))
-        self.assertAlmostEqual(card_deviation(box, [face]), SIDE / 16)
-        # A second card only helps the vertices nearer to it; the slab's corners stay nearest the face card.
-        self.assertAlmostEqual(card_deviation(box, [face, side]), SIDE / 16)
-        self.assertAlmostEqual(card_deviation(box, [side]), SIDE / 2)
+        self.assertAlmostEqual(card_deviation(box, triangles, [face]), SIDE / 16)
+        # A second card only helps the triangles nearer to it; the slab's faces stay nearest the face card.
+        self.assertAlmostEqual(card_deviation(box, triangles, [face, side]), SIDE / 16)
+        self.assertAlmostEqual(card_deviation(box, triangles, [side]), SIDE / 2)
+
+    def test_card_deviation_bounds_a_triangle_whose_vertices_sit_on_different_cards(self):
+        from r3d.cards.impostor import card_deviation
+
+        # Each vertex lies on one of two crossed cards, but the edge between them crosses neither: its midpoint is
+        # SIDE / 2 from both. The triangle is bounded by its best card's farthest vertex.
+        corner = np.array([[0., 0., 0.], [SIDE, 0., 0.], [0., SIDE, 0.]])
+        crossed = [dict(c=np.zeros(3), n=np.array([1., 0., 0.])), dict(c=np.zeros(3), n=np.array([0., 1., 0.]))]
+        self.assertAlmostEqual(card_deviation(corner, np.array([[0, 1, 2]]), crossed), SIDE)
 
     def test_cards_only_needs_every_row_to_pass_within_a_pixel(self):
         from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card

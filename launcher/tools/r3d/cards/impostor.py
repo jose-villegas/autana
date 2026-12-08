@@ -97,11 +97,13 @@ def shape_sphere(carved):
     return centre, float(np.linalg.norm(positions - centre, axis=1).max())
 
 
-def with_switch_error(impostor, carved, switch_px, tolerance_px):
+def with_switch_error(impostor, carved, switch_px, limit_px):
+    """The impostor with the far error that holds it no closer than `switch_px`: a far copy stays far while its
+    projected error is under `limit_px`, the LOD tolerance plus its hysteresis."""
     if switch_px is None:
         return impostor
     _, radius = shape_sphere(carved)
-    return replace(impostor, error=max(impostor.error, tolerance_px * 2 * radius / switch_px))
+    return replace(impostor, error=max(impostor.error, limit_px * 2 * radius / switch_px))
 
 
 def region_shell_points(centre, distance, samples, region):
@@ -384,10 +386,12 @@ def view_errors(query, bounds, quads, cards, masks, texel_size):
     return silhouette, depth
 
 
-def card_deviation(vertices, cards):
-    """The largest distance from any vertex to the nearest card plane."""
+def card_deviation(vertices, triangles, cards):
+    """The largest distance from the geometry to its cards: each triangle stands on the card nearest its farthest
+    vertex. A plane's distance peaks at a vertex across a triangle, while the nearest of several planes may peak
+    inside it."""
     distances = np.abs(np.stack([(vertices - card['c']) @ card['n'] for card in cards]))
-    return float(distances.min(axis=0).max())
+    return float(distances[:, triangles].max(axis=2).min(axis=0).max())
 
 
 def row_span_count(mask):
@@ -433,4 +437,4 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
     shape = masked_shape(name, material, quads, colours, masks, cards, side=None)
     shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
     shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
-    return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, cards))
+    return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, triangles, cards))

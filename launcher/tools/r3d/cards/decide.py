@@ -1,6 +1,7 @@
 """Select cut-out materials by alpha cut, then accept cards by coverage and silhouette."""
 
 from dataclasses import dataclass, replace
+from itertools import groupby
 
 import numpy as np
 
@@ -20,8 +21,8 @@ class CardGroup:
     share: float | None
     copies: tuple[Instance, ...]
     triangles: np.ndarray
-    repeat: bool = False  # one uncarved shape's copies; rejected, every copy's triangles join the world group
-    world: bool = False   # uncarved objects carded together in world space
+    repeat: bool = False  # one uncarved shape's copies; those it does not card join the world group
+    world: bool = False   # uncarved objects carded together in world space, after the material's repeats
 
     @classmethod
     def in_world(cls, src, material, share, ids) -> "CardGroup":
@@ -137,47 +138,54 @@ def volume_passes(silhouette, ring_iou):
 
 
 def carded(src, settings, rules, make):
-    """Accepted (group, shape, report) rows and one report per candidate material. A rejected repeat's triangles
-    join its material's world group, which comes after the material's repeats, or make one of their own."""
-    accepted, by_material, folded = [], {}, {}
-    queue = candidates(src, settings, rules)
-    while queue or folded:
-        group = queue.pop(0) if queue else None
-        if group is None:
-            material, (parts, share) = folded.popitem()
-            group = CardGroup.in_world(src, material, share, np.sort(np.concatenate(parts)))
-        elif group.world and group.material in folded:
-            parts, _ = folded.pop(group.material)
-            group = CardGroup.in_world(src, group.material, group.share,
-                                       np.sort(np.concatenate([*parts, group.triangles])))
-        shape, report = make(group)
-        forced = group.share is None
-        passed = shape is not None and fit_passes(report)
-        if group.repeat and not passed:
-            objects = [int(copy.object_name) for copy in group.copies]
-            every_copy = np.flatnonzero((src.tri_m == group.material) & np.isin(src.tri_o, objects))
-            folded.setdefault(group.material, ([], group.share))[0].append(every_copy)
-            continue
-        prototypes = 0
-        if passed:
-            if len(group.copies) > 1:
-                group = group.keeping(report['objects_kept'])
-            # MASK1 cards use the same sidedness for every placement.
-            lit = None, None, shape['tris'], shape['labels']
-            prototypes = len(prototype_groups({'copies': [(copy, lit) for copy in group.copies]}, (group.material,)))
-        report = dict(report, see_through=group.share, forced=forced, accepted=passed,
-                      objects_kept=report.get('objects_kept', []) if passed else [],
-                      match=shape['rule']['match'] if passed else None,
-                      copies=len(group.copies) if passed else 0,
-                      drawn=report.get('triangles', 0) * len(group.copies) if passed else 0)
-        for key in ('triangles', 'pages', 'texture_bytes'):
-            report[key] = report.get(key, 0) * prototypes
-        if 'opaque_area' in report:
-            report['opaque_area'] *= len(group.copies)
-        by_material.setdefault(src.names[group.material], []).append(report)
-        if passed:
-            accepted.append((group, shape, report))
+    """Accepted (group, shape, report) rows and one report per candidate material. The copies a repeat does not
+    card, all of them when it is rejected, are carded with their material's world group, or make one of their own."""
+    accepted, by_material = [], {}
+    for material, groups in groupby(candidates(src, settings, rules), key=lambda group: group.material):
+        unkept, share = [], None
+        for group in [*groups, None]:
+            if group is None or group.world:
+                if not unkept:
+                    if group is not None:
+                        judge(src, group, make, accepted, by_material)
+                    continue
+                ids = [*unkept] + ([group.triangles] if group is not None else [])
+                group, unkept = CardGroup.in_world(src, material, share, np.sort(np.concatenate(ids))), []
+            kept = judge(src, group, make, accepted, by_material)
+            if group.repeat:
+                share = group.share
+                dropped = [int(copy.object_name) for copy in group.copies if int(copy.object_name) not in kept]
+                if dropped:
+                    unkept.append(np.flatnonzero((src.tri_m == material) & np.isin(src.tri_o, dropped)))
     return accepted, {name: material_report(rows) for name, rows in by_material.items()}
+
+
+def judge(src, group, make, accepted, by_material):
+    """Fit `group`, record its report unless it is a rejected repeat, and return the source objects it cards."""
+    shape, report = make(group)
+    passed = shape is not None and fit_passes(report)
+    if group.repeat and not passed:
+        return set()
+    prototypes = 0
+    if passed:
+        if len(group.copies) > 1:
+            group = group.keeping(report['objects_kept'])
+        # MASK1 cards use the same sidedness for every placement.
+        lit = None, None, shape['tris'], shape['labels']
+        prototypes = len(prototype_groups({'copies': [(copy, lit) for copy in group.copies]}, (group.material,)))
+    report = dict(report, see_through=group.share, forced=group.share is None, accepted=passed,
+                  objects_kept=report.get('objects_kept', []) if passed else [],
+                  match=shape['rule']['match'] if passed else None,
+                  copies=len(group.copies) if passed else 0,
+                  drawn=report.get('triangles', 0) * len(group.copies) if passed else 0)
+    for key in ('triangles', 'pages', 'texture_bytes'):
+        report[key] = report.get(key, 0) * prototypes
+    if 'opaque_area' in report:
+        report['opaque_area'] *= len(group.copies)
+    by_material.setdefault(src.names[group.material], []).append(report)
+    if passed:
+        accepted.append((group, shape, report))
+    return {int(copy.object_name) for copy in group.copies} if passed else set()
 
 
 def material_report(rows):

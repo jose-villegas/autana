@@ -530,12 +530,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         full_query = (RayQuery(original_src.p, original_src.tri_v,
                                hit_filter=AlphaTest(original_src, settings.alpha_keep))
                       if shapes and region is not None else None)
-        panel, tolerance = switch_inputs()
+        panel, tolerance, hysteresis = switch_inputs()
         score = getattr(getattr(renderer, 'fit', None), 'score', None)
         size = panel if score is None else score.size
         # The sweep measures heights in its own picture, so the panel's tolerance is scaled to that picture's focal.
         panel_scale = min(panel) / min(size)
         tolerance /= panel_scale
+        hysteresis /= panel_scale
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         for shape in shapes:
             row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, full_query,
@@ -579,8 +580,11 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
     name = src.object_names[int(copies[0][0].object_name)]
     policy = shape['rule'].get('impostor', IMPOSTOR_AUTO)
     authored = policy == IMPOSTOR_ALWAYS
+    # The sweep needs the camera region's query; an authored impostor is made without it.
     impostor = (make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed)
-                if query is not None and policy != IMPOSTOR_NEVER else None)
+                if (query is not None or authored) and policy != IMPOSTOR_NEVER else None)
+    if authored and impostor is None:
+        raise SettingsError(f"{name}: impostor = \"{IMPOSTOR_ALWAYS}\", but its cards cover nothing")
     triangles = len(impostor.shape['tris']) if impostor is not None else 0
     # An authored impostor is the only level even where it stores more than the geometry; it still measures its rows.
     candidate = 0 < triangles and (authored or triangles < finest)
@@ -600,7 +604,7 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
         shape['level_meshes'] = meshes
         switch, sweep = measured_switch(src, shape, impostor, scene, query, levels, tolerance, size=size,
                                         panel_scale=panel_scale, placement=placement, details=details)
-        impostor = with_switch_error(impostor, shape, switch, tolerance)
+        impostor = with_switch_error(impostor, shape, switch, tolerance + hysteresis)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0

@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from asset.asset_pack import padded
 from r3d.cards import CARD_MIP_LEVELS
 from r3d.texture.texture_asset import MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
 
@@ -38,7 +39,8 @@ def pack_pages(masks, levels=CARD_MIP_LEVELS, *, side=PAGE_SIDE):
 
 
 def padded_side(length, padding):
-    return -(-(length + 2 * padding) // padding) * padding
+    """A quad's side with its border on both ends, rounded up to whole paddings."""
+    return padded(length + 2 * padding, padding)
 
 
 def aligned_origins(spans, side):
