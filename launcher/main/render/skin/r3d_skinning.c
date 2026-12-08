@@ -56,6 +56,22 @@ r3d_skin_output_init(const r3d_lit_mesh_t* bind, void* block, size_t bytes, r3d_
     return true;
 }
 
+/* Dependent rows cancel to a residual at the scale of the expansion's terms, sum |m_ij * C_ij|; a determinant
+ * within this many epsilons of that sum counts as zero, so the joint is refused as singular. */
+#define SKIN_NORMAL_SINGULAR_EPSILONS 4.0F
+
+/* Whether `matrix`, with cofactors `cofactor` and determinant `det`, is far enough from singular to invert. */
+static bool
+normal_matrix_invertible(const mat3f_t* matrix, const mat3f_t* cofactor, float det) {
+    float terms = 0.0F;
+    for (int row = 0; row < MAT3F_AXES; row++) {
+        for (int col = 0; col < MAT3F_AXES; col++) {
+            terms += fabsf(matrix->m[row][col]) * fabsf(cofactor->m[row][col]);
+        }
+    }
+    return isfinite(det) && fabsf(det) > (SKIN_NORMAL_SINGULAR_EPSILONS * FLT_EPSILON) * terms;
+}
+
 bool
 r3d_skin_normal_palette(const mat4f_t* palette, int joints, mat4f_t world, mat3f_t* normals) {
     const mat3f_t linear = mat3f_from_mat4(world);
@@ -65,15 +81,7 @@ r3d_skin_normal_palette(const mat4f_t* palette, int joints, mat4f_t world, mat3f
         const mat3f_t matrix = mat3f_mul(linear, mat3f_from_mat4(palette[joint]));
         const mat3f_t cofactor = mat3f_cofactor(matrix);
         const float det = mat3f_det(matrix);
-        /* Dependent rows can leave a rounding residual in the expansion, at the scale of its terms. */
-        const float expansion_slack = 4.0F * FLT_EPSILON;
-        float tolerance = 0.0F;
-        for (int row = 0; row < MAT3F_AXES; row++) {
-            for (int col = 0; col < MAT3F_AXES; col++) {
-                tolerance += (expansion_slack * fabsf(matrix.m[row][col])) * fabsf(cofactor.m[row][col]);
-            }
-        }
-        if (fabsf(det) <= tolerance || !isfinite(det)) {
+        if (!normal_matrix_invertible(&matrix, &cofactor, det)) {
             return false;
         }
         const float reciprocal = world_scale / det;
