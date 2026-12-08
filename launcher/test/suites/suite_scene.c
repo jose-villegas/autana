@@ -4806,6 +4806,370 @@ levelled_quads(void) {
     return (asset_view_t){levelled_entry, LEVELLED_BYTES};
 }
 
+/* Batches that may draw an impostor: batch `b` is entity b + 1's renderer of
+ * "red" with `copies[b]` copies, and entity b + 1 has a second renderer of
+ * "far" when `far[b]`. "far" has the colour sets `far_sets` says. */
+enum {
+    FAR_BATCHES_MAX = 3,
+    FAR_COPIES = BITS32_WORD_BITS + 1,
+    FAR_ENTRIES = 5
+}; /* both meshes, their colours, the scene */
+
+typedef struct {
+    int batches;
+    uint16_t copies[FAR_BATCHES_MAX];
+    bool far[FAR_BATCHES_MAX];
+    bool levelled;                 /* "red" has levels, so each copy has coarse bits of its own */
+    bool far_first;                /* the impostors' renderers come before the batches' */
+    bool far_levelled, far_curved; /* "far" has levels, or a curve */
+    uint16_t far_sets;             /* 0: the sets a copy of the largest batch each */
+} far_case_t;
+
+/* Mesh `id`, a quad or rig.mesh's two with the levels `levels` when `levelled`,
+ * and its colours, `sets` sets of them. */
+static void
+put_far_mesh(test_pack_t* pack, const char* id, bool levelled, asset_view_t levels, int sets) {
+    uint8_t* mesh = test_pack_add(pack, id, R3D_LIT_MESH_ASSET, levelled ? RIG_MESH_BYTES : QUAD_BYTES);
+    char name[ASSET_NAME_MAX];
+    if (levelled) {
+        memcpy(mesh, levelled_mesh, RIG_MESH_BYTES);
+        snprintf(name, sizeof name, "%s%s", id, LLOD_NAME_SUFFIX);
+        memcpy(test_pack_add(pack, name, LLOD_ASSET, levels.size), levels.data, levels.size);
+    } else {
+        make_quad_entry(mesh, UINT8_MAX, 0, 0, 1);
+    }
+    test_pack_put32(mesh + MESH_COLOURS_WORD * sizeof(uint32_t), 0);
+    const int vertices = levelled ? RIG_VERTICES : QUAD_VERTICES;
+    snprintf(name, sizeof name, "%s.colors", id);
+    uint8_t* colours =
+        test_pack_add(pack, name, LCOL_ASSET, LCOL_HEADER_SIZE + ((size_t)sets * (size_t)vertices * LCOL_RGB888_BYTES));
+    test_pack_put16(colours + LCOL_AT_VERSION, LCOL_VERSION);
+    test_pack_put16(colours + LCOL_AT_ENCODING, LCOL_ENCODING_RGB888);
+    test_pack_put32(colours + LCOL_AT_SET_COUNT, (uint32_t)sets);
+    test_pack_put32(colours + LCOL_AT_COUNT, (uint32_t)vertices);
+}
+
+static void
+put_far_rows(uint8_t* entry, const uint32_t* offsets, const far_case_t* spec) {
+    const scene_asset_transform_t camera_at = CAMERA_AT(0);
+    const scene_asset_transform_t identity = IDENTITY;
+    const scene_asset_camera_t camera = {.half_fov_short_tan = 1.0F, .near_z = 1.0F, .clear_rgb = CLEAR_RGB};
+    const scene_asset_settings_t settings = {.ambient_color = SKIN_OPTIONS.ambient};
+    const r3d_copy_chunk_t chunk = {{0.0F, 0.0F, 0.0F}, BATCH_REACH};
+    const r3d_copy_turn_t turn = {{0, 0, 0}, BATCH_LARGEST_W};
+    scene_asset_renderer_t renderers[2 * FAR_BATCHES_MAX] = {0};
+    int fars = 0, far_count = 0;
+    for (int b = 0; b < spec->batches; b++) {
+        far_count += spec->far[b];
+    }
+    const int batch_base = spec->far_first ? far_count : 0;
+    const int far_base = spec->far_first ? 0 : spec->batches;
+    uint32_t first_copy = 0, first_chunk = 0;
+    for (int e = 0; e <= spec->batches; e++) {
+        char name[ASSET_NAME_MAX] = "camera";
+        if (e > 0) {
+            snprintf(name, sizeof name, "b%d", e - 1);
+        }
+        put_name(entry + offsets[SCENE_ASSET_NAMES] + sizeof(scene_asset_name_t) * e, name);
+        memcpy(entry + offsets[SCENE_ASSET_TRANSFORMS] + sizeof(scene_asset_transform_t) * e,
+               e == 0 ? &camera_at : &identity, sizeof identity);
+        test_pack_put16(entry + offsets[SCENE_ASSET_PARENTS] + sizeof(uint16_t) * e, SCENE_ASSET_PARENT_ROOT);
+    }
+    for (int b = 0; b < spec->batches; b++) {
+        renderers[batch_base + b].entity = (uint16_t)(b + 1);
+        memcpy(renderers[batch_base + b].mesh, "red", sizeof "red");
+        scene_asset_batch_t batch = {.renderer = (uint16_t)(batch_base + b),
+                                     .copy_count = spec->copies[b],
+                                     .first_copy = first_copy,
+                                     .first_chunk = first_chunk,
+                                     .far = SCENE_ASSET_FAR_NONE};
+        if (spec->far[b]) {
+            const int at = far_base + fars;
+            renderers[at].entity = (uint16_t)(b + 1);
+            memcpy(renderers[at].mesh, "far", sizeof "far");
+            const scene_asset_far_t far = {.renderer = (uint16_t)at, .error = 0.5F};
+            memcpy(entry + offsets[SCENE_ASSET_FARS] + sizeof far * fars, &far, sizeof far);
+            batch.far = (uint16_t)fars++;
+        }
+        memcpy(entry + offsets[SCENE_ASSET_BATCHES] + sizeof batch * b, &batch, sizeof batch);
+        for (int c = 0; c < spec->copies[b]; c++) {
+            const r3d_copy_place_t place = {{0, 0, 0}, (uint16_t)(c % LCOL_TEST_SETS)};
+            memcpy(entry + offsets[SCENE_ASSET_PLACES] + sizeof place * (first_copy + c), &place, sizeof place);
+            memcpy(entry + offsets[SCENE_ASSET_TURNS] + sizeof turn * (first_copy + c), &turn, sizeof turn);
+        }
+        for (int k = 0; k < r3d_batch_chunks(spec->copies[b]); k++) {
+            memcpy(entry + offsets[SCENE_ASSET_CHUNKS] + sizeof chunk * (first_chunk + k), &chunk, sizeof chunk);
+        }
+        first_copy += spec->copies[b];
+        first_chunk += (uint32_t)r3d_batch_chunks(spec->copies[b]);
+    }
+    memcpy(entry + offsets[SCENE_ASSET_RENDERERS], renderers, sizeof renderers[0] * (spec->batches + fars));
+    memcpy(entry + offsets[SCENE_ASSET_CAMERAS], &camera, sizeof camera);
+    memcpy(entry + offsets[SCENE_ASSET_SETTINGS], &settings, sizeof settings);
+}
+
+static void
+make_far_scene(test_pack_t* pack, const far_case_t* spec) {
+    uint16_t fars = 0, chunks = 0, copies = 0;
+    for (int b = 0; b < spec->batches; b++) {
+        fars += spec->far[b];
+        chunks += (uint16_t)r3d_batch_chunks(spec->copies[b]);
+        copies += spec->copies[b];
+    }
+    const uint16_t entities = (uint16_t)(1 + spec->batches);
+    const uint16_t counts[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_NAMES] = entities,
+                                                     [SCENE_ASSET_TRANSFORMS] = entities,
+                                                     [SCENE_ASSET_RENDERERS] = (uint16_t)(spec->batches + fars),
+                                                     [SCENE_ASSET_CAMERAS] = 1,
+                                                     [SCENE_ASSET_SETTINGS] = 1,
+                                                     [SCENE_ASSET_PARENTS] = entities,
+                                                     [SCENE_ASSET_BATCHES] = (uint16_t)spec->batches,
+                                                     [SCENE_ASSET_CHUNKS] = chunks,
+                                                     [SCENE_ASSET_PLACES] = copies,
+                                                     [SCENE_ASSET_TURNS] = copies,
+                                                     [SCENE_ASSET_FARS] = fars};
+    const size_t sizes[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_NAMES] = sizeof(scene_asset_name_t),
+                                                  [SCENE_ASSET_TRANSFORMS] = sizeof(scene_asset_transform_t),
+                                                  [SCENE_ASSET_RENDERERS] = sizeof(scene_asset_renderer_t),
+                                                  [SCENE_ASSET_CAMERAS] = sizeof(scene_asset_camera_t),
+                                                  [SCENE_ASSET_SETTINGS] = sizeof(scene_asset_settings_t),
+                                                  [SCENE_ASSET_PARENTS] = sizeof(uint16_t),
+                                                  [SCENE_ASSET_BATCHES] = sizeof(scene_asset_batch_t),
+                                                  [SCENE_ASSET_CHUNKS] = sizeof(r3d_copy_chunk_t),
+                                                  [SCENE_ASSET_PLACES] = sizeof(r3d_copy_place_t),
+                                                  [SCENE_ASSET_TURNS] = sizeof(r3d_copy_turn_t),
+                                                  [SCENE_ASSET_FARS] = sizeof(scene_asset_far_t)};
+    uint32_t offsets[SCENE_ASSET_PART_COUNT];
+    uint8_t* entry = test_pack_add(pack, "test_far", SCENE_ASSET, put_scene_header(NULL, counts, sizes, offsets));
+    (void)put_scene_header(entry, counts, sizes, offsets);
+    put_far_rows(entry, offsets, spec);
+}
+
+/* The far scene `spec` as the fixture's pack. */
+static void
+make_far_pack(const far_case_t* spec) {
+    const bool levels = spec->levelled || spec->far_levelled;
+    const asset_view_t level_rows = levels ? levelled_quads() : (asset_view_t){0};
+    const int entries = FAR_ENTRIES + spec->levelled + spec->far_levelled + spec->far_curved;
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, entries);
+    put_far_mesh(&pack, "red", spec->levelled, level_rows, LCOL_TEST_SETS);
+    put_far_mesh(&pack, "far", spec->far_levelled, level_rows, spec->far_sets != 0 ? spec->far_sets : FAR_COPIES);
+    if (spec->far_curved) {
+        enum { KNOTS = 3, RADIUS = 1, EXTENT = 10 };
+
+        const r3d_curve_t row = {
+            .count = KNOTS, .lo = {-EXTENT - RADIUS, -RADIUS, -RADIUS}, .hi = {EXTENT + RADIUS, RADIUS, RADIUS}};
+        const r3d_curve_knot_t knots[KNOTS] = {
+            {.x = -EXTENT, .radius = RADIUS}, {.radius = RADIUS}, {.x = EXTENT, .radius = RADIUS}};
+        uint8_t* curve = test_pack_add(&pack, "far" R3D_CURVE_NAME_SUFFIX, R3D_CURVE_ASSET,
+                                       R3D_CURVE_HEADER_SIZE + sizeof row + sizeof knots);
+        test_pack_put16(curve + R3D_CURVE_AT_COUNT, 1);
+        test_pack_put16(curve + R3D_CURVE_AT_KNOT_COUNT, KNOTS);
+        test_pack_put16(curve + R3D_CURVE_AT_VERSION, R3D_CURVE_VERSION);
+        memcpy(curve + R3D_CURVE_HEADER_SIZE, &row, sizeof row);
+        memcpy(curve + R3D_CURVE_HEADER_SIZE + sizeof row, knots, sizeof knots);
+    }
+    make_far_scene(&pack, spec);
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+}
+
+/* Whether `words` words from `at` overlap `others` from `other`. */
+static bool
+words_overlap(const uint32_t* at, size_t words, const uint32_t* other, size_t others) {
+    return words != 0 && others != 0 && at < other + others && other < at + words;
+}
+
+/* Only batches without an impostor: the scene's bits are its renderers' and
+ * a batch holds no rung of its own. */
+static void
+test_a_scene_of_farless_batches_carves_no_rung_words(void) {
+    fixture();
+    const far_case_t spec = {.batches = 2, .copies = {2, 2}, .levelled = true};
+    make_far_pack(&spec);
+    const scene_t* scene = resolved(load("test_far"));
+    TEST_ASSERT_EQUAL_INT(2, scene->renderer_count);
+    size_t words = 0;
+    for (int i = 0; i < scene->renderer_count; i++) {
+        TEST_ASSERT_NOT_NULL(scene->renderers[i].batch);
+        TEST_ASSERT_NULL(scene->renderers[i].batch->far);
+        TEST_ASSERT_NULL(scene->renderers[i].batch->rungs);
+        words += scene->renderers[i].lod_words;
+    }
+    TEST_ASSERT_EQUAL_size_t(2U * R3D_LOD_STATE_WORDS(LEVEL_GROUPS) * 2U, words);
+    TEST_ASSERT_EQUAL_size_t(words, scene->lod_bit_words);
+}
+
+/* One block holds the renderers' coarse bits, then the rungs of each batch
+ * with an impostor, a bit a copy, in whole words; none for a batch without. */
+static void
+test_each_batch_with_an_impostor_carves_its_rung_words_after_the_renderers_bits(void) {
+    fixture();
+    const far_case_t spec = {.batches = 3, .copies = {FAR_COPIES, 2, 2}, .far = {true, false, true}, .levelled = true};
+    make_far_pack(&spec);
+    scene_t* scene = (scene_t*)resolved(load("test_far"));
+    TEST_ASSERT_EQUAL_INT(5, scene->renderer_count);
+    size_t renderer_words = 0;
+    for (int i = 0; i < scene->renderer_count; i++) {
+        renderer_words += scene->renderers[i].lod_words;
+    }
+    TEST_ASSERT_EQUAL_size_t(R3D_LOD_STATE_WORDS(LEVEL_GROUPS) * (FAR_COPIES + 2 + 2), renderer_words);
+    TEST_ASSERT_EQUAL_size_t(2U, BITS32_WORDS(FAR_COPIES));
+    const size_t rung_words = BITS32_WORDS(FAR_COPIES) + BITS32_WORDS(2);
+    TEST_ASSERT_EQUAL_size_t(renderer_words + rung_words, scene->lod_bit_words);
+    const r3d_batch_t* first = scene->renderers[0].batch;
+    const r3d_batch_t* second = scene->renderers[1].batch;
+    const r3d_batch_t* third = scene->renderers[2].batch;
+    TEST_ASSERT_EQUAL_PTR(scene->lod_bits + renderer_words, first->rungs);
+    TEST_ASSERT_NULL(second->rungs);
+    TEST_ASSERT_EQUAL_PTR(first->rungs + BITS32_WORDS(FAR_COPIES), third->rungs);
+    TEST_ASSERT_TRUE(scene->renderers[3].far_only && scene->renderers[4].far_only);
+    TEST_ASSERT_EQUAL_PTR(&scene->renderers[3].mesh, first->far);
+    TEST_ASSERT_EQUAL_PTR(&scene->renderers[4].mesh, third->far);
+    for (size_t w = 0; w < scene->lod_bit_words; w++) {
+        TEST_ASSERT_EQUAL_UINT32(0, scene->lod_bits[w]);
+    }
+    for (int i = 0; i < scene->renderer_count; i++) {
+        const scene_renderer_t* r = &scene->renderers[i];
+        TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, first->rungs, BITS32_WORDS(FAR_COPIES)));
+        TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, third->rungs, BITS32_WORDS(2)));
+    }
+    memset(first->rungs, UINT8_MAX, rung_words * sizeof(uint32_t));
+    for (size_t w = 0; w < renderer_words; w++) {
+        TEST_ASSERT_EQUAL_UINT32(0, scene->lod_bits[w]);
+    }
+    TEST_ASSERT_EQUAL_PTR(scene->lod_bits + scene->lod_bit_words, third->rungs + BITS32_WORDS(2));
+}
+
+static void
+test_an_impostor_with_levels_or_a_curve_is_refused(void) {
+    fixture();
+    const far_case_t levelled = {.batches = 1, .copies = {2}, .far = {true}, .far_levelled = true};
+    const far_case_t curved = {.batches = 1, .copies = {2}, .far = {true}, .far_curved = true};
+    const far_case_t* cases[] = {&levelled, &curved};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        scene_unload_all();
+        make_far_pack(cases[i]);
+        scene_failure_t why;
+        TEST_ASSERT_TRUE_MESSAGE(fails(scene_load_from(&fx.pack, "test_far"), &why), i == 0 ? "levels" : "curve");
+        TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
+        TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, why.asset);
+        TEST_ASSERT_EQUAL_STRING("far", why.what);
+    }
+    scene_unload_all();
+    const far_case_t plain = {.batches = 1, .copies = {2}, .far = {true}};
+    make_far_pack(&plain);
+    (void)load("test_far");
+}
+
+/* A copy draws the impostor in a colour set of its own: the impostor's
+ * colours must hold one for each copy, though the batch's own use two. */
+static void
+test_an_impostor_s_colours_must_cover_every_copy(void) {
+    fixture();
+    const far_case_t spec = {.batches = 1, .copies = {FAR_COPIES}, .far = {true}};
+    make_far_pack(&spec);
+    const scene_t* scene = resolved(load("test_far"));
+    TEST_ASSERT_EQUAL_INT(LCOL_TEST_SETS, scene->renderers[0].colour_sets);
+    TEST_ASSERT_EQUAL_INT(FAR_COPIES, scene->renderers[1].colour_sets);
+    scene_unload_all();
+    const far_case_t short_by_one = {.batches = 1, .copies = {FAR_COPIES}, .far = {true}, .far_sets = FAR_COPIES - 1};
+    make_far_pack(&short_by_one);
+    scene_failure_t why;
+    TEST_ASSERT_TRUE(fails(scene_load_from(&fx.pack, "test_far"), &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
+    TEST_ASSERT_EQUAL_STRING("far", why.what);
+}
+
+/* A batch's renderer is active with the impostor its copies may switch to:
+ * the impostor's arrays come with the batch's, a refusal starves the batch
+ * (its entity, as any renderer's) and never the impostor's renderer, and the
+ * next activation tries again. The impostor's renderer is never listed. */
+static void
+test_a_batch_takes_its_impostor_s_arrays_and_starves_as_one(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const far_case_t spec = {.batches = 2, .copies = {2, 2}, .far = {true, false}};
+    make_far_pack(&spec);
+    const entity_t root = load("test_far");
+    scene_t* scene = columns(root);
+    TEST_ASSERT_EQUAL_INT(3, scene->renderer_count);
+    scene_renderer_t* batch = &scene->renderers[0];
+    scene_renderer_t* plain = &scene->renderers[1];
+    scene_renderer_t* far = &scene->renderers[2];
+    TEST_ASSERT_TRUE(far->far_only);
+    const entity_t with_far = entity_find(root, name_hash("b0"));
+
+    entity_set_enabled(with_far, false);
+    scene_resolve(scene);
+    TEST_ASSERT_EQUAL_INT(1, scene->active_renderer_count);
+    TEST_ASSERT_EQUAL_UINT16(1, scene->active_renderers[0]);
+
+    const size_t before_refusal = fx.lent_used;
+    fx.lent_used = LENT_BYTES;
+    entity_set_enabled(with_far, true);
+    scene_resolve(scene);
+    TEST_ASSERT_TRUE(batch->starved);
+    TEST_ASSERT_FALSE(far->starved);
+    TEST_ASSERT_FALSE(plain->starved);
+    TEST_ASSERT_NOT_EQUAL_INT(SCENE_RESIDENT_ALL, far->resident_arrays);
+    TEST_ASSERT_EQUAL_INT(1, scene->active_renderer_count);
+    TEST_ASSERT_EQUAL_UINT16(1, scene->active_renderers[0]);
+    scene_failure_t why;
+    TEST_ASSERT_TRUE(scene_failure(root, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    TEST_ASSERT_EQUAL_STRING("b0", why.what);
+    scene_row_t row;
+    TEST_ASSERT_NOT_NULL(scene_entity_lookup(with_far, &row));
+    TEST_ASSERT_EQUAL_INT(0, scene_renderer_index(scene, row));
+
+    entity_set_enabled(with_far, false);
+    scene_resolve(scene);
+    TEST_ASSERT_FALSE(batch->starved);
+    fx.lent_used = before_refusal;
+    entity_set_enabled(with_far, true);
+    scene_resolve(scene);
+    TEST_ASSERT_FALSE(batch->starved);
+    TEST_ASSERT_FALSE(scene_failure(root, &why));
+    TEST_ASSERT_EQUAL_INT(2, scene->active_renderer_count);
+    TEST_ASSERT_EQUAL_UINT16(0, scene->active_renderers[0]);
+    TEST_ASSERT_EQUAL_UINT16(1, scene->active_renderers[1]);
+    TEST_ASSERT_EQUAL_INT(SCENE_RESIDENT_ALL, far->resident_arrays);
+    const uintptr_t begin = (uintptr_t)batch->resident;
+    const uintptr_t end = begin + lent_size(batch->resident);
+    const r3d_lit_mesh_t* mesh = &far->mesh;
+    TEST_ASSERT_TRUE((uintptr_t)mesh->positions >= begin && (uintptr_t)(mesh->positions + mesh->vertex_count) <= end);
+    TEST_ASSERT_TRUE((uintptr_t)mesh->triangles >= begin && (uintptr_t)(mesh->triangles + mesh->triangle_count) <= end);
+    TEST_ASSERT_TRUE((uintptr_t)mesh->colors >= begin && (uintptr_t)(mesh->colors + mesh->vertex_count) <= end);
+    TEST_ASSERT_NULL(far->resident);
+    fx.lent_used = 0;
+}
+
+/* The renderer an entity answers for is its batch's, though its impostor's
+ * renderer is listed first on it: that one is never found, never listed. */
+static void
+test_an_entity_s_renderer_is_its_batch_s_not_its_impostor_s(void) {
+    fixture();
+    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(fx.lent);
+    (void)scene_set_take(lend);
+    const far_case_t spec = {.batches = 1, .copies = {2}, .far = {true}, .far_first = true};
+    make_far_pack(&spec);
+    const entity_t root = load("test_far");
+    scene_t* scene = columns(root);
+    TEST_ASSERT_TRUE(scene->renderers[0].far_only);
+    TEST_ASSERT_NOT_NULL(scene->renderers[1].batch);
+    scene_row_t row;
+    TEST_ASSERT_NOT_NULL(scene_entity_lookup(entity_find(root, name_hash("b0")), &row));
+    TEST_ASSERT_EQUAL_INT(1, scene_renderer_index(scene, row));
+    scene_resolve(scene);
+    TEST_ASSERT_EQUAL_INT(1, scene->active_renderer_count);
+    TEST_ASSERT_EQUAL_UINT16(1, scene->active_renderers[0]);
+    TEST_ASSERT_EQUAL_INT(SCENE_RESIDENT_ALL, scene->renderers[0].resident_arrays);
+    fx.lent_used = 0;
+}
+
 /* Each break of the levels' rules, made to a copy of the good entry. */
 static void
 test_mesh_reader_refuses_levels_out_of_order(void) {
@@ -9387,6 +9751,12 @@ run_scene_suite(void) {
     RUN_TEST(test_only_static_mesh_arrays_are_made_resident);
     RUN_TEST(test_only_shown_renderers_take_resident_copies);
     RUN_TEST(test_scene_failure_names_a_renderer_still_starved);
+    RUN_TEST(test_a_scene_of_farless_batches_carves_no_rung_words);
+    RUN_TEST(test_each_batch_with_an_impostor_carves_its_rung_words_after_the_renderers_bits);
+    RUN_TEST(test_an_impostor_with_levels_or_a_curve_is_refused);
+    RUN_TEST(test_an_impostor_s_colours_must_cover_every_copy);
+    RUN_TEST(test_a_batch_takes_its_impostor_s_arrays_and_starves_as_one);
+    RUN_TEST(test_an_entity_s_renderer_is_its_batch_s_not_its_impostor_s);
     RUN_TEST(test_a_shared_array_is_copied_once_whichever_renderer_is_shown_first);
     RUN_TEST(test_a_mesh_set_before_the_first_show_takes_no_copies);
     RUN_TEST(test_a_refused_resident_take_hides_only_its_renderer_until_enabled_again);
