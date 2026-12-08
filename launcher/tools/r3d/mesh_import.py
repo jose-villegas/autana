@@ -627,7 +627,7 @@ def flat_colours(job, scene, geometry, face_samples, **knobs):
 
 def finish_skirts(geometry, face_rgb):
     """Append skirts after the surface colours have been sampled."""
-    borders = geometry.skirts
+    borders = getattr(geometry, "skirts", None)
     if borders is None:
         return geometry, face_rgb
     labels = np.column_stack((geometry.tri_double, geometry.tri_mat))
@@ -652,7 +652,7 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
     if renderer.face_samples and len(geometry.tris):
         with recorder.step("face colours", len(geometry.tris)):
             face_rgb = flat_colours(job, scene, geometry, renderer.face_samples)
-        geometry, face_rgb = finish_skirts(geometry, face_rgb)
+    geometry, face_rgb = finish_skirts(geometry, face_rgb)
     entries = []
     mesh = SimpleNamespace(pos=geometry.positions, tris=geometry.tris, clusters=[], nodes=[])
     if len(geometry.tris):
