@@ -883,12 +883,14 @@ def load_scene(path):
             raise SettingsError("scene.bake.ao.indirect is read by no placed mesh: no baked renderer takes bounced light")
     if "indirect" in values and not bounced:
         raise SettingsError("scene indirect settings is read by no placed mesh")
+    region_users = any(item.renderer.fit or (item.object.kind == "mesh_renderer" and item.settings.simplify)
+                       for item in jobs)
     for name, present, needed in (("lights", bool(lights), lit or (runtime_lit and bool(lights))),
                                   ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None)),
                                   # A closed double_sided shell's near skin faces the region (mesh_import.far_skins).
                                   ("camera region", region is not None, "camera_region" in sources
                                    or any(far_skin_region(item.settings, scene) is not None for item in jobs)
-                                   or (region is not None and any(item.renderer.fit for item in jobs)))):
+                                   or (region is not None and region_users))):
         if needed and not present:
             raise SettingsError(f"scene {name} is required: a placed mesh has a step that reads it")
         if present and not needed:
@@ -898,3 +900,9 @@ def load_scene(path):
             raise SettingsError(f"scene.objects {item.object.name!r}: a baked renderer is traced where it "
                                 "sits, so its transform must be identity")
     return scene
+
+
+def scene_mesh_renderer(scene, name):
+    """Find a named static mesh renderer job in a loaded scene."""
+    return next((job for job in scene.renderers if job.object.name == name and job.object.kind == "mesh_renderer"),
+                None)

@@ -4,7 +4,7 @@ import numpy as np
 
 from r3d.cards import decide, CARD_RING_VIEWS
 from r3d.cards.choose import card_from, plane_axes
-from r3d.cards.pages import PAGE_SIDE
+from r3d.cards.pages import PAGE_SIDE as PAGE_SIDE
 from r3d.geometry import principal_frame
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
@@ -104,27 +104,8 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
     """Silhouette IoU by view, plus pooled hit counts, precision and recall."""
     if not len(faces):
         return None
-    textures = list(src.textures)
-    for page in shape['pages']:
-        rgba = np.ones((PAGE_SIDE, PAGE_SIDE, 4))
-        rgba[..., 3] = page.levels[0]
-        textures.append(Texture.from_levels([rgba]))
-    placed = [place_triangles(shape['positions'], shape['tris'], copy) for copy in group.copies]
-    stride = len(shape['positions'])
-    positions = np.concatenate([points for points, _ in placed])
-    tris = np.concatenate([triangles + k * stride for k, (_, triangles) in enumerate(placed)])
     other = ~decide.replaced_triangles(src, [shape['rule']['match']])
-    uvs = shape['vertex_uvs'] / ((1 << UV_SHIFT) * PAGE_SIDE)
-    faces_per_card = len(shape['tris']) // len(shape['page_of_card'])
-    uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])
-    candidate = with_triangles(src, p=np.concatenate([src.p, positions]),
-                                uv=np.concatenate([src.uv, np.tile(uvs, (len(group.copies), 1))]), textures=textures,
-                                tri_v=np.concatenate([src.tri_v[other], tris + len(src.p)]),
-                                tri_t=np.concatenate([src.tri_t[other], tris + len(src.uv)]),
-                                tri_m=np.concatenate([src.tri_m[other],
-                                                      np.tile(np.repeat(shape['page_of_card'], faces_per_card),
-                                                              len(group.copies)) +
-                                                      len(src.textures)]))
+    candidate = replace_with_cards(src, shape, group.copies, other)
     predicted = RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
     intersection = union = expected_count = predicted_count = 0
     by_view = []
@@ -147,3 +128,32 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
                 iou=sum(by_view) / len(by_view) if by_view else None,
                 precision=intersection / predicted_count if predicted_count else None,
                 recall=intersection / expected_count if expected_count else None)
+
+
+def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=True):
+    """Source with selected triangles removed and packed card pages installed at the given copies."""
+    textures = list(src.textures) if source_alpha else [None] * len(src.textures)
+    for page in shape['pages']:
+        mask = np.asarray(page.levels[0])
+        rgba = np.ones((*mask.shape, 4))
+        rgba[..., 3] = mask
+        textures.append(Texture.from_levels([rgba]))
+    placed = [place_triangles(shape['positions'], shape['tris'], copy) for copy in copies]
+    stride = len(shape['positions'])
+    positions = np.concatenate([points for points, _ in placed])
+    tris = np.concatenate([triangles + k * stride for k, (_, triangles) in enumerate(placed)])
+    page_sides = [len(page.levels[0]) for page in shape['pages']]
+    vertices_per_card = len(shape['positions']) // len(shape['page_of_card'])
+    vertex_sides = np.repeat(np.take(page_sides, shape['page_of_card']), vertices_per_card)
+    uvs = shape['vertex_uvs'] / ((1 << UV_SHIFT) * vertex_sides[:, None])
+    faces_per_card = len(shape['tris']) // len(shape['page_of_card'])
+    uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])
+    masks = range(len(src.textures), len(textures)) if nearest else ()
+    source_uvs = src.tri_t[keep] if len(src.uv) else np.zeros_like(src.tri_t[keep])
+    return with_triangles(src, p=np.concatenate([src.p, positions]),
+                          uv=np.concatenate([src.uv.reshape(-1, 2), np.tile(uvs, (len(copies), 1))]), textures=textures,
+                          nearest_textures=masks,
+                          tri_v=np.concatenate([src.tri_v[keep], tris + len(src.p)]),
+                          tri_t=np.concatenate([source_uvs, tris + len(src.uv)]),
+                          tri_m=np.concatenate([src.tri_m[keep], np.tile(
+                              np.repeat(shape['page_of_card'], faces_per_card), len(copies)) + len(src.textures)]))

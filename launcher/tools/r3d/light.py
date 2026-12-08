@@ -93,7 +93,9 @@ class SurfaceTable:
     def texture(self, material):
         if material not in self.textures:
             level = np.asarray(self.source.textures[material].levels[0], np.float32)
-            self.textures[material] = self.mi.Texture2f(self.mi.TensorXf(level), filter_mode=self.dr.FilterMode.Linear,
+            filters = self.dr.FilterMode
+            mode = filters.Nearest if material in getattr(self.source, "nearest_textures", ()) else filters.Linear
+            self.textures[material] = self.mi.Texture2f(self.mi.TensorXf(level), filter_mode=mode,
                                                         wrap_mode=self.dr.WrapMode.Repeat, use_accel=False)
         return self.textures[material]
 
