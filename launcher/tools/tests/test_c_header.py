@@ -22,6 +22,14 @@ class CHeaderTests(unittest.TestCase):
             self.assertEqual(tag_text(tag), "TEST")
             self.assertEqual(tag_value("TEST"), tag)
 
+    def test_a_stdint_limit_reads_as_its_value(self):
+        with tempfile.TemporaryDirectory() as temp:
+            header = pathlib.Path(temp) / "values.h"
+            header.write_text("#define WORD_MAX UINT16_MAX\n#define HALF (INT8_MAX + 1)\n")
+            self.assertEqual(read_define(header, "WORD_MAX"), 0xFFFF)
+            with self.assertRaises(RuntimeError):
+                read_define(header, "HALF")
+
     def test_enum_counts_on_from_explicit_values(self):
         with tempfile.TemporaryDirectory() as temp:
             header = pathlib.Path(temp) / "values.h"

@@ -9,7 +9,7 @@ drawing it is [Mesh-Rendering.md](../Mesh-Rendering.md).
 flowchart TB
     subgraph Cut["1 · Choose triangles"]
     direction LR
-    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
+    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Copies["Drop stacked copies"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
     end
     subgraph Light["2 · Colour vertices"]
     direction LR
@@ -101,6 +101,13 @@ their moves. A shell with a triangle still turned over keeps both skins.
 The far skin stays the source of its sheet's back colours, read where a vertex's ray meets it, or at its nearest
 point where the ray misses; a point farther from every sheet than half that shell's thickness reads its front.
 Simplification keeps the sheet's border on its border. The sheet casts the light; open sheets stay whole.
+
+A source can place the same object several times on one spot, and the copies tie in depth pixel by pixel. An
+object whose faces all lie on another's is dropped: same facing, parallel within `COINCIDENT_PARALLEL`, within one
+position-scale unit.
+
+Of two copies the larger object stays, then the lower index, so the surface is still drawn once. An object only
+partly on another stays whole. The import log names each dropped copy and the object it lies on.
 
 ### Skin lighting
 

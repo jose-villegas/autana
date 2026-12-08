@@ -1,0 +1,67 @@
+"""stacked_copies drops whole objects that lie on another object's faces, and nothing else."""
+import pathlib
+import sys
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from r3d.objects.stacked_copies import stacked_copies  # noqa: E402
+
+SIDE = 10.0
+TOLERANCE = 0.25
+SQUARE = np.array([[0, 0, 0], [SIDE, 0, 0], [SIDE, SIDE, 0], [0, SIDE, 0]], dtype=float)
+TWO = np.array([[0, 1, 2], [0, 2, 3]])
+
+
+def squares(*heights, flip=()):
+    """One two-face square per height, as one object each; `flip` lists the ones wound the other way."""
+    points = np.concatenate([SQUARE + [0, 0, z] for z in heights])
+    tris = np.concatenate([(TWO[:, ::-1] if i in flip else TWO) + 4 * i for i in range(len(heights))])
+    return points, tris, np.repeat(np.arange(len(heights)), len(TWO))
+
+
+class StackedCopiesTests(unittest.TestCase):
+    def test_copies_on_one_spot_leave_the_lowest_index(self):
+        result = stacked_copies(*squares(0.0, 0.01, 0.02), TOLERANCE)
+        self.assertEqual(result.drop.tolist(), [False, False, True, True, True, True])
+        self.assertEqual(result.kept_by, {1: 0, 2: 0})
+
+    def test_the_larger_object_stays(self):
+        points, tris, objects = squares(0.0, 0.01)
+        tail = np.array([[SIDE, 0, 0.01], [2 * SIDE, 0, 0.01], [2 * SIDE, SIDE, 0.01]])
+        points = np.concatenate([points, tail])
+        tris = np.concatenate([tris, [[8, 9, 10]]])
+        objects = np.concatenate([objects, [1]])
+        result = stacked_copies(points, tris, objects, TOLERANCE)
+        self.assertEqual(result.drop.tolist(), [True, True, False, False, False])
+        self.assertEqual(result.kept_by, {0: 1})
+
+    def test_layers_apart_or_facing_away_stay(self):
+        for name, scene in (("apart", squares(0.0, 2 * TOLERANCE)), ("facing away", squares(0.0, 0.01, flip=(1,)))):
+            with self.subTest(name):
+                self.assertFalse(stacked_copies(*scene, TOLERANCE).drop.any())
+
+    def test_an_object_partly_on_another_stays_whole(self):
+        points, tris, objects = squares(0.0, 5.0)
+        part = np.array([[2, 2, 0], [6, 2, 0], [6, 6, 0]], dtype=float)
+        points = np.concatenate([points, part])
+        tris = np.concatenate([tris, [[8, 9, 10]]])
+        objects = np.concatenate([objects, [1]])
+        self.assertFalse(stacked_copies(points, tris, objects, TOLERANCE).drop.any())
+
+    def test_a_face_hanging_past_the_other_object_stays(self):
+        points, tris, objects = squares(0.0)
+        overhang = np.array([[5, 2, 0.01], [3 * SIDE, 2, 0.01], [5, 6, 0.01]], dtype=float)
+        points = np.concatenate([points, overhang])
+        tris = np.concatenate([tris, [[4, 5, 6]]])
+        objects = np.concatenate([objects, [1]])
+        self.assertFalse(stacked_copies(points, tris, objects, TOLERANCE).drop.any())
+
+    def test_every_dropped_face_lies_on_a_face_that_stays(self):
+        result = stacked_copies(*squares(0.0, 0.01, 0.02, 0.03), TOLERANCE)
+        self.assertTrue(set(result.kept_by.values()).isdisjoint(result.kept_by))
+
+
+if __name__ == "__main__":
+    unittest.main()
