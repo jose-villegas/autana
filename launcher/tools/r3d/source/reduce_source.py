@@ -35,7 +35,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error  # noqa: E402
+from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error, vertex_locks  # noqa: E402
 from r3d.obj import load_obj, write_obj  # noqa: E402
 from r3d.geometry import bounds_diagonal, grouped_indices
 from r3d.objects.object_error import part_labels, part_names
@@ -69,7 +69,8 @@ def export(args, directory):
 def simplify(positions, triangles, error):
     """The triangles that remain once no vertex or piece can go without moving
     the surface more than `error`."""
-    return simplify_to_error(positions, triangles, error, ERROR_ABSOLUTE | PRUNE)
+    locks = vertex_locks(positions, triangles)
+    return simplify_to_error(positions, triangles, error, ERROR_ABSOLUTE | PRUNE, locks)
 
 
 def material_errors(names, error, error_for):

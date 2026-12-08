@@ -393,21 +393,31 @@ test_in_place_affine_products_are_mul_affine_bit_for_bit(void) {
     assert_mat4_exact(&want, &pre);
 }
 
+static mat4f_t
+affine_left(void) {
+    return mat4f_from_trs((vec3f_t){1.0F, -2.0F, 3.0F}, quatf_from_euler((vec3f_t){0.4F, -0.3F, 0.2F}),
+                          (vec3f_t){2.0F, 1.0F, 0.5F});
+}
+
+static mat4f_t
+affine_right(void) {
+    return mat4f_from_trs((vec3f_t){-3.0F, 1.0F, 2.0F}, quatf_from_euler((vec3f_t){-0.2F, 0.5F, 0.3F}),
+                          (vec3f_t){0.5F, 3.0F, 2.0F});
+}
+
 static void
-test_affine_product_and_inverse_match_full_matrices(void) {
-    const mat4f_t a = mat4f_from_trs((vec3f_t){1.0F, -2.0F, 3.0F}, quatf_from_euler((vec3f_t){0.4F, -0.3F, 0.2F}),
-                                     (vec3f_t){2.0F, 1.0F, 0.5F});
-    const mat4f_t b = mat4f_from_trs((vec3f_t){-3.0F, 1.0F, 2.0F}, quatf_from_euler((vec3f_t){-0.2F, 0.5F, 0.3F}),
-                                     (vec3f_t){0.5F, 3.0F, 2.0F});
-    {
-        const mat4f_t full = mat4f_mul(a, b), affine = mat4f_mul_affine(a, b);
-        assert_vec3(mat4f_apply(&a, mat4f_apply(&b, vec3f_one())), mat4f_apply(&full, vec3f_one()));
-        assert_mat4(&full, &affine);
-    }
-    {
-        const mat4f_t identity = mat4f_identity(), round_trip = mat4f_mul(mat4f_invert_affine(a), a);
-        assert_mat4(&identity, &round_trip);
-    }
+test_affine_product_matches_the_full_product(void) {
+    const mat4f_t a = affine_left(), b = affine_right();
+    const mat4f_t full = mat4f_mul(a, b), affine = mat4f_mul_affine(a, b);
+    assert_vec3(mat4f_apply(&a, mat4f_apply(&b, vec3f_one())), mat4f_apply(&full, vec3f_one()));
+    assert_mat4(&full, &affine);
+}
+
+static void
+test_affine_inverse_undoes_the_matrix(void) {
+    const mat4f_t a = affine_left();
+    const mat4f_t identity = mat4f_identity(), round_trip = mat4f_mul(mat4f_invert_affine(a), a);
+    assert_mat4(&identity, &round_trip);
 }
 
 static void
@@ -1035,7 +1045,8 @@ suite_math(void) {
     RUN_TEST(test_mat3_from_nonsymmetric_mat4_preserves_rows);
     RUN_TEST(test_cofactor_random_matrices_and_reflection);
     RUN_TEST(test_affine_inverse_preserves_small_and_large_scales);
-    RUN_TEST(test_affine_product_and_inverse_match_full_matrices);
+    RUN_TEST(test_affine_product_matches_the_full_product);
+    RUN_TEST(test_affine_inverse_undoes_the_matrix);
     RUN_TEST(test_in_place_affine_products_are_mul_affine_bit_for_bit);
     RUN_TEST(test_a_quarter_turn_about_y_takes_z_to_x);
     RUN_TEST(test_a_quarter_turn_about_x_takes_y_to_z_and_about_z_takes_x_to_y);

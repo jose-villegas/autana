@@ -80,8 +80,9 @@ The table follows N.L to within about 0.02 of full light, except near 90°:
 its bilinear blend carries a little light past the edge, where N.L is zero.
 
 `mathf_rsqrt_approx()` is the S3's reciprocal-square-root seed plus one Newton
-step; host and QEMU use an exact square root. The device tests hold it to
-`MATHF_RSQRT_APPROX_RELATIVE_LIMIT` and the light-byte limit in `suite_skin_light.c`.
+step; the host computes the same bits, and QEMU uses `1.0F / sqrtf(x)`. The device
+tests hold it to `MATHF_RSQRT_APPROX_RELATIVE_LIMIT` and the light-byte limit in
+`suite_skin_light.c`.
 
 ## Lighting modes
 

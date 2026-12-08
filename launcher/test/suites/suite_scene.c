@@ -7630,10 +7630,12 @@ check_scene_light_rotation(entity_t scene, vec3f_t sun_angles) {
     TEST_ASSERT_NOT_NULL(block);
     r3d_skin_output_t output;
     TEST_ASSERT_TRUE(r3d_skin_output_init(&skin->bind, block, bytes, &output));
-    uint8_t expected[RIG_VERTICES][3];
+    uint8_t (*expected)[3] = malloc(RIG_VERTICES * sizeof *expected);
+    TEST_ASSERT_NOT_NULL(expected);
     r3d_skin_clusters_lit(&skin->skin, &skin->bind, skin->palette, 0, skin->bind.cluster_count, &output,
                           skin->normal_palette, &columns(scene)->world_lights, expected);
-    TEST_ASSERT_EQUAL_MEMORY(expected, mesh->colors, sizeof expected);
+    TEST_ASSERT_EQUAL_MEMORY(expected, mesh->colors, RIG_VERTICES * sizeof *expected);
+    free(expected);
     free(block);
     TEST_ASSERT_TRUE(animator_set_paused(entity, ANIMATOR_CURRENT, true));
     pose.rotation = quatf_from_euler((vec3f_t){MATH_PI, 0, 0});
