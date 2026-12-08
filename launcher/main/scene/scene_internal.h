@@ -92,6 +92,7 @@ typedef struct {
     uint16_t colour_sets; /* the sets its colour arrays hold from the one opened: 1, or its batch's highest plus one */
     vec3f_t contact_light;
     r3d_mesh_textures_t* texturing; /* its pack mesh's textures once opened, at load when they cut, or NULL */
+    bool far_only;                  /* its view is drawn through another renderer's batch */
     bool texturing_owner;           /* the renderer that opened them: the scene holds one block per mesh id */
     /* Its static arrays are copied into PSRAM when it is first ACTIVE
      * (scene_mesh_take()); a renderer never shown takes none. */
@@ -245,7 +246,9 @@ struct scene {
     mat4f_t* worlds;             /* one per entity with children, in entity order */
     scene_row_t* world_entities; /* the entity each of `worlds` belongs to */
     uint32_t* lod_bits;          /* every renderer's coarse bits, kept from frame to frame */
-    size_t lod_bit_words;        /* how many words lod_bits holds, as allocated */
+    uint32_t* copy_rungs;
+    size_t copy_rung_words;
+    size_t lod_bit_words; /* how many words lod_bits holds, as allocated */
     /* The per-frame loops walk these, not every entity or renderer: a scene
      * with many disabled copies has few of either. */
     scene_row_t* staged; /* entities with an animator, a skin or a light, in entity order */

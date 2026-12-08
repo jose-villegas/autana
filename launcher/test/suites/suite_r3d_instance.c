@@ -15,6 +15,7 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "image/pixel/rgb565.h"
 #include "math/geometry/box3f.h"
 #include "math/linear/mat3f.h"
 #include "math/linear/transformf.h"
@@ -678,6 +679,80 @@ test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
 }
 
 static void
+test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour(void) {
+    enum { NEAR, FAR, COPIES };
+
+    batch_rig_t* rig = batch_rig();
+    two_colour_sets(&rig->q, rig->colours);
+    quad_t far;
+    make_quad(&far, 255, 0, 0, 0);
+    static const uint16_t faces[] = {RGB565BE(0xFF0000), RGB565BE(0xFF0000), RGB565BE(0x0000FF), RGB565BE(0x0000FF)};
+    r3d_lit_cluster_t clusters[] = {far.cluster, far.cluster};
+    clusters[0].triangle_count = 1;
+    clusters[1].triangle_count = 1;
+    clusters[1].triangle_first = 1;
+    far.node.count = 2;
+    far.mesh.clusters = clusters;
+    far.mesh.cluster_count = 2;
+    far.mesh.colors = NULL;
+    far.mesh.face_colors = faces;
+    const r3d_copy_chunk_t chunk = {{0.0F, 0.0F, 0.0F}, CHUNK_REACH};
+    rig->places[NEAR] = place_at(-3.0F, 0);
+    rig->places[FAR] = place_at(3.0F, 1);
+    rig->places[NEAR].offset[2] = -(int16_t)(R3D_COPY_STEPS / 2);
+    rig->places[FAR].offset[2] = (int16_t)(R3D_COPY_STEPS / 2);
+    rig->turns[NEAR] = turn_about_z(0.0F);
+    rig->turns[FAR] = turn_about_z(0.0F);
+    uint32_t rungs = 0;
+    r3d_batch_t batch = batch_of(&rig->q, &chunk, rig->places, rig->turns, COPIES);
+    batch.far = &far.mesh;
+    batch.far_radius = r3d_batch_copy_radius(&far.mesh);
+    batch.rungs = &rungs;
+    batch.far_error = 0.5F;
+    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL}, &batch, 0};
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.lod.tolerance_px = 2.0F;
+    settings.lod.hysteresis_px = 0.25F;
+    raster_t* raster = calloc(1, sizeof *raster);
+    TEST_ASSERT_NOT_NULL(raster);
+    *raster = (raster_t){.batches = &batched,
+                         .batch_count = 1,
+                         .width = SIZE,
+                         .height = SIZE,
+                         .clear = CLEAR,
+                         .picks_levels = true,
+                         .settings = &settings};
+    raster->scratch = malloc(raster_scratch_bytes(raster));
+    TEST_ASSERT_NOT_NULL(raster->scratch);
+
+    static const struct {
+        float eye_z;
+        bool picks;
+        bool far;
+    } poses[] = {{-10.0F, true, true}, {-6.5F, true, true},    {-10.0F, true, true}, {-5.75F, true, false},
+                 {-8.0F, true, false}, {-10.0F, false, false}, {-10.0F, true, true}};
+
+    for (size_t i = 0; i < sizeof poses / sizeof poses[0]; i++) {
+        fixture_camera_t camera = CAMERA;
+        camera.eye.z = poses[i].eye_z;
+        raster->picks_levels = poses[i].picks;
+        const render_view_t view = render_view_fixture(&camera, raster, 0);
+        raster_draw(raster, &view);
+        TEST_ASSERT_EQUAL_INT(COPIES, raster_drawn_count(raster));
+        TEST_ASSERT_EQUAL_PTR(&rig->q.mesh, raster_drawn_copy(raster, NEAR)->instance.mesh);
+        TEST_ASSERT_EQUAL_PTR(poses[i].far ? &far.mesh : &rig->q.mesh, raster_drawn_copy(raster, FAR)->instance.mesh);
+        if (poses[i].far) {
+            const float depth = r3d_batch_copy_position(&batch, FAR).z - camera.eye.z;
+            const int column = CENTER + (int)(3.0F * CENTER / depth);
+            TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), raster_color(raster)[CENTER * SIZE + column]);
+        }
+    }
+    free(raster->scratch);
+    free(raster);
+    free(rig);
+}
+
+static void
 test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours(void) {
     /* Two sets of a mesh with two vertices and one back colour: each set its
      * front colours, then its back ones, colour_stride elements apart. */
@@ -773,6 +848,7 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_world_box_through_a_model_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_batch_draws_each_copy_as_the_instance_its_rows_place);
+    RUN_TEST(test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour);
     RUN_TEST(test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours);
     RUN_TEST(test_a_chunk_off_screen_draws_none_of_its_copies);
     RUN_TEST(test_a_copy_off_screen_in_a_kept_chunk_is_skipped);

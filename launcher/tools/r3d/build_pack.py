@@ -48,6 +48,7 @@ products, never committed.
 import argparse
 import functools
 import hashlib
+import math
 import os
 import pathlib
 from types import SimpleNamespace
@@ -69,6 +70,7 @@ from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from r3d import mesh_bundle, mesh_asset, scene_asset, scene_name, skin_asset, skin_pack, lcol_asset  # noqa: E402
 from r3d.import_settings import SettingsError, albedo_jobs, load_demo_assets, load_import_settings, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
+from r3d.batch.copy_batches import f32  # noqa: E402
 from r3d.sh_probe_asset import TYPE as SH_PROBES  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
@@ -365,11 +367,21 @@ def validate_clip_scales(rows):
 def validate_colour_sets(rows):
     """Validate each scene renderer against its mesh and optional LCOL owner."""
     entries = {name: (kind, data) for name, kind, data in rows}
+    colour_set_counts = {}
+    for name, kind, data in rows:
+        if kind == lcol_asset.TYPE and len(data) >= lcol_asset.HEADER.size and name.endswith(lcol_asset.NAME_SUFFIX):
+            _, _, count, _, _ = lcol_asset.HEADER.unpack_from(data)
+            colour_set_counts[name.removesuffix(lcol_asset.NAME_SUFFIX)] = count
     for name, kind, data in rows:
         if kind != scene_asset.TYPE:
             continue
-        scene = scene_asset.decode(data)
-        copy_sets = {batch["renderer"]: {colour_set for *_, colour_set in batch["copies"]} for batch in scene["batches"]}
+        scene = scene_asset.decode(data, colour_set_counts=colour_set_counts)
+        copy_sets = {}
+        for batch in scene["batches"]:
+            sets = {colour_set for *_, colour_set in batch["copies"]}
+            copy_sets[batch["renderer"]] = sets
+            if batch["far_renderer"] is not None:
+                copy_sets[batch["far_renderer"]] = sets
         for index, row in enumerate(scene["renderers"] + scene["skinned_renderers"]):
             if row["mesh"] not in entries:
                 raise SettingsError(f"{name}: renderer mesh is missing")
@@ -406,6 +418,25 @@ def batch_name(owner, mesh):
     return mesh_bundle.copy_name(owner, mesh, "copies")
 
 
+def copy_far(mesh, rows):
+    """The shape's shared impostor id and representable SCNE error."""
+    far = rows[0].get("far", "")
+    if any(row.get("far", "") != far for row in rows):
+        raise SettingsError(f"{mesh}: copies must agree on their far mesh")
+    if not far:
+        return None, 0.0
+    error = rows[0].get("far_error", 0.0)
+    if any(row.get("far_error", 0.0) != error for row in rows):
+        raise SettingsError(f"{mesh}: copies must agree on their far error")
+    try:
+        stored = f32(error)
+    except OverflowError as exc:
+        raise SettingsError(f"{mesh}: far error must fit an f32") from exc
+    if not math.isfinite(stored) or stored <= 0:
+        raise SettingsError(f"{mesh}: far error must be finite and positive")
+    return far, stored
+
+
 def expand_copies(scene, copies, rest_parts=None):
     """The scene with one child for each rest part after the first, and one batch child per copy shape."""
     objects, renderers = list(scene.objects), list(scene.renderers)
@@ -424,7 +455,14 @@ def expand_copies(scene, copies, rest_parts=None):
             obj = SimpleNamespace(name=batch_name(item.object.name, mesh), matrix=IDENTITY, position=[0.0, 0.0, 0.0],
                                   parent=item.object.name, kind="mesh_renderer", animator=None)
             objects.append(obj)
-            renderers.append(SimpleNamespace(object=obj, asset_name=mesh, renderer=SimpleNamespace(copies=rows)))
+            far, error = copy_far(mesh, rows)
+            alternate = (SimpleNamespace(object=obj, asset_name=far,
+                                         renderer=SimpleNamespace(colour_set=scene_asset.BATCH_COLOUR_SET))
+                         if far else None)
+            renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
+                                             renderer=SimpleNamespace(copies=rows, far=alternate, far_error=error)))
+            if alternate is not None:
+                renderers.append(alternate)
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
 
 
