@@ -1948,6 +1948,12 @@ class NightlyTests(unittest.TestCase):
                       "starting from the tip, as a first night", log.getvalue())
         self.assertIn("last_measured 1265fbd5b86f is not on the tip's first-parent history; "
                       "starting from no anchor, as a board's first night", log.getvalue())
+        # A partial rewrite: the record's owed steps still on the history stay queued.
+        chain.write_json(lnt.night_record_path(self.args.data, "2026-10-17-0300"),
+                         dict(through=rewritten, rest=[self.commits[1]], dealt={"20E8": [self.commits[2]]}))
+        with patch("sys.stderr", new_callable=io.StringIO):
+            queue = chain.night_queue(self.repo, tip, self.args.data)
+        self.assertEqual([step.commit for step in queue], [self.commits[1], self.commits[2], tip])
 
     def test_invalid_range(self):
         chain.git(self.repo, "checkout", "-qb", "off", self.commits[0])

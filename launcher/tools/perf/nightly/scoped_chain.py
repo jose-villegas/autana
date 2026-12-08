@@ -188,19 +188,13 @@ def history_steps(repo, tip):
     return steps
 
 
-def on_history(history, commit, name):
-    """The step of `commit` on the tip's first-parent history; `name` says which cursor it is."""
+def on_history(history, commit, name, fallback=None):
+    """The step of `commit` on the tip's first-parent history; `name` says which cursor it is. A saved cursor passes
+    `fallback`: off history (history was rewritten) it logs that the night starts from `fallback` and gives None."""
     found = next((step for step in history if step.commit == commit), None)
     if found is None:
-        raise ValueError(f"{name} is not on the tip's first-parent history")
-    return found
-
-
-def kept_on_history(history, commit, name, fallback):
-    """The step of a saved cursor `commit`, or None when the tip's history no longer holds it (history was
-    rewritten): the night logs that it starts from `fallback` instead of failing."""
-    found = next((step for step in history if step.commit == commit), None)
-    if found is None:
+        if fallback is None:
+            raise ValueError(f"{name} is not on the tip's first-parent history")
         print(f"scoped_chain: {name} {commit[:REPORT_SHA_DIGITS]} is not on the tip's first-parent history; "
               f"starting from {fallback}", file=sys.stderr)
     return found
@@ -210,19 +204,20 @@ def night_queue(repo, tip, data, from_sha=None):
     """The night's new steps, oldest first: what the last night record still owes, then every commit after its tip;
     `--from` replaces it with history from that commit on. No commit is dropped, a commit may be measured twice."""
     history = history_steps(repo, tip)
+    first_night = history[-1:]  # the first night ever takes the tip
     if from_sha:
         first = git(repo, "rev-parse", from_sha + "^{commit}")
         return history[on_history(history, first, "--from").position - 1:]
     saved = read_last_night_record(data)
     if saved:
         key, record = saved
-        through = kept_on_history(history, record["through"], "the night record's tip", "the tip, as a first night")
-        after = history[through.position:] if through else history[-1:]
+        through = on_history(history, record["through"], "the night record's tip", "the tip, as a first night")
+        after = history[through.position:] if through else first_night
         owed = {*(commit for dealt in record["dealt"].values() for commit in dealt), *record["rest"],
                 *(step.commit for step in after)}
         settled = attempted(manifests_since(data, key))
     else:
-        owed, settled = {history[-1].commit}, set()  # the first night ever takes the tip
+        owed, settled = {step.commit for step in first_night}, set()
     return [step for step in history if step.commit in owed and step.commit not in settled]
 
 
@@ -274,7 +269,7 @@ def deal(repo, tip, previous, queue, count):
     (all with None)."""
     history = history_steps(repo, tip)
     anchor = previous and previous.get("last_measured")
-    found = anchor and kept_on_history(history, anchor, "last_measured", "no anchor, as a board's first night")
+    found = anchor and on_history(history, anchor, "last_measured", "no anchor, as a board's first night")
     anchors = [Step(**dict(asdict(found), role="anchor"))] if found else []
     new = [step for step in queue if step.commit != anchor]
     dealt = new[:count] if count is not None else new
