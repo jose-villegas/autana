@@ -98,7 +98,8 @@ def covered_objects(object_coverage):
 
 
 def replaced_triangles(src, matches):
-    """Source triangles for the card matches, resolving material and object names on this source."""
+    """Source triangles for the card matches, resolving material and object names on this source. A match without a
+    material takes every triangle of its objects."""
     def index(names, name, kind):
         if name not in names:
             raise SettingsError(f"card match names {kind} {name} the source lacks")
@@ -106,7 +107,8 @@ def replaced_triangles(src, matches):
 
     replaced = np.zeros(len(src.tri_m), bool)
     for match in matches:
-        rows = src.tri_m == index(src.names, match['material'], "material")
+        rows = (src.tri_m == index(src.names, match['material'], "material") if 'material' in match
+                else np.ones(len(src.tri_m), bool))
         if CARD_MATCH_OBJECTS in match:
             objects = [index(src.object_names, name, "object") for name in match[CARD_MATCH_OBJECTS]]
             if any(src.object_names.count(name) != 1 for name in match[CARD_MATCH_OBJECTS]):

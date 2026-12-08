@@ -422,6 +422,16 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(geometry.mesh_report['stored_total'], kept['stored_total'] - report['finest_triangles'])
         self.assertEqual(geometry.mesh_report['scene_total'], kept['scene_total'] - len(rows) * saved)
 
+        # The fit draws no masked copy, so its references hide the copies' own source objects, whatever their rule.
+        from r3d.cards.decide import replaced_triangles
+        from r3d.fit.copies import drawn_copies, hidden_cards
+
+        self.assertEqual(drawn_copies(entries, rows), [])
+        hidden, = hidden_cards(entries, rows)
+        src = geometry.src
+        sources = {src.object_names.index(row['source']) for row in rows}
+        np.testing.assert_array_equal(replaced_triangles(src, [hidden]), np.isin(src.tri_o, list(sources)))
+
     def test_levels_rebuild_preserves_far_products_and_copy_rows(self):
         from r3d import mesh_bundle, mesh_import
         from r3d.lod.levels_stage import levels
