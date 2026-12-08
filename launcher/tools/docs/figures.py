@@ -26,6 +26,7 @@ from build.packages import include_roots  # noqa: E402
 from docs.probe_standard import PROBE_STANDARD  # noqa: E402
 from docs.producer import DEPENDS_FOLDER  # noqa: E402
 from render.check_avi import read_video  # noqa: E402
+from render.colour_maths import oklab_from_linear, srgb_decode  # noqa: E402
 
 # Every probe links the packages whole, as a library: a package function an engine source starts
 # calling never leaves a probe with an undefined reference.
@@ -143,14 +144,7 @@ def unpacked_colours(keys):
 
 def oklab(colours):
     """sRGB colours, (n, 3) uint8, in OKLab, where distance follows how different two colours look."""
-    linear = np.asarray(colours, np.float64) / 255
-    linear = np.where(linear <= 0.04045, linear / 12.92, ((linear + 0.055) / 1.055) ** 2.4)
-    cone = linear @ np.array([[0.4122214708, 0.2119034982, 0.0883024619],
-                              [0.5363325363, 0.6806995451, 0.2817188376],
-                              [0.0514459929, 0.1073970566, 0.6299787005]])
-    return np.cbrt(cone) @ np.array([[0.2104542553, 1.9779984951, 0.0259040371],
-                                      [0.7936177850, -2.4285922050, 0.7827717662],
-                                      [-0.0040720468, 0.4505937099, -0.8086757660]])
+    return oklab_from_linear(srgb_decode(np.asarray(colours, np.float64) / 255))
 
 
 def nearest(points, table):
