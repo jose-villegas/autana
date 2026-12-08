@@ -311,7 +311,7 @@ test_dt_clamp_and_strength(void) {
     const vec3f_t down = gravity_down(&expected);
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPSILON, down.x, g.x);
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPSILON, down.y, g.y);
-    TEST_ASSERT_FLOAT_WITHIN(TEST_EPSILON, gravity_strength(&expected), hypotf(g.x, g.y));
+    TEST_ASSERT_FLOAT_WITHIN(TEST_EPSILON, gravity_strength(&expected), vec2f_length(vec3f_xy(g)));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPSILON, shake_level(&shake), input_shake());
     input_fake_motion(NULL);
 }

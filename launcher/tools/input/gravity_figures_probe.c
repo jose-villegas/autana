@@ -12,8 +12,8 @@
 /* Gyro offset on chip X, Y and Z in deg/s: datasheet-sized, inside IMU_GYRO_BIAS_MAX_DPS. */
 #define PROBE_BIAS_DPS        {IMU_GYRO_OFFSET_TOL_DPS, -IMU_GYRO_OFFSET_TOL_DPS / 2, IMU_GYRO_OFFSET_TOL_DPS / 2}
 /* The rocking about flat, screen up: two slow tilts about device x and y. */
-#define MATH_PITCH_DEG        20.0F
-#define MATH_PITCH_S          7.0F
+#define PROBE_PITCH_DEG       20.0F
+#define PROBE_PITCH_S         7.0F
 #define PROBE_ROLL_DEG        20.0F
 #define PROBE_ROLL_S          11.0F
 
@@ -59,7 +59,7 @@ tilt_pose(float pitch, float roll) {
 /* Device to world at time t: pitch about device x, then roll about device y; world z is up. */
 static probe_pose_t
 pose(float t) {
-    return tilt_pose(MATH_PITCH_DEG * MATH_RADIANS_PER_DEGREE * sinf(2 * MATH_PI * t / MATH_PITCH_S),
+    return tilt_pose(PROBE_PITCH_DEG * MATH_RADIANS_PER_DEGREE * sinf(2 * MATH_PI * t / PROBE_PITCH_S),
                      PROBE_ROLL_DEG * MATH_RADIANS_PER_DEGREE * sinf(2 * MATH_PI * t / PROBE_ROLL_S));
 }
 

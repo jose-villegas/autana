@@ -7743,9 +7743,7 @@ static void
 test_scene_light_rotation_shades_only_skin_and_matches_kernel(void) {
     static const char* const skins[] = {"rig.skin2", "rig.skin4"};
 
-    enum { DEGREES_HALF_TURN = 180 };
-
-    const vec3f_t sun_angles = {40.0F * MATH_PI / DEGREES_HALF_TURN, 30.0F * MATH_PI / DEGREES_HALF_TURN, 0};
+    const vec3f_t sun_angles = {40.0F * MATH_PI / MATH_HALF_TURN_DEGREES, 30.0F * MATH_PI / MATH_HALF_TURN_DEGREES, 0};
     for (size_t i = 0; i < sizeof skins / sizeof skins[0]; i++) {
         entity_t scene = rig_fixture(skins[i], NULL);
         check_scene_light_rotation(scene, sun_angles);

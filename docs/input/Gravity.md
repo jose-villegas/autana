@@ -65,7 +65,7 @@ typedef struct {
 void
 gravity_shared_example(gravity_shared_example_t* s, uint32_t dt_ms) {
     const vec3f_t down = input_gravity();
-    s->strength = hypotf(down.x, down.y);
+    s->strength = vec2f_length(vec3f_xy(down));
     s->shake = input_shake();
     s->ball_x += down.x * BALL_SPEED * dt_ms;
     s->ball_y += down.y * BALL_SPEED * dt_ms;
