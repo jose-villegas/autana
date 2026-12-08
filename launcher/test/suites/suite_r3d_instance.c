@@ -750,7 +750,7 @@ test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour(void) {
     batch.far_radius = r3d_batch_copy_radius(&far.mesh);
     batch.rungs = &rungs;
     batch.far_error = 0.5F;
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL}, &batch, 0};
+    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, false}, &batch, 0};
     render_settings_t settings = RENDER_SETTINGS_DEFAULT;
     settings.lod.tolerance_px = 2.0F;
     settings.lod.hysteresis_px = 0.25F;
