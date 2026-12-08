@@ -109,21 +109,6 @@ resident(scene_t* scene, int i) {
     return !r->starved;
 }
 
-/* Whether renderer `i` and the impostor its batch draws far, if any, both
- * have their arrays resident: a copy may switch to the far mesh any frame. */
-static bool
-resident_with_far(scene_t* scene, int i) {
-    const scene_renderer_t* r = &scene->renderers[i];
-    if (!resident(scene, i)) {
-        return false;
-    }
-    if (r->batch == NULL || r->batch->far == NULL) {
-        return true;
-    }
-    const uint16_t far = scene->asset.batches[r->batch - scene->batches].far;
-    return resident(scene, scene->asset.fars[far].renderer);
-}
-
 static void
 list_active_renderers(scene_t* scene) {
     scene->active_renderer_count = 0;
@@ -132,7 +117,7 @@ list_active_renderers(scene_t* scene) {
         const scene_row_t e = r->entity;
         /* A skin settled without its buffers did not fit: it is not drawn. */
         if (!r->far_only && (scene->flags[e] & SCENE_FLAG_ACTIVE) != 0 && !scene->skinned_renderers[e].starved
-            && resident_with_far(scene, i)) {
+            && resident(scene, i)) {
             scene->active_renderers[scene->active_renderer_count++] = (uint16_t)i;
         }
     }

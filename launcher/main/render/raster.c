@@ -709,9 +709,13 @@ level_pick_due(const level_pick_t* pick, int index) {
 
 /* Whether kept copy `kept` draws its batch's impostor: its far error,
  * projected at its sphere, inside the LOD band its rung bit holds it to.
+ * A finest cut draws geometry and keeps the bit for the next live frame.
  * Writes core 0's half alone, as the copies are placed before the cull splits. */
 static bool
 pick_far(cull_job_t* job, r3d_batch_draw_t* kept, vec3f_t centre, float radius, float error, int index) {
+    if (job->raster->finest_levels) {
+        return false;
+    }
     const r3d_batch_t* batch = kept->batch;
     const bool was_far = bits32_get(batch->rungs, (size_t)kept->copy);
     if (!job->pick.picks) {
