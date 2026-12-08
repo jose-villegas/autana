@@ -155,6 +155,11 @@ def first_ids(query, owners, origins, directions):
     return np.where(hit, owners[np.where(hit, tri, 0)], BACKGROUND_ID)
 
 
+def coarsest_triangles(mesh):
+    """The triangles of the cut a copy draws with every group coarsened: the fewest its geometry ever draws."""
+    return sum(count for (_, _, _, count, *_), shown in zip(mesh.clusters, object_cuts(mesh)[-1]) if shown)
+
+
 def drawn_levels(mesh, reflect):
     """The stored cut a copy draws at an error tolerance in model units, in the prototype frame shared by the
     impostor: every group whose error is within the tolerance is coarsened, as the cut ranks them."""

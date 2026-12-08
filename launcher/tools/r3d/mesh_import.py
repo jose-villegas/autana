@@ -60,7 +60,8 @@ from r3d.objects.stacked_copies import stacked_copies
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
-from r3d.cards.impostor import always_card, drawn_levels, make_impostor, measured_switch, with_switch_error
+from r3d.cards.impostor import (always_card, coarsest_triangles, drawn_levels, make_impostor, measured_switch,
+                                with_switch_error)
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.repair import seal_tolerance
@@ -590,7 +591,7 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
     # An authored impostor is the only level even where it stores more than the geometry; it still measures its rows.
     candidate = 0 < triangles and (authored or triangles < finest)
     details = sweep_details(name) if impostor is not None and sweep_details is not None else None
-    switch, sweep = None, []
+    switch, sweep, coarsest = None, [], None
     if candidate or details is not None:
         double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
         groups = prototype_groups(shape, double_sided)
@@ -603,9 +604,13 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
             cuts = drawn_levels(mesh, reflect)
             levels.update((int(instance.object_name), cuts) for instance, _ in group)
         shape['level_meshes'] = meshes
-        switch, sweep = measured_switch(src, shape, impostor, scene, query, levels, tolerance, size=size,
-                                        panel_scale=panel_scale, placement=placement, details=details)
-        impostor = with_switch_error(impostor, shape, switch, tolerance + hysteresis)
+        coarsest = min(coarsest_triangles(mesh) for mesh, _ in meshes.values())
+        # Cards that draw no fewer triangles than the geometry's coarsest cut save nothing; switching to them only pops.
+        candidate = candidate and (authored or triangles < coarsest)
+        if candidate or details is not None:
+            switch, sweep = measured_switch(src, shape, impostor, scene, query, levels, tolerance, size=size,
+                                            panel_scale=panel_scale, placement=placement, details=details)
+            impostor = with_switch_error(impostor, shape, switch, tolerance + hysteresis)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0
@@ -628,6 +633,7 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
         stored += triangles * len(groups)
         texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
     row = dict(shape=name, impostor_policy=policy, copies=len(copies), finest_triangles=finest,
+               coarsest_triangles=coarsest,
                impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,

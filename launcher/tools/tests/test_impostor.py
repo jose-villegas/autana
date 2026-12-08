@@ -434,6 +434,25 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(geometry.mesh_report['scene_total'], rest + 2 * report['finest_triangles'])
         self.assertEqual(geometry.mesh_report['stored_total'], rest + report['finest_triangles'] + report['impostor_triangles'])
 
+    def test_cards_costing_as_many_triangles_as_the_coarsest_cut_never_switch(self):
+        from r3d import mesh_bundle, mesh_import
+
+        _, _, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+        cheaper, = geometry.mesh_report['impostors']
+        self.assertTrue(cheaper['qualified'])
+        self.assertLess(cheaper['impostor_triangles'], cheaper['coarsest_triangles'])
+        self.assertLessEqual(cheaper['coarsest_triangles'], cheaper['finest_triangles'])
+        # Geometry whose coarsest cut draws as few triangles as the cards: the switch would save nothing.
+        with patch('r3d.mesh_import.coarsest_triangles', return_value=cheaper['impostor_triangles']):
+            job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+        report, = geometry.mesh_report['impostors']
+        self.assertFalse(report['qualified'])
+        self.assertIsNone(report['switch_px'])
+        mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
+        entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+        self.assertFalse(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
+        self.assertTrue(all(not row['far'] for row in rows))
+
     def test_a_copy_passing_at_every_height_drops_its_mesh_levels(self):
         from r3d import mesh_asset, mesh_bundle, mesh_import
         from r3d.cards import impostor as impostor_module
