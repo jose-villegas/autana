@@ -146,7 +146,7 @@ test_flat_noise_does_not_report_direction_changes(void) {
         input_fake_motion(&motion);
         clock_fake_set((int64_t)frame * MOTION_FRAME_US);
         const vec3f_t g = input_gravity();
-        const float strength = hypotf(g.x, g.y);
+        const float strength = vec2f_length(vec3f_xy(g));
         TEST_ASSERT_TRUE(strength < GRAVITY_MIN_DIRECTION_STRENGTH);
         changes +=
             sand_gravity_direction_changed((int)lroundf(g.x * INPUT_ACCEL_ONE_G), (int)lroundf(g.y * INPUT_ACCEL_ONE_G),
@@ -171,7 +171,7 @@ test_real_tilt_reports_new_octants(void) {
     int dx = 0, dy = 0;
     TEST_ASSERT_TRUE(sand_gravity_direction_changed((int)lroundf(g.x * INPUT_ACCEL_ONE_G),
                                                     (int)lroundf(g.y * INPUT_ACCEL_ONE_G),
-                                                    (int)lroundf(hypotf(g.x, g.y) * SAND_FLOW_ONE), &dx, &dy));
+                                                    (int)lroundf(vec2f_length(vec3f_xy(g)) * SAND_FLOW_ONE), &dx, &dy));
     TEST_ASSERT_EQUAL_INT(1, dx);
     TEST_ASSERT_EQUAL_INT(0, dy);
     motion.acceleration = (vec3i_t){0, INPUT_ACCEL_ONE_G, 0};
@@ -182,7 +182,7 @@ test_real_tilt_reports_new_octants(void) {
     }
     TEST_ASSERT_TRUE(sand_gravity_direction_changed((int)lroundf(g.x * INPUT_ACCEL_ONE_G),
                                                     (int)lroundf(g.y * INPUT_ACCEL_ONE_G),
-                                                    (int)lroundf(hypotf(g.x, g.y) * SAND_FLOW_ONE), &dx, &dy));
+                                                    (int)lroundf(vec2f_length(vec3f_xy(g)) * SAND_FLOW_ONE), &dx, &dy));
     TEST_ASSERT_EQUAL_INT(0, dx);
     TEST_ASSERT_EQUAL_INT(1, dy);
     input_fake_motion(NULL);
