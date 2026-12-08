@@ -30,8 +30,8 @@ from r3d.geometry import (  # noqa: E402
     closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
-    SettingsError, albedo_jobs, far_skin_region, load_import_settings, load_scene,
-    seal_camera, thinned_triangles,
+    IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, far_skin_region, load_import_settings,
+    load_scene, seal_camera, thinned_triangles, world_placement,
 )
 from r3d.light import (  # noqa: E402
     AlphaTest,
@@ -60,7 +60,6 @@ from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.cards.impostor import always_card, drawn_levels, make_impostor, measured_switch, with_switch_error
-from r3d.scene_asset import world_placement
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.ray_query import RayQuery  # noqa: E402
@@ -559,9 +558,13 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
     copies = shape['copies']
     finest = len(copies[0][1][2])
     name = src.object_names[int(copies[0][0].object_name)]
-    impostor = make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed) if query is not None else None
+    policy = shape['rule'].get('impostor', IMPOSTOR_AUTO)
+    authored = policy == IMPOSTOR_ALWAYS
+    impostor = (make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed)
+                if query is not None and policy != IMPOSTOR_NEVER else None)
     triangles = len(impostor.shape['tris']) if impostor is not None else 0
-    candidate = 0 < triangles < finest
+    # An authored impostor is the only level even where it stores more than the geometry; it still measures its rows.
+    candidate = 0 < triangles and (authored or triangles < finest)
     details = sweep_details(name) if impostor is not None and sweep_details is not None else None
     switch, sweep = None, []
     if candidate or details is not None:
@@ -579,8 +582,8 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
         switch, sweep = measured_switch(src, shape, impostor, scene, query, levels, tolerance, size=size,
                                         placement=placement, details=details)
         impostor = with_switch_error(impostor, shape, switch, tolerance)
-    qualified = candidate and switch is not None
-    cards_only = qualified and always_card(sweep)
+    qualified = candidate and (authored or switch is not None)
+    cards_only = qualified and (authored or always_card(sweep))
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0
     if cards_only:
         # The impostor stands in at every height, so the prototype's mesh levels leave the bake.
@@ -600,7 +603,8 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
         shape['impostor'] = impostor
         stored += triangles * len(groups)
         texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
-    row = dict(shape=name, copies=len(copies), finest_triangles=finest, impostor_triangles=triangles,
+    row = dict(shape=name, impostor_policy=policy, copies=len(copies), finest_triangles=finest,
+               impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,
                qualified=qualified, texture_bytes=texture_bytes, switch_px=switch, cards_only=cards_only,

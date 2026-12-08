@@ -6,7 +6,6 @@ from itertools import product
 import numpy as np
 from scipy.ndimage import binary_erosion
 
-import device.board as board
 from r3d.cards import IMPOSTOR_TEXELS
 from r3d.cards.bake import bake_card
 from r3d.cards.choose import material_samples, plane_axes
@@ -213,7 +212,7 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
 
 
 def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *,
-                    size=(board.PANEL_WIDTH, board.PANEL_HEIGHT), placement=None,
+                    size, placement=None,
                     details=None) -> tuple[int | None, list[SwitchRow]]:
     """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
     is the cut at a model-space tolerance, and a height projects the copy's sphere so that `tolerance_px` pixels of

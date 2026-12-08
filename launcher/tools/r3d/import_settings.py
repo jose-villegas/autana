@@ -335,6 +335,9 @@ SEAM_POLICIES = ("weld", "lock", "free")
 # How a rule's objects are matched into shapes: by vertices and triangles, or also by surface
 # (objects/surface_match.py), so copies whose triangles or materials differ share one shape.
 SHAPE_MATCHES = ("exact", "surface")
+# Whether a rule's prototypes take an impostor level: by the measured switch (auto), as their only level whatever it
+# measures (always), or not at all (never).
+IMPOSTOR_AUTO, IMPOSTOR_ALWAYS, IMPOSTOR_NEVER = IMPOSTOR_POLICIES = ("auto", "always", "never")
 
 
 def load_object_meshes(table):
@@ -347,7 +350,7 @@ def load_object_meshes(table):
         raise SettingsError("objects.meshes must be an array of tables")
     for index, rule in enumerate(rules):
         where = f"objects.meshes[{index}]"
-        check_keys(rule, ("match",), where, optional=("seam", "shape"))
+        check_keys(rule, ("match",), where, optional=("seam", "shape", "impostor"))
         match = rule["match"]
         check_keys(match, (), f"{where}.match", optional=("material", "object"))
         if len(match) != 1:
@@ -358,6 +361,8 @@ def load_object_meshes(table):
             raise SettingsError(f"{where}.seam must be one of {', '.join(SEAM_POLICIES)}")
         if "shape" in rule and rule["shape"] not in SHAPE_MATCHES:
             raise SettingsError(f"{where}.shape must be one of {', '.join(SHAPE_MATCHES)}")
+        if "impostor" in rule and rule["impostor"] not in IMPOSTOR_POLICIES:
+            raise SettingsError(f"{where}.impostor must be one of {', '.join(IMPOSTOR_POLICIES)}")
     return rules
 
 
@@ -571,6 +576,19 @@ def load_environment_light(kind, table, where):
     for name, reader in fields.items():
         light[name] = READERS[reader](table[name], f"{where}.{name}")
     return light_values(light, where)
+
+
+def world_placement(scene, obj):
+    """The authored object-to-world transform, composed in source axes through the object's parents."""
+    import numpy as np
+
+    by_name = {item.name: item for item in scene.objects}
+    matrix, position = np.asarray(obj.matrix), np.asarray(obj.position)
+    while obj.parent is not None:
+        obj = by_name[obj.parent]
+        position = obj.matrix @ position + obj.position
+        matrix = obj.matrix @ matrix
+    return SimpleNamespace(matrix=matrix, position=position)
 
 
 def load_light(component, rotation, where, position=(0.0, 0.0, 0.0), parented=False):

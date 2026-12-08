@@ -274,16 +274,43 @@ class ImpostorTests(unittest.TestCase):
                 left = LABEL_GAP + column * panel_stride
                 self.assertIn(COPY, list(crops.crop((left, 0, left + panel_stride, crops.height)).getdata()))
 
-    def repeated_source(self, prototype=None, rest=None, first='first'):
+    def repeated_source(self, prototype=None, rest=None, first='first', impostor=None):
         positions, triangles = (BOX * SIDE, BOX_FACES) if prototype is None else prototype
         source_of(self.root, {first: (positions, triangles),
                               'second': (positions + [2 * SIDE, 0, 0], triangles),
                               'rest': plate(SIDE, SIDE, 3 * SIDE) if rest is None else rest})
         path = self.root / 'mesh.import.toml'
+        rule = '' if impostor is None else f'[[objects.meshes]]\nmatch = {{ object = "[fs]*" }}\nimpostor = "{impostor}"\n'
         path.write_text(path.read_text().replace('name = "mesh"\n', '') +
                         '\nsimplify = { dense_edge = 8.0, seal_seams = false, colour_deviation = 1.0 }\n'
-                        '[[variants]]\nname = "mesh"\ntriangles = 96\n')
+                        '[[variants]]\nname = "mesh"\ntriangles = 96\n' + rule)
         return path
+
+    def test_an_authored_impostor_policy_overrides_the_measured_rule(self):
+        from r3d import mesh_bundle, mesh_import
+
+        # The open frame loses depth order against its levels, so the measured rule keeps its geometry.
+        region = ((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, FAR_VIEW))
+        source = dict(prototype=open_frame(), rest=plate(SIDE, SIDE, SIDE * 0.75))
+        _, _, measured = self.bake_repeats(region, **source)
+        auto, = measured.mesh_report['impostors']
+        self.assertFalse(auto['cards_only'])
+        for policy, cards_only, far in (('always', True, True), ('never', False, False)):
+            with self.subTest(policy=policy):
+                job, scene, geometry = self.bake_repeats(region, impostor=policy, **source)
+                report, = geometry.mesh_report['impostors']
+                self.assertEqual(report['impostor_policy'], policy)
+                self.assertEqual(report['cards_only'], cards_only)
+                self.assertEqual(bool(report['sweep']), far)
+                mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
+                entries, _ = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+                self.assertEqual(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries), far)
+
+    def test_an_unknown_impostor_policy_is_refused(self):
+        from r3d.import_settings import SettingsError, load_object_meshes
+
+        with self.assertRaisesRegex(SettingsError, 'impostor must be one of auto, always, never'):
+            load_object_meshes({'meshes': [{'match': {'object': 'a'}, 'impostor': 'sometimes'}]})
 
     def bake_repeats(self, region, **source):
         from r3d import mesh_import
