@@ -27,6 +27,8 @@ IMPOSTOR_SWEEP_REGION_SAMPLES = 3
 IMPOSTOR_SWEEP_DIRECTION_DECIMALS = 12
 BACKGROUND_ID = -1
 MASK_CUT = 0.5
+# Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
+IMPOSTOR_MAX_DEVIATION_PX = 1.0
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,8 @@ class Impostor:
     depth: float
     openness: float
     error: float
+    # The largest distance from the prototype's geometry to its nearest card (a billboard cloud's epsilon).
+    deviation: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -49,12 +53,19 @@ class SwitchRow:
     summed_level_iou: float
     summed_wrong_order: int
     summed_level_wrong_order: int
+    # The largest card deviation as on-screen parallax in panel pixels at this height.
+    deviation_px: float
 
     def passes(self):
         return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
 
     def summed_passes(self):
         return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
+
+    def switches(self):
+        """The impostor may stand in at this height: its cards stay within a pixel of the geometry and the summed
+        picture is no worse than the level's."""
+        return self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX and self.summed_passes()
 
 
 @dataclass
@@ -75,9 +86,9 @@ def sweep_pixels(height):
 
 
 def always_card(rows):
-    """A copy whose summed row passes at every measured height beats every level it would draw, so its impostor
-    stands in for its geometry everywhere."""
-    return bool(rows) and all(row.summed_passes() for row in rows)
+    """A copy whose impostor may stand in at every measured height needs no level, so its impostor stands in for
+    its geometry everywhere."""
+    return bool(rows) and all(row.switches() for row in rows)
 
 
 def shape_sphere(carved):
@@ -212,11 +223,12 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
 
 
 def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *,
-                    size, placement=None,
+                    size, panel_scale=1.0, placement=None,
                     details=None) -> tuple[int | None, list[SwitchRow]]:
     """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
     is the cut at a model-space tolerance, and a height projects the copy's sphere so that `tolerance_px` pixels of
-    the measured picture span that tolerance."""
+    the measured picture span that tolerance. `panel_scale` is the panel's pixels per measured pixel, in which each
+    row states the impostor's card deviation as parallax at the copy's nearest point."""
     camera = getattr(getattr(scene, 'camera', None), 'component', None)
     if camera is None or camera.region is None:
         return None, []
@@ -315,9 +327,10 @@ def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *
     for pixels in reversed(ladder):
         if pixels in counts:
             summed += counts[pixels]
-            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed))
+            deviation_px = impostor.deviation * pixels * panel_scale / (2 * radius)
+            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px)
             rows.append(row)
-            if row.summed_passes():
+            if row.switches():
                 switch = pixels
     return switch, rows[::-1]
 
@@ -371,6 +384,12 @@ def view_errors(query, bounds, quads, cards, masks, texel_size):
     return silhouette, depth
 
 
+def card_deviation(vertices, cards):
+    """The largest distance from any vertex to the nearest card plane."""
+    distances = np.abs(np.stack([(vertices - card['c']) @ card['n'] for card in cards]))
+    return float(distances.min(axis=0).max())
+
+
 def row_span_count(mask):
     occupied = mask[mask.any(axis=1)]
     return (mask.shape[1] - occupied.argmax(axis=1) - occupied[:, ::-1].argmax(axis=1)).sum()
@@ -414,4 +433,4 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
     shape = masked_shape(name, material, quads, colours, masks, cards, side=None)
     shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
     shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
-    return Impostor(shape, silhouette, depth, openness, max(silhouette, depth))
+    return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, cards))

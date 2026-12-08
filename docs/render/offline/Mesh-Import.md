@@ -394,7 +394,7 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 | `match` | Exactly `{ object = "glob" }` or `{ material = "glob" }`; must match. |
 | `seam` | Optional policy; touching defaults to `lock`, otherwise `free`. |
 | `shape` | Optional: `exact` (the default) matches copies by their vertices and triangles; `surface` also joins copies whose surfaces match within `SURFACE_TOLERANCE`, whatever their triangles and materials ([by surface](#objects-and-instances)). |
-| `impostor` | Optional: `auto` (the default) gives the prototype an impostor level where it measures as good as the level it replaces, and draws only the impostor when it does so at every height; `always` draws only the impostor whatever it measures; `never` gives it no impostor. The bake reports each prototype's measured rows either way. |
+| `impostor` | Optional: `auto` (the default) gives the prototype an impostor level where its cards stay within one panel pixel of the geometry, Schaufler's validity bound<sup>[[160]](../../Citations.md#schaufler-1995)</sup>, and it measures as good as the level it replaces; it draws only the impostor when both hold at every height; `always` draws only the impostor whatever it measures; `never` gives it no impostor. The bake reports each prototype's measured rows either way. |
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 

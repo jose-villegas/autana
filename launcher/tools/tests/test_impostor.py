@@ -130,7 +130,8 @@ class ImpostorTests(unittest.TestCase):
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
         from r3d.cards.impostor import sweep_pixels
 
-        slab = {'slab': (BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES)}
+        # Thin enough that its cards stay within a pixel at every height, so only the counts decide.
+        slab = {'slab': (BOX * [SIDE, SIDE, SIDE / 1024], BOX_FACES)}
         # (intersection, union, wrong order) at each height for the impostor and the level.
         tiny = ((0, 1, 0), (1, 1, 0))
         tie = ((1, 1, 0), (1, 1, 0))
@@ -165,13 +166,27 @@ class ImpostorTests(unittest.TestCase):
         for pixels, tolerance in zip(heights, tolerances):
             self.assertAlmostEqual(tolerance, SWEEP_TOLERANCE_PX * 2 * radius / pixels)
 
-    def test_cards_only_needs_every_summed_row_to_pass(self):
-        from r3d.cards.impostor import SwitchRow, always_card
+    def test_card_deviation_is_the_farthest_vertex_from_its_nearest_card(self):
+        from r3d.cards.impostor import card_deviation
 
-        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0)
-        failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0)
+        box = BOX * [SIDE, SIDE, SIDE / 8] - [SIDE / 2, SIDE / 2, SIDE / 16]
+        face = dict(c=np.zeros(3), n=np.array([0., 0., 1.]))
+        side = dict(c=np.zeros(3), n=np.array([1., 0., 0.]))
+        self.assertAlmostEqual(card_deviation(box, [face]), SIDE / 16)
+        # A second card only helps the vertices nearer to it; the slab's corners stay nearest the face card.
+        self.assertAlmostEqual(card_deviation(box, [face, side]), SIDE / 16)
+        self.assertAlmostEqual(card_deviation(box, [side]), SIDE / 2)
+
+    def test_cards_only_needs_every_row_to_pass_within_a_pixel(self):
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card
+
+        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0, IMPOSTOR_MAX_DEVIATION_PX)
+        failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0, 0.)
+        parallax = SwitchRow(16, 1., 0., 0, 0, 1., 0., 0, 0, 2 * IMPOSTOR_MAX_DEVIATION_PX)
         self.assertTrue(always_card([passing]))
         self.assertFalse(always_card([passing, failing]))
+        self.assertTrue(parallax.summed_passes())
+        self.assertFalse(always_card([parallax, passing]))
         self.assertFalse(always_card([]))
 
     def test_thin_legs_keep_overlap_at_the_smallest_height(self):
@@ -204,14 +219,17 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(rows[-1].pixels, smallest)
         self.assertGreater(rows[-1].iou, 0)
 
-    def test_slab_switches_at_largest_height_when_coarse_loses_outline(self):
-        from r3d.cards.impostor import sweep_pixels
+    def test_slab_switches_at_the_largest_height_its_cards_stay_within_a_pixel(self):
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, sweep_pixels
 
         slab = BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES
         coarse = plate(SIDE / 2, SIDE / 2, SIDE / 8)
         switch, rows = self.sweep({'slab': slab}, coarse)
-        self.assertEqual(switch, sweep_pixels(SWEEP_RENDER_SIZE[1])[0])
         self.assertEqual([row.pixels for row in rows], list(sweep_pixels(SWEEP_RENDER_SIZE[1])))
+        within = [row.pixels for row in rows if row.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX]
+        # The slab's depth puts its farthest vertex more than a pixel off its card at the largest heights.
+        self.assertLess(max(within), rows[0].pixels)
+        self.assertEqual(switch, max(within))
         for row in rows:
             self.assertGreater(row.iou, row.level_iou)
             self.assertEqual(row.wrong_order, row.level_wrong_order)
@@ -264,7 +282,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(tuple(rows[0]), ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou',
                                           'wrong_order', 'level_wrong_order', 'pass', 'summed_iou', 'summed_level_iou',
                                           'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
-                                          'distance_min', 'distance_max'))
+                                          'deviation_px', 'switches', 'distance_min', 'distance_max'))
         self.assertIn('Summed impostor IoU', (out / 'switch.md').read_text())
 
         self.assertEqual(PANELS, ('Source', 'Drawn level', 'Impostor', 'Impostor wrong order'))
@@ -379,7 +397,7 @@ class ImpostorTests(unittest.TestCase):
 
         def every_height(*args, **kwargs):
             _, rows = measured(*args, **kwargs)
-            rows = [impostor_module.SwitchRow(row.pixels, 1., 0., 0, 0, 1., 0., 0, 0) for row in rows]
+            rows = [impostor_module.SwitchRow(row.pixels, 1., 0., 0, 0, 1., 0., 0, 0, 0.) for row in rows]
             return rows[0].pixels, rows
 
         # A source name longer than a pack name, as the dropped levels are counted under their stored mesh id.

@@ -517,11 +517,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         score = getattr(getattr(renderer, 'fit', None), 'score', None)
         size = panel if score is None else score.size
         # The sweep measures heights in its own picture, so the panel's tolerance is scaled to that picture's focal.
-        tolerance *= min(size) / min(panel)
+        panel_scale = min(panel) / min(size)
+        tolerance /= panel_scale
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         for shape in shapes:
             row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, full_query,
-                                                size, tolerance, placement, sweep_details, recorder)
+                                                size, panel_scale, tolerance, placement, sweep_details, recorder)
             rows.append(row)
             far_stored += stored
             far_drawn += drawn
@@ -552,7 +553,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     return geometry
 
 
-def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, placement, sweep_details, recorder):
+def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, tolerance, placement, sweep_details,
+                   recorder):
     """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
     stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
     copies = shape['copies']
@@ -580,7 +582,7 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
             levels.update((int(instance.object_name), cuts) for instance, _ in group)
         shape['level_meshes'] = meshes
         switch, sweep = measured_switch(src, shape, impostor, scene, query, levels, tolerance, size=size,
-                                        placement=placement, details=details)
+                                        panel_scale=panel_scale, placement=placement, details=details)
         impostor = with_switch_error(impostor, shape, switch, tolerance)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))
@@ -607,6 +609,7 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
                impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,
+               deviation=None if impostor is None else impostor.deviation,
                qualified=qualified, texture_bytes=texture_bytes, switch_px=switch, cards_only=cards_only,
                dropped_triangles=level_triangles, dropped_bytes=level_bytes)
     log("impostor: " + ", ".join(f"{key}={value}" for key, value in row.items()))
