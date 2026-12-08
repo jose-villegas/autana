@@ -1,7 +1,9 @@
 """Read a binary glTF 2.0 file: accessors, animations and their samplers.
 
 The reader and sampler use the standard library. The sampler follows the
-glTF 2.0 interpolation rules and serves as the reference for main/anim/.
+glTF 2.0 interpolation rules and serves as the reference for main/anim/:
+quat_slerp nlerps from cosine 0.9995 as quatf_slerp does, else takes the
+exact sine weights that quatf_slerp's Eberly series sums to float precision.
 Keys-file builds load the keys tool on demand. FBX loads use the separate
 converter, which uses NumPy and the native ufbx reader.
 """
