@@ -258,18 +258,15 @@ project_shape(const r3d_lens_t* lens, const contact_blob_t* footprint, blob_plan
     const float uu = vec3f_dot(footprint->u, footprint->u);
     const float vv = vec3f_dot(footprint->v, footprint->v);
     const float uv = vec3f_dot(footprint->u, footprint->v);
-    const float determinant = mathf_diff_products(uu, vv, uv, uv);
+    /* The Gram determinant uu*vv - uv^2 equals |u x v|^2 (Lagrange's identity); the cross product is exactly
+     * zero for parallel axes, where the dot-product form can round to a positive residual. */
+    const vec3f_t normal = vec3f_cross(footprint->u, footprint->v);
+    const float determinant = vec3f_dot(normal, normal);
     if (!(determinant > 0)) {
         return false;
     }
-    /* Rounded dot products can leave a positive determinant even for parallel axes. */
-    const vec3f_t normal = vec3f_cross(footprint->u, footprint->v);
-    const float normal_squared = vec3f_dot(normal, normal);
-    if (!(normal_squared > 0)) {
-        return false;
-    }
     blob->circular = uu == vv && uv == 0;
-    *out_up = vec3f_scale(normal, mathf_rsqrt(normal_squared));
+    *out_up = vec3f_scale(normal, mathf_rsqrt(determinant));
     *out_radius = sqrtf(uu);
     if (!(single && blob->mask == NULL && blob->circular)) {
         const vec3f_t u =
