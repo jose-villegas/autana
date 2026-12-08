@@ -21,6 +21,8 @@ FAR_VIEW = 1024 * SIDE
 SHARED_VIEW_REGION = ((SIDE / 2, SIDE / 2, SIDE), (2.5 * SIDE, SIDE / 2, FAR_VIEW))
 BEYOND_LADDER_REGION = ((0, 0, FAR_VIEW), (SIDE, SIDE, FAR_VIEW + SIDE))
 BOX = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
+# Thin enough that its cards stay within a pixel at every swept height.
+SLAB = BOX * [SIDE, SIDE, SIDE / 1024]
 SWEEP_TOLERANCE = 2.0
 SWEEP_LENS = 0.5
 SWEEP_NEAR = 0.1
@@ -130,8 +132,8 @@ class ImpostorTests(unittest.TestCase):
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
         from r3d.cards.impostor import sweep_pixels
 
-        # Thin enough that its cards stay within a pixel at every height, so only the counts decide.
-        slab = {'slab': (BOX * [SIDE, SIDE, SIDE / 1024], BOX_FACES)}
+        # Its cards stay within a pixel at every height, so only the counts decide.
+        slab = {'slab': (SLAB, BOX_FACES)}
         # (intersection, union, wrong order) at each height for the impostor and the level.
         tiny = ((0, 1, 0), (1, 1, 0))
         tie = ((1, 1, 0), (1, 1, 0))
@@ -294,15 +296,15 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(rows[-1].level_wrong_order, 0)
 
     def test_switch_raises_error_to_the_tolerance_at_its_projected_height(self):
-        from r3d.cards.impostor import Impostor, with_switch_error
+        from r3d.cards.impostor import Impostor, shape_sphere, with_switch_error
 
-        radius = np.sqrt(BOX.shape[1]) * SIDE / 2
-        switch, _ = self.sweep({'box': (BOX * SIDE, BOX_FACES)}, plate(SIDE / 2, SIDE / 2, SIDE))
+        _, radius = shape_sphere(dict(positions=SLAB))
+        switch, _ = self.sweep({'slab': (SLAB, BOX_FACES)}, plate(SIDE / 2, SIDE / 2, SIDE))
         impostor = Impostor({}, 0., 0., 0., 0.)
-        raised = with_switch_error(impostor, dict(positions=BOX * SIDE), switch, SWEEP_TOLERANCE)
+        raised = with_switch_error(impostor, dict(positions=SLAB), switch, SWEEP_TOLERANCE)
         self.assertAlmostEqual(raised.error * switch / (2 * radius), SWEEP_TOLERANCE)
-        self.assertIs(with_switch_error(raised, dict(positions=BOX * SIDE), None, SWEEP_TOLERANCE), raised)
-        retained = with_switch_error(raised, dict(positions=BOX * SIDE), switch, SWEEP_TOLERANCE / 2)
+        self.assertIs(with_switch_error(raised, dict(positions=SLAB), None, SWEEP_TOLERANCE), raised)
+        retained = with_switch_error(raised, dict(positions=SLAB), switch, SWEEP_TOLERANCE / 2)
         self.assertEqual(raised.error, retained.error)
 
     def test_sweep_cli_writes_tables_and_crops(self):
@@ -336,7 +338,7 @@ class ImpostorTests(unittest.TestCase):
                 self.assertIn(COPY, list(crops.crop((left, 0, left + panel_stride, crops.height)).getdata()))
 
     def repeated_source(self, prototype=None, rest=None, first='first', impostor=None):
-        positions, triangles = (BOX * SIDE, BOX_FACES) if prototype is None else prototype
+        positions, triangles = (SLAB, BOX_FACES) if prototype is None else prototype
         source_of(self.root, {first: (positions, triangles),
                               'second': (positions + [2 * SIDE, 0, 0], triangles),
                               'rest': plate(SIDE, SIDE, 3 * SIDE) if rest is None else rest})
@@ -494,7 +496,7 @@ class ImpostorTests(unittest.TestCase):
     def test_a_region_without_measured_eyes_does_not_get_an_impostor(self):
         for region in (((SIDE, 0, 0), (2 * SIDE, SIDE, SIDE)), BEYOND_LADDER_REGION, None):
             with self.subTest(region=region):
-                _, _, geometry = self.bake_repeats(region)
+                _, _, geometry = self.bake_repeats(region, prototype=(BOX * SIDE, BOX_FACES))
                 shape, = geometry.shapes
                 self.assertNotIn('impostor', shape)
                 report, = geometry.mesh_report['impostors']

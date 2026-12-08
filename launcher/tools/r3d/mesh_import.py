@@ -540,7 +540,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         for shape in shapes:
             row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, full_query,
-                                                size, panel_scale, tolerance, placement, sweep_details, recorder)
+                                                size, panel_scale, tolerance, placement, sweep_details, recorder,
+                                                hysteresis=hysteresis)
             rows.append(row)
             far_stored += stored
             far_drawn += drawn
@@ -572,7 +573,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
 
 
 def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, tolerance, placement, sweep_details,
-                   recorder):
+                   recorder, *, hysteresis):
     """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
     stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
     copies = shape['copies']
