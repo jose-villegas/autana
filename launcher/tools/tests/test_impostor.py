@@ -25,6 +25,7 @@ SWEEP_TOLERANCE = 2.0
 SWEEP_LENS = 0.5
 SWEEP_NEAR = 0.1
 SWEEP_RENDER_SIZE = (128, 128)
+SWEEP_TOLERANCE_PX = 2.0
 SLAB_IOU_MIN = 0.85  # the nearest view sees the slab's front face ahead of the card through the lens
 SLAB_RESOLVED_PX = 16  # smaller copies are a few pixels, where one pixel moves the IoU by a large step
 
@@ -106,7 +107,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(positions[:, 0].max(), 1.01 * SIDE)
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
-    def sweep(self, objects, coarse=None, *, impostor=None):
+    def sweep(self, objects, coarse=None, *, impostor=None, levels=None):
         from r3d.cards.impostor import make_impostor, measured_switch
         from r3d.light import AlphaTest
         from r3d.ray_query import RayQuery
@@ -121,7 +122,9 @@ class ImpostorTests(unittest.TestCase):
                                  region=((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE)))
         scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-        return measured_switch(src, carved, impostor, scene, query, {0: coarse or (positions, triangles)},
+        level = coarse or (positions, triangles)
+        levels = levels or (lambda tolerance: level)
+        return measured_switch(src, carved, impostor, scene, query, {0: levels}, SWEEP_TOLERANCE_PX,
                                size=SWEEP_RENDER_SIZE)
 
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
@@ -144,6 +147,32 @@ class ImpostorTests(unittest.TestCase):
                 intersection = sum(pair[0][0] for pair in counts)
                 union = sum(pair[0][1] for pair in counts)
                 self.assertAlmostEqual(rows[0].summed_iou, intersection / union)
+
+    def test_each_height_is_judged_against_the_level_drawn_there(self):
+        slab = BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES
+        asked = []
+
+        def drawn(tolerance):
+            asked.append(tolerance)
+            return slab
+
+        _, rows = self.sweep({'slab': slab}, levels=drawn)
+        # Larger heights ask for finer levels: the model-space tolerance shrinks as the copy grows on screen.
+        heights = [row.pixels for row in rows][::-1]
+        tolerances = sorted(set(asked), reverse=True)
+        self.assertEqual(len(tolerances), len(heights))
+        radius = np.linalg.norm(slab[0] - (slab[0].min(axis=0) + slab[0].max(axis=0)) / 2, axis=1).max()
+        for pixels, tolerance in zip(heights, tolerances):
+            self.assertAlmostEqual(tolerance, SWEEP_TOLERANCE_PX * 2 * radius / pixels)
+
+    def test_cards_only_needs_every_summed_row_to_pass(self):
+        from r3d.cards.impostor import SwitchRow, always_card
+
+        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0)
+        failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0)
+        self.assertTrue(always_card([passing]))
+        self.assertFalse(always_card([passing, failing]))
+        self.assertFalse(always_card([]))
 
     def test_thin_legs_keep_overlap_at_the_smallest_height(self):
         from r3d.cards import CARD_MIP_LEVELS, IMPOSTOR_TEXELS
@@ -238,7 +267,7 @@ class ImpostorTests(unittest.TestCase):
                                           'distance_min', 'distance_max'))
         self.assertIn('Summed impostor IoU', (out / 'switch.md').read_text())
 
-        self.assertEqual(PANELS, ('Source', 'Coarsest level', 'Impostor', 'Impostor wrong order'))
+        self.assertEqual(PANELS, ('Source', 'Drawn level', 'Impostor', 'Impostor wrong order'))
         with Image.open(out / 'crops.png') as crops:
             panel_stride = (crops.width - LABEL_GAP) // len(PANELS)
             for column in range(len(PANELS)):
@@ -323,6 +352,7 @@ class ImpostorTests(unittest.TestCase):
 
         def every_height(*args, **kwargs):
             _, rows = measured(*args, **kwargs)
+            rows = [impostor_module.SwitchRow(row.pixels, 1., 0., 0, 0, 1., 0., 0, 0) for row in rows]
             return rows[0].pixels, rows
 
         # A source name longer than a pack name, as the dropped levels are counted under their stored mesh id.

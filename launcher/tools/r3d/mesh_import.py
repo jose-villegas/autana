@@ -59,7 +59,7 @@ from r3d.objects import allocate
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
-from r3d.cards.impostor import always_card, coarsest_shape, make_impostor, measured_switch, with_switch_error
+from r3d.cards.impostor import always_card, drawn_levels, make_impostor, measured_switch, with_switch_error
 from r3d.scene_asset import world_placement
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
@@ -517,6 +517,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         panel, tolerance = switch_inputs()
         score = getattr(getattr(renderer, 'fit', None), 'score', None)
         size = panel if score is None else score.size
+        # The sweep measures heights in its own picture, so the panel's tolerance is scaled to that picture's focal.
+        tolerance *= min(size) / min(panel)
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         for shape in shapes:
             row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, full_query,
@@ -552,7 +554,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
 
 
 def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, placement, sweep_details, recorder):
-    """Attach the masked sibling if it saves triangles and matches the coarsest cut; the triangles it adds to the
+    """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
     stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
     copies = shape['copies']
     finest = len(copies[0][1][2])
@@ -565,20 +567,20 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
     if candidate or details is not None:
         double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
         groups = prototype_groups(shape, double_sided)
-        coarsest, meshes = {}, {}
+        levels, meshes = {}, {}
         for (mirrored, _), group in groups.items():
             first, _ = group[0]
             reflect = np.diag([-1 if mirrored else 1, 1, 1])
             mesh, width = shape_mesh(job, scene, geometry, shape, group, reflect, double_sided, recorder)
             meshes[id(first)] = mesh, width
-            cut = coarsest_shape(mesh, reflect)
-            coarsest.update((int(instance.object_name), cut) for instance, _ in group)
+            cuts = drawn_levels(mesh, reflect)
+            levels.update((int(instance.object_name), cuts) for instance, _ in group)
         shape['level_meshes'] = meshes
-        switch, sweep = measured_switch(src, shape, impostor, scene, query, coarsest, size=size,
+        switch, sweep = measured_switch(src, shape, impostor, scene, query, levels, tolerance, size=size,
                                         placement=placement, details=details)
         impostor = with_switch_error(impostor, shape, switch, tolerance)
     qualified = candidate and switch is not None
-    cards_only = qualified and always_card(switch, sweep)
+    cards_only = qualified and always_card(sweep)
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0
     if cards_only:
         # The impostor stands in at every height, so the prototype's mesh levels leave the bake.

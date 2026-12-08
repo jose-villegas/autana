@@ -75,10 +75,10 @@ def sweep_pixels(height):
     return tuple(sorted(steps, reverse=True))
 
 
-def always_card(switch, rows):
-    """A copy that switches at its largest measured height passes the summed rule at every height it is seen at, so
-    its impostor stands in for its geometry everywhere."""
-    return switch is not None and switch == rows[0].pixels
+def always_card(rows):
+    """A copy whose summed row passes at every measured height beats every level it would draw, so its impostor
+    stands in for its geometry everywhere."""
+    return bool(rows) and all(row.summed_passes() for row in rows)
 
 
 def shape_sphere(carved):
@@ -143,11 +143,21 @@ def first_ids(query, owners, origins, directions):
     return np.where(hit, owners[np.where(hit, tri, 0)], BACKGROUND_ID)
 
 
-def coarsest_shape(mesh, reflect):
-    """The stored coarsest cut in the prototype frame shared by the impostor."""
-    tris = np.concatenate([mesh.tris[base:base + count]
-                           for (_, _, base, count, *_), shown in zip(mesh.clusters, object_cuts(mesh)[-1]) if shown])
-    return compact((mesh.pos / mesh.position_scale) * np.diag(reflect), tris)
+def drawn_levels(mesh, reflect):
+    """The stored cut a copy draws at an error tolerance in model units, in the prototype frame shared by the
+    impostor: every group whose error is within the tolerance is coarsened, as the cut ranks them."""
+    cuts = object_cuts(mesh)
+    errors = np.sort(np.asarray(mesh.groups)[:, 4]) / mesh.position_scale if mesh.lod is not None else np.zeros(0)
+    shapes = {}
+
+    def at(tolerance):
+        cut = int(np.searchsorted(errors, tolerance, side='right'))
+        if cut not in shapes:
+            tris = np.concatenate([mesh.tris[base:base + count]
+                                   for (_, _, base, count, *_), shown in zip(mesh.clusters, cuts[cut]) if shown])
+            shapes[cut] = compact((mesh.pos / mesh.position_scale) * np.diag(reflect), tris)
+        return shapes[cut]
+    return at
 
 
 def switch_counts(source, actual, object_id):
@@ -202,8 +212,12 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
     return (impostor_counts, level_counts), (source, level, actual, wrong, object_id)
 
 
-def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(board.PANEL_WIDTH, board.PANEL_HEIGHT),
-                    placement=None, details=None) -> tuple[int | None, list[SwitchRow]]:
+def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *,
+                    size=(board.PANEL_WIDTH, board.PANEL_HEIGHT), placement=None,
+                    details=None) -> tuple[int | None, list[SwitchRow]]:
+    """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
+    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `tolerance_px` pixels of
+    the measured picture span that tolerance."""
     camera = getattr(getattr(scene, 'camera', None), 'component', None)
     if camera is None or camera.region is None:
         return None, []
@@ -236,19 +250,28 @@ def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(boar
         keep = src.tri_o != object_id
         replacement = replace_with_cards(src, impostor.shape, [copy], keep, nearest=True, source_alpha=bool(alpha),
                                          mask_mips=True)
-        level_points, level_tris = coarsest[object_id]
-        level_points = place(level_points, copy.linear, copy.position)
-        level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
-                               np.concatenate([src.tri_t[keep], np.zeros_like(level_tris)]),
-                               np.concatenate([src.tri_m[keep], np.full(len(level_tris), len(src.textures))]),
-                               p=np.concatenate([src.p, level_points]), textures=[*src.textures, None])
-        versions = [(query, src.tri_o)]
-        for model, added, cutoff in ((level, len(level_tris), alpha),
-                                     (replacement, len(impostor.shape['tris']), alpha or MASK_CUT)):
+        def version(model, added, cutoff):
             masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
             owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
-            versions.append((RayQuery(model.p, model.tri_v, variant=query.variant,
-                                      hit_filter=AlphaTest(model, cutoff, masked)), owners))
+            return RayQuery(model.p, model.tri_v, variant=query.variant,
+                            hit_filter=AlphaTest(model, cutoff, masked)), owners
+
+        drawn = {}
+
+        def level_version(pixels):
+            level_points, level_tris = levels[object_id](tolerance_px * 2 * radius / pixels)
+            key = id(level_tris)
+            if key not in drawn:
+                level_points = place(level_points, copy.linear, copy.position)
+                level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
+                                       np.concatenate([src.tri_t[keep], np.zeros_like(level_tris)]),
+                                       np.concatenate([src.tri_m[keep], np.full(len(level_tris), len(src.textures))]),
+                                       p=np.concatenate([src.p, level_points]), textures=[*src.textures, None])
+                drawn[key] = version(level, len(level_tris), alpha), level_points
+            return drawn[key]
+
+        versions = [(query, src.tri_o), None,
+                    version(replacement, len(impostor.shape['tris']), alpha or MASK_CUT)]
         mask_query = versions[-1][0]
         mask_filter = mask_query.hit_filter
         card_faces = slice(-len(impostor.shape['tris']), None)
@@ -260,13 +283,15 @@ def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(boar
         materials = replacement.tri_m[card_faces]
         page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
         texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
-        levels = len(impostor.shape['pages'][0].levels)
+        mip_levels = len(impostor.shape['pages'][0].levels)
         last_mips = np.zeros(len(materials), dtype=int)
+        level_points = np.concatenate([level_version(pixels)[1] for pixels in steps])
         points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), replacement.p[len(src.p):], level_points])
         extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
         for pixels, views in zip(steps, eyes):
+            versions[1] = level_version(pixels)[0]
             for eye in views:
-                mips = projected_mask_levels(corners, texels, eye, world_centre, focal, camera.near_z, levels)
+                mips = projected_mask_levels(corners, texels, eye, world_centre, focal, camera.near_z, mip_levels)
                 if not np.array_equal(mips, last_mips):
                     tri_m = replacement.tri_m.copy()
                     tri_m[card_faces] += mips

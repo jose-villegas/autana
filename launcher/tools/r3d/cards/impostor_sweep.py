@@ -22,7 +22,7 @@ from r3d.mesh_import import REPO, bake_geometry  # noqa: E402
 FIELDS = ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou', 'wrong_order', 'level_wrong_order',
           'pass', 'summed_iou', 'summed_level_iou', 'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
           'distance_min', 'distance_max')
-PANELS = ('Source', 'Coarsest level', 'Impostor', 'Impostor wrong order')
+PANELS = ('Source', 'Drawn level', 'Impostor', 'Impostor wrong order')
 MIN_CROP_HEIGHT = 96
 LABEL_GAP = 6
 CANVAS = '#20242b'
@@ -35,8 +35,10 @@ WRONG_ORDER = (246, 94, 74)
 
 def report_tables(out, shapes, details):
     lines = ['# Impostor switch sweep', '', 'Eye distances are in source units.', '',
-             'The switch is the largest height where IoU from summed intersections and unions meets or exceeds the',
-             'coarsest level and summed wrong-order pixels are no higher. Each sum covers that height and smaller rows.']
+             'Each height compares the impostor with the level the copy draws there. The switch is the largest height',
+             'where IoU from summed intersections and unions meets or exceeds that level and summed wrong-order',
+             'pixels are no higher. Each sum covers that height and smaller rows. A shape whose summed row passes at',
+             'every height is drawn as cards only.']
     with (out / 'switch.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()
