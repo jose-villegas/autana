@@ -873,6 +873,47 @@ class CardTests(unittest.TestCase):
         self.assertEqual(len(unique.copies), 1)
         np.testing.assert_array_equal(unique.triangles, np.flatnonzero(src.tri_o == len(transforms)))
 
+    def test_a_rejected_repeat_is_carded_with_its_materials_world_group(self):
+        from r3d.cards import decide
+
+        settings, src, transforms = self.repeated_card_fixture(distinct=True)
+        settings.cards.always = ['leaf']
+        tried = []
+
+        def make(group):
+            tried.append(group)
+            passed = not group.repeat
+            match = dict(material='leaf', objects=sorted({src.object_names[o] for o in src.tri_o[group.triangles]}))
+            report = dict(covered=1.0 if passed else 0.0, spill=0.0, silhouette=1.0, ring_iou=None,
+                          objects_kept=[int(copy.object_name) for copy in group.copies])
+            return dict(rule=dict(match=match), tris=np.zeros((0, 3), int), labels=[]), report
+
+        accepted, _ = decide.carded(src, settings, {}, make)
+        (group, shape, _), = accepted
+        self.assertEqual([candidate.repeat for candidate in tried], [True, False])
+        np.testing.assert_array_equal(group.triangles, np.flatnonzero(src.tri_m == src.names.index('leaf')))
+        self.assertEqual(len(group.copies), 1)
+        self.assertEqual(shape['rule']['match']['objects'], sorted(src.object_names))
+
+    def test_a_rejected_repeat_with_no_world_group_makes_one(self):
+        from r3d.cards import decide
+
+        settings, src, transforms = self.repeated_card_fixture()
+        settings.cards.always = ['leaf']
+        tried = []
+
+        def make(group):
+            tried.append(group)
+            passed = not group.repeat
+            report = dict(covered=1.0 if passed else 0.0, spill=0.0, silhouette=1.0, ring_iou=None,
+                          objects_kept=[int(copy.object_name) for copy in group.copies])
+            return dict(rule=dict(match=dict(material='leaf')), tris=np.zeros((0, 3), int), labels=[]), report
+
+        accepted, _ = decide.carded(src, settings, {}, make)
+        (group, _, _), = accepted
+        self.assertEqual([candidate.world for candidate in tried], [False, True])
+        np.testing.assert_array_equal(group.triangles, np.arange(len(src.tri_m)))
+
     def test_always_accepts_a_carved_candidate(self):
         from r3d.cards.decide import candidates
 

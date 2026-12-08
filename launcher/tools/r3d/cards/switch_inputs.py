@@ -1,5 +1,5 @@
-"""The render defaults an impostor's switch is measured at. The bake key counts them as values: the board is read
-inside the hook, so the code that finds the built board stays out of the mesh stage's code."""
+"""The panel size and LOD tolerance an impostor's switch is measured at, part of the bake key as values. The board
+module is imported inside bake_inputs(), so importing this module needs no built board config."""
 
 from render.settings import settings_toml
 

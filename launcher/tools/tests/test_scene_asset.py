@@ -87,7 +87,8 @@ class SceneFarTests(SceneFiles):
                     if far:
                         alternate = decoded["renderers"][batch["far_renderer"]]
                         self.assertEqual(alternate, dict(mesh=geometry["mesh"] + "~far",
-                                                         entity=geometry["entity"], colour_set=0))
+                                                         entity=geometry["entity"], colour_set=0,
+                                                         backdrop=False))
                         self.assertEqual(batch["far_error"], 0.25)
                     else:
                         self.assertIsNone(batch["far_renderer"])
@@ -148,7 +149,7 @@ class SceneFarTests(SceneFiles):
             scene_asset.decode(broken, colour_set_counts=sufficient)
 
     def test_v6_is_refused_with_the_version_message(self):
-        with self.assertRaisesRegex(SceneError, "version 6, this reads 7"):
+        with self.assertRaisesRegex(SceneError, f"version 6, this reads {scene_asset.VERSION}"):
             scene_asset.decode(struct.pack("<H", 6))
 
 

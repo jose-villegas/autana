@@ -20,6 +20,14 @@ class CardGroup:
     share: float | None
     copies: tuple[Instance, ...]
     triangles: np.ndarray
+    repeat: bool = False  # one uncarved shape's copies; rejected, every copy's triangles join the world group
+    world: bool = False   # uncarved objects carded together in world space
+
+    @classmethod
+    def in_world(cls, src, material, share, ids) -> "CardGroup":
+        """One card set in world space for triangles `ids`, drawn once."""
+        identity = Instance(str(src.tri_o[ids[0]]), np.eye(3), np.zeros(3), False, 0.0)
+        return cls(material, share, (identity,), ids, world=True)
 
     def keeping(self, objects) -> "CardGroup":
         """A group with only the copies belonging to the selected source object IDs."""
@@ -65,20 +73,19 @@ def shape_groups(src, material, share, ids, *, keep_single):
         return []
     owners = src.tri_o[ids]
     if not keep_single and len(np.unique(owners)) == 1:
-        return [CardGroup(material, share, (Instance(str(owners[0]), np.eye(3), np.zeros(3), False, 0.0),), ids)]
+        return [CardGroup.in_world(src, material, share, ids)]
     by_object = grouped_indices(owners)
     names = [str(i) for i in range(len(src.object_names))]
     groups, single = [], []
     for shape in match_instances(source_objects(src.p, src.tri_v[ids], src.tri_m[ids], owners, names)):
         first = int(shape.instances[0].object_name)
         if keep_single or len(shape.instances) > 1:
-            groups.append(CardGroup(material, share, shape.instances, ids[by_object[first]]))
+            groups.append(CardGroup(material, share, shape.instances, ids[by_object[first]],
+                                    repeat=not keep_single))
         else:
             single.append(ids[by_object[first]])
     if single:
-        rest = np.sort(np.concatenate(single))
-        identity = Instance(str(src.tri_o[rest[0]]), np.eye(3), np.zeros(3), False, 0.0)
-        groups.append(CardGroup(material, share, (identity,), rest))
+        groups.append(CardGroup.in_world(src, material, share, np.sort(np.concatenate(single))))
     return groups
 
 
@@ -130,12 +137,27 @@ def volume_passes(silhouette, ring_iou):
 
 
 def carded(src, settings, rules, make):
-    """Accepted (group, shape, report) rows and one report per candidate material."""
-    accepted, by_material = [], {}
-    for group in candidates(src, settings, rules):
+    """Accepted (group, shape, report) rows and one report per candidate material. A rejected repeat's triangles
+    join its material's world group, which comes after the material's repeats, or make one of their own."""
+    accepted, by_material, folded = [], {}, {}
+    queue = candidates(src, settings, rules)
+    while queue or folded:
+        group = queue.pop(0) if queue else None
+        if group is None:
+            material, (parts, share) = folded.popitem()
+            group = CardGroup.in_world(src, material, share, np.sort(np.concatenate(parts)))
+        elif group.world and group.material in folded:
+            parts, _ = folded.pop(group.material)
+            group = CardGroup.in_world(src, group.material, group.share,
+                                       np.sort(np.concatenate([*parts, group.triangles])))
         shape, report = make(group)
         forced = group.share is None
         passed = shape is not None and fit_passes(report)
+        if group.repeat and not passed:
+            objects = [int(copy.object_name) for copy in group.copies]
+            every_copy = np.flatnonzero((src.tri_m == group.material) & np.isin(src.tri_o, objects))
+            folded.setdefault(group.material, ([], group.share))[0].append(every_copy)
+            continue
         prototypes = 0
         if passed:
             if len(group.copies) > 1:
