@@ -17,7 +17,7 @@ from r3d.light import AlphaTest
 from r3d.lit_mesh import object_cuts
 from r3d.mesh_source import with_triangles
 from r3d.objects.instances import place
-from r3d.poses import camera_rays, focal_px
+from r3d.poses import camera_basis, camera_rays, focal_px
 from r3d.ray_query import RayQuery
 
 SILHOUETTE_SAMPLES_PER_TEXEL = 2
@@ -45,9 +45,16 @@ class SwitchRow:
     level_iou: float
     wrong_order: int
     level_wrong_order: int
+    summed_iou: float
+    summed_level_iou: float
+    summed_wrong_order: int
+    summed_level_wrong_order: int
 
     def passes(self):
         return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
+
+    def summed_passes(self):
+        return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
 
 
 @dataclass
@@ -133,6 +140,27 @@ def switch_counts(source, actual, object_id):
     return counts, wrong
 
 
+def switch_metrics(counts):
+    (common, union, wrong), (level_common, level_union, level_wrong) = counts.tolist()
+    return common / union if union else 1.0, level_common / level_union if level_union else 1.0, wrong, level_wrong
+
+
+def projected_mask_levels(corners, texels, eye, centre, focal, near, levels):
+    """The per-triangle affine footprint used by r3d_span_textured.c's pick_level."""
+    right, up, forward = camera_basis(centre - eye)
+    relative = corners - eye
+    depth = np.maximum(relative @ forward, near)
+    screen = relative @ np.stack([right, up]).T * (focal / depth)[..., None]
+    screen_edges = screen[:, 1:] - screen[:, :1]
+    uv_edges = texels[:, 1:] - texels[:, :1]
+    nondegenerate = np.linalg.det(screen_edges) != 0
+    gradient = np.linalg.solve(screen_edges[nondegenerate], uv_edges[nondegenerate])
+    rho2 = np.zeros(len(corners))
+    rho2[nondegenerate] = np.square(gradient).sum(axis=-1).max(axis=-1)
+    steps = 1 << np.arange(1, levels)
+    return np.count_nonzero(rho2[:, None] >= np.square(steps), axis=1)
+
+
 def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source):
     """First-hit IDs in a pixel-aligned crop shared by all three versions of the copy."""
     width, height = size
@@ -188,7 +216,8 @@ def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(boar
         if not any(len(view) for view in eyes):
             continue
         keep = src.tri_o != object_id
-        replacement = replace_with_cards(src, impostor.shape, [copy], keep, nearest=True, source_alpha=bool(alpha))
+        replacement = replace_with_cards(src, impostor.shape, [copy], keep, nearest=True, source_alpha=bool(alpha),
+                                         mask_mips=True)
         level_points, level_tris = coarsest[object_id]
         level_points = place(level_points, copy.linear, copy.position)
         level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
@@ -202,10 +231,30 @@ def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(boar
             owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
             versions.append((RayQuery(model.p, model.tri_v, variant=query.variant,
                                       hit_filter=AlphaTest(model, cutoff, masked)), owners))
+        mask_query = versions[-1][0]
+        mask_filter = mask_query.hit_filter
+        card_faces = slice(-len(impostor.shape['tris']), None)
+        card_tris = replacement.tri_v[card_faces]
+        corners = replacement.p[card_tris.ravel()]
+        if placement is not None:
+            corners = place(corners, placement.matrix, placement.position)
+        corners = corners.reshape(*card_tris.shape, -1)
+        materials = replacement.tri_m[card_faces]
+        page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
+        texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
+        levels = len(impostor.shape['pages'][0].levels)
+        last_mips = np.zeros(len(materials), dtype=int)
         points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), replacement.p[len(src.p):], level_points])
         extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
         for pixels, views in zip(steps, eyes):
             for eye in views:
+                mips = projected_mask_levels(corners, texels, eye, world_centre, focal, camera.near_z, levels)
+                if not np.array_equal(mips, last_mips):
+                    tri_m = replacement.tri_m.copy()
+                    tri_m[card_faces] += mips
+                    model = with_triangles(replacement, replacement.tri_v, replacement.tri_t, tri_m)
+                    mask_query.hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
+                    last_mips = mips
                 values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, size, to_source)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
@@ -217,18 +266,18 @@ def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(boar
                     detail.distances.append(float(np.linalg.norm(where - source_centre)))
                     if rank > detail.rank:
                         detail.crop, detail.rank = crop, rank
-    rows = []
-    for pixels in IMPOSTOR_SWEEP_PIXELS:
+    if not counts:
+        return None, []
+    switch, rows = None, []
+    summed = np.zeros_like(next(iter(counts.values())))
+    for pixels in reversed(IMPOSTOR_SWEEP_PIXELS):
         if pixels in counts:
-            (common, union, wrong), (level_common, level_union, level_wrong) = counts[pixels].tolist()
-            rows.append(SwitchRow(pixels, common / union if union else 1.0,
-                                  level_common / level_union if level_union else 1.0, wrong, level_wrong))
-    switch = None
-    for row in reversed(rows):
-        if not row.passes():
-            break
-        switch = row.pixels
-    return switch, rows
+            summed += counts[pixels]
+            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed))
+            rows.append(row)
+            if row.summed_passes():
+                switch = pixels
+    return switch, rows[::-1]
 
 
 def card_depths(origins, direction, cards, masks):

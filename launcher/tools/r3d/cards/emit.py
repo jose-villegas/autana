@@ -271,7 +271,7 @@ def card_corners(card, mask, albedo, coverage, kd, texture):
 def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE):
     """Pack a snapshot of the baked quads for scoring and mesh emission."""
     pages, rects = pack_pages(masks, side=side)
-    textures = [mask_texture(page, CARD_MIP_LEVELS) for page in pages]
+    textures = [mask_texture(page, CARD_MIP_LEVELS, keep_any=side is None) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])

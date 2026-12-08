@@ -135,14 +135,20 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
                 recall=intersection / expected_count if expected_count else None)
 
 
-def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=True):
-    """Source with selected triangles removed and packed card pages installed at the given copies."""
+def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=True, mask_mips=False):
+    """Replace selected triangles with packed card pages at the given copies.
+
+    With mask_mips, a page's mips occupy consecutive material slots starting at the base level.
+    """
     textures = list(src.textures) if source_alpha else [None] * len(src.textures)
+    page_materials = []
     for page in shape['pages']:
-        mask = np.asarray(page.levels[0])
-        rgba = np.ones((*mask.shape, 4))
-        rgba[..., 3] = mask
-        textures.append(Texture.from_levels([rgba]))
+        page_materials.append(len(textures))
+        for level in page.levels if mask_mips else page.levels[:1]:
+            mask = np.asarray(level)
+            rgba = np.ones((*mask.shape, 4))
+            rgba[..., 3] = mask
+            textures.append(Texture.from_levels([rgba]))
     placed = [place_triangles(shape['positions'], shape['tris'], copy) for copy in copies]
     stride = len(shape['positions'])
     positions = np.concatenate([points for points, _ in placed])
@@ -155,10 +161,11 @@ def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=
     uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])
     masks = range(len(src.textures), len(textures)) if nearest else ()
     source_uvs = src.tri_t[keep] if len(src.uv) else np.zeros_like(src.tri_t[keep])
+    card_materials = np.take(page_materials, shape['page_of_card'])
     return with_triangles(src, p=np.concatenate([src.p, positions]),
                           uv=np.concatenate([src.uv.reshape(-1, 2), np.tile(uvs, (len(copies), 1))]), textures=textures,
                           nearest_textures=masks,
                           tri_v=np.concatenate([src.tri_v[keep], tris + len(src.p)]),
                           tri_t=np.concatenate([source_uvs, tris + len(src.uv)]),
                           tri_m=np.concatenate([src.tri_m[keep], np.tile(
-                              np.repeat(shape['page_of_card'], faces_per_card), len(copies)) + len(src.textures)]))
+                              np.repeat(card_materials, faces_per_card), len(copies))]))

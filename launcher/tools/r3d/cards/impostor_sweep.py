@@ -2,8 +2,7 @@
 """Report where a scene renderer's carved copies can switch to impostors.
 
 Writes switch.md, switch.csv and crops.png under --out. Each --shape
-substring matches a carved shape's first copy. A rung passes when the
-impostor matches or beats the coarsest level on front IoU and depth order.
+substring matches a carved shape's first copy.
 """
 
 import argparse
@@ -21,7 +20,8 @@ from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.mesh_import import REPO, bake_geometry  # noqa: E402
 
 FIELDS = ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou', 'wrong_order', 'level_wrong_order',
-          'pass', 'distance_min', 'distance_max')
+          'pass', 'summed_iou', 'summed_level_iou', 'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
+          'distance_min', 'distance_max')
 PANELS = ('Source', 'Coarsest level', 'Impostor', 'Impostor wrong order')
 MIN_CROP_HEIGHT = 96
 LABEL_GAP = 6
@@ -34,7 +34,9 @@ WRONG_ORDER = (246, 94, 74)
 
 
 def report_tables(out, shapes, details):
-    lines = ['# Impostor switch sweep', '', 'Eye distances are in source units.']
+    lines = ['# Impostor switch sweep', '', 'Eye distances are in source units.', '',
+             'The switch is the largest height where IoU from summed intersections and unions meets or exceeds the',
+             'coarsest level and summed wrong-order pixels are no higher. Each sum covers that height and smaller rows.']
     with (out / 'switch.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()
@@ -43,17 +45,21 @@ def report_tables(out, shapes, details):
             title = name.replace('\n', ' ')
             lines += ['', f'## {title}', '', f'Depth error {depth:.4g} source units.']
             lines += ['', '| Height (px) | Impostor IoU | Level IoU | Impostor wrong order | Level wrong order |'
-                      ' Pass | Eye distance |',
-                      '|---:|---:|---:|---:|---:|:---:|---:|']
+                      ' Pass | Summed impostor IoU | Summed level IoU | Summed impostor wrong order |'
+                      ' Summed level wrong order | Summed pass | Eye distance |',
+                      '|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---:|:---:|---:|']
             for entry in shape['sweep']:
                 row = SwitchRow(**entry)
                 distances = details[name][row.pixels].distances
                 near, far = min(distances), max(distances)
                 passed = row.passes()
+                summed_pass = row.summed_passes()
                 writer.writerow(dict(shape=name, depth_error=depth, switch_px=switch, **entry,
-                                     **{'pass': passed}, distance_min=near, distance_max=far))
+                                     **{'pass': passed}, summed_pass=summed_pass, distance_min=near, distance_max=far))
                 lines.append(f'| {row.pixels} | {row.iou:.3f} | {row.level_iou:.3f} | {row.wrong_order} | '
-                             f'{row.level_wrong_order} | {"yes" if passed else "no"} | {near:.4g}–{far:.4g} |')
+                             f'{row.level_wrong_order} | {"yes" if passed else "no"} | {row.summed_iou:.3f} | '
+                             f'{row.summed_level_iou:.3f} | {row.summed_wrong_order} | {row.summed_level_wrong_order} | '
+                             f'{"yes" if summed_pass else "no"} | {near:.4g}–{far:.4g} |')
             lines += ['', 'No switch: keeps its geometry.' if switch is None else f'Switch at {switch} px.']
     (out / 'switch.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 

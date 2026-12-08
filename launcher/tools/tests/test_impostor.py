@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -105,7 +106,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(positions[:, 0].max(), 1.01 * SIDE)
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
-    def sweep(self, objects, coarse=None):
+    def sweep(self, objects, coarse=None, *, impostor=None):
         from r3d.cards.impostor import make_impostor, measured_switch
         from r3d.light import AlphaTest
         from r3d.ray_query import RayQuery
@@ -114,13 +115,65 @@ class ImpostorTests(unittest.TestCase):
         carved = carved_of(src, 0)
         positions, triangles = next(iter(objects.values()))
         carved['positions'] = positions
-        impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
+        if impostor is None:
+            impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
         camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR,
                                  region=((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE)))
         scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         return measured_switch(src, carved, impostor, scene, query, {0: coarse or (positions, triangles)},
                                size=SWEEP_RENDER_SIZE)
+
+    def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
+        from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS
+
+        slab = {'slab': (BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES)}
+        # (intersection, union, wrong order) at each height for the impostor and the level.
+        tiny = ((0, 1, 0), (1, 1, 0))
+        tie = ((1, 1, 0), (1, 1, 0))
+        for largest, expected in ((((4, 4, 0), (2, 4, 0)), IMPOSTOR_SWEEP_PIXELS[0]),
+                                  (((2, 4, 0), (4, 4, 0)), None),
+                                  (((4, 4, 1), (2, 4, 0)), None)):
+            with self.subTest(largest=largest), patch('r3d.cards.impostor.sweep_view') as view:
+                counts = [largest, *([tie] * (len(IMPOSTOR_SWEEP_PIXELS) - 2)), tiny]
+                view.side_effect = [(pair, None) for pair in counts]
+                switch, rows = self.sweep(slab)
+                self.assertEqual(switch, expected)
+                self.assertFalse(rows[-1].passes())
+                self.assertEqual(rows[0].summed_passes(), expected is not None)
+                intersection = sum(pair[0][0] for pair in counts)
+                union = sum(pair[0][1] for pair in counts)
+                self.assertAlmostEqual(rows[0].summed_iou, intersection / union)
+
+    def test_thin_legs_keep_overlap_at_the_smallest_height(self):
+        from r3d.cards import CARD_MIP_LEVELS, IMPOSTOR_TEXELS
+        from r3d.cards.emit import masked_shape
+        from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS, Impostor
+        from r3d.poses import focal_px
+
+        focal = focal_px(*SWEEP_RENDER_SIZE, SWEEP_LENS)
+        texel = SIDE / IMPOSTOR_TEXELS
+        smallest = min(IMPOSTOR_SWEEP_PIXELS)
+        radius = np.hypot(SIDE, SIDE) / 2
+        leg_offset = radius * (1 / smallest + 1 / (2 * focal))
+        legs = SIDE / 2 + np.array([-leg_offset, leg_offset])
+        leg, faces = plate(texel, SIDE, 0)
+        rail, _ = plate(SIDE, texel, 0)
+        parts = [rail, rail + [0, SIDE - texel, 0],
+                 *(leg + [x - texel / 2, 0, 0] for x in legs)]
+        frame = np.concatenate(parts), np.concatenate([faces + i * len(leg) for i in range(len(parts))])
+
+        # A one-texel displacement inside each coarsest texel models the bake's thin-leg misses.
+        mask = np.zeros((IMPOSTOR_TEXELS, IMPOSTOR_TEXELS), bool)
+        fine = (legs / texel).astype(int)
+        mip_width = 1 << (CARD_MIP_LEVELS - 1)
+        shifted = fine // mip_width * mip_width + (fine + 1) % mip_width
+        mask[:, shifted] = True
+        quad, _ = plate(SIDE, SIDE, 0)
+        shape = masked_shape('frame', 0, [quad], [np.ones_like(quad)], [mask], [{'n': [0, 0, 1]}], side=None)
+        _, rows = self.sweep({'frame': frame}, impostor=Impostor(shape, 0., 0., 0., 0.))
+        self.assertEqual(rows[-1].pixels, smallest)
+        self.assertGreater(rows[-1].iou, 0)
 
     def test_slab_switches_at_largest_height_when_coarse_loses_outline(self):
         from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS
@@ -180,7 +233,10 @@ class ImpostorTests(unittest.TestCase):
             rows = list(csv.DictReader(stream))
         self.assertTrue(rows)
         self.assertEqual(tuple(rows[0]), ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou',
-                                          'wrong_order', 'level_wrong_order', 'pass', 'distance_min', 'distance_max'))
+                                          'wrong_order', 'level_wrong_order', 'pass', 'summed_iou', 'summed_level_iou',
+                                          'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
+                                          'distance_min', 'distance_max'))
+        self.assertIn('Summed impostor IoU', (out / 'switch.md').read_text())
 
         self.assertEqual(PANELS, ('Source', 'Coarsest level', 'Impostor', 'Impostor wrong order'))
         with Image.open(out / 'crops.png') as crops:
