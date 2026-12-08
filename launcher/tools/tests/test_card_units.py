@@ -224,6 +224,15 @@ class CardContractTests(unittest.TestCase):
         self.assertEqual(len(rects), len(pieces))
         self.assertTrue(pages)
 
+    def test_split_leaves_cards_without_extent_whole_and_out_of_the_texel_size(self):
+        point = dict(lo=np.zeros(2), hi=np.zeros(2))
+        pieces, splits = split_cards([point, point])
+        self.assertEqual((len(pieces), splits), (2, 0))
+        self.assertIsNone(pieces[0]['texel_size'], "no card with extent measures no texel size")
+        side = CARD_MASK_TEXELS / 4
+        pieces, _ = split_cards([point, point, dict(lo=np.zeros(2), hi=np.array([side, side]))])
+        self.assertTrue(all(piece['texel_size'] == side / CARD_MASK_TEXELS for piece in pieces))
+
     @needs_llvm
     def test_slab_doublings_keep_first_passing_half_depth(self):
         p = np.array([[-3., -3., -2.], [3., -3., -2.], [-3., 3., -2.], [3., 3., -2.]])
