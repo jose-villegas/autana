@@ -5,18 +5,20 @@ from functools import cached_property
 import numpy as np
 
 from r3d.geometry import bounds_diagonal, nearest_triangles, triangle_search
-from r3d.meshopt import simplify_to_error
+from r3d.meshopt import simplify_to_error, vertex_locks
 
 MAX_ERROR_SHRINK = 0.5
 
 
 def level(positions, triangles, error, *, source=None):
     """The fewest triangles meshoptimizer keeps within a measured surface error."""
+    source = SourceSurface(positions, triangles) if source is None else source
+    locks = source.flap_locks
+
     def run(asked):
-        kept = simplify_to_error(positions, triangles, asked)
+        kept = simplify_to_error(positions, triangles, asked, vertex_lock=locks)
         return positions, triangles if len(kept) == len(triangles) else kept, None
 
-    source = SourceSurface(positions, triangles) if source is None else source
     return source.measured(error, run, (positions, triangles, None))[0][1]
 
 
@@ -34,11 +36,15 @@ def surface_error(source_positions, source_triangles, positions, triangles):
 
 
 class SourceSurface:
-    """Source samples and exact nearest-triangle results reusable across a piece's candidates."""
+    """Source flap locks, samples and nearest-triangle results reusable across a piece's candidates."""
 
     def __init__(self, positions, triangles):
         self.positions = positions
         self.triangles = triangles
+
+    @cached_property
+    def flap_locks(self):
+        return vertex_locks(self.positions, self.triangles)
 
     @cached_property
     def samples(self):

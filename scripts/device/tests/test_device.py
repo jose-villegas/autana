@@ -4070,6 +4070,18 @@ class RecordFramesTests(unittest.TestCase):
             held.set()
         self.assertLess(time.monotonic() - started, 5, "the failure waited for the stalled sink")
 
+    def test_a_recording_the_board_abandoned_fails_keeping_what_came_before(self):
+        # No reader drained the board's ring for its whole wait: it ended the stream mid-frame.
+        connection = RecordingBoard([framerec_packet(self.FIRST),
+                                     b"FRAMEREC_END frames=1 dropped=1 resent=0 abandoned=1 bytes=9\n"], after_stop=[])
+        sink = io.BytesIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        with mock.patch.object(device, "open_when_free", return_value=connection), \
+                self.assertRaisesRegex(RuntimeError, "abandoned"):
+            device.record_frames(args, mock_store(), BOARD, [], sink, io.StringIO())
+        self.assertEqual(sink.getvalue(), self.FIRST)
+        self.assertNotIn(b"FRAMEREC STOP\n", connection.writes, "the board had already ended")
+
     def test_a_refusal_after_begin_answers_a_typed_line_and_the_record_goes_on(self):
         connection = RecordingBoard([b"FRAMEREC_BEGIN ring=98304 keyframe_every=30\n", framerec_packet(self.FIRST),
                                      b"FRAMEREC_REFUSED: already recording\n", framerec_packet(self.SECOND)])

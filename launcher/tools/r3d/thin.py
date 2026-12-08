@@ -36,7 +36,8 @@ def thin_keep(tri_m, tri_o, piece, rule, cut, ratio, names, *, positions, triang
     """Per triangle, the share of its pieces thinning keeps (1 where nothing is thinned): `rule`'s material at its
     keep, and `ratio` for dense aggregates of a `cut` material."""
     keep = np.ones(len(tri_m))
-    if 0 < ratio < 1:
+    assert ratio > 0, "thinning requires a positive budget ratio"
+    if ratio < 1:
         growth = 1 / np.sqrt(ratio)
         for material in np.flatnonzero(cut):
             for obj in np.unique(tri_o[tri_m == material]):

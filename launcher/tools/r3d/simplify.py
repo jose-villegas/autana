@@ -14,7 +14,7 @@ from .geometry import corner_edges, grouped_indices, triangle_areas, weld_keepin
 from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
 from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
-                      prune_components, simplify_with_update)
+                      merge_vertex_locks, prune_components, simplify_with_update)
 from .objects import allocate, contact, detail, skirts
 from .repair import repair, seal_tolerance, weld_borders
 from .tessellate import split_marked_edges
@@ -214,7 +214,7 @@ class _Collapse:
                     restored.append(source)
                     continue
                 if floor_shape is None:
-                    floor_shape = shape_at_floor(*source, self.weight, self.options)
+                    floor_shape = shape_at_floor(*source, self.options)
                     self.minimums[owner] = used, source, minimum, floor_shape
                 restored.append((floor_shape.positions, floor_shape.rgb, floor_shape.tris, floor_shape.materials))
         if not restored:
@@ -232,14 +232,15 @@ class _Collapse:
         options = _pass_options(self.options, error)
         rounded = points.astype(np.float32)
         face_labels, lookup = self.face_labels
+        locks = merge_vertex_locks(points, held, self.surface.flap_locks)
 
         def collapse(asked):
             p, c, t, kept = simplify_with_update(points, self.colours, triangles, target, self.weight, options,
-                                                 vertex_lock=held, target_error=asked)
+                                                 vertex_lock=locks, target_error=asked)
             # PRUNE may discard entire components containing locked vertices.
             if options & PRUNE and held is not None and np.any(held & ~np.isin(np.arange(len(points)), kept)):
                 p, c, t, kept = simplify_with_update(points, self.colours, triangles, target, self.weight,
-                                                     options & ~PRUNE, vertex_lock=held, target_error=asked)
+                                                     options & ~PRUNE, vertex_lock=locks, target_error=asked)
             if target >= len(triangles) and len(t) == len(triangles):
                 return whole
             unchanged = np.all(p == rounded[kept], axis=1)
@@ -309,7 +310,7 @@ def _mesh_passes(tri_o, selected, edges):
 
 
 def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, single, locks,
-                 deviation, options, budget, error, sample):
+                 options, budget, error, sample):
     from scipy.spatial import cKDTree
     from .objects.instances import place, place_triangles
     from .objects.surface_match import JoinedInstance
@@ -331,7 +332,7 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
             first_indices = indices
         placements.append((instance, indices))
     stand_in, candidates, budget, moved = stand_in_within(
-        positions, rgb[first_indices], triangles, shape.materials, budget, deviation, options,
+        positions, rgb[first_indices], triangles, shape.materials, budget, options,
         union if np.any(union) else None, error, sample)
     p, c, t, kept = stand_in.positions, stand_in.rgb, stand_in.tris, stand_in.kept
     row = dict(objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
@@ -457,7 +458,7 @@ def _seal_passes(probes, passes):
         run.row.update(leak_rounds=run.rounds, leak_locks=len(run.pins), leak_holes=int(holes_left))
 
 
-def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation, options,
+def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, options,
                    bundle, prototypes, single, budget, double_sided):
     from .objects.budget import prototype_groups, stored_count
 
@@ -474,7 +475,7 @@ def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, dev
                 held = locks.copy()
                 held[pins] = True
             carved, row = _carve_shape(
-                shape, pos, rgb, tris, labels, selected, policies, parts, single, held, deviation, options,
+                shape, pos, rgb, tris, labels, selected, policies, parts, single, held, options,
                 target, error, sample)
             meshes = [lit for _, lit in carved['copies']]
             if len(pins):
@@ -502,12 +503,13 @@ MIN_BUDGET_GROWTH = 1.25
 ALLOCATION_TRIALS = 3
 
 
-def stand_in_within(positions, rgb, tris, materials, budget, deviation, options, lock, error, sample=None):
-    """Grow a colour-aware stand-in's budget until it fits the measured error."""
+def stand_in_within(positions, rgb, tris, materials, budget, options, lock, error, sample=None):
+    """Grow a stand-in's budget until it fits the measured error."""
     from .objects.stand_ins import BOX_TRIANGLES, StandIn, best_stand_in, box_minimum, shape_at_floor
 
     current = budget
     options = _pass_options(options, error)
+    surface = detail.SourceSurface(positions, tris)
     floor = allocate.Piece("", positions, tris, 1) if sample is not None and lock is None else None
     if floor is not None and budget < len(tris):
         keep = prune_components(positions, tris, error)
@@ -516,9 +518,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
                 return (len(stand.tris) == budget and floor.matches_shape(stand.positions, stand.tris)
                         and surface.error(stand.positions, stand.tris) <= error)
 
-            surface = detail.SourceSurface(positions, tris)
-            weight = colour_weight(positions, tris, budget, deviation)
-            pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget, weight,
+            pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget,
                                         options, None, accept=fits)
             if pruned is not None:
                 return pruned, rows, budget, surface.error(pruned.positions, pruned.tris)
@@ -528,8 +528,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
         if asked != error:
             current = len(tris) if asked == 0 else min(
                 len(tris), math.ceil(max(current * MIN_BUDGET_GROWTH, max(budget, 1) * (error / asked) ** 2)))
-        stand, candidates = best_stand_in(positions, rgb, tris, materials, current,
-                                          colour_weight(positions, tris, current, deviation), options, lock)
+        stand, candidates = best_stand_in(positions, rgb, tris, materials, current, options, lock, surface=surface)
         return stand.positions, stand.tris, (stand, candidates)
 
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
@@ -538,7 +537,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
         candidate = run(None)
         moved = detail.surface_error(positions, tris, *candidate[:2])
     else:
-        candidate, moved = detail.measured(positions, tris, error, run, whole)
+        candidate, moved = surface.measured(error, run, whole)
     stand, candidates = candidate[2]
     # A stand-in under its budget keeps its moved vertices; only one over it or off the shape takes the measured level.
     if floor is not None and (len(stand.tris) > budget or not floor.matches_shape(stand.positions, stand.tris)):
@@ -555,8 +554,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, deviation, options,
     if len(stand.tris) < min(len(tris), BOX_TRIANGLES):
         minimum = box_minimum(positions, tris)
         if len(stand.tris) < minimum:
-            stand = shape_at_floor(positions, rgb, tris, materials,
-                                   colour_weight(positions, tris, minimum, deviation), options, lock)
+            stand = shape_at_floor(positions, rgb, tris, materials, options, lock)
             moved = detail.surface_error(positions, tris, stand.positions, stand.tris)
             candidates = [dict(row, chosen=False) for row in candidates]
             candidates.append(dict(kind=stand.kind, triangles=len(stand.tris), error=None, chosen=True))
@@ -760,7 +758,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                    tuple(count + rest_excess for count in fixed), costs, splits)
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
                   if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
-        carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, deviation,
+        carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks,
                                        options, allocation.shapes is not None, prototypes, single, budget,
                                        allocation.double_sided)
         rest_passes = _rest_pass(

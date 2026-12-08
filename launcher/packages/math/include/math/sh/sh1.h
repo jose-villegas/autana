@@ -34,8 +34,8 @@ sh1_irradiance_eval(const sh1_irradiance_t* e, vec3f_t normal) {
     float channels[SH1_CHANNELS] = {e->constant.x, e->constant.y, e->constant.z};
 #pragma GCC unroll SH1_CHANNELS
     for (int row = 0; row < SH1_CHANNELS; row++) {
-        channels[row] = channels[row] + e->gradient.m[row][0] * normal.x + e->gradient.m[row][1] * normal.y
-                        + e->gradient.m[row][2] * normal.z;
+        channels[row] = mathf_dot3c(e->gradient.m[row][0], normal.x, e->gradient.m[row][1], normal.y,
+                                    e->gradient.m[row][2], normal.z, channels[row]);
     }
     return (vec3f_t){channels[0], channels[1], channels[2]};
 }

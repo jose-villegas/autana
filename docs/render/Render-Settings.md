@@ -112,9 +112,8 @@ with `cull` on.
 ## batched
 
 Batches group consecutive instances that fit the largest mesh's scratch,
-up to `RASTER_BATCH_INSTANCES`. Each batch forks the draw across both cores.
-Batching changes scheduling. It changes no pixel.
-See [On both cores](Mesh-Rendering.md#on-both-cores) for the transform split.
+up to `RASTER_BATCH_INSTANCES`. Batching changes scheduling. It changes no pixel.
+See [On both cores](Mesh-Rendering.md#on-both-cores).
 
 Mean and p95 frame time along each camera path on the board, batching on and
 off ([the captures](data/batched-board.log)):

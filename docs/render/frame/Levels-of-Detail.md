@@ -45,11 +45,14 @@ flowchart TB
 |---|---|
 | Level 0 is `clusterlod`'s own clusters of the fitted mesh | one tree; a fit starts without levels |
 | In a fitted rest, cut level-0 triangles no free-space probe sees. A cluster that would be empty keeps its largest triangle | the board draws fewer hidden triangles while the cluster tree and level groups keep their references |
-| Positions only; a coarse cluster samples colour from the nearest level-0 surface facing its way | a one-colour strip is not simplified alone |
+| Positions only | a one-colour strip is not simplified alone |
 | One hierarchy per sidedness, shared positions locked | the two meet without a crack |
 | Coarse vertices pushed outward up to the group's error | a coarse level never sits inside the surface it replaces |
 | Spheres and errors rounded outward into position ticks | ordering holds after rounding ([LLOD](../../assets/formats/LLOD.md)) |
 | `[geometry] lod = false` | no levels; level 0 is the baked meshlets |
+
+Coarse clusters fit vertex colours to level-0 colours sampled across their faces.
+Flat shading samples once per face. Both prefer the nearest level-0 surface facing the same way.
 
 ## The pick
 

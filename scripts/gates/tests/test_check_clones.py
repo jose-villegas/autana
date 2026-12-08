@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -274,6 +275,23 @@ class CloneTests(unittest.TestCase):
         pairs = self.scan({"launcher/main/a.c": rows,
                            "launcher/main/b.c": rows}, 80)
         self.assertEqual(pairs, [])
+
+    def test_a_literal_tables_declarator_and_designators_are_ignored_but_a_copy_beside_them_is_not(self):
+        rows = "            0x7f, 0x7d, 0x7b, 0x79, 0x77, 0x75, 0x74, 0x72,\n" * 4
+        self.assert_ignored_declaration("static const uint8_t seeds[KINDS][1U << BITS] = {\n    [SEED_RECIP] =\n"
+                                        "        {\n" + rows + "        },\n    [SEED_RSQRT] =\n        {\n" + rows)
+        self.assert_ignored_declaration("};\n\nstatic const uint16_t font_letters[26] = {\n" + rows)
+
+    def test_a_table_ending_in_the_next_declarations_first_words_is_ignored_but_a_copy_beside_it_is_not(self):
+        rows = "    0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B, 0x5BED, 0x7497, 0x126A,\n" * 3
+        self.assert_ignored_declaration(rows + "};\n\n/* the next table */\nstatic const uint8_t")
+        self.assert_ignored_declaration(rows + "};\n// a function\nstatic uint16_t")
+
+    def test_stacked_comments_after_a_statement_are_read_in_linear_time(self):
+        fragment = "};\n" + "/* c */\n" * 200 + "foo("
+        started = time.monotonic()
+        gate.filter_pairs([self.pair(fragment=fragment)])
+        self.assertLess(time.monotonic() - started, 1.0)
 
     def assert_ignored_declaration(self, declaration):
         self.assertEqual(gate.filter_pairs([self.pair(fragment=declaration)]), [])

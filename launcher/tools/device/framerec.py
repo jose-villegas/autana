@@ -9,8 +9,8 @@ The board sends the stream as FRAMEREC_BIN packets
 (main/shell/console/console_framerec.c), which console_packets.py splits
 from the board's other lines. The bytes, joined in order, are the record
 stream, the same bytes a host render writes with --record; its layout is main/render/record/frame_record_format.h,
-which RECORD_TYPES and the struct formats below follow, a test holding them
-to that header. Standard library only, as screenshot.py, for the same
+whose enums RECORD_TYPES and MESH_KINDS are read from, and whose sizes the
+struct formats below follow, a test holding them to that header. Standard library only, as screenshot.py, for the same
 reason: it runs under ESP-IDF's Python.
 """
 
@@ -23,22 +23,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from build.c_enum import read_enum  # noqa: E402
 from build.c_header import read_define  # noqa: E402
 
+FORMAT_HEADER = Path(__file__).resolve().parents[2] / "main/render/record/frame_record_format.h"
 # The stream version this reader reads; a HEADER of another is refused.
-VERSION = read_define(Path(__file__).resolve().parents[2] / "main/render/record/frame_record_format.h",
-                      "FRAME_RECORD_VERSION")
+VERSION = read_define(FORMAT_HEADER, "FRAME_RECORD_VERSION")
+ENUM_PREFIX = "FRAME_RECORD_"
+
+
+def format_enum(name):
+    """A frame_record_format.h enum, its members named without their prefix."""
+    return {member.removeprefix(ENUM_PREFIX): value for member, value in read_enum(FORMAT_HEADER, name).items()}
+
 
 TAG = read_define(Path(__file__).resolve().parents[2] / "main/shell/console/console_framerec.c", "FRAMEREC_TAG")
 
-# frame_record_type_t
-RECORD_TYPES = {
-    "HEADER": 1, "PACK": 2, "FRAME": 3, "VIEW": 4, "CHOICE": 5,
-    "MESH": 6, "POSE": 7, "DYNMESH": 8, "TUNE": 9, "CHECK": 10, "SETTINGS": 11, "LODSTATE": 12,
-}
+RECORD_TYPES = format_enum("frame_record_type_t")
 RECORD_NAMES = {number: name for name, number in RECORD_TYPES.items()}
-# frame_record_kind_t: where a MESH's mesh came from
-MESH_KINDS = {"STATIC": 0, "BATCH": 1, "SKINNED": 2, "BUILT": 3}
+# Where a MESH's mesh came from.
+MESH_KINDS = format_enum("frame_record_kind_t")
 
 # FRAME flags
 KEYFRAME = 1
@@ -46,13 +50,17 @@ AFTER_DROP = 2
 GENERATED = 4
 
 HEAD = struct.Struct("<HI")
-HEADER = struct.Struct("<HHHH32s")
+HEADER = struct.Struct(f"<HHHH{read_define(FORMAT_HEADER, 'FRAME_RECORD_BUILD_ID_BYTES')}s")
 PACK = struct.Struct("<BI32s")
 FRAME = struct.Struct("<IIBHHI")
 CHOICE = struct.Struct("<hBBHHH")
 MESH = struct.Struct("<HBBBB" + "BII" * 3 + "16f")
 POSE = struct.Struct("<HHH" + "BII")
-DYNMESH = struct.Struct("<HBBiIIB")
+DYNMESH = struct.Struct("<HBBiIIBII")
+CURVES = struct.Struct("<IHIB")
+TEXTURING = struct.Struct("<IIIIIIIB")
+MATERIAL = struct.Struct("<BBB512H")
+BLOB = struct.Struct("<10fB")
 TUNE = struct.Struct("<32si")
 CHECK = struct.Struct("<IHHI")
 MATRIX = struct.Struct("<16f")

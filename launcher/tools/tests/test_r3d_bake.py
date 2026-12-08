@@ -9,6 +9,7 @@ import collections
 import contextlib
 import io
 import pathlib
+import re
 import struct
 import sys
 import tempfile
@@ -499,9 +500,20 @@ class ClusterTreeTests(unittest.TestCase):
         bound = natural - 1
         order, nodes, said = self.built(lo, fanout=WIDE_FANOUT, max_depth=bound)
         # "depth": the binary levels stayed within the recursion cutoff, so only the collapsed depth tripped it.
-        self.assertRegex(said, rf"surface area tree depth {natural} past {bound}; {MEDIAN_LINE}")
+        self.assertRegex(said, rf"surface area tree depth {natural} past {bound}; .*{MEDIAN_LINE}")
         self.assertLessEqual(self.depth(nodes), bound)
         self.assertEqual(sorted(order), list(range(LOPSIDED_ITEMS)))
+
+    def test_only_the_subtree_past_the_bound_is_rebuilt(self):
+        lo = self.along(0, 2.0 ** np.arange(LOPSIDED_ITEMS))
+        natural_order, natural_nodes, _ = self.built(lo, fanout=WIDE_FANOUT)
+        bound = self.depth(natural_nodes) - 1
+        order, nodes, said = self.built(lo, fanout=WIDE_FANOUT, max_depth=bound)
+        rebuilt = int(re.search(rf"subtrees of (\d+) items {MEDIAN_LINE}", said)[1])
+        kept = {tuple(items) for items in self.leaf_items(natural_order, natural_nodes)}
+        changed = [items for items in self.leaf_items(order, nodes) if tuple(items) not in kept]
+        self.assertLess(rebuilt, LOPSIDED_ITEMS)
+        self.assertEqual(rebuilt, sum(len(items) for items in changed))
 
     def test_a_collapsed_depth_equal_to_the_bound_is_kept_as_built(self):
         lo = self.along(0, 2.0 ** np.arange(LOPSIDED_ITEMS))

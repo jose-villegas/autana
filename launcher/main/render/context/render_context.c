@@ -741,6 +741,11 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     c->observed = false;
     c->frame_view = *view;
 #endif
+    if (frame_record_keyframe_due()) {
+        /* A keyframe's records redraw it alone: no row kept or refined from a frame before it. */
+        render_partial_forget(&c->partial);
+        render_settle_forget(&c->settle);
+    }
     record_before_draw(c, instances, count);
     begin_draw(c);
     aim_raster(c, instances, count, view, clear);

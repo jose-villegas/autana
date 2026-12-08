@@ -43,6 +43,8 @@
 
 #define DEFAULT_DT_MS         16
 #define OUTPUT_DIRECTORY_MODE 0777
+/* A recording's slice: a file takes any size, and a larger one writes fewer times. */
+#define RECORD_SLICE_BYTES    (64 * 1024)
 
 static void
 tune_reply(const char* line) {
@@ -461,6 +463,14 @@ release(void) {
     camera_poses_free(&host.camera_poses);
 }
 
+/* A file takes every frame whole. */
+static bool
+record_fits(void* sink, size_t count) {
+    (void)sink;
+    (void)count;
+    return true;
+}
+
 static bool
 record_write(void* sink, const uint8_t* bytes, size_t count) {
     return fwrite(bytes, 1, count, sink) == count;
@@ -471,7 +481,7 @@ record_write(void* sink, const uint8_t* bytes, size_t count) {
 static bool
 record_start(void) {
     host.record = fopen(host.record_path, "wb");
-    const frame_record_out_t out = {record_write, host.record};
+    const frame_record_out_t out = {record_fits, record_write, NULL, host.record, RECORD_SLICE_BYTES};
     if (host.record == NULL || !frame_record_start(&out, host.record_keyframe_every)) {
         fprintf(stderr, "%s: cannot record to %s\n", host.provider->name, host.record_path);
         if (host.record != NULL) {
@@ -492,8 +502,8 @@ record_stop(void) {
     frame_record_stop();
     const bool closed = fclose(host.record) == 0;
     host.record = NULL;
-    fprintf(stderr, "RECORD %s frames=%lu dropped=%lu\n", host.record_path, (unsigned long)counts.frames,
-            (unsigned long)counts.dropped);
+    fprintf(stderr, "RECORD %s frames=%lu dropped=%lu resent=%lu\n", host.record_path, (unsigned long)counts.frames,
+            (unsigned long)counts.dropped, (unsigned long)counts.resent);
     return closed && counts.dropped == 0;
 }
 

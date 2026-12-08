@@ -37,7 +37,7 @@ light_direct_irradiance(vec3f_t normal, const r3d_skin_lights_t* lights, vec3f_t
     for (int i = 0; i < lights->count; i++) {
         const float facing = vec3f_dot(normal, lights->direction[i]);
         if (facing > 0.0F) {
-            sum = vec3f_add(sum, vec3f_scale(lights->color[i], facing));
+            sum = vec3f_madd(lights->color[i], facing, sum);
         }
     }
     return sum;
