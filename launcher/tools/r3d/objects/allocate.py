@@ -1,7 +1,6 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
-import sys
 from bisect import bisect_right
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -451,20 +450,17 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
             return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
                                                    context=get_context(method)))
 
-        # Windows spawn imports SciPy in every process and can exhaust the page-file commit limit.
-        measure_pool = None if sys.platform == "win32" else pool
-
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),
                                key=lambda i: -len(pieces[i].triangles))
-        if measure_pool is not None and len(need_outlines) > 1:
-            for index, floor in zip(need_outlines, measure_pool().map(_outline_piece, need_outlines)):
+        if len(need_outlines) > 1:
+            for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
                 pieces[index].__dict__["_outline_floor"] = floor
 
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
             high = max(caps, default=0.0)
-            _measure(pieces, caps, measure_pool)
+            _measure(pieces, caps, pool)
             floors = trial(high, share)
             if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
