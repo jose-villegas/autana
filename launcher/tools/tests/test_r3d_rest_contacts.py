@@ -15,6 +15,7 @@ from r3d.objects.skirts import TRIANGLES_PER_QUAD, append_skirts, skirt_edges
 from r3d.ray_query import RayQuery
 from r3d.simplify import Allocation, simplify
 from soup import box, concatenate, subdivided
+from tests.r3d_env import needs_llvm
 
 
 NAMES = ("left", "right")
@@ -91,6 +92,7 @@ class RestContactTests(unittest.TestCase):
         a, b, d = p[skirts].transpose(1, 0, 2)
         self.assertTrue(np.all(np.cross(b - a, d - a)[:, 0] < 0))
 
+    @needs_llvm
     def test_skirt_closes_floor_slit_from_the_front(self):
         points = np.array([[-1, 0, 0], [1, 0, 0], [0, 0, 1],
                            [-2, -2, 0], [2, -2, 0], [0, 2, 0]], dtype=float)
