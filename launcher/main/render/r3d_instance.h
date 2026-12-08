@@ -20,7 +20,7 @@
 
 /* A backdrop's depth is encoded with this share of the picture's depth_near,
  * as if it were 1 / R3D_BACKDROP_DEPTH_GAIN times as far as it is. A surface
- * in front of it then stores at least that many times its depth, at least a
+ * in front of it then stores at least that many times its depth, its encoding a
  * whole 16-bit step apart while the backdrop is nearer than
  * (1 - R3D_BACKDROP_DEPTH_GAIN) R3D_DEPTH_NEAREST depth_near; what lies more
  * than that factor behind it stays hidden. */

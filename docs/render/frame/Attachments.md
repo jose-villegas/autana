@@ -45,18 +45,20 @@ it, too few steps apart from far or high up. A backdrop renderer encodes its
 depth with $`d_{near}`$ times `R3D_BACKDROP_DEPTH_GAIN` (½), as if it were twice
 as far as it is (set where `raster.c` gives each instance its depth scale):
 
-| Behind the backdrop, along a ray | Shows |
+| A surface on the ray, against the backdrop | Shows |
 |---|---|
 | In front of it | the surface, by at least a factor of two in stored depth |
 | Up to twice its distance | the surface |
 | Beyond twice its distance | the backdrop |
 
 The ratio holds at every distance, where a fixed gap under the ground does
-not. It keeps the two a whole step apart while the backdrop is nearer than
-$`(1 - g) \cdot 65535 \cdot d_{near}`$, with $`g`$ the gain: about
-32 768 $`d_{near}`$. Past that both round to the same step. The backdrop
-still bounds the fit like any instance, so its stored depth stays within 16
-bits.
+not. The encoding keeps the two a whole step apart while the backdrop is
+nearer than $`(1 - g) \cdot 65535 \cdot d_{near}`$, with $`g`$ the gain:
+about 32 768 $`d_{near}`$. Past that they can round to the same step. A fill
+may write up to `R3D_SPAN_DEPTH_DRIFT` codes above the encoding, so across a
+large triangle the guarantee is the encoding's, not every pixel's. The
+backdrop still bounds the fit like any instance, so its stored depth stays
+within 16 bits.
 
 Readers of the depth buffer see a backdrop pixel at twice its distance:
 
