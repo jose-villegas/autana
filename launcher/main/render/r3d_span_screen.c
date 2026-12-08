@@ -49,7 +49,7 @@ typedef struct {
 } screen_fill_t;
 
 /* Pixel `x` of `row`, `y`, inside the triangle and the mask. */
-static inline __attribute__((always_inline)) void
+static void
 screen_pixel(const r3d_span_target_t* target, const screen_fill_t* fill, const r3d_span_row_t* row, int y, int x,
              int32_t cx) {
     const float fx = (float)(cx - fill->a->x);
@@ -68,7 +68,7 @@ screen_pixel(const r3d_span_target_t* target, const screen_fill_t* fill, const r
 }
 
 /* Row `y` of `box`: the pixels whose centres the edges `e` hold and the mask keeps. */
-static inline __attribute__((always_inline)) void
+static void
 screen_row(const r3d_span_target_t* target, const screen_fill_t* fill, const r3d_span_edge_t e[3], recti_t box, int y,
            uint16_t mask) {
     const r3d_span_row_t row = r3d_span_row(target, y);

@@ -360,11 +360,11 @@ set_up_divide(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[
     }
     su->qx0 = whole.x;
     su->qy0 = whole.y;
-    su->q = r3d_span_plane_of(&f, v[0]->z, v[1]->z - v[0]->z, v[2]->z - v[0]->z);
+    su->q = r3d_span_plane_of(&f, v[0]->z, v[1]->z, v[2]->z);
     const float s0 = s_q[0] * v[0]->z;
-    su->s = r3d_span_plane_of(&f, s0, fmaf(s_q[1], v[1]->z, -s0), fmaf(s_q[2], v[2]->z, -s0));
+    su->s = r3d_span_plane_from_differences(&f, s0, fmaf(s_q[1], v[1]->z, -s0), fmaf(s_q[2], v[2]->z, -s0));
     const float t0 = t_q[0] * v[0]->z;
-    su->t = r3d_span_plane_of(&f, t0, fmaf(t_q[1], v[1]->z, -t0), fmaf(t_q[2], v[2]->z, -t0));
+    su->t = r3d_span_plane_from_differences(&f, t0, fmaf(t_q[1], v[1]->z, -t0), fmaf(t_q[2], v[2]->z, -t0));
 }
 
 /* Anchor the planes to the triangle's first visible pixel on a full canvas.
@@ -378,8 +378,8 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     if (!r3d_span_frame_of(v[0], v[1], v[2], x0, y0, &f)) {
         return SET_UP_EMPTY;
     }
-    su->s = r3d_span_plane_of(&f, uv[0].x, uv[1].x - uv[0].x, uv[2].x - uv[0].x);
-    su->t = r3d_span_plane_of(&f, uv[0].y, uv[1].y - uv[0].y, uv[2].y - uv[0].y);
+    su->s = r3d_span_plane_of(&f, uv[0].x, uv[1].x, uv[2].x);
+    su->t = r3d_span_plane_of(&f, uv[0].y, uv[1].y, uv[2].y);
     const int level = pick_level(su, texture);
     if (is_far(target, texture, level)) {
         R3D_PATH_HIT(far);
@@ -388,8 +388,7 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     su->x0 = x0;
     su->y0 = y0;
     const float depth_scale = (float)R3D_SPAN_DEPTH_MAX;
-    const float z0 = v[0]->z * depth_scale;
-    su->z = r3d_span_plane_of(&f, z0, fmaf(v[1]->z, depth_scale, -z0), fmaf(v[2]->z, depth_scale, -z0));
+    su->z = r3d_span_plane_scaled(&f, v[0]->z, v[1]->z, v[2]->z, depth_scale);
     su->depth_max = R3D_SPAN_DEPTH_MAX;
     if (target->skip_hidden) {
         su->depth_max = r3d_span_depth_cap_max(r3d_span_depth_cap(v[0], v[1], v[2]));
@@ -402,9 +401,7 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     su->sampler = (r3d_span_texture_sampler_t){texture->texels[level], mask, mask << side_log2,
                                                (uint32_t)(V_INT_SHIFT - side_log2), texture};
     const float level_scale = (float)LEVEL_MAX / (float)UINT8_MAX;
-    const float level0 = vertex_luma(v[0]) * level_scale;
-    su->level = r3d_span_plane_of(&f, level0, fmaf(vertex_luma(v[1]), level_scale, -level0),
-                                  fmaf(vertex_luma(v[2]), level_scale, -level0));
+    su->level = r3d_span_plane_scaled(&f, vertex_luma(v[0]), vertex_luma(v[1]), vertex_luma(v[2]), level_scale);
     return SET_UP_DONE;
 }
 

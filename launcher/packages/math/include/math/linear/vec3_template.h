@@ -13,10 +13,7 @@
 #include "math/linear/vec_ops_template.h"
 #include "math/linear/vec_swizzle_template.h"
 
-#define MATH_VEC3_DIFF_PRODUCTS(OPS, a, b, c, d)       OPS##_sub(OPS##_mul(a, b), OPS##_mul(c, d))
-#define MATH_VEC3_FUSED_DIFF_PRODUCTS(OPS, a, b, c, d) OPS##_diff_products(a, b, c, d)
-
-#define MATH_DEFINE_VEC3(P, T, W, OPS, DIFF_PRODUCTS)                                                                  \
+#define MATH_DEFINE_VEC3(P, T, W, OPS)                                                                                 \
                                                                                                                        \
     typedef struct {                                                                                                   \
         T x, y, z;                                                                                                     \
@@ -72,8 +69,8 @@
                                                                                                                        \
     /* Right-handed: a x b = (ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx) */                                          \
     static inline P##_t P##_cross(P##_t a, P##_t b) {                                                                  \
-        return (P##_t){DIFF_PRODUCTS(OPS, a.y, b.z, a.z, b.y), DIFF_PRODUCTS(OPS, a.z, b.x, a.x, b.z),                 \
-                       DIFF_PRODUCTS(OPS, a.x, b.y, a.y, b.x)};                                                        \
+        return (P##_t){OPS##_diff_products(a.y, b.z, a.z, b.y), OPS##_diff_products(a.z, b.x, a.x, b.z),               \
+                       OPS##_diff_products(a.x, b.y, a.y, b.x)};                                                       \
     }                                                                                                                  \
                                                                                                                        \
     /* P_c1c2c3(v) = (v.c1, v.c2, v.c3), each c one of x, y, z. */                                                     \

@@ -98,16 +98,16 @@ test_relative_undoes_compose_under_an_even_parent(void) {
     TEST_ASSERT_FALSE(transformf_scale_is_even(&parent));
 }
 
-/* Firmware may fuse a product into its add (one rounding fewer than the host's
- * -ffp-contract=off build), so an interior weight holds to this many ulps. */
-#define BLEND_FUSED_ULPS 1.0F
+/* The interior references round both weighted products before adding. The blend rounds the second product
+ * together with the sum. */
+#define BLEND_REFERENCE_ULPS 1.0F
 
 static void
 assert_vec3f_within_ulps(vec3f_t expected, vec3f_t got) {
     const float e[] = {expected.x, expected.y, expected.z};
     const float g[] = {got.x, got.y, got.z};
     for (int i = 0; i < 3; i++) {
-        TEST_ASSERT_FLOAT_WITHIN(BLEND_FUSED_ULPS * FLT_EPSILON * fabsf(e[i]), e[i], g[i]);
+        TEST_ASSERT_FLOAT_WITHIN(BLEND_REFERENCE_ULPS * FLT_EPSILON * fabsf(e[i]), e[i], g[i]);
     }
 }
 

@@ -11,6 +11,6 @@
 #include "math/linear/vec3_template.h"
 #include "math/scalar/mathi.h"
 
-MATH_DEFINE_VEC3(vec3i, int32_t, int64_t, mathi, MATH_VEC3_DIFF_PRODUCTS)
+MATH_DEFINE_VEC3(vec3i, int32_t, int64_t, mathi)
 MATH_DEFINE_VEC_LERP_RATIO(vec3i, mathi, 3)
 MATH_DEFINE_VEC_SWIZZLE(vec3i, vec2i, int32_t)

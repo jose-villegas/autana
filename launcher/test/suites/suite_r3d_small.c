@@ -110,7 +110,7 @@ draw_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t v[R3D_SPA
 #define CEILING_FOUR_FLAT_CHECKSUM 0xAC7E17A5U
 #define VERTEX_DITHER_CHECKSUM     0xDA4716C8U
 
-/* Checksums pin colour and depth with the host float semantics. */
+/* Record colour and depth checksums with launcher/tools/render/record_span_oracle.sh. */
 static uint32_t
 span_checksum(bool dither) {
     const r3d_span_target_t target = fixture();
@@ -142,7 +142,7 @@ span_checksum(bool dither) {
 
 /* Steep slivers pin the uncapped depth test and its colour winners. */
 static void
-test_ceiling_four_flat_matches_the_uncapped_oracle(void) {
+test_ceiling_four_flat_is_bit_identical(void) {
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.ceiling, hot_default.ceiling);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_SMOOTH.style, hot_default.style);
     TEST_ASSERT_EQUAL_HEX32(CEILING_FOUR_FLAT_CHECKSUM, span_checksum(false));
@@ -155,7 +155,7 @@ test_whole_triangle_dither_is_bit_identical(void) {
 
 void
 run_r3d_small_checksums_suite(void) {
-    RUN_TEST(test_ceiling_four_flat_matches_the_uncapped_oracle);
+    RUN_TEST(test_ceiling_four_flat_is_bit_identical);
     RUN_TEST(test_whole_triangle_dither_is_bit_identical);
 }
 #endif

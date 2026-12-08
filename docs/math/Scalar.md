@@ -43,15 +43,15 @@ These take and return plain integers, not structs.
 |---|---|---|
 | `mathf_zero()`, `mathf_half()`, `mathf_one()`, `mathf_two()`, `mathf_four()` | scalar constants | $`0, 1/2, 1, 2, 4`$ |
 | `mathf_abs(a)` | absolute value; negative zero becomes positive zero | $`\lvert a\rvert`$ |
-| `mathf_lerp(a, b, t)` | single-precision interpolation with a fused multiply-add | $`a + (b - a)t`$ |
+| `mathf_lerp(a, b, t)` | single-precision interpolation with one rounding for the multiply-add | $`a + (b - a)t`$ |
 | `mathf_min(a, b)` | smaller value by comparison | $`\min(a,b)`$ |
 | `mathf_max(a, b)` | larger value by comparison | $`\max(a,b)`$ |
 | `mathf_clamp(v, lo, hi)` | inclusive bounds | $`\min(\max(v,lo),hi)`$ |
 | `mathf_repeat(v, len)` | into `[0, len)`; `len > 0`; a remainder rounded to `len` maps to zero | $`v - \lfloor v/len\rfloor len`$ |
 | `mathf_wrap(v, lo, hi)` | into `[lo, hi)`; `lo < hi` | $`lo + \mathrm{repeat}(v-lo,hi-lo)`$ |
 | `mathf_add(a, b)`, `mathf_sub(a, b)`, `mathf_neg(a)`, `mathf_mul(a, b)`, `mathf_div(a, b)` | arithmetic the vector templates call | $`a+b`$, $`a-b`$, $`-a`$, $`ab`$, $`a/b`$ |
-| `mathf_sub_mul(c, a, b)` | subtract a product in one rounding | $`c-ab`$ |
-| `mathf_diff_products(a, b, c, d)` | difference of finite products with a fused residual correction for cancellation | $`ab-cd`$ |
+| `mathf_wmsub(a, b, acc)` | subtract a product in one rounding | $`\mathrm{acc}-ab`$ |
+| `mathf_diff_products(a, b, c, d)` | difference of finite products. Equal products cancel to exactly 0 | $`ab-cd`$ |
 | `mathf_wadd(a, b)`, `mathf_wmul(a, b)`, `mathf_wmadd(a, b, acc)` | the wide forms are the same in float; `wmadd` rounds once (`fmaf`) | $`a+b`$, $`ab`$, $`acc+ab`$ |
 | `mathf_sqrt(a)` | square root | $`\sqrt a`$ |
 | `mathf_half_sin(angle)`, `mathf_half_cos(angle)` | sine and cosine of half a radian angle | $`\sin(a/2)`$, $`\cos(a/2)`$ |
@@ -78,7 +78,7 @@ Lerp and range helpers widen to `mathi.h`; lerp weights are int32 and the step t
 |---|---|---|
 | `mathx_zero()`, `mathx_half()`, `mathx_one()`, `mathx_two()`, `mathx_four()` | Q16.16 constants | $`0, 1/2, 1, 2, 4`$ |
 | `mathx_abs(a)` | saturated absolute value; `INT32_MIN` maps to `INT32_MAX` | $`\min(\lvert a\rvert,\mathrm{INT32\_MAX})`$ |
-| `mathx_sub_mul(c, a, b)` | rounded Q16.16 product followed by subtraction. Each step saturates | $`c-ab`$ |
+| `mathx_wmsub(a, b, acc)` | rounded Q16.16 product followed by subtraction. Each step saturates | $`\mathrm{acc}-ab`$ |
 | `mathx_lerp(a, b, t)` | interpolation by a Q16.16 weight `t` | $`\mathrm{add}(a,\mathrm{mul}(\mathrm{sub}(b,a),t))`$ |
 | `mathx_min(a, b)`, `mathx_max(a, b)`, `mathx_clamp(v, lo, hi)`, `mathx_repeat(v, len)`, `mathx_wrap(v, lo, hi)` | range helpers on the value | as in `mathi.h` |
 | `mathf_to_x(v)` | Q16.16, rounded and saturated | $`\mathrm{round}(v\,2^{16})`$ |
@@ -147,12 +147,13 @@ subnormals (normalised by `mathf_seed_fraction`), zero and infinity. Host and bo
 functions, each spelled with `fmaf`, which the board runs as `madd.s` and `msub.s`; so host and board compute the
 same bits, NaN payloads aside.
 
+Espressif QEMU, which has neither the seed instructions nor a fused madd, divides.
+
 | Step | Correction of estimate `y` | Used by |
 |---|---|---|
 | `mathf_recip_step(a, y)` | $`y+y\,(1-ay)`$ | `mathf_recip` (twice), `mathf_recip_approx` (once) |
 | `mathf_rsqrt_step(x, y)` | $`y+\tfrac12 y\,(1-(xy)y)`$ | `mathf_rsqrt`, `mathf_rsqrt_normal` (twice) |
 | `mathf_rsqrt_approx_step(x, y)` | $`y\,(1.5-0.5xy^2)`$ | `mathf_rsqrt_approx` (once) |
-Espressif QEMU, which has neither the seed instructions nor a fused madd, divides.
 
 ## Reciprocal (`mathf.h`)
 

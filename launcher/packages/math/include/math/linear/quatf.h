@@ -13,7 +13,7 @@
 #include "math/scalar/mathf.h"
 
 MATH_DEFINE_QUAT(quatf, vec3f, float, mathf)
-MATH_DEFINE_QUAT_NORMALIZE(quatf, vec3f, float, mathf)
+MATH_DEFINE_QUAT_NORMALIZE(quatf, vec3f, float, mathf, quatf_dot)
 
 /* Shortest-arc interpolation, t in 0..1; b is negated when a . b < 0, so q and
  * -q give one path. Nearly parallel inputs take nlerp; the rest Eberly's series
@@ -25,7 +25,7 @@ quatf_slerp(quatf_t a, quatf_t b, float t) {
      * Twelve terms reach float precision at the halving cosine, the slowest case. */
     static const float u[] = {1.0F / 3,   1.0F / 10,  1.0F / 21,  1.0F / 36,  1.0F / 55,  1.0F / 78,
                               1.0F / 105, 1.0F / 136, 1.0F / 171, 1.0F / 210, 1.0F / 253, 1.0F / 300};
-    float cosine = mathf_dot3c(a.y, b.y, a.z, b.z, a.w, b.w, a.x * b.x);
+    float cosine = quatf_dot(a, b);
     /* Tested before the sign flip and marked likely, the dense-key case keeps the series' live values off its path. */
     const float nlerp_from_cosine = 0.9995F; /* nlerp within 4.3 float epsilons of slerp */
     if (__builtin_expect(fabsf(cosine) >= nlerp_from_cosine, 1)) {
@@ -45,7 +45,7 @@ quatf_slerp(quatf_t a, quatf_t b, float t) {
             a = midpoint;
             t = fmaf(2.0F, t, -1.0F);
         }
-        cosine = mathf_dot3c(a.y, b.y, a.z, b.z, a.w, b.w, a.x * b.x);
+        cosine = quatf_dot(a, b);
     }
     const float cosine_offset = cosine - 1.0F;
     const float complement = 1.0F - t;

@@ -73,7 +73,9 @@ mathf_mul(float a, float b) {
     return a * b;
 }
 
-/* Recover the rounded product's residual so equal products cancel. */
+/* Equal products of finite inputs cancel to exactly +0 when the rounded product is finite. The correction takes
+ * about four FPU operations against two for a difference using one fmaf. */
+/* source: Jeannerod et al. 2013 */
 static inline float
 mathf_diff_products(float a, float b, float c, float d) {
     const float cd = c * d;
@@ -82,8 +84,8 @@ mathf_diff_products(float a, float b, float c, float d) {
 }
 
 static inline float
-mathf_sub_mul(float c, float a, float b) {
-    return fmaf(-a, b, c);
+mathf_wmsub(float a, float b, float acc) {
+    return fmaf(-a, b, acc);
 }
 
 static inline float

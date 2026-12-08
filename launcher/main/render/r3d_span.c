@@ -82,8 +82,7 @@ to_step(float step) {
 
 static inline __attribute__((always_inline)) void
 gradient(const r3d_span_frame_t* p, float va, float vb, float vc, float scale, int k, gradients_t* out) {
-    const float base = va * scale;
-    const r3d_span_plane_t q = r3d_span_plane_of(p, base, fmaf(vb, scale, -base), fmaf(vc, scale, -base));
+    const r3d_span_plane_t q = r3d_span_plane_scaled(p, va, vb, vc, scale);
     out->dx[k] = to_step(q.dx);
     out->dy[k] = to_step(q.dy);
     out->base[k] = (int32_t)mathf_clamp(q.base, -2.0e9F, 2.0e9F);

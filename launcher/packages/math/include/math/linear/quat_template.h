@@ -38,11 +38,15 @@
     /*   w = aw*bw - ax*bx - ay*by - az*bz */                                                                          \
     static inline P##_t P##_mul(P##_t a, P##_t b) {                                                                    \
         return (P##_t){                                                                                                \
-            OPS##_sub_mul(OPS##_wmadd(a.y, b.z, OPS##_wmadd(a.x, b.w, OPS##_mul(a.w, b.x))), a.z, b.y),                \
-            OPS##_wmadd(a.z, b.x, OPS##_wmadd(a.y, b.w, OPS##_sub_mul(OPS##_mul(a.w, b.y), a.x, b.z))),                \
-            OPS##_wmadd(a.z, b.w, OPS##_sub_mul(OPS##_wmadd(a.x, b.y, OPS##_mul(a.w, b.z)), a.y, b.x)),                \
-            OPS##_sub_mul(OPS##_sub_mul(OPS##_sub_mul(OPS##_mul(a.w, b.w), a.x, b.x), a.y, b.y), a.z, b.z),            \
+            OPS##_wmsub(a.z, b.y, OPS##_wmadd(a.y, b.z, OPS##_wmadd(a.x, b.w, OPS##_mul(a.w, b.x)))),                  \
+            OPS##_wmadd(a.z, b.x, OPS##_wmadd(a.y, b.w, OPS##_wmsub(a.x, b.z, OPS##_mul(a.w, b.y)))),                  \
+            OPS##_wmadd(a.z, b.w, OPS##_wmsub(a.y, b.x, OPS##_wmadd(a.x, b.y, OPS##_mul(a.w, b.z)))),                  \
+            OPS##_wmsub(a.z, b.z, OPS##_wmsub(a.y, b.y, OPS##_wmsub(a.x, b.x, OPS##_mul(a.w, b.w)))),                  \
         };                                                                                                             \
+    }                                                                                                                  \
+                                                                                                                       \
+    static inline T P##_dot(P##_t a, P##_t b) {                                                                        \
+        return OPS##_wmadd(a.w, b.w, OPS##_wmadd(a.z, b.z, OPS##_wmadd(a.y, b.y, OPS##_mul(a.x, b.x))));               \
     }                                                                                                                  \
                                                                                                                        \
     /* q = qy * qx * qz, each from_axis_angle about its axis: Z, then X, then Y */                                     \
@@ -62,18 +66,17 @@
         return V##_add(V##_madd(t, q.w, v), V##_cross(u, t));                                                          \
     }
 
-#define MATH_DEFINE_QUAT_NORMALIZE(P, V, T, OPS)                                                                       \
+#define MATH_DEFINE_QUAT_NORMALIZE(P, V, T, OPS, DOT)                                                                  \
     /* normalize = q * (1 / sqrt(qx*qx + qy*qy + qz*qz + qw*qw)). Precondition: `q` is not zero. */                    \
     static inline P##_t P##_normalize(P##_t q) {                                                                       \
-        const T k =                                                                                                    \
-            OPS##_rsqrt(OPS##_wmadd(q.w, q.w, OPS##_wmadd(q.z, q.z, OPS##_wmadd(q.y, q.y, OPS##_mul(q.x, q.x)))));     \
+        const T k = OPS##_rsqrt(DOT(q, q));                                                                            \
         return (P##_t){OPS##_mul(q.x, k), OPS##_mul(q.y, k), OPS##_mul(q.z, k), OPS##_mul(q.w, k)};                    \
     }                                                                                                                  \
                                                                                                                        \
     /* normalize(a (1 - t) + b t). b is negated when a . b < 0: q and -q are one */                                    \
     /* rotation, and that takes the shorter arc. */                                                                    \
     static inline P##_t P##_nlerp(P##_t a, P##_t b, T t) {                                                             \
-        const T dot = OPS##_wmadd(a.w, b.w, OPS##_wmadd(a.z, b.z, OPS##_wmadd(a.y, b.y, OPS##_mul(a.x, b.x))));        \
+        const T dot = DOT(a, b);                                                                                       \
         if (dot < OPS##_zero()) {                                                                                      \
             b = (P##_t){OPS##_neg(b.x), OPS##_neg(b.y), OPS##_neg(b.z), OPS##_neg(b.w)};                               \
         }                                                                                                              \

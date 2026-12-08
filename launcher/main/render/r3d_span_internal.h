@@ -65,12 +65,22 @@ r3d_span_frame_of(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const 
     return true;
 }
 
-/* The plane of an attribute worth va at corner a and differing by d1 and d2 at b and c. */
 static inline __attribute__((always_inline)) r3d_span_plane_t
-r3d_span_plane_of(const r3d_span_frame_t* f, float va, float d1, float d2) {
+r3d_span_plane_from_differences(const r3d_span_frame_t* f, float va, float d1, float d2) {
     const float ddx = fmaf(d1, f->e2y, -(d2 * f->e1y)) * f->inv;
     const float ddy = fmaf(d2, f->e1x, -(d1 * f->e2x)) * f->inv;
     return (r3d_span_plane_t){mathf_dot2c(ddx, f->ox, ddy, f->oy, va), ddx, ddy};
+}
+
+static inline r3d_span_plane_t
+r3d_span_plane_of(const r3d_span_frame_t* f, float va, float vb, float vc) {
+    return r3d_span_plane_from_differences(f, va, vb - va, vc - va);
+}
+
+static inline r3d_span_plane_t
+r3d_span_plane_scaled(const r3d_span_frame_t* f, float va, float vb, float vc, float scale) {
+    const float base = va * scale;
+    return r3d_span_plane_from_differences(f, base, fmaf(vb, scale, -base), fmaf(vc, scale, -base));
 }
 
 /* An upper bound on the depth a triangle writes inside `box`, as the

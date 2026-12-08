@@ -1,3 +1,5 @@
+#include <float.h>
+
 #include "math/geometry/box3f.h"
 #include "math/geometry/planex.h"
 #include "math/scalar/rng.h"
@@ -321,10 +323,13 @@ test_box3_empty_operands_never_overlap(void) {
 }
 
 static float
-inline_radius(vec3f_t e, planef_t plane) {
-    const float x = fabsf(plane.normal.x) * e.x;
-    const float xy = fmaf(fabsf(plane.normal.y), e.y, x);
-    return fmaf(fabsf(plane.normal.z), e.z, xy);
+plane_radius_reference(vec3f_t e, planef_t plane) {
+#ifdef ESP_PLATFORM
+    return fabsf(plane.normal.x) * e.x + fabsf(plane.normal.y) * e.y + fabsf(plane.normal.z) * e.z;
+#else
+    return (float)((double)fabsf(plane.normal.x) * e.x + (double)fabsf(plane.normal.y) * e.y
+                   + (double)fabsf(plane.normal.z) * e.z);
+#endif
 }
 
 static bool
@@ -335,7 +340,7 @@ inline_outside(box3f_t b, const planef_t* planes, int count, unsigned* mask) {
             continue;
         }
         const float d = planef_distance(planes[p], c);
-        const float r = inline_radius(e, planes[p]);
+        const float r = plane_radius_reference(e, planes[p]);
         if (mathf_add(d, r) < mathf_zero()) {
             return true;
         }
@@ -379,7 +384,7 @@ random_plane(rng_t* rng) {
 }
 
 static void
-test_box3_planes_match_inline_formula_bitwise(void) {
+test_box3_planes_match_reference(void) {
     enum { SAMPLE_COUNT = 4096, MAX_PLANES = 6 };
 
     const uint32_t seed = 0x93A4B17Du;
@@ -393,9 +398,10 @@ test_box3_planes_match_inline_formula_bitwise(void) {
         for (int p = 0; p < count; p++) {
             planes[p] = random_plane(&rng);
             const float d = planef_distance(planes[p], c);
-            const float expected = mathf_sub(d, inline_radius(e, planes[p]));
+            const float radius = plane_radius_reference(e, planes[p]);
             const float actual = box3f_plane_distance_min(b, planes[p]);
-            TEST_ASSERT_EQUAL_MEMORY(&expected, &actual, sizeof expected);
+            const float slack = 2.0F * FLT_EPSILON * (fabsf(d) + radius);
+            TEST_ASSERT_FLOAT_WITHIN(slack, d - radius, actual);
         }
         unsigned expected_mask = rng_next(&rng), actual_mask = expected_mask;
         const bool expected_reject = inline_outside(b, planes, count, &expected_mask);
@@ -418,7 +424,7 @@ suite_box3(void) {
     RUN_TEST(test_box3_plane_distance_axis_aligned_is_exact);
     RUN_TEST(test_box3_plane_distance_oblique_matches_the_corners);
     RUN_TEST(test_box3_plane_distance_min_inside_one_half_space);
-    RUN_TEST(test_box3_planes_match_inline_formula_bitwise);
+    RUN_TEST(test_box3_planes_match_reference);
 }
 
 SUITE_REGISTER(suite_box3);

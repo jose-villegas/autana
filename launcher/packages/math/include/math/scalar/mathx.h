@@ -64,8 +64,13 @@ mathx_mul(int32_t a, int32_t b) {
 }
 
 static inline int32_t
-mathx_sub_mul(int32_t c, int32_t a, int32_t b) {
-    return mathx_sub(c, mathx_mul(a, b));
+mathx_diff_products(int32_t a, int32_t b, int32_t c, int32_t d) {
+    return mathx_sub(mathx_mul(a, b), mathx_mul(c, d));
+}
+
+static inline int32_t
+mathx_wmsub(int32_t a, int32_t b, int32_t acc) {
+    return mathx_sub(acc, mathx_mul(a, b));
 }
 
 static inline int32_t

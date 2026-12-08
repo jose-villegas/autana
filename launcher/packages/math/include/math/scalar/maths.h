@@ -51,6 +51,11 @@ maths_mul(int16_t a, int16_t b) {
     return maths_saturate((int32_t)a * (int32_t)b);
 }
 
+static inline int16_t
+maths_diff_products(int16_t a, int16_t b, int16_t c, int16_t d) {
+    return maths_sub(maths_mul(a, b), maths_mul(c, d));
+}
+
 static inline int64_t
 maths_wmul(int16_t a, int16_t b) {
     return mathi_wmul(a, b);

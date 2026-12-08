@@ -18,6 +18,7 @@
 #include "math/linear/transformf.h"
 #include "math/linear/transformx.h"
 #include "math/linear/vec_convert.h"
+#include "math/scalar/float_bits.h"
 #include "math/scalar/rng.h"
 
 #define HALF_PI 1.57079632679F
@@ -38,6 +39,53 @@ assert_mat4(const mat4f_t* want, const mat4f_t* got) {
         }
     }
 }
+
+#ifndef ESP_PLATFORM
+static void
+test_cross_cancels_parallel_vectors_and_is_antisymmetric(void) {
+    const vec3f_t v = {0.1F, 1.0F / 3.0F, 0.7F};
+    const float scales[] = {1.0F, 2.0F, -1.0F};
+    for (unsigned i = 0; i < sizeof scales / sizeof scales[0]; i++) {
+        const vec3f_t got = vec3f_cross(v, vec3f_scale(v, scales[i]));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(got.x));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(got.y));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(got.z));
+    }
+
+    const vec3f_t other = {nextafterf(v.x, 1.0F), nextafterf(v.y, 1.0F), nextafterf(v.z, 1.0F)};
+    const vec3f_t ab = vec3f_cross(v, other), ba = vec3f_cross(other, v);
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(-ab.x), mathf_bits(ba.x));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(-ab.y), mathf_bits(ba.y));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(-ab.z), mathf_bits(ba.z));
+}
+
+static void
+test_mat3_repeated_rows_cancel_exactly(void) {
+    const mat3f_t rank_two = {{{1.0F, 2.0F, 3.0F}, {0.1F, 0.7F, 0.3F}, {0.1F, 0.7F, 0.3F}}};
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(mat3f_det(rank_two)));
+
+    const mat3f_t rank_one = {{{0.1F, 0.7F, 0.3F}, {0.2F, 1.4F, 0.6F}, {-0.1F, -0.7F, -0.3F}}};
+    const mat3f_t cofactors = mat3f_cofactor(rank_one);
+    for (int r = 0; r < MAT3F_AXES; r++) {
+        for (int c = 0; c < MAT3F_AXES; c++) {
+            TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(cofactors.m[r][c]));
+        }
+    }
+}
+
+static void
+test_dot_products_keep_accumulation_order(void) {
+    const vec3f_t a = {0x1p25F, -0x1p25F, 1.0F};
+    const vec3f_t b = {1.0F, 1.0F, 1.0F};
+    const float acc = 0.5F;
+    const float dot = fmaf(a.z, b.z, fmaf(a.y, b.y, a.x * b.x));
+    const float dot3c = fmaf(a.z, b.z, fmaf(a.y, b.y, fmaf(a.x, b.x, acc)));
+    TEST_ASSERT_TRUE(dot != fmaf(a.x, b.x, fmaf(a.y, b.y, a.z * b.z)));
+    TEST_ASSERT_TRUE(dot3c != fmaf(a.x, b.x, fmaf(a.y, b.y, fmaf(a.z, b.z, acc))));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(dot), mathf_bits(vec3f_dot(a, b)));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(dot3c), mathf_bits(mathf_dot3c(a.x, b.x, a.y, b.y, a.z, b.z, acc)));
+}
+#endif
 
 static void
 test_view_from_axes_maps_the_eye_and_frame_axes(void) {
@@ -1038,6 +1086,11 @@ suite_math(void) {
     RUN_TEST(test_quatf_nlerp);
     RUN_TEST(test_quatx_nlerp);
 
+#ifndef ESP_PLATFORM
+    RUN_TEST(test_cross_cancels_parallel_vectors_and_is_antisymmetric);
+    RUN_TEST(test_mat3_repeated_rows_cancel_exactly);
+    RUN_TEST(test_dot_products_keep_accumulation_order);
+#endif
     RUN_TEST(test_view_from_axes_maps_the_eye_and_frame_axes);
     RUN_TEST(test_scale_rows_and_columns_match_diagonal_products_exactly);
     RUN_TEST(test_mat3_scale_multiplies_every_entry);
