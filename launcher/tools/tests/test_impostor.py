@@ -17,6 +17,10 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 SIDE = 8.0
 FAR_VIEW = 1024 * SIDE
 BOX = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
+SWEEP_TOLERANCE = 2.0
+SWEEP_LENS = 0.5
+SWEEP_NEAR = 0.1
+SWEEP_RENDER_SIZE = (128, 128)
 
 
 def plate(width, height, z):
@@ -92,10 +96,67 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(positions[:, 0].max(), 1.01 * SIDE)
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
-    def bake_repeats(self, region):
-        from r3d import mesh_import
-        from r3d.import_settings import albedo_jobs, load_import_settings
+    def sweep(self, objects):
+        from r3d.cards.impostor import make_impostor, measured_switch
+        from r3d.light import AlphaTest
+        from r3d.ray_query import RayQuery
 
+        settings, src = source_of(self.root, objects)
+        carved = carved_of(src, 0)
+        carved['positions'] = BOX * SIDE
+        impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
+        camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR,
+                                 region=((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE)))
+        scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        return measured_switch(src, carved, impostor, scene, query, SWEEP_TOLERANCE, size=SWEEP_RENDER_SIZE)
+
+    def test_solid_box_switches_within_two_steps_of_largest_height(self):
+        from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS
+
+        switch, rows = self.sweep({'box': (BOX * SIDE, BOX_FACES)})
+        self.assertIn(switch, IMPOSTOR_SWEEP_PIXELS[:3])
+        self.assertEqual([row.pixels for row in rows], list(IMPOSTOR_SWEEP_PIXELS))
+        self.assertTrue(all(row.wrong_order == 0 for row in rows))
+
+    def test_interleaving_plate_changes_depth_order_and_delays_switch(self):
+        box = {'box': (BOX * SIDE, BOX_FACES)}
+        alone, _ = self.sweep(box)
+        obscured, rows = self.sweep(box | {'neighbour': plate(SIDE, SIDE, SIDE * 0.75)})
+        self.assertGreater(rows[0].wrong_order, 0)
+        self.assertLess(obscured, alone)
+
+    def test_switch_raises_error_to_the_tolerance_at_its_projected_height(self):
+        from r3d.cards.impostor import Impostor, with_switch_error
+
+        radius = np.sqrt(BOX.shape[1]) * SIDE / 2
+        switch, _ = self.sweep({'box': (BOX * SIDE, BOX_FACES)})
+        impostor = Impostor({}, 0., 0., 0., 0.)
+        raised = with_switch_error(impostor, dict(positions=BOX * SIDE), switch, SWEEP_TOLERANCE)
+        self.assertAlmostEqual(raised.error * switch / (2 * radius), SWEEP_TOLERANCE)
+        self.assertIs(with_switch_error(raised, dict(positions=BOX * SIDE), None, SWEEP_TOLERANCE), raised)
+        retained = with_switch_error(raised, dict(positions=BOX * SIDE), switch, SWEEP_TOLERANCE / 2)
+        self.assertEqual(raised.error, retained.error)
+
+    def test_sweep_cli_writes_tables_and_crops(self):
+        from r3d.cards.impostor_sweep import main
+        from PIL import Image
+
+        self.repeated_source()
+        scene = self.root / 'sweep.scene.toml'
+        scene.write_text('[[objects]]\nname = "view"\n[objects.camera]\n'
+                         'half_fov_short_tan = 0.5\nnear_z = 0.1\n'
+                         'region = { min = [4, 4, 9], max = [20, 4, 1024] }\n'
+                         '[[objects]]\nname = "mesh"\n[objects.mesh_renderer]\n'
+                         'mesh = "mesh.import.toml"\nvariant = "mesh"\n')
+        out = self.root / 'output'
+        self.assertEqual(main([str(scene), '--object', 'mesh', '--out', str(out), '--shape', 'first']), 0)
+        self.assertIn('## first', (out / 'switch.md').read_text())
+        self.assertIn('wrong_order', (out / 'switch.csv').read_text())
+        with Image.open(out / 'crops.png') as crops:
+            self.assertGreater(crops.width, crops.height)
+
+    def repeated_source(self):
         source_of(self.root, {'first': (BOX * SIDE, BOX_FACES),
                               'second': (BOX * SIDE + [2 * SIDE, 0, 0], BOX_FACES),
                               'rest': plate(SIDE, SIDE, 3 * SIDE)})
@@ -103,6 +164,13 @@ class ImpostorTests(unittest.TestCase):
         path.write_text(path.read_text().replace('name = "mesh"\n', '') +
                         '\nsimplify = { dense_edge = 8.0, seal_seams = false, colour_deviation = 1.0 }\n'
                         '[[variants]]\nname = "mesh"\ntriangles = 96\n')
+        return path
+
+    def bake_repeats(self, region):
+        from r3d import mesh_import
+        from r3d.import_settings import albedo_jobs, load_import_settings
+
+        path = self.repeated_source()
         job, = albedo_jobs(load_import_settings(path))
         camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=0.1, region=region)
         scene = SimpleNamespace(camera=SimpleNamespace(component=camera), region=region)
@@ -113,7 +181,7 @@ class ImpostorTests(unittest.TestCase):
         from r3d import lcol_asset, lod_asset, mesh_asset, mesh_bundle, mesh_import
         from r3d.texture import texture_asset
 
-        job, scene, geometry = self.bake_repeats(((0, 0, FAR_VIEW), (SIDE, SIDE, FAR_VIEW + SIDE)))
+        job, scene, geometry = self.bake_repeats(((SIDE / 2, SIDE / 2, SIDE), (2.5 * SIDE, SIDE / 2, FAR_VIEW)))
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
         entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
         first, second = rows
@@ -129,6 +197,9 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(len(lcol_asset.decode(colours)[3]), 2)
         report, = geometry.mesh_report['impostors']
         self.assertTrue(report['qualified'])
+        self.assertIn(report['switch_px'], [row['pixels'] for row in report['sweep']])
+        self.assertAlmostEqual(first['far_error'], report['error'], places=5)
+        self.assertEqual(second['far_error'], first['far_error'])
         rest = len(geometry.tris)
         self.assertEqual(geometry.mesh_report['scene_total'], rest + 2 * report['finest_triangles'])
         self.assertEqual(geometry.mesh_report['stored_total'], rest + report['finest_triangles'] + report['impostor_triangles'])

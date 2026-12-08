@@ -49,7 +49,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from docs import plot_style  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene  # noqa: E402
+from r3d.import_settings import SettingsError, load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.light import AlphaTest  # noqa: E402
 from r3d.objects.instances import MATCH_TOLERANCE, bounds_diagonal, match_instances, place, source_objects  # noqa: E402
 from r3d.objects.object_error import part_labels, part_names  # noqa: E402
@@ -215,8 +215,8 @@ def main(argv=None):
     if out.is_relative_to(REPO):
         parser.error('--out must be outside the repository')
     scene = load_scene(args.scene)
-    job = next((j for j in scene.renderers if j.object.name == args.object), None)
-    if job is None or job.object.kind != 'mesh_renderer':
+    job = scene_mesh_renderer(scene, args.object)
+    if job is None:
         parser.error('--object must name a mesh renderer')
     if args.held_out and job.renderer.fit is None:
         parser.error('--held-out needs a fitted renderer')

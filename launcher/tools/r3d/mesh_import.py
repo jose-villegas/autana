@@ -16,7 +16,7 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 """
 
 import argparse
-from dataclasses import replace
+from dataclasses import asdict, replace
 from itertools import product
 import pathlib
 import sys
@@ -35,6 +35,7 @@ from r3d.import_settings import (  # noqa: E402
     seal_camera, thinned_triangles,
 )
 from r3d.light import (  # noqa: E402
+    AlphaTest,
     encode_srgb8,
     face_colours,
     light,
@@ -59,7 +60,7 @@ from r3d.objects import allocate
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
-from r3d.cards.impostor import make_impostor
+from r3d.cards.impostor import make_impostor, measured_switch, shape_sphere, with_switch_error
 from r3d.poses import focal_px
 from r3d.scene_asset import world_placement
 from r3d.texture import texture_asset, uv_transfer
@@ -295,7 +296,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
     return stand_ins
 
 
-def bake_geometry(job, scene, recorder=None, *, carve=False):
+def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None):
     """Everything a mesh needs before its colours are final: the source, its
     ray intersector and the simplified geometry with the colours a smooth bake
     keeps. `scene` is None for a bare import."""
@@ -514,8 +515,18 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
     far_stored = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
+        camera = getattr(getattr(scene, 'camera', None), 'component', None)
+        region = getattr(camera, 'region', None)
+        full_query = (RayQuery(original_src.p, original_src.tri_v,
+                               hit_filter=AlphaTest(original_src, settings.alpha_keep))
+                      if shapes and region is not None else None)
+        panel, tolerance = bake_inputs()
+        score = getattr(getattr(renderer, 'fit', None), 'score', None)
+        size = panel if score is None else score.size
+        placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         for shape in shapes:
-            row, stored = bake_far_level(original_src, job, scene, shape, occluder, bounce)
+            row, stored = bake_far_level(original_src, job, scene, shape, occluder, bounce, full_query,
+                                         size, tolerance, placement, sweep_details)
             rows.append(row)
             far_stored += stored
     for group, card_shape, _ in accepted_cards:
@@ -545,38 +556,37 @@ def bake_geometry(job, scene, recorder=None, *, carve=False):
                            tri_mat=tri_mat, scale=scale, bounce=bounce, mesh_report=mesh_report, shapes=shapes, curves=curves)
 
 
-def far_level_fits(impostor, shape, job, scene, region):
+def far_level_fits(impostor, shape, camera, size, tolerance, placement):
     """Test the smallest projected error each copy can reach in the camera region."""
-    camera = scene.camera.component
-    fit = getattr(job.renderer, 'fit', None)
-    panel, tolerance = bake_inputs()
-    width, height = fit.score.size if fit is not None else panel
-    focal = focal_px(width, height, camera.half_fov_short_tan)
-    eyes = np.asarray(list(product(*zip(*region))))
-    placement = world_placement(scene, job.object) if job.object is not None else None
+    focal = focal_px(*size, camera.half_fov_short_tan)
+    eyes = np.asarray(list(product(*zip(*camera.region))))
     scale = np.linalg.norm(placement.matrix, ord=2) if placement is not None else 1.0
-    positions = shape['positions']
-    centre = (positions.min(axis=0) + positions.max(axis=0)) / 2
-    radius = np.linalg.norm(positions - centre, axis=1).max() * scale
+    centre, radius = shape_sphere(shape)
     for instance, _ in shape['copies']:
         world = place(centre[None], instance.linear, instance.position)[0]
         if placement is not None:
             world = place(world[None], placement.matrix, placement.position)[0]
         farthest = np.linalg.norm(eyes - world, axis=1).max()
-        if impostor.error * scale * focal <= tolerance * max(farthest - radius, camera.near_z):
+        if impostor.error * scale * focal <= tolerance * max(farthest - radius * scale, camera.near_z):
             return True
     return False
 
 
-def bake_far_level(src, job, scene, shape, occluder, bounce):
+def bake_far_level(src, job, scene, shape, occluder, bounce, query, size, tolerance, placement, sweep_details):
     """Attach the masked sibling if it saves triangles and can be picked."""
     copies = shape['copies']
     finest = len(copies[0][1][2])
-    camera = getattr(getattr(scene, 'camera', None), 'component', None)
-    region = getattr(camera, 'region', None)
-    impostor = make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed) if region is not None else None
+    name = src.object_names[int(copies[0][0].object_name)]
+    impostor = make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed) if query is not None else None
     triangles = len(impostor.shape['tris']) if impostor is not None else 0
-    qualified = triangles > 0 and finest > triangles and far_level_fits(impostor, shape, job, scene, region)
+    candidate = 0 < triangles < finest
+    details = sweep_details(name) if impostor is not None and sweep_details is not None else None
+    switch, sweep = None, []
+    if candidate or details is not None:
+        switch, sweep = measured_switch(src, shape, impostor, scene, query, tolerance, size=size,
+                                        placement=placement, details=details)
+        impostor = with_switch_error(impostor, shape, switch, tolerance)
+    qualified = candidate and far_level_fits(impostor, shape, scene.camera.component, size, tolerance, placement)
     stored = texture_bytes = 0
     if qualified:
         material = int(impostor.shape['labels'][0])
@@ -587,12 +597,12 @@ def bake_far_level(src, job, scene, shape, occluder, bounce):
         groups = len(prototype_groups(shape, double_sided))
         stored = triangles * groups
         texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * groups
-    row = dict(copies=len(copies), finest_triangles=finest, impostor_triangles=triangles,
+    row = dict(shape=name, copies=len(copies), finest_triangles=finest, impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,
-               qualified=qualified, texture_bytes=texture_bytes)
-    log(f"impostor: {src.object_names[int(copies[0][0].object_name)]}: " +
-        ", ".join(f"{key}={value}" for key, value in row.items()))
+               qualified=qualified, texture_bytes=texture_bytes, switch_px=switch)
+    log("impostor: " + ", ".join(f"{key}={value}" for key, value in row.items()))
+    row['sweep'] = [asdict(step) for step in sweep]
     return row, stored
 
 
