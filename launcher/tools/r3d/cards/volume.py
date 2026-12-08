@@ -56,8 +56,13 @@ def crossed_cards(points, area, bounds, *, bounded=False):
     principal = (axes[:, np.argmax(area @ (local ** 2))] if np.any(np.ptp(horizontal, axis=0))
                  else np.eye(len(up))[np.argmin(np.abs(up))])
     tangent = np.cross(up, principal)
-    angles = np.linspace(0., np.pi, CROSSED_VERTICAL_CARDS, endpoint=False)
-    normals = np.outer(np.cos(angles), principal) + np.outer(np.sin(angles), tangent)
+    if bounded:
+        # A bounded card cannot leave the source box, so a diagonal one shrinks to the box's thin side. Two cards on
+        # the principal axes, the one facing across the shape first, keep its widest and its side outline whole.
+        normals = np.stack([tangent, principal])
+    else:
+        angles = np.linspace(0., np.pi, CROSSED_VERTICAL_CARDS, endpoint=False)
+        normals = np.outer(np.cos(angles), principal) + np.outer(np.sin(angles), tangent)
     # Ray origins and mesh vertices are stored as float32 by the tracer.
     padding = np.spacing(np.float32(np.abs(bounds).max()))
     cards = []

@@ -21,6 +21,8 @@ SWEEP_TOLERANCE = 2.0
 SWEEP_LENS = 0.5
 SWEEP_NEAR = 0.1
 SWEEP_RENDER_SIZE = (128, 128)
+SLAB_IOU_MIN = 0.85  # the nearest view sees the slab's front face ahead of the card through the lens
+SLAB_RESOLVED_PX = 16  # smaller copies are a few pixels, where one pixel moves the IoU by a large step
 
 
 def plate(width, height, z):
@@ -118,6 +120,14 @@ class ImpostorTests(unittest.TestCase):
         self.assertIn(switch, IMPOSTOR_SWEEP_PIXELS[:3])
         self.assertEqual([row.pixels for row in rows], list(IMPOSTOR_SWEEP_PIXELS))
         self.assertTrue(all(row.wrong_order == 0 for row in rows))
+
+    def test_a_flat_slab_seen_face_on_keeps_its_outline_at_every_height(self):
+        slab = BOX * [SIDE, SIDE, SIDE / 8]
+        _, rows = self.sweep({'slab': (slab, BOX_FACES)})
+        self.assertTrue(rows)
+        resolved = [row for row in rows if row.pixels >= SLAB_RESOLVED_PX]
+        worst = min(resolved, key=lambda row: row.iou)
+        self.assertGreater(worst.iou, SLAB_IOU_MIN, f"face-on outline lost at {worst.pixels} px")
 
     def test_interleaving_plate_changes_depth_order_and_delays_switch(self):
         box = {'box': (BOX * SIDE, BOX_FACES)}
