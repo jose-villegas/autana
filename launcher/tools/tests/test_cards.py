@@ -984,8 +984,11 @@ class CardTests(unittest.TestCase):
 
         settings, src, _ = self.repeated_card_fixture(mixed=True)
         solid_object = len(src.object_names)
-        src = with_triangles(src, np.concatenate([src.tri_v, src.tri_v[-1:]]),
+        # The solid object repeats the last face beside it, not on it, where it would be a stacked copy.
+        beside = src.p[src.tri_v[-1]] + [4 * SIDE, 0, 0]
+        src = with_triangles(src, np.concatenate([src.tri_v, [len(src.p) + np.arange(3)]]),
                              np.concatenate([src.tri_t, src.tri_t[-1:]]), np.append(src.tri_m, src.tri_m[-1]),
+                             p=np.concatenate([src.p, beside]),
                              tri_o=np.append(src.tri_o, solid_object), object_names=[*src.object_names, 'solid'])
         settings.meshes[0]['match'] = {'object': '*'}
         settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)

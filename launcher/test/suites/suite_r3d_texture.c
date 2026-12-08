@@ -325,6 +325,44 @@ test_a_far_level_sliver_is_capped(void) {
 
 static void with_marking_writer(r3d_span_target_t* target, r3d_span_writer_t* writer);
 
+static void
+test_sliver_writes_constant_depth(void) {
+    fixture();
+
+    enum { RIGHT = 2924, BOTTOM = 5853, TOP = 2196, WIDTH = RIGHT / R3D_SUBPIXEL + 1, ROWS = 8 };
+
+    const float z = 0x1.0ca10cp-1F;
+    const r3d_span_vertex_t a = {.x = RIGHT, .y = BOTTOM, .z = z};
+    const r3d_span_vertex_t b = {.x = 1654, .y = 4021, .z = z};
+    const r3d_span_vertex_t c = {.x = 386, .y = TOP, .z = z};
+    const vec2f_t uv[R3D_SPAN_CORNERS] = {{0, 0}, {1, 0}, {0, 1}};
+
+    enum { SAMPLE_X = 62, SAMPLE_Y = 192 };
+
+    const uint16_t expected = (uint16_t)(z * R3D_DEPTH_NEAREST);
+    uint16_t* pixels = calloc(2 * WIDTH * ROWS, sizeof *pixels);
+    TEST_ASSERT_NOT_NULL(pixels);
+    uint16_t sample = R3D_DEPTH_EMPTY;
+    uint16_t wrong_depth = expected;
+    for (int first = TOP / R3D_SUBPIXEL; first <= BOTTOM / R3D_SUBPIXEL; first += ROWS) {
+        uint16_t* depth = pixels + WIDTH * ROWS;
+        memset(depth, 0, WIDTH * ROWS * sizeof *depth);
+        const r3d_span_target_t target = r3d_span_target(pixels, depth, WIDTH, first, first + ROWS);
+        r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+        if (SAMPLE_Y >= first && SAMPLE_Y < first + ROWS) {
+            sample = depth[(SAMPLE_Y - first) * WIDTH + SAMPLE_X];
+        }
+        for (int i = 0; i < WIDTH * ROWS; i++) {
+            if (depth[i] != R3D_DEPTH_EMPTY && depth[i] != expected) {
+                wrong_depth = depth[i];
+            }
+        }
+    }
+    free(pixels);
+    TEST_ASSERT_EQUAL_UINT16(expected, sample);
+    TEST_ASSERT_EQUAL_UINT16(expected, wrong_depth);
+}
+
 enum { GENTLE_LEFT = 2, GENTLE_TOP = 3, GENTLE_LEG = 12, GENTLE_DEPTH_SLACK = 2 };
 
 static void
@@ -2875,6 +2913,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_a_steep_screen_sliver_respects_the_mask_and_depth_limit);
     RUN_TEST(test_steep_texture_walkers_and_writers_respect_the_depth_limit);
     RUN_TEST(test_gentle_triangle_draws_the_expected_depth_plane);
+    RUN_TEST(test_sliver_writes_constant_depth);
     RUN_TEST(test_a_level_before_far_level_reads_its_texels);
     RUN_TEST(test_a_mask1_triangle_at_the_far_level_keeps_its_holes);
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);

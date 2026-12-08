@@ -197,9 +197,9 @@ class PipelineMeasuresTests(unittest.TestCase):
                 patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "fixture", geometry, recorder=recorder)
         self.assertEqual([row["step"] for row in recorder.rows],
-                         ["source load", "alpha mask", "visibility", "thin", "light", "simplify", "meshlets", "write"])
+                         ["source load", "alpha mask", "stacked copies", "visibility", "thin", "light", "simplify", "meshlets", "write"])
         self.assertEqual([(row["triangles_in"], row["triangles_out"]) for row in recorder.rows],
-                         [(0, 4), (4, 3), (3, 2), (2, 1), (1, 1), (1, 1), (1, 1), (1, 1)])
+                         [(0, 4), (4, 3), (3, 3), (3, 2), (2, 1), (1, 1), (1, 1), (1, 1), (1, 1)])
         self.assertTrue(all(row["peak_vram_bytes"] is None for row in recorder.rows))
         self.assertFalse(hasattr(mesh, "measurements"))
 

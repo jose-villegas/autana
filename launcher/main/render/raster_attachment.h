@@ -26,7 +26,7 @@ struct raster_attachment {
     /* Optional. Chooses `out->span`, `out->value` and `out->step` for
      * drawn-list entry `entry` (raster_drawn_at(): the instances, then
      * kept copies), or returns false to leave this attachment unwritten.
-     * Called once per entry in order, drawn or not, so it may count. */
+     * The writer is a function of the drawn-list entry, independent of call order. */
     bool (*writer)(const raster_attachment_t* self, int entry, r3d_span_writer_t* out);
     /* Optional. Development builds: paints `picture`'s colour from this
      * attachment. */

@@ -78,7 +78,7 @@ class LcolTests(unittest.TestCase):
             scene = authored_entry()
             struct.pack_into("<H", scene, struct.calcsize("<H") * (1 + scene_asset.PARTS.index("skinned_renderers")), 0)
             at = scene_asset.HEADER.unpack_from(scene)[1 + len(scene_asset.PARTS) + scene_asset.PARTS.index("renderers")]
-            scene_asset.RENDERER.pack_into(scene, at, 0, 0, b"mesh")
+            scene_asset.RENDERER.pack_into(scene, at, 0, 0, 0, b"mesh")
             rows = [("scene", scene_asset.TYPE, scene), ("mesh", mesh_asset.TYPE, mesh),
                     ("mesh.colors", owner.TYPE, colors)]
             build_pack.validate_colour_sets(rows)

@@ -174,7 +174,7 @@ scene_open(void) {
 
 static void
 place(scene_t* s, int slot, const part_t* part, const mat4f_t* model) {
-    s->instance[slot] = (r3d_instance_t){&part->quad.mesh, model, NULL, NULL};
+    s->instance[slot] = (r3d_instance_t){&part->quad.mesh, model, NULL, NULL, false};
 }
 
 /* The raster over the first `count` instances; `upscaled` for a same-size upscale into `destination`. */
@@ -191,6 +191,8 @@ scene_raster(scene_t* s, int count, bool upscaled) {
                            .destination_height = upscaled ? SIZE : 0};
     s->raster.scratch = memory_alloc(raster_scratch_bytes(&s->raster), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(s->raster.scratch);
+    const raster_buffers_t buffers = raster_carve(&s->raster);
+    raster_census_place(&s->raster, &buffers);
 }
 
 static void

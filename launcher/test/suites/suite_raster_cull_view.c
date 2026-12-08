@@ -619,7 +619,7 @@ scene_open(void) {
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(cullview, paint), RASTER_CULL_PAINT_FATES));
     for (int i = 0; i < SCENE_QUADS; i++) {
         r3d_quad_init(&s->quad[i], scene_corners[i]);
-        s->instance[i] = (r3d_instance_t){&s->quad[i].mesh, NULL, NULL, NULL};
+        s->instance[i] = (r3d_instance_t){&s->quad[i].mesh, NULL, NULL, NULL, false};
     }
     s->quad[SCENE_AWAY].cluster.double_sided = false;
     s->context = s->straight = RENDER_CONTEXT_DEFAULT;
@@ -653,6 +653,19 @@ pixels_of(const scene_t* s, uint32_t rgb) {
         count += color[p] == RGB565BE(rgb);
     }
     return count;
+}
+
+static void
+test_cull_view_writer_tags_follow_census_entry(void) {
+    scene_t* s = scene_open();
+    scene_draw(s);
+    const raster_attachment_t attachment = raster_cull_view(s->context.debug_view_state);
+    r3d_span_writer_t tag;
+    for (int entry = SCENE_QUADS - 1; entry >= 0; entry--) {
+        TEST_ASSERT_TRUE(attachment.writer(&attachment, entry, &tag));
+        TEST_ASSERT_EQUAL_UINT32(1 + entry * TRIANGLES_PER_QUAD, tag.value);
+        TEST_ASSERT_EQUAL_INT(R3D_SPAN_STEP_TRIANGLE, tag.step);
+    }
 }
 
 static void
@@ -1110,7 +1123,8 @@ lod_open(int count) {
     l->coarse = calloc((size_t)count * R3D_LOD_STATE_WORDS(LOD_COARSE), sizeof *l->coarse);
     TEST_ASSERT_NOT_NULL(l->coarse);
     for (int i = 0; i < count; i++) {
-        l->instances[i] = (r3d_instance_t){&l->mesh, NULL, NULL, &l->coarse[i * R3D_LOD_STATE_WORDS(LOD_COARSE)]};
+        l->instances[i] =
+            (r3d_instance_t){&l->mesh, NULL, NULL, &l->coarse[i * R3D_LOD_STATE_WORDS(LOD_COARSE)], false};
     }
     return l;
 }
@@ -1506,6 +1520,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_triangle_sort_adds_to_the_counts_it_is_given);
     RUN_TEST(test_the_draw_fills_the_triangles_the_count_sets_up);
     RUN_TEST(test_per_triangle_writer_tags_the_triangle_that_won_each_pixel);
+    RUN_TEST(test_cull_view_writer_tags_follow_census_entry);
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
     RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);

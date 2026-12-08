@@ -143,13 +143,6 @@ farther(child_depth_t a, child_depth_t b) {
 
 SORT_DEFINE_INSERTION(children, child_depth_t, farther)
 
-/* Lens space's z is view depth: the plane z = 0, read in mesh ticks. */
-static inline planef_t
-lens_depth_plane(const r3d_lens_t* lens) {
-    const float* f = lens->m.m[2];
-    return (planef_t){{f[0], f[1], f[2]}, f[3]};
-}
-
 /* Children go on the stack farthest first, so the nearest pops first and
  * the walk visits leaves roughly front to back. Inlined into each walk: the
  * blending copy made GCC call it from the plain one. */
@@ -157,7 +150,7 @@ static inline __attribute__((always_inline)) int
 push_children(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_lit_node_t* node, unsigned mask,
               walk_entry_t* stack, int top) {
     child_depth_t order[R3D_LIT_NODE_CHILDREN_MAX];
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
     const int n = node->count;
     assert(n <= R3D_LIT_NODE_CHILDREN_MAX);
     for (int i = 0; i < n; i++) {
@@ -269,10 +262,10 @@ cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse, const uint32_t*
 static void
 curve_frustum(const r3d_lens_t* lens, float padding, planef_t planes[PLANE_FRUSTUM_COUNT]) {
     r3d_lens_frustum(lens, planes);
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
     for (int p = PLANE_FRUSTUM_TOP; p <= PLANE_FRUSTUM_BOTTOM; p++) {
-        planes[p].normal = vec3f_add(planes[p].normal, vec3f_scale(depth.normal, padding));
-        planes[p].d += padding * depth.d;
+        planes[p].normal = vec3f_madd(depth.normal, padding, planes[p].normal);
+        planes[p].d = fmaf(padding, depth.d, planes[p].d);
     }
 }
 
@@ -300,7 +293,7 @@ r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_
     const uint32_t* runs = r3d_lod_curve_runs(mesh, curve_state);
     planef_t* planes = work->cull.planes;
     curve_frustum(lens, row_padding, planes);
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
     int count = 0;
     int run = -1;
     unsigned crossing = PLANE_FRUSTUM_ALL; /* the planes the run's box crosses, all its curves can */
@@ -344,7 +337,7 @@ cull_walk(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lo
           uint16_t* out, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit) {
     planef_t* planes = work->cull.planes;
     r3d_lens_frustum(lens, planes);
-    const planef_t depth = lens_depth_plane(lens);
+    const planef_t depth = r3d_lens_depth_plane(lens);
 
     walk_entry_t* stack = work->cull.stack;
     int top = 0;
@@ -423,9 +416,9 @@ typedef struct {
 
 /* The one place a position becomes a biased screen position, so both paths
  * snap alike. x and y are in subpixels; r is 1/z. */
-static inline biased_t
+static inline __attribute__((always_inline)) biased_t
 biased_screen(const r3d_lens_t* lens, float x, float y, float r) {
-    return (biased_t){lens->snap_cx + (x * r), lens->snap_cy + (y * r)};
+    return (biased_t){fmaf(x, r, lens->snap_cx), fmaf(y, r, lens->snap_cy)};
 }
 
 static inline __attribute__((always_inline)) vec3f_t
@@ -806,10 +799,9 @@ clip_to_plane(const planef_t* p, const clip_vertex_t* in, int n, clip_vertex_t* 
         }
         if ((da >= 0.0F) != (db >= 0.0F)) {
             const float t = da / (da - db);
-            out[m++] =
-                (clip_vertex_t){a->x + ((b->x - a->x) * t), a->y + ((b->y - a->y) * t), a->z + ((b->z - a->z) * t),
-                                a->r + ((b->r - a->r) * t), a->g + ((b->g - a->g) * t), a->b + ((b->b - a->b) * t),
-                                a->u + ((b->u - a->u) * t), a->v + ((b->v - a->v) * t)};
+            out[m++] = (clip_vertex_t){mathf_lerp(a->x, b->x, t), mathf_lerp(a->y, b->y, t), mathf_lerp(a->z, b->z, t),
+                                       mathf_lerp(a->r, b->r, t), mathf_lerp(a->g, b->g, t), mathf_lerp(a->b, b->b, t),
+                                       mathf_lerp(a->u, b->u, t), mathf_lerp(a->v, b->v, t)};
         }
     }
     return m;

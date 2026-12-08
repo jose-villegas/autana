@@ -11,7 +11,7 @@ menu "Math"
         bool "Use FPU fused multiply-add"
         default y
         help
-            Rely on madd.s/msub.s rounding once. Disable where the emulator
-            rounds the product (Espressif QEMU).
+            Enable paths that require fmaf to round once when compiled to
+            madd.s or msub.s. Disable on Espressif QEMU, which rounds the product.
 
 endmenu

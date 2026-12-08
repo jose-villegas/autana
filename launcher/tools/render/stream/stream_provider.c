@@ -1346,7 +1346,7 @@ static void
 draw_lists(render_context_t* context) {
     for (int i = 0; i < stream.instances + stream.batches; i++) {
         stream_mesh_t* m = &stream.meshes[i];
-        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->lod};
+        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->lod, false};
         if (i < stream.instances) {
             stream.draws[i] = instance;
         } else {

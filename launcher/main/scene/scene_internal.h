@@ -85,6 +85,7 @@ typedef struct {
     scene_row_t entity;
     bool placed;                         /* false while the transform is the identity: drawn as it is */
     bool changed;                        /* its mesh or model changed since it was last drawn (render/partial) */
+    bool backdrop;                       /* its row's SCENE_RENDERER_BACKDROP: drawn as a backdrop */
     uint32_t lod_words;                  /* capacity in the scene's shared allocation */
     const uint16_t* opened_curve_errors; /* survives replacing the mesh descriptor */
     uint32_t* lod_coarse; /* into the scene's lod_bits, or NULL without levels; a batch's are its copies' */

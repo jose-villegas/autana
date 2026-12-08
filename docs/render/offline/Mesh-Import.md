@@ -9,7 +9,7 @@ drawing it is [Mesh-Rendering.md](../Mesh-Rendering.md).
 flowchart TB
     subgraph Cut["1 · Choose triangles"]
     direction LR
-    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
+    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Copies["Drop stacked copies"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
     end
     subgraph Light["2 · Colour vertices"]
     direction LR
@@ -394,7 +394,7 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 | `match` | Exactly `{ object = "glob" }` or `{ material = "glob" }`; must match. |
 | `seam` | Optional policy; touching defaults to `lock`, otherwise `free`. |
 | `shape` | Optional: `exact` (the default) matches copies by their vertices and triangles; `surface` also joins copies whose surfaces match within `SURFACE_TOLERANCE`, whatever their triangles and materials ([by surface](#objects-and-instances)). |
-| `impostor` | Optional: `auto` (the default) gives the prototype an impostor level where its cards stay within one panel pixel of the geometry, Schaufler's validity bound<sup>[[160]](../../Citations.md#schaufler-1995)</sup>, and it measures as good as the level it replaces; it draws only the impostor when both hold at every height; `always` draws only the impostor whatever it measures; `never` gives it no impostor. The bake reports each prototype's measured rows either way. |
+| `impostor` | Optional: `auto` (the default) gives the prototype an impostor level where its cards stay within one panel pixel of the geometry, Schaufler's validity bound<sup>[[161]](../../Citations.md#schaufler-1995)</sup>, and it measures as good as the level it replaces; it draws only the impostor when both hold at every height; `always` draws only the impostor whatever it measures; `never` gives it no impostor. The bake reports each prototype's measured rows either way. |
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
@@ -669,6 +669,13 @@ the reserve, so a larger rest leaves less for the start.
 An OBJ object is an `o` or `g` group; an ungrouped file uses its stem.
 A glTF object is a mesh node, placed by its world transform. A nameless
 node uses its index. Only vertices referenced by triangles belong to an object.
+
+A source can place the same object several times on one spot, and the copies tie in depth pixel by pixel. An
+object is dropped when each of its faces lies on one face of a larger object: same facing, parallel within
+`COINCIDENT_PARALLEL`, within one position-scale unit.
+
+Of equal objects the lower index stays, so the surface is still drawn once. An object only partly on another stays
+whole, and so does a copy triangulated another way. The import log names each dropped copy and the object it lies on.
 
 [`objects/objects_report.py`](../../../launcher/tools/r3d/objects/objects_report.py)
 reports shared shapes after the import's alpha mask.

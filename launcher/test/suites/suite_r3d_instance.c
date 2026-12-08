@@ -137,7 +137,7 @@ static void
 test_a_mesh_with_no_model_draws_where_it_is(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
-    const r3d_instance_t one = {&red.mesh, NULL, NULL, NULL};
+    const r3d_instance_t one = {&red.mesh, NULL, NULL, NULL, false};
     const drawn_t drawn = draw(&one, 1);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 0.0F));
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 3.0F));
@@ -157,8 +157,8 @@ test_two_instances_appear_at_their_own_models(void) {
 
     make_quad(&work->red, 255, 0, 0, 0);
     make_quad(&work->green, 0, 255, 0, 0);
-    const r3d_instance_t red_alone = {&work->red.mesh, NULL, NULL, NULL};
-    const r3d_instance_t green_alone = {&work->green.mesh, NULL, NULL, NULL};
+    const r3d_instance_t red_alone = {&work->red.mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t green_alone = {&work->green.mesh, NULL, NULL, NULL, false};
     drawn_t alone = draw(&red_alone, 1);
     const uint16_t red_pixel = pixel(alone.color, 0.0F);
     free(alone.scratch);
@@ -169,8 +169,8 @@ test_two_instances_appear_at_their_own_models(void) {
 
     work->left = placed(-3.0F, 0.0F, 1.0F);
     work->right = placed(3.0F, 0.0F, 1.0F);
-    const r3d_instance_t both[] = {{&work->red.mesh, &work->left, NULL, NULL},
-                                   {&work->green.mesh, &work->right, NULL, NULL}};
+    const r3d_instance_t both[] = {{&work->red.mesh, &work->left, NULL, NULL, false},
+                                   {&work->green.mesh, &work->right, NULL, NULL, false}};
     const drawn_t drawn = draw(both, 2);
     TEST_ASSERT_EQUAL_HEX16(red_pixel, pixel(drawn.color, -3.0F));
     TEST_ASSERT_EQUAL_HEX16(green_pixel, pixel(drawn.color, 3.0F));
@@ -201,8 +201,8 @@ test_position_ticks_keep_a_placed_instance_in_model_units(void) {
     work->ticks.node.bounds = work->ticks.cluster.bounds;
     work->ticks.mesh.position_scale = POSITION_SCALE;
     const mat4f_t model = placed(3.0F, 0.0F, 1.0F);
-    const r3d_instance_t reference = {&work->unit.mesh, &model, NULL, NULL},
-                         scaled = {&work->ticks.mesh, &model, NULL, NULL};
+    const r3d_instance_t reference = {&work->unit.mesh, &model, NULL, NULL, false},
+                         scaled = {&work->ticks.mesh, &model, NULL, NULL, false};
     const drawn_t expected = draw(&reference, 1);
     const drawn_t actual = draw(&scaled, 1);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(actual.color, 3.0F));
@@ -240,8 +240,8 @@ test_a_scale_widens_an_instance_about_its_position(void) {
     make_quad(&red, 255, 0, 0, 0);
     /* 1.5 units from the centre is outside the unit quad and inside a scale of 2. */
     const mat4f_t doubled_at = placed(0.0F, 0.0F, 2.0F);
-    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL};
-    const r3d_instance_t doubled = {&red.mesh, &doubled_at, NULL, NULL};
+    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t doubled = {&red.mesh, &doubled_at, NULL, NULL, false};
     drawn_t drawn = draw(&plain, 1);
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 1.5F));
     free(drawn.scratch);
@@ -258,8 +258,8 @@ test_a_rotation_turns_an_instance_about_its_position(void) {
     transformf_t pose = transformf_identity();
     transformf_set_rotation(&pose, (quatf_t){0, 1, 0, 0});
     const mat4f_t half_turn = transformf_compute_matrix(&pose);
-    const r3d_instance_t as_built = {&offset.mesh, NULL, NULL, NULL};
-    const r3d_instance_t turned = {&offset.mesh, &half_turn, NULL, NULL};
+    const r3d_instance_t as_built = {&offset.mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t turned = {&offset.mesh, &half_turn, NULL, NULL, false};
     drawn_t drawn = draw(&as_built, 1);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 3.0F));
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, -3.0F));
@@ -281,8 +281,10 @@ test_a_nearer_instance_covers_a_farther_one_whichever_is_drawn_first(void) {
     make_quad(&work->red, 255, 0, 0, 0);
     make_quad(&green, 0, 255, 0, 0);
     const mat4f_t nearer = placed(0.0F, -2.0F, 1.0F);
-    const r3d_instance_t near_first[] = {{&green.mesh, &nearer, NULL, NULL}, {&work->red.mesh, NULL, NULL, NULL}};
-    const r3d_instance_t far_first[] = {{&work->red.mesh, NULL, NULL, NULL}, {&green.mesh, &nearer, NULL, NULL}};
+    const r3d_instance_t near_first[] = {{&green.mesh, &nearer, NULL, NULL, false},
+                                         {&work->red.mesh, NULL, NULL, NULL, false}};
+    const r3d_instance_t far_first[] = {{&work->red.mesh, NULL, NULL, NULL, false},
+                                        {&green.mesh, &nearer, NULL, NULL, false}};
     drawn_t drawn = draw(near_first, 2);
     const uint16_t first = pixel(drawn.color, 0.0F);
     free(drawn.scratch);
@@ -338,8 +340,8 @@ test_world_boxes_keep_every_copy_s_pixels_depth_and_clusters(void) {
     for (int i = 0; i < COPIES; i++) {
         const r3d_lit_mesh_t* mesh = i % 2 == 0 ? &unit->mesh : &ticks->mesh;
         boxes[i] = r3d_lit_mesh_world_bounds(mesh, &models[i]);
-        tested[i] = (r3d_instance_t){mesh, &models[i], NULL, NULL};
-        boxed[i] = (r3d_instance_t){mesh, &models[i], &boxes[i], NULL};
+        tested[i] = (r3d_instance_t){mesh, &models[i], NULL, NULL, false};
+        boxed[i] = (r3d_instance_t){mesh, &models[i], &boxes[i], NULL, false};
     }
     const drawn_t expected = draw(tested, COPIES);
     const drawn_t actual = draw(boxed, COPIES);
@@ -364,7 +366,7 @@ test_an_instance_whose_world_box_is_off_screen_is_skipped(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
     const box3f_t behind = {{-1.0F, -1.0F, -30.0F}, {1.0F, 1.0F, -20.0F}};
-    const r3d_instance_t boxed = {&red.mesh, NULL, &behind, NULL};
+    const r3d_instance_t boxed = {&red.mesh, NULL, &behind, NULL, false};
     const drawn_t drawn = draw(&boxed, 1);
     TEST_ASSERT_EQUAL_INT(0, drawn.stats.clusters);
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 0.0F));
@@ -390,12 +392,12 @@ static void
 test_a_world_box_wholly_outside_one_plane_skips_its_instance(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
-    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL};
+    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL, false};
     const drawn_t seen = draw(&plain, 1);
     TEST_ASSERT_EQUAL_INT(1, seen.stats.clusters);
     free(seen.scratch);
     for (size_t i = 0; i < sizeof OUTSIDE / sizeof OUTSIDE[0]; i++) {
-        const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[i].box, NULL};
+        const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[i].box, NULL, false};
         const drawn_t drawn = draw(&boxed, 1);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, drawn.stats.clusters, OUTSIDE[i].side);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, drawn.stats.triangles, OUTSIDE[i].side);
@@ -421,7 +423,8 @@ test_a_world_box_straddling_a_plane_keeps_the_instance_and_its_pixels(void) {
         transformf_set_position(&pose, (vec3f_t){EDGES[i].x, EDGES[i].y, 0.0F});
         const mat4f_t model = transformf_compute_matrix(&pose);
         const box3f_t box = r3d_lit_mesh_world_bounds(&red.mesh, &model);
-        const r3d_instance_t unboxed = {&red.mesh, &model, NULL, NULL}, boxed = {&red.mesh, &model, &box, NULL};
+        const r3d_instance_t unboxed = {&red.mesh, &model, NULL, NULL, false},
+                             boxed = {&red.mesh, &model, &box, NULL, false};
         const drawn_t expected = draw(&unboxed, 1);
         const drawn_t actual = draw(&boxed, 1);
         TEST_ASSERT_EQUAL_INT_MESSAGE(1, expected.stats.clusters, EDGES[i].side);
@@ -433,7 +436,7 @@ test_a_world_box_straddling_a_plane_keeps_the_instance_and_its_pixels(void) {
         free(actual.scratch);
     }
     const box3f_t across_near = {{-0.1F, -0.1F, -9.5F}, {0.1F, 0.1F, -8.5F}};
-    const r3d_instance_t boxed = {&red.mesh, NULL, &across_near, NULL};
+    const r3d_instance_t boxed = {&red.mesh, NULL, &across_near, NULL, false};
     const drawn_t drawn = draw(&boxed, 1);
     TEST_ASSERT_EQUAL_INT(1, drawn.stats.clusters);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 0.0F));
@@ -444,7 +447,7 @@ static void
 test_with_culling_off_an_off_screen_world_box_does_not_skip(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
-    const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[0].box, NULL};
+    const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[0].box, NULL, false};
     const drawn_t on = draw(&boxed, 1);
     TEST_ASSERT_EQUAL_INT(0, on.stats.clusters);
     free(on.scratch);
@@ -639,6 +642,21 @@ batch_rig(void) {
     return rig;
 }
 
+/* The batch drawn whole, into `got`, and its copies drawn one by one as
+ * instances, into `want`, each with `backdrop`. */
+static void
+draw_batch_and_each(batch_rig_t* rig, const r3d_batch_t* batch, int copies, bool backdrop, drawn_t* got,
+                    drawn_t* want) {
+    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, backdrop}, batch, 0};
+    *got = draw_with(NULL, 0, &batched, 1);
+    for (int i = 0; i < copies; i++) {
+        rig->models[i] = r3d_batch_copy_model(batch, i);
+        r3d_batch_copy_mesh(batch, &rig->q.mesh, i, &rig->views[i]);
+        rig->one_each[i] = (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL, backdrop};
+    }
+    *want = draw(rig->one_each, copies);
+}
+
 static void
 test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
     batch_rig_t* rig = batch_rig();
@@ -655,15 +673,10 @@ test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
     rig->turns[1] = turn_about_z(eighth);
     rig->turns[2] = turn_about_z(eighth / 2.0F);
     const r3d_batch_t batch = batch_of(&rig->q, &chunk, rig->places, rig->turns, COPIES);
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL}, &batch, 0};
-    const drawn_t got = draw_with(NULL, 0, &batched, 1);
+    drawn_t got;
+    drawn_t want;
+    draw_batch_and_each(rig, &batch, COPIES, false, &got, &want);
     TEST_ASSERT_EQUAL_INT(COPIES, got.drawn_count);
-    for (int i = 0; i < COPIES; i++) {
-        rig->models[i] = r3d_batch_copy_model(&batch, i);
-        r3d_batch_copy_mesh(&batch, &rig->q.mesh, i, &rig->views[i]);
-        rig->one_each[i] = (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL};
-    }
-    const drawn_t want = draw(rig->one_each, COPIES);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want.color, got.color, SIZE * SIZE);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want.depth, got.depth, SIZE * SIZE);
     /* The rows decode to the placements they were made from. */
@@ -675,6 +688,34 @@ test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
     TEST_ASSERT_EQUAL_HEX16(pixel(got.color, -3.0F), pixel(got.color, 3.0F));
     free(want.scratch);
     free(got.scratch);
+    free(rig);
+}
+
+/* A backdrop batch's copies draw as backdrops: as the same copies drawn one
+ * by one with the flag, each storing half the depth it would without it. */
+static void
+test_a_backdrop_batch_draws_each_copy_as_a_backdrop(void) {
+    enum { COPIES = 2 };
+
+    static const r3d_copy_chunk_t centre = {{0.0F, 0.0F, 0.0F}, CHUNK_REACH};
+    batch_rig_t* rig = batch_rig();
+    for (int i = 0; i < COPIES; i++) { /* unturned, at x = -3 and 3 */
+        rig->places[i] = place_at(6.0F * (float)i - 3.0F, 0);
+        rig->turns[i] = turn_about_z(0.0F);
+    }
+    const r3d_batch_t batch = batch_of(&rig->q, &centre, rig->places, rig->turns, COPIES);
+    drawn_t got;
+    drawn_t want;
+    draw_batch_and_each(rig, &batch, COPIES, true, &got, &want);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(want.depth, got.depth, SIZE * SIZE);
+    rig->one_each[0].backdrop = false;
+    const drawn_t plain = draw(rig->one_each, 1);
+    const uint16_t stored = pixel(got.depth, -3.0F);
+    TEST_ASSERT_NOT_EQUAL_UINT16(R3D_DEPTH_EMPTY, stored);
+    TEST_ASSERT_UINT16_WITHIN(1, pixel(plain.depth, -3.0F) / 2, stored);
+    free(want.scratch);
+    free(got.scratch);
+    free(plain.scratch);
     free(rig);
 }
 
@@ -787,10 +828,10 @@ test_a_chunk_off_screen_draws_none_of_its_copies(void) {
         rig->turns[i] = turn_about_z(0.0F);
     }
     const r3d_batch_t batch = batch_of(&rig->q, chunks, rig->places, rig->turns, R3D_BATCH_CHUNK_COPIES + 1);
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL}, &batch, 0};
+    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, false}, &batch, 0};
     const drawn_t got = draw_with(NULL, 0, &batched, 1);
     TEST_ASSERT_EQUAL_INT(1, got.drawn_count);
-    const r3d_instance_t alone = {&rig->q.mesh, NULL, NULL, NULL};
+    const r3d_instance_t alone = {&rig->q.mesh, NULL, NULL, NULL, false};
     const drawn_t want = draw(&alone, 1);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want.color, got.color, SIZE * SIZE);
     free(want.scratch);
@@ -798,7 +839,7 @@ test_a_chunk_off_screen_draws_none_of_its_copies(void) {
 
     /* Every copy away: nothing drawn, and the picture still clears. */
     const r3d_batch_t away = batch_of(&rig->q, chunks, rig->places, rig->turns, R3D_BATCH_CHUNK_COPIES);
-    const r3d_batch_draw_t gone = {{&rig->q.mesh, NULL, NULL, NULL}, &away, 0};
+    const r3d_batch_draw_t gone = {{&rig->q.mesh, NULL, NULL, NULL, false}, &away, 0};
     const drawn_t none = draw_with(NULL, 0, &gone, 1);
     TEST_ASSERT_EQUAL_INT(0, none.drawn_count);
     for (int p = 0; p < SIZE * SIZE; p++) {
@@ -821,7 +862,7 @@ test_a_copy_off_screen_in_a_kept_chunk_is_skipped(void) {
     const r3d_copy_place_t places[] = {{{0, 0, 0}, 0}, {{(int16_t)lroundf(WIDE * unit), 0, 0}, 0}};
     const r3d_copy_turn_t turns[] = {turn_about_z(0.0F), turn_about_z(0.0F)};
     const r3d_batch_t batch = batch_of(&q, &chunk, places, turns, 2);
-    const r3d_batch_draw_t batched = {{&q.mesh, NULL, NULL, NULL}, &batch, 0};
+    const r3d_batch_draw_t batched = {{&q.mesh, NULL, NULL, NULL, false}, &batch, 0};
     const drawn_t got = draw_with(NULL, 0, &batched, 1);
     TEST_ASSERT_EQUAL_INT(1, got.drawn_count);
     free(got.scratch);
@@ -849,6 +890,7 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_batch_draws_each_copy_as_the_instance_its_rows_place);
     RUN_TEST(test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour);
+    RUN_TEST(test_a_backdrop_batch_draws_each_copy_as_a_backdrop);
     RUN_TEST(test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours);
     RUN_TEST(test_a_chunk_off_screen_draws_none_of_its_copies);
     RUN_TEST(test_a_copy_off_screen_in_a_kept_chunk_is_skipped);

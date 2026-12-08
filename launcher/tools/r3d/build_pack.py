@@ -447,7 +447,8 @@ def expand_copies(scene, copies, rest_parts=None):
                                   position=[0.0, 0.0, 0.0], parent=item.object.name, kind="mesh_renderer", animator=None)
             objects.append(obj)
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
-                                             renderer=SimpleNamespace(colour_set=getattr(item.renderer, "colour_set", None))))
+                                             renderer=SimpleNamespace(colour_set=getattr(item.renderer, "colour_set", None),
+                                                                      backdrop=getattr(item.renderer, "backdrop", False))))
         shapes = {}
         for row in copies.get(item.asset_name, ()):
             shapes.setdefault(row["mesh"], []).append(row)
@@ -460,7 +461,8 @@ def expand_copies(scene, copies, rest_parts=None):
                                          renderer=SimpleNamespace(colour_set=scene_asset.BATCH_COLOUR_SET))
                          if far else None)
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
-                                             renderer=SimpleNamespace(copies=rows, far=alternate, far_error=error)))
+                                             renderer=SimpleNamespace(copies=rows, far=alternate, far_error=error,
+                                                                       backdrop=getattr(item.renderer, "backdrop", False))))
             if alternate is not None:
                 renderers.append(alternate)
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
