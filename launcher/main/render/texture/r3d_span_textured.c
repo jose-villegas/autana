@@ -67,7 +67,7 @@ R3D_PATH(far, "texture.far");
 
 static inline float
 plane_at(const r3d_span_plane_t* p, float x, float y) {
-    return p->base + (p->dx * x) + (p->dy * y);
+    return mathf_dot2c(p->dx, x, p->dy, y, p->base);
 }
 
 /* The mip level a sampler reads: level 0's side over its side, in powers of two. */
@@ -184,7 +184,7 @@ span_carry(const r3d_span_texture_setup_t* su, int y, int first, int last, bool 
  * start and then step in fixed point; each divide aims the next segment's
  * step at the true u and v, unwrapped, from where the steps so far reached.
  * In IRAM (RENDER_DIVIDE_ATTR). */
-static RENDER_DIVIDE_ATTR __attribute__((noinline)) void
+static RENDER_DIVIDE_ATTR __attribute__((noinline, flatten)) void
 fill_divided(const r3d_span_texture_setup_t* su, uint16_t* depth, uint16_t* color, int count, carry_t* c, float s,
              float t, float q, int x, int y) {
     float r = mathf_recip_approx(q);
@@ -195,12 +195,12 @@ fill_divided(const r3d_span_texture_setup_t* su, uint16_t* depth, uint16_t* colo
         const int n = mathi_min(su->divide, count - done);
         const float steps = (float)n;
         const float inverse = segment_inverse[n];
-        s += su->s.dx * steps;
-        t += su->t.dx * steps;
-        q += su->q.dx * steps;
+        s = fmaf(su->s.dx, steps, s);
+        t = fmaf(su->t.dx, steps, t);
+        q = fmaf(su->q.dx, steps, q);
         r = mathf_recip_approx(q);
-        const int32_t du = (int32_t)(((s * r * (float)UV_ONE) - u_at) * inverse);
-        const int32_t dv = (int32_t)(((t * r * (float)UV_ONE) - v_at) * inverse);
+        const int32_t du = (int32_t)(fmaf(s * r, (float)UV_ONE, -u_at) * inverse);
+        const int32_t dv = (int32_t)(fmaf(t * r, (float)UV_ONE, -v_at) * inverse);
         c->duv = pack_uv(du, 0) + (uint32_t)dv;
         fill_with(depth + done, color + done, n, c, &su->sampler, x + done, y, false);
         u_at += (float)(du * n);
@@ -275,7 +275,8 @@ pick_level(const r3d_span_texture_setup_t* su, const r3d_texture_t* texture) {
     const float dvdx = su->t.dx;
     const float dudy = su->s.dy;
     const float dvdy = su->t.dy;
-    const float rho2 = mathf_max((dudx * dudx) + (dvdx * dvdx), (dudy * dudy) + (dvdy * dvdy));
+    const float rho2 = mathf_max(vec2f_dot((vec2f_t){dudx, dvdx}, (vec2f_t){dudx, dvdx}),
+                                 vec2f_dot((vec2f_t){dudy, dvdy}, (vec2f_t){dudy, dvdy}));
     int level = 0;
     while (level + 1 < texture->levels && rho2 >= (float)(1U << (2 * (level + 1)))) {
         level++;
@@ -300,13 +301,11 @@ is_far(const r3d_span_target_t* target, const r3d_texture_t* texture, int level)
  * `su` set up. */
 typedef enum { SET_UP_EMPTY, SET_UP_FAR, SET_UP_DONE } set_up_result_t;
 
-/* A vertex colour's luminance, 0..255, as an 8.8 level, 255 the last. */
+/* A vertex colour's luminance, 0..255. */
 static inline float
-light_level(const r3d_span_vertex_t* v) {
-    const float luma =
-        (((float)R3D_TEXTURE_LUMA_R * v->r) + ((float)R3D_TEXTURE_LUMA_G * v->g) + ((float)R3D_TEXTURE_LUMA_B * v->b))
-        * (1.0F / (float)(1 << R3D_TEXTURE_LUMA_SHIFT));
-    return luma * ((float)LEVEL_MAX / (float)UINT8_MAX);
+vertex_luma(const r3d_span_vertex_t* v) {
+    return vec3f_dot((vec3f_t){R3D_TEXTURE_LUMA_R, R3D_TEXTURE_LUMA_G, R3D_TEXTURE_LUMA_B}, (vec3f_t){v->r, v->g, v->b})
+           * (1.0F / (float)(1 << R3D_TEXTURE_LUMA_SHIFT));
 }
 
 RENDER_TAIL_ATTR int
@@ -331,7 +330,7 @@ r3d_texture_segment_px(int divide_px, float affine_bend, float extent, float z_n
  * large u keeps its fraction through the products and divides; the level
  * stays the affine planes' pick. It sits at the flash tail, apart from
  * set_up(). */
-static RENDER_TAIL_ATTR __attribute__((noinline)) void
+static RENDER_TAIL_ATTR __attribute__((noinline, flatten)) void
 set_up_divide(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS],
               const vec2f_t uv[R3D_SPAN_CORNERS], const r3d_texture_t* texture, recti_t whole,
               r3d_span_texture_setup_t* su) {
@@ -356,14 +355,16 @@ set_up_divide(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[
     float s_q[R3D_SPAN_CORNERS];
     float t_q[R3D_SPAN_CORNERS];
     for (int i = 0; i < R3D_SPAN_CORNERS; i++) {
-        s_q[i] = (uv[i].x - origin.x) * scale * v[i]->z;
-        t_q[i] = (uv[i].y - origin.y) * scale * v[i]->z;
+        s_q[i] = (uv[i].x - origin.x) * scale;
+        t_q[i] = (uv[i].y - origin.y) * scale;
     }
     su->qx0 = whole.x;
     su->qy0 = whole.y;
-    su->q = r3d_span_plane_of(&f, v[0]->z, v[1]->z, v[2]->z);
-    su->s = r3d_span_plane_of(&f, s_q[0], s_q[1], s_q[2]);
-    su->t = r3d_span_plane_of(&f, t_q[0], t_q[1], t_q[2]);
+    su->q = r3d_span_plane_of(&f, v[0]->z, v[1]->z - v[0]->z, v[2]->z - v[0]->z);
+    const float s0 = s_q[0] * v[0]->z;
+    su->s = r3d_span_plane_of(&f, s0, fmaf(s_q[1], v[1]->z, -s0), fmaf(s_q[2], v[2]->z, -s0));
+    const float t0 = t_q[0] * v[0]->z;
+    su->t = r3d_span_plane_of(&f, t0, fmaf(t_q[1], v[1]->z, -t0), fmaf(t_q[2], v[2]->z, -t0));
 }
 
 /* Anchor the planes to the triangle's first visible pixel on a full canvas.
@@ -377,8 +378,8 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     if (!r3d_span_frame_of(v[0], v[1], v[2], x0, y0, &f)) {
         return SET_UP_EMPTY;
     }
-    su->s = r3d_span_plane_of(&f, uv[0].x, uv[1].x, uv[2].x);
-    su->t = r3d_span_plane_of(&f, uv[0].y, uv[1].y, uv[2].y);
+    su->s = r3d_span_plane_of(&f, uv[0].x, uv[1].x - uv[0].x, uv[2].x - uv[0].x);
+    su->t = r3d_span_plane_of(&f, uv[0].y, uv[1].y - uv[0].y, uv[2].y - uv[0].y);
     const int level = pick_level(su, texture);
     if (is_far(target, texture, level)) {
         R3D_PATH_HIT(far);
@@ -387,7 +388,8 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     su->x0 = x0;
     su->y0 = y0;
     const float depth_scale = (float)R3D_SPAN_DEPTH_MAX;
-    su->z = r3d_span_plane_of(&f, v[0]->z * depth_scale, v[1]->z * depth_scale, v[2]->z * depth_scale);
+    const float z0 = v[0]->z * depth_scale;
+    su->z = r3d_span_plane_of(&f, z0, fmaf(v[1]->z, depth_scale, -z0), fmaf(v[2]->z, depth_scale, -z0));
     su->depth_max = R3D_SPAN_DEPTH_MAX;
     if (target->skip_hidden) {
         su->depth_max = r3d_span_depth_cap_max(r3d_span_depth_cap(v[0], v[1], v[2]));
@@ -399,7 +401,10 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     const uint32_t mask = (1U << side_log2) - 1U;
     su->sampler = (r3d_span_texture_sampler_t){texture->texels[level], mask, mask << side_log2,
                                                (uint32_t)(V_INT_SHIFT - side_log2), texture};
-    su->level = r3d_span_plane_of(&f, light_level(v[0]), light_level(v[1]), light_level(v[2]));
+    const float level_scale = (float)LEVEL_MAX / (float)UINT8_MAX;
+    const float level0 = vertex_luma(v[0]) * level_scale;
+    su->level = r3d_span_plane_of(&f, level0, fmaf(vertex_luma(v[1]), level_scale, -level0),
+                                  fmaf(vertex_luma(v[2]), level_scale, -level0));
     return SET_UP_DONE;
 }
 
@@ -431,7 +436,7 @@ walk_rows(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, r
     }
 }
 
-static __attribute__((noinline)) void
+static __attribute__((noinline, flatten)) void
 walk_plain(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, recti_t box,
            const r3d_span_vertex_t* v0, const r3d_span_vertex_t* v1, const r3d_span_vertex_t* v2, bool long_on_left) {
     walk_rows(target, su, box, v0, v1, v2, long_on_left, WALK_FILL);
@@ -445,7 +450,7 @@ walk_divided(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su
 }
 
 /* At the flash tail, as fill_masked(). */
-static RENDER_TAIL_ATTR __attribute__((noinline)) void
+static RENDER_TAIL_ATTR __attribute__((noinline, flatten)) void
 walk_cut(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, recti_t box, const r3d_span_vertex_t* v0,
          const r3d_span_vertex_t* v1, const r3d_span_vertex_t* v2, bool long_on_left) {
     walk_rows(target, su, box, v0, v1, v2, long_on_left, WALK_CUT);

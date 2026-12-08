@@ -85,8 +85,13 @@ test_transition_blend_endpoints_midpoint_and_hemisphere(void) {
     release(&a);
 }
 
+static vec3f_t
+blend_vec3_reference(vec3f_t a, vec3f_t b, float from, float to) {
+    return (vec3f_t){fmaf(b.x, to, a.x * from), fmaf(b.y, to, a.y * from), fmaf(b.z, to, a.z * from)};
+}
+
 static void
-test_pose_blend_preserves_original_trs_bits(void) {
+test_pose_blend_matches_fused_trs_bits(void) {
     fixture_t a = fixture(), b = fixture(), out = fixture();
     static const float weights[] = {-1.0F, 0.0F, 0.3F, 1.0F / 3.0F, 0.999F, 1.0F, 2.0F};
     const quatf_t first = quatf_normalize((quatf_t){1, -2, 3, 4});
@@ -105,9 +110,8 @@ test_pose_blend_preserves_original_trs_bits(void) {
         for (int j = 0; j < JOINTS; j++) {
             const float to = mathf_clamp(weights[i], 0.0F, 1.0F);
             const float from = 1.0F - to;
-            const vec3f_t position =
-                vec3f_add(vec3f_scale(a.local[j].position, from), vec3f_scale(b.local[j].position, to));
-            const vec3f_t scale = vec3f_add(vec3f_scale(a.local[j].scale, from), vec3f_scale(b.local[j].scale, to));
+            const vec3f_t position = blend_vec3_reference(a.local[j].position, b.local[j].position, from, to);
+            const vec3f_t scale = blend_vec3_reference(a.local[j].scale, b.local[j].scale, from, to);
             const quatf_t rotation = quatf_nlerp(a.local[j].rotation, b.local[j].rotation, to);
             TEST_ASSERT_EQUAL_INT(0, memcmp(&position, &out.local[j].position, sizeof position));
             TEST_ASSERT_EQUAL_INT(0, memcmp(&scale, &out.local[j].scale, sizeof scale));
@@ -209,7 +213,7 @@ test_joint_binding_distinguishes_hash_collisions(void) {
 void
 suite_anim_pose(void) {
     RUN_TEST(test_joint_binding_distinguishes_hash_collisions);
-    RUN_TEST(test_pose_blend_preserves_original_trs_bits);
+    RUN_TEST(test_pose_blend_matches_fused_trs_bits);
     RUN_TEST(test_rest_and_multiple_roots);
     RUN_TEST(test_transition_blend_endpoints_midpoint_and_hemisphere);
     RUN_TEST(test_skeleton_binding_failure_index_and_sampling);

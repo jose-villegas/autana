@@ -83,7 +83,7 @@ r3d_skin_normal_palette(const mat4f_t* palette, int joints, mat4f_t world, mat3f
     return true;
 }
 
-enum { POSITION_AXES = 3, MATRIX_COLUMNS = 4 };
+enum { POSITION_AXES = 3, MATRIX_COLUMNS = 4, MAX_INFLUENCES = R3D_SKIN_INFLUENCES_MAX };
 
 enum { LIGHT_DIRECT, LIGHT_RENORMALISED, LIGHT_TABLE };
 
@@ -101,9 +101,9 @@ r3d_skin_palette(const r3d_skin_t* skin, const mat4f_t* model, int position_scal
 static inline __attribute__((always_inline)) void
 skin_blend_position_axis(const mat4f_t* joint, const int16_t bind[POSITION_AXES], int axis, float weight,
                          float* posed) {
-    const float position = (joint->m[axis][0] * (float)bind[0]) + (joint->m[axis][1] * (float)bind[1])
-                           + (joint->m[axis][2] * (float)bind[2]) + joint->m[axis][POSITION_AXES];
-    *posed += position * weight;
+    const float position = mathf_dot3c(joint->m[axis][0], (float)bind[0], joint->m[axis][1], (float)bind[1],
+                                       joint->m[axis][2], (float)bind[2], joint->m[axis][POSITION_AXES]);
+    *posed = fmaf(position, weight, *posed);
 }
 
 static inline __attribute__((always_inline)) void
@@ -117,6 +117,7 @@ static inline __attribute__((always_inline)) void
 skin_vertex(const uint8_t* record, int influences, const mat4f_t* palette, const int16_t bind[POSITION_AXES],
             int16_t out[POSITION_AXES]) {
     float posed[POSITION_AXES] = {0};
+#pragma GCC unroll MAX_INFLUENCES
     for (int i = 0; i < influences; i++) {
         const mat4f_t* joint = &palette[record[i]];
         const float weight = r3d_skin_weight(record, influences, i);
@@ -135,12 +136,13 @@ skin_lit_vertex(const uint8_t* record, int influences, const mat4f_t* palette, c
     const vec3f_t n = {(float)packed[0] * R3D_SKIN_NORMAL_RECIP, (float)packed[1] * R3D_SKIN_NORMAL_RECIP,
                        (float)packed[2] * R3D_SKIN_NORMAL_RECIP};
     float blended[POSITION_AXES] = {0};
+#pragma GCC unroll MAX_INFLUENCES
     for (int i = 0; i < influences; i++) {
         const float weight = r3d_skin_weight(record, influences, i);
         const mat3f_t* matrix = &normals[record[i]];
         for (int axis = 0; axis < POSITION_AXES; axis++) {
             const vec3f_t row = {matrix->m[axis][0], matrix->m[axis][1], matrix->m[axis][2]};
-            blended[axis] += vec3f_dot(row, n) * weight;
+            blended[axis] = fmaf(vec3f_dot(row, n), weight, blended[axis]);
         }
     }
     *normal = (vec3f_t){blended[0], blended[1], blended[2]};

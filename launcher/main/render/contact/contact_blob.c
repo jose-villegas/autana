@@ -90,21 +90,21 @@ project_row(const r3d_lens_t* lens, const blob_plane_t* blob, int y, int x0) {
     const float depth_units = lens->depth_near * R3D_DEPTH_NEAREST;
     const float depth_scale = depth_units / blob->distance;
     const float step = blob->normal.x * depth_scale;
-    const float bias = CONTACT_BLOB_DEPTH_BIAS_UNITS
-                       + (CONTACT_BLOB_DEPTH_BIAS_PIXELS * (fabsf(step) + fabsf(blob->normal.y * depth_scale)));
-    const float row = (blob->normal.y * row_y + blob->normal.z) * depth_scale;
+    const float bias = fmaf(CONTACT_BLOB_DEPTH_BIAS_PIXELS, fabsf(step) + fabsf(blob->normal.y * depth_scale),
+                            CONTACT_BLOB_DEPTH_BIAS_UNITS);
+    const float row = fmaf(blob->normal.y, row_y, blob->normal.z) * depth_scale;
     const float first_x = (float)x0 + 0.5F - lens->project.cx;
-    float encoded = row + (first_x * step);
+    float encoded = fmaf(first_x, step, row);
     const float near_limit = depth_units / lens->project.near_z;
     return (blob_row_t){row_y, depth_units, step, bias, encoded, near_limit, first_x};
 }
 
 static void
 project_ellipse_row(blob_plane_t* blob, const blob_row_t* row) {
-    const vec3f_t first = {(row->first_x * row->depth_units) - (blob->centre.x * row->encoded),
-                           (row->row_y * row->depth_units) - (blob->centre.y * row->encoded),
-                           row->depth_units - (blob->centre.z * row->encoded)};
-    const vec3f_t step = {row->depth_units - (blob->centre.x * row->step), -blob->centre.y * row->step,
+    const vec3f_t first = {fmaf(-blob->centre.x, row->encoded, row->first_x * row->depth_units),
+                           fmaf(-blob->centre.y, row->encoded, row->row_y * row->depth_units),
+                           fmaf(-blob->centre.z, row->encoded, row->depth_units)};
+    const vec3f_t step = {fmaf(-blob->centre.x, row->step, row->depth_units), -blob->centre.y * row->step,
                           -blob->centre.z * row->step};
     blob->delta = (vec2f_t){vec3f_dot(first, blob->u), vec3f_dot(first, blob->v)};
     blob->delta_step = (vec2f_t){vec3f_dot(step, blob->u), vec3f_dot(step, blob->v)};
@@ -112,7 +112,7 @@ project_ellipse_row(blob_plane_t* blob, const blob_row_t* row) {
 
 static inline bool
 radial_coverage(float distance_squared, float encoded, float inverse_strength_root, unsigned threshold) {
-    return distance_squared < (1.0F - radius_roots[threshold] * inverse_strength_root) * encoded * encoded;
+    return distance_squared < fmaf(-radius_roots[threshold], inverse_strength_root, 1.0F) * encoded * encoded;
 }
 
 static inline __attribute__((always_inline)) void
@@ -125,12 +125,12 @@ draw_row(const r3d_span_target_t* target, const r3d_lens_t* lens, blob_plane_t* 
     vec3f_t delta_step;
     vec3f_t delta;
     if (circular) {
-        delta_step = (vec3f_t){(row.depth_units - blob->centre.x * row.step) * blob->inverse_scale.x,
+        delta_step = (vec3f_t){fmaf(-blob->centre.x, row.step, row.depth_units) * blob->inverse_scale.x,
                                -blob->centre.y * row.step * blob->inverse_scale.y,
                                -blob->centre.z * row.step * blob->inverse_scale.z};
-        delta = (vec3f_t){(row.first_x * row.depth_units - blob->centre.x * encoded) * blob->inverse_scale.x,
-                          (row.row_y * row.depth_units - blob->centre.y * encoded) * blob->inverse_scale.y,
-                          (row.depth_units - blob->centre.z * encoded) * blob->inverse_scale.z};
+        delta = (vec3f_t){fmaf(-blob->centre.x, encoded, row.first_x * row.depth_units) * blob->inverse_scale.x,
+                          fmaf(-blob->centre.y, encoded, row.row_y * row.depth_units) * blob->inverse_scale.y,
+                          fmaf(-blob->centre.z, encoded, row.depth_units) * blob->inverse_scale.z};
     } else {
         project_ellipse_row(blob, &row);
         delta = (vec3f_t){blob->delta.x, blob->delta.y, 0};
@@ -258,7 +258,7 @@ project_shape(const r3d_lens_t* lens, const contact_blob_t* footprint, blob_plan
     const float uu = vec3f_dot(footprint->u, footprint->u);
     const float vv = vec3f_dot(footprint->v, footprint->v);
     const float uv = vec3f_dot(footprint->u, footprint->v);
-    const float determinant = (uu * vv) - (uv * uv);
+    const float determinant = mathf_diff_products(uu, vv, uv, uv);
     if (!(determinant > 0)) {
         return false;
     }

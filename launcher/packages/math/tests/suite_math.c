@@ -931,6 +931,17 @@ test_quatf_looking_keeps_roll_across_both_poles(void) {
 }
 
 static void
+test_quatf_looking_parallel_up_keeps_fallback_roll(void) {
+    const vec3f_t forward = {1.0F, 0.8F, 0.9F};
+    const quatf_t fallback = quatf_looking(forward, vec3f_back());
+    const quatf_t parallel = quatf_looking(forward, forward);
+    const quatf_t opposite = quatf_looking(forward, vec3f_scale(forward, -1.0F));
+    const vec3f_t up = vec3f_up();
+    assert_vec3(quatf_rotate(fallback, up), quatf_rotate(parallel, up));
+    assert_vec3(quatf_rotate(fallback, up), quatf_rotate(opposite, up));
+}
+
+static void
 test_transformf_aims_with_quatf_pole_roll(void) {
     const vec3f_t position = {1, 2, 3};
     const vec3f_t down = vec3f_down();
@@ -949,6 +960,7 @@ suite_math(void) {
     RUN_TEST(test_quatf_from_to_near_antiparallel);
     RUN_TEST(test_quatf_from_to_uses_least_aligned_axis_near_opposition);
     RUN_TEST(test_quatf_looking_keeps_roll_across_both_poles);
+    RUN_TEST(test_quatf_looking_parallel_up_keeps_fallback_roll);
     RUN_TEST(test_transformf_aims_with_quatf_pole_roll);
     RUN_TEST(test_quatf_from_to_rotates_directions_at_any_scale);
     RUN_TEST(test_quatf_from_to_handles_half_turns);

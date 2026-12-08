@@ -398,6 +398,14 @@ test_normal_palette_refuses_nonfinite_inverse(void) {
 }
 
 static void
+test_normal_palette_refuses_identical_rows(void) {
+    const mat4f_t palette = {
+        {{1.0F, 0.8F, 0.9F, 0.0F}, {1.0F, 0.8F, 0.9F, 0.0F}, {1.0F, 0.8F, 0.9F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
+    mat3f_t normal;
+    TEST_ASSERT_FALSE(r3d_skin_normal_palette(&palette, 1, mat4f_identity(), &normal));
+}
+
+static void
 test_default_direct_preserves_blended_normal_length(void) {
     fixture_t* f = malloc(sizeof *f);
     TEST_ASSERT_NOT_NULL(f);
@@ -864,6 +872,7 @@ suite_skin_light(void) {
     RUN_TEST(test_irradiance_table_preserves_range_and_matches_float);
     RUN_TEST(test_default_direct_preserves_blended_normal_length);
     RUN_TEST(test_normal_palette_refuses_nonfinite_inverse);
+    RUN_TEST(test_normal_palette_refuses_identical_rows);
     RUN_TEST(test_distinct_joint_determinants_preserve_weights);
     RUN_TEST(test_joint_nonuniform_scale);
     RUN_TEST(test_entity_nonuniform_scale);

@@ -20,20 +20,20 @@ typedef struct {
     float at, dx, dy;
 } screen_plane_t;
 
-static screen_plane_t
+static inline __attribute__((always_inline)) screen_plane_t
 screen_plane(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c, float area2, float va,
              float vb, float vc) {
     const float ux = (float)(b->x - a->x);
     const float uy = (float)(b->y - a->y);
     const float wx = (float)(c->x - a->x);
     const float wy = (float)(c->y - a->y);
-    return (screen_plane_t){va, (((vb - va) * wy) - ((vc - va) * uy)) / area2,
-                            (((vc - va) * ux) - ((vb - va) * wx)) / area2};
+    return (screen_plane_t){va, fmaf(vb - va, wy, -((vc - va) * uy)) / area2,
+                            fmaf(vc - va, ux, -((vb - va) * wx)) / area2};
 }
 
 static inline float
 screen_value(const screen_plane_t* p, float x, float y) {
-    return p->at + (p->dx * x) + (p->dy * y);
+    return mathf_dot2c(p->dx, x, p->dy, y, p->at);
 }
 
 /* The bits of one row of the screen mask's tile. */
@@ -49,7 +49,7 @@ typedef struct {
 } screen_fill_t;
 
 /* Pixel `x` of `row`, `y`, inside the triangle and the mask. */
-static void
+static inline __attribute__((always_inline)) void
 screen_pixel(const r3d_span_target_t* target, const screen_fill_t* fill, const r3d_span_row_t* row, int y, int x,
              int32_t cx) {
     const float fx = (float)(cx - fill->a->x);
@@ -68,7 +68,7 @@ screen_pixel(const r3d_span_target_t* target, const screen_fill_t* fill, const r
 }
 
 /* Row `y` of `box`: the pixels whose centres the edges `e` hold and the mask keeps. */
-static void
+static inline __attribute__((always_inline)) void
 screen_row(const r3d_span_target_t* target, const screen_fill_t* fill, const r3d_span_edge_t e[3], recti_t box, int y,
            uint16_t mask) {
     const r3d_span_row_t row = r3d_span_row(target, y);

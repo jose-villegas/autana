@@ -71,6 +71,19 @@ mathf_mul(float a, float b) {
     return a * b;
 }
 
+/* Recover the rounded product's residual so equal products cancel. */
+static inline float
+mathf_diff_products(float a, float b, float c, float d) {
+    const float cd = c * d;
+    const float residual = fmaf(-c, d, cd);
+    return fmaf(a, b, -cd) + residual;
+}
+
+static inline float
+mathf_sub_mul(float c, float a, float b) {
+    return fmaf(-a, b, c);
+}
+
 static inline float
 mathf_div(float a, float b) {
     return a / b;
@@ -83,13 +96,13 @@ mathf_div(float a, float b) {
 /* exact: y = 1/a */
 /* FAST_PATH(mathf_recip_f, div_recip_f, MATHF_RECIP_ULP_LIMIT) */
 
-static inline float
+static inline __attribute__((always_inline)) float
 mathf_recip(float a) {
 #if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
     float y;
     __asm__("recip0.s %0, %1" : "=f"(y) : "f"(a));
-    y += y * (1.0F - (a * y));
-    return y + (y * (1.0F - (a * y)));
+    y = fmaf(y, fmaf(-a, y, 1.0F), y);
+    return fmaf(y, fmaf(-a, y, 1.0F), y);
 #else
     return 1.0F / a;
 #endif
@@ -107,7 +120,7 @@ mathf_recip_approx(float a) {
 #if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
     float y;
     __asm__("recip0.s %0, %1" : "=f"(y) : "f"(a));
-    return y + y * (1.0F - a * y);
+    return fmaf(y, fmaf(-a, y, 1.0F), y);
 #else
     return 1.0F / a;
 #endif
@@ -139,7 +152,7 @@ mathf_rsqrt_approx(float value) {
 #if defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP
     float seed;
     __asm__("rsqrt0.s %0, %1" : "=f"(seed) : "f"(value));
-    return seed * (1.5F - 0.5F * value * seed * seed);
+    return seed * (fmaf(-(0.5F * value * seed), seed, 1.5F));
 #else
     return 1.0F / sqrtf(value);
 #endif
@@ -151,8 +164,8 @@ static inline __attribute__((always_inline)) float
 mathf_rsqrt_normal(float value) {
     float seed;
     __asm__("rsqrt0.s %0, %1" : "=f"(seed) : "f"(value));
-    seed += (0.5F * seed) * (1.0F - (value * seed) * seed);
-    return seed + (0.5F * seed) * (1.0F - (value * seed) * seed);
+    seed = fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
+    return fmaf(0.5F * seed, fmaf(-(value * seed), seed, 1.0F), seed);
 }
 #endif
 
@@ -220,7 +233,7 @@ mathf_wmul(float a, float b) {
 
 static inline float
 mathf_lerp(float a, float b, float t) {
-    return a + (b - a) * t;
+    return fmaf(b - a, t, a);
 }
 
 static inline float

@@ -11,8 +11,9 @@
 #include "math/linear/vec3_template.h"
 #include "math/scalar/mathf.h"
 
-MATH_DEFINE_VEC3(vec3f, float, float, mathf)
+MATH_DEFINE_VEC3(vec3f, float, float, mathf, MATH_VEC3_FUSED_DIFF_PRODUCTS)
 MATH_DEFINE_VEC_LERP(vec3f, float, mathf, 3)
+MATH_DEFINE_VEC3_MADD(vec3f, float, mathf)
 MATH_DEFINE_VEC3_NORMALIZE(vec3f, float, mathf)
 MATH_DEFINE_VEC_SWIZZLE(vec3f, vec2f, float)
 

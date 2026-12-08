@@ -107,10 +107,10 @@ draw_triangle(const r3d_span_target_t* target, const r3d_span_vertex_t v[R3D_SPA
 }
 
 #ifndef DEVICE_BUILD
-#define CEILING_FOUR_FLAT_CHECKSUM 0x57208113U
+#define CEILING_FOUR_FLAT_CHECKSUM 0xAC7E17A5U
 #define VERTEX_DITHER_CHECKSUM     0xDA4716C8U
 
-/* Checksums pin colour and depth from the source revision recorded by record_span_oracle.sh. */
+/* Checksums pin colour and depth with the host float semantics. */
 static uint32_t
 span_checksum(bool dither) {
     const r3d_span_target_t target = fixture();

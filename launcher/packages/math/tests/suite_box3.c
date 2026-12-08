@@ -322,8 +322,9 @@ test_box3_empty_operands_never_overlap(void) {
 
 static float
 inline_radius(vec3f_t e, planef_t plane) {
-    return mathf_add(mathf_add(mathf_mul(mathf_abs(plane.normal.x), e.x), mathf_mul(mathf_abs(plane.normal.y), e.y)),
-                     mathf_mul(mathf_abs(plane.normal.z), e.z));
+    const float x = fabsf(plane.normal.x) * e.x;
+    const float xy = fmaf(fabsf(plane.normal.y), e.y, x);
+    return fmaf(fabsf(plane.normal.z), e.z, xy);
 }
 
 static bool

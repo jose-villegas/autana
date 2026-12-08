@@ -64,6 +64,11 @@ mathx_mul(int32_t a, int32_t b) {
 }
 
 static inline int32_t
+mathx_sub_mul(int32_t c, int32_t a, int32_t b) {
+    return mathx_sub(c, mathx_mul(a, b));
+}
+
+static inline int32_t
 mathx_div(int32_t num, int32_t den) {
     if (den == 0) {
         return num > 0 ? INT32_MAX : (num < 0 ? INT32_MIN : 0);
