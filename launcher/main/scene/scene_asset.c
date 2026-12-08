@@ -7,6 +7,7 @@
 
 #include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
+#include "math/scalar/mathi.h"
 #include "scene/scene_asset.h"
 #include "scene/scene_internal.h"
 
@@ -81,7 +82,7 @@ nonnegative(float value) {
 static bool
 parents_pad_zero(asset_view_t entry, const scene_asset_t* scene) {
     const uint32_t end = (uint32_t)((const uint8_t*)(scene->parents + scene->entity_count) - entry.data);
-    const uint32_t padded = end + ((ENTRY_ALIGNMENT - (end % ENTRY_ALIGNMENT)) % ENTRY_ALIGNMENT);
+    const size_t padded = mathi_size_ceil(end, ENTRY_ALIGNMENT);
     return asset_entry_zero(entry, end, padded < entry.size ? padded : entry.size);
 }
 

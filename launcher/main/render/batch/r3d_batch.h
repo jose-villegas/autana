@@ -29,7 +29,7 @@ typedef struct {
 
 /* What the cull reads of every copy. */
 typedef struct {
-    int16_t offset[3];   /* from the chunk's centre */
+    vec3s_t offset;      /* from the chunk's centre */
     uint16_t colour_set; /* the mesh's LCOL set */
 } r3d_copy_place_t;
 
@@ -37,7 +37,7 @@ typedef struct {
  * R3D_COPY_STEPS of R3D_COPY_TURN_RANGE, and which one the largest, never negative,
  * stood in for. Read only for copies the cull keeps. */
 typedef struct {
-    int16_t rotation[3];
+    vec3s_t rotation;
     uint16_t largest; /* 0..3: x, y, z, w */
 } r3d_copy_turn_t;
 
