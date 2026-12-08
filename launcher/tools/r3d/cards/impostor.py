@@ -21,7 +21,8 @@ from r3d.poses import camera_basis, camera_rays, focal_px
 from r3d.ray_query import RayQuery
 
 SILHOUETTE_SAMPLES_PER_TEXEL = 2
-IMPOSTOR_SWEEP_PIXELS = (64, 48, 32, 24, 16, 12, 8, 6, 4)
+# The sweep's smallest height in pixels; each octave above it adds its 1.5x half-step.
+IMPOSTOR_SWEEP_MIN_PIXELS = 4
 IMPOSTOR_SWEEP_EYES = 8
 IMPOSTOR_SWEEP_REGION_SAMPLES = 3
 IMPOSTOR_SWEEP_DIRECTION_DECIMALS = 12
@@ -62,6 +63,22 @@ class SwitchDetail:
     distances: list[float]
     crop: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]
     rank: tuple[int, ...]
+
+
+def sweep_pixels(height):
+    """Sweep heights from the smallest up to the picture's full height, largest first: each octave of the smallest
+    and its 1.5x half-step, then the full height itself."""
+    steps, octave = {int(height)}, IMPOSTOR_SWEEP_MIN_PIXELS
+    while octave < height:
+        steps.update(step for step in (octave, octave * 3 // 2) if step < height)
+        octave *= 2
+    return tuple(sorted(steps, reverse=True))
+
+
+def always_card(switch, rows):
+    """A copy that switches at its largest measured height passes the summed rule at every height it is seen at, so
+    its impostor stands in for its geometry everywhere."""
+    return switch is not None and switch == rows[0].pixels
 
 
 def shape_sphere(carved):
@@ -202,7 +219,8 @@ def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(boar
         to_source = inverse, -inverse @ placement.position
         scale = np.linalg.norm(placement.matrix, ord=2)
     # Runtime projects errors at the sphere's nearest distance.
-    steps = np.asarray(IMPOSTOR_SWEEP_PIXELS)
+    ladder = sweep_pixels(size[1])
+    steps = np.asarray(ladder)
     nearest = 2 * radius * scale * focal / steps
     usable = nearest >= camera.near_z
     steps, distances = steps[usable], nearest[usable] + radius * scale
@@ -270,7 +288,7 @@ def measured_switch(src, carved, impostor, scene, query, coarsest, *, size=(boar
         return None, []
     switch, rows = None, []
     summed = np.zeros_like(next(iter(counts.values())))
-    for pixels in reversed(IMPOSTOR_SWEEP_PIXELS):
+    for pixels in reversed(ladder):
         if pixels in counts:
             summed += counts[pixels]
             row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed))

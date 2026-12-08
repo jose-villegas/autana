@@ -59,7 +59,7 @@ from r3d.objects import allocate
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
-from r3d.cards.impostor import coarsest_shape, make_impostor, measured_switch, with_switch_error
+from r3d.cards.impostor import always_card, coarsest_shape, make_impostor, measured_switch, with_switch_error
 from r3d.scene_asset import world_placement
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
@@ -506,7 +506,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
                                mesh_report=mesh_report, curves=curves)
-    far_stored = 0
+    far_stored = far_drawn = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
         camera = getattr(getattr(scene, 'camera', None), 'component', None)
@@ -519,10 +519,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         size = panel if score is None else score.size
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         for shape in shapes:
-            row, stored = bake_far_level(original_src, job, scene, geometry, shape, full_query,
-                                         size, tolerance, placement, sweep_details, recorder)
+            row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, full_query,
+                                                size, tolerance, placement, sweep_details, recorder)
             rows.append(row)
             far_stored += stored
+            far_drawn += drawn
     for group, card_shape, _ in accepted_cards:
         shade_cards(src, job, scene, group, card_shape, occluder, bounce)
         shapes = [] if shapes is None else shapes
@@ -542,7 +543,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
                                           for obj in stand_ins if obj in visibility_culled}
-    drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0])
+    drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0]) + far_drawn
     stored = mesh_report.get('stored_total', len(tris) + card_triangles[1]) + far_stored
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
@@ -551,7 +552,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
 
 
 def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, placement, sweep_details, recorder):
-    """Attach the masked sibling if it saves triangles and matches the coarsest cut."""
+    """Attach the masked sibling if it saves triangles and matches the coarsest cut; the triangles it adds to the
+    stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
     copies = shape['copies']
     finest = len(copies[0][1][2])
     name = src.object_names[int(copies[0][0].object_name)]
@@ -576,21 +578,30 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, tolerance, pla
                                         placement=placement, details=details)
         impostor = with_switch_error(impostor, shape, switch, tolerance)
     qualified = candidate and switch is not None
-    stored = texture_bytes = 0
+    cards_only = qualified and always_card(switch, sweep)
+    stored = drawn = texture_bytes = level_bytes = level_triangles = 0
+    if cards_only:
+        # The impostor stands in at every height, so the prototype's mesh levels leave the bake.
+        shape['cards_only'] = True
+        level_triangles = sum(len(mesh.tris) for mesh, _ in meshes.values())
+        level_bytes = sum(len(data) for built in meshes.values() for _, _, data in shape_products(job, shape, name, built))
+        stored -= finest * len(groups)
+        drawn = len(copies) * (triangles - finest)
     if qualified:
         material = int(impostor.shape['labels'][0])
         group = SimpleNamespace(material=material, copies=[instance for instance, _ in copies])
         shade_cards(src, job, scene, group, impostor.shape, geometry.intersector, geometry.bounce)
         shape['impostor'] = impostor
-        stored = triangles * len(groups)
+        stored += triangles * len(groups)
         texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
     row = dict(shape=name, copies=len(copies), finest_triangles=finest, impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,
-               qualified=qualified, texture_bytes=texture_bytes, switch_px=switch)
+               qualified=qualified, texture_bytes=texture_bytes, switch_px=switch, cards_only=cards_only,
+               dropped_triangles=level_triangles, dropped_bytes=level_bytes)
     log("impostor: " + ", ".join(f"{key}={value}" for key, value in row.items()))
     row['sweep'] = [asdict(step) for step in sweep]
-    return row, stored
+    return row, stored, drawn
 
 
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
@@ -725,22 +736,25 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
         suffix = mesh_bundle.FAR_SUFFIX if impostor is not None else ""
         mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name, sibling=suffix)
         reflect = np.diag([-1 if mirrored else 1, 1, 1])
-        built = meshes.get(id(first))
-        if built is None:
-            built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
-        entries.extend(shape_products(job, shape, mesh_id, built))
+        cards_only = shape.get('cards_only', False)
+        if not cards_only:
+            built = meshes.get(id(first))
+            if built is None:
+                built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
+            entries.extend(shape_products(job, shape, mesh_id, built))
         if impostor is not None:
             far = mesh_id + suffix
             far_copies = [(instance, far_lit[id(instance)]) for instance, _ in copies]
             built = shape_mesh(job, scene, geometry, impostor.shape, far_copies, reflect, double_sided, recorder)
             entries.extend(shape_products(job, impostor.shape, far, built))
         for index, (instance, _) in enumerate(copies):
-            row = dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index), mesh=mesh_id,
+            row = dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index),
+                       mesh=far if cards_only else mesh_id,
                        matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
                        colour_set=index, owner=job.object.name if job.object else name,
                        match=shape["rule"]["match"], first=first_name,
                        source=geometry.src.object_names[int(instance.object_name)])
-            if impostor is not None:
+            if impostor is not None and not cards_only:
                 row.update(far=far, far_error=impostor.error)
             rows.append(row)
     return entries, rows

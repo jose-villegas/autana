@@ -60,7 +60,10 @@ def report_tables(out, shapes, details):
                              f'{row.level_wrong_order} | {"yes" if passed else "no"} | {row.summed_iou:.3f} | '
                              f'{row.summed_level_iou:.3f} | {row.summed_wrong_order} | {row.summed_level_wrong_order} | '
                              f'{"yes" if summed_pass else "no"} | {near:.4g}–{far:.4g} |')
-            lines += ['', 'No switch: keeps its geometry.' if switch is None else f'Switch at {switch} px.']
+            verdict = ('No switch: keeps its geometry.' if switch is None else
+                       f'Passes at every height: cards only, {shape["dropped_triangles"]} level triangles and '
+                       f'{shape["dropped_bytes"]} bytes dropped.' if shape.get('cards_only') else f'Switch at {switch} px.')
+            lines += ['', verdict]
     (out / 'switch.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 

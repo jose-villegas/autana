@@ -57,7 +57,9 @@ title MCOP FAR row, one cell a byte
 
 An impostor is a masked `~far` mesh with its own colour sets in the same
 order as the geometry mesh. The copy's colour set selects both. An absent
-impostor has an empty id and zero error.
+impostor has an empty id and zero error. A copy whose impostor stands in at
+every measured height names the `~far` mesh as its `mesh`, with no far row
+values; its shape stores no geometry mesh.
 
 For a card copy, the match map names the source `material`. The optional
 `objects` list names the source objects represented by the cards. A match

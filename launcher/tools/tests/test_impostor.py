@@ -125,17 +125,17 @@ class ImpostorTests(unittest.TestCase):
                                size=SWEEP_RENDER_SIZE)
 
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
-        from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS
+        from r3d.cards.impostor import sweep_pixels
 
         slab = {'slab': (BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES)}
         # (intersection, union, wrong order) at each height for the impostor and the level.
         tiny = ((0, 1, 0), (1, 1, 0))
         tie = ((1, 1, 0), (1, 1, 0))
-        for largest, expected in ((((4, 4, 0), (2, 4, 0)), IMPOSTOR_SWEEP_PIXELS[0]),
+        for largest, expected in ((((4, 4, 0), (2, 4, 0)), sweep_pixels(SWEEP_RENDER_SIZE[1])[0]),
                                   (((2, 4, 0), (4, 4, 0)), None),
                                   (((4, 4, 1), (2, 4, 0)), None)):
             with self.subTest(largest=largest), patch('r3d.cards.impostor.sweep_view') as view:
-                counts = [largest, *([tie] * (len(IMPOSTOR_SWEEP_PIXELS) - 2)), tiny]
+                counts = [largest, *([tie] * (len(sweep_pixels(SWEEP_RENDER_SIZE[1])) - 2)), tiny]
                 view.side_effect = [(pair, None) for pair in counts]
                 switch, rows = self.sweep(slab)
                 self.assertEqual(switch, expected)
@@ -148,12 +148,12 @@ class ImpostorTests(unittest.TestCase):
     def test_thin_legs_keep_overlap_at_the_smallest_height(self):
         from r3d.cards import CARD_MIP_LEVELS, IMPOSTOR_TEXELS
         from r3d.cards.emit import masked_shape
-        from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS, Impostor
+        from r3d.cards.impostor import Impostor, sweep_pixels
         from r3d.poses import focal_px
 
         focal = focal_px(*SWEEP_RENDER_SIZE, SWEEP_LENS)
         texel = SIDE / IMPOSTOR_TEXELS
-        smallest = min(IMPOSTOR_SWEEP_PIXELS)
+        smallest = min(sweep_pixels(SWEEP_RENDER_SIZE[1]))
         radius = np.hypot(SIDE, SIDE) / 2
         leg_offset = radius * (1 / smallest + 1 / (2 * focal))
         legs = SIDE / 2 + np.array([-leg_offset, leg_offset])
@@ -176,13 +176,13 @@ class ImpostorTests(unittest.TestCase):
         self.assertGreater(rows[-1].iou, 0)
 
     def test_slab_switches_at_largest_height_when_coarse_loses_outline(self):
-        from r3d.cards.impostor import IMPOSTOR_SWEEP_PIXELS
+        from r3d.cards.impostor import sweep_pixels
 
         slab = BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES
         coarse = plate(SIDE / 2, SIDE / 2, SIDE / 8)
         switch, rows = self.sweep({'slab': slab}, coarse)
-        self.assertEqual(switch, IMPOSTOR_SWEEP_PIXELS[0])
-        self.assertEqual([row.pixels for row in rows], list(IMPOSTOR_SWEEP_PIXELS))
+        self.assertEqual(switch, sweep_pixels(SWEEP_RENDER_SIZE[1])[0])
+        self.assertEqual([row.pixels for row in rows], list(sweep_pixels(SWEEP_RENDER_SIZE[1])))
         for row in rows:
             self.assertGreater(row.iou, row.level_iou)
             self.assertEqual(row.wrong_order, row.level_wrong_order)
@@ -314,6 +314,36 @@ class ImpostorTests(unittest.TestCase):
         rest = len(geometry.tris)
         self.assertEqual(geometry.mesh_report['scene_total'], rest + 2 * report['finest_triangles'])
         self.assertEqual(geometry.mesh_report['stored_total'], rest + report['finest_triangles'] + report['impostor_triangles'])
+
+    def test_a_copy_passing_at_every_height_drops_its_mesh_levels(self):
+        from r3d import mesh_asset, mesh_bundle, mesh_import
+        from r3d.cards import impostor as impostor_module
+
+        measured = impostor_module.measured_switch
+
+        def every_height(*args, **kwargs):
+            _, rows = measured(*args, **kwargs)
+            return rows[0].pixels, rows
+
+        job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+        kept = geometry.mesh_report
+        with patch('r3d.mesh_import.measured_switch', every_height):
+            job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+        report, = geometry.mesh_report['impostors']
+        self.assertTrue(report['cards_only'])
+        self.assertGreater(report['dropped_triangles'], 0)
+        self.assertGreater(report['dropped_bytes'], 0)
+        mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
+        entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+        far, = [name for name, kind, _ in entries if kind == mesh_asset.TYPE and name.endswith(mesh_bundle.FAR_SUFFIX)]
+        self.assertEqual([row['mesh'] for row in rows], [far, far])
+        self.assertTrue(all(not row['far'] and not row['far_error'] for row in rows))
+        self.assertFalse(any(name.startswith(far.removesuffix(mesh_bundle.FAR_SUFFIX) + '.')
+                             or name == far.removesuffix(mesh_bundle.FAR_SUFFIX)
+                             for name, kind, _ in entries if kind == mesh_asset.TYPE))
+        saved = report['finest_triangles'] - report['impostor_triangles']
+        self.assertEqual(geometry.mesh_report['stored_total'], kept['stored_total'] - report['finest_triangles'])
+        self.assertEqual(geometry.mesh_report['scene_total'], kept['scene_total'] - len(rows) * saved)
 
     def test_levels_rebuild_preserves_far_products_and_copy_rows(self):
         from r3d import mesh_bundle, mesh_import
