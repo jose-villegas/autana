@@ -213,13 +213,22 @@ test_parallel_axes_are_refused(void) {
     enum { SIZE = 1 };
 
     const float axis_length = 0.8F;
-    const float parallel_lengths[] = {axis_length, 0.3F};
+    /* The last case has 20-bit mantissa components on all three axes and v = 3u exactly. Its cross product is
+     * exactly zero, yet the dot-product form uu*vv - uv*uv rounds to a positive residual (1.4e-7): a guard on that
+     * form lets the zero cross product reach the normalization, which raises FE_INVALID. */
+    const float noisy = 0x1.025b6p-1F;
+    const contact_blob_t cases[] = {
+        {.u = {axis_length, 0, 0}, .v = {axis_length, 0, 0}},
+        {.u = {axis_length, 0, 0}, .v = {0.3F, 0, 0}},
+        {.u = {noisy, 0x1.07218p-1F, 0x1.00248p-1F}, .v = {3 * noisy, 3 * 0x1.07218p-1F, 3 * 0x1.00248p-1F}},
+    };
     blob_fixture_t f = blob_fixture_make(SIZE);
     fenv_t environment;
     TEST_ASSERT_EQUAL_INT(0, feholdexcept(&environment));
-    for (size_t i = 0; i < sizeof parallel_lengths / sizeof parallel_lengths[0]; i++) {
-        const contact_blob_t blob = {
-            .centre = {0, 0, BLOB_DEPTH}, .u = {axis_length, 0, 0}, .v = {parallel_lengths[i], 0, 0}, .strength = 1};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        contact_blob_t blob = cases[i];
+        blob.centre = (vec3f_t){0, 0, BLOB_DEPTH};
+        blob.strength = 1;
         contact_blobs_draw(&f.target, &f.lens, &blob, 1, f.work);
     }
     const int exceptions = fetestexcept(FE_INVALID | FE_DIVBYZERO);
