@@ -12,7 +12,7 @@
     /* from_box = (box centre, length(box half extent)). */                                                            \
     static inline P##_t P##_from_box(B##_t b) {                                                                        \
         const V##_t e = B##_half_extent(b);                                                                            \
-        return (P##_t){B##_centre(b), OPS##_sqrt(V##_dot(e, e))};                                                      \
+        return (P##_t){B##_centre(b), V##_length(e)};                                                                  \
     }                                                                                                                  \
                                                                                                                        \
     /* bounds = (centre - r, centre + r), the enclosing box. */                                                        \

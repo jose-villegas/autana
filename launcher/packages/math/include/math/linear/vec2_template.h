@@ -58,4 +58,9 @@
     static inline P##_t P##_clamp_length(P##_t a, T most) {                                                            \
         const T len = P##_length(a);                                                                                   \
         return len > most ? P##_scale(a, OPS##_div(most, len)) : a;                                                    \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* reject = a - b * (dot(a, b) / dot(b, b)), a's part perpendicular to b. Precondition: b is nonzero. */           \
+    static inline P##_t P##_reject(P##_t a, P##_t b) {                                                                 \
+        return P##_sub(a, P##_scale(b, OPS##_div(P##_dot(a, b), P##_dot(b, b))));                                      \
     }

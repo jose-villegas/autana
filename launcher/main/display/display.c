@@ -129,7 +129,7 @@ display_candidate(vec3f_t v, int current, bool tilt_limits) {
     }
     const viewport_quarter_axes_t axes = viewport_quarter_axes(current);
     const float aligned = (v.x * (float)axes.x_down) + (v.y * (float)axes.y_down);
-    const float plane = sqrtf((v.x * v.x) + (v.y * v.y));
+    const float plane = vec2f_length((vec2f_t){v.x, v.y});
     if (quarter != current && aligned >= plane * DISPLAY_ADJACENT_MIN_COS) {
         return DISPLAY_QUARTER_NONE;
     }

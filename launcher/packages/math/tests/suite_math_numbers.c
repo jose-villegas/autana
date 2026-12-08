@@ -266,6 +266,18 @@ test_vec2_length_and_clamp_length(void) {
     TEST_ASSERT_TRUE(vec2f_equal(vec2f_zero(), vec2f_clamp_length(vec2f_zero(), 0.0F)));
 }
 
+/* reject keeps only the part across b, whatever b's length, and leaves a perpendicular a alone. */
+static void
+test_reject_removes_the_part_along_b(void) {
+    static const vec3f_t a = {3.0F, 4.0F, 12.0F};
+    const vec3f_t across = vec3f_reject(a, (vec3f_t){0.0F, 2.0F, 0.0F});
+    TEST_ASSERT_TRUE(vec3f_equal((vec3f_t){3.0F, 0.0F, 12.0F}, across));
+    TEST_ASSERT_TRUE(vec3f_equal(across, vec3f_reject(across, vec3f_up())));
+    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON * 16.0F, 0.0F, vec3f_dot(vec3f_reject(a, A), A));
+    const vec2f_t flat = vec2f_reject((vec2f_t){3.0F, 4.0F}, (vec2f_t){-5.0F, 0.0F});
+    TEST_ASSERT_TRUE(vec2f_equal((vec2f_t){0.0F, 4.0F}, flat));
+}
+
 /* The double-precision reference runs on the host only: the device's FPU is single precision. */
 #ifndef ESP_PLATFORM
 static void
@@ -2419,6 +2431,7 @@ suite_math_numbers(void) {
     RUN_TEST(test_normalize_divide_zero_and_float);
     RUN_TEST(test_length_is_the_root_of_the_self_dot);
     RUN_TEST(test_vec2_length_and_clamp_length);
+    RUN_TEST(test_reject_removes_the_part_along_b);
 #ifndef ESP_PLATFORM
     RUN_TEST(test_fixed_normalize_saturation_edges);
 #endif
