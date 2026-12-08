@@ -338,7 +338,7 @@ test_rotate_around_what_it_faces_keeps_facing_it_at_the_same_distance(void) {
     transformf_look_at(&t, point, vec3f_unit_y());
     transformf_rotate_around(&t, point, (vec3f_t){0.3F, 1.0F, -0.5F}, 1.1F);
     const vec3f_t to_point = vec3f_sub(point, t.position);
-    const float reach = sqrtf(vec3f_dot(to_point, to_point));
+    const float reach = vec3f_length(to_point);
     TEST_ASSERT_FLOAT_WITHIN(SLACK, 5.0F, reach);
     assert_vec3f(vec3f_scale(to_point, 1.0F / reach), quatf_rotate(t.rotation, vec3f_unit_z()));
 }
@@ -566,6 +566,28 @@ test_vecf_wrap_offset_bounds(void) {
     const vec3f_t got3 = vec3f_wrap(v, lo, hi);
     CHECK_VEC2(TEST_ASSERT_EQUAL_FLOAT, 1, got2, 3.5F, 1.5F, 0);
     CHECK_VEC3(TEST_ASSERT_EQUAL_FLOAT, 1, got3, 3.5F, 1.5F, 1.5F);
+}
+
+/* Each slot dropped and put back: the three kept come back as given and the
+ * dropped one, taken positive, from the unit length. */
+static void
+test_quatf_from_smallest_three_restores_each_slot(void) {
+    const float q[4] = {-0.5F, 0.5F, 0.5F, 0.5F};
+    for (int largest = 0; largest < 4; largest++) {
+        float rest[3];
+        for (int i = 0, k = 0; i < 4; i++) {
+            if (i != largest) {
+                rest[k++] = q[i];
+            }
+        }
+        const quatf_t got = quatf_from_smallest_three((vec3f_t){rest[0], rest[1], rest[2]}, largest);
+        const float c[4] = {got.x, got.y, got.z, got.w};
+        for (int i = 0; i < 4; i++) {
+            TEST_ASSERT_FLOAT_WITHIN(SLACK, i == largest ? fabsf(q[i]) : q[i], c[i]);
+        }
+    }
+    const quatf_t overfull = quatf_from_smallest_three((vec3f_t){0.8F, 0.8F, 0.0F}, 3);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, overfull.w);
 }
 
 static void
@@ -1015,6 +1037,7 @@ test_transformf_aims_with_quatf_pole_roll(void) {
 
 void
 suite_math(void) {
+    RUN_TEST(test_quatf_from_smallest_three_restores_each_slot);
     RUN_TEST(test_quatf_from_to_near_antiparallel);
     RUN_TEST(test_quatf_from_to_uses_least_aligned_axis_near_opposition);
     RUN_TEST(test_quatf_looking_keeps_roll_across_both_poles);

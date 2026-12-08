@@ -18,7 +18,7 @@ typedef struct r3d_lens r3d_lens_t; /* r3d_pipeline.h */
 #define R3D_BATCH_CHUNK_COPIES 16
 /* A copy's offset from its chunk's centre and the three smaller components of
  * its rotation's unit quaternion, each over this many steps of its range. */
-#define R3D_COPY_STEPS         32767
+#define R3D_COPY_STEPS         INT16_MAX
 /* 1/sqrt(2): no smaller component of a unit quaternion is larger in magnitude. */
 #define R3D_COPY_TURN_RANGE    0.70710678F
 
@@ -30,7 +30,7 @@ typedef struct {
 
 /* What the cull reads of every copy. */
 typedef struct {
-    int16_t offset[3];   /* from the chunk's centre */
+    vec3s_t offset;      /* from the chunk's centre */
     uint16_t colour_set; /* the mesh's LCOL set */
 } r3d_copy_place_t;
 
@@ -38,7 +38,7 @@ typedef struct {
  * R3D_COPY_STEPS of R3D_COPY_TURN_RANGE, and which one the largest, never negative,
  * stood in for. Read only for copies the cull keeps. */
 typedef struct {
-    int16_t rotation[3];
+    vec3s_t rotation;
     uint16_t largest; /* 0..3: x, y, z, w */
 } r3d_copy_turn_t;
 

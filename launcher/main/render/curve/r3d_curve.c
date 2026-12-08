@@ -320,8 +320,7 @@ line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, co
     }
     const float dx = b->x - a->x;
     const float dy = b->y - a->y;
-    const float coverage =
-        ink * mathf_sqrt(vec2f_dot((vec2f_t){dx, dy}, (vec2f_t){dx, dy})) * mathf_recip(mathf_abs(dy));
+    const float coverage = ink * vec2f_length((vec2f_t){dx, dy}) * mathf_recip(mathf_abs(dy));
     const float ts[R3D_SPAN_LINE_ENDS] = {t0, t1};
     corner_t ends[R3D_SPAN_LINE_ENDS];
 

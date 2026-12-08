@@ -1051,7 +1051,7 @@ read_gravity_input(input_motion_t* motion, int* gx, int* gy, int* flow, int* jos
     const vec3f_t g = input_gravity();
     *gx = (int)lroundf(g.x * INPUT_ACCEL_ONE_G);
     *gy = (int)lroundf(g.y * INPUT_ACCEL_ONE_G);
-    *flow = (int)lroundf(hypotf(g.x, g.y) * SAND_FLOW_ONE);
+    *flow = (int)lroundf(vec2f_length(vec3f_xy(g)) * SAND_FLOW_ONE);
     *jostle = sand_controls_jostle(input_shake());
     (void)input_read_motion(motion);
 }

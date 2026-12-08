@@ -679,10 +679,7 @@ raster_lod_morph(const raster_t* raster, const render_view_t* view, const r3d_in
 /* Whether culling skips a sphere, in world units, whole. */
 static bool
 world_cull_skips_sphere(const world_cull_t* world, spheref_t sphere) {
-    const vec3f_t r = {sphere.radius, sphere.radius, sphere.radius};
-    return world->cull
-           && world_bounds_outside((box3f_t){vec3f_sub(sphere.centre, r), vec3f_add(sphere.centre, r)}, world->planes,
-                                   world->eye_reach);
+    return world->cull && world_bounds_outside(spheref_bounds(sphere), world->planes, world->eye_reach);
 }
 
 /* The placement scales spheres and model-space errors uniformly. */
@@ -692,7 +689,7 @@ model_scale(const mat4f_t* model) {
         return 1.0F;
     }
     const vec3f_t x = {model->m[0][0], model->m[1][0], model->m[2][0]};
-    return mathf_sqrt(vec3f_dot(x, x));
+    return vec3f_length(x);
 }
 
 static spheref_t

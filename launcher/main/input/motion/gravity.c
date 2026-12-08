@@ -7,9 +7,6 @@
 #include "math/scalar/math_const.h"
 #include "math/scalar/units.h"
 
-#define HALF_TURN_DEG      180.0F
-#define RADIANS_PER_DEGREE (MATH_PI / HALF_TURN_DEG)
-
 void
 gravity_reset(gravity_t* g) {
     *g = (gravity_t){.down = {0.0F, 0.0F, -1.0F}, .primed = false};
@@ -18,7 +15,7 @@ gravity_reset(gravity_t* g) {
 static vec3f_t
 predict(gravity_t* g, vec3f_t raw, float dt) {
     const vec3f_t rate = vec3f_sub(raw, g->gyro_bias);
-    const vec3f_t w = vec3f_scale(rate, RADIANS_PER_DEGREE);
+    const vec3f_t w = vec3f_scale(rate, MATH_RADIANS_PER_DEGREE);
     g->down = vec3f_normalize(vec3f_sub(g->down, vec3f_scale(vec3f_cross(w, g->down), dt)));
     return rate;
 }
@@ -86,7 +83,7 @@ correct_accepted(gravity_t* g, vec3f_t direction, float weight, float dt) {
      * about itself changes nothing. Convert the radian correction to bias in deg/s. */
     const vec3f_t correction = vec3f_cross(g->down, direction);
     const vec3f_t bias =
-        vec3f_add(g->gyro_bias, vec3f_scale(correction, GRAVITY_BIAS_KI * weight * dt / RADIANS_PER_DEGREE));
+        vec3f_add(g->gyro_bias, vec3f_scale(correction, GRAVITY_BIAS_KI * weight * dt / MATH_RADIANS_PER_DEGREE));
     const vec3f_t hi = {IMU_GYRO_BIAS_MAX_DPS, IMU_GYRO_BIAS_MAX_DPS, IMU_GYRO_BIAS_MAX_DPS};
     g->gyro_bias = vec3f_clamp(bias, vec3f_scale(hi, -1.0F), hi);
     /* dt/(tau+dt) approximates exponential smoothing without a per-frame expf. */
@@ -96,7 +93,7 @@ correct_accepted(gravity_t* g, vec3f_t direction, float weight, float dt) {
 
 static void
 correct_acceleration(gravity_t* g, vec3f_t a, vec3f_t rate, uint32_t dt_us, float dt) {
-    const float magnitude = sqrtf(vec3f_dot(a, a));
+    const float magnitude = vec3f_length(a);
     const float error = fabsf(magnitude - 1.0F);
     const bool still =
         vec3f_dot(rate, rate) < GRAVITY_STILL_DPS * GRAVITY_STILL_DPS && gravity_accel_trusted(magnitude);
@@ -186,7 +183,7 @@ gravity_strength(const gravity_t* g) {
         return 0.0F;
     }
     const vec2f_t plane = vec3f_xy(g->down);
-    return mathf_clamp(sqrtf(vec2f_dot(plane, plane)), 0.0F, 1.0F);
+    return mathf_clamp(vec2f_length(plane), 0.0F, 1.0F);
 }
 
 bool

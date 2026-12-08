@@ -7576,7 +7576,7 @@ test_runtime_scale_and_reflection_match_float_reference(void) {
         scene_animation_step(columns(scene), 0);
         TEST_ASSERT_TRUE(columns(scene)->animators[row_of(entity)].posed);
         const vec3f_t normal = {1 / scales[i], 0, 1};
-        const float facing = normal.z / sqrtf(vec3f_dot(normal, normal));
+        const float facing = normal.z / vec3f_length(normal);
         const float albedo = powf(skin->bind.colors[0][0] / (float)R3D_SKIN_LIGHT_BYTE_SCALE, R3D_SKIN_LIGHT_GAMMA);
         const int expected = (int)lrintf(R3D_SKIN_LIGHT_BYTE_SCALE * powf(albedo * facing, 1 / R3D_SKIN_LIGHT_GAMMA));
         TEST_ASSERT_UINT8_WITHIN(2, expected, skin->colors[0][0]);
@@ -7743,9 +7743,7 @@ static void
 test_scene_light_rotation_shades_only_skin_and_matches_kernel(void) {
     static const char* const skins[] = {"rig.skin2", "rig.skin4"};
 
-    enum { DEGREES_HALF_TURN = 180 };
-
-    const vec3f_t sun_angles = {40.0F * MATH_PI / DEGREES_HALF_TURN, 30.0F * MATH_PI / DEGREES_HALF_TURN, 0};
+    const vec3f_t sun_angles = {40.0F * MATH_PI / MATH_HALF_TURN_DEGREES, 30.0F * MATH_PI / MATH_HALF_TURN_DEGREES, 0};
     for (size_t i = 0; i < sizeof skins / sizeof skins[0]; i++) {
         entity_t scene = rig_fixture(skins[i], NULL);
         check_scene_light_rotation(scene, sun_angles);

@@ -22,7 +22,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from r3d import gltf_skin  # noqa: E402
-from r3d.gltf_preview import linear_to_srgb  # noqa: E402
+from render.colour_maths import srgb_encode_byte  # noqa: E402
 
 FPS = 30
 
@@ -64,8 +64,7 @@ def write(asset, path, sheet):
     out += struct.pack("<6I", len(asset.positions), len(asset.joints), len(sampled), sampled.index((clip, time)),
                        sampled.index((clip, 0.0)), frame_count(asset, clip))
     for normal, joints, weights, colour in zip(asset.normals, asset.joint_indices, asset.weights, colours):
-        srgb = [int(round(255 * linear_to_srgb(c))) for c in colour[:3]]
-        out += struct.pack("<3f4B4f4B", *normal, *joints, *weights, *srgb, 0)
+        out += struct.pack("<3f4B4f4B", *normal, *joints, *weights, *srgb_encode_byte(colour[:3]), 0)
     for clip, time in sampled:
         for m in asset.joint_matrices(asset.sample(clip, time)):
             out += struct.pack("<9f", *m[0:3], *m[4:7], *m[8:11])

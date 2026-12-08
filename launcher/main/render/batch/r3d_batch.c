@@ -13,33 +13,22 @@ r3d_batch_chunks(int copies) {
 vec3f_t
 r3d_batch_copy_position(const r3d_batch_t* batch, int copy) {
     const r3d_copy_chunk_t* chunk = &batch->chunks[copy / R3D_BATCH_CHUNK_COPIES];
-    const int16_t* offset = batch->places[copy].offset;
-    const float step = chunk->reach / (float)R3D_COPY_STEPS;
-    return vec3f_add(chunk->centre, vec3f_scale((vec3f_t){offset[0], offset[1], offset[2]}, step));
+    return vec3f_add(chunk->centre, vec3f_from_vec3s(batch->places[copy].offset, chunk->reach / (float)R3D_COPY_STEPS));
 }
 
 mat4f_t
 r3d_batch_copy_model(const r3d_batch_t* batch, int copy) {
     const r3d_copy_turn_t* turn = &batch->turns[copy];
-    const float step = R3D_COPY_TURN_RANGE / (float)R3D_COPY_STEPS;
-    float q[4];
-    float rest = 1.0F;
-    for (int i = 0, k = 0; i < 4; i++) {
-        if (i != turn->largest) {
-            q[i] = (float)turn->rotation[k++] * step;
-            rest -= q[i] * q[i];
-        }
-    }
-    q[turn->largest] = mathf_sqrt(mathf_max(rest, 0.0F));
-    return mat4f_from_trs(r3d_batch_copy_position(batch, copy), (quatf_t){q[0], q[1], q[2], q[3]}, vec3f_one());
+    const vec3f_t rest = vec3f_from_vec3s(turn->rotation, R3D_COPY_TURN_RANGE / (float)R3D_COPY_STEPS);
+    return mat4f_from_trs(r3d_batch_copy_position(batch, copy), quatf_from_smallest_three(rest, turn->largest),
+                          vec3f_one());
 }
 
 float
 r3d_batch_copy_radius(const r3d_lit_mesh_t* mesh) {
-    const box3f_t root = box3f_from_box3s(mesh->nodes[0].bounds, 1.0F / (float)mesh->position_scale);
-    const vec3f_t centre = box3f_centre(root);
-    const vec3f_t half = box3f_half_extent(root);
-    return mathf_sqrt(vec3f_dot(centre, centre)) + mathf_sqrt(vec3f_dot(half, half));
+    const spheref_t root =
+        spheref_from_box(box3f_from_box3s(mesh->nodes[0].bounds, 1.0F / (float)mesh->position_scale));
+    return vec3f_length(root.centre) + root.radius;
 }
 
 spheref_t
