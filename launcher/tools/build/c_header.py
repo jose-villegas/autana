@@ -10,7 +10,7 @@ from build.math_constants import MATH_HEADERS, math_constant_table
 # The <stdint.h> limits a define may be spelled with.
 STDINT_LIMITS = {f"{kind}{bits}_MAX": (1 << (bits - (kind == "INT"))) - 1
                  for kind in ("UINT", "INT") for bits in (8, 16, 32, 64)}
-STDINT_NAME = re.compile(r"\b(?:U?INT(?:8|16|32|64)_MAX)\b")
+STDINT_NAME = re.compile(r"\b(" + "|".join(STDINT_LIMITS) + r")\b")
 LITERAL_SUFFIX = re.compile(
     r"\b(0[xX][0-9a-fA-F]+)[uUlL]+\b|(?<![\w.])([0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)[fFuUlL]+\b")
 

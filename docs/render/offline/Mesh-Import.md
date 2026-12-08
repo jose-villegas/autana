@@ -102,13 +102,6 @@ The far skin stays the source of its sheet's back colours, read where a vertex's
 point where the ray misses; a point farther from every sheet than half that shell's thickness reads its front.
 Simplification keeps the sheet's border on its border. The sheet casts the light; open sheets stay whole.
 
-A source can place the same object several times on one spot, and the copies tie in depth pixel by pixel. An
-object whose faces all lie on another's is dropped: same facing, parallel within `COINCIDENT_PARALLEL`, within one
-position-scale unit.
-
-Of two copies the larger object stays, then the lower index, so the surface is still drawn once. An object only
-partly on another stays whole. The import log names each dropped copy and the object it lies on.
-
 ### Skin lighting
 
 | Option | Keys | What it does | Default | Constraint | Option link |
@@ -675,6 +668,13 @@ the reserve, so a larger rest leaves less for the start.
 An OBJ object is an `o` or `g` group; an ungrouped file uses its stem.
 A glTF object is a mesh node, placed by its world transform. A nameless
 node uses its index. Only vertices referenced by triangles belong to an object.
+
+A source can place the same object several times on one spot, and the copies tie in depth pixel by pixel. An
+object is dropped when each of its faces lies on one face of a larger object: same facing, parallel within
+`COINCIDENT_PARALLEL`, within one position-scale unit.
+
+Of equal objects the lower index stays, so the surface is still drawn once. An object only partly on another stays
+whole, and so does a copy triangulated another way. The import log names each dropped copy and the object it lies on.
 
 [`objects/objects_report.py`](../../../launcher/tools/r3d/objects/objects_report.py)
 reports shared shapes after the import's alpha mask.

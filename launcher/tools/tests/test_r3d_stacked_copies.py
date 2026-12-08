@@ -58,9 +58,20 @@ class StackedCopiesTests(unittest.TestCase):
         objects = np.concatenate([objects, [1]])
         self.assertFalse(stacked_copies(points, tris, objects, TOLERANCE).drop.any())
 
-    def test_every_dropped_face_lies_on_a_face_that_stays(self):
+    def test_a_copy_is_kept_by_an_object_that_stays(self):
         result = stacked_copies(*squares(0.0, 0.01, 0.02, 0.03), TOLERANCE)
         self.assertTrue(set(result.kept_by.values()).isdisjoint(result.kept_by))
+
+    def test_a_face_across_a_hole_stays_though_every_sample_lands_on_some_face(self):
+        outer = [(0, 0), (SIDE, 0), (SIDE, SIDE), (0, SIDE)]
+        inner = [(4, 4), (8, 4), (8, 8), (4, 8)]
+        ring = np.array([(x, y, 0.0) for x, y in outer + inner])
+        frame = [[k, (k + 1) % 4, 4 + (k + 1) % 4] for k in range(4)] + [[k, 4 + (k + 1) % 4, 4 + k] for k in range(4)]
+        across = np.array([[0.5, 0.5, 0.01], [9.5, 0.5, 0.01], [0.5, 9.5, 0.01]])
+        points = np.concatenate([ring, across])
+        tris = np.concatenate([frame, [[8, 9, 10]]])
+        objects = np.array([0] * len(frame) + [1])
+        self.assertFalse(stacked_copies(points, tris, objects, TOLERANCE).drop.any())
 
 
 if __name__ == "__main__":
