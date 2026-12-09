@@ -12,6 +12,7 @@
 
 #ifndef DEVICE_BUILD
 #include <fenv.h>
+#include <float.h>
 #endif
 
 enum { BLOB_WIDTH = 9, BLOB_HEIGHT = 9, BLOB_CENTRE = 4, BLOB_DEPTH = 4 };
@@ -213,13 +214,22 @@ test_parallel_axes_are_refused(void) {
     enum { SIZE = 1 };
 
     const float axis_length = 0.8F;
-    const float parallel_lengths[] = {axis_length, 0.3F};
+    /* The last case has 20-bit mantissa components on all three axes and v = 3u exactly. Its cross product is
+     * exactly zero, yet the dot-product form uu*vv - uv*uv rounds to a positive residual (1.4e-7): a guard on that
+     * form lets the zero cross product reach the normalization, which raises FE_INVALID. */
+    const float noisy = 0x1.025b6p-1F;
+    const contact_blob_t cases[] = {
+        {.u = {axis_length, 0, 0}, .v = {axis_length, 0, 0}},
+        {.u = {axis_length, 0, 0}, .v = {0.3F, 0, 0}},
+        {.u = {noisy, 0x1.07218p-1F, 0x1.00248p-1F}, .v = {3 * noisy, 3 * 0x1.07218p-1F, 3 * 0x1.00248p-1F}},
+    };
     blob_fixture_t f = blob_fixture_make(SIZE);
     fenv_t environment;
     TEST_ASSERT_EQUAL_INT(0, feholdexcept(&environment));
-    for (size_t i = 0; i < sizeof parallel_lengths / sizeof parallel_lengths[0]; i++) {
-        const contact_blob_t blob = {
-            .centre = {0, 0, BLOB_DEPTH}, .u = {axis_length, 0, 0}, .v = {parallel_lengths[i], 0, 0}, .strength = 1};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        contact_blob_t blob = cases[i];
+        blob.centre = (vec3f_t){0, 0, BLOB_DEPTH};
+        blob.strength = 1;
         contact_blobs_draw(&f.target, &f.lens, &blob, 1, f.work);
     }
     const int exceptions = fetestexcept(FE_INVALID | FE_DIVBYZERO);
@@ -234,6 +244,36 @@ test_parallel_axes_are_refused(void) {
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xffffff), color);
 }
 #endif
+
+/* Draws one footprint whose axes are equal-length and sin^2 apart, and returns the centre pixel. */
+static uint16_t
+draw_axes_apart(float sine_squared) {
+    enum { SIZE = 1 };
+
+    const float axis_length = 0.8F;
+    const float sine = sqrtf(sine_squared);
+    const float cosine = sqrtf(1.0F - sine_squared);
+    blob_fixture_t f = blob_fixture_make(SIZE);
+    const contact_blob_t blob = {.centre = {0, 0, BLOB_DEPTH},
+                                 .u = {axis_length, 0, 0},
+                                 .v = {axis_length * cosine, axis_length * sine, 0},
+                                 .strength = 1};
+    contact_blobs_draw(&f.target, &f.lens, &blob, 1, f.work);
+    const uint16_t color = f.color[0];
+    free(f.work);
+    free(f.depth);
+    free(f.color);
+    return color;
+}
+
+static void
+test_axes_refused_only_below_the_sine_limit(void) {
+    /* Half and twice CONTACT_BLOB_SINE_SQUARED_MIN (4 epsilon): a guard on the bare determinant draws both. */
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(RGB565BE(0xffffff), draw_axes_apart(2.0F * FLT_EPSILON),
+                                    "axes at sin^2 = 2 epsilon must be refused");
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(RGB565BE(0xffffff), draw_axes_apart(8.0F * FLT_EPSILON),
+                                  "axes at sin^2 = 8 epsilon must still draw");
+}
 
 static void
 test_full_mask_rectangle(void) {
@@ -324,6 +364,7 @@ suite_contact_blob(void) {
 #ifndef DEVICE_BUILD
     RUN_TEST(test_parallel_axes_are_refused);
 #endif
+    RUN_TEST(test_axes_refused_only_below_the_sine_limit);
     RUN_TEST(test_blob_depth_radius_rows_strength);
     RUN_TEST(test_blob_squared_falloff);
     RUN_TEST(test_blob_coplanar_floor_matches_unoccluded_disc);

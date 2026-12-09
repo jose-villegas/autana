@@ -1738,9 +1738,11 @@ rsqrt_component_error(float expected, float actual) {
     return a > b ? a - b : b - a;
 }
 
+/* The sweep isolates the rsqrt error: its dot products are quatf_dot and its interpolation takes
+ * quatf_nlerp's fused steps, so only the normalization is exact. */
 static quatf_t
 rsqrt_exact_quaternion(quatf_t q) {
-    const float d = ((q.x * q.x + q.y * q.y) + q.z * q.z) + q.w * q.w;
+    const float d = quatf_dot(q, q);
     const float k = 1.0F / sqrtf(d);
     return (quatf_t){q.x * k, q.y * k, q.z * k, q.w * k};
 }
@@ -1772,15 +1774,15 @@ rsqrt_nlerp_direction(vec3f_t direction, uint32_t* maximum) {
         const float angle = (float)pair * MATH_TAU / RSQRT_QUATERNION_STEPS;
         quatf_t b = {sinf(angle), 0.0F, 0.0F, cosf(angle)};
         const quatf_t input_b = b;
-        const float dot = ((a.x * b.x + a.y * b.y) + a.z * b.z) + a.w * b.w;
-        if (dot < 0.0F) {
+        if (quatf_dot(a, b) < 0.0F) {
             b = (quatf_t){-b.x, -b.y, -b.z, -b.w};
         }
         for (int step = 0; step <= RSQRT_QUATERNION_STEPS; step++) {
             const float t = (float)step / RSQRT_QUATERNION_STEPS;
             const float wa = 1.0F - t;
-            const quatf_t want = rsqrt_exact_quaternion(
-                (quatf_t){a.x * wa + b.x * t, a.y * wa + b.y * t, a.z * wa + b.z * t, a.w * wa + b.w * t});
+            const quatf_t want =
+                rsqrt_exact_quaternion((quatf_t){mathf_wmadd(b.x, t, a.x * wa), mathf_wmadd(b.y, t, a.y * wa),
+                                                 mathf_wmadd(b.z, t, a.z * wa), mathf_wmadd(b.w, t, a.w * wa)});
             const quatf_t got = quatf_nlerp(a, input_b, t);
             rsqrt_track_component(want.x, got.x, maximum);
             rsqrt_track_component(want.y, got.y, maximum);

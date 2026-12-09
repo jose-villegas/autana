@@ -56,11 +56,12 @@ r3d_skin_output_init(const r3d_lit_mesh_t* bind, void* block, size_t bytes, r3d_
     return true;
 }
 
-/* Dependent rows cancel to a residual at the scale of the expansion's terms, sum |m_ij * C_ij|; a determinant
- * within this many epsilons of that sum counts as zero, so the joint is refused as singular. */
-#define SKIN_NORMAL_SINGULAR_EPSILONS 4.0F
+/* Condition limit of the determinant: sum |m_ij * C_ij| / |det| bounds how far rounding in `m` moves det,
+ * relative to det. Dependent rows cancel det to a residual at the scale of that sum, so past 2^21 (det within
+ * 4 float epsilons of the sum) the determinant is rounding noise and the joint is refused as singular. */
+#define SKIN_NORMAL_CONDITION_LIMIT (1.0F / (4.0F * FLT_EPSILON))
 
-/* Whether `matrix`, with cofactors `cofactor` and determinant `det`, is far enough from singular to invert. */
+/* Whether `matrix`, with cofactors `cofactor` and determinant `det`, is within the condition limit to invert. */
 static bool
 normal_matrix_invertible(const mat3f_t* matrix, const mat3f_t* cofactor, float det) {
     float terms = 0.0F;
@@ -69,7 +70,7 @@ normal_matrix_invertible(const mat3f_t* matrix, const mat3f_t* cofactor, float d
             terms += fabsf(matrix->m[row][col]) * fabsf(cofactor->m[row][col]);
         }
     }
-    return isfinite(det) && fabsf(det) > (SKIN_NORMAL_SINGULAR_EPSILONS * FLT_EPSILON) * terms;
+    return isfinite(det) && terms < fabsf(det) * SKIN_NORMAL_CONDITION_LIMIT;
 }
 
 bool

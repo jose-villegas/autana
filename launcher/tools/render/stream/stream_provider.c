@@ -68,7 +68,7 @@ typedef struct {
     handle_t identity_pack;
     uint32_t* lod;
     size_t lod_words;
-    bool dirty, placed;
+    bool dirty, placed, backdrop;
 } stream_mesh_t;
 
 /* A CURVES or TEXTURING record a DYNMESH names by id. */
@@ -799,6 +799,7 @@ resolve_mesh(stream_mesh_t* m) {
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
     m->placed = row.placed != 0;
+    m->backdrop = row.backdrop != 0;
     const handle_t identity_pack = where_handle(row.positions);
     const bool changed =
         memcmp(&m->identity, &row.positions, sizeof m->identity) != 0 || !handle_equal(m->identity_pack, identity_pack);
@@ -1346,7 +1347,7 @@ static void
 draw_lists(render_context_t* context) {
     for (int i = 0; i < stream.instances + stream.batches; i++) {
         stream_mesh_t* m = &stream.meshes[i];
-        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->lod, false};
+        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->lod, m->backdrop};
         if (i < stream.instances) {
             stream.draws[i] = instance;
         } else {
