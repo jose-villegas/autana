@@ -443,7 +443,8 @@ Byte comparisons use frame generation off and a fixed or declared size.
 `stream_render.sh --stream FILE --check -o out.bmp` redraws a frame recording
 with packs from `AUTANA_ASSET_DIR`. It reports each drawn CHECK and fails on
 a differing picture. Without `--frames`, it draws the whole recorded stream.
-The `autana::stream_provider` library also accepts live bytes through `stream_feed()`.
+The `autana::stream_provider` library also accepts live bytes through `stream_feed()`,
+drawable between feeds: a feed may move the stream's bytes, so a decoded mesh keeps copies, not pointers into them.
 A host recording accepts `--record-keyframe-every N` to set its restart interval.
 Replay draws forward from a full keyframe snapshot and warps generated frames
 through their recorded views.
