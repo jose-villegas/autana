@@ -13,9 +13,26 @@ A card cluster names one MASK1 page on chart 0 and every triangle draws with
 it: the mask, rather than the plane test, cuts the card. Texel 0 preserves
 the pixel; texel 1 draws palette colour 1.
 
+A scene names the renderers it draws textured, and their materials, in its
+`<scene>.textures.toml`
+([`texture_settings.py`](../../../launcher/tools/r3d/texture/texture_settings.py)):
+
+| Scene | Object | Materials textured |
+|---|---|---|
+| [Bistro](../../../launcher/demo/bistro/bistro.textures.toml) | `street_fitted_full` | the pavements' and road's cobblestones, the beige brick |
+| [Sponza](../../../launcher/demo/sponza/sponza.textures.toml) | `atrium_fitted_full` | the floor, the bricks |
+
 ![Bistro's street on host: the source render, the vertex colours alone, and the cobblestones and beige brick textured, with each one's CIE76 error against the source](../../images/render/bistro-street-textured.png)
 
 ![The same frame's squares that differ most, zoomed: source, vertex colours and textured](../../images/render/bistro-street-textured.crops.png)
+
+![Sponza's atrium on host: the source render, the vertex colours alone, and the floor and bricks textured, with each one's CIE76 error against the source](../../images/render/sponza-atrium-textured.png)
+
+![The same frame's squares that differ most, zoomed: source, vertex colours and textured](../../images/render/sponza-atrium-textured.crops.png)
+
+The colormap lights a texture with one hue, its tint, and takes only
+brightness from the vertices, so a vertex's own hue, such as the warm bounce
+on Sponza's floor, is lost where the texture draws.
 
 CIE76 is the distance between two colours in CIELAB; the error panels' scale
 runs from black (matches the source) through red to yellow.

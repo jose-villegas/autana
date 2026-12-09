@@ -104,7 +104,8 @@ CIE76 is the distance between two colours in CIELAB.
 ## Related
 
 - [LTEX](../../assets/formats/LTEX.md): the texture's bytes, its levels and
-  palette, and a textured frame against its source
+  palette, the scenes drawn textured, and Bistro's and Sponza's textured
+  frames against their sources
 - [Mesh-Rendering.md](../Mesh-Rendering.md): the raster this fill is part of
 - [Render-Settings.md](../Render-Settings.md): `texture.divide_px`,
   `texture.affine_bend`, `texture.affine_level` and `texture.far_level`

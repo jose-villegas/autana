@@ -1,0 +1,8 @@
+# The renderers of sponza.scene.toml drawn textured (render/texture/), each by
+# its scene object; launcher/tools/r3d/texture/texture_settings.py reads it.
+# The floor and the bricks are flat, so their planar charts hold; the columns
+# and the curved fabrics drift on them and stay vertex coloured.
+[[renderers]]
+object = "atrium_fitted_full"
+materials = ["floor", "bricks"]
+size = 64

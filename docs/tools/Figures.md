@@ -18,7 +18,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [overview](#overview) | 50 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 140 | 34 | 0 |
+| [render](#render) | 142 | 36 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -316,6 +316,8 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/skin-skeleton.gif"><img src="figure-thumbnails/render/skin-skeleton.gif" width="160" alt=""></a> | A skinned mesh's joints as dots and each joint's link to its parent, in the bind pose and over one clip | [render/animation/Skeleton-and-Skin](../render/animation/Skeleton-and-Skin.md) | not declared yet |
 | <a href="../images/render/skin-weights.gif"><img src="figure-thumbnails/render/skin-weights.gif" width="160" alt=""></a> | Each vertex in its joints' colours blended by weight, the same with the joints drawn, and how much its joints mix: dark where one joint owns it, white where two share it evenly | [render/animation/Skeleton-and-Skin](../render/animation/Skeleton-and-Skin.md) | not declared yet |
 | <a href="../images/render/sponza-atrium-fitted-full-object-error.png"><img src="../images/render/sponza-atrium-fitted-full-object-error.png" width="160" alt=""></a> | Sponza error share against pixel share for parts, objects and shapes | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | not declared yet |
+| <a href="../images/render/sponza-atrium-textured.crops.png"><img src="../images/render/sponza-atrium-textured.crops.png" width="160" alt=""></a> | The same frame's squares that differ most, zoomed: source, vertex colours and textured | [assets/formats/LTEX](../assets/formats/LTEX.md) | [sponza_figures.py](../../launcher/demo/sponza/sponza_figures.py) |
+| <a href="../images/render/sponza-atrium-textured.png"><img src="../images/render/sponza-atrium-textured.png" width="160" alt=""></a> | Sponza's atrium on host: the source render, the vertex colours alone, and the floor and bricks textured, with each one's CIE76 error against the source | [assets/formats/LTEX](../assets/formats/LTEX.md) | [sponza_figures.py](../../launcher/demo/sponza/sponza_figures.py) |
 | <a href="../images/render/sponza-atrium_fitted_full-probes-1.png"><img src="../images/render/sponza-atrium_fitted_full-probes-1.png" width="160" alt=""></a> | Sponza probes from above the +x +z corner | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | [probe_figures.py](../../launcher/demo/probe_figures.py) |
 | <a href="../images/render/sponza-atrium_fitted_full-probes-2.png"><img src="../images/render/sponza-atrium_fitted_full-probes-2.png" width="160" alt=""></a> | Sponza probes from above the -x +z corner | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | [probe_figures.py](../../launcher/demo/probe_figures.py) |
 | <a href="../images/render/sponza-atrium_fitted_full-probes-3.png"><img src="../images/render/sponza-atrium_fitted_full-probes-3.png" width="160" alt=""></a> | Sponza probes from above the -x -z corner | [render/offline/Mesh-Import](../render/offline/Mesh-Import.md) | [probe_figures.py](../../launcher/demo/probe_figures.py) |
