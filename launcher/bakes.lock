@@ -10,6 +10,15 @@ run = 48296868897
 host = "Linux x86_64"
 
 [[bake]]
+output = "bistro.street_fitted_full.bundle"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "e3b40acadc8b57fd74a59ad0338cd70c5399804465f980482f8c3f366ab04fd9"
+sha256 = "9dc88a60d7ff5e1c0e6c26d574ef296632ee27accf8e8972eaf10b87844db3a4"
+size = 2039122
+run = 48308845919
+host = "Linux x86_64"
+
+[[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
 key = "8753313359683fdd46a17dfff73be519c3b55090a9bfc8894e4bba9a6665b292"
@@ -36,6 +45,15 @@ key = "a6a54a6d39afa95c07bc72e0ffa27d67b0f2a2b7cc88769fff6d8713b59c07ba"
 sha256 = "0615762e87d17284f554dc5d4a493125c837f1b45296a20c4091aa6066162723"
 size = 1847826
 run = 48296868897
+host = "Linux x86_64"
+
+[[bake]]
+output = "bistro.street_fitted_full.texture.pack"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "eaeb051774244c338fe0b64c2ce07e122b4c35e3387f32e25f799c4971c08667"
+sha256 = "9d63f9e6697599be2b7cc0f3773cd0cc4ddaff8ecca9636283c2acddae0485e0"
+size = 601867
+run = 48308845919
 host = "Linux x86_64"
 
 [[bake]]
@@ -99,6 +117,15 @@ key = "b93c81b0eebe707cea9cb40b5c8fbe24aff922884bc1de9030d43223d903bad5"
 sha256 = "7511db9babfc2f8a5ce778108b3f8e2972dc2d417ae50f219a0da2bb8997e667"
 size = 280
 run = 48296868897
+host = "Linux x86_64"
+
+[[bake]]
+output = "sponza.atrium_fitted_full.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "ab78c50b7ba1700cb5862ac03a57804030c397d054d1189a1f9f9f902449df44"
+sha256 = "0439eb9b1ce8673dff1062923829e5fc5adbe5d16adac3d9904e334cb1e71c54"
+size = 1013220
+run = 48308845919
 host = "Linux x86_64"
 
 [[bake]]
