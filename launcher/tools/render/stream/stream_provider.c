@@ -79,7 +79,7 @@ typedef struct {
 typedef struct {
     uint32_t id;
     uint16_t type;
-    size_t at;
+    size_t at, length;
 } stream_data_t;
 
 typedef struct {
@@ -613,7 +613,8 @@ attach_curves(stream_mesh_t* m, uint32_t id) {
     return true;
 }
 
-/* The texturing the DYNMESH names, over the UVs its build copied. */
+/* The texturing the DYNMESH names, over the UVs its build copied. Its texels,
+ * charts and triangle codes are copied too: a live feed moves stream.bytes. */
 static bool
 attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
     const stream_data_t* d = find_data(FRAME_RECORD_TEXTURING, id);
@@ -621,21 +622,23 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
         return refuse("DYNMESH names unknown TEXTURING %08x", id);
     }
     frame_record_texturing_t row;
-    const uint8_t* at = stream.bytes + d->at;
-    memcpy(&row, at, sizeof row);
-    at += sizeof row;
+    memcpy(&row, stream.bytes + d->at, sizeof row);
     if (row.cluster_rows != (uint32_t)m->mesh.cluster_count) {
         return refuse("TEXTURING %08x clusters differ from its mesh", id);
     }
     const size_t shifts = (size_t)row.cluster_rows * sizeof(int32_t);
     const size_t head =
         mathi_size_ceil(sizeof(r3d_mesh_textures_t) + (size_t)row.materials * sizeof(r3d_texture_t), _Alignof(int32_t));
-    m->textures = reserve(m->textures, &m->texture_bytes, head + shifts, "built texturing");
+    const size_t body = d->length - sizeof row;
+    m->textures = reserve(m->textures, &m->texture_bytes, head + shifts + body, "built texturing");
     if (m->textures == NULL) {
         return false;
     }
     r3d_mesh_textures_t* block = m->textures;
     memset(block, 0, head);
+    uint8_t* copy = (uint8_t*)block + head + shifts;
+    memcpy(copy, stream.bytes + d->at + sizeof row, body);
+    const uint8_t* at = copy;
     for (int i = 0; i < row.materials; i++) {
         frame_record_material_t material;
         memcpy(&material, at, sizeof material);
@@ -1000,7 +1003,7 @@ read_data(uint16_t type, size_t at, size_t length) {
         stream.data_count = 0;
         return false;
     }
-    stream.data[stream.data_count++] = (stream_data_t){id, type, at};
+    stream.data[stream.data_count++] = (stream_data_t){id, type, at, length};
     return true;
 }
 
