@@ -369,30 +369,33 @@ class RayTracingPreflightTests(unittest.TestCase):
 class ReferenceVariantPreflightTests(unittest.TestCase):
     """A full stage traces reference sets; on the LLVM variant one runs for hours on the CPU with the GPU idle."""
 
-    def check_with(self, variant, code=0):
-        done = subprocess.CompletedProcess([], code, f"{variant}\n", "")
-        with mock.patch.object(stages.subprocess, "run", return_value=done) as run:
-            stages.require_cuda_references()
-        return run
-
     def test_a_runner_tracing_references_on_the_cpu_is_refused_with_the_fix(self):
-        with self.assertRaisesRegex(ValueError, r"llvm_ad_rgb.*cuda_ad_rgb.*optix_env\.sh"):
-            self.check_with("llvm_ad_rgb")
+        refused = subprocess.CompletedProcess([], 1, "", "bake.bake.SettingsError: the full GPU stage: a reference "
+                                              "set is traced on Mitsuba's cuda_ad_rgb only, and this machine traces "
+                                              "on llvm_ad_rgb; under WSL 2 source launcher/tools/r3d/optix_env.sh")
+        with mock.patch.object(stages.subprocess, "run", return_value=refused):
+            with self.assertRaisesRegex(ValueError, r"traces on llvm_ad_rgb.*optix_env\.sh"):
+                stages.require_cuda_references()
 
-    def test_a_check_that_cannot_run_says_why(self):
-        failed = subprocess.CompletedProcess([], 1, "", "ModuleNotFoundError: No module named 'mitsuba'")
-        with mock.patch.object(stages.subprocess, "run", return_value=failed):
-            with self.assertRaisesRegex(ValueError, "No module named 'mitsuba'"):
+    def test_a_check_that_dies_without_a_message_names_its_exit_code(self):
+        with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], 9, "", "")):
+            with self.assertRaisesRegex(ValueError, "exited 9"):
                 stages.require_cuda_references()
 
     def test_a_runner_tracing_on_cuda_passes(self):
-        self.assertIsNone(self.check_with("cuda_ad_rgb").assert_called_once())
+        with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            stages.require_cuda_references()
+
+    def test_the_real_check_runs_and_passes_or_names_its_variant(self):
+        done = subprocess.run([sys.executable, "-c", stages.REFERENCE_VARIANT_CHECK],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if done.returncode:
+            self.assertRegex(done.stderr, r"(SettingsError: the full GPU stage: .*traces on \w+|No module named)")
 
     def gpu_checks(self, smoke):
         from types import SimpleNamespace as NS
-        args = NS(smoke=smoke)
         with mock.patch.object(stages, "memory_guard"), mock.patch.object(stages, "require_ray_tracing"),                 mock.patch.object(stages, "require_cuda_references") as references,                 mock.patch.object(stages, "_gpu", return_value=0),                 mock.patch("r3d.task_executor.TaskExecutor", mock.MagicMock()):
-            stages.gpu(args, None, None)
+            stages.gpu(NS(smoke=smoke), None, None)
         return references.called
 
     def test_the_full_stage_checks_its_reference_variant_and_smoke_does_not(self):
