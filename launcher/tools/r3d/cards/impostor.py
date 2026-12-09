@@ -156,8 +156,8 @@ def first_ids(query, owners, origins, directions):
 
 
 def single_card(impostor):
-    """Whether the impostor holds one card: crossed cards bounded by a flat shape keep only its own plane, which saves
-    nothing and loses the shape's baked vertex light."""
+    """Whether the impostor holds one card: crossed cards bounded by a flat shape keep only its own plane. Such a card
+    draws the shape's own surface again, so switching to it costs the baked vertex light the geometry carries."""
     return len(impostor.shape['page_of_card']) == 1
 
 

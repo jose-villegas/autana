@@ -26,7 +26,7 @@ from board import PANEL_HEIGHT, PANEL_WIDTH  # noqa: E402
 from r3d.appearance_simplify import projection  # noqa: E402
 from r3d.cost_model import clusters_in_view  # noqa: E402
 from r3d.light import AlphaTest  # noqa: E402
-from r3d.import_settings import load_scene  # noqa: E402
+from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.objects.instances import bounds_diagonal, match_instances, placed_corners  # noqa: E402
 from r3d.objects.objects_report import masked_objects  # noqa: E402
 from r3d.mesh_import import load_source  # noqa: E402
@@ -239,10 +239,10 @@ def main(argv=None):
     parser.add_argument('--every-ms', type=int, default=DEFAULT_EVERY_MS)
     args = parser.parse_args(argv)
     scene = load_scene(args.scene)
-    job = next((job for job in scene.renderers if job.object.name == args.object), None)
+    job = scene_mesh_renderer(scene, args.object)
     cameras = [obj for obj in scene.objects if obj.kind == 'camera' and obj.component.path is not None
                and (args.camera is None or obj.name == args.camera)]
-    if job is None or job.object.kind != 'mesh_renderer':
+    if job is None:
         parser.error('--object must name a mesh renderer')
     if not cameras:
         parser.error('camera must have a path')

@@ -4,7 +4,6 @@ import numpy as np
 
 from r3d.cards import decide, CARD_RING_VIEWS
 from r3d.cards.choose import card_from, plane_axes
-from r3d.cards.pages import PAGE_SIDE as PAGE_SIDE
 from r3d.geometry import principal_frame
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles

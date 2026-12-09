@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from r3d.cards import decide  # noqa: E402
-from r3d.import_settings import load_scene  # noqa: E402
+from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.mesh_import import bake_geometry, load_source  # noqa: E402
 from r3d.mesh_source import alpha_kept_source  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
@@ -102,8 +102,8 @@ def main(argv=None):
         if not args.object:
             parser.error('--docs requires --object')
         scene = load_scene(args.scene)
-        job = next((job for job in scene.renderers if job.object.name == args.object), None)
-        if job is None or job.object.kind != 'mesh_renderer':
+        job = scene_mesh_renderer(scene, args.object)
+        if job is None:
             parser.error('--object must name a mesh renderer')
         name = f'{scene_id(args.scene)}-{job.object.name}'.replace('_', '-')
         path = REPO / 'docs/render/offline/data' / f'{name}-cards.csv'
