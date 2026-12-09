@@ -991,8 +991,10 @@ test_disabling_far_draws_the_batch_mesh_without_picking_a_rung(void) {
                               raster_drawn_copy(&r->raster, FAR_COPY)->instance.mesh);
         (void)raster_cull_second_view(state, &r->raster, NULL, &second, &listed);
         TEST_ASSERT_EQUAL_INT(far ? FAR_COPIES : 0, state->frame.copies_far);
+        if (!far) {
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, r->rungs, "with lod.far off no rung bit is written");
+        }
     }
-    TEST_ASSERT_EQUAL_UINT32(0U, r->rungs);
     pick_rig_free(r);
 }
 

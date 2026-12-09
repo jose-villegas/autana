@@ -13,7 +13,8 @@ switch: from the switch rows octahedral/compare.py writes, one per prototype, me
   prototype's switch height and mask bytes per method.
 path: the scene viewer's counts along the camera path with impostors drawn and with render.lod.far off: STEM.png,
   the triangles the impostors save and the copies drawn far; STEM-sheet.png, the frame whose pictures differ most
-  both ways, and their difference; DIR/STEM.md, the path's triangles both ways.
+  both ways, their difference, and its changed places enlarged; DIR/STEM.md, the path's triangles both ways, and
+  the frames whose saving is negative with the level pick spread and with it every frame.
 """
 
 import argparse
@@ -34,7 +35,7 @@ from docs.figures import save_png
 from docs.plot_style import FAINT, INK, LABEL_SIZE, MUTED, SLOTS, figure, save_themes, style_axes, subplots
 from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
 from render.doc_tables import markdown
-from render_compare import diff_panel, still_sheet
+from render_compare import ZOOM, diff_panel, find_clusters, still_sheet
 
 PERCENTILE = 95
 SWITCH_SIZE = (10, 7)
@@ -43,6 +44,8 @@ BOUND_SIZE = (8, 3.6)
 BOUND_ANGLE_DEGREES = 35  # the view's angle from the card's normal the figure draws
 CROSSED = "crossed"
 FAR_OFF = ("--set", "render.lod.far=0")
+EVERY_FRAME = 1  # lod.pick_every that picks every copy's level each frame
+SHEET_PLACES = 4  # the changed places the sheet enlarges below the frame
 
 
 def error_px(row):
@@ -152,16 +155,26 @@ def bound(args):
     save_themes(fig, args.out)
 
 
-def path_table(label, on, off, far):
+def below_zero(on, off):
+    """Frames whose saving is negative, and frames whose two runs test different clusters."""
+    return (sum(far_off["triangles_submitted"] < drawn["triangles_submitted"] for drawn, far_off in zip(on, off)),
+            sum(far_off["clusters_tested"] != drawn["clusters_tested"] for drawn, far_off in zip(on, off)))
+
+
+def path_table(label, runs, far):
     def cells(rows):
         triangles = np.array([row["triangles_submitted"] for row in rows])
         return [f"{triangles.mean():.0f}", f"{np.percentile(triangles, PERCENTILE):.0f}", f"{triangles.max():.0f}"]
 
     far = np.array(far)
-    lines = [["Impostors drawn", *cells(on)], ["render.lod.far off", *cells(off)]]
+    lines = [["Impostors drawn", *cells(runs["on"])], ["render.lod.far off", *cells(runs["off"])]]
     body = markdown([f"{label}: triangles submitted per frame", "Mean", f"p{PERCENTILE}", "Max"], lines)
-    return body + (f"\nFrames with a copy drawn far: {np.count_nonzero(far)} of {len(far)}; "
-                   f"most copies far in one frame: {far.max()}.\n")
+    spread, every = below_zero(runs["on"], runs["off"]), below_zero(runs["on-every"], runs["off-every"])
+    picks = markdown([f"Path frames, of {len(far)}", "lod.pick_every as set", f"lod.pick_every {EVERY_FRAME}"],
+                     [["saving below zero", spread[0], every[0]],
+                      ["the two runs test different clusters", spread[1], every[1]]])
+    return (body + f"\nFrames with a copy drawn far: {np.count_nonzero(far)} of {len(far)}; "
+            f"most copies far in one frame: {far.max()}.\n\n" + picks + "\n")
 
 
 def path(args):
@@ -169,7 +182,8 @@ def path(args):
         folder.mkdir(parents=True, exist_ok=True)
     dt = path_ms(args) // FRAMES
     runs = {}
-    for name, flags in (("on", ()), ("off", FAR_OFF)):
+    every = ("--set", f"render.lod.pick_every={EVERY_FRAME}")
+    for name, flags in (("on", ()), ("off", FAR_OFF), ("on-every", every), ("off-every", (*FAR_OFF, *every))):
         counts = args.work / f"{args.stem}-{name}.csv"
         viewer(args, *cull(), *flags, "--counts", str(counts), "--frames", str(FRAMES), "--dt", str(dt),
                "-o", str(args.work / f"{name}.bmp"), log=args.work / f"{args.stem}-{name}-counts.log")
@@ -194,12 +208,15 @@ def path(args):
     without = list(read_video(video(args, "off", [*shaded, *FAR_OFF], dt))[1])
     changed = [int(np.any(a != b, axis=2).sum()) for a, b in zip(without, with_far)]
     index = max(range(len(far)), key=lambda frame: (changed[frame], far[frame]))
-    pictures = [Image.fromarray(frames[index]) for frames in (without, with_far)]
+    a, b = (Image.fromarray(frames[index]) for frames in (without, with_far))
     at = f"{index * dt / 1000:.1f} s"
-    panels = [(f"render.lod.far off, {at}", pictures[0]), (f"impostors drawn, {far[index]} far", pictures[1]),
-              diff_panel(*pictures)]
-    save_png(still_sheet([panels]), args.out / f"{args.stem}-sheet.png")
-    (args.tables / f"{args.stem}.md").write_text(path_table(args.label, on, off, far), encoding="utf-8")
+    rows = [[(f"render.lod.far off, {at}", a), (f"impostors drawn, {far[index]} far", b), diff_panel(a, b)]]
+    places = find_clusters(a, b, None, count=SHEET_PLACES, threshold=0)
+    if places:
+        rows.append([diff_panel(a.crop(box), b.crop(box), zoom=ZOOM)
+                     for box in ((c.x0, c.y0, c.x1, c.y1) for c in places)])
+    save_png(still_sheet(rows), args.out / f"{args.stem}-sheet.png")
+    (args.tables / f"{args.stem}.md").write_text(path_table(args.label, runs, far), encoding="utf-8")
 
 
 def main(argv=None):

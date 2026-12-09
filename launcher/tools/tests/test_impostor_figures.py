@@ -89,5 +89,25 @@ class OrbitTest(unittest.TestCase):
         self.assertLess(marked[0, 0, 0], pixels[0, 0, 0])
 
 
+
+class PathTableTest(unittest.TestCase):
+    @staticmethod
+    def rows(*pairs):
+        return [{"triangles_submitted": t, "clusters_tested": c} for t, c in pairs]
+
+    def test_below_zero_counts_negative_savings_and_differing_cluster_tests(self):
+        on = self.rows((10, 5), (12, 5), (9, 4))
+        off = self.rows((11, 5), (10, 6), (9, 4))
+        self.assertEqual(impostor_figures.below_zero(on, off), (1, 1))
+
+    def test_the_table_lists_both_pick_spreads(self):
+        same = self.rows((10, 5), (10, 5))
+        runs = {"on": same, "off": self.rows((12, 5), (9, 6)), "on-every": same, "off-every": same}
+        table = impostor_figures.path_table("Scene", runs, [1, 0])
+        self.assertIn("| saving below zero | 1 | 0 |", table)
+        self.assertIn("| the two runs test different clusters | 1 | 0 |", table)
+        self.assertIn("Frames with a copy drawn far: 1 of 2", table)
+
+
 if __name__ == "__main__":
     unittest.main()

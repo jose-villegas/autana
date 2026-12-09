@@ -8,11 +8,10 @@ measures where it may switch in, and keeps it only where the switch is invisible
 flowchart LR
     Src[prototype's<br/>source triangles] --> Cards[crossed cards<br/>MASK1 masks]
     Src --> Levels[mesh levels<br/>finest to coarsest]
-    Cards --> Sweep{switch test<br/>at each height}
-    Levels --> Sweep
-    Sweep -- "passes at some heights" --> Far["far rung after the levels"]
-    Sweep -- "passes at every height" --> Only["cards only, no levels"]
-    Sweep -- "passes nowhere" --> None[no impostor]
+    Cards --> Test["switch test<br/>(When auto makes one)"]
+    Levels --> Test
+    Test --> Packed["~far mesh and<br/>its batch's far error"]
+    Packed --> Pick[runtime LOD pick]
 ```
 
 | What | Stored as | Drawn as |

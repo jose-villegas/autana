@@ -753,6 +753,8 @@ keep_copy(const r3d_batch_draw_t* draw, r3d_batch_draw_t* kept, int copy) {
 static int
 expand_batch(cull_job_t* job, const r3d_batch_draw_t* draw, r3d_batch_draw_t* copies, int count, float focal) {
     const r3d_batch_t* batch = draw->batch;
+    /* With lod.far off no rung bit is read or written, so turning it back on
+     * starts each copy from the bit it last had: the next pick moves it. */
     const bool far_enabled = job->settings.lod.far;
     const mat4f_t* model = draw->instance.model;
     const float scale = model_scale(model);
