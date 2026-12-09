@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from itertools import product
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.ndimage import binary_erosion
@@ -40,6 +41,15 @@ class Impostor:
     error: float
     # The largest distance from the prototype's geometry to its nearest card (a billboard cloud's epsilon).
     deviation: float = 0.0
+    # A view-dependent impostor: one shape a view, and the view a copy-local direction toward the eye draws.
+    views: tuple = ()
+    view_of: object = None
+
+    def shapes(self):
+        return self.views or (self.shape,)
+
+    def view(self, direction):
+        return 0 if self.view_of is None else self.view_of(direction)
 
 
 @dataclass(frozen=True)
@@ -272,8 +282,7 @@ def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *
         if not any(len(view) for view in eyes):
             continue
         keep = src.tri_o != object_id
-        replacement = replace_with_cards(src, impostor.shape, [copy], keep, nearest=True, source_alpha=bool(alpha),
-                                         mask_mips=True)
+
         def version(model, added, cutoff):
             masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
             owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
@@ -294,34 +303,49 @@ def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *
                 drawn[key] = version(level, len(level_tris), alpha), level_points
             return drawn[key]
 
-        versions = [(query, src.tri_o), None,
-                    version(replacement, len(impostor.shape['tris']), alpha or MASK_CUT)]
-        mask_query = versions[-1][0]
-        mask_filter = mask_query.hit_filter
-        card_faces = slice(-len(impostor.shape['tris']), None)
-        card_tris = replacement.tri_v[card_faces]
-        corners = replacement.p[card_tris.ravel()]
-        if placement is not None:
-            corners = place(corners, placement.matrix, placement.position)
-        corners = corners.reshape(*card_tris.shape, -1)
-        materials = replacement.tri_m[card_faces]
-        page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
-        texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
-        mip_levels = len(impostor.shape['pages'][0].levels)
-        last_mips = np.zeros(len(materials), dtype=int)
+        cards = {}
+
+        def card_version(index):
+            """The source with this copy drawn as view `index`'s cards, and what its mask levels are picked from."""
+            if index not in cards:
+                shape = impostor.shapes()[index]
+                replacement = replace_with_cards(src, shape, [copy], keep, nearest=True, source_alpha=bool(alpha),
+                                                 mask_mips=True)
+                card_faces = slice(-len(shape['tris']), None)
+                card_tris = replacement.tri_v[card_faces]
+                corners = replacement.p[card_tris.ravel()]
+                if placement is not None:
+                    corners = place(corners, placement.matrix, placement.position)
+                materials = replacement.tri_m[card_faces]
+                page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
+                texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
+                cards[index] = SimpleNamespace(
+                    replacement=replacement, faces=card_faces, query=version(replacement, len(shape['tris']),
+                                                                             alpha or MASK_CUT),
+                    corners=corners.reshape(*card_tris.shape, -1), texels=texels,
+                    levels=len(shape['pages'][0].levels), mips=np.zeros(len(materials), dtype=int))
+            return cards[index]
+
+        versions = [(query, src.tri_o), None, None]
         level_points = np.concatenate([level_version(pixels)[1] for pixels in steps])
-        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), replacement.p[len(src.p):], level_points])
+        card_points = [place(shape['positions'], copy.linear, copy.position) for shape in impostor.shapes()]
+        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), *card_points, level_points])
         extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
         for pixels, views in zip(steps, eyes):
             versions[1] = level_version(pixels)[0]
             for eye in views:
-                mips = projected_mask_levels(corners, texels, eye, world_centre, focal, camera.near_z, mip_levels)
-                if not np.array_equal(mips, last_mips):
-                    tri_m = replacement.tri_m.copy()
-                    tri_m[card_faces] += mips
-                    model = with_triangles(replacement, replacement.tri_v, replacement.tri_t, tri_m)
-                    mask_query.hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
-                    last_mips = mips
+                toward = eye if to_source is None else place(eye[None], *to_source)[0]
+                drawn = card_version(impostor.view(np.linalg.solve(copy.linear, toward - source_centre)))
+                versions[2] = drawn.query
+                mips = projected_mask_levels(drawn.corners, drawn.texels, eye, world_centre, focal, camera.near_z,
+                                             drawn.levels)
+                if not np.array_equal(mips, drawn.mips):
+                    tri_m = drawn.replacement.tri_m.copy()
+                    tri_m[drawn.faces] += mips
+                    model = with_triangles(drawn.replacement, drawn.replacement.tri_v, drawn.replacement.tri_t, tri_m)
+                    mask_filter = drawn.query[0].hit_filter
+                    drawn.query[0].hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
+                    drawn.mips = mips
                 values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, size, to_source)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
