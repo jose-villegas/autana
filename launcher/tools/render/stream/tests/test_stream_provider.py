@@ -41,6 +41,9 @@ NO_ENTRY = read_define(FORMAT_HEADER, "FRAME_RECORD_NO_ENTRY")
 MATRIX_ELEMENTS = read_define(FORMAT_HEADER, "FRAME_RECORD_MATRIX")
 GFX_HEADER = ROOT / "launcher/main/gfx/gfx.h"
 PANEL = tuple(read_define(GFX_HEADER, name) for name in ("GFX_WIDTH", "GFX_HEIGHT"))
+WATCH_HEADER = ROOT / "launcher/main/profile/frame_watch.h"
+WATCH_WARMUP = read_define(WATCH_HEADER, "FRAME_WATCH_WARMUP")
+WATCH_WINDOW = read_define(WATCH_HEADER, "FRAME_WATCH_WINDOW")
 VIEW_BASIS = struct.Struct("<" + "3f" * 4 + "5f")
 VIEWPORT = struct.Struct("<iii")
 
@@ -349,6 +352,24 @@ class StreamProvider(unittest.TestCase):
                     run = self.replay_probe(path, frame.index)
                     self.assertEqual(run.returncode, 0, run.stderr[-4000:])
                     self.assertIn(f"CHECK {frame.index} SAME", run.stderr)
+
+    def test_keyframe_every_frame_allocates_nothing_per_frame(self):
+        """A board that drops frames sends a keyframe after each drop; replayed, each keyframe starts the
+        meshes again in the buffers they had, so the frame watch past its warm-up sees no allocation repeat."""
+        frames = WATCH_WARMUP + WATCH_WINDOW
+        for name in ("herd", "sponza"):
+            with self.subTest(scene=name):
+                path = self.out / (name + "-every-keyframe.frec")
+                run = subprocess.run([str(self.binary), *RECORDED[name], "--frames", str(frames),
+                                      "--record-keyframe-every", "1", "--record", str(path),
+                                      "-o", str(self.out / "every-keyframe.bmp")],
+                                     capture_output=True, text=True, timeout=600, cwd=self.out)
+                self.assertEqual(run.returncode, 0, run.stderr[-4000:])
+                self.assertTrue(all(f.keyframe for f in framerec.parse(path.read_bytes()).frames))
+                run = self.replay_probe(path)
+                self.assertIn(f"RESULT {frames} 0 ", run.stdout, run.stderr[-4000:])
+                self.assertIn("warm-up: 0 sites repeating", run.stderr, run.stderr[-4000:])
+                self.assertEqual(run.returncode, 0, run.stderr[-4000:])
 
 if __name__ == "__main__":
     unittest.main()
