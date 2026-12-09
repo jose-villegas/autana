@@ -1,6 +1,8 @@
-/* feed_probe: feeds a recording in caller-sized pieces and reports replay checks and pixels. */
+/* feed_probe: feeds a recording in caller-sized pieces and reports replay checks and pixels.
+ * With --live it draws each whole frame as its piece arrives, as a live viewer does. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "core/tune.h"
 #include "hash/crc32.h"
@@ -26,8 +28,47 @@ play_frames(int argc, char** argv) {
     return true;
 }
 
+/* `--live FILE CHUNK OUT`: opened before any byte, then each piece fed and
+ * every whole frame it completed drawn, so a draw follows each feed. */
+static int
+live(char** argv) {
+    FILE* file = fopen(argv[2], "rb");
+    const size_t chunk = (size_t)strtoul(argv[3], NULL, 10);
+    uint8_t* bytes = malloc(chunk);
+    if (file == NULL || bytes == NULL || chunk == 0) {
+        return 2;
+    }
+    stream_forget();
+    /* No frame yet: a run of one, as the host refuses none; the stream's own count is read live. */
+    char* args[] = {argv[0], "--frames", "1", "--check", "-o", argv[4]};
+    int code;
+    if (!render_host_open(&stream_provider, sizeof args / sizeof args[0], args, &code)) {
+        return code;
+    }
+    int drawn = 0;
+    bool ok = true;
+    size_t count;
+    while (ok && (count = fread(bytes, 1, chunk, file)) > 0) {
+        ok = stream_feed(bytes, count);
+        for (; ok && drawn < stream_status().frames; drawn++) {
+            ok = stream_next() == drawn || stream_seek(drawn);
+            render_host_step(stream_frame_info(drawn).dt_ms, &render_host_frame()->input);
+        }
+    }
+    fclose(file);
+    free(bytes);
+    const bool closed = render_host_close();
+    const stream_status_t status = stream_status();
+    printf("LIVE %d %d %d %d\n", drawn, status.frames, status.checks_same, status.checks_differ);
+    stream_forget();
+    return ok && closed ? 0 : 1;
+}
+
 int
 main(int argc, char** argv) {
+    if (argc == 5 && strcmp(argv[1], "--live") == 0) {
+        return live(argv);
+    }
     if (argc != 4 && argc != 5) {
         return 2;
     }
