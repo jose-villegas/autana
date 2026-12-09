@@ -189,51 +189,6 @@ class ImpostorTests(unittest.TestCase):
         crossed = [dict(c=np.zeros(3), n=np.array([1., 0., 0.])), dict(c=np.zeros(3), n=np.array([0., 1., 0.]))]
         self.assertAlmostEqual(card_deviation(corner, np.array([[0, 1, 2]]), crossed), SIDE)
 
-    def test_cards_only_needs_every_row_to_pass_within_a_pixel(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card
-
-        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0, IMPOSTOR_MAX_DEVIATION_PX)
-        failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0, 0.)
-        parallax = SwitchRow(16, 1., 0., 0, 0, 1., 0., 0, 0, 2 * IMPOSTOR_MAX_DEVIATION_PX)
-        self.assertTrue(always_card([passing]))
-        self.assertFalse(always_card([passing, failing]))
-        self.assertTrue(parallax.summed_passes())
-        self.assertFalse(always_card([parallax, passing]))
-        self.assertFalse(always_card([]))
-
-    def switch_row(self, deviation_px, *, summed_iou=1., summed_level_iou=0.):
-        from r3d.cards.impostor import SwitchRow
-
-        return SwitchRow(8, 1., 0., 0, 0, summed_iou, summed_level_iou, 0, 0, deviation_px)
-
-    def test_a_deviation_of_exactly_a_pixel_switches_and_just_over_does_not(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
-
-        self.assertTrue(self.switch_row(IMPOSTOR_MAX_DEVIATION_PX).switches())
-        over = np.nextafter(IMPOSTOR_MAX_DEVIATION_PX, np.inf)
-        self.assertFalse(self.switch_row(over).switches())
-
-    def test_a_failing_summed_test_blocks_a_switch_within_a_pixel(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
-
-        row = self.switch_row(IMPOSTOR_MAX_DEVIATION_PX / 2, summed_iou=.5, summed_level_iou=1.)
-        self.assertFalse(row.summed_passes())
-        self.assertFalse(row.switches())
-
-    def test_a_passing_summed_test_does_not_switch_beyond_a_pixel(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
-
-        row = self.switch_row(2 * IMPOSTOR_MAX_DEVIATION_PX)
-        self.assertTrue(row.summed_passes())
-        self.assertFalse(row.switches())
-
-    def test_always_card_needs_rows_and_every_row_to_switch(self):
-        from r3d.cards.impostor import always_card
-
-        self.assertFalse(always_card([]))
-        self.assertTrue(always_card([self.switch_row(0.), self.switch_row(0.)]))
-        self.assertFalse(always_card([self.switch_row(0.), self.switch_row(0., summed_iou=0., summed_level_iou=1.)]))
-
     def test_thin_legs_keep_overlap_at_the_smallest_height(self):
         from r3d.cards import CARD_MIP_LEVELS, IMPOSTOR_TEXELS
         from r3d.cards.emit import masked_shape
@@ -460,17 +415,17 @@ class ImpostorTests(unittest.TestCase):
         source = dict(prototype=plate(SIDE, SIDE, 0.0))
         _, _, geometry = self.bake_repeats(SHARED_VIEW_REGION, **source)
         report, = geometry.mesh_report['impostors']
-        self.assertTrue(report['flat'])
+        self.assertTrue(report['single_card'])
         self.assertFalse(report['qualified'])
         self.assertEqual(report['impostor_triangles'], 0)
         # A shape with depth keeps more than one card, so the rule leaves it to the measured switch.
         job, _, deep = self.bake_repeats(SHARED_VIEW_REGION)
-        self.assertFalse(deep.mesh_report['impostors'][0]['flat'])
+        self.assertFalse(deep.mesh_report['impostors'][0]['single_card'])
         self.assertFalse(single_card(make_impostor(deep.src, deep.shapes[0], job.settings.alpha_keep, job.settings.seed)))
         # An authored impostor is still made from the single card.
         job, scene, authored = self.bake_repeats(SHARED_VIEW_REGION, impostor='always', **source)
         report, = authored.mesh_report['impostors']
-        self.assertTrue(report['flat'] and report['qualified'])
+        self.assertTrue(report['single_card'] and report['qualified'])
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=authored)
         entries, _ = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
         self.assertTrue(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
@@ -544,6 +499,55 @@ class ImpostorTests(unittest.TestCase):
                 self.assertFalse(report['qualified'])
                 self.assertIsNone(report['switch_px'])
                 self.assertEqual(report['sweep'], [])
+
+
+class SwitchRowTests(unittest.TestCase):
+    """The switch rules over measured rows: no renderer needed."""
+
+    def test_cards_only_needs_every_row_to_pass_within_a_pixel(self):
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card
+
+        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0, IMPOSTOR_MAX_DEVIATION_PX)
+        failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0, 0.)
+        parallax = SwitchRow(16, 1., 0., 0, 0, 1., 0., 0, 0, 2 * IMPOSTOR_MAX_DEVIATION_PX)
+        self.assertTrue(always_card([passing]))
+        self.assertFalse(always_card([passing, failing]))
+        self.assertTrue(parallax.summed_passes())
+        self.assertFalse(always_card([parallax, passing]))
+        self.assertFalse(always_card([]))
+
+    def switch_row(self, deviation_px, *, summed_iou=1., summed_level_iou=0.):
+        from r3d.cards.impostor import SwitchRow
+
+        return SwitchRow(8, 1., 0., 0, 0, summed_iou, summed_level_iou, 0, 0, deviation_px)
+
+    def test_a_deviation_of_exactly_a_pixel_switches_and_just_over_does_not(self):
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
+
+        self.assertTrue(self.switch_row(IMPOSTOR_MAX_DEVIATION_PX).switches())
+        over = np.nextafter(IMPOSTOR_MAX_DEVIATION_PX, np.inf)
+        self.assertFalse(self.switch_row(over).switches())
+
+    def test_a_failing_summed_test_blocks_a_switch_within_a_pixel(self):
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
+
+        row = self.switch_row(IMPOSTOR_MAX_DEVIATION_PX / 2, summed_iou=.5, summed_level_iou=1.)
+        self.assertFalse(row.summed_passes())
+        self.assertFalse(row.switches())
+
+    def test_a_passing_summed_test_does_not_switch_beyond_a_pixel(self):
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
+
+        row = self.switch_row(2 * IMPOSTOR_MAX_DEVIATION_PX)
+        self.assertTrue(row.summed_passes())
+        self.assertFalse(row.switches())
+
+    def test_always_card_needs_rows_and_every_row_to_switch(self):
+        from r3d.cards.impostor import always_card
+
+        self.assertFalse(always_card([]))
+        self.assertTrue(always_card([self.switch_row(0.), self.switch_row(0.)]))
+        self.assertFalse(always_card([self.switch_row(0.), self.switch_row(0., summed_iou=0., summed_level_iou=1.)]))
 
 
 class CoarsestCutTests(unittest.TestCase):

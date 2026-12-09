@@ -774,12 +774,13 @@ class CardTests(unittest.TestCase):
                 np.testing.assert_array_equal(decide.replaced_triangles(src, matches), src.tri_o == kept_object)
 
     def masked_leaf_shape(self, src, group, points):
-        from r3d.cards import emit, volume
+        from r3d.cards import emit
+        from r3d.cards.pages import PAGE_SIDE
 
         match = dict(material='leaf', objects=[src.object_names[int(copy.object_name)] for copy in group.copies])
-        mask = np.ones((volume.PAGE_SIDE, volume.PAGE_SIDE), bool)
+        mask = np.ones((PAGE_SIDE, PAGE_SIDE), bool)
         return dict(positions=points, tris=emit.QUAD_TRIANGLES, page_of_card=[0], rule=dict(match=match),
-                    vertex_uvs=emit.QUAD_CORNERS * (volume.PAGE_SIDE * emit.UV_SCALE - 1),
+                    vertex_uvs=emit.QUAD_CORNERS * (PAGE_SIDE * emit.UV_SCALE - 1),
                     pages=[texture_asset.mask_texture(mask, 1)])
 
     @needs_llvm
