@@ -12,6 +12,7 @@
 
 #ifndef DEVICE_BUILD
 #include <fenv.h>
+#include <float.h>
 #endif
 
 enum { BLOB_WIDTH = 9, BLOB_HEIGHT = 9, BLOB_CENTRE = 4, BLOB_DEPTH = 4 };
@@ -244,6 +245,36 @@ test_parallel_axes_are_refused(void) {
 }
 #endif
 
+/* Draws one footprint whose axes are equal-length and sin^2 apart, and returns the centre pixel. */
+static uint16_t
+draw_axes_apart(float sine_squared) {
+    enum { SIZE = 1 };
+
+    const float axis_length = 0.8F;
+    const float sine = sqrtf(sine_squared);
+    const float cosine = sqrtf(1.0F - sine_squared);
+    blob_fixture_t f = blob_fixture_make(SIZE);
+    const contact_blob_t blob = {.centre = {0, 0, BLOB_DEPTH},
+                                 .u = {axis_length, 0, 0},
+                                 .v = {axis_length * cosine, axis_length * sine, 0},
+                                 .strength = 1};
+    contact_blobs_draw(&f.target, &f.lens, &blob, 1, f.work);
+    const uint16_t color = f.color[0];
+    free(f.work);
+    free(f.depth);
+    free(f.color);
+    return color;
+}
+
+static void
+test_axes_refused_only_below_the_sine_limit(void) {
+    /* Half and twice CONTACT_BLOB_SINE_SQUARED_MIN (4 epsilon): a guard on the bare determinant draws both. */
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(RGB565BE(0xffffff), draw_axes_apart(2.0F * FLT_EPSILON),
+                                    "axes at sin^2 = 2 epsilon must be refused");
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(RGB565BE(0xffffff), draw_axes_apart(8.0F * FLT_EPSILON),
+                                  "axes at sin^2 = 8 epsilon must still draw");
+}
+
 static void
 test_full_mask_rectangle(void) {
     enum { SIZE = 32, MIDDLE = 16 };
@@ -333,6 +364,7 @@ suite_contact_blob(void) {
 #ifndef DEVICE_BUILD
     RUN_TEST(test_parallel_axes_are_refused);
 #endif
+    RUN_TEST(test_axes_refused_only_below_the_sine_limit);
     RUN_TEST(test_blob_depth_radius_rows_strength);
     RUN_TEST(test_blob_squared_falloff);
     RUN_TEST(test_blob_coplanar_floor_matches_unoccluded_disc);
