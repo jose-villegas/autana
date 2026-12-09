@@ -58,6 +58,32 @@ def with_triangles(src, tri_v, tri_t, tri_m, **attributes):
     return SimpleNamespace(**(kept | dict(tri_v=tri_v, tri_t=tri_t, tri_m=tri_m) | attributes))
 
 
+def with_layer_pieces(src, split):
+    """Replace source faces with pieces whose attributes come from their parent corners."""
+    keep = np.ones(len(src.tri_v), dtype=bool)
+    keep[split.replaced] = False
+    parents, weights = split.parents, split.barycentrics
+    parent_v = src.tri_v[parents]
+    piece_v = np.arange(parent_v.size).reshape(parent_v.shape)
+    points = np.concatenate((src.p, (weights @ src.p[parent_v]).reshape(-1, src.p.shape[-1])))
+    tris = np.concatenate((src.tri_v[keep], len(src.p) + piece_v))
+
+    uv, tri_t = src.uv, src.tri_t
+    if tri_t is not None:
+        piece_t = tri_t[parents]
+        if len(uv):
+            piece_t, uv = len(uv) + piece_v, np.concatenate((uv, (weights @ uv[piece_t]).reshape(-1, uv.shape[-1])))
+        tri_t = np.concatenate((tri_t[keep], piece_t))
+    colors = src.colors
+    if colors is not None:
+        colors = np.concatenate((colors, (weights @ colors[parent_v]).reshape(-1, colors.shape[-1])))
+    normals = getattr(src, "corner_normals", None)
+    attributes = {} if normals is None else dict(corner_normals=np.concatenate((normals[keep], weights @ normals[parents])))
+    return with_triangles(src, tris, tri_t, np.concatenate((src.tri_m[keep], src.tri_m[parents])),
+                          p=points, uv=uv, colors=colors, tri_o=np.concatenate((src.tri_o[keep], src.tri_o[parents])),
+                          **attributes)
+
+
 def alpha_kept_source(src, keep_alpha):
     """Source faces surviving the triangle alpha mask, and their mask in source order."""
     if keep_alpha is None:

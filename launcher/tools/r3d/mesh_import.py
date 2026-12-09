@@ -49,13 +49,14 @@ from r3d.lod.morph import morph_blob
 from r3d.lit_mesh import (  # noqa: E402
     POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, build_lit_mesh, rest_bundle_entries,
 )
-from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
+from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_layer_pieces, with_triangles
 from r3d.meshopt import PERMISSIVE
 from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import place, place_triangles
 from r3d.objects.carve import free_repeats
 from r3d.objects import allocate, skirts
+from r3d.objects.layer_split import layer_gap, split_layers
 from r3d.objects.stacked_copies import stacked_copies
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
@@ -378,6 +379,32 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
         step["triangles_out"] = len(tri_v)
+    with recorder.step("layer split", len(tri_v)) as step:
+        camera = seal_camera(scene)
+        if camera is not None and camera[0] is not None and len(tri_v):
+            region, near = camera
+            corners = src.p[tri_v]
+            if job.object.identity:
+                gap = layer_gap(corners, region, near)
+            else:
+                placed = world_placement(scene, job.object)
+                gap = layer_gap(corners @ placed.matrix.T + placed.position, region, near)
+                normal = face_normals(src.p, tri_v)[0]
+                gap *= np.linalg.norm(normal @ np.linalg.inv(placed.matrix), axis=1)
+            # Cutout textures can reveal another surface and two-sided materials can be seen from behind.
+            opaque = ~alpha_tested(src.textures)[tri_m]
+            inner = ~np.isin(tri_m, [i for i, name in enumerate(src.names) if name in settings.double_sided])
+            layers = split_layers(src.p, tri_v, src.tri_o, gap, inner_ok=inner, outer_ok=opaque)
+            for obj, summary in layers.kept_whole.items():
+                coincident = " (coincident)" if summary.coincident else ""
+                log(f"layer split: keeping {src.object_names[obj]} wholly covered by "
+                    f"{src.object_names[summary.cover]} ({summary.share:.2%}){coincident}")
+            if len(layers.replaced):
+                src = with_layer_pieces(src, layers)
+                tri_v, tri_t, tri_m = src.tri_v, src.tri_t, src.tri_m
+            step["faces_cut"] = len(layers.replaced)
+            step["pieces_added"] = len(layers.parents)
+            step["triangles_out"] = len(tri_v)
     thinned = thinned_triangles(settings.thin, tri_m, src.names)
     curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
     excluded = np.zeros(len(tri_v), dtype=bool)
