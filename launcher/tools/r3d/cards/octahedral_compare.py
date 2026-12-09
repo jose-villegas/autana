@@ -10,7 +10,6 @@ source triangles, over the scene camera's region. Writes compare.csv, compare.md
 import argparse
 import csv
 from pathlib import Path
-import re
 import sys
 
 import numpy as np
@@ -35,7 +34,6 @@ DEFAULT_SIDES = (2, 4, 8, 12, 16)
 CROSSED = 'crossed'
 FIELDS = ('prototype', 'method', 'side', 'hemi', 'page_bytes', 'triangles', 'deviation', 'pop', 'pixels', 'iou',
           'wrong_order', 'deviation_px', 'pop_px')
-TRAILING_NUMBER = re.compile(r'_\d+$')
 LABEL_GAP = 6
 CROP_HEIGHT = 96
 CANVAS = '#20242b'
@@ -44,12 +42,13 @@ WRONG_ORDER = (246, 94, 74)
 
 
 def prototypes(src, matches, materials):
-    """(name, object id) of each prototype: the first object of every name, trailing number dropped, that a match
-    picks, then the first object drawn mostly in each named material, in source order."""
+    """(name, object id) of each prototype: the first object whose name holds each match, then the first object drawn
+    mostly in each named material, in argument order."""
     picked = {}
-    for index, name in enumerate(src.object_names):
-        if any(match in name for match in matches):
-            picked.setdefault(TRAILING_NUMBER.sub('', name), index)
+    for match in matches:
+        owners = [index for index, name in enumerate(src.object_names) if match in name]
+        if owners:
+            picked.setdefault(match, owners[0])
     if materials:
         main = np.bincount(src.tri_o * len(src.names) + src.tri_m, minlength=len(src.object_names) * len(src.names))
         main = main.reshape(len(src.object_names), len(src.names)).argmax(axis=1)
