@@ -10,6 +10,15 @@ run = 48206733643
 host = "Linux x86_64"
 
 [[bake]]
+output = "bistro.street_fitted_full.bundle"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "2ba9e00eff4540f1fe82f279ea22673c3b02fcf786c59dcd62f05305d04bf36f"
+sha256 = "9dc88a60d7ff5e1c0e6c26d574ef296632ee27accf8e8972eaf10b87844db3a4"
+size = 2039122
+run = 48219207682
+host = "Linux x86_64"
+
+[[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
 key = "2d9d3c6c5f4501c990b24f65e68c5fc0ffade18fc5ea49937ea13ac252e5f6ee"
@@ -36,6 +45,15 @@ key = "16a645de6bd866e4f25202051f8a37d1b88301098858ba33bdd19537f27d4066"
 sha256 = "0615762e87d17284f554dc5d4a493125c837f1b45296a20c4091aa6066162723"
 size = 1847826
 run = 48206733643
+host = "Linux x86_64"
+
+[[bake]]
+output = "bistro.street_fitted_full.texture.pack"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "eaeb051774244c338fe0b64c2ce07e122b4c35e3387f32e25f799c4971c08667"
+sha256 = "9d63f9e6697599be2b7cc0f3773cd0cc4ddaff8ecca9636283c2acddae0485e0"
+size = 601867
+run = 48219207682
 host = "Linux x86_64"
 
 [[bake]]
