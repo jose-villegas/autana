@@ -139,17 +139,21 @@ def summary(rows):
             lines.append(f'| {method} | {views} | {sweep[0]["page_bytes"]} | {switch if switch else "none"} | '
                          f'{"" if at is None else f"{at["iou"]:.3f}"} | {"" if at is None else at["wrong_order"]} |')
         heights = sorted({row['pixels'] for row in mine}, reverse=True)
-        grids = [row for row in mine if row['method'] != CROSSED]
-        lines += ['', '| Height (px) | Fewest views, pop within 1 px | Mask bytes | IoU | Crossed IoU |',
-                  '|---:|---:|---:|---:|---:|']
+        grids = [method for method in methods if method != CROSSED]
+        lines += ['', 'IoU against the source at each height; for each view grid, its pop in panel px after the IoU.', '',
+                  '| Height (px) | ' + ' | '.join(methods) + ' | Fewest views, pop within 1 px (mask bytes) |',
+                  '|---:|' + '---:|' * len(methods) + '---:|']
         for pixels in heights:
-            fits = sorted((row for row in grids if row['pixels'] == pixels and row['pop_px'] <= IMPOSTOR_MAX_DEVIATION_PX),
-                          key=lambda row: row['side'])
-            crossed = next((row for row in mine if row['method'] == CROSSED and row['pixels'] == pixels), None)
-            best = fits[0] if fits else None
-            lines.append(f'| {pixels} | {best["side"] ** 2 if best else "none swept"} | '
-                         f'{best["page_bytes"] if best else ""} | {f"{best["iou"]:.3f}" if best else ""} | '
-                         f'{f"{crossed["iou"]:.3f}" if crossed else ""} |')
+            at = {row['method']: row for row in mine if row['pixels'] == pixels}
+            cells = []
+            for method in methods:
+                row = at.get(method)
+                cells.append('' if row is None else f"{row['iou']:.3f}" if method == CROSSED else
+                             f"{row['iou']:.3f} ({row['pop_px']:.2f})")
+            fits = [at[method] for method in grids if method in at and at[method]['pop_px'] <= IMPOSTOR_MAX_DEVIATION_PX]
+            best = min(fits, key=lambda row: row['side'], default=None)
+            fewest = 'none swept' if best is None else f"{best['side'] ** 2} ({best['page_bytes']})"
+            lines.append(f'| {pixels} | ' + ' | '.join(cells) + f' | {fewest} |')
     return '\n'.join(lines) + '\n'
 
 
