@@ -3,7 +3,9 @@ masks made here.
 
     python -m unittest discover -s launcher/tools/tests
 """
+import re
 import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -71,18 +73,45 @@ class OrbitTest(unittest.TestCase):
         np.testing.assert_allclose(weights, [[0.25, 0.25, 0.5]])
         np.testing.assert_allclose((corners * weights[:, :, None]).sum(axis=1), point)
 
-    def test_a_picture_is_srgb_albedo_on_white(self):
+    def test_a_picture_is_its_colours_on_white(self):
         hit = np.zeros(orbit.ORBIT_PIXELS ** 2, dtype=bool)
         hit[0] = True
-        pixels = orbit.picture(hit, np.array([[1.0, 0.0, 0.0]]))
+        pixels = orbit.picture(hit, np.array([[orbit.BYTE, 0, 0]]))
         self.assertEqual(tuple(pixels[0, 0]), (orbit.BYTE, 0, 0))
         self.assertEqual(tuple(pixels[0, 1]), (orbit.BACKGROUND,) * 3)
+
+    def test_the_dither_is_the_boards_bayer_matrix(self):
+        header = (TOOLS.parent / "packages/image/include/image/pixel/bayer.h").read_text(encoding="utf-8")
+        body = header[header.index("bayer4x4[BAYER4_SIDE][BAYER4_SIDE] = {"):]
+        values = [int(v) for v in re.findall(r"\d+", body[:body.index("};")].split("= {", 1)[1])]
+        np.testing.assert_array_equal(orbit.bayer(orbit.BAYER_SIDE).ravel(), values)
+
+    def test_a_page_tint_is_its_cards_mean_corner_colour(self):
+        shape = {"albedo": np.array([[1.0, 0, 0]] * 4 + [[0, 0, 1.0]] * 4), "tris": np.array([[0, 1, 2], [0, 2, 3],
+                 [4, 5, 6], [4, 6, 7]]), "page_of_card": [0, 1]}
+        tints = orbit.page_tints(shape)
+        np.testing.assert_array_equal(tints[0], [orbit.BYTE, 0, 0])
+        np.testing.assert_array_equal(tints[1], [0, 0, orbit.BYTE])
+
+    def test_a_card_of_one_colour_draws_its_tint_at_its_own_level(self):
+        grey = 0.5
+        shape = {"albedo": np.full((4, 3), grey), "tris": np.array([[0, 1, 2], [0, 2, 3]]), "page_of_card": [0]}
+        cards = types.SimpleNamespace(p=np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]),
+                                      tri_v=shape["tris"])
+        points = np.array([[0.5, 0.25, 0.0]] * orbit.BAYER_SIDE ** 2)
+        where = np.array([y * orbit.ORBIT_PIXELS + x for y in range(orbit.BAYER_SIDE) for x in range(orbit.BAYER_SIDE)])
+        drawn = orbit.card_pixels(cards, shape, 0, np.zeros(len(points), dtype=int), points, where)
+        value = orbit.encode_srgb8(grey)
+        # A grey page lights its tint at the corners' level, dithered between the two levels around it.
+        levels = drawn[:, 0] * (orbit.LIGHT_LEVELS - 1) / orbit.BYTE
+        self.assertTrue(np.all(drawn[:, 0] == drawn[:, 1]) and np.all(drawn[:, 1] == drawn[:, 2]))
+        self.assertAlmostEqual(levels.mean(), value * (orbit.LIGHT_LEVELS - 1) / orbit.BYTE, delta=0.5)
 
     def test_the_silhouette_diff_marks_and_counts_coverage_that_differs_from_the_source(self):
         size = orbit.ORBIT_PIXELS ** 2
         source, impostor = np.zeros(size, dtype=bool), np.zeros(size, dtype=bool)
         source[0] = impostor[0] = impostor[1] = True
-        pixels = orbit.picture(impostor, np.full((2, 3), 0.5))
+        pixels = orbit.picture(impostor, np.full((2, 3), orbit.BYTE // 2))
         marked, count = orbit.silhouette_diff(pixels, impostor, source)
         self.assertEqual(count, 1)
         self.assertEqual(tuple(marked[0, 1]), CHANGED_MAGENTA)
