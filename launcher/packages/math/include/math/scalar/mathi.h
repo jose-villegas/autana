@@ -55,20 +55,16 @@ mathi_diff_products(int32_t a, int32_t b, int32_t c, int32_t d) {
     return mathi_sub(mathi_mul(a, b), mathi_mul(c, d));
 }
 
+/* The templates' widening operations (docs/math/Conventions.md#templates), not for callers. */
 static inline int64_t
-mathi_wadd(int64_t a, int64_t b) {
-    return a + b;
-}
-
-static inline int64_t
-mathi_wmul(int32_t a, int32_t b) {
-    return (int64_t)a * (int64_t)b;
+_mathi_wmul(int32_t a, int32_t b) {
+    return (int64_t)a * b;
 }
 
 /* The caller must keep the sum of acc and the widened product inside int64. */
 static inline int64_t
-mathi_wmadd(int32_t a, int32_t b, int64_t acc) {
-    return acc + mathi_wmul(a, b);
+_mathi_wmadd(int32_t a, int32_t b, int64_t acc) {
+    return acc + (int64_t)a * b;
 }
 
 static inline int
@@ -214,7 +210,7 @@ mathi_half_chord(int r, int d) {
     if ((int64_t)d <= -(int64_t)r || d >= r) {
         return 0;
     }
-    const int64_t h = mathi_wmul(r, r) - mathi_wmul(d, d);
+    const int64_t h = (int64_t)r * r - (int64_t)d * d;
     return (int)mathi_isqrt64((uint64_t)h);
 }
 
@@ -224,7 +220,7 @@ mathi_half_chord_round(int r, int d) {
     if ((int64_t)d <= -(int64_t)r || d >= r) {
         return 0;
     }
-    const int64_t h = mathi_wmul(r, r) - mathi_wmul(d, d);
+    const int64_t h = (int64_t)r * r - (int64_t)d * d;
     const int64_t f = mathi_isqrt64((uint64_t)h);
     return (int)(f + (h - f * f > f));
 }
@@ -232,7 +228,7 @@ mathi_half_chord_round(int r, int d) {
 /* in_disc = dx^2 + dy^2 <= r^2; the squared sum must fit int64. */
 static inline bool
 mathi_in_disc(int dx, int dy, int r) {
-    return mathi_wmul(dx, dx) + mathi_wmul(dy, dy) <= mathi_wmul(r, r);
+    return (int64_t)dx * dx + (int64_t)dy * dy <= (int64_t)r * r;
 }
 
 /* Truncation keeps the fractional step toward a. The step is int64 because a full int32 span overflows,

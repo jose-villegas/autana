@@ -15,7 +15,7 @@
     /* contains_point = |p-c|^2 <= r^2. */                                                                             \
     static inline bool P##_contains_point(P##_t c, V##_t p) {                                                          \
         const V##_t d = V##_sub(p, c.centre);                                                                          \
-        return V##_dot(d, d) <= OPS##_wmul(c.radius, c.radius);                                                        \
+        return V##_dot(d, d) <= _##OPS##_wmul(c.radius, c.radius);                                                     \
     }                                                                                                                  \
     /* contains_ball = q=r_o-r_i-margin >= 0 && |co-ci|^2 <= q^2, in the wide type; touching counts. */                \
     static inline bool P##_contains_ball(P##_t outer, P##_t inner, T margin) {                                         \
@@ -28,7 +28,7 @@
     static inline bool P##_overlaps(P##_t a, P##_t b) {                                                                \
         const V##_t d = V##_sub(a.centre, b.centre);                                                                   \
         const T r = OPS##_add(a.radius, b.radius);                                                                     \
-        return V##_dot(d, d) <= OPS##_wmul(r, r);                                                                      \
+        return V##_dot(d, d) <= _##OPS##_wmul(r, r);                                                                   \
     }
 
 #define MATH_DEFINE_BALL_REAL(P, V, T, OPS)                                                                            \

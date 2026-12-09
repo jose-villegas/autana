@@ -245,7 +245,7 @@ nlerp_div(quatx_t a, quatx_t b, int32_t t) {
     static __attribute__((noinline)) void math_bench_##name##_##type(fixture_t* f) {                                   \
         float acc = 0.0F;                                                                                              \
         for (int j = 0; j < MATH_BENCH_DOT_SIZE; j++) {                                                                \
-            acc = mathf_wmadd(f->dot_a[j], f->dot_b[j], acc);                                                          \
+            acc = mathf_fma(f->dot_a[j], f->dot_b[j], acc);                                                            \
         }                                                                                                              \
         f->output[0].f = acc;                                                                                          \
         __asm__ volatile("" : : "r"(f->output) : "memory");                                                            \
