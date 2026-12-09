@@ -1,5 +1,5 @@
 """Octahedral impostors: a prototype seen from a grid of directions folded onto an octahedron, one masked quad a
-view, and the view whose cell holds the direction toward the eye drawn alone (Brucks's octahedral impostors, with no
+view, and the view whose cell holds the direction toward the eye drawn alone (Brucks 2018, with no
 blend between views). The hemi grid covers the directions above the prototype's centre, the full grid every one."""
 
 import numpy as np
@@ -157,7 +157,8 @@ def make_view_impostor(src, carved, keep_alpha, seed, side, hemi):
     if not cards:
         return None
     shapes = [next(s for s in shapes if s is not None) if shape is None else shape for shape in shapes]
-    packed = masked_shape(name, material, quads, colours, masks, cards, side=None)
+    # Fixed pages hold every grid; a dense grid fills several.
+    packed = masked_shape(name, material, quads, colours, masks, cards)
     page_bytes = sum(len(texture_asset.pack_ltex(page)) for page in packed['pages'])
     local = place(bounds - first.position, first.linear.T, 0.0)
     local_centre = place((centre - first.position)[None], first.linear.T, 0.0)[0]
