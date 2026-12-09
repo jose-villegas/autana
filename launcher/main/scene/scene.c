@@ -200,12 +200,6 @@ drawn_copies(const scene_renderer_t* r) {
     return r->batch != NULL ? r->batch->copy_count : 1U;
 }
 
-/* A far bit a copy for a batch with an impostor, none without. */
-static size_t
-far_bit_words(const r3d_batch_t* batch) {
-    return batch->far != NULL ? BITS32_WORDS(batch->copy_count) : 0U;
-}
-
 static void hand_out_lod_bits(scene_t* scene);
 
 /* One block of coarse bits for the meshes with levels, each renderer's
@@ -220,7 +214,7 @@ open_lod_bits(scene_t* scene) {
                                   : r3d_lod_instance_words(&r->mesh);
     }
     for (int i = 0; i < scene->asset.batch_count; i++) {
-        words += far_bit_words(&scene->batches[i]);
+        words += r3d_batch_far_words(&scene->batches[i]);
     }
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -254,7 +248,7 @@ hand_out_lod_bits(scene_t* scene) {
     for (int i = 0; i < scene->asset.batch_count; i++) {
         r3d_batch_t* batch = &scene->batches[i];
         batch->rungs = batch->far != NULL ? next : NULL;
-        next += far_bit_words(batch);
+        next += r3d_batch_far_words(batch);
     }
 }
 

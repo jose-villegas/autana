@@ -13,7 +13,7 @@ from r3d.cards.emit import card_corners, masked_shape
 from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
 from r3d.geometry import compact
 from r3d.light import AlphaTest
-from r3d.lit_mesh import object_cuts
+from r3d.lit_mesh import cut_count, object_cuts
 from r3d.mesh_source import with_triangles
 from r3d.objects.instances import place
 from r3d.poses import camera_basis, camera_rays, focal_px
@@ -163,7 +163,7 @@ def single_card(impostor):
 
 def coarsest_triangles(mesh):
     """The triangles of the cut a copy draws with every group coarsened: the fewest its geometry ever draws."""
-    return sum(count for (_, _, _, count, *_), shown in zip(mesh.clusters, object_cuts(mesh)[-1]) if shown)
+    return cut_count(mesh, object_cuts(mesh)[-1])
 
 
 def drawn_levels(mesh, reflect):

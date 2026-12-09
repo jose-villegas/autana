@@ -69,6 +69,12 @@ typedef struct {
 /* The chunks a batch of `copies` holds. */
 int r3d_batch_chunks(int copies);
 
+/* The words of a batch's rungs: a far bit a copy with an impostor, none without. */
+static inline size_t
+r3d_batch_far_words(const r3d_batch_t* batch) {
+    return batch->far != NULL ? BITS32_WORDS(batch->copy_count) : 0U;
+}
+
 /* Copy `copy`'s position, the batch's frame. */
 vec3f_t r3d_batch_copy_position(const r3d_batch_t* batch, int copy);
 

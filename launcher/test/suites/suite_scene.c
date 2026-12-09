@@ -2994,18 +2994,26 @@ put_batch_rows(uint8_t* entry, const uint32_t* offsets, uint16_t turn_count) {
     memcpy(entry + offsets[SCENE_ASSET_TURNS], turns, sizeof(r3d_copy_turn_t) * turn_count);
 }
 
-static void
-make_batch_entry(test_pack_t* pack, const batch_case_t* spec) {
-    const uint16_t counts[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_NAMES] = BATCH_ENTITIES,
-                                                     [SCENE_ASSET_TRANSFORMS] = BATCH_ENTITIES,
-                                                     [SCENE_ASSET_RENDERERS] = 1,
+/* A copy-batch scene's part counts: its entities and renderers, its batches with their chunks, places and turns,
+ * and its impostors; one camera and its settings. */
+typedef struct {
+    uint16_t entities, renderers, batches, chunks, places, turns, fars;
+} batch_parts_t;
+
+/* Writes a copy-batch scene's header for `parts` when `entry` is not NULL; returns the entry's size. */
+static uint32_t
+put_batch_header(uint8_t* entry, const batch_parts_t* parts, uint32_t* offsets) {
+    const uint16_t counts[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_NAMES] = parts->entities,
+                                                     [SCENE_ASSET_TRANSFORMS] = parts->entities,
+                                                     [SCENE_ASSET_RENDERERS] = parts->renderers,
                                                      [SCENE_ASSET_CAMERAS] = 1,
                                                      [SCENE_ASSET_SETTINGS] = 1,
-                                                     [SCENE_ASSET_PARENTS] = BATCH_ENTITIES,
-                                                     [SCENE_ASSET_BATCHES] = 1,
-                                                     [SCENE_ASSET_CHUNKS] = 1,
-                                                     [SCENE_ASSET_PLACES] = BATCH_COPIES,
-                                                     [SCENE_ASSET_TURNS] = spec->turns};
+                                                     [SCENE_ASSET_PARENTS] = parts->entities,
+                                                     [SCENE_ASSET_BATCHES] = parts->batches,
+                                                     [SCENE_ASSET_CHUNKS] = parts->chunks,
+                                                     [SCENE_ASSET_PLACES] = parts->places,
+                                                     [SCENE_ASSET_TURNS] = parts->turns,
+                                                     [SCENE_ASSET_FARS] = parts->fars};
     const size_t sizes[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_NAMES] = sizeof(scene_asset_name_t),
                                                   [SCENE_ASSET_TRANSFORMS] = sizeof(scene_asset_transform_t),
                                                   [SCENE_ASSET_RENDERERS] = sizeof(scene_asset_renderer_t),
@@ -3015,10 +3023,17 @@ make_batch_entry(test_pack_t* pack, const batch_case_t* spec) {
                                                   [SCENE_ASSET_BATCHES] = sizeof(scene_asset_batch_t),
                                                   [SCENE_ASSET_CHUNKS] = sizeof(r3d_copy_chunk_t),
                                                   [SCENE_ASSET_PLACES] = sizeof(r3d_copy_place_t),
-                                                  [SCENE_ASSET_TURNS] = sizeof(r3d_copy_turn_t)};
+                                                  [SCENE_ASSET_TURNS] = sizeof(r3d_copy_turn_t),
+                                                  [SCENE_ASSET_FARS] = sizeof(scene_asset_far_t)};
+    return put_scene_header(entry, counts, sizes, offsets);
+}
+
+static void
+make_batch_entry(test_pack_t* pack, const batch_case_t* spec) {
+    const batch_parts_t parts = {BATCH_ENTITIES, 1, 1, 1, BATCH_COPIES, spec->turns, 0};
     uint32_t offsets[SCENE_ASSET_PART_COUNT];
-    uint8_t* entry = test_pack_add(pack, "test_batch", SCENE_ASSET, put_scene_header(NULL, counts, sizes, offsets));
-    (void)put_scene_header(entry, counts, sizes, offsets);
+    uint8_t* entry = test_pack_add(pack, "test_batch", SCENE_ASSET, put_batch_header(NULL, &parts, offsets));
+    (void)put_batch_header(entry, &parts, offsets);
     put_batch_rows(entry, offsets, spec->turns);
     if (spec->at != SIZE_MAX) {
         uint8_t* byte = entry + offsets[spec->part] + spec->at;
@@ -4917,31 +4932,11 @@ make_far_scene(test_pack_t* pack, const far_case_t* spec) {
         copies += spec->copies[b];
     }
     const uint16_t entities = (uint16_t)(1 + spec->batches);
-    const uint16_t counts[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_NAMES] = entities,
-                                                     [SCENE_ASSET_TRANSFORMS] = entities,
-                                                     [SCENE_ASSET_RENDERERS] = (uint16_t)(spec->batches + fars),
-                                                     [SCENE_ASSET_CAMERAS] = 1,
-                                                     [SCENE_ASSET_SETTINGS] = 1,
-                                                     [SCENE_ASSET_PARENTS] = entities,
-                                                     [SCENE_ASSET_BATCHES] = (uint16_t)spec->batches,
-                                                     [SCENE_ASSET_CHUNKS] = chunks,
-                                                     [SCENE_ASSET_PLACES] = copies,
-                                                     [SCENE_ASSET_TURNS] = copies,
-                                                     [SCENE_ASSET_FARS] = fars};
-    const size_t sizes[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_NAMES] = sizeof(scene_asset_name_t),
-                                                  [SCENE_ASSET_TRANSFORMS] = sizeof(scene_asset_transform_t),
-                                                  [SCENE_ASSET_RENDERERS] = sizeof(scene_asset_renderer_t),
-                                                  [SCENE_ASSET_CAMERAS] = sizeof(scene_asset_camera_t),
-                                                  [SCENE_ASSET_SETTINGS] = sizeof(scene_asset_settings_t),
-                                                  [SCENE_ASSET_PARENTS] = sizeof(uint16_t),
-                                                  [SCENE_ASSET_BATCHES] = sizeof(scene_asset_batch_t),
-                                                  [SCENE_ASSET_CHUNKS] = sizeof(r3d_copy_chunk_t),
-                                                  [SCENE_ASSET_PLACES] = sizeof(r3d_copy_place_t),
-                                                  [SCENE_ASSET_TURNS] = sizeof(r3d_copy_turn_t),
-                                                  [SCENE_ASSET_FARS] = sizeof(scene_asset_far_t)};
+    const batch_parts_t parts = {
+        entities, (uint16_t)(spec->batches + fars), (uint16_t)spec->batches, chunks, copies, copies, fars};
     uint32_t offsets[SCENE_ASSET_PART_COUNT];
-    uint8_t* entry = test_pack_add(pack, "test_far", SCENE_ASSET, put_scene_header(NULL, counts, sizes, offsets));
-    (void)put_scene_header(entry, counts, sizes, offsets);
+    uint8_t* entry = test_pack_add(pack, "test_far", SCENE_ASSET, put_batch_header(NULL, &parts, offsets));
+    (void)put_batch_header(entry, &parts, offsets);
     put_far_rows(entry, offsets, spec);
 }
 

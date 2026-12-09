@@ -546,6 +546,17 @@ class ImpostorTests(unittest.TestCase):
                 self.assertEqual(report['sweep'], [])
 
 
+class CoarsestCutTests(unittest.TestCase):
+    def test_the_coarsest_cut_counts_the_triangles_its_last_mask_shows(self):
+        from r3d.cards import impostor
+
+        # Clusters of 8, 4 and 2 triangles: the finest cut shows the 8, the coarsest the 4 and the 2.
+        mesh = SimpleNamespace(clusters=[(0, 0, 0, 8), (0, 0, 0, 4), (0, 0, 0, 2)])
+        cuts = (np.array([True, False, False]), np.array([False, True, False]), np.array([False, True, True]))
+        with patch.object(impostor, 'object_cuts', return_value=cuts):
+            self.assertEqual(impostor.coarsest_triangles(mesh), 6)
+
+
 class ImpostorPageTests(unittest.TestCase):
     def test_sized_page_can_stack_masks_beside_a_taller_mask(self):
         from r3d.cards.pages import pack_pages

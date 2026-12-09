@@ -111,6 +111,12 @@ def leaf_import(root, p, t, uv=None):
     return settings_path
 
 
+def two_object_source():
+    """Objects a and b, each with a leaf and a wall triangle."""
+    return SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
+                           tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+
+
 class CardTests(unittest.TestCase):
     def test_principal_frame_uses_area_weights(self):
         from r3d.geometry import principal_frame
@@ -1082,16 +1088,14 @@ class CardTests(unittest.TestCase):
     def test_object_match_without_material_replaces_its_objects_in_every_material(self):
         from r3d.cards import decide
 
-        src = SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
-                              tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+        src = two_object_source()
         np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(objects=['a'])]),
                                       [True, True, False, False])
 
     def test_material_match_restricts_the_object_and_material_replacement(self):
         from r3d.cards import decide
 
-        src = SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
-                              tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+        src = two_object_source()
         np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(material='leaf', objects=['a'])]),
                                       [True, False, False, False])
         np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(material='leaf')]),
@@ -1101,8 +1105,7 @@ class CardTests(unittest.TestCase):
         from r3d.cards import decide
         from r3d.import_settings import SettingsError
 
-        src = SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
-                              tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+        src = two_object_source()
         for match in (dict(objects=['missing']), dict(material='leaf', objects=['missing'])):
             with self.subTest(match=match), self.assertRaisesRegex(SettingsError, 'object missing'):
                 decide.replaced_triangles(src, [match])
