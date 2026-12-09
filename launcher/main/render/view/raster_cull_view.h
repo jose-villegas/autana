@@ -62,6 +62,7 @@ typedef enum { RASTER_CULL_PASS_CAMERA, RASTER_CULL_PASS_CULLED, RASTER_CULL_PAS
 typedef struct {
     r3d_pipeline_counts_t counts;
     int transform_batches;
+    int copies_far; /* kept batch copies drawn with their impostor mesh */
     int render_width, render_height;
     int output_width, output_height, quarter;
     int upscale_path, upscale_surface;
@@ -75,6 +76,7 @@ typedef struct {
  * order and spelling every listing of the counts uses. */
 #define RASTER_CULL_FRAME_FIELDS(X)                                                                                    \
     X(transform_batches, transform_batches)                                                                            \
+    X(copies_far, copies_far)                                                                                          \
     X(render_width, render_width)                                                                                      \
     X(render_height, render_height)                                                                                    \
     X(output_width, output_width)                                                                                      \

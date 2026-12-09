@@ -37,6 +37,7 @@ typedef struct {
     int triangle_budget; /* basic: the triangles a frame aims to draw, the tolerance rising past tolerance_px to keep within; 0 never rises */
     int blend; /* basic [0, RENDER_LOD_BLEND_COUNT): 0 switches at once; 1 blends each switch, by morph where a mesh was imported with geometry.morph, else by dither */
     float blend_px; /* advanced (0.0, RENDER_LOD_BLEND_PX_MAX]: the error past a switch over which a blend fades out; longer is softer, moves more */
+    bool far; /* basic: lets distant batch copies draw their impostor meshes */
 } render_lod_settings_t;
 
 #define RENDER_ANIM_EVERY_MIN  1

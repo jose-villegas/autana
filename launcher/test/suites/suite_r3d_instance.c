@@ -15,6 +15,7 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "core/memory.h"
 #include "image/pixel/rgb565.h"
 #include "math/geometry/box3f.h"
 #include "math/linear/mat3f.h"
@@ -24,6 +25,7 @@
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
+#include "render/view/raster_cull_view.h"
 #include "testkit/cleanup.h"
 
 #define SIZE   64
@@ -825,6 +827,7 @@ typedef struct {
     r3d_batch_draw_t draw;
     render_settings_t settings;
     raster_t raster;
+    raster_cull_t* cull_view;
     float scale; /* what the model scales by: 1 without one */
 } pick_rig_t;
 
@@ -841,6 +844,7 @@ pick_rig_free(pick_rig_t* r) {
     for (int i = 0; i < PICK_RIGS_MAX; i++) {
         live_rigs[i] = live_rigs[i] == r ? NULL : live_rigs[i];
     }
+    memory_free(r->cull_view);
     free(r->raster.scratch);
     free(r);
 }
@@ -956,6 +960,41 @@ pick_threshold(pick_rig_t* r, int copy, bool was_far) {
 }
 
 static const pick_spec_t PICK_DEFAULT = {{-3.0F, 3.0F}, {-2.0F, 2.0F}, 0.0F, 0.0F};
+
+static void
+test_disabling_far_draws_the_batch_mesh_without_picking_a_rung(void) {
+    enum { FAR_COPIES = 1, FAR_COPY = PICK_COPIES - FAR_COPIES };
+
+    pick_rig_t* r = pick_rig(&PICK_DEFAULT);
+    raster_cull_t* state = memory_alloc(sizeof *state, MEMORY_PSRAM);
+    TEST_ASSERT_NOT_NULL(state);
+    r->cull_view = state;
+    memset(state, 0, sizeof *state);
+    const raster_attachment_t attachment = raster_cull_view(state);
+    const raster_attachment_t* const attachments[] = {&attachment};
+    r->raster.attachments = attachments;
+    r->raster.attachment_count = sizeof attachments / sizeof attachments[0];
+    void* scratch = realloc(r->raster.scratch, raster_scratch_bytes(&r->raster));
+    TEST_ASSERT_NOT_NULL(scratch);
+    r->raster.scratch = scratch;
+    const render_view_t view = render_view_fixture(&CAMERA, &r->raster, 0);
+    render_view_t second;
+    bool listed = false;
+    static const bool options[] = {true, false};
+    for (size_t i = 0; i < sizeof options / sizeof options[0]; i++) {
+        r->rungs = 0U;
+        const bool far = options[i];
+        r->settings.lod.far = far;
+        (void)raster_draw(&r->raster, &view);
+        TEST_ASSERT_EQUAL_INT(PICK_COPIES, raster_drawn_count(&r->raster));
+        TEST_ASSERT_EQUAL_PTR(far ? &r->far.mesh : &r->near.mesh,
+                              raster_drawn_copy(&r->raster, FAR_COPY)->instance.mesh);
+        (void)raster_cull_second_view(state, &r->raster, NULL, &second, &listed);
+        TEST_ASSERT_EQUAL_INT(far ? FAR_COPIES : 0, state->frame.copies_far);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0U, r->rungs);
+    pick_rig_free(r);
+}
 
 static void
 test_each_copy_holds_its_own_rung_bit(void) {
@@ -1204,6 +1243,7 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_batch_draws_each_copy_as_the_instance_its_rows_place);
     RUN_TEST(test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour);
+    RUN_TEST(test_disabling_far_draws_the_batch_mesh_without_picking_a_rung);
     RUN_TEST(test_each_copy_holds_its_own_rung_bit);
     RUN_TEST(test_with_picks_off_a_copy_keeps_the_side_its_rung_bit_holds);
     RUN_TEST(test_a_census_reports_a_level_change_only_when_a_rung_flips);

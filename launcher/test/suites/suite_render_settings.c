@@ -140,7 +140,8 @@ assert_default_settings(const render_context_t* c, const raster_rig_t* r) {
                                           .pick_every = 4,
                                           .triangle_budget = 0,
                                           .blend = RENDER_LOD_BLEND_SWITCH,
-                                          .blend_px = 0.25F},
+                                          .blend_px = 0.25F,
+                                          .far = true},
                                   .anim = {.mid_px = (RENDER_SETTINGS_DEFAULT.anim.mid_px),
                                            .far_px = (RENDER_SETTINGS_DEFAULT.anim.far_px),
                                            .mid_every = (RENDER_SETTINGS_DEFAULT.anim.mid_every),
@@ -262,7 +263,7 @@ test_the_partial_redraw_knob_overrides_the_callers_value(void) {
 static void
 test_the_coverage_knob_overrides_only_the_coverage_cap(void) {
     render_settings_t set = RENDER_SETTINGS_DEFAULT;
-    set.lod = (render_lod_settings_t){3.0F, 0.25F, 100, 2, 7, RENDER_LOD_BLEND_ON, 0.5F};
+    set.lod = (render_lod_settings_t){3.0F, 0.25F, 100, 2, 7, RENDER_LOD_BLEND_ON, 0.5F, true};
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, lod_coverage_permille), 500));
     render_settings_t used = render_settings_tuned(&set);
     TEST_ASSERT_EQUAL_INT(500, used.lod.coverage_permille);
@@ -270,6 +271,7 @@ test_the_coverage_knob_overrides_only_the_coverage_cap(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.25F, used.lod.hysteresis_px);
     TEST_ASSERT_EQUAL_INT(2, used.lod.pick_every);
     TEST_ASSERT_EQUAL_INT(7, used.lod.triangle_budget);
+    TEST_ASSERT_TRUE(used.lod.far);
     TEST_ASSERT_EQUAL_INT(100, set.lod.coverage_permille);
     TEST_ASSERT_TRUE(tune_reset(tune_shared(), TUNE_NAME(render, lod_coverage_permille)));
     used = render_settings_tuned(&set);
@@ -394,6 +396,7 @@ test_a_packs_render_entry_reads_every_field(void) {
                                     12000,
                                     RENDER_LOD_BLEND_ON,
                                     STEP / 2,
+                                    0,
                                     (int16_t)(RENDER_SETTINGS_DEFAULT.anim.mid_px * STEP),
                                     (int16_t)(RENDER_SETTINGS_DEFAULT.anim.far_px * STEP),
                                     (RENDER_SETTINGS_DEFAULT.anim.mid_every),
@@ -422,6 +425,7 @@ test_a_packs_render_entry_reads_every_field(void) {
     TEST_ASSERT_EQUAL_INT(12000, read.lod.triangle_budget); /* an int is held as itself, past 2047 */
     TEST_ASSERT_EQUAL_INT(RENDER_LOD_BLEND_ON, read.lod.blend);
     TEST_ASSERT_EQUAL_FLOAT(0.5F, read.lod.blend_px);
+    TEST_ASSERT_FALSE(read.lod.far);
     TEST_ASSERT_EQUAL_INT(RENDER_TEXTURE_DIVIDE_PX_MAX, read.texture.divide_px);
     TEST_ASSERT_EQUAL_FLOAT(0.25F, read.texture.affine_bend);
     TEST_ASSERT_EQUAL_INT(RENDER_TEXTURE_LEVEL_MAX, read.texture.affine_level);
@@ -433,18 +437,20 @@ test_a_packs_render_entry_reads_every_field(void) {
     TEST_ASSERT_EQUAL_INT(RENDER_SETTLE_HOLD_MIN, read.settle.hold_frames);
 }
 
-/* Rows by place: the lod blend pair, then the anim fields (mid_px, far_px, mid_every, far_every, hysteresis_px),
+/* Rows by place: the lod pick fields through far, then the anim fields (mid_px, far_px, mid_every, far_every, hysteresis_px),
  * the texture fields (divide_px, affine_bend, affine_level, far_level), then the small fill (ceiling, gate, style), then settle (frame_us, hold_frames). */
 enum {
     SETTLE_ROWS = 2,
     SMALL_FILL_ROWS = 3,
     TEXTURE_ROWS = 4,
     ANIM_ROWS = 5,
-    PICK_EVERY_ROW = FIELDS - SETTLE_ROWS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS - 4,
-    BLEND_ROW = FIELDS - SETTLE_ROWS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS - 2,
-    BLEND_PX_ROW,
     MID_PX_ROW = FIELDS - SETTLE_ROWS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS,
-    FAR_PX_ROW,
+    FAR_ROW = MID_PX_ROW - 1,
+    BLEND_PX_ROW = FAR_ROW - 1,
+    BLEND_ROW = BLEND_PX_ROW - 1,
+    TRIANGLE_BUDGET_ROW = BLEND_ROW - 1,
+    PICK_EVERY_ROW = TRIANGLE_BUDGET_ROW - 1,
+    FAR_PX_ROW = MID_PX_ROW + 1,
     MID_EVERY_ROW,
     FAR_EVERY_ROW,
     HYSTERESIS_PX_ROW,
