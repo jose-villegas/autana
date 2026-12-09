@@ -70,7 +70,7 @@ jobs:
       - run: sh launcher/main/apps/render_lab/tools/stress_path_hits.sh --check
       - name: Render lab host-render tests
         run: |
-          for test in test_orbit_zoom test_render_views test_fly; do
+          for test in test_orbit_zoom test_render_views test_fly test_stream_live; do
             python3 -m unittest discover -s launcher/main/apps/render_lab/tools/tests -p "$test.py"
           done
 
