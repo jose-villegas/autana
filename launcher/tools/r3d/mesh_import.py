@@ -647,6 +647,18 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     return row, stored, drawn
 
 
+def card_radiance(job, scene, occluder, bounce, *, double_sided=True):
+    """Bind the job's lighting for world-space texel points on a card with one normal."""
+    def radiance(points, normal):
+        if not job.bake:
+            return np.ones_like(points)
+        return light(points, np.broadcast_to(normal, points.shape), np.full(len(points), double_sided, bool),
+                     occluder, scene.lights, job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
+                     bounce_intensity=scene.indirect.intensity)
+
+    return radiance
+
+
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
     """Place and light a shared card shape at each copy's world transform."""
     albedo = shape['albedo']

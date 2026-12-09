@@ -240,6 +240,37 @@ test_affine_samples_the_texel_under_each_centre(void) {
     }
 }
 
+/* The same row of texels drawn INDEX4 and INDEX4_CUT: the cut draws every
+ * pixel the INDEX4 fill does in the same colour and depth, but leaves those
+ * whose texel holds index 0. */
+static void
+test_index4_cut_leaves_texel_0_and_draws_the_rest_as_index4(void) {
+    fixture();
+    const float grey = 255.0F;
+    const vec2f_t uv[3] = {{0, 0.5F}, {SIDE, 0.5F}, {0, 0.5F}};
+    clear();
+    draw_corner(0, grey, uv);
+    bytes_write_u16(ltex + R3D_TEXTURE_AT_FORMAT, R3D_TEXTURE_INDEX4_CUT);
+    const asset_view_t view = {ltex, TEX_BYTES};
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
+    TEST_ASSERT_EQUAL_UINT8(R3D_TEXTURE_INDEX4_CUT, texture->format);
+    draw_corner(1, grey, uv);
+    const uint16_t* whole = buffers;
+    const uint16_t* cut = buffers + (2 * PIXELS);
+    int left = 0;
+    for (int x = 0; x < SIDE / 2; x++) {
+        if ((x & (TEX_SIDE - 1)) == 0) {
+            TEST_ASSERT_EQUAL_UINT16(0, cut[x]);
+            TEST_ASSERT_EQUAL_UINT16(0, cut[PIXELS + x]);
+            left++;
+        } else {
+            TEST_ASSERT_EQUAL_UINT16(whole[x], cut[x]);
+            TEST_ASSERT_EQUAL_UINT16(whole[PIXELS + x], cut[PIXELS + x]);
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, left);
+}
+
 /* Four texels a pixel picks level 2, whose texels all hold index 2. */
 static void
 test_minified_triangle_takes_the_matching_level(void) {
@@ -486,7 +517,7 @@ test_entry_rejects_bad_headers(void) {
     fixture();
     r3d_texture_t* t = texture;
     const asset_view_t view = {ltex, TEX_BYTES};
-    ltex[R3D_TEXTURE_AT_FORMAT] = R3D_TEXTURE_MASK1 + 1;
+    ltex[R3D_TEXTURE_AT_FORMAT] = R3D_TEXTURE_INDEX4_CUT + 1;
     TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, r3d_texture_from_asset(&view, t));
     write_ltex(ltex);
     ltex[R3D_TEXTURE_AT_LEVELS] = TEX_LOG2 + 1;
@@ -2869,14 +2900,17 @@ test_in_a_dither_band_a_mask1_chart_draws_whole_and_cut(void) {
                                   "the INDEX4 triangle drew past its band");
 }
 
-/* Whether mesh MESH_ID cuts follows its materials' formats; a mesh with no
- * LUVS does not, and a material whose header is malformed is reported. */
+/* Whether mesh MESH_ID cuts follows its materials' formats, MASK1 and
+ * INDEX4_CUT cutting; a mesh with no LUVS does not, and a material whose
+ * header is malformed is reported. */
 static void
-test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
+test_a_mesh_cuts_when_its_luvs_names_a_cut_material(void) {
+    enum { PLAIN, MASK, MALFORMED, INDEX4_CUT, MATERIALS };
+
     fixture();
     const uint32_t mask_bytes = mask_texture_open();
     const uint32_t uvs_bytes = R3D_TEXTURE_UVS_HEADER_SIZE;
-    for (int material = 0; material <= 2; material++) {
+    for (int material = PLAIN; material < MATERIALS; material++) {
         void* raw;
         uint8_t* base = test_alloc_aligned(PACK_BYTES, ASSET_PACK_BASE_ALIGN, &raw);
         TEST_ASSERT_NOT_NULL(base);
@@ -2884,18 +2918,22 @@ test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
         uint8_t* uvs = test_pack_add(&built, MESH_ID R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, uvs_bytes);
         bytes_write_u16(uvs + R3D_TEXTURE_UVS_AT_VERSION, R3D_TEXTURE_UVS_VERSION);
         bytes_write_u16(uvs + R3D_TEXTURE_UVS_AT_MATERIAL_COUNT, 1);
-        const bool cut = material == 1;
+        const bool mask = material == MASK;
         uint8_t* entry = test_pack_add(&built, MESH_ID R3D_TEXTURE_MATERIAL_SUFFIX "0", R3D_TEXTURE_ASSET,
-                                       cut ? mask_bytes : TEX_BYTES);
-        memcpy(entry, cut ? mask_ltex : ltex, cut ? mask_bytes : TEX_BYTES);
-        if (material == 2) {
+                                       mask ? mask_bytes : TEX_BYTES);
+        memcpy(entry, mask ? mask_ltex : ltex, mask ? mask_bytes : TEX_BYTES);
+        if (material == MALFORMED) {
             bytes_write_u16(entry + R3D_TEXTURE_AT_VERSION, R3D_TEXTURE_VERSION + 1);
+        }
+        if (material == INDEX4_CUT) {
+            bytes_write_u16(entry + R3D_TEXTURE_AT_FORMAT, R3D_TEXTURE_INDEX4_CUT);
         }
         asset_pack_t pack;
         TEST_ASSERT_EQUAL(ASSET_OK, asset_pack_open(&pack, base, test_pack_finish(&built)));
         bool cuts = true;
-        TEST_ASSERT_EQUAL(material == 2 ? ASSET_ERR_VERSION : ASSET_OK, r3d_texture_mesh_cuts(&pack, MESH_ID, &cuts));
-        TEST_ASSERT_EQUAL(cut, cuts);
+        TEST_ASSERT_EQUAL(material == MALFORMED ? ASSET_ERR_VERSION : ASSET_OK,
+                          r3d_texture_mesh_cuts(&pack, MESH_ID, &cuts));
+        TEST_ASSERT_EQUAL(mask || material == INDEX4_CUT, cuts);
         TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_mesh_cuts(&pack, "other", &cuts));
         TEST_ASSERT_FALSE(cuts);
         test_free_aligned(raw);
@@ -2994,7 +3032,8 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_under_a_writer_a_mesh_with_no_vertex_colours_draws_plain);
     RUN_TEST(test_in_a_morph_a_mask1_chart_is_cut_and_an_index4_one_is_plain);
     RUN_TEST(test_in_a_dither_band_a_mask1_chart_draws_whole_and_cut);
-    RUN_TEST(test_a_mesh_cuts_when_its_luvs_names_a_mask1_material);
+    RUN_TEST(test_a_mesh_cuts_when_its_luvs_names_a_cut_material);
+    RUN_TEST(test_index4_cut_leaves_texel_0_and_draws_the_rest_as_index4);
 }
 
 SUITE_REGISTER(run_r3d_texture_suite);

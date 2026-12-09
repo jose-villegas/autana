@@ -194,7 +194,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             baked = bake_card(card, query)
             if baked is None:
                 continue
-            card, mask, albedo, coverage = baked
+            card, mask, albedo, coverage, _ = baked
             relative = points - card['c']
             projected = np.column_stack([relative @ card['a'], relative @ card['b']])
             inside = (projected >= card['lo']).all(axis=1) & (projected <= card['hi']).all(axis=1)

@@ -47,8 +47,9 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     const int size_log2 = data[R3D_TEXTURE_AT_SIZE_LOG2];
     const int levels = data[R3D_TEXTURE_AT_LEVELS];
     const int smallest = format == R3D_TEXTURE_MASK1 ? R3D_TEXTURE_MASK1_SIZE_LOG2_MIN : R3D_TEXTURE_SIZE_LOG2_MIN;
-    if ((format != R3D_TEXTURE_INDEX4 && format != R3D_TEXTURE_MASK1) || size_log2 < smallest
-        || size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX || levels < 1 || size_log2 - (levels - 1) < smallest
+    if ((format != R3D_TEXTURE_INDEX4 && format != R3D_TEXTURE_MASK1 && format != R3D_TEXTURE_INDEX4_CUT)
+        || size_log2 < smallest || size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX || levels < 1
+        || size_log2 - (levels - 1) < smallest
         || !asset_entry_zero(*asset, R3D_TEXTURE_AT_TINT + R3D_TEXTURE_TINT_RGB,
                              R3D_TEXTURE_AT_TINT + R3D_TEXTURE_TINT_BYTES)) {
         return ASSET_ERR_FORMAT;
@@ -290,7 +291,7 @@ r3d_texture_mesh_cuts(const asset_pack_t* pack, const char* mesh_id, bool* cuts)
             status =
                 asset_entry_validate(view, R3D_TEXTURE_VERSION, R3D_TEXTURE_AT_VERSION, R3D_TEXTURE_HEADER_SIZE, 4U);
         }
-        found = found || (status == ASSET_OK && asset_read_u16(view.data + R3D_TEXTURE_AT_FORMAT) == R3D_TEXTURE_MASK1);
+        found = found || (status == ASSET_OK && r3d_texture_cuts(asset_read_u16(view.data + R3D_TEXTURE_AT_FORMAT)));
     }
     *cuts = status == ASSET_OK && found;
     return status;
@@ -299,7 +300,7 @@ r3d_texture_mesh_cuts(const asset_pack_t* pack, const char* mesh_id, bool* cuts)
 bool
 r3d_texture_texturing_cuts(const r3d_mesh_texturing_t* texturing) {
     for (int k = 0; k < texturing->material_count; k++) {
-        if (texturing->materials[k].format == R3D_TEXTURE_MASK1) {
+        if (r3d_texture_cuts(texturing->materials[k].format)) {
             return true;
         }
     }

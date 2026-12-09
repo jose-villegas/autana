@@ -12,12 +12,10 @@ its texture type is
 flowchart LR
     Tri["triangle<br/>with u, v"] --> Mip["mip level<br/>from u, v"]
     Mip --> Format{format}
-    Format -- MASK1 --> Setup["set-up: light,<br/>u, v planes"]
-    Setup -- MASK1 --> Cut["cut walk,<br/>affine"]
+    Format -- "MASK1 or<br/>INDEX4_CUT" --> Cut["cut walk,<br/>affine"]
     Format -- INDEX4 --> Far{"level from<br/>far_level on?"}
     Far -- yes --> Plain["solid fill:<br/>corners' mean,<br/>no u, v or texel"]
-    Far -- no --> Setup
-    Setup -- INDEX4 --> Tests{"divide<br/>tests"}
+    Far -- no --> Tests{"divide<br/>tests"}
     Tests -- "any fails" --> Affine["affine walk"]
     Tests -- "all hold" --> Divided["divided walk:<br/>u, v by depth<br/>every segment"]
     Cut --> Pixel["pixel: colormap<br/>at the dithered<br/>light level"]
@@ -31,11 +29,11 @@ A pixel's colour is one load from the texture's colormap: a row per light
 level, a column per palette colour. The texture builds it at open, lit by
 its tint, from black at level 0 up to `R3D_TEXTURE_LIGHT_LEVELS - 1`.
 
-| | INDEX4 | MASK1 |
-|---|---|---|
-| Texel | 4 bits: a palette colour | 1 bit: kept or not |
-| Pixel | the colormap at the texel's colour; a far level, the corners' mean | texel 0 leaves the pixel; texel 1 draws palette colour 1 |
-| Steps | affine, or dividing by depth | affine |
+| | INDEX4 | MASK1 | INDEX4_CUT |
+|---|---|---|---|
+| Texel | 4 bits for a palette colour | 1 coverage bit | 4 bits for a palette colour and coverage |
+| Pixel | the colormap at the texel's colour, or the corners' mean at a far level | texel 1 draws palette colour 1, texel 0 leaves the pixel | nonzero texels draw their palette colours, texel 0 leaves the pixel |
+| Steps | affine, or dividing by depth | affine | affine |
 
 The light level is the vertex light's luminance, stepped across the triangle
 in 8.8. A 4x4 Bayer threshold at the pixel's screen position dithers it
@@ -60,7 +58,7 @@ remove them.
 
 ## Far levels
 
-A level from `texture.far_level` on reads no texel: the triangle goes to
+An INDEX4 level from `texture.far_level` on reads no texel: the triangle goes to
 the solid fill, `r3d_span_triangle_mean()`, in one colour, its corners'
 mean, which is the surface's mean lit colour. It steps no u, v or light,
 and never divides. 0 textures every level.

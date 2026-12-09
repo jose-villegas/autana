@@ -476,7 +476,7 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
         baked = bake_card(dict(card, texel_size=texel_size), query)
         if baked is None:
             continue
-        card, mask, albedo, coverage = baked
+        card, mask, albedo, coverage, _ = baked
         quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material])
         quads.append(quad)
         colours.append(rgb)

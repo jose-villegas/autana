@@ -41,6 +41,14 @@ CARD_SPILL_MAX = 0.22
 CARD_MASK_TEXELS = 32
 # A far card's long side stays small enough for all crossed masks to share one page.
 IMPOSTOR_TEXELS = 32
+# Include diagonal views so a square cross-section differs from its axial view.
+SYMMETRY_TURNS = 8
+# Resolve silhouette changes at card scale while keeping each trace small.
+SYMMETRY_PIXELS = 64
+# Sample side views and overhead views without the pole, where azimuth is degenerate.
+SYMMETRY_ELEVATIONS_DEGREES = (0, 30, 60)
+# Allow small outline shifts from tessellation and pixel sampling.
+SYMMETRY_TOLERANCE = 0.02
 # Stored MASK1 levels, including level zero.
 CARD_MIP_LEVELS = 3
 # Copy match metadata for the represented source object names of a partial material.

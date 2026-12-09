@@ -1,4 +1,4 @@
-"""LTEX v1 material textures: a source texture's albedo pattern around its mean, quantized to 16 colours.
+"""LTEX v1 indexed material textures and cut pages.
 The layout constants belong to render/texture/r3d_texture.h."""
 import dataclasses
 import pathlib
@@ -14,6 +14,8 @@ VERSION, INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_MIP_KEPT, MAS
         ("VERSION", "INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_MIP_KEPT", "MASK1_COLOURS",
          "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX", "TINT_RGB"))
 TINT_PADDING = read_define(OWNER, "R3D_TEXTURE_TINT_BYTES") - TINT_RGB
+INDEX4_CUT = read_define(OWNER, "R3D_TEXTURE_INDEX4_CUT")
+CUT = 0
 HEADER_FIELDS = (("VERSION", "H"), ("FORMAT", "H"), ("SIZE_LOG2", "B"), ("LEVELS", "B"),
                  ("TINT", f"{TINT_RGB}s{TINT_PADDING}x"), ("PALETTE_OFF", "I"), ("TEXELS_OFF", "I"))
 HEADER = checked_struct(OWNER, "R3D_TEXTURE", HEADER_FIELDS)
@@ -91,6 +93,46 @@ def mask_texture(pages_bits, levels, *, keep_any=False):
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)
 
 
+def cut_texture(mask, linear_rgb, levels) -> Indexed:
+    """An INDEX4_CUT page quantized from the kept base texels, with coverage-filtered mips."""
+    import numpy as np
+    from PIL import Image
+
+    mask = np.asarray(mask, dtype=bool)
+    rgb = np.asarray(linear_rgb, dtype=np.float64)
+    side = len(mask)
+    max_levels = size_log2_of(side) - SIZE_LOG2_MIN + 1
+    if mask.shape != (side, side) or rgb.shape != (*mask.shape, TINT_RGB) or not 1 <= levels <= max_levels:
+        raise ValueError("INDEX4_CUT page shape or mip count is invalid")
+
+    def display(linear):
+        return np.rint(np.clip(linear, 0, 1) ** (1 / GAMMA) * ONE).astype(np.uint8)
+
+    palette = np.zeros((COLOURS, TINT_RGB), dtype=np.int32)
+    indices = np.full(mask.shape, CUT, dtype=np.uint8)
+    if mask.any():
+        kept = Image.fromarray(display(rgb[mask])[None, ...]).quantize(COLOURS - 1)
+        colours = np.asarray(kept.getpalette(), dtype=np.int32).reshape(-1, TINT_RGB)[:COLOURS - 1]
+        palette[1:1 + len(colours)] = colours
+        indices[mask] = np.asarray(kept).ravel() + 1
+    used = np.unique(indices[mask])
+    chain = [indices.tolist()]
+    for _ in range(1, levels):
+        side //= 2
+        layout = (side, 2, side, 2)
+        children = mask.reshape(layout)
+        count = children.sum(axis=(1, 3))
+        total = rgb.reshape(*layout, TINT_RGB).sum(axis=(1, 3), where=children[..., None])
+        rgb = total / np.maximum(count[..., None], 1)
+        mask = count >= MASK1_MIP_KEPT
+        indices = np.full(mask.shape, CUT, dtype=np.uint8)
+        if mask.any():
+            delta = display(rgb[mask])[:, None, :] - palette[used]
+            indices[mask] = used[np.argmin((delta ** 2).sum(axis=2), axis=1)]
+        chain.append(indices.tolist())
+    return Indexed((BYTE_MAX,) * TINT_RGB, [tuple(colour) for colour in palette.tolist()], chain, INDEX4_CUT)
+
+
 def pack_ltex(indexed):
     """The LTEX entry: header, palette, then levels, low bits holding the first texel."""
     import numpy as np
@@ -99,7 +141,7 @@ def pack_ltex(indexed):
         raise ValueError("LTEX needs at least one mip level")
     side = len(indexed.levels[0])
     masked = indexed.format == MASK1
-    if indexed.format not in (INDEX4, MASK1):
+    if indexed.format not in (INDEX4, MASK1, INDEX4_CUT):
         raise ValueError("LTEX format is invalid")
     minimum = MASK1_SIZE_LOG2_MIN if masked else SIZE_LOG2_MIN
     log2 = size_log2_of(side, minimum)
@@ -129,7 +171,7 @@ def check(entry):
     version, fmt, log2, count, tint, palette_off, texels_off = HEADER.unpack_from(entry)
     masked = fmt == MASK1
     minimum = MASK1_SIZE_LOG2_MIN if masked else SIZE_LOG2_MIN
-    if (version != VERSION or fmt not in (INDEX4, MASK1) or count < 1 or
+    if (version != VERSION or fmt not in (INDEX4, MASK1, INDEX4_CUT) or count < 1 or
             not minimum <= log2 <= SIZE_LOG2_MAX or log2 - (count - 1) < minimum):
         raise ValueError("LTEX version, format or levels are invalid")
     colours = MASK1_COLOURS if masked else COLOURS

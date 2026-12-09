@@ -83,7 +83,7 @@ class LtexTests(unittest.TestCase):
 
         log2 = fields[names.index("SIZE_LOG2")]
         for broken in (with_field("VERSION", ltex.VERSION + 1),
-                       with_field("FORMAT", ltex.INDEX4 + 1),
+                       with_field("FORMAT", ltex.INDEX4_CUT + 1),
                        with_field("LEVELS", log2 - ltex.SIZE_LOG2_MIN + 2),
                        with_field("LEVELS", 0)):
             with self.assertRaises(ValueError):
@@ -103,6 +103,50 @@ class LtexTests(unittest.TestCase):
         for size in bad:
             with self.subTest(size=size), self.assertRaises(ValueError):
                 ltex.size_log2_of(size)
+
+
+class CutTextureTests(unittest.TestCase):
+    def test_cut_page_round_trip(self):
+        mask = np.zeros((SIZE, SIZE), bool)
+        mask[:, :SIZE // 2] = True
+        levels = ltex.size_log2_of(SIZE) - ltex.SIZE_LOG2_MIN + 1
+        page = ltex.cut_texture(mask, checker_source(0.2, 0.8, SIZE), levels)
+        decoded = ltex.decode(ltex.pack_ltex(page))
+        self.assertEqual(decoded, page)
+        self.assertEqual(decoded.format, ltex.INDEX4_CUT)
+        for level, indices in enumerate(decoded.levels):
+            np.testing.assert_array_equal(np.asarray(indices) != ltex.CUT, mask[::2**level, ::2**level])
+
+    def test_cut_mip_counts_kept_children(self):
+        mask = np.zeros((SIZE, SIZE), bool)
+        side = SIZE // 2
+        for count in range(5):
+            y, x = divmod(count, side)
+            mask[2*y:2*y+2, 2*x:2*x+2].flat[:count] = True
+        page = ltex.cut_texture(mask, flat_source(0.4, SIZE), 2)
+        mip = np.asarray(page.levels[1])
+        np.testing.assert_array_equal(mip.ravel()[:5] != ltex.CUT, np.arange(5) >= ltex.MASK1_MIP_KEPT)
+
+    def test_cut_mip_averages_kept_children_in_linear_light(self):
+        mask = np.zeros((SIZE, SIZE), bool)
+        mask[0, :3] = True
+        rgb = flat_source(1.0, SIZE)
+        rgb[0, :3] = np.array([0.0, 0.5, 0.25])[:, None]
+        page = ltex.cut_texture(mask, rgb, 2)
+        np.testing.assert_array_equal(level_palette_values(page, 1)[0, 0], np.round(ltex.ONE * 0.25**(1 / ltex.GAMMA)))
+
+    def test_flat_cut_page_stores_display_colour_and_white_tint(self):
+        display = (0.25, 0.5, 0.75)
+        mask = np.zeros((SIZE, SIZE), bool)
+        mask[:, :SIZE // 2] = True
+        rgb = flat_source(1.0, SIZE)
+        rgb[mask] = display_to_linear(display)
+        page = ltex.cut_texture(mask, rgb, 1)
+        self.assertEqual(page.tint, (ltex.BYTE_MAX,) * CHANNELS)
+        self.assertEqual(page.palette[ltex.CUT], (0,) * CHANNELS)
+        np.testing.assert_array_equal(level_palette_values(page, 0)[mask],
+                                      np.tile(np.round(ltex.ONE * np.asarray(display)), (mask.sum(), 1)))
+        self.assertEqual(set(page.palette) - {(0,) * CHANNELS}, {tuple(np.round(ltex.ONE * np.asarray(display)))})
 
 
 class MaterialTextureTests(unittest.TestCase):

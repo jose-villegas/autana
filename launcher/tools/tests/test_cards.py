@@ -12,6 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.cards import CARD_EPSILON, CANDIDATE_MIN_SAMPLES, SAMPLES_PER_TRIANGLE
 from r3d.cards.choose import card_batches, card_from, probe_weights, samples, split_cards
 from r3d.views.probes import FACE_LENS
+from r3d.cards import bake
 from r3d.cards.bake import bake_card, corner_colours
 from r3d import mesh_bundle, mesh_import
 from r3d.lit_mesh import read_bundle_mesh
@@ -47,6 +48,31 @@ DOME_LEAF_WIDTH = 2.2
 DOME_LEAVES_AROUND = 24
 # Number of latitude bands between equator and apex.
 DOME_BANDS = 5
+
+
+class LitTexelTests(unittest.TestCase):
+    def test_unit_radiance_lights_only_kept_texels(self):
+        mask = np.array([[True, False], [False, True]])
+        albedo = np.arange(12, dtype=float).reshape(2, 2, 3) / 12
+        points = np.arange(12, dtype=float).reshape(2, 2, 3)
+        normal = np.eye(3)[2]
+
+        def radiance(sampled, facing):
+            np.testing.assert_array_equal(sampled, points[mask])
+            np.testing.assert_array_equal(facing, normal)
+            return 1.0
+
+        lit = bake.lit_texels(mask, albedo, points, normal, radiance, tonemap_white=0.0)
+        np.testing.assert_array_equal(lit[mask], albedo[mask])
+        np.testing.assert_array_equal(lit[~mask], 0)
+
+    def test_tone_map_compresses_lit_radiance(self):
+        mask = np.array([[True]])
+        albedo = np.array([[[0.25, 0.5, 1.0]]])
+        points = np.zeros_like(albedo)
+        normal = np.eye(3)[2]
+        lit = bake.lit_texels(mask, albedo, points, normal, lambda points, normal: 4.0, tonemap_white=0.5)
+        np.testing.assert_allclose(lit[mask], [[2 / 3, 1.0, 4 / 3]])
 
 
 def unsimplified(p, rgb, t, m, *_args, allocation, **_options):
@@ -1229,7 +1255,7 @@ class CardTests(unittest.TestCase):
         query = Mock()
         query.hit_rounds.return_value = []
         card = dict(card, texel_size=pieces[0]["texel_size"])
-        parent, _, _ = bake_pixels(card, query)
+        parent = bake_pixels(card, query)[0]
         masks = [bake_pixels(piece, query)[0] for piece in pieces]
         self.assertEqual(parent.shape, (CARD_MASK_TEXELS // 2, CARD_MASK_TEXELS))
         self.assertEqual(sum(mask.size for mask in masks), parent.size)
@@ -1254,7 +1280,7 @@ class CardTests(unittest.TestCase):
         texture = SimpleNamespace(levels=[level])
         sub = with_triangles(SimpleNamespace(p=p, uv=uv, textures=[texture]), t, t, np.zeros(len(t), int))
         query = RayQuery(p, t, hit_filter=AlphaTest(sub, 0.5))
-        trimmed, mask, _, _ = bake_card(card, query)
+        trimmed, mask, _, _, _ = bake_card(card, query)
         self.assertEqual(mask.shape, (CARD_MASK_TEXELS // 2,) * 2)
         np.testing.assert_allclose(trimmed['hi'] - trimmed['lo'], SIDE / 2)
         self.assertTrue(mask.all())
@@ -1305,7 +1331,7 @@ class CardTests(unittest.TestCase):
             query = RayQuery(p, t, hit_filter=AlphaTest(sub, 0.5))
             baked = bake_card(first_batch(p, t)[0], query)
         self.assertIsNotNone(baked)
-        card, mask, albedo, coverage = baked
+        card, mask, albedo, coverage, _ = baked
         np.testing.assert_allclose(corner_colours(mask, albedo, coverage),
                                    np.tile((colour / 255) ** 2.2, (4, 1)))
         self.assertTrue(mask.any())
@@ -1332,6 +1358,9 @@ class CardTests(unittest.TestCase):
             query = RayQuery(p, t, hit_filter=AlphaTest(sub, 0.5))
             baked = bake_card(card, query)
             self.assertIsNotNone(baked)
+            _, mask, _, _, points = baked
+            np.testing.assert_allclose(points[mask, 2], -CARD_EPSILON / 2,
+                                       atol=np.finfo(np.float32).eps * CARD_EPSILON)
             sub = with_triangles(sub, t, t, sub.tri_m, uv=np.tile([0.25, 0.5], (len(p), 1)))
             empty = bake_card(card, RayQuery(p, t, hit_filter=AlphaTest(sub, 0.5)))
             self.assertIsNone(empty)

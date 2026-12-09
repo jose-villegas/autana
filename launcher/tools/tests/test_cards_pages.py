@@ -145,7 +145,7 @@ class CardSamplingTests(unittest.TestCase):
             sub = with_triangles(SimpleNamespace(p=positions, textures=[None]),
                                  tris, tris, np.zeros(len(tris), int))
             query = RayQuery(positions, tris, "llvm_ad_rgb", hit_filter=AlphaTest(sub, .5))
-            mask, _, _ = bake_pixels(card, query)
+            mask = bake_pixels(card, query)[0]
             self.assertEqual(bool(mask.any()), kept, z)
 
     def test_one_density_for_a_set_survives_splitting(self):

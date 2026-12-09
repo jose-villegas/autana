@@ -26,6 +26,7 @@
 #define R3D_TEXTURE_VERSION             1U
 #define R3D_TEXTURE_INDEX4              1U /* 16 colours, two texels a byte, low nibble the even column */
 #define R3D_TEXTURE_MASK1               2U /* 2 colours, eight texels a byte, low bit the first; texel 0 draws nothing */
+#define R3D_TEXTURE_INDEX4_CUT          3U /* INDEX4's layout and palette; texel 0 draws nothing */
 #define R3D_TEXTURE_HEADER_SIZE         20U
 #define R3D_TEXTURE_AT_VERSION          0U
 #define R3D_TEXTURE_AT_FORMAT           2U
@@ -59,7 +60,7 @@
 
 typedef struct {
     const uint8_t* texels[R3D_TEXTURE_LEVELS_MAX]; /* each level, row-major, r3d_texture_level_bytes() long */
-    uint8_t format;                                /* R3D_TEXTURE_INDEX4 or R3D_TEXTURE_MASK1 */
+    uint8_t format;                                /* R3D_TEXTURE_INDEX4, MASK1 or INDEX4_CUT */
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
     /* Panel RGB565 of each colour's albedo at each light level: a span
@@ -91,6 +92,12 @@ r3d_texture_texels_per_byte(unsigned format) {
     return format == R3D_TEXTURE_MASK1 ? R3D_TEXTURE_MASK1_PER_BYTE : R3D_TEXTURE_INDEX4_PER_BYTE;
 }
 
+/* Whether `format` leaves the pixels of its texel 0: MASK1 and INDEX4_CUT. */
+static inline bool
+r3d_texture_cuts(unsigned format) {
+    return format == R3D_TEXTURE_MASK1 || format == R3D_TEXTURE_INDEX4_CUT;
+}
+
 /* Palette colours of `format`. */
 static inline int
 r3d_texture_colours(unsigned format) {
@@ -103,13 +110,9 @@ r3d_texture_level_bytes(unsigned format, int side_log2) {
     return (1U << (2 * side_log2)) / r3d_texture_texels_per_byte(format);
 }
 
-/* r3d_span_triangle() with a texture: the same coverage and depth test,
- * capped at the nearest-vertex depth limit when target->skip_hidden. The level
- * is chosen once per triangle from the texels a pixel steps. A MASK1 texel 0
- * leaves its pixel. The target's writers follow each span it drew. Returns
- * false, drawing nothing, for an INDEX4 level from
- * target->texture_far_level on (0: none), which
- * r3d_span_textured_triangle() draws untextured. */
+/* Textured spans choose one mip per triangle. MASK1 and INDEX4_CUT leave
+ * texel 0 out of the fill and the target's writers. Returns false for an
+ * INDEX4 mip at or beyond target->texture_far_level (0 disables fallback). */
 bool r3d_span_textured_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                             const r3d_span_vertex_t* c, const vec2f_t uv[3], const r3d_texture_t* texture);
 

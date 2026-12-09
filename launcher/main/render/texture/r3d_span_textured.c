@@ -1,13 +1,7 @@
 /*
- * r3d_span_textured: r3d_texture's span fill. A triangle's u, v and light
- * level are planes set up in float once; each span steps them in fixed point,
- * u and v packed in one word. An INDEX4 span divides u and v by depth every
- * texture.divide_px pixels or more (render settings) and steps affine
- * between; 0 steps affine across the span. A pixel is one colormap load: the
- * texel's colour at the vertex light's dithered level. An INDEX4 level from
- * texture.far_level on draws untextured in one colour, its corners' mean:
- * the surface's mean lit colour. A MASK1 texture's span steps affine, skips the
- * pixels whose texel is 0 and draws the rest in its one colour.
+ * r3d_span_textured: fixed-point textured spans with dithered vertex light.
+ * INDEX4 can divide u and v by depth or fall back to the corners' mean at
+ * far levels. MASK1 and INDEX4_CUT step affine and preserve pixels at texel 0.
  */
 #include "render/texture/r3d_texture.h"
 
@@ -95,17 +89,32 @@ texel(const r3d_span_texture_sampler_t* s, uint32_t uv) {
     return (uint32_t)(s->texels[o >> 1] >> ((o & 1U) * NIBBLE_BITS)) & NIBBLE_MASK;
 }
 
+/* What a fill draws of its texels: all, MASK1's kept ones in one colour, or
+ * INDEX4_CUT's non-zero ones. */
+typedef enum { FILL_ALL, FILL_MASK1, FILL_INDEX4_CUT } fill_t;
+
 static inline __attribute__((always_inline)) bool
 kept(const r3d_span_texture_sampler_t* s, uint32_t uv) {
     return bits8_get(s->texels, texel_offset(s, uv));
 }
 
+/* Whether a `fill` draws the texel under `uv`, setting `*colour` to its
+ * palette index. */
+static inline __attribute__((always_inline)) bool
+drawn_texel(const r3d_span_texture_sampler_t* s, uint32_t uv, fill_t fill, uint32_t* colour) {
+    if (fill == FILL_MASK1) {
+        *colour = MASK1_KEPT;
+        return kept(s, uv);
+    }
+    *colour = texel(s, uv);
+    return fill == FILL_ALL || *colour != 0U;
+}
+
 /* The colormap row of the level, dithered between levels by the screen's
- * 4x4 Bayer threshold at absolute coordinates; `masked`, only the pixels
- * whose MASK1 texel is kept. */
+ * 4x4 Bayer threshold at absolute coordinates, at the pixels `fill` draws. */
 static inline __attribute__((always_inline)) void
 fill_with(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_span_texture_sampler_t* s, int x, int y,
-          bool masked) {
+          fill_t fill) {
     int32_t z = c->z;
     uint32_t uv = c->uv;
     int32_t level = c->level;
@@ -116,10 +125,11 @@ fill_with(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_spa
     const uint16_t (*colormap)[R3D_TEXTURE_COLOURS] = s->texture->colormap;
     for (int i = 0; i < count; i++) {
         const uint16_t zq = (uint16_t)(z >> R3D_DEPTH_SHIFT);
-        if (zq > depth[i] && (!masked || kept(s, uv))) {
+        uint32_t colour;
+        if (zq > depth[i] && drawn_texel(s, uv, fill, &colour)) {
             const int32_t l = (level + ((int32_t)threshold[(x + i) & (BAYER4_SIDE - 1)] << DITHER_SHIFT)) >> LIGHT_FRAC;
             depth[i] = zq;
-            color[i] = colormap[l][masked ? MASK1_KEPT : texel(s, uv)];
+            color[i] = colormap[l][colour];
         }
         z += dz;
         uv += duv;
@@ -133,14 +143,18 @@ fill_with(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_spa
 static __attribute__((noinline)) void
 fill_colormap(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_span_texture_sampler_t* s, int x,
               int y) {
-    fill_with(depth, color, count, c, s, x, y, false);
+    fill_with(depth, color, count, c, s, x, y, FILL_ALL);
 }
 
 /* At the flash tail: a cut texture is rare beside a plain one. */
 static RENDER_TAIL_ATTR __attribute__((noinline)) void
 fill_masked(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_span_texture_sampler_t* s, int x,
             int y) {
-    fill_with(depth, color, count, c, s, x, y, true);
+    if (s->texture->format == R3D_TEXTURE_MASK1) {
+        fill_with(depth, color, count, c, s, x, y, FILL_MASK1);
+    } else {
+        fill_with(depth, color, count, c, s, x, y, FILL_INDEX4_CUT);
+    }
 }
 
 /* u as 8.8, wrapped into [0, UV_WRAP) first so the half word holds it. */
@@ -199,24 +213,26 @@ fill_divided(const r3d_span_texture_setup_t* su, uint16_t* depth, uint16_t* colo
         const int32_t du = (int32_t)(fmaf(s * r, (float)UV_ONE, -u_at) * inverse);
         const int32_t dv = (int32_t)(fmaf(t * r, (float)UV_ONE, -v_at) * inverse);
         c->duv = pack_uv(du, 0) + (uint32_t)dv;
-        fill_with(depth + done, color + done, n, c, &su->sampler, x + done, y, false);
+        fill_with(depth + done, color + done, n, c, &su->sampler, x + done, y, FILL_ALL);
         u_at += (float)(du * n);
         v_at += (float)(dv * n);
         done += n;
     }
 }
 
-/* The target's writers over each run of kept MASK1 texels in the span the
- * carry `c` starts: a hole leaves its pixel, so no writer sees it, even
- * where the stored depth ties the card's. */
+/* The target's writers over each run of drawn texels of a cut texture in
+ * the span the carry `c` starts: a hole leaves its pixel, so no writer sees
+ * it, even where the stored depth ties the card's. */
 static inline __attribute__((always_inline)) void
 write_kept_runs(const r3d_span_target_t* target, const r3d_span_texture_sampler_t* s, int y, int first, int last,
                 const carry_t* c) {
     uint32_t uv = c->uv;
     int start = first;
     bool in_run = false;
+    const fill_t fill = s->texture->format == R3D_TEXTURE_MASK1 ? FILL_MASK1 : FILL_INDEX4_CUT;
     for (int x = first; x <= last; x++, uv += c->duv) {
-        const bool k = kept(s, uv);
+        uint32_t colour;
+        const bool k = drawn_texel(s, uv, fill, &colour);
         if (k && !in_run) {
             start = x;
         } else if (!k && in_run) {
@@ -233,7 +249,7 @@ write_kept_runs(const r3d_span_target_t* target, const r3d_span_texture_sampler_
 typedef enum {
     WALK_FILL,    /* the INDEX4 fill, affine */
     WALK_DIVIDED, /* the INDEX4 fill, dividing by depth */
-    WALK_CUT,     /* the MASK1 fill: kept texels only */
+    WALK_CUT,     /* a cut texture's fill: drawn texels only */
     WALK_WRITE,   /* the target's writers over what a fill walk drew */
 } walk_t;
 
@@ -243,7 +259,7 @@ walk_span(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, i
     carry_t c;
     span_carry(su, y, first, last, walk != WALK_DIVIDED, &c);
     if (walk == WALK_WRITE) {
-        if (su->sampler.texture->format == R3D_TEXTURE_MASK1) {
+        if (r3d_texture_cuts(su->sampler.texture->format)) {
             write_kept_runs(target, &su->sampler, y, first, last, &c);
         } else {
             r3d_span_write(target, y, first, last, c.z, c.dz);
@@ -463,7 +479,7 @@ draws_nothing(recti_t box, int32_t area2) {
 }
 
 /* Sets up `texture` over the triangle, then walks its rows: the INDEX4
- * fill or MASK1's cut, then the target's writers over what it drew. An
+ * fill or a cut texture's, then the target's writers over what it drew. An
  * INDEX4 level from far_level on returns false, set up no further. */
 bool
 r3d_span_textured_fill_with(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
@@ -485,7 +501,7 @@ r3d_span_textured_fill_with(const r3d_span_target_t* target, const r3d_span_vert
     const r3d_span_vertex_t* v2 = c;
     const bool long_on_left = (area2 > 0) != r3d_span_sort_by_y(&v0, &v1, &v2);
     FRAME_LAP("r3d.draw.fill");
-    if (texture->format == R3D_TEXTURE_MASK1) {
+    if (r3d_texture_cuts(texture->format)) {
         R3D_PATH_HIT(cut);
         walk_cut(target, su, box, v0, v1, v2, long_on_left);
     } else {

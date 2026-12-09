@@ -145,7 +145,7 @@ def make_view_impostor(src, carved, keep_alpha, seed, side, hemi):
         if baked is None:
             shapes.append(None)
             continue
-        card, mask, albedo, coverage = baked
+        card, mask, albedo, coverage, _ = baked
         quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material])
         shape = masked_shape(name, material, [quad], [rgb], [mask], [card], side=None)
         shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
