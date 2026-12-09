@@ -61,7 +61,7 @@ from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.cards.impostor import (always_card, coarsest_triangles, drawn_levels, make_impostor, measured_switch,
-                                with_switch_error)
+                                single_card, with_switch_error)
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.repair import seal_tolerance
@@ -585,6 +585,9 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
     # The sweep needs the camera region's query; an authored impostor is made without it.
     impostor = (make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed)
                 if (query is not None or authored) and policy != IMPOSTOR_NEVER else None)
+    flat = impostor is not None and single_card(impostor)
+    if flat and not authored:
+        impostor = None
     if authored and impostor is None:
         raise SettingsError(f"{name}: impostor = \"{IMPOSTOR_ALWAYS}\", but its cards cover nothing")
     triangles = len(impostor.shape['tris']) if impostor is not None else 0
@@ -633,7 +636,7 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
         stored += triangles * len(groups)
         texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
     row = dict(shape=name, impostor_policy=policy, copies=len(copies), finest_triangles=finest,
-               coarsest_triangles=coarsest,
+               coarsest_triangles=coarsest, flat=flat,
                impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,

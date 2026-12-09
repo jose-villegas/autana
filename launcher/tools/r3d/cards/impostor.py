@@ -155,6 +155,12 @@ def first_ids(query, owners, origins, directions):
     return np.where(hit, owners[np.where(hit, tri, 0)], BACKGROUND_ID)
 
 
+def single_card(impostor):
+    """Whether the impostor holds one card: crossed cards bounded by a flat shape keep only its own plane, which saves
+    nothing and loses the shape's baked vertex light."""
+    return len(impostor.shape['page_of_card']) == 1
+
+
 def coarsest_triangles(mesh):
     """The triangles of the cut a copy draws with every group coarsened: the fewest its geometry ever draws."""
     return sum(count for (_, _, _, count, *_), shown in zip(mesh.clusters, object_cuts(mesh)[-1]) if shown)

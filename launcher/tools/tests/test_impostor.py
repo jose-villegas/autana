@@ -453,6 +453,28 @@ class ImpostorTests(unittest.TestCase):
         self.assertFalse(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
         self.assertTrue(all(not row['far'] for row in rows))
 
+    def test_a_flat_prototype_never_takes_its_own_plane_as_an_impostor(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.cards.impostor import make_impostor, single_card
+
+        source = dict(prototype=plate(SIDE, SIDE, 0.0))
+        _, _, geometry = self.bake_repeats(SHARED_VIEW_REGION, **source)
+        report, = geometry.mesh_report['impostors']
+        self.assertTrue(report['flat'])
+        self.assertFalse(report['qualified'])
+        self.assertEqual(report['impostor_triangles'], 0)
+        # A shape with depth keeps more than one card, so the rule leaves it to the measured switch.
+        job, _, deep = self.bake_repeats(SHARED_VIEW_REGION)
+        self.assertFalse(deep.mesh_report['impostors'][0]['flat'])
+        self.assertFalse(single_card(make_impostor(deep.src, deep.shapes[0], job.settings.alpha_keep, job.settings.seed)))
+        # An authored impostor is still made from the single card.
+        job, scene, authored = self.bake_repeats(SHARED_VIEW_REGION, impostor='always', **source)
+        report, = authored.mesh_report['impostors']
+        self.assertTrue(report['flat'] and report['qualified'])
+        mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=authored)
+        entries, _ = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+        self.assertTrue(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
+
     def test_a_copy_passing_at_every_height_drops_its_mesh_levels(self):
         from r3d import mesh_asset, mesh_bundle, mesh_import
         from r3d.cards import impostor as impostor_module
