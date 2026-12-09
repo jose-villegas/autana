@@ -226,6 +226,26 @@ class HandshakeSchedulerTests(ProcessTests):
     def test_nonresident_reservation_blocks_second_worker(self):
         self.exercise_residency((0,) * 3)
 
+    def test_a_doc_start_runs_with_no_worker_beside_it(self):
+        """The WSL bytes a full stage saw when it admitted a fit beside a start and ran out of memory."""
+        from unittest.mock import patch
+        from r3d import task_executor as budget
+        from r3d.process_budget import FIT_BYTES, START_BYTES
+        context = __import__('multiprocessing').get_context('spawn')
+        started, release, fit_started = [context.Event() for _ in range(3)]
+        with patch.object(budget, 'available_bytes', return_value=(10_263_703_552, 6_244_270_080, 1 << 60)),                 patch.object(budget, 'resident_bytes', return_value=(0,) * 3),                 patch.object(budget, 'cores_available', return_value=2):
+            with budget.TaskExecutor() as executor:
+                try:
+                    start = executor.submit(handshake_worker, started, release, 'start', estimates=START_BYTES)
+                    self.assertTrue(started.wait(20))
+                    fit = executor.submit(handshake_worker, fit_started, release, 'fit', estimates=FIT_BYTES)
+                    self.assertFalse(fit_started.wait(3))
+                    release.set()
+                    self.assertEqual(start.result(timeout=20)[0], 'start')
+                    self.assertEqual(fit.result(timeout=30)[0], 'fit')
+                finally:
+                    release.set()
+
     def test_resident_worker_leaves_room_for_second(self):
         from r3d.process_budget import FIT_BYTES
         self.exercise_residency(FIT_BYTES)

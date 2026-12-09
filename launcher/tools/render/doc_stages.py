@@ -462,9 +462,9 @@ class Keeper:
             return self.made[folder]
 
     def start(self, job, scene):
-        from r3d.process_budget import PREPARE_BYTES
+        from r3d.process_budget import START_BYTES
         folder = self.doc("start", self.keys(job, scene)["start"], code_digest(write_start))
-        return self.keep(folder, make_kept, folder, write_start, job, scene, estimates=PREPARE_BYTES, priority=True)
+        return self.keep(folder, make_kept, folder, write_start, job, scene, estimates=START_BYTES, priority=True)
 
     def references(self, job, scene):
         from bake.produce import read_references, reference_folder
