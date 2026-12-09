@@ -97,7 +97,7 @@ def switch_table(rows):
 
 
 def switch(args):
-    scenes = [(pathlib.Path(path).stem.removesuffix("-switch"), read_switch(path)) for path in args.data]
+    scenes = [(pathlib.Path(path).stem.removesuffix("-switch").capitalize(), read_switch(path)) for path in args.data]
     fig, axes = subplots(len(scenes), 2, SWITCH_SIZE, squeeze=False)
     for (scene, rows), (error, overlap) in zip(scenes, axes):
         for colour, method in zip(SLOTS, methods(rows)):
@@ -112,7 +112,7 @@ def switch(args):
         for axis in (error, overlap):
             axis.set_xlabel("copy height, panel pixels")
             axis.grid(color=FAINT)
-        (args.tables / f"impostor-switch-{scene}.md").write_text(switch_table(rows) + "\n", encoding="utf-8")
+        (args.tables / f"impostor-switch-{scene.lower()}.md").write_text(switch_table(rows) + "\n", encoding="utf-8")
     axes[0][0].legend(fontsize=LABEL_SIZE)
     save_themes(fig, args.chart)
 
