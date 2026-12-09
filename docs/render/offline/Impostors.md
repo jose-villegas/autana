@@ -153,16 +153,25 @@ Triangles submitted along the fitted scene's camera path, with impostors drawn a
   <img alt="Triangles the impostors save per frame along the camera path, and the copies drawn far" src="../../images/render/impostor-path-bistro.png">
 </picture>
 
-![The path frame whose pictures differ most, with render.lod.far off and with impostors drawn, and their difference](../../images/render/impostor-path-bistro-sheet.png)
+![The path frame whose pictures differ most, with render.lod.far off and with impostors drawn, their difference, and its changed places enlarged](../../images/render/impostor-path-bistro-sheet.png)
 
-<!-- generated: impostor-path-bistro sha256=06c5ff669d9f014645db481ed343d40655df4d4359e55dc1e42b923b462bc693 -->
+<!-- generated: impostor-path-bistro sha256=5d9e4b1b6f522034206c765bc6ecc540482aca5c99c64ff01dad289976af8ffa -->
 | Bistro: triangles submitted per frame | Mean | p95 | Max |
 |---|---|---|---|
 | Impostors drawn | 21041 | 45948 | 50685 |
 | render.lod.far off | 21049 | 45990 | 50727 |
 
 Frames with a copy drawn far: 51 of 120; most copies far in one frame: 6.
+
+| Path frames, of 120 | lod.pick_every as set | lod.pick_every 1 |
+|---|---|---|
+| saving below zero | 7 | 0 |
+| the two runs test different clusters | 8 | 0 |
 <!-- /generated: impostor-path-bistro -->
+
+On this path the far rung saves almost nothing: the two means above are nearly equal. The saving drops below
+zero only on frames where the two runs pick levels for different clusters. `lod.pick_every` spreads each copy's pick
+over several frames; with it at 1, both runs test the same clusters on every frame and no frame saves below zero.
 
 The fit's triangle budget charges every copy at its finest cut, so it does not spend what the far copies save on
 other objects.

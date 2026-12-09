@@ -109,5 +109,25 @@ class PathTableTest(unittest.TestCase):
         self.assertIn("Frames with a copy drawn far: 1 of 2", table)
 
 
+
+class PlaceTest(unittest.TestCase):
+    def test_a_place_box_is_a_square_kept_inside_the_picture(self):
+        from render_compare import Cluster
+        side = impostor_figures.PLACE_SIDE
+        box = impostor_figures.place_box((side * 2, side * 2))(Cluster(0, 0, 2, 2, 0, 1, 1))
+        self.assertEqual(box, (0, 0, side, side))
+
+    def test_a_place_panel_marks_changed_pixels_and_enlarges(self):
+        from PIL import Image
+        side, zoom = impostor_figures.PLACE_SIDE, impostor_figures.PLACE_ZOOM
+        a = Image.new("RGB", (side, side), (100, 100, 100))
+        b = a.copy()
+        b.putpixel((1, 1), (0, 0, 0))
+        label, picture = impostor_figures.place_panel(a, b, (0, 0, side, side))
+        self.assertEqual(label, f"1 px, x{zoom}")
+        self.assertEqual(picture.size, (side * zoom, side * zoom))
+        self.assertEqual(picture.getpixel((zoom, zoom)), CHANGED_MAGENTA)
+
+
 if __name__ == "__main__":
     unittest.main()

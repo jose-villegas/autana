@@ -35,7 +35,7 @@ from docs.figures import save_png
 from docs.plot_style import FAINT, INK, LABEL_SIZE, MUTED, SLOTS, figure, save_themes, style_axes, subplots
 from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
 from render.doc_tables import markdown
-from render_compare import ZOOM, diff_panel, find_clusters, still_sheet
+from render_compare import diff_panel, diff_pixels, find_clusters, still_sheet
 
 PERCENTILE = 95
 SWITCH_SIZE = (10, 7)
@@ -45,7 +45,9 @@ BOUND_ANGLE_DEGREES = 35  # the view's angle from the card's normal the figure d
 CROSSED = "crossed"
 FAR_OFF = ("--set", "render.lod.far=0")
 EVERY_FRAME = 1  # lod.pick_every that picks every copy's level each frame
-SHEET_PLACES = 4  # the changed places the sheet enlarges below the frame
+SHEET_PLACES = 3  # the changed places the sheet enlarges below the frame
+PLACE_SIDE = 48  # a changed place's square, in frame pixels
+PLACE_ZOOM = 8  # how many times the sheet enlarges a changed place
 
 
 def error_px(row):
@@ -177,6 +179,24 @@ def path_table(label, runs, far):
             f"most copies far in one frame: {far.max()}.\n\n" + picks + "\n")
 
 
+def place_box(size):
+    """A cluster's PLACE_SIDE square, centred on it and kept inside a picture of `size`."""
+    def box(cluster):
+        x = min(max((cluster.x0 + cluster.x1 - PLACE_SIDE) // 2, 0), size[0] - PLACE_SIDE)
+        y = min(max((cluster.y0 + cluster.y1 - PLACE_SIDE) // 2, 0), size[1] - PLACE_SIDE)
+        return x, y, x + PLACE_SIDE, y + PLACE_SIDE
+    return box
+
+
+def place_panel(a, b, box):
+    """One changed place: B's pixels in `box` dimmed, the changed ones magenta, enlarged PLACE_ZOOM times."""
+    pa, pb = np.asarray(a.crop(box).convert("RGB")), np.asarray(b.crop(box).convert("RGB"))
+    changed = np.any(pa != pb, axis=2)
+    picture = Image.fromarray(diff_pixels(pb, changed))
+    return f"{int(changed.sum())} px, x{PLACE_ZOOM}", picture.resize(
+        (picture.width * PLACE_ZOOM, picture.height * PLACE_ZOOM), Image.NEAREST)
+
+
 def path(args):
     for folder in (args.out, args.tables, args.work):
         folder.mkdir(parents=True, exist_ok=True)
@@ -211,10 +231,9 @@ def path(args):
     a, b = (Image.fromarray(frames[index]) for frames in (without, with_far))
     at = f"{index * dt / 1000:.1f} s"
     rows = [[(f"render.lod.far off, {at}", a), (f"impostors drawn, {far[index]} far", b), diff_panel(a, b)]]
-    places = find_clusters(a, b, None, count=SHEET_PLACES, threshold=0)
+    places = find_clusters(a, b, None, count=SHEET_PLACES, threshold=0, crop=place_box(a.size))
     if places:
-        rows.append([diff_panel(a.crop(box), b.crop(box), zoom=ZOOM)
-                     for box in ((c.x0, c.y0, c.x1, c.y1) for c in places)])
+        rows.append([place_panel(a, b, place_box(a.size)(place)) for place in places])
     save_png(still_sheet(rows), args.out / f"{args.stem}-sheet.png")
     (args.tables / f"{args.stem}.md").write_text(path_table(args.label, runs, far), encoding="utf-8")
 
