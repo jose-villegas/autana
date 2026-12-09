@@ -19,6 +19,7 @@ sys.path.insert(0, str(TOOLS / "render"))
 import impostor_figures  # noqa: E402
 from r3d.cards.octahedral import orbit  # noqa: E402
 from r3d.cards.octahedral.views import UP_AXIS  # noqa: E402
+from render_compare import CHANGED_MAGENTA  # noqa: E402
 
 
 def row(method, side, pixels, switches, page_bytes=100, prototype="vase", iou=1.0, deviation_px=0.0, pop_px=0.0):
@@ -63,15 +64,29 @@ class OrbitTest(unittest.TestCase):
                                    orbit.ORBIT_DISTANCE * radius * np.sin(np.radians(orbit.ORBIT_ELEVATION_DEGREES)))
         self.assertEqual(len(np.unique(np.round(eyes, 9), axis=0)), len(eyes))
 
-    def test_an_impostor_panel_marks_and_counts_where_it_differs_from_the_source(self):
-        source = np.array([[True, False], [False, False]])
-        impostor = np.array([[True, True], [False, False]])
-        picture, differ = orbit.panel(impostor, source)
-        pixels = np.asarray(picture)
-        self.assertEqual(differ, 1)
-        self.assertEqual(tuple(pixels[0, 1]), orbit.CHANGED_MAGENTA)
-        self.assertEqual(tuple(pixels[1, 1]), (orbit.SILHOUETTE,) * 3)
-        self.assertLess(pixels[0, 0, 0], orbit.SILHOUETTE)
+    def test_barycentric_weights_rebuild_the_point(self):
+        corners = np.array([[[0.0, 0, 0], [2, 0, 0], [0, 2, 0]]])
+        point = np.array([[0.5, 1.0, 0.0]])
+        weights = orbit.barycentric(corners, point)
+        np.testing.assert_allclose(weights, [[0.25, 0.25, 0.5]])
+        np.testing.assert_allclose((corners * weights[:, :, None]).sum(axis=1), point)
+
+    def test_a_picture_is_srgb_albedo_on_white(self):
+        hit = np.zeros(orbit.ORBIT_PIXELS ** 2, dtype=bool)
+        hit[0] = True
+        pixels = orbit.picture(hit, np.array([[1.0, 0.0, 0.0]]))
+        self.assertEqual(tuple(pixels[0, 0]), (orbit.BYTE, 0, 0))
+        self.assertEqual(tuple(pixels[0, 1]), (orbit.BACKGROUND,) * 3)
+
+    def test_the_silhouette_diff_marks_and_counts_coverage_that_differs_from_the_source(self):
+        size = orbit.ORBIT_PIXELS ** 2
+        source, impostor = np.zeros(size, dtype=bool), np.zeros(size, dtype=bool)
+        source[0] = impostor[0] = impostor[1] = True
+        pixels = orbit.picture(impostor, np.full((2, 3), 0.5))
+        marked, count = orbit.silhouette_diff(pixels, impostor, source)
+        self.assertEqual(count, 1)
+        self.assertEqual(tuple(marked[0, 1]), CHANGED_MAGENTA)
+        self.assertLess(marked[0, 0, 0], pixels[0, 0, 0])
 
 
 if __name__ == "__main__":

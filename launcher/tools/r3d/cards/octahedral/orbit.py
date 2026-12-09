@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""One prototype circled: its source's silhouette beside its crossed cards' and its octahedral views', each impostor
-with the pixels where it differs from the source in magenta. Writes a looping GIF to --out.
+"""One prototype circled: its textured source beside its crossed cards and its octahedral views, each drawn in its
+own albedo (the source's textures, the cards' baked colours), then each impostor dimmed with the pixels where its
+silhouette differs from the source's in magenta. Writes a looping GIF to --out.
 
     python launcher/tools/r3d/cards/octahedral/orbit.py SCENE.scene.toml --object NAME (--match TEXT | --material NAME)
         --side N --out OUT.gif
 
 The prototype is picked as compare.py picks one. The eye circles the prototype's sphere above its centre, so the
-octahedral grid covers the upper half.
+octahedral grid covers the upper half. Albedo is unlit, shown in sRGB.
 """
 
 import argparse
@@ -26,16 +27,18 @@ from r3d.cards.octahedral.compare import carved_object, prototypes  # noqa: E402
 from r3d.cards.octahedral.views import PLANE_AXES, UP_AXIS, make_view_impostor  # noqa: E402
 from r3d.cards.volume import replace_with_cards  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
-from r3d.light import AlphaTest  # noqa: E402
+from r3d.light import LIGHT_GAMMA, AlphaTest, albedo_from_uv  # noqa: E402
 from r3d.mesh_source import load_source, with_triangles  # noqa: E402
 from r3d.poses import camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
-from render_compare import CHANGED_MAGENTA, DIFF_DIM, captioned  # noqa: E402
+from render_compare import captioned, diff_pixels  # noqa: E402
 
 ORBIT_PIXELS = 160  # each panel's side
 ORBIT_DISTANCE = 3.0  # the eye's distance from the prototype's centre, in sphere radii
 ORBIT_ELEVATION_DEGREES = 20  # the eye's height above the centre, as an angle
-SILHOUETTE = 255  # the source's covered pixels; an impostor's matching ones are dimmed by DIFF_DIM
+BACKGROUND = 255  # the panels' white
+TEXTURE_LEVEL = 0  # the source's textures are sampled at their finest level
+BYTE = 255
 
 
 def eyes(centre, radius):
@@ -49,41 +52,78 @@ def eyes(centre, radius):
     return centre + ORBIT_DISTANCE * radius * offsets
 
 
-def covered(query, eye, centre, radius):
-    """Which of the panel's pixels the query hits, the sphere just filling the panel."""
+def trace(query, eye, centre, radius):
+    """(hit mask, triangle, point) for each of the panel's pixels, row by row, the sphere just filling the panel."""
     distance = np.linalg.norm(centre - eye)
     lens = radius / np.sqrt(distance ** 2 - radius ** 2)
     origins, directions = camera_rays(ORBIT_PIXELS, ORBIT_PIXELS, lens, eye, (centre - eye) / distance, 1)
-    hit, _, _ = query.first_hits(origins, directions)
-    return np.asarray(hit).reshape(ORBIT_PIXELS, ORBIT_PIXELS)
+    hit, along, tri = query.first_hits(origins, directions)
+    return hit, tri, origins + directions * along[:, None]
 
 
-def panel(mask, source=None):
-    """The source's silhouette, or an impostor's dimmed with where it differs from the source in magenta;
-    (picture, differing pixel count)."""
-    pixels = np.full((*mask.shape, 3), SILHOUETTE, dtype=np.uint8)
-    pixels[mask] = 0
-    if source is None:
-        return Image.fromarray(pixels), 0
-    pixels[mask] = SILHOUETTE * (1 - DIFF_DIM)
-    differ = mask != source
-    pixels[differ] = CHANGED_MAGENTA
-    return Image.fromarray(pixels), int(differ.sum())
+def barycentric(corners, points):
+    """Barycentric weights (N x 3) of `points` in the triangles `corners` (N x 3 x 3)."""
+    a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
+    e1, e2, d = b - a, c - a, points - a
+    d11, d12, d22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+    d31, d32 = (d * e1).sum(1), (d * e2).sum(1)
+    det = np.where(np.abs(d11 * d22 - d12 * d12) > 0, d11 * d22 - d12 * d12, 1.0)
+    v, w = (d22 * d31 - d12 * d32) / det, (d11 * d32 - d12 * d31) / det
+    return np.column_stack([1 - v - w, v, w])
+
+
+def source_albedo(model, tri, points):
+    """Linear albedo of the source at hits: each material's texture (or colour) times its vertex colours."""
+    bary = barycentric(model.p[model.tri_v[tri]], points)
+    albedo = np.ones((len(tri), 3))
+    for material in np.unique(model.tri_m[tri]):
+        rows = model.tri_m[tri] == material
+        kd = model.materials.get(model.names[material], {}).get('Kd', (1.0, 1.0, 1.0))
+        texture = model.textures[material]
+        uv = (model.uv[model.tri_t[tri[rows]]] * bary[rows, :, None]).sum(axis=1)
+        albedo[rows] = albedo_from_uv(texture, kd, uv, None if texture is None else np.full(len(uv), TEXTURE_LEVEL))
+    if model.colors is not None:
+        albedo *= (model.colors[model.tri_v[tri]] * bary[:, :, None]).sum(axis=1)
+    return albedo
+
+
+def card_albedo(cards, shape, first, tri, points):
+    """Linear albedo of the cards at hits: their baked corner colours, interpolated."""
+    corners = cards.tri_v[tri]
+    bary = barycentric(cards.p[corners], points)
+    return (np.asarray(shape['albedo'])[corners - first] * bary[:, :, None]).sum(axis=1)
+
+
+def picture(hit, colours):
+    """The panel's pixels: sRGB albedo where hit, white elsewhere."""
+    pixels = np.full((ORBIT_PIXELS * ORBIT_PIXELS, 3), BACKGROUND, dtype=np.uint8)
+    pixels[hit] = np.round(np.clip(colours, 0, 1) ** (1 / LIGHT_GAMMA) * BYTE).astype(np.uint8)
+    return pixels.reshape(ORBIT_PIXELS, ORBIT_PIXELS, 3)
+
+
+def silhouette_diff(pixels, hit, source_hit):
+    """(the impostor's pixels dimmed with where its silhouette differs from the source's in magenta, that count)."""
+    differ = (hit != source_hit).reshape(ORBIT_PIXELS, ORBIT_PIXELS)
+    return diff_pixels(pixels, differ), int(differ.sum())
 
 
 class Drawn:
-    """An impostor's card queries, built once per view as the orbit first needs it."""
+    """An impostor's cards per view, traced and coloured, built once per view as the orbit first needs it."""
 
     def __init__(self, src, impostor, copy, cutoff):
-        self.src, self.impostor, self.copy, self.cutoff, self.queries = src, impostor, copy, cutoff, {}
+        self.src, self.impostor, self.copy, self.cutoff, self.views = src, impostor, copy, cutoff, {}
 
-    def query(self, direction):
-        index = self.impostor.view(direction)
-        if index not in self.queries:
+    def draw(self, eye, centre, radius):
+        index = self.impostor.view(eye - centre)
+        if index not in self.views:
+            shape = self.impostor.shapes()[index]
             nothing = np.zeros(len(self.src.tri_v), dtype=bool)
-            cards = replace_with_cards(self.src, self.impostor.shapes()[index], [self.copy], nothing, nearest=True)
-            self.queries[index] = RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, self.cutoff))
-        return self.queries[index]
+            cards = replace_with_cards(self.src, shape, [self.copy], nothing, nearest=True)
+            self.views[index] = shape, cards, RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, self.cutoff))
+        shape, cards, query = self.views[index]
+        hit, tri, points = trace(query, eye, centre, radius)
+        colours = card_albedo(cards, shape, len(self.src.p), tri[hit], points[hit])
+        return hit, picture(hit, colours)
 
 
 def main(argv=None):
@@ -116,12 +156,15 @@ def main(argv=None):
                (f'octahedral {args.side}', Drawn(src, octahedral, copy, cutoff)))
     frames = []
     for eye in eyes(centre, radius):
-        truth = covered(source, eye, centre, radius)
-        pictures = [captioned(panel(truth)[0], 'source')]
+        truth, tri, points = trace(source, eye, centre, radius)
+        panels = [captioned(Image.fromarray(picture(truth, source_albedo(alone, tri[truth], points[truth]))), 'source')]
+        differences = []
         for label, drawn in methods:
-            picture, differ = panel(covered(drawn.query(eye - centre), eye, centre, radius), truth)
-            pictures.append(captioned(picture, f'{label}: {differ} px'))
-        frames.append(np.concatenate([np.asarray(picture) for picture in pictures], axis=1))
+            hit, pixels = drawn.draw(eye, centre, radius)
+            panels.append(captioned(Image.fromarray(pixels), label))
+            marked, count = silhouette_diff(pixels, hit, truth)
+            differences.append(captioned(Image.fromarray(marked), f'{count} px differ'))
+        frames.append(np.concatenate([np.asarray(panel) for panel in panels + differences], axis=1))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     save_gif(frames, args.out, GIF_MILLISECONDS_PER_SECOND / GIF_FPS)
     return 0
