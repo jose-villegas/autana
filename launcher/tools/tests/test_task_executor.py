@@ -233,7 +233,9 @@ class HandshakeSchedulerTests(ProcessTests):
         from r3d.process_budget import FIT_BYTES, START_BYTES
         context = __import__('multiprocessing').get_context('spawn')
         started, release, fit_started = [context.Event() for _ in range(3)]
-        with patch.object(budget, 'available_bytes', return_value=(10_263_703_552, 6_244_270_080, 1 << 60)),                 patch.object(budget, 'resident_bytes', return_value=(0,) * 3),                 patch.object(budget, 'cores_available', return_value=2):
+        with (patch.object(budget, 'available_bytes', return_value=(10_263_703_552, 6_244_270_080, 1 << 60)),
+              patch.object(budget, 'resident_bytes', return_value=(0,) * 3),
+              patch.object(budget, 'cores_available', return_value=2)):
             with budget.TaskExecutor() as executor:
                 try:
                     start = executor.submit(handshake_worker, started, release, 'start', estimates=START_BYTES)
