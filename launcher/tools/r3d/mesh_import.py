@@ -16,7 +16,7 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 """
 
 import argparse
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -569,10 +569,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         tolerance /= panel_scale
         hysteresis /= panel_scale
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
+        view = SwitchView(full_query, size, panel_scale, tolerance, hysteresis, placement)
         for shape in shapes:
-            row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, full_query,
-                                                size, panel_scale, tolerance, placement, sweep_details, recorder,
-                                                hysteresis=hysteresis)
+            row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)
             rows.append(row)
             far_stored += stored
             far_drawn += drawn
@@ -603,8 +602,19 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     return geometry
 
 
-def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, tolerance, placement, sweep_details,
-                   recorder, *, hysteresis):
+@dataclass(frozen=True)
+class SwitchView:
+    """Where the switch is measured: the camera region's query (None without a region), the sweep's picture size,
+    its scale to the panel, the tolerance and hysteresis in its pixels, and the asset's world placement."""
+    query: object
+    size: tuple
+    panel_scale: float
+    tolerance: float
+    hysteresis: float
+    placement: object
+
+
+def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder):
     """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
     stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
     copies = shape['copies']
@@ -614,15 +624,14 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
     authored = policy == IMPOSTOR_ALWAYS
     # The sweep needs the camera region's query; an authored impostor is made without it.
     impostor = (make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed)
-                if (query is not None or authored) and policy != IMPOSTOR_NEVER else None)
-    flat = impostor is not None and single_card(impostor)
-    if flat and not authored:
+                if (view.query is not None or authored) and policy != IMPOSTOR_NEVER else None)
+    one_card = impostor is not None and single_card(impostor)
+    if one_card and not authored:
         impostor = None
     if authored and impostor is None:
         raise SettingsError(f"{name}: impostor = \"{IMPOSTOR_ALWAYS}\", but its cards cover nothing")
     triangles = len(impostor.shape['tris']) if impostor is not None else 0
-    # An authored impostor is the only level even where it stores more than the geometry; it still measures its rows.
-    candidate = 0 < triangles and (authored or triangles < finest)
+    candidate = 0 < triangles
     details = sweep_details(name) if impostor is not None and sweep_details is not None else None
     switch, sweep, coarsest = None, [], None
     if candidate or details is not None:
@@ -639,11 +648,13 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
         shape['level_meshes'] = meshes
         coarsest = min(coarsest_triangles(mesh) for mesh, _ in meshes.values())
         # Cards that draw no fewer triangles than the geometry's coarsest cut save nothing; switching to them only pops.
+        # An authored impostor is the only level even where it stores more; it still measures its rows.
         candidate = candidate and (authored or triangles < coarsest)
         if candidate or details is not None:
-            switch, sweep = measured_switch(src, shape, impostor, scene, query, levels, tolerance, size=size,
-                                            panel_scale=panel_scale, placement=placement, details=details)
-            impostor = with_switch_error(impostor, shape, switch, tolerance + hysteresis)
+            switch, sweep = measured_switch(src, shape, impostor, scene, view.query, levels, view.tolerance,
+                                            size=view.size, panel_scale=view.panel_scale, placement=view.placement,
+                                            details=details)
+            impostor = with_switch_error(impostor, shape, switch, view.tolerance + view.hysteresis)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0
@@ -666,7 +677,7 @@ def bake_far_level(src, job, scene, geometry, shape, query, size, panel_scale, t
         stored += triangles * len(groups)
         texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
     row = dict(shape=name, impostor_policy=policy, copies=len(copies), finest_triangles=finest,
-               coarsest_triangles=coarsest, flat=flat,
+               coarsest_triangles=coarsest, single_card=one_card,
                impostor_triangles=triangles,
                silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
                openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,

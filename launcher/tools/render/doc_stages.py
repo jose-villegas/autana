@@ -650,18 +650,22 @@ def require_ray_tracing():
 
 
 # Run in a child too: produce.require_reference_variant, which initialises the JIT.
+REFERENCE_VARIANT_CALLER = "the full GPU stage"
 REFERENCE_VARIANT_CHECK = (f"import sys; sys.path.insert(0, {str(TOOLS)!r}); "
                            "from bake.produce import require_reference_variant; "
-                           "require_reference_variant('the full GPU stage')")
+                           f"require_reference_variant({REFERENCE_VARIANT_CALLER!r})")
+REFERENCE_VARIANT_REFUSAL = re.compile(r"^\S*SettingsError: (.*)$", re.MULTILINE)
 
 
 def require_cuda_references():
     """The full stage traces reference sets, on CUDA in minutes and for hours on the CPU with the GPU idle; a machine
-    that would trace them on the CPU fails here with the fix."""
+    that would trace them on the CPU fails here with the rule's own message, any other failure with its last line."""
     done = subprocess.run([sys.executable, "-c", REFERENCE_VARIANT_CHECK], capture_output=True, text=True)
     if done.returncode:
+        refusal = REFERENCE_VARIANT_REFUSAL.search(done.stderr)
         lines = done.stderr.strip().splitlines()
-        raise ValueError(lines[-1] if lines else f"the reference variant check exited {done.returncode}")
+        raise ValueError(refusal.group(1) if refusal else lines[-1] if lines else
+                         f"the reference variant check exited {done.returncode}")
 
 
 def gpu(args, out, work):

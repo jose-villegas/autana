@@ -374,10 +374,11 @@ The path-traced backend runs on `cuda_ad_rgb` too where it loads a scene. Under 
 an OptiX loader stub: Dr.Jit loads OptiX
 from the Linux driver of the same version, whose `libnvoptix.so.1`, `libnvidia-rtcore`, `libnvidia-ptxjitcompiler`,
 `libnvidia-gpucomp` and `nvoptix.bin` sit in `~/gpu/optix`, which [optix_env.sh](optix_env.sh) names to the shell
-that traces, never to the shell's profile:
+that traces, never to the shell's profile. [gpu_python.sh](gpu_python.sh) sources it, and it sets nothing where that
+folder has no library, as on native Linux:
 
 ```sh
-(. launcher/tools/r3d/optix_env.sh && sh launcher/tools/r3d/gpu_python.sh launcher/tools/r3d/mitsuba_probe.py)
+sh launcher/tools/r3d/gpu_python.sh launcher/tools/r3d/mitsuba_probe.py
 ```
 
 The probe renders one Cornell box on `cuda_ad_rgb` or prints why it cannot. Sources: Mitsuba

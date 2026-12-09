@@ -33,7 +33,7 @@ from r3d.lit_mesh import finest_triangles, read_lit_mesh
 from r3d.poses import camera_basis, camera_rays, flight_camera, parse_poses
 from r3d.ray_query import RayQuery
 from render.check_avi import read_video
-from render.render_compare import expand_565
+from render.colour_maths import expand_565
 
 VIDEO_SCALE = 2
 PIXEL_SAMPLES = 1
