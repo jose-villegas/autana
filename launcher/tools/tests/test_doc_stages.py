@@ -366,6 +366,40 @@ class RayTracingPreflightTests(unittest.TestCase):
         self.assertIn("has_backend(dr.JitBackend.LLVM)", stages.RAY_TRACING_CHECK)
 
 
+class ReferenceVariantPreflightTests(unittest.TestCase):
+    """A full stage traces reference sets; on the LLVM variant one runs for hours on the CPU with the GPU idle."""
+
+    def check_with(self, variant, code=0):
+        done = subprocess.CompletedProcess([], code, f"{variant}\n", "")
+        with mock.patch.object(stages.subprocess, "run", return_value=done) as run:
+            stages.require_cuda_references()
+        return run
+
+    def test_a_runner_tracing_references_on_the_cpu_is_refused_with_the_fix(self):
+        with self.assertRaisesRegex(ValueError, r"llvm_ad_rgb.*cuda_ad_rgb.*optix_env\.sh"):
+            self.check_with("llvm_ad_rgb")
+
+    def test_a_check_that_cannot_run_says_why(self):
+        failed = subprocess.CompletedProcess([], 1, "", "ModuleNotFoundError: No module named 'mitsuba'")
+        with mock.patch.object(stages.subprocess, "run", return_value=failed):
+            with self.assertRaisesRegex(ValueError, "No module named 'mitsuba'"):
+                stages.require_cuda_references()
+
+    def test_a_runner_tracing_on_cuda_passes(self):
+        self.assertIsNone(self.check_with("cuda_ad_rgb").assert_called_once())
+
+    def gpu_checks(self, smoke):
+        from types import SimpleNamespace as NS
+        args = NS(smoke=smoke)
+        with mock.patch.object(stages, "memory_guard"), mock.patch.object(stages, "require_ray_tracing"),                 mock.patch.object(stages, "require_cuda_references") as references,                 mock.patch.object(stages, "_gpu", return_value=0),                 mock.patch("r3d.task_executor.TaskExecutor", mock.MagicMock()):
+            stages.gpu(args, None, None)
+        return references.called
+
+    def test_the_full_stage_checks_its_reference_variant_and_smoke_does_not(self):
+        self.assertTrue(self.gpu_checks(smoke=False))
+        self.assertFalse(self.gpu_checks(smoke=True))
+
+
 class FakeKeeper:
     """Stands in for stages.Keeper: records each request, (kind, args, future), and leaves the future to the test."""
 

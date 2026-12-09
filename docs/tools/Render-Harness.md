@@ -162,7 +162,9 @@ worse, and the refresh fails instead of publishing it. A change meant to raise
 it regenerates the table itself, with
 `generated_blocks.py --tables DIR --accept-reference-jump`. `render_doc_images.sh --stage gpu` rebuilds fitted comparisons and sweeps in
 the WSL CUDA environment; the board stage consumes a board capture. Both use
-this writer.
+this writer. A full GPU stage refuses to start unless its reference sets
+trace on CUDA: under WSL 2 that needs `launcher/tools/r3d/optix_env.sh`
+sourced, and without it the sets trace on the CPU for hours.
 
 `--stage board` takes one `--capture PATH` per board run of
 `run_sponza_perf_suite`, all from the same diagnostics image, and uses the

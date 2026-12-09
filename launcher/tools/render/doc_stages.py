@@ -649,10 +649,33 @@ def require_ray_tracing():
                          "install libatomic1 and libLLVM, for example apt install libatomic1 llvm")
 
 
+# Run in a child too: the variant a reference set traces on here, as reference_render picks it.
+REFERENCE_VARIANT_CHECK = (f"import sys; sys.path.insert(0, {str(TOOLS)!r}); "
+                           "from r3d.reference_render import reference_variant; print(reference_variant())")
+
+
+def require_cuda_references():
+    """The full stage traces reference sets, on CUDA in minutes; on the LLVM variant one runs for hours on the CPU
+    with the GPU idle. Under WSL 2, CUDA traces only in a shell that sourced r3d/optix_env.sh, so one that did not
+    fails here."""
+    from bake.produce import REFERENCE_VARIANT
+    done = subprocess.run([sys.executable, "-c", REFERENCE_VARIANT_CHECK], capture_output=True, text=True)
+    lines = (done.stdout if done.returncode == 0 else done.stderr).strip().splitlines()
+    if done.returncode:
+        raise ValueError(f"the GPU stage could not find its reference variant: {lines[-1] if lines else done.returncode}")
+    found = lines[-1] if lines else ""
+    if found != REFERENCE_VARIANT:
+        raise ValueError(f"the GPU stage would trace its reference sets on {found}, not {REFERENCE_VARIANT}; under WSL 2 "
+                         "source launcher/tools/r3d/optix_env.sh first (launcher/tools/r3d/README.md, "
+                         "\"Reference on the GPU\")")
+
+
 def gpu(args, out, work):
     # The parent never forks or initialises CUDA; disposable workers own heavy state.
     memory_guard()
     require_ray_tracing()
+    if not args.smoke:
+        require_cuda_references()
     from r3d.task_executor import TaskExecutor
     with TaskExecutor() as executor:
         return _gpu(args, out, work, executor)
