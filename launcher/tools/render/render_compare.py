@@ -928,10 +928,14 @@ def material_id_inputs(scene_path, object_name, poses_path, ids_dir, selectors=(
     from functools import partial
     from types import SimpleNamespace
 
+    from bake import bake
+    from r3d.import_settings import load_scene, world_placement
     from r3d.ray_query import RayQuery
-    from r3d.reference_render import drawn_hits
+    from r3d.reference_render import drawn_hits, source_for
+    from r3d.texture.texture_settings import renderer_textures
 
-    source, job, bundle, texture_pack, placement = material_ids.drawn_assets(scene_path, object_name)
+    scene = load_scene(scene_path)
+    source, job = source_for(scene, object_name, lit=False)
     root = pathlib.Path(ids_dir)
     capture_log = root / 'capture.poses.csv'
     _, _, lens, _, logged = reference_poses.capture_poses(capture_log)
@@ -940,6 +944,14 @@ def material_id_inputs(scene_path, object_name, poses_path, ids_dir, selectors=(
         raise ValueError('reference poses are missing')
     for frame in range(len(logged)):
         check(frame, frame)
+    bundle = job.asset_path
+    texture_pack = None
+    if job.asset_path.resolve().is_relative_to(bake.REPO):
+        kind = 'levels' if job.renderer.fit else 'mesh'
+        bundle = bake.fetch(bake.locked_bake(scene_path, object_name, kind))
+        if renderer_textures(scene_path, object_name) is not None:
+            texture_pack = bake.fetch(bake.locked_bake(scene_path, object_name, 'texture'))
+    placement = world_placement(scene, job.object)
     drawn_objects = set() if (material_ids.EXCLUDE, material_ids.NOT_DRAWN) in selectors else None
     drawn, textured = material_ids.drawn_ids(root, bundle, source, placement, texture_pack,
                                              drawn_objects=drawn_objects)
