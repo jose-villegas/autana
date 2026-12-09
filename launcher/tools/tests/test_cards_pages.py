@@ -46,11 +46,22 @@ class PageTests(unittest.TestCase):
         for count in range(5):
             y, x = divmod(count, side)
             self.assertEqual(bool(mip[y, x]), count >= texture_asset.MASK1_MIP_KEPT)
-        decoded = texture_asset.decode(texture_asset.pack_ltex(indexed))
+        blob = texture_asset.pack_ltex(indexed)
+        self.assertEqual(blob.hex(), '010002000302ffffff000000140000001c0000000000000080808000f4400303000000001c00')
+        decoded = texture_asset.decode(blob)
         self.assertEqual(decoded.format, texture_asset.MASK1)
         self.assertEqual(decoded.palette[1], (texture_asset.ONE,) * texture_asset.TINT_RGB)
         np.testing.assert_array_equal(decoded.levels[0], bits)
         np.testing.assert_array_equal(decoded.levels[1], mip)
+
+    def test_mask1_any_child_keeps_one_texel_through_each_mip(self):
+        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS - 1)
+        bits = np.zeros((side, side), bool)
+        bits[-1, -1] = True
+        indexed = texture_asset.mask_texture(bits, CARD_MIP_LEVELS, keep_any=True)
+        for mip in indexed.levels:
+            self.assertEqual(np.count_nonzero(mip), 1)
+            self.assertEqual(mip[-1][-1], 1)
 
     def test_card_luvs_chart_zero_is_page_and_every_code_is_one(self):
         from types import SimpleNamespace

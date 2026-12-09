@@ -123,28 +123,47 @@ copy_in(void* block, size_t* end, size_t alignment, const void* source, size_t b
     return copy;
 }
 
-/* Lays renderer `index`'s arrays not yet resident, and its batch's copy
- * places, out from offset 0, copying into `block` when given and telling
- * each copy's source into `told`, when given; `*count` copies. */
+/* Lays `renderer`'s arrays not yet resident out from `*end`, copying into
+ * `block` when given and telling each copy's source into `told`, when given. */
+static void
+walk_arrays(scene_t* scene, scene_renderer_t* renderer, void* block, size_t* end, asset_copy_t* told, int* count) {
+    for (size_t a = 0; a < MESH_ARRAY_COUNT; a++) {
+        const void* source = mesh_array(&renderer->mesh, mesh_arrays[a].offset);
+        if (source == NULL || (renderer->resident_arrays & (1U << a)) != 0) {
+            continue;
+        }
+        const size_t bytes = mesh_array_count(renderer, a) * mesh_arrays[a].size;
+        if (bytes == 0) {
+            continue;
+        }
+        void* copy = copy_in(block, end, mesh_arrays[a].alignment, source, bytes, told, count);
+        if (copy != NULL) {
+            mesh_array_repoint(scene, renderer, a, source, copy);
+        }
+    }
+}
+
+/* The renderer whose mesh renderer `index`'s batch draws far, or NULL. */
+static scene_renderer_t*
+batch_far_renderer(scene_t* scene, int index) {
+    const r3d_batch_t* batch = scene->renderers[index].batch;
+    if (batch == NULL || batch->far == NULL) {
+        return NULL;
+    }
+    const uint16_t far = scene->asset.batches[batch - scene->batches].far;
+    return &scene->renderers[scene->asset.fars[far].renderer];
+}
+
+/* Lays renderer `index`'s arrays not yet resident, its batch's copy places
+ * and its impostor's arrays out from offset 0, copying into `block` when
+ * given and telling each copy's source into `told`, when given; `*count`
+ * copies. */
 static size_t
 resident_walk(scene_t* scene, int index, void* block, asset_copy_t* told, int* count) {
     scene_renderer_t* r = &scene->renderers[index];
     size_t end = 0;
     *count = 0;
-    for (size_t a = 0; a < MESH_ARRAY_COUNT; a++) {
-        const void* source = mesh_array(&r->mesh, mesh_arrays[a].offset);
-        if (source == NULL || (r->resident_arrays & (1U << a)) != 0) {
-            continue;
-        }
-        const size_t bytes = mesh_array_count(r, a) * mesh_arrays[a].size;
-        if (bytes == 0) {
-            continue;
-        }
-        void* copy = copy_in(block, &end, mesh_arrays[a].alignment, source, bytes, told, count);
-        if (copy != NULL) {
-            mesh_array_repoint(scene, r, a, source, copy);
-        }
-    }
+    walk_arrays(scene, r, block, &end, told, count);
     /* What the cull reads of every copy: its renderer's own batch. */
     if (r->batch != NULL) {
         r3d_batch_t* batch = r->batch;
@@ -153,6 +172,12 @@ resident_walk(scene_t* scene, int index, void* block, asset_copy_t* told, int* c
         if (copy != NULL) {
             batch->places = copy;
         }
+    }
+    /* Any copy may switch to the batch's impostor on a frame: it is taken
+     * with the batch, and a refusal starves the batch's own renderer. */
+    scene_renderer_t* far = batch_far_renderer(scene, index);
+    if (far != NULL) {
+        walk_arrays(scene, far, block, &end, told, count);
     }
     return end;
 }
@@ -164,6 +189,10 @@ scene_mesh_take(scene_t* scene, int index) {
     const size_t total = resident_walk(scene, index, NULL, NULL, &count);
     if (total == 0) {
         r->resident_arrays = SCENE_RESIDENT_ALL;
+        scene_renderer_t* far = batch_far_renderer(scene, index);
+        if (far != NULL) {
+            far->resident_arrays = SCENE_RESIDENT_ALL;
+        }
         return true;
     }
     /* Taken first, so a refusal leaves nothing taken. */
@@ -183,6 +212,10 @@ scene_mesh_take(scene_t* scene, int index) {
 #endif
     (void)resident_walk(scene, index, r->resident, told, &count);
     r->resident_arrays = SCENE_RESIDENT_ALL;
+    scene_renderer_t* far = batch_far_renderer(scene, index);
+    if (far != NULL) {
+        far->resident_arrays = SCENE_RESIDENT_ALL;
+    }
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     if (r->copies != NULL) {
         asset_store_copies_add(r->copies);

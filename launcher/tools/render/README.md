@@ -18,6 +18,7 @@
 | [render_diff.sh](render_diff.sh) | Shell entry point for image comparisons. |
 | [render_temporal.py](render_temporal.py) | Adds triangle-scale temporal metrics to video CSVs and composes labelled look-range videos. |
 | [render_compare.py](render_compare.py) | Builds the A, B and difference sheet, the side-by-side video, the zoomed crops and the change numbers; every panel is labelled by `--label-a` and `--label-b`, which stills require. |
+| [object_pixels.py](object_pixels.py) | Counts the pixels each source object draws in a triangle ID capture and lists the objects one revision never draws along the path where another does. |
 | [render_compare.sh](render_compare.sh) | Runs a scene at two revisions and compares the images: `--script S [--clear RRGGBB] [--video [--fps N]] [--crops N] A B [--render LABEL "ARGS"]`; `--reference SCENE --poses FILE` scores one render's whole path against the source model. |
 | [render_png.py](render_png.py) | Converts host BMP frames to PNG. |
 | [render_qemu.sh](render_qemu.sh) | Captures a QEMU screen and compares it with a host render. |

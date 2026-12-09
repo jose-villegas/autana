@@ -929,10 +929,9 @@ def material_id_inputs(scene_path, object_name, poses_path, ids_dir, selectors=(
     from types import SimpleNamespace
 
     from bake import bake
-    from r3d.import_settings import load_scene
+    from r3d.import_settings import load_scene, world_placement
     from r3d.ray_query import RayQuery
     from r3d.reference_render import drawn_hits, source_for
-    from r3d.scene_asset import world_placement
     from r3d.texture.texture_settings import renderer_textures
 
     scene = load_scene(scene_path)

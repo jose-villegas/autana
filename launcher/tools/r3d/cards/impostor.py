@@ -1,0 +1,451 @@
+"""Bake and measure the final geometry level of a carved prototype."""
+
+from dataclasses import dataclass, replace
+from itertools import product
+
+import numpy as np
+from scipy.ndimage import binary_erosion
+
+from r3d.cards import IMPOSTOR_TEXELS
+from r3d.cards.bake import bake_card
+from r3d.cards.choose import material_samples, plane_axes
+from r3d.cards.emit import card_corners, masked_shape
+from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
+from r3d.geometry import compact
+from r3d.light import AlphaTest
+from r3d.lit_mesh import cut_count, object_cuts
+from r3d.mesh_source import with_triangles
+from r3d.objects.instances import place
+from r3d.poses import camera_basis, camera_rays, focal_px
+from r3d.ray_query import RayQuery
+
+SILHOUETTE_SAMPLES_PER_TEXEL = 2
+# The sweep's smallest height in pixels; each octave above it adds its 1.5x half-step.
+IMPOSTOR_SWEEP_MIN_PIXELS = 4
+IMPOSTOR_SWEEP_EYES = 8
+IMPOSTOR_SWEEP_REGION_SAMPLES = 3
+IMPOSTOR_SWEEP_DIRECTION_DECIMALS = 12
+BACKGROUND_ID = -1
+MASK_CUT = 0.5
+# Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
+IMPOSTOR_MAX_DEVIATION_PX = 1.0
+
+
+@dataclass(frozen=True)
+class Impostor:
+    shape: dict
+    silhouette: float
+    depth: float
+    openness: float
+    error: float
+    # The largest distance from the prototype's geometry to its nearest card (a billboard cloud's epsilon).
+    deviation: float = 0.0
+
+
+@dataclass(frozen=True)
+class SwitchRow:
+    pixels: int
+    iou: float
+    level_iou: float
+    wrong_order: int
+    level_wrong_order: int
+    summed_iou: float
+    summed_level_iou: float
+    summed_wrong_order: int
+    summed_level_wrong_order: int
+    # The largest card deviation as on-screen parallax in panel pixels at this height.
+    deviation_px: float
+
+    def passes(self):
+        return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
+
+    def summed_passes(self):
+        return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
+
+    def switches(self):
+        """The impostor may stand in at this height: its cards stay within a pixel of the geometry and the summed
+        picture is no worse than the level's."""
+        return self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX and self.summed_passes()
+
+
+@dataclass
+class SwitchDetail:
+    distances: list[float]
+    crop: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]
+    rank: tuple[int, ...]
+
+
+def sweep_pixels(height):
+    """Sweep heights from the smallest up to the picture's full height, largest first: each octave of the smallest
+    and its 1.5x half-step, then the full height itself."""
+    steps, octave = {int(height)}, IMPOSTOR_SWEEP_MIN_PIXELS
+    while octave < height:
+        steps.update(step for step in (octave, octave * 3 // 2) if step < height)
+        octave *= 2
+    return tuple(sorted(steps, reverse=True))
+
+
+def always_card(rows):
+    """A copy whose impostor may stand in at every measured height needs no level, so its impostor stands in for
+    its geometry everywhere."""
+    return bool(rows) and all(row.switches() for row in rows)
+
+
+def shape_sphere(carved):
+    positions = carved['positions']
+    centre = (positions.min(axis=0) + positions.max(axis=0)) / 2
+    return centre, float(np.linalg.norm(positions - centre, axis=1).max())
+
+
+def with_switch_error(impostor, carved, switch_px, limit_px):
+    """The impostor with the far error that holds it no closer than `switch_px`: a far copy stays far while its
+    projected error is under `limit_px`, the LOD tolerance plus its hysteresis."""
+    if switch_px is None:
+        return impostor
+    _, radius = shape_sphere(carved)
+    return replace(impostor, error=max(impostor.error, limit_px * 2 * radius / switch_px))
+
+
+def region_shell_points(centre, distance, samples, region):
+    lo, hi = np.asarray(region)
+    vectors = samples - centre
+    length = np.linalg.norm(vectors, axis=1)
+    eyes = centre + distance * vectors[length > 0] / length[length > 0, None]
+    # A thin box can straddle the shell even when none of its sampled bearings hits it.
+    closest = np.clip(centre, lo, hi) - centre
+    delta = vectors[length >= distance] - closest
+    if np.linalg.norm(closest) < distance and len(delta):
+        sq = np.einsum('ij,ij->i', delta, delta)
+        dot = delta @ closest
+        t = (np.sqrt(dot ** 2 + sq * (distance ** 2 - closest @ closest)) - dot) / sq
+        eyes = np.concatenate([eyes, centre + closest + np.minimum(t, 1)[:, None] * delta])
+    return eyes
+
+
+def sweep_eyes(centre, distances, region):
+    """Choose one set of bearings per copy, retaining only region-valid eyes at each distance."""
+    lo, hi = np.asarray(region)
+    if not len(distances):
+        return []
+    samples = np.asarray(list(product(*np.linspace(lo, hi, IMPOSTOR_SWEEP_REGION_SAMPLES).T)))
+    vectors = np.concatenate([region_shell_points(centre, distance, samples, region) for distance in distances]) - centre
+    bearings = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+    _, unique = np.unique(np.round(bearings, IMPOSTOR_SWEEP_DIRECTION_DECIMALS), axis=0, return_index=True)
+    bearings = bearings[np.sort(unique)]
+    eyes = centre + distances[:, None, None] * bearings
+    slack = np.finfo(float).eps * np.maximum(np.maximum(np.abs(lo), np.abs(hi)), distances[:, None])
+    inside = ((eyes >= lo - slack[:, None]) & (eyes <= hi + slack[:, None])).all(axis=-1)
+    available = inside.any(axis=0)
+    coverage = inside.copy()
+    azimuth = np.arctan2(bearings[:, 2], bearings[:, 0])
+    separation = np.full(len(bearings), np.inf)
+    selected = []
+    for _ in range(min(IMPOSTOR_SWEEP_EYES, np.count_nonzero(available))):
+        ranks = np.lexsort((inside.sum(axis=0), separation, coverage.sum(axis=0), available))
+        pick = ranks[-1]
+        selected.append(pick)
+        coverage[inside[:, pick]] = False
+        separation = np.minimum(separation, 1 - np.cos(azimuth - azimuth[pick]))
+        available[pick] = False
+    return [np.clip(positions[selected][seen[selected]], lo, hi) for positions, seen in zip(eyes, inside)]
+
+
+def first_ids(query, owners, origins, directions):
+    hit, _, tri = query.first_hits(origins, directions)
+    return np.where(hit, owners[np.where(hit, tri, 0)], BACKGROUND_ID)
+
+
+def single_card(impostor):
+    """Whether the impostor holds one card: crossed cards bounded by a flat shape keep only its own plane, which saves
+    nothing and loses the shape's baked vertex light."""
+    return len(impostor.shape['page_of_card']) == 1
+
+
+def coarsest_triangles(mesh):
+    """The triangles of the cut a copy draws with every group coarsened: the fewest its geometry ever draws."""
+    return cut_count(mesh, object_cuts(mesh)[-1])
+
+
+def drawn_levels(mesh, reflect):
+    """The stored cut a copy draws at an error tolerance in model units, in the prototype frame shared by the
+    impostor: every group whose error is within the tolerance is coarsened, as the cut ranks them."""
+    cuts = object_cuts(mesh)
+    errors = np.sort(np.asarray(mesh.groups)[:, 4]) / mesh.position_scale if mesh.lod is not None else np.zeros(0)
+    shapes = {}
+
+    def at(tolerance):
+        cut = int(np.searchsorted(errors, tolerance, side='right'))
+        if cut not in shapes:
+            tris = np.concatenate([mesh.tris[base:base + count]
+                                   for (_, _, base, count, *_), shown in zip(mesh.clusters, cuts[cut]) if shown])
+            shapes[cut] = compact((mesh.pos / mesh.position_scale) * np.diag(reflect), tris)
+        return shapes[cut]
+    return at
+
+
+def switch_counts(source, actual, object_id):
+    before, after = source == object_id, actual == object_id
+    wrong = (before ^ after) & (source != BACKGROUND_ID) & (actual != BACKGROUND_ID)
+    counts = tuple(int(np.count_nonzero(mask)) for mask in (before & after, before | after, wrong))
+    return counts, wrong
+
+
+def switch_metrics(counts):
+    (common, union, wrong), (level_common, level_union, level_wrong) = counts.tolist()
+    return common / union if union else 1.0, level_common / level_union if level_union else 1.0, wrong, level_wrong
+
+
+def projected_mask_levels(corners, texels, eye, centre, focal, near, levels):
+    """The per-triangle affine footprint used by r3d_span_textured.c's pick_level."""
+    right, up, forward = camera_basis(centre - eye)
+    relative = corners - eye
+    depth = np.maximum(relative @ forward, near)
+    screen = relative @ np.stack([right, up]).T * (focal / depth)[..., None]
+    screen_edges = screen[:, 1:] - screen[:, :1]
+    uv_edges = texels[:, 1:] - texels[:, :1]
+    nondegenerate = np.linalg.det(screen_edges) != 0
+    gradient = np.linalg.solve(screen_edges[nondegenerate], uv_edges[nondegenerate])
+    rho2 = np.zeros(len(corners))
+    rho2[nondegenerate] = np.square(gradient).sum(axis=-1).max(axis=-1)
+    steps = 1 << np.arange(1, levels)
+    return np.count_nonzero(rho2[:, None] >= np.square(steps), axis=1)
+
+
+def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source):
+    """First-hit IDs in a pixel-aligned crop shared by all three versions of the copy."""
+    width, height = size
+    distance = np.linalg.norm(centre - eye)
+    if extent < distance:
+        half = focal_px(*size, camera.half_fov_short_tan) * extent / np.sqrt(distance ** 2 - extent ** 2)
+        left, top = np.maximum(0, np.floor(np.asarray(size) / 2 - half).astype(int))
+        right, bottom = np.minimum(size, np.ceil(np.asarray(size) / 2 + half).astype(int))
+    else:
+        left, top, right, bottom = 0, 0, width, height
+    pixels = np.arange(top, bottom)[:, None] * width + np.arange(left, right)
+    forward = (centre - eye) / distance
+    origins, directions = camera_rays(*size, camera.half_fov_short_tan, eye, forward, 1, pixels=pixels)
+    origins += directions * (camera.near_z / (directions @ forward))[:, None]
+    if to_source is not None:
+        matrix, offset = to_source
+        origins, directions = place(origins, matrix, offset), place(directions, matrix, 0)
+    source, level, actual = [first_ids(query, owners, origins, directions).reshape(pixels.shape)
+                             for query, owners in versions]
+    impostor_counts, wrong = switch_counts(source, actual, object_id)
+    level_counts, _ = switch_counts(source, level, object_id)
+    return (impostor_counts, level_counts), (source, level, actual, wrong, object_id)
+
+
+def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *,
+                    size, panel_scale=1.0, placement=None,
+                    details=None) -> tuple[int | None, list[SwitchRow]]:
+    """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
+    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `tolerance_px` pixels of
+    the measured picture span that tolerance. `panel_scale` is the panel's pixels per measured pixel, in which each
+    row states the impostor's card deviation as parallax at the copy's nearest point."""
+    camera = getattr(getattr(scene, 'camera', None), 'component', None)
+    if camera is None or camera.region is None:
+        return None, []
+    centre, radius = shape_sphere(carved)
+    if not radius:
+        return None, []
+    focal = focal_px(*size, camera.half_fov_short_tan)
+    alpha = getattr(query.hit_filter, 'keep_alpha', None)
+    hidden = getattr(query.hit_filter, 'hidden', None)
+    to_source, scale = None, 1.0
+    if placement is not None:
+        inverse = np.linalg.inv(placement.matrix)
+        to_source = inverse, -inverse @ placement.position
+        scale = np.linalg.norm(placement.matrix, ord=2)
+    # Runtime projects errors at the sphere's nearest distance.
+    ladder = sweep_pixels(size[1])
+    steps = np.asarray(ladder)
+    nearest = 2 * radius * scale * focal / steps
+    usable = nearest >= camera.near_z
+    steps, distances = steps[usable], nearest[usable] + radius * scale
+    counts = {}
+    for copy, _ in carved['copies']:
+        object_id = int(copy.object_name)
+        source_centre = place(centre[None], copy.linear, copy.position)[0]
+        world_centre = (source_centre if placement is None else
+                        place(source_centre[None], placement.matrix, placement.position)[0])
+        eyes = sweep_eyes(world_centre, distances, camera.region)
+        if not any(len(view) for view in eyes):
+            continue
+        keep = src.tri_o != object_id
+        replacement = replace_with_cards(src, impostor.shape, [copy], keep, nearest=True, source_alpha=bool(alpha),
+                                         mask_mips=True)
+        def version(model, added, cutoff):
+            masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
+            owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
+            return RayQuery(model.p, model.tri_v, variant=query.variant,
+                            hit_filter=AlphaTest(model, cutoff, masked)), owners
+
+        drawn = {}
+
+        def level_version(pixels):
+            level_points, level_tris = levels[object_id](tolerance_px * 2 * radius / pixels)
+            key = id(level_tris)
+            if key not in drawn:
+                level_points = place(level_points, copy.linear, copy.position)
+                level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
+                                       np.concatenate([src.tri_t[keep], np.zeros_like(level_tris)]),
+                                       np.concatenate([src.tri_m[keep], np.full(len(level_tris), len(src.textures))]),
+                                       p=np.concatenate([src.p, level_points]), textures=[*src.textures, None])
+                drawn[key] = version(level, len(level_tris), alpha), level_points
+            return drawn[key]
+
+        versions = [(query, src.tri_o), None,
+                    version(replacement, len(impostor.shape['tris']), alpha or MASK_CUT)]
+        mask_query = versions[-1][0]
+        mask_filter = mask_query.hit_filter
+        card_faces = slice(-len(impostor.shape['tris']), None)
+        card_tris = replacement.tri_v[card_faces]
+        corners = replacement.p[card_tris.ravel()]
+        if placement is not None:
+            corners = place(corners, placement.matrix, placement.position)
+        corners = corners.reshape(*card_tris.shape, -1)
+        materials = replacement.tri_m[card_faces]
+        page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
+        texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
+        mip_levels = len(impostor.shape['pages'][0].levels)
+        last_mips = np.zeros(len(materials), dtype=int)
+        level_points = np.concatenate([level_version(pixels)[1] for pixels in steps])
+        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), replacement.p[len(src.p):], level_points])
+        extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
+        for pixels, views in zip(steps, eyes):
+            versions[1] = level_version(pixels)[0]
+            for eye in views:
+                mips = projected_mask_levels(corners, texels, eye, world_centre, focal, camera.near_z, mip_levels)
+                if not np.array_equal(mips, last_mips):
+                    tri_m = replacement.tri_m.copy()
+                    tri_m[card_faces] += mips
+                    model = with_triangles(replacement, replacement.tri_v, replacement.tri_t, tri_m)
+                    mask_query.hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
+                    last_mips = mips
+                values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, size, to_source)
+                total = counts.setdefault(pixels, np.zeros_like(values))
+                total += values
+                if details is not None:
+                    common, union, wrong = values[0]
+                    rank = wrong, union - common - wrong
+                    detail = details.setdefault(pixels, SwitchDetail([], crop, rank))
+                    where = eye if to_source is None else place(eye[None], *to_source)[0]
+                    detail.distances.append(float(np.linalg.norm(where - source_centre)))
+                    if rank > detail.rank:
+                        detail.crop, detail.rank = crop, rank
+    if not counts:
+        return None, []
+    switch, rows = None, []
+    summed = np.zeros_like(next(iter(counts.values())))
+    for pixels in reversed(ladder):
+        if pixels in counts:
+            summed += counts[pixels]
+            deviation_px = impostor.deviation * pixels * panel_scale / (2 * radius)
+            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px)
+            rows.append(row)
+            if row.switches():
+                switch = pixels
+    return switch, rows[::-1]
+
+
+def card_depths(origins, direction, cards, masks):
+    """First covered card texel along each parallel ray."""
+    nearest = np.full(len(origins), np.inf)
+    for card, mask in zip(cards, masks):
+        divisor = direction @ card['n']
+        if abs(divisor) <= np.finfo(float).eps:
+            continue
+        relative = origins - card['c']
+        distance = -(relative @ card['n']) / divisor
+        points = relative + distance[:, None] * direction
+        uv = (np.column_stack([points @ card['a'], points @ card['b']]) - card['lo']) / (card['hi'] - card['lo'])
+        inside = (distance >= 0) & (distance < nearest) & (uv >= 0).all(axis=1) & (uv < 1).all(axis=1)
+        size = np.asarray(mask.shape[::-1])
+        x, y = np.minimum((uv[inside] * size).astype(int), size - 1).T
+        indices = np.flatnonzero(inside)[mask[y, x]]
+        nearest[indices] = distance[indices]
+    return nearest
+
+
+def view_errors(query, bounds, quads, cards, masks, texel_size):
+    """Measure silhouette error and the projected-area mean depth error."""
+    pixel = texel_size / SILHOUETTE_SAMPLES_PER_TEXEL
+    axes = np.eye(bounds.shape[1])
+    vertices = np.concatenate([bounds, *quads])
+    xor = perimeter = 0
+    depth_sum = shared_samples = 0
+    for direction in (*axes, *-axes, *ring_directions()):
+        right, up = plane_axes(direction)
+        xy = np.column_stack([bounds @ right, bounds @ up])
+        lo, hi = xy.min(axis=0), xy.max(axis=0)
+        width, height = np.maximum(1, np.ceil((hi - lo) / pixel).astype(int))
+        x, y = np.meshgrid(*(mid + (np.arange(count) - (count - 1) / 2) * pixel
+                             for mid, count in zip((lo + hi) / 2, (width, height))))
+        near = (vertices @ direction).min() - pixel
+        origins = x.ravel()[:, None] * right + y.ravel()[:, None] * up + near * direction
+        source, source_depth, _ = query.first_hits(origins, np.broadcast_to(direction, origins.shape))
+        nearest_card = card_depths(origins, direction, cards, masks)
+        predicted = np.isfinite(nearest_card)
+        shared = source & predicted
+        depth_sum += np.abs(source_depth[shared] - nearest_card[shared]).sum()
+        shared_samples += np.count_nonzero(shared)
+        xor += np.count_nonzero(source ^ predicted)
+        outline = source.reshape(height, width)
+        perimeter += np.count_nonzero(outline & ~binary_erosion(outline))
+    silhouette = xor * pixel / perimeter if perimeter else 0.0
+    depth = float(depth_sum / shared_samples) if shared_samples else 0.0
+    return silhouette, depth
+
+
+def card_deviation(vertices, triangles, cards):
+    """The largest distance from the geometry to its cards: each triangle stands on the card nearest its farthest
+    vertex. A plane's distance peaks at a vertex across a triangle, while the nearest of several planes may peak
+    inside it."""
+    distances = np.abs(np.stack([(vertices - card['c']) @ card['n'] for card in cards]))
+    return float(distances[:, triangles].max(axis=2).min(axis=0).max())
+
+
+def row_span_count(mask):
+    occupied = mask[mask.any(axis=1)]
+    return (mask.shape[1] - occupied.argmax(axis=1) - occupied[:, ::-1].argmax(axis=1)).sum()
+
+
+def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
+    first, _ = carved['copies'][0]
+    ids = np.flatnonzero(src.tri_o == int(first.object_name))
+    sub, _, (points, _, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
+    if not opaque.any():
+        return None
+    material = int(np.bincount(sub.tri_m[hits[opaque]], weights=area[opaque]).argmax())
+    bounds, triangles = compact(sub.p, sub.tri_v)
+    candidates = crossed_cards(points[opaque], area[opaque], bounds, bounded=True)
+    if not candidates:
+        return None
+    texel_size = max(max(card['hi'] - card['lo']) for card in candidates) / IMPOSTOR_TEXELS
+    query = RayQuery(bounds, triangles, hit_filter=AlphaTest(sub, keep_alpha))
+    name = src.names[material]
+    kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
+    quads, colours, masks, cards = [], [], [], []
+    openness_sum = card_area = 0.0
+    for card in candidates:
+        baked = bake_card(dict(card, texel_size=texel_size), query)
+        if baked is None:
+            continue
+        card, mask, albedo, coverage = baked
+        quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material])
+        quads.append(quad)
+        colours.append(rgb)
+        masks.append(mask)
+        cards.append(card)
+        extent = (card['hi'] - card['lo']).prod()
+        covered = np.count_nonzero(mask)
+        openness_sum += (1 - covered / row_span_count(mask)) * extent
+        card_area += extent
+    if not cards:
+        return None
+    silhouette, depth = view_errors(query, bounds, quads, cards, masks, texel_size)
+    openness = float(openness_sum / card_area)
+    shape = masked_shape(name, material, quads, colours, masks, cards, side=None)
+    shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
+    shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
+    return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, triangles, cards))

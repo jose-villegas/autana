@@ -769,6 +769,16 @@ settle(bool taken, bool keyframe_due, bool keyframe) {
     rec->check_due = taken && keyframe;
 }
 
+/* `count` words of `from` at `out`, zeros when `from` is NULL. */
+static void
+put_words(uint8_t* out, const uint32_t* from, size_t count) {
+    if (from != NULL) {
+        memcpy(out, from, count * sizeof(*from));
+    } else {
+        memset(out, 0, count * sizeof(uint32_t));
+    }
+}
+
 static size_t
 snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_t* batch) {
     const r3d_lit_mesh_t* mesh = instance->mesh;
@@ -776,16 +786,14 @@ snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_
     const bool built = batch == NULL && !skinned && built_of(mesh) != NULL;
     const size_t each = frame_record_lod_words(mesh_kind(batch != NULL, skinned, built), mesh);
     const size_t copies = batch != NULL ? batch->copy_count : 1;
-    const uint32_t words = (uint32_t)(each * copies);
+    const size_t coarse_words = each * copies;
+    const size_t far_words = batch != NULL ? r3d_batch_far_words(batch) : 0U;
+    const uint32_t words = (uint32_t)(coarse_words + far_words);
     if (out != NULL) {
-        const uint32_t* coarse = batch != NULL ? batch->lod_coarse : instance->lod_coarse;
         memcpy(out, &words, sizeof words);
         out += sizeof words;
-        if (coarse != NULL) {
-            memcpy(out, coarse, (size_t)words * sizeof(*coarse));
-        } else {
-            memset(out, 0, (size_t)words * sizeof(uint32_t));
-        }
+        put_words(out, batch != NULL ? batch->lod_coarse : instance->lod_coarse, coarse_words);
+        put_words(out + (coarse_words * sizeof(uint32_t)), far_words > 0 ? batch->rungs : NULL, far_words);
     }
     return sizeof words + ((size_t)words * sizeof(uint32_t));
 }

@@ -206,11 +206,13 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
 
 
 def split_cards(cards, max_side=None, *, texel_size=None):
+    """Cut cards longer than a page can hold. A card without extent bakes nothing (bake_card), so it stays whole
+    and leaves the texel size, which stays None while no card has extent, to the cards that have one."""
     max_side = CARD_MAX_SIDE if max_side is None else max_side
-    if texel_size is None:
-        texel_size = (float(np.median([max(card["hi"] - card["lo"]) for card in cards])) / CARD_MASK_TEXELS
-                      if cards else 0.0)
-    if cards:
+    sized = [max(card["hi"] - card["lo"]) for card in cards if np.any(card["hi"] > card["lo"])]
+    if texel_size is None and sized:
+        texel_size = float(np.median(sized)) / CARD_MASK_TEXELS
+    if texel_size:
         max_side = min(max_side, (PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))) * texel_size)
     pending = [dict(card, texel_size=texel_size) for card in cards]
     result = []
@@ -218,7 +220,7 @@ def split_cards(cards, max_side=None, *, texel_size=None):
         card = pending.pop()
         size = card['hi'] - card['lo']
         axis = int(np.argmax(size))
-        count = int(np.ceil(size[axis] / max_side))
+        count = int(np.ceil(size[axis] / max_side)) if size[axis] > 0 else 1
         if count <= 1:
             result.append(card)
             continue
