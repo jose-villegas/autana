@@ -1332,7 +1332,7 @@ class GpuRowTests(FittedBakeCase):
                 if baked:
                     self.assertEqual(produce.produce_reference(item, self.cache, None)["gpu"], self.GPU)
                 else:
-                    with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only"):
+                    with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only.*optix_env"):
                         produce.produce_reference(item, self.cache, None)
                 self.assertEqual(produce.produce_fit(fit, self.cache, {})["gpu"], self.GPU)
 

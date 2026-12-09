@@ -649,10 +649,27 @@ def require_ray_tracing():
                          "install libatomic1 and libLLVM, for example apt install libatomic1 llvm")
 
 
+# Run in a child too: produce.require_reference_variant, which initialises the JIT.
+REFERENCE_VARIANT_CHECK = (f"import sys; sys.path.insert(0, {str(TOOLS)!r}); "
+                           "from bake.produce import require_reference_variant; "
+                           "require_reference_variant('the full GPU stage')")
+
+
+def require_cuda_references():
+    """The full stage traces reference sets, on CUDA in minutes and for hours on the CPU with the GPU idle; a machine
+    that would trace them on the CPU fails here with the fix."""
+    done = subprocess.run([sys.executable, "-c", REFERENCE_VARIANT_CHECK], capture_output=True, text=True)
+    if done.returncode:
+        lines = done.stderr.strip().splitlines()
+        raise ValueError(lines[-1] if lines else f"the reference variant check exited {done.returncode}")
+
+
 def gpu(args, out, work):
     # The parent never forks or initialises CUDA; disposable workers own heavy state.
     memory_guard()
     require_ray_tracing()
+    if not args.smoke:
+        require_cuda_references()
     from r3d.task_executor import TaskExecutor
     with TaskExecutor() as executor:
         return _gpu(args, out, work, executor)

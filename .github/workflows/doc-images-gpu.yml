@@ -108,7 +108,11 @@ jobs:
       - name: Run the full GPU stage
         id: gpu
         if: steps.gate.outputs.render == 'true'
-        run: sh scripts/ci/gpu_stage.sh sh launcher/tools/render/render_doc_images.sh --stage gpu
+        # Under WSL 2 Dr.Jit finds OptiX only through the Linux driver's libnvoptix, kept in ~/gpu/optix (Bakes
+        # GPU's probe); without it the stage's reference sets trace on the CPU, and the stage refuses to start.
+        run: |
+          . launcher/tools/r3d/optix_env.sh
+          sh scripts/ci/gpu_stage.sh sh launcher/tools/render/render_doc_images.sh --stage gpu
 
       - name: GPU memory after the full stage
         if: always() && steps.gate.outputs.render == 'true'

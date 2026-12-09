@@ -344,8 +344,8 @@ recipe weight and a margin in each triangle's start edge scale;
 
 A reference set traces its rays and bounced light on the fastest variant the machine runs
 (`reference_render.reference_variant`): `cuda_ad_rgb` where Mitsuba loads a scene on the GPU, else `llvm_ad_rgb`.
-A bake takes `cuda_ad_rgb` only (`produce.REFERENCE_VARIANT`) and fails on any other, so a locked set is always a
-GPU trace; tools that only look at a set may trace one on the CPU.
+A bake and the full GPU doc stage take `cuda_ad_rgb` only (`produce.require_reference_variant`) and fail on any
+other, so a locked set is always a GPU trace; tools that only look at a set may trace one on the CPU.
 A pose stays on the device from its camera rays to each hit's colour and normal (`reference_render.trace`), in
 launches of at most `ray_query.LAUNCH` rays, so the set's poses are traced in one process, one after another.
 Each pose is traced alone with its own seeds, so its files do not depend on what was traced before it.
