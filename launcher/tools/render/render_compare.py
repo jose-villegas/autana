@@ -196,6 +196,31 @@ def edge_overlay(reference):
     return Image.fromarray(pixels.astype(np.uint8))
 
 
+CHANGED_MAGENTA = (255, 0, 255)
+DIFF_ZOOM = 3  # a diff panel enlarges the changed pixels' box this many times
+DIFF_DIM = 0.5  # the share of B's brightness a diff panel keeps under its changed pixels
+DIFF_MARGIN = 4  # pixels kept around the changed box
+
+
+def diff_panel(a, b, zoom=DIFF_ZOOM):
+    """(label, picture): B dimmed with the pixels that differ from A in magenta, cut to the box around them plus
+    DIFF_MARGIN, enlarged `zoom` times; the label counts the changed pixels. Whole and unenlarged when none do."""
+    _same_size(a, b)
+    pa, pb = _pixels(a), _pixels(b)
+    changed = np.any(pa != pb, axis=2)
+    pixels = pb * DIFF_DIM
+    pixels[changed] = CHANGED_MAGENTA
+    picture = Image.fromarray(pixels.astype(np.uint8))
+    count = int(changed.sum())
+    if count:
+        ys, xs = np.nonzero(changed)
+        box = (max(0, xs.min() - DIFF_MARGIN), max(0, ys.min() - DIFF_MARGIN),
+               min(picture.width, xs.max() + 1 + DIFF_MARGIN), min(picture.height, ys.max() + 1 + DIFF_MARGIN))
+        picture = picture.crop(box)
+        picture = picture.resize((picture.width * zoom, picture.height * zoom), Image.Resampling.NEAREST)
+    return f"{count} px changed" + (f", x{zoom}" if count else ""), picture
+
+
 def heat_scale(width, caption="CIE76 dE per pixel: black matches, red about 20, yellow 50 or more"):
     """A strip of the reference heatmap's colours from 0 to HEAT_FULL_SCALE, with ticks and a caption."""
     strip = np.tile(np.arange(width) / (width - 1) * HEAT_FULL_SCALE, (14, 1))
