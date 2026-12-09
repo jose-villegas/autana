@@ -766,10 +766,21 @@ paint_frame(const uint8_t* grid, gfx_color_t* fb, uint8_t* grp, uint32_t time_ms
 
 /* 2. OKLab and the quantiser */
 
+/* dE: OKLab distance x100, reading like a CIE delta E (about 1-2 is a just
+ * noticeable difference); every error this report prints is one. */
+#define DE_PER_OKLAB              100.0
+
+/* A swatch lighter than this OKLab lightness takes black ink, else white. */
+#define SWATCH_DARK_INK_LIGHTNESS 0.6F
+
+static double
+delta_e(oklabf_t p, oklabf_t q) {
+    return DE_PER_OKLAB * sqrt(oklabf_distance_squared(p, q));
+}
+
 static uint16_t
-lab_to_key(gfx_lab_t p) {
-    const vec3f_t linear =
-        oklabf_to_linear((oklabf_t){(float)(p.l / 100.0), (float)(p.a / 100.0), (float)(p.b / 100.0)});
+lab_to_key(oklabf_t p) {
+    const vec3f_t linear = oklabf_to_linear(p);
     const double r = srgbf_encode(linear.x);
     const double g = srgbf_encode(linear.y);
     const double b = srgbf_encode(linear.z);
@@ -782,36 +793,29 @@ lab_to_key(gfx_lab_t p) {
 typedef struct {
     int n;
     uint16_t* key;
-    gfx_lab_t* p;
+    oklabf_t* p;
     double* w;
     int k;
-    gfx_lab_t* c;
+    oklabf_t* c;
     double sse;
     bool has_next;
-    gfx_lab_t* next_c;
+    oklabf_t* next_c;
     double next_sse;
     double max_error;
     int fixed;
 } gq_t;
 
 static gq_t quant[G_COUNT];
-static gfx_lab_t key_lab[KEYS];
-static gfx_lin_t key_lin[KEYS];
+static oklabf_t key_lab[KEYS];
+static vec3f_t key_lin[KEYS];
 
 static bool
-lloyd_assign(const gq_t* q, const gfx_lab_t* c, int k, int* assign, int iter, double* sse) {
+lloyd_assign(const gq_t* q, const oklabf_t* c, int k, int* assign, int iter, double* sse) {
     bool moved = false;
     *sse = 0.0;
     for (int i = 0; i < q->n; i++) {
-        int best = 0;
-        double bd = gfx_lab_dist2(q->p[i], c[0]);
-        for (int j = 1; j < k; j++) {
-            const double d = gfx_lab_dist2(q->p[i], c[j]);
-            if (d < bd) {
-                bd = d;
-                best = j;
-            }
-        }
+        float bd;
+        const int best = oklabf_nearest(c, k, q->p[i], &bd);
         if (iter == 0 || assign[i] != best) {
             moved = true;
         }
@@ -822,7 +826,7 @@ lloyd_assign(const gq_t* q, const gfx_lab_t* c, int k, int* assign, int iter, do
 }
 
 static void
-lloyd_update_centers(const gq_t* q, gfx_lab_t* c, int k, const int* assign) {
+lloyd_update_centers(const gq_t* q, oklabf_t* c, int k, const int* assign) {
     for (int j = q->fixed; j < k; j++) {
         double sl = 0;
         double sa = 0;
@@ -837,13 +841,13 @@ lloyd_update_centers(const gq_t* q, gfx_lab_t* c, int k, const int* assign) {
             }
         }
         if (sw > 0.0) {
-            c[j] = (gfx_lab_t){sl / sw, sa / sw, sb / sw};
+            c[j] = (oklabf_t){(float)(sl / sw), (float)(sa / sw), (float)(sb / sw)};
         }
     }
 }
 
 static double
-lloyd(const gq_t* q, gfx_lab_t* c, int k) {
+lloyd(const gq_t* q, oklabf_t* c, int k) {
     int* assign = malloc((size_t)q->n * sizeof *assign);
     double sse = 0.0;
     for (int iter = 0; iter < 60; iter++) {
@@ -861,11 +865,8 @@ static double
 group_max_error(const gq_t* q) {
     double worst = 0.0;
     for (int i = 0; i < q->n; i++) {
-        double bd = gfx_lab_dist2(q->p[i], q->c[0]);
-        for (int j = 1; j < q->k; j++) {
-            const double d = gfx_lab_dist2(q->p[i], q->c[j]);
-            bd = d < bd ? d : bd;
-        }
+        float bd;
+        oklabf_nearest(q->c, q->k, q->p[i], &bd);
         worst = bd > worst ? bd : worst;
     }
     return sqrt(worst);
@@ -885,11 +886,8 @@ plan_next(gq_t* q) {
     int worst = -1;
     double wd = 0.0;
     for (int i = 0; i < q->n; i++) {
-        double bd = gfx_lab_dist2(q->p[i], q->c[0]);
-        for (int j = 1; j < q->k; j++) {
-            const double d = gfx_lab_dist2(q->p[i], q->c[j]);
-            bd = d < bd ? d : bd;
-        }
+        float bd;
+        oklabf_nearest(q->c, q->k, q->p[i], &bd);
         const double score = minimax ? bd : bd * q->w[i];
         if (score > wd) {
             wd = score;
@@ -1029,7 +1027,7 @@ quant_seed_centers(gq_t* q) {
         sb += q->w[j] * q->p[j].b;
         sw += q->w[j];
     }
-    q->c[0] = (gfx_lab_t){sl / sw, sa / sw, sb / sw};
+    q->c[0] = (oklabf_t){(float)(sl / sw), (float)(sa / sw), (float)(sb / sw)};
     q->k = 1;
     q->sse = lloyd(q, q->c, 1);
     q->max_error = group_max_error(q);
@@ -1059,7 +1057,7 @@ greedy_grow_palette(int budget) {
             return;
         }
         gq_t* q = &quant[best];
-        gfx_lab_t* keep_c = q->c;
+        oklabf_t* keep_c = q->c;
         const int keep_k = q->k;
         const double keep_sse = q->sse;
         q->c = q->next_c;
@@ -1127,7 +1125,7 @@ map_index_for_key(group_t g, uint16_t k, const int16_t* index_of) {
     double bd = 1e30;
     if (g == G_SPARE) {
         for (int j = 0; j < UI_ENTRIES; j++) {
-            const double d = gfx_lab_dist2(key_lab[k], key_lab[palette[j]]);
+            const double d = oklabf_distance_squared(key_lab[k], key_lab[palette[j]]);
             if (d < bd) {
                 bd = d;
                 best = j;
@@ -1137,7 +1135,7 @@ map_index_for_key(group_t g, uint16_t k, const int16_t* index_of) {
     }
     for (int j = 0; j < q->k; j++) {
         const int idx = index_of[lab_to_key(q->c[j])];
-        const double d = gfx_lab_dist2(key_lab[k], key_lab[palette[idx]]);
+        const double d = oklabf_distance_squared(key_lab[k], key_lab[palette[idx]]);
         if (d < bd) {
             bd = d;
             best = idx;
@@ -1183,7 +1181,7 @@ build_palette(void) {
 static double
 map_error(group_t g, uint16_t key) {
     const int idx = map_index[g][key];
-    return idx < 0 ? 1e9 : sqrt(gfx_lab_dist2(key_lab[key], key_lab[palette[idx]]));
+    return idx < 0 ? 1e9 : delta_e(key_lab[key], key_lab[palette[idx]]);
 }
 
 /* ramps */
@@ -1229,7 +1227,7 @@ ramp_step(int i, bool* left, ramp_stats_t* st) {
     const int idx = map_index[ramp.g[i]][ramp.key[i]];
     const int prev = i == 0 ? -1 : map_index[ramp.g[i - 1]][ramp.key[i - 1]];
     if (i > 0 && idx == prev && ramp.key[i] != ramp.key[i - 1]) {
-        const double d = sqrt(gfx_lab_dist2(key_lab[ramp.key[i]], key_lab[ramp.key[i - 1]]));
+        const double d = delta_e(key_lab[ramp.key[i]], key_lab[ramp.key[i - 1]]);
         st->lost = d > st->lost ? d : st->lost;
     }
     if (idx == prev) {
@@ -1625,7 +1623,7 @@ write_swatches(const char* dir) {
         }
         const uint32_t c = key_rgb888(palette[i]);
         fill(rgb, w, x0 + 1, y0 + 1, x0 + SWATCH_W - 1, y0 + SWATCH_H - 1, c);
-        const uint32_t ink = key_lab[palette[i]].l > 60.0 ? 0x000000 : 0xFFFFFF;
+        const uint32_t ink = key_lab[palette[i]].l > SWATCH_DARK_INK_LIGHTNESS ? 0x000000 : 0xFFFFFF;
         char label[8];
         snprintf(label, sizeof label, "%d", i);
         draw_text(rgb, w, x0 + 4, y0 + 5, label, 3, ink);
@@ -1640,7 +1638,6 @@ write_swatches(const char* dir) {
 /* 16 colours, ordered dither */
 
 #define EGA_ENTRIES      16
-#define EGA_LEVELS       16
 #define EGA_REFINE_PASS  8
 #define EGA_POINTS_MAX   4096
 
@@ -1651,15 +1648,12 @@ write_swatches(const char* dir) {
 
 typedef struct {
     uint16_t key[EGA_ENTRIES];
-    gfx_lin_t lin[EGA_ENTRIES];
-    gfx_lab_t lab[EGA_ENTRIES];
+    vec3f_t lin[EGA_ENTRIES];
+    oklabf_t lab[EGA_ENTRIES];
 } ega_palette_t;
 
-typedef struct {
-    uint8_t lo, hi, level;
-    double error; /* perceived: the pattern's linear-light average */
-    double grain; /* distance between the two entries it alternates */
-} ega_choice_t;
+/* draw_palette_gen's dither, its error and grain in dE. */
+typedef draw_palette_dither_t ega_choice_t;
 
 typedef struct {
     int n;
@@ -1675,58 +1669,22 @@ ega_set(ega_palette_t* pal, int i, uint16_t key) {
 }
 
 static ega_choice_t
-ega_nearest_single(const ega_palette_t* pal, gfx_lab_t target) {
-    ega_choice_t best = {0, 0, 0, 1e30, 0.0};
-    for (int i = 0; i < EGA_ENTRIES; i++) {
-        const double e = sqrt(gfx_lab_dist2(target, pal->lab[i]));
-        if (e < best.error) {
-            best = (ega_choice_t){(uint8_t)i, (uint8_t)i, 0, e, 0.0};
-        }
-    }
-    return best;
+ega_in_de(ega_choice_t ch) {
+    ch.error *= DE_PER_OKLAB;
+    ch.grain *= DE_PER_OKLAB;
+    return ch;
 }
 
-/* Every achievable dither level between entries i and j (the level nearest
- * the target's least-squares projection onto that segment, plus one on
- * each side), keeping best/best_cost if one of them wins. */
-static void
-ega_try_pair(const ega_palette_t* pal, gfx_lin_t c, gfx_lab_t target, int i, int j, double* best_cost,
-             ega_choice_t* best) {
-    const gfx_lin_t d = {pal->lin[j].r - pal->lin[i].r, pal->lin[j].g - pal->lin[i].g, pal->lin[j].b - pal->lin[i].b};
-    const double den = (d.r * d.r) + (d.g * d.g) + (d.b * d.b);
-    if (den <= 0.0) {
-        return;
-    }
-    const double t = ((c.r - pal->lin[i].r) * d.r + (c.g - pal->lin[i].g) * d.g + (c.b - pal->lin[i].b) * d.b) / den;
-    const int centre = (int)lround(t * EGA_LEVELS);
-    const double grain = sqrt(gfx_lab_dist2(pal->lab[i], pal->lab[j]));
-    for (int level = centre - 1; level <= centre + 1; level++) {
-        if (level < 1 || level >= EGA_LEVELS) {
-            continue;
-        }
-        const double f = (double)level / EGA_LEVELS;
-        const gfx_lin_t mix = {pal->lin[i].r + (d.r * f), pal->lin[i].g + (d.g * f), pal->lin[i].b + (d.b * f)};
-        const double e = sqrt(gfx_lab_dist2(target, gfx_lin_to_lab(mix)));
-        const double cost = e + (EGA_GRAIN_CHARGE * grain);
-        if (cost < *best_cost) {
-            *best_cost = cost;
-            *best = (ega_choice_t){(uint8_t)i, (uint8_t)j, (uint8_t)level, e, grain};
-        }
-    }
+/* The single nearest entry, never a blend: the dither exploration's variant (e). */
+static ega_choice_t
+ega_nearest_single(const ega_palette_t* pal, oklabf_t target) {
+    return ega_in_de(draw_palette_gen_nearest(pal->lab, EGA_ENTRIES, target));
 }
 
 static ega_choice_t
 ega_choose(const ega_palette_t* pal, uint16_t key) {
-    const gfx_lin_t c = key_lin[key];
-    const gfx_lab_t target = key_lab[key];
-    ega_choice_t best = ega_nearest_single(pal, target);
-    double best_cost = best.error;
-    for (int i = 0; i < EGA_ENTRIES; i++) {
-        for (int j = i + 1; j < EGA_ENTRIES; j++) {
-            ega_try_pair(pal, c, target, i, j, &best_cost, &best);
-        }
-    }
-    return best;
+    return ega_in_de(draw_palette_gen_choose_dither(pal->lin, pal->lab, EGA_ENTRIES, BAYER4_LEVELS, EGA_GRAIN_CHARGE,
+                                                    key_lab[key], key_lin[key]));
 }
 
 static double
@@ -1742,16 +1700,13 @@ ega_cost(const ega_palette_t* pal, const ega_points_t* pts) {
 /* Seeds every entry past the background on whichever remaining point is
  * furthest (weighted) from every centre chosen so far. */
 static void
-ega_farthest_seed(gfx_lab_t* c, const ega_points_t* pts) {
+ega_farthest_seed(oklabf_t* c, const ega_points_t* pts) {
     for (int j = 1; j < EGA_ENTRIES; j++) {
         int far = 0;
         double fd = -1.0;
         for (int i = 0; i < pts->n; i++) {
-            double bd = 1e30;
-            for (int m = 0; m < j; m++) {
-                const double d = gfx_lab_dist2(key_lab[pts->key[i]], c[m]);
-                bd = d < bd ? d : bd;
-            }
+            float bd;
+            oklabf_nearest(c, j, key_lab[pts->key[i]], &bd);
             if (bd * pts->w[i] > fd) {
                 fd = bd * pts->w[i];
                 far = i;
@@ -1762,20 +1717,16 @@ ega_farthest_seed(gfx_lab_t* c, const ega_points_t* pts) {
 }
 
 static void
-ega_lloyd(gfx_lab_t* c, const ega_points_t* pts) {
+ega_lloyd(oklabf_t* c, const ega_points_t* pts) {
     for (int iter = 0; iter < 40; iter++) {
         double sl[EGA_ENTRIES] = {0};
         double sa[EGA_ENTRIES] = {0};
         double sb[EGA_ENTRIES] = {0};
         double sw[EGA_ENTRIES] = {0};
         for (int i = 0; i < pts->n; i++) {
-            const gfx_lab_t p = key_lab[pts->key[i]];
-            int best = 0;
-            for (int j = 1; j < EGA_ENTRIES; j++) {
-                if (gfx_lab_dist2(p, c[j]) < gfx_lab_dist2(p, c[best])) {
-                    best = j;
-                }
-            }
+            const oklabf_t p = key_lab[pts->key[i]];
+            float d;
+            const int best = oklabf_nearest(c, EGA_ENTRIES, p, &d);
             sl[best] += pts->w[i] * p.l;
             sa[best] += pts->w[i] * p.a;
             sb[best] += pts->w[i] * p.b;
@@ -1783,7 +1734,7 @@ ega_lloyd(gfx_lab_t* c, const ega_points_t* pts) {
         }
         for (int j = 1; j < EGA_ENTRIES; j++) {
             if (sw[j] > 0.0) {
-                c[j] = (gfx_lab_t){sl[j] / sw[j], sa[j] / sw[j], sb[j] / sw[j]};
+                c[j] = (oklabf_t){(float)(sl[j] / sw[j]), (float)(sa[j] / sw[j]), (float)(sb[j] / sw[j])};
             }
         }
     }
@@ -1793,11 +1744,11 @@ ega_lloyd(gfx_lab_t* c, const ega_points_t* pts) {
  * it lowers the dithered cost, restoring the entry otherwise. */
 static bool
 ega_try_move(ega_palette_t* pal, const ega_points_t* pts, int j, int axis, int sign, double step, double* cost) {
-    gfx_lab_t moved = pal->lab[j];
-    const double delta = sign * step;
-    moved.l += axis == 0 ? delta : 0.0;
-    moved.a += axis == 1 ? delta : 0.0;
-    moved.b += axis == 2 ? delta : 0.0;
+    oklabf_t moved = pal->lab[j];
+    const double delta = sign * step / DE_PER_OKLAB;
+    moved.l = (float)(moved.l + (axis == 0 ? delta : 0.0));
+    moved.a = (float)(moved.a + (axis == 1 ? delta : 0.0));
+    moved.b = (float)(moved.b + (axis == 2 ? delta : 0.0));
     const uint16_t key = lab_to_key(moved);
     if (key == pal->key[j]) {
         return false;
@@ -1843,7 +1794,7 @@ ega_refine(ega_palette_t* pal, const ega_points_t* pts, double* cost) {
  * the data, and a dither can only reach colours between its entries. */
 static void
 ega_build(ega_palette_t* pal, const ega_points_t* pts, uint16_t background) {
-    gfx_lab_t c[EGA_ENTRIES];
+    oklabf_t c[EGA_ENTRIES];
     c[0] = key_lab[background];
     ega_farthest_seed(c, pts);
     ega_lloyd(c, pts);
@@ -2117,7 +2068,7 @@ rgb565_nearest_palette_index(uint16_t k) {
     int best = UI_ENTRIES;
     double bd = 1e30;
     for (int j = UI_ENTRIES; j < palette_used; j++) {
-        const double d = gfx_lab_dist2(key_lab[k], key_lab[palette[j]]);
+        const double d = oklabf_distance_squared(key_lab[k], key_lab[palette[j]]);
         if (d < bd) {
             bd = d;
             best = j;
@@ -2298,8 +2249,8 @@ static uint8_t common_grp[PANEL_W * PANEL_H];
 static void
 common_setup(void) {
     for (int k = 0; k < KEYS; k++) {
-        key_lin[k] = gfx_rgb_to_lin(key_rgb888((uint16_t)k));
-        key_lab[k] = gfx_lin_to_lab(key_lin[k]);
+        key_lin[k] = srgbf_decode_rgb888(key_rgb888((uint16_t)k));
+        key_lab[k] = oklabf_from_linear(key_lin[k]);
     }
 
     fprintf(stderr, "sweeping material_colours()...\n");
@@ -2340,21 +2291,6 @@ common_setup(void) {
  * dither pattern exploration (report only; writes no generated header,
  * not part of report_shading_palette.sh's own gate)
  */
-
-/* The single nearest entry, never a blend, what ega_choose() itself starts
- * from before searching for a better pair. Variant (e)'s own choice. */
-static ega_choice_t
-ega_nearest(const ega_palette_t* pal, uint16_t key) {
-    const gfx_lab_t target = key_lab[key];
-    ega_choice_t best = {0, 0, 0, 1e30, 0.0};
-    for (int i = 0; i < EGA_ENTRIES; i++) {
-        const double e = sqrt(gfx_lab_dist2(target, pal->lab[i]));
-        if (e < best.error) {
-            best = (ega_choice_t){(uint8_t)i, (uint8_t)i, 0, e, 0.0};
-        }
-    }
-    return best;
-}
 
 typedef enum {
     DP_BAYER4X4_PIXEL,   /* a: today's bayer_covers(), per panel pixel */
@@ -2447,7 +2383,7 @@ static void
 dp_choose_cells(int count, const uint16_t* cell_key, ega_choice_t* cell_choice, ega_choice_t* cell_nearest) {
     for (int c = 0; c < count; c++) {
         cell_choice[c] = ega_choose(&ega_global, cell_key[c]);
-        cell_nearest[c] = ega_nearest(&ega_global, cell_key[c]);
+        cell_nearest[c] = ega_nearest_single(&ega_global, key_lab[cell_key[c]]);
     }
 }
 

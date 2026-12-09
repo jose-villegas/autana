@@ -36,6 +36,7 @@ integer coordinates have y down.
 | `P_equal(a, b)` | exact component equality | $`a_x = b_x \land a_y = b_y`$ |
 | `P_length(a)` | length; `f` only | $`\lVert a\rVert = \sqrt{a \cdot a}`$ |
 | `P_clamp_length(a, m)` | `a` cut to length `m` when longer, direction kept; `f` only | $`a \min(1, m / \lVert a\rVert)`$ |
+| `P_reject(a, b)` | `a`'s part perpendicular to nonzero `b`; `f` only | $`a - b\,(a \cdot b)/(b \cdot b)`$ |
 | `P_<c1><c2>(v)` | swizzle, each `c` one of `x y`: `vec2f_yx(v)` swaps | $`(v_{c_1},\ v_{c_2})`$ |
 | `P_<c1><c2><c3>(v)` | swizzle to the vec3 of the same number type, each `c` one of `x y` | $`(v_{c_1},\ v_{c_2},\ v_{c_3})`$ |
 
@@ -72,6 +73,7 @@ The left-handed frame has x right, y up and z forward; right cross up is forward
 | `P_length(a)` | length; `f` only | $`\lVert a\rVert = \sqrt{a \cdot a}`$ |
 | `P_normalize(a)` | unit vector; `f` and `x` only; `f` needs `a` nonzero | $`\hat a = \frac{a}{\sqrt{a \cdot a}}`$ |
 | `P_normalize_divide(a, t, &q)` | normalize and divide a scalar by the same length; `f` and `x` only | $`\mathrm{out}=a/\lVert a\rVert,\ q=t/\lVert a\rVert`$ |
+| `P_reject(a, b)` | `a`'s part perpendicular to nonzero `b`; `f` only | $`a - b\,(a \cdot b)/(b \cdot b)`$ |
 | `P_<c1><c2><c3>(v)` | swizzle, each `c` one of `x y z`: `vec3f_zyx(v)` reverses | $`(v_{c_1},\ v_{c_2},\ v_{c_3})`$ |
 | `P_<c1><c2>(v)` | swizzle to the vec2 of the same number type, each `c` one of `x y z` | $`(v_{c_1},\ v_{c_2})`$ |
 | `P_from_xy(xy, z)` | the vec3 of a vec2 and a `z` | $`(\mathit{xy}_x,\ \mathit{xy}_y,\ z)`$ |
@@ -127,6 +129,7 @@ Always an explicit call named for destination and source, both `vec2` and `vec3`
 | <a id="quat-looking"></a>`quatf_looking(forward, up)` | aims local +Z along `forward`. Zero or nonfinite forward gives identity. Float only, no fixed-point twin | For unit forward $`f`$, $`r = \mathrm{normalize}(up \times f)`$, $`u = f \times r`$, then $`\mathrm{from\_basis}(r,u,f)`$ |
 | <a id="quat-from-to"></a>`quatf_from_to(a, b)` | shortest turn from direction `a` to `b`<sup>[[145]](../Citations.md#melax-2000)</sup>. Zero or nonfinite input gives identity. Float only, no fixed-point twin | $`\mathrm{normalize}(c,L+d)`$, where $`c=a\times b`$, $`d=a\cdot b`$ and $`L=\lVert a\rVert\lVert b\rVert`$<br>For $`d<0`$, use $`\mathrm{normalize}((L-d)\hat c,\lVert c\rVert)`$ with the axis projected perpendicular to $`a`$. Near opposition, use a half-turn about the least-aligned basis axis crossed with $`a`$ |
 | `P_nlerp(a, b, t)` | unit-length shortest arc; negate `b` when the 4D dot is negative | $`\mathrm{normalize}(a(1-t)+bt)`$ |
+| `quatf_from_smallest_three(rest, largest)` | the unit quaternion whose components other than slot `largest` (0..3: x, y, z, w) are `rest`, in order: the smallest-three decode; `f` only | $`q_{\mathit{largest}} = \sqrt{\max(1 - \lVert \mathit{rest} \rVert^2,\ 0)}`$ |
 | `quatf_slerp(a, b, t)` | shortest-arc interpolation<sup>[[19]](../Citations.md#shoemake-1985)</sup>, `t` in 0..1; `f` only; `b` is negated first when $`a \cdot b < 0`$ | $`\frac{\sin((1 - t)\,\Omega)}{\sin\Omega}\,a + \frac{\sin(t\,\Omega)}{\sin\Omega}\,b`$<br> with $`\cos\Omega = a \cdot b`$: nearly parallel inputs take `P_nlerp`, the rest evaluated by Eberly's series in cos - 1, halving the arc past a 120-degree rotation ($`a \cdot b < \frac{1}{2}`$) and summing until its terms fall below float precision, with no last-term correction<sup>[[71]](../Citations.md#eberly-2011)</sup> |
 
 Both rotations scale input directions by powers of two before computing

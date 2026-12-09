@@ -241,7 +241,7 @@ test_normalize_divide_zero_and_float(void) {
         float q;
         const vec3f_t divided = vec3f_normalize_divide(A, float_numerators[i], &q);
         TEST_ASSERT_TRUE(vec3f_equal(normalized, divided));
-        TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, float_numerators[i] / sqrtf(vec3f_dot(A, A)), q);
+        TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, float_numerators[i] / vec3f_length(A), q);
     }
 }
 
@@ -264,6 +264,18 @@ test_vec2_length_and_clamp_length(void) {
     TEST_ASSERT_EQUAL_FLOAT(2.0F, cut.y);
     TEST_ASSERT_TRUE(vec2f_equal(three_four, vec2f_clamp_length(three_four, 5.0F)));
     TEST_ASSERT_TRUE(vec2f_equal(vec2f_zero(), vec2f_clamp_length(vec2f_zero(), 0.0F)));
+}
+
+/* reject keeps only the part across b, whatever b's length, and leaves a perpendicular a alone. */
+static void
+test_reject_removes_the_part_along_b(void) {
+    static const vec3f_t a = {3.0F, 4.0F, 12.0F};
+    const vec3f_t across = vec3f_reject(a, (vec3f_t){0.0F, 2.0F, 0.0F});
+    TEST_ASSERT_TRUE(vec3f_equal((vec3f_t){3.0F, 0.0F, 12.0F}, across));
+    TEST_ASSERT_TRUE(vec3f_equal(across, vec3f_reject(across, vec3f_up())));
+    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON * 16.0F, 0.0F, vec3f_dot(vec3f_reject(a, A), A));
+    const vec2f_t flat = vec2f_reject((vec2f_t){3.0F, 4.0F}, (vec2f_t){-5.0F, 0.0F});
+    TEST_ASSERT_TRUE(vec2f_equal((vec2f_t){0.0F, 4.0F}, flat));
 }
 
 /* The double-precision reference runs on the host only: the device's FPU is single precision. */
@@ -948,22 +960,22 @@ test_diff_products_exact_cancellation_and_double_reference(void) {
 static void
 test_wmadd_widens_integer_products(void) {
     const int64_t acc = INT64_C(1) << 32;
-    TEST_ASSERT_EQUAL_INT64((int64_t)INT32_MIN * INT32_MIN + acc, mathi_wmadd(INT32_MIN, INT32_MIN, acc));
-    TEST_ASSERT_EQUAL_INT64((int64_t)INT16_MIN * INT16_MIN + acc, maths_wmadd(INT16_MIN, INT16_MIN, acc));
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT32_MIN * INT32_MIN + acc, _mathi_wmadd(INT32_MIN, INT32_MIN, acc));
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT16_MIN * INT16_MIN + acc, _maths_wmadd(INT16_MIN, INT16_MIN, acc));
 }
 
 static void
 test_wmadd_saturates_fixed_product_before_saturating_sum(void) {
     const int32_t one = mathx_one(), two = mathx_two();
-    TEST_ASSERT_EQUAL_INT32(INT32_MAX - one, mathx_wmadd(INT32_MIN, -two, -one));
-    TEST_ASSERT_EQUAL_INT32(INT32_MIN + one, mathx_wmadd(INT32_MIN, two, one));
-    TEST_ASSERT_EQUAL_INT32(INT32_MAX, mathx_wmadd(one, one, INT32_MAX));
-    TEST_ASSERT_EQUAL_INT32(INT32_MIN, mathx_wmadd(-one, one, INT32_MIN));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX - one, _mathx_wmadd(INT32_MIN, -two, -one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN + one, _mathx_wmadd(INT32_MIN, two, one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, _mathx_wmadd(one, one, INT32_MAX));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, _mathx_wmadd(-one, one, INT32_MIN));
 }
 #endif
 
 static void
-test_wmadd_rounds_float_once(void) {
+test_fma_rounds_float_once(void) {
 #if defined(__XTENSA__) && !CONFIG_MATH_FPU_FUSED_MADD
     TEST_IGNORE_MESSAGE("QEMU's madd.s rounds the product before the sum");
 #else
@@ -971,7 +983,8 @@ test_wmadd_rounds_float_once(void) {
     const float a = input, b = 0x1.fffffep-1F, acc = -1.0F;
     const float expected = 0x1.fffffcp-25F;
     TEST_ASSERT_TRUE(expected != a * b + acc);
-    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_wmadd(a, b, acc)));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_fma(a, b, acc)));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(_mathf_wmadd(a, b, acc)));
 #endif
 }
 
@@ -1726,9 +1739,11 @@ rsqrt_component_error(float expected, float actual) {
     return a > b ? a - b : b - a;
 }
 
+/* The sweep isolates the rsqrt error: its dot products are quatf_dot and its interpolation takes
+ * quatf_nlerp's fused steps, so only the normalization is exact. */
 static quatf_t
 rsqrt_exact_quaternion(quatf_t q) {
-    const float d = ((q.x * q.x + q.y * q.y) + q.z * q.z) + q.w * q.w;
+    const float d = quatf_dot(q, q);
     const float k = 1.0F / sqrtf(d);
     return (quatf_t){q.x * k, q.y * k, q.z * k, q.w * k};
 }
@@ -1745,7 +1760,7 @@ static void
 rsqrt_normalize_direction(vec3f_t direction, uint32_t* maximum) {
     for (int exponent = RSQRT_MAGNITUDE_MIN; exponent <= RSQRT_MAGNITUDE_MAX; exponent += RSQRT_MAGNITUDE_STEP) {
         const vec3f_t v = vec3f_scale(direction, ldexpf(1.0F, exponent));
-        const vec3f_t want = vec3f_scale(v, 1.0F / sqrtf(vec3f_dot(v, v)));
+        const vec3f_t want = vec3f_scale(v, 1.0F / vec3f_length(v));
         const vec3f_t got = vec3f_normalize(v);
         rsqrt_track_component(want.x, got.x, maximum);
         rsqrt_track_component(want.y, got.y, maximum);
@@ -1760,15 +1775,15 @@ rsqrt_nlerp_direction(vec3f_t direction, uint32_t* maximum) {
         const float angle = (float)pair * MATH_TAU / RSQRT_QUATERNION_STEPS;
         quatf_t b = {sinf(angle), 0.0F, 0.0F, cosf(angle)};
         const quatf_t input_b = b;
-        const float dot = ((a.x * b.x + a.y * b.y) + a.z * b.z) + a.w * b.w;
-        if (dot < 0.0F) {
+        if (quatf_dot(a, b) < 0.0F) {
             b = (quatf_t){-b.x, -b.y, -b.z, -b.w};
         }
         for (int step = 0; step <= RSQRT_QUATERNION_STEPS; step++) {
             const float t = (float)step / RSQRT_QUATERNION_STEPS;
             const float wa = 1.0F - t;
-            const quatf_t want = rsqrt_exact_quaternion(
-                (quatf_t){a.x * wa + b.x * t, a.y * wa + b.y * t, a.z * wa + b.z * t, a.w * wa + b.w * t});
+            const quatf_t want =
+                rsqrt_exact_quaternion((quatf_t){mathf_fma(b.x, t, a.x * wa), mathf_fma(b.y, t, a.y * wa),
+                                                 mathf_fma(b.z, t, a.z * wa), mathf_fma(b.w, t, a.w * wa)});
             const quatf_t got = quatf_nlerp(a, input_b, t);
             rsqrt_track_component(want.x, got.x, maximum);
             rsqrt_track_component(want.y, got.y, maximum);
@@ -2419,6 +2434,7 @@ suite_math_numbers(void) {
     RUN_TEST(test_normalize_divide_zero_and_float);
     RUN_TEST(test_length_is_the_root_of_the_self_dot);
     RUN_TEST(test_vec2_length_and_clamp_length);
+    RUN_TEST(test_reject_removes_the_part_along_b);
 #ifndef ESP_PLATFORM
     RUN_TEST(test_fixed_normalize_saturation_edges);
 #endif
@@ -2460,7 +2476,7 @@ suite_math_numbers(void) {
     RUN_TEST(test_wmadd_widens_integer_products);
     RUN_TEST(test_wmadd_saturates_fixed_product_before_saturating_sum);
 #endif
-    RUN_TEST(test_wmadd_rounds_float_once);
+    RUN_TEST(test_fma_rounds_float_once);
     RUN_TEST(test_the_reciprocal_is_within_an_ulp_of_the_quotient_and_usually_on_it);
 }
 

@@ -15,13 +15,13 @@ motion_probe_t
 motion_probe_measure(vec3i_t acceleration) {
     const vec3f_t a = vec3f_from_vec3i(acceleration);
     const vec2f_t plane = vec3f_xy(a);
-    const float plane_counts = sqrtf(vec2f_dot(plane, plane));
+    const float plane_counts = vec2f_length(plane);
     int bearing = (int)lroundf(atan2f(a.y, a.x) * MATH_DEGREES_PER_RADIAN) % MOTION_PROBE_FULL_TURN_DEG;
     if (bearing < 0) {
         bearing += MOTION_PROBE_FULL_TURN_DEG;
     }
     return (motion_probe_t){atan2f(plane_counts, -a.z) * MATH_DEGREES_PER_RADIAN, bearing, plane_counts,
-                            sqrtf(vec3f_dot(a, a))};
+                            vec3f_length(a)};
 }
 
 vec2i_t

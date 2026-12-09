@@ -394,6 +394,7 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 | `match` | Exactly `{ object = "glob" }` or `{ material = "glob" }`; must match. |
 | `seam` | Optional policy; touching defaults to `lock`, otherwise `free`. |
 | `shape` | Optional: `exact` (the default) matches copies by their vertices and triangles; `surface` also joins copies whose surfaces match within `SURFACE_TOLERANCE`, whatever their triangles and materials ([by surface](#objects-and-instances)). |
+| `impostor` | Optional. `auto` (the default): an impostor level at each height where its cards stay within one panel pixel of the geometry<sup>[[161]](../../Citations.md#schaufler-1995)</sup> and its silhouette overlap is at least the replaced level's with no more wrong-order pixels; only the impostor when that holds at every height. `auto` makes none when the cards keep only a single plane or cost at least the triangles of the geometry's coarsest cut. `always`: only the impostor, overriding both. `never`: none. The bake reports each prototype's rows either way. |
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
@@ -500,7 +501,7 @@ or would fold a triangle.
 An open edge qualifies when its endpoints and midpoint touch the prepared
 partner. The skirt extends opposite the nearest partner face's normal. Its
 depth covers the edge's measured gap to the partner, with one tick as the
-minimum.<sup>[[161]](../../Citations.md#ulrich-2002)</sup>
+minimum.<sup>[[162]](../../Citations.md#ulrich-2002)</sup>
 
 The parent face supplies winding, sidedness, material and final colours.
 The allocator counts both triangles of each strip in the drawn and stored

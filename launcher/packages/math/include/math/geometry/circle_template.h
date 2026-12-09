@@ -27,5 +27,5 @@
     static inline P##_t P##_from_rect(R##_t rect) {                                                                    \
         const V##_t e = {OPS##_mul(rect.w, OPS##_half()), OPS##_mul(rect.h, OPS##_half())};                            \
         const V##_t corner = {rect.x, rect.y};                                                                         \
-        return (P##_t){V##_add(corner, e), OPS##_sqrt(V##_dot(e, e))};                                                 \
+        return (P##_t){V##_add(corner, e), V##_length(e)};                                                             \
     }

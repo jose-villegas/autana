@@ -162,7 +162,7 @@ test_rsqrt_dense_normals_match_exact_light_bytes(void) {
         const vec3f_t unit = {radius * cosf(angle), radius * sinf(angle), z};
         for (int length = 1; length <= LENGTHS; length++) {
             const vec3f_t n = vec3f_scale(unit, exp2f((float)length - LENGTHS / 2));
-            const vec3f_t exact = vec3f_scale(n, 1.0F / sqrtf(vec3f_dot(n, n)));
+            const vec3f_t exact = vec3f_scale(n, 1.0F / vec3f_length(n));
             const float squared = vec3f_dot(n, n);
             const float exact_recip = 1.0F / sqrtf(squared);
             TEST_ASSERT_FLOAT_WITHIN(exact_recip * MATHF_RSQRT_APPROX_RELATIVE_LIMIT, exact_recip,
@@ -361,7 +361,7 @@ assert_scaled_lighting(bool joint_scale, bool rotate, bool distinct) {
         const float first = (float)(R3D_SKIN_WEIGHT_SUM / 2 + 1) * R3D_SKIN_WEIGHT_RECIP;
         expected = (vec3f_t){first + (1 - first) / joint.scale.x, 1, 0};
     }
-    const float facing = fmaxf(0, expected.y / sqrtf(vec3f_dot(expected, expected)));
+    const float facing = fmaxf(0, expected.y / vec3f_length(expected));
     fixture_light(f, r3d_skin_clusters_renormalised);
     for (int v = 0; v < VERTICES; v++) {
         TEST_ASSERT_UINT8_WITHIN(2, skin_light_reference_encode(facing, 0), f->out[v][0]);
@@ -422,6 +422,40 @@ test_normal_palette_refuses_proportional_rows(void) {
         }
         TEST_ASSERT_EQUAL_UINT(0, accepted);
     }
+}
+
+/* Row 3 is row 1 + row 2 plus `delta` along z. All values are powers of two, so the sums are exact and the ratio
+ * sum|m*C| / |det| (limit 2^21) measures the conditioning alone: delta 2^-17 gives 327683 (2^18.3), accepted;
+ * delta 2^-22 gives 9830400 (2^23.2), refused. */
+static bool
+nearly_dependent_palette(float delta, mat3f_t* normal) {
+    mat4f_t palette = mat4f_identity();
+    const float rows[3][3] = {{2.0F, 1.0F, 0.5F}, {0.25F, 2.0F, 0.125F}, {2.25F, 3.0F, 0.625F + delta}};
+    for (int r = 0; r < MAT3F_AXES; r++) {
+        for (int c = 0; c < MAT3F_AXES; c++) {
+            palette.m[r][c] = rows[r][c];
+        }
+    }
+    return r3d_skin_normal_palette(&palette, 1, mat4f_identity(), normal);
+}
+
+static void
+test_normal_palette_condition_limit_separates_near_singular_from_ill_scaled(void) {
+    mat3f_t normal;
+    TEST_ASSERT_TRUE(nearly_dependent_palette(ldexpf(1.0F, -17), &normal));
+    for (int r = 0; r < MAT3F_AXES; r++) {
+        for (int c = 0; c < MAT3F_AXES; c++) {
+            TEST_ASSERT_TRUE(isfinite(normal.m[r][c]));
+        }
+    }
+    TEST_ASSERT_FALSE(nearly_dependent_palette(ldexpf(1.0F, -22), &normal));
+
+    mat4f_t scaled = mat4f_identity();
+    scaled.m[0][0] = 1000.0F;
+    scaled.m[2][2] = 0.01F;
+    TEST_ASSERT_TRUE(r3d_skin_normal_palette(&scaled, 1, mat4f_identity(), &normal));
+    TEST_ASSERT_TRUE(isfinite(normal.m[0][0]) && isfinite(normal.m[2][2]));
+    TEST_ASSERT_TRUE(normal.m[2][2] > normal.m[0][0]);
 }
 
 static void
@@ -892,6 +926,7 @@ suite_skin_light(void) {
     RUN_TEST(test_default_direct_preserves_blended_normal_length);
     RUN_TEST(test_normal_palette_refuses_nonfinite_inverse);
     RUN_TEST(test_normal_palette_refuses_proportional_rows);
+    RUN_TEST(test_normal_palette_condition_limit_separates_near_singular_from_ill_scaled);
     RUN_TEST(test_distinct_joint_determinants_preserve_weights);
     RUN_TEST(test_joint_nonuniform_scale);
     RUN_TEST(test_entity_nonuniform_scale);

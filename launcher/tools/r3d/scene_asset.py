@@ -1,4 +1,4 @@
-"""SCNE v7 entities, parents, settings, lights, renderers, animators and copy batches, validated against the mapped C reader."""
+"""SCNE entities, parents, settings, lights, renderers, animators and copy batches, validated against the mapped C reader."""
 
 import math
 import pathlib
@@ -30,13 +30,14 @@ AMBIENT_NONE = read_define(INTERNAL, "SCENE_AMBIENT_INTENSITY_NONE")
 TONEMAP_NONE = read_define(INTERNAL, "SCENE_TONEMAP_WHITE_NONE")
 DEFAULT_CLIP_NONE = read_define(OWNER, "SCENE_ASSET_DEFAULT_CLIP_NONE")
 PARENT_ROOT = read_define(OWNER, "SCENE_ASSET_PARENT_ROOT")
+FAR_NONE = read_define(OWNER, "SCENE_ASSET_FAR_NONE")
 SCALE_TOLERANCE = read_define(OWNER.parents[2] / "packages/math/include/math/linear/transformf.h",
                               "TRANSFORMF_MATRIX_TOLERANCE")
 WRAPS = {name: read_define(ANIM_OWNER, "ANIM_WRAP_" + name.upper()) for name in ANIM_WRAPS}
 PARTS = ("names", "transforms", "renderers", "cameras", "lights", "skinned_renderers", "animators", "clips", "settings",
-         "parents", "batches", "chunks", "places", "turns")
+         "parents", "batches", "chunks", "places", "turns", "fars")
 ALIGN = 4
-HEADER = struct.Struct(f"<{1 + len(PARTS)}H{-2 * (1 + len(PARTS)) % ALIGN}x{len(PARTS)}I")
+HEADER = struct.Struct(f"<{1 + len(PARTS)}H{len(PARTS)}I")
 CAMERA = struct.Struct("<HHffI")
 LIGHT = struct.Struct("<HBB4f")
 SKINNED_RENDERER = struct.Struct(f"<HH{NAME_BYTES}s{NAME_BYTES}s{NAME_BYTES}s")
@@ -44,7 +45,7 @@ ANIMATOR = struct.Struct("<HHIHBB")
 SETTINGS = struct.Struct("<5f")
 PARENT = struct.Struct("<H")
 ROWS = (NAME, TRANSFORM, RENDERER, CAMERA, LIGHT, SKINNED_RENDERER, ANIMATOR, CLIP, SETTINGS, PARENT,
-        copy_batches.BATCH, copy_batches.CHUNK, copy_batches.PLACE, copy_batches.TURN)
+        copy_batches.BATCH, copy_batches.CHUNK, copy_batches.PLACE, copy_batches.TURN, copy_batches.FAR)
 # A batch's renderer row opens its mesh at this colour set; each copy names its own.
 BATCH_COLOUR_SET = 0
 
@@ -71,6 +72,8 @@ def encode(scene, cache=None, offline=False):
     drawn = {item.object.name for item in scene.renderers}
     placements = fold_parent_scales(objects, [parent for (parent,) in rows["parents"]], drawn)
     rows["transforms"] = [(*[x for row in matrix for x in row], *position) for matrix, position in placements]
+    static_renderers = (item for item in scene.renderers if item.object.kind != "skinned_renderer")
+    renderer_index = {id(item): i for i, item in enumerate(static_renderers)}
     for item in scene.renderers:
         obj, mesh = item.object, item.asset_name
         entity = index[obj.name]
@@ -82,7 +85,13 @@ def encode(scene, cache=None, offline=False):
         flags = BACKDROP if getattr(item.renderer, "backdrop", False) else 0
         if getattr(item.renderer, "copies", None):
             chunks, places, turns = copy_batches.pack(item.renderer.copies)
-            rows["batches"].append((len(rows["renderers"]), len(places), len(rows["places"]), len(rows["chunks"])))
+            far = getattr(item.renderer, "far", None)
+            far_index = FAR_NONE
+            if far is not None:
+                far_index = len(rows["fars"])
+                rows["fars"].append((renderer_index[id(far)], 0, item.renderer.far_error))
+            rows["batches"].append((len(rows["renderers"]), len(places), len(rows["places"]), len(rows["chunks"]),
+                                    far_index, 0))
             rows["renderers"].append((entity, BATCH_COLOUR_SET, flags, field(mesh, "mesh id")))
             rows["chunks"].extend(chunks)
             rows["places"].extend(places)
@@ -152,21 +161,6 @@ def parent_index(obj, index):
     if obj.kind in ("camera", "light", "skinned_renderer"):
         raise SceneError(f"{obj.name}: a {obj.kind} has no parent yet")
     return index[parent]
-
-
-def world_placement(scene, obj):
-    """The authored object-to-world transform, composed in source axes."""
-    import numpy as np
-
-    index = {item.name: i for i, item in enumerate(scene.objects)}
-    matrix, position = np.asarray(obj.matrix), np.asarray(obj.position)
-    parent = parent_index(obj, index)
-    while parent != PARENT_ROOT:
-        obj = scene.objects[parent]
-        position = obj.matrix @ position + obj.position
-        matrix = obj.matrix @ matrix
-        parent = parent_index(obj, index)
-    return SimpleNamespace(matrix=matrix, position=position)
 
 
 def column_scales(matrix):
@@ -252,13 +246,12 @@ def nonnegative(value):
     return math.isfinite(value) and value >= 0
 
 
-def decode(entry):
+def decode(entry, *, colour_set_counts=None):
+    """Read SCNE, with optional mesh-id to LCOL set counts from the containing pack."""
     if len(entry) >= 2 and struct.unpack_from("<H", entry)[0] != VERSION:
         raise SceneError(f"version {struct.unpack_from('<H', entry)[0]}, this reads {VERSION}")
     if len(entry) < HEADER.size:
         raise SceneError("shorter than a header")
-    if any(entry[2 * (1 + len(PARTS)):HEADER.size - 4 * len(PARTS)]):
-        raise SceneError("the header's padding is not zero")
     _, *header = HEADER.unpack_from(entry)
     counts, offsets = header[:len(PARTS)], header[len(PARTS):]
     settings, parents = PARTS.index("settings"), PARTS.index("parents")
@@ -318,8 +311,8 @@ def decode(entry):
             else:
                 names = ("mesh", "skin", "skeleton")
                 out[part].append(dict(entity=entity, **{key: text_at(raw, key + " id") for key, raw in zip(names, row[2:])}))
-    out["batches"] = decode_batches(rows, out["renderers"])
-    for part in ("chunks", "places", "turns"):
+    out["batches"] = decode_batches(rows, out["renderers"], colour_set_counts)
+    for part in ("chunks", "places", "turns", "fars"):
         del out[part]
     out["clips"] = [text_at(raw, "clip id") for (raw,) in rows["clips"]]
     color, intensity, white = rows["settings"][0][:3], *rows["settings"][0][3:]
@@ -329,12 +322,14 @@ def decode(entry):
     return out
 
 
-def decode_batches(rows, renderers):
+def decode_batches(rows, renderers, colour_set_counts=None):
     """Each batch's renderer and copies, (matrix rows, position, colour_set), checked as scene_asset_open() does."""
     if len(rows["turns"]) != len(rows["places"]):
         raise SceneError("batches: places and turns differ in count")
     out, copies, chunks, seen = [], 0, 0, set()
-    for renderer, count, first_copy, first_chunk in rows["batches"]:
+    batch_renderers = {batch[0] for batch in rows["batches"]}
+    far_renderers = set()
+    for renderer, count, first_copy, first_chunk, far, reserved in rows["batches"]:
         if renderer >= len(renderers) or renderer in seen or count == 0:
             raise SceneError("batch: renderer out of range or repeated, or no copies")
         if first_copy != copies or first_chunk != chunks:
@@ -342,6 +337,24 @@ def decode_batches(rows, renderers):
         if renderers[renderer]["colour_set"] != BATCH_COLOUR_SET:
             raise SceneError(f"batch: renderer {renderer} must open colour set {BATCH_COLOUR_SET}")
         seen.add(renderer)
+        if reserved:
+            raise SceneError("batch: reserved field is not zero")
+        far_renderer, far_error = None, 0.0
+        if far != FAR_NONE:
+            if far >= len(rows["fars"]):
+                raise SceneError("batch: far index out of range")
+            far_renderer, far_reserved, far_error = rows["fars"][far]
+            if (far_renderer >= len(renderers) or far_renderer in batch_renderers or far_renderer in far_renderers
+                    or far_reserved or not math.isfinite(far_error) or far_error <= 0):
+                raise SceneError("batch: invalid or repeated far renderer, reserved field or error")
+            alternate = renderers[far_renderer]
+            if alternate["entity"] != renderers[renderer]["entity"] or alternate["colour_set"] != BATCH_COLOUR_SET:
+                raise SceneError("batch: far renderer must share the entity and open colour set zero")
+            if colour_set_counts is not None:
+                needed = max(count, max((row[-1] + 1 for row in rows["places"][copies:copies + count]), default=0))
+                if colour_set_counts.get(alternate["mesh"], 0) < needed:
+                    raise SceneError("batch: far mesh has too few colour sets")
+            far_renderers.add(far_renderer)
         runs = copy_batches.chunk_count(count)
         chunk_rows = rows["chunks"][chunks:chunks + runs]
         for *centre, reach in chunk_rows:
@@ -350,10 +363,12 @@ def decode_batches(rows, renderers):
         turn_rows = rows["turns"][copies:copies + count]
         if any(turn[-1] >= copy_batches.QUATERNION for turn in turn_rows):
             raise SceneError("turn: largest names no quaternion component")
-        out.append(dict(renderer=renderer, copies=copy_batches.unpack(
+        out.append(dict(renderer=renderer, far_renderer=far_renderer, far_error=far_error, copies=copy_batches.unpack(
             chunk_rows, rows["places"][copies:copies + count], turn_rows)))
         copies += count
         chunks += runs
     if copies != len(rows["places"]) or chunks != len(rows["chunks"]):
         raise SceneError("batches: copies or chunks left over")
+    if len(far_renderers) != len(rows["fars"]):
+        raise SceneError("batches: unused far rows")
     return out

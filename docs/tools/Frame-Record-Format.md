@@ -7,7 +7,7 @@ render writes it with `--record` ([Render harness](Render-Harness.md)).
 
 | Format | Version | Writer (C) | Reader (Python) |
 |---|---|---|---|
-| frame record stream | `FRAME_RECORD_VERSION` 3 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
+| frame record stream | `FRAME_RECORD_VERSION` 5 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
 
 The layout is [`frame_record_format.h`](../../launcher/main/render/record/frame_record_format.h).
 The stream is cut at the renderer's input, not at scene state and not at
@@ -128,28 +128,29 @@ title CHOICE content, 10 bytes after the head
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(7) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(8) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(9) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(5) { fill: #e3e3e3 !important; } g:nth-of-type(4) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(5) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(6) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(7) rect:nth-of-type(1) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(7) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(8) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(9) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(5) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(6) { fill: #e3e3e3 !important; } g:nth-of-type(4) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(4) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(5) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(6) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(7) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(8) rect:nth-of-type(1) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 16
-    bitWidth: 50
+    bitWidth: 64
 ---
 packet-beta
-title MESH content, 97 bytes after the head
+title MESH content, 98 bytes after the head
 0-1: "index"
 2-2: "kind"
 3-3: "placed"
 4-4: "faces"
 5-5: "tex"
-6-6: "pack"
-7-10: "entry"
-11-14: "offset"
-15-15: "pack"
-16-19: "entry"
-20-23: "offset"
-24-24: "pack"
-25-28: "entry"
-29-32: "offset"
-33-96: "model"
+6-6: "backdrop"
+7-7: "pack"
+8-11: "entry"
+12-15: "offset"
+16-16: "pack"
+17-20: "entry"
+21-24: "offset"
+25-25: "pack"
+26-29: "entry"
+30-33: "offset"
+34-97: "model"
 ```
 
 ```mermaid
@@ -220,6 +221,7 @@ the same frame's `POSE` or `DYNMESH`.
 | Offset | Size | Field | Meaning |
 |---:|---:|---|---|
 | 5 | 1 | `textured` (`tex`) | 1 when the mesh drew with texturing, 0 otherwise. For a pack mesh, replay opens its LUVS and material siblings in the positions pack. |
+| 6 | 1 | `backdrop` | 1 when the instance drew as a backdrop, 0 otherwise. |
 
 `POSE.skin` names the skin entry. Its palette follows the head, then `lit`
 vertex colours when the posed mesh owns its lighting. `SETTINGS` and `VIEW`
@@ -252,7 +254,7 @@ flowchart LR
 | Pick phase | `u32 raster.pick_round` |
 | Steering | raw `r3d_lod_steer_t`, including its padding, as the engine holds it: tolerances, picked coverage, histogram halves, bin, drawn triangles, frame count and settled flag |
 | Mesh word count | `u32`, one for each mesh in FRAME order |
-| Coarse words | `u32[word_count]`; a pack mesh or a built one holds group flags followed by curve flags, then run flags. Batches hold only group flags, in copy order |
+| Coarse words | `u32[word_count]`; a pack mesh or a built one holds group flags followed by curve flags, then run flags. Batches hold only group flags, in copy order, then a far bit a copy when the batch has an impostor |
 
 The prefix is packed `{uint32_t pick_round; r3d_lod_steer_t steer;}`.
 HEADER’s build id pins the steering layout and size. `framerec.py` keeps
@@ -352,7 +354,7 @@ followed by its 32 × 32 coverage mask, `CONTACT_MASK_BYTES` bytes.
 
 | Rule | Detail |
 |---|---|
-| Keyframes | a full restart point, including pre-draw `LODSTATE`; every `FRAME_RECORD_KEYFRAME_EVERY` frames, and the frame after a drop: a `MESH` for every drawn mesh and every pack, curves and texturing named again; between them only a `MESH` whose mesh, arrays, matrix or texturing flag changed. A generated frame due one passes it to the next drawn frame |
+| Keyframes | a full restart point, including pre-draw `LODSTATE`; every `FRAME_RECORD_KEYFRAME_EVERY` frames, and the frame after a drop: a `MESH` for every drawn mesh and every pack, curves and texturing named again; between them only a `MESH` whose mesh, arrays, matrix, texturing or backdrop flag changed. A generated frame due one passes it to the next drawn frame |
 | A keyframe's picture | drawn from its own records: the recording forgets the rows partial redraw keeps and the rows settle refined, so every row draws live that frame, and a recorded keyframe costs a full redraw |
 | A frame is whole or absent | the recorder sizes a frame, then hands it over in slices or drops it before its first byte; the next `FRAME` sets `FRAME_RECORD_AFTER_DROP`. A stream cut mid-frame (the board abandoned it) ends in a frame its `FRAME` count says is not whole |
 | Pack identity | a `PACK`'s crc32 is the one its pack header states: a reader loads the same pack bytes and checks them against it |

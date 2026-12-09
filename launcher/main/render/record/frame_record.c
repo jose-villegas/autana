@@ -59,7 +59,7 @@ typedef struct {
     const void* colours;
     const void* batch;
     mat4f_t model;
-    bool placed, textured;
+    bool placed, textured, backdrop;
 } recorded_slot_t;
 
 typedef struct {
@@ -457,24 +457,31 @@ colours_of(const r3d_lit_mesh_t* mesh) {
     return mesh->face_colors != NULL ? (const void*)mesh->face_colors : (const void*)mesh->colors;
 }
 
+/* What a MESH says about instance `instance` drawn through `batch`, and what moved() compares. */
+static recorded_slot_t
+slot_of(const r3d_instance_t* instance, const void* batch) {
+    const r3d_lit_mesh_t* mesh = instance->mesh;
+    return (recorded_slot_t){.mesh = mesh,
+                             .positions = mesh->positions,
+                             .colours = colours_of(mesh),
+                             .batch = batch,
+                             .model = instance->model != NULL ? *instance->model : mat4f_identity(),
+                             .placed = instance->model != NULL,
+                             .textured = mesh->texturing != NULL,
+                             .backdrop = instance->backdrop};
+}
+
 static bool
-moved(int index, const r3d_lit_mesh_t* mesh, const void* batch, const mat4f_t* model) {
+moved(int index, const recorded_slot_t* now) {
     if (index >= RECORDED_SLOTS_MAX) {
         return true;
     }
     recorded_slot_t* slot = &rec->slots[index];
-    const recorded_slot_t now = {.mesh = mesh,
-                                 .positions = mesh->positions,
-                                 .colours = colours_of(mesh),
-                                 .batch = batch,
-                                 .model = model != NULL ? *model : mat4f_identity(),
-                                 .placed = model != NULL,
-                                 .textured = mesh->texturing != NULL};
-    const bool same = slot->mesh == now.mesh && slot->positions == now.positions && slot->colours == now.colours
-                      && slot->batch == now.batch && slot->placed == now.placed && slot->textured == now.textured
-                      && memcmp(&slot->model, &now.model, sizeof now.model) == 0;
+    const bool same = slot->mesh == now->mesh && slot->positions == now->positions && slot->colours == now->colours
+                      && slot->batch == now->batch && slot->placed == now->placed && slot->textured == now->textured
+                      && slot->backdrop == now->backdrop && memcmp(&slot->model, &now->model, sizeof now->model) == 0;
     if (!rec->sizing) {
-        *slot = now;
+        *slot = *now;
     }
     return !same;
 }
@@ -546,21 +553,21 @@ clear_fresh(void) {
     }
 }
 
-/* A MESH record: where instance `index`'s mesh, colours and batch come from, and its place. */
+/* A MESH record: where instance `index`'s mesh, colours and batch come from, and its place, as `now` says. */
 static void
-record_mesh_place(int index, const r3d_instance_t* instance, const r3d_batch_t* batch, frame_record_kind_t kind,
+record_mesh_place(int index, const recorded_slot_t* now, const r3d_batch_t* batch, frame_record_kind_t kind,
                   const void* positions) {
-    const r3d_lit_mesh_t* mesh = instance->mesh;
+    const r3d_lit_mesh_t* mesh = now->mesh;
     frame_record_mesh_t m = {.index = (uint16_t)index,
                              .kind = (uint8_t)kind,
-                             .placed = instance->model != NULL,
+                             .placed = now->placed,
                              .faces = mesh->face_colors != NULL,
-                             .textured = mesh->texturing != NULL};
+                             .textured = now->textured,
+                             .backdrop = now->backdrop};
     m.positions = where(positions);
-    m.colours = where(colours_of(mesh));
+    m.colours = where(now->colours);
     m.batch = where(batch != NULL ? (const void*)batch->places : NULL);
-    const mat4f_t model = instance->model != NULL ? *instance->model : mat4f_identity();
-    memcpy(m.model, &model, sizeof m.model);
+    memcpy(m.model, &now->model, sizeof m.model);
     record(FRAME_RECORD_MESH, &m, sizeof m);
 }
 
@@ -580,8 +587,9 @@ record_mesh(int index, const r3d_instance_t* instance, const r3d_batch_t* batch,
     const r3d_lit_mesh_t* mesh = instance->mesh;
     noted_skin_t* skin = skin_of(mesh);
     noted_built_t* b = skin == NULL ? built_of(mesh) : NULL;
-    if (moved(index, mesh, batch, instance->model) || keyframe) {
-        record_mesh_place(index, instance, batch, mesh_kind(batch != NULL, skin != NULL, b != NULL),
+    const recorded_slot_t now = slot_of(instance, batch);
+    if (moved(index, &now) || keyframe) {
+        record_mesh_place(index, &now, batch, mesh_kind(batch != NULL, skin != NULL, b != NULL),
                           skin != NULL ? skin->bind_positions : (const void*)mesh->positions);
     }
     if (skin != NULL) {
@@ -761,6 +769,16 @@ settle(bool taken, bool keyframe_due, bool keyframe) {
     rec->check_due = taken && keyframe;
 }
 
+/* `count` words of `from` at `out`, zeros when `from` is NULL. */
+static void
+put_words(uint8_t* out, const uint32_t* from, size_t count) {
+    if (from != NULL) {
+        memcpy(out, from, count * sizeof(*from));
+    } else {
+        memset(out, 0, count * sizeof(uint32_t));
+    }
+}
+
 static size_t
 snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_t* batch) {
     const r3d_lit_mesh_t* mesh = instance->mesh;
@@ -768,16 +786,14 @@ snapshot_lod_mesh(uint8_t* out, const r3d_instance_t* instance, const r3d_batch_
     const bool built = batch == NULL && !skinned && built_of(mesh) != NULL;
     const size_t each = frame_record_lod_words(mesh_kind(batch != NULL, skinned, built), mesh);
     const size_t copies = batch != NULL ? batch->copy_count : 1;
-    const uint32_t words = (uint32_t)(each * copies);
+    const size_t coarse_words = each * copies;
+    const size_t far_words = batch != NULL ? r3d_batch_far_words(batch) : 0U;
+    const uint32_t words = (uint32_t)(coarse_words + far_words);
     if (out != NULL) {
-        const uint32_t* coarse = batch != NULL ? batch->lod_coarse : instance->lod_coarse;
         memcpy(out, &words, sizeof words);
         out += sizeof words;
-        if (coarse != NULL) {
-            memcpy(out, coarse, (size_t)words * sizeof(*coarse));
-        } else {
-            memset(out, 0, (size_t)words * sizeof(uint32_t));
-        }
+        put_words(out, batch != NULL ? batch->lod_coarse : instance->lod_coarse, coarse_words);
+        put_words(out + (coarse_words * sizeof(uint32_t)), far_words > 0 ? batch->rungs : NULL, far_words);
     }
     return sizeof words + ((size_t)words * sizeof(uint32_t));
 }

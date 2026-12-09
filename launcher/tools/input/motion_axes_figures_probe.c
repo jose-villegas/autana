@@ -22,7 +22,7 @@ pose(float t) {
     const int label = (int)(t / PROBE_TURN_S) < PROBE_AXES ? (int)(t / PROBE_TURN_S) : PROBE_AXES - 1;
     const float phase = (t - label * PROBE_TURN_S) / PROBE_TURN_S;
     const float ramp = phase <= 0.5F ? phase : 1.0F - phase;
-    const float angle = PROBE_TURN_DEG * PROBE_DEG_TO_RAD * probe_ease(ramp, 0.0F, 0.5F);
+    const float angle = PROBE_TURN_DEG * MATH_RADIANS_PER_DEGREE * probe_ease(ramp, 0.0F, 0.5F);
     const float* k = label_axes[label];
     const float c = cosf(angle), s = sinf(angle);
     /* Rodrigues: rotation by angle about unit k. */
@@ -56,8 +56,8 @@ main(void) {
                (double)acceleration.x / INPUT_ACCEL_ONE_G, (double)acceleration.y / INPUT_ACCEL_ONE_G,
                (double)acceleration.z / INPUT_ACCEL_ONE_G, (double)rotation.x / INPUT_ROTATION_ONE_DPS,
                (double)rotation.y / INPUT_ROTATION_ONE_DPS, (double)rotation.z / INPUT_ROTATION_ONE_DPS,
-               imu_turn_speed(rotation), (double)(rate[0] / PROBE_DEG_TO_RAD), (double)(rate[1] / PROBE_DEG_TO_RAD),
-               (double)(rate[2] / PROBE_DEG_TO_RAD));
+               imu_turn_speed(rotation), (double)(rate[0] / MATH_RADIANS_PER_DEGREE),
+               (double)(rate[1] / MATH_RADIANS_PER_DEGREE), (double)(rate[2] / MATH_RADIANS_PER_DEGREE));
     }
     puts("]}");
     return 0;

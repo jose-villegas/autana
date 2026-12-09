@@ -39,6 +39,8 @@ CARD_RING_SILHOUETTE_MIN = 0.25
 CARD_SPILL_MAX = 0.22
 # Texels along the median parent card's long side in the first batch, setting the fit's texel size.
 CARD_MASK_TEXELS = 32
+# A far card's long side stays small enough for all crossed masks to share one page.
+IMPOSTOR_TEXELS = 32
 # Stored MASK1 levels, including level zero.
 CARD_MIP_LEVELS = 3
 # Copy match metadata for the represented source object names of a partial material.

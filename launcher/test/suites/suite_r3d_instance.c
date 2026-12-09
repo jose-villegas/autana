@@ -15,13 +15,16 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "image/pixel/rgb565.h"
 #include "math/geometry/box3f.h"
 #include "math/linear/mat3f.h"
 #include "math/linear/transformf.h"
 #include "r3d_quad_mesh.h"
+#include "render/lod/r3d_lod.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
+#include "testkit/cleanup.h"
 
 #define SIZE   64
 #define CLEAR  0x1234
@@ -572,13 +575,13 @@ test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box(void) {
     float furthest = 0.0F;
     for (int k = 0; k < BOX3_CORNERS; k++) {
         const vec3f_t d = vec3f_sub(curve_corner(k), sphere.centre);
-        furthest = fmaxf(furthest, sqrtf(vec3f_dot(d, d)));
+        furthest = fmaxf(furthest, vec3f_length(d));
     }
     for (int v = 0; v < mesh.vertex_count; v++) {
         const vec3f_t d = vec3f_sub(
             vec3f_scale(vec3f_from_vec3s(vec3s_from_array(mesh.positions[v]), 1.0F), 1.0F / (float)CURVE_BOX_TICKS),
             sphere.centre);
-        TEST_ASSERT_TRUE_MESSAGE(sqrtf(vec3f_dot(d, d)) < furthest, "a curve corner is the furthest point");
+        TEST_ASSERT_TRUE_MESSAGE(vec3f_length(d) < furthest, "a curve corner is the furthest point");
     }
     TEST_ASSERT_FLOAT_WITHIN(1e-5F, furthest, sphere.radius);
 }
@@ -719,6 +722,392 @@ test_a_backdrop_batch_draws_each_copy_as_a_backdrop(void) {
 }
 
 static void
+test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour(void) {
+    enum { NEAR, FAR, COPIES };
+
+    batch_rig_t* rig = batch_rig();
+    two_colour_sets(&rig->q, rig->colours);
+    quad_t far;
+    make_quad(&far, 255, 0, 0, 0);
+    static const uint16_t faces[] = {RGB565BE(0xFF0000), RGB565BE(0xFF0000), RGB565BE(0x0000FF), RGB565BE(0x0000FF)};
+    r3d_lit_cluster_t clusters[] = {far.cluster, far.cluster};
+    clusters[0].triangle_count = 1;
+    clusters[1].triangle_count = 1;
+    clusters[1].triangle_first = 1;
+    far.node.count = 2;
+    far.mesh.clusters = clusters;
+    far.mesh.cluster_count = 2;
+    far.mesh.colors = NULL;
+    far.mesh.face_colors = faces;
+    const r3d_copy_chunk_t chunk = {{0.0F, 0.0F, 0.0F}, CHUNK_REACH};
+    rig->places[NEAR] = place_at(-3.0F, 0);
+    rig->places[FAR] = place_at(3.0F, 1);
+    rig->places[NEAR].offset.z = -(int16_t)(R3D_COPY_STEPS / 2);
+    rig->places[FAR].offset.z = (int16_t)(R3D_COPY_STEPS / 2);
+    rig->turns[NEAR] = turn_about_z(0.0F);
+    rig->turns[FAR] = turn_about_z(0.0F);
+    uint32_t rungs = 0;
+    r3d_batch_t batch = batch_of(&rig->q, &chunk, rig->places, rig->turns, COPIES);
+    batch.far = &far.mesh;
+    batch.far_radius = r3d_batch_copy_radius(&far.mesh);
+    batch.rungs = &rungs;
+    batch.far_error = 0.5F;
+    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, false}, &batch, 0};
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.lod.tolerance_px = 2.0F;
+    settings.lod.hysteresis_px = 0.25F;
+    raster_t* raster = calloc(1, sizeof *raster);
+    TEST_ASSERT_NOT_NULL(raster);
+    *raster = (raster_t){.batches = &batched,
+                         .batch_count = 1,
+                         .width = SIZE,
+                         .height = SIZE,
+                         .clear = CLEAR,
+                         .picks_levels = true,
+                         .settings = &settings};
+    raster->scratch = malloc(raster_scratch_bytes(raster));
+    TEST_ASSERT_NOT_NULL(raster->scratch);
+
+    static const struct {
+        float eye_z;
+        bool picks;
+        bool far;
+    } poses[] = {{-10.0F, true, true}, {-6.5F, true, true},    {-10.0F, true, true}, {-5.75F, true, false},
+                 {-8.0F, true, false}, {-10.0F, false, false}, {-10.0F, true, true}};
+
+    for (size_t i = 0; i < sizeof poses / sizeof poses[0]; i++) {
+        fixture_camera_t camera = CAMERA;
+        camera.eye.z = poses[i].eye_z;
+        raster->picks_levels = poses[i].picks;
+        const render_view_t view = render_view_fixture(&camera, raster, 0);
+        raster_draw(raster, &view);
+        TEST_ASSERT_EQUAL_INT(COPIES, raster_drawn_count(raster));
+        TEST_ASSERT_EQUAL_PTR(&rig->q.mesh, raster_drawn_copy(raster, NEAR)->instance.mesh);
+        TEST_ASSERT_EQUAL_PTR(poses[i].far ? &far.mesh : &rig->q.mesh, raster_drawn_copy(raster, FAR)->instance.mesh);
+        if (poses[i].far) {
+            const float depth = r3d_batch_copy_position(&batch, FAR).z - camera.eye.z;
+            const int column = CENTER + (int)(3.0F * CENTER / depth);
+            TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), raster_color(raster)[CENTER * SIZE + column]);
+        }
+    }
+    free(raster->scratch);
+    free(raster);
+    free(rig);
+}
+
+/* Two copies of a quad and the impostor they switch to, as the cull picks
+ * them: a copy draws the impostor while its far error, projected at its
+ * sphere, is under the LOD limit its own rung bit holds it to. On the heap:
+ * the device stack is small. */
+enum {
+    PICK_COPIES = 2,
+    PICK_ALL = (1 << PICK_COPIES) - 1,
+    PICK_REACH = 40,
+    PICK_RIGS_MAX = 2,
+    PICK_NEAREST_DEPTH = 3,
+    PICK_FARTHEST_DEPTH = 40
+};
+
+typedef struct {
+    float x[PICK_COPIES], z[PICK_COPIES]; /* each copy's place, the batch's frame */
+    float scale;                          /* the batch's uniform model scale, 0 for no model */
+    float far_radius;                     /* the impostor's sphere, 0 for its mesh's own */
+} pick_spec_t;
+
+typedef struct {
+    quad_t near, far;
+    r3d_copy_chunk_t chunk;
+    r3d_copy_place_t places[PICK_COPIES];
+    r3d_copy_turn_t turns[PICK_COPIES];
+    uint32_t rungs;
+    r3d_batch_t batch;
+    mat4f_t model;
+    r3d_batch_draw_t draw;
+    render_settings_t settings;
+    raster_t raster;
+    float scale; /* what the model scales by: 1 without one */
+} pick_rig_t;
+
+static r3d_copy_place_t
+place_in(float x, float z) {
+    const float step = (float)PICK_REACH / (float)R3D_COPY_STEPS;
+    return (r3d_copy_place_t){{(int16_t)lroundf(x / step), 0, (int16_t)lroundf(z / step)}, 0};
+}
+
+static pick_rig_t* live_rigs[PICK_RIGS_MAX];
+
+static void
+pick_rig_free(pick_rig_t* r) {
+    for (int i = 0; i < PICK_RIGS_MAX; i++) {
+        live_rigs[i] = live_rigs[i] == r ? NULL : live_rigs[i];
+    }
+    free(r->raster.scratch);
+    free(r);
+}
+
+/* Frees the rigs a failed test left, so one failure does not starve the next test's. */
+static void
+release_pick_rigs(void) {
+    for (int i = 0; i < PICK_RIGS_MAX; i++) {
+        if (live_rigs[i] != NULL) {
+            pick_rig_free(live_rigs[i]);
+        }
+    }
+}
+
+static pick_rig_t*
+pick_rig(const pick_spec_t* spec) {
+    pick_rig_t* r = calloc(1, sizeof *r);
+    TEST_ASSERT_NOT_NULL(r);
+    suite_set_test_cleanup(release_pick_rigs);
+    int slot = 0;
+    while (slot < PICK_RIGS_MAX && live_rigs[slot] != NULL) {
+        slot++;
+    }
+    TEST_ASSERT_LESS_THAN_INT(PICK_RIGS_MAX, slot);
+    live_rigs[slot] = r;
+    make_quad(&r->near, 255, 0, 0, 0);
+    make_quad(&r->far, 0, 0, 255, 0);
+    r->chunk = (r3d_copy_chunk_t){{0.0F, 0.0F, 0.0F}, PICK_REACH};
+    for (int c = 0; c < PICK_COPIES; c++) {
+        r->places[c] = place_in(spec->x[c], spec->z[c]);
+        r->turns[c] = turn_about_z(0.0F);
+    }
+    r->batch = batch_of(&r->near, &r->chunk, r->places, r->turns, PICK_COPIES);
+    r->batch.far = &r->far.mesh;
+    r->batch.far_radius = spec->far_radius > 0.0F ? spec->far_radius : r3d_batch_copy_radius(&r->far.mesh);
+    r->batch.rungs = &r->rungs;
+    r->batch.far_error = 0.5F;
+    r->scale = spec->scale > 0.0F ? spec->scale : 1.0F;
+    r->draw = (r3d_batch_draw_t){{&r->near.mesh, NULL, NULL, NULL, false}, &r->batch, 0};
+    if (spec->scale > 0.0F) {
+        r->model = mat4f_identity();
+        r->model.m[0][0] = r->model.m[1][1] = r->model.m[2][2] = spec->scale;
+        r->draw.instance.model = &r->model;
+    }
+    r->settings = RENDER_SETTINGS_DEFAULT;
+    r->settings.lod.tolerance_px = 2.0F;
+    r->settings.lod.hysteresis_px = 0.25F;
+    r->raster = (raster_t){.batches = &r->draw,
+                           .batch_count = 1,
+                           .width = SIZE,
+                           .height = SIZE,
+                           .clear = CLEAR,
+                           .picks_levels = true,
+                           .settings = &r->settings};
+    r->raster.scratch = calloc(1, raster_scratch_bytes(&r->raster));
+    TEST_ASSERT_NOT_NULL(r->raster.scratch);
+    return r;
+}
+
+static render_view_t
+pick_view(pick_rig_t* r, float eye_z) {
+    fixture_camera_t camera = CAMERA;
+    camera.eye.z = eye_z;
+    return render_view_fixture(&camera, &r->raster, 0);
+}
+
+/* Which copies the census kept draw the impostor, as bits, with the rung
+ * bits `was` standing before it and the eye at z = `eye_z`. */
+static uint32_t
+pick_census(pick_rig_t* r, float eye_z, uint32_t was) {
+    r->rungs = was;
+    const render_view_t view = pick_view(r, eye_z);
+    (void)raster_census(&r->raster, &view);
+    uint32_t far = 0;
+    for (int i = 0; i < raster_drawn_count(&r->raster); i++) {
+        const r3d_batch_draw_t* kept = raster_drawn_copy(&r->raster, i);
+        if (kept != NULL && raster_drawn_at(&r->raster, i)->mesh == &r->far.mesh) {
+            far |= 1U << kept->copy;
+        }
+    }
+    return far;
+}
+
+/* Draws at `eye_z` with the rung bits `was`, so the raster holds that census as drawn. */
+static void
+pick_draw(pick_rig_t* r, float eye_z, uint32_t was) {
+    r->rungs = was;
+    const render_view_t view = pick_view(r, eye_z);
+    (void)raster_draw(&r->raster, &view);
+}
+
+/* The eye z at which copy `copy` stops being nearer than the impostor's
+ * band, starting from near (`was_far` false) or from far: bisected from
+ * a pose it draws the impostor from to one it does not. */
+static float
+pick_threshold(pick_rig_t* r, int copy, bool was_far) {
+    const uint32_t bit = 1U << copy;
+    const uint32_t was = was_far ? bit : 0U;
+    const float z = r3d_batch_copy_position(&r->batch, copy).z * r->scale;
+    float far_eye = z - PICK_FARTHEST_DEPTH * r->scale;
+    float near_eye = z - PICK_NEAREST_DEPTH * r->scale;
+    TEST_ASSERT_EQUAL_UINT32(bit, pick_census(r, far_eye, was) & bit);
+    TEST_ASSERT_EQUAL_UINT32(0, pick_census(r, near_eye, was) & bit);
+    for (int i = 0; i < 48; i++) {
+        const float mid = 0.5F * (far_eye + near_eye);
+        if ((pick_census(r, mid, was) & bit) != 0) {
+            far_eye = mid;
+        } else {
+            near_eye = mid;
+        }
+    }
+    return 0.5F * (far_eye + near_eye);
+}
+
+static const pick_spec_t PICK_DEFAULT = {{-3.0F, 3.0F}, {-2.0F, 2.0F}, 0.0F, 0.0F};
+
+static void
+test_each_copy_holds_its_own_rung_bit(void) {
+    const pick_spec_t swapped = {{-3.0F, 3.0F}, {2.0F, -2.0F}, 0.0F, 0.0F};
+    pick_rig_t* r = pick_rig(&PICK_DEFAULT);
+    /* The farther copy flips and the nearer stays near, whichever it is. */
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, -10.0F, 0U));
+    TEST_ASSERT_EQUAL_UINT32(2U, r->rungs);
+    pick_rig_free(r);
+    r = pick_rig(&swapped);
+    TEST_ASSERT_EQUAL_UINT32(1U, pick_census(r, -10.0F, 0U));
+    TEST_ASSERT_EQUAL_UINT32(1U, r->rungs);
+    /* A copy held far by its own bit, the other held near by its own. */
+    TEST_ASSERT_EQUAL_UINT32(1U, pick_census(r, -10.0F, 1U));
+    TEST_ASSERT_EQUAL_UINT32(1U, r->rungs);
+    pick_rig_free(r);
+}
+
+static void
+test_with_picks_off_a_copy_keeps_the_side_its_rung_bit_holds(void) {
+    pick_rig_t* r = pick_rig(&PICK_DEFAULT);
+    const float enter = pick_threshold(r, 1, false);
+    const float leave = pick_threshold(r, 1, true);
+    TEST_ASSERT_TRUE(leave > enter);
+    const float far_pose = enter - 3.0F;
+    const float near_pose = leave + 3.0F;
+    /* With picks on a far copy comes back to near, with them off it stays. */
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, near_pose, 2U));
+    r->raster.picks_levels = false;
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, near_pose, 2U));
+    TEST_ASSERT_EQUAL_UINT32(2U, r->rungs);
+    /* And a near one stays near where picks would send it far. */
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, far_pose, 0U));
+    TEST_ASSERT_EQUAL_UINT32(0U, r->rungs);
+    r->raster.picks_levels = true;
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, far_pose, 0U));
+    pick_rig_free(r);
+}
+
+static void
+test_a_census_reports_a_level_change_only_when_a_rung_flips(void) {
+    enum { LOOSE_PX = 1000 };
+
+    pick_rig_t* r = pick_rig(&PICK_DEFAULT);
+    const float tolerance = r->settings.lod.tolerance_px;
+    const float pose = pick_threshold(r, 1, true) + 3.0F;
+    pick_draw(r, pose, 0U);
+    pick_draw(r, pose, r->rungs);
+    TEST_ASSERT_FALSE(raster_census_changed(&r->raster));
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, pose, r->rungs));
+    TEST_ASSERT_FALSE(raster_census_changed(&r->raster));
+    r->settings.lod.tolerance_px = LOOSE_PX;
+    TEST_ASSERT_EQUAL_UINT32(PICK_ALL, pick_census(r, pose, r->rungs));
+    TEST_ASSERT_TRUE(raster_census_changed(&r->raster));
+    pick_draw(r, pose, r->rungs);
+    TEST_ASSERT_FALSE(raster_census_changed(&r->raster));
+    r->settings.lod.tolerance_px = tolerance;
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, pose, r->rungs));
+    TEST_ASSERT_TRUE(raster_census_changed(&r->raster));
+    pick_rig_free(r);
+}
+
+/* A finest cut draws every copy's geometry, and leaves the rungs for the next live frame. */
+static void
+test_a_finest_cut_draws_geometry_and_keeps_the_rungs(void) {
+    pick_rig_t* r = pick_rig(&PICK_DEFAULT);
+    const float far_pose = pick_threshold(r, 1, false) - 3.0F;
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, far_pose, 0U));
+    r->raster.finest_levels = true;
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, far_pose, 2U));
+    TEST_ASSERT_EQUAL_UINT32(2U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, far_pose, 0U));
+    TEST_ASSERT_EQUAL_UINT32(0U, r->rungs);
+    r->raster.finest_levels = false;
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, far_pose, 2U));
+    pick_rig_free(r);
+}
+
+/* The batch drawn under a uniform scale is the same batch drawn at the
+ * scaled distance: the copies' spheres and the impostor's error scale with it. */
+static void
+test_a_uniform_scale_moves_the_pick_distance_with_it(void) {
+    enum { SCALE = 2 };
+
+    const pick_spec_t scaled = {{-3.0F, 3.0F}, {-2.0F, 2.0F}, SCALE, 0.0F};
+    pick_rig_t* plain = pick_rig(&PICK_DEFAULT);
+    pick_rig_t* big = pick_rig(&scaled);
+    for (int copy = 0; copy < PICK_COPIES; copy++) {
+        TEST_ASSERT_FLOAT_WITHIN(0.05F, SCALE * pick_threshold(plain, copy, false), pick_threshold(big, copy, false));
+        TEST_ASSERT_FLOAT_WITHIN(0.05F, SCALE * pick_threshold(plain, copy, true), pick_threshold(big, copy, true));
+    }
+    pick_rig_free(big);
+    pick_rig_free(plain);
+}
+
+/* The impostor's own sphere keeps a copy from being culled while it
+ * draws it; the pick still measures the copy's, which is what it stands for. */
+static void
+test_a_wider_impostor_widens_the_cull_but_not_the_pick(void) {
+    enum { WIDE = 25 };
+
+    const pick_spec_t wide = {{-3.0F, 3.0F}, {-2.0F, 2.0F}, 0.0F, WIDE};
+    pick_rig_t* plain = pick_rig(&PICK_DEFAULT);
+    pick_rig_t* big = pick_rig(&wide);
+    for (int copy = 0; copy < PICK_COPIES; copy++) {
+        for (int was = 0; was < 2; was++) {
+            TEST_ASSERT_FLOAT_WITHIN(1e-3F, pick_threshold(plain, copy, was != 0), pick_threshold(big, copy, was != 0));
+        }
+    }
+    pick_rig_free(big);
+    pick_rig_free(plain);
+
+    /* A copy beside the picture, past its own sphere: kept by the impostor's, only. */
+    const pick_spec_t aside = {{-3.0F, 30.0F}, {-2.0F, 2.0F}, 0.0F, 0.0F};
+    const pick_spec_t aside_wide = {{-3.0F, 30.0F}, {-2.0F, 2.0F}, 0.0F, WIDE};
+    pick_rig_t* narrow = pick_rig(&aside);
+    (void)pick_census(narrow, -10.0F, 0U);
+    TEST_ASSERT_EQUAL_INT(1, raster_drawn_count(&narrow->raster));
+    pick_rig_free(narrow);
+    pick_rig_t* widened = pick_rig(&aside_wide);
+    (void)pick_census(widened, -10.0F, 0U);
+    TEST_ASSERT_EQUAL_INT(2, raster_drawn_count(&widened->raster));
+    pick_rig_free(widened);
+    /* An impostor smaller than its copy's sphere narrows nothing. */
+    const pick_spec_t edge = {{-3.0F, 12.5F}, {-2.0F, 2.0F}, 0.0F, 0.1F};
+    pick_rig_t* small = pick_rig(&edge);
+    (void)pick_census(small, -10.0F, 0U);
+    TEST_ASSERT_EQUAL_INT(2, raster_drawn_count(&small->raster));
+    pick_rig_free(small);
+}
+
+/* A copy turns to the impostor at the tolerance less the hysteresis and back
+ * at the tolerance plus it: with the same error, the nearest distances at
+ * which it does are in the ratio of the two limits. */
+static void
+test_the_impostor_band_is_the_tolerance_less_and_plus_the_hysteresis(void) {
+    pick_rig_t* r = pick_rig(&PICK_DEFAULT);
+    const float turn = r3d_lod_limit_px(&r->settings.lod, false);
+    const float hold = r3d_lod_limit_px(&r->settings.lod, true);
+    TEST_ASSERT_TRUE(hold > turn);
+    for (int copy = 0; copy < PICK_COPIES; copy++) {
+        const vec3f_t at = r3d_batch_copy_position(&r->batch, copy);
+        const float enter = pick_threshold(r, copy, false);
+        const float leave = pick_threshold(r, copy, true);
+        const float enter_nearest = sqrtf(at.x * at.x + (at.z - enter) * (at.z - enter)) - r->batch.copy_radius;
+        const float leave_nearest = sqrtf(at.x * at.x + (at.z - leave) * (at.z - leave)) - r->batch.copy_radius;
+        TEST_ASSERT_FLOAT_WITHIN(1e-3F * hold / turn, hold / turn, enter_nearest / leave_nearest);
+    }
+    pick_rig_free(r);
+}
+
+static void
 test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours(void) {
     /* Two sets of a mesh with two vertices and one back colour: each set its
      * front colours, then its back ones, colour_stride elements apart. */
@@ -814,6 +1203,14 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_world_box_through_a_model_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_batch_draws_each_copy_as_the_instance_its_rows_place);
+    RUN_TEST(test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour);
+    RUN_TEST(test_each_copy_holds_its_own_rung_bit);
+    RUN_TEST(test_with_picks_off_a_copy_keeps_the_side_its_rung_bit_holds);
+    RUN_TEST(test_a_census_reports_a_level_change_only_when_a_rung_flips);
+    RUN_TEST(test_a_finest_cut_draws_geometry_and_keeps_the_rungs);
+    RUN_TEST(test_a_uniform_scale_moves_the_pick_distance_with_it);
+    RUN_TEST(test_a_wider_impostor_widens_the_cull_but_not_the_pick);
+    RUN_TEST(test_the_impostor_band_is_the_tolerance_less_and_plus_the_hysteresis);
     RUN_TEST(test_a_backdrop_batch_draws_each_copy_as_a_backdrop);
     RUN_TEST(test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours);
     RUN_TEST(test_a_chunk_off_screen_draws_none_of_its_copies);

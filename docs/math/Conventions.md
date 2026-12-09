@@ -62,11 +62,16 @@ The macro arguments:
 | `T` | The scalar (`float`, `int`, `int32_t`, `int16_t`); `recti` keeps plain `int` |
 | `W` | The type a dot product sums in (wider than `T` for an integer) |
 | `AIM` | The direction-to-rotation function for `MATH_DEFINE_TRANSFORM` |
-| `OPS` | The scalar operations' prefix (`mathf`, `mathi`, `maths`, `mathx`): the static inline functions `OPS_add`, `OPS_mul`, `OPS_one` and the rest in `mathf.h`, `mathi.h`, `maths.h` and `mathx.h`. A family names only the ones it uses, so normalization requires `OPS_rsqrt` (reciprocal square root), supplied by `mathf` and `mathx`. |
+| `OPS` | The scalar operations' prefix (`mathf`, `mathi`, `maths`, `mathx`): the static inline functions `OPS_add`, `OPS_mul`, `OPS_one` and the rest in `mathf.h`, `mathi.h`, `maths.h` and `mathx.h`. A family names only the ones it uses, so normalization requires `OPS_rsqrt` (reciprocal square root), supplied by `mathf` and `mathx`. The widening operations are internal; see below. |
 | `N` | A vector's component count: the vector's own for component-wise operations (`vec_ops_template.h`), a swizzle source's otherwise |
 | `D`, `S` | A swizzle's result and source vector types (`vec_swizzle_template.h`) |
 | `CROSS` | `MATH_DEFINE_CLIP_NEAR`'s crossing step, `_projectf_cross_near` or `_projectx_cross_near`; it defines `P_clip_near` and no type |
 | `SUFFIX`, `MAP` | `MATH_DEFINE_AFFINE2_RECT`'s generated function name and point mapper; the pixel instantiations use `vec2i`, `recti`, `mathi`, `map_recti` and `map_pixel` |
+
+Products, dot products and multiply-adds call `_OPS_wmul(a, b)`, `_OPS_wmadd(a, b, acc)` and
+`_OPS_wmsub(a, b, acc)`. Each scalar header defines them for the templates alone. The `w` is for
+widening, as in RISC-V's `vwmacc` and ARM's `SMLAL`: `mathi` and `maths` return int64 and `mathx`
+saturates each step. `mathf` widens nothing, so its callers use `mathf_fma`.
 
 `MATH_DEFINE_RECT(P, T, OPS)` takes no vector type and calls only `OPS_min` and
 `OPS_max`. Its arithmetic does not saturate, so sums and differences must fit `T`.

@@ -59,7 +59,7 @@
         P##_t out;                                                                                                     \
         _Pragma("GCC unroll 4") for (int r = 0; r < 4; r++) {                                                          \
             _Pragma("GCC unroll 4") for (int c = 0; c < 4; c++) {                                                      \
-                out.m[r][c] = OPS##_wmadd(a.m[r][3], b.m[3][c], P##_row_dot_column3(a.m[r], &b, c));                   \
+                out.m[r][c] = _##OPS##_wmadd(a.m[r][3], b.m[3][c], P##_row_dot_column3(a.m[r], &b, c));                \
             }                                                                                                          \
         }                                                                                                              \
         return out;                                                                                                    \

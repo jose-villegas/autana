@@ -15,6 +15,7 @@
 #include "gfx/gfx.h"
 #include "gfx/present/gfx_mode.h"
 #include "hash/crc32.h"
+#include "math/scalar/mathi.h"
 #include "render/batch/r3d_batch.h"
 #include "render/contact/contact_blob.h"
 #include "render/curve/r3d_curve_lod.h"
@@ -60,6 +61,9 @@ typedef struct {
     size_t source_bytes;
     void* textures;
     size_t texture_bytes;
+    r3d_lit_mesh_t far; /* a batch's impostor, drawn by a copy whose rung bit is set */
+    void* far_textures;
+    size_t far_texture_bytes;
     void* curve_rows; /* a built mesh's curves, copied from their CURVES record */
     size_t curve_row_bytes;
     void* curve_block; /* a built mesh's knot errors (and run boxes), computed from its rows */
@@ -68,7 +72,7 @@ typedef struct {
     handle_t identity_pack;
     uint32_t* lod;
     size_t lod_words;
-    bool dirty, placed;
+    bool dirty, placed, backdrop;
 } stream_mesh_t;
 
 /* A CURVES or TEXTURING record a DYNMESH names by id. */
@@ -143,6 +147,7 @@ free_meshes(void) {
         free(stream.meshes[i].palette);
         free(stream.meshes[i].source);
         free(stream.meshes[i].textures);
+        free(stream.meshes[i].far_textures);
     }
     free(stream.meshes);
     free(stream.draws);
@@ -468,8 +473,43 @@ where_entry(frame_record_where_t where, asset_entry_t* entry, size_t bytes) {
     return true;
 }
 
+static bool open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
+                                const char* mesh_id);
+
+/* The colour sets a batch's copies name: one past the highest. */
+static uint32_t
+batch_colour_sets(const r3d_batch_t* batch) {
+    uint32_t sets = 0;
+    for (int c = 0; c < batch->copy_count; c++) {
+        sets = batch->places[c].colour_set >= sets ? batch->places[c].colour_set + 1U : sets;
+    }
+    return sets;
+}
+
+/* Opens batch `m`'s impostor from `pack` as the scene does: its colour set 0, checked
+ * against every copy's, and its cut textures, which a cut mesh always draws. */
 static bool
-open_batch(stream_mesh_t* m, frame_record_where_t where) {
+open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_far_t* far, const asset_pack_t* pack) {
+    const char* name = asset->renderers[far->renderer].mesh;
+    const uint32_t sets = mathi_max((int)batch_colour_sets(&m->batch), m->batch.copy_count);
+    asset_view_t uvs;
+    if (r3d_lit_mesh_open(pack, name, &m->far, NULL) != ASSET_OK
+        || r3d_lit_mesh_open_colours(pack, name, 0, &m->far) != ASSET_OK
+        || r3d_lit_mesh_validate_colours(pack, name, (uint16_t)(sets - 1U), &m->far) != ASSET_OK) {
+        return refuse("cannot open impostor %s", name);
+    }
+    if (r3d_texture_open_uvs(pack, name, &uvs) == ASSET_OK && uvs.data != NULL
+        && !open_mesh_texturing(&m->far, &m->far_textures, &m->far_texture_bytes, pack, name)) {
+        return false;
+    }
+    m->batch.far = &m->far;
+    m->batch.far_error = far->error;
+    m->batch.far_radius = r3d_batch_copy_radius(&m->far);
+    return true;
+}
+
+static bool
+open_batch(stream_mesh_t* m, frame_record_where_t where, const asset_pack_t* pack) {
     asset_entry_t entry;
     scene_asset_t asset;
     if (!where_entry(where, &entry, sizeof(r3d_copy_place_t)) || scene_asset_open(entry.view, &asset) != ASSET_OK) {
@@ -480,7 +520,8 @@ open_batch(stream_mesh_t* m, frame_record_where_t where) {
         const scene_asset_batch_t* row = &asset.batches[i];
         if (asset.places + row->first_copy == address) {
             m->batch = scene_asset_batch(&asset, i, &m->mesh, asset.chunks);
-            return true;
+            /* A checked row names no far or one of the scene's. */
+            return row->far >= asset.far_count || open_batch_far(m, &asset, &asset.fars[row->far], pack);
         }
     }
     return refuse("batch place does not name a batch row");
@@ -710,24 +751,26 @@ set_backs(stream_mesh_t* m, const asset_entry_t* colours, const frame_record_mes
     return true;
 }
 
+/* Gives `mesh` its pack textures, opened into `*textures` once until the mesh changes. */
 static bool
-open_mesh_texturing(stream_mesh_t* m, const asset_pack_t* pack, const char* mesh_id) {
-    r3d_mesh_textures_t* block = m->textures;
+open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
+                    const char* mesh_id) {
+    r3d_mesh_textures_t* block = *textures;
     if (block == NULL || block->texturing.material_count == 0) {
         asset_view_t uvs;
         if (r3d_texture_open_uvs(pack, mesh_id, &uvs) != ASSET_OK || uvs.data == NULL) {
             return refuse("cannot open UVs for mesh %s", mesh_id);
         }
-        m->textures = reserve(m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs), "mesh texturing");
-        if (m->textures == NULL) {
+        *textures = reserve(*textures, bytes, r3d_mesh_textures_bytes(&uvs), "mesh texturing");
+        if (*textures == NULL) {
             return false;
         }
-        block = m->textures;
-        if (r3d_mesh_textures_open(&uvs, pack, mesh_id, &m->mesh, block) != ASSET_OK) {
+        block = *textures;
+        if (r3d_mesh_textures_open(&uvs, pack, mesh_id, mesh, block) != ASSET_OK) {
             return refuse("invalid texturing for mesh %s", mesh_id);
         }
     }
-    m->mesh.texturing = &block->texturing;
+    mesh->texturing = &block->texturing;
     return true;
 }
 
@@ -756,10 +799,10 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     if (row->kind == FRAME_RECORD_SKINNED && !pose_mesh(m)) {
         return false;
     }
-    if (row->textured && !open_mesh_texturing(m, pack, entry.name)) {
+    if (row->textured && !open_mesh_texturing(&m->mesh, &m->textures, &m->texture_bytes, pack, entry.name)) {
         return false;
     }
-    if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch)) {
+    if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch, pack)) {
         return false;
     }
     if (row->kind > FRAME_RECORD_BUILT) {
@@ -771,7 +814,8 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
 static bool
 mesh_lod(stream_mesh_t* m, frame_record_kind_t kind, bool changed) {
     const size_t words = frame_record_lod_words(kind, &m->mesh);
-    const size_t total = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
+    const size_t coarse = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
+    const size_t total = coarse + r3d_batch_far_words(&m->batch);
     if (total != m->lod_words) {
         free(m->lod);
         m->lod = total > 0 ? calloc(total, sizeof *m->lod) : NULL;
@@ -785,6 +829,7 @@ mesh_lod(stream_mesh_t* m, frame_record_kind_t kind, bool changed) {
     }
     m->batch.lod_coarse = m->lod;
     m->batch.lod_words = (uint16_t)words;
+    m->batch.rungs = m->batch.far != NULL ? m->lod + coarse : NULL;
     return true;
 }
 
@@ -799,11 +844,16 @@ resolve_mesh(stream_mesh_t* m) {
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
     m->placed = row.placed != 0;
+    m->backdrop = row.backdrop != 0;
     const handle_t identity_pack = where_handle(row.positions);
     const bool changed =
         memcmp(&m->identity, &row.positions, sizeof m->identity) != 0 || !handle_equal(m->identity_pack, identity_pack);
     if (changed && m->textures != NULL) {
         r3d_mesh_textures_t* block = m->textures;
+        block->texturing = (r3d_mesh_texturing_t){0};
+    }
+    if (changed && m->far_textures != NULL) {
+        r3d_mesh_textures_t* block = m->far_textures;
         block->texturing = (r3d_mesh_texturing_t){0};
     }
     if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, row.kind, changed)) {
@@ -1346,7 +1396,7 @@ static void
 draw_lists(render_context_t* context) {
     for (int i = 0; i < stream.instances + stream.batches; i++) {
         stream_mesh_t* m = &stream.meshes[i];
-        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->lod, false};
+        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->lod, m->backdrop};
         if (i < stream.instances) {
             stream.draws[i] = instance;
         } else {

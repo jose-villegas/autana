@@ -170,9 +170,21 @@ class MeshBundleTests(unittest.TestCase):
         raw = parse_pack(data)[mesh_bundle.MANIFEST][1]
         self.assertEqual(raw[mesh_bundle.HEADER.size:mesh_bundle.HEADER.size + NAME_BYTES],
                          copies[0]['name'].encode('ascii').ljust(NAME_BYTES, b'\0'))
-        stride = NAME_BYTES * 2 + struct.calcsize('<12fH') + mesh_bundle.METADATA.size
+        stride = NAME_BYTES * 3 + struct.calcsize('<12fHf') + mesh_bundle.METADATA.size
         self.assertEqual(mesh_bundle.HEADER.unpack_from(raw)[3], mesh_bundle.HEADER.size + len(copies) * stride)
         self.assertEqual(mesh_bundle.decode_manifest(mesh_bundle.encode_manifest(copies)), copies)
+
+    def test_manifest_v2_round_trips_with_and_without_far_and_refuses_v1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, copies = mesh_bundle.decode(bundle_fixture(directory)[0])
+        present, absent, *_ = copies
+        self.assertEqual((absent['far'], absent['far_error']), ('', 0.0))
+        present.update(far=present['mesh'] + '~far', far_error=1.25)
+        raw = mesh_bundle.encode_manifest(copies)
+        self.assertEqual(mesh_bundle.decode_manifest(raw), copies)
+        self.assertEqual(struct.unpack_from('<H', raw)[0], 2)
+        with self.assertRaisesRegex(PackError, 'unknown mesh bundle manifest version'):
+            mesh_bundle.decode_manifest(struct.pack('<H', 1) + raw[2:])
 
     def check_products(self, flat):
         with tempfile.TemporaryDirectory() as directory:

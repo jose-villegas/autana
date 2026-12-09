@@ -496,7 +496,7 @@ spectator_view(raster_cull_t* s, const raster_t* raster, const transformf_t* obs
     const box3f_t bounds = world_bounds(raster);
     const vec3f_t centre = box3f_centre(bounds);
     const vec3f_t half = box3f_half_extent(bounds);
-    const float radius = sqrtf(vec3f_dot(half, half));
+    const float radius = vec3f_length(half);
     const float tan_half = render_view_half_fov_short_tan(camera);
     const float near_z = mathf_max(camera->lens.near_z, radius * SPECTATOR_NEAR);
     if (observer != NULL) {
@@ -781,7 +781,7 @@ raster_cull_overlay(void* state, int width, int height) {
         r3d_lens_t lens;
         r3d_lens_init(&lens, &seen, 1);
         const vec3f_t half = box3f_half_extent(world_bounds(raster));
-        const float depth = sqrtf(vec3f_dot(half, half));
+        const float depth = vec3f_length(half);
         frustum_lines(&lens, &s->camera, depth, RGB565BE(FRUSTUM_RGB));
     }
 }

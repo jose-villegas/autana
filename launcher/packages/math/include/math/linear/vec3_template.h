@@ -61,7 +61,7 @@
                                                                                                                        \
     /* dot = ax*bx + ay*by + az*bz, summed in the wide type W so integer products cannot wrap. */                      \
     static inline W P##_dot(P##_t a, P##_t b) {                                                                        \
-        return OPS##_wmadd(a.z, b.z, OPS##_wmadd(a.y, b.y, OPS##_wmul(a.x, b.x)));                                     \
+        return _##OPS##_wmadd(a.z, b.z, _##OPS##_wmadd(a.y, b.y, _##OPS##_wmul(a.x, b.x)));                            \
     }                                                                                                                  \
                                                                                                                        \
     /* equal = (ax == bx && ay == by && az == bz), exact, no tolerance. */                                             \
@@ -88,10 +88,15 @@
     }                                                                                                                  \
                                                                                                                        \
     /* normalize = a * (1 / sqrt(dot(a, a))). Precondition: `a` is not the zero vector. */                             \
-    static inline P##_t P##_normalize(P##_t a) { return P##_scale(a, OPS##_rsqrt(P##_dot(a, a))); }
+    static inline P##_t P##_normalize(P##_t a) { return P##_scale(a, OPS##_rsqrt(P##_dot(a, a))); }                    \
+                                                                                                                       \
+    /* reject = a - b * (dot(a, b) / dot(b, b)), a's part perpendicular to b. Precondition: b is nonzero. */           \
+    static inline P##_t P##_reject(P##_t a, P##_t b) {                                                                 \
+        return P##_sub(a, P##_scale(b, OPS##_div(P##_dot(a, b), P##_dot(b, b))));                                      \
+    }
 
 #define MATH_DEFINE_VEC3_MADD(P, T, OPS)                                                                               \
     static inline P##_t P##_madd(P##_t a, T scale, P##_t acc) {                                                        \
-        return (P##_t){OPS##_wmadd(a.x, scale, acc.x), OPS##_wmadd(a.y, scale, acc.y),                                 \
-                       OPS##_wmadd(a.z, scale, acc.z)};                                                                \
+        return (P##_t){_##OPS##_wmadd(a.x, scale, acc.x), _##OPS##_wmadd(a.y, scale, acc.y),                           \
+                       _##OPS##_wmadd(a.z, scale, acc.z)};                                                             \
     }

@@ -6,21 +6,10 @@
  * past 32,000 lines across 500+ tests. Shared fixtures and assertion helpers
  * live in suite_sand_common.{c,h}, see that header.
  */
-#include <math.h> /* not every file in the split still needs atan2()/M_PI,
-                     * but every file inherited suite_sand.c's own include
-                     * block rather than being pruned by hand, to keep the
-                     * split itself mechanical and low-risk */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef M_PI
-/* Not every libc defines this in <math.h> without a feature-test macro this
- * file has no other reason to set (MinGW's, notably, on the host build) -
- * cheaper to supply it directly than to widen this file's own feature-test
- * exposure for one constant. */
-#define M_PI 3.14159265358979323846
-#endif
 
 #include "suites.h"
 #include "unity.h"
