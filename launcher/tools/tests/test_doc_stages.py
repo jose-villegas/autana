@@ -345,22 +345,23 @@ with mock.patch.object(stages, "ROOT", Path(sys.argv[2])), mock.patch.object(
         self.assertEqual(result.read_text(), "full run")
 
 
+def preflight(check, code, stderr=""):
+    """Runs a preflight `check` with its child exiting `code` and writing `stderr`."""
+    with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", stderr)):
+        return check()
+
+
 class RayTracingPreflightTests(unittest.TestCase):
     def test_a_runner_that_cannot_load_the_llvm_backend_is_refused_with_the_fix(self):
-        failed = subprocess.CompletedProcess([], 1, "", "ImportError: libatomic.so.1: cannot open shared object file")
-        with mock.patch.object(stages.subprocess, "run", return_value=failed):
-            with self.assertRaisesRegex(ValueError, r"libatomic\.so\.1.*install libatomic1 and libLLVM"):
-                stages.require_ray_tracing()
+        with self.assertRaisesRegex(ValueError, r"libatomic\.so\.1.*install libatomic1 and libLLVM"):
+            preflight(stages.require_ray_tracing, 1, "ImportError: libatomic.so.1: cannot open shared object file")
 
     def test_a_runner_without_an_llvm_backend_says_so(self):
-        absent = subprocess.CompletedProcess([], 3, "", "")
-        with mock.patch.object(stages.subprocess, "run", return_value=absent):
-            with self.assertRaisesRegex(ValueError, "no LLVM backend"):
-                stages.require_ray_tracing()
+        with self.assertRaisesRegex(ValueError, "no LLVM backend"):
+            preflight(stages.require_ray_tracing, 3)
 
     def test_a_runner_with_the_backend_passes(self):
-        with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
-            self.assertIsNone(stages.require_ray_tracing())
+        self.assertIsNone(preflight(stages.require_ray_tracing, 0))
 
     def test_the_check_asks_drjit_for_the_llvm_backend(self):
         self.assertIn("has_backend(dr.JitBackend.LLVM)", stages.RAY_TRACING_CHECK)
@@ -381,25 +382,19 @@ class ReferenceVariantPreflightTests(unittest.TestCase):
         raise AssertionError(f"{found} was not refused")
 
     def test_a_runner_tracing_references_on_the_cpu_is_refused_with_the_fix(self):
-        refused = subprocess.CompletedProcess([], 1, "", self.refusal("llvm_ad_rgb") + "Exception ignored in: x\n")
-        with mock.patch.object(stages.subprocess, "run", return_value=refused):
-            with self.assertRaisesRegex(ValueError, r"traces on llvm_ad_rgb.*optix_env\.sh"):
-                stages.require_cuda_references()
+        with self.assertRaisesRegex(ValueError, r"traces on llvm_ad_rgb.*optix_env\.sh"):
+            preflight(stages.require_cuda_references, 1, self.refusal("llvm_ad_rgb") + "Exception ignored in: x\n")
 
     def test_a_check_that_dies_otherwise_names_its_last_line(self):
-        failed = subprocess.CompletedProcess([], 1, "", "ModuleNotFoundError: No module named 'mitsuba'\n")
-        with mock.patch.object(stages.subprocess, "run", return_value=failed):
-            with self.assertRaisesRegex(ValueError, "No module named 'mitsuba'"):
-                stages.require_cuda_references()
+        with self.assertRaisesRegex(ValueError, "No module named 'mitsuba'"):
+            preflight(stages.require_cuda_references, 1, "ModuleNotFoundError: No module named 'mitsuba'\n")
 
     def test_a_check_that_dies_without_a_message_names_its_exit_code(self):
-        with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], 9, "", "")):
-            with self.assertRaisesRegex(ValueError, "exited 9"):
-                stages.require_cuda_references()
+        with self.assertRaisesRegex(ValueError, "exited 9"):
+            preflight(stages.require_cuda_references, 9)
 
     def test_a_runner_tracing_on_cuda_passes(self):
-        with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
-            stages.require_cuda_references()
+        preflight(stages.require_cuda_references, 0)
 
     def test_the_real_check_runs_and_passes_or_names_its_variant(self):
         done = subprocess.run([sys.executable, "-c", stages.REFERENCE_VARIANT_CHECK],
