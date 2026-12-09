@@ -16,7 +16,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from r3d.cards.impostor import SwitchView, make_impostor, measured_switch, shape_sphere  # noqa: E402
+from r3d.cards.impostor import (IMPOSTOR_MAX_DEVIATION_PX, SwitchView, make_impostor, measured_switch,  # noqa: E402
+                                shape_sphere)
 from r3d.cards.octahedral.views import UP_AXIS, make_view_impostor  # noqa: E402
 from r3d.cards.switch_inputs import bake_inputs  # noqa: E402
 from r3d.geometry import compact  # noqa: E402
@@ -30,7 +31,7 @@ from r3d.texture import texture_asset  # noqa: E402
 DEFAULT_SIDES = (2, 4, 8, 12, 16)
 CROSSED = 'crossed'
 FIELDS = ('prototype', 'method', 'side', 'hemi', 'page_bytes', 'triangles', 'deviation', 'pop', 'pixels', 'iou',
-          'wrong_order', 'deviation_px', 'pop_px')
+          'wrong_order', 'deviation_px', 'pop_px', 'switches')
 
 
 def prototypes(src, matches, materials):
@@ -92,10 +93,12 @@ def compare(src, scene, job, name, object_id, sides, view):
     for method, side, impostor, pop, page_bytes in methods:
         radius, sweep = measure(src, carved, level, impostor, scene, view)
         for row in sweep:
+            pop_px = projected_px(pop, row.pixels, radius)
             rows.append(dict(prototype=name, method=method, side=side, hemi=hemi, page_bytes=page_bytes,
                              triangles=len(impostor.shape['tris']), deviation=impostor.deviation, pop=pop,
                              pixels=row.pixels, iou=row.iou, wrong_order=row.wrong_order,
-                             deviation_px=row.deviation_px, pop_px=projected_px(pop, row.pixels, radius)))
+                             deviation_px=row.deviation_px, pop_px=pop_px,
+                             switches=row.switches() and pop_px <= IMPOSTOR_MAX_DEVIATION_PX))
     return rows
 
 
