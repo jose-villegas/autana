@@ -206,6 +206,8 @@ far_bit_words(const r3d_batch_t* batch) {
     return batch->far != NULL ? BITS32_WORDS(batch->copy_count) : 0U;
 }
 
+static void hand_out_lod_bits(scene_t* scene);
+
 /* One block of coarse bits for the meshes with levels, each renderer's
  * words its own and each copy's its own, then a far bit a copy for each batch
  * with an impostor, all clear: every mesh starts at its finest. */
@@ -229,6 +231,13 @@ open_lod_bits(scene_t* scene) {
     }
     scene->lod_bit_words = words;
     memset(scene->lod_bits, 0, words * sizeof(uint32_t));
+    hand_out_lod_bits(scene);
+    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+/* Each renderer's slice of the coarse bits, then each impostor batch's far bits. */
+static void
+hand_out_lod_bits(scene_t* scene) {
     uint32_t* next = scene->lod_bits;
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
@@ -247,7 +256,6 @@ open_lod_bits(scene_t* scene) {
         batch->rungs = batch->far != NULL ? next : NULL;
         next += far_bit_words(batch);
     }
-    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
 static scene_failure_t
@@ -269,6 +277,17 @@ open_batch_far(scene_t* scene, const asset_pack_t* pack, const scene_asset_far_t
     return scene_failure_make(SCENE_OK, ASSET_OK, mesh);
 }
 
+/* The count of colour sets a batch's copies name: one past the highest. */
+static uint32_t
+batch_colour_sets(const scene_asset_t* asset, const scene_asset_batch_t* row) {
+    uint32_t sets = 0;
+    for (int c = 0; c < row->copy_count; c++) {
+        const uint32_t set = asset->places[row->first_copy + c].colour_set;
+        sets = set >= sets ? set + 1U : sets;
+    }
+    return sets;
+}
+
 /* The copies of each batch: its renderer's mesh, opened at colour set 0,
  * checked against every copy's set; its chunks into internal RAM, the cull's
  * first read. */
@@ -287,11 +306,7 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
         const scene_asset_batch_t* row = &asset->batches[i];
         scene_renderer_t* r = &scene->renderers[row->renderer];
         const char* mesh = asset->renderers[row->renderer].mesh;
-        uint32_t sets = 0;
-        for (int c = 0; c < row->copy_count; c++) {
-            const uint32_t set = asset->places[row->first_copy + c].colour_set;
-            sets = set >= sets ? set + 1U : sets;
-        }
+        const uint32_t sets = batch_colour_sets(asset, row);
         /* The highest set opens only when every lower one is there too; the
          * sets' count fits the renderer's. */
         const asset_status_t status =

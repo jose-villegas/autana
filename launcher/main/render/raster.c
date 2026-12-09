@@ -735,6 +735,18 @@ pick_far(cull_job_t* job, r3d_batch_draw_t* kept, vec3f_t centre, float radius, 
     return far;
 }
 
+/* Copy `copy` of `draw`'s batch as a drawn instance: the batch's draw with
+ * its own coarse bits, read by its index. */
+static inline void
+keep_copy(const r3d_batch_draw_t* draw, r3d_batch_draw_t* kept, int copy) {
+    const r3d_batch_t* batch = draw->batch;
+    *kept = *draw;
+    kept->instance.world_bounds = NULL;
+    kept->instance.lod_coarse =
+        batch->lod_coarse != NULL ? batch->lod_coarse + ((size_t)copy * batch->lod_words) : NULL;
+    kept->copy = copy;
+}
+
 /* Appends to `copies` each copy of `draw`'s batch whose chunk's sphere and
  * own are not outside the picture; returns how many there are now. A copy's
  * sphere needs only its place, so a copy is read no further until it is kept. */
@@ -756,11 +768,7 @@ expand_batch(cull_job_t* job, const r3d_batch_draw_t* draw, r3d_batch_draw_t* co
             const spheref_t sphere = placed_sphere(model, local, scale);
             if (!world_cull_skips_sphere(&job->world, sphere)) {
                 r3d_batch_draw_t* kept = &copies[count++];
-                *kept = *draw;
-                kept->instance.world_bounds = NULL;
-                kept->instance.lod_coarse =
-                    batch->lod_coarse != NULL ? batch->lod_coarse + ((size_t)copy * batch->lod_words) : NULL;
-                kept->copy = copy;
+                keep_copy(draw, kept, copy);
                 const int index = job->raster->instance_count + count - 1;
                 if (batch->far != NULL && pick_far(job, kept, sphere.centre, lod_radius, error, index)) {
                     kept->instance.mesh = batch->far;

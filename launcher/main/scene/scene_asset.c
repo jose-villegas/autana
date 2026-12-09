@@ -169,6 +169,35 @@ turn_fits(const void* row) {
     return t->largest < 4U;
 }
 
+/* Whether an earlier batch already draws `renderer`. */
+static bool
+renderer_taken(const scene_asset_t* scene, int before, uint16_t renderer) {
+    for (int j = 0; j < before; j++) {
+        if (scene->batches[j].renderer == renderer) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A far renderer shares its batch's entity, and no batch draws it and no earlier batch takes it as its far. */
+static bool
+far_owned_once(const scene_asset_t* scene, int i) {
+    const scene_asset_batch_t* b = &scene->batches[i];
+    const uint16_t renderer = scene->fars[b->far].renderer;
+    if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity
+        || renderer_taken(scene, scene->batch_count, renderer)) {
+        return false;
+    }
+    for (int j = 0; j < i; j++) {
+        const scene_asset_batch_t* other = &scene->batches[j];
+        if (other->far != SCENE_ASSET_FAR_NONE && scene->fars[other->far].renderer == renderer) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Batches take the copies and chunks in turn, every one, and a renderer at most once. */
 static bool
 batches_cover(const scene_asset_t* scene) {
@@ -177,25 +206,12 @@ batches_cover(const scene_asset_t* scene) {
     int fars = 0;
     for (int i = 0; i < scene->batch_count; i++) {
         const scene_asset_batch_t* b = &scene->batches[i];
-        if (b->first_copy != copies || b->first_chunk != chunks) {
+        if (b->first_copy != copies || b->first_chunk != chunks || renderer_taken(scene, i, b->renderer)) {
             return false;
         }
-        for (int j = 0; j < i; j++) {
-            if (scene->batches[j].renderer == b->renderer) {
-                return false;
-            }
-        }
         if (b->far != SCENE_ASSET_FAR_NONE) {
-            const uint16_t renderer = scene->fars[b->far].renderer;
-            if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity) {
+            if (!far_owned_once(scene, i)) {
                 return false;
-            }
-            for (int j = 0; j < scene->batch_count; j++) {
-                const scene_asset_batch_t* other = &scene->batches[j];
-                if (other->renderer == renderer
-                    || (j < i && other->far != SCENE_ASSET_FAR_NONE && scene->fars[other->far].renderer == renderer)) {
-                    return false;
-                }
             }
             fars++;
         }
