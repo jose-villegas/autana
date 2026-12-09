@@ -158,6 +158,46 @@ free_meshes(void) {
     stream.mesh_count = 0;
 }
 
+/* Starts every mesh again for a keyframe or a seek in the buffers it had: a
+ * board that drops frames sends a keyframe after each drop, and freeing them
+ * there is an allocation each frame. Only stream_forget() frees them. */
+static void
+clear_meshes(void) {
+    for (int i = 0; i < stream.mesh_count; i++) {
+        stream_mesh_t* m = &stream.meshes[i];
+        forget_curve_errors(m);
+        if (m->textures != NULL) {
+            ((r3d_mesh_textures_t*)m->textures)->texturing = (r3d_mesh_texturing_t){0};
+        }
+        if (m->far_textures != NULL) {
+            ((r3d_mesh_textures_t*)m->far_textures)->texturing = (r3d_mesh_texturing_t){0};
+        }
+        *m = (stream_mesh_t){
+            .output = m->output,
+            .output_bytes = m->output_bytes,
+            .colours = m->colours,
+            .colour_bytes = m->colour_bytes,
+            .palette = m->palette,
+            .palette_bytes = m->palette_bytes,
+            .source = m->source,
+            .source_bytes = m->source_bytes,
+            .textures = m->textures,
+            .texture_bytes = m->texture_bytes,
+            .far_textures = m->far_textures,
+            .far_texture_bytes = m->far_texture_bytes,
+            .curve_rows = m->curve_rows,
+            .curve_row_bytes = m->curve_row_bytes,
+            .curve_block = m->curve_block,
+            .curve_block_bytes = m->curve_block_bytes,
+            .lod = m->lod,
+            .lod_words = m->lod_words,
+        };
+        if (m->lod_words > 0) {
+            memset(m->lod, 0, m->lod_words * sizeof *m->lod);
+        }
+    }
+}
+
 void
 stream_forget(void) {
     free_meshes();
@@ -1181,7 +1221,7 @@ begin_keyframe(void) {
     for (const tune_entry_t* t = tune_shared()->first; t != NULL; t = t->next) {
         (void)tune_reset(tune_shared(), t->name);
     }
-    free_meshes();
+    clear_meshes();
     memset(stream.slots, 0, sizeof stream.slots);
     stream.view = (render_view_t){0};
     stream.choice = (frame_record_choice_t){0};
@@ -1318,7 +1358,7 @@ stream_seek(int index) {
     if (!(stream.frames[key].record.flags & (FRAME_RECORD_KEYFRAME | FRAME_RECORD_GENERATED))) {
         return refuse("no keyframe before frame %d", index);
     }
-    free_meshes();
+    clear_meshes();
     render_context_forget(render_context_main());
     stream.instances = stream.batches = 0;
     stream.settings = (render_settings_t)RENDER_SETTINGS_DEFAULT;
