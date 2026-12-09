@@ -110,7 +110,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
     def sweep(self, objects, coarse=None, *, impostor=None, levels=None):
-        from r3d.cards.impostor import make_impostor, measured_switch
+        from r3d.cards.impostor import SwitchView, make_impostor, measured_switch
         from r3d.light import AlphaTest
         from r3d.ray_query import RayQuery
 
@@ -126,8 +126,8 @@ class ImpostorTests(unittest.TestCase):
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         level = coarse or (positions, triangles)
         levels = levels or (lambda tolerance: level)
-        return measured_switch(src, carved, impostor, scene, query, {0: levels}, SWEEP_TOLERANCE_PX,
-                               size=SWEEP_RENDER_SIZE)
+        view = SwitchView(query, SWEEP_RENDER_SIZE, 1.0, SWEEP_TOLERANCE_PX, 0.0)
+        return measured_switch(src, carved, impostor, scene, {0: levels}, view)
 
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
         from r3d.cards.impostor import sweep_pixels

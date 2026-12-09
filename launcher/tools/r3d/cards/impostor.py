@@ -97,6 +97,23 @@ def shape_sphere(carved):
     return centre, float(np.linalg.norm(positions - centre, axis=1).max())
 
 
+@dataclass(frozen=True)
+class SwitchView:
+    """Where the switch is measured: the camera region's query (None without a region), the sweep's picture size,
+    its scale to the panel, the tolerance and hysteresis in its pixels, and the asset's world placement."""
+    query: object
+    size: tuple
+    panel_scale: float
+    tolerance: float
+    hysteresis: float
+    placement: object = None
+
+    @property
+    def limit(self):
+        """The projected error a far copy stays far under: the LOD tolerance plus its hysteresis."""
+        return self.tolerance + self.hysteresis
+
+
 def with_switch_error(impostor, carved, switch_px, limit_px):
     """The impostor with the far error that holds it no closer than `switch_px`: a far copy stays far while its
     projected error is under `limit_px`, the LOD tolerance plus its hysteresis."""
@@ -235,13 +252,12 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
     return (impostor_counts, level_counts), (source, level, actual, wrong, object_id)
 
 
-def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *,
-                    size, panel_scale=1.0, placement=None,
-                    details=None) -> tuple[int | None, list[SwitchRow]]:
+def measured_switch(src, carved, impostor, scene, levels, view, *, details=None) -> tuple[int | None, list[SwitchRow]]:
     """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
-    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `tolerance_px` pixels of
-    the measured picture span that tolerance. `panel_scale` is the panel's pixels per measured pixel, in which each
-    row states the impostor's card deviation as parallax at the copy's nearest point."""
+    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
+    the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
+    each row states the impostor's card deviation as parallax at the copy's nearest point."""
+    query, size, panel_scale, placement, tolerance_px = view.query, view.size, view.panel_scale, view.placement, view.tolerance
     camera = getattr(getattr(scene, 'camera', None), 'component', None)
     if camera is None or camera.region is None:
         return None, []
