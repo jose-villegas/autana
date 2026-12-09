@@ -31,6 +31,7 @@ flowchart LR
 | [Bake-Method.md](Bake-Method.md) | How a bake's light is computed: local occlusion, bounced light, the fidelity scores |
 | [Appearance-Fit.md](Appearance-Fit.md) | Fitting a baked mesh to reference renders: what each `fit` key does, the stages, the loss |
 | [Bake-Quality.md](Bake-Quality.md) | What each bake option buys, measured against the source, with every comparison image |
+| [Impostors.md](Impostors.md) | A carved prototype's last level: its cards, when the bake keeps them, where they switch in and what they save |
 | [Baked-Mesh.md](Baked-Mesh.md) | The mesh a bake writes: clusters, the tree, meshlets ([LMSH](../../assets/formats/LMSH.md)) |
 
 The scene options that drive a bake (`bake`, `visibility`, `shading`, `fit`)
