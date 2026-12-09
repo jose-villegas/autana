@@ -1780,8 +1780,9 @@ rsqrt_nlerp_direction(vec3f_t direction, uint32_t* maximum) {
         for (int step = 0; step <= RSQRT_QUATERNION_STEPS; step++) {
             const float t = (float)step / RSQRT_QUATERNION_STEPS;
             const float wa = 1.0F - t;
-            const quatf_t want = rsqrt_exact_quaternion((quatf_t){fmaf(b.x, t, a.x * wa), fmaf(b.y, t, a.y * wa),
-                                                                  fmaf(b.z, t, a.z * wa), fmaf(b.w, t, a.w * wa)});
+            const quatf_t want =
+                rsqrt_exact_quaternion((quatf_t){mathf_wmadd(b.x, t, a.x * wa), mathf_wmadd(b.y, t, a.y * wa),
+                                                 mathf_wmadd(b.z, t, a.z * wa), mathf_wmadd(b.w, t, a.w * wa)});
             const quatf_t got = quatf_nlerp(a, input_b, t);
             rsqrt_track_component(want.x, got.x, maximum);
             rsqrt_track_component(want.y, got.y, maximum);
