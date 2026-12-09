@@ -254,7 +254,7 @@ flowchart LR
 | Pick phase | `u32 raster.pick_round` |
 | Steering | raw `r3d_lod_steer_t`, including its padding, as the engine holds it: tolerances, picked coverage, histogram halves, bin, drawn triangles, frame count and settled flag |
 | Mesh word count | `u32`, one for each mesh in FRAME order |
-| Coarse words | `u32[word_count]`; a pack mesh or a built one holds group flags followed by curve flags, then run flags. Batches hold only group flags, in copy order |
+| Coarse words | `u32[word_count]`; a pack mesh or a built one holds group flags followed by curve flags, then run flags. Batches hold only group flags, in copy order, then a far bit a copy when the batch has an impostor |
 
 The prefix is packed `{uint32_t pick_round; r3d_lod_steer_t steer;}`.
 HEADER’s build id pins the steering layout and size. `framerec.py` keeps

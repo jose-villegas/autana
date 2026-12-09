@@ -26,6 +26,7 @@
 #include "collections/bits.h"
 #include "image/pixel/bayer.h"
 #include "math/geometry/box3f.h"
+#include "math/scalar/mathf.h"
 #include "render/curve/r3d_curve_lod.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/settings/render_settings.h"
@@ -304,6 +305,22 @@ typedef struct r3d_lod_steer {
     int frames;                    /* frames in the round so far */
     bool settled;                  /* the last round kept the tolerance: no picks are owed to it */
 } r3d_lod_steer_t;
+
+/* The sphere's nearest distance from the eye, clamped to the near plane. */
+static inline float
+r3d_lod_nearest(vec3f_t centre_from_eye, float radius, float near_z) {
+    return mathf_max(vec3f_length(centre_from_eye) - radius, near_z);
+}
+
+/* The pixel limit a coarse pick holds under: tolerance less the hysteresis to
+ * turn coarse, plus it to stay coarse once `coarse`. */
+static inline float
+r3d_lod_limit_px(const render_lod_settings_t* lod, bool coarse) {
+    return coarse ? lod->tolerance_px + lod->hysteresis_px : lod->tolerance_px - lod->hysteresis_px;
+}
+
+/* Adds the triangles saved at the bin of an error in picture pixels. */
+void r3d_lod_histogram_add(r3d_lod_histogram_t* histogram, float px, int triangles);
 
 /* The tolerance bin edge `edge` stands for, 0 .. R3D_LOD_BINS: bin
  * `edge`'s lower bound, R3D_LOD_BINS the last one's upper. */

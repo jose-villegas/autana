@@ -1,11 +1,12 @@
-/* r3d_batch: copies of one mesh drawn from one packed table, not an instance
- * each (docs/assets/formats/SCNE.md#batches). The rows are SCNE's, read in
- * place; the cull tests each chunk's sphere, then each copy's, and draws the
- * copies it keeps as instances of their own. */
+/* r3d_batch: draws copies from the packed rows in docs/assets/formats/SCNE.md.
+ * The cull tests each chunk's sphere, then each copy's sphere. Kept copies
+ * share a far impostor mesh when present, and packed rungs retain each copy's
+ * choice across frames. */
 #pragma once
 
 #include <stdint.h>
 
+#include "collections/bits.h"
 #include "math/geometry/spheref.h"
 #include "math/linear/mat4f.h"
 #include "render/r3d_instance.h"
@@ -48,6 +49,10 @@ typedef struct {
     uint32_t* lod_coarse;           /* lod_words a copy, copy by copy, or NULL: the finest level */
     uint32_t colour_stride;         /* elements of one colour set, front and back; the mesh view holds set 0 */
     float copy_radius;              /* a copy's sphere about its position, whatever its turn: r3d_batch_copy_radius() */
+    const r3d_lit_mesh_t* far;      /* NULL for batches that only draw geometry */
+    uint32_t* rungs;                /* a bit a copy, set while it draws far; NULL without far */
+    float far_error;                /* model units, as copy_radius */
+    float far_radius;               /* the impostor's enclosing sphere in model units */
     uint16_t copy_count, chunk_count, lod_words;
 } r3d_batch_t;
 
@@ -63,6 +68,12 @@ typedef struct {
 
 /* The chunks a batch of `copies` holds. */
 int r3d_batch_chunks(int copies);
+
+/* The words of a batch's rungs: a far bit a copy with an impostor, none without. */
+static inline size_t
+r3d_batch_far_words(const r3d_batch_t* batch) {
+    return batch->far != NULL ? BITS32_WORDS(batch->copy_count) : 0U;
+}
 
 /* Copy `copy`'s position, the batch's frame. */
 vec3f_t r3d_batch_copy_position(const r3d_batch_t* batch, int copy);

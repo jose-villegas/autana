@@ -449,6 +449,10 @@ raster_capacity(const raster_t* raster) {
     }
     for (int i = 0; i < raster->batch_count; i++) {
         most = capacity_with(most, raster->batches[i].instance.mesh);
+        const r3d_lit_mesh_t* far = raster->batches[i].batch->far;
+        if (far != NULL) {
+            most = capacity_with(most, far);
+        }
     }
     return most;
 }
@@ -678,38 +682,98 @@ world_cull_skips_sphere(const world_cull_t* world, spheref_t sphere) {
     return world->cull && world_bounds_outside(spheref_bounds(sphere), world->planes, world->eye_reach);
 }
 
-/* `sphere`, in the batch's frame, where `model` puts it; its radius grows by
- * the model's scale, the same on every axis. */
-static spheref_t
-placed_sphere(const mat4f_t* model, spheref_t sphere) {
+/* The placement scales spheres and model-space errors uniformly. */
+static float
+model_scale(const mat4f_t* model) {
     if (model == NULL) {
-        return sphere;
+        return 1.0F;
     }
     const vec3f_t x = {model->m[0][0], model->m[1][0], model->m[2][0]};
-    return (spheref_t){mat4f_apply(model, sphere.centre), sphere.radius * vec3f_length(x)};
+    return vec3f_length(x);
+}
+
+static spheref_t
+placed_sphere(const mat4f_t* model, spheref_t sphere, float scale) {
+    if (model != NULL) {
+        sphere.centre = mat4f_apply(model, sphere.centre);
+        sphere.radius *= scale;
+    }
+    return sphere;
+}
+
+static inline bool
+level_pick_due(const level_pick_t* pick, int index) {
+    const int every = pick->lod.pick_every;
+    return every <= 1 || pick->round == 0 || ((uint32_t)index + pick->round) % (uint32_t)every == 0;
+}
+
+/* Whether kept copy `kept` draws its batch's impostor: its far error,
+ * projected at its sphere, inside the LOD band its rung bit holds it to.
+ * A finest cut draws geometry and keeps the bit for the next live frame.
+ * Writes core 0's half alone, as the copies are placed before the cull splits. */
+static bool
+pick_far(cull_job_t* job, r3d_batch_draw_t* kept, vec3f_t centre, float radius, float error, int index) {
+    if (job->raster->finest_levels) {
+        return false;
+    }
+    const r3d_batch_t* batch = kept->batch;
+    const bool was_far = bits32_get(batch->rungs, (size_t)kept->copy);
+    if (!job->pick.picks) {
+        return was_far;
+    }
+    const float nearest = r3d_lod_nearest(vec3f_sub(centre, job->view->position), radius, job->view->lens.near_z);
+    const bool far = error < r3d_lod_limit_px(&job->pick.lod, was_far) * nearest;
+    if (bits32_put(batch->rungs, (size_t)kept->copy, far)) {
+        job->halves[0].levels_changed = true;
+    }
+    if (far && job->pick.steer != NULL && level_pick_due(&job->pick, index)) {
+        r3d_lod_histogram_t* histogram = &job->pick.steer->halves[0];
+        const int finest = r3d_lod_finest_triangles(kept->instance.mesh);
+        histogram->finest += finest;
+        r3d_lod_histogram_add(histogram, error / nearest, finest - batch->far->triangle_count);
+    }
+    return far;
+}
+
+/* Copy `copy` of `draw`'s batch as a drawn instance: the batch's draw with
+ * its own coarse bits, read by its index. */
+static inline void
+keep_copy(const r3d_batch_draw_t* draw, r3d_batch_draw_t* kept, int copy) {
+    const r3d_batch_t* batch = draw->batch;
+    *kept = *draw;
+    kept->instance.world_bounds = NULL;
+    kept->instance.lod_coarse =
+        batch->lod_coarse != NULL ? batch->lod_coarse + ((size_t)copy * batch->lod_words) : NULL;
+    kept->copy = copy;
 }
 
 /* Appends to `copies` each copy of `draw`'s batch whose chunk's sphere and
  * own are not outside the picture; returns how many there are now. A copy's
  * sphere needs only its place, so a copy is read no further until it is kept. */
 static int
-expand_batch(const world_cull_t* world, const r3d_batch_draw_t* draw, r3d_batch_draw_t* copies, int count) {
+expand_batch(cull_job_t* job, const r3d_batch_draw_t* draw, r3d_batch_draw_t* copies, int count, float focal) {
     const r3d_batch_t* batch = draw->batch;
     const mat4f_t* model = draw->instance.model;
+    const float scale = model_scale(model);
+    const float cull_radius = mathf_max(batch->copy_radius, batch->far_radius);
+    const float lod_radius = batch->copy_radius * scale;
+    const float error = batch->far_error * scale * focal;
     for (int c = 0; c < batch->chunk_count; c++) {
-        if (world_cull_skips_sphere(world, placed_sphere(model, r3d_batch_chunk_sphere(batch, c)))) {
+        if (world_cull_skips_sphere(&job->world, placed_sphere(model, r3d_batch_chunk_sphere(batch, c), scale))) {
             continue;
         }
         const int end = mathi_min((c + 1) * R3D_BATCH_CHUNK_COPIES, batch->copy_count);
         for (int copy = c * R3D_BATCH_CHUNK_COPIES; copy < end; copy++) {
-            const spheref_t sphere = {r3d_batch_copy_position(batch, copy), batch->copy_radius};
-            if (!world_cull_skips_sphere(world, placed_sphere(model, sphere))) {
+            const spheref_t local = {r3d_batch_copy_position(batch, copy), cull_radius};
+            const spheref_t sphere = placed_sphere(model, local, scale);
+            if (!world_cull_skips_sphere(&job->world, sphere)) {
                 r3d_batch_draw_t* kept = &copies[count++];
-                *kept = *draw;
-                kept->instance.world_bounds = NULL;
-                kept->instance.lod_coarse =
-                    batch->lod_coarse != NULL ? batch->lod_coarse + ((size_t)copy * batch->lod_words) : NULL;
-                kept->copy = copy;
+                keep_copy(draw, kept, copy);
+                const int index = job->raster->instance_count + count - 1;
+                if (batch->far != NULL && pick_far(job, kept, sphere.centre, lod_radius, error, index)) {
+                    kept->instance.mesh = batch->far;
+                    kept->instance.lod_coarse = NULL;
+                }
             }
         }
     }
@@ -721,12 +785,14 @@ expand_batch(const world_cull_t* world, const r3d_batch_draw_t* draw, r3d_batch_
  * there are batches. Not inlined: the batches' locals stay off the cull's
  * frame, and its code in flash, as a frame without batches never calls it. */
 static __attribute__((noinline)) void
-expand_batches(const raster_t* raster, const world_cull_t* world) {
+expand_batches(cull_job_t* job, const r3d_lens_t* lens) {
+    const raster_t* raster = job->raster;
+    const float focal = mathf_max(lens->focal_x, lens->focal_y);
     raster_census_head_t* head = raster_census_head(raster);
     int count = 0;
     for (int i = 0; i < raster->batch_count; i++) {
-        if (!world_cull_skips(world, &raster->batches[i].instance)) {
-            count = expand_batch(world, &raster->batches[i], head->copies, count);
+        if (!world_cull_skips(&job->world, &raster->batches[i].instance)) {
+            count = expand_batch(job, &raster->batches[i], head->copies, count, focal);
         }
     }
     head->copy_count = count;
@@ -769,9 +835,7 @@ curve_levels(const r3d_instance_t* instance, bool enabled) {
 static inline __attribute__((always_inline)) bool
 level_pick(const level_pick_t* pick, int index, const r3d_instance_t* instance, const r3d_lens_t* lens,
            r3d_lod_histogram_t* histogram, bool curves, uint32_t* curve_state) {
-    const int every = pick->lod.pick_every;
-    const bool due = every <= 1 || pick->round == 0 || ((uint32_t)index + pick->round) % (uint32_t)every == 0;
-    if (!pick->picks || !due) {
+    if (!pick->picks || !level_pick_due(pick, index)) {
         return false;
     }
     const bool curves_changed =
@@ -837,7 +901,9 @@ cull_admitted(cull_job_t* job, picture_lens_t* picture, const r3d_instance_t* in
         r3d_pipeline_mark_curve_runs(instance->mesh, &lens, block, curve_row_padding(raster, &lens), curve_state);
     }
     FRAME_LAP("r3d.cull.pick");
-    mine->levels_changed |= level_pick(&job->pick, i, instance, &lens, histogram, curves, curve_state);
+    if (copy == NULL || instance->mesh != copy->batch->far) {
+        mine->levels_changed |= level_pick(&job->pick, i, instance, &lens, histogram, curves, curve_state);
+    }
     FRAME_LAP("r3d.cull.walk");
     uint32_t* coarse = raster->finest_levels ? NULL : instance->lod_coarse;
     culled[0] = (uint16_t)cull_instance(instance->mesh, coarse, job->settings.cull, &lens, job->settings.lod.blend,
@@ -951,17 +1017,15 @@ cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view)
     picture_lens_init(picture, raster, view, false);
     world_cull_init(&job->world, picture, view, job->settings.cull);
     job->shared_visible = NULL;
-    int copy_count = 0;
-    if (raster->batch_count != 0) {
-        expand_batches(raster, &job->world);
-        copy_count = raster_census_head(raster)->copy_count;
-    }
-    job->drawn_count = raster->instance_count + copy_count;
     /* Library call: one level pick copy, once per frame in the cull setup. */
     job->pick = level_pick_init(raster, picture, view, &job->settings.lod);
     for (int h = 0; h < 2; h++) {
         job->halves[h] = (cull_half_t){.fit = {view->lens.near_z, INFINITY}};
     }
+    if (raster->batch_count != 0) { /* placing the copies walks every instance */
+        expand_batches(job, picture_lens_at(picture, 1));
+    }
+    job->drawn_count = raster_census_count(raster);
 }
 
 static inline bool
@@ -1588,9 +1652,12 @@ raster_lengths(const raster_t* raster) {
         lengths.curve_rows += raster_curve_rows(mesh);
     }
     for (int i = 0; i < raster->batch_count; i++) {
-        const size_t copies = raster->batches[i].batch->copy_count;
+        const r3d_batch_draw_t* draw = &raster->batches[i];
+        const r3d_lit_mesh_t* far = draw->batch->far;
+        const int clusters = mathi_max(draw->instance.mesh->cluster_count, far != NULL ? far->cluster_count : 0);
+        const size_t copies = draw->batch->copy_count;
         lengths.copies += copies;
-        lengths.culled += copies * (1 + (size_t)raster->batches[i].instance.mesh->cluster_count);
+        lengths.culled += copies * (1 + (size_t)clusters);
     }
     return lengths;
 }

@@ -335,6 +335,9 @@ SEAM_POLICIES = ("weld", "lock", "free")
 # How a rule's objects are matched into shapes: by vertices and triangles, or also by surface
 # (objects/surface_match.py), so copies whose triangles or materials differ share one shape.
 SHAPE_MATCHES = ("exact", "surface")
+# Whether a rule's prototypes take an impostor level: by the measured switch (auto), as their only level whatever it
+# measures (always), or not at all (never).
+IMPOSTOR_AUTO, IMPOSTOR_ALWAYS, IMPOSTOR_NEVER = IMPOSTOR_POLICIES = ("auto", "always", "never")
 
 
 def load_object_meshes(table):
@@ -347,7 +350,7 @@ def load_object_meshes(table):
         raise SettingsError("objects.meshes must be an array of tables")
     for index, rule in enumerate(rules):
         where = f"objects.meshes[{index}]"
-        check_keys(rule, ("match",), where, optional=("seam", "shape"))
+        check_keys(rule, ("match",), where, optional=("seam", "shape", "impostor"))
         match = rule["match"]
         check_keys(match, (), f"{where}.match", optional=("material", "object"))
         if len(match) != 1:
@@ -358,6 +361,8 @@ def load_object_meshes(table):
             raise SettingsError(f"{where}.seam must be one of {', '.join(SEAM_POLICIES)}")
         if "shape" in rule and rule["shape"] not in SHAPE_MATCHES:
             raise SettingsError(f"{where}.shape must be one of {', '.join(SHAPE_MATCHES)}")
+        if "impostor" in rule and rule["impostor"] not in IMPOSTOR_POLICIES:
+            raise SettingsError(f"{where}.impostor must be one of {', '.join(IMPOSTOR_POLICIES)}")
     return rules
 
 
@@ -571,6 +576,19 @@ def load_environment_light(kind, table, where):
     for name, reader in fields.items():
         light[name] = READERS[reader](table[name], f"{where}.{name}")
     return light_values(light, where)
+
+
+def world_placement(scene, obj):
+    """The authored object-to-world transform, composed in source axes through the object's parents."""
+    import numpy as np
+
+    by_name = {item.name: item for item in scene.objects}
+    matrix, position = np.asarray(obj.matrix), np.asarray(obj.position)
+    while obj.parent is not None:
+        obj = by_name[obj.parent]
+        position = obj.matrix @ position + obj.position
+        matrix = obj.matrix @ matrix
+    return SimpleNamespace(matrix=matrix, position=position)
 
 
 def load_light(component, rotation, where, position=(0.0, 0.0, 0.0), parented=False):
@@ -885,12 +903,14 @@ def load_scene(path):
             raise SettingsError("scene.bake.ao.indirect is read by no placed mesh: no baked renderer takes bounced light")
     if "indirect" in values and not bounced:
         raise SettingsError("scene indirect settings is read by no placed mesh")
+    region_users = any(item.renderer.fit or (item.object.kind == "mesh_renderer" and item.settings.simplify)
+                       for item in jobs)
     for name, present, needed in (("lights", bool(lights), lit or (runtime_lit and bool(lights))),
                                   ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None)),
                                   # A closed double_sided shell's near skin faces the region (mesh_import.far_skins).
                                   ("camera region", region is not None, "camera_region" in sources
                                    or any(far_skin_region(item.settings, scene) is not None for item in jobs)
-                                   or (region is not None and any(item.renderer.fit for item in jobs)))):
+                                   or (region is not None and region_users))):
         if needed and not present:
             raise SettingsError(f"scene {name} is required: a placed mesh has a step that reads it")
         if present and not needed:
@@ -900,3 +920,9 @@ def load_scene(path):
             raise SettingsError(f"scene.objects {item.object.name!r}: a baked renderer is traced where it "
                                 "sits, so its transform must be identity")
     return scene
+
+
+def scene_mesh_renderer(scene, name):
+    """Find a named static mesh renderer job in a loaded scene."""
+    return next((job for job in scene.renderers if job.object.name == name and job.object.kind == "mesh_renderer"),
+                None)

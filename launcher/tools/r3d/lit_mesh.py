@@ -744,9 +744,14 @@ def object_cuts(mesh):
     return tuple(drawn_at_error(own_rank, parent_rank, rank) for rank in range(len(groups) + 1))
 
 
+def cut_count(mesh, shown):
+    """The triangle count of a read mesh's clusters a cut mask shows."""
+    return int(sum(cluster[3] for cluster, drawn in zip(mesh.clusters, shown) if drawn))
+
+
 def finest_count(mesh):
     """The triangle count of a read mesh's finest clusters."""
-    return int(sum(cluster[3] for cluster, shown in zip(mesh.clusters, finest(mesh)) if shown))
+    return cut_count(mesh, finest(mesh))
 
 
 def finest_triangles(mesh):

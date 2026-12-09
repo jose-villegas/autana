@@ -1020,8 +1020,9 @@ class PosesTests(FittedBakeCase):
         return bake.held_out_key(self.job, self.scene, tools, rows)
 
     def test_sampler_closure_is_outside_consumers(self):
-        excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py",
-                    "build/packages.py"}
+        # build/packages.py finds the built board, whose panel the mesh stage's impostor switch is measured at
+        # (r3d/cards/switch_inputs.py), so only the sampler's own modules stay outside.
+        excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py"}
         for stage in ("mesh", "reference", "fit"):
             files = bake.stage_files(stage)
             self.assertFalse(excluded & {tool_path(path) for path in files})

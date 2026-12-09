@@ -60,12 +60,15 @@ Flat shading samples once per face. Both prefer the nearest level-0 surface faci
 |---|---|
 | A cluster draws when its error ≤ tolerance < its group's error, each projected at the group's sphere | neighbours in a group switch together: no crack |
 | Coarse below `tolerance - hysteresis_px`, fine above `tolerance + hysteresis_px` | a still camera never flickers |
+| A copy switches to its far impostor below `tolerance - hysteresis_px` and returns to levels above `tolerance + hysteresis_px`, using error projected at its sphere | the copy keeps its current rung inside the band |
 | A group whose radius spans more than `coverage_permille` of the height stays fine | no large coarse patch shimmering under drift |
 | A coarse group's finer groups are coarse too; a closing pass fixes float rounding | the cut stays crack-free |
 | Each instance every `lod.pick_every` frames, all on a scene's first | the cull walk only reads the bits |
 
 Settings: [`lod.*`](../Render-Settings.md#lod). The rest mesh is one
-hierarchy across welded objects; each copy shape has its own, shared by its copies.
+hierarchy across welded objects. Each copy shape draws its shared mesh levels, then its impostor as the projected error falls;
+one whose impostor passes the [switch test](../offline/Mesh-Import.md#simplify) at every measured height, up to the panel's
+full height, draws only the impostor.
 
 Each coverage cap along the paths, against the finest level. Blocks popping is
 frame-to-frame change beyond the finest level's own; triangles are those submitted.
