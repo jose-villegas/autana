@@ -85,7 +85,6 @@ jobs:
 
       - name: One small render on cuda_ad_rgb
         run: |
-          . launcher/tools/r3d/optix_env.sh
           sh launcher/tools/r3d/gpu_python.sh launcher/tools/r3d/mitsuba_probe.py
 
   gpu:
@@ -120,7 +119,6 @@ jobs:
           for name in $ONLY; do args+=(--only "$name"); done
           if [ "$AGAIN" = true ]; then args+=(--again); fi
           if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then args+=(--from-run "$GITHUB_RUN_ID"); fi
-          . launcher/tools/r3d/optix_env.sh
           sh scripts/ci/gpu_stage.sh sh launcher/tools/r3d/gpu_python.sh launcher/tools/bake/bake.py bake "${args[@]}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
