@@ -960,22 +960,22 @@ test_diff_products_exact_cancellation_and_double_reference(void) {
 static void
 test_wmadd_widens_integer_products(void) {
     const int64_t acc = INT64_C(1) << 32;
-    TEST_ASSERT_EQUAL_INT64((int64_t)INT32_MIN * INT32_MIN + acc, mathi_wmadd(INT32_MIN, INT32_MIN, acc));
-    TEST_ASSERT_EQUAL_INT64((int64_t)INT16_MIN * INT16_MIN + acc, maths_wmadd(INT16_MIN, INT16_MIN, acc));
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT32_MIN * INT32_MIN + acc, _mathi_wmadd(INT32_MIN, INT32_MIN, acc));
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT16_MIN * INT16_MIN + acc, _maths_wmadd(INT16_MIN, INT16_MIN, acc));
 }
 
 static void
 test_wmadd_saturates_fixed_product_before_saturating_sum(void) {
     const int32_t one = mathx_one(), two = mathx_two();
-    TEST_ASSERT_EQUAL_INT32(INT32_MAX - one, mathx_wmadd(INT32_MIN, -two, -one));
-    TEST_ASSERT_EQUAL_INT32(INT32_MIN + one, mathx_wmadd(INT32_MIN, two, one));
-    TEST_ASSERT_EQUAL_INT32(INT32_MAX, mathx_wmadd(one, one, INT32_MAX));
-    TEST_ASSERT_EQUAL_INT32(INT32_MIN, mathx_wmadd(-one, one, INT32_MIN));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX - one, _mathx_wmadd(INT32_MIN, -two, -one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN + one, _mathx_wmadd(INT32_MIN, two, one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, _mathx_wmadd(one, one, INT32_MAX));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, _mathx_wmadd(-one, one, INT32_MIN));
 }
 #endif
 
 static void
-test_wmadd_rounds_float_once(void) {
+test_fma_rounds_float_once(void) {
 #if defined(__XTENSA__) && !CONFIG_MATH_FPU_FUSED_MADD
     TEST_IGNORE_MESSAGE("QEMU's madd.s rounds the product before the sum");
 #else
@@ -983,7 +983,7 @@ test_wmadd_rounds_float_once(void) {
     const float a = input, b = 0x1.fffffep-1F, acc = -1.0F;
     const float expected = 0x1.fffffcp-25F;
     TEST_ASSERT_TRUE(expected != a * b + acc);
-    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_wmadd(a, b, acc)));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_fma(a, b, acc)));
 #endif
 }
 
@@ -1781,8 +1781,8 @@ rsqrt_nlerp_direction(vec3f_t direction, uint32_t* maximum) {
             const float t = (float)step / RSQRT_QUATERNION_STEPS;
             const float wa = 1.0F - t;
             const quatf_t want =
-                rsqrt_exact_quaternion((quatf_t){mathf_wmadd(b.x, t, a.x * wa), mathf_wmadd(b.y, t, a.y * wa),
-                                                 mathf_wmadd(b.z, t, a.z * wa), mathf_wmadd(b.w, t, a.w * wa)});
+                rsqrt_exact_quaternion((quatf_t){mathf_fma(b.x, t, a.x * wa), mathf_fma(b.y, t, a.y * wa),
+                                                 mathf_fma(b.z, t, a.z * wa), mathf_fma(b.w, t, a.w * wa)});
             const quatf_t got = quatf_nlerp(a, input_b, t);
             rsqrt_track_component(want.x, got.x, maximum);
             rsqrt_track_component(want.y, got.y, maximum);
@@ -2475,7 +2475,7 @@ suite_math_numbers(void) {
     RUN_TEST(test_wmadd_widens_integer_products);
     RUN_TEST(test_wmadd_saturates_fixed_product_before_saturating_sum);
 #endif
-    RUN_TEST(test_wmadd_rounds_float_once);
+    RUN_TEST(test_fma_rounds_float_once);
     RUN_TEST(test_the_reciprocal_is_within_an_ulp_of_the_quotient_and_usually_on_it);
 }
 

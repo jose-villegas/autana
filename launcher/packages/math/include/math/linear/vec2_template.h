@@ -42,7 +42,7 @@
     static inline P##_t P##_scale(P##_t a, T s) { return (P##_t){OPS##_mul(a.x, s), OPS##_mul(a.y, s)}; }              \
                                                                                                                        \
     /* dot = ax*bx + ay*by, summed in the wide type W so integer products cannot wrap. */                              \
-    static inline W P##_dot(P##_t a, P##_t b) { return OPS##_wmadd(a.y, b.y, OPS##_wmul(a.x, b.x)); }                  \
+    static inline W P##_dot(P##_t a, P##_t b) { return _##OPS##_wmadd(a.y, b.y, _##OPS##_wmul(a.x, b.x)); }            \
                                                                                                                        \
     /* equal = (ax == bx && ay == by), exact, no tolerance. */                                                         \
     static inline bool P##_equal(P##_t a, P##_t b) { return a.x == b.x && a.y == b.y; }                                \

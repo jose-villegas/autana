@@ -84,11 +84,6 @@ mathf_diff_products(float a, float b, float c, float d) {
 }
 
 static inline float
-mathf_wmsub(float a, float b, float acc) {
-    return fmaf(-a, b, acc);
-}
-
-static inline float
 mathf_div(float a, float b) {
     return a / b;
 }
@@ -349,20 +344,26 @@ mathf_dot3c(float a0, float b0, float a1, float b1, float a2, float b2, float c)
     return fmaf(a2, b2, fmaf(a1, b1, fmaf(a0, b0, c)));
 }
 
+/* a * b + c with one rounding: C's fmaf, which the board runs as madd.s. */
 static inline float
-mathf_wadd(float a, float b) {
-    return a + b;
+mathf_fma(float a, float b, float c) {
+    return fmaf(a, b, c);
 }
 
-/* acc + a * b with one rounding. */
+/* The templates' widening operations (docs/math/Conventions.md#templates), not for callers. */
 static inline float
-mathf_wmadd(float a, float b, float acc) {
-    return fmaf(a, b, acc);
-}
-
-static inline float
-mathf_wmul(float a, float b) {
+_mathf_wmul(float a, float b) {
     return a * b;
+}
+
+static inline float
+_mathf_wmadd(float a, float b, float acc) {
+    return mathf_fma(a, b, acc);
+}
+
+static inline float
+_mathf_wmsub(float a, float b, float acc) {
+    return mathf_fma(-a, b, acc);
 }
 
 static inline float

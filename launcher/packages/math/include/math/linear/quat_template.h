@@ -38,15 +38,15 @@
     /*   w = aw*bw - ax*bx - ay*by - az*bz */                                                                          \
     static inline P##_t P##_mul(P##_t a, P##_t b) {                                                                    \
         return (P##_t){                                                                                                \
-            OPS##_wmsub(a.z, b.y, OPS##_wmadd(a.y, b.z, OPS##_wmadd(a.x, b.w, OPS##_mul(a.w, b.x)))),                  \
-            OPS##_wmadd(a.z, b.x, OPS##_wmadd(a.y, b.w, OPS##_wmsub(a.x, b.z, OPS##_mul(a.w, b.y)))),                  \
-            OPS##_wmadd(a.z, b.w, OPS##_wmsub(a.y, b.x, OPS##_wmadd(a.x, b.y, OPS##_mul(a.w, b.z)))),                  \
-            OPS##_wmsub(a.z, b.z, OPS##_wmsub(a.y, b.y, OPS##_wmsub(a.x, b.x, OPS##_mul(a.w, b.w)))),                  \
+            _##OPS##_wmsub(a.z, b.y, _##OPS##_wmadd(a.y, b.z, _##OPS##_wmadd(a.x, b.w, OPS##_mul(a.w, b.x)))),         \
+            _##OPS##_wmadd(a.z, b.x, _##OPS##_wmadd(a.y, b.w, _##OPS##_wmsub(a.x, b.z, OPS##_mul(a.w, b.y)))),         \
+            _##OPS##_wmadd(a.z, b.w, _##OPS##_wmsub(a.y, b.x, _##OPS##_wmadd(a.x, b.y, OPS##_mul(a.w, b.z)))),         \
+            _##OPS##_wmsub(a.z, b.z, _##OPS##_wmsub(a.y, b.y, _##OPS##_wmsub(a.x, b.x, OPS##_mul(a.w, b.w)))),         \
         };                                                                                                             \
     }                                                                                                                  \
                                                                                                                        \
     static inline T P##_dot(P##_t a, P##_t b) {                                                                        \
-        return OPS##_wmadd(a.w, b.w, OPS##_wmadd(a.z, b.z, OPS##_wmadd(a.y, b.y, OPS##_mul(a.x, b.x))));               \
+        return _##OPS##_wmadd(a.w, b.w, _##OPS##_wmadd(a.z, b.z, _##OPS##_wmadd(a.y, b.y, OPS##_mul(a.x, b.x))));      \
     }                                                                                                                  \
                                                                                                                        \
     /* q = qy * qx * qz, each from_axis_angle about its axis: Z, then X, then Y */                                     \
@@ -82,9 +82,9 @@
             b = (P##_t){OPS##_neg(b.x), OPS##_neg(b.y), OPS##_neg(b.z), OPS##_neg(b.w)};                               \
         }                                                                                                              \
         const T wa = OPS##_sub(OPS##_one(), t);                                                                        \
-        return P##_normalize((P##_t){OPS##_wmadd(b.x, t, OPS##_mul(a.x, wa)), OPS##_wmadd(b.y, t, OPS##_mul(a.y, wa)), \
-                                     OPS##_wmadd(b.z, t, OPS##_mul(a.z, wa)),                                          \
-                                     OPS##_wmadd(b.w, t, OPS##_mul(a.w, wa))});                                        \
+        return P##_normalize(                                                                                          \
+            (P##_t){_##OPS##_wmadd(b.x, t, OPS##_mul(a.x, wa)), _##OPS##_wmadd(b.y, t, OPS##_mul(a.y, wa)),            \
+                    _##OPS##_wmadd(b.z, t, OPS##_mul(a.z, wa)), _##OPS##_wmadd(b.w, t, OPS##_mul(a.w, wa))});          \
     }                                                                                                                  \
                                                                                                                        \
     /* Axes r, u, f as columns. If rx + uy + fz > 0: s = 2 sqrt(1 + rx + uy + fz), */                                  \
