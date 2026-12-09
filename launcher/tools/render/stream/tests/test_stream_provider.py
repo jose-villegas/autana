@@ -19,6 +19,8 @@ import framerec  # noqa: E402
 sys.path.insert(0, str(ROOT / "launcher/tools/render"))
 import showcase  # noqa: E402
 from build.c_header import read_define  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from feed_probe_build import build_feed_probe  # noqa: E402
 
 FRAMES = 61
 SHORT_FRAMES = 10
@@ -90,13 +92,7 @@ class StreamProvider(unittest.TestCase):
     def build_probe(cls):
         if hasattr(cls, "probe"):
             return cls.probe
-        project = ROOT / "launcher/tools/render/stream/tests"
-        build_dir = cls.out / "feed-build"
-        for command in (["cmake", "-S", str(project), "-B", str(build_dir)],
-                        ["cmake", "--build", str(build_dir), "--target", "stream_feed_probe", "--parallel"]):
-            run = subprocess.run(command, capture_output=True, text=True, timeout=900)
-            assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
-        cls.probe = build_dir / ("stream_feed_probe.exe" if os.name == "nt" else "stream_feed_probe")
+        cls.probe = build_feed_probe(cls.out / "feed-build")
         return cls.probe
 
     def test_piecewise_feed_and_pack_identity(self):

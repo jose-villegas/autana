@@ -36,6 +36,10 @@ live(char** argv) {
     const size_t chunk = (size_t)strtoul(argv[3], NULL, 10);
     uint8_t* bytes = malloc(chunk);
     if (file == NULL || bytes == NULL || chunk == 0) {
+        if (file != NULL) {
+            fclose(file);
+        }
+        free(bytes);
         return 2;
     }
     stream_forget();
@@ -43,6 +47,8 @@ live(char** argv) {
     char* args[] = {argv[0], "--frames", "1", "--check", "-o", argv[4]};
     int code;
     if (!render_host_open(&stream_provider, sizeof args / sizeof args[0], args, &code)) {
+        fclose(file);
+        free(bytes);
         return code;
     }
     int drawn = 0;
@@ -76,6 +82,10 @@ main(int argc, char** argv) {
     const size_t chunk = (size_t)strtoul(argv[2], NULL, 10);
     uint8_t* bytes = malloc(chunk);
     if (file == NULL || bytes == NULL || chunk == 0) {
+        if (file != NULL) {
+            fclose(file);
+        }
+        free(bytes);
         return 2;
     }
     stream_forget();
