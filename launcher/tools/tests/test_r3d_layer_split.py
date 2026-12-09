@@ -8,6 +8,7 @@ import numpy as np
 
 from test_r3d_stacked_copies import SIDE, TOLERANCE, squares
 from r3d import mesh_import
+from r3d.depth_code import inverse_depth_step
 from r3d.geometry import triangle_areas
 from r3d.import_settings import albedo_jobs, load_import_settings
 from r3d.process_budget import StepRecorder
@@ -54,6 +55,20 @@ class LayerSplitTests(unittest.TestCase):
 
     def test_layer_beyond_gap_is_untouched(self):
         self.assertEqual(len(split(shifted(HALF, 2 * TOLERANCE)).replaced), 0)
+
+    def test_derived_gap_cuts_layers_that_tie_at_the_far_corner(self):
+        from r3d.objects.layer_split import layer_gap, split_layers
+
+        near = 1.0
+        closest, farthest = SIDE, 15 * SIDE
+        points, faces, objects = shifted(HALF)
+        region = (0, 0, closest), (HALF, HALF, farthest)
+        self.assertLess(inverse_depth_step(closest, near), FRONT)
+        self.assertLess(FRONT, inverse_depth_step(farthest, near))
+        gap = layer_gap(points[faces], region, near)
+        self.assertEqual(split_layers(points, faces, objects, gap).replaced.tolist(), [0, 1])
+        clamped = layer_gap(points[faces], region, near, far=closest)
+        self.assertEqual(len(split_layers(points, faces, objects, clamped).replaced), 0)
 
     def test_opposite_winding_is_untouched(self):
         points, faces, objects = shifted(HALF)
