@@ -539,11 +539,11 @@ class FullGpuSchedulingTests(unittest.TestCase):
         from concurrent.futures import Future
         from types import SimpleNamespace as NS
         from r3d import fitted_variant as fitted, import_settings, bake_fidelity, cost_model
-        from r3d.process_budget import MEASURE_BYTES
+        from r3d.process_budget import MEASURE_BYTES, ORBIT_BYTES
         job = NS(renderer=NS(fit=NS(normal_weight=.3),
                              variant=NS(name="full", triangles=6000)), asset_name="room.hall")
         scene = NS(renderers=[], objects=[])
-        consumed, measured, completed = [], {}, []
+        consumed, measured, completed, orbits = [], {}, [], []
         step = dict(wall_s=1, triangles_in=4, triangles_out=3, peak_ram_bytes=None, peak_vram_bytes=None)
 
         class Keeper(FakeKeeper):
@@ -560,6 +560,11 @@ class FullGpuSchedulingTests(unittest.TestCase):
 
         class Executor:
             def submit(self, function, *args, **kwargs):
+                if function is stages.run and kwargs == {"estimates": ORBIT_BYTES}:
+                    orbits.append(args)
+                    future = Future()
+                    future.set_result(None)
+                    return future
                 if function is not stages.measure_worker or kwargs != {"estimates": MEASURE_BYTES, "priority": True}:
                     raise AssertionError((function, kwargs))
                 label, _job, mesh, inputs = args[:4]
@@ -602,8 +607,15 @@ class FullGpuSchedulingTests(unittest.TestCase):
                     mock.patch.object(stages, 'machine_table', return_value='machine fixture'), \
                     mock.patch.object(stages, 'submit_light_fits', return_value='light fits') as light, \
                     mock.patch.object(stages, 'light_sheets') as sheets:
-                stages._gpu(NS(smoke=False, scene=Path("other.scene.toml"), object="hall"), out, root / 'work', Executor())
+                stages._gpu(NS(smoke=False, scene=Path("other.scene.toml"), object="hall", orbit_material="urn",
+                               orbit_side=4), out, root / 'work', Executor())
             light.assert_called_once_with(keeper, Path('other.scene.toml'), work)
+            (command, log), = orbits
+            self.assertEqual(command[1:], [stages.ROOT / "launcher/tools/r3d/cards/octahedral/orbit.py",
+                                           Path("other.scene.toml"), "--object", "hall", "--material", "urn", "--side",
+                                           4, "--out", out / "render/gpu/impostor-orbit.gif"],
+                             "the orbit is admitted as one more worker, under ORBIT_BYTES")
+            self.assertEqual(log, work / "orbit.log")
             self.assertEqual(sheets.call_args.args[0], 'light fits')
             build_host.assert_called_once_with(stages.HOST_SCRIPT, work / 'host', Path('other.scene.toml'))
             placed.assert_called_once_with(scene, "hall")

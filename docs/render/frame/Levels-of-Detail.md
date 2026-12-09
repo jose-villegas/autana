@@ -67,7 +67,7 @@ Flat shading samples once per face. Both prefer the nearest level-0 surface faci
 
 Settings: [`lod.*`](../Render-Settings.md#lod). The rest mesh is one
 hierarchy across welded objects. Each copy shape draws its shared mesh levels, then its impostor as the projected error falls;
-one whose impostor passes the [switch test](../offline/Mesh-Import.md#simplify) at every measured height, up to the panel's
+one whose impostor passes the [switch test](../offline/Impostors.md#the-switch-test) at every measured height, up to the panel's
 full height, draws only the impostor.
 
 Each coverage cap along the paths, against the finest level. Blocks popping is

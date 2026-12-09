@@ -16,7 +16,7 @@
     __attribute__((aligned(CONFIG_ESP32S3_INSTRUCTION_CACHE_LINE_SIZE), patchable_function_entry(slots, slots)))
 /* IRAM saves about a tenth of draw cycles in dense scenes and avoids
  * instruction cache misses in cull setup. Entries need 4-byte alignment.
- * IRAM budget: release 7060 B, dev 7056 B, diag 7056 B */
+ * IRAM budget: release 7064 B, dev 7060 B, diag 7060 B */
 #define RENDER_IRAM_ATTR   IRAM_ATTR __attribute__((aligned(4)))
 /* The draw path's copies for a view that skips clusters behind drawn depth
  * (render_view_t.skip_hidden), placed with the draw path. IRAM is granted per

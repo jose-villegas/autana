@@ -923,6 +923,8 @@ def load_scene(path):
 
 
 def scene_mesh_renderer(scene, name):
-    """Find a named static mesh renderer job in a loaded scene."""
-    return next((job for job in scene.renderers if job.object.name == name and job.object.kind == "mesh_renderer"),
-                None)
+    """The named static mesh renderer job in a loaded scene, or None; SettingsError when two share the name."""
+    jobs = [job for job in scene.renderers if job.object.name == name and job.object.kind == "mesh_renderer"]
+    if len(jobs) > 1:
+        raise SettingsError(f"scene objects: {len(jobs)} mesh renderers are named {name!r}")
+    return jobs[0] if jobs else None
