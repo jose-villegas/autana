@@ -335,17 +335,17 @@ def measured_switch(src, carved, impostor, scene, query, levels, tolerance_px, *
             versions[1] = level_version(pixels)[0]
             for eye in views:
                 toward = eye if to_source is None else place(eye[None], *to_source)[0]
-                drawn = card_version(impostor.view(np.linalg.solve(copy.linear, toward - source_centre)))
-                versions[2] = drawn.query
-                mips = projected_mask_levels(drawn.corners, drawn.texels, eye, world_centre, focal, camera.near_z,
-                                             drawn.levels)
-                if not np.array_equal(mips, drawn.mips):
-                    tri_m = drawn.replacement.tri_m.copy()
-                    tri_m[drawn.faces] += mips
-                    model = with_triangles(drawn.replacement, drawn.replacement.tri_v, drawn.replacement.tri_t, tri_m)
-                    mask_filter = drawn.query[0].hit_filter
-                    drawn.query[0].hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
-                    drawn.mips = mips
+                shown = card_version(impostor.view(np.linalg.solve(copy.linear, toward - source_centre)))
+                versions[2] = shown.query
+                mips = projected_mask_levels(shown.corners, shown.texels, eye, world_centre, focal, camera.near_z,
+                                             shown.levels)
+                if not np.array_equal(mips, shown.mips):
+                    tri_m = shown.replacement.tri_m.copy()
+                    tri_m[shown.faces] += mips
+                    model = with_triangles(shown.replacement, shown.replacement.tri_v, shown.replacement.tri_t, tri_m)
+                    mask_filter = shown.query[0].hit_filter
+                    shown.query[0].hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
+                    shown.mips = mips
                 values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, size, to_source)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
