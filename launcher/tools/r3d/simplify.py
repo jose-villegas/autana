@@ -1,7 +1,7 @@
 """Collapse lit geometry under shared shape error, preserving contacts and placed copies."""
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 import math
 import pathlib
@@ -15,8 +15,9 @@ from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
 from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
                       merge_vertex_locks, prune_components, simplify_with_update)
-from .objects import allocate, detail
-from .repair import repair, seal_tolerance
+from .objects import allocate, contact, detail, skirts
+from .objects.skirts import SkirtEdges
+from .repair import repair, seal_tolerance, weld_borders
 from .tessellate import split_marked_edges
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "device"))
@@ -108,6 +109,8 @@ class Allocation:
     double_sided: tuple = ()
     held: object = None
     stand_ins: dict | None = None
+    defer_skirts: bool = False
+    skirts: SkirtEdges | None = field(init=False, default=None)
 
 
 def object_groups(pos, tris, tri_o, *, welded=None):
@@ -134,8 +137,10 @@ def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=
     held = np.zeros(len(tris), dtype=bool) if allocation.held is None else np.asarray(allocation.held, dtype=bool)
     options = REGULARIZE | PERMISSIVE
     if seal_seams:
+        held_vertices = np.zeros(len(pos), dtype=bool)
+        held_vertices[tris[held]] = True
         pos, rgb, tris, ownership = repair(pos, rgb, tris, np.column_stack([labels, tri_o, held]),
-                                           seal_tolerance(position_scale))
+                                           seal_tolerance(position_scale), held=held_vertices)
         labels, tri_o, held = ownership.T
         held = held.astype(bool)
         options = REGULARIZE_LIGHT | PERMISSIVE
@@ -630,12 +635,12 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
                 floor_groups = set(owner_groups[owner_material[list(floor_labels), 0]])
                 if not accepts(p, t, owner_groups[owners], floor_groups, target) and len(pins):
                     return None
+            mesh = p, c, t, materials
             ids, counts = np.unique(owners, return_counts=True)
             row = dict(objects=[name for group in groups for name in names[group]], copies=1, budget=target, error=error,
                        output_triangles=len(t), locked_vertices=int(locks[collapse[0]].sum()),
                        object_triangles=dict(zip(ids.tolist(), counts.tolist())))
-            mesh = p, c, t, materials
-            return mesh, row, [mesh]
+            return (mesh, owners), row, [mesh]
 
         return _Pass(rows, locks, run, target, preserve_count=len(groups) == 1)
 
@@ -657,8 +662,7 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
                 # A floor restored after the pooled collapse can spend triangles the pool already used.
                 if group in floor_groups and (len(t) > target or len(faces) != count):
                     over.add(group)
-                elif not np.array_equal(pos[source], p[faces]) and detail.surface_error(
-                        pos, source, p, faces) > caps[group]:
+                elif not np.array_equal(pos[source], p[faces]) and prepared[group][1].surface.error(p, faces) > caps[group]:
                     over.add(group)
             if rejected is None:
                 rejected = over
@@ -688,12 +692,10 @@ def _shared_seams(welded, tris, owners):
 
 def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, deviation, options, position_scale,
                      held_locks, held, probes=None):
-    from .objects.contact import contact_graph
-
     selected = (match_meshes(tri_o, labels, allocation.object_names, allocation.material_names, allocation.meshes)
                 if allocation.selection is None else {obj: rule for obj, rule in allocation.selection.items()
                                                        if np.any(tri_o == obj)})
-    edges = contact_graph(pos, tris, tri_o, position_scale) if selected else ()
+    edges = contact.contact_graph(pos, tris, tri_o, position_scale)
     parts, policies = _mesh_passes(tri_o, selected, edges)
     locks = held_locks.copy()
     _lock_contacts(locks, edges, policies)
@@ -710,6 +712,15 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
 
     object_names = allocation.object_names or tuple(map(str, range(int(tri_o.max(initial=0)) + 1)))
     rest_indices = np.flatnonzero(rest)
+    tick = seal_tolerance(position_scale)
+    pairs, partners = contact.classify_contacts(pos, tris[rest], tri_o[rest], edges, tick)
+    if pairs:
+        _, before = weld_map(pos.astype(np.float32), tolerance=None)
+        holds = locks | _shared_seams(before, tris, ~rest)
+        pos, rejected_locks, snapped, stuck = weld_borders(pos, tris, pairs, holds)
+        locks |= rejected_locks
+    else:
+        snapped = stuck = 0
     _, welded = weld_map(pos.astype(np.float32), tolerance=None)
     groups = object_groups(pos, tris[rest], tri_o[rest], welded=welded)
     rest_rows, rest_names = {}, {}
@@ -758,13 +769,21 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         if probes is not None:
             _seal_passes(probes, carved_passes + rest_passes)
         shapes, shared = [p.result for p in carved_passes], [p.row for p in carved_passes]
-        emitted, rest_report = [p.result for p in rest_passes], [p.row for p in rest_passes]
+        emitted, rest_report = [p.result[0] for p in rest_passes], [p.row for p in rest_passes]
+        rest_mesh = _join_passes(emitted) if emitted else None
+        borders = None
+        if partners and rest_mesh is not None:
+            # Supporting objects can land in different passes with different caps.
+            owners = np.concatenate([p.result[1] for p in rest_passes])
+            borders = skirts.skirt_edges(rest_mesh[0], rest_mesh[2], owners, partners)
+        skirted = len(borders.adjacent) if borders is not None else 0
+        skirt_triangles = skirted * skirts.TRIANGLES_PER_QUAD
         for obj, piece in stand_in_pieces.items():
             count = len(stand_ins[obj][2])
             rest_report.append(dict(objects=[object_names[obj]], copies=1, budget=budget.counts[piece.name],
                                     error=allocate.piece_error(piece, budget.error, budget.floor_share),
                                     output_triangles=count, locked_vertices=0, object_triangles={obj: count}))
-        rest_count = sum(row['output_triangles'] for row in rest_report)
+        rest_count = sum(row['output_triangles'] for row in rest_report) + skirt_triangles
         rest_budget = sum(row['budget'] for row in rest_report)
         drawn = allocation.fixed[0] + rest_count + sum(row['drawn_triangles'] for row in shared)
         stored = allocation.fixed[1] + rest_count + sum(row['stored_triangles'] for row in shared)
@@ -773,7 +792,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             f"stored {stored}/{allocation.ceiling}, split reserve {reserve}")
         if allocate.within(drawn + reserve, stored + reserve, triangles, allocation.ceiling):
             break
-        rest_excess = max(0, rest_count - rest_budget)
+        rest_excess = max(rest_excess, rest_count - rest_budget)
         costs = {piece.name: (max(0, row['output_triangles'] - budget.counts[piece.name]), row['stored_meshes'])
                  for (_, piece), row in zip(prototypes, shared)}
     allocate.check(drawn + reserve, stored + reserve, triangles, allocation.ceiling)
@@ -782,19 +801,38 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     for shape in shapes:
         if shade is not None:
             # Shared copies shade in prototype material order, which their triangle list shares.
-            shape['copies'] = [(instance, shade(*lit, groups=shape['materials'])) for instance, lit in shape['copies']]
-    if emitted:
-        result = _join_passes(emitted)
-        if len(emitted) > 1:
-            p, c, t, m = result
+            shape['copies'] = [(instance, shade(*lit, groups=shape['materials'])[0]) for instance, lit in shape['copies']]
+    emitted = []
+    if rest_mesh is not None:
+        p, c, t, m = rest_mesh
+        if len(rest_passes) > 1:
             first, welded = weld_map(np.column_stack([p, c]), tolerance=None)
-            result = p[first], c[first], welded[t], m
-        if len(result[2]) and shade is not None and np.any(np.isin(tri_o[rest], list(selected))):
-            result = shade(*result)
-        emitted = [result]
+            p, c, t = p[first], c[first], welded[t]
+        if len(t) and shade is not None and np.any(np.isin(tri_o[rest], list(selected))):
+            source_count = len(t)
+            (p, c, t, m), source_rows = shade(p, c, t, m)
+            removed = source_count - len(t)
+            if borders is not None:
+                rows = np.full(source_count, -1, dtype=int)
+                rows[source_rows] = np.arange(len(t))
+                adjacent = rows[borders.adjacent]
+                keep = adjacent >= 0
+                borders = SkirtEdges(adjacent[keep], borders.corners[keep], borders.normals[keep],
+                                     borders.depth[keep]) if keep.any() else None
+                skirted = int(keep.sum())
+                kept_triangles = skirted * skirts.TRIANGLES_PER_QUAD
+                removed += skirt_triangles - kept_triangles
+                skirt_triangles = kept_triangles
+            drawn -= removed
+            stored -= removed
+            reserve = allocate.split_reserve(rest_count - removed, allocation.split_rate)
+        emitted.append((p, c, t, m))
     emitted.extend(stand_ins.values())
     if allocation.shapes is None:
-        emitted[:0] = [lit for shape in shapes for _, lit in shape['copies']]
+        placed = [lit for shape in shapes for _, lit in shape['copies']]
+        if borders is not None and placed:
+            borders = replace(borders, adjacent=borders.adjacent + sum(len(mesh[2]) for mesh in placed))
+        emitted[:0] = placed
     else:
         allocation.shapes.extend(shapes)
     log(f"  allocation_trials={trial + 1}")
@@ -809,6 +847,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             error=budget.error, floor_share=budget.floor_share, allocation_trials=trial + 1, rest_budget=rest_budget, ceiling=allocation.ceiling, split_reserve=reserve,
             passes=shared + rest_report, meshes=shared, scene_total=drawn, stored_total=stored, output_triangles=drawn,
             object_triangles=dict(object_triangles),
+            rest_contacts=dict(snapped_pairs=snapped, rejected_components=stuck,
+                               skirted_edges=skirted, skirt_triangles=skirt_triangles),
             contacts=[dict(a=object_names[e.a], b=object_names[e.b], unshared=e.unshared,
                            vertices_a=e.vertices_a.tolist(), vertices_b=e.vertices_b.tolist()) for e in edges])
     if not emitted:
@@ -818,6 +858,10 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         rounded = np.clip(np.rint(colours), 0, 255)
         colours = merge_close_colours(np.round(positions * position_scale).astype(np.int64), rounded,
                                       SEAM_COLOUR_TOLERANCE)
+    if allocation.defer_skirts:
+        allocation.skirts = borders
+    else:
+        positions, colours, triangles, materials = skirts.append_skirts(positions, colours, triangles, materials, borders)
     return positions, colours, triangles, materials
 
 

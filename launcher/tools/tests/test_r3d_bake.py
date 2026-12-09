@@ -33,7 +33,7 @@ try:
                               read_lit_mesh, validate, weld_quantised, write_lit_mesh)
     from r3d.meshopt import build_meshlets, simplify_with_update
     from r3d.cluster_tree import build_tree, flatten_tree, node_bounds
-    from r3d.repair import _weld_borders, repair
+    from r3d.repair import repair
     from r3d import simplify as simplify_module
     from r3d.meshopt import PERMISSIVE, REGULARIZE
     from r3d.simplify import Allocation, SEAM_COLOUR_TOLERANCE, _label_after, _run_pass, colour_weight, merge_close_colours, simplify
@@ -222,8 +222,16 @@ class RepairStepTests(unittest.TestCase):
         tolerance = 0.125  # a power of two, so a distance can sit exactly on it
         for offset, welded in ((0.0625, True), (tolerance, True), (0.126, False)):
             p = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (1 + offset, 0, 0), (2, 0, 0), (1 + offset, 1, 0)], dtype=float)
-            out = _weld_borders(p, np.array([(0, 1, 2), (3, 4, 5)]), tolerance)
+            tris = np.array([(0, 1, 2), (3, 4, 5)])
+            out, _, _, _ = repair(p, np.zeros_like(p), tris, np.zeros(len(tris), dtype=int), tolerance)
             self.assertEqual(bool(np.array_equal(out[1], out[3])), welded, f"offset {offset}")
+
+    def test_repair_welds_a_border_edge_shorter_than_tolerance(self):
+        tolerance = 0.125
+        p = np.array([(0, 0, 0), (tolerance / 2, 0, 0), (0, 1, 0)], dtype=float)
+        faces = np.array([(0, 1, 2)])
+        out, _, _, _ = repair(p, np.zeros_like(p), faces, np.zeros(len(faces), dtype=int), tolerance)
+        np.testing.assert_array_equal(out[0], out[1])
 
     def test_a_weld_closes_the_seam_between_pieces_offset_by_less_than_the_tolerance(self):
         p, tris = two_pieces(gap=0.0625)
@@ -237,7 +245,7 @@ class RepairStepTests(unittest.TestCase):
         border = {a for a, b in edges if (b, a) not in set(edges)} | {b for a, b in edges if (b, a) not in set(edges)}
         interior = [i for i in range(len(p)) if i not in border]
         self.assertTrue(interior)
-        out = _weld_borders(p, tris, 0.2)
+        out, _, _, _ = repair(p, np.zeros_like(p), tris, np.zeros(len(tris), dtype=int), 0.2)
         self.assertTrue(np.array_equal(out[interior], p[interior]))
 
     def test_a_vertex_added_on_a_split_edge_takes_the_colour_the_edge_has_there(self):
