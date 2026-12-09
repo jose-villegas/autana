@@ -246,6 +246,9 @@ count_frame(raster_cull_t* s, const raster_t* raster) {
         const r3d_lit_mesh_t* mesh = instance->mesh;
         const r3d_batch_draw_t* copy = raster_drawn_copy(raster, i);
         if (copy != NULL) {
+            if (mesh == copy->batch->far) {
+                s->frame.copies_far++;
+            }
             r3d_batch_copy_mesh(copy->batch, mesh, copy->copy, &s->count_mesh);
             mesh = &s->count_mesh;
         }
