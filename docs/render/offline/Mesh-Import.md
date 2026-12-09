@@ -480,9 +480,35 @@ Camera views do not enter the allocation. `objects_report.py SCENE --object
 NAME --out DIR --carved BUNDLE` shows counts, surface error and the finest floor with
 a source and baked comparison sheet.
 
-Objects touch when a vertex lies within `repair.seal_tolerance` of the other's
-surface. `objects/contact.py` owns the graph and both sides' border vertices.
-The tolerance is the reciprocal of `output.position_scale`.
+Contacts come from the prepared mesh after visibility, midsurfaces and any
+`seal_seams` repair. The graph describes the surfaces the collapse can move.
+The contact tolerance is one position tick, the reciprocal of
+`output.position_scale`.
+
+```mermaid
+flowchart LR
+    Contact[Open contact edges] -->|Matching seam| Snap[Snap before grouping]
+    Contact -->|Other touching edges| Exposed{Exposed after collapse?}
+    Exposed -->|Yes| Skirt[Add a skirt]
+    Exposed -->|No| Keep[Keep the edge]
+```
+
+With `seal_seams`, repair welds nearby open borders and splits T-junctions.
+Rest contacts use the same weld for runs of matching edges. The weld keeps
+corner attributes and locks connected moves that conflict with held positions
+or would fold a triangle.
+
+An open edge qualifies when its endpoints and midpoint touch the prepared
+partner. The skirt extends opposite the nearest partner face's normal. Its
+depth covers the edge's measured gap to the partner, with one tick as the
+minimum.<sup>[[162]](../../Citations.md#ulrich-2002)</sup>
+
+The parent face supplies winding, sidedness, material and final colours.
+The allocator counts both triangles of each strip in the drawn and stored
+costs. The report lists them under rest contacts. Outline and surface-error
+checks use the simplified surface.
+
+Selected meshes follow these seam policies.
 
 | Policy | Simplification | Seam |
 |---|---|---|

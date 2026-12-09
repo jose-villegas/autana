@@ -1032,7 +1032,7 @@ class SharedErrorTests(unittest.TestCase):
             return result, [], budget, 0
 
         def shade(p, c, t, m, **kwargs):
-            return p, c, t, m
+            return (p, c, t, m), np.arange(len(t))
 
         with patch.object(simplify, "stand_in_within", side_effect=stand):
             lit = Mock(side_effect=shade)
