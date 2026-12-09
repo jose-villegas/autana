@@ -219,6 +219,28 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(rows[-1].pixels, smallest)
         self.assertGreater(rows[-1].iou, 0)
 
+    def test_a_view_dependent_impostor_is_judged_by_the_view_toward_each_eye(self):
+        from dataclasses import replace
+
+        from r3d.cards.impostor import make_impostor
+
+        slab = {'slab': (SLAB, BOX_FACES)}
+        settings, src = source_of(self.root, slab)
+        plain = make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed)
+        aside = dict(plain.shape, positions=plain.shape['positions'] + [0, 0, -SIDE])
+        directions = []
+
+        def toward_eye(direction):
+            directions.append(direction)
+            return 1
+
+        viewed = replace(plain, views=(aside, plain.shape), view_of=toward_eye)
+        self.assertEqual(self.sweep(slab, impostor=viewed), self.sweep(slab, impostor=plain))
+        # The camera region sits above the slab along +z, so every eye's copy-local direction points that way.
+        self.assertTrue(directions and all(direction[2] > 0 for direction in directions))
+        self.assertNotEqual(self.sweep(slab, impostor=replace(viewed, view_of=lambda direction: 0))[1],
+                            self.sweep(slab, impostor=plain)[1])
+
     def test_slab_switches_at_the_largest_height_its_cards_stay_within_a_pixel(self):
         from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, sweep_pixels
 
