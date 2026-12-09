@@ -12,8 +12,8 @@ switch: from the switch rows octahedral/compare.py writes, one per prototype, me
   error and silhouette overlap against the copy's height per method, and DIR/STEM.md per scene: each
   prototype's switch height and mask bytes per method.
 path: the scene viewer's counts along the camera path with impostors drawn and with render.lod.far off: STEM.png,
-  the triangles submitted and the copies drawn far; STEM-sheet.png, the frame with the most far copies both ways
-  and their difference; DIR/STEM.md, the path's triangles both ways.
+  the triangles the impostors save and the copies drawn far; STEM-sheet.png, the frame whose pictures differ most
+  both ways, and their difference; DIR/STEM.md, the path's triangles both ways.
 """
 
 import argparse
@@ -23,11 +23,13 @@ import sys
 from collections import defaultdict
 
 import numpy as np
+from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 sys.path.insert(0, str(ROOT / "launcher/tools/render"))
-from cull_figures import FRAMES, cull, frames_at, path_ms, read_counts, video, viewer
+from check_avi import read_video
+from cull_figures import FRAMES, cull, path_ms, read_counts, video, viewer
 from docs.figures import save_png
 from docs.plot_style import FAINT, INK, LABEL_SIZE, MUTED, SLOTS, figure, save_themes, style_axes, subplots
 from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
@@ -176,25 +178,27 @@ def path(args):
     far = [row["copies_far"] for row in on]
     seconds = [row["ms"] / 1000 for row in on]
 
-    fig, (triangles, copies) = subplots(1, 2, PATH_SIZE)
-    triangles.plot(seconds, [row["triangles_submitted"] for row in off], color=MUTED, label="render.lod.far off")
-    triangles.plot(seconds, [row["triangles_submitted"] for row in on], color=SLOTS[0], label="impostors drawn")
+    fig, (saved, copies) = subplots(1, 2, PATH_SIZE)
+    saving = [far_off["triangles_submitted"] - drawn["triangles_submitted"] for drawn, far_off in zip(on, off)]
+    saved.plot(seconds, saving, color=SLOTS[0])
     copies.plot(seconds, far, color=SLOTS[1])
-    style_axes(triangles, f"{args.label}: triangles submitted")
+    style_axes(saved, f"{args.label}: triangles the impostors save")
     style_axes(copies, f"{args.label}: copies drawn far")
-    for axis in (triangles, copies):
+    for axis in (saved, copies):
         axis.set_xlabel("seconds along the camera path")
         axis.grid(color=FAINT)
-    triangles.legend(fontsize=LABEL_SIZE)
     save_themes(fig, args.out / f"{args.stem}.png")
 
-    index = int(np.argmax(far))
     shaded = ["--view", "shaded"]
-    with_far, = frames_at(video(args, "on", shaded, dt), [index])
-    without, = frames_at(video(args, "off", [*shaded, *FAR_OFF], dt), [index])
+    with_far = list(read_video(video(args, "on", shaded, dt))[1])
+    without = list(read_video(video(args, "off", [*shaded, *FAR_OFF], dt))[1])
+    changed = [int(np.any(a != b, axis=2).sum()) for a, b in zip(without, with_far)]
+    index = max(range(len(far)), key=lambda frame: (changed[frame], far[frame]))
+    pictures = [Image.fromarray(frames[index]) for frames in (without, with_far)]
     at = f"{index * dt / 1000:.1f} s"
-    save_png(still_sheet([[(f"render.lod.far off, {at}", without), (f"impostors drawn, {far[index]} far", with_far),
-                           diff_panel(without, with_far)]]), args.out / f"{args.stem}-sheet.png")
+    panels = [(f"render.lod.far off, {at}", pictures[0]), (f"impostors drawn, {far[index]} far", pictures[1]),
+              diff_panel(*pictures)]
+    save_png(still_sheet([panels]), args.out / f"{args.stem}-sheet.png")
     (args.tables / f"{args.stem}.md").write_text(path_table(args.label, on, off, far), encoding="utf-8")
 
 
