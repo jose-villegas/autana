@@ -382,15 +382,14 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     with recorder.step("layer split", len(tri_v)) as step:
         camera = seal_camera(scene)
         if camera is not None and camera[0] is not None and len(tri_v):
-            region, near = camera
-            far = getattr(scene.camera.component, "far_z", None)
+            region = camera[0]
             corners = src.p[tri_v]
             owner = getattr(job, "object", None)
             if owner is None or (owner.identity and owner.parent is None):
-                gap = layer_gap(corners, region, near, far=far)
+                gap = layer_gap(corners, region)
             else:
                 placed = world_placement(scene, owner)
-                gap = layer_gap(corners @ placed.matrix.T + placed.position, region, near, far=far)
+                gap = layer_gap(corners @ placed.matrix.T + placed.position, region)
                 normal = face_normals(src.p, tri_v)[0]
                 gap *= np.linalg.norm(normal @ np.linalg.inv(placed.matrix), axis=1)
             # Cutout textures can reveal another surface and two-sided materials can be seen from behind.

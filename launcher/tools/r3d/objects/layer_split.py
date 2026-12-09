@@ -1,19 +1,19 @@
 """Subtract the parts of a source surface that a nearer, depth-tied layer draws."""
 
 from dataclasses import dataclass
-from itertools import product
 
 import numpy as np
 import shapely
 
-from r3d.depth_code import inverse_depth_step
-from r3d.geometry import closest_point_on_triangles, face_normals, grouped_indices, hit_barycentrics
+from r3d.geometry import face_normals, grouped_indices, hit_barycentrics
 from r3d.objects.contact import PAIR_BATCH
 from r3d.objects.stacked_copies import COINCIDENT_PARALLEL
 
-# Fixed-gap candidates allow one part in a hundred of the camera distance, with a model-unit floor.
-FIXED_GAP_SHARE = 0.01
-FIXED_GAP_FLOOR = 0.25
+# The layer separation below which the depth buffer ties at the distances the camera region sees:
+# a share of the face's distance from the region, never under a floor in model units. Measured on
+# two facade layers a fraction of a depth step apart that alternated pixel by pixel; this gap cuts them.
+LAYER_GAP_SHARE = 0.01
+LAYER_GAP_FLOOR = 0.25
 # Ignore cuts smaller than this share of the parent face.
 MIN_COVERED_SHARE = 0.01
 # An independently drawn piece must have at least this area in squared model units.
@@ -41,25 +41,13 @@ class LayerSplit:
     kept_whole: dict[int, LayerCoverage]
 
 
-def layer_gap(corners, region, near, *, far=None, fixed=False):
-    """One depth step at the farthest camera corner, capped at the far plane when present.
-
-    The fixed alternative uses the nearest distance between the face bounds and camera region.
-    """
-    if fixed:
-        lo, hi = region
-        delta = np.maximum(np.maximum(lo - corners.max(axis=1), corners.min(axis=1) - hi), 0)
-        distance = np.linalg.norm(delta, axis=1)
-        return np.maximum(FIXED_GAP_SHARE * distance, FIXED_GAP_FLOOR)
-    a, b, c = np.asarray(corners, dtype=np.float64).transpose(1, 0, 2)
-    distance = np.zeros(len(corners))
-    for corner in product(*zip(*region)):
-        eye = np.broadcast_to(corner, a.shape)
-        _, depth = closest_point_on_triangles(eye, a, b, c)
-        np.maximum(distance, depth, out=distance)
-    if far is not None:
-        np.minimum(distance, far, out=distance)
-    return inverse_depth_step(distance, near)
+def layer_gap(corners, region):
+    """Per face, the separation below which two parallel layers tie, from the face bounds' distance
+    to the camera region."""
+    lo, hi = region
+    delta = np.maximum(np.maximum(lo - corners.max(axis=1), corners.min(axis=1) - hi), 0)
+    distance = np.linalg.norm(delta, axis=1)
+    return np.maximum(LAYER_GAP_SHARE * distance, LAYER_GAP_FLOOR)
 
 
 def layer_pairs(p, tris, objects, gap, *, inner_ok=True, outer_ok=True):
