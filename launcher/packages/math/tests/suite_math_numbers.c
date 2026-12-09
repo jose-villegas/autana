@@ -984,6 +984,7 @@ test_fma_rounds_float_once(void) {
     const float expected = 0x1.fffffcp-25F;
     TEST_ASSERT_TRUE(expected != a * b + acc);
     TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_fma(a, b, acc)));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(_mathf_wmadd(a, b, acc)));
 #endif
 }
 
