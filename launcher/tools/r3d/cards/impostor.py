@@ -257,7 +257,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *, details=None)
     is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
     the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
     each row states the impostor's card deviation as parallax at the copy's nearest point."""
-    query, size, panel_scale, placement, tolerance_px = view.query, view.size, view.panel_scale, view.placement, view.tolerance
+    query, size, panel_scale = view.query, view.size, view.panel_scale
+    placement, tolerance_px = view.placement, view.tolerance
     camera = getattr(getattr(scene, 'camera', None), 'component', None)
     if camera is None or camera.region is None:
         return None, []
