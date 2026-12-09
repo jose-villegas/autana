@@ -384,10 +384,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         if camera is not None and camera[0] is not None and len(tri_v):
             region, near = camera
             corners = src.p[tri_v]
-            if job.object.identity:
+            owner = getattr(job, "object", None)
+            if owner is None or (owner.identity and owner.parent is None):
                 gap = layer_gap(corners, region, near)
             else:
-                placed = world_placement(scene, job.object)
+                placed = world_placement(scene, owner)
                 gap = layer_gap(corners @ placed.matrix.T + placed.position, region, near)
                 normal = face_normals(src.p, tri_v)[0]
                 gap *= np.linalg.norm(normal @ np.linalg.inv(placed.matrix), axis=1)

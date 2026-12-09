@@ -821,9 +821,10 @@ def flight_camera(scene):
 
 def seal_camera(scene):
     """The region and near plane for leak probes, or None without a scene camera."""
-    if scene is None or scene.camera is None:
+    camera = getattr(scene, "camera", None)
+    if camera is None:
         return None
-    return scene.region, scene.camera.component.near_z
+    return scene.region, camera.component.near_z
 
 
 def load_scene(path):
