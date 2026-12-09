@@ -28,88 +28,88 @@ Warm cycles per op, generated from the committed capture.
 
 | function | type | cycles/op warm | cold cycles/call (I-cache refill) | board insn/op | QEMU insn/op | cycles/insn | fused/approx ops; calls | max error |
 |---|---|---:|---:|---:|---:|---:|---|---|
-| add (vec3) | f | 15.2 | 1527.0 | 14.4 | 14.2 | 1.1 | - | - |
-| add (vec3) | i | 14.2 | 1405.0 | 14.4 | 14.2 | 1.0 | - | - |
-| add (vec3) | s | 22.3 | 2347.0 | 22.5 | 31.4 | 1.0 | - | - |
-| add (vec3) | x | 58.3 | 5792.0 | 43.5 | 44.4 | 1.3 | - | - |
-| convert | f_to_i | 94.4 | 8602.0 | 61.0 | 62.0 | 1.5 | - | - |
-| convert | f_to_s | 103.4 | 8926.0 | 74.6 | 75.5 | 1.4 | - | - |
-| convert | f_to_x | 109.5 | 9574.0 | 81.3 | 70.5 | 1.3 | - | - |
-| convert | i_to_f | 11.2 | 1234.0 | 11.4 | 11.2 | 1.0 | - | - |
-| convert | s_to_f | 14.3 | 1692.0 | 14.4 | 14.3 | 1.0 | - | - |
-| convert | x_to_f | 14.3 | 1684.0 | 14.4 | 14.3 | 1.0 | - | - |
-| dot (vec3) | f | 17.2 | 1654.0 | 12.4 | 12.2 | 1.4 | madd.s | - |
-| dot (vec3) | i | 24.2 | 2224.0 | 24.4 | 24.2 | 1.0 | - | - |
-| dot (vec3) | s | 24.2 | 2206.0 | 24.4 | 24.2 | 1.0 | - | - |
-| dot (vec3) | x | 83.6 | 9291.0 | 64.8 | 65.8 | 1.3 | - | - |
-| lerp (vec3) | f | 19.3 | 1930.0 | 17.4 | 17.3 | 1.1 | madd.s | - |
-| lerp (vec3) | i | 101.2 | 8475.0 | 92.5 | 93.4 | 1.1 | - | - |
-| lerp (vec3) | s | 29.3 | 2626.0 | 29.4 | 31.3 | 1.0 | - | - |
-| lerp (vec3) | x | 125.3 | 12229.0 | 98.5 | 99.5 | 1.3 | - | - |
-| [normalize_div](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 1111.7 | 76545.0 | 905.2 | 907.9 | 1.2 | calls __udivdi3, mathi_isqrt64_digits | - |
-| normalize (vec3) | f | 57.3 | 5240.0 | 29.5 | device-only instruction | 1.9 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | 1 step (sweep) |
-| [normalize (vec3)](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 333.7 | 27543.0 | 267.7 | device-only instruction | 1.2 | madd.s msub.s rsqrt0.s; calls __assert_func, mathx_rsqrt_q30 | [fast paths](../packages/Fast-Paths.md#mathx-rsqrt-q30) |
-| scale (vec3) | f | 13.2 | 1258.0 | 12.4 | 12.2 | 1.1 | - | - |
-| scale (vec3) | i | 12.2 | 1180.0 | 12.4 | 12.2 | 1.0 | - | - |
-| scale (vec3) | s | 20.3 | 2052.0 | 20.5 | 30.4 | 1.0 | - | - |
-| scale (vec3) | x | 64.0 | 7125.0 | 48.7 | 49.0 | 1.3 | - | - |
+| add (vec3) | f | 15.2 | 1445.0 | 14.4 | 14.2 | 1.1 | - | - |
+| add (vec3) | i | 14.2 | 1459.0 | 14.4 | 14.2 | 1.0 | - | - |
+| add (vec3) | s | 22.3 | 2230.0 | 22.5 | 31.4 | 1.0 | - | - |
+| add (vec3) | x | 57.3 | 5736.0 | 43.5 | 44.4 | 1.3 | - | - |
+| convert | f_to_i | 94.4 | 8665.0 | 61.0 | 62.0 | 1.5 | - | - |
+| convert | f_to_s | 106.4 | 9459.0 | 74.6 | 75.5 | 1.4 | - | - |
+| convert | f_to_x | 109.5 | 9647.0 | 81.5 | 70.5 | 1.3 | - | - |
+| convert | i_to_f | 11.2 | 1300.0 | 11.4 | 11.2 | 1.0 | - | - |
+| convert | s_to_f | 14.3 | 1701.0 | 14.4 | 14.3 | 1.0 | - | - |
+| convert | x_to_f | 14.3 | 1696.0 | 14.4 | 14.3 | 1.0 | - | - |
+| dot (vec3) | f | 17.2 | 1660.0 | 12.4 | 12.2 | 1.4 | madd.s | - |
+| dot (vec3) | i | 24.2 | 2314.0 | 24.4 | 24.2 | 1.0 | - | - |
+| dot (vec3) | s | 24.2 | 2124.0 | 24.4 | 24.2 | 1.0 | - | - |
+| dot (vec3) | x | 82.8 | 9406.0 | 64.8 | 65.8 | 1.3 | - | - |
+| lerp (vec3) | f | 19.3 | 1966.0 | 17.4 | 17.3 | 1.1 | madd.s | - |
+| lerp (vec3) | i | 101.2 | 8709.0 | 92.5 | 93.4 | 1.1 | - | - |
+| lerp (vec3) | s | 29.3 | 2629.0 | 29.4 | 31.3 | 1.0 | - | - |
+| lerp (vec3) | x | 125.2 | 12122.0 | 98.5 | 99.5 | 1.3 | - | - |
+| [normalize_div](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 1113.6 | 76730.0 | 917.4 | 907.9 | 1.2 | calls __udivdi3, mathi_isqrt64_digits | - |
+| normalize (vec3) | f | 57.3 | 5362.0 | 29.5 | device-only instruction | 1.9 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | 1 step (sweep) |
+| [normalize (vec3)](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 332.7 | 28150.0 | 267.7 | device-only instruction | 1.2 | madd.s msub.s rsqrt0.s; calls __assert_func, mathx_rsqrt_q30 | [fast paths](../packages/Fast-Paths.md#mathx-rsqrt-q30) |
+| scale (vec3) | f | 13.2 | 1474.0 | 12.4 | 12.2 | 1.1 | - | - |
+| scale (vec3) | i | 12.2 | 1246.0 | 12.4 | 12.2 | 1.0 | - | - |
+| scale (vec3) | s | 20.3 | 2250.0 | 20.5 | 30.4 | 1.0 | - | - |
+| scale (vec3) | x | 64.0 | 6959.0 | 48.7 | 49.0 | 1.3 | - | - |
 
 #### Scalar
 
 | function | type | cycles/op warm | cold cycles/call (I-cache refill) | board insn/op | QEMU insn/op | cycles/insn | fused/approx ops; calls | max error |
 |---|---|---:|---:|---:|---:|---:|---|---|
-| [div_recip](../packages/Fast-Paths.md#mathf-recip) | f | 59.2 | 4555.0 | 40.4 | 40.3 | 1.5 | calls __divsf3 | - |
-| [div_rsqrt](../packages/Fast-Paths.md#mathf-rsqrt) | f | 118.2 | 9965.0 | 83.4 | 82.3 | 1.4 | calls __divsf3, sqrtf | - |
-| [mathf_recip_approx](../packages/Fast-Paths.md#mathf-recip-approx) | f | 18.2 | 1818.0 | 10.4 | device-only instruction | 1.7 | madd.s msub.s recip0.s | [fast paths](../packages/Fast-Paths.md#mathf-recip-approx) |
-| [mathf_recip](../packages/Fast-Paths.md#mathf-recip) | f | 26.2 | 2470.0 | 13.4 | device-only instruction | 2.0 | madd.s msub.s recip0.s | [fast paths](../packages/Fast-Paths.md#mathf-recip) |
-| [mathf_rsqrt_approx](../packages/Fast-Paths.md#mathf-rsqrt-approx) | f | 24.2 | 2410.0 | 12.5 | device-only instruction | 1.9 | msub.s rsqrt0.s | [fast paths](../packages/Fast-Paths.md#mathf-rsqrt-approx) |
-| [mathf_rsqrt](../packages/Fast-Paths.md#mathf-rsqrt) | f | 38.3 | 3859.0 | 18.5 | device-only instruction | 2.1 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | [fast paths](../packages/Fast-Paths.md#mathf-rsqrt) |
-| maths_saturate | s | 8.3 | 1088.0 | 8.4 | - | 1.0 | - | 0 lsb (sweep) |
-| [mathx_rsqrt_q30](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 147.2 | 13260.0 | 113.4 | device-only instruction | 1.3 | madd.s msub.s rsqrt0.s; calls mathx_rsqrt_q30 | [fast paths](../packages/Fast-Paths.md#mathx-rsqrt-q30) |
-| mul (scalar) | f | 9.2 | 970.0 | 6.4 | 6.2 | 1.4 | - | - |
-| mul (scalar) | i | 9.2 | 911.0 | 8.4 | 8.2 | 1.1 | - | - |
-| mul (scalar) | s | 11.3 | 1540.0 | 10.4 | 10.2 | 1.1 | - | - |
-| mul (scalar) | x | 22.3 | 2814.0 | 17.4 | 17.3 | 1.3 | - | - |
-| [trig_sin](../packages/Fast-Paths.md#trig-sin) | i | 30.7 | 4441.0 | 23.9 | 23.8 | 1.3 | - | [fast paths](../packages/Fast-Paths.md#trig-sin) |
-| [wrap](../packages/Fast-Paths.md#mathf-repeat) | f | 63.7 | 6720.0 | 30.0 | device-only instruction | 2.1 | madd.s msub.s recip0.s; calls fmodf | [fast paths](../packages/Fast-Paths.md#mathf-repeat) |
+| [div_recip](../packages/Fast-Paths.md#mathf-recip) | f | 59.2 | 4591.0 | 40.4 | 40.3 | 1.5 | calls __divsf3 | - |
+| [div_rsqrt](../packages/Fast-Paths.md#mathf-rsqrt) | f | 118.2 | 9463.0 | 83.4 | 82.3 | 1.4 | calls __divsf3, sqrtf | - |
+| [mathf_recip_approx](../packages/Fast-Paths.md#mathf-recip-approx) | f | 18.2 | 1958.0 | 10.4 | device-only instruction | 1.7 | madd.s msub.s recip0.s | [fast paths](../packages/Fast-Paths.md#mathf-recip-approx) |
+| [mathf_recip](../packages/Fast-Paths.md#mathf-recip) | f | 26.2 | 2358.0 | 13.4 | device-only instruction | 2.0 | madd.s msub.s recip0.s | [fast paths](../packages/Fast-Paths.md#mathf-recip) |
+| [mathf_rsqrt_approx](../packages/Fast-Paths.md#mathf-rsqrt-approx) | f | 24.2 | 2396.0 | 12.5 | device-only instruction | 1.9 | msub.s rsqrt0.s | [fast paths](../packages/Fast-Paths.md#mathf-rsqrt-approx) |
+| [mathf_rsqrt](../packages/Fast-Paths.md#mathf-rsqrt) | f | 38.3 | 3973.0 | 18.5 | device-only instruction | 2.1 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | [fast paths](../packages/Fast-Paths.md#mathf-rsqrt) |
+| maths_saturate | s | 8.3 | 1146.0 | 8.4 | - | 1.0 | - | 0 lsb (sweep) |
+| [mathx_rsqrt_q30](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 147.2 | 13284.0 | 113.4 | device-only instruction | 1.3 | madd.s msub.s rsqrt0.s; calls mathx_rsqrt_q30 | [fast paths](../packages/Fast-Paths.md#mathx-rsqrt-q30) |
+| mul (scalar) | f | 9.2 | 1024.0 | 6.4 | 6.2 | 1.4 | - | - |
+| mul (scalar) | i | 9.2 | 977.0 | 8.4 | 8.2 | 1.1 | - | - |
+| mul (scalar) | s | 11.3 | 1450.0 | 10.4 | 10.2 | 1.1 | - | - |
+| mul (scalar) | x | 22.3 | 2862.0 | 17.4 | 17.3 | 1.3 | - | - |
+| [trig_sin](../packages/Fast-Paths.md#trig-sin) | i | 30.7 | 4398.0 | 23.9 | 23.8 | 1.3 | - | [fast paths](../packages/Fast-Paths.md#trig-sin) |
+| [wrap](../packages/Fast-Paths.md#mathf-repeat) | f | 63.4 | 6729.0 | 30.0 | device-only instruction | 2.1 | madd.s msub.s recip0.s; calls fmodf | [fast paths](../packages/Fast-Paths.md#mathf-repeat) |
 | wrap | i | 7.2 | 856.0 | 7.4 | 7.2 | 1.0 | - | - |
-| wrap | x | 10.2 | 1336.0 | 10.4 | 10.2 | 1.0 | - | - |
+| wrap | x | 10.2 | 1435.0 | 10.4 | 10.2 | 1.0 | - | - |
 
 #### Quaternion
 
 | function | type | cycles/op warm | cold cycles/call (I-cache refill) | board insn/op | QEMU insn/op | cycles/insn | fused/approx ops; calls | max error |
 |---|---|---:|---:|---:|---:|---:|---|---|
-| [nlerp_div](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 723.7 | 59776.0 | 519.4 | 529.4 | 1.4 | calls __divdi3, mathi_isqrt64_digits | - |
-| nlerp | f | 94.7 | 8676.0 | 53.6 | device-only instruction | 1.8 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | 2 steps (sweep) |
-| [nlerp](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 650.1 | 58118.0 | 511.4 | device-only instruction | 1.3 | madd.s msub.s rsqrt0.s; calls mathx_rsqrt_q30 | [fast paths](../packages/Fast-Paths.md#mathx-rsqrt-q30) |
-| quat mul | f | 30.2 | 2657.0 | 30.4 | 30.2 | 1.0 | madd.s msub.s | - |
-| quat mul | x | 418.3 | 39620.0 | 312.5 | 313.9 | 1.3 | - | - |
-| slerp | f | 451.6 | 34405.0 | 305.2 | device-only instruction | 1.5 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | - |
+| [nlerp_div](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 723.0 | 60124.0 | 519.4 | 529.4 | 1.4 | calls __divdi3, mathi_isqrt64_digits | - |
+| nlerp | f | 90.7 | 8548.0 | 53.6 | device-only instruction | 1.7 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | 2 steps (sweep) |
+| [nlerp](../packages/Fast-Paths.md#mathx-rsqrt-q30) | x | 660.4 | 58991.0 | 517.7 | device-only instruction | 1.3 | madd.s msub.s rsqrt0.s; calls mathx_rsqrt_q30 | [fast paths](../packages/Fast-Paths.md#mathx-rsqrt-q30) |
+| quat mul | f | 30.2 | 2726.0 | 30.4 | 30.2 | 1.0 | madd.s msub.s | - |
+| quat mul | x | 417.3 | 40092.0 | 312.4 | 313.9 | 1.3 | - | - |
+| slerp | f | 461.4 | 34874.0 | 317.8 | device-only instruction | 1.5 | madd.s msub.s rsqrt0.s; calls __divsf3, sqrtf | - |
 
 #### Matrix
 
 | function | type | cycles/op warm | cold cycles/call (I-cache refill) | board insn/op | QEMU insn/op | cycles/insn | fused/approx ops; calls | max error |
 |---|---|---:|---:|---:|---:|---:|---|---|
-| mat4 mul | f | 735.3 | 48605.0 | 504.5 | 179.7 | 1.5 | madd.s; calls memcpy | - |
-| mat4 mul | x | 2389.4 | 159039.0 | 1637.0 | 1640.4 | 1.5 | calls memcpy | - |
-| transform compute_matrix | f | 67.3 | 6193.0 | 67.5 | 67.4 | 1.0 | madd.s msub.s | - |
-| transform compute_matrix | x | 854.4 | 75912.0 | 660.1 | 661.4 | 1.3 | calls mat4x_from_trs, memcpy | - |
+| mat4 mul | f | 185.5 | 15938.0 | 179.5 | 179.7 | 1.0 | madd.s | - |
+| mat4 mul | x | 1807.6 | 165647.0 | 1366.5 | 1640.4 | 1.3 | - | - |
+| transform compute_matrix | f | 67.3 | 5914.0 | 67.5 | 67.4 | 1.0 | - | - |
+| transform compute_matrix | x | 857.4 | 75088.0 | 660.1 | 661.4 | 1.3 | calls mat4x_from_trs, memcpy | - |
 
 #### Libm
 
 | function | type | cycles/op warm | cold cycles/call (I-cache refill) | board insn/op | QEMU insn/op | cycles/insn | fused/approx ops; calls | max error |
 |---|---|---:|---:|---:|---:|---:|---|---|
-| atan2f | f | 338.6 | 28842.0 | 196.8 | 197.0 | 1.7 | calls atan2f | - |
-| cosf | f | 191.3 | 21605.0 | 110.6 | 111.6 | 1.7 | calls _cosf | - |
-| [sinf](../packages/Fast-Paths.md#trig-sin) | f | 223.6 | 24014.0 | 125.9 | 110.0 | 1.8 | calls _sinf | - |
-| sqrtf | f | 62.2 | 5772.0 | 45.4 | 46.3 | 1.4 | calls sqrtf | - |
-| [wrap_fmodf](../packages/Fast-Paths.md#mathf-repeat) | f | 136.9 | 13239.0 | 88.5 | 88.6 | 1.5 | calls fmodf | - |
+| atan2f | f | 338.6 | 29494.0 | 196.8 | 197.0 | 1.7 | calls atan2f | - |
+| cosf | f | 191.3 | 21349.0 | 110.6 | 111.6 | 1.7 | calls _cosf | - |
+| [sinf](../packages/Fast-Paths.md#trig-sin) | f | 223.6 | 23675.0 | 125.9 | 110.0 | 1.8 | calls _sinf | - |
+| sqrtf | f | 62.2 | 5580.0 | 45.4 | 46.3 | 1.4 | calls sqrtf | - |
+| [wrap_fmodf](../packages/Fast-Paths.md#mathf-repeat) | f | 136.9 | 13629.0 | 88.5 | 88.6 | 1.5 | calls fmodf | - |
 
 #### Calibration
 
 | function | type | cycles/op warm | cold cycles/call (I-cache refill) | board insn/op | QEMU insn/op | cycles/insn | fused/approx ops; calls | max error |
 |---|---|---:|---:|---:|---:|---:|---|---|
-| dot_f32_n256 | f | 1299.0 | 1811.0 | 1309.0 | 1299.0 | 1.0 | madd.s | - |
+| dot_f32_n256 | f | 1299.0 | 1713.0 | 1309.0 | 1299.0 | 1.0 | madd.s | - |
 
 ESP-DSP calibration: measured warm 1299.0 cycles/call; ANSI O2 reference 1311 cycles/call; measured/reference 99.1%.
 <!-- /generated: math-benchmark -->
