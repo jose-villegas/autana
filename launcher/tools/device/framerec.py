@@ -54,7 +54,7 @@ HEADER = struct.Struct(f"<HHHH{read_define(FORMAT_HEADER, 'FRAME_RECORD_BUILD_ID
 PACK = struct.Struct("<BI32s")
 FRAME = struct.Struct("<IIBHHI")
 CHOICE = struct.Struct("<hBBHHH")
-MESH = struct.Struct("<HBBBB" + "BII" * 3 + "16f")
+MESH = struct.Struct("<HBBBBB" + "BII" * 3 + "16f")
 POSE = struct.Struct("<HHH" + "BII")
 DYNMESH = struct.Struct("<HBBiIIBII")
 CURVES = struct.Struct("<IHIB")
@@ -130,12 +130,12 @@ def decode_tune(body):
 
 def decode_mesh(body):
     fields = MESH.unpack(body)
-    index, kind, placed, faces, textured = fields[:5]
-    where = [tuple(fields[5 + 3 * i:8 + 3 * i]) for i in range(3)]
+    index, kind, placed, faces, textured, backdrop = fields[:6]
+    where = [tuple(fields[6 + 3 * i:9 + 3 * i]) for i in range(3)]
     kinds = {number: name for name, number in MESH_KINDS.items()}
     return {"index": index, "kind": kinds.get(kind, kind), "placed": bool(placed), "faces": bool(faces),
-            "textured": bool(textured), "positions": where[0], "colours": where[1], "batch": where[2],
-            "model": list(fields[14:])}
+            "textured": bool(textured), "backdrop": bool(backdrop),
+            "positions": where[0], "colours": where[1], "batch": where[2], "model": list(fields[15:])}
 
 
 def framed_records(data):

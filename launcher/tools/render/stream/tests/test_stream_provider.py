@@ -62,7 +62,8 @@ class StreamProvider(unittest.TestCase):
             raise RuntimeError((build.stdout + build.stderr)[-4000:])
         cls.binary = pathlib.Path(re.search(r"^built (.+)$", build.stdout, re.MULTILINE)[1].strip())
         pack = subprocess.run([sys.executable, str(ROOT / "launcher/tools/r3d/build_pack.py"),
-                               "-o", str(cls.out / "second-assets"), str(ROOT / "launcher/demo/capybara/herd.scene.toml")],
+                               "-o", str(cls.out / "second-assets"), str(ROOT / "launcher/demo/capybara/herd.scene.toml"),
+                               str(ROOT / "launcher/demo/bistro/bistro.scene.toml")],
                               capture_output=True, text=True, timeout=600)
         if pack.returncode:
             raise RuntimeError((pack.stdout + pack.stderr)[-4000:])
@@ -150,7 +151,7 @@ class StreamProvider(unittest.TestCase):
                               env=dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets")))
 
     def test_previous_version_is_refused(self):
-        previous_version = 2
+        previous_version = framerec.VERSION - 1
         source = next(iter(self.streams))
         data = bytearray((self.out / (source + ".frec")).read_bytes())
         at = framerec.HEAD.size
@@ -232,7 +233,7 @@ class StreamProvider(unittest.TestCase):
     def test_invalid_dynamic_indices_are_refused(self):
         frame = self.stream("herd").frames[0]
         no_place = (NO_PACK, NO_ENTRY, 0)
-        mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, 0, *no_place, *no_place, *no_place,
+        mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, 0, 0, *no_place, *no_place, *no_place,
                                  *([0.0] * MATRIX_ELEMENTS))
         source = framerec.DYNMESH.pack(0, 1, 0, 1, 1, 1, 0, 0, 0)
         source += struct.pack("<3f3B3H", 0, 0, 1, 255, 255, 255, 65535, 65535, 65535)
@@ -265,10 +266,11 @@ class StreamProvider(unittest.TestCase):
                     self.assertIn(kind + " size", run.stderr)
 
     def test_presentation_recordings_check_same(self):
-        for present in ("scanline", "double"):
-            with self.subTest(present=present):
-                path = self.out / (present + ".frec")
-                run = subprocess.run([str(self.binary), *RECORDED["sponza"], "--frames", "1",
+        for scene, present in (("sponza", "scanline"), ("sponza", "double"), ("bistro", "nearest")):
+            with self.subTest(scene=scene, present=present):
+                path = self.out / f"{scene}-{present}.frec"
+                args = RECORDED.get(scene, ["--scene", scene])
+                run = subprocess.run([str(self.binary), *args, "--frames", "1",
                                       "--present", present, "--record", str(path),
                                       "-o", str(self.out / "present.bmp")],
                                      capture_output=True, text=True, timeout=600, cwd=self.out)
