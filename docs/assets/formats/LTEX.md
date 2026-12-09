@@ -17,10 +17,10 @@ A scene names the renderers it draws textured, and their materials, in its
 `<scene>.textures.toml`
 ([`texture_settings.py`](../../../launcher/tools/r3d/texture/texture_settings.py)):
 
-| Scene | Object | Materials textured |
+| Scene | Object | Its textures |
 |---|---|---|
-| [Bistro](../../../launcher/demo/bistro/bistro.textures.toml) | `street_fitted_full` | the pavements' and road's cobblestones, the beige brick |
-| [Sponza](../../../launcher/demo/sponza/sponza.textures.toml) | `atrium_fitted_full` | the floor, the bricks |
+| Bistro | `street_fitted_full` | [`bistro.textures.toml`](../../../launcher/demo/bistro/bistro.textures.toml) |
+| Sponza | `atrium_fitted_full` | [`sponza.textures.toml`](../../../launcher/demo/sponza/sponza.textures.toml) |
 
 ![Bistro's street on host: the source render, the vertex colours alone, and the cobblestones and beige brick textured, with each one's CIE76 error against the source](../../images/render/bistro-street-textured.png)
 
@@ -29,10 +29,6 @@ A scene names the renderers it draws textured, and their materials, in its
 ![Sponza's atrium on host: the source render, the vertex colours alone, and the floor and bricks textured, with each one's CIE76 error against the source](../../images/render/sponza-atrium-textured.png)
 
 ![The same frame's squares that differ most, zoomed: source, vertex colours and textured](../../images/render/sponza-atrium-textured.crops.png)
-
-The colormap lights a texture with one hue, its tint, and takes only
-brightness from the vertices, so a vertex's own hue, such as the warm bounce
-on Sponza's floor, is lost where the texture draws.
 
 CIE76 is the distance between two colours in CIELAB; the error panels' scale
 runs from black (matches the source) through red to yellow.
