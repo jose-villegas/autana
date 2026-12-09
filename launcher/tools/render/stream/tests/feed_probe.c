@@ -28,41 +28,70 @@ play_frames(int argc, char** argv) {
     return true;
 }
 
+/* A recording read in caller-sized pieces, each handed to stream_feed(). */
+typedef struct {
+    FILE* file;
+    uint8_t* bytes;
+    size_t chunk;
+} pieces_t;
+
+static void
+pieces_close(pieces_t* pieces) {
+    if (pieces->file != NULL) {
+        fclose(pieces->file);
+    }
+    free(pieces->bytes);
+    *pieces = (pieces_t){0};
+}
+
+static bool
+pieces_open(pieces_t* pieces, const char* path, const char* chunk) {
+    pieces->file = fopen(path, "rb");
+    pieces->chunk = (size_t)strtoul(chunk, NULL, 10);
+    pieces->bytes = malloc(pieces->chunk);
+    if (pieces->file == NULL || pieces->bytes == NULL || pieces->chunk == 0) {
+        pieces_close(pieces);
+        return false;
+    }
+    stream_forget();
+    return true;
+}
+
+/* Feeds the next piece; false at the end of the file or when the stream refuses it, *ok saying which. */
+static bool
+pieces_feed(pieces_t* pieces, bool* ok) {
+    const size_t count = fread(pieces->bytes, 1, pieces->chunk, pieces->file);
+    if (count == 0) {
+        return false;
+    }
+    *ok = stream_feed(pieces->bytes, count);
+    return *ok;
+}
+
 /* `--live FILE CHUNK OUT`: opened before any byte, then each piece fed and
  * every whole frame it completed drawn, so a draw follows each feed. */
 static int
 live(char** argv) {
-    FILE* file = fopen(argv[2], "rb");
-    const size_t chunk = (size_t)strtoul(argv[3], NULL, 10);
-    uint8_t* bytes = malloc(chunk);
-    if (file == NULL || bytes == NULL || chunk == 0) {
-        if (file != NULL) {
-            fclose(file);
-        }
-        free(bytes);
+    pieces_t pieces;
+    if (!pieces_open(&pieces, argv[2], argv[3])) {
         return 2;
     }
-    stream_forget();
     /* No frame yet: a run of one, as the host refuses none; the stream's own count is read live. */
     char* args[] = {argv[0], "--frames", "1", "--check", "-o", argv[4]};
     int code;
     if (!render_host_open(&stream_provider, sizeof args / sizeof args[0], args, &code)) {
-        fclose(file);
-        free(bytes);
+        pieces_close(&pieces);
         return code;
     }
     int drawn = 0;
     bool ok = true;
-    size_t count;
-    while (ok && (count = fread(bytes, 1, chunk, file)) > 0) {
-        ok = stream_feed(bytes, count);
+    while (pieces_feed(&pieces, &ok)) {
         for (; ok && drawn < stream_status().frames; drawn++) {
             ok = stream_next() == drawn || stream_seek(drawn);
             render_host_step(stream_frame_info(drawn).dt_ms, &render_host_frame()->input);
         }
     }
-    fclose(file);
-    free(bytes);
+    pieces_close(&pieces);
     const bool closed = render_host_close();
     const stream_status_t status = stream_status();
     printf("LIVE %d %d %d %d\n", drawn, status.frames, status.checks_same, status.checks_differ);
@@ -78,24 +107,13 @@ main(int argc, char** argv) {
     if (argc != 4 && argc != 5) {
         return 2;
     }
-    FILE* file = fopen(argv[1], "rb");
-    const size_t chunk = (size_t)strtoul(argv[2], NULL, 10);
-    uint8_t* bytes = malloc(chunk);
-    if (file == NULL || bytes == NULL || chunk == 0) {
-        if (file != NULL) {
-            fclose(file);
-        }
-        free(bytes);
+    pieces_t pieces;
+    if (!pieces_open(&pieces, argv[1], argv[2])) {
         return 2;
     }
-    stream_forget();
     bool ok = true;
-    size_t count;
-    while (ok && (count = fread(bytes, 1, chunk, file)) > 0) {
-        ok = stream_feed(bytes, count);
-    }
-    fclose(file);
-    free(bytes);
+    while (pieces_feed(&pieces, &ok)) {}
+    pieces_close(&pieces);
     stream_status_t status = stream_status();
     printf("INDEX %d %d %s %s\n", status.frames, status.dropped, status.build_id, status.why);
     if (!ok) {
