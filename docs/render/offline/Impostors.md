@@ -1,61 +1,47 @@
 # Impostors
 
-An impostor is a carved prototype's last level of detail: a few alpha-masked cards that stand in for its
-geometry once a copy is small on screen<sup>[[161]](../../Citations.md#schaufler-1995)</sup>. The bake makes it,
-measures where it may switch in, and keeps it only where the switch is invisible.
+An impostor is a far level of detail for a carved prototype. A batch draws a
+retained far level when the projected error fits its pixel budget.
 
 ```mermaid
 flowchart LR
-    Src[prototype's<br/>source triangles] --> Cards[crossed cards<br/>MASK1 masks]
-    Src --> Levels[mesh levels<br/>finest to coarsest]
-    Cards --> Test["switch test<br/>(When auto makes one)"]
-    Levels --> Test
-    Test --> Packed["~far mesh and<br/>its batch's far error"]
-    Packed --> Pick[runtime LOD pick]
+    Geometry[Mesh levels] --> Views[Views]
+    Views --> Cards[Crossed cards]
+    Cards --> Axial[Axial billboard]
 ```
 
-| What | Stored as | Drawn as |
+The bake considers the levels in this order and can skip any candidate. The
+[SCNE far records](../../assets/formats/SCNE.md#batches) give each retained
+level its mesh, error, kind, view count and symmetry flag.
+
+| Level kind | Mesh and [LTEX](../../assets/formats/LTEX.md) data | Facing |
 |---|---|---|
-| The cards | one masked `~far` mesh per prototype, 2 triangles a card ([MCOP](../../assets/formats/MCOP.md)) | the copy's batch draws it in place of its levels |
-| The masks | one MASK1 page per prototype, `IMPOSTOR_TEXELS` texels across its sphere ([LTEX](../../assets/formats/LTEX.md)) | alpha-tested texels, no blending |
-| The light | the card's vertex colours, baked like any mesh | flat per card, as the levels' vertex light |
-| The switch | a far error per batch ([SCNE](../../assets/formats/SCNE.md) `fars`) | the [LOD pick](../frame/Levels-of-Detail.md#the-pick)'s band, at the copy's sphere |
+| Views | One quad and texture region per upper-hemisphere octahedral cell, or per elevation bin in the symmetry strip | The eye in copy-local space picks one cluster. Octahedral quads keep their baked orientation. The strip yaws toward the eye. |
+| Crossed cards | Textured quads on intersecting planes through the prototype | The planes keep the copy's orientation and draw together. |
+| Axial billboard | One upright quad with coverage and lit colour combined from azimuth samples | The quad yaws around the copy's up axis. |
 
-## The cards
+A symmetry test compares silhouette coverage from multiple azimuths. A
+prototype that passes uses the strip, which stores one row per elevation
+instead of a grid. Views below the horizon use horizon cells or the lowest
+strip row. Each copy draws a single view without blending.
 
-Each prototype's impostor is a billboard cloud<sup>[[133]](../../Citations.md#decoret-2003)</sup> cut to a few
-crossed planes through its centre. Each plane's mask is the prototype's silhouette seen along the plane's normal.
-Planes run around the prototype's own axis, so the same cards serve every copy whatever its turn.
+All far meshes use one shared white vertex colour set. The bake stores light
+and albedo in INDEX4_CUT pages. Texel zero leaves colour and depth untouched.
+Other indices select lit palette colours. The sampler picks a mip per
+triangle and reads texels without blending.
 
 ## When `auto` makes one
 
-The import rule's `impostor` key ([Mesh-Import](Mesh-Import.md#simplify)) picks one of three policies:
+The import rule's [`impostor` key](Mesh-Import.md#simplify) sets the policy.
 
-| `impostor` | The bake |
+| Policy | Bake decision |
 |---|---|
-| `auto` (the default) | makes the cards, then follows the decision below |
-| `always` | keeps the cards as the only level, overriding the flat and cost rules; an error when they cover nothing |
-| `never` | makes none |
+| `auto` | Skips flat, single-card prototypes. A candidate must draw fewer triangles than the coarsest mesh cut and pass the switch test. |
+| `always` | Starts with the first candidate that covers texels at zero error, so the copy starts at a far level. Fails if every candidate is empty. |
+| `never` | Emits no far levels. |
 
-```mermaid
-flowchart LR
-    Make[auto: make the cards] --> Opaque{any opaque<br/>texel?}
-    Opaque -- no --> None[no impostor]
-    Opaque -- yes --> Flat{"more than<br/>one plane?"}
-    Flat -- "no: flat" --> None
-    Flat -- yes --> Cost{"fewer triangles than<br/>the coarsest cut?"}
-    Cost -- "no: cost" --> None
-    Cost -- yes --> Test{switch test}
-    Test -- "some heights" --> Far[far rung]
-    Test -- "every height" --> Only[cards only]
-    Test -- none --> None
-```
-
-| Rule | Why |
-|---|---|
-| Flat | a flat prototype's crossed cards keep only its own plane: the card draws the same surface again and only loses the baked vertex light |
-| Cost | cards that draw no fewer triangles than the geometry's coarsest cut save nothing; switching to them only pops |
-| Switch test | the impostor draws only where it is indistinguishable from the level it replaces (below) |
+The retained errors increase along the chain. When the first level qualifies
+at every tested height, the bake can drop that prototype's mesh levels.
 
 ## The switch test
 
@@ -79,15 +65,20 @@ as its source, as the level drawn there, and as the impostor.
 | Silhouette | the impostor's overlap with the source, summed from the smallest height up, is at least the level's |
 | Depth order | it shows no more pixels in front of or behind the wrong neighbour than the level does |
 
-The impostor switches in at the largest height where all three pass. A prototype that passes at every height
-drops its mesh levels. The runtime holds a copy far while its projected far error stays inside the LOD band, so a
-still camera never flickers between rungs.
+The largest passing height sets a lower bound on the candidate's stored
+error. The [runtime pick](../frame/Levels-of-Detail.md#the-pick) projects that
+error using the distance to the nearest point of the copy's sphere.
+
+The copy advances one level when the next level's projected error is below
+`lod.tolerance_px - lod.hysteresis_px`. It retreats when the current error
+reaches `lod.tolerance_px + lod.hysteresis_px`. Inside the band it holds its
+level. A zero-error first level sets the minimum rung.
 
 ## Switch heights
 
-The sweep's rows for each fitted scene's prototypes, crossed cards against octahedral grids of 8, 12 and 16 views
-a side ([below](#crossed-cards-against-octahedral-views)): the parallax error and silhouette overlap at each height,
-and each prototype's switch height and mask bytes. The rows are kept in [data/](data/).
+The [sweep rows](data/) compare crossed cards and octahedral grids by projected
+parallax and silhouette overlap. The tables give each measured switch height
+and page size.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../images/render/impostor-switch-dark.png">
@@ -95,8 +86,8 @@ and each prototype's switch height and mask bytes. The rows are kept in [data/](
   <img alt="Parallax error and silhouette overlap against copy height, median over each scene's prototypes, crossed cards against octahedral grids" src="../../images/render/impostor-switch.png">
 </picture>
 
-<!-- generated: impostor-switch-sponza sha256=37f0d8c61b0e9fcab348ddd1495c3fad91b60ba2e92cec44d87698b545a287a1 -->
-| Prototype | crossed: switch, masks | octahedral 8: switch, masks | octahedral 12: switch, masks | octahedral 16: switch, masks |
+<!-- generated: impostor-switch-sponza sha256=11511728b9e8b8497d8d6399bc8671e155ef91bd71b1875a114a2ad9e4e663c3 -->
+| Prototype | crossed: switch, page bytes | octahedral 8: switch, page bytes | octahedral 12: switch, page bytes | octahedral 16: switch, page bytes |
 |---|---|---|---|---|
 | chain | 12 px, 700 B | never, 10,780 B | never, 10,780 B | never, 21,560 B |
 | fabric_a | never, 700 B | never, 10,780 B | never, 32,340 B | never, 43,120 B |
@@ -107,8 +98,8 @@ and each prototype's switch height and mask bytes. The rows are kept in [data/](
 | vase_round | never, 2,716 B | never, 21,560 B | never, 32,340 B | never, 53,900 B |
 <!-- /generated: impostor-switch-sponza -->
 
-<!-- generated: impostor-switch-bistro sha256=7494332dca2cafddffb19119ba3d8461d02e0a4a6ca993a0df8e5f1db1c10eb5 -->
-| Prototype | crossed: switch, masks | octahedral 8: switch, masks | octahedral 12: switch, masks | octahedral 16: switch, masks |
+<!-- generated: impostor-switch-bistro sha256=572bf9944d322aca8084d0b6de32b77ba2bfa686f90847f14db7576390b6c26a -->
+| Prototype | crossed: switch, page bytes | octahedral 8: switch, page bytes | octahedral 12: switch, page bytes | octahedral 16: switch, page bytes |
 |---|---|---|---|---|
 | Bistroawning | never, 700 B | never, 10,780 B | never, 32,340 B | never, 43,120 B |
 | Italian_Cypress | never, 700 B | never, 10,780 B | never, 21,560 B | never, 43,120 B |
@@ -126,22 +117,16 @@ and each prototype's switch height and mask bytes. The rows are kept in [data/](
 | paris_building_05 | 6 px, 700 B | never, 10,780 B | 6 px, 21,560 B | 8 px, 32,340 B |
 <!-- /generated: impostor-switch-bistro -->
 
-## Crossed cards against octahedral views
+## Textured orbit
 
-An octahedral impostor stores a view of the prototype for each cell of an octahedral grid over the sphere or its
-upper half<sup>[[163]](../../Citations.md#brucks-2018)</sup>. A copy draws the one view whose cell holds its eye
-direction, with no blend. Its error is the jump between neighbouring views, which shrinks only as the grid grows.
+![The cypress and street lamp orbiting in textured source, views, crossed cards and axial billboard panels](../../images/render/gpu/impostor-orbit.gif)
 
-![A prototype circled: the source's silhouette, its crossed cards' and its octahedral views', pixels that differ from the source in magenta](../../images/render/gpu/impostor-orbit.gif)
+Octahedral views pick the cell containing the eye direction. A change of cell
+can move the image on screen. Finer grids shrink this jump and store more
+views<sup>[[163]](../../Citations.md#brucks-2018)</sup>.
 
-| | Crossed cards | Octahedral views |
-|---|---|---|
-| Error | fixed by the cards: depth off them | the jump between neighbouring views, shrinking as the grid's side grows |
-| Masks | one page | a mask per view, several pages |
-| Switch heights and bytes | [the tables above](#switch-heights) | [the tables above](#switch-heights) |
-
-The octahedral code stays in its own folder, `launcher/tools/r3d/cards/octahedral/`, for these measurements; the bake
-makes crossed cards only.
+The source panels show albedo. The cypress and street lamp rows include
+candidates baked for comparison. The lamp's source includes the glass.
 
 ## What it saves
 
@@ -153,7 +138,7 @@ Triangles submitted along the fitted scene's camera path, with impostors drawn a
   <img alt="Triangles the impostors save per frame along the camera path, and the copies drawn far" src="../../images/render/impostor-path-bistro.png">
 </picture>
 
-![The path frame whose pictures differ most, with render.lod.far off and with impostors drawn, their difference, and its changed places enlarged](../../images/render/impostor-path-bistro-sheet.png)
+![Path frames with and without far levels, magenta differences enlarged, and cypress and street lamp comparisons](../../images/render/impostor-path-bistro-sheet.png)
 
 <!-- generated: impostor-path-bistro sha256=5d9e4b1b6f522034206c765bc6ecc540482aca5c99c64ff01dad289976af8ffa -->
 | Bistro: triangles submitted per frame | Mean | p95 | Max |
@@ -169,9 +154,9 @@ Frames with a copy drawn far: 51 of 120; most copies far in one frame: 6.
 | the two runs test different clusters | 8 | 0 |
 <!-- /generated: impostor-path-bistro -->
 
-On this path the far rung saves almost nothing: the two means above are nearly equal. The saving drops below
-zero only on frames where the two runs pick levels for different clusters. `lod.pick_every` spreads each copy's pick
-over several frames; with it at 1, both runs test the same clusters on every frame and no frame saves below zero.
+`lod.pick_every` spreads mesh level selection over several frames. The table
+compares that setting with a pick every frame to distinguish changes in mesh
+level selection from the savings due to the far chain.
 
 The fit's triangle budget charges every copy at its finest cut, so it does not spend what the far copies save on
 other objects.
@@ -182,7 +167,7 @@ other objects.
 |---|---|
 | `launcher/tools/r3d/cards/impostor_sweep.py` | a carved bake's switch rows and crops, per prototype |
 | `launcher/tools/r3d/cards/octahedral/compare.py` | crossed against octahedral switch rows, the data beside this page |
-| `launcher/tools/r3d/cards/octahedral/orbit.py` | the orbit, in the GPU doc-image stage, from the scene's sources |
-| `launcher/tools/render/impostor_figures.py` | the bound figure, the switch chart and tables, the path series, sheet and table |
+| `launcher/tools/r3d/cards/octahedral/orbit.py` | the textured orbit from the source and far chains |
+| `launcher/tools/render/impostor_figures.py` | the bound figure, the switch chart and tables, the path series, sheet with named object rows, and table |
 
 Turn the far rung off with the render setting [`lod.far`](../Render-Settings.md#lod) to compare a scene without it.
