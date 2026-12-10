@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from tests.r3d_env import needs_llvm
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 UNIT = 1.0
 STREET_EYES = np.array([[-.1, 0, 3], [0, .1, 3], [.1, 0, 3]])
