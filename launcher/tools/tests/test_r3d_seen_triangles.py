@@ -244,13 +244,14 @@ class CutClustersTests(unittest.TestCase):
                                                               start=start, camera=CAMERA))
         self.assertEqual(result_copies, copies)
         # each copy's corners are its shape's placed by its row, one product per axis (the fixture's copies differ
-        # by position, a mirror and the renderer's scale)
+        # by position and carry the renderer's scale)
         local = (before.pos[before.tris] / before.position_scale).reshape(-1, 3)
         rows = [row for row in copies if row["mesh"] == shape]
         expected = np.concatenate([place(local, row["matrix"], row["position"]) for row in rows])
         placed = traced[0][-3 * 2 * len(copies):][:len(expected)]
         np.testing.assert_array_equal(placed, expected)
-        self.assertFalse(np.array_equal(rows[0]["matrix"], rows[-1]["matrix"]))
+        self.assertFalse(np.array_equal(rows[0]["position"], rows[-1]["position"]))
+        self.assertFalse(np.allclose(rows[0]["matrix"], np.eye(3)))
 
         after = lit_mesh.read_bundle_mesh(result, shape)
         self.assertEqual(len(after.tris), 1)
