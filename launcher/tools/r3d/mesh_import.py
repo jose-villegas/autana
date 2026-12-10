@@ -529,8 +529,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     far_stored = far_drawn = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
-        camera = getattr(getattr(scene, 'camera', None), 'component', None)
-        region = getattr(camera, 'region', None)
+        region = getattr(scene, "region", None)
         full_query = (RayQuery(original_src.p, original_src.tri_v,
                                hit_filter=AlphaTest(original_src, settings.alpha_keep))
                       if shapes and region is not None else None)
