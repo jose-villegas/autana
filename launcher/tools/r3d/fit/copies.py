@@ -33,7 +33,7 @@ def drawn_copies(entries, rows):
 
 
 def masked_copies(entries, rows):
-    """Copy rows with built-in card pages. Material textures are baked into a separate pack for the rest mesh."""
+    """Copy rows with LUVS cutouts. Mesh-bundle writers require every LTEX page to be MASK1."""
     uvs = {name for name, kind, _ in entries if kind == luvs_layout.TYPE}
     return [row for row in rows if luvs_layout.name_for_mesh(row["mesh"]) in uvs]
 

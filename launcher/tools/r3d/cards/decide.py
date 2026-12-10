@@ -135,7 +135,7 @@ def carded(src, settings, rules, make):
                       match=shape['rule']['match'] if passed else None,
                       copies=len(group.copies) if passed else 0,
                       drawn=report.get('triangles', 0) * len(group.copies) if passed else 0)
-        for key in ('triangles', 'pages', 'texture_bytes'):
+        for key in ('triangles', 'pages'):
             report[key] = report.get(key, 0) * prototypes
         if 'opaque_area' in report:
             report['opaque_area'] *= len(group.copies)
@@ -149,7 +149,7 @@ def material_report(rows):
     """Sum stored and drawn costs, and combine coverage by the area each group sampled."""
     if len(rows) == 1:
         return rows[0]
-    totals = {key: sum(row[key] for row in rows) for key in ('triangles', 'pages', 'texture_bytes', 'copies', 'drawn')}
+    totals = {key: sum(row[key] for row in rows) for key in ('triangles', 'pages', 'copies', 'drawn')}
     for share, area in (('covered', 'seen_area'), ('covered_area', 'opaque_area')):
         total = sum(row[area] for row in rows)
         totals[share] = sum(row[share] * row[area] for row in rows) / total if total else 0.0

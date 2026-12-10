@@ -66,6 +66,7 @@ from anim import tracks_asset  # noqa: E402
 from asset.engine_frame import to_engine  # noqa: E402
 from gfx import icons_asset, image_asset, curve_asset  # noqa: E402
 from asset.asset_pack import NAME_BYTES, PackError, build_pack, parse_pack  # noqa: E402
+from r3d.texture import texture_asset  # noqa: E402
 from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from r3d import mesh_bundle, mesh_asset, scene_asset, scene_name, skin_asset, skin_pack, lcol_asset  # noqa: E402
 from r3d.import_settings import SettingsError, albedo_jobs, load_demo_assets, load_import_settings, load_scene  # noqa: E402
@@ -312,6 +313,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
             if source.suffix == mesh_bundle.SUFFIX:
                 data = source.read_bytes()
                 rows, bundle_copies[key] = mesh_bundle.decode(data)
+                texture_asset.check_bundle(rows)
                 if key in replaced:
                     rows = mesh_bundle.rename_rest(rows, bundle_copies[key], key)
                 rest_parts[key] = mesh_bundle.rest_parts(rows, bundle_copies[key], allow_empty=True)[1:]

@@ -315,8 +315,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     if settings.cards is not None:
         # Card silhouette sampling needs the full source and its per-hit alpha test.
         with recorder.step("cards", len(src.tri_v)) as step:
-            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected,
-                                                               pack_page=texture_asset.pack_mask_page)
+            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
+            for _, shape, report in accepted_cards:
+                pages = shape['pages']
+                prototypes = report['pages'] // len(pages)
+                report['texture_bytes'] = sum(len(texture_asset.pack_mask_page(page)) for page in pages) * prototypes
+            for report in card_report.values():
+                if 'groups' in report and report['accepted']:
+                    report['texture_bytes'] = sum(
+                        row['texture_bytes'] for row in report['groups'] if row['accepted'])
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
             share = "always" if report['forced'] else f"{report['see_through']:.3f}"
@@ -774,6 +781,7 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
         entries.extend(products)
         copies.extend(placed)
     with recorder.step("write", len(mesh.tris)):
+        texture_asset.check_bundle(entries)
         (out_dir / f"{name}{mesh_bundle.SUFFIX}").write_bytes(mesh_bundle.encode(entries, copies))
     return mesh
 

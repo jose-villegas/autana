@@ -1,18 +1,23 @@
 """LTEX v2 material textures: a source texture's albedo pattern around its mean, quantized to 16 colours.
-The layout constants belong to render/texture/r3d_texture.h."""
+The layout constants belong to render/texture/r3d_ltex_format.h."""
 import dataclasses
 import pathlib
+import struct
 
-from build.c_header import read_define, read_defines
+from asset.asset_pack import PackError
+from build.c_enum import read_define, tag_text
+from build.c_header import read_defines
 from r3d.mesh_asset import checked_struct
-from r3d.texture.luvs_layout import TEXTURE_TYPE as TYPE
+from r3d.texture import luvs_layout
 from r3d.texture.mask_pages import MASK1_MIP_KEPT, MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MIN, SIZE_LOG2_MAX, mask_levels, size_log2_of
 
-OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_texture.h"
+OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_ltex_format.h"
+TYPE = tag_text(read_define(OWNER, "R3D_TEXTURE_ASSET")).encode("ascii")
 VERSION, INDEX4, MASK1, MASK1_PER_BYTE, MASK1_COLOURS, INDEX4_PER_BYTE, \
-    COLOURS, PALETTE_STRIDE, ONE, CHANNELS = read_defines(OWNER, "R3D_TEXTURE_",
+    COLOURS, PALETTE_STRIDE, ONE = read_defines(OWNER, "R3D_TEXTURE_",
         ("VERSION", "INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_COLOURS",
-         "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "CHANNELS"))
+         "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE"))
+CHANNELS = PALETTE_STRIDE - 1
 RESERVED_BYTES = read_define(OWNER, "R3D_TEXTURE_RESERVED_BYTES")
 HEADER_FIELDS = (("VERSION", "H"), ("FORMAT", "H"), ("SIZE_LOG2", "B"), ("LEVELS", "B"),
                  ("RESERVED", f"{RESERVED_BYTES}s"), ("PALETTE_OFF", "I"), ("TEXELS_OFF", "I"))
@@ -22,6 +27,11 @@ NIBBLE_BITS = 4
 # The source's transfer, as obj.Texture linearises it: a pure power, so a display-space product is the
 # display value of the linear product and the pattern multiplies a vertex colour exactly.
 GAMMA = 2.2
+
+
+def bake_inputs():
+    """Key the LTEX tag alongside the literal layout defines."""
+    return TYPE.decode("ascii")
 
 
 @dataclasses.dataclass
@@ -127,6 +137,23 @@ def check(entry):
     if texels_off + sum((1 << (log2 - level)) ** 2 // per_byte for level in range(count)) != len(entry):
         raise ValueError("LTEX levels do not match the entry size")
     return fmt, log2, count, palette_off, texels_off
+
+
+def check_bundle(entries):
+    """Check that every LTEX page in a mesh bundle is a complete cutout and every LUVS names such pages."""
+    textures = {name for name, kind, _ in entries if kind == TYPE}
+    for name, kind, blob in entries:
+        try:
+            if kind == TYPE and check(blob)[0] != MASK1:
+                raise ValueError("mesh bundle LTEX must be MASK1")
+            if kind == luvs_layout.TYPE:
+                stem = name.removesuffix(luvs_layout.NAME_SUFFIX)
+                _, materials, *_ = luvs_layout.header(blob)
+                for page in range(materials):
+                    if luvs_layout.texture_name(stem, page) not in textures:
+                        raise ValueError("LUVS material has no LTEX sibling")
+        except (ValueError, struct.error) as error:
+            raise PackError(f"{name}: {error}") from error
 
 
 def decode(entry):

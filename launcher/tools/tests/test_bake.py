@@ -499,16 +499,27 @@ class NativeTests(unittest.TestCase):
 
     def test_only_ltex_writers_key_the_texture_format(self):
         module = TOOLS / "r3d/texture/texture_asset.py"
-        header = "launcher/main/render/texture/r3d_texture.h"
+        header = "launcher/main/render/texture/r3d_ltex_format.h"
+        mask_inputs = "launcher/tools/r3d/texture/mask_pages.py"
+        inputs = {}
         for stage in bake.STAGES:
             # Mesh writes card pages and texture writes material textures.
             writes_ltex = stage in {"mesh", "texture"}
             files = bake.stage_files(stage)
+            inputs[stage] = files, {key.partition(":")[0] for key in bake.native_inputs(files)}
             with self.subTest(stage=stage, input=module.name):
                 self.assertEqual(module in files, writes_ltex)
             with self.subTest(stage=stage, input=header):
-                self.assertEqual(any(key.partition(":")[0] == header for key in bake.native_inputs(files)),
-                                 writes_ltex)
+                self.assertEqual(header in inputs[stage][1], writes_ltex)
+        for stage in ("reference", "reference_pose"):
+            with self.subTest(scorer=stage):
+                self.assertIn(mask_inputs, inputs[stage][1])
+        for stage in ("fit", "levels"):
+            with self.subTest(reader=stage):
+                files, native = inputs[stage]
+                self.assertNotIn(module, files)
+                self.assertNotIn(header, native)
+                self.assertNotIn(mask_inputs, native)
 
     def test_a_compiled_submodule_counts_as_its_pinned_commit(self):
         names = bake.native_inputs(bake.stage_files("mesh"))

@@ -2,11 +2,16 @@
 
 import pathlib
 
-from build.c_header import read_defines
+from build import c_header
 
-OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_texture_limits.h"
-MASK1_SIZE_LOG2_MIN, MASK1_MIP_KEPT, SIZE_LOG2_MIN, SIZE_LOG2_MAX = read_defines(
-    OWNER, "R3D_TEXTURE_", ("MASK1_SIZE_LOG2_MIN", "MASK1_MIP_KEPT", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX"))
+MASK1_SIZE_LOG2_MIN, MASK1_MIP_KEPT, SIZE_LOG2_MIN, SIZE_LOG2_MAX = c_header.read_defines(
+    pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_ltex_format.h",
+    "R3D_TEXTURE_", ("MASK1_SIZE_LOG2_MIN", "MASK1_MIP_KEPT", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX"))
+
+
+def bake_inputs():
+    """Reference bakes score card coverage with the MASK1 side bounds and mip threshold."""
+    return MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX, MASK1_MIP_KEPT
 
 
 def size_log2_of(size, minimum=SIZE_LOG2_MIN):

@@ -183,9 +183,8 @@ def decode(data, *, rest_only=False):
             try:
                 _, materials, *_ = luvs_layout.header(blob)
                 for page in range(materials):
-                    texture = entries.get(luvs_layout.texture_name(stem, page))
-                    if texture is None or texture[0] != luvs_layout.TEXTURE_TYPE:
-                        raise PackError("LUVS material has no LTEX sibling")
+                    if luvs_layout.texture_name(stem, page) not in entries:
+                        raise ValueError("LUVS material has no LTEX sibling")
             except (ValueError, struct.error) as error:
                 raise PackError(str(error)) from error
         if kind == morph_asset.TYPE:
@@ -243,11 +242,11 @@ def rest_asset_names(entries, parts):
                 mesh_asset.TYPE: "", luvs_layout.TYPE: luvs_layout.NAME_SUFFIX}
     for key, kind, _ in entries:
         suffix = suffixes.get(kind)
-        if kind == luvs_layout.TEXTURE_TYPE:
+        if suffix is None:
             stem, marker, page = key.rpartition(luvs_layout.TEXTURE_SUFFIX)
             if marker and page.isdecimal() and stem in parts:
                 names[key] = stem, marker + page
-        elif suffix is not None and key.removesuffix(suffix) in parts and key.endswith(suffix):
+        elif key.removesuffix(suffix) in parts and key.endswith(suffix):
             names[key] = key.removesuffix(suffix), suffix
     return names
 

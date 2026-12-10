@@ -1,5 +1,5 @@
-"""The LUVS entry's layout and sibling names, without numpy: the firmware build checks a textured bundle with
-these alone (mesh_bundle.decode), and uv_transfer.py writes and reads the arrays they frame.
+"""LUVS layout and sibling names for mesh-bundle readers and array I/O.
+Bundle readers check the LUVS sections and sibling names. The mesh importer and scene pack builder check LTEX pages.
 The layout constants belong to render/texture/r3d_luvs_format.h."""
 import pathlib
 import struct
@@ -10,7 +10,6 @@ from r3d.mesh_asset import checked_struct
 
 OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_luvs_format.h"
 TYPE = b"LUVS"
-TEXTURE_TYPE = b"LTEX"
 VERSION = read_define(OWNER, "R3D_TEXTURE_UVS_VERSION")
 NAME_SUFFIX = read_define(OWNER, "R3D_TEXTURE_UVS_NAME_SUFFIX")
 NONE = read_define(OWNER, "R3D_TEXTURE_NONE")
@@ -32,9 +31,11 @@ SHIFT = struct.Struct("<i")
 def header(entry):
     """An LUVS entry's header fields, after checking its version and that its sections fit the entry end to end."""
     fields = HEADER.unpack_from(entry)
-    (version, _, _, clusters, triangles, uv_count, uvs_off, shifts_off, clusters_off, triangles_off) = fields
+    (version, materials, _, clusters, triangles, uv_count, uvs_off, shifts_off, clusters_off, triangles_off) = fields
     if version != VERSION:
         raise ValueError("LUVS version is invalid")
+    if not 1 <= materials <= MATERIALS_MAX:
+        raise ValueError("LUVS material count is invalid")
     if (uvs_off != HEADER.size or shifts_off != uvs_off + uv_count * PAIR.size
             or clusters_off != shifts_off + clusters * SHIFT.size or triangles_off != clusters_off + clusters * CHARTS
             or triangles_off + -(-triangles // TRIANGLES_PER_BYTE) != len(entry)):

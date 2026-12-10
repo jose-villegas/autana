@@ -163,9 +163,11 @@ class MeshBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(PackError, "sections do not match the entry size"):
             mesh_bundle.decode(mesh_bundle.encode(
                 [mesh, (uv_name, uv_transfer.TYPE, luvs[:-1]), (page_name, texture_asset.TYPE, page)], []))
-        for siblings in ([], [(page_name, mesh_asset.TYPE, page)]):
-            with self.subTest(siblings=len(siblings)), self.assertRaisesRegex(PackError, "no LTEX sibling"):
-                mesh_bundle.decode(mesh_bundle.encode([mesh, (uv_name, uv_transfer.TYPE, luvs), *siblings], []))
+        entries = [mesh, (uv_name, uv_transfer.TYPE, luvs)]
+        with self.assertRaisesRegex(PackError, "no LTEX sibling"):
+            mesh_bundle.decode(mesh_bundle.encode(entries, []))
+        with self.assertRaisesRegex(PackError, "no LTEX sibling"):
+            texture_asset.check_bundle([*entries, (page_name, mesh_asset.TYPE, page)])
 
     def test_manifest_has_plain_names_without_hashes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1037,6 +1039,31 @@ class BundlePackTests(SceneFiles):
         copies[0]['colour_set'] = scene_asset.COLOUR_SET_OWN - 1
         bundle.write_bytes(mesh_bundle.encode(entries, copies))
         with self.assertRaisesRegex(ValueError, 'LCOL'):
+            build_pack.pack_bytes([source])
+
+    def test_pack_refuses_a_truncated_mask_page(self):
+        _, page = card_payloads()
+        self.assert_pack_refuses_card_page(page[:-1], "LTEX levels do not match the entry size")
+
+    def test_pack_refuses_an_indexed_material_in_a_mesh_bundle(self):
+        from r3d.texture import texture_asset
+
+        image = np.ones((8, 8, texture_asset.CHANNELS))
+        page = texture_asset.pack_ltex(texture_asset.material_texture(image, 8))
+        self.assert_pack_refuses_card_page(page, "LTEX.*MASK1")
+
+    def assert_pack_refuses_card_page(self, page, reason):
+        from r3d.texture import texture_asset, uv_transfer
+
+        source, bundle = self.bundle_scene()
+        entries, copies = mesh_bundle.decode(bundle.read_bytes())
+        mesh = copies[0]["mesh"]
+        luvs, _ = card_payloads()
+        entries.extend([(uv_transfer.name_for_mesh(mesh), uv_transfer.TYPE, luvs),
+                        (uv_transfer.texture_name(mesh, 0), texture_asset.TYPE, page)])
+        entries.append((mesh_bundle.MANIFEST, mesh_bundle.MANIFEST_TYPE, mesh_bundle.encode_manifest(copies)))
+        bundle.write_bytes(encode_pack(entries))
+        with self.assertRaisesRegex(PackError, reason):
             build_pack.pack_bytes([source])
 
     def test_pack_refuses_an_unknown_manifest_version(self):
