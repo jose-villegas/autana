@@ -239,6 +239,94 @@ angle = 0.25
                     self.entry(renderer("a.import.toml") + lens() + f"[objects.{table}]\n{body}\n")
 
 
+class SceneFarTests(SceneFiles):
+    def expanded(self, far=True):
+        scene = load_scene(self.scene(renderer("a.import.toml")))
+        copies = [
+            dict(name=f"{shape}{index}", mesh=shape, matrix=build_pack.IDENTITY,
+                 position=[float(index), 0.0, 0.0], colour_set=index,
+                 **(dict(far=f"{shape}~far", far_error=0.25) if far else {}))
+            for shape in ("shape-a", "shape-b") for index in range(2)]
+        return scene, copies
+
+    def test_expanded_copies_add_far_renderers_only_when_named(self):
+        for far in (False, True):
+            with self.subTest(far=far):
+                scene, copies = self.expanded(far)
+                expanded = build_pack.expand_copies(scene, {"a": copies})
+                self.assertEqual(len(expanded.renderers), 5 if far else 3)
+                decoded = scene_asset.decode(scene_asset.encode(expanded))
+                for batch in decoded["batches"]:
+                    geometry = decoded["renderers"][batch["renderer"]]
+                    if far:
+                        alternate = decoded["renderers"][batch["far_renderer"]]
+                        self.assertEqual(alternate, dict(mesh=geometry["mesh"] + "~far",
+                                                         entity=geometry["entity"], colour_set=0,
+                                                         backdrop=False))
+                        self.assertEqual(batch["far_error"], 0.25)
+                    else:
+                        self.assertIsNone(batch["far_renderer"])
+                        self.assertEqual(batch["far_error"], 0.0)
+
+    def test_shape_rows_agree_on_far_mesh_and_positive_f32_error(self):
+        for change in (dict(far=""), dict(far="other"), dict(far_error=0.5),
+                       dict(far_error=0.0), dict(far_error=-0.25), dict(far_error=math.inf),
+                       dict(far_error=math.nan), dict(far_error=1e-100), dict(far_error=1e100)):
+            with self.subTest(change=change):
+                scene, copies = self.expanded()
+                copies[1].update(change)
+                with self.assertRaisesRegex(ValueError, "far"):
+                    scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+
+    def test_bad_far_rows_are_refused(self):
+        scene, copies = self.expanded()
+        entry = scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+        decoded = scene_asset.decode(entry)
+        batches = decoded["batches"]
+        for part, row, field, fmt, value in (
+                ("batches", 0, 12, "H", len(batches)),
+                ("batches", 1, 12, "H", 0),
+                ("batches", 1, 12, "H", scene_asset.FAR_NONE),
+                ("batches", 0, 14, "H", 1),
+                ("fars", 0, 0, "H", len(decoded["renderers"])),
+                ("fars", 0, 0, "H", batches[0]["renderer"]),
+                ("fars", 0, 0, "H", batches[1]["renderer"]),
+                ("fars", 1, 0, "H", batches[0]["far_renderer"]),
+                ("fars", 0, 2, "H", 1),
+                ("fars", 0, 4, "f", 0.0),
+                ("fars", 0, 4, "f", -0.25),
+                ("fars", 0, 4, "f", math.inf),
+                ("fars", 0, 4, "f", math.nan)):
+            with self.subTest(part=part, row=row, field=field, value=value):
+                broken = bytearray(entry)
+                part_index = scene_asset.PARTS.index(part)
+                at = HEADER.unpack_from(entry)[1 + len(scene_asset.PARTS) + part_index]
+                struct.pack_into("<" + fmt, broken, at + row * scene_asset.ROWS[part_index].size + field, value)
+                with self.assertRaisesRegex(SceneError, "far|reserved"):
+                    scene_asset.decode(broken)
+
+    def test_far_mesh_needs_a_set_per_copy_and_each_referenced_set(self):
+        scene, copies = self.expanded()
+        entry = scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+        sufficient = {"shape-a~far": 2, "shape-b~far": 2}
+        scene_asset.decode(entry, colour_set_counts=sufficient)
+        for mesh in sufficient:
+            with self.subTest(mesh=mesh), self.assertRaisesRegex(SceneError, "far.*colour sets"):
+                scene_asset.decode(entry, colour_set_counts=sufficient | {mesh: 1})
+        broken = bytearray(entry)
+        part = scene_asset.PARTS.index("places")
+        at = HEADER.unpack_from(entry)[1 + len(scene_asset.PARTS) + part]
+        place = scene_asset.ROWS[part]
+        *offset, _ = place.unpack_from(entry, at)
+        place.pack_into(broken, at, *offset, sufficient["shape-a~far"])
+        with self.assertRaisesRegex(SceneError, "far.*colour sets"):
+            scene_asset.decode(broken, colour_set_counts=sufficient)
+
+    def test_v6_is_refused_with_the_version_message(self):
+        with self.assertRaisesRegex(SceneError, f"version 6, this reads {scene_asset.VERSION}"):
+            scene_asset.decode(struct.pack("<H", 6))
+
+
 class SceneEntryTests(SceneFiles):
     def test_header_size_mismatch_raises_scene_error(self):
         owner_size = HEADER.size + 1
@@ -357,7 +445,9 @@ class SceneEntryTests(SceneFiles):
         self.assertEqual(scene["entities"][0]["matrix"], [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 0.5]])
         self.assertEqual(scene["entities"][0]["position"], [1.0, 2.0, 3.0])
         self.assertEqual([e["position"] for e in scene["entities"][1:]], [[0.0, 0.0, 0.0]] * 2)
-        self.assertEqual(scene["renderers"], [{"entity": 0, "mesh": "a", "colour_set": scene_asset.COLOUR_SET_OWN}, {"entity": 1, "mesh": "b", "colour_set": scene_asset.COLOUR_SET_OWN}])
+        self.assertEqual(scene["renderers"], [
+            {"entity": 0, "mesh": "a", "colour_set": scene_asset.COLOUR_SET_OWN, "backdrop": False},
+            {"entity": 1, "mesh": "b", "colour_set": scene_asset.COLOUR_SET_OWN, "backdrop": False}])
         self.assertEqual(scene["cameras"], [{"entity": 2, "half_fov_short_tan": f32(0.6), "near_z": 1.5,
                                              "clear_rgb": 0x336699}])
 
@@ -369,6 +459,14 @@ class SceneEntryTests(SceneFiles):
         for value in ("-1", str(scene_asset.COLOUR_SET_OWN + 1), "true", "1.5", '\"own\"'):
             with self.subTest(value=value), self.assertRaises(SettingsError):
                 load_scene(self.scene(renderer("a.import.toml", extra=f"colour_set = {value}\n")))
+
+    def test_a_backdrop_renderer_is_flagged_and_the_key_takes_only_a_boolean(self):
+        scene = scene_asset.decode(self.entry(renderer("a.import.toml", extra="backdrop = true\n")
+                                              + renderer("b.import.toml", extra="backdrop = false\n")))
+        self.assertEqual([row["backdrop"] for row in scene["renderers"]], [True, False])
+        for value in ("1", '"yes"'):
+            with self.subTest(value=value), self.assertRaises(SettingsError):
+                load_scene(self.scene(renderer("a.import.toml", extra=f"backdrop = {value}\n")))
 
     def test_a_camera_without_a_path_has_no_clip_and_clears_to_black(self):
         scene = scene_asset.decode(self.entry(renderer("a.import.toml") + lens()))
@@ -398,13 +496,14 @@ class SceneEntryTests(SceneFiles):
                    + renderer("b.import.toml", extra="bake = true\n") + lens())
         scene = scene_asset.decode(self.entry(objects, HEAD))
         self.assertEqual([e["name"] for e in scene["entities"]], ["a", "sun", "b", "camera"])
-        self.assertEqual(scene["renderers"], [{"entity": 0, "mesh": "hall.a", "colour_set": scene_asset.COLOUR_SET_OWN}, {"entity": 2, "mesh": "hall.b", "colour_set": scene_asset.COLOUR_SET_OWN}])
+        self.assertEqual(scene["renderers"], [{"entity": 0, "mesh": "hall.a", "colour_set": scene_asset.COLOUR_SET_OWN, "backdrop": False},
+                                              {"entity": 2, "mesh": "hall.b", "colour_set": scene_asset.COLOUR_SET_OWN, "backdrop": False}])
 
     def test_the_entry_holds_only_what_the_device_reads(self):
         objects = renderer("a.import.toml", extra="bake = true\n") + sun_object() + lens()
         entry = self.entry(objects, HEAD)
         parents = -(-3 * scene_asset.PARENT.size // scene_asset.ALIGN) * scene_asset.ALIGN
-        size = (HEADER.size + 3 * (NAME.size + TRANSFORM.size) + RENDERER.size + CAMERA.size + scene_asset.LIGHT.size
+        size = (HEADER.size + 3 * (NAME.size + TRANSFORM.size) + -(-RENDERER.size // scene_asset.ALIGN) * scene_asset.ALIGN + CAMERA.size + scene_asset.LIGHT.size
                 + scene_asset.SETTINGS.size + parents)
         self.assertEqual(len(entry), size)
         self.assertIn(b"sun", entry)
@@ -474,7 +573,7 @@ def authored_entry():
     parts = [
         NAME.pack(name_hash("first"), b"first") + NAME.pack(name_hash("second"), b"second"),
         TRANSFORM.pack(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0) * 2,
-        RENDERER.pack(0, 0, b"mesh"),
+        RENDERER.pack(0, 0, scene_asset.BACKDROP, b"mesh"),
         CAMERA.pack(1, 0, 0.5, 0.1, 0),
         b"".join(scene_asset.LIGHT.pack(e, scene_asset.DIRECTIONAL, 0, 0.8, 0.7, 0.6, 1.5) for e in range(2)),
         b"".join(scene_asset.SKINNED_RENDERER.pack(e, 0, b"mesh", b"mesh.skin", b"rig") for e in range(2)),
@@ -484,6 +583,7 @@ def authored_entry():
         scene_asset.PARENT.pack(scene_asset.PARENT_ROOT) * 2]
     parts += [b""] * (len(scene_asset.PARTS) - len(parts))  # no batches
     counts = [len(part) // row.size for part, row in zip(parts, scene_asset.ROWS)]
+    parts = [part + bytes(-len(part) % scene_asset.ALIGN) for part in parts]
     offsets, at = [], HEADER.size
     for part in parts:
         offsets.append(at)
@@ -516,6 +616,7 @@ class SceneEntryRefusalTests(unittest.TestCase):
         self.assertEqual(decoded["animators"][1], dict(entity=1, clip_count=1, first_clip=1, default_clip=0,
                                                       wrap=scene_asset.WRAPS["loop"]))
         self.assertAlmostEqual(decoded["settings"]["tonemap_white"], 0.5)
+        self.assertEqual(decoded["renderers"], [dict(entity=0, mesh="mesh", colour_set=0, backdrop=True)])
 
     def test_a_stored_name_hash_must_be_the_names_and_not_none(self):
         names_at = HEADER.unpack_from(authored_entry())[1 + len(scene_asset.PARTS)]
@@ -553,6 +654,12 @@ class SceneEntryRefusalTests(unittest.TestCase):
         for value in (-1, math.nan, math.inf):
             cases.extend((part, offset, "<f", value) for part, offset in
                          (("lights", 16), ("settings", 12), ("settings", 16)))
+        flags_at = struct.calcsize("<HH")
+        for flags in (scene_asset.BACKDROP << 1, 0x8000):
+            with self.subTest(flags=flags), self.assertRaisesRegex(SceneError, "unknown flags"):
+                entry = bytearray(original)
+                struct.pack_into("<H", entry, offsets[scene_asset.PARTS.index("renderers")] + flags_at, flags)
+                scene_asset.decode(entry)
         for part, offset, fmt, value in cases:
             message = (part + ": entity" if fmt == "<H" and offset in (0, scene_asset.ROWS[scene_asset.PARTS.index(part)].size)
                        else "animator: invalid" if part == "animators"

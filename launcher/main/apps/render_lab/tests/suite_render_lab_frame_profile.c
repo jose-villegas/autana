@@ -65,10 +65,11 @@ static const capybara_take_t capybara_blend = {"capybara-blend", "blend", CAPYBA
 
 /* Worst of a perf-scoped 5-seed capture on A308, 20E8 and 2124, + 1%; per
  * quarter, portrait then landscape. Bistro's p95 ceilings are from a capture
- * with render_lab.curves on, on 2124 and 20E8. The table's order is the docs'
- * row order. */
+ * with render_lab.curves on, on 2124 and 20E8. Textured Sponza is not pegged
+ * yet (0: measured, never failed). The table's order is the docs' row order. */
 static const profile_scenario_t profile_scenarios[] = {
     {.scene = &scene_sponza, .quarters = {{48826, 60160}, {46066, 56159}}},
+    {.scene = &scene_sponza, .textured = true, .quarters = {{0, 0}, {0, 0}}},
     CAPYBARA_ROW(capybara_home, {{20845, 21185}, {21592, 22018}}),
     CAPYBARA_ROW(capybara_close, {{22561, 23064}, {23551, 23948}}),
     CAPYBARA_ROW(capybara_blend, {{21149, 22049}, {21812, 22708}}),

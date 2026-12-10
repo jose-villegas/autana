@@ -227,6 +227,7 @@ normal_weight = 1.0
 | `bake: renderer` | `true` | Traces this renderer against its own source. | `false`. | [bake renderer](#bake-renderer) |
 | `variant` | name | Chooses a named geometry variant. | Required when the import has variants. | [variant](#variant) |
 | `colour_set` | nonnegative integer | Selects an external LCOL set on a colourless mesh. | Mesh-owned colours. | [colour_set](#colour_set) |
+| `backdrop` | `true` / `false` | Draws the mesh as a backdrop, so it does not tie with what stands on it. | `false`. | [backdrop](#backdrop) |
 | `visibility: camera_region` | `source = "camera_region"`, `rounds` | Keeps triangles visible from any point in the camera's region. | Off. | [visibility: camera_region](#visibility-camera_region) |
 | `shading: smooth` | `"smooth"` | Stores baked colour at vertices. | `"smooth"`. | [shading: smooth](#shading-smooth) |
 | `shading: flat` | `flat = { fixed = N }` / `flat = { auto = { min, max, area } }` | Stores one averaged RGB565 colour per face. | Off. | [shading: flat](#shading-flat) |
@@ -254,6 +255,14 @@ may be placed anywhere, by many scenes.
 `colour_set` is a uint16 index into `<mesh id>.colors`; the
 `SCENE_ASSET_COLOUR_SET_OWN` sentinel selects mesh-owned colours. Pack
 validation checks ownership, set range, encoding and element count.
+
+#### backdrop
+
+`backdrop = true` is for a ground under the whole scene. The renderer's depth
+is stored as if it were twice as far, so surfaces resting on it win out to
+about 32 768 times the depth scale, and only what lies beyond twice its
+distance stays hidden
+([Depth](../frame/Attachments.md#backdrop)).
 
 #### visibility: camera_region
 

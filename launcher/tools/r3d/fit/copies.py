@@ -9,6 +9,7 @@ from typing import NamedTuple, TYPE_CHECKING
 import numpy as np
 
 from r3d import lcol_asset, mesh_bundle, mesh_asset
+from r3d.cards import CARD_MATCH_OBJECTS
 from r3d.lcol_asset import STORED_CHANNEL_MAX
 from r3d.texture import texture_asset, uv_transfer
 from r3d.fit.gbuffer import IN_FRONT, distance, reference_buffers
@@ -46,8 +47,12 @@ def masked_copies(entries, rows):
 
 
 def hidden_cards(entries, rows):
-    """The bundle's card matches excluded from camera references."""
-    return tuple(row["match"] for row in masked_copies(entries, rows))
+    """The bundle's card matches excluded from camera references. A copy drawn only as its impostor hides its own source
+    object, as its shape's match names no card material."""
+    masked = masked_copies(entries, rows)
+    cards = tuple(row["match"] for row in masked if not row["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
+    impostors = [row["source"] for row in masked if row["mesh"].endswith(mesh_bundle.FAR_SUFFIX)]
+    return cards + (({CARD_MATCH_OBJECTS: impostors},) if impostors else ())
 
 
 class CopyColourSource(NamedTuple):

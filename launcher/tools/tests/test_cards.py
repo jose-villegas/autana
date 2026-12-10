@@ -111,6 +111,12 @@ def leaf_import(root, p, t, uv=None):
     return settings_path
 
 
+def two_object_source():
+    """Objects a and b, each with a leaf and a wall triangle."""
+    return SimpleNamespace(names=['leaf', 'wall'], object_names=['a', 'b'],
+                           tri_m=np.array([0, 1, 0, 1]), tri_o=np.array([0, 0, 1, 1]))
+
+
 class CardTests(unittest.TestCase):
     def test_principal_frame_uses_area_weights(self):
         from r3d.geometry import principal_frame
@@ -768,12 +774,13 @@ class CardTests(unittest.TestCase):
                 np.testing.assert_array_equal(decide.replaced_triangles(src, matches), src.tri_o == kept_object)
 
     def masked_leaf_shape(self, src, group, points):
-        from r3d.cards import emit, volume
+        from r3d.cards import emit
+        from r3d.cards.pages import PAGE_SIDE
 
         match = dict(material='leaf', objects=[src.object_names[int(copy.object_name)] for copy in group.copies])
-        mask = np.ones((volume.PAGE_SIDE, volume.PAGE_SIDE), bool)
+        mask = np.ones((PAGE_SIDE, PAGE_SIDE), bool)
         return dict(positions=points, tris=emit.QUAD_TRIANGLES, page_of_card=[0], rule=dict(match=match),
-                    vertex_uvs=emit.QUAD_CORNERS * (volume.PAGE_SIDE * emit.UV_SCALE - 1),
+                    vertex_uvs=emit.QUAD_CORNERS * (PAGE_SIDE * emit.UV_SCALE - 1),
                     pages=[texture_asset.mask_texture(mask, 1)])
 
     @needs_llvm
@@ -973,8 +980,11 @@ class CardTests(unittest.TestCase):
 
         settings, src, _ = self.repeated_card_fixture(mixed=True)
         solid_object = len(src.object_names)
-        src = with_triangles(src, np.concatenate([src.tri_v, src.tri_v[-1:]]),
+        # The solid object repeats the last face beside it, not on it, where it would be a stacked copy.
+        beside = src.p[src.tri_v[-1]] + [4 * SIDE, 0, 0]
+        src = with_triangles(src, np.concatenate([src.tri_v, [len(src.p) + np.arange(3)]]),
                              np.concatenate([src.tri_t, src.tri_t[-1:]]), np.append(src.tri_m, src.tri_m[-1]),
+                             p=np.concatenate([src.p, beside]),
                              tri_o=np.append(src.tri_o, solid_object), object_names=[*src.object_names, 'solid'])
         settings.meshes[0]['match'] = {'object': '*'}
         settings.simplify = SimpleNamespace(dense_edge=SIDE, colour_deviation=1., seal_seams=False)
@@ -1075,6 +1085,31 @@ class CardTests(unittest.TestCase):
                                  tri_m=np.array([0, 0]), tri_o=np.array([0, 1]))
         with self.assertRaisesRegex(ValueError, "duplicate.*leaf_copy"):
             camera_hidden(source, None, hidden_cards=[dict(material='leaf', objects=['leaf_copy'])])
+
+    def test_object_match_without_material_replaces_its_objects_in_every_material(self):
+        from r3d.cards import decide
+
+        src = two_object_source()
+        np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(objects=['a'])]),
+                                      [True, True, False, False])
+
+    def test_material_match_restricts_the_object_and_material_replacement(self):
+        from r3d.cards import decide
+
+        src = two_object_source()
+        np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(material='leaf', objects=['a'])]),
+                                      [True, False, False, False])
+        np.testing.assert_array_equal(decide.replaced_triangles(src, [dict(material='leaf')]),
+                                      [True, False, True, False])
+
+    def test_card_match_naming_an_unknown_object_is_refused(self):
+        from r3d.cards import decide
+        from r3d.import_settings import SettingsError
+
+        src = two_object_source()
+        for match in (dict(objects=['missing']), dict(material='leaf', objects=['missing'])):
+            with self.subTest(match=match), self.assertRaisesRegex(SettingsError, 'object missing'):
+                decide.replaced_triangles(src, [match])
 
     def test_sponza_leaf_cards_keep_the_thin_fallback(self):
         from r3d.import_settings import load_import_settings

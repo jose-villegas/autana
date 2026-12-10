@@ -1,6 +1,7 @@
 /* contact_blob: ground footprints darken covered RGB565 pixels once. */
 #include "render/contact/contact_blob.h"
 
+#include <float.h>
 #include <math.h>
 #include "image/pixel/rgb565.h"
 #include "math/scalar/mathf.h"
@@ -90,21 +91,21 @@ project_row(const r3d_lens_t* lens, const blob_plane_t* blob, int y, int x0) {
     const float depth_units = lens->depth_near * R3D_DEPTH_NEAREST;
     const float depth_scale = depth_units / blob->distance;
     const float step = blob->normal.x * depth_scale;
-    const float bias = CONTACT_BLOB_DEPTH_BIAS_UNITS
-                       + (CONTACT_BLOB_DEPTH_BIAS_PIXELS * (fabsf(step) + fabsf(blob->normal.y * depth_scale)));
-    const float row = (blob->normal.y * row_y + blob->normal.z) * depth_scale;
+    const float bias = fmaf(CONTACT_BLOB_DEPTH_BIAS_PIXELS, fabsf(step) + fabsf(blob->normal.y * depth_scale),
+                            CONTACT_BLOB_DEPTH_BIAS_UNITS);
+    const float row = fmaf(blob->normal.y, row_y, blob->normal.z) * depth_scale;
     const float first_x = (float)x0 + 0.5F - lens->project.cx;
-    float encoded = row + (first_x * step);
+    float encoded = fmaf(first_x, step, row);
     const float near_limit = depth_units / lens->project.near_z;
     return (blob_row_t){row_y, depth_units, step, bias, encoded, near_limit, first_x};
 }
 
 static void
 project_ellipse_row(blob_plane_t* blob, const blob_row_t* row) {
-    const vec3f_t first = {(row->first_x * row->depth_units) - (blob->centre.x * row->encoded),
-                           (row->row_y * row->depth_units) - (blob->centre.y * row->encoded),
-                           row->depth_units - (blob->centre.z * row->encoded)};
-    const vec3f_t step = {row->depth_units - (blob->centre.x * row->step), -blob->centre.y * row->step,
+    const vec3f_t first = {fmaf(-blob->centre.x, row->encoded, row->first_x * row->depth_units),
+                           fmaf(-blob->centre.y, row->encoded, row->row_y * row->depth_units),
+                           fmaf(-blob->centre.z, row->encoded, row->depth_units)};
+    const vec3f_t step = {fmaf(-blob->centre.x, row->step, row->depth_units), -blob->centre.y * row->step,
                           -blob->centre.z * row->step};
     blob->delta = (vec2f_t){vec3f_dot(first, blob->u), vec3f_dot(first, blob->v)};
     blob->delta_step = (vec2f_t){vec3f_dot(step, blob->u), vec3f_dot(step, blob->v)};
@@ -112,7 +113,7 @@ project_ellipse_row(blob_plane_t* blob, const blob_row_t* row) {
 
 static inline bool
 radial_coverage(float distance_squared, float encoded, float inverse_strength_root, unsigned threshold) {
-    return distance_squared < (1.0F - radius_roots[threshold] * inverse_strength_root) * encoded * encoded;
+    return distance_squared < fmaf(-radius_roots[threshold], inverse_strength_root, 1.0F) * encoded * encoded;
 }
 
 static inline __attribute__((always_inline)) void
@@ -125,12 +126,12 @@ draw_row(const r3d_span_target_t* target, const r3d_lens_t* lens, blob_plane_t* 
     vec3f_t delta_step;
     vec3f_t delta;
     if (circular) {
-        delta_step = (vec3f_t){(row.depth_units - blob->centre.x * row.step) * blob->inverse_scale.x,
+        delta_step = (vec3f_t){fmaf(-blob->centre.x, row.step, row.depth_units) * blob->inverse_scale.x,
                                -blob->centre.y * row.step * blob->inverse_scale.y,
                                -blob->centre.z * row.step * blob->inverse_scale.z};
-        delta = (vec3f_t){(row.first_x * row.depth_units - blob->centre.x * encoded) * blob->inverse_scale.x,
-                          (row.row_y * row.depth_units - blob->centre.y * encoded) * blob->inverse_scale.y,
-                          (row.depth_units - blob->centre.z * encoded) * blob->inverse_scale.z};
+        delta = (vec3f_t){fmaf(-blob->centre.x, encoded, row.first_x * row.depth_units) * blob->inverse_scale.x,
+                          fmaf(-blob->centre.y, encoded, row.row_y * row.depth_units) * blob->inverse_scale.y,
+                          fmaf(-blob->centre.z, encoded, row.depth_units) * blob->inverse_scale.z};
     } else {
         project_ellipse_row(blob, &row);
         delta = (vec3f_t){blob->delta.x, blob->delta.y, 0};
@@ -252,18 +253,25 @@ draw_rows(const r3d_span_target_t* target, const r3d_lens_t* lens, blob_plane_t*
     }
 }
 
+/* The least sin^2 of the angle between a footprint's axes: the dual axes divide rounded dot products by
+ * uu*vv*sin^2, so past this their relative error would exceed a quarter. Nearer-parallel axes are refused. */
+#define CONTACT_BLOB_SINE_SQUARED_MIN (4.0F * FLT_EPSILON)
+
 static bool
 project_shape(const r3d_lens_t* lens, const contact_blob_t* footprint, blob_plane_t* blob, bool single, vec3f_t* out_up,
               float* out_radius) {
     const float uu = vec3f_dot(footprint->u, footprint->u);
     const float vv = vec3f_dot(footprint->v, footprint->v);
     const float uv = vec3f_dot(footprint->u, footprint->v);
-    const float determinant = (uu * vv) - (uv * uv);
-    if (!(determinant > 0)) {
+    /* The Gram determinant uu*vv - uv^2 equals |u x v|^2 (Lagrange's identity); the cross product is exactly
+     * zero for parallel axes, where the dot-product form can round to a positive residual. */
+    const vec3f_t normal = vec3f_cross(footprint->u, footprint->v);
+    const float determinant = vec3f_dot(normal, normal);
+    if (!(determinant > uu * vv * CONTACT_BLOB_SINE_SQUARED_MIN)) {
         return false;
     }
     blob->circular = uu == vv && uv == 0;
-    *out_up = vec3f_normalize(vec3f_cross(footprint->u, footprint->v));
+    *out_up = vec3f_scale(normal, mathf_rsqrt(determinant));
     *out_radius = sqrtf(uu);
     if (!(single && blob->mask == NULL && blob->circular)) {
         const vec3f_t u =

@@ -16,17 +16,17 @@
     __attribute__((aligned(CONFIG_ESP32S3_INSTRUCTION_CACHE_LINE_SIZE), patchable_function_entry(slots, slots)))
 /* IRAM saves about a tenth of draw cycles in dense scenes and avoids
  * instruction cache misses in cull setup. Entries need 4-byte alignment.
- * IRAM budget: release 7132 B, dev 7128 B, diag 7128 B */
+ * IRAM budget: release 7064 B, dev 7060 B, diag 7060 B */
 #define RENDER_IRAM_ATTR   IRAM_ATTR __attribute__((aligned(4)))
 /* The draw path's copies for a view that skips clusters behind drawn depth
  * (render_view_t.skip_hidden), placed with the draw path. IRAM is granted per
  * measured ms saved per KB, the largest free internal block noted with it.
- * IRAM budget: release 3260 B, dev 3309 B, diag 3309 B */
+ * IRAM budget: release 3220 B, dev 3277 B, diag 3277 B */
 #define RENDER_SKIP_ATTR   RENDER_IRAM_ATTR
 /* The fill and row walk of a textured triangle that divides u and v by
  * depth, placed with the draw path as RENDER_SKIP_ATTR is: in IRAM they take
  * about a twentieth off the draw of near textured cards, all dividing.
- * IRAM budget: 1799 B */
+ * IRAM budget: 1786 B */
 #define RENDER_DIVIDE_ATTR RENDER_IRAM_ATTR
 /* Flash code off the hot draw (a masked texture's fill): linker.lf places it
  * after all other flash text, so it never sits between the per-triangle

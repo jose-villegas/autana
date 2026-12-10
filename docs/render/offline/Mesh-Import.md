@@ -9,7 +9,7 @@ drawing it is [Mesh-Rendering.md](../Mesh-Rendering.md).
 flowchart TB
     subgraph Cut["1 · Choose triangles"]
     direction LR
-    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
+    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Copies["Drop stacked copies"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
     end
     subgraph Light["2 · Colour vertices"]
     direction LR
@@ -394,6 +394,7 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 | `match` | Exactly `{ object = "glob" }` or `{ material = "glob" }`; must match. |
 | `seam` | Optional policy; touching defaults to `lock`, otherwise `free`. |
 | `shape` | Optional: `exact` (the default) matches copies by their vertices and triangles; `surface` also joins copies whose surfaces match within `SURFACE_TOLERANCE`, whatever their triangles and materials ([by surface](#objects-and-instances)). |
+| `impostor` | Optional: `auto` (the default), `always` or `never`. `auto` keeps an impostor level only where it passes the switch test; see [Impostors](Impostors.md#when-auto-makes-one). The bake reports each prototype's rows either way. |
 
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
@@ -451,14 +452,22 @@ A seen object under its floor uses its own mesh at the floor count. A mesh
 with locked vertices can retain its source triangles. With no visibility step,
 every object is treated as seen.
 
-| Pass | Count and emission | Locks across capped splits |
+Both windings of a lone flap with a free edge lock their corners at
+meshoptimizer's position precision.
+
+| Pass | Count and emission | Locks |
 |---|---|---|
-| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group |
-| Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects |
-| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy |
-| Seen object floor | A collapse targets the floor count, with spatial clustering if the mesh remains too dense. Source faces can fill gaps to reach the count. | Locked vertices keep the source |
+| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group, and lone flaps with a free edge |
+| Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects, and lone flaps with a free edge |
+| Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy and lone flaps with a free edge |
+| Seen object floor | A collapse targets the floor count, with spatial clustering if the mesh remains too dense. Source faces can fill gaps to reach the count. | Explicit locks keep the source. Collapse and the sloppy floor lock lone flaps with a free edge. A trim gives sheet faces priority and keeps flap pairs whole. |
 | Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
+| Source reduction | Each source part collapses to its error limit. | Lone flaps with a free edge |
+| Cluster levels | Cluster groups simplify to coarser levels. | Group borders and lone flaps with a free edge |
 | Fully masked object | The alpha mask rejects every source triangle. The object has no floor and emits zero triangles. | — |
+
+With flap locks, `simplify_sloppy` keeps the flap triangles even at a target
+of zero.
 
 A target error below `UNLIMITED_ERROR` disables regularization. A pass with
 only a triangle target keeps its regularization settings.
@@ -471,9 +480,35 @@ Camera views do not enter the allocation. `objects_report.py SCENE --object
 NAME --out DIR --carved BUNDLE` shows counts, surface error and the finest floor with
 a source and baked comparison sheet.
 
-Objects touch when a vertex lies within `repair.seal_tolerance` of the other's
-surface. `objects/contact.py` owns the graph and both sides' border vertices.
-The tolerance is the reciprocal of `output.position_scale`.
+Contacts come from the prepared mesh after visibility, midsurfaces and any
+`seal_seams` repair. The graph describes the surfaces the collapse can move.
+The contact tolerance is one position tick, the reciprocal of
+`output.position_scale`.
+
+```mermaid
+flowchart LR
+    Contact[Open contact edges] -->|Matching seam| Snap[Snap before grouping]
+    Contact -->|Other touching edges| Exposed{Exposed after collapse?}
+    Exposed -->|Yes| Skirt[Add a skirt]
+    Exposed -->|No| Keep[Keep the edge]
+```
+
+With `seal_seams`, repair welds nearby open borders and splits T-junctions.
+Rest contacts use the same weld for runs of matching edges. The weld keeps
+corner attributes and locks connected moves that conflict with held positions
+or would fold a triangle.
+
+An open edge qualifies when its endpoints and midpoint touch the prepared
+partner. The skirt extends opposite the nearest partner face's normal. Its
+depth covers the edge's measured gap to the partner, with one tick as the
+minimum.<sup>[[167]](../../Citations.md#ulrich-2002)</sup>
+
+The parent face supplies winding, sidedness, material and final colours.
+The allocator counts both triangles of each strip in the drawn and stored
+costs. The report lists them under rest contacts. Outline and surface-error
+checks use the simplified surface.
+
+Selected meshes follow these seam policies.
 
 | Policy | Simplification | Seam |
 |---|---|---|
@@ -522,12 +557,13 @@ toward the next grid error. Its count there is the outline floor: no piece goes
 below it.
 
 The checks use orthographic depth views along the three axes, `OUTLINE_SIDE` pixels wide.
-Outline spill doubles that up to `OUTLINE_SIDE_MAX` for a piece too thin to judge at `OUTLINE_SIDE`.
+For outline spill, thin views refine independently up to `OUTLINE_SIDE_MAX`.
+Refinement stops when the mask is thick enough, fills at least `OUTLINE_HULL_FILL` of its convex hull at both resolutions, or gains too little coverage per pixel of span.
 
 | Check, per view | Passes when |
 |---|---|
-| Outline IoU | The drawn and source masks overlap by `OUTLINE_IOU`, 0.45, or more. |
-| Outline spill | At the 95th percentile, the drawn mask reaches past the source mask by at most `OUTLINE_SPILL`, 0.3, of the outline's thickness, or `OUTLINE_SPILL_PIXELS`, one pixel. Drawing less spills nothing. |
+| Outline IoU | The drawn and source masks overlap by at least `OUTLINE_IOU` in base views and `REFINED_OUTLINE_IOU` in refined views. |
+| Outline spill | The 95th-percentile spill may reach at most the greater of `OUTLINE_SPILL` times the base-view thickness and `OUTLINE_SPILL_PIXELS` base-view pixels. Finer views use the same allowance in source units. |
 | Inside depth | At least `INSIDE_AGREEMENT`, 30%, of the source's pixels keep their depth within `INSIDE_DEPTH`, 4% of the diagonal. |
 | Inside depth, repeated piece | A piece drawn at two or more copies needs `REPEAT_INSIDE_AGREEMENT`, 60%, of its pixels to agree in depth within one pixel of the 64-pixel view, so its relief survives. |
 | Shading, repeated piece | At least `REPEAT_SHADING_AGREEMENT`, 50%, of the source's pixels keep the normal of their depth slope within `REPEAT_SHADING_ANGLE`, 20 degrees. This keeps features that turn the surface but barely move it. |
@@ -659,6 +695,13 @@ the reserve, so a larger rest leaves less for the start.
 An OBJ object is an `o` or `g` group; an ungrouped file uses its stem.
 A glTF object is a mesh node, placed by its world transform. A nameless
 node uses its index. Only vertices referenced by triangles belong to an object.
+
+A source can place the same object several times on one spot, and the copies tie in depth pixel by pixel. An
+object is dropped when each of its faces lies on one face of a larger object: same facing, parallel within
+`COINCIDENT_PARALLEL`, within one position-scale unit.
+
+Of equal objects the lower index stays, so the surface is still drawn once. An object only partly on another stays
+whole, and so does a copy triangulated another way. The import log names each dropped copy and the object it lies on.
 
 [`objects/objects_report.py`](../../../launcher/tools/r3d/objects/objects_report.py)
 reports shared shapes after the import's alpha mask.

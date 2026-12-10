@@ -1,6 +1,7 @@
 """quiet_end's failure summary lists the pattern's lines, not text a passing test printed."""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,6 +48,72 @@ class QuietSummaryTests(unittest.TestCase):
     def test_run_tool_tests_narrows_the_pattern(self):
         text = RUN_TOOL_TESTS.read_text(encoding="utf-8")
         self.assertIn("QUIET_ERROR_PATTERN=", text)
+
+
+class QuietFailedSectionTests(unittest.TestCase):
+    def test_a_failed_section_names_its_own_file_and_stops_before_the_next(self):
+        body = "".join(f"line {index}\n" for index in range(5))
+        log_text = f"== passed.py ==\nok\n== failed.py ==\n{body}Segmentation fault\n== next.py ==\nnext output\n"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "run.log"
+            log.write_text(log_text, encoding="utf-8")
+            script = (f'. "{SCRIPTS / "quiet.sh"}"\nQUIET_LOG="{log.as_posix()}" QUIET_STATUS=0 QUIET_LIMIT=3\n'
+                      "QUIET_ERROR_PATTERN='^FAIL: '\nquiet_record failed.py 139\nquiet_end sample\n")
+            done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+        shown = [line.strip() for line in done.stdout.splitlines()[1:]]
+        self.assertEqual(shown, ["== failed.py ==", "line 3", "line 4", "Segmentation fault"])
+
+    def test_a_label_with_a_dot_and_a_backslash_is_matched_as_written(self):
+        label = r"dir\a.b"
+        log_text = f"== dirxaxb ==\nwrong\n== {label} ==\nright\n"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "run.log"
+            log.write_text(log_text, encoding="utf-8")
+            script = (f'. "{SCRIPTS / "quiet.sh"}"\nQUIET_LOG="{log.as_posix()}" QUIET_STATUS=0\n'
+                      "QUIET_ERROR_PATTERN='^FAIL: '\nquiet_record 'dir\\a.b' 1\nquiet_end sample\n")
+            done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+        self.assertEqual([line.strip() for line in done.stdout.splitlines()[1:]], [f"== {label} ==", "right"])
+
+
+HELPER = SCRIPTS / "lib" / "crash_reported_unittest.py"
+SEM_NOGPFAULTERRORBOX = 0x2
+
+
+def run_helper(directory, test_source):
+    """The helper discovering one test file in a tests/ folder under `directory`, run from `directory`."""
+    tests = Path(directory, "tests")
+    tests.mkdir()
+    Path(tests, "test_one.py").write_text(test_source, encoding="utf-8")
+    return subprocess.run([sys.executable, str(HELPER), "discover", "-s", str(tests), "-p", "test_one.py"],
+                          cwd=directory, capture_output=True, text=True)
+
+
+class CrashReportedUnittestTests(unittest.TestCase):
+    def test_a_package_beside_the_working_directory_imports_as_under_dash_m(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "sibling").mkdir()
+            Path(directory, "sibling", "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+            done = run_helper(directory, "import unittest\nfrom sibling import VALUE\n"
+                                         "class T(unittest.TestCase):\n    def test_x(self):\n"
+                                         "        self.assertEqual(VALUE, 1)\n")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Ran 1 test", done.stderr)
+
+    @unittest.skipUnless(sys.platform == "win32", "the error mode is Windows'")
+    def test_a_crash_is_left_to_windows_error_reporting(self):
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        before = kernel32.SetErrorMode(kernel32.GetErrorMode() | SEM_NOGPFAULTERRORBOX)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                done = run_helper(directory, "import ctypes, unittest\nclass T(unittest.TestCase):\n"
+                                             "    def test_x(self):\n"
+                                             f"        mode = ctypes.windll.kernel32.GetErrorMode()\n"
+                                             f"        self.assertEqual(mode & {SEM_NOGPFAULTERRORBOX}, 0)\n")
+        finally:
+            kernel32.SetErrorMode(before)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class QuietTeeTests(unittest.TestCase):

@@ -20,6 +20,7 @@ def main(scene_path, object_name, host, work, out, frames, dt):
     scene = load_scene(scene_path)
     job = copy.deepcopy(next(item for item in scene.renderers if item.object.name == object_name))
     job.bake = None
+    job.renderer.face_samples = None
     scratch = work / "albedo"
     scratch.mkdir(exist_ok=True)
     geometry = bake_geometry(job, scene)

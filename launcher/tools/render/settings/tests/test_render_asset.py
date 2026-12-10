@@ -22,7 +22,7 @@ class RenderAssetTests(unittest.TestCase):
         self.assertEqual(render_asset.load(self.settings("batched = false\n")),
                          {"cull": True, "depth_fit": True, "curves": False, "batched": False, "partial_redraw": True, "lod.tolerance_px": 2.0,
                           "lod.hysteresis_px": 0.5, "lod.coverage_permille": 250, "lod.pick_every": 4,
-                          "lod.triangle_budget": 0, "lod.blend": 0, "lod.blend_px": 0.25}
+                          "lod.triangle_budget": 0, "lod.blend": 0, "lod.blend_px": 0.25, "lod.far": True}
                          | {key: value for key, value in render_asset.read(render_asset.DEFAULT).items()
                             if key.startswith(("anim.", "texture.", "small_fill.", "settle."))})
         lod = render_asset.load(self.settings("[lod]\ncoverage_permille = 100\n"))
@@ -33,7 +33,8 @@ class RenderAssetTests(unittest.TestCase):
         self.assertEqual((list(rows.items()), frac), ([("cull", [0]), ("depth_fit", [1]), ("curves", [1]), ("batched", [1]),
                                                   ("partial_redraw", [1]), ("lod.tolerance_px", [32]), ("lod.hysteresis_px", [8]),
                                                   ("lod.coverage_permille", [250]), ("lod.pick_every", [4]),
-                                                  ("lod.triangle_budget", [0]), ("lod.blend", [0]), ("lod.blend_px", [4])]
+                                                  ("lod.triangle_budget", [0]), ("lod.blend", [0]), ("lod.blend_px", [4]),
+                                                  ("lod.far", [1])]
                                                   + [(key, [int(value * (1 << render_asset.FRAC_BITS))
                                                             if render_asset.fields()[key][0] == "float" else value])
                                                      for key, value in render_asset.read(render_asset.DEFAULT).items()

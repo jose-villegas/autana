@@ -15,6 +15,8 @@ pick_every = 4
 triangle_budget = 0
 blend = 0
 blend_px = 0.25
+# Distant batch copies can draw their impostor meshes.
+far = true
 
 [anim]
 mid_px = 48.0

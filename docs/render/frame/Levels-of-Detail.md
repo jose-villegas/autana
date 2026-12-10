@@ -45,11 +45,14 @@ flowchart TB
 |---|---|
 | Level 0 is `clusterlod`'s own clusters of the fitted mesh | one tree; a fit starts without levels |
 | In a fitted rest, cut level-0 triangles no free-space probe sees. A cluster that would be empty keeps its largest triangle | the board draws fewer hidden triangles while the cluster tree and level groups keep their references |
-| Positions only; a coarse cluster samples colour from the nearest level-0 surface facing its way | a one-colour strip is not simplified alone |
+| Positions only | a one-colour strip is not simplified alone |
 | One hierarchy per sidedness, shared positions locked | the two meet without a crack |
 | Coarse vertices pushed outward up to the group's error | a coarse level never sits inside the surface it replaces |
 | Spheres and errors rounded outward into position ticks | ordering holds after rounding ([LLOD](../../assets/formats/LLOD.md)) |
 | `[geometry] lod = false` | no levels; level 0 is the baked meshlets |
+
+Coarse clusters fit vertex colours to level-0 colours sampled across their faces.
+Flat shading samples once per face. Both prefer the nearest level-0 surface facing the same way.
 
 ## The pick
 
@@ -57,12 +60,15 @@ flowchart TB
 |---|---|
 | A cluster draws when its error ≤ tolerance < its group's error, each projected at the group's sphere | neighbours in a group switch together: no crack |
 | Coarse below `tolerance - hysteresis_px`, fine above `tolerance + hysteresis_px` | a still camera never flickers |
+| A copy switches to its far impostor below `tolerance - hysteresis_px` and returns to levels above `tolerance + hysteresis_px`, using error projected at its sphere | the copy keeps its current rung inside the band |
 | A group whose radius spans more than `coverage_permille` of the height stays fine | no large coarse patch shimmering under drift |
 | A coarse group's finer groups are coarse too; a closing pass fixes float rounding | the cut stays crack-free |
 | Each instance every `lod.pick_every` frames, all on a scene's first | the cull walk only reads the bits |
 
 Settings: [`lod.*`](../Render-Settings.md#lod). The rest mesh is one
-hierarchy across welded objects; each copy shape has its own, shared by its copies.
+hierarchy across welded objects. Each copy shape draws its shared mesh levels, then its impostor as the projected error falls;
+one whose impostor passes the [switch test](../offline/Impostors.md#the-switch-test) at every measured height, up to the panel's
+full height, draws only the impostor.
 
 Each coverage cap along the paths, against the finest level. Blocks popping is
 frame-to-frame change beyond the finest level's own; triangles are those submitted.

@@ -274,7 +274,7 @@ place_rate_herd(scene_t* scene, entity_t camera) {
         TEST_ASSERT_GREATER_OR_EQUAL_INT(0, renderer);
         const box3f_t bounds = scene->renderers[renderer].world_bounds;
         const vec3f_t extent = box3f_half_extent(bounds);
-        const float radius = mathf_sqrt(vec3f_dot(extent, extent));
+        const float radius = vec3f_length(extent);
         const float depth = radius * (1.0F + view->lens.fx / radii[copy % HERD_RATE_LAYOUT_COLUMNS]);
         const float column = (float)((copy % HERD_RATE_LAYOUT_COLUMNS) - 1) * HERD_RATE_COLUMN_SPACING;
         const float row = (float)((copy / HERD_RATE_LAYOUT_COLUMNS) - 1) * HERD_RATE_COLUMN_SPACING;

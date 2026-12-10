@@ -107,7 +107,8 @@ render_settings_tuned(const render_settings_t* set) {
         {s.lod.tolerance_px, s.lod.hysteresis_px, tune_override(lod_coverage_permille, s.lod.coverage_permille),
          tune_override(lod_pick_every, s.lod.pick_every), tune_override(lod_triangle_budget, s.lod.triangle_budget),
          tune_override(lod_blend, s.lod.blend),
-         lod_blend_centipixels == TUNE_UNSET ? s.lod.blend_px : (float)lod_blend_centipixels / LOD_BLEND_CENTI},
+         lod_blend_centipixels == TUNE_UNSET ? s.lod.blend_px : (float)lod_blend_centipixels / LOD_BLEND_CENTI,
+         s.lod.far},
         s.anim,
         {tune_override(texture_divide_px, s.texture.divide_px),
          texture_bend_steps == TUNE_UNSET ? s.texture.affine_bend

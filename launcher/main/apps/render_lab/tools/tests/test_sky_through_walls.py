@@ -143,7 +143,7 @@ class PixelSky(unittest.TestCase):
                 source = path / f"{name}.obj"
                 source.write_text("v 0 -3 10\nv 20 -3 10\nv 20 3 10\nv 0 3 10\nf 1 2 3 4\n", encoding="utf-8")
                 source.with_suffix(".mtl").touch()
-                obj = SimpleNamespace(name=name, matrix=np.eye(3), position=np.array([x, 0, 0]))
+                obj = SimpleNamespace(name=name, matrix=np.eye(3), position=np.array([x, 0, 0]), parent=None)
                 settings = SimpleNamespace(source={"path": source}, alpha_keep=None, double_sided=())
                 renderers.append(SimpleNamespace(object=obj, settings=settings, bake=None))
             camera = SimpleNamespace(background=0x9CC0E6,
@@ -182,7 +182,7 @@ class PixelSky(unittest.TestCase):
             source.write_text("mtllib wall.mtl\nv -20 -20 10\nv 20 -20 10\nv 20 20 10\nv -20 20 10\n"
                               "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl wall\nf 1/1 2/2 3/3 4/4\n", encoding="utf-8")
             source.with_suffix(".mtl").write_text("newmtl wall\nmap_Kd wall.png\n", encoding="utf-8")
-            obj = SimpleNamespace(name="wall", matrix=np.eye(3), position=np.zeros(3))
+            obj = SimpleNamespace(name="wall", matrix=np.eye(3), position=np.zeros(3), parent=None)
             settings = SimpleNamespace(source={"path": source}, alpha_keep=0.5, thin=None, double_sided=())
             scene = SimpleNamespace(renderers=[SimpleNamespace(object=obj, settings=settings, bake=None)], objects=[obj])
             sky = (156, 195, 231)

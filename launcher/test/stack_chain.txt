@@ -39,14 +39,15 @@ indirect ui_draw_icon : measure_text_width measure_text_height
 indirect render_context_draw : app_arena_take raster_cull_second_view
 
 # A recording's sink: the board's stream, the stress suite's and this suite's.
-indirect frame_record_frame : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
+indirect frame_record.c:flush : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
+indirect frame_record_frame : console_framerec.c:sink_fits suite_stress_perf.c:discard_fits suite_frame_record.c:fits console_framerec.c:sink_abandon suite_frame_record.c:abandon
+indirect suite_frame_record.c:fits : suite_frame_record.c:set_knob_off_initial
 indirect scene_allocate_kept scene_allocate_kept_optional scene.c:take_curve_errors : app_arena_take
 
 indirect draw_post : scene_draw.c:post_draw
 
 indirect console_tune_line : console_reply_stdio suite_tune.c:collect
 indirect console_panelcap_start : console_emit_line_bounded
-indirect frame_record_start frame_record_stop : console_framerec.c:sink_write suite_stress_perf.c:discard_frame suite_frame_record.c:take
 indirect post_layout.c:fits_at suite_post_ui.c:walk_report suite_post_ui.c:test_no_placed_line_ends_outside_the_body_in_either_orientation : post_ui.c:drawn_detail suite_post_ui.c:listed_detail
 indirect power_cache_load power_cache_store : power_device.c:cache_enter power_device.c:cache_leave suite_power.c:enter suite_power.c:leave
 indirect shell_apply_full_redraw : ui_invalidate app_sand.c:sand_invalidate
@@ -68,6 +69,7 @@ indirect suite_raster_attachment.c:test_a_kept_copy_numbers_its_meshlets_by_its_
 indirect suite_raster_attachment.c:test_cluster_values_and_constant_writers : raster_meshlets.c:writer raster_copies.c:writer
 indirect suite_raster_attachment.c:test_triangle_ids_are_contiguous_per_instance : raster_triangles_view raster_meshlets.c:writer
 indirect suite_raster_attachment.c:test_copies_take_their_first_instance_and_each_shape_its_own_id : raster_copies.c:begin raster_copies.c:writer
+indirect suite_raster_cull_view.c:test_cull_view_writer_tags_follow_census_entry : raster_cull_view.c:writer
 indirect suite_render_settings.c:test_an_app_starts_with_its_packs_settings_and_without_one_the_default : render_app_enter
 indirect suite_skin_light.c:fixture_light suite_skin_light.c:test_constant_and_gradient_sh_through_each_kernel suite_skin_light.c:test_flat_ambient_kernels_match_flat_reference suite_skin_light.c:test_fused_rotations_unequal_weights_match_independent_reference suite_skin_light_perf.c:lit_kernel : r3d_skin_clusters_lit r3d_skin_clusters_renormalised r3d_skin_clusters_table
 indirect suite_sprite_perf.c:row_ns : draw_blend_row_scalar draw_blend_row_vector
@@ -102,3 +104,5 @@ indirect test_boundaries>frame_profile_play test_invalid_duration>frame_profile_
 indirect suite_r3d_style_pipeline.c:draw_rebuilt constant_r3d_span_triangle_write : suite_r3d_style_pipeline.c:tag_where_won
 indirect hot_triangle_write : raster_attachment_tag
 indirect test_the_listing_names_every_suite_in_order_with_its_on_request_mark>suites_each : suite_suite_filter.c:list_one
+indirect frame_record.c:record_once : frame_record.c:curve_parts frame_record.c:texturing_parts
+indirect frame_record.c:curve_parts frame_record.c:texturing_parts : frame_record.c:sum_part frame_record.c:put_part

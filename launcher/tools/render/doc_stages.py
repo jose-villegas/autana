@@ -462,9 +462,9 @@ class Keeper:
             return self.made[folder]
 
     def start(self, job, scene):
-        from r3d.process_budget import PREPARE_BYTES
+        from r3d.process_budget import START_BYTES
         folder = self.doc("start", self.keys(job, scene)["start"], code_digest(write_start))
-        return self.keep(folder, make_kept, folder, write_start, job, scene, estimates=PREPARE_BYTES, priority=True)
+        return self.keep(folder, make_kept, folder, write_start, job, scene, estimates=START_BYTES, priority=True)
 
     def references(self, job, scene):
         from bake.produce import read_references, reference_folder
@@ -650,10 +650,31 @@ def require_ray_tracing():
                          "install libatomic1 and libLLVM, for example apt install libatomic1 llvm")
 
 
+# Run in a child too: produce.require_reference_variant, which initialises the JIT.
+REFERENCE_VARIANT_CALLER = "the full GPU stage"
+REFERENCE_VARIANT_CHECK = (f"import sys; sys.path.insert(0, {str(TOOLS)!r}); "
+                           "from bake.produce import require_reference_variant; "
+                           f"require_reference_variant({REFERENCE_VARIANT_CALLER!r})")
+REFERENCE_VARIANT_REFUSAL = re.compile(r"^\S*SettingsError: (.*)$", re.MULTILINE)
+
+
+def require_cuda_references():
+    """The full stage traces reference sets, on CUDA in minutes and for hours on the CPU with the GPU idle; a machine
+    that would trace them on the CPU fails here with the rule's own message, any other failure with its last line."""
+    done = subprocess.run([sys.executable, "-c", REFERENCE_VARIANT_CHECK], capture_output=True, text=True)
+    if done.returncode:
+        refusal = REFERENCE_VARIANT_REFUSAL.search(done.stderr)
+        lines = done.stderr.strip().splitlines()
+        raise ValueError(refusal.group(1) if refusal else lines[-1] if lines else
+                         f"the reference variant check exited {done.returncode}")
+
+
 def gpu(args, out, work):
     # The parent never forks or initialises CUDA; disposable workers own heavy state.
     memory_guard()
     require_ray_tracing()
+    if not args.smoke:
+        require_cuda_references()
     from r3d.task_executor import TaskExecutor
     with TaskExecutor() as executor:
         return _gpu(args, out, work, executor)
@@ -684,7 +705,7 @@ def _gpu(args, out, work, executor):
     from r3d.bake_fidelity import build_host
     from r3d.cost_model import load
     from r3d.reference_set import HELD_OUT
-    from r3d.process_budget import MEASURE_BYTES, SMOKE_PREPARE_BYTES, FIT_BYTES
+    from r3d.process_budget import MEASURE_BYTES, ORBIT_BYTES, SMOKE_PREPARE_BYTES, FIT_BYTES
 
     scene_path = args.scene
     scene = load_scene(scene_path)
@@ -766,6 +787,11 @@ def _gpu(args, out, work, executor):
     run_sweep_points(work, points, run_point)
     sweep = sweep_rows(work, points)
     light_sheets(light, out, work, measure, comparisons)
+    if args.orbit_material:
+        executor.submit(run, [sys.executable, ROOT / "launcher/tools/r3d/cards/octahedral/orbit.py", scene_path,
+                              "--object", args.object, "--material", args.orbit_material, "--side", args.orbit_side,
+                              "--out", out / "render/gpu/impostor-orbit.gif"], work / "orbit.log",
+                        estimates=ORBIT_BYTES).result()
     write_sweep_csv(out / "sweep.csv", sweep)
     plot_pareto(out / "render/gpu/appearance-pareto.png", sweep)
     (out / f"tables/{id}-budget.md").write_text(markdown(
@@ -855,6 +881,8 @@ def main(argv=None):
     parser.add_argument("--build-commit", help="capture commit, default HEAD; firmware sources must still match")
     parser.add_argument("--captures", type=Path, default=ROOT / "docs/render/data")
     parser.add_argument("--bakes", type=Path, default=ROOT / "launcher/tools/results/meshlet-sizes/bakes")
+    parser.add_argument("--orbit-material", help="gpu: circle the prototype drawn mostly in this material")
+    parser.add_argument("--orbit-side", type=int, help="gpu: the orbit's octahedral grid side")
     args = parser.parse_args(argv)
     try:
         validate_mode(args.smoke, args.check)

@@ -77,6 +77,9 @@ normal_weight = 1.0
 [[objects]]
 name = "ground"
 
+# A backdrop: the street lies a few units above it, closer than its depth
+# steps from a high view, and would tie with it.
 [objects.mesh_renderer]
 mesh = "ground.import.toml"
 bake = true
+backdrop = true

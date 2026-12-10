@@ -15,7 +15,10 @@
 #include "gfx/gfx.h"
 #include "gfx/present/gfx_mode.h"
 #include "hash/crc32.h"
+#include "math/scalar/mathi.h"
 #include "render/batch/r3d_batch.h"
+#include "render/contact/contact_blob.h"
+#include "render/curve/r3d_curve_lod.h"
 #include "render/dynamic/r3d_dynamic_mesh.h"
 #include "render/lcol_format.h"
 #include "render/record/frame_record_format.h"
@@ -44,11 +47,9 @@ typedef struct {
     bool checked, drawn;
 } stream_frame_t;
 
+/* The memory a mesh owns, kept from keyframe to keyframe: only
+ * stream_forget() and closing free it. */
 typedef struct {
-    size_t mesh_at, pose_at, built_at;
-    r3d_lit_mesh_t mesh;
-    mat4f_t model;
-    r3d_batch_t batch;
     void* output;
     void* colours;
     size_t output_bytes, colour_bytes;
@@ -58,12 +59,34 @@ typedef struct {
     size_t source_bytes;
     void* textures;
     size_t texture_bytes;
-    frame_record_where_t identity;
-    handle_t identity_pack;
+    void* far_textures;
+    size_t far_texture_bytes;
+    void* curve_rows; /* a built mesh's curves, copied from their CURVES record */
+    size_t curve_row_bytes;
+    void* curve_block; /* the mesh's knot errors (and a built mesh's run boxes) */
+    size_t curve_block_bytes;
     uint32_t* lod;
     size_t lod_words;
-    bool dirty, placed;
+} stream_mesh_buffers_t;
+
+typedef struct {
+    size_t mesh_at, pose_at, built_at;
+    r3d_lit_mesh_t mesh;
+    mat4f_t model;
+    r3d_batch_t batch;
+    r3d_lit_mesh_t far; /* a batch's impostor, drawn by a copy whose rung bit is set */
+    frame_record_where_t identity;
+    handle_t identity_pack;
+    bool dirty, placed, backdrop;
+    stream_mesh_buffers_t own;
 } stream_mesh_t;
+
+/* A CURVES or TEXTURING record a DYNMESH names by id. */
+typedef struct {
+    uint32_t id;
+    uint16_t type;
+    size_t at, length;
+} stream_data_t;
 
 typedef struct {
     handle_t handle;
@@ -74,11 +97,11 @@ typedef struct {
 
 static struct {
     uint8_t* bytes;
-    size_t size, capacity, scanned;
+    size_t size, capacity, scanned, frame_bytes;
     bool header, checking;
     stream_status_t status;
     stream_frame_t* frames;
-    int frame_capacity, next, decoded;
+    int next, decoded;
     stream_pack_t* packs;
     size_t pack_count;
     size_t slots[FRAME_RECORD_NO_PACK];
@@ -90,6 +113,10 @@ static struct {
     frame_record_choice_t choice;
     render_settings_t settings;
     size_t lod_at, lod_bytes;
+    stream_data_t* data;
+    size_t data_count, data_bytes;
+    size_t* contacts; /* the decoded frame's CONTACT records */
+    size_t contact_count, contact_bytes;
 } stream;
 
 static bool
@@ -108,13 +135,16 @@ refuse(const char* format, ...) {
 static void
 free_meshes(void) {
     for (int i = 0; i < stream.mesh_count; i++) {
-        free(stream.meshes[i].output);
-        free(stream.meshes[i].colours);
-        free(stream.meshes[i].lod);
-        free((void*)stream.meshes[i].mesh.curve_errors);
-        free(stream.meshes[i].palette);
-        free(stream.meshes[i].source);
-        free(stream.meshes[i].textures);
+        const stream_mesh_buffers_t* own = &stream.meshes[i].own;
+        free(own->output);
+        free(own->colours);
+        free(own->lod);
+        free(own->curve_rows);
+        free(own->curve_block);
+        free(own->palette);
+        free(own->source);
+        free(own->textures);
+        free(own->far_textures);
     }
     free(stream.meshes);
     free(stream.draws);
@@ -123,6 +153,16 @@ free_meshes(void) {
     stream.draws = NULL;
     stream.batch_draws = NULL;
     stream.mesh_count = 0;
+}
+
+/* Starts every mesh again for a keyframe or a seek in the memory it owns: a
+ * board that drops frames sends a keyframe after each drop, and freeing it
+ * there is an allocation each frame. The next resolve sees a new identity. */
+static void
+clear_meshes(void) {
+    for (int i = 0; i < stream.mesh_count; i++) {
+        stream.meshes[i] = (stream_mesh_t){.own = stream.meshes[i].own};
+    }
 }
 
 void
@@ -134,6 +174,8 @@ stream_forget(void) {
     free(stream.packs);
     free(stream.bytes);
     free(stream.frames);
+    free(stream.data);
+    free(stream.contacts);
     memset(&stream, 0, sizeof stream);
     stream.decoded = -1;
     stream.settings = (render_settings_t)RENDER_SETTINGS_DEFAULT;
@@ -315,19 +357,37 @@ index_header(size_t at) {
     return true;
 }
 
+/* `block` grown to hold `bytes`, or NULL (the block freed) when there is no
+ * memory for `what`. */
+static void*
+reserve(void* block, size_t* capacity, size_t bytes, const char* what) {
+    if (*capacity >= bytes && block != NULL) {
+        return block;
+    }
+    /* Doubled at least: a mesh rebuilt each frame (water) grows a little at
+     * a time, and a realloc per frame is what the frame watch reports. */
+    const size_t want = *capacity <= SIZE_MAX / 2 && bytes < *capacity * 2 ? *capacity * 2 : bytes;
+    void* grown = realloc(block, want > 0 ? want : 1);
+    if (grown == NULL) {
+        free(block);
+        *capacity = 0;
+        refuse("no memory for %s", what);
+        return NULL;
+    }
+    *capacity = want;
+    return grown;
+}
+
 static bool
 index_frame(frame_record_frame_t row, size_t begin, size_t end) {
     if (stream.status.frames == INT_MAX) {
         return refuse("too many frames");
     }
-    if (stream.status.frames == stream.frame_capacity) {
-        const int capacity = stream.frame_capacity < INT_MAX / 2 ? (stream.frame_capacity + 1) * 2 : INT_MAX;
-        void* grown = realloc(stream.frames, (size_t)capacity * sizeof *stream.frames);
-        if (grown == NULL) {
-            return refuse("no memory for frame index");
-        }
-        stream.frames = grown;
-        stream.frame_capacity = capacity;
+    stream.frames = reserve(stream.frames, &stream.frame_bytes,
+                            (size_t)(stream.status.frames + 1) * sizeof *stream.frames, "frame index");
+    if (stream.frames == NULL) {
+        stream.status.frames = 0;
+        return false;
     }
     if (stream.status.frames > 0 && stream.frames[stream.status.frames - 1].record.index >= row.index) {
         return refuse("frame indices must increase");
@@ -343,14 +403,10 @@ append_bytes(const uint8_t* bytes, size_t count) {
         return refuse("invalid stream size");
     }
     const size_t needed = stream.size + count;
-    if (needed > stream.capacity) {
-        const size_t capacity = needed <= SIZE_MAX / 2 ? needed * 2 : needed;
-        void* grown = realloc(stream.bytes, capacity);
-        if (grown == NULL) {
-            return refuse("no memory for stream bytes");
-        }
-        stream.bytes = grown;
-        stream.capacity = capacity;
+    stream.bytes = reserve(stream.bytes, &stream.capacity, needed, "stream bytes");
+    if (stream.bytes == NULL) {
+        stream.size = 0;
+        return false;
     }
     if (count > 0) {
         memcpy(stream.bytes + stream.size, bytes, count);
@@ -424,8 +480,43 @@ where_entry(frame_record_where_t where, asset_entry_t* entry, size_t bytes) {
     return true;
 }
 
+static bool open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
+                                const char* mesh_id);
+
+/* The colour sets a batch's copies name: one past the highest. */
+static uint32_t
+batch_colour_sets(const r3d_batch_t* batch) {
+    uint32_t sets = 0;
+    for (int c = 0; c < batch->copy_count; c++) {
+        sets = batch->places[c].colour_set >= sets ? batch->places[c].colour_set + 1U : sets;
+    }
+    return sets;
+}
+
+/* Opens batch `m`'s impostor from `pack` as the scene does: its colour set 0, checked
+ * against every copy's, and its cut textures, which a cut mesh always draws. */
 static bool
-open_batch(stream_mesh_t* m, frame_record_where_t where) {
+open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_far_t* far, const asset_pack_t* pack) {
+    const char* name = asset->renderers[far->renderer].mesh;
+    const uint32_t sets = mathi_max((int)batch_colour_sets(&m->batch), m->batch.copy_count);
+    asset_view_t uvs;
+    if (r3d_lit_mesh_open(pack, name, &m->far, NULL) != ASSET_OK
+        || r3d_lit_mesh_open_colours(pack, name, 0, &m->far) != ASSET_OK
+        || r3d_lit_mesh_validate_colours(pack, name, (uint16_t)(sets - 1U), &m->far) != ASSET_OK) {
+        return refuse("cannot open impostor %s", name);
+    }
+    if (r3d_texture_open_uvs(pack, name, &uvs) == ASSET_OK && uvs.data != NULL
+        && !open_mesh_texturing(&m->far, &m->own.far_textures, &m->own.far_texture_bytes, pack, name)) {
+        return false;
+    }
+    m->batch.far = &m->far;
+    m->batch.far_error = far->error;
+    m->batch.far_radius = r3d_batch_copy_radius(&m->far);
+    return true;
+}
+
+static bool
+open_batch(stream_mesh_t* m, frame_record_where_t where, const asset_pack_t* pack) {
     asset_entry_t entry;
     scene_asset_t asset;
     if (!where_entry(where, &entry, sizeof(r3d_copy_place_t)) || scene_asset_open(entry.view, &asset) != ASSET_OK) {
@@ -436,27 +527,11 @@ open_batch(stream_mesh_t* m, frame_record_where_t where) {
         const scene_asset_batch_t* row = &asset.batches[i];
         if (asset.places + row->first_copy == address) {
             m->batch = scene_asset_batch(&asset, i, &m->mesh, asset.chunks);
-            return true;
+            /* A checked row names no far or one of the scene's. */
+            return row->far >= asset.far_count || open_batch_far(m, &asset, &asset.fars[row->far], pack);
         }
     }
     return refuse("batch place does not name a batch row");
-}
-
-static bool
-reserve(void** block, size_t* capacity, size_t bytes) {
-    if (*capacity >= bytes && *block != NULL) {
-        return true;
-    }
-    /* Doubled at least: a mesh rebuilt each frame (water) grows a little at
-     * a time, and a realloc per frame is what the frame watch reports. */
-    const size_t want = bytes > *capacity * 2 ? bytes : *capacity * 2;
-    void* grown = realloc(*block, want > 0 ? want : 1);
-    if (grown == NULL) {
-        return refuse("no memory for replay mesh");
-    }
-    *block = grown;
-    *capacity = want;
-    return true;
 }
 
 static bool
@@ -475,13 +550,14 @@ pose_mesh(stream_mesh_t* m) {
     }
     const size_t palette_bytes = (size_t)pose.joints * sizeof(mat4f_t);
     const size_t output_bytes = r3d_skin_output_bytes(&m->mesh);
-    if (!reserve(&m->palette, &m->palette_bytes, palette_bytes)
-        || !reserve(&m->output, &m->output_bytes, output_bytes)) {
+    m->own.palette = reserve(m->own.palette, &m->own.palette_bytes, palette_bytes, "skin palette");
+    m->own.output = reserve(m->own.output, &m->own.output_bytes, output_bytes, "skinned mesh");
+    if (m->own.palette == NULL || m->own.output == NULL) {
         return false;
     }
-    mat4f_t* palette = m->palette;
+    mat4f_t* palette = m->own.palette;
     r3d_skin_output_t output;
-    if (palette == NULL || m->output == NULL || !r3d_skin_output_init(&m->mesh, m->output, output_bytes, &output)) {
+    if (!r3d_skin_output_init(&m->mesh, m->own.output, output_bytes, &output)) {
         return refuse("invalid skin output");
     }
     memcpy(palette, stream.bytes + m->pose_at + sizeof pose, palette_bytes);
@@ -490,12 +566,116 @@ pose_mesh(stream_mesh_t* m) {
     m->mesh = output.mesh;
     if (pose.lit > 0) {
         const size_t bytes = (size_t)pose.lit * sizeof m->mesh.colors[0];
-        if (!reserve(&m->colours, &m->colour_bytes, bytes)) {
+        m->own.colours = reserve(m->own.colours, &m->own.colour_bytes, bytes, "posed colours");
+        if (m->own.colours == NULL) {
             return false;
         }
-        memcpy(m->colours, stream.bytes + m->pose_at + sizeof pose + palette_bytes, bytes);
-        m->mesh.colors = m->colours;
+        memcpy(m->own.colours, stream.bytes + m->pose_at + sizeof pose + palette_bytes, bytes);
+        m->mesh.colors = m->own.colours;
     }
+    return true;
+}
+
+static const stream_data_t*
+find_data(uint16_t type, uint32_t id) {
+    for (size_t i = 0; i < stream.data_count; i++) {
+        if (stream.data[i].id == id && stream.data[i].type == type) {
+            return &stream.data[i];
+        }
+    }
+    return NULL;
+}
+
+/* The curves the DYNMESH names: rows and knots copied, errors (and run boxes) computed again. */
+static bool
+attach_curves(stream_mesh_t* m, uint32_t id) {
+    const stream_data_t* d = find_data(FRAME_RECORD_CURVES, id);
+    if (d == NULL) {
+        return refuse("DYNMESH names unknown CURVES %08x", id);
+    }
+    frame_record_curves_t row;
+    memcpy(&row, stream.bytes + d->at, sizeof row);
+    const size_t bytes = (size_t)row.curves * sizeof(r3d_curve_t) + (size_t)row.knots * sizeof(r3d_curve_knot_t);
+    m->own.curve_rows = reserve(m->own.curve_rows, &m->own.curve_row_bytes, bytes, "curve rows");
+    if (m->own.curve_rows == NULL) {
+        return false;
+    }
+    memcpy(m->own.curve_rows, stream.bytes + d->at + sizeof row, bytes);
+    const r3d_curve_set_t set = r3d_curve_set_at(m->own.curve_rows, row.curves);
+    if (r3d_curve_knot_count(set) != row.knots) {
+        return refuse("CURVES %08x knots differ from its rows", id);
+    }
+    const size_t block_bytes = row.runs ? r3d_lit_mesh_curve_bytes(set) : row.knots * sizeof(uint16_t);
+    m->own.curve_block = reserve(m->own.curve_block, &m->own.curve_block_bytes, block_bytes, "curve errors");
+    if (m->own.curve_block == NULL) {
+        return false;
+    }
+    if (row.runs) {
+        r3d_lit_mesh_attach_curves(&m->mesh, set, m->own.curve_block);
+        return true;
+    }
+    r3d_lit_mesh_attach_curves(&m->mesh, set, NULL);
+    r3d_curve_knot_errors(set, m->own.curve_block);
+    m->mesh.curve_errors = m->own.curve_block;
+    return true;
+}
+
+/* The texturing the DYNMESH names, over the UVs its build copied. Its texels,
+ * charts and triangle codes are copied too: a live feed moves stream.bytes. */
+static bool
+attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
+    const stream_data_t* d = find_data(FRAME_RECORD_TEXTURING, id);
+    if (d == NULL) {
+        return refuse("DYNMESH names unknown TEXTURING %08x", id);
+    }
+    frame_record_texturing_t row;
+    memcpy(&row, stream.bytes + d->at, sizeof row);
+    if (row.cluster_rows != (uint32_t)m->mesh.cluster_count) {
+        return refuse("TEXTURING %08x clusters differ from its mesh", id);
+    }
+    const size_t shifts = (size_t)row.cluster_rows * sizeof(int32_t);
+    const size_t head =
+        mathi_size_ceil(sizeof(r3d_mesh_textures_t) + (size_t)row.materials * sizeof(r3d_texture_t), _Alignof(int32_t));
+    const size_t body = d->length - sizeof row;
+    m->own.textures = reserve(m->own.textures, &m->own.texture_bytes, head + shifts + body, "built texturing");
+    if (m->own.textures == NULL) {
+        return false;
+    }
+    r3d_mesh_textures_t* block = m->own.textures;
+    memset(block, 0, head);
+    uint8_t* copy = (uint8_t*)block + head + shifts;
+    memcpy(copy, stream.bytes + d->at + sizeof row, body);
+    const uint8_t* at = copy;
+    for (int i = 0; i < row.materials; i++) {
+        frame_record_material_t material;
+        memcpy(&material, at, sizeof material);
+        at += sizeof material;
+        r3d_texture_t* texture = &block->materials[i];
+        texture->format = material.format;
+        texture->size_log2 = material.size_log2;
+        texture->levels = material.levels;
+        memcpy(texture->colormap, material.colormap, sizeof texture->colormap);
+        for (int l = 0; l < material.levels; l++) {
+            texture->texels[l] = at;
+            at += r3d_texture_level_bytes(material.format, material.size_log2 - l);
+        }
+    }
+    const uint8_t (*charts)[R3D_TEXTURE_CHARTS] = (const void*)at;
+    at += (size_t)row.cluster_rows * R3D_TEXTURE_CHARTS;
+    int32_t* shift = (int32_t*)(void*)((uint8_t*)block + head);
+    memcpy(shift, at, shifts);
+    at += shifts;
+    block->texturing = (r3d_mesh_texturing_t){.uvs = uvs,
+                                              .cluster_material = charts,
+                                              .cluster_shift = shift,
+                                              .triangle_code = at,
+                                              .materials = block->materials,
+                                              .material_count = row.materials,
+                                              .vertex_count = row.vertices,
+                                              .cluster_count = row.clusters,
+                                              .triangle_count = row.triangles,
+                                              .uv_count = row.uvs};
+    m->mesh.texturing = &block->texturing;
     return true;
 }
 
@@ -509,12 +689,13 @@ build_mesh(stream_mesh_t* m) {
     r3d_dynamic_capacity_t capacity = r3d_dynamic_capacity_for((int)row.vertices, (int)row.triangles);
     capacity.textured = row.textured != 0;
     const size_t bytes = r3d_dynamic_mesh_bytes(capacity);
-    if (!reserve(&m->output, &m->output_bytes, bytes)) {
+    m->own.output = reserve(m->own.output, &m->own.output_bytes, bytes, "dynamic mesh");
+    if (m->own.output == NULL) {
         return false;
     }
     r3d_dynamic_mesh_t built;
-    if (m->output == NULL || !r3d_dynamic_mesh_init(&built, m->output, bytes, capacity, row.position_scale)) {
-        return refuse("invalid dynamic capacity or no memory");
+    if (!r3d_dynamic_mesh_init(&built, m->own.output, bytes, capacity, row.position_scale)) {
+        return refuse("invalid dynamic capacity");
     }
     const size_t positions = (size_t)row.vertices * sizeof(vec3f_t);
     const size_t colours = (size_t)row.vertices * sizeof(uint8_t[3]);
@@ -527,13 +708,14 @@ build_mesh(stream_mesh_t* m) {
     for (size_t i = 0; i < STREAM_SOURCE_ARRAYS; i++) {
         offsets[i] = mem_carve(&source_bytes, sizes[i], alignment);
     }
-    if (!reserve(&m->source, &m->source_bytes, source_bytes)) {
+    m->own.source = reserve(m->own.source, &m->own.source_bytes, source_bytes, "dynamic mesh source");
+    if (m->own.source == NULL) {
         return false;
     }
-    void* p = (uint8_t*)m->source + offsets[STREAM_SOURCE_POSITIONS];
-    void* c = (uint8_t*)m->source + offsets[STREAM_SOURCE_COLOURS];
-    void* t = (uint8_t*)m->source + offsets[STREAM_SOURCE_TRIANGLES];
-    void* u = (uint8_t*)m->source + offsets[STREAM_SOURCE_UVS];
+    void* p = (uint8_t*)m->own.source + offsets[STREAM_SOURCE_POSITIONS];
+    void* c = (uint8_t*)m->own.source + offsets[STREAM_SOURCE_COLOURS];
+    void* t = (uint8_t*)m->own.source + offsets[STREAM_SOURCE_TRIANGLES];
+    void* u = (uint8_t*)m->own.source + offsets[STREAM_SOURCE_UVS];
     const uint8_t* source = stream.bytes + m->built_at + sizeof row;
     memcpy(p, source, positions);
     memcpy(c, source + positions, colours);
@@ -548,13 +730,25 @@ build_mesh(stream_mesh_t* m) {
                                    .uvs = row.textured ? u : NULL};
     const bool fitted = r3d_dynamic_mesh_build(&built, &src);
     m->mesh = built.mesh;
-    return fitted == (row.fitted != 0) || refuse("dynamic build fit differs");
+    if (fitted != (row.fitted != 0)) {
+        return refuse("dynamic build fit differs");
+    }
+    if (row.curves != 0 && !attach_curves(m, row.curves)) {
+        return false;
+    }
+    return row.texturing == 0 || attach_texturing(m, row.texturing, (const int16_t (*)[2])built.uvs);
 }
 
+/* The mesh open_mesh() opens: a take function carries no context. */
+static stream_mesh_t* opening;
+
+/* A pack mesh's curve errors, in the curve block it keeps (a built mesh's own errors go there too). */
 static void*
 take_curve_errors(size_t size, size_t align) {
     (void)align;
-    return malloc(size);
+    stream_mesh_buffers_t* own = &opening->own;
+    own->curve_block = reserve(own->curve_block, &own->curve_block_bytes, size, "curve errors");
+    return own->curve_block;
 }
 
 /* An LCOL set holds its back colours right after its front ones, so a
@@ -573,23 +767,26 @@ set_backs(stream_mesh_t* m, const asset_entry_t* colours, const frame_record_mes
     return true;
 }
 
+/* Gives `mesh` its pack textures, opened into `*textures` once until the mesh changes. */
 static bool
-open_mesh_texturing(stream_mesh_t* m, const asset_pack_t* pack, const char* mesh_id) {
-    r3d_mesh_textures_t* block = m->textures;
+open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
+                    const char* mesh_id) {
+    r3d_mesh_textures_t* block = *textures;
     if (block == NULL || block->texturing.material_count == 0) {
         asset_view_t uvs;
         if (r3d_texture_open_uvs(pack, mesh_id, &uvs) != ASSET_OK || uvs.data == NULL) {
             return refuse("cannot open UVs for mesh %s", mesh_id);
         }
-        if (!reserve(&m->textures, &m->texture_bytes, r3d_mesh_textures_bytes(&uvs))) {
+        *textures = reserve(*textures, bytes, r3d_mesh_textures_bytes(&uvs), "mesh texturing");
+        if (*textures == NULL) {
             return false;
         }
-        block = m->textures;
-        if (r3d_mesh_textures_open(&uvs, pack, mesh_id, &m->mesh, block) != ASSET_OK) {
+        block = *textures;
+        if (r3d_mesh_textures_open(&uvs, pack, mesh_id, mesh, block) != ASSET_OK) {
             return refuse("invalid texturing for mesh %s", mesh_id);
         }
     }
-    m->mesh.texturing = &block->texturing;
+    mesh->texturing = &block->texturing;
     return true;
 }
 
@@ -598,6 +795,7 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     asset_entry_t entry;
     const asset_pack_t* pack = where_pack(row->positions);
     const memory_take_fn take = row->kind == FRAME_RECORD_BATCH ? NULL : take_curve_errors;
+    opening = m;
     if (!where_entry(row->positions, &entry, 0) || r3d_lit_mesh_open(pack, entry.name, &m->mesh, take) != ASSET_OK) {
         return refuse("cannot open mesh at %u:%u", row->positions.pack, row->positions.entry);
     }
@@ -618,10 +816,10 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     if (row->kind == FRAME_RECORD_SKINNED && !pose_mesh(m)) {
         return false;
     }
-    if (row->textured && !open_mesh_texturing(m, pack, entry.name)) {
+    if (row->textured && !open_mesh_texturing(&m->mesh, &m->own.textures, &m->own.texture_bytes, pack, entry.name)) {
         return false;
     }
-    if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch)) {
+    if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch, pack)) {
         return false;
     }
     if (row->kind > FRAME_RECORD_BUILT) {
@@ -633,20 +831,22 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
 static bool
 mesh_lod(stream_mesh_t* m, frame_record_kind_t kind, bool changed) {
     const size_t words = frame_record_lod_words(kind, &m->mesh);
-    const size_t total = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
-    if (total != m->lod_words) {
-        free(m->lod);
-        m->lod = total > 0 ? calloc(total, sizeof *m->lod) : NULL;
-        m->lod_words = total;
-        if (total > 0 && m->lod == NULL) {
+    const size_t coarse = words * (m->batch.copy_count > 0 ? m->batch.copy_count : 1);
+    const size_t total = coarse + r3d_batch_far_words(&m->batch);
+    if (total != m->own.lod_words) {
+        free(m->own.lod);
+        m->own.lod = total > 0 ? calloc(total, sizeof *m->own.lod) : NULL;
+        m->own.lod_words = total;
+        if (total > 0 && m->own.lod == NULL) {
             return refuse("no memory for LOD state");
         }
     }
-    if (changed && m->lod_words > 0) {
-        memset(m->lod, 0, m->lod_words * sizeof *m->lod);
+    if (changed && m->own.lod_words > 0) {
+        memset(m->own.lod, 0, m->own.lod_words * sizeof *m->own.lod);
     }
-    m->batch.lod_coarse = m->lod;
+    m->batch.lod_coarse = m->own.lod;
     m->batch.lod_words = (uint16_t)words;
+    m->batch.rungs = m->batch.far != NULL ? m->own.lod + coarse : NULL;
     return true;
 }
 
@@ -657,16 +857,20 @@ resolve_mesh(stream_mesh_t* m) {
     }
     frame_record_mesh_t row;
     memcpy(&row, stream.bytes + m->mesh_at, sizeof row);
-    free((void*)m->mesh.curve_errors);
     m->mesh.curve_errors = NULL;
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
     m->placed = row.placed != 0;
+    m->backdrop = row.backdrop != 0;
     const handle_t identity_pack = where_handle(row.positions);
     const bool changed =
         memcmp(&m->identity, &row.positions, sizeof m->identity) != 0 || !handle_equal(m->identity_pack, identity_pack);
-    if (changed && m->textures != NULL) {
-        r3d_mesh_textures_t* block = m->textures;
+    if (changed && m->own.textures != NULL) {
+        r3d_mesh_textures_t* block = m->own.textures;
+        block->texturing = (r3d_mesh_texturing_t){0};
+    }
+    if (changed && m->own.far_textures != NULL) {
+        r3d_mesh_textures_t* block = m->own.far_textures;
         block->texturing = (r3d_mesh_texturing_t){0};
     }
     if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, row.kind, changed)) {
@@ -762,6 +966,94 @@ read_dynamic(size_t at, size_t length) {
     return true;
 }
 
+/* A CURVES or TEXTURING record: its length checked, then kept by id. */
+static bool
+read_data(uint16_t type, size_t at, size_t length) {
+    const uint8_t* body = stream.bytes + at;
+    uint32_t id;
+    size_t expected;
+    if (type == FRAME_RECORD_CURVES) {
+        frame_record_curves_t row;
+        if (length < sizeof row) {
+            return refuse("short CURVES");
+        }
+        memcpy(&row, body, sizeof row);
+        id = row.id;
+        expected = sizeof row + (size_t)row.curves * sizeof(r3d_curve_t) + (size_t)row.knots * sizeof(r3d_curve_knot_t);
+    } else {
+        frame_record_texturing_t row;
+        if (length < sizeof row) {
+            return refuse("short TEXTURING");
+        }
+        memcpy(&row, body, sizeof row);
+        id = row.id;
+        expected = sizeof row;
+        for (int i = 0; i < row.materials; i++) {
+            frame_record_material_t material;
+            if (length < expected + sizeof material) {
+                return refuse("short TEXTURING material");
+            }
+            memcpy(&material, body + expected, sizeof material);
+            if ((material.format != R3D_TEXTURE_INDEX4 && material.format != R3D_TEXTURE_MASK1)
+                || material.levels > R3D_TEXTURE_LEVELS_MAX || material.size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX
+                || material.levels > material.size_log2 + 1) {
+                return refuse("invalid TEXTURING material");
+            }
+            expected += sizeof material;
+            for (int l = 0; l < material.levels; l++) {
+                expected += r3d_texture_level_bytes(material.format, material.size_log2 - l);
+            }
+        }
+        expected += (size_t)row.cluster_rows * (R3D_TEXTURE_CHARTS + sizeof(int32_t)) + row.code_bytes;
+    }
+    if (length != expected) {
+        return refuse("invalid %s length", type == FRAME_RECORD_CURVES ? "CURVES" : "TEXTURING");
+    }
+    if (find_data(type, id) != NULL) {
+        return true;
+    }
+    stream.data = reserve(stream.data, &stream.data_bytes, (stream.data_count + 1) * sizeof *stream.data, "data index");
+    if (stream.data == NULL) {
+        stream.data_count = 0;
+        return false;
+    }
+    stream.data[stream.data_count++] = (stream_data_t){id, type, at, length};
+    return true;
+}
+
+/* A CONTACT record: its blobs checked, then kept for the frame's post-draw. */
+static bool
+read_contact(size_t at, size_t length) {
+    uint16_t count;
+    if (length < sizeof count) {
+        return refuse("short CONTACT");
+    }
+    memcpy(&count, stream.bytes + at, sizeof count);
+    if (count == 0 || count > CONTACT_BLOBS_MAX) {
+        return refuse("CONTACT holds %u blobs", count);
+    }
+    size_t expected = sizeof count;
+    for (int i = 0; i < count; i++) {
+        frame_record_blob_t blob;
+        if (length < expected + sizeof blob) {
+            return refuse("short CONTACT blob");
+        }
+        memcpy(&blob, stream.bytes + at + expected, sizeof blob);
+        expected += sizeof blob + (blob.masked ? CONTACT_MASK_BYTES : 0U);
+    }
+    if (length != expected) {
+        return refuse("invalid CONTACT length");
+    }
+    stream.contacts = reserve(stream.contacts, &stream.contact_bytes,
+                              (stream.contact_count + 1) * sizeof *stream.contacts, "contact index");
+    if (stream.contacts == NULL) {
+        stream.contact_count = 0;
+        return false;
+    }
+    stream.contacts[stream.contact_count++] = at;
+    return true;
+}
+
 static bool
 read_mesh(uint16_t type, size_t at, size_t length, int count) {
     const uint8_t* body = stream.bytes + at;
@@ -813,6 +1105,9 @@ decode_record(uint16_t type, size_t at, size_t length, int count) {
             stream.lod_bytes = length;
             return true;
         case FRAME_RECORD_PACK: return load_pack(body, length, true);
+        case FRAME_RECORD_CURVES:
+        case FRAME_RECORD_TEXTURING: return read_data(type, at, length);
+        case FRAME_RECORD_CONTACT: return read_contact(at, length);
         case FRAME_RECORD_VIEW: return read_view(body, length);
         case FRAME_RECORD_CHOICE: return read_choice(body, length);
         case FRAME_RECORD_TUNE: return read_tune(body, length);
@@ -900,7 +1195,7 @@ begin_keyframe(void) {
     for (const tune_entry_t* t = tune_shared()->first; t != NULL; t = t->next) {
         (void)tune_reset(tune_shared(), t->name);
     }
-    free_meshes();
+    clear_meshes();
     memset(stream.slots, 0, sizeof stream.slots);
     stream.view = (render_view_t){0};
     stream.choice = (frame_record_choice_t){0};
@@ -927,11 +1222,11 @@ restore_lod(int count) {
         memcpy(&words, body + at, sizeof words);
         at += sizeof words;
         stream_mesh_t* mesh = &stream.meshes[i];
-        if (words != mesh->lod_words || words > (stream.lod_bytes - at) / sizeof(uint32_t)) {
+        if (words != mesh->own.lod_words || words > (stream.lod_bytes - at) / sizeof(uint32_t)) {
             return refuse("LODSTATE mesh size differs");
         }
         if (words > 0) {
-            memcpy(mesh->lod, body + at, (size_t)words * sizeof(uint32_t));
+            memcpy(mesh->own.lod, body + at, (size_t)words * sizeof(uint32_t));
         }
         at += (size_t)words * sizeof(uint32_t);
     }
@@ -979,6 +1274,7 @@ decode(int index) {
         return false;
     }
     stream.lod_at = 0;
+    stream.contact_count = 0;
     for (size_t at = f->begin; at < f->end;) {
         frame_record_head_t head;
         memcpy(&head, stream.bytes + at, sizeof head);
@@ -997,6 +1293,33 @@ decode(int index) {
 
 static void draw(const provider_frame_t* frame);
 
+/* Draws the decoded frame's CONTACT records after its geometry, as the scene's post-draw did. */
+static void
+draw_contacts(const r3d_span_target_t* target, const r3d_lens_t* lens, void* scratch, void* user) {
+    (void)user;
+    for (size_t c = 0; c < stream.contact_count; c++) {
+        const uint8_t* at = stream.bytes + stream.contacts[c];
+        uint16_t count;
+        memcpy(&count, at, sizeof count);
+        at += sizeof count;
+        contact_blob_t blobs[CONTACT_BLOBS_MAX];
+        contact_mask_t masks[CONTACT_BLOBS_MAX];
+        for (int i = 0; i < count; i++) {
+            frame_record_blob_t row;
+            memcpy(&row, at, sizeof row);
+            at += sizeof row;
+            masks[i] = (contact_mask_t){(uint8_t*)(uintptr_t)at};
+            blobs[i] = (contact_blob_t){.centre = {row.centre[0], row.centre[1], row.centre[2]},
+                                        .u = {row.u[0], row.u[1], row.u[2]},
+                                        .v = {row.v[0], row.v[1], row.v[2]},
+                                        .strength = row.strength,
+                                        .mask = row.masked ? &masks[i] : NULL};
+            at += row.masked ? CONTACT_MASK_BYTES : 0U;
+        }
+        contact_blobs_draw(target, lens, blobs, count, scratch);
+    }
+}
+
 bool
 stream_seek(int index) {
     if (stream.status.refused || index < 0 || index >= stream.status.frames) {
@@ -1009,7 +1332,7 @@ stream_seek(int index) {
     if (!(stream.frames[key].record.flags & (FRAME_RECORD_KEYFRAME | FRAME_RECORD_GENERATED))) {
         return refuse("no keyframe before frame %d", index);
     }
-    free_meshes();
+    clear_meshes();
     render_context_forget(render_context_main());
     stream.instances = stream.batches = 0;
     stream.settings = (render_settings_t)RENDER_SETTINGS_DEFAULT;
@@ -1090,7 +1413,7 @@ static void
 draw_lists(render_context_t* context) {
     for (int i = 0; i < stream.instances + stream.batches; i++) {
         stream_mesh_t* m = &stream.meshes[i];
-        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->lod};
+        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->own.lod, m->backdrop};
         if (i < stream.instances) {
             stream.draws[i] = instance;
         } else {
@@ -1112,6 +1435,9 @@ draw(const provider_frame_t* frame) {
         return;
     }
     render_context_t* context = render_context_main();
+    static raster_post_t post = {.draw = draw_contacts};
+    post.scratch_bytes = contact_blobs_work_bytes();
+    context->raster.post = stream.contact_count > 0 ? &post : NULL;
     render_context_set_settings(context, &stream.settings);
     const resolution_step_t size = {stream.choice.width, stream.choice.height};
     render_context_set_raster_size(context, size);

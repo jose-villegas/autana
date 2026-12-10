@@ -11,3 +11,4 @@ docs/render/offline/Appearance-Fit.md	2026-11-27
 docs/render/offline/Bake-Quality.md	2026-11-27
 docs/cli/Drive.md	2026-11-27
 launcher/main/apps/render_lab/README.md	2026-11-27
+docs/math/Scalar.md	2026-12-07

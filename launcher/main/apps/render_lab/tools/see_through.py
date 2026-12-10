@@ -9,14 +9,13 @@ import numpy as np
 
 from bake import bake
 from r3d.fit.copies import drawn_mesh
-from r3d.import_settings import flight_camera, load_scene
+from r3d.import_settings import flight_camera, load_scene, world_placement
 from r3d.leaks import probe_depth, see_through_count
 from r3d.light import drop_masked
 from r3d.mesh_source import load_source
 from r3d.objects.instances import place
 from r3d.poses import path_poses
 from r3d.ray_query import RayQuery
-from r3d.scene_asset import world_placement
 from render.pinhole_rays import FrontMesh, front_hits, pose_rays
 
 # The landscape panel at half resolution, as the host renderer draws a --quarter 1 frame.

@@ -63,7 +63,7 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
     shape = dict(positions=p, tris=t, materials=labels, rule=rule, copies=copies)
     geometry = SimpleNamespace(positions=p, rgb=rgb, tris=t, tri_double=labels, tri_mat=labels,
                                scale={}, shapes=[dict(shape, rule={'match': {'object': f'prop_{k}'}}) for k in range(shapes)],
-                               src=SimpleNamespace(names=['prop', 'leaf'], object_names=['a', 'b', 'c']))
+                               src=SimpleNamespace(names=['prop', 'leaf'], object_names=['a', 'b', 'c']), skirts=None)
     obj = SimpleNamespace(name='atrium', matrix=np.diag([2., 3, 4]).tolist(), position=[5., 6, 7],
                           components={'mesh_renderer': None})
     renderer = SimpleNamespace(face_samples=(1, 1, 1, None) if flat else None, bake=True, fit=fit)
@@ -170,9 +170,21 @@ class MeshBundleTests(unittest.TestCase):
         raw = parse_pack(data)[mesh_bundle.MANIFEST][1]
         self.assertEqual(raw[mesh_bundle.HEADER.size:mesh_bundle.HEADER.size + NAME_BYTES],
                          copies[0]['name'].encode('ascii').ljust(NAME_BYTES, b'\0'))
-        stride = NAME_BYTES * 2 + struct.calcsize('<12fH') + mesh_bundle.METADATA.size
+        stride = NAME_BYTES * 3 + struct.calcsize('<12fHf') + mesh_bundle.METADATA.size
         self.assertEqual(mesh_bundle.HEADER.unpack_from(raw)[3], mesh_bundle.HEADER.size + len(copies) * stride)
         self.assertEqual(mesh_bundle.decode_manifest(mesh_bundle.encode_manifest(copies)), copies)
+
+    def test_manifest_v2_round_trips_with_and_without_far_and_refuses_v1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, copies = mesh_bundle.decode(bundle_fixture(directory)[0])
+        present, absent, *_ = copies
+        self.assertEqual((absent['far'], absent['far_error']), ('', 0.0))
+        present.update(far=present['mesh'] + '~far', far_error=1.25)
+        raw = mesh_bundle.encode_manifest(copies)
+        self.assertEqual(mesh_bundle.decode_manifest(raw), copies)
+        self.assertEqual(struct.unpack_from('<H', raw)[0], 2)
+        with self.assertRaisesRegex(PackError, 'unknown mesh bundle manifest version'):
+            mesh_bundle.decode_manifest(struct.pack('<H', 1) + raw[2:])
 
     def check_products(self, flat):
         with tempfile.TemporaryDirectory() as directory:

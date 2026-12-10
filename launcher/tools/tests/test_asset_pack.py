@@ -297,7 +297,7 @@ class RenderSettingsPackTests(unittest.TestCase):
                                                     "lod.tolerance_px": [32],
                                                     "lod.hysteresis_px": [8], "lod.coverage_permille": [250],
                                                     "lod.pick_every": [4], "lod.triangle_budget": [0],
-                                                    "lod.blend": [0], "lod.blend_px": [4],
+                                                    "lod.blend": [0], "lod.blend_px": [4], "lod.far": [1],
                                                     "anim.mid_px": [768], "anim.far_px": [320],
                                                     "anim.mid_every": [2], "anim.far_every": [4],
                                                     "anim.hysteresis_px": [64],

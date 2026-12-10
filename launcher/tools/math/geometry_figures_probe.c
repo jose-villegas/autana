@@ -299,11 +299,11 @@ main(int argc, char** argv) {
     print_plane(raw);
     printf(",");
     print_plane(unit);
-    printf("],\"normal_length\":%.7g,\"rulers\":[", (double)sqrtf(vec3f_dot(raw.normal, raw.normal)));
+    printf("],\"normal_length\":%.7g,\"rulers\":[", (double)vec3f_length(raw.normal));
     const planef_t distance_planes[] = {raw, unit};
     for (size_t column = 0; column < sizeof distance_planes / sizeof distance_planes[0]; column++) {
         const planef_t plane = distance_planes[column];
-        const float normal_length = sqrtf(vec3f_dot(plane.normal, plane.normal));
+        const float normal_length = vec3f_length(plane.normal);
         printf("%s[", column ? "," : "");
         for (size_t level = 0; level < sizeof LEVEL_VALUES / sizeof LEVEL_VALUES[0]; level++) {
             const vec3f_t point =
@@ -314,8 +314,7 @@ main(int argc, char** argv) {
         printf("]");
     }
     printf("],\"samples\":[");
-    const vec3f_t side_up =
-        vec3f_normalize(vec3f_sub(vec3f_up(), vec3f_scale(unit.normal, vec3f_dot(vec3f_up(), unit.normal))));
+    const vec3f_t side_up = vec3f_normalize(vec3f_reject(vec3f_up(), unit.normal));
     for (size_t i = 0; i < sizeof DISTANCE_SAMPLES / sizeof DISTANCE_SAMPLES[0]; i++) {
         const vec3f_t point = DISTANCE_SAMPLES[i];
         printf("%s[", i ? "," : "");

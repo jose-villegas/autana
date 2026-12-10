@@ -1020,8 +1020,9 @@ class PosesTests(FittedBakeCase):
         return bake.held_out_key(self.job, self.scene, tools, rows)
 
     def test_sampler_closure_is_outside_consumers(self):
-        excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py",
-                    "build/packages.py"}
+        # build/packages.py finds the built board, whose panel the mesh stage's impostor switch is measured at
+        # (r3d/cards/switch_inputs.py), so only the sampler's own modules stay outside.
+        excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py"}
         for stage in ("mesh", "reference", "fit"):
             files = bake.stage_files(stage)
             self.assertFalse(excluded & {tool_path(path) for path in files})
@@ -1335,7 +1336,7 @@ class GpuRowTests(FittedBakeCase):
                 if baked:
                     self.assertEqual(produce.produce_reference(item, self.cache, None)["gpu"], self.GPU)
                 else:
-                    with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only"):
+                    with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only.*optix_env"):
                         produce.produce_reference(item, self.cache, None)
                 self.assertEqual(produce.produce_fit(fit, self.cache, {})["gpu"], self.GPU)
 

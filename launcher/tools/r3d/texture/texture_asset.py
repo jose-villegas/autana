@@ -73,7 +73,7 @@ def material_texture(linear_rgb, size, tint=None):
                    [level.astype(int).tolist() for level in levels])
 
 
-def mask_texture(pages_bits, levels):
+def mask_texture(pages_bits, levels, *, keep_any=False):
     """A MASK1 page and its coverage mips; palette colour 1 preserves vertex light."""
     import numpy as np
 
@@ -84,7 +84,8 @@ def mask_texture(pages_bits, levels):
     chain = [bits.astype(int).tolist()]
     for _ in range(1, levels):
         side = len(bits) // 2
-        bits = bits.reshape(side, 2, side, 2).sum(axis=(1, 3)) >= MASK1_MIP_KEPT
+        children = bits.reshape(side, 2, side, 2)
+        bits = children.any(axis=(1, 3)) if keep_any else children.sum(axis=(1, 3)) >= MASK1_MIP_KEPT
         chain.append(bits.astype(int).tolist())
     palette = [(0,) * TINT_RGB, (ONE,) * TINT_RGB]
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)

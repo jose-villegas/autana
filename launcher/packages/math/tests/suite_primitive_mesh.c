@@ -171,7 +171,7 @@ test_a_sphere_is_closed_on_the_unit_sphere_wound_outward(void) {
             TEST_ASSERT_TRUE(primitive_sphere(&sphere, &m));
             assert_counts_and_indices(&m, primitive_sphere_counts(&sphere));
             for (int v = 0; v < m.vertex_count; v++) {
-                TEST_ASSERT_FLOAT_WITHIN(ON_SHAPE, 1.0F, sqrtf(vec3f_dot(m.positions[v], m.positions[v])));
+                TEST_ASSERT_FLOAT_WITHIN(ON_SHAPE, 1.0F, vec3f_length(m.positions[v]));
             }
             assert_wound_outward(&m);
             assert_closed(&m);
@@ -211,7 +211,7 @@ test_a_capsule_is_closed_round_its_axis_wound_outward(void) {
             const vec3f_t p = m.positions[v];
             const float on_axis = fmaxf(-0.5F * height, fminf(0.5F * height, p.y));
             const vec3f_t off = {p.x, p.y - on_axis, p.z};
-            TEST_ASSERT_FLOAT_WITHIN(ON_SHAPE, radius, sqrtf(vec3f_dot(off, off)));
+            TEST_ASSERT_FLOAT_WITHIN(ON_SHAPE, radius, vec3f_length(off));
         }
         assert_wound_outward(&m);
         assert_closed(&m);

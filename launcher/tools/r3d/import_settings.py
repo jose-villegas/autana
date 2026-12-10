@@ -345,6 +345,9 @@ SEAM_POLICIES = ("weld", "lock", "free")
 # How a rule's objects are matched into shapes: by vertices and triangles, or also by surface
 # (objects/surface_match.py), so copies whose triangles or materials differ share one shape.
 SHAPE_MATCHES = ("exact", "surface")
+# Whether a rule's prototypes take an impostor level: by the measured switch (auto), as their only level whatever it
+# measures (always), or not at all (never).
+IMPOSTOR_AUTO, IMPOSTOR_ALWAYS, IMPOSTOR_NEVER = IMPOSTOR_POLICIES = ("auto", "always", "never")
 
 
 def load_object_meshes(table):
@@ -357,7 +360,7 @@ def load_object_meshes(table):
         raise SettingsError("objects.meshes must be an array of tables")
     for index, rule in enumerate(rules):
         where = f"objects.meshes[{index}]"
-        check_keys(rule, ("match",), where, optional=("seam", "shape"))
+        check_keys(rule, ("match",), where, optional=("seam", "shape", "impostor"))
         match = rule["match"]
         check_keys(match, (), f"{where}.match", optional=("material", "object"))
         if len(match) != 1:
@@ -368,6 +371,8 @@ def load_object_meshes(table):
             raise SettingsError(f"{where}.seam must be one of {', '.join(SEAM_POLICIES)}")
         if "shape" in rule and rule["shape"] not in SHAPE_MATCHES:
             raise SettingsError(f"{where}.shape must be one of {', '.join(SHAPE_MATCHES)}")
+        if "impostor" in rule and rule["impostor"] not in IMPOSTOR_POLICIES:
+            raise SettingsError(f"{where}.impostor must be one of {', '.join(IMPOSTOR_POLICIES)}")
     return rules
 
 
@@ -583,6 +588,19 @@ def load_environment_light(kind, table, where):
     return light_values(light, where)
 
 
+def world_placement(scene, obj):
+    """The authored object-to-world transform, composed in source axes through the object's parents."""
+    import numpy as np
+
+    by_name = {item.name: item for item in scene.objects}
+    matrix, position = np.asarray(obj.matrix), np.asarray(obj.position)
+    while obj.parent is not None:
+        obj = by_name[obj.parent]
+        position = obj.matrix @ position + obj.position
+        matrix = obj.matrix @ matrix
+    return SimpleNamespace(matrix=matrix, position=position)
+
+
 def load_light(component, rotation, where, position=(0.0, 0.0, 0.0)):
     """A light placed by its object: a directional light shines from the object's +Y axis turned by its rotation;
     a point light sits at the object's position; a spot sits there and shines along -Y turned by the rotation."""
@@ -716,7 +734,7 @@ def load_hinge(table, where):
 
 
 def load_renderer(component, base, where, kind):
-    optional = ("variant", "bake", "shading", "visibility", "fit", "indirect", "colour_set")
+    optional = ("variant", "bake", "shading", "visibility", "fit", "indirect", "colour_set", "backdrop")
     check_keys(component, ("mesh",), where, optional=optional if kind == "mesh_renderer" else ("variant",))
     component = COMPONENT_DEFAULTS["mesh_renderer"] | component
     path = (base / text(component["mesh"], f"{where}.mesh")).resolve()
@@ -760,8 +778,9 @@ def load_renderer(component, base, where, kind):
     colour_set = component.get("colour_set")
     if "colour_set" in component and (type(colour_set) is not int or not 0 <= colour_set <= U16_MAX):
         raise SettingsError(f"{where}.colour_set must fit the renderer colour-set field")
+    backdrop = boolean(component["backdrop"], f"{where}.backdrop") if "backdrop" in component else False
     return SimpleNamespace(settings=settings, variant=variant, bake=bake, face_samples=face_samples, visibility=visibility,
-                           fit=fit, indirect=indirect, colour_set=colour_set)
+                           fit=fit, indirect=indirect, colour_set=colour_set, backdrop=backdrop)
 
 
 def make_job(settings, renderer, obj, asset_name, asset_path, bake):
@@ -1046,12 +1065,14 @@ def load_scene(path):
             raise SettingsError("scene.bake.ao.indirect is read by no placed mesh: no baked renderer takes bounced light")
     if "indirect" in values and not bounced:
         raise SettingsError("scene indirect settings is read by no placed mesh")
+    region_users = any(item.renderer.fit or ("mesh_renderer" in item.object.components and item.settings.simplify)
+                       for item in jobs)
     for name, present, needed in (("lights", bool(lights), lit or (runtime_lit and bool(lights))),
                                   ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None)),
                                   # A closed double_sided shell's near skin faces the region (mesh_import.far_skins).
                                   ("camera region", region is not None, "camera_region" in sources
                                    or any(far_skin_region(item.settings, scene) is not None for item in jobs)
-                                   or (region is not None and any(item.renderer.fit for item in jobs)))):
+                                   or (region is not None and region_users))):
         if needed and not present:
             raise SettingsError(f"scene {name} is required: a placed mesh has a step that reads it")
         if present and not needed:
@@ -1061,3 +1082,11 @@ def load_scene(path):
             raise SettingsError(f"scene.objects {item.object.name!r}: a baked renderer is traced where it "
                                 "sits, so its transform must be identity")
     return scene
+
+
+def scene_mesh_renderer(scene, name):
+    """The named static mesh renderer job in a loaded scene, or None; SettingsError when two share the name."""
+    jobs = [job for job in scene.renderers if job.object.name == name and "mesh_renderer" in job.object.components]
+    if len(jobs) > 1:
+        raise SettingsError(f"scene objects: {len(jobs)} mesh renderers are named {name!r}")
+    return jobs[0] if jobs else None

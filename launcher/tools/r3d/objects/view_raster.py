@@ -3,6 +3,7 @@
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt
+from scipy.spatial import ConvexHull
 
 # Pixels of triangle bounding boxes rasterised at once.
 DEPTH_BATCH_PIXELS = 1 << 19
@@ -89,6 +90,21 @@ def outline_thickness(mask):
     """Twice the distance from the inside to the outline that the thickest part of the mask reaches, in pixels."""
     inside = distance_transform_edt(mask)[mask]
     return 2 * float(np.percentile(inside, THICKNESS_PERCENTILE)) if len(inside) else 0.0
+
+
+def outline_fill(mask) -> float:
+    """Fraction of the convex hull of the covered pixel squares that is covered."""
+    pixels = np.argwhere(mask)
+    if not len(pixels):
+        return 0.0
+    corners = pixels[:, None] + ((0, 0), (0, 1), (1, 0), (1, 1))
+    return float(len(pixels) / ConvexHull(corners.reshape(-1, 2)).volume)
+
+
+def coverage_width(mask):
+    """Covered area per pixel of longest span."""
+    pixels = np.nonzero(mask)
+    return len(pixels[0]) / (np.ptp(pixels, axis=1).max() + 1) if len(pixels[0]) else 0.0
 
 
 def outline_spill(away, drawn):

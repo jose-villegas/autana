@@ -8,10 +8,8 @@
 #include "board_config.h"
 #include "input/input.h"
 #include "input/motion/imu_sample.h"
+#include "math/scalar/math_const.h"
 #include "math/scalar/mathf.h"
-
-#define PROBE_PI         3.14159265F
-#define PROBE_DEG_TO_RAD (PROBE_PI / 180.0F)
 
 typedef struct {
     float m[3][3];
@@ -28,7 +26,7 @@ typedef struct {
 static inline float
 probe_ease(float t, float start, float end) {
     const float fraction = mathf_clamp((t - start) / (end - start), 0.0F, 1.0F);
-    return (1.0F - cosf(PROBE_PI * fraction)) / 2;
+    return (1.0F - cosf(MATH_PI * fraction)) / 2;
 }
 
 static const float probe_chip_axes[3][3] = {BOARD_IMU_AXIS_X, BOARD_IMU_AXIS_Y, BOARD_IMU_AXIS_Z};
@@ -109,7 +107,7 @@ probe_motion_sample(probe_pose_at_t pose, float t, float dt, const float offset_
             chip_g = chip_g * error->scale[i] + error->offset_g[i];
         }
         accel[i] = (int16_t)lroundf(chip_g * IMU_COUNTS_PER_G);
-        gyro[i] = (int16_t)lroundf((probe_dot(rate, probe_chip_axes[i]) / PROBE_DEG_TO_RAD + offset_dps[i])
+        gyro[i] = (int16_t)lroundf((probe_dot(rate, probe_chip_axes[i]) / MATH_RADIANS_PER_DEGREE + offset_dps[i])
                                    * IMU_COUNTS_PER_DPS);
     }
     return (input_motion_t){.acceleration = imu_axes_screen(accel[0], accel[1], accel[2]),

@@ -42,13 +42,14 @@ class WriteBakedTests(unittest.TestCase):
     """The one writer behind bake(), the fit's start and the GPU stage's bakes writes what the renderer's shading
     says: a flat renderer's mesh carries a colour per triangle, a smooth one a colour per vertex."""
 
-    def write(self, face_samples):
+    def write(self, face_samples, skirts=None):
         import numpy as np
         from r3d.lit_mesh import MESHLET_TRIANGLES, read_lit_mesh
 
         positions = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
         geometry = SimpleNamespace(positions=positions, rgb=np.full((4, 3), 100), tris=np.array([[0, 1, 2], [0, 2, 3]]),
-                                   tri_double=np.zeros(2, dtype=int), scale={"position_scale": 8})
+                                   tri_double=np.zeros(2, dtype=int), tri_mat=np.zeros(2, dtype=int),
+                                   scale={"position_scale": 8}, skirts=skirts)
         job = SimpleNamespace(renderer=SimpleNamespace(face_samples=face_samples),
                               settings=SimpleNamespace(meshlet_triangles=MESHLET_TRIANGLES, lod=False, morph=False))
         faces = np.array([[255.0, 0.0, 0.0], [0.0, 0.0, 255.0]])
@@ -69,6 +70,27 @@ class WriteBakedTests(unittest.TestCase):
         right = q[tris].mean(axis=1)[:, 0] > q[tris].mean(axis=1)[:, 1]
         self.assertEqual({tuple(c) for c in face[right].tolist()}, {(255, 0, 0)})
         self.assertEqual({tuple(c) for c in face[~right].tolist()}, {(0, 0, 255)})
+
+    def test_a_flat_renderer_copies_parent_colours_to_skirts(self):
+        import numpy as np
+        from r3d.lit_mesh import finest_triangles
+        from r3d.objects.skirts import SkirtEdges, TRIANGLES_PER_QUAD
+
+        borders = SkirtEdges(adjacent=np.array([0, 1]), corners=np.array([[0, 1], [1, 2]]),
+                             normals=np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]), depth=np.ones(2))
+        back, lit = self.write((4, 1, 4, None), skirts=borders)
+        lit.assert_called_once()
+        q, _rgb, tris, _double, face_rgb = finest_triangles(back)
+        self.assertEqual(len(tris), len(borders.adjacent) * (1 + TRIANGLES_PER_QUAD))
+        centres = q[tris].mean(axis=1)
+        on_skirt = centres[:, 2] < 0
+        right = centres[:, 0] > centres[:, 1]
+        for side in (right, ~right):
+            parent = face_rgb[side & ~on_skirt]
+            strip = face_rgb[side & on_skirt]
+            self.assertEqual(len(parent), 1)
+            self.assertEqual(len(strip), TRIANGLES_PER_QUAD)
+            np.testing.assert_array_equal(strip, np.repeat(parent, TRIANGLES_PER_QUAD, axis=0))
 
     def test_a_smooth_renderer_writes_vertex_colours(self):
         back, lit = self.write(None)

@@ -1,8 +1,9 @@
 """colour_maths: the colour conversions the render tools and the r3d fit share.
 
 `lab` is the colour space every dE is measured in; `expand_565` is the 24-bit colour a 16-bit
-framebuffer shows. Kept apart from render_compare.py so the fit and reference bakes depend on
-these alone, not on that tool's CLI and sheet code.
+framebuffer shows. The sRGB transfer function (IEC 61966-2-1) and OKLab (Ottosson 2020) mirror the
+image package's colour/srgb.h and colour/oklab.h, channels last. Kept apart from render_compare.py so
+the fit and reference bakes depend on these alone, not on that tool's CLI and sheet code.
 """
 import pathlib
 import sys
@@ -17,6 +18,22 @@ import gfx_color  # noqa: E402  (path must be set up first)
 GAMMA = 2.2
 SRGB_TO_XYZ = ((0.4124564, 0.3575761, 0.1804375), (0.2126729, 0.7151522, 0.0721750), (0.0193339, 0.1191920, 0.9503041))
 D65_WHITE = (0.95047, 1.0, 1.08883)
+
+# srgb.h's defines, as literals: reading them from the header would put the header reader in every bake's key.
+SRGB_ENCODED_CUTOFF, SRGB_LINEAR_CUTOFF, SRGB_SLOPE, SRGB_OFFSET, SRGB_GAMMA = 0.04045, 0.0031308, 12.92, 0.055, 2.4
+SRGB_BYTE_MAX = 255
+_LINEAR_TO_LMS = np.array([[0.4122214708, 0.5363325363, 0.0514459929],
+                           [0.2119034982, 0.6806995451, 0.1073969566],
+                           [0.0883024619, 0.2817188376, 0.6299787005]])
+_LMS_TO_OKLAB = np.array([[0.2104542553, 0.7936177850, -0.0040720468],
+                          [1.9779984951, -2.4285922050, 0.4505937099],
+                          [0.0259040371, 0.7827717662, -0.8086757660]])
+_OKLAB_TO_LMS = np.array([[1.0, 0.3963377774, 0.2158037573],
+                          [1.0, -0.1055613458, -0.0638541728],
+                          [1.0, -0.0894841775, -1.2914855480]])
+_LMS_TO_LINEAR = np.array([[4.0767416621, -3.3077115913, 0.2309699292],
+                           [-1.2684380046, 2.6097574011, -0.3413193965],
+                           [-0.0041960863, -0.7034186147, 1.7076147010]])
 
 
 def expand_565(rgb):
@@ -39,3 +56,32 @@ def lab(xp, rgb, floor=0.0):
     cube_root = np.cbrt(scaled) if xp is np else xp.clip(scaled, delta**3, None) ** (1.0 / 3.0)
     f = xp.where(scaled > delta**3, cube_root, scaled / (3 * delta**2) + 4 / 29)
     return xp.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def srgb_decode(encoded):
+    """Encoded sRGB in [0, 1] to linear light."""
+    encoded = np.asarray(encoded, np.float64)
+    return np.where(encoded <= SRGB_ENCODED_CUTOFF, encoded / SRGB_SLOPE,
+                    ((encoded + SRGB_OFFSET) / (1 + SRGB_OFFSET)) ** SRGB_GAMMA)
+
+
+def srgb_encode(linear):
+    """Linear light to encoded sRGB, clamped to [0, 1] first."""
+    linear = np.clip(np.asarray(linear, np.float64), 0.0, 1.0)
+    return np.where(linear <= SRGB_LINEAR_CUTOFF, linear * SRGB_SLOPE,
+                    (1 + SRGB_OFFSET) * linear ** (1 / SRGB_GAMMA) - SRGB_OFFSET)
+
+
+def srgb_encode_byte(linear):
+    """Linear light to the nearest 8-bit encoded channel, as srgbf_encode_byte rounds it."""
+    return np.floor(srgb_encode(linear) * SRGB_BYTE_MAX + 0.5).astype(np.int64)
+
+
+def oklab_from_linear(linear):
+    """Linear sRGB to OKLab (l, a, b), unscaled: white is (1, 0, 0)."""
+    return np.cbrt(np.asarray(linear, np.float64) @ _LINEAR_TO_LMS.T) @ _LMS_TO_OKLAB.T
+
+
+def oklab_to_linear(lab):
+    """OKLab to linear sRGB; out-of-gamut colours fall outside [0, 1] for the caller to clamp or reject."""
+    return (np.asarray(lab, np.float64) @ _OKLAB_TO_LMS.T) ** 3 @ _LMS_TO_LINEAR.T

@@ -91,7 +91,8 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     counts = {name: bundle_count(entries, [name]) for name in set(shapes)}
     drawn = rest_count + sum(counts[name] for name in shapes)
     limit = getattr(variant, "triangles", None)
-    stored = rest_count + sum(counts.values())
+    far_shapes = {row["far"] for row in copies if row.get("far")}
+    stored = rest_count + sum(counts.values()) + bundle_count(entries, far_shapes)
     try:
         allocate.check(drawn, stored, limit, ceiling)
     except SettingsError as error:

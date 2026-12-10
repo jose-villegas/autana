@@ -31,6 +31,18 @@ maths_add(int16_t a, int16_t b) {
     return maths_saturate((int32_t)a + (int32_t)b);
 }
 
+/* The templates' widening operations (docs/math/Conventions.md#templates), not for callers. */
+static inline int64_t
+_maths_wmul(int16_t a, int16_t b) {
+    return _mathi_wmul(a, b);
+}
+
+/* The caller must keep the sum of acc and the widened product inside int64. */
+static inline int64_t
+_maths_wmadd(int16_t a, int16_t b, int64_t acc) {
+    return _mathi_wmadd(a, b, acc);
+}
+
 static inline int16_t
 maths_sub(int16_t a, int16_t b) {
     return maths_saturate((int32_t)a - (int32_t)b);
@@ -46,14 +58,9 @@ maths_mul(int16_t a, int16_t b) {
     return maths_saturate((int32_t)a * (int32_t)b);
 }
 
-static inline int64_t
-maths_wadd(int64_t a, int64_t b) {
-    return a + b;
-}
-
-static inline int64_t
-maths_wmul(int16_t a, int16_t b) {
-    return (int64_t)a * (int64_t)b;
+static inline int16_t
+maths_diff_products(int16_t a, int16_t b, int16_t c, int16_t d) {
+    return maths_sub(maths_mul(a, b), maths_mul(c, d));
 }
 
 static inline int16_t

@@ -14,7 +14,7 @@
 
 MATH_DEFINE_TRANSFORM(transformf, vec3f, quatf, mat4f, quatf_looking)
 
-/* The (1-w)a + w*b form keeps pose-blend bits and gives exact position and
+/* The (1-w)a + w*b form gives exact position and
  * scale at w = 1. The clamp passes NaN through, giving NaN position, rotation
  * and scale components. The derived matrix is rebuilt on use. */
 static inline transformf_t
@@ -22,9 +22,9 @@ transformf_blend(const transformf_t* a, const transformf_t* b, float weight) {
     const float to = mathf_clamp(weight, 0.0F, 1.0F);
     const float from = 1.0F - to;
     return (transformf_t){
-        .position = vec3f_add(vec3f_scale(a->position, from), vec3f_scale(b->position, to)),
+        .position = vec3f_madd(b->position, to, vec3f_scale(a->position, from)),
         .rotation = quatf_nlerp(a->rotation, b->rotation, to),
-        .scale = vec3f_add(vec3f_scale(a->scale, from), vec3f_scale(b->scale, to)),
+        .scale = vec3f_madd(b->scale, to, vec3f_scale(a->scale, from)),
         .cached = false,
     };
 }
@@ -95,7 +95,7 @@ transformf_from_mat(mat4f_t matrix, transformf_t* out) {
     float scale[3];
     for (int c = 0; c < 3; c++) {
         axes[c] = (vec3f_t){matrix.m[0][c], matrix.m[1][c], matrix.m[2][c]};
-        scale[c] = sqrtf(vec3f_dot(axes[c], axes[c]));
+        scale[c] = vec3f_length(axes[c]);
         if (!isfinite(scale[c]) || scale[c] <= 0.0F) {
             return false;
         }

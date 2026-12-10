@@ -62,6 +62,7 @@ typedef enum { RASTER_CULL_PASS_CAMERA, RASTER_CULL_PASS_CULLED, RASTER_CULL_PAS
 typedef struct {
     r3d_pipeline_counts_t counts;
     int transform_batches;
+    int copies_far; /* kept batch copies drawn with their impostor mesh */
     int render_width, render_height;
     int output_width, output_height, quarter;
     int upscale_path, upscale_surface;
@@ -75,6 +76,7 @@ typedef struct {
  * order and spelling every listing of the counts uses. */
 #define RASTER_CULL_FRAME_FIELDS(X)                                                                                    \
     X(transform_batches, transform_batches)                                                                            \
+    X(copies_far, copies_far)                                                                                          \
     X(render_width, render_width)                                                                                      \
     X(render_height, render_height)                                                                                    \
     X(output_width, output_width)                                                                                      \
@@ -110,11 +112,10 @@ typedef struct {
 
 typedef struct {
     raster_cull_from_t from;
-    bool spectating;                 /* drawing from the spectator */
-    bool spectated;                  /* this frame drew from the spectator: an observer or cullview.from */
-    int pass;                        /* raster_cull_pass_t: which of the frame's draws is next */
-    int clusters, triangles;         /* drawn this frame, the level each instance drew */
-    int next_cluster, next_triangle; /* the next instance's first IDs, as the draw reaches it */
+    bool spectating;         /* drawing from the spectator */
+    bool spectated;          /* this frame drew from the spectator: an observer or cullview.from */
+    int pass;                /* raster_cull_pass_t: which of the frame's draws is next */
+    int clusters, triangles; /* drawn this frame, the level each instance drew */
     const raster_t* raster;
     render_view_t camera, spectator;
     transformf_t spectator_pose; /* what `spectator` was made from, exactly: render_view_pose() only to rounding */
@@ -123,6 +124,7 @@ typedef struct {
      * ascending. The k-th drawn cluster, counting across the instances, has
      * slot k in the arrays below; a tag names a mesh index, which the list finds. */
     uint16_t drawn[RASTER_CULL_CLUSTERS_MAX];
+    uint32_t tag_base[RASTER_CULL_CLUSTERS_MAX];
     uint8_t fate[RASTER_CULL_CLUSTERS_MAX];
     /* The draw slices run concurrently, so each owns its own bits. */
     uint32_t skipped[2][BITS32_WORDS(RASTER_CULL_CLUSTERS_MAX)];

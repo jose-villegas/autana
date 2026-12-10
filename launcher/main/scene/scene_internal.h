@@ -85,6 +85,7 @@ typedef struct {
     scene_row_t entity;
     bool placed;                         /* false while the transform is the identity: drawn as it is */
     bool changed;                        /* its mesh or model changed since it was last drawn (render/partial) */
+    bool backdrop;                       /* its row's SCENE_RENDERER_BACKDROP: drawn as a backdrop */
     uint32_t lod_words;                  /* capacity in the scene's shared allocation */
     const uint16_t* opened_curve_errors; /* survives replacing the mesh descriptor */
     uint32_t* lod_coarse; /* into the scene's lod_bits, or NULL without levels; a batch's are its copies' */
@@ -92,6 +93,7 @@ typedef struct {
     uint16_t colour_sets; /* the sets its colour arrays hold from the one opened: 1, or its batch's highest plus one */
     vec3f_t contact_light;
     r3d_mesh_textures_t* texturing; /* its pack mesh's textures once opened, at load when they cut, or NULL */
+    bool far_only;                  /* its view is drawn through another renderer's batch */
     bool texturing_owner;           /* the renderer that opened them: the scene holds one block per mesh id */
     /* Its static arrays are copied into PSRAM when it is first ACTIVE
      * (scene_mesh_take()); a renderer never shown takes none. */

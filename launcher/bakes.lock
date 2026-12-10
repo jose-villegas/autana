@@ -3,75 +3,75 @@
 [[bake]]
 output = "bistro.ground.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "2460b28eb2a696090efb9137d47543861b7c297515d3180693ba455aee698ec6"
-sha256 = "fc8341319bc88963db24c03b887b4ad86aa7ff8dccb6e2a8eff66d4020dd67c9"
+key = "216ebf30916815c25c5c67b53e4507d7dc76e45136e2b5e0b7ce61726ea3af3a"
+sha256 = "14ca949ecd382dd8ecb123afa5482252108fb7ec0eccce958da01fbcd46f312c"
 size = 288
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "bistro.street_fitted_full.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "aa9d90608e9aefb92064e7ec1017e5f8018ac7d067927e5d5b9609afb15442fe"
-sha256 = "7359396c0acc0082c71444a8d27eee62e62d34d7bf8ef31adedd78cb36a0fff1"
-size = 2037358
-run = 47726140648
+key = "e5fd47eadd345dc92494054f1ac24e7ebe2b540338fa772d1b9704d04d722d52"
+sha256 = "6cff7261ba86c62dd49d86be4ce0854b044ccbf1753eb25e85ec2daef8002bf4"
+size = 2041106
+run = 48338959848
 host = "Linux x86_64"
 
 [[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "e657ec94122f21bf25b24b8c0c42bd9c231a9bb866c9d4d5ce98def158780015"
-sha256 = "f6e48c7ce05b9a10e7d94543ea57112a075f8e75f05dbdaed7c96d42a1c01af6"
-size = 1876878
-run = 47720511503
+key = "6579bc87c056229073ed3fbd46c7047c459381f1245f36811c7ba794ab19f421"
+sha256 = "5d39e6973684e20acaa3714c868b6b0435942666f59d38f6b830a90a9186e771"
+size = 1906162
+run = 48329226343
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 
 [[bake]]
 output = "bistro.street_fitted_full.reference.tar.xz"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "2ece551862dcb7583e56b53d1cce6fb6b9ea7f8e6c2db31c8cfd07d36d9db585"
+key = "5501faadcc54ec66ad89300701b1d7f23fdc03c8310fd9bd016b5178fd170224"
 sha256 = "44a256fe8116fbcf0b23d0644de0e86f54dbb8229872a7ccac6c1ab2ea46ae9b"
 size = 116058672
-run = 47702783728
+run = 48206733643
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 
 [[bake]]
 output = "bistro.street_fitted_full.start.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "4f65fe341a42d640cb4a91e5a855a5f6c64d7ecd03006878d607eb489cd76c0f"
-sha256 = "cd39187685a9f9c864842eaeee6fc51d7bbd723748837c5f944d0e9f6dc6c05b"
-size = 1819406
-run = 47702783728
+key = "cb28ac72938d2a6251add0f8db05f6875a7ac97afa845eadd3da245846c7abaa"
+sha256 = "ee6e34f06a1a7bbc14a8b5ce05c1edde8496375919cd0be2819d205d6c1d7636"
+size = 1843826
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "bistro.street_fitted_full.texture.pack"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "600da2c50385b887f88c46b323b948ee67424f4b24f6e88118bf02c50bc63309"
-sha256 = "76bb1410f49faf82978e557082eb2bbeec38a1987354b0635c4f5bc9c23ff53d"
-size = 601721
-run = 47726140648
+key = "81e783362a31f5186f76131de11eff91adbaeb27350ab396c83c0413ff0d3337"
+sha256 = "aeb54a2fe039a1e7693fff0a5e7a380d886a8d04afb03e1e7ecb25518451ed08"
+size = 601997
+run = 48338959848
 host = "Linux x86_64"
 
 [[bake]]
 output = "butterfly_body.bundle"
 source = "launcher/demo/butterfly/butterfly.scene.toml"
-key = "6c75b0aa704807641de495a6ac54f3153218aaa52a072fc81d38b540e451e8fe"
-sha256 = "f924469b50269121a52d903ef8a0cbc81c3436a2c84696f71e314a331c978eef"
+key = "435c0818ac5096efc962439f717ac208df368f5a3bfe022f656434cc1d0ee1d3"
+sha256 = "bcc1ecf6d2697f93b14f53a3350b488d2f0eafdb4cb1e81bb99aef020cdc6124"
 size = 336
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "butterfly_wing.bundle"
 source = "launcher/demo/butterfly/butterfly.scene.toml"
-key = "842e1046e6a860e79dcb292533e53d7c748f256dc92acef47e3db726daffe850"
-sha256 = "4258b297d09da4caed298678683d93268732368cfc5160cf4e8bd0f3233d863a"
+key = "6ff90591c38419d18f866b1a04be85f188f29d0e2a4d655c138e40431dce2128"
+sha256 = "97d58ca9c183b748676a72a140f6ccdc1b80f061b2122a6c55f194e8ac5b6a1f"
 size = 416
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
@@ -86,127 +86,136 @@ host = "Linux x86_64"
 [[bake]]
 output = "capybara.meadow.bundle"
 source = "launcher/demo/capybara/capybara.scene.toml"
-key = "49dba59124075d9aa87d87ac5e6273ec4e5a850197cae9aeccb8cb56a9f4fc8a"
-sha256 = "2413e105170b79239c10cd1dc049f13648489db5ae2cab6485b7f67e2e6c62ca"
+key = "aa9f3a11ed86b1724c57e3c16a697a51efc2ca9c1b8d2c441d93bea16f0e279c"
+sha256 = "0d7579386d2f542080a916bfdee64274df4c3411631684d4a90e6b0dd530321d"
 size = 288
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "capybara_body.bundle"
 source = "launcher/demo/capybara/herd.scene.toml"
-key = "e89d8591c4650052c89202fd307826911db9d5934f5a972e98f62fc90e4262fe"
-sha256 = "da824ca72049e5d3875253d519e57c1200e0f0c05d3cc730ff3103e08d6f0f25"
+key = "ab86a846946168d23225e77023664c3c5db500e012e94263d4ad1d47ee0a21a5"
+sha256 = "9881dcff66cab69362940ce18c85ffb74b2aefb6af72635b633cdb836d4983b5"
 size = 14192
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "carreno_waltz.sond"
 source = "launcher/main/console/sounds/carreno_waltz.sound.toml"
-key = "9577402b051dd1985da9cf9261d7a4d2b1eb147063361a52db6bc9ad81cda1f3"
+key = "19554571ade3f1293c5ae82a45b0da39401b92966990a72abc6aeb78894b901c"
 sha256 = "1fea397ae21d950e2dc6c9be9eea2a3ba2959e1c587eae9f1f9a8d269aa5798b"
 size = 237600
-run = 44712078693
+run = 48004656551
 host = "Linux x86_64"
 
 [[bake]]
 output = "herd.meadow.bundle"
 source = "launcher/demo/capybara/herd.scene.toml"
-key = "a95c6e08d173549e5207a2a57e8e00ad69d80f639b2cc6d04e40d3df2f4e5ea4"
-sha256 = "7de82f27aae4195dfe133536b5301b53878beb98e037080832d20c3391910ff8"
+key = "6c36e8d72349d0feb14f658ab6a32b65dd6f0049cb3872d0d6dec17b22607bd0"
+sha256 = "7511db9babfc2f8a5ce778108b3f8e2972dc2d417ae50f219a0da2bb8997e667"
 size = 280
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "sponza.atrium_fitted_full.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "ec97d80bf1901d443035bb5264d37dd27405d52d84be8ece8c83afb2bdb3b129"
-sha256 = "47f4555db65ff536cc0036385fb100bfb7551d80179a5f3cfbcadec87fd5f498"
-size = 1006740
-run = 47726140648
+key = "b52080bcee24c3505f3f952506f3bedeb597a64fb9dcfcfb230db54eed5b590c"
+sha256 = "c51a4390e072549ebccb49ae9fbdbfb379c12a87d80c3d615eab2d6fbb245dcd"
+size = 1008964
+run = 48338959848
 host = "Linux x86_64"
 
 [[bake]]
 output = "sponza.atrium_fitted_full.fit.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "405cbd6ad507e15320592cf364ee8d9d38e65f573fb729782978e01103662600"
-sha256 = "5b8c055b59cea871eb3eafc9e2b7184a5ad0c5d0e2ac014d7955a472639dbe53"
-size = 641124
-run = 47720511503
+key = "aef320f77f3416fd2e8427a60c5275183a7bd765e13d3d3a7c1b21cd690803ac"
+sha256 = "44c39bfc9fe50eecdd1a4f8eec1d62eb0464b9c864ad3992cc8fa14c1a4c8fa9"
+size = 643972
+run = 48329226343
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 
 [[bake]]
 output = "sponza.atrium_fitted_full.reference.tar.xz"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "56d30ad5a90e74a30ecdc1f8918f1774d04ebfd92bf1fb8f261229be957493f0"
+key = "e718b807d772c9203e885643c7122075c6f2039a3f244b31aa538420ba4f8654"
 sha256 = "83dc237f5095d5cda70d540f52d79082de015ef57af4c6b98a13f2ea4e96f6d9"
 size = 173294008
-run = 47702783728
+run = 48206733643
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 
 [[bake]]
 output = "sponza.atrium_fitted_full.start.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "510a0f183f000979c43bc7c08b7543dd4fa48212240e661c4c72cfa35ae7eaca"
-sha256 = "13808c042c60cdf7e20bdaad170d5720f5fee23a45a0204f4e353e4e7e7d10d2"
-size = 633460
-run = 47702783728
+key = "4859ac2ae52492aad041b3214372899a64141b18d313e78597d673018c5b78de"
+sha256 = "e61830a107a7af2f4303dc05787bf663770a7b99f3c6a6c352f79f81e17a3941"
+size = 633540
+run = 48400483574
+host = "Linux x86_64"
+
+[[bake]]
+output = "sponza.atrium_fitted_full.texture.pack"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "3086b4fdf1cd69835eccea2d55c7ce0b0ffb7c87450c3987bf28b087dd47afc4"
+sha256 = "ade71aaca6a413feb4e71bc40a9a113a4d396c6e4c410582dd91edb11e50cd66"
+size = 235257
+run = 48444600352
 host = "Linux x86_64"
 
 [[bake]]
 output = "sponza.shpr"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "c9f75850540a1239f92a8317d4232d75bdfa7af95550ca2788f93be64f51b405"
+key = "1ef34b121e9a09b73dc8a08738059902668f65801303a3b43b5d9f67e584b60f"
 sha256 = "c05e969f62c9106983b0f543992a45cf4692a27afd4c321fef91fdaec749922c"
 size = 16590
-run = 47702783728
+run = 48085008180
 host = "Linux x86_64"
 
 [[bake]]
 output = "stress_copy.bundle"
 source = "launcher/demo/stress/stress.scene.toml"
-key = "c04fadcb1fa7e9a562d11da59d9b220cfe3eb162832e2e90ba14729bd1d1f1be"
-sha256 = "76414320935dd4fe566212a313d706b797f32137d4510ee10503b4a61065c533"
+key = "1d81f9c8efc367d155c34b89cb1a9a6a76f84d7f76dda5b6384bb15d199cbf59"
+sha256 = "83b4a6874587701aaaaa75ebb028cb3a3e980e10f5c00b5764dee30763d0632c"
 size = 272
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "stress_prop.bundle"
 source = "launcher/demo/stress/stress.scene.toml"
-key = "19acba17bd4cef1528d02b8f50118d3317398a92cd5f90026ecca12b9a9c33d8"
-sha256 = "421b0d348e209d5c8b90a6fbc8fa00336349638d7fbaab7ef1b5deb9e8c149f0"
+key = "616c2b57acbf647f11ca559419d6196495906c163a8b9798d47234a26ef1d20f"
+sha256 = "b39dd72b30ab6d63b8d2d460b9770d93451330bfc61ad7bf16770e20d187caba"
 size = 180824
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "stress_torus.bundle"
 source = "launcher/demo/stress_ring/stress_ring.scene.toml"
-key = "7b38a924a7ee7c7117c47c709acae508d17d1a37a9bb7ae858eadc9d9a6f824c"
-sha256 = "ab1a622e27f6dd675e97d6f6e120148523d61c8508fe6c668f72a5395268ff62"
+key = "d5084f18820cc5b32eb98d8ac4d3cdcaaa0aec914d108bce1e4ec4a84c273db2"
+sha256 = "c96165e42e81f2507253c55880a5584855b41497c11d2c8c062bc2c04b5d5844"
 size = 463844
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "tank.bundle"
 source = "launcher/demo/water/water.scene.toml"
-key = "949bf349c9d5fc9f821c4ff8b4c9b4e96bb1d19f41f6a580b6dbb01a13dd9207"
-sha256 = "c48772fc54cee844ccac25e5d12cbdbdcd1a6c739a48dcf46408359e2a3a84d4"
+key = "0f2b3ac6709e9a85511a8e22449207967f266145777ac9802681475efd13ede6"
+sha256 = "decfe5b4d24b03d01ae41998440dd42a6ac753aadb86d5181c617a74326f2d28"
 size = 6180
-run = 47702783728
+run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
 output = "tap.sond"
 source = "launcher/main/engine/sounds/tap.sound.toml"
-key = "f318a6910593ee908e8f39ab707105aa0e8234bf487e71a349b6ae833e85c7ff"
+key = "830f4e4e63c36d2737aa25a50953efa05cd37ea7c83f52c901e6082512f3913c"
 sha256 = "2bbe8de22ad6f0b92b93fced1a779933609df85eacac132de553e8b2e51fa2cf"
 size = 2592
-run = 44712078693
+run = 48004656551
 host = "Linux x86_64"

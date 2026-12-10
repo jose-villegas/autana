@@ -48,6 +48,7 @@ that field's table in the asset.
 | `lod.triangle_budget` | `0` | `any` | basic | the triangles a frame aims to draw, the tolerance rising past tolerance_px to keep within; 0 never rises |
 | `lod.blend` | `0` | `[0, RENDER_LOD_BLEND_COUNT)` | basic | 0 switches at once; 1 blends each switch, by morph where a mesh was imported with geometry.morph, else by dither |
 | `lod.blend_px` | `0.25` | `(0.0, RENDER_LOD_BLEND_PX_MAX]` | advanced | the error past a switch over which a blend fades out; longer is softer, moves more |
+| `lod.far` | `true` | `any` | advanced | lets distant batch copies draw their impostor meshes |
 | `anim.mid_px` | `48.0` | `[0.0, RENDER_ANIM_PIXELS_MAX]` | basic | projected radius in pixels below which a copy is posed every mid_every frames |
 | `anim.far_px` | `20.0` | `[0.0, RENDER_ANIM_PIXELS_MAX]` | basic | projected radius in pixels below which a copy is posed every far_every frames |
 | `anim.mid_every` | `2` | `[RENDER_ANIM_EVERY_MIN, RENDER_ANIM_EVERY_MAX]` | basic | frames between mid-sized poses; 1 poses every frame |
@@ -112,9 +113,8 @@ with `cull` on.
 ## batched
 
 Batches group consecutive instances that fit the largest mesh's scratch,
-up to `RASTER_BATCH_INSTANCES`. Each batch forks the draw across both cores.
-Batching changes scheduling. It changes no pixel.
-See [On both cores](Mesh-Rendering.md#on-both-cores) for the transform split.
+up to `RASTER_BATCH_INSTANCES`. Batching changes scheduling. It changes no pixel.
+See [On both cores](Mesh-Rendering.md#on-both-cores).
 
 Mean and p95 frame time along each camera path on the board, batching on and
 off ([the captures](data/batched-board.log)):

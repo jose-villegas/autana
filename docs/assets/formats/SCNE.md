@@ -1,4 +1,4 @@
-# SCNE v7 scene
+# SCNE v9 scene
 
 One scene: its entities, their transforms and parents, the components on them, and the copies a renderer draws from one table ([Batches](#batches)) ([Scene-Files.md](../../render/scene/Scene-Files.md) is the authored file, [Scene-Manager.md](../../render/scene/Scene-Manager.md) the runtime). Layout defines: [`scene/scene_format.h`](../../../launcher/main/scene/scene_format.h); row structs in [`scene/scene_asset.h`](../../../launcher/main/scene/scene_asset.h).
 
@@ -7,14 +7,14 @@ One scene: its entities, their transforms and parents, the components on them, a
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(7) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(8) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(5) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(6) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(7) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(8) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(1) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(3) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(5) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(6) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(4) rect:nth-of-type(7) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(9) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(9) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(9) rect:nth-of-type(3) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(7) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(8) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(5) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(6) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(7) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(8) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(1) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(3) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(5) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(6) { fill: #93d6b0 !important; } g:nth-of-type(4) rect:nth-of-type(7) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(5) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(6) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(7) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(8) rect:nth-of-type(4) { fill: #f4a885 !important; } g:nth-of-type(9) rect:nth-of-type(1) { fill: #f4a885 !important; } g:nth-of-type(9) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(9) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(9) rect:nth-of-type(4) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 16
     bitWidth: 64
 ---
 packet-beta
-title Header, 124 bytes at 0, one cell a byte
-0-1: "version = 7"
+title Header, 128 bytes at 0, one cell a byte
+0-1: "version = 9"
 2-3: "names"
 4-5: "transforms"
 6-7: "renderers"
@@ -29,13 +29,13 @@ title Header, 124 bytes at 0, one cell a byte
 24-25: "chunks"
 26-27: "places"
 28-29: "turns"
-30-31: "directors"
-32-33: "bindings"
-34-35: "pos count"
-36-37: "aim count"
-38-39: "sources"
-40-41: "hinges"
-42-43: "0"
+30-31: "fars"
+32-33: "directors"
+34-35: "bindings"
+36-37: "pos count"
+38-39: "aim count"
+40-41: "sources"
+42-43: "hinges"
 44-47: "names_off"
 48-51: "transforms_off"
 52-55: "renderers_off"
@@ -50,12 +50,13 @@ title Header, 124 bytes at 0, one cell a byte
 88-91: "chunks_off"
 92-95: "places_off"
 96-99: "turns_off"
-100-103: "directors_off"
-104-107: "bindings_off"
-108-111: "position_off"
-112-115: "aim_off"
-116-119: "sources_off"
-120-123: "hinges_off"
+100-103: "fars_off"
+104-107: "directors_off"
+108-111: "bindings_off"
+112-115: "position_off"
+116-119: "aim_off"
+120-123: "sources_off"
+124-127: "hinges_off"
 ```
 
 ```mermaid
@@ -89,16 +90,17 @@ title Content: transform, 48 bytes an entity from transforms_off
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #c7aaee !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
-    bitsPerRow: 18
+    bitsPerRow: 19
     bitWidth: 44
 ---
 packet-beta
-title Content: renderer, 36 bytes from renderers_off
+title Content: renderer, 38 bytes from renderers_off
 0-1: "entity"
 2-3: "colour_set"
-4-35: "char mesh_id[32]"
+4-5: "flags"
+6-37: "char mesh_id[32]"
 ```
 
 ```mermaid
@@ -214,17 +216,34 @@ title Content: parents, 2 bytes an entity from parents_off
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
-    bitsPerRow: 12
-    bitWidth: 44
+    bitsPerRow: 16
+    bitWidth: 52
 ---
 packet-beta
-title Content: batch, 12 bytes from batches_off
+title Content: batch, 16 bytes from batches_off
 0-1: "renderer"
 2-3: "copy_count"
 4-7: "first_copy"
 8-11: "first_chunk"
+12-13: "far"
+14-15: "reserved"
+```
+
+```mermaid
+---
+config:
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  packet:
+    bitsPerRow: 8
+    bitWidth: 52
+---
+packet-beta
+title Content: far, 8 bytes from fars_off
+0-1: "renderer"
+2-3: "reserved"
+4-7: "f32 error"
 ```
 
 ```mermaid
@@ -378,10 +397,10 @@ title Content: hinges, 28 bytes each from hinges_off
 
 | Part | At | Size |
 |---|---|---|
-| Header | 0 | 124 bytes. A u16 count and a u32 offset per part, in `scene_asset_part_t` order |
+| Header | 0 | 128 bytes with u16 counts from `SCENE_ASSET_AT_COUNTS` and u32 offsets from `SCENE_ASSET_AT_OFFSETS`, both in `scene_asset_part_t` order |
 | Name registry | `names_off` | 36 bytes an entity |
 | Content: transforms | `transforms_off` | 48 bytes an entity; the count equals the names' |
-| Content: renderers | `renderers_off` | 36 bytes each |
+| Content: renderers | `renderers_off` | 38 bytes each |
 | Content: cameras | `cameras_off` | 16 bytes each |
 | Content: lights | `lights_off` | 20 bytes each |
 | Content: skinned renderers | `skins_off` | 100 bytes each |
@@ -389,10 +408,11 @@ title Content: hinges, 28 bytes each from hinges_off
 | Clip registry | `clips_off` | 32 bytes a clip id, indexed by `first_clip` and `clip_count` |
 | Content: settings | `settings_off` | 20 bytes, one row |
 | Content: parents | `parents_off` | 2 bytes an entity; the count equals the names'; written for every scene, all roots included |
-| Content: batches | `batches_off` | 12 bytes each, one for each renderer that draws copies |
+| Content: batches | `batches_off` | 16 bytes each, one for each renderer that draws copies |
 | Content: chunks | `chunks_off` | 16 bytes each, each batch's chunks in turn |
 | Content: places | `places_off` | 8 bytes a copy, each batch's copies in turn |
 | Content: turns | `turns_off` | 8 bytes a copy, in the places' order; the count equals the places' |
+| Content: fars | `fars_off` | 8 bytes each, one for each batch with an impostor |
 | Directors | `directors_off` | 40 bytes per director |
 | Director bindings | `bindings_off` | 8 bytes per bound role |
 | Content: position constraints | `position_off` | 24 bytes each |
@@ -402,13 +422,14 @@ title Content: hinges, 28 bytes each from hinges_off
 
 | Rule | Detail |
 |---|---|
-| Owners | `SCENE_ASSET_VERSION`, `_HEADER_SIZE` (124), `_AT_COUNTS`, `_AT_OFFSETS`, `SCENE_ASSET_DEFAULT_CLIP_NONE` (0xFFFF), `SCENE_ASSET_PARENT_ROOT` (0xFFFF), `SCENE_ASSET_COLOUR_SET_OWN` (0xFFFF), `SCENE_LIGHT_KIND_DIRECTIONAL` (1), `SCENE_LIGHT_MODE_REALTIME` (0), `SCENE_LIGHT_MODE_BAKED` (1), `SCENE_ASSET_NAME_SIZE` (36), `_NAME_AT_HASH` (0), `_NAME_AT_TEXT` (4) in `scene_format.h`; director and binding offsets use `SCENE_ASSET_DIRECTOR_AT_*` and `SCENE_ASSET_DIRECTOR_BINDING_AT_*`. Row structs in `scene_asset.h` assert the binary layout |
-| Layout | every part offset is a multiple of 4, at least 124. Parts end inside the entry and occupy disjoint ranges; the writer lays parts out in header order, each padded to 4 bytes |
+| Owners | `SCENE_ASSET_VERSION`, `_HEADER_SIZE` (128), `_AT_COUNTS`, `_AT_OFFSETS`, `SCENE_ASSET_DEFAULT_CLIP_NONE` (0xFFFF), `SCENE_ASSET_PARENT_ROOT` (0xFFFF), `SCENE_ASSET_COLOUR_SET_OWN` (0xFFFF), `SCENE_ASSET_FAR_NONE` (0xFFFF), `SCENE_RENDERER_BACKDROP` (1), `SCENE_LIGHT_KIND_DIRECTIONAL` (1), `SCENE_LIGHT_MODE_REALTIME` (0), `SCENE_LIGHT_MODE_BAKED` (1), `SCENE_ASSET_NAME_SIZE` (36), `_NAME_AT_HASH` (0), `_NAME_AT_TEXT` (4) in `scene_format.h`; director and binding offsets use `SCENE_ASSET_DIRECTOR_AT_*` and `SCENE_ASSET_DIRECTOR_BINDING_AT_*`. Row structs in `scene_asset.h` assert the binary layout |
+| Layout | every part offset is a multiple of 4, at least 128. Parts end inside the entry and occupy disjoint ranges; the writer lays parts out in header order, each padded to 4 bytes |
 | Counts | each at most 65535, entities at most 65534; names equals transforms and parents; turns equals places; settings is exactly 1 |
 | Names | letters, digits and `_`, starting with a letter or `_`, at most 31 bytes; `name_hash` is `name_hash(name)` ([hash package](../../../launcher/packages/hash/README.md)) and never `NAME_HASH_NONE`, and finds compare it alone. The bake refuses a name that hashes to `NAME_HASH_NONE` and two names in one scene that share a hash, naming both |
 | Transforms | in the parent's frame; scale positive. `scene_load()` refuses a shear or a reflection (determinant −1) and names its entity |
 | Parents | `parent` is `SCENE_ASSET_PARENT_ROOT` or below its own entity, so one forward pass meets every parent before its children. A camera, light or skinned renderer is a root. An entity with children has a uniform scale, the same on every axis, and `scene_load()` refuses one that does not, naming it; `scene_asset.encode()` folds a parent's uneven scale into its children, refusing a parent that draws or a turned child the fold would shear. A mesh bundle's copies of one shape are one batch, on a child of the renderer that carries them ([MCOP](MCOP.md)). Transform and enabled state carry to descendants ([Scene-Manager.md](../../render/scene/Scene-Manager.md#hierarchy)) |
 | Entities | the scene's objects in file order; every `entity` is below the names' count; at most one camera, light, skinned renderer, animator, director, position constraint, aim constraint or hinge of each type per entity |
+| Renderer flags | `flags` is 0 or `SCENE_RENDERER_BACKDROP`: the mesh draws as a backdrop ([Depth](../../render/frame/Attachments.md#backdrop)); another bit is refused |
 | Colour sets | own colours (`SCENE_ASSET_COLOUR_SET_OWN`) need no LCOL, checked at pack time, and authored scenes write own colours; [Selection and ownership](LCOL.md) |
 | Text | `name`, `mesh_id`, `skin_id`, `skeleton_id` and clip ids are nonempty, NUL terminated, zero after the NUL |
 | Camera | `half_fov_short_tan` and `near_z` finite and positive; `clear_rgb` (0xRRGGBB) at most `0xFFFFFF` |
@@ -425,16 +446,17 @@ title Content: hinges, 28 bytes each from hinges_off
 | Unsupported rows | `scene_load()` rejects a scene with a position or aim constraint as unsupported and names `constraint`. It names `hinge` for a hinge. |
 | Settings | ambient colour in 0..1; `ambient_intensity` and `tonemap_white` finite and at least 0; absent ambient has zero intensity. Applied before lights attach; `tonemap_white` 0 is `SCENE_TONEMAP_WHITE_NONE`, the identity tone map |
 | Batches | see [Batches](#batches) |
-| Order | header, then parts in header order; every `0` above and every gap is zero |
-| Errors | `ASSET_ERR_VERSION` for any other version, reported before its bounds; `ASSET_ERR_BOUNDS` for a part off its alignment or outside the entry; `ASSET_ERR_FORMAT` for the rest |
+| Order | header, then parts in header order; every reserved field and gap is zero |
+| Errors | `ASSET_ERR_VERSION` for another version, v1 included, reported before its bounds; `ASSET_ERR_BOUNDS` for a part off its alignment or outside the entry; `ASSET_ERR_FORMAT` for the rest |
 
 ## Batches
 
-A batch draws copies of one mesh from packed rows: one renderer and one entity, not one each. `render/batch/r3d_batch.h` owns the constants and decodes the rows; the cull tests each chunk's sphere, then each copy's, and draws the copies it keeps.
+A batch draws copies of one mesh from packed rows: one renderer and one entity, not one each, and may draw an impostor for copies far enough away. `render/batch/r3d_batch.h` owns the constants and decodes the rows; the cull tests each chunk's sphere, then each copy's, and draws the copies it keeps.
 
 ```mermaid
 flowchart LR
     B["batch: renderer, copies"] --> C["chunk: centre, reach"]
+    B --> F["optional far: renderer, error"]
     C --> P["place: offset, colour set"]
     P --> T["turn: rotation, read for kept copies"]
 ```
@@ -443,8 +465,10 @@ flowchart LR
 |---|---|
 | Owners | `R3D_BATCH_CHUNK_COPIES` (16), `R3D_COPY_STEPS` (32767), `R3D_COPY_TURN_RANGE` (1/√2) in [`render/batch/r3d_batch.h`](../../../launcher/main/render/batch/r3d_batch.h) |
 | Renderer | `renderer` names a renderers row, at most one batch each; that row's `colour_set` is 0, and its entity's transform is the batch's frame |
+| Far | `far` is `SCENE_ASSET_FAR_NONE` (0xFFFF) or a fars row index. Each fars row belongs to exactly one batch. Its renderer is unique among fars rows, shares the batch entity, opens colour set 0, and draws only through that batch. A far renderer cannot own a batch. |
+| Error | finite and positive, in the geometry mesh's model units |
 | Cover | batches take the places, turns and chunks in turn: `first_copy` is the copies before it, `first_chunk` the chunks before it, and together they cover every row; `copy_count` is at least 1 |
 | Chunks | a batch's copy *k* is in its chunk *k* / 16; `centre` is finite, `reach` at least 0 and no copy's position farther from `centre`. The writer orders a batch's copies by the Morton code of their positions, so a chunk's copies are near each other |
 | Position | `centre + offset * reach / R3D_COPY_STEPS`, the batch's frame |
 | Turn | the three smaller components of the copy's unit quaternion, each in `R3D_COPY_STEPS` steps of `R3D_COPY_TURN_RANGE`, and `largest` (0 to 3: x, y, z, w) the one left out, never negative, rebuilt from the others. A copy turns and moves only: the writer refuses one that scales, shears or reflects |
-| Colour set | each copy's LCOL set, below the mesh's set count; `scene_load()` opens the highest. The sets are resident together, set *s* at *s* times a set's length |
+| Colour set | each copy uses the same LCOL index in both meshes. The far mesh must hold at least one set per copy and cover the highest referenced set. Set *s* starts at *s* times its mesh's set length. |

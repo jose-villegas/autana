@@ -83,7 +83,7 @@ test_a_diagonal_is_no_faster(void) {
     const fly_motion_steer_t keys = {.move = {1.0F, 0.0F, 1.0F}};
     (void)fly_motion_update(&fly, &keys, STEP_S);
     const vec3f_t at = fly.pose.position;
-    TEST_ASSERT_FLOAT_WITHIN(TOLERANCE, FLY_MOTION_START_SPEED * STEP_S, sqrtf(vec3f_dot(at, at)));
+    TEST_ASSERT_FLOAT_WITHIN(TOLERANCE, FLY_MOTION_START_SPEED * STEP_S, vec3f_length(at));
 }
 
 static void
