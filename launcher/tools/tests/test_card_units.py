@@ -287,8 +287,10 @@ class CardContractTests(unittest.TestCase):
         source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.zeros(1, int),
                     tri_v=np.zeros((1, 3), int), object_names=['leaf_object'])
         mask = np.ones((2, 2), bool)
+        albedo = np.ones((*mask.shape, 3))
+        points = np.zeros_like(albedo)
         def bake_mask(card, query):
-            return None if bake.call_count == 1 else (card, mask, np.ones((*mask.shape, 3)), mask)
+            return None if bake.call_count == 1 else (card, mask, albedo, mask, points)
 
         for seed in SEEDS:
             rng = np.random.default_rng(seed)
@@ -317,8 +319,10 @@ class CardContractTests(unittest.TestCase):
                     tri_v=np.zeros((2, 3), int), object_names=['common', 'rare'])
         weights = np.ones(len(owners))
         mask = np.ones((2, 2), bool)
+        albedo = np.ones((*mask.shape, 3))
+        points = np.zeros_like(albedo)
         with patch.object(choose, 'candidates', return_value=planes), \
-                patch.object(emit, 'bake_card', side_effect=lambda card, _: (card, mask, np.ones((2, 2, 3)), mask)):
+                patch.object(emit, 'bake_card', side_effect=lambda card, _: (card, mask, albedo, mask, points)):
             batches = choose.card_batches(sampled, np.random.default_rng(0), weights=weights)
             _, report = emit.bake_shape(source, 0, np.arange(len(source.tri_o)), sampled, weights, batches, None,
                                         CARD_EPSILON, owners=owners, measure_spill=lambda *_: 0.,

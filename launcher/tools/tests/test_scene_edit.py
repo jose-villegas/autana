@@ -259,7 +259,7 @@ class KeysEditTests(unittest.TestCase):
         self.before = self.keys.read_bytes()
 
     def set_keys(self, *keys):
-        return run("set-keys", self.keys, *(part for key in keys for part in ("--key", key)))
+        return run("set-keys", self.keys, *(f"--key={key}" for key in keys))
 
     def assert_refused(self, *keys, why):
         """`set-keys` with `keys` exits 1 naming `why`, and leaves the folder as it was."""

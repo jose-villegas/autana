@@ -155,6 +155,7 @@ class MeshletReportTests(unittest.TestCase):
 #include <string.h>
 #include <stdint.h>
 #include "core/tune.h"
+#include "render/r3d_instance.h"
 TUNE_OWNER(render);
 TUNE(render, cull, 0, 0, 1);
 static jmp_buf aborted;
@@ -167,9 +168,8 @@ static void suite_add_test_cleanup(void (*fn)(void)) { cleanup = fn; }
 #define ESP_LOGI(...) ((void)0)
 enum { LAB_PERF_QUARTER_COUNT = 2 };
 typedef struct { int mean_goal_us, p95_ceiling_us; } perf_budget_t;
-static const int bake_mesh;
+static const r3d_lit_mesh_t bake_mesh;
 static const struct { const char* bake; } baked_sponza = {"renderer"};
-typedef struct { const int* mesh; void* model; } r3d_instance_t;
 static void open_the_meshes(void) {}
 static void report_frame_cost(const char* label, const char* object_name, const r3d_instance_t* instance, ...) {
     /* An allocation assertion aborts the measured pass after culling is switched off. */
@@ -194,8 +194,10 @@ int main(void) {
 ''')
             binary = work / "probe.exe"
             main = TOOLS.parents[1] / "launcher/main"
+            math = TOOLS.parents[1] / "launcher/packages/math/include"
             tlsf = TOOLS.parents[1] / "third_party/tlsf"
-            built = subprocess.run(["gcc", "-std=gnu11", "-I", str(main), "-I", str(TOOLS.parents[1] / "launcher/test/stubs"),
+            built = subprocess.run(["gcc", "-std=gnu11", "-I", str(main), "-I", str(math),
+                                    "-I", str(TOOLS.parents[1] / "launcher/test/stubs"),
                                     "-I", str(tlsf), "-I", str(tlsf / "include"), str(probe),
                                     str(main / "core/tune.c"), str(main / "core/app_heap.c"), str(tlsf / "tlsf.c"),
                                     "-o", str(binary)], capture_output=True, text=True)
