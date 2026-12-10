@@ -80,8 +80,8 @@ def draw(args, textured, work, name, frame=None, sets=()):
 
 
 def divide_sets(divide):
-    """The tunables of a divide sheet's draw: every `divide` pixels, every level's texels, and for the truth no bend
-    and no level allowed to step affine."""
+    """The tunables of a divide sheet's draw: every `divide` pixels, every level's texels, and for the truth no
+    bend."""
     truth = ((AFFINE_TUNABLE, 0),) if divide == TRUTH else ()
     return ((DIVIDE_TUNABLE, divide), (FAR_TUNABLE, EVERY_LEVEL), *truth)
 

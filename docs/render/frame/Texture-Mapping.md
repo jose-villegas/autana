@@ -89,8 +89,11 @@ of these hold on the triangle's unclipped box, so every row slice agrees:
 |---|---|
 | Dividing is on | `texture.divide_px` is not 0 |
 | It is wider than one segment | its box's longer side exceeds `texture.divide_px` |
-| It reads a fine level | its mip level is under `texture.affine_level` (0: every level); a coarser level's pattern shifts rather than bends |
 | Affine would bend it too far | its estimated bend exceeds `texture.affine_bend` texels |
+
+The mip level is not a test: a level comes from the triangle's mean
+footprint, so a long floor reading a coarse level still bends most at its
+near end.
 
 A dividing triangle starts from segments of `texture.divide_px` pixels. It
 doubles them, up to `RENDER_TEXTURE_DIVIDE_PX_MAX`, while one segment would
@@ -110,4 +113,4 @@ CIE76 is the distance between two colours in CIELAB.
   against its source
 - [Mesh-Rendering.md](../Mesh-Rendering.md): the raster this fill is part of
 - [Render-Settings.md](../Render-Settings.md): `texture.divide_px`,
-  `texture.affine_bend`, `texture.affine_level` and `texture.far_level`
+  `texture.affine_bend` and `texture.far_level`
