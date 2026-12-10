@@ -7,10 +7,8 @@ assigned drawn triangle samples to the whole source mesh, over the part's bounds
 diagonal.
 """
 from collections import deque
-from concurrent.futures import ProcessPoolExecutor
 import hashlib
 from itertools import batched
-import multiprocessing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -18,6 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 from r3d.closest_point import ClosestPointQuery
 from r3d.mapped_file import read_mapped, write_mapped
+from r3d.process_budget import worker_pool
 from r3d.geometry import bounds_diagonal, directed_distance, grouped_indices, triangle_areas
 from r3d.objects.object_error import main_materials, nearest_source, part_labels, part_names
 from r3d.objects.view_raster import mask_iou, polygon_mask
@@ -129,13 +128,11 @@ def measure_parts(source, drawn_p, drawn_tris, sample=None, workers=1):
         return [row(*result) for batch in batches for result in part_batch(batch, surfaces)]
 
     rows = []
-    context = multiprocessing.get_context("spawn")
     with TemporaryDirectory(prefix="scorecard-parts-") as directory:
         work = Path(directory)
         mesh_path = work / "meshes.bin"
         mesh_layout = write_mapped(mesh_path, meshes)
-        with ProcessPoolExecutor(max_workers=workers, mp_context=context, initializer=init_part_worker,
-                                 initargs=(mesh_path, mesh_layout)) as pool:
+        with worker_pool(workers, init_part_worker, (mesh_path, mesh_layout)) as pool:
             pending = deque()
             capacity = workers * BATCHES_PER_WORKER
             for index, batch in enumerate(batches):

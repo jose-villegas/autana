@@ -74,9 +74,9 @@ class ObjectBudgetTests(unittest.TestCase):
             stages.append('thin/dense')
             return result
         original_repair = owner.repair
-        def repair(p, c, triangles, ownership, *args):
+        def repair(p, c, triangles, ownership, *args, **kwargs):
             self.assertEqual(len(ownership), len(triangles))
-            result = original_repair(p, c, triangles, ownership, *args)
+            result = original_repair(p, c, triangles, ownership, *args, **kwargs)
             self.assertEqual(len(result[2]), len(result[3]))
             stages.append('seal')
             return result

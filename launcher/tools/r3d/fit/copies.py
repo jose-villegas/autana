@@ -1,23 +1,26 @@
-"""Frozen copies and curves beside the fitted rest, including the coverage gate.
+"""Recolour placed copies and draw frozen curves beside the fitted rest.
 
-A copy mesh is local and colourless; each copy row places it under its own transform with its own colour
-set (mesh_import.write_shape). The fit draws every placed copy but masked ones (drawn_copies), frozen: copies
-are never moved or recoloured.
+Unmasked copies keep their geometry and transforms. Placements of the same mesh and LCOL set share colours.
 """
 
 import pathlib
+from typing import NamedTuple, TYPE_CHECKING
 
 import numpy as np
 
 from r3d import lcol_asset, mesh_bundle, mesh_asset
+from r3d.cards import CARD_MATCH_OBJECTS
+from r3d.lcol_asset import STORED_CHANNEL_MAX
 from r3d.texture import texture_asset, uv_transfer
 from r3d.fit.gbuffer import IN_FRONT, distance, reference_buffers
-from r3d.lit_mesh import RGB_CHANNELS, both_sides, filled_back, finest, object_cuts, read_bundle_mesh, rgb888
+from r3d.lit_mesh import RGB_CHANNELS, back_rows, both_sides, filled_back, finest, object_cuts, read_bundle_mesh
 
-# The copy-coverage gate: over the held-out poses, the fitted rest may hide more of the frame's copy pixels
-# than its start by at most HIDDEN_MEAN_GROWTH on the mean and HIDDEN_WORST_GROWTH on the worst pose. Set
-# just above what the fit with frozen copies hides (at most +0.06 points mean, +0.86 worst pose), so a fit
-# that hides copies as the rest-only fit did (+0.10, +1.40) fails; a fit that hides fewer lowers them.
+if TYPE_CHECKING:
+    from r3d.appearance_simplify import FitMesh
+
+NO_BACK_ROW = -1
+
+# The coverage gate compares rest and copy depths in held-out poses. Training copy colours leaves copy geometry fixed.
 HIDDEN_MEAN_GROWTH = 0.0007
 HIDDEN_WORST_GROWTH = 0.010
 
@@ -44,17 +47,49 @@ def masked_copies(entries, rows):
 
 
 def hidden_cards(entries, rows):
-    """The bundle's card matches excluded from camera references."""
-    return tuple(row["match"] for row in masked_copies(entries, rows))
+    """The bundle's card matches excluded from camera references. A copy drawn only as its impostor hides its own source
+    object, as its shape's match names no card material."""
+    masked = masked_copies(entries, rows)
+    cards = tuple(row["match"] for row in masked if not row["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
+    impostors = [row["source"] for row in masked if row["mesh"].endswith(mesh_bundle.FAR_SUFFIX)]
+    return cards + (({CARD_MATCH_OBJECTS: impostors},) if impostors else ())
+
+
+class CopyColourSource(NamedTuple):
+    """Stored sets and their row maps into this prototype's finest colours."""
+    name: str
+    encoding: int
+    sets: list[bytes]
+    spans: dict[int, slice]
+    front: np.ndarray
+    backs: np.ndarray
+    back: np.ndarray
+
+
+class CopyCut(NamedTuple):
+    """One draw of the copies and curves, with parameter rows for the copies."""
+    mesh: "FitMesh"
+    front: np.ndarray | None = None
+    back: np.ndarray | None = None
+
+
+class PlacedCopies(NamedTuple):
+    """Finest draw, training cuts and the shared copy colour parameters."""
+    fine: CopyCut | None
+    cuts: tuple[CopyCut, ...]
+    rgb: np.ndarray | None = None
+    has_back: np.ndarray | None = None
+    sources: tuple[CopyColourSource, ...] = ()
 
 
 def placed_copies(bundle, flat):
     """The finest clusters of every drawn copy under its transform with the curves, or None."""
-    return placed_copy_cuts(bundle, flat)[0]
+    fine = placed_copy_cuts(bundle, flat).fine
+    return None if fine is None else fine.mesh
 
 
 def placed_copy_cuts(bundle, flat):
-    """The finest placed copies and the shared cut cycle, wrapping each mesh's cuts as needed."""
+    """Prepare fixed geometry and trainable copy colours from a bundle."""
     entries, rows = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
     from r3d.curves import curve_asset, curve_format
 
@@ -68,60 +103,130 @@ def placed_copy_cuts(bundle, flat):
             curves = tube if curves is None else joined(curves, tube)
     rows = drawn_copies(entries, rows)
     if not rows:
-        return curves, (curves,) if curves is not None else ()
+        fine = None if curves is None else CopyCut(curves)
+        return PlacedCopies(fine, () if fine is None else (fine,))
     data = {name: blob for name, _kind, blob in entries}
-    shapes = []
+    shapes, rgb, has_back, sources = [], [], [], []
+    colour_count = 0
     for name in dict.fromkeys(row["mesh"] for row in rows):
         mesh = read_bundle_mesh(entries, name)
         encoding, count, back_count, sets = lcol_asset.decode(data[lcol_asset.name_for_mesh(name)])
         if (encoding == lcol_asset.RGB565) != flat:
             raise ValueError(f"copy mesh {name} is {'flat' if encoding == lcol_asset.RGB565 else 'smooth'} "
                              f"and its rest is not")
-        shapes.append((mesh, [row for row in rows if row["mesh"] == name], count, back_count, sets))
+        placements = [row for row in rows if row["mesh"] == name]
+        fine_rows, front_source, back_indices, back_source = _colour_sources(mesh, flat, count, back_count)
+        back_map = np.full(count, NO_BACK_ROW, dtype=np.int64)
+        back_map[back_indices] = back_source
+        colours_by_set, spans = {}, {}
+        for index in dict.fromkeys(row["colour_set"] for row in placements):
+            stored = lcol_asset.unpack_rows(encoding, sets[index])
+            front = stored[:count]
+            colours = front if not back_count else both_sides(
+                front, filled_back(mesh.clusters, front, stored[count:], not flat))
+            colours_by_set[index] = colours / STORED_CHANNEL_MAX
+            spans[index] = slice(colour_count, colour_count + len(fine_rows))
+            colour_count += len(fine_rows)
+            rgb.append(colours_by_set[index][fine_rows])
+            has_back.append(back_map[fine_rows] != NO_BACK_ROW)
+        shapes.append((mesh, placements, colours_by_set, spans, front_source, back_map))
+        sources.append(CopyColourSource(name, encoding, sets, spans, front_source, back_indices, back_source))
     finest_masks = [finest(mesh) for mesh, *_ in shapes]
-    fine = joined(_place_clusters(shapes, finest_masks, flat), curves)
+    fine = _place_clusters(shapes, finest_masks, flat, curves)
     cuts = [object_cuts(mesh) for mesh, *_ in shapes]
     placed = []
     for index in range(max(map(len, cuts))):
         masks = [levels[index % len(levels)] for levels in cuts]
-        placed.append(fine if all(np.array_equal(a, b) for a, b in zip(masks, finest_masks))
-                      else joined(_place_clusters(shapes, masks, flat), curves))
-    return fine, tuple(placed)
+        if all(np.array_equal(a, b) for a, b in zip(masks, finest_masks)):
+            placed.append(fine)
+        else:
+            placed.append(_place_clusters(shapes, masks, flat, curves))
+    tied = np.concatenate(same_sides(*rgb))
+    return PlacedCopies(fine, tuple(placed), tied, np.concatenate(has_back), tuple(sources))
 
 
-def _place_clusters(shapes, masks, flat):
-    """Place selected clusters in rest units, welding positions and retaining each cluster's colour rows."""
+def _cluster_rows(mesh, mask):
+    """Stored vertex and face rows in a cluster cut, with sidedness per face."""
+    shown = [c for c, keep in zip(mesh.clusters, mask) if keep]
+    vertices = np.concatenate([np.arange(vbase, vbase + vcount) for vbase, vcount, *_ in shown])
+    faces = np.concatenate([np.arange(tbase, tbase + tcount) for _, _, tbase, tcount, *_ in shown])
+    sided = np.concatenate([np.full(tcount, int(is_double), dtype=np.int64)
+                            for _, _, _, tcount, _, _, is_double in shown])
+    return vertices, faces, sided
+
+
+def _place_clusters(shapes, masks, flat, curves):
+    """Place one cut in rest units and index its colour rows into the shared parameters."""
     from r3d.appearance_simplify import FitMesh
 
     points, rgb, tris, double, vertex_point = [], [], [], [], []
+    front_ids, back_ids = [], []
     point_count = vertex_count = 0
-    for (mesh, rows, count, back_count, sets), mask in zip(shapes, masks):
-        shown = [c for c, keep in zip(mesh.clusters, mask) if keep]
-        vertices = np.concatenate([np.arange(vbase, vbase + vcount) for vbase, vcount, *_ in shown])
-        faces = np.concatenate([np.arange(tbase, tbase + tcount) for _, _, tbase, tcount, *_ in shown])
-        sided = np.concatenate([np.full(tcount, int(is_double), dtype=np.int64)
-                                for _, _, _, tcount, _, _, is_double in shown])
+    for (mesh, rows, colours, spans, front_map, back_map), mask in zip(shapes, masks):
+        vertices, faces, sided = _cluster_rows(mesh, mask)
+        stored = faces if flat else vertices
         renumber = np.full(len(mesh.pos), -1, dtype=np.int64)
         renumber[vertices] = np.arange(len(vertices))
         local, welded = np.unique(mesh.pos[vertices], axis=0, return_inverse=True)
         local, welded = local / float(mesh.position_scale), welded.reshape(-1)
         for row in rows:
-            stored = rgb888(np.frombuffer(sets[row["colour_set"]], "<u2")) if flat \
-                else np.frombuffer(sets[row["colour_set"]], "u1").reshape(-1, 3)
-            front = stored[:count]
-            colours = front[faces] if flat else front[vertices]
-            if back_count:
-                back = filled_back(mesh.clusters, front, stored[count:count + back_count], not flat)
-                colours = both_sides(colours, back[faces] if flat else back[vertices])
+            index = row["colour_set"]
+            offset = spans[index].start
+            back = back_map[stored]
+            front_ids.append(front_map[stored] + offset)
+            back_ids.append(np.where(back == NO_BACK_ROW, NO_BACK_ROW, back + offset))
             points.append(local @ np.asarray(row["matrix"], dtype=np.float64).T + np.asarray(row["position"]))
-            rgb.append(colours / 255.0)
+            rgb.append(colours[index][stored])
             tris.append(renumber[mesh.tris[faces]] + vertex_count)
             double.append(sided)
             vertex_point.append(welded + point_count)
             point_count += len(local)
             vertex_count += len(welded)
-    return FitMesh(np.concatenate(points), np.concatenate(same_sides(*rgb)), np.concatenate(tris),
+    mesh = FitMesh(np.concatenate(points), np.concatenate(same_sides(*rgb)), np.concatenate(tris),
                    np.concatenate(double), 1, np.concatenate(vertex_point), flat)
+    return CopyCut(joined(mesh, curves), np.concatenate(front_ids), np.concatenate(back_ids))
+
+
+def _colour_sources(mesh, flat, count, back_count):
+    """Map stored rows to finest colour parameters, with a separate nearest search for backs."""
+    from scipy.spatial import cKDTree
+
+    vertices, faces, _ = _cluster_rows(mesh, finest(mesh))
+    fine = faces if flat else vertices
+    rows = np.arange(count)
+    coarse = np.setdiff1d(rows, fine)
+    front = np.empty(count, dtype=np.int64)
+    front[fine] = np.arange(len(fine))
+    positions = mesh.pos[mesh.tris].sum(axis=1) if flat else mesh.pos
+    if len(coarse):
+        front[coarse] = cKDTree(positions[fine]).query(positions[coarse])[1]
+    backs = back_rows(mesh.clusters, rows, not flat) if back_count else rows[:0]
+    coarse_back = np.isin(backs, coarse)
+    fine_back = backs[~coarse_back]
+    back = front[backs]
+    if coarse_back.any() and len(fine_back):
+        nearest = cKDTree(positions[fine_back]).query(positions[backs[coarse_back]])[1]
+        back[coarse_back] = front[fine_back[nearest]]
+    elif coarse_back.any():
+        back[coarse_back] = NO_BACK_ROW
+    return fine, front, backs, back
+
+
+def write_colours(copies, trained):
+    """Return updated LCOL sets with coarse rows taking their nearest finest colour on each side."""
+    replacements = []
+    for name, encoding, original, spans, front_source, backs, back_source in copies.sources:
+        sets = original.copy()
+        for i, span in spans.items():
+            rgb = trained[span]
+            front = rgb[front_source, :RGB_CHANNELS]
+            sets[i] = lcol_asset.pack_rows(encoding, front)
+            if len(backs):
+                back = np.where(back_source[:, None] == NO_BACK_ROW, front[backs], rgb[back_source, RGB_CHANNELS:])
+                sets[i] += lcol_asset.pack_rows(encoding, back)
+        replacements.append((lcol_asset.name_for_mesh(name), lcol_asset.TYPE,
+                             lcol_asset.encode(encoding, len(front_source), len(backs), sets)))
+    return replacements
 
 
 def same_sides(*colours):
@@ -213,7 +318,7 @@ def placed_curves(curves, flat):
             for side in range(TUBE_SIDES):
                 angle = side * 2 * np.pi / TUBE_SIDES
                 points.append(knot + radius * (np.cos(angle) * u + np.sin(angle) * v))
-                colors.append(encode_srgb8(color) / 255.0)
+                colors.append(encode_srgb8(color) / STORED_CHANNEL_MAX)
         for knot in range(len(curve.knots) - 1):
             for side in range(TUBE_SIDES):
                 a = base + knot * TUBE_SIDES + side

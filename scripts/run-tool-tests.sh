@@ -47,13 +47,23 @@ UNIT_DIR="$BUILD_DIR/run-tool-tests"
 
 # One file, run by xargs below: its output, status and seconds go under
 # UNIT_DIR/files at the file's own path.
+# With TOOL_TESTS_CRASH_REPORTS set (CI's Windows shards), a native crash reaches Windows Error Reporting.
+run_unittest() {
+    if [ -n "${TOOL_TESTS_CRASH_REPORTS:-}" ]; then
+        "$PYTHON" -u "$REPO_ROOT/scripts/lib/crash_reported_unittest.py" "$@"
+    else
+        "$PYTHON" -u -m unittest "$@"
+    fi
+}
+
 if [ "${1:-}" = --unit ]; then
     out="$UNIT_DIR/files/$2"
     mkdir -p "$(dirname -- "$out")"
     started=$(date +%s)
     case "$2" in
         *.mjs) node --test "$REPO_ROOT/$2" ;;
-        *) "$PYTHON" -u -m unittest discover ${DURATIONS:+--durations "$DURATIONS"} -s "$REPO_ROOT/$(dirname -- "$2")" -p "$(basename -- "$2")" ;;
+        *) run_unittest discover ${DURATIONS:+--durations "$DURATIONS"} -s "$REPO_ROOT/$(dirname -- "$2")" \
+               -p "$(basename -- "$2")" ;;
     esac >"$out.log" 2>&1 && rc=0 || rc=$?
     # unittest before Python 3.12 passes a file in which it found no test.
     if [ "$rc" -eq 0 ] && grep -aq '^Ran 0 tests' "$out.log"; then

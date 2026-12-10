@@ -214,9 +214,6 @@ setup(int quarter) {
             return false;
         }
         const render_debug_view_t* debug = render_context_debug_view(view);
-        if (debug->needs_curves) {
-            curves = true;
-        }
         const char* missing = NULL;
         if (debug->needs_probes && scene_probes(scene) == NULL) {
             missing = "probe grid";

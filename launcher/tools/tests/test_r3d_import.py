@@ -15,7 +15,8 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from r3d.import_settings import LIGHT_MODE_BAKED, LIGHT_FIELDS, SettingsError, albedo_jobs, load_import_settings, load_scene
+from r3d.import_settings import (LIGHT_MODE_BAKED, LIGHT_FIELDS, SettingsError, albedo_jobs, load_import_settings,
+                                 load_scene, scene_mesh_renderer)
 from r3d import build_pack
 from anim_probe import build_sampler_once, write_camera_clip  # noqa: E402
 
@@ -1111,6 +1112,23 @@ class JobTests(unittest.TestCase):
                          [("mesh", None, None, False)])
         self.assertEqual(jobs[0].asset_path, settings.mesh_dir / "mesh.bundle")
         self.assertEqual(set(vars(jobs[0])), {"settings", "renderer", "object", "asset_name", "asset_path", "bake"})
+
+
+class SceneMeshRendererTests(unittest.TestCase):
+    @staticmethod
+    def job(name, component="mesh_renderer"):
+        return SimpleNamespace(object=SimpleNamespace(name=name, components={component: None}))
+
+    def test_the_named_mesh_renderer_is_found_and_another_kind_is_not(self):
+        wall = self.job("wall")
+        scene = SimpleNamespace(renderers=[self.job("wall", component="skinned_renderer"), wall, self.job("floor")])
+        self.assertIs(scene_mesh_renderer(scene, "wall"), wall)
+        self.assertIsNone(scene_mesh_renderer(scene, "roof"))
+
+    def test_two_mesh_renderers_sharing_the_name_raise(self):
+        scene = SimpleNamespace(renderers=[self.job("wall"), self.job("wall")])
+        with self.assertRaisesRegex(SettingsError, "2 mesh renderers are named 'wall'"):
+            scene_mesh_renderer(scene, "wall")
 
 
 class LocalSourceTests(unittest.TestCase):

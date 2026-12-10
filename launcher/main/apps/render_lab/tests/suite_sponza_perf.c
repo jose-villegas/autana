@@ -238,7 +238,7 @@ open_the_meshes(void) {
  * flythrough's poses: each stage is the difference of two stopped draws. */
 static __attribute__((noinline)) void
 report_stage_split(void) {
-    const r3d_instance_t instance = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t instance = {&bake_mesh, NULL, NULL, NULL, false};
     bench_t* b = bench_open(&instance);
     const raster_buffers_t* parts = &b->buffers;
     const r3d_lens_t* lens = &b->lens;
@@ -285,7 +285,7 @@ void
 test_sponza_draw_stage_breakdown(void) {
     open_the_meshes();
     report_stage_split();
-    const r3d_instance_t atrium = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t atrium = {&bake_mesh, NULL, NULL, NULL, false};
     bench_t* b = bench_open(&atrium);
     view_at(atrium.mesh, 0, &b->lens);
     const r3d_lens_t* lens = &b->lens;
@@ -428,7 +428,7 @@ test_sponza_frame_cost_along_the_flythrough(void) {
      * a meshlet size capture and the docs' board stage read. */
     static const perf_budget_t showcase_budget[LAB_PERF_QUARTER_COUNT] = {{41877, 53439}, {39437, 49049}};
     static const perf_budget_t cull_off_budget[LAB_PERF_QUARTER_COUNT] = {{61138, 67896}, {58104, 66246}};
-    const r3d_instance_t shown = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t shown = {&bake_mesh, NULL, NULL, NULL, false};
     report_frame_cost(baked_sponza.bake, baked_sponza.bake, &shown, false, showcase_budget);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, cull), 0));
     report_frame_cost("cull_off", baked_sponza.bake, &shown, false, cull_off_budget);
@@ -442,7 +442,7 @@ test_sponza_frame_cost_placed(void) {
     /* Worst of a 5-run capture on 20E8, + 1%; per quarter, portrait then
      * landscape. */
     static const perf_budget_t placed_budget[LAB_PERF_QUARTER_COUNT] = {{39512, 49324}, {36129, 42843}};
-    const r3d_instance_t placed = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t placed = {&bake_mesh, NULL, NULL, NULL, false};
     report_frame_cost("placed", baked_sponza.bake, &placed, true, placed_budget);
     TEST_PASS();
 }

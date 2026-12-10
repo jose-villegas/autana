@@ -10,7 +10,8 @@ already held (code moved out of it). A surviving shrink gives no headroom.
 checking new pairs. MIN_TOKENS is 80: longer copied helpers and test setup
 are detected, including renamed identifiers and changed literal values.
 A shorter Python function pairs with another whose body is the same up to
-the names it binds (see function_shape). Literal-only fragments and exact self-matches
+the names it binds (see function_shape). Literal-only fragments, counting a table's declarator
+and designators and a next declaration's cut-off first words as literal, and exact self-matches
 are excluded. Literal-only and renaming object-like #defines are blanked on both sides
 before matching, preserving line numbers; a declaration statement is written
 one declarator per statement and parentheses after no name, `)` or `]` are
@@ -99,6 +100,12 @@ INCLUDE_DIRECTIVE = re.compile(r"(?m)^[ \t]*#[ \t]*include\b(?:[^\n]*\\\n)*[^\n]
 OBJECT_DEFINE = re.compile(r"(?m)^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]\w*[ \t]+((?:[^\n]*\\\n)*[^\n]*)")
 C_LITERAL = (r'''(?:[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|'''
              r'''\.\d+(?:[eE][+-]?\d+)?)[uUlLfF]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')''')
+# A table's declarator (`static const uint8_t name[ROWS][1U << BITS] = {`) and its designators (`[KIND] =`) name
+# the data, not code: two literal tables pair on them and their rows alone, and have no owner to extract.
+TABLE_NAMES = re.compile(r"(?:[A-Za-z_]\w*[ \t]+)*[A-Za-z_]\w*(?:\s*\[[^\]\n]*\])+\s*=\s*\{|\[\s*[A-Za-z_]\w*\s*\]\s*=")
+# A fragment that ends after a statement or block in bare words holds only the first words of the next
+# declaration, cut off at the fragment's edge: they name no code either.
+CUT_DECLARATION = re.compile(r"(?<=[;}])((?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*)(?:[A-Za-z_]\w*[ \t]+)*[A-Za-z_]\w*\s*\Z", re.DOTALL)
 # A define naming one identifier only renames it, as a test renames the code it includes.
 LITERAL_BODY = re.compile(rf"\s*(?:{C_LITERAL}|[A-Za-z_]\w*|\{{\s*(?:{C_LITERAL}(?:\s*,\s*{C_LITERAL})*\s*,?)?\s*\}})\s*")
 
@@ -251,9 +258,10 @@ def filter_pairs(pairs):
         same_range = (first["name"] == second["name"]
                       and all(first.get(field) == second.get(field)
                               for field in ("start", "end", "startLoc", "endLoc")))
-        tokens = PYTHON_TOKENS if pair["format"] == "python" else C_TOKENS
-        return not same_range and any(token.group("identifier")
-                                      for token in tokens.finditer(pair["fragment"]))
+        python = pair["format"] == "python"
+        tokens = PYTHON_TOKENS if python else C_TOKENS
+        fragment = pair["fragment"] if python else CUT_DECLARATION.sub(r"\1", TABLE_NAMES.sub(" ", pair["fragment"]))
+        return not same_range and any(token.group("identifier") for token in tokens.finditer(fragment))
     return [pair for pair in pairs if keep(pair)]
 
 

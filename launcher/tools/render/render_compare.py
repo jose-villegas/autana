@@ -83,6 +83,10 @@ GAIN = 8
 ZOOM = 4
 CROP_FRAMES = 2
 CSV_HEADER = "frame,time_ms,changed_pct,mean_abs,holes_a,holes_b"
+CHANGED_MAGENTA = (255, 0, 255)
+DIFF_ZOOM = 3  # a diff panel enlarges the changed pixels' box this many times
+DIFF_DIM = 0.5  # the share of B's brightness a diff panel keeps under its changed pixels
+DIFF_MARGIN = 4  # pixels kept around the changed box
 @dataclass
 class ReferenceStats:
     """Perceptual error of a host render against an offline reference."""
@@ -191,9 +195,31 @@ def reference_measure(render, reference):
 
 def edge_overlay(reference):
     """The reference dimmed, with its edge pixels (see edge_mask) in magenta."""
-    pixels = np.asarray(reference.convert("RGB"), dtype=float) * 0.5
-    pixels[edge_mask(reference)] = (255, 0, 255)
-    return Image.fromarray(pixels.astype(np.uint8))
+    return Image.fromarray(diff_pixels(reference.convert("RGB"), edge_mask(reference)))
+
+
+def diff_pixels(pixels, changed):
+    """`pixels` (H x W x 3) dimmed to DIFF_DIM, with the `changed` ones in CHANGED_MAGENTA, as uint8."""
+    out = np.asarray(pixels, dtype=float) * DIFF_DIM
+    out[changed] = CHANGED_MAGENTA
+    return out.astype(np.uint8)
+
+
+def diff_panel(a, b, zoom=DIFF_ZOOM):
+    """(label, picture): B dimmed with the pixels that differ from A in magenta, cut to the box around them plus
+    DIFF_MARGIN, enlarged `zoom` times; the label counts the changed pixels. Whole and unenlarged when none do."""
+    _same_size(a, b)
+    pa, pb = _pixels(a), _pixels(b)
+    changed = np.any(pa != pb, axis=2)
+    picture = Image.fromarray(diff_pixels(pb, changed))
+    count = int(changed.sum())
+    if count:
+        ys, xs = np.nonzero(changed)
+        box = (max(0, xs.min() - DIFF_MARGIN), max(0, ys.min() - DIFF_MARGIN),
+               min(picture.width, xs.max() + 1 + DIFF_MARGIN), min(picture.height, ys.max() + 1 + DIFF_MARGIN))
+        picture = picture.crop(box)
+        picture = picture.resize((picture.width * zoom, picture.height * zoom), Image.Resampling.NEAREST)
+    return f"{count} px changed" + (f", x{zoom}" if count else ""), picture
 
 
 def heat_scale(width, caption="CIE76 dE per pixel: black matches, red about 20, yellow 50 or more"):
@@ -928,15 +954,10 @@ def material_id_inputs(scene_path, object_name, poses_path, ids_dir, selectors=(
     from functools import partial
     from types import SimpleNamespace
 
-    from bake import bake
-    from r3d.import_settings import load_scene
     from r3d.ray_query import RayQuery
-    from r3d.reference_render import drawn_hits, source_for
-    from r3d.scene_asset import world_placement
-    from r3d.texture.texture_settings import renderer_textures
+    from r3d.reference_render import drawn_hits
 
-    scene = load_scene(scene_path)
-    source, job = source_for(scene, object_name, lit=False)
+    source, job, bundle, texture_pack, placement = material_ids.drawn_assets(scene_path, object_name)
     root = pathlib.Path(ids_dir)
     capture_log = root / 'capture.poses.csv'
     _, _, lens, _, logged = reference_poses.capture_poses(capture_log)
@@ -945,14 +966,6 @@ def material_id_inputs(scene_path, object_name, poses_path, ids_dir, selectors=(
         raise ValueError('reference poses are missing')
     for frame in range(len(logged)):
         check(frame, frame)
-    bundle = job.asset_path
-    texture_pack = None
-    if job.asset_path.resolve().is_relative_to(bake.REPO):
-        kind = 'levels' if job.renderer.fit else 'mesh'
-        bundle = bake.fetch(bake.locked_bake(scene_path, object_name, kind))
-        if renderer_textures(scene_path, object_name) is not None:
-            texture_pack = bake.fetch(bake.locked_bake(scene_path, object_name, 'texture'))
-    placement = world_placement(scene, job.object)
     drawn_objects = set() if (material_ids.EXCLUDE, material_ids.NOT_DRAWN) in selectors else None
     drawn, textured = material_ids.drawn_ids(root, bundle, source, placement, texture_pack,
                                              drawn_objects=drawn_objects)

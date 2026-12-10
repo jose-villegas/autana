@@ -94,6 +94,51 @@ def weld_map(p, tolerance=WELD_TOLERANCE):
     return first, inverse.reshape(-1)
 
 
+def flap_groups(positions, triangles):
+    """Welded face group of each lone back-to-back flap, or -1 for other faces."""
+    # A flap hangs off the mesh by at least one free edge, and meshoptimizer folds it at any error.
+    # An embedded double-sided triangle simplifies with its sheet. Double-sided patches simplify as two sheets.
+    triangles = np.asarray(triangles).reshape(-1, 3)
+    result = np.full(len(triangles), -1, dtype=np.intp)
+    _, welded = weld_map(np.asarray(positions, dtype=np.float32), tolerance=None)
+    corners = welded[triangles]
+    distinct = distinct_corners(corners)
+    corners = corners[distinct]
+    a, b, c = corners.T
+    reversed_winding = (a > b) ^ (a > c) ^ (b > c)
+    keys = np.sort(corners, axis=1)
+    order = np.lexsort(keys.T[::-1])
+    keys = keys[order]
+    same_face = (keys[1:] == keys[:-1]).all(axis=1)
+    winding = reversed_winding[order]
+    opposite = same_face & (winding[1:] != winding[:-1])
+    if not opposite.any():
+        return result
+    first = np.r_[True, ~same_face]
+    groups = first.cumsum() - 1
+    faces = keys[first]
+    paired = np.unique(groups[1:][opposite])
+    _, slots, uses = edge_uses(faces[paired])
+    shared = (uses[slots] > 1).reshape(faces.shape[1], -1).any(axis=0)
+    lone = paired[~shared]
+    if len(lone):
+        _, slots, uses = edge_uses(faces)
+        free = (uses[slots] == 1).reshape(faces.shape[1], -1).any(axis=0)
+        keep = np.zeros(len(faces), dtype=bool)
+        keep[lone] = free[lone]
+        result[np.flatnonzero(distinct)[order]] = np.where(keep[groups], groups, -1)
+    return result
+
+
+def flap_vertices(positions, triangles, *, groups=None):
+    """Mask the input corners of lone flaps, optionally using precomputed face groups."""
+    triangles = np.asarray(triangles).reshape(-1, 3)
+    groups = flap_groups(positions, triangles) if groups is None else groups
+    mask = np.zeros(len(positions), dtype=bool)
+    mask[triangles[groups >= 0]] = True
+    return mask
+
+
 def corner_edges(tris):
     """Each triangle's edges as directed pairs: every first edge, then every second, then every third."""
     return np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
@@ -102,9 +147,23 @@ def corner_edges(tris):
 def edge_uses(tris):
     """(edges, slot, uses): the distinct undirected edges of `tris`, the slot among them of each of
     corner_edges(tris), and how many triangle edges lie on each."""
-    edges, slot, uses = np.unique(np.sort(corner_edges(tris), axis=1), axis=0, return_inverse=True,
-                                  return_counts=True)
-    return edges, slot.reshape(-1), uses
+    edges = np.sort(corner_edges(tris), axis=1)
+    low, high = edges.T
+    corner_bits = np.iinfo(np.uint32).bits
+    corner_max = np.iinfo(np.uint32).max
+    assert low.min(initial=0) >= 0 and high.max(initial=0) <= corner_max
+    keys = (low.astype(np.uint64) << corner_bits) | high.astype(np.uint64)
+    keys, slot, uses = np.unique(keys, return_inverse=True, return_counts=True)
+    edges = np.column_stack((keys >> corner_bits, keys & corner_max)).astype(edges.dtype)
+    return edges, slot, uses
+
+
+def open_edges(tris):
+    """Directed nondegenerate edges used once, and their parent triangle rows."""
+    edges, slots, uses = edge_uses(tris)
+    opened = (uses[slots] == 1) & (edges[slots, 0] != edges[slots, 1])
+    corners, rows = np.divmod(np.flatnonzero(opened), len(tris))
+    return tris[rows[:, None], np.column_stack((corners, (corners + 1) % tris.shape[1]))], rows
 
 
 def closed_shells(p, tris, tolerance=WELD_TOLERANCE):

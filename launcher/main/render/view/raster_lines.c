@@ -68,7 +68,7 @@ raster_lines_segment(const r3d_lens_t* lens, const raster_lines_depth_t* depth, 
     }
     const gfx_color_t dimmed = rgb565be_scale(color, depth->behind_keep);
     const vec2f_t span = {to.x - from.x, to.y - from.y};
-    const float length = mathf_sqrt((span.x * span.x) + (span.y * span.y));
+    const float length = vec2f_length(span);
     /* Off-picture lengths can be huge; a stretch never needs to be finer than a pixel of the picture. */
     const float longest = (float)(depth->width + depth->height);
     const int steps = 1 + (int)(mathf_min(length, longest) / RASTER_LINES_STEP_PX);

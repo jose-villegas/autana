@@ -132,10 +132,13 @@ def annotations(root=ROOT):
                     raise ValueError(f"unknown fast-path source: {name}")
             citations = tuple(citation_names[name] for name in names)
             body = function_bodies(text)[key]
-            guard = re.search(r"^#(?:if|elif).*defined\(__XTENSA__\).*CONFIG_MATH_.*$", body, re.M)
+            guards = "\n".join(re.findall(r"^#(?:if|elif)\b.*$", body, re.M))
             target = "portable"
-            if guard:
-                target = "portable; Xtensa needs fused" if "!defined(__XTENSA__)" in guard[0] else "Xtensa"
+            if "defined(__XTENSA__)" in guards and "CONFIG_MATH_" in guards:
+                target = "Xtensa"
+                if "!defined(__XTENSA__)" in guards:
+                    _, ops = body_features(root, body)
+                    target = "portable; Xtensa needs " + ("seeds" if ops & set(bench.DEVICE_ONLY_FPU_OPS) else "fused")
             unit, method = contracts[key]
             result.append(Annotation(key, kind, fast, plain, limit_name, unit, method, target,
                                      header.relative_to(root), before.count("\n") + 1,
@@ -155,7 +158,10 @@ def validate_sections(text, items):
 
 
 def hardware_features(root, item):
-    body = function_bodies((root / item.header).read_text(encoding="utf-8"))[item.key]
+    return body_features(root, function_bodies((root / item.header).read_text(encoding="utf-8"))[item.key])
+
+
+def body_features(root, body):
     symbols = sorted(set(re.findall(r"CONFIG_MATH_\w+", body)))
     config = (root / "launcher/packages/math/Kconfig").read_text(encoding="utf-8") if symbols else ""
     expected = set()
@@ -170,7 +176,7 @@ def hardware_features(root, item):
 
 def validate_hardware(root, items, fpu):
     for item in items:
-        if item.target != "Xtensa":
+        if item.target == "portable":
             continue
         _, expected = hardware_features(root, item)
         observed = set(fpu[item.fast].partition(";")[0].split())
@@ -455,7 +461,8 @@ def render(root, items, rows, measured, errors, bins, sizes, fpu, target, source
             link += f" ({item.fast.split('_', 1)[0]})"
         features = set(fpu[item.fast].partition(";")[0].split()) & set(bench.FPU_OPS)
         if item.target.startswith("portable;"):
-            features &= {"madd.s", "msub.s"}
+            # A portable path names a device-only instruction only where its source asks for one.
+            features -= set(bench.DEVICE_ONLY_FPU_OPS) - hardware_features(root, item)[1]
         operations = ", ".join(f"`{op}`" for op in sorted(features, key=lambda op: (not op.endswith("0.s"), op)))
         hardware = item.target
         if operations and item.target != "portable":

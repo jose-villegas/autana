@@ -51,6 +51,25 @@ class AngleSheetTest(unittest.TestCase):
         self.assertGreater(int(pixels[render_compare.LABEL_BAR + 10, 60, 0]), int(pixels[render_compare.LABEL_BAR + 10, 20, 0]))
 
 
+class DiffPanelTest(unittest.TestCase):
+    def test_changed_pixels_are_magenta_over_b_dimmed_cut_to_their_box_and_counted(self):
+        size = 2 * render_compare.DIFF_MARGIN + 6
+        a = Image.new("RGB", (size, size), CLEAR)
+        b = a.copy()
+        b.putpixel((size // 2, size // 2), DRAWN)
+        label, picture = render_compare.diff_panel(a, b)
+        self.assertEqual(label, f"1 px changed, x{render_compare.DIFF_ZOOM}")
+        side = (2 * render_compare.DIFF_MARGIN + 1) * render_compare.DIFF_ZOOM
+        self.assertEqual(picture.size, (side, side))
+        self.assertEqual(picture.getpixel((side // 2, side // 2)), render_compare.CHANGED_MAGENTA)
+        self.assertEqual(picture.getpixel((0, 0)), tuple(int(c * render_compare.DIFF_DIM) for c in CLEAR))
+
+    def test_matching_pictures_give_b_dimmed_whole(self):
+        a = Image.new("RGB", (5, 3), DRAWN)
+        label, picture = render_compare.diff_panel(a, a.copy())
+        self.assertEqual((label, picture.size), ("0 px changed", a.size))
+
+
 class MeasureTest(unittest.TestCase):
     def test_identical_images_differ_nowhere(self):
         a = image([[DRAWN, CLEAR], [CLEAR, DRAWN]])

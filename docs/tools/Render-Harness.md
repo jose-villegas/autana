@@ -162,7 +162,9 @@ worse, and the refresh fails instead of publishing it. A change meant to raise
 it regenerates the table itself, with
 `generated_blocks.py --tables DIR --accept-reference-jump`. `render_doc_images.sh --stage gpu` rebuilds fitted comparisons and sweeps in
 the WSL CUDA environment; the board stage consumes a board capture. Both use
-this writer.
+this writer. A full GPU stage refuses to start unless Mitsuba traces its
+reference sets on `cuda_ad_rgb`; under WSL 2 that needs the OptiX library
+`launcher/tools/r3d/optix_env.sh` names (r3d README, "Reference on the GPU").
 
 `--stage board` takes one `--capture PATH` per board run of
 `run_sponza_perf_suite`, all from the same diagnostics image, and uses the
@@ -285,7 +287,9 @@ floors and worker estimates. Later admission projects each active worker's
 not-yet-resident allocation onto live WSL, GPU and cgroup memory, bounded
 by CPU affinity. A task can run alone when the floors hold; additional
 workers need room for their reservations. Smaller eligible tasks can pass
-larger waiting tasks. Admission and worker peaks are logged.
+larger waiting tasks. A start reserves its own logged peak plus a tenth, so
+where WSL holds only one start, nothing runs beside it. Admission and
+worker peaks are logged.
 
 [`task_executor.py`](../../launcher/tools/r3d/task_executor.py) samples NVML on a daemon thread.
 Failed or stale queries pause admission with rate-limited warnings.
@@ -441,7 +445,8 @@ Byte comparisons use frame generation off and a fixed or declared size.
 `stream_render.sh --stream FILE --check -o out.bmp` redraws a frame recording
 with packs from `AUTANA_ASSET_DIR`. It reports each drawn CHECK and fails on
 a differing picture. Without `--frames`, it draws the whole recorded stream.
-The `autana::stream_provider` library also accepts live bytes through `stream_feed()`.
+The `autana::stream_provider` library also accepts live bytes through `stream_feed()`,
+drawable between feeds: a feed may move the stream's bytes, so a decoded mesh keeps copies, not pointers into them.
 A host recording accepts `--record-keyframe-every N` to set its restart interval.
 Replay draws forward from a full keyframe snapshot and warps generated frames
 through their recorded views.

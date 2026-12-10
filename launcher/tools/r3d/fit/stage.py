@@ -8,7 +8,7 @@ the start's bytes and the training and closure probe references.
 import json
 import pathlib
 
-from r3d import mesh_bundle, log
+from r3d import lcol_asset, mesh_bundle, log
 from r3d.reference_set import fit_sets
 from r3d.import_settings import SettingsError
 from r3d.objects import allocate
@@ -24,9 +24,9 @@ DEPTH_WEIGHT = 30.0
 def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None, inputs=None,
         start=None):
     """Fit `start` (the variant's start in `inputs` when None) to the reference set in `inputs` (`work` when
-    None) and write the renderer's mesh to `target`. A carved start bundle fits its rest with its copies drawn,
-    and passes the copy-coverage gate over the held-out poses; its copies are written back unchanged. The
-    start leaves room for seam splits within the variant's drawn and stored limits."""
+    None) and write the renderer's mesh to `target`. A carved start bundle fits its rest and its unmasked
+    copies' colours, and checks copy coverage over the held-out poses. Copies keep their geometry and
+    transforms. The start leaves room for seam splits within the variant's drawn and stored limits."""
     from r3d.objects.budget import bundle_count
 
     renderer = job.renderer
@@ -63,9 +63,9 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                 "--laplacian", str(recipe.laplacian), "--normal-weight", str(recipe.normal_weight),
                 "--object", job.object.name, "--surface-weight", str(recipe.surface_weight),
                 "--surface-margin", str(recipe.surface_margin)]
-    frozen = bool(drawn_copies(bundle_entries, copies)) or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
-                                 for _name, kind, data in bundle_entries or ())
-    if frozen:
+    drawn_rows = drawn_copies(bundle_entries, copies)
+    if drawn_rows or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
+                         for _name, kind, data in bundle_entries):
         # Each fit checks its copies and curves in its own held-out views.
         command += ["--copies", str(bundle), "--copy-poses", str(inputs / sets.held_out[0][0]),
                     "--front-weight", str(FRONT_WEIGHT), "--depth-weight", str(DEPTH_WEIGHT)]
@@ -78,12 +78,21 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     if target is None:
         target = pathlib.Path(work) / f"{job.asset_name}.bundle"
     fitted_entries, _ = mesh_bundle.decode((out / start.name).read_bytes())
-    entries = [row for row in bundle_entries if row[0] not in rest_assets] + fitted_entries
+    replaced_colours = {lcol_asset.name_for_mesh(row["mesh"]) for row in drawn_rows}
+    fitted_colours = {name for name, kind, _ in fitted_entries if kind == lcol_asset.TYPE}
+    if fitted_colours != replaced_colours:
+        missing = sorted(replaced_colours - fitted_colours)
+        unexpected = sorted(fitted_colours - replaced_colours)
+        raise SettingsError("fit output must contain the colour sets of the drawn copies "
+                            f"(missing {missing}, unexpected {unexpected})")
+    entries = [row for row in bundle_entries if row[0] not in rest_assets and row[0] not in replaced_colours]
+    entries += fitted_entries
     rest_count = bundle_count(fitted_entries, [job.asset_name])
     counts = {name: bundle_count(entries, [name]) for name in set(shapes)}
     drawn = rest_count + sum(counts[name] for name in shapes)
     limit = getattr(variant, "triangles", None)
-    stored = rest_count + sum(counts.values())
+    far_shapes = {row["far"] for row in copies if row.get("far")}
+    stored = rest_count + sum(counts.values()) + bundle_count(entries, far_shapes)
     try:
         allocate.check(drawn, stored, limit, ceiling)
     except SettingsError as error:

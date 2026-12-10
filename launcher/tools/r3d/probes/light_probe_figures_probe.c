@@ -130,7 +130,7 @@ print_probe(void) {
     printf(", \"meridian\": [");
     const vec3f_t across = vec3f_normalize((vec3f_t){SUN_TOWARD.x, 0.0F, SUN_TOWARD.z});
     for (int degree = 0; degree <= 180; degree++) {
-        const float angle = (float)degree * MATH_PI / 180.0F;
+        const float angle = (float)degree * MATH_PI / MATH_HALF_TURN_DEGREES;
         const vec3f_t normal = vec3f_add(vec3f_scale(vec3f_unit_y(), cosf(angle)), vec3f_scale(across, sinf(angle)));
         printf("%s[%d, ", degree ? ", " : "", degree);
         print_vec(exact(normal));

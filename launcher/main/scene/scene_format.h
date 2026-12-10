@@ -5,16 +5,19 @@
 #include "asset/asset_pack.h"
 
 #define SCENE_ASSET                                           ASSET_TYPE('S', 'C', 'N', 'E')
-#define SCENE_ASSET_VERSION                                   7U
+#define SCENE_ASSET_VERSION                                   9U
 #define SCENE_LIGHT_KIND_DIRECTIONAL                          1U
 #define SCENE_LIGHT_MODE_REALTIME                             0U
 #define SCENE_LIGHT_MODE_BAKED                                1U
 #define SCENE_ASSET_DEFAULT_CLIP_NONE                         0xFFFFU
 #define SCENE_ASSET_COLOUR_SET_OWN                            0xFFFFU
+/* A renderers row flag: its mesh is drawn as a backdrop (R3D_BACKDROP_DEPTH_GAIN). */
+#define SCENE_RENDERER_BACKDROP                               0x0001U
 #define SCENE_ASSET_PARENT_ROOT                               0xFFFFU /* an entity_parents row: no parent */
-#define SCENE_ASSET_HEADER_SIZE                               124U
+#define SCENE_ASSET_FAR_NONE                                  0xFFFFU
+#define SCENE_ASSET_HEADER_SIZE                               128U
 #define SCENE_ASSET_AT_COUNTS                                 2U
-#define SCENE_ASSET_AT_OFFSETS                                44U /* after the counts, padded to 4 */
+#define SCENE_ASSET_AT_OFFSETS                                44U
 /* A names row: the name's name_hash(), then the name, NUL padded. */
 #define SCENE_ASSET_NAME_SIZE                                 36U
 #define SCENE_ASSET_NAME_AT_HASH                              0U
@@ -99,6 +102,7 @@ typedef enum {
     SCENE_ASSET_CHUNKS,  /* each batch's chunks in turn, R3D_BATCH_CHUNK_COPIES copies each */
     SCENE_ASSET_PLACES,  /* each copy's position and colour set, what the cull reads */
     SCENE_ASSET_TURNS,   /* each copy's rotation, read for copies the cull keeps */
+    SCENE_ASSET_FARS,    /* the alternate renderer and error for a batch with an impostor */
     SCENE_ASSET_DIRECTORS,
     SCENE_ASSET_DIRECTOR_BINDINGS,
     SCENE_ASSET_POSITION_CONSTRAINTS,

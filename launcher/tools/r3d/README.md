@@ -344,8 +344,8 @@ recipe weight and a margin in each triangle's start edge scale;
 
 A reference set traces its rays and bounced light on the fastest variant the machine runs
 (`reference_render.reference_variant`): `cuda_ad_rgb` where Mitsuba loads a scene on the GPU, else `llvm_ad_rgb`.
-A bake takes `cuda_ad_rgb` only (`produce.REFERENCE_VARIANT`) and fails on any other, so a locked set is always a
-GPU trace; tools that only look at a set may trace one on the CPU.
+A bake and the full GPU doc stage take `cuda_ad_rgb` only (`produce.require_reference_variant`) and fail on any
+other, so a locked set is always a GPU trace; tools that only look at a set may trace one on the CPU.
 A pose stays on the device from its camera rays to each hit's colour and normal (`reference_render.trace`), in
 launches of at most `ray_query.LAUNCH` rays, so the set's poses are traced in one process, one after another.
 Each pose is traced alone with its own seeds, so its files do not depend on what was traced before it.
@@ -374,10 +374,11 @@ The path-traced backend runs on `cuda_ad_rgb` too where it loads a scene. Under 
 an OptiX loader stub: Dr.Jit loads OptiX
 from the Linux driver of the same version, whose `libnvoptix.so.1`, `libnvidia-rtcore`, `libnvidia-ptxjitcompiler`,
 `libnvidia-gpucomp` and `nvoptix.bin` sit in `~/gpu/optix`, which [optix_env.sh](optix_env.sh) names to the shell
-that traces, never to the shell's profile:
+that traces, never to the shell's profile. [gpu_python.sh](gpu_python.sh) sources it, and it sets nothing where that
+folder has no library, as on native Linux:
 
 ```sh
-(. launcher/tools/r3d/optix_env.sh && sh launcher/tools/r3d/gpu_python.sh launcher/tools/r3d/mitsuba_probe.py)
+sh launcher/tools/r3d/gpu_python.sh launcher/tools/r3d/mitsuba_probe.py
 ```
 
 The probe renders one Cornell box on `cuda_ad_rgb` or prints why it cannot. Sources: Mitsuba

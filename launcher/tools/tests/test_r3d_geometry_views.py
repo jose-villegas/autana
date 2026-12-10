@@ -60,6 +60,8 @@ class SelectionTests(unittest.TestCase):
 
 class WiringTests(unittest.TestCase):
     def test_only_probe_fit_passes_geometry_views_to_optimise(self):
+        from r3d.fit.copies import CopyCut, PlacedCopies
+
         mesh = appearance_simplify.FitMesh(np.zeros((3, 3)), np.zeros((3, 3)), np.array([[0, 1, 2]]),
                                          np.ones(1), 1, np.arange(3))
         source = SimpleNamespace(object_names=["copy"], tri_o=np.array([0]), tri_m=np.array([0]), names=["mat"],
@@ -75,7 +77,8 @@ class WiringTests(unittest.TestCase):
                     mock.patch.object(geometry_views, "select", return_value=selected) as select:
                 patches["load_scene"].return_value = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}))
                 patches["start_mesh"].return_value = mesh
-                patches["placed_copy_cuts"].return_value = (mesh, (mesh,))
+                cut = CopyCut(mesh)
+                patches["placed_copy_cuts"].return_value = PlacedCopies(cut, (cut,))
                 patches["load_views"].return_value = ([], (8, 8))
                 patches["match_meshes"].return_value = [0]
                 patches["optimise"].side_effect = RuntimeError("fit boundary")

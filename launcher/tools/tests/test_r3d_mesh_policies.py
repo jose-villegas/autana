@@ -243,7 +243,7 @@ class MeshPolicyTests(unittest.TestCase):
         shaded = []
         def shade(q, c, out, labels, **_):
             shaded.append(q.copy())
-            return q, np.full_like(q, q[:, 0].mean()), out, labels
+            return (q, np.full_like(q, q[:, 0].mean()), out, labels), np.arange(len(out))
         allocation = Allocation(tri_o=owners, object_names=('vase_a', 'vase_b'), material_names=('plain',),
                                 meshes=({'match': {'object': 'vase*'}},), shade=shade)
         with watched_simplify() as run:
@@ -293,7 +293,7 @@ class MeshPolicyTests(unittest.TestCase):
 
         def shade(q, c, out, labels, groups=None):
             shaded.append((labels.copy(), None if groups is None else groups.copy()))
-            return q, c, out, labels
+            return (q, c, out, labels), np.arange(len(out))
         allocation.shade, report = shade, {}
         allocation.report = report
         with watched_simplify() as run:
@@ -379,14 +379,16 @@ class MeshPolicyTests(unittest.TestCase):
         tris = np.array([[0, 1, 2], [3, 4, 5], [0, 2, 4]])
         labels = np.array([2, 0, 2])
         with patch.object(mesh_import, 'shade_lit', side_effect=shade_lit):
-            *_, by_groups = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None,
+            (*_, by_groups), group_rows = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None,
                                                      groups=np.array([0, 1, 0]))
             self.assertEqual(lit, [(2, 2), (0, 1)])
             np.testing.assert_array_equal(by_groups, [2, 2, 0])
+            np.testing.assert_array_equal(group_rows, [0, 2, 1])
             lit.clear()
-            *_, by_labels = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None)
+            (*_, by_labels), label_rows = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None)
             self.assertEqual(lit, [(0, 1), (2, 2)])
             np.testing.assert_array_equal(by_labels, [0, 2, 2])
+            np.testing.assert_array_equal(label_rows, [1, 0, 2])
 
 
 if __name__ == '__main__':

@@ -3945,12 +3945,11 @@ class RecordFramesTests(unittest.TestCase):
         class Interrupted:
             Empty = device.queue.Empty
 
-            class Queue:
-                def get(self, timeout=None):
-                    raise KeyboardInterrupt
-
-                def put(self, item):
-                    pass
+            class Queue(device.queue.Queue):
+                def get(self, block=True, timeout=None):
+                    if timeout is not None:  # steer's wait for a console line
+                        raise KeyboardInterrupt
+                    return super().get(block, timeout)
 
         connection = RecordingBoard([framerec_packet(self.FIRST)])
         with mock.patch.object(device, "queue", Interrupted):
@@ -3978,6 +3977,15 @@ class RecordFramesTests(unittest.TestCase):
                 self.record(RecordingBoard([], after_stop=[]), store=store)
         store.release.assert_called_once_with(BOARD, "token")
 
+    def test_a_board_that_never_ends_after_a_damaged_packet_names_the_damage(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        with mock.patch.object(device, "RECORD_END_SECONDS", 0.05), \
+                mock.patch.object(device, "STREAM_CHECK_SECONDS", 0.01):
+            with self.assertRaisesRegex(RuntimeError, "no FRAMEREC_END.*arrived damaged") as caught:
+                self.record(RecordingBoard([framerec_packet(self.FIRST), bytes(damaged)], after_stop=[]))
+        self.assertIn("arrived damaged", str(caught.exception.__cause__), "the damage is the timeout's cause")
+
     def test_a_refusal_fails_the_record_and_is_logged(self):
         store = mock_store()
         connection = RecordingBoard([b"FRAMEREC_REFUSED: no room in PSRAM\n"])
@@ -3986,6 +3994,93 @@ class RecordFramesTests(unittest.TestCase):
         self.assertEqual(written, b"")
         self.assertIn("FRAMEREC_REFUSED: no room in PSRAM", log)
         store.release.assert_called_once_with(BOARD, "token")
+
+    def test_a_stalled_sink_never_stops_the_board_being_read(self):
+        # A pipe nobody drains holds the sink's write; a board unread meanwhile loses USB packets.
+        connection = RecordingBoard([framerec_packet(self.FIRST), framerec_packet(self.SECOND)])
+
+        class StalledSink(io.BytesIO):
+            read_while_held = None
+
+            def write(self, data):
+                if self.read_while_held is None:
+                    deadline = time.monotonic() + 2
+                    while connection.chunks and time.monotonic() < deadline:
+                        time.sleep(0.001)
+                    self.read_while_held = not connection.chunks
+                return super().write(data)
+
+        sink, log = StalledSink(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        with mock.patch.object(device, "open_when_free", return_value=connection):
+            status = device.record_frames(args, mock_store(), BOARD, [], sink, log)
+        self.assertTrue(sink.read_while_held, "the board went unread while the sink was held")
+        self.assertEqual(status, 0)
+        self.assertEqual(sink.getvalue(), self.FIRST + self.SECOND)
+
+    def test_a_damaged_packet_stops_the_board_without_waiting_for_a_stalled_sink(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        connection = RecordingBoard([framerec_packet(self.FIRST), bytes(damaged), framerec_packet(self.FIRST)])
+        quiet = threading.Event()
+
+        def lines():  # stdin stays open: only the damage ends the record
+            quiet.wait(STREAM_WAIT_SECONDS)
+            yield from ()
+
+        class StalledSink(io.BytesIO):
+            stopped_while_held = None
+
+            def write(self, data):
+                if self.stopped_while_held is None:
+                    deadline = time.monotonic() + 2
+                    while b"FRAMEREC STOP\n" not in connection.writes and time.monotonic() < deadline:
+                        time.sleep(0.001)
+                    self.stopped_while_held = b"FRAMEREC STOP\n" in connection.writes
+                return super().write(data)
+
+        sink, log = StalledSink(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    self.assertRaisesRegex(RuntimeError, "arrived damaged"):
+                device.record_frames(args, mock_store(), BOARD, lines(), sink, log)
+        finally:
+            quiet.set()
+        self.assertTrue(sink.stopped_while_held, "STOP waited for the sink to take the data before the damage")
+        self.assertEqual(sink.getvalue(), self.FIRST, "the data before the damage is kept, nothing after")
+
+    def test_a_failed_record_does_not_wait_for_a_stalled_sink(self):
+        held = threading.Event()
+
+        class StalledSink(io.BytesIO):
+            def write(self, data):
+                held.wait(10)
+                return super().write(data)
+
+        connection = RecordingBoard([framerec_packet(self.FIRST)], after_stop=[])  # the board never ends
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        started = time.monotonic()
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    mock.patch.object(device, "RECORD_END_SECONDS", 0.05), \
+                    self.assertRaisesRegex(RuntimeError, "no FRAMEREC_END"):
+                device.record_frames(args, mock_store(), BOARD, [], StalledSink(), io.StringIO())
+        finally:
+            held.set()
+        self.assertLess(time.monotonic() - started, 5, "the failure waited for the stalled sink")
+
+    def test_a_recording_the_board_abandoned_fails_keeping_what_came_before(self):
+        # No reader drained the board's ring for its whole wait: it ended the stream mid-frame.
+        connection = RecordingBoard([framerec_packet(self.FIRST),
+                                     b"FRAMEREC_END frames=1 dropped=1 resent=0 abandoned=1 bytes=9\n"], after_stop=[])
+        sink = io.BytesIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        with mock.patch.object(device, "open_when_free", return_value=connection), \
+                self.assertRaisesRegex(RuntimeError, "abandoned"):
+            device.record_frames(args, mock_store(), BOARD, [], sink, io.StringIO())
+        self.assertEqual(sink.getvalue(), self.FIRST)
+        self.assertNotIn(b"FRAMEREC STOP\n", connection.writes, "the board had already ended")
 
     def test_a_refusal_after_begin_answers_a_typed_line_and_the_record_goes_on(self):
         connection = RecordingBoard([b"FRAMEREC_BEGIN ring=98304 keyframe_every=30\n", framerec_packet(self.FIRST),
@@ -4020,6 +4115,30 @@ class RecordFramesTests(unittest.TestCase):
         store.release.assert_called_once_with(BOARD, "token")
         # The board is still recording: STOP is written before the port goes.
         self.assertEqual(connection.writes[-1], b"FRAMEREC STOP\n")
+
+    def test_after_a_damaged_packet_the_board_is_read_to_its_end_and_nothing_after_the_damage_is_kept(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        quiet = threading.Event()
+
+        def lines():  # stdin stays open: only the damage ends the record
+            quiet.wait(STREAM_WAIT_SECONDS)
+            yield from ()
+
+        connection = RecordingBoard([framerec_packet(self.FIRST), bytes(damaged), framerec_packet(self.FIRST)],
+                                    after_stop=[framerec_packet(self.SECOND), b"FRAMEREC_END frames=4 dropped=0\n"])
+        out, log = io.BytesIO(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    self.assertRaisesRegex(RuntimeError, r"reading the board failed: a \d+-byte packet arrived damaged"):
+                device.record_frames(args, mock_store(), BOARD, lines(), out, log)
+        finally:
+            quiet.set()
+        self.assertEqual(connection.writes, [b"FRAMEREC START\n", b"FRAMEREC STOP\n"])
+        self.assertIn("FRAMEREC_END frames=4", log.getvalue(), "the board's end is read before the port goes")
+        self.assertEqual(connection.chunks, [], "nothing the board sent is left unread")
+        self.assertEqual(out.getvalue(), self.FIRST, "nothing after the damage is kept")
 
     def test_a_crc_given_wrong_for_intact_bytes_fails_the_same(self):
         connection = RecordingBoard([framerec_packet(self.FIRST, crc=zlib.crc32(self.FIRST) ^ 1)])

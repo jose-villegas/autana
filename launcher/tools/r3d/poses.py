@@ -57,7 +57,8 @@ def camera_basis(forward):
     forward = np.asarray(forward, dtype=float)
     forward = forward / np.linalg.norm(forward)
     right = np.cross(forward, WORLD_UP)
-    right /= np.linalg.norm(right)
+    length = np.linalg.norm(right)
+    right = right / length if length else np.array([1., 0., 0.])
     return right, np.cross(right, forward), forward
 
 

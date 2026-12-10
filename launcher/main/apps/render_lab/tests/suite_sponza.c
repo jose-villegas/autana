@@ -122,43 +122,24 @@ check_the_tree_walk_keeps_exactly_what_a_flat_test_keeps(const r3d_lit_mesh_t* m
     free(work);
 }
 
-typedef struct {
-    float x, y, z;
-} v3;
-
-static v3
-sub(v3 a, v3 b) {
-    return (v3){a.x - b.x, a.y - b.y, a.z - b.z};
-}
-
-static float
-dot(v3 a, v3 b) {
-    return (a.x * b.x) + (a.y * b.y) + (a.z * b.z);
-}
-
-static v3
-add_scaled(v3 a, v3 d, float s) {
-    return (v3){a.x + (d.x * s), a.y + (d.y * s), a.z + (d.z * s)};
-}
-
 /* Ericson, Real-Time Collision Detection 5.1.5. */
 static float
-point_triangle_distance(v3 p, v3 a, v3 b, v3 c) {
-    const v3 ab = sub(b, a);
-    const v3 ac = sub(c, a);
-    const v3 ap = sub(p, a);
-    const float d1 = dot(ab, ap);
-    const float d2 = dot(ac, ap);
-    v3 q;
+point_triangle_distance(vec3f_t p, vec3f_t a, vec3f_t b, vec3f_t c) {
+    const vec3f_t ab = vec3f_sub(b, a);
+    const vec3f_t ac = vec3f_sub(c, a);
+    const vec3f_t ap = vec3f_sub(p, a);
+    const float d1 = vec3f_dot(ab, ap);
+    const float d2 = vec3f_dot(ac, ap);
+    vec3f_t q;
     if (d1 <= 0 && d2 <= 0) {
         q = a;
     } else {
-        const v3 bp = sub(p, b);
-        const float d3 = dot(ab, bp);
-        const float d4 = dot(ac, bp);
-        const v3 cp = sub(p, c);
-        const float d5 = dot(ab, cp);
-        const float d6 = dot(ac, cp);
+        const vec3f_t bp = vec3f_sub(p, b);
+        const float d3 = vec3f_dot(ab, bp);
+        const float d4 = vec3f_dot(ac, bp);
+        const vec3f_t cp = vec3f_sub(p, c);
+        const float d5 = vec3f_dot(ab, cp);
+        const float d6 = vec3f_dot(ac, cp);
         const float vc = (d1 * d4) - (d3 * d2);
         const float vb = (d5 * d2) - (d1 * d6);
         const float va = (d3 * d6) - (d5 * d4);
@@ -167,37 +148,33 @@ point_triangle_distance(v3 p, v3 a, v3 b, v3 c) {
         } else if (d6 >= 0 && d5 <= d6) {
             q = c;
         } else if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-            q = add_scaled(a, ab, d1 / (d1 - d3));
+            q = vec3f_madd(ab, d1 / (d1 - d3), a);
         } else if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-            q = add_scaled(a, ac, d2 / (d2 - d6));
+            q = vec3f_madd(ac, d2 / (d2 - d6), a);
         } else if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
-            q = add_scaled(b, sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+            q = vec3f_madd(vec3f_sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)), b);
         } else {
             const float denom = 1.0F / (va + vb + vc);
-            q = add_scaled(add_scaled(a, ab, vb * denom), ac, vc * denom);
+            q = vec3f_madd(ac, vc * denom, vec3f_madd(ab, vb * denom, a));
         }
     }
-    const v3 d = sub(p, q);
-    return sqrtf(dot(d, d));
+    return vec3f_length(vec3f_sub(p, q));
 }
 
-static v3
+static vec3f_t
 vertex(const r3d_lit_mesh_t* mesh, int i) {
     const float s = 1.0F / (float)mesh->position_scale;
-    return (v3){(float)mesh->positions[i][0] * s, (float)mesh->positions[i][1] * s, (float)mesh->positions[i][2] * s};
+    return vec3f_from_vec3s(vec3s_from_array(mesh->positions[i]), s);
 }
 
 static float
-box_distance(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* c, v3 p) {
+box_distance(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* c, vec3f_t p) {
     const float s = 1.0F / (float)mesh->position_scale;
-    const vec3f_t point = {p.x, p.y, p.z};
-    const vec3f_t closest = box3f_closest_point(box3f_from_box3s(c->bounds, s), point);
-    const vec3f_t delta = vec3f_sub(closest, point);
-    return sqrtf(vec3f_dot(delta, delta));
+    return vec3f_length(vec3f_sub(box3f_closest_point(box3f_from_box3s(c->bounds, s), p), p));
 }
 
 static float
-clearance(const r3d_lit_mesh_t* mesh, v3 p) {
+clearance(const r3d_lit_mesh_t* mesh, vec3f_t p) {
     float best = INFINITY;
     for (int i = 0; i < mesh->cluster_count; i++) {
         const r3d_lit_cluster_t* c = &mesh->clusters[i];
@@ -222,7 +199,7 @@ check_the_flythrough_keeps_clear_of_every_triangle(const r3d_lit_mesh_t* mesh) {
     for (uint32_t t = 0; t < period; t += 100) {
         director_seek(camera_entity, t);
         const vec3f_t eye = transform_local(camera_entity).position;
-        const float d = clearance(mesh, (v3){eye.x, eye.y, eye.z});
+        const float d = clearance(mesh, eye);
         if (d < SPONZA_FLYTHROUGH_CLEARANCE) {
             char message[96];
             TEST_ASSERT_TRUE(snprintf(message, sizeof message,
@@ -306,7 +283,7 @@ test_the_flythrough_moves_smoothly_and_closes_its_loop(void) {
             const vec3f_t forward = quatf_rotate(pose.rotation, forward_axis);
             const vec3f_t step = vec3f_sub(eye, previous);
             TEST_ASSERT_TRUE_MESSAGE(vec3f_dot(step, step) < 2.0F * 2.0F, camera_name);
-            TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.001F, 1.0F, sqrtf(vec3f_dot(forward, forward)), camera_name);
+            TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.001F, 1.0F, vec3f_length(forward), camera_name);
             previous = eye;
         }
     }
@@ -335,7 +312,7 @@ share_covered_at(const raster_t* raster, uint32_t t_ms) {
  * only the building's far sides, about 0.6. */
 static void
 check_the_flythrough_sees_mostly_building(const r3d_lit_mesh_t* mesh) {
-    const r3d_instance_t instance = {mesh, NULL, NULL, NULL};
+    const r3d_instance_t instance = {mesh, NULL, NULL, NULL, false};
     raster_t raster = {
         .instances = &instance, .instance_count = 1, .width = SPONZA_RENDER_WIDTH, .height = SPONZA_RENDER_HEIGHT};
     void* scratch = memory_alloc(raster_scratch_bytes(&raster), MEMORY_APP);

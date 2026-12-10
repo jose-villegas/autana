@@ -124,8 +124,16 @@ clear(const raster_attachment_t* self, const raster_t* raster, void* pixels, siz
 static void
 begin(const raster_attachment_t* self, const raster_t* raster, const render_view_t* view) {
     raster_cull_t* s = self->state;
-    s->next_cluster = 0;
-    s->next_triangle = 0;
+    if (s->pass != RASTER_CULL_PASS_KEPT) {
+        const int count = raster_drawn_count(raster);
+        assert(count <= RASTER_CULL_CLUSTERS_MAX);
+        uint32_t first = 1U;
+        for (int i = 0; i < count; i++) {
+            const r3d_lit_mesh_t* mesh = raster_drawn_at(raster, i)->mesh;
+            s->tag_base[i] = first;
+            first += (uint32_t)(s->spectating ? mesh->cluster_count : mesh->triangle_count);
+        }
+    }
     if (s->spectating) {
         return;
     }
@@ -160,18 +168,10 @@ hidden_skipped(void* state, int entry, int cluster, unsigned slice) {
  * its cluster; both count from 1 across the drawn list. */
 static bool
 writer(const raster_attachment_t* self, int entry, r3d_span_writer_t* out) {
-    raster_cull_t* s = self->state;
-    const r3d_lit_mesh_t* mesh = raster_drawn_at(s->raster, entry)->mesh;
-    *out = (r3d_span_writer_t){.span = raster_attachment_tag};
-    if (s->spectating) {
-        out->step = R3D_SPAN_STEP_CLUSTER;
-        out->value = 1U + (uint32_t)s->next_cluster;
-    } else {
-        out->step = R3D_SPAN_STEP_TRIANGLE;
-        out->value = 1U + (uint32_t)s->next_triangle;
-    }
-    s->next_cluster += mesh->cluster_count;
-    s->next_triangle += mesh->triangle_count;
+    const raster_cull_t* s = self->state;
+    *out = (r3d_span_writer_t){.span = raster_attachment_tag,
+                               .step = s->spectating ? R3D_SPAN_STEP_CLUSTER : R3D_SPAN_STEP_TRIANGLE,
+                               .value = s->tag_base[entry]};
     return true;
 }
 
@@ -246,6 +246,9 @@ count_frame(raster_cull_t* s, const raster_t* raster) {
         const r3d_lit_mesh_t* mesh = instance->mesh;
         const r3d_batch_draw_t* copy = raster_drawn_copy(raster, i);
         if (copy != NULL) {
+            if (mesh == copy->batch->far) {
+                s->frame.copies_far++;
+            }
             r3d_batch_copy_mesh(copy->batch, mesh, copy->copy, &s->count_mesh);
             mesh = &s->count_mesh;
         }
@@ -496,7 +499,7 @@ spectator_view(raster_cull_t* s, const raster_t* raster, const transformf_t* obs
     const box3f_t bounds = world_bounds(raster);
     const vec3f_t centre = box3f_centre(bounds);
     const vec3f_t half = box3f_half_extent(bounds);
-    const float radius = sqrtf(vec3f_dot(half, half));
+    const float radius = vec3f_length(half);
     const float tan_half = render_view_half_fov_short_tan(camera);
     const float near_z = mathf_max(camera->lens.near_z, radius * SPECTATOR_NEAR);
     if (observer != NULL) {
@@ -781,7 +784,7 @@ raster_cull_overlay(void* state, int width, int height) {
         r3d_lens_t lens;
         r3d_lens_init(&lens, &seen, 1);
         const vec3f_t half = box3f_half_extent(world_bounds(raster));
-        const float depth = sqrtf(vec3f_dot(half, half));
+        const float depth = vec3f_length(half);
         frustum_lines(&lens, &s->camera, depth, RGB565BE(FRUSTUM_RGB));
     }
 }

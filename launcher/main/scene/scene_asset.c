@@ -9,6 +9,7 @@
 #include "asset/asset_entry.h"
 #include "collections/bits.h"
 #include "core/memory.h"
+#include "math/scalar/mathi.h"
 #include "scene/scene_asset.h"
 #include "scene/scene_internal.h"
 
@@ -24,11 +25,12 @@ _Static_assert(sizeof(scene_asset_name_t) == SCENE_ASSET_NAME_SIZE
                    && SCNE_FIELD_AT(scene_asset_name_t, hash, NAME_AT_HASH)
                    && SCNE_FIELD_AT(scene_asset_name_t, name, NAME_AT_TEXT),
                "SCNE names row layout");
-_Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_renderer_t) == 36
+_Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_renderer_t) == 38
                    && sizeof(scene_asset_camera_t) == 16 && sizeof(scene_asset_light_t) == 20
                    && sizeof(scene_asset_skinned_renderer_t) == 100 && sizeof(scene_asset_animator_t) == 12
-                   && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 12
-                   && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8 && sizeof(r3d_copy_turn_t) == 8,
+                   && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 16
+                   && sizeof(scene_asset_far_t) == 8 && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8
+                   && sizeof(r3d_copy_turn_t) == 8,
                "SCNE mapped row layouts");
 _Static_assert(SCENE_ASSET_AT_COUNTS == sizeof(uint16_t)
                    && SCENE_ASSET_AT_OFFSETS
@@ -83,7 +85,7 @@ nonnegative(float value) {
 static bool
 parents_pad_zero(asset_view_t entry, const scene_asset_t* scene) {
     const uint32_t end = (uint32_t)((const uint8_t*)(scene->parents + scene->entity_count) - entry.data);
-    const uint32_t padded = end + ((ENTRY_ALIGNMENT - (end % ENTRY_ALIGNMENT)) % ENTRY_ALIGNMENT);
+    const size_t padded = mathi_size_ceil(end, ENTRY_ALIGNMENT);
     return asset_entry_zero(entry, end, padded < entry.size ? padded : entry.size);
 }
 
@@ -107,7 +109,7 @@ parent_fits(const scene_asset_t* scene, const void* row) {
 static bool
 renderer_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_renderer_t* r = row;
-    return r->entity < scene->entity_count && text_fits(r->mesh);
+    return r->entity < scene->entity_count && (r->flags & ~SCENE_RENDERER_BACKDROP) == 0 && text_fits(r->mesh);
 }
 
 static bool
@@ -249,7 +251,15 @@ settings_fit(const scene_asset_t* scene, const void* row) {
 static bool
 batch_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_batch_t* b = row;
-    return b->renderer < scene->renderer_count && b->copy_count > 0;
+    return b->renderer < scene->renderer_count && b->copy_count > 0 && b->reserved == 0
+           && (b->far == SCENE_ASSET_FAR_NONE || b->far < scene->far_count);
+}
+
+static bool
+far_fits(const scene_asset_t* scene, const void* row) {
+    const scene_asset_far_t* far = row;
+    return far->renderer < scene->renderer_count && far->reserved == 0 && isfinite(far->error) && far->error > 0.0F
+           && scene->renderers[far->renderer].colour_set == 0;
 }
 
 static bool
@@ -264,19 +274,55 @@ turn_fits(const void* row) {
     return t->largest < 4U;
 }
 
+/* Whether an earlier batch already draws `renderer`. */
+static bool
+renderer_taken(const scene_asset_t* scene, int before, uint16_t renderer) {
+    for (int j = 0; j < before; j++) {
+        if (scene->batches[j].renderer == renderer) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A far renderer shares its batch's entity, and no batch draws it and no earlier batch takes it as its far. */
+static bool
+far_owned_once(const scene_asset_t* scene, int i) {
+    const scene_asset_batch_t* b = &scene->batches[i];
+    const uint16_t renderer = scene->fars[b->far].renderer;
+    if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity
+        || renderer_taken(scene, scene->batch_count, renderer)) {
+        return false;
+    }
+    for (int j = 0; j < i; j++) {
+        const scene_asset_batch_t* other = &scene->batches[j];
+        if (other->far != SCENE_ASSET_FAR_NONE && scene->fars[other->far].renderer == renderer) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Batches take the copies and chunks in turn, every one, and a renderer at most once. */
 static bool
 batches_cover(const scene_asset_t* scene) {
     uint32_t copies = 0;
     uint32_t chunks = 0;
+    int fars = 0;
     for (int i = 0; i < scene->batch_count; i++) {
         const scene_asset_batch_t* b = &scene->batches[i];
         if (!cover_rows(&copies, b->first_copy, b->copy_count)
             || !cover_rows(&chunks, b->first_chunk, (uint32_t)r3d_batch_chunks(b->copy_count))) {
             return false;
         }
+        if (b->far != SCENE_ASSET_FAR_NONE) {
+            if (!far_owned_once(scene, i)) {
+                return false;
+            }
+            fars++;
+        }
     }
-    return copies == scene->copy_count && chunks == scene->chunk_count;
+    return copies == scene->copy_count && chunks == scene->chunk_count && fars == scene->far_count;
 }
 
 typedef struct {
@@ -301,6 +347,7 @@ static const part_layout_t LAYOUT[SCENE_ASSET_PART_COUNT] = {
     PART_LAYOUT(chunks, chunk_count),
     PART_LAYOUT(places, copy_count),
     {sizeof(r3d_copy_turn_t), offsetof(scene_asset_t, turns), offsetof(scene_asset_t, copy_count)},
+    PART_LAYOUT(fars, far_count),
     PART_LAYOUT(directors, director_count),
     PART_LAYOUT(director_bindings, director_binding_count),
     PART_LAYOUT(position_constraints, position_constraint_count),
@@ -326,6 +373,7 @@ row_fits(const scene_asset_t* scene, int part, const void* row) {
         case SCENE_ASSET_CHUNKS: return chunk_fits(row);
         case SCENE_ASSET_PLACES: return true;
         case SCENE_ASSET_TURNS: return turn_fits(row);
+        case SCENE_ASSET_FARS: return far_fits(scene, row);
         case SCENE_ASSET_DIRECTORS: return director_fits(scene, row);
         case SCENE_ASSET_DIRECTOR_BINDINGS: {
             const scene_asset_director_binding_t* binding = row;
@@ -398,7 +446,7 @@ check_rows(const scene_asset_t* scene) {
 asset_status_t
 scene_asset_open(asset_view_t entry, scene_asset_t* out) {
     *out = (scene_asset_t){0};
-    /* Report a version mismatch even when the entry is shorter than this header. */
+    /* Older entries can have shorter headers, so check the version first. */
     if (entry.size >= sizeof(uint16_t) && asset_read_u16(entry.data) != SCENE_ASSET_VERSION) {
         return ASSET_ERR_VERSION;
     }

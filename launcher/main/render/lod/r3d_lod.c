@@ -50,7 +50,7 @@ lod_view(const r3d_lens_t* lens) {
 static float
 bounds_nearest(const lod_view_t* v, vec3f_t centre, float radius, float near_z) {
     centre = mat4f_apply(&v->view, centre);
-    return mathf_max(mathf_sqrt(vec3f_dot(centre, centre)) - (radius * v->units_per_tick), near_z);
+    return r3d_lod_nearest(centre, radius * v->units_per_tick, near_z);
 }
 
 r3d_lod_measure_t
@@ -68,7 +68,7 @@ r3d_lod_bounds_pixels(box3f_t bounds, const r3d_lod_measure_t* measure) {
     }
     const lod_view_t v = measure->view;
     const vec3f_t extent = box3f_half_extent(bounds);
-    const float radius = mathf_sqrt(vec3f_dot(extent, extent));
+    const float radius = vec3f_length(extent);
     return radius * v.units_per_tick * v.focal / bounds_nearest(&v, box3f_centre(bounds), radius, measure->near_z);
 }
 
@@ -104,8 +104,7 @@ typedef struct {
 
 static lod_limits_t
 lod_limits(const render_lod_settings_t* lod, const r3d_lens_t* lens, float scale) {
-    return (lod_limits_t){(lod->tolerance_px - lod->hysteresis_px) * scale,
-                          (lod->tolerance_px + lod->hysteresis_px) * scale,
+    return (lod_limits_t){r3d_lod_limit_px(lod, false) * scale, r3d_lod_limit_px(lod, true) * scale,
                           ((float)lod->coverage_permille / (float)R3D_LOD_PERMILLE) * (float)lens->height};
 }
 
@@ -164,8 +163,7 @@ none_can_coarsen(const r3d_lit_mesh_t* mesh, const lod_view_t* v, float near_z, 
     const vec3f_t half =
         vec3f_add(box3f_half_extent(root),
                   (vec3f_t){GROUP_CENTRE_ROUNDING_TICKS, GROUP_CENTRE_ROUNDING_TICKS, GROUP_CENTRE_ROUNDING_TICKS});
-    const float farthest = mathf_max(
-        mathf_sqrt(vec3f_dot(centre, centre)) + (mathf_sqrt(vec3f_dot(half, half)) * v->units_per_tick), near_z);
+    const float farthest = mathf_max(vec3f_length(centre) + (vec3f_length(half) * v->units_per_tick), near_z);
     const float px = (float)mesh->lod_error_least * v->units_per_tick * v->focal / farthest;
     return px > leave * (1.0F + LOD_BOUND_SLACK);
 }
@@ -347,8 +345,8 @@ histogram_add_finest(r3d_lod_histogram_t* histogram, const r3d_lit_mesh_t* mesh)
 
 /* Adds `triangles` to `histogram` at the bin of `px`, picture pixels: saved
  * at that tolerance and past it. */
-static void
-histogram_add_pixels(r3d_lod_histogram_t* histogram, float px, int triangles) {
+void
+r3d_lod_histogram_add(r3d_lod_histogram_t* histogram, float px, int triangles) {
     const float at = px * histogram->unit;
     const int bin = error_bin(at * at);
     if (bin >= 0) {
@@ -368,7 +366,7 @@ histogram_add(r3d_lod_histogram_t* histogram, const r3d_lit_lod_group_t* group, 
         return;
     }
     const float nearest = mathf_max(mathf_sqrt(at->distance_squared) - at->radius, at->near_z);
-    histogram_add_pixels(histogram, mathf_max(error, radius * tolerance / covered) / nearest, group->saves);
+    r3d_lod_histogram_add(histogram, mathf_max(error, radius * tolerance / covered) / nearest, group->saves);
 }
 
 /* Adds `curve`'s segments to `histogram`, each R3D_CURVE_SEGMENT_TRIANGLES:
@@ -388,11 +386,11 @@ histogram_add_curve(r3d_lod_histogram_t* histogram, const r3d_lit_mesh_t* mesh, 
         const uint16_t error = mesh->curve_errors[k];
         const float px = (float)error * pixels_per_tick;
         if (error != R3D_CURVE_ERROR_KEEP && px < drop_px) {
-            histogram_add_pixels(histogram, px, R3D_CURVE_SEGMENT_TRIANGLES);
+            r3d_lod_histogram_add(histogram, px, R3D_CURVE_SEGMENT_TRIANGLES);
             skipped++;
         }
     }
-    histogram_add_pixels(histogram, drop_px, R3D_CURVE_SEGMENT_TRIANGLES * (segments - skipped));
+    r3d_lod_histogram_add(histogram, drop_px, R3D_CURVE_SEGMENT_TRIANGLES * (segments - skipped));
 }
 
 /* Clears `state` words of level state; whether any bit was set. */
@@ -650,7 +648,7 @@ r3d_lod_pick_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const re
         const r3d_curve_t* curve = &mesh->curves[i];
         const box3f_t box = box3f_from_box3s(r3d_curve_box(curve), 1.0F);
         const vec3f_t extent = box3f_half_extent(box);
-        const float radius = mathf_sqrt(vec3f_dot(extent, extent));
+        const float radius = vec3f_length(extent);
         const float nearest = bounds_nearest(&view, box3f_centre(box), radius, lens->project.near_z);
         const float pixels_per_tick = focal_ticks / nearest;
         const float drop_at = bits32_get(curve_state, i) ? limits.leave : limits.enter;

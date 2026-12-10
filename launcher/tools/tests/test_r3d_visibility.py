@@ -103,7 +103,7 @@ class ImportWiringTests(unittest.TestCase):
         rgb = np.ones_like(points)
         stalled = stand_ins.StandIn('regular', points, rgb, faces, material, np.arange(len(points)))
         with mock.patch.object(stand_ins, 'regular', return_value=stalled):
-            shape = shape_at_floor(points, rgb, faces, material, 0.0, 0)
+            shape = shape_at_floor(points, rgb, faces, material, 0)
         self.assertEqual(len(shape.tris), box_minimum(points, faces))
         self.assertTrue(all(np.any(np.all(points[faces] == corners, axis=(1, 2)))
                             for corners in shape.positions[shape.tris]))

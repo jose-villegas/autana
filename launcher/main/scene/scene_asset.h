@@ -24,6 +24,7 @@ typedef struct {
 
 typedef struct {
     uint16_t entity, colour_set;
+    uint16_t flags; /* SCENE_RENDERER_BACKDROP or 0 */
     char mesh[ASSET_NAME_MAX];
 } scene_asset_renderer_t;
 
@@ -32,7 +33,13 @@ typedef struct {
 typedef struct {
     uint16_t renderer, copy_count;
     uint32_t first_copy, first_chunk; /* into places and turns, and into chunks */
+    uint16_t far, reserved;
 } scene_asset_batch_t;
+
+typedef struct {
+    uint16_t renderer, reserved;
+    float error;
+} scene_asset_far_t;
 
 typedef struct {
     uint16_t entity, pad;
@@ -159,7 +166,7 @@ _Static_assert(sizeof(scene_asset_hinge_t) == SCENE_ASSET_HINGE_SIZE && SCNE_HIN
 typedef struct {
     uint16_t entity_count, renderer_count, camera_count;
     uint16_t light_count, skinned_renderer_count, animator_count, clip_count;
-    uint16_t batch_count, chunk_count, copy_count;
+    uint16_t batch_count, chunk_count, copy_count, far_count;
     uint16_t director_count, director_binding_count;
     uint16_t position_constraint_count, aim_constraint_count, source_count, hinge_count;
     const scene_asset_name_t* names;
@@ -176,6 +183,7 @@ typedef struct {
     const r3d_copy_chunk_t* chunks;
     const r3d_copy_place_t* places; /* copy_count */
     const r3d_copy_turn_t* turns;   /* copy_count */
+    const scene_asset_far_t* fars;
     const scene_asset_director_t* directors;
     const scene_asset_director_binding_t* director_bindings;
     const scene_asset_position_constraint_t* position_constraints;

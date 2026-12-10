@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef DEVICE_BUILD
+#include "clock_fake.h"
+#endif
 #include "core/job.h"
 #include "core/memory.h"
 #include "image/pixel/rgb565.h"
@@ -171,7 +174,7 @@ scene_open(void) {
 
 static void
 place(scene_t* s, int slot, const part_t* part, const mat4f_t* model) {
-    s->instance[slot] = (r3d_instance_t){&part->quad.mesh, model, NULL, NULL};
+    s->instance[slot] = (r3d_instance_t){&part->quad.mesh, model, NULL, NULL, false};
 }
 
 /* The raster over the first `count` instances; `upscaled` for a same-size upscale into `destination`. */
@@ -188,6 +191,8 @@ scene_raster(scene_t* s, int count, bool upscaled) {
                            .destination_height = upscaled ? SIZE : 0};
     s->raster.scratch = memory_alloc(raster_scratch_bytes(&s->raster), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(s->raster.scratch);
+    const raster_buffers_t buffers = raster_carve(&s->raster);
+    raster_census_place(&s->raster, &buffers);
 }
 
 static void
@@ -721,29 +726,35 @@ test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
     TEST_ASSERT_EQUAL_UINT(3, r3d_path_hits("curve.segments_setup"));
 }
 
-/* Five rows of curves across and past the picture: a run starts in the view, outside it and across its edge. */
+enum { RUN_LINES_MAX = (5 * R3D_CURVE_RUN) + 3 };
+
+_Static_assert(RUN_LINES_MAX >= (RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN),
+               "the largest run test must reach the shared cull");
+
+/* Rows of curves across and past the picture: a run starts in the view, outside it and across its edge. */
 static void
-test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
-    enum { LINES = (5 * R3D_CURVE_RUN) + 3, STEP = 24, FIRST_X = -600, LINE_TOP = 40 };
+check_curve_runs_out_of_view(int lines) {
+    enum { STEP = 24, FIRST_X = -600, LINE_TOP = 40 };
 
     struct {
-        line_t lines[LINES];
-        uint16_t levels[(2 * LINES) + (R3D_CURVE_RUNS(LINES) * (int)(sizeof(box3s_t) / sizeof(uint16_t)))];
-        uint32_t state[R3D_LOD_CURVE_WORDS(LINES, 2 * LINES)];
+        line_t lines[RUN_LINES_MAX];
+        uint16_t
+            levels[(2 * RUN_LINES_MAX) + (R3D_CURVE_RUNS(RUN_LINES_MAX) * (int)(sizeof(box3s_t) / sizeof(uint16_t)))];
+        uint32_t state[R3D_LOD_CURVE_WORDS(RUN_LINES_MAX, 2 * RUN_LINES_MAX)];
         uint16_t picture[PIXELS];
     }* b = calloc(1, sizeof *b);
 
     test_block = b;
     TEST_ASSERT_NOT_NULL(b);
     scene_t* s = scene_open();
-    for (int i = 0; i < LINES; i++) {
+    for (int i = 0; i < lines; i++) {
         const int16_t x = (int16_t)(FIRST_X + (i * STEP));
         b->lines[i] = (line_t){x, -LINE_TOP, (int16_t)(x + STEP), LINE_TOP, LINE_Z, THICK, RED};
     }
-    part_lines(&s->curve[0], b->lines, LINES);
+    part_lines(&s->curve[0], b->lines, lines);
     r3d_lit_mesh_t* mesh = &s->curve[0].quad.mesh;
     const r3d_curve_set_t set = r3d_lit_mesh_curves(mesh);
-    TEST_ASSERT_EQUAL_UINT(sizeof b->levels, r3d_lit_mesh_curve_bytes(set));
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(sizeof b->levels, r3d_lit_mesh_curve_bytes(set));
     r3d_lit_mesh_attach_curves(mesh, set, b->levels);
     place(s, 0, &s->curve[0], &s->model[0]);
     s->instance[0].lod_coarse = b->state;
@@ -759,11 +770,23 @@ test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
 
     mesh->curve_runs = NULL;
     count_curves(s);
-    TEST_ASSERT_EQUAL_UINT(LINES, r3d_path_hits("curve.boxes"));
-    TEST_ASSERT_LESS_THAN_UINT(LINES, boxes);
+    TEST_ASSERT_EQUAL_UINT(lines, r3d_path_hits("curve.boxes"));
+    TEST_ASSERT_LESS_THAN_UINT(lines, boxes);
     TEST_ASSERT_EQUAL_UINT(segments, r3d_path_hits("curve.segments_setup"));
     TEST_ASSERT_EQUAL_FLOAT(depth_near, raster_depth_near(&s->raster));
     TEST_ASSERT_EQUAL_MEMORY(b->picture, raster_color(&s->raster), sizeof b->picture);
+}
+
+/* Five rows of curves, a set both cores cull. */
+static void
+test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested(void) {
+    check_curve_runs_out_of_view(RUN_LINES_MAX);
+}
+
+/* One curve short of the shared set: its owner culls it alone, with the same picture and boxes. */
+static void
+test_curve_runs_below_the_shared_floor_are_culled_by_their_owner_alike(void) {
+    check_curve_runs_out_of_view((RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN) - 1);
 }
 
 static void
@@ -851,16 +874,46 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
     r3d_curve_segment_t segment = {.first_row = 0, .end_row = SHORT};
     uint16_t order = 0;
     r3d_curve_draw_list_t list = {&segment, &order, 1};
-    const int mesh_only = r3d_pipeline_draw_split(&part, 1, NULL, SIZE, JOB_SHARE_EVEN);
-    const int short_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN);
+    const int mesh_only = r3d_pipeline_draw_split(&part, 1, NULL, SIZE, JOB_SHARE_EVEN, NULL);
+    const int short_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN, NULL);
     segment.end_row = LONG;
-    const int long_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN);
-    const int curve_only = r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN);
+    const int long_ribbon = r3d_pipeline_draw_split(&part, 1, &list, SIZE, JOB_SHARE_EVEN, NULL);
+    const int curve_only = r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN, NULL);
     TEST_ASSERT_EQUAL_INT((FIRST_CLUSTER_ROW + LAST_CLUSTER_ROW + 1) / 2, mesh_only);
     TEST_ASSERT_LESS_THAN_INT(mesh_only, short_ribbon);
     TEST_ASSERT_LESS_THAN_INT(short_ribbon, long_ribbon);
     TEST_ASSERT_LESS_THAN_INT(long_ribbon, curve_only);
 }
+
+#ifndef DEVICE_BUILD
+/* The wall's batch and the line's stub batch each weigh too little to fork
+ * their draw, so their shares hold; the line's ribbon, drawn in the last
+ * batch, makes that draw fork, and steering moves its share. */
+static void
+test_a_batch_with_curves_forks_its_draw(void) {
+    enum { READINGS = 64 };
+
+    scene_t* s = line_over_wall(THICK, RED);
+    scene_raster(s, 2, false);
+    const int16_t offset = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+    /* Every timed half takes a different positive time, so any fork steers. */
+    int64_t readings_us[READINGS];
+    readings_us[0] = 0;
+    for (int i = 1; i < READINGS; i++) {
+        readings_us[i] = readings_us[i - 1] + READINGS - i;
+    }
+    for (int curves = 0; curves <= 1; curves++) {
+        raster_split_t split = {.top_offset = {offset, offset}};
+        s->raster.split = &split;
+        clock_fake_script(readings_us, READINGS);
+        draw_with_curves(s, curves != 0);
+        clock_fake_reset();
+        s->raster.split = NULL;
+        TEST_ASSERT_EQUAL_INT(offset, split.top_offset[0]);
+        TEST_ASSERT_EQUAL_INT(curves == 0, split.top_offset[1] == offset);
+    }
+}
+#endif
 
 static void
 test_curve_boxes_are_tested_once_even_without_depth_fit(void) {
@@ -1001,9 +1054,13 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
     RUN_TEST(test_curve_only_changes_invalidate_rows_on_pick_frames);
     RUN_TEST(test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested);
+    RUN_TEST(test_curve_runs_below_the_shared_floor_are_culled_by_their_owner_alike);
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
     RUN_TEST(test_widened_curves_reach_both_edge_rows);
     RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_a_batch_with_curves_forks_its_draw);
+#endif
     RUN_TEST(test_curve_boxes_are_tested_once_even_without_depth_fit);
     RUN_TEST(test_curve_segment_setup_runs_once_across_slices_and_coverage);
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);

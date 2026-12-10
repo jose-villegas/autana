@@ -212,6 +212,20 @@ def prune_references(cache, now=None):
 REFERENCE_VARIANT = "cuda_ad_rgb"
 
 
+def require_reference_variant(what):
+    """Raises SettingsError unless this machine traces reference sets on REFERENCE_VARIANT; `what` names the caller.
+    Elsewhere a set traces on the CPU for hours: under WSL 2 CUDA traces only with r3d/optix_env.sh sourced, as
+    r3d/gpu_python.sh does."""
+    from r3d.reference_render import reference_variant
+
+    found = reference_variant()
+    if found != REFERENCE_VARIANT:
+        raise keys.SettingsError(f"{what}: a reference set is traced on Mitsuba's {REFERENCE_VARIANT} only, and this "
+                                 f"machine traces on {found}; under WSL 2 run it through launcher/tools/r3d/gpu_python.sh or "
+                                 "source launcher/tools/r3d/optix_env.sh first "
+                                 "(r3d/README.md, \"Reference on the GPU\")")
+
+
 def trace_machine():
     """What a reference trace's bytes differ by besides its inputs: the Mitsuba variant it traces on, the GPU and its
     driver. A set's folder and each PoseStore key name it, so nothing traced on another machine, variant or driver
@@ -305,12 +319,9 @@ def input_file(bake, cache, lock, dependency=None):
 
 
 def produce_reference(bake, cache, fresh_references):
-    from r3d.reference_render import reference_variant
     from r3d.reference_set import pack_references, reference_inputs
 
-    if reference_variant() != REFERENCE_VARIANT:
-        raise keys.SettingsError(f"{bake.output}: a reference set is baked on Mitsuba's {REFERENCE_VARIANT} only, and "
-                                 f"this machine traces on {reference_variant()} (r3d/README.md, \"Reference on the GPU\")")
+    require_reference_variant(bake.output)
     folder = reference_set(bake.key, bake.job, bake.scene, cache, fresh_references, bake.stages.get("reference_pose"))
     with tempfile.TemporaryDirectory() as work:
         target = pathlib.Path(work) / bake.output

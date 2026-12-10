@@ -493,7 +493,7 @@ class FastPathTests(unittest.TestCase):
         self.assertIn("Builds: `CONFIG_MATH_FPU_FUSED_MADD`; QEMU plain; host fast.", details)
         assert_contains(self, details, (
             "portable; Xtensa needs fused `madd.s`, `msub.s`",
-            "Xtensa: `recip0.s`, `madd.s`, `msub.s`",
+            "portable; Xtensa needs seeds `recip0.s`, `madd.s`, `msub.s`",
             "`MATHX_RSQRT_Q30_RELATIVE_LIMIT` (2^-31 rel)",
             "Callers: `render`.",
             "isqrt64 squared length, then 64-bit divide and component scaling",

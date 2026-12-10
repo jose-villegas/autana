@@ -348,25 +348,75 @@ with mock.patch.object(stages, "ROOT", Path(sys.argv[2])), mock.patch.object(
         self.assertEqual(result.read_text(), "full run")
 
 
+def preflight(check, code, stderr=""):
+    """Runs a preflight `check` with its child exiting `code` and writing `stderr`."""
+    with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", stderr)):
+        return check()
+
+
 class RayTracingPreflightTests(unittest.TestCase):
     def test_a_runner_that_cannot_load_the_llvm_backend_is_refused_with_the_fix(self):
-        failed = subprocess.CompletedProcess([], 1, "", "ImportError: libatomic.so.1: cannot open shared object file")
-        with mock.patch.object(stages.subprocess, "run", return_value=failed):
-            with self.assertRaisesRegex(ValueError, r"libatomic\.so\.1.*install libatomic1 and libLLVM"):
-                stages.require_ray_tracing()
+        with self.assertRaisesRegex(ValueError, r"libatomic\.so\.1.*install libatomic1 and libLLVM"):
+            preflight(stages.require_ray_tracing, 1, "ImportError: libatomic.so.1: cannot open shared object file")
 
     def test_a_runner_without_an_llvm_backend_says_so(self):
-        absent = subprocess.CompletedProcess([], 3, "", "")
-        with mock.patch.object(stages.subprocess, "run", return_value=absent):
-            with self.assertRaisesRegex(ValueError, "no LLVM backend"):
-                stages.require_ray_tracing()
+        with self.assertRaisesRegex(ValueError, "no LLVM backend"):
+            preflight(stages.require_ray_tracing, 3)
 
     def test_a_runner_with_the_backend_passes(self):
-        with mock.patch.object(stages.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
-            self.assertIsNone(stages.require_ray_tracing())
+        self.assertIsNone(preflight(stages.require_ray_tracing, 0))
 
     def test_the_check_asks_drjit_for_the_llvm_backend(self):
         self.assertIn("has_backend(dr.JitBackend.LLVM)", stages.RAY_TRACING_CHECK)
+
+
+class ReferenceVariantPreflightTests(unittest.TestCase):
+    """A full stage traces reference sets; on the LLVM variant one runs for hours on the CPU with the GPU idle."""
+
+    @staticmethod
+    def refusal(found):
+        """The stderr the check's child writes on a machine tracing on `found`: the rule's own message."""
+        from bake import produce
+        with mock.patch("r3d.reference_render.reference_variant", return_value=found):
+            try:
+                produce.require_reference_variant(stages.REFERENCE_VARIANT_CALLER)
+            except produce.keys.SettingsError as error:
+                return f"Traceback (most recent call last):\n  ...\nbake.bake.SettingsError: {error}\n"
+        raise AssertionError(f"{found} was not refused")
+
+    def test_a_runner_tracing_references_on_the_cpu_is_refused_with_the_fix(self):
+        with self.assertRaisesRegex(ValueError, r"traces on llvm_ad_rgb.*optix_env\.sh"):
+            preflight(stages.require_cuda_references, 1, self.refusal("llvm_ad_rgb") + "Exception ignored in: x\n")
+
+    def test_a_check_that_dies_otherwise_names_its_last_line(self):
+        with self.assertRaisesRegex(ValueError, "No module named 'mitsuba'"):
+            preflight(stages.require_cuda_references, 1, "ModuleNotFoundError: No module named 'mitsuba'\n")
+
+    def test_a_check_that_dies_without_a_message_names_its_exit_code(self):
+        with self.assertRaisesRegex(ValueError, "exited 9"):
+            preflight(stages.require_cuda_references, 9)
+
+    def test_a_runner_tracing_on_cuda_passes(self):
+        preflight(stages.require_cuda_references, 0)
+
+    def test_the_real_check_runs_and_passes_or_names_its_variant(self):
+        done = subprocess.run([sys.executable, "-c", stages.REFERENCE_VARIANT_CHECK],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if done.returncode:
+            self.assertRegex(done.stderr, rf"SettingsError: {stages.REFERENCE_VARIANT_CALLER}: .*traces on \w+")
+
+    def gpu_checks(self, smoke):
+        from types import SimpleNamespace as NS
+        with (mock.patch.object(stages, "memory_guard"), mock.patch.object(stages, "require_ray_tracing"),
+              mock.patch.object(stages, "require_cuda_references") as references,
+              mock.patch.object(stages, "_gpu", return_value=0),
+              mock.patch("r3d.task_executor.TaskExecutor", mock.MagicMock())):
+            stages.gpu(NS(smoke=smoke), None, None)
+        return references.called
+
+    def test_the_full_stage_checks_its_reference_variant_and_smoke_does_not(self):
+        self.assertTrue(self.gpu_checks(smoke=False))
+        self.assertFalse(self.gpu_checks(smoke=True))
 
 
 class FakeKeeper:
@@ -492,11 +542,11 @@ class FullGpuSchedulingTests(unittest.TestCase):
         from concurrent.futures import Future
         from types import SimpleNamespace as NS
         from r3d import fitted_variant as fitted, import_settings, bake_fidelity, cost_model
-        from r3d.process_budget import MEASURE_BYTES
+        from r3d.process_budget import MEASURE_BYTES, ORBIT_BYTES
         job = NS(renderer=NS(fit=NS(normal_weight=.3),
                              variant=NS(name="full", triangles=6000)), asset_name="room.hall")
         scene = NS(renderers=[], objects=[])
-        consumed, measured, completed = [], {}, []
+        consumed, measured, completed, orbits = [], {}, [], []
         step = dict(wall_s=1, triangles_in=4, triangles_out=3, peak_ram_bytes=None, peak_vram_bytes=None)
 
         class Keeper(FakeKeeper):
@@ -513,6 +563,11 @@ class FullGpuSchedulingTests(unittest.TestCase):
 
         class Executor:
             def submit(self, function, *args, **kwargs):
+                if function is stages.run and kwargs == {"estimates": ORBIT_BYTES}:
+                    orbits.append(args)
+                    future = Future()
+                    future.set_result(None)
+                    return future
                 if function is not stages.measure_worker or kwargs != {"estimates": MEASURE_BYTES, "priority": True}:
                     raise AssertionError((function, kwargs))
                 label, _job, mesh, inputs = args[:4]
@@ -555,8 +610,15 @@ class FullGpuSchedulingTests(unittest.TestCase):
                     mock.patch.object(stages, 'machine_table', return_value='machine fixture'), \
                     mock.patch.object(stages, 'submit_light_fits', return_value='light fits') as light, \
                     mock.patch.object(stages, 'light_sheets') as sheets:
-                stages._gpu(NS(smoke=False, scene=Path("other.scene.toml"), object="hall"), out, root / 'work', Executor())
+                stages._gpu(NS(smoke=False, scene=Path("other.scene.toml"), object="hall", orbit_material="urn",
+                               orbit_side=4), out, root / 'work', Executor())
             light.assert_called_once_with(keeper, Path('other.scene.toml'), work)
+            (command, log), = orbits
+            self.assertEqual(command[1:], [stages.ROOT / "launcher/tools/r3d/cards/octahedral/orbit.py",
+                                           Path("other.scene.toml"), "--object", "hall", "--material", "urn", "--side",
+                                           4, "--out", out / "render/gpu/impostor-orbit.gif"],
+                             "the orbit is admitted as one more worker, under ORBIT_BYTES")
+            self.assertEqual(log, work / "orbit.log")
             self.assertEqual(sheets.call_args.args[0], 'light fits')
             build_host.assert_called_once_with(stages.HOST_SCRIPT, work / 'host', Path('other.scene.toml'))
             placed.assert_called_once_with(scene, "hall")

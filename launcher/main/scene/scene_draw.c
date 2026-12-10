@@ -15,6 +15,7 @@
 #include "render/context/render_context.h"
 #include "render/lod/r3d_lod.h"
 #include "render/r3d_pipeline.h"
+#include "render/record/frame_record.h"
 #include "scene/camera/camera.h"
 #include "scene/scene_internal.h"
 
@@ -222,7 +223,8 @@ fill_scene(scene_t* scene, size_measure_t* measure, int* count, int* batches) {
         if (scene->skinned_renderers[r->entity].bound && scene_animator_due(scene, a)) {
             a->drawn_radius_px = drawn_radius(r->world_bounds, measure);
         }
-        const r3d_instance_t instance = {&r->mesh, r->placed ? &r->model : NULL, &r->world_bounds, r->lod_coarse};
+        const r3d_instance_t instance = {&r->mesh, r->placed ? &r->model : NULL, &r->world_bounds, r->lod_coarse,
+                                         r->backdrop};
         if (r->batch != NULL) {
             drawn.batch_draws[(*batches)++] = (r3d_batch_draw_t){instance, r->batch, 0};
         } else {
@@ -233,8 +235,9 @@ fill_scene(scene_t* scene, size_measure_t* measure, int* count, int* batches) {
 
 /* Every drawn scene's active renderers with something to draw, as the raster
  * draws them, into `drawn`: the instances, returning their count, and the
- * batches, `*batches` of them. scene_resolve() has listed them. */
-static int
+ * batches, `*batches` of them. scene_resolve() has listed them. Kept out of
+ * render_frame(), so its frame is gone before the draw's chain starts. */
+static __attribute__((noinline)) int
 fill_instances(int* batches) {
     size_measure_t measure = {.ready = false};
     int count = 0;
@@ -476,6 +479,7 @@ post_draw(const r3d_span_target_t* target, const r3d_lens_t* lens, void* work, v
                 contact_blob_t* footprints =
                     r->contact.shape == SCENE_CONTACT_FEET ? contact_blobs_work_footprints(work) : &single;
                 const int count = scene_contact_blobs(scene, r, r->contact_light, footprints);
+                frame_record_note_contacts(footprints, count);
                 contact_blobs_draw(target, lens, footprints, count, work);
             }
         }

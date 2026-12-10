@@ -17,8 +17,7 @@ except ImportError:
     texture_figures = None
 
 ROOT = TOOLS.parents[1]
-BISTRO = ROOT / "launcher/demo/bistro/bistro.scene.toml"
-sys.path.insert(0, str(ROOT / "launcher/demo/bistro"))
+sys.path.insert(0, str(ROOT / "launcher/demo"))
 
 
 @unittest.skipIf(texture_figures is None, "needs NumPy and Pillow")
@@ -58,13 +57,16 @@ class ReferenceMemberTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             texture_figures.reference_member(self.FIT, 5, 1000)
 
-    def test_the_bistro_street_sheet_pairs_its_frame_with_its_own_pose(self):
-        import bistro_figures
-        street = bistro_figures.STREET
-        scene = texture_figures.load_scene(BISTRO)
-        fit = texture_figures.placed_variant(scene, street[street.index("--object") + 1]).renderer.fit
-        frame = int(street[street.index("--frame") + 1])
-        self.assertEqual(texture_figures.reference_member(fit, frame, 1000), "reference_held_out/0001.png")
+    def test_every_textured_sheet_pairs_its_frames_with_held_out_poses(self):
+        import textured_figures
+        for sheet in textured_figures.SHEETS:
+            scene = texture_figures.load_scene(ROOT / sheet[sheet.index("--scene") + 1])
+            fit = texture_figures.placed_variant(scene, sheet[sheet.index("--object") + 1]).renderer.fit
+            dt = int(sheet[sheet.index("--dt") + 1])
+            for flag in ("--frame", "--far-frame"):
+                if flag in sheet:
+                    with self.subTest(sheet=sheet[sheet.index("--image") + 1], flag=flag):
+                        texture_figures.reference_member(fit, int(sheet[sheet.index(flag) + 1]), dt)
 
 
 @unittest.skipIf(texture_figures is None, "needs NumPy and Pillow")

@@ -71,7 +71,7 @@ quatf_from_to(vec3f_t a, vec3f_t b) {
         return (quatf_t){axis.x, axis.y, axis.z, 0.0F};
     }
     /* Cancellation can tilt the computed axis toward a near opposition. */
-    const vec3f_t orthogonal = vec3f_sub(cross, vec3f_scale(a, vec3f_dot(cross, a) / a_squared));
+    const vec3f_t orthogonal = vec3f_reject(cross, a);
     const vec3f_t axis = vec3f_normalize(orthogonal);
     /* The complementary half-angle avoids cancellation as the turn approaches pi. */
     const vec3f_t imaginary = vec3f_scale(axis, lengths - dot);

@@ -26,6 +26,13 @@ from http import HTTPStatus
 from unittest import mock
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
+
+
+def tool_path(path):
+    """A closure file's path from launcher/tools; files the closure reaches outside it (scripts/lib) start with ../."""
+    return pathlib.Path(os.path.relpath(path, TOOLS)).as_posix()
+
+
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
@@ -545,7 +552,14 @@ class ClosureTests(unittest.TestCase):
 
 class StageTests(unittest.TestCase):
     def names(self, stage):
-        return {path.relative_to(TOOLS).as_posix() for path in bake.stage_files(stage)}
+        return {tool_path(path) for path in bake.stage_files(stage)}
+
+    def test_reference_closure_traces_source_only(self):
+        files = self.names("reference")
+        self.assertTrue({"r3d/reference_render.py", "r3d/mesh_source.py"} <= files)
+        # meshopt.py arrives through lit_mesh (vertex normals) and objects/ lends instances and budget; the reference
+        # neither simplifies nor allocates.
+        self.assertFalse({"r3d/simplify.py", "r3d/objects/allocate.py"} & files)
 
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
@@ -560,7 +574,7 @@ class StageTests(unittest.TestCase):
         for stage in ("mesh", "reference"):
             self.assertTrue(set(expected) <= self.names(stage), stage)
             units, _ = bake.stage_units(stage)
-            reached = {(unit.path.relative_to(TOOLS).as_posix(), name) for unit in units for name in unit.names}
+            reached = {(tool_path(unit.path), name) for unit in units for name in unit.names}
             for path, name in expected.items():
                 self.assertIn((path, name), reached, stage)
 
@@ -1006,11 +1020,12 @@ class PosesTests(FittedBakeCase):
         return bake.held_out_key(self.job, self.scene, tools, rows)
 
     def test_sampler_closure_is_outside_consumers(self):
-        excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py",
-                    "build/packages.py"}
+        # build/packages.py finds the built board, whose panel the mesh stage's impostor switch is measured at
+        # (r3d/cards/switch_inputs.py), so only the sampler's own modules stay outside.
+        excluded = {"anim/keys_file.py", "anim/scene_fields.py", "anim/track_host.py", "anim/tracks_asset.py"}
         for stage in ("mesh", "reference", "fit"):
             files = bake.stage_files(stage)
-            self.assertFalse(excluded & {path.relative_to(TOOLS).as_posix() for path in files})
+            self.assertFalse(excluded & {tool_path(path) for path in files})
             native = bake.native_inputs(files)
             self.assertFalse(any(path.startswith(("launcher/main/anim/", "launcher/main/asset/",
                                                  "launcher/packages/math/"))
@@ -1049,7 +1064,7 @@ class PosesTests(FittedBakeCase):
             with self.subTest(stage=stage):
                 files = bake.stage_files(stage)
                 self.assertNotIn("r3d/scene_asset.py",
-                                 {path.relative_to(TOOLS).as_posix() for path in files})
+                                 {tool_path(path) for path in files})
 
     def test_encoder_padding_changes_the_rows_cache_key_but_keeps_the_held_out_key(self):
         from anim import tracks_asset
@@ -1321,7 +1336,7 @@ class GpuRowTests(FittedBakeCase):
                 if baked:
                     self.assertEqual(produce.produce_reference(item, self.cache, None)["gpu"], self.GPU)
                 else:
-                    with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only"):
+                    with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only.*optix_env"):
                         produce.produce_reference(item, self.cache, None)
                 self.assertEqual(produce.produce_fit(fit, self.cache, {})["gpu"], self.GPU)
 
@@ -2430,12 +2445,3 @@ class SkipUnlockedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_reference_closure_traces_source_only():
-    files = {path.relative_to(bake.TOOLS).as_posix() for path in bake.stage_files("reference")}
-    assert "r3d/reference_render.py" in files
-    assert "r3d/mesh_source.py" in files
-    assert "r3d/simplify.py" not in files
-    assert "r3d/meshopt.py" not in files
-    assert not any(path.startswith("r3d/objects/") for path in files)

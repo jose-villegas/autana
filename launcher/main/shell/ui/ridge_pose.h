@@ -49,7 +49,7 @@ ridge_pose_within(ridge_vector_t a, ridge_vector_t b, int step) {
 /* A nearly flat device has no meaningful in-plane direction. */
 static inline ridge_vector_t
 ridge_pose_level_from_gravity(ridge_vector_t level, vec3f_t g) {
-    const float len = hypotf(g.x, g.y);
+    const float len = vec2f_length(vec3f_xy(g));
     if (len < GRAVITY_MIN_DIRECTION_STRENGTH) {
         return level;
     }
