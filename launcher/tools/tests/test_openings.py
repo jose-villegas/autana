@@ -132,3 +132,73 @@ class CaptureTests(unittest.TestCase):
             indices = np.asarray(page.levels[0])
             self.assertEqual(np.count_nonzero(indices != texture_asset.CUT), mask.sum())
             self.assertIn(tuple(np.rint(rgb[0, 0] * texture_asset.ONE).astype(int)), page.palette)
+
+
+class PipelineTests(unittest.TestCase):
+    def test_setting_enables_with_positive_metres_and_defaults_off(self):
+        from r3d.import_settings import SettingsError, load_geometry
+
+        geometry = {'alpha_mask': {'keep_alpha': .5}}
+        steps = SimpleNamespace(simplify=None)
+        load_geometry(geometry, steps)
+        self.assertIsNone(steps.cards.openings)
+        load_geometry(dict(geometry, cards={'openings': {'metre': UNIT}}), steps)
+        self.assertEqual(steps.cards.openings.metre, UNIT)
+        for openings in ({'metre': 0}, {'metre': True}, {'metre': UNIT, 'extra': 1}, {}):
+            with self.subTest(openings=openings), self.assertRaises(SettingsError):
+                load_geometry(dict(geometry, cards={'openings': openings}), steps)
+
+    @needs_llvm
+    def test_import_removes_pocket_faces_from_mesh_and_keeps_light_and_reference(self):
+        import pathlib
+        import tempfile
+        from unittest.mock import patch
+
+        from r3d import mesh_bundle, mesh_import, reference_render
+        from r3d.fit.copies import hidden_cards
+        from r3d.import_settings import load_geometry
+        from r3d.texture import texture_asset, uv_transfer
+        from tests.test_r3d_reference import sun_scene
+
+        source = fixture()
+        source.tri_t = source.tri_v.copy()
+        source.uv = np.zeros((len(source.p), 2))
+        source.colors = None
+        source.far_skin = None
+        source.two_sided = False
+        source.names = ['surface']
+        source.materials = {'surface': {'Kd': (1., 1., 1.)}}
+        source.object_names = list(map(str, range(EXTRA)))
+        job, scene = sun_scene([0., 0., 1.])
+        scene.tonemap_white = 0.
+        scene.indirect = SimpleNamespace(intensity=1.)
+        scene.camera = SimpleNamespace(component=SimpleNamespace(region=((-1., -1., 2.), (1., 1., 4.)),
+                                                                  near_z=.1, half_fov_short_tan=.5))
+        job.bake.indirect = None
+        job.bake.colour_merge_step = 1
+        job.object = None
+        job.settings = SimpleNamespace(seed=1, position_scale=None, alpha_keep=None, simplify=None, thin=None,
+                                       meshes=[], double_sided=set())
+        load_geometry({'alpha_mask': {'keep_alpha': .5}, 'cards': {'openings': {'metre': UNIT}}}, job.settings)
+        job.renderer = SimpleNamespace(visibility=None, face_samples=None, variant=SimpleNamespace(triangles=None))
+        job.asset_name = 'fixture'
+        with (patch.object(mesh_import, 'load_source', return_value=source),
+              patch.object(reference_render, 'load_source', return_value=source),
+              patch('r3d.cards.openings.street.street_eyes', return_value=STREET_EYES),
+              patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
+              tempfile.TemporaryDirectory() as directory):
+            geometry = mesh_import.bake_geometry(job, scene)
+            root = pathlib.Path(directory)
+            mesh_import.write_baked(job, scene, root, job.asset_name, geometry)
+            bundle = (root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes()
+            entries, copies = mesh_bundle.decode(bundle)
+            reference = reference_render.lit_source(job, scene, lit=False, hide_cards=True,
+                                                     hidden_cards=hidden_cards(entries, copies))
+        self.assertNotIn(INTERIOR, geometry.src.tri_o)
+        self.assertEqual(len(geometry.intersector.tris), len(source.tri_v))
+        self.assertFalse(reference.camera_hidden.any())
+        copy, = copies
+        np.testing.assert_array_equal(copy['source_triangles'], np.flatnonzero(source.tri_o == INTERIOR))
+        textures = {name: blob for name, kind, blob in entries if kind == texture_asset.TYPE}
+        texture = texture_asset.decode(textures[uv_transfer.texture_name(copy['mesh'], 0)])
+        self.assertEqual(texture.format, texture_asset.INDEX4_CUT)

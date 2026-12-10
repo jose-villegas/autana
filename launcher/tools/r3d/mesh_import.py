@@ -294,6 +294,54 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
     return stand_ins
 
 
+def bake_openings(src, job, scene, unit, source_rows, hidden_cards):
+    """Capture opening cards and return their shapes and source-local replacement mask."""
+    from r3d.cards.openings.capture import capture, texel_size
+    from r3d.cards.openings.emit import SHAPE_NAME, opening_shape
+    from r3d.cards.openings.holes import wall_holes
+    from r3d.cards.openings.pockets import pockets
+    from r3d.cards.openings.street import street_eyes, street_views
+    from r3d.cards.openings.walls import wall_planes
+    from r3d.mesh_source import camera_filter
+    from r3d.objects.instances import Instance
+    from r3d.reference_render import lit_source, reference_variant
+
+    camera = getattr(getattr(scene, "camera", None), "component", None)
+    if camera is None or camera.region is None or job.bake is None:
+        raise SettingsError("geometry.cards.openings needs a baked mesh renderer and a scene camera region")
+    replaced = np.zeros(len(src.tri_v), dtype=bool)
+    holes = [hole for plane in wall_planes(src, unit) for hole in wall_holes(src, plane)]
+    log(f"openings holes: {len(holes)} enclosed openings")
+    if not holes:
+        return [], replaced
+    src.alpha_test = AlphaTest(src, job.settings.alpha_keep)
+    query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
+    normals, _ = face_normals(src.p, src.tri_v)
+    eyes = street_eyes(query, normals, holes, camera)
+    detected = pockets(src, holes, street_views(src, holes, eyes, query), query)
+    if not detected:
+        return [], replaced
+    source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
+    size, _, _ = switch_inputs()
+    shapes = []
+    texels = 0
+    for index, pocket in enumerate(detected):
+        texel = texel_size(pocket, size, camera.half_fov_short_tan)
+        sampled = capture(pocket, source, job, scene, texel)
+        texels += sampled[0].size
+        shape = opening_shape([pocket], [sampled], tonemap_white=scene.tonemap_white, name=f"{SHAPE_NAME}-{index}")
+        replaced[pocket.tris] = True
+        shape["rule"]["match"] = None
+        shape["source_triangles"] = source_rows[pocket.tris].tolist()
+        placement = Instance(int(src.tri_o[pocket.tris[0]]), np.eye(3), np.zeros(3), False, 0.)
+        white = np.full((len(shape["positions"]), 2 * RGB_CHANNELS), lcol_asset.STORED_CHANNEL_MAX)
+        shape["copies"] = [(placement, (shape["positions"], white, shape["tris"], shape["materials"]))]
+        shapes.append(shape)
+    log(f"openings capture: {len(shapes)} cards, {texels} texels")
+    log(f"openings emit: {sum(len(shape['pages']) for shape in shapes)} cut pages")
+    return shapes, replaced
+
+
 def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None):
     """Everything a mesh needs before its colours are final: the source, its
     ray intersector and the simplified geometry with the colours a smooth bake
@@ -315,6 +363,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     source = with_triangles(kept_src, kept_src.tri_v, kept_src.tri_t, kept_src.tri_m) if settings.simplify else None
     source_owners = np.unique(src.tri_o) if source is not None else ()
     accepted_cards, card_report = [], None
+    opening_shapes = []
     # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
     if settings.cards is not None:
@@ -327,8 +376,17 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), spill={report['spill']:.3f}, "
                 f"objects kept={len(report['objects_kept'])}, accepted={report['accepted']}")
-        carded = card_decide.replaced_triangles(src, (shape['rule']['match'] for _, shape, _ in accepted_cards))
-        selected_cards = carded[keep]
+        matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
+        selected_cards = card_decide.replaced_triangles(src, matches)[keep]
+        openings = getattr(settings.cards, "openings", None)
+        if openings is not None:
+            rows = np.flatnonzero(~selected_cards)
+            remainder = with_triangles(kept_src, tri_v[rows], tri_t[rows], tri_m[rows], tri_o=kept_src.tri_o[rows])
+            source_rows = np.arange(len(src.tri_v))[keep][rows]
+            with recorder.step("openings", len(rows)) as step:
+                opening_shapes, replaced = bake_openings(remainder, job, scene, openings.metre, source_rows, matches)
+                selected_cards[rows[replaced]] = True
+                step["triangles_out"] = sum(len(shape["tris"]) for shape in opening_shapes)
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             drawn_elsewhere = np.setdiff1d(kept_src.tri_o[selected_cards], kept_src.tri_o[~selected_cards])
@@ -501,8 +559,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         step["triangles_out"] = len(tris)
     ceiling = getattr(renderer.variant, "ceiling", None)
     # Cards are paid first: each copy draws its card and each prototype stores it.
-    card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
-                      sum(report['triangles'] for _, _, report in accepted_cards))
+    opening_triangles = sum(len(shape["tris"]) for shape in opening_shapes)
+    card_triangles = (opening_triangles + sum(report['drawn'] for _, _, report in accepted_cards),
+                      opening_triangles + sum(report['triangles'] for _, _, report in accepted_cards))
     deferred_skirts: skirts.SkirtEdges | None = None
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners):
@@ -556,6 +615,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         shade_cards(src, job, scene, group, card_shape, occluder, bounce)
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
+    if opening_shapes:
+        shapes = [*(shapes or ()), *opening_shapes]
     if card_report is not None:
         mesh_report['cards'] = card_report
     if len(source_owners):
@@ -883,6 +944,8 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
                        colour_set=0 if cards_only else index, owner=job.object.name if job.object else name,
                        match=shape["rule"]["match"], first=first_name,
                        source=geometry.src.object_names[int(instance.object_name)], fars=fars)
+            if "source_triangles" in shape:
+                row["source_triangles"] = shape["source_triangles"]
             rows.append(row)
     return entries, rows
 

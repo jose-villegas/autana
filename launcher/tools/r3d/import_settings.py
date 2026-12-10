@@ -294,7 +294,7 @@ def load_geometry(table, steps):
     if "cards" in table or steps.alpha_keep is not None:
         cards = table.get("cards", {})
         where = "geometry.cards"
-        check_keys(cards, (), where, optional=("epsilon", "area_cost", "never", "always"))
+        check_keys(cards, (), where, optional=("epsilon", "area_cost", "never", "always", "openings"))
         if steps.alpha_keep is None:
             raise SettingsError("geometry.cards needs geometry.alpha_mask")
         epsilon = number(cards.get("epsilon", CARD_EPSILON), f"{where}.epsilon")
@@ -307,7 +307,13 @@ def load_geometry(table, steps):
         always = strings(cards.get("always", []), f"{where}.always")
         if set(never) & set(always):
             raise SettingsError("geometry.cards names a material in both never and always")
-        steps.cards = SimpleNamespace(never=never, always=always, epsilon=epsilon, area_cost=cost)
+        openings = None
+        if "openings" in cards:
+            opening_field = f"{where}.openings"
+            openings = load_fields(cards["openings"], {"metre": number}, opening_field)
+            if openings.metre <= 0:
+                raise SettingsError(f"{opening_field}.metre must be positive")
+        steps.cards = SimpleNamespace(never=never, always=always, epsilon=epsilon, area_cost=cost, openings=openings)
     if "thin" in table:
         steps.thin = load_fields(table["thin"], {"material": text, "keep": number}, "geometry.thin")
     if "simplify" in table:
@@ -903,7 +909,11 @@ def load_scene(path):
             raise SettingsError("scene.bake.ao.indirect is read by no placed mesh: no baked renderer takes bounced light")
     if "indirect" in values and not bounced:
         raise SettingsError("scene indirect settings is read by no placed mesh")
-    region_users = any(item.renderer.fit or (item.object.kind == "mesh_renderer" and item.settings.simplify)
+    openings = [item for item in jobs if item.object.kind == "mesh_renderer"
+                and item.settings.cards and item.settings.cards.openings]
+    if openings and (not region or any(not item.bake for item in openings)):
+        raise SettingsError("geometry.cards.openings needs a baked mesh renderer and a scene camera region")
+    region_users = bool(openings) or any(item.renderer.fit or (item.object.kind == "mesh_renderer" and item.settings.simplify)
                        for item in jobs)
     for name, present, needed in (("lights", bool(lights), lit or (runtime_lit and bool(lights))),
                                   ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None)),

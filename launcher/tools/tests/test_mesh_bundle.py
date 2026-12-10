@@ -1048,7 +1048,7 @@ class BundlePackTests(SceneFiles):
         kind, raw = entries[mesh_bundle.MANIFEST]
         manifest = bytearray(raw)
         fields = list(mesh_bundle.HEADER.unpack_from(manifest))
-        fields[0] = mesh_bundle.VERSION + 1
+        fields[0] = mesh_bundle.EXTENDED_VERSION + 1
         mesh_bundle.HEADER.pack_into(manifest, 0, *fields)
         entries[mesh_bundle.MANIFEST] = kind, manifest
         bundle.write_bytes(encode_pack([(name, kind, data) for name, (kind, data) in entries.items()]))

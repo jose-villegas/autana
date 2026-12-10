@@ -1225,6 +1225,8 @@ def main(argv=None):
     parser.add_argument("--surface-weight", type=float, default=0.0, help="weight of the source-surface envelope")
     parser.add_argument("--surface-margin", type=float, default=0.0, help="source envelope margin in local start edge scales")
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
+    parser.add_argument("--exclude-source-triangles", type=json.loads, default=(),
+                        help="source triangle IDs replaced by shapes and excluded from the fit surface envelope")
     parser.add_argument("--hidden-cards", type=json.loads,
                         help="JSON card matches from the full bundle; defaults to the start's cards")
     parser.add_argument("--copies", help="a carved start bundle: fit its copies' colours alongside the rest")
@@ -1293,6 +1295,14 @@ def main(argv=None):
 
             source_exclude = thin_triangles(source.p, source.tri_v, job.renderer.variant.triangles,
                                             thinned_triangles(job.settings.thin, source.tri_m, source.names))
+        if args.exclude_source_triangles:
+            indices = np.asarray(args.exclude_source_triangles)
+            if (indices.ndim != 1 or indices.dtype.kind not in "iu" or np.any(indices < 0)
+                    or np.any(indices >= len(source.tri_v))):
+                raise ValueError("excluded source triangle IDs are outside the source")
+            if source_exclude is None:
+                source_exclude = np.zeros(len(source.tri_v), dtype=bool)
+            source_exclude[indices] = True
         carved = None
         if copies is not None:
             carved = np.zeros(len(source.object_names), dtype=bool)

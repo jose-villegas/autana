@@ -230,6 +230,10 @@ group becomes a double-sided shape with vertex colours,
 | Ordinary geometry | Excluded or rejected objects keep their geometry and follow the applicable mesh and [thin](#thin) rules. |
 | Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
+`geometry.cards.openings = { metre = ... }` enables lit cards for enclosed wall openings.
+`metre` is the positive number of model units per metre. This option needs a baked mesh
+renderer and a scene camera region. Omit it to disable opening cards.
+
 1. Select and bake planes by probe-weighted area. Resume selection by the
    combined shortfall in individual object coverage or if the silhouettes
    still fail.

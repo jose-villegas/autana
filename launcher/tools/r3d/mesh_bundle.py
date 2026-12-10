@@ -17,6 +17,8 @@ SUFFIX = ".bundle"
 MANIFEST = "copies"
 MANIFEST_TYPE = b"MCOP"
 VERSION = 3
+# Bundles with source attribution add one JSON metadata string per copy.
+EXTENDED_VERSION = 4
 HEADER = struct.Struct("<HHIII")
 U8_MAX = (1 << 8) - 1
 U16_MAX = (1 << 16) - 1
@@ -28,6 +30,8 @@ FAR = struct.Struct(f"<{NAME_BYTES}sfBBB")
 FAR_BYTES = FAR.size * FARS_MAX
 METADATA = struct.Struct("<4I")
 METADATA_FIELDS = ("owner", "first", "source", "match")
+EXTENDED_FIELDS = ("source_triangles",)
+EXTENDED_METADATA = struct.Struct("<5I")
 HASH_HEX_DIGITS = 8
 PART_SUFFIX = "~p"
 FAR_SUFFIX = "~far"
@@ -126,13 +130,15 @@ def decode_fars(data):
 def encode_manifest(copies):
     if len(copies) > U16_MAX:
         raise PackError("too many copies in a mesh bundle")
+    extended = any(any(key in row for key in EXTENDED_FIELDS) for row in copies)
+    layout = EXTENDED_METADATA if extended else METADATA
     strings, offsets, records = bytearray(), {}, []
     for row in copies:
         metadata = []
-        for key in METADATA_FIELDS:
-            value = row[key]
-            if key == "match":
-                value = json.dumps(value, sort_keys=True)
+        values = [row[key] for key in METADATA_FIELDS[:-1]] + [json.dumps(row["match"], sort_keys=True)]
+        if extended:
+            values.append(json.dumps({key: row[key] for key in EXTENDED_FIELDS if key in row}, sort_keys=True))
+        for value in values:
             if "\0" in value:
                 raise PackError("mesh bundle metadata contains NUL")
             if value not in offsets:
@@ -143,9 +149,10 @@ def encode_manifest(copies):
                        TRANSFORM.pack(*[v for axis in row["matrix"] for v in axis], *row["position"]) +
                        RENDERER.pack(row["colour_set"], field(row["mesh"], "mesh")) +
                        encode_fars(row.get("fars", ())) +
-                       METADATA.pack(*metadata))
+                       layout.pack(*metadata))
     data = b"".join(records)
-    result = HEADER.pack(VERSION, 0, len(copies), HEADER.size + len(data), len(strings)) + data + strings
+    version = EXTENDED_VERSION if extended else VERSION
+    result = HEADER.pack(version, 0, len(copies), HEADER.size + len(data), len(strings)) + data + strings
     decode_manifest(result)
     return result
 
@@ -154,9 +161,10 @@ def decode_manifest(data):
     if len(data) < HEADER.size:
         raise PackError("mesh bundle manifest header is truncated")
     version, reserved, count, at, size = HEADER.unpack_from(data)
-    if version != VERSION:
+    if version not in (VERSION, EXTENDED_VERSION):
         raise PackError("unknown mesh bundle manifest version")
-    stride = NAME.size + TRANSFORM.size + RENDERER.size + FAR_BYTES + METADATA.size
+    layout = EXTENDED_METADATA if version == EXTENDED_VERSION else METADATA
+    stride = NAME.size + TRANSFORM.size + RENDERER.size + FAR_BYTES + layout.size
     if reserved or count > U16_MAX or at != HEADER.size + count * stride or at + size != len(data):
         raise PackError("mesh bundle manifest sections are invalid")
     strings = data[at:]
@@ -179,12 +187,22 @@ def decode_manifest(data):
                    matrix=[list(transform[i:i + TRANSFORM_AXES])
                            for i in range(0, TRANSFORM_AXES ** 2, TRANSFORM_AXES)],
                    position=list(transform[TRANSFORM_AXES ** 2:]))
-        for key, start in zip(METADATA_FIELDS, METADATA.unpack_from(data, offset)):
+        values = []
+        for start in layout.unpack_from(data, offset):
             end = strings.find(b"\0", start)
             if start >= len(strings) or end < 0 or (start and strings[start - 1]):
                 raise PackError("mesh bundle metadata string is invalid")
-            text = strings[start:end].decode("utf-8")
-            row[key] = json.loads(text) if key == "match" else text
+            values.append(strings[start:end].decode("utf-8"))
+        if version == EXTENDED_VERSION:
+            extra = json.loads(values.pop())
+            if not isinstance(extra, dict) or set(extra) - set(EXTENDED_FIELDS):
+                raise PackError("mesh bundle extended metadata is invalid")
+            for ids in extra.values():
+                if not isinstance(ids, list) or any(type(index) is not int or index < 0 for index in ids):
+                    raise PackError("mesh bundle source ids must be nonnegative integers")
+            row.update(extra)
+        values[-1] = json.loads(values[-1])
+        row.update(zip(METADATA_FIELDS, values, strict=True))
         copies.append(row)
     return copies
 

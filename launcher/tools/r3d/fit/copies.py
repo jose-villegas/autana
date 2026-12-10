@@ -54,7 +54,7 @@ def hidden_cards(entries, rows):
         levels = row.get("fars", ())
         if levels and levels[0]["error"] == 0 and levels[0]["mesh"] == row["mesh"]:
             impostors.append(row["source"])
-        else:
+        elif row["match"] is not None:
             cards.append(row["match"])
     if impostors:
         cards.append({CARD_MATCH_OBJECTS: impostors})
