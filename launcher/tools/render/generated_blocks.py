@@ -135,7 +135,7 @@ def mean_de_cells(body):
     """{(table, first cell, column): cell} of each mean dE76 column of each
     table row of `body`; `table` counts the tables, so ranks in one do not
     meet another's."""
-    from render.render_compare import REFERENCE_SCORES
+    from render.reference_scores import REFERENCE_SCORES
 
     headings = {label for field, label, _ in REFERENCE_SCORES if field == "mean_delta_e"}
     headings.update(label for _, field, label, _ in look_score_columns() if field == "mean_delta_e")

@@ -26,7 +26,7 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from docs.plot_style import FIGURE_SIZE, SLOTS, figure, save_themed_plot  # noqa: E402
 from r3d.framegen.framegen_score import DISPLAY_STEP_MS  # noqa: E402
-from render.render_compare import REFERENCE_MEAN_SCORES  # noqa: E402
+from render.reference_scores import REFERENCE_MEAN_SCORES  # noqa: E402
 
 # The worst frames are the ones a viewer sees; the mean hides them.
 WORST_PERCENTILE = 95

@@ -31,7 +31,7 @@ from r3d.reference_set import (ReferenceInputs, HELD_OUT, poses_text, reference_
 from r3d import log  # noqa: E402
 from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.mesh_bundle import start_file
-from render.render_compare import REFERENCE_IMAGE_SCORES, ReferenceStats
+from render.reference_scores import REFERENCE_IMAGE_SCORES, ReferenceStats
 
 CSV_FIELDS = ("cost_weight", "triangles", "predicted_ms", "board_ms",
               *(field for field, _, _ in REFERENCE_IMAGE_SCORES))

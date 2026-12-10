@@ -32,7 +32,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "perf"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from capture import capture_board, require_same_board, QUARTERS, select_quarter
-from render.render_compare import REFERENCE_SCORES, REFERENCE_IMAGE_SCORES, REFERENCE_MEAN_SCORES
+from render.reference_scores import REFERENCE_SCORES, REFERENCE_IMAGE_SCORES, REFERENCE_MEAN_SCORES
 
 
 DESTINATION = (368, 448)

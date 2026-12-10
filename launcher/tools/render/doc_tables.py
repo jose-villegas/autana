@@ -76,7 +76,7 @@ def collapsed(summary, table):
 
 
 def scores(path):
-    from render.render_compare import parse_reference_lines
+    from render.reference_scores import parse_reference_lines
 
     found = parse_reference_lines(path.read_text(encoding="utf-8"))
     if not found:
@@ -163,7 +163,7 @@ def write_small_fill(work, out, scene_id, object_name, data):
 
 def score_table(rows):
     """A fidelity table of (label, scores) rows in the order given."""
-    from render.render_compare import REFERENCE_SCORES
+    from render.reference_scores import REFERENCE_SCORES
 
     return markdown(["Variant", *(label for _, label, _ in REFERENCE_SCORES)],
                     [(label, *stats.cells()) for label, stats in rows])
@@ -171,7 +171,7 @@ def score_table(rows):
 
 def look_score_columns():
     """Columns of the indirect-look table for the physical and own references."""
-    from render.render_compare import REFERENCE_IMAGE_SCORES
+    from render.reference_scores import REFERENCE_IMAGE_SCORES
 
     return tuple((reference, field, f"{label}, {reference}", precision)
                  for field, label, precision in REFERENCE_IMAGE_SCORES
@@ -181,7 +181,7 @@ def look_score_columns():
 
 def write_tables(work, out, scene_id, object_name):
     """The CPU fidelity tables of the scene's renderer `object_name`."""
-    from render.render_compare import ReferenceStats
+    from render.reference_scores import ReferenceStats
 
     out.mkdir(parents=True, exist_ok=True)
     indirect = scores(work / "indirect-compare.log")
