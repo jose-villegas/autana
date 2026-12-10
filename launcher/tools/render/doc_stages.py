@@ -462,9 +462,9 @@ class Keeper:
             return self.made[folder]
 
     def start(self, job, scene):
-        from r3d.process_budget import PREPARE_BYTES
+        from r3d.process_budget import START_BYTES
         folder = self.doc("start", self.keys(job, scene)["start"], code_digest(write_start))
-        return self.keep(folder, make_kept, folder, write_start, job, scene, estimates=PREPARE_BYTES, priority=True)
+        return self.keep(folder, make_kept, folder, write_start, job, scene, estimates=START_BYTES, priority=True)
 
     def references(self, job, scene):
         from bake.produce import read_references, reference_folder
@@ -704,7 +704,7 @@ def _gpu(args, out, work, executor):
     from r3d.bake_fidelity import build_host
     from r3d.cost_model import load
     from r3d.reference_set import HELD_OUT
-    from r3d.process_budget import MEASURE_BYTES, SMOKE_PREPARE_BYTES, FIT_BYTES
+    from r3d.process_budget import MEASURE_BYTES, ORBIT_BYTES, SMOKE_PREPARE_BYTES, FIT_BYTES
 
     scene_path = args.scene
     scene = load_scene(scene_path)
@@ -786,6 +786,11 @@ def _gpu(args, out, work, executor):
     run_sweep_points(work, points, run_point)
     sweep = sweep_rows(work, points)
     light_sheets(light, out, work, measure, comparisons)
+    if args.orbit_material:
+        executor.submit(run, [sys.executable, ROOT / "launcher/tools/r3d/cards/octahedral/orbit.py", scene_path,
+                              "--object", args.object, "--material", args.orbit_material, "--side", args.orbit_side,
+                              "--out", out / "render/gpu/impostor-orbit.gif"], work / "orbit.log",
+                        estimates=ORBIT_BYTES).result()
     write_sweep_csv(out / "sweep.csv", sweep)
     plot_pareto(out / "render/gpu/appearance-pareto.png", sweep)
     (out / f"tables/{id}-budget.md").write_text(markdown(
@@ -875,6 +880,8 @@ def main(argv=None):
     parser.add_argument("--build-commit", help="capture commit, default HEAD; firmware sources must still match")
     parser.add_argument("--captures", type=Path, default=ROOT / "docs/render/data")
     parser.add_argument("--bakes", type=Path, default=ROOT / "launcher/tools/results/meshlet-sizes/bakes")
+    parser.add_argument("--orbit-material", help="gpu: circle the prototype drawn mostly in this material")
+    parser.add_argument("--orbit-side", type=int, help="gpu: the orbit's octahedral grid side")
     args = parser.parse_args(argv)
     try:
         validate_mode(args.smoke, args.check)

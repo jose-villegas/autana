@@ -25,8 +25,13 @@ FLOORS = (GIB, GIB // 2, GIB // 4)
 FIT_BYTES = (22 * GIB // 10, 7 * GIB // 10, 22 * GIB // 10)
 PREPARE_BYTES = (21 * GIB // 4, 0, 21 * GIB // 4)
 BAKE_BYTES = (17 * GIB // 4, 0, 17 * GIB // 4)
+# A doc stage's start peaked at 10.23e9 B in the largest scene; its reservation is that plus a tenth, more than a
+# 10.9 GB WSL holds beside its floor, so a start there runs with no other worker beside it.
+START_BYTES = (11_253_000_000, 0, 11_253_000_000)
 MEASURE_BYTES = (3 * GIB // 2, 128 * 1024 ** 2, 3 * GIB // 2)
 SMOKE_PREPARE_BYTES = (2 * GIB, 0, 2 * GIB)
+# The doc orbit loads the scene's whole source; its ray queries reserve what a measure's do.
+ORBIT_BYTES = (17 * GIB // 4, 128 * 1024 ** 2, 17 * GIB // 4)
 GPU_QUERY_FAILURE_SECONDS = 300
 GPU_QUERY_LOG_SECONDS = 60
 _task_reservation = None

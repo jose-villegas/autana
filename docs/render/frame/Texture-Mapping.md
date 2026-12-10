@@ -30,6 +30,8 @@ flowchart LR
 A pixel's colour is one load from the texture's colormap: a row per light
 level, a column per palette colour. The texture builds it at open, lit by
 its tint, from black at level 0 up to `R3D_TEXTURE_LIGHT_LEVELS - 1`.
+A pixel takes only the vertex light's brightness: where a texture draws, a
+vertex's own hue, such as the warm bounce on Sponza's floor, is lost.
 
 | | INDEX4 | MASK1 |
 |---|---|---|
@@ -104,7 +106,8 @@ CIE76 is the distance between two colours in CIELAB.
 ## Related
 
 - [LTEX](../../assets/formats/LTEX.md): the texture's bytes, its levels and
-  palette, and a textured frame against its source
+  palette, the scenes drawn textured, and each one's textured frame
+  against its source
 - [Mesh-Rendering.md](../Mesh-Rendering.md): the raster this fill is part of
 - [Render-Settings.md](../Render-Settings.md): `texture.divide_px`,
   `texture.affine_bend`, `texture.affine_level` and `texture.far_level`

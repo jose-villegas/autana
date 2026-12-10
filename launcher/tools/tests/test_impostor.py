@@ -110,7 +110,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
     def sweep(self, objects, coarse=None, *, impostor=None, levels=None):
-        from r3d.cards.impostor import make_impostor, measured_switch
+        from r3d.cards.impostor import SwitchView, make_impostor, measured_switch
         from r3d.light import AlphaTest
         from r3d.ray_query import RayQuery
 
@@ -126,8 +126,8 @@ class ImpostorTests(unittest.TestCase):
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         level = coarse or (positions, triangles)
         levels = levels or (lambda tolerance: level)
-        return measured_switch(src, carved, impostor, scene, query, {0: levels}, SWEEP_TOLERANCE_PX,
-                               size=SWEEP_RENDER_SIZE)
+        view = SwitchView(query, SWEEP_RENDER_SIZE, 1.0, SWEEP_TOLERANCE_PX, 0.0)
+        return measured_switch(src, carved, impostor, scene, {0: levels}, view)
 
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
         from r3d.cards.impostor import sweep_pixels
@@ -218,6 +218,29 @@ class ImpostorTests(unittest.TestCase):
         _, rows = self.sweep({'frame': frame}, impostor=Impostor(shape, 0., 0., 0., 0.))
         self.assertEqual(rows[-1].pixels, smallest)
         self.assertGreater(rows[-1].iou, 0)
+
+    def test_a_view_dependent_impostor_is_judged_by_the_view_toward_each_eye(self):
+        from dataclasses import replace
+
+        from r3d.cards.impostor import make_impostor
+
+        slab = {'slab': (SLAB, BOX_FACES)}
+        settings, src = source_of(self.root, slab)
+        plain = make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed)
+        aside = dict(plain.shape, positions=plain.shape['positions'] + [0, 0, -SIDE])
+        directions = []
+
+        def toward_eye(direction):
+            directions.append(direction)
+            return 1
+
+        viewed = replace(plain, views=(aside, plain.shape), view_of=toward_eye)
+        self.assertEqual(self.sweep(slab, impostor=viewed), self.sweep(slab, impostor=plain))
+        # The camera region sits above the slab along +z, so every eye's copy-local direction points that way.
+        self.assertTrue(directions and all(direction[2] > 0 for direction in directions))
+        np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1.0, err_msg="view_of gets unit directions")
+        self.assertNotEqual(self.sweep(slab, impostor=replace(viewed, view_of=lambda direction: 0))[1],
+                            self.sweep(slab, impostor=plain)[1])
 
     def test_slab_switches_at_the_largest_height_its_cards_stay_within_a_pixel(self):
         from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, sweep_pixels

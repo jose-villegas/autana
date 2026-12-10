@@ -28,7 +28,7 @@ from scipy import ndimage
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from anim import track_host
-from r3d.import_settings import load_scene
+from r3d.import_settings import load_scene, scene_mesh_renderer
 from r3d.lit_mesh import finest_triangles, read_lit_mesh
 from r3d.poses import camera_basis, camera_rays, flight_camera, parse_poses
 from r3d.ray_query import RayQuery
@@ -200,12 +200,12 @@ def count_shown(path, coverage, grid):
 
 
 def shown(args, scene):
-    jobs = [job for job in scene.renderers if job.object.name == args.object and job.renderer.fit is not None]
-    if len(jobs) != 1:
-        raise ValueError('--object must select exactly one fitted mesh renderer')
+    job = scene_mesh_renderer(scene, args.object)
+    if job is None or job.renderer.fit is None:
+        raise ValueError('--object must select a fitted mesh renderer')
     from r3d.reference_set import probe_face, probe_views
 
-    settings, camera = jobs[0].settings, scene.camera.component
+    settings, camera = job.settings, scene.camera.component
     face = probe_face(settings)
     views = probe_views(settings, camera)
     coverage = (face, face, views.face_lens, camera.near_z, views.training)

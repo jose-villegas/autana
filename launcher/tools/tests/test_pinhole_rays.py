@@ -26,7 +26,8 @@ class PinholeRays(unittest.TestCase):
         camera = SimpleNamespace(background=0, path=SimpleNamespace(animation='camera.anim.toml', node='camera'),
                                  half_fov_short_tan=1.0, near_z=0.1)
         settings = SimpleNamespace(fit=SimpleNamespace(probes=SimpleNamespace(face=5)))
-        job = SimpleNamespace(object=SimpleNamespace(name='wall'), renderer=SimpleNamespace(fit=True), settings=settings)
+        wall = SimpleNamespace(name='wall', kind='mesh_renderer')
+        job = SimpleNamespace(object=wall, renderer=SimpleNamespace(fit=True), settings=settings)
         camera_object = SimpleNamespace(kind='camera', component=camera)
         self.scene = SimpleNamespace(camera=camera_object, objects=[camera_object], renderers=[job])
 

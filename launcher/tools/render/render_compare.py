@@ -83,6 +83,10 @@ GAIN = 8
 ZOOM = 4
 CROP_FRAMES = 2
 CSV_HEADER = "frame,time_ms,changed_pct,mean_abs,holes_a,holes_b"
+CHANGED_MAGENTA = (255, 0, 255)
+DIFF_ZOOM = 3  # a diff panel enlarges the changed pixels' box this many times
+DIFF_DIM = 0.5  # the share of B's brightness a diff panel keeps under its changed pixels
+DIFF_MARGIN = 4  # pixels kept around the changed box
 @dataclass
 class ReferenceStats:
     """Perceptual error of a host render against an offline reference."""
@@ -191,9 +195,31 @@ def reference_measure(render, reference):
 
 def edge_overlay(reference):
     """The reference dimmed, with its edge pixels (see edge_mask) in magenta."""
-    pixels = np.asarray(reference.convert("RGB"), dtype=float) * 0.5
-    pixels[edge_mask(reference)] = (255, 0, 255)
-    return Image.fromarray(pixels.astype(np.uint8))
+    return Image.fromarray(diff_pixels(reference.convert("RGB"), edge_mask(reference)))
+
+
+def diff_pixels(pixels, changed):
+    """`pixels` (H x W x 3) dimmed to DIFF_DIM, with the `changed` ones in CHANGED_MAGENTA, as uint8."""
+    out = np.asarray(pixels, dtype=float) * DIFF_DIM
+    out[changed] = CHANGED_MAGENTA
+    return out.astype(np.uint8)
+
+
+def diff_panel(a, b, zoom=DIFF_ZOOM):
+    """(label, picture): B dimmed with the pixels that differ from A in magenta, cut to the box around them plus
+    DIFF_MARGIN, enlarged `zoom` times; the label counts the changed pixels. Whole and unenlarged when none do."""
+    _same_size(a, b)
+    pa, pb = _pixels(a), _pixels(b)
+    changed = np.any(pa != pb, axis=2)
+    picture = Image.fromarray(diff_pixels(pb, changed))
+    count = int(changed.sum())
+    if count:
+        ys, xs = np.nonzero(changed)
+        box = (max(0, xs.min() - DIFF_MARGIN), max(0, ys.min() - DIFF_MARGIN),
+               min(picture.width, xs.max() + 1 + DIFF_MARGIN), min(picture.height, ys.max() + 1 + DIFF_MARGIN))
+        picture = picture.crop(box)
+        picture = picture.resize((picture.width * zoom, picture.height * zoom), Image.Resampling.NEAREST)
+    return f"{count} px changed" + (f", x{zoom}" if count else ""), picture
 
 
 def heat_scale(width, caption="CIE76 dE per pixel: black matches, red about 20, yellow 50 or more"):

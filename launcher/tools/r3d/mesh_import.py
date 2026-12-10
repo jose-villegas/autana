@@ -16,7 +16,7 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 """
 
 import argparse
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -61,8 +61,8 @@ from r3d.objects.stacked_copies import stacked_copies
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
-from r3d.cards.impostor import (always_card, coarsest_triangles, drawn_levels, make_impostor, measured_switch,
-                                single_card, with_switch_error)
+from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
+                                measured_switch, single_card, with_switch_error)
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.repair import seal_tolerance
@@ -602,18 +602,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     return geometry
 
 
-@dataclass(frozen=True)
-class SwitchView:
-    """Where the switch is measured: the camera region's query (None without a region), the sweep's picture size,
-    its scale to the panel, the tolerance and hysteresis in its pixels, and the asset's world placement."""
-    query: object
-    size: tuple
-    panel_scale: float
-    tolerance: float
-    hysteresis: float
-    placement: object
-
-
 def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder):
     """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
     stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
@@ -651,10 +639,8 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         # An authored impostor is the only level even where it stores more; it still measures its rows.
         candidate = candidate and (authored or triangles < coarsest)
         if candidate or details is not None:
-            switch, sweep = measured_switch(src, shape, impostor, scene, view.query, levels, view.tolerance,
-                                            size=view.size, panel_scale=view.panel_scale, placement=view.placement,
-                                            details=details)
-            impostor = with_switch_error(impostor, shape, switch, view.tolerance + view.hysteresis)
+            switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details)
+            impostor = with_switch_error(impostor, shape, switch, view.limit)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0
