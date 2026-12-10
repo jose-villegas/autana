@@ -278,6 +278,26 @@ class MaterialIdsTests(unittest.TestCase):
         diff = material_ids.diff_classes(drawn[0], drawn[0], textured[0], [True, False])
         self.assertEqual(diff[0, 0], material_ids.AGREE_TEXTURED)
 
+    def test_object_pixels_credits_a_stand_in_to_each_listed_object(self):
+        import object_pixels
+        from tests.test_fit_copies import copy_row, masked_entries
+
+        root, bundle, source, _mesh, metadata = self.capture(('first', 'second'))
+        source.tri_o = np.array([0, 1])
+        source.object_names = ['near', 'represented_a', 'represented_b']
+        shape = dict(copy_row('first', 'near'), stand_in_objects=[1, 2])
+        entries, _ = mesh_bundle.decode(bundle.read_bytes())
+        entries = [entry for entry in entries if entry[0] != 'first'] + masked_entries('first')
+        bundle.write_bytes(mesh_bundle.encode(entries, [shape]))
+        digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+        for row in metadata['entries']:
+            row['bundle_sha256'] = digest
+        (root / 'entries.json').write_text(json.dumps(metadata))
+        with mock.patch.object(material_ids, 'drawn_assets', return_value=(source, None, bundle, None, None)):
+            counts = object_pixels.object_counts(None, None, root)
+        self.assertEqual(counts, {(frame, name): count for frame in range(2)
+                                  for name, count in [('represented_a', 2), ('represented_b', 1)]})
+
     def test_excluding_material_preserves_classes_on_other_pixels(self):
         module = material_ids
         source = surfaces()

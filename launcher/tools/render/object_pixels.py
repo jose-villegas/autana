@@ -4,9 +4,9 @@
     object_pixels.py compare A.csv B.csv [--label-a TEXT] [--label-b TEXT] [--reduced SHARE]
 
 count reads a capture written with `scene_viewer.sh SCENE --view triangles --ids IDS_DIR` (the same
---frames and --dt for both revisions), maps every pixel's drawn triangle to its nearest source triangle,
-as `render_compare.py --material-ids` does (the scene's other renderers are left out), and writes one `frame,object,pixels` row for each source
-object a frame shows. Run it in the checkout that made the capture: it reads that checkout's bakes.
+--frames and --dt for both revisions). It credits each pixel to the nearest source triangle's object,
+or to each object listed by a stand-in shape. The output has one `frame,object,pixels` row for each
+source object a frame shows. Run it in the checkout that made the capture: it reads that checkout's bakes.
 
 compare sums each object over the path and lists every object A draws and B never does, exiting 1 if
 there is one. With --reduced SHARE it also lists, without failing, the objects B draws with less than SHARE

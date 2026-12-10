@@ -112,8 +112,8 @@ def drawn_assets(scene_path, object_name):
 def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *, drawn_objects=None, object_maps=None,
               other_bundles=False):
     """Captured material and texture maps, optionally collecting all source objects mapped by the bundle and, in
-    `object_maps`, each frame's map of the source object every pixel's triangle maps to. With `other_bundles`, the
-    entries of a scene's other renderers are passed over and their pixels left empty."""
+    `object_maps`, each frame's source object at every pixel. A stand-in shape credits each listed object, using
+    extra map planes when a pixel represents several. With `other_bundles`, other renderers' pixels are empty."""
     from r3d.lit_mesh import read_bundle_mesh
     from r3d.texture import uv_transfer
 
@@ -149,6 +149,17 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
     textures = parse_pack(pack) if pack is not None else {}
     meshes, mappings = {}, {}
     search = uv_transfer.material_search(source)
+    stand_ins = defaultdict(set)
+    if object_maps is not None or drawn_objects is not None:
+        for copy in copies:
+            owners = copy.get('stand_in_objects', ())
+            if not owners:
+                continue
+            if max(owners) >= len(source.object_names):
+                raise ValueError(f"{copy['mesh']}: stand-in object is outside the source")
+            for mesh in {copy['mesh']} | mesh_bundle.copy_far_meshes([copy]):
+                stand_ins[mesh].update(owners)
+    stand_ins = {mesh: sorted(owners) for mesh, owners in stand_ins.items()}
 
     def mapped_entry(row):
         name = row['entry']
@@ -178,6 +189,7 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
         ids = np.fromfile(path, '<u4').reshape(metadata['height'], metadata['width'])
         material = np.full(ids.shape, EMPTY, dtype=np.int32)
         owner = np.full(ids.shape, EMPTY, dtype=np.int32)
+        extra_owners = []
         pattern = np.zeros(ids.shape, dtype=bool)
         next_id = 1
         for row, other in frames.get(frame, ()):
@@ -198,7 +210,15 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
             local = ids[own].astype(np.int64) - first_id
             material[own] = source_material[local]
             if object_maps is not None:
-                owner[own] = np.asarray(source.tri_o)[near[local]]
+                represented = stand_ins.get(row['entry'])
+                if represented and local.size:
+                    owner[own] = represented[0]
+                    for index, obj in enumerate(represented[1:]):
+                        if index == len(extra_owners):
+                            extra_owners.append(np.full_like(owner, EMPTY))
+                        extra_owners[index][own] = obj
+                else:
+                    owner[own] = np.asarray(source.tri_o)[near[local]]
             if codes is not None:
                 pattern[own] = codes[local] != uv_transfer.PLAIN
         if np.any(ids >= next_id):
@@ -206,12 +226,16 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
         materials.append(material)
         textured.append(pattern)
         if object_maps is not None:
-            object_maps.append(owner)
+            object_maps.append(np.stack([owner, *extra_owners]) if extra_owners else owner)
     if drawn_objects is not None:
         owners = np.asarray(source.tri_o)
         for row in bundle_placements(entries, copies, placement):
-            near, _, _ = mapped_entry(row)
-            drawn_objects.update(np.unique(owners[near]))
+            represented = stand_ins.get(row['entry'])
+            if represented:
+                drawn_objects.update(represented)
+            else:
+                near, _, _ = mapped_entry(row)
+                drawn_objects.update(np.unique(owners[near]))
     return materials, textured
 
 

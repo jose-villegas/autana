@@ -39,7 +39,7 @@ def fixture(*, panel=False, extra=None):
     if extra == 'hidden':
         quad(EXTRA, [(-.1, -.1, -2), (.1, -.1, -2), (0, .1, -2), (0, .1, -2.2)])
     if extra == 'protruding':
-        quad(EXTRA, [(0, -.1, -.4), (0, .1, -.4), (2.1, -.1, .2), (2.1, .1, .2)])
+        quad(EXTRA, [(0, -.1, -.4), (0, .1, -.4), (1.2, -.1, .2), (1.2, .1, .2)])
     return SimpleNamespace(p=np.array(points), tri_v=np.array(triangles), tri_o=np.array(owners),
                            tri_m=np.zeros(len(triangles), dtype=int), textures=[None])
 
@@ -57,30 +57,36 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(len(holes), 1)
         query = RayQuery(source.p, source.tri_v)
         views = street_views(source, holes, eyes, query)
-        return pockets(source, holes, views, query)
+        return pockets(source, holes, views, query), views
 
     @needs_llvm
     def test_room_drops(self):
         source = fixture()
-        found = self.detect(source)
+        found, _ = self.detect(source)
         self.assertEqual(len(found), 1)
         np.testing.assert_array_equal(found[0].tris, np.flatnonzero(source.tri_o == INTERIOR))
 
     @needs_llvm
     def test_flat_panel_stays(self):
-        self.assertEqual(self.detect(fixture(panel=True)), [])
+        found, _ = self.detect(fixture(panel=True))
+        self.assertEqual(found, [])
 
     @needs_llvm
     def test_protruding_part_stays(self):
         source = fixture(extra='protruding')
-        found = self.detect(source, np.vstack([STREET_EYES, [2.4, 0, 1]]))
+        found, views = self.detect(source, np.vstack([STREET_EYES, [2.4, 0, 1]]))
+        part = views.labels[source.tri_o == EXTRA][0]
+        self.assertGreater(views.seen[part], views.through[0][part])
+        self.assertGreater(views.through[0][part], 0)
         self.assertEqual(len(found), 1)
         self.assertNotIn(EXTRA, source.tri_o[found[0].tris])
 
     @needs_llvm
     def test_unseen_part_stays(self):
         source = fixture(extra='hidden')
-        found = self.detect(source)
+        found, views = self.detect(source)
+        part = views.labels[source.tri_o == EXTRA][0]
+        self.assertEqual(views.seen[part], 0)
         self.assertEqual(len(found), 1)
         self.assertNotIn(EXTRA, source.tri_o[found[0].tris])
 
@@ -199,6 +205,7 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(reference.camera_hidden.any())
         copy, = copies
         np.testing.assert_array_equal(copy['source_triangles'], np.flatnonzero(source.tri_o == INTERIOR))
+        self.assertEqual(copy['stand_in_objects'], [INTERIOR])
         textures = {name: blob for name, kind, blob in entries if kind == texture_asset.TYPE}
         texture = texture_asset.decode(textures[uv_transfer.texture_name(copy['mesh'], 0)])
         self.assertEqual(texture.format, texture_asset.INDEX4_CUT)

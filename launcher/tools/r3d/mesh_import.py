@@ -333,7 +333,8 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards):
         replaced[pocket.tris] = True
         shape["rule"]["match"] = None
         shape["source_triangles"] = source_rows[pocket.tris].tolist()
-        placement = Instance(int(src.tri_o[pocket.tris[0]]), np.eye(3), np.zeros(3), False, 0.)
+        shape["stand_in_objects"] = np.unique(src.tri_o[pocket.tris]).tolist()
+        placement = Instance(shape["stand_in_objects"][0], np.eye(3), np.zeros(3), False, 0.)
         white = np.full((len(shape["positions"]), 2 * RGB_CHANNELS), lcol_asset.STORED_CHANNEL_MAX)
         shape["copies"] = [(placement, (shape["positions"], white, shape["tris"], shape["materials"]))]
         shapes.append(shape)
@@ -628,6 +629,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             for copy in group.copies:
                 owner = int(copy.object_name)
                 counts[owner] = counts.get(owner, 0) + len(shape['tris'])
+        for shape in opening_shapes:
+            for owner in shape["stand_in_objects"]:
+                counts[owner] = counts.get(owner, 0) + len(shape["tris"])
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
@@ -944,8 +948,7 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
                        colour_set=0 if cards_only else index, owner=job.object.name if job.object else name,
                        match=shape["rule"]["match"], first=first_name,
                        source=geometry.src.object_names[int(instance.object_name)], fars=fars)
-            if "source_triangles" in shape:
-                row["source_triangles"] = shape["source_triangles"]
+            row.update({key: shape[key] for key in mesh_bundle.EXTENDED_FIELDS if key in shape})
             rows.append(row)
     return entries, rows
 
