@@ -1,5 +1,5 @@
-"""The track scorecard's overlay for the never-seen cut: on each tip picture, the pixels whose ray crosses a
-triangle the levels cut, drawn through whatever is in front of it.
+"""The track scorecard's overlay for the never-seen cut: on each tip picture, the pixels whose ray, through the uncut
+fit, meets a triangle the levels cut first (full weight) or right behind the surface it meets first (BEHIND_WEIGHT).
 
     scorecard.py table ... --overlay r3d.lod.seen_overlay:overlay --tip-tree TREE
 """
@@ -10,7 +10,11 @@ from r3d.import_settings import flight_camera, load_scene, seal_camera
 from r3d.lod import seen_triangles
 from r3d.lod.levels_stage import levels
 from r3d.poses import camera_rays
-from r3d.ray_query import RayQuery
+from r3d.ray_query import STEP, STEP_RELATIVE, RayQuery
+
+# The weight of a cut triangle that lies right behind the first surface, where seams in the fit would show it.
+BEHIND_WEIGHT = 0.5
+
 
 def scene_cuts(scene_path):
     """The cut each levels bake of a scene plans, from the fit and start its key names."""
@@ -31,16 +35,23 @@ def scene_cuts(scene_path):
 
 
 def masks(cut, poses, size, lens):
-    """One mask per pose, (height, width): 1 where the pixel's ray crosses a cut triangle, else 0."""
+    """One mask per pose, (height, width): 1 where the ray's first hit in the uncut fit is a cut triangle,
+    BEHIND_WEIGHT where its second is, else 0."""
     width, height = size
-    dropped = cut.corners[~cut.kept].reshape(-1, 3)
-    query = RayQuery(dropped, np.arange(len(dropped)).reshape(-1, 3)) if len(dropped) else None
+    flat = cut.corners.reshape(-1, 3)
+    query = RayQuery(flat, np.arange(len(flat)).reshape(-1, 3))
+    step = max(STEP, STEP_RELATIVE * float(np.abs(flat).max()))
     result = []
     for pose in poses:
         pose = np.asarray(pose, dtype=float)
         origins, directions = camera_rays(width, height, lens, pose[:3], pose[3:6], 1)
-        hit = query.first_hits(origins, directions)[0] if query is not None else np.zeros(len(origins), dtype=bool)
-        result.append(hit.reshape(height, width).astype(float))
+        hit, distance, tri = query.first_hits(origins, directions)
+        mask = np.where(hit & ~cut.kept[tri], 1.0, 0.0)
+        behind = np.flatnonzero(hit & cut.kept[tri])
+        again, _, next_tri = query.first_hits(origins[behind] + directions[behind] * (distance[behind, None] + step),
+                                              directions[behind])
+        mask[behind[again & ~cut.kept[next_tri]]] = BEHIND_WEIGHT
+        result.append(mask.reshape(height, width))
     return result
 
 

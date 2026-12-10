@@ -250,18 +250,21 @@ class CutClustersTests(unittest.TestCase):
 
 @needs_llvm
 class OverlayTests(unittest.TestCase):
-    def test_a_cut_triangle_shows_through_what_is_in_front_of_it(self):
+    def test_a_cut_triangle_is_marked_first_or_behind_the_first_surface(self):
         from r3d.lod import seen_overlay
 
         def square(z, half):
             corners = np.array([[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]])
             return corners[[[0, 1, 2], [0, 2, 3]]]
 
-        front, behind = square(2.0, 4.0), square(3.0, 0.5)
-        cut = cull.Cut(rest=[], shapes=[], corners=np.concatenate((front, behind)),
-                       kept=np.array([True, True, False, False]))
+        # a kept wall, a cut square right behind its middle, a kept backdrop, and a cut square left of centre in front
+        corners = np.concatenate((square(2.0, 4.0), square(3.0, 0.5), square(4.0, 3.0),
+                                  square(1.0, 0.25) + [-0.5, 0, 0]))
+        cut = cull.Cut(rest=[], shapes=[], corners=corners,
+                       kept=np.array([True, True, False, False, True, True, False, False]))
         size = (32, 32)
         mask, = seen_overlay.masks(cut, [[0, 0, 0, 0, 0, 1]], size, 1.0)
         self.assertEqual(mask.shape, size[::-1])
-        self.assertEqual(mask[16, 16], 1.0)
-        self.assertEqual(mask[2, 2], 0.0)
+        self.assertEqual(mask[16, 16], seen_overlay.BEHIND_WEIGHT)
+        self.assertEqual(mask[16, 8], 1.0)
+        self.assertEqual(mask[16, 24], 0.0)
