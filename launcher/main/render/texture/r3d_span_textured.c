@@ -55,8 +55,7 @@ static const float segment_inverse[] = {0.0F, INVERSE_8(1) INVERSE_8(9) INVERSE_
 _Static_assert(sizeof segment_inverse / sizeof segment_inverse[0] == RENDER_TEXTURE_DIVIDE_PX_MAX + 1,
                "an inverse for every segment length");
 
-_Static_assert(RENDER_TEXTURE_LEVEL_MAX == R3D_TEXTURE_LEVELS_MAX - 1,
-               "texture.affine_level and far_level can name every level");
+_Static_assert(RENDER_TEXTURE_LEVEL_MAX == R3D_TEXTURE_LEVELS_MAX - 1, "texture.far_level can name every level");
 _Static_assert(BAYER4_LEVELS << DITHER_SHIFT == 1 << LIGHT_FRAC, "a threshold stays under one level");
 _Static_assert((1 << (UV_HALF_BITS - UV_FRAC)) == (int)UV_WRAP, "u and v wrap at their integer bits");
 
@@ -281,17 +280,12 @@ pick_level(const r3d_span_texture_setup_t* su, const r3d_texture_t* texture) {
     return level;
 }
 
-/* Whether mip `level` is a level from setting level `from` on (0: none). */
-static inline bool
-level_from(int level, uint8_t from) {
-    return from != 0 && level >= from;
-}
-
-/* Whether mip `level` is an INDEX4 level from target->texture_far_level on,
- * drawn untextured. */
+/* Whether mip `level` is an INDEX4 level from target->texture_far_level on
+ * (0: none), drawn untextured. */
 static inline bool
 is_far(const r3d_span_target_t* target, const r3d_texture_t* texture, int level) {
-    return texture->format == R3D_TEXTURE_INDEX4 && level_from(level, target->texture_far_level);
+    const int far = target->texture_far_level;
+    return texture->format == R3D_TEXTURE_INDEX4 && far != 0 && level >= far;
 }
 
 /* What set_up() left: nothing to draw, a far level for r3d_span_triangle_mean(), or
@@ -490,11 +484,9 @@ r3d_span_textured_fill_with(const r3d_span_target_t* target, const r3d_span_vert
         walk_cut(target, su, box, v0, v1, v2, long_on_left);
     } else {
         /* A triangle no wider than one segment steps affine: its bend is at
-         * most one segment's. So does one reading a level from
-         * texture.affine_level on (0: none): its pattern shifts rather than bends. */
+         * most one segment's. */
         su->divide = 0;
-        if (target->texture_divide_px != 0 && !level_from(sampler_level(&su->sampler), target->texture_affine_level)
-            && mathi_max(whole.w, whole.h) > target->texture_divide_px) {
+        if (target->texture_divide_px != 0 && mathi_max(whole.w, whole.h) > target->texture_divide_px) {
             set_up_divide(target, corners, uv, texture, whole, su);
         }
         if (su->divide != 0) {
