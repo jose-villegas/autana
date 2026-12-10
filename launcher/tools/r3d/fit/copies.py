@@ -49,10 +49,16 @@ def masked_copies(entries, rows):
 def hidden_cards(entries, rows):
     """The bundle's card matches excluded from camera references. A copy drawn only as its impostor hides its own source
     object, as its shape's match names no card material."""
-    masked = masked_copies(entries, rows)
-    cards = tuple(row["match"] for row in masked if not row.get("fars"))
-    impostors = [row["source"] for row in masked if row.get("fars")]
-    return cards + (({CARD_MATCH_OBJECTS: impostors},) if impostors else ())
+    cards, impostors = [], []
+    for row in masked_copies(entries, rows):
+        levels = row.get("fars", ())
+        if levels and levels[0]["error"] == 0 and levels[0]["mesh"] == row["mesh"]:
+            impostors.append(row["source"])
+        else:
+            cards.append(row["match"])
+    if impostors:
+        cards.append({CARD_MATCH_OBJECTS: impostors})
+    return tuple(cards)
 
 
 class CopyColourSource(NamedTuple):
