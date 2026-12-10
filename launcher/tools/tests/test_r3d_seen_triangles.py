@@ -258,13 +258,14 @@ class CutClustersTests(unittest.TestCase):
             start, _, _, job, _ = bundle_fixture(pathlib.Path(folder), positions=quad, triangles=[[0, 1, 2], [2, 1, 3]])
         entries, copies = mesh_bundle.decode(start)
         shape = copies[0]["mesh"]
-        self.assertEqual({row["mesh"] for row in copies}, {shape})
+        self.assertEqual(copies[1]["mesh"], shape)
         before = lit_mesh.read_bundle_mesh(entries, shape)
         self.assertEqual(lit_mesh.finest_count(before), 2)
 
         def seen(points, faces, double, camera):
             first = np.ones(len(faces))
-            # copies follow the rest, each its shape's finest rows in order: row 0 shows in the second copy only
+            # copies follow the rest, grouped by shape, each its shape's finest rows in order; the first shape's
+            # row 0 shows in its second copy only
             first[-2 * len(copies):] = [0, 0, 1, 0, 0, 0]
             return cull.Seen(first, np.ones(len(faces)))
 
