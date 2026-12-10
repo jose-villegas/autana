@@ -283,7 +283,10 @@ the fingerprint need a dispatch with `force`.
 
 The stage-start guard checks WSL and Windows host available memory.
 [`process_budget.py`](../../launcher/tools/r3d/process_budget.py) owns the
-floors and worker estimates. Later admission projects each active worker's
+floors and reads each worker kind's estimate from
+[`admission_estimates.toml`](../../launcher/tools/r3d/admission_estimates.toml).
+Estimates decide scheduling, never a baked byte, so neither file is in any
+bake key's code: a new measurement never re-keys a bake. Later admission projects each active worker's
 not-yet-resident allocation onto live WSL, GPU and cgroup memory, bounded
 by CPU affinity. A task can run alone when the floors hold; additional
 workers need room for their reservations. Smaller eligible tasks can pass
