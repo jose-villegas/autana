@@ -83,3 +83,52 @@ class DetectionTests(unittest.TestCase):
         found = self.detect(source)
         self.assertEqual(len(found), 1)
         self.assertNotIn(EXTRA, source.tri_o[found[0].tris])
+
+
+class CaptureTests(unittest.TestCase):
+    def pocket(self):
+        from r3d.cards.openings.holes import Hole
+        from r3d.cards.openings.pockets import Pocket
+        from r3d.cards.openings.walls import WallPlane
+
+        plane = WallPlane(np.array([0., 0., 1.]), 0., np.array([-1., 0., 0.]), np.array([0., 1., 0.]),
+                          np.empty(0, dtype=int), UNIT)
+        mask = np.array([[True, True], [False, True]])
+        hole = Hole(plane, (-1., -1., 1., 1.), mask, UNIT)
+        return Pocket(hole, 0.25, (0,), np.array([0, 1]), np.array([0., 0., 3.]))
+
+    @needs_llvm
+    def test_capture_keeps_the_hole_and_shades_the_quad(self):
+        from r3d.cards.openings.capture import capture
+        from r3d.reference_render import shade_rays
+        from tests.test_r3d_reference import plane_source, square, sun_scene
+
+        pocket = self.pocket()
+        source = plane_source(square(-1.))
+        job, scene = sun_scene([0.8, 0., 0.6])
+        mask, linear = capture(pocket, source, job, scene, .5)
+        np.testing.assert_array_equal(mask, np.repeat(np.repeat(pocket.hole.mask, 2, axis=0), 2, axis=1))
+        expected, covered, *_ = shade_rays(source, job, scene, np.array([[0., 0., -.25]]), np.array([[0., 0., -1.]]))
+        self.assertEqual(covered[0], 1)
+        np.testing.assert_allclose(linear[mask], np.broadcast_to(expected, linear[mask].shape), rtol=1e-6)
+        np.testing.assert_array_equal(linear[~mask], 0.)
+
+    def test_emit_uses_one_cut_palette_per_pocket_and_faces_the_street(self):
+        from r3d.cards.openings.emit import opening_shape
+        from r3d.geometry import face_normals
+        from r3d.texture import texture_asset
+
+        pocket = self.pocket()
+        mask = pocket.hole.mask
+        red = np.broadcast_to([1., 0., 0.], (*mask.shape, 3))
+        blue = np.broadcast_to([0., 0., 1.], red.shape)
+        shape = opening_shape([pocket, pocket], [(mask, red), (mask, blue)], tonemap_white=0.)
+        normals, _ = face_normals(shape['positions'], shape['tris'])
+        np.testing.assert_array_equal(normals, np.broadcast_to(pocket.hole.plane.n, normals.shape))
+        self.assertTrue(np.all(shape['positions'][:, 2] == -pocket.card_depth))
+        self.assertEqual(shape['page_of_card'], [0, 1])
+        for page, rgb in zip(shape['pages'], (red, blue), strict=True):
+            self.assertEqual(page.format, texture_asset.INDEX4_CUT)
+            indices = np.asarray(page.levels[0])
+            self.assertEqual(np.count_nonzero(indices != texture_asset.CUT), mask.sum())
+            self.assertIn(tuple(np.rint(rgb[0, 0] * texture_asset.ONE).astype(int)), page.palette)
