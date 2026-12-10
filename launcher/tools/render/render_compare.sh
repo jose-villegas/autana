@@ -149,26 +149,11 @@ elif [ -n "$reference" ]; then
 else
     [ -n "$script" ] && [ -n "$rev_b" ] || usage
 fi
-if [ -n "$reference" ]; then
-    set -- PIL numpy mitsuba scipy
-    if [ "$frames_only" = 0 ]; then
-        set -- "$@" skimage flip_evaluator
-    fi
-    if [ -n "$r3d_python" ]; then
-        PYTHON=$r3d_python
-        if ! python_meets_minimum "$PYTHON" "$@"; then
-            echo "--r3d-python needs Python >= $PYTHON_MIN_VERSION with $*" >&2
-            exit 1
-        fi
-    else
-        PYTHON=$(find_r3d_python "$REPO_DIR") || exit 1
-        if ! python_meets_minimum "$PYTHON" "$@"; then
-            PYTHON=$(find_python "$@") || exit 1
-        fi
-    fi
-else
-    PYTHON=$(find_python PIL numpy) || exit 1
+set -- PIL numpy
+if [ -n "$reference" ] && [ "$frames_only" = 0 ]; then
+    set -- "$@" skimage flip_evaluator
 fi
+PYTHON=$(find_python "$@") || exit 1
 [ -n "$out" ] || out=$(mktemp -d)
 mkdir -p "$out"
 # Absolute, as each side runs from inside its own checkout.
@@ -248,8 +233,9 @@ print(digest.hexdigest()[:16])' "$(to_native "$reference")" "$(to_native "$poses
         $(for f in "$scene_dir"/*.import.toml "$TOOLS_DIR/render_compare.py"; do to_native "$f"; done)         "$samples $("$PYTHON" "$(to_native "$TOOLS_DIR/../bake/bake.py")" tool reference)")
     cache="$REPO_DIR/launcher/tools/r3d/.cache/reference/$key"
     if [ ! -f "$cache/done" ]; then
+        [ -n "$r3d_python" ] || r3d_python=$(find_r3d_python "$REPO_DIR") || exit 1
         mkdir -p "$cache"
-        "$PYTHON" "$(to_native "$TOOLS_DIR/../r3d/reference_render.py")" "$(to_native "$reference")" \
+        "$r3d_python" "$(to_native "$TOOLS_DIR/../r3d/reference_render.py")" "$(to_native "$reference")" \
         --poses "$(to_native "$poses")" --skip 1 --out "$(to_native "$cache")" --samples "$samples" >&2 || exit 1
         : > "$cache/done"
     fi
