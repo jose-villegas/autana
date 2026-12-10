@@ -9,6 +9,7 @@ import argparse
 import csv
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from r3d.cards.impostor import BACKGROUND_ID, IMPOSTOR_MAX_DEVIATION_PX, SwitchRow  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
+from r3d.mapped_file import read_mapped, write_mapped  # noqa: E402
 from r3d.mesh_import import REPO, bake_geometry  # noqa: E402
 
 FIELDS = ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou', 'wrong_order', 'level_wrong_order',
@@ -44,6 +46,7 @@ def report_tables(out, shapes, details):
         writer.writeheader()
         for shape in shapes:
             name, depth, switch = (shape[key] for key in ('shape', 'depth', 'switch_px'))
+            captures = read_mapped(*details[name])
             title = name.replace('\n', ' ')
             lines += ['', f'## {title}', '', f'Depth error {depth:.4g} source units.']
             lines += ['', '| Height (px) | Impostor IoU | Level IoU | Impostor wrong order | Level wrong order |'
@@ -52,7 +55,7 @@ def report_tables(out, shapes, details):
                       '|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---:|:---:|---:|:---:|---:|']
             for entry in shape['sweep']:
                 row = SwitchRow(**entry)
-                distances = details[name][row.pixels].distances
+                distances = captures[row.pixels].distances
                 near, far = min(distances), max(distances)
                 passed = row.passes()
                 summed_pass, switches = row.summed_passes(), row.switches()
@@ -81,6 +84,7 @@ def report_crops(path, shapes, details):
     strips = []
     for shape in shapes:
         name, switch = shape['shape'], shape['switch_px']
+        captures = read_mapped(*details[name])
         heights = [step['pixels'] for step in shape['sweep']]
         if switch is None:
             selected = heights[:1]
@@ -88,7 +92,7 @@ def report_crops(path, shapes, details):
             step = heights.index(switch)
             selected = heights[max(0, step - 1):step + 1][::-1]
         for pixels in selected:
-            source, level, actual, wrong, object_id = details[name][pixels].crop
+            source, level, actual, wrong, object_id = captures[pixels].crop
             tinted = colour_ids(actual, object_id)
             tinted[wrong] = WRONG_ORDER
             images = (colour_ids(source, object_id), colour_ids(level, object_id), colour_ids(actual, object_id), tinted)
@@ -138,17 +142,23 @@ def main(argv=None):
         parser.error('the scene camera needs a region')
     details = {}
 
-    def collect(name):
-        if not args.shape or any(match in name for match in args.shape):
-            return details.setdefault(name, {})
-        return None
+    with TemporaryDirectory(prefix='r3d-sweep-') as directory:
+        def collect(name):
+            if args.shape and not any(match in name for match in args.shape):
+                return None
 
-    report = bake_geometry(job, scene, carve=True, sweep_details=collect).mesh_report
-    shapes = sorted((shape for shape in report['impostors'] if shape['shape'] in details),
-                    key=lambda shape: -shape['depth'])
-    out.mkdir(parents=True, exist_ok=True)
-    report_tables(out, shapes, details)
-    report_crops(out / 'crops.png', shapes, details)
+            def save(captures):
+                path = Path(directory) / str(len(details))
+                details[name] = path, write_mapped(path, captures)
+
+            return save
+
+        report = bake_geometry(job, scene, carve=True, sweep_details=collect).mesh_report
+        shapes = sorted((shape for shape in report['impostors'] if shape['shape'] in details),
+                        key=lambda shape: -shape['depth'])
+        out.mkdir(parents=True, exist_ok=True)
+        report_tables(out, shapes, details)
+        report_crops(out / 'crops.png', shapes, details)
     return 0
 
 

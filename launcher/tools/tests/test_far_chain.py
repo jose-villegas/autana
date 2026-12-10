@@ -1,9 +1,12 @@
 """Far-level selection, textured card bakes and the view mesh's cluster order."""
 
 from dataclasses import replace
+import gc
 import pathlib
 import sys
 import tempfile
+import tracemalloc
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -11,11 +14,70 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from tests.r3d_env import needs_llvm
-from tests.test_impostor import carved_of, source_of
+from tests.test_impostor import BOX, BOX_FACES, SIDE, SWEEP_LENS, SWEEP_NEAR, SWEEP_TOLERANCE, carved_of, source_of
 
 STRIP_SIDE = 4
 LATHE_SEGMENTS = 32
 LATHE_PROFILE = ((0.5, -1.0), (1.0, 0.0), (0.5, 1.0))
+SMALL_PROTOTYPE_COUNT = 2
+LARGE_PROTOTYPE_COUNT = 8
+FAR_BAKE_PEAK_TOLERANCE = 768 * 1024
+MEMORY_SWEEP_SIDE = 32
+
+
+@needs_llvm
+class FarBakeMemoryTests(unittest.TestCase):
+    def peak(self, count):
+        from r3d import mesh_import
+        from r3d.cards.impostor import SwitchView
+        from r3d.import_settings import IMPOSTOR_ALWAYS, albedo_jobs
+        from r3d.light import AlphaTest
+        from r3d.ray_query import RayQuery
+
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        spacing = 3 * SIDE
+        local = BOX * SIDE - SIDE / 2
+        objects = {f'box_{i}': (local + [i * spacing, 0, 0], BOX_FACES) for i in range(count)}
+        settings, src = source_of(root, objects)
+        job, = albedo_jobs(settings)
+        shapes = []
+        for i in range(count):
+            name = f'box_{i}'
+            shape = carved_of(src, src.object_names.index(name))
+            copy, _ = shape['copies'][0]
+            positions, tris = objects[name]
+            colours = np.zeros_like(positions, dtype=int)
+            materials = np.zeros(len(tris), dtype=int)
+            shape.update(positions=local, rule=dict(match=name, impostor=IMPOSTOR_ALWAYS),
+                         copies=[(replace(copy, position=np.array([i * spacing, 0, 0])),
+                                  (positions, colours, tris, materials))])
+            shapes.append(shape)
+        region = ((-spacing, 0, SIDE), (count * spacing, SIDE, 16 * SIDE))
+        camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR, region=region)
+        scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        view = SwitchView(query, (MEMORY_SWEEP_SIDE,) * 2, 1.0, SWEEP_TOLERANCE, 0.0, None)
+        geometry = SimpleNamespace(src=src, intersector=None, bounce=None, scale={}, mesh_report={})
+        gc.collect()
+        tracemalloc.start()
+        try:
+            mesh_import.bake_far_levels(src, job, scene, geometry, shapes, view, None, mesh_import.NULL_RECORDER)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+            if hasattr(geometry, 'far_storage'):
+                geometry.far_storage.cleanup()
+        rows = geometry.mesh_report['impostors']
+        self.assertEqual(len(rows), count)
+        self.assertTrue(all(row['qualified'] and row['sweep'] for row in rows))
+        return peak
+
+    def test_far_bake_peak_is_bounded_per_prototype(self):
+        self.peak(SMALL_PROTOTYPE_COUNT)
+        small = self.peak(SMALL_PROTOTYPE_COUNT)
+        large = self.peak(LARGE_PROTOTYPE_COUNT)
+        print(f'far-bake peaks: {small} and {large} bytes')
+        self.assertLessEqual(large, small + FAR_BAKE_PEAK_TOLERANCE, f'peaks: {small} and {large} bytes')
 
 
 class FarChainTests(unittest.TestCase):
@@ -94,8 +156,6 @@ class FarBakeTests(unittest.TestCase):
                                    view_directions(STRIP_SIDE, True), atol=1e-12)
         for level in (strip, grid, make_impostor(*self.args, light, 0.0), make_axial(*self.args, light, 0.0)):
             self.assertTrue(all(page.format == texture_asset.INDEX4_CUT for page in level.shape['pages']))
-        from types import SimpleNamespace
-
         job = SimpleNamespace(renderer=SimpleNamespace(face_samples=False),
                               settings=SimpleNamespace(meshlet_triangles=32, lod=True))
         geometry = SimpleNamespace(scale={})

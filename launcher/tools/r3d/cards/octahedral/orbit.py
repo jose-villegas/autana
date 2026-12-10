@@ -26,7 +26,7 @@ from r3d.cards.volume import card_yaw, placed_cards  # noqa: E402
 from r3d.geometry import compact  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.light import AlphaTest, encode_srgb8  # noqa: E402
-from r3d.mesh_import import bake_geometry, far_candidates  # noqa: E402
+from r3d.mesh_import import bake_geometry, far_candidates, retained_far_levels  # noqa: E402
 from r3d.mesh_source import load_source, with_triangles  # noqa: E402
 from r3d.objects.instances import Instance, place  # noqa: E402
 from r3d.poses import camera_rays, focal_px  # noqa: E402
@@ -158,7 +158,8 @@ def orbit_rows(scene_path, object_name, config):
         raise ValueError(f'{object_name!r} has no retained far levels to show')
     copy, _ = retained['copies'][0]
     name = src.object_names[int(copy.object_name)]
-    prototype = OrbitRow('retained prototype', source_row(src, [name]), copy, retained['fars'], job.settings.alpha_keep)
+    prototype = OrbitRow('retained prototype', source_row(src, [name]), copy, retained_far_levels(retained),
+                         job.settings.alpha_keep)
     return prototype, comparison_rows(src, job, scene, geometry, config)
 
 
@@ -177,7 +178,7 @@ def comparison_rows(src, job, scene, geometry, config):
             levels = [bake() for bake in far_candidates(source, job, scene, geometry, shape)]
         else:
             shape, copy = match
-            kept = {level.kind: level for level in shape.get('fars', ())}
+            kept = {level.kind: level for level in retained_far_levels(shape)}
             candidates = (bake() for bake in far_candidates(src, job, scene, geometry, shape))
             levels = [kept.get(level.kind, level) for level in candidates if level is not None]
         if len([level for level in levels if level is not None]) != len(FAR_KIND_NAMES):

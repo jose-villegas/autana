@@ -2,6 +2,7 @@
 view, and the view whose cell holds the direction toward the eye drawn alone (Brucks 2018, with no
 blend between views). The hemi grid covers the directions above the prototype's centre, the full grid every one."""
 
+from functools import partial
 from itertools import batched, chain, repeat
 
 import numpy as np
@@ -179,10 +180,10 @@ def bake_views(src, carved, keep_alpha, seed, side, symmetric, radiance, tonemap
     if symmetric:
         deviation = radius * np.sin(np.pi / (4 * side))
         pop = radius * np.sin(np.pi / (2 * side))
-        picker = lambda direction: strip_row(direction, side)  # noqa: E731
+        picker = partial(strip_row, views=side)
     else:
         deviation, pop = view_errors(local, centre, side, hemi)
-        picker = lambda direction: view_index(direction, side, hemi)  # noqa: E731
+        picker = partial(view_index, side=side, hemi=hemi)
     return FarLevel(FAR_VIEWS, shape, 0.0, side, symmetric, deviation=deviation, view_of=picker), pop
 
 
