@@ -22,8 +22,10 @@ WINDOWS_MEMORY_REQUIRED_BYTES = 2 * GIB
 # Estimates are (WSL RSS, GPU reserved, cgroup bytes), re-derived from workers' logged peaks.
 # The prepare estimate covers the process that traces the reference poses.
 FLOORS = (GIB, GIB // 2, GIB // 4)
-FIT_BYTES = (22 * GIB // 10, 7 * GIB // 10, 22 * GIB // 10)
-PREPARE_BYTES = (21 * GIB // 4, 0, 21 * GIB // 4)
+# A Sponza fit on a 6 GiB GPU peaked at 8.161e9 B RSS and 4.907e9 B GPU, and its reference trace at 2789 MiB GPU;
+# each reserves that plus a tenth, so on that GPU a fit never runs beside a trace.
+FIT_BYTES = (8_978_000_000, 5_399_000_000, 8_978_000_000)
+PREPARE_BYTES = (21 * GIB // 4, 3_217_000_000, 21 * GIB // 4)
 BAKE_BYTES = (17 * GIB // 4, 0, 17 * GIB // 4)
 # A doc stage's start peaked at 10.23e9 B in the largest scene; its reservation is that plus a tenth, more than a
 # 10.9 GB WSL holds beside its floor, so a start there runs with no other worker beside it.

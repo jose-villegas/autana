@@ -187,9 +187,9 @@ def exit_worker():
 class MeasuredBudgetTests(unittest.TestCase):
     def test_worker_estimates(self):
         from r3d import process_budget as b
-        self.assertEqual(b.PREPARE_BYTES, (21 * b.GIB // 4, 0, 21 * b.GIB // 4))
+        self.assertEqual(b.PREPARE_BYTES, (21 * b.GIB // 4, 3_217_000_000, 21 * b.GIB // 4))
         self.assertEqual(b.BAKE_BYTES, (17 * b.GIB // 4, 0, 17 * b.GIB // 4))
-        self.assertEqual(b.FIT_BYTES, (22 * b.GIB // 10, 7 * b.GIB // 10, 22 * b.GIB // 10))
+        self.assertEqual(b.FIT_BYTES, (8_978_000_000, 5_399_000_000, 8_978_000_000))
         self.assertEqual(b.MEASURE_BYTES, (3 * b.GIB // 2, 128 * 1024 ** 2, 3 * b.GIB // 2))
         self.assertEqual(b.SMOKE_PREPARE_BYTES, (2 * b.GIB, 0, 2 * b.GIB))
 

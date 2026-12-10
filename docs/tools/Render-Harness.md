@@ -287,9 +287,10 @@ floors and worker estimates. Later admission projects each active worker's
 not-yet-resident allocation onto live WSL, GPU and cgroup memory, bounded
 by CPU affinity. A task can run alone when the floors hold; additional
 workers need room for their reservations. Smaller eligible tasks can pass
-larger waiting tasks. A start reserves its own logged peak plus a tenth, so
-where WSL holds only one start, nothing runs beside it. Admission and
-worker peaks are logged.
+larger waiting tasks. A start, a fit and a reference trace each reserve
+their measured peak plus a tenth, GPU memory included. Where WSL holds only
+one start, nothing runs beside it, and on a 6 GiB GPU a fit waits for a
+trace to end. Admission and worker peaks are logged.
 
 [`task_executor.py`](../../launcher/tools/r3d/task_executor.py) samples NVML on a daemon thread.
 Failed or stale queries pause admission with rate-limited warnings.
