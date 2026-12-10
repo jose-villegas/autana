@@ -63,6 +63,8 @@ sponza-depth-flipped|--quarter 3 --no-hud --scene sponza --frames 2 --view depth
 sponza-tiles-landscape|--quarter 1 --no-hud --scene sponza --frames 2 --view tiles|448x368|nopin
 sponza-tiles-portrait|--quarter 0 --no-hud --scene sponza --frames 2 --view tiles|368x448|nopin
 sponza-tiles-flipped|--quarter 3 --no-hud --scene sponza --frames 2 --view tiles|448x368|nopin
+menu-openings-front|--quarter 1 --no-hud --scene stress-openings --camera front --frames 2|448x368
+menu-openings-grazing|--quarter 1 --no-hud --scene stress-openings --camera grazing --frames 2|448x368
 menu-sponza-landscape|--quarter 1 --menu --scene sponza --frames 4|448x368
 menu-sponza-portrait|--quarter 0 --menu --scene sponza --frames 4|368x448
 menu-capybara-landscape|--quarter 1 --menu --scene capybara --frames 4|448x368

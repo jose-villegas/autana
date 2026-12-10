@@ -61,6 +61,7 @@ typedef enum {
 #define STRESS_CAMERA_CULLED        "culled"
 #define STRESS_CAMERA_NEAR          "near"
 #define STRESS_CAMERA_SWEEP         "sweep"
+#define STRESS_OPENINGS_SCENE       "stress_openings"
 #define STRESS_RING_SCENE           "stress_ring"
 
 /* A tunable a preset draws under, by the name SET gives it (core/tune.h),
@@ -136,6 +137,7 @@ typedef struct {
     X(RECORD, "record", WAVE)                                                                                          \
     X(CULL_SETUP, "cull-setup", BANDED)                                                                                \
     X(BAKED_TREE, "baked-tree", STATIC)                                                                                \
+    X(OPENINGS, "openings", STATIC)                                                                                    \
     X(SMALL_GRAIN, "small-grain", BANDED)                                                                              \
     X(SMALL_DITHER, "small-dither", NOISY)                                                                             \
     X(SMALL_OFF, "small-off", BANDED)                                                                                  \

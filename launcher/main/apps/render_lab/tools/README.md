@@ -54,6 +54,14 @@ and status lines are development builds' alone.
 enters; repeat it for more settings. `--live-tune NAME=VALUE` applies it after
 entry, so the frame hook changes the next frame without reloading the scene.
 
+The [opening-card fixture](../../../../demo/stress_openings/stress_openings.scene.toml)
+pins two still views of the baked facade.
+
+| Pin | View |
+| --- | --- |
+| `menu-openings-front` | ![Colourful room contents in the head-on opening card](baseline/menu-openings-front.png) |
+| `menu-openings-grazing` | ![Opening card partly occluded by the recessed window reveal](baseline/menu-openings-grazing.png) |
+
 ### Curve draw profile
 
 The host benchmark replays the preset's first raster draw at its held camera.
@@ -246,6 +254,7 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-record` | ![Stress record: four planes with a wave running over them](../../../../../docs/images/overview/render-lab-stress-record.png) | four planes made again every frame, a wave running over them, while the frame recorder runs | the recorder: each frame's four built meshes written whole, a keyframe's meshes every 30 frames |
 | `stress-cull-setup` | ![Stress cull setup: one small cube](../../../../../docs/images/overview/render-lab-stress-cull-setup.png) | one small cube of a few triangles | the cull's setup before it walks anything: the lens, frustum, settings and pick setup every cull pays once |
 | `stress-baked-tree` | ![Stress baked tree: the inside of a ring](../../../../../docs/images/overview/render-lab-stress-baked-tree.png) | a ring baked by the bake tools in its own pack, the camera at its centre turning half a turn; [`torus_obj.py`](torus_obj.py) writes the ring into [`ring.obj`](../../../../demo/stress_ring/ring.obj) | the baked cluster tree the cull walks, which no generated copy has |
+| `stress-openings` | [Front and grazing stills](#host-renders) | a sweep along the [fixture facade](../../../../demo/stress_openings/facade.obj), past three pocketed windows | card transforms, clipping against the reveal, and masked fill |
 | `stress-small-grain` | ![Stress small grain: a wall of coarse planes drawn in grain](../../../../../docs/images/overview/render-lab-stress-small-grain.png) | a wall of banded planes, each triangle a few pixels past the always-flat side, under the SMALL FILL menu's largest ceiling and the grain style, no colour gate | the small fill's grain kernel, which only that setting selects |
 | `stress-small-dither` | ![Stress small dither: a wall of coarse noisy planes, dithered](../../../../../docs/images/overview/render-lab-stress-small-dither.png) | the same wall, its corners far apart in colour, under the dither style | the small fill's dither kernel, which only that setting selects |
 | `stress-small-off` | ![Stress small off: many small spheres, the small fill off](../../../../../docs/images/overview/render-lab-stress-small-off.png) | `stress-tiny-copies` with the small fill off | the row walk's flat fill, which the small fill otherwise takes first |

@@ -904,6 +904,8 @@ void f(void) {
     def test_a_model_name_inside_another_word_names_no_tool(self):
         findings = self.audit("MODEL-NAMED-TOOL", {
             "launcher/demo/stress_ring/ring.obj": "model",
+            "launcher/demo/stress_openings/facade.obj": "model",
+            "launcher/demo/stress_openings/wall_fixture.py": "pass\n",
             "launcher/tools/physics/spring_figures.py": "pass\n",
             "launcher/tools/r3d/ring_bake.py": "pass\n",
         })

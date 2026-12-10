@@ -24,6 +24,7 @@ enum { STRESS_PRESETS(STRESS_PRESET_SURFACE) };
 
 #define STRESS_SURFACE_OF(id_)      ((stress_surface_t)STRESS_##id_##_SURFACE)
 
+#define STRESS_OPENINGS_SWEEP_POSES 8
 #define STRESS_OPEN_CUTS            8
 #define STRESS_OPEN_COVERAGE        60
 #define STRESS_CABLE_COVERAGE       80
@@ -168,6 +169,8 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
     /* No copies: its own pack's baked ring, culled through the tree the bake tools built. */
     [STRESS_BAKED_TREE] = {STRESS_SHAPE_PLANE, 1, 0, STRESS_LAYOUT_WALL, 100, STRESS_SURFACE_OF(BAKED_TREE),
                            STRESS_CAMERA_SWEEP, 8, .scene = STRESS_RING_SCENE},
+    [STRESS_OPENINGS] = {STRESS_SHAPE_PLANE, 1, 0, STRESS_LAYOUT_WALL, 100, STRESS_SURFACE_OF(OPENINGS),
+                         STRESS_CAMERA_SWEEP, STRESS_OPENINGS_SWEEP_POSES, .scene = STRESS_OPENINGS_SCENE},
     /* A wall of coarse planes, each triangle a few pixels past flat's side,
      * under each small-fill style the SMALL FILL menu offers past flat, at its
      * largest ceiling with no colour gate; dither's corners far apart, as one

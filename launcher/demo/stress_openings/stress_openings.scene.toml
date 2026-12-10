@@ -1,0 +1,58 @@
+# A camera sweep past pocketed windows, a sky gap and a corner opening.
+
+tonemap_white = 0.0
+
+[ambient]
+color = [1.0, 1.0, 1.0]
+intensity = 0.55
+
+[bake]
+ray_offset = 0.001
+colour_merge_step = 1
+
+[[objects]]
+name = "sweep"
+position = [-6.0, 1.85, 3.2]
+
+[objects.camera]
+half_fov_short_tan = 0.47
+near_z = 0.05
+background = 0x9CC0E6
+region = { min = [-8.0, 1.4, 0.8], max = [8.0, 2.2, 5.0] }
+path = { animation = "openings_sweep.anim.toml", node = "camera" }
+
+[[objects]]
+name = "front"
+position = [-6.0, 1.85, 3.2]
+
+[objects.camera]
+half_fov_short_tan = 0.47
+near_z = 0.05
+background = 0x9CC0E6
+
+[[objects]]
+name = "grazing"
+position = [-2.5, 1.85, 1.2]
+rotation = [0.0, -75.0, 0.0]
+
+[objects.camera]
+half_fov_short_tan = 0.47
+near_z = 0.05
+background = 0x9CC0E6
+
+[[objects]]
+name = "sun"
+rotation = [36.0, -20.0, 0.0]
+
+[objects.light]
+type = "directional"
+mode = "baked"
+color = [1.0, 0.92, 0.8]
+intensity = 0.85
+
+[[objects]]
+name = "wall"
+
+[objects.mesh_renderer]
+mesh = "facade.import.toml"
+bake = true

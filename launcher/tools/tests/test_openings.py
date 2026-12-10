@@ -193,6 +193,43 @@ class CaptureTests(unittest.TestCase):
 
 
 class PipelineTests(unittest.TestCase):
+    @needs_llvm
+    def test_facade_bakes_three_windows_and_leaves_the_exclusions_open(self):
+        import tempfile
+
+        from r3d import mesh_bundle, mesh_import
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.walls import wall_planes
+
+        demo = pathlib.Path(__file__).resolve().parents[2] / "demo" / "stress_openings"
+        scene = mesh_import.load_scene(demo / "stress_openings.scene.toml")
+        job, = scene.renderers
+        source = mesh_import.load_source(job.settings)
+        holes = [hole for plane in wall_planes(source, UNIT) for hole in wall_holes(source, plane)]
+        # W1–W3 and E1 are enclosed in the facade plane. E2 spans its border and the return's.
+        self.assertEqual(len(holes), 4, "E2 must stay out of the enclosed-hole count")
+        hole_centres = sorted((hole.box[0] + hole.box[2]) / 2 * hole.plane.u[0] for hole in holes)
+        np.testing.assert_allclose(hole_centres, [-6, -2, 2, 6], atol=max(hole.res for hole in holes))
+
+        geometry = mesh_import.bake_geometry(job, scene, carve=True)
+        self.assertEqual(len(geometry.shapes or ()), 3, "E1 has no room to replace")
+        cards = sorted(geometry.shapes, key=lambda shape: shape["positions"][:, 0].mean())
+        for window, shape in enumerate(cards, start=1):
+            with self.subTest(window=window):
+                self.assertEqual(len(shape["tris"]), 2)
+                self.assertEqual(len(shape["pages"]), 1)
+                owners = [source.object_names[i] for i in shape["stand_in_objects"]]
+                self.assertIn(f"W{window}_room", owners)
+                self.assertTrue(all(name.startswith(f"W{window}_") for name in owners))
+                self.assertTrue(set(owners).isdisjoint(
+                    geometry.src.object_names[i] for i in np.unique(geometry.src.tri_o)))
+
+        with tempfile.TemporaryDirectory() as directory:
+            mesh_import.write_baked(job, scene, directory, job.asset_name, geometry)
+            bundle = pathlib.Path(directory) / (job.asset_name + mesh_bundle.SUFFIX)
+            _, copies = mesh_bundle.decode(bundle.read_bytes())
+            self.assertEqual(len(copies), len(cards))
+
     def test_setting_enables_with_positive_metres_and_defaults_off(self):
         from r3d.import_settings import SettingsError, load_geometry
 

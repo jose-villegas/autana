@@ -137,6 +137,8 @@ static const stress_goal_t stress_goals[] = {
     {"stress-cull-setup", "landscape", "default", {140, 70, 980, 2250, 0}, {3410, 3930}},
     {"stress-baked-tree", "portrait", "default", {370, 580, 6090, 2200, 10}, {9150, 10530}},
     {"stress-baked-tree", "landscape", "default", {390, 650, 7230, 2310, 10}, {10550, 12140}},
+    {"stress-openings", "portrait", "default", {0}, {0, 0}},
+    {"stress-openings", "landscape", "default", {0}, {0, 0}},
     {"stress-skinned-sh-blobs", "portrait", "default", {310, 1230, 7090, 2040, 10, 1530, 250, 2900}, {15260, 17550}},
     {"stress-skinned-sh-blobs", "landscape", "default", {310, 1240, 7810, 2130, 10, 1530, 250, 2890}, {16060, 18470}},
     {"stress-skinned-blob-warped", "portrait", "default", {310, 1230, 7220, 2030, 10, 1550, 250, 2900}, {15400, 17710}},

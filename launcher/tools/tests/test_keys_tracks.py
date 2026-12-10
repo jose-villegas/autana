@@ -23,6 +23,7 @@ DEMO_GLBS = {
     "stress/culled.keys.toml": "f4d573b5f159a103d80010593b662dd853ffd53684680d981edae31bd4c2f8ac",
     "stress/near.keys.toml": "ec04853e10848426e1b09b71182614327dddc2ca1909575bc785b8f6344a63a3",
     "stress/orbit.keys.toml": "60981138e6df1a35cf5644a60a81d277d2e16456baf164b2b3ee6e1c0e758156",
+    "stress_openings/openings_sweep.keys.toml": "2d8b53036712fada03a3fd0172a9d27f82d03c74c080d17fd1ea9ae392f42ae2",
     "stress_ring/sweep.keys.toml": "3e26e6fa8b1b5ce6da9601a440613972ad2c479d0a0fdd28722dd3fb25995b3b",
 }
 

@@ -1,6 +1,8 @@
 # What the render_lab scene's renders hash to, one per line.
 # Re-pinned deliberately, after looking at the images:
 #     ./launcher/main/apps/render_lab/tools/render_lab_render_host.sh --update-baseline
+menu-openings-front 9c7ddaba046769176509a995230201ac92e5033091272de3d69df8c453adfb4f
+menu-openings-grazing e943d8ea8a3d09915d2a07d00f6a71eb867211a54b1b2dea82b74f7c52918e59
 menu-sponza-landscape afd1bb0202360456fc86cd33d8513e1c2f40a19cda7c56faeaae182509a40fa1
 menu-sponza-portrait 97d8ca4847bd555e44e6073d34d04d3b1a71a2cf8c1dd094ca4c5771a86c372f
 menu-capybara-landscape 6c28f378743e682c49c1ece0e737262e76aa5bc89cdefbcfc2c3ded935a684a8

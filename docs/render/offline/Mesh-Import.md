@@ -343,6 +343,10 @@ Each portal is an enclosed gap in one fitted vertical wall plane. Rays sampled f
 eyes classify a pocket, where a volumetric method grows cells from a distance field.<sup>[[164]](../../Citations.md#haumont-2003)</sup>
 An opening that spans two planes at a corner touches its plane's border and is not detected.
 
+The [opening-card fixture](../../../launcher/demo/stress_openings/stress_openings.scene.toml)
+exercises this with W1 through W3, three pocketed windows, E1, an open sky gap,
+and E2, a hole across the corner.
+
 The card is an interior-mapping furniture plane at the pocket's near depth, with no room planes.<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>
 
 #### thin
