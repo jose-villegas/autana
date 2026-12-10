@@ -7,6 +7,8 @@ from r3d.cards import CARD_MIP_LEVELS
 from r3d.texture.texture_asset import MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
 
 PAGE_SIDE = 1 << SIZE_LOG2_MAX
+# Try a larger page once the interleaving search has visited this many candidate positions.
+SINGLE_PAGE_TRIALS = 1 << 14
 
 
 def pack_pages(masks, levels=CARD_MIP_LEVELS, *, side=PAGE_SIDE):
@@ -60,14 +62,19 @@ def single_page(masks, side, padding):
     xs, ys = aligned_origins(widths, side), aligned_origins(heights, side)
     page = np.zeros((side, side), dtype=bool)
     rects = [None] * len(masks)
+    remaining = SINGLE_PAGE_TRIALS
 
     def place_next(depth):
+        nonlocal remaining
         if depth == len(order):
             return True
         index = order[depth]
         width, height = sizes[index]
         for y in ys:
             for x in xs:
+                if not remaining:
+                    return False
+                remaining -= 1
                 region = page[y:y + height, x:x + width]
                 if region.shape != (height, width) or region.any():
                     continue

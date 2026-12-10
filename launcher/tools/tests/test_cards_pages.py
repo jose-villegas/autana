@@ -2,6 +2,7 @@
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -15,6 +16,17 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 
 
 class PageTests(unittest.TestCase):
+    def test_interleaving_budget_falls_back_to_a_larger_page(self):
+        sizes = [(5, 1), (6, 3), (8, 8), (6, 1)]
+        masks = [np.ones(size, bool) for size in sizes]
+        smallest, _ = pack_pages(masks, levels=1, side=None)
+        with patch('r3d.cards.pages.SINGLE_PAGE_TRIALS', 0, create=True):
+            pages, rects = pack_pages(masks, levels=1, side=None)
+        self.assertEqual(len(pages), 1)
+        self.assertGreater(len(pages[0]), len(smallest[0]))
+        for mask, (page, x, y, width, height) in zip(masks, rects, strict=True):
+            np.testing.assert_array_equal(pages[page][y:y + height, x:x + width], mask)
+
     def test_padding_nonoverlap_and_overflow(self):
         side = 1 << texture_asset.SIZE_LOG2_MAX
         padding = 1 << (CARD_MIP_LEVELS - 1)

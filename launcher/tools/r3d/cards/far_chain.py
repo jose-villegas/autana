@@ -26,7 +26,7 @@ class FarLevel:
             return (self.shape,)
         shape = self.shape
         count = len(QUAD_CORNERS)
-        return tuple(dict(shape, positions=positions, tris=QUAD_TRIANGLES, vertex_uvs=uvs, page_of_card=[page])
+        return tuple(dict(shape, positions=positions, tris=QUAD_TRIANGLES, vertex_uvs=uvs, pages=[shape['pages'][page]], page_of_card=[0])
                      for positions, uvs, page in zip(shape['positions'].reshape(-1, count, 3),
                                                      shape['vertex_uvs'].reshape(-1, count, 2),
                                                      shape['page_of_card'], strict=True))
@@ -65,4 +65,5 @@ def far_chain(candidates, measure, *, carved=None, limit_px=0.0) -> list[FarLeve
                 level = replace(level, error=f32_up(level.error))
             if not kept or level.error > kept[-1].error:
                 kept.append(level)
+        del level
     return kept

@@ -22,7 +22,7 @@ from r3d.batch.copy_batches import FAR_AXIAL, FAR_KIND_NAMES  # noqa: E402
 from r3d.cards.far_chain import shape_sphere  # noqa: E402
 from r3d.cards.impostor import MASK_CUT, projected_mask_levels  # noqa: E402
 from r3d.cards.views import PLANE_AXES, UP_AXIS  # noqa: E402
-from r3d.cards.volume import replace_with_cards  # noqa: E402
+from r3d.cards.volume import card_yaw, placed_cards  # noqa: E402
 from r3d.geometry import compact  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.light import AlphaTest, encode_srgb8  # noqa: E402
@@ -77,29 +77,25 @@ def picture(hit, colours):
 class Drawn:
     """Trace the packed page texels of the selected far level."""
 
-    def __init__(self, src, level, copy):
-        self.src, self.level, self.copy = src, level, copy
+    def __init__(self, level, copy):
+        self.level, self.copy = level, copy
         self.shapes = level.shapes()
-        self.views = {}
-        self.mips = {}
+        self.index = None
+        self.view_query = None
 
     def query(self, index):
-        if index not in self.views:
-            shape = self.shapes[index]
-            nothing = np.zeros(len(self.src.tri_v), dtype=bool)
-            cards = replace_with_cards(self.src, shape, [self.copy], nothing, nearest=True, mask_mips=True)
-            self.views[index] = RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, MASK_CUT))
-        return self.views[index]
+        if index != self.index:
+            cards = placed_cards(self.shapes[index], [self.copy], nearest=True, mask_mips=True)
+            self.view_query = RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, MASK_CUT))
+            self.index = index
+        return self.view_query
 
     def draw(self, eye, centre, radius):
         local = np.linalg.solve(self.copy.linear, eye - self.copy.position)
         index = self.level.view(local)
-        horizontal = np.hypot(*local[list(PLANE_AXES)])
         turn = None
-        if horizontal and (self.level.symmetric or self.level.kind == FAR_AXIAL):
-            sine, cosine = local[list(PLANE_AXES)] / horizontal
-            inverse_yaw = np.array([[cosine, 0, -sine], [0, 1, 0], [sine, 0, cosine]])
-            matrix = self.copy.linear @ inverse_yaw @ np.linalg.inv(self.copy.linear)
+        if self.level.symmetric or self.level.kind == FAR_AXIAL:
+            matrix = self.copy.linear @ card_yaw(local).T @ np.linalg.inv(self.copy.linear)
             pivot = self.copy.position
             turn = matrix, pivot
         base = self.query(index)
@@ -115,11 +111,8 @@ class Drawn:
         mips = projected_mask_levels(corners, texels, eye, centre, focal, np.finfo(float).eps, level_count)
         query = base
         if mips.any():
-            key = index, tuple(mips)
-            if key not in self.mips:
-                mip_model = with_triangles(model, model.tri_v, model.tri_t, model.tri_m + mips)
-                self.mips[key] = RayQuery(model.p, model.tri_v, hit_filter=AlphaTest(mip_model, MASK_CUT))
-            query = self.mips[key]
+            mip_model = with_triangles(model, model.tri_v, model.tri_t, model.tri_m + mips)
+            query = RayQuery(model.p, model.tri_v, hit_filter=AlphaTest(mip_model, MASK_CUT))
         hit, tri, points = trace(query, eye, centre, radius, turn)
         colours = encode_srgb8(query.hit_filter.rgba(tri, points)[:, :3])
         return Image.fromarray(picture(hit, colours))
@@ -132,7 +125,7 @@ class OrbitRow:
         self.label = label
         self.source = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, keep_alpha))
         self.centre, self.radius = shape_sphere(dict(positions=source.p))
-        self.levels = [(FAR_KIND_NAMES[level.kind], Drawn(source, level, copy)) for level in levels]
+        self.levels = [(FAR_KIND_NAMES[level.kind], Drawn(level, copy)) for level in levels]
 
     def panels(self, eye):
         hit, tri, points = trace(self.source, eye, self.centre, self.radius)
@@ -181,11 +174,11 @@ def comparison_rows(src, job, scene, geometry, config):
             centre, _ = shape_sphere(dict(positions=source.p))
             copy = Instance(str(owner), np.eye(3), centre, False, 0.0)
             shape = dict(copies=[(copy, None)], positions=source.p - centre)
-            levels = far_candidates(source, job, scene, geometry, shape)
+            levels = [bake() for bake in far_candidates(source, job, scene, geometry, shape)]
         else:
             shape, copy = match
             kept = {level.kind: level for level in shape.get('fars', ())}
-            candidates = far_candidates(src, job, scene, geometry, shape)
+            candidates = (bake() for bake in far_candidates(src, job, scene, geometry, shape))
             levels = [kept.get(level.kind, level) for level in candidates if level is not None]
         if len([level for level in levels if level is not None]) != len(FAR_KIND_NAMES):
             raise ValueError(f'{row["label"]}: the bake did not produce all comparison levels')

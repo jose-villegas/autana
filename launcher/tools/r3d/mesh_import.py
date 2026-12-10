@@ -17,6 +17,8 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 
 import argparse
 from dataclasses import asdict, replace
+from functools import partial
+from itertools import chain as iter_chain
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -578,18 +580,22 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
 
 
 def far_candidates(src, job, scene, geometry, shape):
-    first, _ = shape['copies'][0]
-    centre, radius = shape_sphere(shape)
-    ids = src.tri_o == int(first.object_name)
-    sub = with_triangles(src, src.tri_v[ids], src.tri_t[ids], src.tri_m[ids])
-    query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, job.settings.alpha_keep))
-    symmetric = radius > 0 and symmetry.is_symmetric(symmetry.rotational_difference(
-        query, place(centre[None], first.linear, first.position)[0], radius, first.linear[:, views.UP_AXIS]))
+    """Bind the candidate bakes so selection can measure each before baking the next."""
     args = src, shape, job.settings.alpha_keep, job.settings.seed
     radiance = card_radiance(job, scene, geometry.intersector, geometry.bounce)
     lighting = radiance, scene.tonemap_white if job.bake else 0.0
-    return (views.make_views(*args, VIEWS_SIDE, symmetric, *lighting), make_impostor(*args, *lighting),
-            make_axial(*args, *lighting))
+
+    def make_views():
+        first, _ = shape['copies'][0]
+        centre, radius = shape_sphere(shape)
+        ids = src.tri_o == int(first.object_name)
+        sub = with_triangles(src, src.tri_v[ids], src.tri_t[ids], src.tri_m[ids])
+        query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, job.settings.alpha_keep))
+        symmetric = radius > 0 and symmetry.is_symmetric(symmetry.rotational_difference(
+            query, place(centre[None], first.linear, first.position)[0], radius, first.linear[:, views.UP_AXIS]))
+        return views.make_views(*args, VIEWS_SIDE, symmetric, *lighting)
+
+    return make_views, partial(make_impostor, *args, *lighting), partial(make_axial, *args, *lighting)
 
 
 def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder):
@@ -599,20 +605,34 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     name = src.object_names[int(copies[0][0].object_name)]
     policy = shape['rule'].get('impostor', IMPOSTOR_AUTO)
     authored = policy == IMPOSTOR_ALWAYS
-    candidates = (far_candidates(src, job, scene, geometry, shape)
-                  if policy != IMPOSTOR_NEVER and (view.query is not None or authored) else (None, None, None))
-    crossed = candidates[1]
+    crossed = None
+
+    def candidates():
+        nonlocal crossed
+        make_views, make_crossed, make_axial = far_candidates(src, job, scene, geometry, shape)
+        # The crossed candidate identifies flat prototypes before a grid is baked.
+        crossed = make_crossed()
+        if crossed is not None and single_card(crossed) and not authored:
+            return
+        yield make_views()
+        yield crossed
+        crossed = None
+        yield make_axial()
+
+    pending = filter(None, candidates()) if (
+        policy != IMPOSTOR_NEVER and (view.query is not None or authored)) else iter(())
+    first_level = next(pending, None)
     one_card = crossed is not None and single_card(crossed)
-    if authored and all(level is None for level in candidates):
+    summaries = {}
+    if crossed is not None:
+        summaries[crossed.kind] = replace(crossed, shape={}, view_of=None)
+    if authored and first_level is None:
         raise SettingsError(f'{name}: impostor = "{IMPOSTOR_ALWAYS}", but its cards cover nothing')
-    if one_card and not authored:
-        candidates = ()
     coarsest, chain, level_triangles, level_bytes = None, [], 0, 0
-    candidates = [level for level in candidates if level is not None]
     switches, sweeps, captures = {}, {}, {}
-    details_out = sweep_details(name) if candidates and sweep_details is not None else None
+    details_out = sweep_details(name) if first_level is not None and sweep_details is not None else None
     stored = drawn = 0
-    if candidates:
+    if first_level is not None:
         double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
         groups = prototype_groups(shape, double_sided)
         levels, meshes = {}, {}
@@ -627,6 +647,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         coarsest = min(coarsest_triangles(mesh) for mesh, _ in meshes.values())
 
         def measure(level):
+            summaries.setdefault(level.kind, replace(level, shape={}, view_of=None))
             eligible = authored or far_drawn_triangles(level) < coarsest
             if view.query is None or (not eligible and details_out is None):
                 return None
@@ -636,10 +657,12 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             return switch if eligible else None
 
         if authored:
-            head, *candidates = candidates
-            measure(head)
-            chain = [head]
-        chain.extend(far_chain(candidates, measure, carved=shape, limit_px=view.limit))
+            measure(first_level)
+            chain = [first_level]
+        else:
+            pending = iter_chain((first_level,), pending)
+        del first_level
+        chain.extend(far_chain(pending, measure, carved=shape, limit_px=view.limit))
         cards_only = bool(chain) and (authored or always_card(sweeps.get(chain[0].kind, [])))
         if cards_only:
             chain[0] = replace(chain[0], error=0.0)
@@ -661,7 +684,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     report_levels = [dict(kind=FAR_KIND_NAMES[level.kind], triangles=len(level.shape['tris']),
                           page_bytes=sum(len(texture_asset.pack_ltex(page)) for page in level.shape['pages']),
                           switch_px=switches.get(level.kind), error=level.error) for level in chain]
-    first = chain[0] if chain else crossed or next(iter(candidates), None)
+    first = chain[0] if chain else next(iter(summaries.values()), None)
     switch = switches.get(first.kind) if first is not None else None
     sweep = sweeps.get(first.kind, []) if first is not None else []
     if first is not None and details_out is not None:

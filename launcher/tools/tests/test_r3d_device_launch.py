@@ -282,7 +282,18 @@ class SurfaceTableTests(unittest.TestCase):
         np.testing.assert_array_equal(tri_m, want_m)
         np.testing.assert_allclose(uv, want_uv, atol=1e-6)
         np.testing.assert_allclose(albedo, want_albedo, atol=1e-6)
-        self.assertIs(light.surface_table(source, self.mi).source, source)
+        self.assertEqual(light.surface_table(source, self.mi).source_id, id(source))
+
+    def test_surface_table_releases_the_source(self):
+        import weakref
+
+        source = self.source()
+        source.marker = np.zeros(1)
+        marker = weakref.ref(source.marker)
+        table = light.surface_table(source, self.mi)
+        del source
+        self.assertIsNone(marker())
+        self.assertEqual(table.variant, self.mi.variant())
 
     def test_a_replaced_array_builds_the_table_again_and_a_copy_does_not_hold_the_original_s(self):
         source = self.source()

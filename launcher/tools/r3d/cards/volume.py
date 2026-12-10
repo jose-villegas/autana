@@ -1,5 +1,7 @@
 """Propose crossed card planes and compare their silhouettes with the source."""
 
+from types import SimpleNamespace
+
 import numpy as np
 
 from r3d.texture import texture_asset
@@ -140,7 +142,31 @@ def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=
 
     With mask_mips, a page's mips occupy consecutive material slots starting at the base level.
     """
+    cards = placed_cards(shape, copies, nearest=nearest, mask_mips=mask_mips)
     textures = list(src.textures) if source_alpha else [None] * len(src.textures)
+    masks = range(len(textures), len(textures) + len(cards.textures)) if nearest else ()
+    source_uvs = src.tri_t[keep] if len(src.uv) else np.zeros_like(src.tri_t[keep])
+    return with_triangles(src, p=np.concatenate([src.p, cards.p]),
+                          uv=np.concatenate([src.uv.reshape(-1, 2), cards.uv]), textures=textures + cards.textures,
+                          nearest_textures=masks,
+                          tri_v=np.concatenate([src.tri_v[keep], cards.tri_v + len(src.p)]),
+                          tri_t=np.concatenate([source_uvs, cards.tri_t + len(src.uv)]),
+                          tri_m=np.concatenate([src.tri_m[keep], cards.tri_m + len(textures)]))
+
+
+def card_yaw(direction):
+    """Rotation that faces copy-local +Z toward the eye in the horizontal plane."""
+    x, _, z = direction
+    horizontal = np.hypot(x, z)
+    if not horizontal:
+        return np.eye(len(direction))
+    sine, cosine = x / horizontal, z / horizontal
+    return np.array([[cosine, 0, sine], [0, 1, 0], [-sine, 0, cosine]])
+
+
+def placed_cards(shape, copies, *, nearest=False, mask_mips=False):
+    """The placed card triangles and their atlas textures, with no background geometry."""
+    textures = []
     page_materials = []
     for page in shape['pages']:
         page_materials.append(len(textures))
@@ -162,13 +188,7 @@ def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=
     uvs = shape['vertex_uvs'] / ((1 << UV_SHIFT) * vertex_sides[:, None])
     faces_per_card = len(shape['tris']) // len(shape['page_of_card'])
     uvs = np.column_stack([uvs[:, 0], 1 - uvs[:, 1]])
-    masks = range(len(src.textures), len(textures)) if nearest else ()
-    source_uvs = src.tri_t[keep] if len(src.uv) else np.zeros_like(src.tri_t[keep])
     card_materials = np.take(page_materials, shape['page_of_card'])
-    return with_triangles(src, p=np.concatenate([src.p, positions]),
-                          uv=np.concatenate([src.uv.reshape(-1, 2), np.tile(uvs, (len(copies), 1))]), textures=textures,
-                          nearest_textures=masks,
-                          tri_v=np.concatenate([src.tri_v[keep], tris + len(src.p)]),
-                          tri_t=np.concatenate([source_uvs, tris + len(src.uv)]),
-                          tri_m=np.concatenate([src.tri_m[keep], np.tile(
-                              np.repeat(card_materials, faces_per_card), len(copies))]))
+    return SimpleNamespace(p=positions, uv=np.tile(uvs, (len(copies), 1)), textures=textures,
+                           nearest_textures=range(len(textures)) if nearest else (),
+                           tri_v=tris, tri_t=tris, tri_m=np.tile(np.repeat(card_materials, faces_per_card), len(copies)))

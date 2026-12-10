@@ -64,7 +64,10 @@ class SurfaceTable:
     def __init__(self, source, mi):
         import drjit as dr
 
-        self.source, self.mi, self.dr, self.variant = source, mi, dr, mi.variant()
+        self.mi, self.dr, self.variant = mi, dr, mi.variant()
+        self.source_id = id(source)
+        self.source_textures = source.textures
+        self.nearest_textures = getattr(source, "nearest_textures", ())
         self.inputs = table_inputs(source)
         tri_t = np.asarray(source.tri_t)
         uv = np.asarray(getattr(source, "uv", ()), np.float32).reshape(-1, 2)
@@ -92,9 +95,9 @@ class SurfaceTable:
 
     def texture(self, material):
         if material not in self.textures:
-            level = np.asarray(self.source.textures[material].levels[0], np.float32)
+            level = np.asarray(self.source_textures[material].levels[0], np.float32)
             filters = self.dr.FilterMode
-            mode = filters.Nearest if material in getattr(self.source, "nearest_textures", ()) else filters.Linear
+            mode = filters.Nearest if material in self.nearest_textures else filters.Linear
             self.textures[material] = self.mi.Texture2f(self.mi.TensorXf(level), filter_mode=mode,
                                                         wrap_mode=self.dr.WrapMode.Repeat, use_accel=False)
         return self.textures[material]
@@ -114,11 +117,11 @@ class SurfaceTable:
         """Level-zero linear RGBA at hits on triangles `prim` with barycentric weights `bary`, for the textured
         materials `materials` selects (every one by default); white elsewhere. One dispatch over the materials."""
         dr, mi = self.dr, self.mi
-        chosen = [index for index, texture in enumerate(self.source.textures)
+        chosen = [index for index, texture in enumerate(self.source_textures)
                   if texture is not None and (materials is None or materials[index])]
         if not chosen or self.uv is None:
             return mi.Vector4f(1.0)
-        slot = np.zeros(len(self.source.textures), np.uint32)
+        slot = np.zeros(len(self.source_textures), np.uint32)
         slot[chosen] = np.arange(1, len(chosen) + 1)
         slots = self.upload(("slots", tuple(chosen)), slot, mi.UInt32)
         uv = self.interpolate(self.uv, prim, bary, active)
@@ -148,7 +151,8 @@ class SurfaceTable:
         return normal / self.dr.maximum(self.dr.norm(normal), 1e-12)
 
 
-TABLE_INPUTS = ("tri_v", "tri_t", "tri_m", "uv", "textures", "names", "materials", "corner_normals", "twin", "colors")
+TABLE_INPUTS = ("tri_v", "tri_t", "tri_m", "uv", "textures", "names", "materials", "corner_normals", "twin", "colors",
+                "nearest_textures")
 
 
 def table_inputs(source):
@@ -160,7 +164,7 @@ def surface_table(source, mi):
     """The source's SurfaceTable on Mitsuba's current variant, built once and built again when the variant changes
     or any array it reads is replaced. A copy of the source builds its own."""
     table = vars(source).get("_surface_table")
-    if (table is None or table.source is not source or table.variant != mi.variant()
+    if (table is None or table.source_id != id(source) or table.variant != mi.variant()
             or any(old is not new for old, new in zip(table.inputs, table_inputs(source)))):
         table = vars(source)["_surface_table"] = SurfaceTable(source, mi)
     return table

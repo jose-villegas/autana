@@ -2,19 +2,25 @@
 view, and the view whose cell holds the direction toward the eye drawn alone (Brucks 2018, with no
 blend between views). The hemi grid covers the directions above the prototype's centre, the full grid every one."""
 
+from itertools import batched, chain, repeat
+
 import numpy as np
 
 from r3d.cards import IMPOSTOR_TEXELS, VIEWS_SIDE
 from r3d.cards.bake import bake_card, lit_texels, prototype_samples, source_card
 from r3d.cards.choose import plane_axes
-from r3d.cards.emit import cut_shape
+from r3d.cards.emit import cut_batches
 from r3d.cards.far_chain import FAR_VIEWS, FarLevel
 from r3d.cards.pages import PAGE_SIDE
 from r3d.objects.instances import place
+from r3d.ray_query import chunks
 from r3d.texture import texture_asset
 
 UP_AXIS = 1
 PLANE_AXES = (0, 2)
+VIEWS_PER_BATCH = VIEWS_SIDE ** 2
+# Bound the vertex-by-view and vertex-by-edge-eye scratch arrays.
+VIEW_ERROR_VALUES = 1 << 20
 # Directions the view error is bounded over: dense enough that a cell of the finest grid holds hundreds.
 ERROR_SAMPLES = 1 << 16
 # A step across a cell edge, in direction units, small beside the finest cell.
@@ -103,21 +109,26 @@ def view_errors(vertices, centre, side, hemi, samples=ERROR_SAMPLES):
     largest jump between the two views either side of a cell edge."""
     views = view_directions(side, hemi)
     relative = np.asarray(vertices, dtype=float) - centre
-    depth = relative @ views.T
     eyes = sphere_samples(samples, hemi)
     cells = view_index(eyes, side, hemi)
     cosine = np.einsum('ij,ij->i', eyes, views[cells])
-    deviation = float((np.abs(depth).max(axis=0)[cells] * np.sqrt(np.maximum(0, 1 - cosine ** 2))).max())
-    pop = 0.0
+    sine = np.sqrt(np.maximum(0, 1 - cosine ** 2))
+    edges = []
     for tangent in np.eye(3):
         stepped = eyes + EDGE_STEP * np.cross(eyes, tangent)
         stepped /= np.linalg.norm(stepped, axis=1, keepdims=True)
         across = view_index(stepped, side, hemi)
         edge = np.flatnonzero(across != cells)
         for a, b in {(int(cells[i]), int(across[i])) for i in edge}:
-            # A vertex's drawn point moves by the difference of its two flattenings; the eye sees the part across
-            # its line of sight.
             seen = eyes[edge[(cells[edge] == a) & (across[edge] == b)]]
+            edges.append((a, b, seen))
+    deviation = pop = 0.0
+    columns = max(len(views), max((len(seen) for _, _, seen in edges), default=0))
+    for start, count in chunks(len(relative), max(1, VIEW_ERROR_VALUES // columns)):
+        depth = relative[start:start + count] @ views.T
+        deviation = max(deviation, float((np.abs(depth).max(axis=0)[cells] * sine).max()))
+        for a, b, seen in edges:
+            # At the edge the eye sees the difference of the two flattenings across its line of sight.
             moved = np.outer(depth[:, a], views[a]) - np.outer(depth[:, b], views[b])
             along = moved @ seen.T
             square = np.einsum('ij,ij->i', moved, moved)[:, None] - along ** 2
@@ -144,23 +155,27 @@ def bake_views(src, carved, keep_alpha, seed, side, symmetric, radiance, tonemap
     radius = np.linalg.norm(relative, axis=1).max()
     texel_size = 2 * radius / IMPOSTOR_TEXELS
     directions = strip_directions(side) if symmetric else view_directions(side, hemi)
-    baked = []
-    for normal in directions:
+
+    def bake_direction(normal):
         right, up = plane_axes(normal)
         xy = relative @ np.stack((right, up)).T
         reach = np.abs(relative @ normal).max()
         card = source_card(first, centre, right, up, normal, xy.min(axis=0), xy.max(axis=0), reach, texel_size)
         result = bake_card(card, query, linear_albedo=True)
         if result is None:
-            baked.append(None)
-            continue
+            return None
         card, mask, albedo, _, points = result
-        baked.append((card, mask, lit_texels(mask, albedo, points, card['n'], radiance, tonemap_white)))
-    fallback = next((result for result in baked if result is not None), None)
-    if fallback is None:
+        return mask, lit_texels(mask, albedo, points, card['n'], radiance, tonemap_white), card
+
+    baked = map(bake_direction, directions)
+    for index, fallback in enumerate(baked):
+        if fallback is not None:
+            break
+    else:
         return None
-    cards, masks, colours = zip(*(result or fallback for result in baked))
-    shape = cut_shape(src.names[material], material, masks, colours, cards, first, side=page_side)
+    filled = chain(repeat(fallback, index + 1), (result or fallback for result in baked))
+    batches = (tuple(zip(*batch, strict=True)) for batch in batched(filled, VIEWS_PER_BATCH))
+    shape = cut_batches(src.names[material], material, batches, first, side=page_side)
     if symmetric:
         deviation = radius * np.sin(np.pi / (4 * side))
         pop = radius * np.sin(np.pi / (2 * side))

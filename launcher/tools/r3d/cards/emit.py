@@ -273,12 +273,25 @@ def quad_positions(card):
 
 def cut_shape(name, material, masks, colours, planes, first, *, side=None):
     """Pack lit texels into the same atlas layout used by geometry cards."""
-    pages, rects = pack_pages(masks, side=side)
-    rgb = [np.zeros((*page.shape, 3)) for page in pages]
-    for colour, (page, x, y, width, height) in zip(colours, rects, strict=True):
-        rgb[page][y:y + height, x:x + width] = colour
-    textures = [cut_texture(page, colour, CARD_MIP_LEVELS) for page, colour in zip(pages, rgb, strict=True)]
-    shape = page_shape(name, material, [quad_positions(card) for card in planes], planes, textures, rects)
+    return cut_batches(name, material, [(masks, colours, planes)], first, side=side)
+
+
+def cut_batches(name, material, batches, first, *, side=None):
+    """Emit packed pages for each batch while keeping the quads in view order."""
+    positions, planes, textures, rects = [], [], [], []
+    for masks, colours, cards in batches:
+        pages, packed = pack_pages(masks, side=side)
+        offset = len(textures)
+        for page_index, page in enumerate(pages):
+            rgb = np.zeros((*page.shape, 3))
+            for colour, (index, x, y, width, height) in zip(colours, packed, strict=True):
+                if index == page_index:
+                    rgb[y:y + height, x:x + width] = colour
+            textures.append(cut_texture(page, rgb, CARD_MIP_LEVELS))
+        rects.extend((offset + page, x, y, width, height) for page, x, y, width, height in packed)
+        positions.extend(quad_positions(card) for card in cards)
+        planes.extend(cards)
+    shape = page_shape(name, material, positions, planes, textures, rects)
     shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0)
     shape['normals'] = place(shape['normals'], first.linear.T, 0)
     return shape

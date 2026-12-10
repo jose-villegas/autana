@@ -89,9 +89,6 @@ class OrbitTest(unittest.TestCase):
     def test_far_pages_cut_holes_and_keep_palette_colours_when_facing(self):
         if importlib.util.find_spec("mitsuba") is None:
             self.skipTest("requires Mitsuba")
-        src = SimpleNamespace(p=np.empty((0, 3)), tri_v=np.empty((0, 3), dtype=int),
-                              tri_m=np.empty(0, dtype=int), tri_t=np.empty((0, 3), dtype=int),
-                              uv=np.empty((0, 2)), textures=[], colors=None)
         side = 1 << texture_asset.SIZE_LOG2_MIN
         filled = np.indices((side, side))[1] < side // 2
         rgb = np.broadcast_to([1.0, 0.0, 0.0], (side, side, 3))
@@ -104,7 +101,7 @@ class OrbitTest(unittest.TestCase):
         for kind, symmetric in ((FAR_AXIAL, False), (FAR_VIEWS, True)):
             with self.subTest(kind=kind):
                 level = FarLevel(kind, shape, 0.0, 1, symmetric)
-                pixels = np.asarray(orbit.Drawn(src, level, copy).draw(eye, copy.position, np.sqrt(2)))
+                pixels = np.asarray(orbit.Drawn(level, copy).draw(eye, copy.position, np.sqrt(2)))
                 row = pixels[len(pixels) // 2]
                 red = (row == [texture_asset.BYTE_MAX, 0, 0]).all(axis=1)
                 self.assertGreater(red.sum(), 0)

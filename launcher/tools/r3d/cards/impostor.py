@@ -1,6 +1,7 @@
 """Bake and measure the final geometry level of a carved prototype."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from functools import lru_cache
 from itertools import product
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ from r3d.cards.choose import plane_axes
 from r3d.cards.emit import cut_shape, quad_positions
 from r3d.batch.copy_batches import FAR_AXIAL, FAR_CARDS
 from r3d.cards.far_chain import FarLevel, shape_sphere
-from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
+from r3d.cards.volume import card_yaw, crossed_cards, placed_cards, ring_directions
 from r3d.geometry import compact
 from r3d.light import AlphaTest
 from r3d.lit_mesh import cut_count, object_cuts
@@ -28,6 +29,8 @@ IMPOSTOR_SWEEP_MIN_PIXELS = 4
 IMPOSTOR_SWEEP_EYES = 8
 IMPOSTOR_SWEEP_REGION_SAMPLES = 3
 IMPOSTOR_SWEEP_DIRECTION_DECIMALS = 12
+SWEEP_CARD_QUERIES = 2
+SWEEP_MESH_CUTS = 2
 BACKGROUND_ID = -1
 MASK_CUT = 0.5
 # Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
@@ -145,8 +148,10 @@ def sweep_eyes(centre, distances, region):
 
 
 def first_ids(query, owners, origins, directions):
-    hit, _, tri = query.first_hits(origins, directions)
-    return np.where(hit, owners[np.where(hit, tri, 0)], BACKGROUND_ID)
+    hit, depth, tri = query.first_hits(origins, directions)
+    ids = np.full(len(hit), BACKGROUND_ID)
+    ids[hit] = owners[tri[hit]]
+    return ids, np.where(hit, depth, np.inf)
 
 
 def single_card(impostor):
@@ -165,15 +170,17 @@ def drawn_levels(mesh, reflect):
     impostor: every group whose error is within the tolerance is coarsened, as the cut ranks them."""
     cuts = object_cuts(mesh)
     errors = np.sort(np.asarray(mesh.groups)[:, 4]) / mesh.position_scale if mesh.lod is not None else np.zeros(0)
-    shapes = {}
+    positions = (mesh.pos / mesh.position_scale) * np.diag(reflect)
+
+    @lru_cache(maxsize=SWEEP_MESH_CUTS)
+    def geometry_at(cut):
+        tris = np.concatenate([mesh.tris[base:base + count]
+                               for (_, _, base, count, *_), shown in zip(mesh.clusters, cuts[cut]) if shown])
+        return compact(positions, tris)
 
     def at(tolerance):
-        cut = int(np.searchsorted(errors, tolerance, side='right'))
-        if cut not in shapes:
-            tris = np.concatenate([mesh.tris[base:base + count]
-                                   for (_, _, base, count, *_), shown in zip(mesh.clusters, cuts[cut]) if shown])
-            shapes[cut] = compact((mesh.pos / mesh.position_scale) * np.diag(reflect), tris)
-        return shapes[cut]
+        return geometry_at(int(np.searchsorted(errors, tolerance, side='right')))
+
     return at
 
 
@@ -205,8 +212,8 @@ def projected_mask_levels(corners, texels, eye, centre, focal, near, levels):
     return np.count_nonzero(rho2[:, None] >= np.square(steps), axis=1)
 
 
-def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source):
-    """First-hit IDs in a pixel-aligned crop shared by all three versions of the copy."""
+def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source, *, card_to_base=None):
+    """Compare the source, mesh cut and card on one crop, sharing the background query."""
     width, height = size
     distance = np.linalg.norm(centre - eye)
     if extent < distance:
@@ -222,8 +229,19 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
     if to_source is not None:
         matrix, offset = to_source
         origins, directions = place(origins, matrix, offset), place(directions, matrix, 0)
-    source, level, actual = [first_ids(query, owners, origins, directions).reshape(pixels.shape)
-                             for query, owners in versions]
+    source_query, owners, background_query, background_owners, level_query, card_query = versions
+    source, _ = first_ids(source_query, owners, origins, directions)
+    background, depth = first_ids(background_query, background_owners, origins, directions)
+    level_hit, level_depth, _ = level_query.first_hits(origins, directions)
+    if card_to_base is not None:
+        matrix, pivot = card_to_base
+        origins = place(origins - pivot, matrix, pivot)
+        directions = place(directions, matrix, 0)
+    card_hit, card_depth, _ = card_query.first_hits(origins, directions)
+    # At equal depth the existing background owns the pixel.
+    level = np.where(level_hit & (level_depth < depth), object_id, background).reshape(pixels.shape)
+    actual = np.where(card_hit & (card_depth < depth), object_id, background).reshape(pixels.shape)
+    source = source.reshape(pixels.shape)
     impostor_counts, wrong = switch_counts(source, actual, object_id)
     level_counts, _ = switch_counts(source, level, object_id)
     return (impostor_counts, level_counts), (source, level, actual, wrong, object_id)
@@ -265,81 +283,73 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         if not any(len(view) for view in eyes):
             continue
         keep = src.tri_o != object_id
-
-        def version(model, added, cutoff):
-            masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
-            owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
-            return RayQuery(model.p, model.tri_v, variant=view.query.variant,
-                            hit_filter=AlphaTest(model, cutoff, masked)), owners
-
-        drawn = {}
-
-        def level_version(pixels):
-            level_points, level_tris = levels[object_id](view.tolerance * 2 * radius / pixels)
-            key = id(level_tris)
-            if key not in drawn:
-                level_points = place(level_points, copy.linear, copy.position)
-                level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
-                                       np.concatenate([src.tri_t[keep], np.zeros_like(level_tris)]),
-                                       np.concatenate([src.tri_m[keep], np.full(len(level_tris), len(src.textures))]),
-                                       p=np.concatenate([src.p, level_points]), textures=[*src.textures, None])
-                drawn[key] = version(level, len(level_tris), alpha), level_points
-            return drawn[key]
-
-        cards = {}
+        background = with_triangles(src, src.tri_v[keep], src.tri_t[keep], src.tri_m[keep])
+        background_query = RayQuery(background.p, background.tri_v, variant=view.query.variant,
+                                    hit_filter=AlphaTest(background, alpha, None if hidden is None else hidden[keep]))
+        background_owners = src.tri_o[keep]
         shapes = impostor.shapes()
 
-        def card_version(index, yaw=0.0):
-            """The source with this copy drawn as view `index`'s cards, and what its mask levels are picked from."""
-            key = index, yaw
-            if key not in cards:
-                shape = shapes[index]
-                faced = copy
-                if yaw:
-                    sine, cosine = np.sin(yaw), np.cos(yaw)
-                    turn = np.array([[cosine, 0, sine], [0, 1, 0], [-sine, 0, cosine]])
-                    faced = replace(copy, linear=copy.linear @ turn)
-                replacement = replace_with_cards(src, shape, [faced], keep, nearest=True, source_alpha=bool(alpha),
-                                                 mask_mips=True)
-                card_faces = slice(-len(shape['tris']), None)
-                card_tris = replacement.tri_v[card_faces]
-                corners = replacement.p[card_tris.ravel()]
-                if view.placement is not None:
-                    corners = place(corners, view.placement.matrix, view.placement.position)
-                materials = replacement.tri_m[card_faces]
-                page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
-                texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
-                cards[key] = SimpleNamespace(
-                    replacement=replacement, faces=card_faces, query=version(replacement, len(shape['tris']),
-                                                                             alpha or MASK_CUT),
-                    corners=corners.reshape(*card_tris.shape, -1), texels=texels,
-                    levels=len(shape['pages'][0].levels), mips=np.zeros(len(materials), dtype=int))
-            return cards[key] if not yaw else cards.pop(key)
+        inverse_linear = np.linalg.inv(copy.linear)
 
-        versions = [(view.query, src.tri_o), None, None]
-        level_points = np.concatenate([level_version(pixels)[1] for pixels in steps])
-        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), level_points])
-        extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
-        for pixels, views in zip(steps, eyes):
-            versions[1] = level_version(pixels)[0]
-            for eye in views:
+        @lru_cache(maxsize=SWEEP_CARD_QUERIES)
+        def card_model(index):
+            shape = shapes[index]
+            model = placed_cards(shape, [copy], nearest=True, mask_mips=True)
+            sizes = np.asarray([model.textures[material].size[0] for material in model.tri_m])
+            query = RayQuery(model.p, model.tri_v, variant=view.query.variant,
+                             hit_filter=AlphaTest(model, alpha or MASK_CUT))
+            return SimpleNamespace(model=model, query=query, texels=model.uv[model.tri_t] * sizes[:, None, None],
+                                   mips=np.zeros_like(model.tri_m), levels=len(shape['pages'][0].levels))
+
+        def cut(pixels):
+            return levels[object_id](view.tolerance * 2 * radius / pixels)
+
+        points = src.p[src.tri_v[~keep]].reshape(-1, 3)
+        extent = np.linalg.norm(points - source_centre, axis=1).max()
+        previous = None
+        for pixels in steps:
+            positions, tris = cut(pixels)
+            if tris is not previous:
+                extent = max(extent, np.linalg.norm(place(positions, copy.linear, copy.position) -
+                                                    source_centre, axis=1).max())
+                previous = tris
+        extent *= scale
+
+        previous = None
+        for pixels, bearings in zip(steps, eyes):
+            if not len(bearings):
+                continue
+            positions, tris = cut(pixels)
+            if tris is not previous:
+                level_query = RayQuery(place(positions, copy.linear, copy.position), tris, variant=view.query.variant)
+                previous = tris
+            for eye in bearings:
                 toward = eye if to_source is None else place(eye[None], *to_source)[0]
-                direction = np.linalg.solve(copy.linear, toward - copy.position)
-                yaw = np.arctan2(direction[0], direction[2]) if impostor.symmetric or impostor.kind == FAR_AXIAL else 0
-                shown = card_version(impostor.view(direction), yaw)
-                versions[2] = shown.query
-                mips = projected_mask_levels(shown.corners, shown.texels, eye, world_centre, focal, camera.near_z,
+                direction = inverse_linear @ (toward - copy.position)
+                index = impostor.view(direction)
+                shown = card_model(index)
+                model = shown.model
+                positions = model.p
+                card_to_base = None
+                # Mips use the turned corners. Tracing turns the rays back into the query's base frame.
+                if impostor.symmetric or impostor.kind == FAR_AXIAL:
+                    turn = card_yaw(direction)
+                    positions = place(shapes[index]['positions'], copy.linear @ turn, copy.position)
+                    card_to_base = copy.linear @ turn.T @ inverse_linear, copy.position
+                corners = positions[model.tri_v]
+                if view.placement is not None:
+                    corners = place(corners.reshape(-1, 3), view.placement.matrix,
+                                    view.placement.position).reshape(corners.shape)
+                mips = projected_mask_levels(corners, shown.texels, eye, world_centre, focal, camera.near_z,
                                              shown.levels)
                 if not np.array_equal(mips, shown.mips):
-                    tri_m = shown.replacement.tri_m.copy()
-                    tri_m[shown.faces] += mips
-                    model = with_triangles(shown.replacement, shown.replacement.tri_v, shown.replacement.tri_t, tri_m)
-                    mask_filter = shown.query[0].hit_filter
-                    shown.query[0].hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
+                    masked = with_triangles(model, model.tri_v, model.tri_t, model.tri_m + mips)
+                    shown.query.hit_filter = AlphaTest(masked, alpha or MASK_CUT)
                     shown.mips = mips
-                card_extent = np.linalg.norm(shown.corners - world_centre, axis=2).max()
+                versions = (view.query, src.tri_o, background_query, background_owners, level_query, shown.query)
+                card_extent = np.linalg.norm(corners - world_centre, axis=2).max()
                 values, crop = sweep_view(versions, object_id, eye, world_centre, max(extent, card_extent),
-                                          camera, view.size, to_source)
+                                          camera, view.size, to_source, card_to_base=card_to_base)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
                 if details is not None:
@@ -350,6 +360,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     detail.distances.append(float(np.linalg.norm(where - source_centre)))
                     if rank > detail.rank:
                         detail.crop, detail.rank = crop, rank
+        card_model.cache_clear()
+        del versions, background_query, level_query, shown
     if not counts:
         return None, []
     switch, rows = None, []

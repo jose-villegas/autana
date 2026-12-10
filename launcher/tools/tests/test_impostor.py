@@ -168,6 +168,23 @@ class ImpostorTests(unittest.TestCase):
         for pixels, tolerance in zip(heights, tolerances):
             self.assertAlmostEqual(tolerance, SWEEP_TOLERANCE_PX * 2 * radius / pixels)
 
+    def test_sweep_builds_background_query_once_per_copy(self):
+        from r3d.ray_query import RayQuery
+
+        background_faces = np.tile(BOX_FACES, (len(BOX), 1))
+        sizes = []
+
+        def query(positions, triangles, **kwargs):
+            sizes.append(len(triangles))
+            return RayQuery(positions, triangles, **kwargs)
+
+        objects = {'target': (BOX * SIDE, BOX_FACES),
+                   'background': (BOX * SIDE + [0, 0, 3 * SIDE], background_faces)}
+        with patch('r3d.cards.impostor.RayQuery', side_effect=query):
+            _, rows = self.sweep(objects)
+        self.assertTrue(rows)
+        self.assertEqual([size for size in sizes if size >= len(background_faces)], [len(background_faces)])
+
     def test_card_deviation_is_the_farthest_vertex_from_its_nearest_card(self):
         from r3d.cards.impostor import card_deviation
 
