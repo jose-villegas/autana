@@ -315,7 +315,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     if settings.cards is not None:
         # Card silhouette sampling needs the full source and its per-hit alpha test.
         with recorder.step("cards", len(src.tri_v)) as step:
-            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
+            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected,
+                                                               pack_page=texture_asset.pack_mask_page)
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
             share = "always" if report['forced'] else f"{report['see_through']:.3f}"
@@ -633,7 +634,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         shade_cards(src, job, scene, group, impostor.shape, geometry.intersector, geometry.bounce)
         shape['impostor'] = impostor
         stored += triangles * len(groups)
-        texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
+        texture_bytes = sum(len(texture_asset.pack_mask_page(page)) for page in impostor.shape['pages']) * len(groups)
     row = dict(shape=name, impostor_policy=policy, copies=len(copies), finest_triangles=finest,
                coarsest_triangles=coarsest, single_card=one_card,
                impostor_triangles=triangles,
@@ -856,9 +857,9 @@ def shape_products(job, shape, mesh_id, built):
     if masked:
         luvs = uv_transfer.card_luvs(mesh, mesh.vertex_uvs, mesh.page_of_cluster)
         entries.append((uv_transfer.name_for_mesh(mesh_id), uv_transfer.TYPE, uv_transfer.pack_luvs(luvs)))
-        for page, texture in enumerate(shape['pages']):
+        for page, levels in enumerate(shape['pages']):
             entries.append((uv_transfer.texture_name(mesh_id, page), texture_asset.TYPE,
-                            texture_asset.pack_ltex(texture)))
+                            texture_asset.pack_mask_page(levels)))
     encoding = lcol_asset.RGB565 if flat else lcol_asset.RGB888
     keys = mesh.face_keys if flat else mesh.colour_keys
     channels = lcol_asset.STRIDES[lcol_asset.RGB888]

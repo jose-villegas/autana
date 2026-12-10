@@ -497,6 +497,19 @@ class NativeTests(unittest.TestCase):
                          "launcher/main/anim/anim_tracks_format.h",
                          "launcher/packages/math/include/math/scalar/mathf.h"} <= set(names))
 
+    def test_only_ltex_writers_key_the_texture_format(self):
+        module = TOOLS / "r3d/texture/texture_asset.py"
+        header = "launcher/main/render/texture/r3d_texture.h"
+        for stage in bake.STAGES:
+            # Mesh writes card pages and texture writes material textures.
+            writes_ltex = stage in {"mesh", "texture"}
+            files = bake.stage_files(stage)
+            with self.subTest(stage=stage, input=module.name):
+                self.assertEqual(module in files, writes_ltex)
+            with self.subTest(stage=stage, input=header):
+                self.assertEqual(any(key.partition(":")[0] == header for key in bake.native_inputs(files)),
+                                 writes_ltex)
+
     def test_a_compiled_submodule_counts_as_its_pinned_commit(self):
         names = bake.native_inputs(bake.stage_files("mesh"))
         pinned = {bake.relative(path): commit for path, commit in bake.submodules().items()}

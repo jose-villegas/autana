@@ -11,7 +11,7 @@ import numpy as np
 from r3d import lcol_asset, mesh_bundle, mesh_asset
 from r3d.cards import CARD_MATCH_OBJECTS
 from r3d.lcol_asset import STORED_CHANNEL_MAX
-from r3d.texture import texture_asset, uv_transfer
+from r3d.texture import luvs_layout
 from r3d.fit.gbuffer import IN_FRONT, distance, reference_buffers
 from r3d.lit_mesh import RGB_CHANNELS, back_rows, both_sides, filled_back, finest, object_cuts, read_bundle_mesh
 
@@ -33,17 +33,9 @@ def drawn_copies(entries, rows):
 
 
 def masked_copies(entries, rows):
-    """Copy rows whose shape draws MASK1 pages."""
-    data = {name: (kind, blob) for name, kind, blob in entries}
-
-    def masked(mesh):
-        row = data.get(uv_transfer.name_for_mesh(mesh))
-        if row is None or row[0] != uv_transfer.TYPE:
-            return False
-        luvs = uv_transfer.decode(row[1])
-        return any(texture_asset.decode(data[uv_transfer.texture_name(mesh, int(page))][1]).format == texture_asset.MASK1
-                   for page in range(luvs.material_count))
-    return [row for row in rows if masked(row["mesh"])]
+    """Copy rows with built-in card pages. Material textures are baked into a separate pack for the rest mesh."""
+    uvs = {name for name, kind, _ in entries if kind == luvs_layout.TYPE}
+    return [row for row in rows if luvs_layout.name_for_mesh(row["mesh"]) in uvs]
 
 
 def hidden_cards(entries, rows):

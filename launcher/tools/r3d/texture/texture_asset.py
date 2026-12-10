@@ -5,14 +5,14 @@ import pathlib
 
 from build.c_header import read_define, read_defines
 from r3d.mesh_asset import checked_struct
+from r3d.texture.luvs_layout import TEXTURE_TYPE as TYPE
+from r3d.texture.mask_pages import MASK1_MIP_KEPT, MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MIN, SIZE_LOG2_MAX, mask_levels, size_log2_of
 
 OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_texture.h"
-TYPE = b"LTEX"
-UVS_TYPE = b"LUVS"  # a mesh's texturing, written by uv_transfer.py
-VERSION, INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_MIP_KEPT, MASK1_COLOURS, INDEX4_PER_BYTE, \
-    COLOURS, PALETTE_STRIDE, ONE, SIZE_LOG2_MIN, SIZE_LOG2_MAX, CHANNELS = read_defines(OWNER, "R3D_TEXTURE_",
-        ("VERSION", "INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_MIP_KEPT", "MASK1_COLOURS",
-         "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX", "CHANNELS"))
+VERSION, INDEX4, MASK1, MASK1_PER_BYTE, MASK1_COLOURS, INDEX4_PER_BYTE, \
+    COLOURS, PALETTE_STRIDE, ONE, CHANNELS = read_defines(OWNER, "R3D_TEXTURE_",
+        ("VERSION", "INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_COLOURS",
+         "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "CHANNELS"))
 RESERVED_BYTES = read_define(OWNER, "R3D_TEXTURE_RESERVED_BYTES")
 HEADER_FIELDS = (("VERSION", "H"), ("FORMAT", "H"), ("SIZE_LOG2", "B"), ("LEVELS", "B"),
                  ("RESERVED", f"{RESERVED_BYTES}s"), ("PALETTE_OFF", "I"), ("TEXELS_OFF", "I"))
@@ -29,13 +29,6 @@ class Indexed:
     palette: list          # COLOURS (r, g, b), ONE = the pattern's display mean
     levels: list           # each level's rows of palette indices, level 0 first, each half the last
     format: int = INDEX4
-
-
-def size_log2_of(size, minimum=SIZE_LOG2_MIN):
-    log2 = size.bit_length() - 1
-    if size != 1 << log2 or not minimum <= log2 <= SIZE_LOG2_MAX:
-        raise ValueError(f"texture size {size} is not a power of two from {1 << minimum} to {1 << SIZE_LOG2_MAX}")
-    return log2
 
 
 def material_texture(linear_rgb, size):
@@ -69,21 +62,19 @@ def material_texture(linear_rgb, size):
 
 
 def mask_texture(pages_bits, levels, *, keep_any=False):
-    """A MASK1 page and its coverage mips; palette colour 1 preserves vertex light."""
-    import numpy as np
+    """A MASK1 page and its coverage mips."""
+    return _indexed_mask(mask_levels(pages_bits, levels, keep_any=keep_any))
 
-    bits = np.asarray(pages_bits, dtype=bool)
-    log2 = size_log2_of(len(bits), MASK1_SIZE_LOG2_MIN)
-    if bits.shape != (len(bits), len(bits)) or not 1 <= levels <= log2 - MASK1_SIZE_LOG2_MIN + 1:
-        raise ValueError("MASK1 page shape or mip count is invalid")
-    chain = [bits.astype(int).tolist()]
-    for _ in range(1, levels):
-        side = len(bits) // 2
-        children = bits.reshape(side, 2, side, 2)
-        bits = children.any(axis=(1, 3)) if keep_any else children.sum(axis=(1, 3)) >= MASK1_MIP_KEPT
-        chain.append(bits.astype(int).tolist())
+
+def _indexed_mask(levels):
+    """Encode the mask with palette colour 1 preserving vertex light."""
     palette = [(0,) * CHANNELS, (ONE,) * CHANNELS]
-    return Indexed(palette, chain, MASK1)
+    return Indexed(palette, levels, MASK1)
+
+
+def pack_mask_page(levels):
+    """An LTEX entry for a card mask and its mips."""
+    return pack_ltex(_indexed_mask(levels))
 
 
 def pack_ltex(indexed):

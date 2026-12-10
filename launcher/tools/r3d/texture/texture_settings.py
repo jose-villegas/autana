@@ -13,7 +13,7 @@ import tomllib
 from types import SimpleNamespace
 
 from r3d.import_settings import SettingsError, check_keys, count, strings, text
-from r3d.texture.texture_asset import size_log2_of
+from r3d.texture.mask_pages import size_log2_of
 
 SCENE_SUFFIX = ".scene.toml"
 SUFFIX = ".textures.toml"

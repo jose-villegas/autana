@@ -159,7 +159,7 @@ def make_view_impostor(src, carved, keep_alpha, seed, side, hemi):
     shapes = [next(s for s in shapes if s is not None) if shape is None else shape for shape in shapes]
     # Fixed pages hold every grid; a dense grid fills several.
     packed = masked_shape(name, material, quads, colours, masks, cards)
-    page_bytes = sum(len(texture_asset.pack_ltex(page)) for page in packed['pages'])
+    page_bytes = sum(len(texture_asset.pack_mask_page(page)) for page in packed['pages'])
     local = place(bounds - first.position, first.linear.T, 0.0)
     local_centre = place((centre - first.position)[None], first.linear.T, 0.0)[0]
     deviation, pop = view_errors(local, local_centre, side, hemi)

@@ -8,6 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.texture import texture_asset as ltex
+from r3d.texture.texture_stage import textured_entries
 from r3d.texture import uv_transfer as luvs
 
 SIZE = 8
@@ -256,16 +257,16 @@ class TexturedEntriesTests(unittest.TestCase):
     def test_unmatched_pattern_names_it(self):
         mesh, source = fake_scene()
         with self.assertRaisesRegex(ValueError, "Missing"):
-            luvs.textured_entries(mesh, "m", source, ["Brick_*", "Missing"], SIZE)
+            textured_entries(mesh, "m", source, ["Brick_*", "Missing"], SIZE)
 
     def test_pattern_only_matching_untextured_material_raises(self):
         mesh, source = fake_scene()
         with self.assertRaisesRegex(ValueError, "Glass"):
-            luvs.textured_entries(mesh, "m", source, ["Glass"], SIZE)
+            textured_entries(mesh, "m", source, ["Glass"], SIZE)
 
     def test_rows_for_matched_materials(self):
         mesh, source = fake_scene()
-        rows = luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)
+        rows = textured_entries(mesh, "m", source, ["Brick_*"], SIZE)
         self.assertEqual([(name, kind) for name, kind, _ in rows],
                          [(luvs.texture_name("m", 0), ltex.TYPE), (luvs.name_for_mesh("m"), luvs.TYPE)])
         texture = ltex.decode(rows[0][2])
@@ -277,7 +278,7 @@ class TexturedEntriesTests(unittest.TestCase):
 
     def test_cluster_uvs_follow_planar_mapping(self):
         mesh, source = fake_scene()
-        rows = luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)
+        rows = textured_entries(mesh, "m", source, ["Brick_*"], SIZE)
         decoded = luvs.decode(rows[-1][2])
         corners = source.p[:, :2]
         expected = np.stack([corners[:, 0] * SIZE, (1.0 - corners[:, 1]) * SIZE], axis=1)
@@ -285,7 +286,7 @@ class TexturedEntriesTests(unittest.TestCase):
 
     def test_triangles_on_another_material_draw_plain(self):
         mesh, source = fake_scene(materials=(0, 1))
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
+        decoded = luvs.decode(textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
         self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])
         self.assertEqual(list(decoded.codes), [1, luvs.PLAIN])
 
@@ -298,7 +299,7 @@ class TexturedEntriesTests(unittest.TestCase):
         mesh.pos[3] = [0.0, 0.0, 100.0]
         source.p = source.p.copy()
         source.p[3] = [0.0, 0.0, 1.0]
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
+        decoded = luvs.decode(textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
         self.assertEqual(list(decoded.codes), [2, 1])
         self.assertEqual(decoded.materials.tolist(), [[0, 0]])
         self.assertEqual((len(decoded.uvs), int(decoded.shifts[0])), (8, 4))
@@ -311,7 +312,7 @@ class TexturedEntriesTests(unittest.TestCase):
         # never textures, and the flat one alone takes chart 0.
         mesh.pos = mesh.pos.copy()
         mesh.pos[3] = [0.0, 0.0, 100.0]
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
+        decoded = luvs.decode(textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
         self.assertEqual(list(decoded.codes), [1, luvs.PLAIN])
         self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])
         self.assertEqual(len(decoded.uvs), 4)
@@ -323,12 +324,12 @@ class TexturedEntriesTests(unittest.TestCase):
         folded_source.p = folded_source.p.copy()
         folded_source.p[3] = [0.0, 0.0, 1.0]
         for case in (fake_scene(), (folded, folded_source), fake_scene(materials=(0, 1))):
-            decoded = luvs.decode(luvs.textured_entries(case[0], "m", case[1], ["Brick_*"], SIZE)[-1][2])
+            decoded = luvs.decode(textured_entries(case[0], "m", case[1], ["Brick_*"], SIZE)[-1][2])
             assert_opener_accepts(self, decoded, case[0])
 
     def test_each_clusters_shift_points_at_its_own_chart_1_uvs(self):
         mesh, source = three_cluster_scene()
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
+        decoded = luvs.decode(textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
         assert_opener_accepts(self, decoded, mesh)
         self.assertEqual(decoded.materials.tolist(), [[0, 0], [1, luvs.NONE], [1, 0]])
         self.assertEqual(list(decoded.codes), [2, 1, 1, 1, 2, 1])

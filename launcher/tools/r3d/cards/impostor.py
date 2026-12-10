@@ -344,7 +344,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     replacement=replacement, faces=card_faces, query=version(replacement, len(shape['tris']),
                                                                              alpha or MASK_CUT),
                     corners=corners.reshape(*card_tris.shape, -1), texels=texels,
-                    levels=len(shape['pages'][0].levels), mips=np.zeros(len(materials), dtype=int))
+                    levels=len(shape['pages'][0]), mips=np.zeros(len(materials), dtype=int))
             return cards[index]
 
         versions = [(view.query, src.tri_o), None, None]

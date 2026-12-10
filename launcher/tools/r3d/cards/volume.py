@@ -11,7 +11,7 @@ from r3d.obj import Texture
 from r3d.objects.instances import place, place_triangles
 from r3d.poses import WORLD_UP, camera_rays
 from r3d.ray_query import RayQuery
-from r3d.texture.uv_transfer import UV_SHIFT
+from r3d.texture.luvs_layout import UV_SHIFT
 from r3d.views import probes
 
 
@@ -143,7 +143,7 @@ def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=
     page_materials = []
     for page in shape['pages']:
         page_materials.append(len(textures))
-        for level in page.levels if mask_mips else page.levels[:1]:
+        for level in page if mask_mips else page[:1]:
             mask = np.asarray(level)
             rgba = np.ones((*mask.shape, 4))
             rgba[..., 3] = mask
@@ -152,7 +152,7 @@ def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=
     stride = len(shape['positions'])
     positions = np.concatenate([points for points, _ in placed])
     tris = np.concatenate([triangles + k * stride for k, (_, triangles) in enumerate(placed)])
-    page_sides = [len(page.levels[0]) for page in shape['pages']]
+    page_sides = [len(page[0]) for page in shape['pages']]
     vertices_per_card = len(shape['positions']) // len(shape['page_of_card'])
     vertex_sides = np.repeat(np.take(page_sides, shape['page_of_card']), vertices_per_card)
     uvs = shape['vertex_uvs'] / ((1 << UV_SHIFT) * vertex_sides[:, None])

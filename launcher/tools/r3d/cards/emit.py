@@ -16,8 +16,8 @@ from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MIP_LEVELS, CA
                        PROBE_WEIGHT_FLOOR)
 from r3d.cards.pages import PAGE_SIDE, pack_pages
 from r3d.cards.volume import crossed_cards, crossed_planes, ring_views, score_views, silhouette_iou
-from r3d.texture.texture_asset import mask_texture, pack_ltex
-from r3d.texture.uv_transfer import UV_SHIFT
+from r3d.texture.luvs_layout import UV_SHIFT
+from r3d.texture.mask_pages import mask_levels
 from r3d.light import AlphaTest, albedo_from_uv
 from r3d.ray_query import RayQuery
 
@@ -41,7 +41,7 @@ def share(weight, chosen):
     return float(weight[chosen].sum() / total) if total else 0.0
 
 
-def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
+def make_shape(src, group, settings, seed, keep_alpha, *, views, query, pack_page=None):
     ids = group.triangles
     sub, rng, (points, normals, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
     sampled = points[opaque], normals[opaque], area[opaque]
@@ -113,7 +113,8 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
                                    radius=CARD_RADIUS * scale, area_cost=settings.area_cost, extra_planes=extra_planes)
         shape, report = bake_shape(src, group.material, active_ids, active_samples, active_weights, batches,
                                    card_query, epsilon, owners=owners[kept], copy_weights=copy_weights,
-                                   measure_silhouettes=measure_silhouettes, measure_spill=measure_spill)
+                                   measure_silhouettes=measure_silhouettes, measure_spill=measure_spill,
+                                   pack_page=pack_page)
         if shape is not None:
             shape['rule'] = dict(match=match)
         return shape, report
@@ -161,7 +162,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
 
 
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, measure_silhouettes,
-               measure_spill, copy_weights=None):
+               measure_spill, copy_weights=None, pack_page=None):
     """Bake batches and measure per-object coverage, silhouette and spill."""
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
@@ -239,7 +240,8 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
                     if long_sides else {})
     log("cards: long side before splitting (model units): " +
         ", ".join(f"{key}={value:.3f}" for key, value in distribution.items()))
-    textures = [] if shape is None else shape['pages']
+    pages = [] if shape is None else shape['pages']
+    texture_bytes = 0 if pack_page is None else sum(len(pack_page(page)) for page in pages)
     count = len(positions)
     spill = measure_spill(np.concatenate(texel_points), np.concatenate(texel_areas)) if count else 0.0
     coverage = np.divide(represented_area, object_area, out=np.zeros(len(objects)), where=object_area > 0)
@@ -251,12 +253,12 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
                   covered=covered, silhouette=silhouette, ring_iou=ring_iou, spill=spill,
                   covered_area=share(area, represented), epsilon=epsilon, object_coverage=object_coverage,
                   seen_area=float(total_area), opaque_area=float(area.sum()),
-                  pages=len(textures), texture_bytes=sum(len(pack_ltex(texture)) for texture in textures),
+                  pages=len(pages), texture_bytes=texture_bytes,
                   texel_size=texel_size)
     log(f"cards: epsilon={epsilon}, covered={report['covered']:.3f}, spill={spill:.3f}, "
         f"{len(long_sides)} selected, {split_count} after splitting, {count} baked, "
         f"{report['triangles']} triangles, {splits} splits, "
-        f"{len(textures)} MASK1 pages, {report['texture_bytes']} texture bytes")
+        f"{len(pages)} mask pages" + (f", {texture_bytes} texture bytes" if pack_page else ""))
     return shape, report
 
 
@@ -271,7 +273,7 @@ def card_corners(card, mask, albedo, coverage, kd, texture):
 def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE):
     """Pack a snapshot of the baked quads for scoring and mesh emission."""
     pages, rects = pack_pages(masks, side=side)
-    textures = [mask_texture(page, CARD_MIP_LEVELS, keep_any=side is None) for page in pages]
+    levels = [mask_levels(page, CARD_MIP_LEVELS, keep_any=side is None) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])
@@ -280,12 +282,12 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
     labels = np.full(len(t), material)
     normal = np.repeat([card['n'] for card in planes], len(QUAD_CORNERS), axis=0)
     return dict(positions=p, tris=t, materials=labels, normals=normal, albedo=np.concatenate(colours),
-                vertex_uvs=uvs, pages=textures, page_of_card=[r[0] for r in rects],
+                vertex_uvs=uvs, pages=levels, page_of_card=[r[0] for r in rects],
                 name=name, rule=dict(match=dict(material=name)),
                 labels=labels)
 
 
-def carded(src, settings, scene, rules):
+def carded(src, settings, scene, rules, *, pack_page=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -297,7 +299,7 @@ def carded(src, settings, scene, rules):
         if group.material not in material_probes:
             material_probes[group.material], _ = material_views(src, group.material, settings, scene, query=query)
         return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
-                          views=material_probes[group.material], query=query)
+                          views=material_probes[group.material], query=query, pack_page=pack_page)
 
     return decide.carded(src, settings, rules, make)
 

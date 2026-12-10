@@ -2,7 +2,7 @@
 
 Which triangles of an LMSH draw textured, on which of their cluster's charts,
 each chart's [LTEX](LTEX.md) material, and each vertex's UV per chart. Layout
-defines: [`render/texture/r3d_texture.h`](../../../launcher/main/render/texture/r3d_texture.h).
+defines: [`render/texture/r3d_luvs_format.h`](../../../launcher/main/render/texture/r3d_luvs_format.h).
 
 The entry is the mesh's sibling `<mesh_id>.uvs`; its material k is the LTEX
 sibling `<mesh_id>.t<k>`. A mesh without one draws plain, and so does every
@@ -49,7 +49,7 @@ title Header, 36 bytes at 0, one cell a byte
 
 | Rule | Detail |
 |---|---|
-| Owners | Layout constants in [`render/texture/r3d_texture.h`](../../../launcher/main/render/texture/r3d_texture.h); Python reads them with `read_define`. Writer: [`r3d/texture/uv_transfer.py`](../../../launcher/tools/r3d/texture/uv_transfer.py); C opener: `r3d_texture_texturing_from_asset()` |
+| Owners | Layout constants in [`render/texture/r3d_luvs_format.h`](../../../launcher/main/render/texture/r3d_luvs_format.h); Python reads them with `read_define`. Writer: [`r3d/texture/uv_transfer.py`](../../../launcher/tools/r3d/texture/uv_transfer.py); C opener: `r3d_texture_texturing_from_asset()` |
 | Charts | Up to 2 a cluster, each a material and the plane of one source triangle. Chart 0 takes the material most of the cluster's area lies on; chart 1 the one most of what chart 0 left lies on, so a cluster across two materials or a fold textures both sides |
 | UVs | A chart's UVs cover all its cluster's vertices: a vertex's texel is `uv / 16`; chart 0's sit at the vertex's index, chart 1's after every vertex's, only for the clusters with one. The texture repeats, so the bake drops the whole sides under a chart's mean: a wall many repeats long stays within int16 |
 | Triangles | A triangle draws with the first chart whose material it lies on and whose plane it faces; the rest draws plain. A card cluster names one MASK1 page on chart 0 and every triangle draws with it: the mask, rather than the plane test, cuts the card |

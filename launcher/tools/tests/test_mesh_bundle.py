@@ -154,14 +154,18 @@ class MeshBundleTests(unittest.TestCase):
             ("cards", mesh_asset.TYPE, b""), (uv_transfer.name_for_mesh("cards"), uv_transfer.TYPE, luvs),
             (uv_transfer.texture_name("cards", 0), texture_asset.TYPE, page)], []))
 
-    def test_a_truncated_card_page_or_uvs_is_refused(self):
+    def test_bundle_checks_uvs_sections_and_material_sibling_types(self):
         from r3d.texture import texture_asset, uv_transfer
         luvs, page = card_payloads()
-        for short_luvs, short_page in ((luvs[:-1], page), (luvs, page[:-1])):
-            entries = [("cards", mesh_asset.TYPE, b""), (uv_transfer.name_for_mesh("cards"), uv_transfer.TYPE, short_luvs),
-                       (uv_transfer.texture_name("cards", 0), texture_asset.TYPE, short_page)]
-            with self.subTest(luvs=len(short_luvs), page=len(short_page)),                     self.assertRaisesRegex(PackError, "do not match the entry size"):
-                mesh_bundle.decode(mesh_bundle.encode(entries, []))
+        mesh = ("cards", mesh_asset.TYPE, b"")
+        uv_name = uv_transfer.name_for_mesh("cards")
+        page_name = uv_transfer.texture_name("cards", 0)
+        with self.assertRaisesRegex(PackError, "sections do not match the entry size"):
+            mesh_bundle.decode(mesh_bundle.encode(
+                [mesh, (uv_name, uv_transfer.TYPE, luvs[:-1]), (page_name, texture_asset.TYPE, page)], []))
+        for siblings in ([], [(page_name, mesh_asset.TYPE, page)]):
+            with self.subTest(siblings=len(siblings)), self.assertRaisesRegex(PackError, "no LTEX sibling"):
+                mesh_bundle.decode(mesh_bundle.encode([mesh, (uv_name, uv_transfer.TYPE, luvs), *siblings], []))
 
     def test_manifest_has_plain_names_without_hashes(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,5 +1,5 @@
 """LUVS v2 mesh texturing: a baked mesh's UVs, carried over from the source's, and each cluster's charts.
-The layout constants belong to render/texture/r3d_texture.h.
+The layout constants belong to render/texture/r3d_luvs_format.h.
 
 A cluster takes up to CHARTS planar charts. Each is a textured material and the source triangle under the largest of
 the cluster's triangles of that material no earlier chart took; chart 0's material is the one most of the cluster's
@@ -12,16 +12,13 @@ import fnmatch
 
 import numpy as np
 
-from build.c_header import read_define
 from r3d.geometry import face_normals, nearest_triangles, triangle_search
-from r3d.texture import luvs_layout, texture_asset
+from r3d.texture import luvs_layout
 from r3d.texture.luvs_layout import (CHARTS, HEADER, MATERIALS_MAX, NAME_SUFFIX, NONE, OWNER, PAIR, TEXTURE_SUFFIX,
-                                     TRIANGLES_PER_BYTE, VERSION, name_for_mesh, texture_name)
+                                     TRIANGLES_PER_BYTE, TYPE, UV_SHIFT, VERSION, name_for_mesh, texture_name)
 
-TYPE = texture_asset.UVS_TYPE
-UV_SHIFT = read_define(OWNER, "R3D_TEXTURE_UV_SHIFT")
-PLAIN = read_define(OWNER, "R3D_TEXTURE_PLAIN")
-CODE_BITS = read_define(OWNER, "R3D_TEXTURE_UVS_CODE_BITS")
+PLAIN = luvs_layout.PLAIN
+CODE_BITS = luvs_layout.CODE_BITS
 INT16 = np.iinfo(np.int16)
 SHIFT = np.dtype(luvs_layout.SHIFT.format)
 # A baked triangle takes its nearest source triangle's material, and draws textured on a chart, when their normals
@@ -197,19 +194,3 @@ def decode(entry):
     size = len(entry) - triangles_off
     codes = unpack_codes(np.frombuffer(entry, np.uint8, size, triangles_off), triangles)
     return Luvs(uvs.copy(), shifts.astype(np.int32), materials.copy(), codes, vertices, count)
-
-
-def textured_entries(mesh, mesh_id, source, patterns, size):
-    """The pack rows (name, type, bytes) texturing `mesh_id`: one LTEX per source material matching `patterns` that
-    has a texture, and the mesh's LUVS."""
-    textured = [i for i, texture in enumerate(source.textures) if texture is not None]
-    names = [source.names[i] for i in textured]
-    for pattern in patterns:
-        if not matched(names, [pattern]):
-            raise ValueError(f"no textured source material matches {pattern!r}")
-    chosen = [textured[k] for k in matched(names, patterns)]
-    luvs = cluster_uvs(mesh, source, chosen, [size] * len(chosen))
-    rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
-             texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], size)))
-            for k, i in enumerate(chosen)]
-    return rows + [(name_for_mesh(mesh_id), TYPE, pack_luvs(luvs))]

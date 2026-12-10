@@ -10,7 +10,7 @@ from build.name_hash import name_hash
 from r3d import lcol_asset, lod_asset, mesh_asset, morph_asset
 from r3d.lcol_asset import NAME_SUFFIX
 from r3d.curves import curve_format
-from r3d.texture import luvs_layout, texture_asset
+from r3d.texture import luvs_layout
 
 SUFFIX = ".bundle"
 MANIFEST = "copies"
@@ -175,7 +175,7 @@ def decode(data, *, rest_only=False):
             if mesh is None or mesh[0] != mesh_asset.TYPE or not name.endswith(lod_asset.NAME_SUFFIX):
                 raise PackError("LLOD sibling has no LMSH")
             lod_asset.validate_mesh(blob, mesh[1])
-        if kind == texture_asset.UVS_TYPE:
+        if kind == luvs_layout.TYPE:
             stem = name.removesuffix(luvs_layout.NAME_SUFFIX)
             mesh = entries.get(stem)
             if mesh is None or mesh[0] != mesh_asset.TYPE or stem == name:
@@ -184,9 +184,8 @@ def decode(data, *, rest_only=False):
                 _, materials, *_ = luvs_layout.header(blob)
                 for page in range(materials):
                     texture = entries.get(luvs_layout.texture_name(stem, page))
-                    if texture is None or texture[0] != texture_asset.TYPE:
+                    if texture is None or texture[0] != luvs_layout.TEXTURE_TYPE:
                         raise PackError("LUVS material has no LTEX sibling")
-                    texture_asset.check(texture[1])
             except (ValueError, struct.error) as error:
                 raise PackError(str(error)) from error
         if kind == morph_asset.TYPE:
@@ -203,7 +202,7 @@ def decode(data, *, rest_only=False):
                 raise PackError("mesh bundle copy needs an LMSH and LCOL")
             lcol_asset.validate_mesh(colours[1], mesh[1], row["colour_set"])
         far = row["far"]
-        if far and (entries.get(luvs_layout.name_for_mesh(far), (None,))[0] != texture_asset.UVS_TYPE
+        if far and (entries.get(luvs_layout.name_for_mesh(far), (None,))[0] != luvs_layout.TYPE
                     or lod_asset.name_for_mesh(far) in entries):
             raise PackError("mesh bundle far mesh needs LUVS and has no levels")
     return [(name, kind, blob) for name, (kind, blob) in sorted(entries.items())], copies
@@ -241,14 +240,11 @@ def rest_asset_names(entries, parts):
     names = {}
     suffixes = {lcol_asset.TYPE: lcol_asset.NAME_SUFFIX, lod_asset.TYPE: lod_asset.NAME_SUFFIX,
                 morph_asset.TYPE: morph_asset.NAME_SUFFIX, curve_format.TYPE: curve_format.NAME_SUFFIX,
-                mesh_asset.TYPE: ""}
-    if any(kind in (texture_asset.UVS_TYPE, texture_asset.TYPE) for _, kind, _ in entries):
-        from r3d.texture import uv_transfer
-        suffixes[texture_asset.UVS_TYPE] = uv_transfer.NAME_SUFFIX
+                mesh_asset.TYPE: "", luvs_layout.TYPE: luvs_layout.NAME_SUFFIX}
     for key, kind, _ in entries:
         suffix = suffixes.get(kind)
-        if kind == texture_asset.TYPE:
-            stem, marker, page = key.rpartition(uv_transfer.TEXTURE_SUFFIX)
+        if kind == luvs_layout.TEXTURE_TYPE:
+            stem, marker, page = key.rpartition(luvs_layout.TEXTURE_SUFFIX)
             if marker and page.isdecimal() and stem in parts:
                 names[key] = stem, marker + page
         elif suffix is not None and key.removesuffix(suffix) in parts and key.endswith(suffix):

@@ -82,7 +82,7 @@ def compare(src, scene, job, name, object_id, sides, view):
     methods = []
     crossed = make_impostor(src, carved, keep_alpha, seed)
     if crossed is not None:
-        page_bytes = sum(len(texture_asset.pack_ltex(page)) for page in crossed.shape['pages'])
+        page_bytes = sum(len(texture_asset.pack_mask_page(page)) for page in crossed.shape['pages'])
         methods.append((CROSSED, 0, crossed, 0.0, page_bytes))
     for side in sides:
         made = make_view_impostor(src, carved, keep_alpha, seed, side, hemi)

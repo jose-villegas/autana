@@ -21,33 +21,31 @@
 #include "math/linear/vec2f.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span.h"
+#include "render/texture/r3d_luvs_format.h"
+#include "render/texture/r3d_texture_limits.h"
 
-#define R3D_TEXTURE_ASSET               ASSET_TYPE('L', 'T', 'E', 'X')
-#define R3D_TEXTURE_VERSION             2U
-#define R3D_TEXTURE_INDEX4              1U /* 16 colours, two texels a byte, low nibble the even column */
-#define R3D_TEXTURE_MASK1               2U /* 2 colours, eight texels a byte, low bit the first; texel 0 draws nothing */
-#define R3D_TEXTURE_HEADER_SIZE         20U
-#define R3D_TEXTURE_AT_VERSION          0U
-#define R3D_TEXTURE_AT_FORMAT           2U
-#define R3D_TEXTURE_AT_SIZE_LOG2        4U
-#define R3D_TEXTURE_AT_LEVELS           5U
-#define R3D_TEXTURE_AT_RESERVED         6U
-#define R3D_TEXTURE_RESERVED_BYTES      6U
-#define R3D_TEXTURE_AT_PALETTE_OFF      12U
-#define R3D_TEXTURE_AT_TEXELS_OFF       16U
-#define R3D_TEXTURE_COLOURS             16  /* INDEX4's palette, and every texture's colormap row */
-#define R3D_TEXTURE_MASK1_COLOURS       2   /* colour 0 is never drawn, colour 1 every kept texel */
-#define R3D_TEXTURE_PALETTE_STRIDE      4   /* r, g, b, 0 */
-#define R3D_TEXTURE_ONE                 128 /* a palette channel of 1.0: the pattern may brighten its mean up to twice */
-#define R3D_TEXTURE_SIZE_LOG2_MIN       1   /* INDEX4's smallest level's side, 2: one byte holds a row */
-#define R3D_TEXTURE_MASK1_SIZE_LOG2_MIN 2   /* MASK1's smallest level's side, 4: a level is whole bytes */
-#define R3D_TEXTURE_MASK1_MIP_KEPT      2   /* a MASK1 mip texel is kept when this many of the 2x2 above are */
-#define R3D_TEXTURE_INDEX4_PER_BYTE     2U  /* INDEX4 texels a byte */
-#define R3D_TEXTURE_MASK1_PER_BYTE      8U  /* MASK1 texels a byte */
-#define R3D_TEXTURE_SIZE_LOG2_MAX       8   /* 256 texels a side: a span wraps u and v at 8 bits */
-#define R3D_TEXTURE_LEVELS_MAX          R3D_TEXTURE_SIZE_LOG2_MAX
-#define R3D_TEXTURE_CHANNELS            3
-#define R3D_TEXTURE_CHANNEL_LEVELS      64
+#define R3D_TEXTURE_ASSET           ASSET_TYPE('L', 'T', 'E', 'X')
+#define R3D_TEXTURE_VERSION         2U
+#define R3D_TEXTURE_INDEX4          1U /* 16 colours, two texels a byte, low nibble the even column */
+#define R3D_TEXTURE_MASK1           2U /* 2 colours, eight texels a byte, low bit the first; texel 0 draws nothing */
+#define R3D_TEXTURE_HEADER_SIZE     20U
+#define R3D_TEXTURE_AT_VERSION      0U
+#define R3D_TEXTURE_AT_FORMAT       2U
+#define R3D_TEXTURE_AT_SIZE_LOG2    4U
+#define R3D_TEXTURE_AT_LEVELS       5U
+#define R3D_TEXTURE_AT_RESERVED     6U
+#define R3D_TEXTURE_RESERVED_BYTES  6U
+#define R3D_TEXTURE_AT_PALETTE_OFF  12U
+#define R3D_TEXTURE_AT_TEXELS_OFF   16U
+#define R3D_TEXTURE_COLOURS         16  /* INDEX4's palette, and every texture's colormap row */
+#define R3D_TEXTURE_MASK1_COLOURS   2   /* colour 0 is never drawn, colour 1 every kept texel */
+#define R3D_TEXTURE_PALETTE_STRIDE  4   /* r, g, b, 0 */
+#define R3D_TEXTURE_ONE             128 /* a palette channel of 1.0: the pattern may brighten its mean up to twice */
+#define R3D_TEXTURE_INDEX4_PER_BYTE 2U  /* INDEX4 texels a byte */
+#define R3D_TEXTURE_MASK1_PER_BYTE  8U  /* MASK1 texels a byte */
+#define R3D_TEXTURE_LEVELS_MAX      R3D_TEXTURE_SIZE_LOG2_MAX
+#define R3D_TEXTURE_CHANNELS        3
+#define R3D_TEXTURE_CHANNEL_LEVELS  64
 
 typedef struct {
     const uint8_t* texels[R3D_TEXTURE_LEVELS_MAX]; /* each level, row-major, r3d_texture_level_bytes() long */
@@ -126,11 +124,6 @@ int r3d_texture_segment_px(int divide_px, float affine_bend, float extent, float
  * R3D_TEXTURE_CHARTS charts per cluster, each a material, a UV per vertex
  * per chart, and a code per triangle naming the chart it draws with. The
  * rest of the cluster draws plain, as do a blended cluster's INDEX4 charts. */
-#define R3D_TEXTURE_NONE     0xFFU /* a chart with no material: it and every later chart of its cluster unused */
-#define R3D_TEXTURE_UV_SHIFT 4     /* a stored UV is 1/16 texel */
-#define R3D_TEXTURE_CHARTS   2
-#define R3D_TEXTURE_PLAIN    0U /* a triangle's code drawn with its vertex colours alone; else 1 + its chart */
-
 typedef struct r3d_mesh_texturing {
     /* In 1/16 texel of level 0, whole sides dropped: each vertex's on
      * chart 0 at its index, a cluster's chart 1 ones at vertex + its shift. */
@@ -143,29 +136,6 @@ typedef struct r3d_mesh_texturing {
     /* The counts of the mesh it was made for, and of its UVs. */
     uint32_t vertex_count, cluster_count, triangle_count, uv_count;
 } r3d_mesh_texturing_t;
-
-/* A mesh's texturing is an LUVS pack entry beside its LMSH
- * (docs/assets/formats/LUVS.md): the UVs, each cluster's chart 1 shift,
- * each cluster's materials, then the triangle codes. Material k is the
- * mesh's LTEX sibling <mesh id>R3D_TEXTURE_MATERIAL_SUFFIX<k>. */
-#define R3D_TEXTURE_UVS_ASSET              ASSET_TYPE('L', 'U', 'V', 'S')
-#define R3D_TEXTURE_UVS_VERSION            2U
-#define R3D_TEXTURE_UVS_HEADER_SIZE        36U
-#define R3D_TEXTURE_UVS_AT_VERSION         0U
-#define R3D_TEXTURE_UVS_AT_MATERIAL_COUNT  2U
-#define R3D_TEXTURE_UVS_AT_VERTEX_COUNT    4U
-#define R3D_TEXTURE_UVS_AT_CLUSTER_COUNT   8U
-#define R3D_TEXTURE_UVS_AT_TRIANGLE_COUNT  12U
-#define R3D_TEXTURE_UVS_AT_UV_COUNT        16U /* the vertices' and the chart 1 UVs after them */
-#define R3D_TEXTURE_UVS_AT_UVS_OFF         20U
-#define R3D_TEXTURE_UVS_AT_SHIFTS_OFF      24U
-#define R3D_TEXTURE_UVS_AT_CLUSTERS_OFF    28U /* the cluster materials */
-#define R3D_TEXTURE_UVS_AT_TRIANGLES_OFF   32U /* the triangle codes */
-#define R3D_TEXTURE_UVS_CODE_BITS          2U
-#define R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE 4U
-#define R3D_TEXTURE_UVS_NAME_SUFFIX        ".uvs"
-#define R3D_TEXTURE_MATERIAL_SUFFIX        ".t"
-#define R3D_TEXTURE_MATERIALS_MAX          R3D_TEXTURE_NONE
 
 /* The materials LUVS entry `uvs` names, after checking its header; 0 when
  * the header is malformed. */

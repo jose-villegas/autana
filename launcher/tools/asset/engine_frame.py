@@ -11,12 +11,12 @@ from gfx import image_asset
 from asset import table_asset
 from anim import tracks_asset, skeleton_asset
 from r3d import mesh_asset, scene_asset, skin_asset, lcol_asset, lod_asset, morph_asset, sh_probe_asset as sh
-from r3d.texture import texture_asset
+from r3d.texture import luvs_layout, texture_asset
 from r3d import mesh_asset, scene_asset, skin_asset, lcol_asset, lod_asset, morph_asset
 from r3d.curves import curve_format
 
 FRAMELESS = frozenset((image_asset.TYPE, image_asset.SPRITE_TYPE, table_asset.TYPE, sound_asset.TYPE, lcol_asset.TYPE,
-                       texture_asset.TYPE, texture_asset.UVS_TYPE))
+                       texture_asset.TYPE, luvs_layout.TYPE))
 
 AXIS_SIGNS = (1, 1, -1)
 ROTATION_SIGNS = (-1, -1, 1, 1)

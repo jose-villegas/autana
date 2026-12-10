@@ -781,7 +781,7 @@ class CardTests(unittest.TestCase):
         mask = np.ones((PAGE_SIDE, PAGE_SIDE), bool)
         return dict(positions=points, tris=emit.QUAD_TRIANGLES, page_of_card=[0], rule=dict(match=match),
                     vertex_uvs=emit.QUAD_CORNERS * (PAGE_SIDE * emit.UV_SCALE - 1),
-                    pages=[texture_asset.mask_texture(mask, 1)])
+                    pages=[[mask]])
 
     @needs_llvm
     def test_score_views_scores_all_copies_and_keeps_same_material_occlusion(self):
@@ -893,7 +893,7 @@ class CardTests(unittest.TestCase):
             shape = dict(positions=corners - group.copies[0].position, tris=emit.QUAD_TRIANGLES,
                          labels=labels, normals=np.tile([0, 0, 1], (len(corners), 1)), albedo=np.ones_like(corners),
                          name='leaf', rule=dict(match=match), vertex_uvs=emit.QUAD_CORNERS,
-                         page_of_card=[0], pages=[texture_asset.mask_texture(np.ones((PAGE_SIDE, PAGE_SIDE), bool), 1)])
+                         page_of_card=[0], pages=[[np.ones((PAGE_SIDE, PAGE_SIDE), bool)]])
             share = 0.0 if reject_single and len(group.copies) == 1 else covered
             report = dict(covered=share, covered_area=share, seen_area=1., opaque_area=1., silhouette=CARD_SILHOUETTE_MIN,
                           triangles=len(labels), pages=len(shape['pages']), texture_bytes=1, epsilon=CARD_EPSILON,
@@ -1380,7 +1380,8 @@ class CardTests(unittest.TestCase):
             group, = candidates(src, settings, {})
             views, query = material_views(src, group.material, settings, None)
             shape, report = make_shape(src, group, settings.cards, settings.seed,
-                                       settings.alpha_keep, views=views, query=query)
+                                       settings.alpha_keep, views=views, query=query,
+                                       pack_page=texture_asset.pack_mask_page)
             job = albedo_jobs(settings)[0]
             geometry = mesh_import.bake_geometry(job, None, carve=True)
             leaf = geometry.mesh_report['cards'].get('leaf', {})
@@ -1413,8 +1414,8 @@ class CardTests(unittest.TestCase):
             for page, expected in enumerate(shape['pages']):
                 texture = texture_asset.decode(blobs[uv_transfer.texture_name(mesh_id, page)])
                 self.assertEqual(texture.format, texture_asset.MASK1)
-                self.assertEqual(len(texture.levels), len(expected.levels))
-                for actual, reference in zip(texture.levels, expected.levels):
+                self.assertEqual(len(texture.levels), len(expected))
+                for actual, reference in zip(texture.levels, expected):
                     np.testing.assert_array_equal(actual, reference)
 
             lines = (root / 'source.obj').read_text().splitlines()[:-4] + ['v ' + ' '.join(map(str, row)) for row in p + [0, 0, SIDE]]

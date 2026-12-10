@@ -27,6 +27,8 @@ other stages count everything their entry scripts import.
 | A reached line edited, renamed or moved | that stage, and the fit when it is the reference set (the fit names its key) |
 | A start's or fit's code, with the same bytes out | only that bake: the fit and levels keys name the bytes they read |
 
+The mesh and texture stages key the LTEX encoder and layout. Bundle readers key the LUVS layout, which tells them which named texture entries belong to each mesh.
+
 A branch that changes what a mesh is made from gets its bake from the
 Bakes workflow when it asks for one. A push runs only the lock check, on a hosted runner: it passes at once when
 nothing is missing, and otherwise fails naming the run to request. When it is the branch's turn to lock, request it:
