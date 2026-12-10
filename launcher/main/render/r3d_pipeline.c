@@ -296,9 +296,22 @@ ratio_most(float hi, float near_recip, float far_recip) {
     return hi * (hi >= 0.0F ? near_recip : far_recip);
 }
 
-static int16_t
-reach_pixel(float v) {
-    return (int16_t)mathf_clamp(v, (float)INT16_MIN, (float)INT16_MAX);
+/* Truncating a positive value floors it, with no library call: shift into positive range first. */
+#define CURVE_REACH_BIAS (2 * R3D_CURVE_REACH_LIMIT)
+
+static inline float
+reach_clamp(float v) {
+    return mathf_clamp(v, (float)-R3D_CURVE_REACH_LIMIT, (float)R3D_CURVE_REACH_LIMIT);
+}
+
+static inline int16_t
+reach_floor(float v) {
+    return (int16_t)((int)(reach_clamp(v) + (float)CURVE_REACH_BIAS) - CURVE_REACH_BIAS);
+}
+
+static inline int16_t
+reach_ceil(float v) {
+    return (int16_t)(CURVE_REACH_BIAS - (int)((float)CURVE_REACH_BIAS - reach_clamp(v)));
 }
 
 /* Where `box`'s ribbons can draw under `lens`: its lens-space box's x and y over its depth range, a pixel wider
@@ -309,19 +322,19 @@ curve_reach(box3f_t box, const r3d_lens_t* lens, r3d_pipeline_curve_row_t* row) 
     const box3f_t seen = box3f_affine(&lens->m, box);
     const float near = seen.lo.z;
     if (!(near > lens->project.near_z)) {
-        row->left = row->top = INT16_MIN;
-        row->right = row->bottom = INT16_MAX;
-        row->near_z = 0.0F;
+        row->left = row->top = -R3D_CURVE_REACH_LIMIT;
+        row->right = row->bottom = R3D_CURVE_REACH_LIMIT;
+        row->near_recip = 0.0F;
         return;
     }
     const float n = mathf_recip(near);
     const float f = mathf_recip(seen.hi.z);
     const float pad = R3D_CURVE_MIN_WIDTH_PX;
-    row->near_z = near;
-    row->left = reach_pixel(floorf(ratio_least(seen.lo.x, n, f) + lens->project.cx - pad));
-    row->right = reach_pixel(ceilf(ratio_most(seen.hi.x, n, f) + lens->project.cx + pad));
-    row->top = reach_pixel(floorf(ratio_least(seen.lo.y, n, f) + lens->project.cy - pad));
-    row->bottom = reach_pixel(ceilf(ratio_most(seen.hi.y, n, f) + lens->project.cy + pad));
+    row->near_recip = n;
+    row->left = reach_floor(ratio_least(seen.lo.x, n, f) + lens->project.cx - pad);
+    row->right = reach_ceil(ratio_most(seen.hi.x, n, f) + lens->project.cx + pad);
+    row->top = reach_floor(ratio_least(seen.lo.y, n, f) + lens->project.cy - pad);
+    row->bottom = reach_ceil(ratio_most(seen.hi.y, n, f) + lens->project.cy + pad);
 }
 
 int

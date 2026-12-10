@@ -60,10 +60,10 @@ The raster brackets are `r3d.cull`, `r3d.transform`, `r3d.curve`,
 | `curve` | testing curve boxes for visibility and fitting the depth range |
 | `wait` | the frame core waiting for the other core's share |
 
-`r3d.curve` holds curve set-up, between the cull and the draw, and a frame with no curves records no `r3d.curve`; the curve fill
-stays in `r3d.draw`. The `r3d.curve.setup` lap times projection and segment preparation on each
-core. The `r3d.curve.fill` lap times the ordered ribbon walk and fill in each
-slice.
+`r3d.curve` readies the curve storage and the draw split's curve rows, between the cull and the draw, and a frame
+with no curves records no `r3d.curve`. Curve set-up and fill stay in `r3d.draw`. The `r3d.curve.setup` lap times
+each slice's depth test of its curves' boxes, projection and segment preparation. The `r3d.curve.fill` lap times the
+ordered ribbon walk and fill in each slice.
 
 `r3d.show` paints the selected debug view before upscale.
 The shell brackets presentation as `present`; when the frame loop overlaps the send

@@ -121,11 +121,15 @@ int r3d_pipeline_cull(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
 typedef struct {
     uint16_t index;
     uint16_t segments;
-    /* The lens pixels its ribbons can reach, a pixel wider each side than its box's projection; right and bottom
-     * are one past. */
+    /* The lens pixels its ribbons can reach, a pixel wider each side than its box's projection and within
+     * R3D_CURVE_REACH_LIMIT of the origin; right and bottom are one past. */
     int16_t left, top, right, bottom;
-    float near_z; /* its box's nearest lens depth; 0 when the box reaches the near plane, which no depth hides */
+    float
+        near_recip; /* 1 / its box's nearest lens depth; 0 when the box reaches the near plane, which no depth hides */
 } r3d_pipeline_curve_row_t;
+
+/* A curve's reach stops this many lens pixels from the origin: past it no picture shows it. */
+#define R3D_CURVE_REACH_LIMIT 4096
 
 /* Lists the curves the lens keeps with where each can draw, adds their source segments, and lowers the optional
  * depth fit. */

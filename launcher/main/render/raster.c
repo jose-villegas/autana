@@ -9,6 +9,7 @@
 #include "collections/sort.h"
 #include "core/job.h"
 #include "core/memory.h"
+#include "math/scalar/fixed.h"
 #include "profile/frame_cost.h"
 #include "profile/frame_laps.h"
 #include "render/batch/r3d_batch.h"
@@ -158,6 +159,9 @@ typedef struct {
     int instance, index;
 } curve_cursor_t;
 
+/* The fraction bits of a curve's lens-to-picture scale. */
+#define CURVE_SCALE_SHIFT 16
+
 /* One core's curves in the last batch's draw: its own lens, and the segments it sets up for its rows. */
 typedef struct {
     picture_lens_t picture;
@@ -170,8 +174,8 @@ typedef struct {
 /* The picture's curves this draw: set up and filled by each core for its rows, after the mesh. */
 typedef struct {
     raster_curve_storage_t* storage;
-    int capacity;           /* each band's; 0 draws no curves */
-    float scale_x, scale_y; /* cull lens pixels to picture pixels */
+    int capacity;             /* each band's; 0 draws no curves */
+    int32_t scale_x, scale_y; /* cull lens pixels to picture pixels, in Q(CURVE_SCALE_SHIFT) */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     bool tint;
 #endif
@@ -1162,12 +1166,13 @@ curve_cursor_row(const curve_cursor_t* cursor) {
     return cursor->visible[1 + cursor->index];
 }
 
-/* `row`'s reach in picture pixels: the cull measured it with the view's own lens. */
+/* `row`'s reach in picture pixels, edges floored and ceiled: the cull measured it with the view's own lens. */
 static recti_t
 curve_box(const draw_curves_t* curves, const r3d_pipeline_curve_row_t* row) {
-    return recti_from_edges(
-        (int)floorf((float)row->left * curves->scale_x), (int)floorf((float)row->top * curves->scale_y),
-        (int)ceilf((float)row->right * curves->scale_x), (int)ceilf((float)row->bottom * curves->scale_y));
+    return recti_from_edges(fx_mul_floor(row->left, curves->scale_x, CURVE_SCALE_SHIFT),
+                            fx_mul_floor(row->top, curves->scale_y, CURVE_SCALE_SHIFT),
+                            -fx_mul_floor(-row->right, curves->scale_x, CURVE_SCALE_SHIFT),
+                            -fx_mul_floor(-row->bottom, curves->scale_y, CURVE_SCALE_SHIFT));
 }
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -1219,8 +1224,8 @@ set_up_band(const raster_t* raster, draw_work_t* work, curve_band_t* band, const
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
         setup.kept_knots = row.segments + 1;
 #endif
-        if (row.near_z > 0.0F
-            && r3d_curve_hidden(target, r3d_span_depth_limit(mathf_min(1.0F, band->lens.depth_near / row.near_z)),
+        if (row.near_recip > 0.0F
+            && r3d_curve_hidden(target, r3d_span_depth_limit(mathf_min(1.0F, band->lens.depth_near * row.near_recip)),
                                 window)) {
             R3D_PATH_ADD(curve_curves_hidden, 1);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -1285,8 +1290,8 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     grow_curve_storage(storage, 2 * wanted);
     curves->storage = storage;
     curves->capacity = storage->capacity / 2;
-    curves->scale_x = (float)raster->width / (float)view->viewport.width;
-    curves->scale_y = (float)raster->height / (float)view->viewport.height;
+    curves->scale_x = (int32_t)(((int64_t)raster->width << CURVE_SCALE_SHIFT) / view->viewport.width);
+    curves->scale_y = (int32_t)(((int64_t)raster->height << CURVE_SCALE_SHIFT) / view->viewport.height);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     curves->tint = false;
     for (int i = 0; i < raster->attachment_count; i++) {
