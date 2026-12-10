@@ -97,7 +97,7 @@ if __name__ == '__main__':
 POOL_PARENT = """
 import pathlib, sys, time
 sys.path.insert(0, sys.argv[1])
-from r3d.process_budget import worker_pool
+from r3d.worker_pool import worker_pool
 
 def pid():
     import os
@@ -185,17 +185,25 @@ def exit_worker():
 
 
 class MeasuredBudgetTests(unittest.TestCase):
-    def test_worker_estimates(self):
+    def test_each_estimate_is_three_byte_counts(self):
         from r3d import process_budget as b
-        self.assertEqual(b.PREPARE_BYTES, (21 * b.GIB // 4, 3_217_000_000, 21 * b.GIB // 4))
-        self.assertEqual(b.BAKE_BYTES, (17 * b.GIB // 4, 0, 17 * b.GIB // 4))
-        self.assertEqual(b.FIT_BYTES, (8_978_000_000, 5_399_000_000, 8_978_000_000))
-        self.assertEqual(b.MEASURE_BYTES, (3 * b.GIB // 2, 128 * 1024 ** 2, 3 * b.GIB // 2))
-        self.assertEqual(b.SMOKE_PREPARE_BYTES, (2 * b.GIB, 0, 2 * b.GIB))
+        for estimate in (b.FIT_BYTES, b.PREPARE_BYTES, b.BAKE_BYTES, b.START_BYTES, b.MEASURE_BYTES,
+                         b.SMOKE_PREPARE_BYTES, b.ORBIT_BYTES):
+            self.assertEqual(len(estimate), len(b.FLOORS))
+            self.assertTrue(all(isinstance(value, int) and value >= 0 for value in estimate))
+
+    def test_no_bake_key_counts_admission_or_its_estimates(self):
+        """Estimates decide scheduling, never a baked byte: no stage's code holds process_budget.py or its data."""
+        from bake import bake
+        from r3d import process_budget as b
+        admission = {pathlib.Path(b.__file__).resolve(), b.ESTIMATES_FILE.resolve()}
+        for stage in bake.STAGES:
+            with self.subTest(stage=stage):
+                self.assertEqual(admission & {path.resolve() for path in bake.stage_files(stage)}, set())
 
     def test_pss_reads_rollup_and_handles_unavailable_metric(self):
         from unittest.mock import patch
-        from r3d import process_budget as b
+        from r3d import worker_pool as b
         with patch.object(pathlib.Path, 'read_text', return_value='Rss: 999 kB\nPss: 123 kB\n') as read:
             self.assertEqual(b.pss_bytes(42), 123 * 1024)
             self.assertEqual(read.call_args.args, ())

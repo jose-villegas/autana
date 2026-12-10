@@ -12,7 +12,7 @@ from types import SimpleNamespace
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "render"))
-from r3d import process_budget
+from r3d import process_budget, worker_pool
 import bake_steps
 import doc_stages
 from tests.r3d_env import needs_llvm  # noqa: E402
@@ -122,7 +122,7 @@ class PipelineMeasuresTests(unittest.TestCase):
     def test_null_recorder_starts_no_thread_or_probe(self):
         with patch.object(process_budget.threading, "Thread") as thread, \
                 patch.object(process_budget, "step_memory") as probe:
-            with process_budget.NULL_RECORDER.step("source load", 0) as step:
+            with worker_pool.NULL_RECORDER.step("source load", 0) as step:
                 step["triangles_out"] = 12
         thread.assert_not_called()
         probe.assert_not_called()
