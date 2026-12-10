@@ -158,6 +158,15 @@ run = 48400483574
 host = "Linux x86_64"
 
 [[bake]]
+output = "sponza.atrium_fitted_full.texture.pack"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "3086b4fdf1cd69835eccea2d55c7ce0b0ffb7c87450c3987bf28b087dd47afc4"
+sha256 = "ade71aaca6a413feb4e71bc40a9a113a4d396c6e4c410582dd91edb11e50cd66"
+size = 235257
+run = 48444600352
+host = "Linux x86_64"
+
+[[bake]]
 output = "sponza.shpr"
 source = "launcher/demo/sponza/sponza.scene.toml"
 key = "1ef34b121e9a09b73dc8a08738059902668f65801303a3b43b5d9f67e584b60f"
