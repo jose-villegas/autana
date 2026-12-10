@@ -7,14 +7,15 @@ from r3d.import_settings import SettingsError
 from r3d.lit_mesh import finest_triangles, read_rest_mesh, rest_bundle_entries
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
-from r3d.lod.seen_triangles import cull_rest
+from r3d.lod.seen_triangles import cull_scene
 
 
 def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **options):
     """Rebake the fitted rest with levels beside the start's copy geometry and curves.
 
     Fitted copy colours require the start's copy layout. Keep the rest's morph targets.
-    With `camera`, trim finest triangles that free-space probes cannot see, keeping each cluster nonempty."""
+    With `camera`, cut finest rest and copy-shape triangles that free-space probes see only through cracks, keeping
+    each cluster nonempty."""
     if start is not None:
         entries, copies = mesh_bundle.decode(start)
     try:
@@ -35,9 +36,10 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     rest, _ = rest_bundle_entries(name, q / mesh.position_scale, rgb, tris, double, position_scale=mesh.position_scale,
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
                                   morph=build_morph if camera is None else None, **options)
+    entries = [row for row in entries if row[0] not in replaced]
     if camera is not None:
-        rest = cull_rest(rest, camera, build_morph)
-    return mesh_bundle.encode([row for row in entries if row[0] not in replaced] + rest, copies)
+        rest, entries = cull_scene(rest, entries, copies, camera, build_morph)
+    return mesh_bundle.encode(entries + rest, copies)
 
 
 def _fitted_copy_colours(data, entries, copies):
