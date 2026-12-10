@@ -853,6 +853,8 @@ class ClipScaleTests(unittest.TestCase):
 
 
 class ScenePackTests(SceneFiles):
+    """build_pack: a scene's pack holds its entry, its meshes and its camera's clip."""
+
     def test_pack_writer_policy_follows_the_column(self):
         clip = "move"
         objects = SceneParentTests.objects(("prop", "empty", None))
@@ -881,8 +883,6 @@ class ScenePackTests(SceneFiles):
         with patch.object(pathlib.Path, "read_text", restrict_transform), patch.object(scene_asset, "scene_fields", fields):
             with self.assertRaisesRegex(SettingsError, "room: clip move: .*needs a director"):
                 build_pack.validate_scene_tracks(rows)
-
-    """build_pack: a scene's pack holds its entry, its meshes and its camera's clip."""
 
     def test_pack_checks_clip_names_against_the_target_animator(self):
         source = write_import(self.root, "rig.import.toml", source='[source]\npath = "rig.glb"\ncredit = "test"\n',
