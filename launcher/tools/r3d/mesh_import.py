@@ -54,7 +54,7 @@ from r3d.meshopt import PERMISSIVE
 from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import place, place_triangles
-from r3d.objects.carve import free_repeats
+from r3d.objects.carve import free_repeats, repeated_objects
 from r3d.objects import allocate, skirts
 from r3d.objects.layer_split import layer_gap, split_layers
 from r3d.objects.stacked_copies import stacked_copies
@@ -395,6 +395,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             # Cutout textures can reveal another surface and two-sided materials can be seen from behind.
             opaque = ~alpha_tested(src.textures)[tri_m]
             inner = ~np.isin(tri_m, [i for i, name in enumerate(src.names) if name in settings.double_sided])
+            # A cut copy no longer matches its siblings, and the import would stop sharing their mesh.
+            inner &= ~np.isin(src.tri_o, repeated_objects(src.p, tri_v, tri_m, src.tri_o, len(src.object_names)))
             layers = split_layers(src.p, tri_v, src.tri_o, gap, inner_ok=inner, outer_ok=opaque)
             for obj, summary in layers.kept_whole.items():
                 coincident = " (coincident)" if summary.coincident else ""
