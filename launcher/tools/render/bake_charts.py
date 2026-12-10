@@ -15,9 +15,14 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from doc_tables import EDGE, INTERIOR, LOOK_MEAN_COLUMNS, MEAN, P95, SSIM, parse_table  # noqa: E402
+from doc_tables import look_score_columns, parse_table  # noqa: E402
+from render.render_compare import REFERENCE_SCORES  # noqa: E402
 from docs.plot_style import LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE, save, subplots  # noqa: E402
 
+SCORE_LABELS = {field: label for field, label, _ in REFERENCE_SCORES}
+MEAN, P95, EDGE, INTERIOR, SSIM = (SCORE_LABELS[field] for field in
+                                  ("mean_delta_e", "p95_delta_e", "edge_delta_e", "interior_delta_e", "ssim_luma"))
+LOOK_MEAN_COLUMNS = tuple(label for _, field, label, _ in look_score_columns() if field == "mean_delta_e")
 DELTA_E = (MEAN, P95, EDGE, INTERIOR)
 PANEL = (3.6, 2.8)  # inches per panel
 BAR_SPAN = 0.8
@@ -34,7 +39,7 @@ def rows(path, key, columns):
 
 
 def number(cell):
-    return float(cell) if cell else np.nan
+    return float(cell) if cell not in ("", "-") else np.nan
 
 
 def grouped_bars(axis, groups, series, values, colours, title, ylabel):

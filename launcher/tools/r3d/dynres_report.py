@@ -12,7 +12,7 @@ CAPTURE is a device log holding the frame-cost suite's `scale_split`,
 `scale_spans`, `dynres_step` and `dynres_frames` lines; a later line replaces
 an earlier one of the same key, so several captures merge with the newest
 last. CSV is the per-size reference score a scene's quality script writes
-(width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim and the appended scores); each flown frame takes
+(width,height,t_ms,frame and the reference score columns); each flown frame takes
 the score of its size at the nearest scored time. DIR receives
 dynres-stages.md, dynres-findings.md, dynres-policies.md and
 dynres-prediction.md, one per block. --upscale takes the upscale filter
@@ -32,6 +32,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "perf"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from capture import capture_board, require_same_board, QUARTERS, select_quarter
+from render.render_compare import REFERENCE_SCORES, REFERENCE_IMAGE_SCORES, REFERENCE_MEAN_SCORES
 
 
 DESTINATION = (368, 448)
@@ -80,10 +81,6 @@ def read_captures(paths, refit=None, quarter="portrait"):
     return splits, spans, ladders, runs
 
 
-QUALITY_COLUMNS = (("mean_delta_e", "Mean dE", "%.2f"), ("blurred_delta_e", "Blurred dE", "%.2f"),
-                   ("mean_flip", "Mean FLIP", "%.4f"), ("ssim", "Mean SSIM", "%.4f"))
-
-
 def read_quality(path):
     scores = {}
     if path is None:
@@ -91,7 +88,7 @@ def read_quality(path):
     with open(path, newline="") as handle:
         for row in csv.DictReader(handle):
             size = (int(row["width"]), int(row["height"]))
-            metrics = {field: float(row[field]) for field, _, _ in QUALITY_COLUMNS if row.get(field)}
+            metrics = {field: float(row[field]) for field, _, _ in REFERENCE_MEAN_SCORES if row.get(field)}
             scores.setdefault(size, []).append((int(row["t_ms"]), metrics))
     return scores
 
@@ -211,7 +208,7 @@ def policy_rows(runs, ladders, scores, splits):
                 quality = [quality_at(scores.get(camera, {}), size, (i + 1) * 50) for i, size in enumerate(sizes)]
                 known = [q[1] for q in quality if q is not None]
                 metrics = {}
-                for field, _, _ in QUALITY_COLUMNS:
+                for field, _, _ in REFERENCE_MEAN_SCORES:
                     values = [q[field] for q in known if field in q]
                     metrics[field] = statistics.mean(values) if values else None
                 rows.append({
@@ -233,8 +230,8 @@ def policies_table(rows):
     out = []
     for camera in sorted({r["camera"] for r in rows}):
         lines = [f"**{camera}**", "",
-                 "| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | " + " | ".join(label for _, label, _ in QUALITY_COLUMNS) + " |",
-                 "|---|---|---|---|---|---|---|---|" + "---|" * len(QUALITY_COLUMNS)]
+                 "| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | " + " | ".join(label for _, label, _ in REFERENCE_MEAN_SCORES) + " |",
+                 "|---|---|---|---|---|---|---|---|" + "---|" * len(REFERENCE_MEAN_SCORES)]
         seen = set()
         for r in (r for r in rows if r["camera"] == camera):
             if r["policy"] == "fixed":
@@ -242,8 +239,8 @@ def policies_table(rows):
                     continue
                 seen.add((r["ladder"], r["policy"]))
             budget = "any" if r["policy"] == "fixed" else ms(r["budget"])
-            quality = " | ".join(form % r[field] if r[field] is not None else "-"
-                                 for field, _, form in QUALITY_COLUMNS)
+            quality = " | ".join(format(r[field], form) if r[field] is not None else "-"
+                                 for field, _, form in REFERENCE_MEAN_SCORES)
             lines.append(f"| {budget} | {r['policy']} | {r['ladder']} | {ms(r['p50'])} | {ms(r['p95'])} "
                          f"| {ms(r['max'])} | {100 * r['over']:.1f}% | {r['switches']} | {quality} |")
         out.append("\n".join(lines))
@@ -325,8 +322,6 @@ def prediction_table(runs, refit=None):
     return "\n".join(lines)
 
 
-UPSCALE_MAIN = QUALITY_COLUMNS[:1] + (("p95_delta_e", "p95 dE", "%.1f"),) + QUALITY_COLUMNS[1:]
-UPSCALE_COLUMNS = UPSCALE_MAIN + (("edge_delta_e", "edge dE", "%.2f"), ("interior_delta_e", "interior dE", "%.2f"))
 MAIN_SIZE = (DESTINATION[0] // 2, DESTINATION[1] // 2)
 
 
@@ -346,30 +341,30 @@ def upscale_table(path):
         pairs = [[float(row[field]) for row in by_filter[name] if row.get(field)] for name in filters]
         return [statistics.mean(values) for values in pairs] if all(pairs) else None
 
-    lines = ["| Scene | " + " | ".join(label for _, label, _ in UPSCALE_MAIN) + " |",
-             "|---|" + "---|" * len(UPSCALE_MAIN)]
+    lines = ["| Scene | " + " | ".join(label for _, label, _ in REFERENCE_IMAGE_SCORES) + " |",
+             "|---|" + "---|" * len(REFERENCE_IMAGE_SCORES)]
     for (scene, size), by_filter in groups.items():
         if size != MAIN_SIZE:
             continue
         row = []
-        for field, _, form in UPSCALE_MAIN:
+        for field, _, form in REFERENCE_IMAGE_SCORES:
             pair = means(by_filter, field)
             if pair is None:
                 row.append("-")
                 continue
             a, b = pair
-            row.append(f"{form % a} → {form % b} ({form.replace('%', '%+') % (b - a)})")
+            row.append(f"{a:{form}} → {b:{form}} ({b - a:+{form}})")
         lines.append(f"| {scene} | " + " | ".join(row) + " |")
     lines += ["", f"At {MAIN_SIZE[0]}x{MAIN_SIZE[1]}, each cell is {filters[0]} → {filters[1]} (change), the mean over the "
                   "path's frames against the reference at full size; lower dE and higher SSIM are closer.", "",
               "<details>", "<summary>Every size, with edge and interior dE</summary>", "",
-              "| Scene | Size | " + " | ".join(label for _f, label, _m in UPSCALE_COLUMNS) + " |",
-              "|---|---|" + "---|" * len(UPSCALE_COLUMNS)]
+              "| Scene | Size | " + " | ".join(label for _f, label, _m in REFERENCE_SCORES) + " |",
+              "|---|---|" + "---|" * len(REFERENCE_SCORES)]
     for (scene, (width, height)), by_filter in groups.items():
         cells = []
-        for field, _label, form in UPSCALE_COLUMNS:
+        for field, _label, form in REFERENCE_SCORES:
             pair = means(by_filter, field)
-            cells.append(" → ".join(form % value for value in pair) if pair else "-")
+            cells.append(" → ".join(format(value, form) for value in pair) if pair else "-")
         lines.append(f"| {scene} | {width}x{height} | " + " | ".join(cells) + " |")
     lines += ["", f"Each cell is {filters[0]} → {filters[1]}.", "", "</details>"]
     return "\n".join(lines)

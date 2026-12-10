@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 from check_avi import read_video
-from render_compare import captioned
+from render_compare import captioned, window_sums
 from video_encode import VideoWriter
 
 TEMPORAL_BLOCK_SIDE = 4
@@ -17,10 +17,8 @@ TEMPORAL_COLUMNS = ("extra_change_levels", "blocks_popping_pct")
 
 
 def box_mean(values, size):
-    """The mean over every size x size window of a 2-D array, by cumulative sums."""
-    total = np.pad(values.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
-    window = total[size:, size:] - total[:-size, size:] - total[size:, :-size] + total[:-size, :-size]
-    return window / (size * size)
+    """Mean over each square window of a 2-D array."""
+    return window_sums(values, size, size) / (size * size)
 
 
 def temporal_change(previous_a, a, previous_b, b):

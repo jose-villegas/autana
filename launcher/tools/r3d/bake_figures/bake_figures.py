@@ -318,10 +318,7 @@ def scores_figure(path):
         axes[0][column].set_title(label, fontsize=TITLE_SIZE)
         axes[1][column].imshow(render_compare.reference_heatmap(render, reference))
         axes[1][column].set_title("dE76 heatmap", fontsize=TITLE_SIZE)
-        rows = (("mean dE", f"{stats.mean_delta_e:.1f}"), ("p95 dE", f"{stats.p95_delta_e:.1f}"),
-                ("blurred dE", f"{stats.blurred_delta_e:.1f}"), ("mean FLIP", f"{stats.mean_flip:.3f}"),
-                ("luma SSIM", f"{stats.ssim_luma:.3f}"), ("edge dE", f"{stats.edge_delta_e:.1f}"),
-                ("interior dE", f"{stats.interior_delta_e:.1f}"))
+        rows = [(label, cell) for (_, label, _), cell in zip(render_compare.REFERENCE_SCORES, stats.cells())]
         axes[2][column].table(cellText=rows, loc="center", cellLoc="left", edges="horizontal").set_fontsize(LABEL_SIZE)
     for axis in np.ravel(axes):
         if axis is not axes[2][0]:

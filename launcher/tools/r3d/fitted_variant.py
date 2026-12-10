@@ -31,9 +31,10 @@ from r3d.reference_set import (ReferenceInputs, HELD_OUT, poses_text, reference_
 from r3d import log  # noqa: E402
 from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.mesh_bundle import start_file
+from render.render_compare import REFERENCE_IMAGE_SCORES, ReferenceStats
 
-CSV_FIELDS = ("cost_weight", "triangles", "mean_delta_e", "p95_delta_e", "predicted_ms", "board_ms",
-              "blurred_delta_e", "mean_flip", "ssim")
+CSV_FIELDS = ("cost_weight", "triangles", "predicted_ms", "board_ms",
+              *(field for field, _, _ in REFERENCE_IMAGE_SCORES))
 BOARD_SCALE = 2
 # The host renderer that draws any scene file's objects along its camera path.
 VIEWER = pathlib.Path(__file__).resolve().parents[1] / "render/scene_viewer.sh"
@@ -119,7 +120,9 @@ def write_sweep_csv(path, rows):
         writer = csv.DictWriter(output, CSV_FIELDS, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({name: "" if row.get(name) is None else row.get(name) for name in CSV_FIELDS})
+            stats = ReferenceStats(**{field: row.get(field) for field, _, _ in REFERENCE_IMAGE_SCORES})
+            writer.writerow({**row, **dict(zip((field for field, _, _ in REFERENCE_IMAGE_SCORES),
+                                                stats.cells(REFERENCE_IMAGE_SCORES, missing="")))})
 
 
 def point_name(point):
@@ -176,12 +179,11 @@ def held_out_args(job, inputs, work, scene):
                            reference_scale=BOARD_SCALE)
 
 
-def held_out_score(job, mesh_path, work, host, scene, inputs, *, full=False):
-    """Mean and p95 DeltaE76 against held-out references, or the full score tuple."""
+def held_out_score(job, mesh_path, work, host, scene, inputs):
+    """Score the mesh against its held-out references."""
     score_dir = work / "score"
     score_dir.mkdir(exist_ok=True)
-    scores = _score_mesh(held_out_args(job, inputs, score_dir, scene), job.asset_name, mesh_path, score_dir, host, scene)
-    return scores if full else scores[:2]
+    return _score_mesh(held_out_args(job, inputs, score_dir, scene), job.asset_name, mesh_path, score_dir, host, scene)
 
 
 def board_poses(work):
@@ -265,16 +267,16 @@ def sweep_main(argv):
         mesh = fit(scene_path, scene, job, work, cost_weight=point["cost_weight"],
                    smoke=args.smoke, target=start_file(job, point_dir), inputs=reference_work,
                    start=start_file(job, reference_work))
-        mean, p95, ssim, _edge, _interior, blurred, flip = held_out_score(
-            job, mesh, work, host, inputs=score_work, scene=scene_path, full=True)
+        stats = held_out_score(
+            job, mesh, work, host, inputs=score_work, scene=scene_path)
         from r3d.cost_model import load, mesh_rows, predict
         from r3d.lit_mesh import finest_triangles, read_lit_mesh
 
         weights, _rows, _ms, _labels = load(pathlib.Path(__file__).with_name("board_cost_weights.txt"))
         predicted = float(predict(weights, mesh_rows(mesh, board_poses(score_work))).mean())
         triangles = len(finest_triangles(read_lit_mesh(mesh))[2])
-        return {"triangles": triangles, "mean_delta_e": mean, "p95_delta_e": p95, "predicted_ms": predicted,
-                "blurred_delta_e": blurred, "mean_flip": flip, "ssim": ssim}
+        return {"triangles": triangles, "predicted_ms": predicted,
+                **{field: getattr(stats, field) for field, _, _ in REFERENCE_IMAGE_SCORES}}
 
     run_sweep_points(score_dir, points, run_point)
     rows = sweep_rows(score_dir, points)
@@ -284,9 +286,9 @@ def sweep_main(argv):
     write_sweep_csv(out / "sweep.csv", rows)
     plot_pareto(out / "pareto.png", rows)
     for row in rows:
-        fields = (("mean_delta_e", "mean dE76"), ("p95_delta_e", "p95"),
-                  ("blurred_delta_e", "blurred dE76"), ("mean_flip", "mean FLIP"), ("ssim", "mean SSIM"))
-        scores = ", ".join(f"{label} {row[field]:.3f}" if field in row else f"{label} -" for field, label in fields)
+        stats = ReferenceStats(**{field: row.get(field) for field, _, _ in REFERENCE_IMAGE_SCORES})
+        scores = ", ".join(f"{label} {cell}" for (_, label, _), cell in
+                           zip(REFERENCE_IMAGE_SCORES, stats.cells(REFERENCE_IMAGE_SCORES)))
         print(f"cost {row['cost_weight']:g}: {row['triangles']} triangles, {scores}, {row['predicted_ms']:.3f} ms")
     return 0
 

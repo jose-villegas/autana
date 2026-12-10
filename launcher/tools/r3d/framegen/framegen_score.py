@@ -21,6 +21,7 @@ the crops of where they differ most.
 Needs the r3d and render scoring requirements.
 """
 import argparse
+import csv
 import pathlib
 import shutil
 import subprocess
@@ -33,7 +34,7 @@ from PIL import Image
 HERE = pathlib.Path(__file__).resolve().parent
 TOOLS = HERE.parents[1]
 sys.path[:0] = [str(TOOLS), str(TOOLS / "render"), str(TOOLS / "device"), str(HERE)]
-import render_compare  # noqa: E402
+from render import render_compare  # noqa: E402
 from gfx_color import rgb888_array_of_rgb565  # noqa: E402
 from video_encode import VideoWriter  # noqa: E402
 import warp  # noqa: E402
@@ -64,7 +65,8 @@ MS_PER_SECOND = 1000
 # The places --sheet's crops show per frame.
 SHEET_CROPS = 2
 FILLS = ("row", "previous")
-CSV_HEADER = ("scene,width,height,frame,ahead,holes_pct,pinholes_pct,fill,mean_delta_e,p95_delta_e,ssim,blurred_delta_e,mean_flip")
+CSV_FIELDS = ("scene", "width", "height", "frame", "ahead", "holes_pct", "pinholes_pct", "fill",
+              *(field for field, _, _ in render_compare.REFERENCE_SCORES))
 
 
 def camera_poses(scene_file, camera_name):
@@ -177,14 +179,14 @@ def main():
 
         gaps = {}
         strays = {}
-        with open(args.csv, "w", newline="\n") as csv:
-            csv.write(CSV_HEADER + "\n")
+        with open(args.csv, "w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(CSV_FIELDS)
             for frame in range(0, frames - max(AHEAD), SAMPLE_EVERY):
                 for ahead in AHEAD:
                     for holes, fill, stats in score(frame_path, lens, poses, frame, ahead):
-                        csv.write("%s,%d,%d,%d,%d,%.3f,%.3f,%s,%.3f,%.3f,%.4f\n" % (
-                            args.scene, width, height, frame, ahead, *holes, fill, stats.mean_delta_e,
-                            stats.p95_delta_e, stats.ssim_luma, stats.blurred_delta_e, stats.mean_flip))
+                        writer.writerow((args.scene, width, height, frame, ahead,
+                                         *(f"{share:.3f}" for share in holes), fill, *stats.cells(missing="")))
                         if ahead == AHEAD[0]:
                             gaps[frame] = holes[0] - holes[1]
                         if ahead == AHEAD[0] and fill == "previous":

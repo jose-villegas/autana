@@ -26,7 +26,7 @@ from frame_profile import poses
 from frame_cost import US_PER_MS
 from build import compile_db
 from generated_blocks import apply_tables, tracked_files
-from doc_tables import BLURRED, FLIP, MEAN, P95, SSIM, markdown
+from doc_tables import markdown
 from layout_measure import parse_timings, MEAN_RE
 from r3d.process_budget import WSL_MEMORY_REQUIRED_BYTES, WINDOWS_MEMORY_REQUIRED_BYTES
 from r3d.import_settings import content_checksum, load_import_settings, source_files
@@ -337,6 +337,7 @@ def measure_worker(label, job, mesh, held_out, work, host, weights, scene_path):
     from r3d.cost_model import predict, mesh_rows
     from r3d.fitted_variant import held_out_args
     from r3d.reference_set import HELD_OUT
+    from render.render_compare import REFERENCE_IMAGE_SCORES
 
     directory = work / label
     directory.mkdir(exist_ok=True)
@@ -346,11 +347,11 @@ def measure_worker(label, job, mesh, held_out, work, host, weights, scene_path):
     angle = normal_error(start_mesh(mesh), views, size, angle_dir=directory / "angles")
     triangles = len(finest_triangles(read_lit_mesh(mesh))[2])
     predicted = float(predict(weights, mesh_rows(mesh, held_out / HELD_OUT[0])).mean())
-    mean, p95, ssim, _edge, _interior, blurred, flip = metrics
-    row = (label, triangles, *(f"{value:.3f}" for value in (mean, p95, blurred, flip, ssim, angle, predicted)))
-    return row, directory / "frames.avi", {"triangles": triangles, "mean_delta_e": mean,
-                                         "p95_delta_e": p95, "predicted_ms": predicted,
-                                         "blurred_delta_e": blurred, "mean_flip": flip, "ssim": ssim}
+    row = (label, triangles, *metrics.cells(REFERENCE_IMAGE_SCORES), f"{angle:.3f}", f"{predicted:.3f}")
+    return row, directory / "frames.avi", {
+        "triangles": triangles, "predicted_ms": predicted,
+        **{field: getattr(metrics, field) for field, _, _ in REFERENCE_IMAGE_SCORES},
+    }
 
 
 # A kept result's files in its folder: the steps the run that made it recorded, a fit's mesh.
@@ -707,6 +708,7 @@ def _gpu(args, out, work, executor):
     from r3d.bake_fidelity import build_host
     from r3d.cost_model import load
     from r3d.reference_set import HELD_OUT
+    from render.render_compare import REFERENCE_IMAGE_SCORES, REFERENCE_MEAN_SCORES, ReferenceStats
     from r3d.process_budget import MEASURE_BYTES, ORBIT_BYTES, SMOKE_PREPARE_BYTES, FIT_BYTES
 
     scene_path = args.scene
@@ -773,7 +775,7 @@ def _gpu(args, out, work, executor):
         measure(f"normal-{normal:g}", job, mesh, held_out)
         normal_rows.append(rows[-1])
     (out / f"tables/{id}-normal.md").write_text(markdown(
-        ["Normal weight", "Triangles", MEAN, P95, BLURRED, FLIP, SSIM, "Normal angle", "Predicted ms"], normal_rows) +
+        ["Normal weight", "Triangles", *(label for _, label, _ in REFERENCE_IMAGE_SCORES), "Normal angle", "Predicted ms"], normal_rows) +
         "\n![Normal angle heatmaps](../images/render/gpu/appearance-normal-heat.png)\n")
     command = [sys.executable, ROOT / "launcher/tools/render/render_compare.py", "--out",
                out / "render/gpu/appearance-normal-heat.png"]
@@ -796,14 +798,17 @@ def _gpu(args, out, work, executor):
                         estimates=ORBIT_BYTES).result()
     write_sweep_csv(out / "sweep.csv", sweep)
     plot_pareto(out / "render/gpu/appearance-pareto.png", sweep)
+    budget_rows = []
+    for row in sweep:
+        stats = ReferenceStats(**{field: row.get(field) for field, _, _ in REFERENCE_MEAN_SCORES})
+        budget_rows.append((row["cost_weight"], row["triangles"], *stats.cells(REFERENCE_MEAN_SCORES),
+                            f"{row['predicted_ms']:.3f}"))
     (out / f"tables/{id}-budget.md").write_text(markdown(
-        ["Cost weight", "Triangles", MEAN, BLURRED, FLIP, SSIM, "Predicted ms"],
-        [(row["cost_weight"], row["triangles"], *(f"{row[key]:.3f}" if key in row else ""
-          for key in ("mean_delta_e", "blurred_delta_e", "mean_flip", "ssim", "predicted_ms")))
-         for row in sweep]) + "\n![Cost weight sweep](../images/render/gpu/appearance-pareto.png)\n")
+        ["Cost weight", "Triangles", *(label for _, label, _ in REFERENCE_MEAN_SCORES), "Predicted ms"],
+        budget_rows) + "\n![Cost weight sweep](../images/render/gpu/appearance-pareto.png)\n")
     gpu_images = ["appearance-indirect", "appearance-indirect.crops"]
     (out / f"tables/{id}-gpu.md").write_text(markdown(
-        ["Mesh", "Triangles", MEAN, P95, BLURRED, FLIP, SSIM, "Normal angle", "Predicted ms"], gpu_rows) + "\n" +
+        ["Mesh", "Triangles", *(label for _, label, _ in REFERENCE_IMAGE_SCORES), "Normal angle", "Predicted ms"], gpu_rows) + "\n" +
         "\n".join(f"![{name}](../images/render/gpu/{name}.png)" for name in gpu_images) + "\n")
     machine = machine_table()
     from bake_steps import block as steps_block, chart as steps_chart

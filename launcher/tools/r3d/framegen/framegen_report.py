@@ -25,7 +25,8 @@ TOOLS = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from docs.plot_style import FIGURE_SIZE, SLOTS, figure, save_themed_plot  # noqa: E402
-from framegen_score import DISPLAY_STEP_MS  # noqa: E402
+from r3d.framegen.framegen_score import DISPLAY_STEP_MS  # noqa: E402
+from render.render_compare import REFERENCE_MEAN_SCORES  # noqa: E402
 
 # The worst frames are the ones a viewer sees; the mean hides them.
 WORST_PERCENTILE = 95
@@ -58,23 +59,23 @@ def column(rows, name):
 
 
 def scores_table(groups):
-    lines = ["| Scene | Size | Ahead | Holes %% (pinholes) | dE warp, row fill | dE warp, previous fill | dE repeat |"
-             " p%d frame dE warp / repeat | Blurred dE warp / previous / repeat | FLIP warp / previous / repeat | SSIM warp / previous / repeat |" % WORST_PERCENTILE,
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    (mean_field, mean_label, mean_format), *perceptual_scores = REFERENCE_MEAN_SCORES
+    headers = ["Scene", "Size", "Ahead", "Holes % (pinholes)",
+               f"{mean_label} warp, row fill", f"{mean_label} warp, previous fill", f"{mean_label} repeat",
+               f"p{WORST_PERCENTILE} frame {mean_label} warp / repeat",
+               *(f"{label} warp / previous / repeat" for _, label, _ in perceptual_scores)]
+    lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     for (scene, size, ahead), fills in groups.items():
         warp, previous, repeat = fills["row"], fills["previous"], fills["repeat"]
-        worst = lambda rows: np.percentile(column(rows, "mean_delta_e"), WORST_PERCENTILE)  # noqa: E731
-        perceptual = []
-        for field in ("blurred_delta_e", "mean_flip", "ssim"):
-            means = []
-            for rows in (warp, previous, repeat):
-                known = [row for row in rows if row.get(field)]
-                means.append(f"{column(known, field).mean():.3f}" if known else "-")
-            perceptual.append(" / ".join(means))
-        lines.append("| %s | %s | %d | %.1f (%.1f) | %.2f | %.2f | %.2f | %.2f / %.2f | %s | %s | %s |" % (
-            scene, size, ahead, column(warp, "holes_pct").mean(), column(warp, "pinholes_pct").mean(),
-            column(warp, "mean_delta_e").mean(), column(previous, "mean_delta_e").mean(),
-            column(repeat, "mean_delta_e").mean(), worst(warp), worst(repeat), *perceptual))
+        groups_by_fill = (warp, previous, repeat)
+        means = [column(rows, mean_field) for rows in groups_by_fill]
+        worst = [format(np.percentile(values, WORST_PERCENTILE), mean_format) for values in (means[0], means[-1])]
+        cells = [scene, size, str(ahead), f'{column(warp, "holes_pct").mean():.1f} ({column(warp, "pinholes_pct").mean():.1f})',
+                 *(format(values.mean(), mean_format) for values in means), " / ".join(worst)]
+        for field, _, precision in perceptual_scores:
+            values = [[float(row[field]) for row in rows if row.get(field)] for rows in groups_by_fill]
+            cells.append(" / ".join(format(np.mean(known), precision) if known else "-" for known in values))
+        lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 

@@ -4,6 +4,7 @@
 """
 import io
 import contextlib
+import csv
 import shutil
 import struct
 import subprocess
@@ -125,6 +126,27 @@ class ReferenceMetricTest(unittest.TestCase):
         self.assertGreater(render_compare.mean_flip(changed, reference),
                            render_compare.mean_flip(reference.copy(), reference))
 
+    def test_dark_pair_flip_uses_linear_light(self):
+        from flip_evaluator import evaluate
+
+        reference = Image.new("RGB", (16, 16), (12, 21, 33))
+        render = Image.new("RGB", reference.size, (25, 16, 7))
+        linear = [(np.asarray(picture, dtype=np.float32) / render_compare.RGB_CHANNEL_MAX) ** render_compare.GAMMA
+                  for picture in (reference, render)]
+        error, _, _ = evaluate(*linear, "LDR", inputsRGB=False, applyMagma=False)
+        self.assertAlmostEqual(render_compare.mean_flip(render, reference), float(error.mean()), places=6)
+
+    def test_ssim_rejects_an_image_smaller_than_its_window(self):
+        picture = Image.new("RGB", (6, 8), DRAWN)
+        with self.assertRaisesRegex(ValueError, "SSIM.*7"):
+            render_compare.luma_ssim(picture, picture)
+
+    def test_parse_reference_lines_accepts_missing_scores(self):
+        scores = render_compare.parse_reference_lines(
+            "unrelated log line\ncase: held out: Mean dE76 2.125, Luma SSIM -0.2500\n")
+        self.assertEqual(scores["case: held out"], render_compare.ReferenceStats(
+            mean_delta_e=2.125, ssim_luma=-0.25))
+
     def test_reference_measure_returns_all_four_scores(self):
         reference = Image.new("RGB", (16, 16), DRAWN)
         render = Image.new("RGB", reference.size, CLEAR)
@@ -135,7 +157,7 @@ class ReferenceMetricTest(unittest.TestCase):
         self.assertEqual(stats.ssim_luma, render_compare.luma_ssim(render, reference))
 
     def test_black_to_white_is_a_hundred_delta_e(self):
-        black, white = image([[(0, 0, 0)]]), image([[(255, 255, 255)]])
+        black, white = Image.new("RGB", (8, 8), "black"), Image.new("RGB", (8, 8), "white")
         stats = render_compare.reference_measure(black, white)
         self.assertAlmostEqual(stats.mean_delta_e, 100.0, places=4)
         self.assertAlmostEqual(stats.p95_delta_e, 100.0, places=4)
@@ -196,7 +218,7 @@ class ReferenceBakeSheetTest(unittest.TestCase):
         reference, near, far = image(STEP), image(STEP), Image.new("RGB", (8, 8), DRAWN)
         sheet = render_compare.reference_bake_sheet([("frame 0", reference, [("near", near, None), ("far", far, None)])], tile=1.0)
         self.assertEqual(sheet.width, 3 * reference.width)
-        caption_height = render_compare.REFERENCE_SCORE_LINES * render_compare.LABEL_BAR
+        caption_height = len(render_compare.REFERENCE_IMAGE_SCORES) * render_compare.LABEL_BAR
         heat_start = render_compare.LABEL_BAR + reference.height + caption_height
         self.assertEqual(sheet.height, heat_start + reference.height + 70)
         heat = np.asarray(sheet)[heat_start:heat_start + reference.height]
@@ -209,14 +231,14 @@ class OwnReferenceSheetTest(unittest.TestCase):
         reference, own = image(STEP), Image.new("RGB", (8, 8), DRAWN)
         without = render_compare.reference_bake_sheet([("f", reference, [("a", own, None)])], tile=1.0)
         with_own = render_compare.reference_bake_sheet([("f", reference, [("a", own, own)])], tile=1.0)
-        bars = (1 + render_compare.REFERENCE_SCORE_LINES) * render_compare.LABEL_BAR
+        bars = (1 + len(render_compare.REFERENCE_IMAGE_SCORES)) * render_compare.LABEL_BAR
         self.assertEqual(with_own.height - without.height, 2 * own.height + bars)
         self.assertEqual(int(np.asarray(with_own)[-70 - 8:-70, 8:].max()), 0, "a bake matches its own reference")
 
     def test_own_reference_rows_leave_the_reference_column_as_the_sheet_background(self):
         reference, own = image(STEP), Image.new("RGB", (8, 8), DRAWN)
         sheet = render_compare.reference_bake_sheet([("f", reference, [("intensity 1", own, own)])], tile=1.0)
-        bars = (1 + render_compare.REFERENCE_SCORE_LINES) * render_compare.LABEL_BAR
+        bars = (1 + len(render_compare.REFERENCE_IMAGE_SCORES)) * render_compare.LABEL_BAR
         rows_height = 2 * reference.height + bars
         pixels = np.asarray(sheet)
         self.assertFalse(pixels[rows_height:2 * rows_height, :reference.width].any())
@@ -505,41 +527,48 @@ class VideoTest(unittest.TestCase):
         return str(path)
 
     def test_a_reference_video_scores_each_frame_at_the_scale_it_finds_and_hands_it_to_the_sink(self):
-        render = Image.new("RGB", (4, 4), DRAWN)
-        reference = Image.new("RGB", (2, 2), DRAWN)
+        render = Image.new("RGB", (8, 8), DRAWN)
+        reference = Image.new("RGB", (4, 4), DRAWN)
         seen = []
         with tempfile.TemporaryDirectory() as tmp:
             video = self.write_avi(tmp, "a.avi", [render, render], 250)
             for index in range(2):
                 reference.save(Path(tmp) / ("%04d.png" % index))
             values, total = render_compare.reference_video(video, tmp, sink=lambda *item: seen.append(item[:2] + (item[3].size,)))
-        self.assertEqual(seen, [(4.0, 0, (4, 4)), (4.0, 1, (4, 4))])
+        self.assertEqual(seen, [(4.0, 0, (8, 8)), (4.0, 1, (8, 8))])
         self.assertEqual((len(values), total.mean_delta_e), (2, 0.0))
 
     def test_main_writes_one_reference_line_per_frame_and_their_mean_to_the_summary(self):
-        render = Image.new("RGB", (4, 4), DRAWN)
+        render = Image.new("RGB", (8, 8), DRAWN)
         with tempfile.TemporaryDirectory() as tmp:
             video = self.write_avi(tmp, "a.avi", [render, render], 250)
             references = Path(tmp) / "reference"
             references.mkdir()
             for index in range(2):
-                Image.new("RGB", (2, 2), DRAWN).save(references / ("%04d.png" % index))
+                Image.new("RGB", (4, 4), DRAWN).save(references / ("%04d.png" % index))
             summary = Path(tmp) / "summary.txt"
+            csv_path = Path(tmp) / "scores.csv"
             argv = ["render_compare.py", "--out", str(Path(tmp) / "x.png"), "--reference-video", video, str(references),
-                    "--summary", str(summary)]
+                    "--summary", str(summary), "--csv", str(csv_path)]
             with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
                 render_compare.main()
-            lines = summary.read_text().splitlines()
-        self.assertEqual([line.split(":")[0] for line in lines], ["frame 0", "frame 1", "frames mean"])
-        self.assertTrue(all(line.startswith(("frame", "frames")) and "mean DeltaE76 0.0000" in line and "blurred DeltaE76 0.0000, mean FLIP 0.000000, luma SSIM 1.000000" in line
-                            for line in lines))
+            scores = render_compare.parse_reference_lines(summary.read_text())
+            with csv_path.open(newline="") as handle:
+                reader = csv.DictReader(handle)
+                self.assertEqual(reader.fieldnames, ["frame", *(field for field, _, _ in render_compare.REFERENCE_SCORES)])
+                rows = list(reader)
+        self.assertEqual(list(scores), ["frame 0", "frame 1", "frames mean"])
+        self.assertTrue(all(stats.mean_delta_e == 0.0 and stats.ssim_luma == 1.0 for stats in scores.values()))
+        self.assertEqual([row["frame"] for row in rows], ["0", "1"])
+        for index, row in enumerate(rows):
+            self.assertEqual(list(row.values())[1:], scores[f"frame {index}"].cells())
 
-    NEAR, FAR = Image.new("RGB", (4, 4), DRAWN), Image.new("RGB", (4, 4), CLEAR)
+    NEAR, FAR = Image.new("RGB", (8, 8), DRAWN), Image.new("RGB", (8, 8), CLEAR)
 
     def write_bakes(self, directory):
         """Two reference frames of DRAWN at half size, and the near (matching) and far bake videos over them."""
         for index in range(2):
-            Image.new("RGB", (2, 2), DRAWN).save(Path(directory) / ("%04d.png" % index))
+            Image.new("RGB", (4, 4), DRAWN).save(Path(directory) / ("%04d.png" % index))
         return [("near", self.write_avi(directory, "n.avi", [self.NEAR, self.NEAR])),
                 ("far", self.write_avi(directory, "f.avi", [self.FAR, self.FAR]))]
 
@@ -548,11 +577,11 @@ class VideoTest(unittest.TestCase):
             sheet = Path(tmp) / "sheet.png"
             lines = render_compare.write_reference_bake_sheet(tmp, self.write_bakes(tmp), None, [1], str(sheet), crops=1)
             with Image.open(sheet) as picture:
-                self.assertEqual(picture.width, 3 * round(4 * 0.8))
+                self.assertEqual(picture.width, 3 * round(8 * 0.8))
             self.assertTrue(Path(tmp, "sheet.crops.png").exists())
         self.assertEqual([line.split(":")[0] for line in lines], ["near", "far"])
-        self.assertIn("mean DeltaE76 0.0000", lines[0])
-        self.assertNotIn("mean DeltaE76 0.0000", lines[1])
+        self.assertIn("Mean dE76 0.000", lines[0])
+        self.assertNotIn("Mean dE76 0.000", lines[1])
 
     def test_bakes_lay_their_reference_sheet_without_label_a(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -563,12 +592,12 @@ class VideoTest(unittest.TestCase):
                 render_compare.main()
             with Image.open(sheet) as picture:
                 expected = render_compare.reference_sheet(
-                    [("frame %d" % index, [self.NEAR, self.FAR], Image.new("RGB", (4, 4), DRAWN)) for index in range(2)],
+                    [("frame %d" % index, [self.NEAR, self.FAR], Image.new("RGB", (8, 8), DRAWN)) for index in range(2)],
                     ["near", "far"])
                 self.assertTrue(np.array_equal(np.asarray(picture.convert("RGB")), np.asarray(expected)))
 
     def test_a_reference_video_can_start_at_a_later_frame(self):
-        near, far = Image.new("RGB", (2, 2), DRAWN), Image.new("RGB", (2, 2), CLEAR)
+        near, far = Image.new("RGB", (8, 8), DRAWN), Image.new("RGB", (8, 8), CLEAR)
         with tempfile.TemporaryDirectory() as tmp:
             video = self.write_avi(tmp, "a.avi", [far, far, near], 250)
             near.save(Path(tmp) / "000.png")
@@ -578,13 +607,13 @@ class VideoTest(unittest.TestCase):
     def test_a_posed_reference_scores_only_frames_drawn_at_its_poses(self):
         # The reference traced frame i at pose i; the video's frame 2 is its
         # frame 0, and the harness logs the engine pose (z flipped) per frame.
-        near, far = Image.new("RGB", (2, 2), DRAWN), Image.new("RGB", (2, 2), CLEAR)
+        near, far = Image.new("RGB", (8, 8), DRAWN), Image.new("RGB", (8, 8), CLEAR)
         header = "frame,ms,px,py,pz,qx,qy,qz,qw\n"
         on_path = "2,500,1,2,-3,0,1,0,0\n"
         with tempfile.TemporaryDirectory() as tmp:
             video = self.write_avi(tmp, "a.avi", [far, far, near], 250)
             near.save(Path(tmp) / "000.png")
-            Path(tmp, "poses.txt").write_text("size 2 2\nlens 0.6 1\npose 1 2 3 0 0 1\n")
+            Path(tmp, "poses.txt").write_text("size 8 8\nlens 0.6 1\npose 1 2 3 0 0 1\n")
             poses = Path(video + ".poses.csv")
             for rows, refusal in ((header + on_path, None),
                                   (header + "2,500,0,0,0,0,0,0,1\n", "frame 2 stands at"),

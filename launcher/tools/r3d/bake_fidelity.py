@@ -39,9 +39,8 @@ from r3d.build_pack import pack_bytes, write_packs  # noqa: E402
 from r3d.lit_mesh import write_lit_mesh  # noqa: E402
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.mesh_bundle import start_file
-from r3d.mesh_import import REPO, bake_geometry, finish_skirts, flat_colours  # noqa: E402
+from r3d.mesh_import import bake_geometry, finish_skirts, flat_colours  # noqa: E402
 
-LAUNCHER = REPO / "launcher"
 
 
 def parse_samples(text, median):
@@ -107,25 +106,25 @@ def write_variant(job, scene, geometry, spec, out):
 
 def score(args, host, assets, work):
     """The reference scores of the frames `host` renders from `assets`."""
-    from render.doc_tables import scores
+    from render.render_compare import reference_line, reference_video
+
     video = work / "frames.avi"
     render_args = args.render_args.split() if isinstance(args.render_args, str) else args.render_args
     subprocess.run([host.as_posix(), *render_args, "-o", (work / "last.bmp").as_posix(), "--video", video.as_posix()],
                    check=True, capture_output=True, env={**os.environ, "AUTANA_ASSET_DIR": assets.as_posix()})
-    compare = LAUNCHER / "tools" / "render" / "render_compare.py"
-    done = subprocess.run([sys.executable, compare.as_posix(), "--out", (work / "unused.png").as_posix(), "--reference-video",
-                           video.as_posix(), pathlib.Path(args.reference).as_posix(), "--reference-scale", str(args.reference_scale),
-                           "--heatmap-dir", (work / "heatmaps").as_posix()], check=True, capture_output=True, text=True)
-    summary = work / "score.txt"
-    summary.write_text(done.stdout, encoding="utf-8")
-    return scores(summary)["frames mean"]
+    heatmaps = work / "heatmaps"
+    heatmaps.mkdir(exist_ok=True)
+    frames, total = reference_video(video, args.reference, args.reference_scale, heatmaps)
+    lines = [reference_line(f"frame {index}", stats) for index, stats in enumerate(frames)]
+    lines.append(reference_line("frames mean", total))
+    (work / "score.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return total
 
 
 def table(rows):
     from render.doc_tables import score_table
 
-    return score_table(sorted(rows, key=lambda row: row[1][0]))
-
+    return score_table(sorted(rows, key=lambda row: row[1].mean_delta_e))
 
 
 def main(argv=None):
