@@ -338,6 +338,13 @@ renderer and a scene camera region. Alpha masking and alpha cards are optional.
 Opening detection uses the triangles left after any alpha-card replacements.
 The pocket faces leave the drawn mesh and stay in the light bake and camera references.
 
+Detection is a variant of cell-and-portal generation.<sup>[[165]](../../Citations.md#teller-1991)</sup>
+Each portal is an enclosed gap in one fitted vertical wall plane. Rays sampled from camera-region
+eyes classify a pocket, where a volumetric method grows cells from a distance field.<sup>[[164]](../../Citations.md#haumont-2003)</sup>
+An opening that spans two planes at a corner touches its plane's border and is not detected.
+
+The card is an interior-mapping furniture plane at the pocket's near depth, with no room planes.<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>
+
 #### thin
 
 `geometry.thin` keeps a random share `keep` of one material's pieces, each a set of triangles joined at their corners.
