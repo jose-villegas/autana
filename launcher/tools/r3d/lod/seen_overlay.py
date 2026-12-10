@@ -46,11 +46,11 @@ def masks(cut, poses, size, lens):
         pose = np.asarray(pose, dtype=float)
         origins, directions = camera_rays(width, height, lens, pose[:3], pose[3:6], 1)
         hit, distance, tri = query.first_hits(origins, directions)
-        mask = np.where(hit & ~cut.kept[tri], 1.0, 0.0)
-        behind = np.flatnonzero(hit & cut.kept[tri])
+        mask = np.where(hit & ~cut.kept[np.where(hit, tri, 0)], 1.0, 0.0)
+        behind = np.flatnonzero(hit & (mask == 0))
         again, _, next_tri = query.first_hits(origins[behind] + directions[behind] * (distance[behind, None] + step),
                                               directions[behind])
-        mask[behind[again & ~cut.kept[next_tri]]] = BEHIND_WEIGHT
+        mask[behind[again & ~cut.kept[np.where(again, next_tri, 0)]]] = BEHIND_WEIGHT
         result.append(mask.reshape(height, width))
     return result
 
