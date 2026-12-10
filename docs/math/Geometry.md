@@ -120,6 +120,7 @@ and union; any crossed axis is empty.
 | `P_plane_distance_max(b, plane)` | the greatest (`f`, `box3f.h`) | $`n \cdot c + d + r`$ |
 | `P_plane_distance_min_inside(b, objective, constraint)` | the least `objective` where `constraint` $`\ge 0`$ (`f`, `box3f.h`) | See [a box against a plane](#a-box-against-a-plane) |
 | `box3f_from_box3s(b, scale)` | convert position ticks to float units | $`(lo\,scale,hi\,scale)`$ |
+| `box3f_affine(m, b)` | the least box holding `b` under affine `m`, after Arvo<sup>[[164]](../Citations.md#arvo-1990-aabb)</sup> (`box3f.h`) | $`M c \pm \lvert M\rvert e`$ |
 
 Real queries use finite, nonempty bounds, except that `P_segment_hit`
 rejects empty boxes. Segment endpoints and box values must be finite.

@@ -117,12 +117,18 @@ int r3d_pipeline_cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse
 int r3d_pipeline_cull(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse, uint16_t* out,
                       r3d_pipeline_work_t* work, r3d_depth_fit_t* fit);
 
+/* A curve the cull keeps; a list's first entry holds its count in `index`. */
 typedef struct {
     uint16_t index;
     uint16_t segments;
+    /* The lens pixels its ribbons can reach, a pixel wider each side than its box's projection; right and bottom
+     * are one past. */
+    int16_t left, top, right, bottom;
+    float near_z; /* its box's nearest lens depth; 0 when the box reaches the near plane, which no depth hides */
 } r3d_pipeline_curve_row_t;
 
-/* Lists the curves the lens keeps, adds their source segments, and lowers the optional depth fit. */
+/* Lists the curves the lens keeps with where each can draw, adds their source segments, and lowers the optional
+ * depth fit. */
 int r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
                             r3d_depth_fit_t* fit, float row_padding, r3d_pipeline_curve_row_t* visible,
                             size_t* segments, uint32_t* curve_state, int first, int end);
@@ -220,13 +226,22 @@ int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_coun
 /* The least draw weight whose fork pays. */
 #define R3D_DRAW_FORK_WEIGHT     ((JOB_FORK_JOIN_NS + R3D_DRAW_SPLIT_WEIGHT_NS - 1) / R3D_DRAW_SPLIT_WEIGHT_NS)
 
-typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;
+#define R3D_DRAW_SPLIT_BUCKETS   64
+
+/* Work over picture rows beside the clusters', for the draw split: a difference array of DRAW_SPLIT_BUCKETS
+ * buckets. Zeroed, it adds nothing. */
+typedef struct {
+    int bucket[R3D_DRAW_SPLIT_BUCKETS + 1];
+} r3d_pipeline_split_extra_t;
+
+/* Adds `cost` to picture rows [first, end) of a picture `height` rows tall. */
+void r3d_pipeline_split_add(r3d_pipeline_split_extra_t* extra, int height, int first, int end, int cost);
 
 /* A row assigning top_permille / JOB_SHARE_PERMILLE of estimated work to the
  * top slice, or the middle row with no work. The histogram weighs triangles
- * and ribbons per bucket. out_weight, when set, counts the clusters'
- * triangle-rows. */
-int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+ * per bucket, plus `extra` when not NULL. out_weight, when set, counts the
+ * clusters' triangle-rows. */
+int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_pipeline_split_extra_t* extra,
                             int height, int top_permille, int* out_weight);
 
 /* Pointer-bearing state needs host alignment without widening the board's

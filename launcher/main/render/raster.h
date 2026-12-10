@@ -111,7 +111,7 @@ raster_viewport(const raster_t* raster, int quarter) {
 
 typedef struct {
     int clusters, triangles; /* kept by the cull and level cut; lod.triangle_budget adds curve segments */
-    size_t segments_dropped; /* visible source segments beyond available draw storage */
+    size_t segments_dropped; /* kept source segments a band had no draw storage left for, each band its own */
 } raster_stats_t;
 
 /* The most vertices and clusters any mesh the raster draws has: what its

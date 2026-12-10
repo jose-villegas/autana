@@ -427,22 +427,37 @@ r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target
     }
 }
 
+bool
+r3d_curve_hidden(const r3d_span_target_t* target, uint16_t depth, recti_t window) {
+    return segment_hidden(target, (int32_t)depth + 1, window);
+}
+
 void
-r3d_curve_order(r3d_curve_draw_list_t* list, const int starts[2], const int counts[2]) {
-    int count = 0;
+r3d_curve_order(r3d_curve_draw_list_t* list, int count) {
+    int at = 0;
     for (int covered = 0; covered < 2; covered++) {
-        for (int half = 0; half < 2; half++) {
-            const int first = starts[half];
-            const int end = first + counts[half];
-            for (int i = first; i < end; i++) {
-                if ((list->segments[i].coverage <= R3D_SPAN_COVERAGE_FULL) == covered) {
-                    list->order[count++] = (uint16_t)i;
-                }
+        for (int i = 0; i < count; i++) {
+            if ((list->segments[i].coverage <= R3D_SPAN_COVERAGE_FULL) == covered) {
+                list->order[at++] = (uint16_t)i;
             }
         }
     }
-    list->count = count;
+    list->count = at;
 }
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+void
+r3d_curve_show_through(r3d_curve_segment_t* segment, uint16_t color) {
+    segment->color = color;
+    segment->coverage = R3D_SPAN_COVERAGE_OPAQUE;
+    segment->depth = R3D_DEPTH_NEAREST;
+    for (int i = 0; i < segment->count; i++) {
+        r3d_span_ribbon_vertex_t* corner =
+            i < R3D_SPAN_RIBBON_CORNERS ? &segment->corners[i] : &segment->extra[i - R3D_SPAN_RIBBON_CORNERS];
+        corner->z = 1.0F;
+    }
+}
+#endif
 
 void
 r3d_curve_draw_list(const r3d_curve_draw_list_t* list, const r3d_span_target_t* target) {

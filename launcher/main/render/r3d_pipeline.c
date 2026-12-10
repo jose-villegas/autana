@@ -285,6 +285,45 @@ r3d_pipeline_mark_curve_runs(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens,
     }
 }
 
+/* The least and greatest x / z over x in [lo, hi] and z in [near, far], given 1 / near and 1 / far, near > 0. */
+static inline float
+ratio_least(float lo, float near_recip, float far_recip) {
+    return lo * (lo >= 0.0F ? far_recip : near_recip);
+}
+
+static inline float
+ratio_most(float hi, float near_recip, float far_recip) {
+    return hi * (hi >= 0.0F ? near_recip : far_recip);
+}
+
+static int16_t
+reach_pixel(float v) {
+    return (int16_t)mathf_clamp(v, (float)INT16_MIN, (float)INT16_MAX);
+}
+
+/* Where `box`'s ribbons can draw under `lens`: its lens-space box's x and y over its depth range, a pixel wider
+ * each side for the least drawn width, and its nearest depth. A box reaching the near plane reaches the whole
+ * picture. */
+static void
+curve_reach(box3f_t box, const r3d_lens_t* lens, r3d_pipeline_curve_row_t* row) {
+    const box3f_t seen = box3f_affine(&lens->m, box);
+    const float near = seen.lo.z;
+    if (!(near > lens->project.near_z)) {
+        row->left = row->top = INT16_MIN;
+        row->right = row->bottom = INT16_MAX;
+        row->near_z = 0.0F;
+        return;
+    }
+    const float n = mathf_recip(near);
+    const float f = mathf_recip(seen.hi.z);
+    const float pad = R3D_CURVE_MIN_WIDTH_PX;
+    row->near_z = near;
+    row->left = reach_pixel(floorf(ratio_least(seen.lo.x, n, f) + lens->project.cx - pad));
+    row->right = reach_pixel(ceilf(ratio_most(seen.hi.x, n, f) + lens->project.cx + pad));
+    row->top = reach_pixel(floorf(ratio_least(seen.lo.y, n, f) + lens->project.cy - pad));
+    row->bottom = reach_pixel(ceilf(ratio_most(seen.hi.y, n, f) + lens->project.cy + pad));
+}
+
 int
 r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
                         r3d_depth_fit_t* fit, float row_padding, r3d_pipeline_curve_row_t* visible, size_t* segments,
@@ -315,7 +354,10 @@ r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_
         unsigned mask = crossing;
         if (!box3f_outside_planes(box, planes, PLANE_FRUSTUM_COUNT, &mask)) {
             const uint16_t kept = (uint16_t)(r3d_curve_kept_knots(set, i, curve_state) - 1);
-            visible[count++] = (r3d_pipeline_curve_row_t){(uint16_t)i, kept};
+            r3d_pipeline_curve_row_t* row = &visible[count++];
+            row->index = (uint16_t)i;
+            row->segments = kept;
+            curve_reach(box, lens, row);
             *segments += kept;
             fit_inside(box, planes, mask, depth, fit);
         }
@@ -703,7 +745,7 @@ r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, i
     return position;
 }
 
-#define DRAW_SPLIT_BUCKETS 64
+#define DRAW_SPLIT_BUCKETS R3D_DRAW_SPLIT_BUCKETS
 
 static void
 draw_split_add(int* weight, int height, int first, int last, int cost) {
@@ -755,20 +797,24 @@ draw_split_row(const int* weight, int height, int top_permille) {
     return height / 2;
 }
 
+void
+r3d_pipeline_split_add(r3d_pipeline_split_extra_t* extra, int height, int first, int end, int cost) {
+    const int last = mathi_clamp(end - 1, 0, height - 1);
+    first = mathi_clamp(first, 0, last);
+    draw_split_add(extra->bucket, height, first, last, cost);
+}
+
 int
-r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_pipeline_split_extra_t* extra,
                         int height, int top_permille, int* out_weight) {
     assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
     int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
+    if (extra != NULL) {
+        memcpy(weight, extra->bucket, sizeof weight);
+    }
     int64_t triangle_rows = 0;
     for (int p = 0; p < part_count; p++) {
         triangle_rows += draw_split_histogram(weight, &parts[p], height);
-    }
-    if (curves != NULL) {
-        for (int i = 0; i < curves->count; i++) {
-            const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
-            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, 1);
-        }
     }
     if (out_weight != NULL) {
         *out_weight = triangle_rows > INT_MAX ? INT_MAX : (int)triangle_rows;

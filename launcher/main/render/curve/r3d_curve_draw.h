@@ -58,11 +58,19 @@ int r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_curve_prepare_t*
 
 void r3d_curve_draw_segment(const r3d_curve_segment_t* segment, const r3d_span_target_t* target);
 
-/* Orders prepared ranges from both workers, with opaque segments first. */
-void r3d_curve_order(r3d_curve_draw_list_t* list, const int starts[2], const int counts[2]);
+/* Whether drawn depth hides every pixel of `window` (a target window box) from a curve whose nearest depth code is
+ * `depth`: the test each segment's own box takes in r3d_curve_draw_segment(). */
+bool r3d_curve_hidden(const r3d_span_target_t* target, uint16_t depth, recti_t window);
+
+/* Orders the list's first `count` segments, opaque ones first. */
+void r3d_curve_order(r3d_curve_draw_list_t* list, int count);
 void r3d_curve_draw_list(const r3d_curve_draw_list_t* list, const r3d_span_target_t* target);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 #define R3D_CURVE_LOD_REDUCED RGB565BE(0xFF4800)
 #define R3D_CURVE_LOD_FULL    RGB565BE(0x00FFFF)
+#define R3D_CURVE_HIDDEN_TINT RGB565BE(0xFF00FF) /* a curve drawn depth hides, shown through it */
+
+/* Makes a prepared segment draw over any depth, opaque, in `color`. */
+void r3d_curve_show_through(r3d_curve_segment_t* segment, uint16_t color);
 #endif

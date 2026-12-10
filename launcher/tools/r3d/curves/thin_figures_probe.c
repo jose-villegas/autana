@@ -74,7 +74,7 @@ draw(const r3d_curve_knot_t* knots, int count, const r3d_span_target_t* target) 
     const int prepared = r3d_curve_prepare(set, 0, &setup, segments, count - 1);
     uint16_t order[KNOTS - 1];
     r3d_curve_draw_list_t list = {segments, order, 0};
-    r3d_curve_order(&list, (const int[]){0, prepared}, (const int[]){prepared, 0});
+    r3d_curve_order(&list, prepared);
     r3d_curve_draw_list(&list, target);
 }
 

@@ -87,7 +87,7 @@ draw_set(r3d_curve_set_t set, const r3d_lens_t* camera, const r3d_span_target_t*
     }
     uint16_t* order = (uint16_t*)(segments + capacity);
     r3d_curve_draw_list_t list = {segments, order, 0};
-    r3d_curve_order(&list, (const int[]){0, count}, (const int[]){count, 0});
+    r3d_curve_order(&list, count);
     r3d_curve_draw_list(&list, target);
     raster_curve_storage_free(&storage);
     free(segments);

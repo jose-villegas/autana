@@ -10,6 +10,8 @@ MATH_DEFINE_BOX3(box3x, vec3x, int32_t, mathx, INT32_MIN, INT32_MAX)
 MATH_DEFINE_BOX3_REAL(box3x, vec3x, planex, int32_t, mathx)
 
 static const float BOX_TOLERANCE = 0.00001F;
+static const float BOX_AFFINE_ROUNDINGS = 8.0F; /* the corners and the half extent sum in other orders */
+static const uint32_t BOX_AFFINE_SEED = 0xB0A5U;
 static const float BOX_SCALE = 0.5F;
 static const box3s_t BOX_TICKS = {{-2, -2, -2}, {2, 2, 2}};
 static const vec3s_t BOX_FAR = {4, 0, 0};
@@ -405,8 +407,50 @@ test_box3_planes_match_reference(void) {
     }
 }
 
+/* Within float rounding of the largest sum a transformed coordinate adds up. */
+static void
+expect_affine_bound(float expected, float actual, float magnitude) {
+    TEST_ASSERT_FLOAT_WITHIN(BOX_AFFINE_ROUNDINGS * FLT_EPSILON * magnitude, expected, actual);
+}
+
+/* An affine box is the box of the transformed corners: random linear parts (some mirrored) and moves. */
+static void
+test_box3f_affine_is_the_box_of_its_moved_corners(void) {
+    enum { CASES = 256, CORNERS = 8, ROWS = 3, COLUMNS = 4 };
+
+    rng_t rng;
+    rng_seed(&rng, BOX_AFFINE_SEED);
+    for (int c = 0; c < CASES; c++) {
+        mat4f_t m = mat4f_identity();
+        float largest = 0.0F;
+        for (int r = 0; r < ROWS; r++) {
+            for (int k = 0; k < COLUMNS; k++) {
+                m.m[r][k] = random_value(&rng);
+                largest = fmaxf(largest, fabsf(m.m[r][k]));
+            }
+        }
+        const box3f_t b = random_box(&rng);
+        box3f_t corners = box3f_empty();
+        float reach = 0.0F;
+        for (int k = 0; k < CORNERS; k++) {
+            const vec3f_t corner = box3f_corner(b, k);
+            reach = fmaxf(reach, fmaxf(fabsf(corner.x), fmaxf(fabsf(corner.y), fabsf(corner.z))));
+            corners = box3f_extend(corners, mat4f_apply(&m, corner));
+        }
+        const float magnitude = largest * ((COLUMNS * reach) + 1.0F);
+        const box3f_t moved = box3f_affine(&m, b);
+        expect_affine_bound(corners.lo.x, moved.lo.x, magnitude);
+        expect_affine_bound(corners.lo.y, moved.lo.y, magnitude);
+        expect_affine_bound(corners.lo.z, moved.lo.z, magnitude);
+        expect_affine_bound(corners.hi.x, moved.hi.x, magnitude);
+        expect_affine_bound(corners.hi.y, moved.hi.y, magnitude);
+        expect_affine_bound(corners.hi.z, moved.hi.z, magnitude);
+    }
+}
+
 void
 suite_box3(void) {
+    RUN_TEST(test_box3f_affine_is_the_box_of_its_moved_corners);
     RUN_TEST(test_box3_empty_operands_never_overlap);
     RUN_TEST(test_box3_real_fixed_scalar_ops);
     RUN_TEST(test_box3_segment_direction_and_finite_interval);

@@ -22,6 +22,7 @@
 #include "render/upscale.h"
 
 R3D_PATH(curve_segments_dropped, "curve.segments_dropped");
+R3D_PATH(curve_curves_hidden, "curve.curves_hidden");
 
 /* One instance of a batch: its lens, the clusters culling kept, where its
  * vertices and cluster rows start in the shared buffers, and its writers. */
@@ -157,35 +158,31 @@ typedef struct {
     int instance, index;
 } curve_cursor_t;
 
-typedef struct curve_job curve_job_t;
-
+/* One core's curves in the last batch's draw: its own lens, and the segments it sets up for its rows. */
 typedef struct {
-    curve_job_t* job;
-    int half;
-} curve_work_t;
-
-struct curve_job {
-    const raster_t* raster;
-    const render_view_t* view;
+    picture_lens_t picture;
+    r3d_lens_t lens;
     r3d_curve_segment_t* segments;
+    uint16_t* order;
+    size_t dropped;
+} curve_band_t;
+
+/* The picture's curves this draw: set up and filled by each core for its rows, after the mesh. */
+typedef struct {
     raster_curve_storage_t* storage;
-    float depth_near;
+    int capacity;           /* each band's; 0 draws no curves */
+    float scale_x, scale_y; /* cull lens pixels to picture pixels */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     bool tint;
 #endif
-    curve_cursor_t cursor[2];
-    int start[2], end[2], count[2];
-    size_t dropped[2];
-    picture_lens_t picture[2];
-    r3d_lens_t lens[2];
-    curve_work_t work[2];
-};
+    r3d_pipeline_split_extra_t rows; /* each visible curve's segments over its rows, for the draw split */
+    curve_band_t band[2];            /* by slice work_index */
+} draw_curves_t;
 
 typedef struct {
     union {
         batch_t batch;
         cull_job_t cull;
-        curve_job_t curve_job; /* prepares both halves between the cull and the first batch */
     };
 
     picture_lens_t picture; /* the draw's, kept here so it is off the stack the slices run on */
@@ -199,7 +196,7 @@ typedef struct {
     r3d_span_small_fill_t small_fill;
     bool skip_hidden; /* the view's */
     bool draw_curves;
-    r3d_curve_draw_list_t curves;
+    draw_curves_t curves;
     raster_curve_storage_t temporary_curves;
     render_texture_settings_t texture;
     int first_row, end_row; /* the rows this draw redraws */
@@ -233,7 +230,6 @@ _Static_assert(sizeof(r3d_lit_mesh_t) % _Alignof(r3d_lod_morph_t) == 0, "the ble
 _Static_assert(sizeof(slice_t) <= JOB_CTX_MAX, "slice_t must fit JOB_CTX_MAX");
 _Static_assert(sizeof(cull_job_t) <= sizeof(batch_t), "the cull's job takes no scratch beyond the batch's");
 _Static_assert(_Alignof(draw_work_t) <= R3D_PIPELINE_WORK_ALIGNMENT, "draw work alignment");
-_Static_assert(sizeof(curve_job_t) <= sizeof(batch_t), "curve jobs fit the batch scratch");
 
 static void
 transform_slice(void* ctx) {
@@ -554,20 +550,26 @@ copy_aim(picture_lens_t* picture, const r3d_batch_draw_t* copy, batch_item_t* it
     instance_lens(picture, &copy->instance, copy, &item->lens);
 }
 
+static int set_up_band(const raster_t* raster, draw_work_t* work, curve_band_t* band, const r3d_span_target_t* target);
+
+/* Sets up the curves this core's rows can show, past those drawn depth hides, and fills them opaque first. */
 static __attribute__((noinline)) void
 curve_slice(const slice_t* s) {
-    const draw_work_t* work = s->buffers->draw;
-    const r3d_curve_draw_list_t* list = &work->curves;
-    if (!s->last || list->count == 0) {
+    draw_work_t* work = s->buffers->draw;
+    if (!s->last || work->curves.capacity == 0) {
         return;
     }
+    curve_band_t* band = &work->curves.band[s->work_index];
     r3d_span_target_t* target = s->target;
     R3D_PATH_CURVES(true);
     target->skip_hidden = false;
     target->writer_count = 0;
     target->clear = s->raster->clear;
+    FRAME_LAP("r3d.curve.setup");
+    r3d_curve_draw_list_t list = {band->segments, band->order, 0};
+    r3d_curve_order(&list, set_up_band(s->raster, work, band, target));
     FRAME_LAP(R3D_CURVE_FILL_LAP);
-    r3d_curve_draw_list(list, target);
+    r3d_curve_draw_list(&list, target);
     R3D_PATH_CURVES(false);
     FRAME_LAP_END();
 }
@@ -1160,46 +1162,78 @@ curve_cursor_row(const curve_cursor_t* cursor) {
     return cursor->visible[1 + cursor->index];
 }
 
-static void
-curve_setup_slice(void* ctx) {
-    const curve_work_t* work = ctx;
-    const int half = work->half;
-    curve_job_t* job = work->job;
-    const raster_t* raster = job->raster;
-    FRAME_LAP("r3d.curve.setup");
-    curve_cursor_t cursor = job->cursor[half];
-    picture_lens_t* picture = &job->picture[half];
-    picture_lens_init(picture, raster, job->view, true);
-    r3d_lens_t* lens = &job->lens[half];
-    int installed = -1;
-    r3d_curve_clip_t clip = {.next = &job->storage->clipped[half]};
-    r3d_curve_prepare_t setup = {.lens = lens, .dropped = &job->dropped[half], .clip = &clip};
+/* `row`'s reach in picture pixels: the cull measured it with the view's own lens. */
+static recti_t
+curve_box(const draw_curves_t* curves, const r3d_pipeline_curve_row_t* row) {
+    return recti_from_edges(
+        (int)floorf((float)row->left * curves->scale_x), (int)floorf((float)row->top * curves->scale_y),
+        (int)ceilf((float)row->right * curves->scale_x), (int)ceilf((float)row->bottom * curves->scale_y));
+}
+
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    setup.tint = job->tint;
+/* The curve-lod view draws a curve drawn depth hides over everything, in its own colour. */
+static int
+set_up_hidden_tint(r3d_curve_set_t set, int index, const r3d_curve_prepare_t* setup, r3d_curve_segment_t* out,
+                   int capacity) {
+    const int count = r3d_curve_prepare(set, index, setup, out, capacity);
+    for (int i = 0; i < count; i++) {
+        r3d_curve_show_through(&out[i], R3D_CURVE_HIDDEN_TINT);
+    }
+    return count;
+}
 #endif
+
+/* Sets up into `band` each visible curve that reaches `target`'s rows and is not behind its drawn depth; returns
+ * how many segments it wrote. */
+static int
+set_up_band(const raster_t* raster, draw_work_t* work, curve_band_t* band, const r3d_span_target_t* target) {
+    const draw_curves_t* curves = &work->curves;
+    r3d_curve_clip_t clip = {.next = &curves->storage->clipped[band - curves->band]};
+    r3d_curve_prepare_t setup = {.lens = &band->lens, .dropped = &band->dropped, .clip = &clip};
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    setup.tint = curves->tint;
+#endif
+    curve_cursor_t cursor = {.visible = work->buffers.visible_curves};
+    curve_cursor_seek(raster, &cursor);
+    int installed = -1;
     int count = 0;
-    for (int slot = job->start[half]; slot < job->end[half];) {
-        const r3d_instance_t* instance = &raster->instances[cursor.instance];
-        if (cursor.instance != installed) {
-            instance_lens(picture, instance, NULL, lens);
-            instance_depth_near(lens, instance, job->depth_near);
-            setup.radius_scale = r3d_curve_radius_scale(lens);
+    while (cursor.instance < raster->instance_count) {
+        const int at = cursor.instance;
+        const r3d_instance_t* instance = &raster->instances[at];
+        const r3d_pipeline_curve_row_t row = curve_cursor_row(&cursor);
+        const recti_t window = r3d_span_window_box(target, curve_box(curves, &row));
+        cursor.index++;
+        curve_cursor_seek(raster, &cursor);
+        if (recti_is_empty(window)) {
+            continue;
+        }
+        if (at != installed) {
+            instance_lens(&band->picture, instance, NULL, &band->lens);
+            instance_depth_near(&band->lens, instance, *work->buffers.depth_near);
+            setup.radius_scale = r3d_curve_radius_scale(&band->lens);
             setup.state = curve_levels(instance, raster_census_head(raster)->curve_levels);
-            installed = cursor.instance;
+            installed = at;
         }
         const r3d_curve_set_t set = r3d_lit_mesh_curves(instance->mesh);
-        const r3d_pipeline_curve_row_t row = curve_cursor_row(&cursor);
-        const int capacity = mathi_min(row.segments, job->end[half] - slot);
+        const int capacity = mathi_min(row.segments, curves->capacity - count);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
         setup.kept_knots = row.segments + 1;
 #endif
-        count += r3d_curve_prepare(set, row.index, &setup, job->segments + job->start[half] + count, capacity);
-        slot += capacity;
-        cursor.index++;
-        curve_cursor_seek(raster, &cursor);
+        if (row.near_z > 0.0F
+            && r3d_curve_hidden(target, r3d_span_depth_limit(mathf_min(1.0F, band->lens.depth_near / row.near_z)),
+                                window)) {
+            R3D_PATH_ADD(curve_curves_hidden, 1);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+            if (curves->tint) {
+                count += set_up_hidden_tint(set, row.index, &setup, band->segments + count, capacity);
+            }
+#endif
+            continue;
+        }
+        band->dropped += (size_t)(row.segments - capacity);
+        count += r3d_curve_prepare(set, row.index, &setup, band->segments + count, capacity);
     }
-    job->count[half] = count;
-    FRAME_LAP_END();
+    return count;
 }
 
 void
@@ -1221,7 +1255,7 @@ grow_curve_storage(raster_curve_storage_t* storage, int needed) {
     if (needed <= storage->capacity) {
         return;
     }
-    const int capacity = mathi_min(R3D_CURVE_SEGMENT_CAP, mathi_max(needed, 2 * storage->capacity));
+    const int capacity = mathi_min(2 * R3D_CURVE_SEGMENT_CAP, mathi_max(needed, 2 * storage->capacity));
     /* Not the context's take: a taken block outlives the frames that grow it. */
     void* grown = memory_alloc((size_t)capacity * (sizeof(r3d_curve_segment_t) + sizeof(uint16_t)), MEMORY_APP);
     if (grown != NULL) {
@@ -1231,79 +1265,52 @@ grow_curve_storage(raster_curve_storage_t* storage, int needed) {
     }
 }
 
+/* Readies this draw's curves before the first batch: storage for each band to hold every visible segment, and
+ * the split's weight of each visible curve over its rows. A frame with no curves claims no frame-cost name. */
 static __attribute__((noinline)) void
-set_up_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats,
-              size_t visible) {
+prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work) {
+    draw_curves_t* curves = &work->curves;
+    curves->capacity = 0;
+    const size_t visible = raster_census_head(raster)->curve_segments;
+    if (!work->draw_curves || visible == 0) {
+        return;
+    }
+    FRAME_COST_BEGIN(set_up_from);
     raster_curve_storage_t* storage = raster->curve_storage;
     if (storage == NULL) {
         storage = &work->temporary_curves;
         *storage = (raster_curve_storage_t){0};
     }
     const int wanted = visible < R3D_CURVE_SEGMENT_CAP ? (int)visible : R3D_CURVE_SEGMENT_CAP;
-    grow_curve_storage(storage, wanted);
-    const int kept = mathi_min(wanted, storage->capacity);
-    stats->segments_dropped = visible - (size_t)kept;
-    if (kept == 0) {
-        R3D_PATH_ADD(curve_segments_dropped, stats->segments_dropped);
-        return;
+    grow_curve_storage(storage, 2 * wanted);
+    curves->storage = storage;
+    curves->capacity = storage->capacity / 2;
+    curves->scale_x = (float)raster->width / (float)view->viewport.width;
+    curves->scale_y = (float)raster->height / (float)view->viewport.height;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    curves->tint = false;
+    for (int i = 0; i < raster->attachment_count; i++) {
+        curves->tint |= raster->attachments[i]->curve_lod_tint;
     }
+#endif
     r3d_curve_segment_t* segments = storage->segments;
     uint16_t* order = (uint16_t*)(segments + storage->capacity);
-    work->curves = (r3d_curve_draw_list_t){segments, order, 0};
-
-    curve_cursor_t first = {.visible = work->buffers.visible_curves};
-    curve_cursor_seek(raster, &first);
-    curve_cursor_t other = first;
-    int split = 0;
-    while (split < kept / 2) {
-        split += curve_cursor_row(&other).segments;
-        other.index++;
-        curve_cursor_seek(raster, &other);
+    for (int half = 0; half < 2; half++) {
+        curve_band_t* band = &curves->band[half];
+        picture_lens_init(&band->picture, raster, view, true);
+        band->segments = segments + (half * curves->capacity);
+        band->order = order + (half * curves->capacity);
+        band->dropped = 0;
     }
-    split = mathi_min(split, kept);
-    curve_job_t* job = &work->curve_job;
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    bool tint = false;
-    for (int i = 0; i < raster->attachment_count; i++) {
-        tint |= raster->attachments[i]->curve_lod_tint;
+    memset(&curves->rows, 0, sizeof curves->rows);
+    curve_cursor_t cursor = {.visible = work->buffers.visible_curves};
+    for (curve_cursor_seek(raster, &cursor); cursor.instance < raster->instance_count;
+         curve_cursor_seek(raster, &cursor)) {
+        const r3d_pipeline_curve_row_t row = curve_cursor_row(&cursor);
+        const recti_t box = curve_box(curves, &row);
+        r3d_pipeline_split_add(&curves->rows, raster->height, box.y, recti_bottom(box), row.segments);
+        cursor.index++;
     }
-    job->tint = tint;
-#endif
-    job->raster = raster;
-    job->view = view;
-    job->segments = segments;
-    job->storage = storage;
-    job->depth_near = *work->buffers.depth_near;
-    job->cursor[0] = first;
-    job->cursor[1] = other;
-    job->start[0] = 0;
-    job->start[1] = split;
-    job->end[0] = split;
-    job->end[1] = kept;
-    job->count[0] = job->count[1] = 0;
-    job->dropped[0] = job->dropped[1] = 0;
-    job->work[0] = (curve_work_t){job, 0};
-    job->work[1] = (curve_work_t){job, 1};
-    if (split > 0 && split < kept) {
-        (void)job_run_steered(NULL, curve_setup_slice, &job->work[0], &job->work[1], sizeof job->work[1]);
-    } else {
-        curve_setup_slice(&job->work[split == 0]);
-    }
-    r3d_curve_order(&work->curves, job->start, job->count);
-    stats->segments_dropped += job->dropped[0] + job->dropped[1];
-    R3D_PATH_ADD(curve_segments_dropped, stats->segments_dropped);
-}
-
-/* A frame with no curves to set up claims no frame-cost name. */
-static void
-prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* work, raster_stats_t* stats) {
-    work->curves.count = 0;
-    const size_t visible = raster_census_head(raster)->curve_segments;
-    if (!work->draw_curves || visible == 0) {
-        return;
-    }
-    FRAME_COST_BEGIN(set_up_from);
-    set_up_curves(raster, view, work, stats, visible);
     FRAME_COST_END(set_up_from, R3D_STAGE_CURVE_NAME);
 }
 
@@ -1350,15 +1357,16 @@ plan_draw_rows(const raster_t* raster, draw_work_t* work, int16_t* draw_share, b
     int mid;
     int triangle_rows = 0;
     if (every_row) {
-        mid = r3d_pipeline_draw_split(work->batch.parts, work->batch.count, last ? &work->curves : NULL, raster->height,
-                                      job_share_permille(draw_share), &triangle_rows);
+        const bool curves = last && work->curves.capacity > 0;
+        mid = r3d_pipeline_draw_split(work->batch.parts, work->batch.count, curves ? &work->curves.rows : NULL,
+                                      raster->height, job_share_permille(draw_share), &triangle_rows);
     } else {
         draw_share = NULL;
         mid = (top + bottom) / 2;
     }
     /* Curve slices always gained from the fork, and partial redraws split at
      * their midpoint without the walk that weighs them: both fork. */
-    const bool weighed = every_row && !(last && work->curves.count > 0);
+    const bool weighed = every_row && !(last && work->curves.capacity > 0);
     *out_weight = weighed ? triangle_rows : R3D_DRAW_FORK_WEIGHT;
     mine->work_index = 1;
     other->work_index = 0;
@@ -1603,7 +1611,7 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     begin_hidden_frame(raster, work);
 #endif
-    prepare_curves(raster, view, work, stats);
+    prepare_curves(raster, view, work);
     /* A list drawn with no census, or rewritten without its scale, fails here. */
     assert(*work->buffers.depth_near >= view->lens.near_z);
     uint16_t* culled = work->buffers.culled;
@@ -1629,8 +1637,12 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
         draw_batch(raster, index, first >= raster_census_count(raster), work);
         index++;
     } while (first < raster_census_count(raster));
-    if (work->draw_curves && raster->curve_storage == NULL && raster_census_head(raster)->curve_segments != 0) {
-        raster_curve_storage_free(&work->temporary_curves);
+    if (work->curves.capacity > 0) {
+        stats->segments_dropped += work->curves.band[0].dropped + work->curves.band[1].dropped;
+        R3D_PATH_ADD(curve_segments_dropped, stats->segments_dropped);
+        if (raster->curve_storage == NULL) {
+            raster_curve_storage_free(&work->temporary_curves);
+        }
     }
     draw_post(raster, view, work);
 }
