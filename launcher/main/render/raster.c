@@ -958,7 +958,7 @@ cull_slice(void* ctx, int from, int to) {
         const r3d_batch_draw_t* copy = raster_census_copy(raster, i);
         const r3d_instance_t* instance = copy == NULL ? &raster->instances[i] : &copy->instance;
         const bool has_curves = copy == NULL && instance->mesh->curve_count != 0;
-        const bool curves = job->settings.curves && has_curves;
+        const bool curves = job->settings.curves && has_curves && instance->cluster < 0;
         const bool skip = world_cull_skips(&job->world, instance);
         if (has_curves) {
             visible->index = 0;
@@ -1005,7 +1005,8 @@ shared_curve_instance(const raster_t* raster) {
     int largest = 0;
     int instance = -1;
     for (int i = 0; i < raster->instance_count; i++) {
-        const int curves = raster->instances[i].mesh->curve_count;
+        const r3d_instance_t* draw = &raster->instances[i];
+        const int curves = draw->cluster < 0 ? draw->mesh->curve_count : 0;
         total += (size_t)curves;
         if (curves > largest) {
             largest = curves;

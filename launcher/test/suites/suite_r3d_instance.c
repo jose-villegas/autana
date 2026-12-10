@@ -1281,19 +1281,36 @@ test_an_axial_copy_faces_the_eye_about_its_own_up(void) {
 
 static void
 test_fixed_far_views_draw_just_the_selected_cluster(void) {
-    enum { SIDE = 2, CLUSTERS = SIDE * SIDE, BACK_CELL = 2 };
+    enum { SIDE = 2, CLUSTERS = SIDE * SIDE, BACK_CELL = 2, VERTICES = 4, TRIANGLES = 2 };
 
     pick_rig_t* r = pick_rig(&(const pick_spec_t){0});
     r3d_lit_cluster_t clusters[CLUSTERS];
+    int16_t positions[CLUSTERS * VERTICES][3];
+    uint8_t colours[CLUSTERS * VERTICES][3];
+    uint16_t triangles[CLUSTERS * TRIANGLES][3];
     for (int i = 0; i < CLUSTERS; i++) {
         clusters[i] = r->far.cluster;
+        clusters[i].vertex_first = (uint16_t)(i * VERTICES);
+        clusters[i].triangle_first = (uint16_t)(i * TRIANGLES);
+        memcpy(positions + clusters[i].vertex_first, r->far.positions, sizeof r->far.positions);
+        memcpy(colours + clusters[i].vertex_first, r->far.colors, sizeof r->far.colors);
+        for (int t = 0; t < TRIANGLES; t++) {
+            for (int v = 0; v < 3; v++) {
+                triangles[clusters[i].triangle_first + t][v] = r->far.triangles[t][v] + clusters[i].vertex_first;
+            }
+        }
     }
+    r->far.mesh.positions = positions;
+    r->far.mesh.colors = colours;
+    r->far.mesh.triangles = triangles;
+    r->far.mesh.vertex_count = CLUSTERS * VERTICES;
+    r->far.mesh.triangle_count = CLUSTERS * TRIANGLES;
     r->far.mesh.clusters = clusters;
     r->far.mesh.cluster_count = CLUSTERS;
     r->far.node.count = CLUSTERS;
     r->levels[0].kind = R3D_FAR_VIEWS;
     r->levels[0].views = SIDE;
-    pick_resize(r);
+    raster_cull_t* state = pick_attach_cull_view(r);
     const render_view_t view = pick_view(r, -30.0F);
     (void)raster_draw(&r->raster, &view);
     const uint16_t* kept = raster_carve(&r->raster).culled;
@@ -1302,6 +1319,13 @@ test_fixed_far_views_draw_just_the_selected_cluster(void) {
     TEST_ASSERT_EQUAL_INT(BACK_CELL, raster_drawn_at(&r->raster, 0)->cluster);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, raster_drawn_copy(&r->raster, 0)->yaw);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), raster_color(&r->raster)[CENTER * SIZE + CENTER]);
+
+    render_view_t second;
+    bool listed = false;
+    (void)raster_cull_second_view(state, &r->raster, NULL, &second, &listed);
+    TEST_ASSERT_EQUAL_INT(PICK_COPIES, state->clusters);
+    TEST_ASSERT_EQUAL_INT(PICK_COPIES, state->frame.counts.clusters_tested);
+    TEST_ASSERT_EQUAL_INT(PICK_COPIES, state->frame.counts.clusters_kept);
 
     clusters[BACK_CELL].bounds = (box3s_t){{100, 100, 0}, {102, 102, 0}};
     (void)raster_census(&r->raster, &view);

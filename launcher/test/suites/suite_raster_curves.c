@@ -591,6 +591,25 @@ test_with_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit(void)
     TEST_ASSERT_EQUAL_INT(0, count_of(raster_color(&s->raster), RED));
 }
 
+static void
+test_a_selected_cluster_draws_without_its_mesh_s_curves(void) {
+    scene_t* s = scene_open();
+    const float alone = wall_alone_depth_near(s);
+    const line_t line = {-NEAR_LINE_HALF, 0, NEAR_LINE_HALF, 0, NEAR_LINE_Z, NEAR_THICK, RED};
+    part_t* part = &s->curve[0];
+    part_square(part, 0, WALL_HALF, 0, WALL);
+    part_lines(part, &line, 1);
+    place(s, 0, part, NULL);
+    scene_raster(s, 1, false);
+    draw(s);
+    TEST_ASSERT_GREATER_THAN_INT(0, count_of(raster_color(&s->raster), RED));
+    s->instance[0].cluster = 0;
+    draw(s);
+    TEST_ASSERT_EQUAL_FLOAT(alone, raster_depth_near(&s->raster));
+    TEST_ASSERT_EQUAL_INT(0, count_of(raster_color(&s->raster), RED));
+    TEST_ASSERT_GREATER_THAN_INT(0, count_of(raster_color(&s->raster), WALL));
+}
+
 #if R3D_PATHS
 static void
 count_curves(scene_t* s) {
@@ -1049,6 +1068,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_a_curve_box_across_a_side_plane_lowers_the_fit_only_as_far_as_its_visible_part);
     RUN_TEST(test_with_the_depth_fit_off_a_nearer_curve_leaves_the_unfitted_scale);
     RUN_TEST(test_with_curves_off_a_nearer_curve_draws_nothing_and_leaves_the_depth_fit);
+    RUN_TEST(test_a_selected_cluster_draws_without_its_mesh_s_curves);
 #if R3D_PATHS
     RUN_TEST(test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve);
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);

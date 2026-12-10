@@ -66,8 +66,15 @@ list_drawn(raster_cull_t* s, const raster_t* raster) {
         assert(at < RASTER_CULL_CLUSTERS_MAX);
         const int head = at++;
         s->drawn_head[i] = (uint16_t)head;
-        const int count = r3d_lod_list_drawn(mesh, instance->lod_coarse, raster_lod_dithering(raster, instance),
-                                             &s->drawn[at], RASTER_CULL_CLUSTERS_MAX - at);
+        int count = 0;
+        if (instance->cluster < 0) {
+            count = r3d_lod_list_drawn(mesh, instance->lod_coarse, raster_lod_dithering(raster, instance),
+                                       &s->drawn[at], RASTER_CULL_CLUSTERS_MAX - at);
+        } else if (instance->cluster < mesh->cluster_count) {
+            assert(at < RASTER_CULL_CLUSTERS_MAX);
+            s->drawn[at] = (uint16_t)instance->cluster;
+            count = 1;
+        }
         for (int k = 0; k < count; k++) {
             s->triangles += mesh->clusters[s->drawn[at + k]].triangle_count;
         }
@@ -256,7 +263,15 @@ count_frame(raster_cull_t* s, const raster_t* raster) {
         raster_drawn_place(raster, i, &s->count_lens);
         const uint16_t* kept = &s->drawn[w.at + 1];
         int count = s->drawn[w.at];
-        if (culls) {
+        if (instance->cluster >= 0) {
+            kept = culled;
+            if (count != 0) {
+                count = r3d_pipeline_cull_cluster(mesh, instance->cluster, &s->count_lens, culled, NULL);
+                s->frame.counts.clusters_tested += 1 - count;
+                s->frame.counts.clusters_off_frustum += 1 - count;
+                keep_drawn(mesh, kept, count, &s->frame.counts);
+            }
+        } else if (culls) {
             kept = culled;
             count =
                 r3d_pipeline_cull_counted(mesh, &s->count_lens, instance->lod_coarse,
