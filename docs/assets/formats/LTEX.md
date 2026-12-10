@@ -50,7 +50,7 @@ title Header, 20 bytes at 0, one cell a byte
 2-3: "format = 1"
 4: "size_log2"
 5: "levels"
-6-11: "reserved (zero)"
+6-11: "0 (reserved)"
 12-15: "palette_off"
 16-19: "texels_off"
 ```
@@ -75,5 +75,6 @@ title Header, 20 bytes at 0, one cell a byte
 | Refusals | Versions other than 2 return `ASSET_ERR_VERSION`; another format, side or level count, or nonzero reserved bytes `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |
 
 At open, the renderer builds one colormap per RGB channel. For palette channel
-`p` and row `l`, the entry is `min(p × l × 255 / (63 × R3D_TEXTURE_ONE), 255)`,
-using integer division and stored in its byte-swapped RGB565 field.
+$`p`$ and row $`l`$, the entry is
+$`\min(\lfloor 255pl / (63 \times \mathrm{R3D\_TEXTURE\_ONE}) \rfloor, 255)`$,
+stored in its byte-swapped RGB565 field.

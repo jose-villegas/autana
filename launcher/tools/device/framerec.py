@@ -20,13 +20,15 @@ import struct
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
+from math import prod
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build.c_enum import read_enum  # noqa: E402
-from build.c_header import read_define  # noqa: E402
+from build.c_header import read_define, read_defines  # noqa: E402
 
 FORMAT_HEADER = Path(__file__).resolve().parents[2] / "main/render/record/frame_record_format.h"
+TEXTURE_HEADER = FORMAT_HEADER.parents[1] / "texture/r3d_texture.h"
 # The stream version this reader reads; a HEADER of another is refused.
 VERSION = read_define(FORMAT_HEADER, "FRAME_RECORD_VERSION")
 ENUM_PREFIX = "FRAME_RECORD_"
@@ -59,7 +61,8 @@ POSE = struct.Struct("<HHH" + "BII")
 DYNMESH = struct.Struct("<HBBiIIBII")
 CURVES = struct.Struct("<IHIB")
 TEXTURING = struct.Struct("<IIIIIIIB")
-MATERIAL = struct.Struct("<BBB512H")
+MATERIAL_COLORMAP_WORDS = prod(read_defines(TEXTURE_HEADER, "R3D_TEXTURE_", ("CHANNELS", "CHANNEL_LEVELS", "COLOURS")))
+MATERIAL = struct.Struct(f"<BBB{MATERIAL_COLORMAP_WORDS}H")
 BLOB = struct.Struct("<10fB")
 TUNE = struct.Struct("<32si")
 CHECK = struct.Struct("<IHHI")
