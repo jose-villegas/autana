@@ -27,7 +27,7 @@ _Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_rende
                    && sizeof(scene_asset_camera_t) == 16 && sizeof(scene_asset_light_t) == 20
                    && sizeof(scene_asset_skinned_renderer_t) == 100 && sizeof(scene_asset_animator_t) == 12
                    && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 16
-                   && sizeof(scene_asset_far_t) == 8 && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8
+                   && sizeof(scene_asset_far_t) == 12 && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8
                    && sizeof(r3d_copy_turn_t) == 8,
                "SCNE mapped row layouts");
 _Static_assert(SCENE_ASSET_AT_COUNTS == sizeof(uint16_t)
@@ -154,7 +154,11 @@ static bool
 far_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_far_t* far = row;
     return far->renderer < scene->renderer_count && far->reserved == 0 && isfinite(far->error) && far->error > 0.0F
-           && scene->renderers[far->renderer].colour_set == 0;
+           && scene->renderers[far->renderer].colour_set == 0
+           && (far->next == SCENE_ASSET_FAR_NONE || far->next < scene->far_count)
+           && (far->kind == SCENE_FAR_VIEWS || far->kind == SCENE_FAR_CARDS || far->kind == SCENE_FAR_AXIAL)
+           && ((far->views != 0) == (far->kind == SCENE_FAR_VIEWS)) && far->symmetric <= 1
+           && (far->symmetric == 0 || far->kind == SCENE_FAR_VIEWS);
 }
 
 static bool
@@ -180,22 +184,25 @@ renderer_taken(const scene_asset_t* scene, int before, uint16_t renderer) {
     return false;
 }
 
-/* A far renderer shares its batch's entity, and no batch draws it and no earlier batch takes it as its far. */
+/* Each far row has one incoming reference and a renderer of its own. */
 static bool
-far_owned_once(const scene_asset_t* scene, int i) {
-    const scene_asset_batch_t* b = &scene->batches[i];
-    const uint16_t renderer = scene->fars[b->far].renderer;
-    if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity
-        || renderer_taken(scene, scene->batch_count, renderer)) {
-        return false;
-    }
-    for (int j = 0; j < i; j++) {
-        const scene_asset_batch_t* other = &scene->batches[j];
-        if (other->far != SCENE_ASSET_FAR_NONE && scene->fars[other->far].renderer == renderer) {
+far_owned_once(const scene_asset_t* scene, int index) {
+    const uint16_t renderer = scene->fars[index].renderer;
+    int refs = 0;
+    for (int i = 0; i < scene->batch_count; i++) {
+        const scene_asset_batch_t* batch = &scene->batches[i];
+        if (batch->renderer == renderer) {
             return false;
         }
+        refs += batch->far == index;
     }
-    return true;
+    for (int i = 0; i < scene->far_count; i++) {
+        if (i < index && scene->fars[i].renderer == renderer) {
+            return false;
+        }
+        refs += scene->fars[i].next == index;
+    }
+    return refs == 1;
 }
 
 /* Batches take the copies and chunks in turn, every one, and a renderer at most once. */
@@ -209,10 +216,16 @@ batches_cover(const scene_asset_t* scene) {
         if (b->first_copy != copies || b->first_chunk != chunks || renderer_taken(scene, i, b->renderer)) {
             return false;
         }
-        if (b->far != SCENE_ASSET_FAR_NONE) {
-            if (!far_owned_once(scene, i)) {
+        float previous = 0.0F;
+        int count = 0;
+        for (uint16_t at = b->far; at != SCENE_ASSET_FAR_NONE; at = scene->fars[at].next) {
+            const scene_asset_far_t* far = &scene->fars[at];
+            if (++count > R3D_BATCH_FARS_MAX || far->error <= previous
+                || scene->renderers[far->renderer].entity != scene->renderers[b->renderer].entity
+                || !far_owned_once(scene, at)) {
                 return false;
             }
+            previous = far->error;
             fars++;
         }
         copies += b->copy_count;

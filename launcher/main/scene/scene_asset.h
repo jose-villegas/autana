@@ -33,8 +33,9 @@ typedef struct {
 } scene_asset_batch_t;
 
 typedef struct {
-    uint16_t renderer, reserved;
+    uint16_t renderer, next;
     float error;
+    uint8_t kind, views, symmetric, reserved;
 } scene_asset_far_t;
 
 typedef struct {

@@ -71,7 +71,7 @@ static __attribute__((noinline)) void
 prepare_sample(cull_sample_t* sample, const raster_t* raster, const r3d_lit_mesh_t* mesh) {
     sample->buffers = raster_carve(raster);
     sample->drawn = *raster;
-    sample->instance = (r3d_instance_t){mesh, NULL, NULL, NULL, false};
+    sample->instance = (r3d_instance_t){mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     sample->drawn.instances = &sample->instance;
     sample->us = (stage_us_t){INT64_MAX, INT64_MAX, INT64_MAX, INT64_MAX};
     sample->counts = (r3d_pipeline_counts_t){0};
@@ -169,7 +169,7 @@ measure_family(const scene_baked_t* family) {
     work->halved = work->mesh;
     work->halved.clusters = halved_clusters;
 
-    const r3d_instance_t instance = {&work->mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t instance = {&work->mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     const resolution_step_t size = render_lab_render_size(GFX_WIDTH, GFX_HEIGHT);
     work->raster = (raster_t){.instances = &instance,
                               .instance_count = 1,

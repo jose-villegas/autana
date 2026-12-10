@@ -20,6 +20,7 @@
 #include "image/pixel/bayer.h"
 #include "math/geometry/box3f.h"
 #include "math/geometry/planef.h"
+#include "math/geometry/spheref.h"
 #include "math/linear/mat3f.h"
 #include "math/projection/inverse_depth.h"
 #include "math/scalar/float_bits.h"
@@ -200,6 +201,27 @@ cull_cluster(const r3d_lit_mesh_t* mesh, int c, unsigned mask, const planef_t* p
         fit_inside(box, planes, mask, depth, fit);
     }
     return count;
+}
+
+RENDER_TAIL_ATTR int
+r3d_pipeline_cull_cluster(const r3d_lit_mesh_t* mesh, int cluster, const r3d_lens_t* lens, uint16_t* out,
+                          r3d_depth_fit_t* fit) {
+    if (cluster < 0 || cluster >= mesh->cluster_count) {
+        return 0;
+    }
+    planef_t planes[PLANE_FRUSTUM_COUNT];
+    r3d_lens_frustum(lens, planes);
+    const box3f_t box = box3f_from_box3s(mesh->clusters[cluster].bounds, 1.0F);
+    const spheref_t sphere = spheref_from_box(box);
+    for (int p = 0; p < PLANE_FRUSTUM_COUNT; p++) {
+        const float reach = sphere.radius * vec3f_length(planes[p].normal);
+        if (planef_distance(planes[p], sphere.centre) < -reach) {
+            return 0;
+        }
+    }
+    *out = (uint16_t)cluster;
+    fit_inside(box, planes, PLANE_FRUSTUM_ALL, r3d_lens_depth_plane(lens), fit);
+    return 1;
 }
 
 /* The clusters of a leaf the planes in `mask` keep, as cull_cluster(): all

@@ -1,4 +1,4 @@
-# SCNE v8 scene
+# SCNE v9 scene
 
 One scene: its entities, their transforms and parents, the components on them, and the copies a renderer draws from one table ([Batches](#batches)) ([Scene-Files.md](../../render/scene/Scene-Files.md) is the authored file, [Scene-Manager.md](../../render/scene/Scene-Manager.md) the runtime). Layout defines: [`scene/scene_format.h`](../../../launcher/main/scene/scene_format.h); row structs in [`scene/scene_asset.h`](../../../launcher/main/scene/scene_asset.h).
 
@@ -14,7 +14,7 @@ config:
 ---
 packet-beta
 title Header, 92 bytes at 0, one cell a byte
-0-1: "version = 8"
+0-1: "version = 9"
 2-3: "names"
 4-5: "transforms"
 6-7: "renderers"
@@ -222,16 +222,20 @@ title Content: batch, 16 bytes from batches_off
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "rect { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 8
     bitWidth: 52
 ---
 packet-beta
-title Content: far, 8 bytes from fars_off
+title Content: far, 12 bytes from fars_off
 0-1: "renderer"
-2-3: "reserved"
+2-3: "next"
 4-7: "f32 error"
+8: "kind"
+9: "views"
+10: "sym."
+11: "pad"
 ```
 
 ```mermaid
@@ -293,7 +297,7 @@ title Content: turn, 8 bytes a copy from turns_off
 | Content: chunks | `chunks_off` | 16 bytes each, each batch's chunks in turn |
 | Content: places | `places_off` | 8 bytes a copy, each batch's copies in turn |
 | Content: turns | `turns_off` | 8 bytes a copy, in the places' order; the count equals the places' |
-| Content: fars | `fars_off` | 8 bytes each, one for each batch with an impostor |
+| Content: fars | `fars_off` | 12 bytes per far level |
 
 | Rule | Detail |
 |---|---|
@@ -317,24 +321,30 @@ title Content: turn, 8 bytes a copy from turns_off
 
 ## Batches
 
-A batch draws copies of one mesh from packed rows: one renderer and one entity, not one each, and may draw an impostor for copies far enough away. `render/batch/r3d_batch.h` owns the constants and decodes the rows; the cull tests each chunk's sphere, then each copy's, and draws the copies it keeps.
+A batch draws copies of one mesh under a single entity. Each copy can switch to a far level as its projected error falls. The cull tests each chunk's sphere, then each copy's sphere. Both enclose every level.
 
 ```mermaid
 flowchart LR
-    B["batch: renderer, copies"] --> C["chunk: centre, reach"]
-    B --> F["optional far: renderer, error"]
-    C --> P["place: offset, colour set"]
-    P --> T["turn: rotation, read for kept copies"]
+    B["Batch"] --> C["Chunk"]
+    C --> P["Copy place"]
+    P --> T["Copy turn"]
+    B -->|optional| F["First far level"]
+    F -->|next| G["Coarser far level"]
 ```
 
 | Rule | Detail |
 |---|---|
-| Owners | `R3D_BATCH_CHUNK_COPIES` (16), `R3D_COPY_STEPS` (32767), `R3D_COPY_TURN_RANGE` (1/√2) in [`render/batch/r3d_batch.h`](../../../launcher/main/render/batch/r3d_batch.h) |
-| Renderer | `renderer` names a renderers row, at most one batch each; that row's `colour_set` is 0, and its entity's transform is the batch's frame |
-| Far | `far` is `SCENE_ASSET_FAR_NONE` (0xFFFF) or a fars row index. Each fars row belongs to exactly one batch. Its renderer is unique among fars rows, shares the batch entity, opens colour set 0, and draws only through that batch. A far renderer cannot own a batch. |
-| Error | finite and positive, in the geometry mesh's model units |
+| Owners | `R3D_BATCH_CHUNK_COPIES` (16), `R3D_COPY_STEPS` (32767), `R3D_COPY_TURN_RANGE` (1/√2), `R3D_BATCH_FARS_MAX` and `R3D_BATCH_RUNG_BITS` in [r3d_batch.h](../../../launcher/main/render/batch/r3d_batch.h) |
+| Renderer | `renderer` names a renderers row, at most one batch each. That row's `colour_set` is 0 and its entity's transform is the batch's frame. |
+| Chain | `far` points to the first level and `next` links to the next coarser one. Both use `SCENE_ASSET_FAR_NONE` (0xFFFF) for no row. Every row belongs to exactly one chain, with at most `R3D_BATCH_FARS_MAX` levels. |
+| Far renderer | Unique among far rows, shares the batch entity, opens colour set 0 and draws only through that batch. A far renderer cannot own a batch. |
+| Error | Finite and positive, in model units. Errors strictly increase along the chain. Threshold hysteresis lets each pick move a copy by at most one level. |
+| Kind | `SCENE_FAR_VIEWS` (0) selects one octahedral view, `SCENE_FAR_CARDS` (1) draws crossed cards, and `SCENE_FAR_AXIAL` (2) draws a billboard about local +Y. |
+| Views | Grid side for views, zero otherwise. The mesh contains one cluster per quad in row order. Fixed views use the eye direction in the copy's frame. |
+| Symmetric | 1 for a views strip, 0 otherwise. Its quads cover uniform elevation bins from horizon to zenith. The selected quad turns about local +Y. |
+| Reserved | Zero. |
 | Cover | batches take the places, turns and chunks in turn: `first_copy` is the copies before it, `first_chunk` the chunks before it, and together they cover every row; `copy_count` is at least 1 |
 | Chunks | a batch's copy *k* is in its chunk *k* / 16; `centre` is finite, `reach` at least 0 and no copy's position farther from `centre`. The writer orders a batch's copies by the Morton code of their positions, so a chunk's copies are near each other |
 | Position | `centre + offset * reach / R3D_COPY_STEPS`, the batch's frame |
 | Turn | the three smaller components of the copy's unit quaternion, each in `R3D_COPY_STEPS` steps of `R3D_COPY_TURN_RANGE`, and `largest` (0 to 3: x, y, z, w) the one left out, never negative, rebuilt from the others. A copy turns and moves only: the writer refuses one that scales, shears or reflects |
-| Colour set | each copy uses the same LCOL index in both meshes. The far mesh must hold at least one set per copy and cover the highest referenced set. Set *s* starts at *s* times its mesh's set length. |
+| Colour set | each copy uses the same LCOL index at every level. Each far mesh must hold at least one set per copy and cover the highest referenced set. Set *s* starts at *s* times its mesh's set length. |

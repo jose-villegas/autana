@@ -85,14 +85,15 @@ class SceneFarTests(SceneFiles):
                 for batch in decoded["batches"]:
                     geometry = decoded["renderers"][batch["renderer"]]
                     if far:
-                        alternate = decoded["renderers"][batch["far_renderer"]]
+                        level, = batch["fars"]
+                        alternate = decoded["renderers"][level["renderer"]]
                         self.assertEqual(alternate, dict(mesh=geometry["mesh"] + "~far",
                                                          entity=geometry["entity"], colour_set=0,
                                                          backdrop=False))
-                        self.assertEqual(batch["far_error"], 0.25)
+                        self.assertEqual(level, dict(kind=scene_asset.FAR_CARDS, renderer=level["renderer"],
+                                                     error=0.25, views=0, symmetric=0))
                     else:
-                        self.assertIsNone(batch["far_renderer"])
-                        self.assertEqual(batch["far_error"], 0.0)
+                        self.assertEqual(batch["fars"], [])
 
     def test_shape_rows_agree_on_far_mesh_and_positive_f32_error(self):
         for change in (dict(far=""), dict(far="other"), dict(far_error=0.5),
@@ -103,6 +104,39 @@ class SceneFarTests(SceneFiles):
                 copies[1].update(change)
                 with self.assertRaisesRegex(ValueError, "far"):
                     scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+
+    def test_three_far_levels_round_trip(self):
+        scene, copies = self.expanded()
+        expanded = build_pack.expand_copies(scene, {"a": copies})
+        source = next(item for item in expanded.renderers if getattr(item.renderer, "copies", None))
+        cards = source.renderer.fars[0]["renderer"]
+        views, axial = (SimpleNamespace(object=source.object, asset_name=kind, renderer=cards.renderer)
+                        for kind in ("views", "axial"))
+        expanded.renderers.extend((views, axial))
+        source.renderer.fars = [
+            dict(kind=scene_asset.FAR_VIEWS, renderer=views, error=0.125, views=4, symmetric=1),
+            dict(kind=scene_asset.FAR_CARDS, renderer=cards, error=0.25, views=0, symmetric=0),
+            dict(kind=scene_asset.FAR_AXIAL, renderer=axial, error=0.5, views=0, symmetric=0),
+        ]
+        decoded = scene_asset.decode(scene_asset.encode(expanded))
+        levels = decoded["batches"][0]["fars"]
+        self.assertEqual([(level["kind"], level["error"], level["views"], level["symmetric"]) for level in levels],
+                         [(scene_asset.FAR_VIEWS, 0.125, 4, 1), (scene_asset.FAR_CARDS, 0.25, 0, 0),
+                          (scene_asset.FAR_AXIAL, 0.5, 0, 0)])
+        self.assertEqual([decoded["renderers"][level["renderer"]]["mesh"] for level in levels],
+                         ["views", cards.asset_name, "axial"])
+
+        for error in (levels[0]["error"], levels[0]["error"] / 2):
+            with self.subTest(error=error), self.assertRaisesRegex(SceneError, "non-increasing error"):
+                source.renderer.fars[1]["error"] = error
+                scene_asset.encode(expanded)
+        source.renderer.fars[1]["error"] = levels[1]["error"]
+
+        extra = SimpleNamespace(object=source.object, asset_name="extra", renderer=cards.renderer)
+        expanded.renderers.append(extra)
+        source.renderer.fars.append(dict(source.renderer.fars[-1], renderer=extra, error=1.0))
+        with self.assertRaisesRegex(SceneError, "overlong far chain"):
+            scene_asset.encode(expanded)
 
     def test_bad_far_rows_are_refused(self):
         scene, copies = self.expanded()
@@ -117,8 +151,16 @@ class SceneFarTests(SceneFiles):
                 ("fars", 0, 0, "H", len(decoded["renderers"])),
                 ("fars", 0, 0, "H", batches[0]["renderer"]),
                 ("fars", 0, 0, "H", batches[1]["renderer"]),
-                ("fars", 1, 0, "H", batches[0]["far_renderer"]),
+                ("fars", 1, 0, "H", batches[0]["fars"][0]["renderer"]),
+                ("fars", 0, 2, "H", 0),
+                ("fars", 0, 2, "H", len(batches)),
                 ("fars", 0, 2, "H", 1),
+                ("fars", 0, 8, "B", scene_asset.FAR_AXIAL + 1),
+                ("fars", 0, 8, "B", scene_asset.FAR_VIEWS),
+                ("fars", 0, 9, "B", 1),
+                ("fars", 0, 10, "B", 1),
+                ("fars", 0, 10, "B", 2),
+                ("fars", 0, 11, "B", 1),
                 ("fars", 0, 4, "f", 0.0),
                 ("fars", 0, 4, "f", -0.25),
                 ("fars", 0, 4, "f", math.inf),

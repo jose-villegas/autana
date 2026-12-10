@@ -13,6 +13,7 @@ from r3d.cards import CARD_EPSILON, CANDIDATE_MIN_SAMPLES, SAMPLES_PER_TRIANGLE
 from r3d.cards.choose import card_batches, card_from, probe_weights, samples, split_cards
 from r3d.views.probes import FACE_LENS
 from r3d.cards import bake
+from r3d.cards.octahedral.views import strip_row
 from r3d.cards.bake import bake_card, corner_colours
 from r3d import mesh_bundle, mesh_import
 from r3d.lit_mesh import read_bundle_mesh
@@ -48,6 +49,20 @@ DOME_LEAF_WIDTH = 2.2
 DOME_LEAVES_AROUND = 24
 # Number of latitude bands between equator and apex.
 DOME_BANDS = 5
+
+
+class ElevationStripTests(unittest.TestCase):
+    def test_strip_bins_depend_on_elevation_only(self):
+        for views in (1, 4, 7):
+            azimuth = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+            for row in range(views):
+                elevation = (row + 0.5) * (np.pi / 2) / views
+                horizontal = np.cos(elevation)
+                directions = np.column_stack((horizontal * np.cos(azimuth), np.full_like(azimuth, np.sin(elevation)),
+                                              horizontal * np.sin(azimuth)))
+                np.testing.assert_array_equal(strip_row(directions, views), np.full(azimuth.size, row))
+            self.assertEqual(strip_row((0, -1, 1), views), 0)
+            self.assertEqual(strip_row((0, 1, 0), views), views - 1)
 
 
 class LitTexelTests(unittest.TestCase):

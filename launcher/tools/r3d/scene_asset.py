@@ -31,6 +31,9 @@ TONEMAP_NONE = read_define(INTERNAL, "SCENE_TONEMAP_WHITE_NONE")
 DEFAULT_CLIP_NONE = read_define(OWNER, "SCENE_ASSET_DEFAULT_CLIP_NONE")
 PARENT_ROOT = read_define(OWNER, "SCENE_ASSET_PARENT_ROOT")
 FAR_NONE = read_define(OWNER, "SCENE_ASSET_FAR_NONE")
+FAR_OWNER = OWNER.parents[1] / "render/batch/r3d_batch.h"
+FAR_VIEWS, FAR_CARDS, FAR_AXIAL = (read_define(FAR_OWNER, "R3D_FAR_" + kind) for kind in ("VIEWS", "CARDS", "AXIAL"))
+FARS_MAX = read_define(FAR_OWNER, "R3D_BATCH_FARS_MAX")
 SCALE_TOLERANCE = read_define(OWNER.parents[2] / "packages/math/include/math/linear/transformf.h",
                               "TRANSFORMF_MATRIX_TOLERANCE")
 WRAPS = {name: read_define(ANIM_OWNER, "ANIM_WRAP_" + name.upper()) for name in ANIM_WRAPS}
@@ -85,11 +88,12 @@ def encode(scene, cache=None, offline=False):
         flags = BACKDROP if getattr(item.renderer, "backdrop", False) else 0
         if getattr(item.renderer, "copies", None):
             chunks, places, turns = copy_batches.pack(item.renderer.copies)
-            far = getattr(item.renderer, "far", None)
-            far_index = FAR_NONE
-            if far is not None:
-                far_index = len(rows["fars"])
-                rows["fars"].append((renderer_index[id(far)], 0, item.renderer.far_error))
+            levels = getattr(item.renderer, "fars", ())
+            far_index = len(rows["fars"]) if levels else FAR_NONE
+            for i, level in enumerate(levels):
+                following = far_index + i + 1 if i + 1 < len(levels) else FAR_NONE
+                rows["fars"].append((renderer_index[id(level["renderer"])], following, level["error"],
+                                     level["kind"], level["views"], level["symmetric"], 0))
             rows["batches"].append((len(rows["renderers"]), len(places), len(rows["places"]), len(rows["chunks"]),
                                     far_index, 0))
             rows["renderers"].append((entity, BATCH_COLOUR_SET, flags, field(mesh, "mesh id")))
@@ -328,7 +332,7 @@ def decode_batches(rows, renderers, colour_set_counts=None):
         raise SceneError("batches: places and turns differ in count")
     out, copies, chunks, seen = [], 0, 0, set()
     batch_renderers = {batch[0] for batch in rows["batches"]}
-    far_renderers = set()
+    far_renderers, far_rows = set(), set()
     for renderer, count, first_copy, first_chunk, far, reserved in rows["batches"]:
         if renderer >= len(renderers) or renderer in seen or count == 0:
             raise SceneError("batch: renderer out of range or repeated, or no copies")
@@ -339,14 +343,18 @@ def decode_batches(rows, renderers, colour_set_counts=None):
         seen.add(renderer)
         if reserved:
             raise SceneError("batch: reserved field is not zero")
-        far_renderer, far_error = None, 0.0
-        if far != FAR_NONE:
-            if far >= len(rows["fars"]):
-                raise SceneError("batch: far index out of range")
-            far_renderer, far_reserved, far_error = rows["fars"][far]
+        levels, previous = [], 0.0
+        while far != FAR_NONE:
+            if far >= len(rows["fars"]) or far in far_rows or len(levels) >= FARS_MAX:
+                raise SceneError("batch: invalid, shared or overlong far chain")
+            far_rows.add(far)
+            far_renderer, far, error, kind, views, symmetric, far_reserved = rows["fars"][far]
             if (far_renderer >= len(renderers) or far_renderer in batch_renderers or far_renderer in far_renderers
-                    or far_reserved or not math.isfinite(far_error) or far_error <= 0):
-                raise SceneError("batch: invalid or repeated far renderer, reserved field or error")
+                    or far_reserved or not math.isfinite(error) or error <= previous):
+                raise SceneError("batch: invalid or repeated far renderer, reserved field or non-increasing error")
+            if (kind not in (FAR_VIEWS, FAR_CARDS, FAR_AXIAL) or bool(views) != (kind == FAR_VIEWS)
+                    or symmetric not in (0, 1) or (symmetric and kind != FAR_VIEWS)):
+                raise SceneError("batch: invalid far kind, views or symmetry")
             alternate = renderers[far_renderer]
             if alternate["entity"] != renderers[renderer]["entity"] or alternate["colour_set"] != BATCH_COLOUR_SET:
                 raise SceneError("batch: far renderer must share the entity and open colour set zero")
@@ -355,6 +363,8 @@ def decode_batches(rows, renderers, colour_set_counts=None):
                 if colour_set_counts.get(alternate["mesh"], 0) < needed:
                     raise SceneError("batch: far mesh has too few colour sets")
             far_renderers.add(far_renderer)
+            levels.append(dict(renderer=far_renderer, error=error, kind=kind, views=views, symmetric=symmetric))
+            previous = error
         runs = copy_batches.chunk_count(count)
         chunk_rows = rows["chunks"][chunks:chunks + runs]
         for *centre, reach in chunk_rows:
@@ -363,12 +373,12 @@ def decode_batches(rows, renderers, colour_set_counts=None):
         turn_rows = rows["turns"][copies:copies + count]
         if any(turn[-1] >= copy_batches.QUATERNION for turn in turn_rows):
             raise SceneError("turn: largest names no quaternion component")
-        out.append(dict(renderer=renderer, far_renderer=far_renderer, far_error=far_error, copies=copy_batches.unpack(
+        out.append(dict(renderer=renderer, fars=levels, copies=copy_batches.unpack(
             chunk_rows, rows["places"][copies:copies + count], turn_rows)))
         copies += count
         chunks += runs
     if copies != len(rows["places"]) or chunks != len(rows["chunks"]):
         raise SceneError("batches: copies or chunks left over")
-    if len(far_renderers) != len(rows["fars"]):
+    if len(far_rows) != len(rows["fars"]):
         raise SceneError("batches: unused far rows")
     return out

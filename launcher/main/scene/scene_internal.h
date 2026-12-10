@@ -240,6 +240,7 @@ struct scene {
     transformf_t* locals;
     scene_animator_t* animators;
     scene_skinned_renderer_t* skinned_renderers;
+    r3d_far_t* fars;          /* batch chains laid out in draw order */
     r3d_batch_t* batches;     /* one per SCNE batch, its renderer's */
     r3d_copy_chunk_t* chunks; /* every batch's chunks, internal RAM: what the cull reads first */
     uint16_t* world_slots;    /* one per entity: its index in `worlds`, or SCENE_WORLD_SLOT_NONE when childless */

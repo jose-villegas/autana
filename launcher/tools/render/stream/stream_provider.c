@@ -25,6 +25,7 @@
 #include "render/skin/r3d_skinning.h"
 #include "render/texture/r3d_texture.h"
 #include "scene/scene_asset.h"
+#include "scene/scene_format.h"
 #include "scene/scene_shell.h"
 
 #define STREAM_FILE_CHUNK_BYTES (16U * 1024U)
@@ -59,8 +60,8 @@ typedef struct {
     size_t source_bytes;
     void* textures;
     size_t texture_bytes;
-    void* far_textures;
-    size_t far_texture_bytes;
+    void* far_textures[R3D_BATCH_FARS_MAX];
+    size_t far_texture_bytes[R3D_BATCH_FARS_MAX];
     void* curve_rows; /* a built mesh's curves, copied from their CURVES record */
     size_t curve_row_bytes;
     void* curve_block; /* the mesh's knot errors (and a built mesh's run boxes) */
@@ -74,7 +75,8 @@ typedef struct {
     r3d_lit_mesh_t mesh;
     mat4f_t model;
     r3d_batch_t batch;
-    r3d_lit_mesh_t far; /* a batch's impostor, drawn by a copy whose rung bit is set */
+    r3d_lit_mesh_t far_meshes[R3D_BATCH_FARS_MAX];
+    r3d_far_t fars[R3D_BATCH_FARS_MAX];
     frame_record_where_t identity;
     handle_t identity_pack;
     bool dirty, placed, backdrop;
@@ -144,7 +146,9 @@ free_meshes(void) {
         free(own->palette);
         free(own->source);
         free(own->textures);
-        free(own->far_textures);
+        for (int k = 0; k < R3D_BATCH_FARS_MAX; k++) {
+            free(own->far_textures[k]);
+        }
     }
     free(stream.meshes);
     free(stream.draws);
@@ -499,19 +503,24 @@ static bool
 open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_far_t* far, const asset_pack_t* pack) {
     const char* name = asset->renderers[far->renderer].mesh;
     const uint32_t sets = mathi_max((int)batch_colour_sets(&m->batch), m->batch.copy_count);
-    asset_view_t uvs;
-    if (r3d_lit_mesh_open(pack, name, &m->far, NULL) != ASSET_OK
-        || r3d_lit_mesh_open_colours(pack, name, 0, &m->far) != ASSET_OK
-        || r3d_lit_mesh_validate_colours(pack, name, (uint16_t)(sets - 1U), &m->far) != ASSET_OK) {
+    const int k = m->batch.far_count;
+    r3d_lit_mesh_t* mesh = &m->far_meshes[k];
+    if (r3d_lit_mesh_open(pack, name, mesh, NULL) != ASSET_OK
+        || r3d_lit_mesh_open_colours(pack, name, 0, mesh) != ASSET_OK
+        || r3d_lit_mesh_validate_colours(pack, name, (uint16_t)(sets - 1U), mesh) != ASSET_OK) {
         return refuse("cannot open impostor %s", name);
     }
+    m->fars[k] = (r3d_far_t){mesh, far->error, r3d_batch_copy_radius(mesh), far->kind, far->views, far->symmetric};
+    if (!r3d_batch_far_mesh_fits(&m->fars[k])) {
+        return refuse("invalid impostor mesh %s", name);
+    }
+    asset_view_t uvs;
     if (r3d_texture_open_uvs(pack, name, &uvs) == ASSET_OK && uvs.data != NULL
-        && !open_mesh_texturing(&m->far, &m->own.far_textures, &m->own.far_texture_bytes, pack, name)) {
+        && !open_mesh_texturing(mesh, &m->own.far_textures[k], &m->own.far_texture_bytes[k], pack, name)) {
         return false;
     }
-    m->batch.far = &m->far;
-    m->batch.far_error = far->error;
-    m->batch.far_radius = r3d_batch_copy_radius(&m->far);
+    m->batch.fars = m->fars;
+    m->batch.far_count++;
     return true;
 }
 
@@ -527,8 +536,12 @@ open_batch(stream_mesh_t* m, frame_record_where_t where, const asset_pack_t* pac
         const scene_asset_batch_t* row = &asset.batches[i];
         if (asset.places + row->first_copy == address) {
             m->batch = scene_asset_batch(&asset, i, &m->mesh, asset.chunks);
-            /* A checked row names no far or one of the scene's. */
-            return row->far >= asset.far_count || open_batch_far(m, &asset, &asset.fars[row->far], pack);
+            for (uint16_t at = row->far; at != SCENE_ASSET_FAR_NONE; at = asset.fars[at].next) {
+                if (!open_batch_far(m, &asset, &asset.fars[at], pack)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
     return refuse("batch place does not name a batch row");
@@ -846,7 +859,7 @@ mesh_lod(stream_mesh_t* m, frame_record_kind_t kind, bool changed) {
     }
     m->batch.lod_coarse = m->own.lod;
     m->batch.lod_words = (uint16_t)words;
-    m->batch.rungs = m->batch.far != NULL ? m->own.lod + coarse : NULL;
+    m->batch.rungs = m->batch.far_count != 0 ? m->own.lod + coarse : NULL;
     return true;
 }
 
@@ -869,9 +882,13 @@ resolve_mesh(stream_mesh_t* m) {
         r3d_mesh_textures_t* block = m->own.textures;
         block->texturing = (r3d_mesh_texturing_t){0};
     }
-    if (changed && m->own.far_textures != NULL) {
-        r3d_mesh_textures_t* block = m->own.far_textures;
-        block->texturing = (r3d_mesh_texturing_t){0};
+    if (changed) {
+        for (int k = 0; k < R3D_BATCH_FARS_MAX; k++) {
+            r3d_mesh_textures_t* block = m->own.far_textures[k];
+            if (block != NULL) {
+                block->texturing = (r3d_mesh_texturing_t){0};
+            }
+        }
     }
     if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, row.kind, changed)) {
         return false;
@@ -892,6 +909,15 @@ mesh_slots(int count) {
         return refuse("no memory for mesh state");
     }
     stream.meshes = meshes;
+    for (int i = 0; i < stream.mesh_count; i++) {
+        stream_mesh_t* m = &meshes[i];
+        if (m->batch.far_count != 0) {
+            m->batch.fars = m->fars;
+            for (int k = 0; k < m->batch.far_count; k++) {
+                m->fars[k].mesh = &m->far_meshes[k];
+            }
+        }
+    }
     memset(meshes + stream.mesh_count, 0, (size_t)(count - stream.mesh_count) * sizeof *meshes);
     stream.mesh_count = count;
     free(stream.draws);
@@ -1413,11 +1439,12 @@ static void
 draw_lists(render_context_t* context) {
     for (int i = 0; i < stream.instances + stream.batches; i++) {
         stream_mesh_t* m = &stream.meshes[i];
-        const r3d_instance_t instance = {&m->mesh, m->placed ? &m->model : NULL, NULL, m->own.lod, m->backdrop};
+        const r3d_instance_t instance = {&m->mesh,    m->placed ? &m->model : NULL, NULL, m->own.lod,
+                                         m->backdrop, R3D_INSTANCE_ALL_CLUSTERS};
         if (i < stream.instances) {
             stream.draws[i] = instance;
         } else {
-            stream.batch_draws[i - stream.instances] = (r3d_batch_draw_t){instance, &m->batch, 0};
+            stream.batch_draws[i - stream.instances] = (r3d_batch_draw_t){.instance = instance, .batch = &m->batch};
         }
     }
     render_context_set_batches(context, stream.batch_draws, stream.batches);

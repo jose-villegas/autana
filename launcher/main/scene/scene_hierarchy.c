@@ -80,8 +80,9 @@ world_from_parent(const scene_t* scene, scene_row_t entity) {
 static __attribute__((noinline)) box3f_t
 batch_world_bounds(const r3d_batch_t* batch, const mat4f_t* model) {
     box3f_t local = box3f_empty();
+    const float radius = r3d_batch_cull_radius(batch);
     for (int c = 0; c < batch->chunk_count; c++) {
-        local = box3f_union(local, spheref_bounds(r3d_batch_chunk_sphere(batch, c)));
+        local = box3f_union(local, spheref_bounds(r3d_batch_chunk_sphere(batch, c, radius)));
     }
     return r3d_box_placed(local, model);
 }

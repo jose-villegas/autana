@@ -24,7 +24,9 @@
  * whole 16-bit step apart while the backdrop is nearer than
  * (1 - R3D_BACKDROP_DEPTH_GAIN) R3D_DEPTH_NEAREST depth_near; what lies more
  * than that factor behind it stays hidden. */
-#define R3D_BACKDROP_DEPTH_GAIN 0.5F
+#define R3D_BACKDROP_DEPTH_GAIN   0.5F
+
+#define R3D_INSTANCE_ALL_CLUSTERS (-1)
 
 typedef struct {
     const r3d_lit_mesh_t* mesh;
@@ -32,4 +34,5 @@ typedef struct {
     const box3f_t* world_bounds; /* NULL: culled from the mesh's own root */
     uint32_t* lod_coarse;        /* r3d_lod_instance_words(mesh) words, or NULL: the finest level */
     bool backdrop;               /* drawn at R3D_BACKDROP_DEPTH_GAIN of the picture's depth scale */
+    int16_t cluster;             /* R3D_INSTANCE_ALL_CLUSTERS or one selected cluster */
 } r3d_instance_t;

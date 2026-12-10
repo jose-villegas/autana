@@ -2416,7 +2416,8 @@ reference_frame(const parts_t* p, const r3d_lens_t* lens, gfx_color_t* upscaled)
 }
 
 /* A raster's one mesh, as the instance it is. */
-#define ONE_MESH(m) .instances = &(const r3d_instance_t){(m), NULL, NULL, NULL, false}, .instance_count = 1
+#define ONE_MESH(m)                                                                                                    \
+    .instances = &(const r3d_instance_t){(m), NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}, .instance_count = 1
 
 /* The buffers a frame test works in: freed by the cleanup, so a failed
  * assertion leaves nothing behind in the arena. */
@@ -2462,7 +2463,8 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
     const r3d_lit_mesh_t empty = {0};
-    const r3d_instance_t instances[] = {{&p->mesh, NULL, NULL, NULL, false}, {&empty, NULL, NULL, NULL, false}};
+    const r3d_instance_t instances[] = {{&p->mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                        {&empty, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
     raster_t* const raster = frame_held.raster = calloc(1, sizeof(*raster));
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_NOT_NULL(raster);
@@ -2627,7 +2629,7 @@ static raster_t
 wall_and_stack_raster(r3d_instance_t* instance) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
-    *instance = (r3d_instance_t){.mesh = &p->mesh};
+    *instance = (r3d_instance_t){.mesh = &p->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS};
     return census_raster(instance, 1);
 }
 
@@ -2652,7 +2654,8 @@ expect_near_part_hides_far_part(bool roots_behind_eye) {
         far->node.bounds.lo.z = FAR_ROOT_Z;
         near->node.bounds.lo.z = NEAR_ROOT_Z;
     }
-    const r3d_instance_t instances[] = {{.mesh = &far->mesh}, {.mesh = &near->mesh}};
+    const r3d_instance_t instances[] = {{.mesh = &far->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+                                        {.mesh = &near->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS}};
     unsigned skipped[2] = {0};
     const raster_attachment_t observer = {.hidden_skipped = record_skipped_cluster, .state = skipped};
     const raster_attachment_t* const attachments[] = {&observer};
@@ -2695,7 +2698,9 @@ test_backdrop_surrounding_eye_sorts_after_foreground(void) {
     parts_t* const foreground = parts_buffer(&other_parts);
     parts_begin(foreground);
     parts_add_rect(foreground, -50, -50, 50, 50, 0, 100);
-    const r3d_instance_t instances[] = {{.mesh = &backdrop->mesh, .backdrop = true}, {.mesh = &foreground->mesh}};
+    const r3d_instance_t instances[] = {
+        {.mesh = &backdrop->mesh, .backdrop = true, .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+        {.mesh = &foreground->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS}};
     raster_t raster = census_raster(instances, sizeof instances / sizeof instances[0]);
     const fixture_camera_t camera = camera_down_plus_z(0, EYE_Z, 1.0f);
     render_view_t view = render_view_fixture(&camera, &raster, 0);
@@ -2714,7 +2719,7 @@ expect_equal_depths_keep_census_order(int count) {
     r3d_instance_t* instances = frame_held.instances = malloc((size_t)count * sizeof(*instances));
     TEST_ASSERT_NOT_NULL(instances);
     for (int i = 0; i < count; i++) {
-        instances[i] = (r3d_instance_t){.mesh = &part->mesh};
+        instances[i] = (r3d_instance_t){.mesh = &part->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS};
     }
     raster_t raster = census_raster(instances, count);
     const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
@@ -2733,7 +2738,8 @@ test_census_without_hidden_skip_has_no_instance_order(void) {
     parts_t* const part = parts_buffer(&shared_parts);
     parts_begin(part);
     parts_add_rect(part, -50, -50, 50, 50, 100, 200);
-    const r3d_instance_t instances[] = {{.mesh = &part->mesh}, {.mesh = &part->mesh}};
+    const r3d_instance_t instances[] = {{.mesh = &part->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+                                        {.mesh = &part->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS}};
     raster_t raster = census_raster(instances, sizeof instances / sizeof instances[0]);
     const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
     const render_view_t view = render_view_fixture(&camera, &raster, 0);
@@ -2851,7 +2857,8 @@ test_a_census_list_draws_what_raster_draw_draws_at_any_size(void) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
     mat4f_t* const moved = census_moved();
-    const r3d_instance_t instances[] = {{&p->mesh, NULL, NULL, NULL, false}, {&p->mesh, moved, NULL, NULL, false}};
+    const r3d_instance_t instances[] = {{&p->mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                        {&p->mesh, moved, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
     raster_t raster = census_raster(instances, 2);
     expect_census_draws_match_at_any_size(&raster);
     free(moved);
@@ -2890,9 +2897,9 @@ test_a_census_list_steps_by_each_instances_own_mesh(void) {
     build_floor_and_rects(floor);
     TEST_ASSERT_TRUE(wall->mesh.cluster_count != floor->mesh.cluster_count);
     mat4f_t* const moved = census_moved();
-    const r3d_instance_t instances[] = {{&floor->mesh, NULL, NULL, NULL, false},
-                                        {&wall->mesh, NULL, NULL, NULL, false},
-                                        {&wall->mesh, moved, NULL, NULL, false}};
+    const r3d_instance_t instances[] = {{&floor->mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                        {&wall->mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                        {&wall->mesh, moved, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
     raster_t raster = census_raster(instances, 3);
     TEST_ASSERT_EQUAL_UINT32(3 + floor->mesh.cluster_count + (2 * wall->mesh.cluster_count),
                              (uint32_t)raster_culled_length(&raster));
@@ -2928,7 +2935,8 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
         transformf_t pose = transformf_identity();
         transformf_set_position(&pose, (vec3f_t){-300.0F + (90.0F * (float)i), 60.0F * (float)(i % 3), 0.0F});
         models[i] = transformf_compute_matrix(&pose);
-        work->instances[1 + i] = (r3d_instance_t){&card->mesh, &models[i], NULL, NULL, false};
+        work->instances[1 + i] =
+            (r3d_instance_t){&card->mesh, &models[i], NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     }
     work->raster = census_raster(work->instances, 1 + BATCH_COPIES);
     uint16_t* const want = frame_held.color = malloc(sizeof(*want) * 2 * W * H);
@@ -2960,7 +2968,8 @@ static void
 test_batch_count_keeps_empty_batches_and_the_clearing_draw(void) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
-    const r3d_instance_t instances[] = {{.mesh = &p->mesh}, {.mesh = &p->mesh}};
+    const r3d_instance_t instances[] = {{.mesh = &p->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+                                        {.mesh = &p->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS}};
     raster_t raster = census_raster(instances, 2);
     const fixture_camera_t camera = camera_down_plus_z(10000.0F, -400, 1.0F);
     const render_view_t view = render_view_fixture(&camera, &raster, 0);
@@ -2971,7 +2980,8 @@ test_batch_count_keeps_empty_batches_and_the_clearing_draw(void) {
     TEST_ASSERT_EQUAL_INT(0, stats.clusters);
     TEST_ASSERT_EQUAL_INT(2, raster_batch_count(&raster));
     const r3d_batch_t empty = {0};
-    const r3d_batch_draw_t batch = {.instance = {.mesh = &p->mesh}, .batch = &empty};
+    const r3d_batch_draw_t batch = {.instance = {.mesh = &p->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+                                    .batch = &empty};
     raster.instance_count = 0;
     raster.batch_count = 1;
     raster.batches = &batch;
@@ -3085,7 +3095,7 @@ shown_frame(int width, int height) {
     shown->raster.width = width;
     shown->raster.height = height;
     shown->raster.clear = SKY;
-    shown->instance = (r3d_instance_t){&shown->mesh, NULL, NULL, NULL, false};
+    shown->instance = (r3d_instance_t){&shown->mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     shown->raster.instances = &shown->instance;
     shown->raster.instance_count = 1;
     shown->raster.scratch = calloc(1, raster_scratch_bytes(&shown->raster));
@@ -3320,7 +3330,7 @@ static void
 test_show_reads_the_depth_of_the_frame_just_rendered_and_leaves_it_alone(void) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
-    const r3d_instance_t instance = {.mesh = &p->mesh};
+    const r3d_instance_t instance = {.mesh = &p->mesh, .cluster = R3D_INSTANCE_ALL_CLUSTERS};
     suite_set_test_cleanup(release_fixture);
     raster_t* const raster = frame_held.raster = calloc(1, sizeof(*raster));
     TEST_ASSERT_NOT_NULL(raster);

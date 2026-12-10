@@ -143,19 +143,22 @@ walk_arrays(scene_t* scene, scene_renderer_t* renderer, void* block, size_t* end
     }
 }
 
-/* The renderer whose mesh renderer `index`'s batch draws far, or NULL. */
-static scene_renderer_t*
-batch_far_renderer(scene_t* scene, int index) {
+static uint16_t
+batch_first_far(const scene_t* scene, int index) {
     const r3d_batch_t* batch = scene->renderers[index].batch;
-    if (batch == NULL || batch->far == NULL) {
-        return NULL;
+    return batch != NULL ? scene->asset.batches[batch - scene->batches].far : SCENE_ASSET_FAR_NONE;
+}
+
+static void
+mark_batch_resident(scene_t* scene, int index) {
+    scene->renderers[index].resident_arrays = SCENE_RESIDENT_ALL;
+    for (uint16_t at = batch_first_far(scene, index); at != SCENE_ASSET_FAR_NONE; at = scene->asset.fars[at].next) {
+        scene->renderers[scene->asset.fars[at].renderer].resident_arrays = SCENE_RESIDENT_ALL;
     }
-    const uint16_t far = scene->asset.batches[batch - scene->batches].far;
-    return &scene->renderers[scene->asset.fars[far].renderer];
 }
 
 /* Lays renderer `index`'s arrays not yet resident, its batch's copy places
- * and its impostor's arrays out from offset 0, copying into `block` when
+ * and its far meshes' arrays out from offset 0, copying into `block` when
  * given and telling each copy's source into `told`, when given; `*count`
  * copies. */
 static size_t
@@ -173,11 +176,9 @@ resident_walk(scene_t* scene, int index, void* block, asset_copy_t* told, int* c
             batch->places = copy;
         }
     }
-    /* Any copy may switch to the batch's impostor on a frame: it is taken
-     * with the batch, and a refusal starves the batch's own renderer. */
-    scene_renderer_t* far = batch_far_renderer(scene, index);
-    if (far != NULL) {
-        walk_arrays(scene, far, block, &end, told, count);
+    /* A copy can switch levels during a frame, so all levels are taken as one. */
+    for (uint16_t at = batch_first_far(scene, index); at != SCENE_ASSET_FAR_NONE; at = scene->asset.fars[at].next) {
+        walk_arrays(scene, &scene->renderers[scene->asset.fars[at].renderer], block, &end, told, count);
     }
     return end;
 }
@@ -188,11 +189,7 @@ scene_mesh_take(scene_t* scene, int index) {
     int count;
     const size_t total = resident_walk(scene, index, NULL, NULL, &count);
     if (total == 0) {
-        r->resident_arrays = SCENE_RESIDENT_ALL;
-        scene_renderer_t* far = batch_far_renderer(scene, index);
-        if (far != NULL) {
-            far->resident_arrays = SCENE_RESIDENT_ALL;
-        }
+        mark_batch_resident(scene, index);
         return true;
     }
     /* Taken first, so a refusal leaves nothing taken. */
@@ -211,11 +208,7 @@ scene_mesh_take(scene_t* scene, int index) {
     }
 #endif
     (void)resident_walk(scene, index, r->resident, told, &count);
-    r->resident_arrays = SCENE_RESIDENT_ALL;
-    scene_renderer_t* far = batch_far_renderer(scene, index);
-    if (far != NULL) {
-        far->resident_arrays = SCENE_RESIDENT_ALL;
-    }
+    mark_batch_resident(scene, index);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     if (r->copies != NULL) {
         asset_store_copies_add(r->copies);

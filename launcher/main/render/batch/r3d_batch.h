@@ -1,6 +1,6 @@
 /* r3d_batch: draws copies from the packed rows in docs/assets/formats/SCNE.md.
  * The cull tests each chunk's sphere, then each copy's sphere. Kept copies
- * share a far impostor mesh when present, and packed rungs retain each copy's
+ * share a chain of far meshes when present, and packed rungs retain each copy's
  * choice across frames. */
 #pragma once
 
@@ -42,6 +42,18 @@ typedef struct {
     uint16_t largest; /* 0..3: x, y, z, w */
 } r3d_copy_turn_t;
 
+#define R3D_BATCH_FARS_MAX  3
+#define R3D_BATCH_RUNG_BITS 2
+#define R3D_FAR_VIEWS       0
+#define R3D_FAR_CARDS       1
+#define R3D_FAR_AXIAL       2
+
+typedef struct {
+    const r3d_lit_mesh_t* mesh;
+    float error, radius; /* model units */
+    uint8_t kind, views, symmetric;
+} r3d_far_t;
+
 typedef struct {
     const r3d_copy_chunk_t* chunks; /* chunk_count, the batch's frame */
     const r3d_copy_place_t* places; /* copy_count */
@@ -49,10 +61,9 @@ typedef struct {
     uint32_t* lod_coarse;           /* lod_words a copy, copy by copy, or NULL: the finest level */
     uint32_t colour_stride;         /* elements of one colour set, front and back; the mesh view holds set 0 */
     float copy_radius;              /* a copy's sphere about its position, whatever its turn: r3d_batch_copy_radius() */
-    const r3d_lit_mesh_t* far;      /* NULL for batches that only draw geometry */
-    uint32_t* rungs;                /* a bit a copy, set while it draws far; NULL without far */
-    float far_error;                /* model units, as copy_radius */
-    float far_radius;               /* the impostor's enclosing sphere in model units */
+    const r3d_far_t* fars;          /* finest first */
+    uint32_t* rungs;                /* packed per copy; NULL without far levels */
+    uint8_t far_count;
     uint16_t copy_count, chunk_count, lod_words;
 } r3d_batch_t;
 
@@ -63,16 +74,18 @@ typedef struct {
 typedef struct {
     r3d_instance_t instance;
     const r3d_batch_t* batch;
-    int copy;
+    uint16_t copy;
+    uint8_t rung; /* 0 is geometry, otherwise fars[rung - 1] */
+    float yaw;
 } r3d_batch_draw_t;
 
 /* The chunks a batch of `copies` holds. */
 int r3d_batch_chunks(int copies);
 
-/* The words of a batch's rungs: a far bit a copy with an impostor, none without. */
+/* The words of a batch's rungs: packed rungs for a batch with far levels. */
 static inline size_t
 r3d_batch_far_words(const r3d_batch_t* batch) {
-    return batch->far != NULL ? BITS32_WORDS(batch->copy_count) : 0U;
+    return batch->far_count != 0 ? BITS32_WORDS((size_t)batch->copy_count * R3D_BATCH_RUNG_BITS) : 0U;
 }
 
 /* Copy `copy`'s position, the batch's frame. */
@@ -86,11 +99,20 @@ mat4f_t r3d_batch_copy_model(const r3d_batch_t* batch, int copy);
  * diagonal. */
 float r3d_batch_copy_radius(const r3d_lit_mesh_t* mesh);
 
+/* Encloses every level about the copy origin, including geometry. */
+float r3d_batch_cull_radius(const r3d_batch_t* batch);
+
 /* Chunk `chunk`'s sphere, the batch's frame: every copy's within it. */
-spheref_t r3d_batch_chunk_sphere(const r3d_batch_t* batch, int chunk);
+spheref_t r3d_batch_chunk_sphere(const r3d_batch_t* batch, int chunk, float cull_radius);
 
 /* `mesh` with copy `copy`'s colour set in place of set 0, into `out`. */
 void r3d_batch_copy_mesh(const r3d_batch_t* batch, const r3d_lit_mesh_t* mesh, int copy, r3d_lit_mesh_t* out);
+
+/* Hemisphere octahedral cell, or elevation row for a symmetric strip. */
+int r3d_batch_view_cluster(vec3f_t direction, uint8_t views, bool symmetric);
+
+bool r3d_batch_far_mesh_fits(const r3d_far_t* far);
+void r3d_batch_face_far(r3d_batch_draw_t* draw, vec3f_t eye);
 
 /* r3d_lens_place() for kept copy `draw`: the batch's model, then the copy's
  * own placement. */

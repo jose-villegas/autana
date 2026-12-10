@@ -380,8 +380,8 @@ def validate_colour_sets(rows):
         for batch in scene["batches"]:
             sets = {colour_set for *_, colour_set in batch["copies"]}
             copy_sets[batch["renderer"]] = sets
-            if batch["far_renderer"] is not None:
-                copy_sets[batch["far_renderer"]] = sets
+            for level in batch["fars"]:
+                copy_sets[level["renderer"]] = sets
         for index, row in enumerate(scene["renderers"] + scene["skinned_renderers"]):
             if row["mesh"] not in entries:
                 raise SettingsError(f"{name}: renderer mesh is missing")
@@ -460,8 +460,11 @@ def expand_copies(scene, copies, rest_parts=None):
             alternate = (SimpleNamespace(object=obj, asset_name=far,
                                          renderer=SimpleNamespace(colour_set=scene_asset.BATCH_COLOUR_SET))
                          if far else None)
+            levels = []
+            if alternate is not None:
+                levels.append(dict(kind=scene_asset.FAR_CARDS, renderer=alternate, error=error, views=0, symmetric=0))
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
-                                             renderer=SimpleNamespace(copies=rows, far=alternate, far_error=error,
+                                             renderer=SimpleNamespace(copies=rows, fars=levels,
                                                                        backdrop=getattr(item.renderer, "backdrop", False))))
             if alternate is not None:
                 renderers.append(alternate)

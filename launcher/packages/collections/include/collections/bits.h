@@ -54,3 +54,22 @@ bits32_put(uint32_t* bits, size_t index, bool on) {
     bits[word] = on ? before | bit : before & ~bit;
     return bits[word] != before;
 }
+
+/* Fixed-width fields tiled into each word, from its least significant end.
+ * The width is nonzero and divides BITS32_WORD_BITS. */
+static inline uint32_t
+bits32_field_get(const uint32_t* bits, size_t index, unsigned width) {
+    const size_t start = index * width;
+    return (bits[start / BITS32_WORD_BITS] >> (start % BITS32_WORD_BITS)) & bits32_run(0, width);
+}
+
+static inline bool
+bits32_field_put(uint32_t* bits, size_t index, unsigned width, uint32_t value) {
+    const size_t start = index * width;
+    const unsigned shift = start % BITS32_WORD_BITS;
+    uint32_t* word = &bits[start / BITS32_WORD_BITS];
+    const uint32_t before = *word;
+    const uint32_t mask = bits32_run(shift, width);
+    *word = (before & ~mask) | ((value << shift) & mask);
+    return *word != before;
+}

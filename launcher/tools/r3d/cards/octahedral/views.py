@@ -78,6 +78,16 @@ def view_index(directions, side, hemi):
     return int(index[0]) if single else index
 
 
+def strip_row(directions, views):
+    """Select a uniform elevation bin from horizon to zenith."""
+    single = np.ndim(directions) == 1
+    d = np.atleast_2d(np.asarray(directions, dtype=float))
+    horizontal = np.hypot(d[:, PLANE_AXES[0]], d[:, PLANE_AXES[1]])
+    elevation = np.arctan2(np.maximum(d[:, UP_AXIS], 0), horizontal)
+    rows = np.minimum((elevation * views / (np.pi / 2)).astype(int), views - 1)
+    return int(rows[0]) if single else rows
+
+
 def sphere_samples(count, hemi):
     """Evenly spread unit directions (a Fibonacci sphere), the upper half alone for a hemi grid."""
     k = np.arange(count) + 0.5

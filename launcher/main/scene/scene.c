@@ -203,8 +203,8 @@ drawn_copies(const scene_renderer_t* r) {
 static void hand_out_lod_bits(scene_t* scene);
 
 /* One block of coarse bits for the meshes with levels, each renderer's
- * words its own and each copy's its own, then a far bit a copy for each batch
- * with an impostor, all clear: every mesh starts at its finest. */
+ * words its own and each copy's its own, then packed rungs for each batch
+ * with far levels, all clear: every mesh starts at its finest. */
 static scene_failure_t
 open_lod_bits(scene_t* scene) {
     size_t words = 0;
@@ -247,27 +247,24 @@ hand_out_lod_bits(scene_t* scene) {
     }
     for (int i = 0; i < scene->asset.batch_count; i++) {
         r3d_batch_t* batch = &scene->batches[i];
-        batch->rungs = batch->far != NULL ? next : NULL;
+        batch->rungs = batch->far_count != 0 ? next : NULL;
         next += r3d_batch_far_words(batch);
     }
 }
 
 static scene_failure_t
-open_batch_far(scene_t* scene, const asset_pack_t* pack, const scene_asset_far_t* far, r3d_batch_t* batch,
+open_batch_far(scene_t* scene, const asset_pack_t* pack, const scene_asset_far_t* far, r3d_far_t* level,
                uint16_t sets) {
     const char* mesh = scene->asset.renderers[far->renderer].mesh;
     scene_renderer_t* r = &scene->renderers[far->renderer];
-    r->colour_sets = (uint16_t)mathi_max(sets, batch->copy_count);
-    const asset_status_t status =
-        r->mesh.lod_group_count != 0 || r->mesh.curve_count != 0
-            ? ASSET_ERR_FORMAT
-            : r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(r->colour_sets - 1U), &r->mesh);
+    r->colour_sets = sets;
+    *level = (r3d_far_t){&r->mesh, far->error, r3d_batch_copy_radius(&r->mesh), far->kind, far->views, far->symmetric};
+    const asset_status_t status = r3d_batch_far_mesh_fits(level)
+                                      ? r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(sets - 1U), &r->mesh)
+                                      : ASSET_ERR_FORMAT;
     if (status != ASSET_OK) {
         return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
     }
-    batch->far = &r->mesh;
-    batch->far_error = far->error;
-    batch->far_radius = r3d_batch_copy_radius(&r->mesh);
     return scene_failure_make(SCENE_OK, ASSET_OK, mesh);
 }
 
@@ -296,6 +293,13 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
     memcpy(scene->chunks, asset->chunks, sizeof *scene->chunks * asset->chunk_count);
+    if (asset->far_count != 0) {
+        scene->fars = scene_allocate(sizeof *scene->fars * asset->far_count, MEMORY_INTERNAL);
+        if (scene->fars == NULL) {
+            return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
+        }
+    }
+    r3d_far_t* next_far = scene->fars;
     for (int i = 0; i < asset->batch_count; i++) {
         const scene_asset_batch_t* row = &asset->batches[i];
         scene_renderer_t* r = &scene->renderers[row->renderer];
@@ -314,10 +318,16 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
         *batch = scene_asset_batch(asset, i, &r->mesh, scene->chunks);
         r->colour_sets = (uint16_t)sets;
         if (row->far != SCENE_ASSET_FAR_NONE) {
-            const scene_failure_t opened = open_batch_far(scene, pack, &asset->fars[row->far], batch, r->colour_sets);
+            batch->fars = next_far;
+        }
+        for (uint16_t at = row->far; at != SCENE_ASSET_FAR_NONE; at = asset->fars[at].next) {
+            const uint16_t far_sets = (uint16_t)mathi_max(r->colour_sets, batch->copy_count);
+            const scene_failure_t opened = open_batch_far(scene, pack, &asset->fars[at], next_far, far_sets);
             if (opened.status != SCENE_OK) {
                 return opened;
             }
+            next_far++;
+            batch->far_count++;
         }
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -526,6 +536,7 @@ free_columns(scene_t* scene) {
     scene_animation_release(scene);
     memory_free(scene->light_transfer);
     memory_free(scene->lod_bits);
+    memory_free(scene->fars);
     memory_free(scene->chunks);
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_texturing_free(&scene->renderers[i]);

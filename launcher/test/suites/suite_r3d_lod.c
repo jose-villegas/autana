@@ -716,7 +716,8 @@ place(placed_t* p, const r3d_lit_mesh_t* mesh, int count, const float* depth) {
         transformf_set_position(&pose, (vec3f_t){0.0F, 0.0F, depth[i]});
         p->models[i] = transformf_compute_matrix(&pose);
         p->boxes[i] = r3d_lit_mesh_world_bounds(mesh, &p->models[i]);
-        p->instances[i] = (r3d_instance_t){mesh, &p->models[i], &p->boxes[i], p->coarse[i], false};
+        p->instances[i] =
+            (r3d_instance_t){mesh, &p->models[i], &p->boxes[i], p->coarse[i], false, R3D_INSTANCE_ALL_CLUSTERS};
     }
 }
 
@@ -850,7 +851,8 @@ test_raster_draw_keeps_what_a_census_keeps_on_an_unevenly_scaled_raster(void) {
 /* The scratch picked_in_round() draws in. */
 static size_t
 picked_scratch_bytes(const r3d_lit_mesh_t* mesh) {
-    r3d_instance_t instances[PLACED_MAX] = {{mesh, NULL, NULL, NULL, false}, {mesh, NULL, NULL, NULL, false}};
+    r3d_instance_t instances[PLACED_MAX] = {{mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                            {mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
     const raster_t raster = {.instances = instances, .instance_count = PLACED_MAX, .width = W, .height = H};
     return raster_scratch_bytes(&raster);
 }

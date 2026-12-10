@@ -4026,7 +4026,8 @@ test_the_scratch_is_the_finest_steps_raster_block(void) {
     entity_t scene = show("test_pair");
     r3d_instance_t* instances = fx.instances;
     for (int i = 0; i < INSTANCES_MAX; i++) {
-        instances[i] = (r3d_instance_t){&columns(scene)->renderers[0].mesh, NULL, NULL, NULL, false};
+        instances[i] =
+            (r3d_instance_t){&columns(scene)->renderers[0].mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     }
     const resolution_config_t config = resolution_config(LADDER, 3, 3, 2000);
     render_context_t* c = render_context_main();
@@ -4833,7 +4834,7 @@ enum {
 typedef struct {
     int batches;
     uint16_t copies[FAR_BATCHES_MAX];
-    bool far[FAR_BATCHES_MAX];
+    uint8_t far[FAR_BATCHES_MAX];
     bool levelled;                 /* "red" has levels, so each copy has coarse bits of its own */
     bool far_first;                /* the impostors' renderers come before the batches' */
     bool far_levelled, far_curved; /* "far" has levels, or a curve */
@@ -4872,7 +4873,7 @@ put_far_rows(uint8_t* entry, const uint32_t* offsets, const far_case_t* spec) {
     const scene_asset_settings_t settings = {.ambient_color = SKIN_OPTIONS.ambient};
     const r3d_copy_chunk_t chunk = {{0.0F, 0.0F, 0.0F}, BATCH_REACH};
     const r3d_copy_turn_t turn = {{0, 0, 0}, BATCH_LARGEST_W};
-    scene_asset_renderer_t renderers[2 * FAR_BATCHES_MAX] = {0};
+    scene_asset_renderer_t renderers[(1 + R3D_BATCH_FARS_MAX) * FAR_BATCHES_MAX] = {0};
     int fars = 0, far_count = 0;
     for (int b = 0; b < spec->batches; b++) {
         far_count += spec->far[b];
@@ -4898,13 +4899,18 @@ put_far_rows(uint8_t* entry, const uint32_t* offsets, const far_case_t* spec) {
                                      .first_copy = first_copy,
                                      .first_chunk = first_chunk,
                                      .far = SCENE_ASSET_FAR_NONE};
-        if (spec->far[b]) {
+        if (spec->far[b] != 0) {
+            batch.far = (uint16_t)fars;
+        }
+        for (int k = 0; k < spec->far[b]; k++, fars++) {
             const int at = far_base + fars;
             renderers[at].entity = (uint16_t)(b + 1);
             memcpy(renderers[at].mesh, "far", sizeof "far");
-            const scene_asset_far_t far = {.renderer = (uint16_t)at, .error = 0.5F};
+            const scene_asset_far_t far = {.renderer = (uint16_t)at,
+                                           .next = k + 1 < spec->far[b] ? (uint16_t)(fars + 1) : SCENE_ASSET_FAR_NONE,
+                                           .error = 0.5F * (float)(k + 1),
+                                           .kind = SCENE_FAR_CARDS};
             memcpy(entry + offsets[SCENE_ASSET_FARS] + sizeof far * fars, &far, sizeof far);
-            batch.far = (uint16_t)fars++;
         }
         memcpy(entry + offsets[SCENE_ASSET_BATCHES] + sizeof batch * b, &batch, sizeof batch);
         for (int c = 0; c < spec->copies[b]; c++) {
@@ -4986,7 +4992,7 @@ test_a_scene_of_farless_batches_carves_no_rung_words(void) {
     size_t words = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
         TEST_ASSERT_NOT_NULL(scene->renderers[i].batch);
-        TEST_ASSERT_NULL(scene->renderers[i].batch->far);
+        TEST_ASSERT_NULL(scene->renderers[i].batch->fars);
         TEST_ASSERT_NULL(scene->renderers[i].batch->rungs);
         words += scene->renderers[i].lod_words;
     }
@@ -4995,7 +5001,7 @@ test_a_scene_of_farless_batches_carves_no_rung_words(void) {
 }
 
 /* One block holds the renderers' coarse bits, then the rungs of each batch
- * with an impostor, a bit a copy, in whole words; none for a batch without. */
+ * with an impostor, packed per copy in whole words; none for a batch without. */
 static void
 test_each_batch_with_an_impostor_carves_its_rung_words_after_the_renderers_bits(void) {
     fixture();
@@ -5008,31 +5014,127 @@ test_each_batch_with_an_impostor_carves_its_rung_words_after_the_renderers_bits(
         renderer_words += scene->renderers[i].lod_words;
     }
     TEST_ASSERT_EQUAL_size_t(R3D_LOD_STATE_WORDS(LEVEL_GROUPS) * (FAR_COPIES + 2 + 2), renderer_words);
-    TEST_ASSERT_EQUAL_size_t(2U, BITS32_WORDS(FAR_COPIES));
-    const size_t rung_words = BITS32_WORDS(FAR_COPIES) + BITS32_WORDS(2);
-    TEST_ASSERT_EQUAL_size_t(renderer_words + rung_words, scene->lod_bit_words);
+    TEST_ASSERT_EQUAL_size_t(3U, BITS32_WORDS(FAR_COPIES * R3D_BATCH_RUNG_BITS));
     const r3d_batch_t* first = scene->renderers[0].batch;
     const r3d_batch_t* second = scene->renderers[1].batch;
     const r3d_batch_t* third = scene->renderers[2].batch;
+    const size_t first_words = r3d_batch_far_words(first), third_words = r3d_batch_far_words(third);
+    const size_t rung_words = first_words + third_words;
+    TEST_ASSERT_EQUAL_size_t(renderer_words + rung_words, scene->lod_bit_words);
     TEST_ASSERT_EQUAL_PTR(scene->lod_bits + renderer_words, first->rungs);
     TEST_ASSERT_NULL(second->rungs);
-    TEST_ASSERT_EQUAL_PTR(first->rungs + BITS32_WORDS(FAR_COPIES), third->rungs);
+    TEST_ASSERT_EQUAL_PTR(first->rungs + first_words, third->rungs);
     TEST_ASSERT_TRUE(scene->renderers[3].far_only && scene->renderers[4].far_only);
-    TEST_ASSERT_EQUAL_PTR(&scene->renderers[3].mesh, first->far);
-    TEST_ASSERT_EQUAL_PTR(&scene->renderers[4].mesh, third->far);
+    TEST_ASSERT_EQUAL_PTR(&scene->renderers[3].mesh, first->fars[0].mesh);
+    TEST_ASSERT_EQUAL_PTR(&scene->renderers[4].mesh, third->fars[0].mesh);
     for (size_t w = 0; w < scene->lod_bit_words; w++) {
         TEST_ASSERT_EQUAL_UINT32(0, scene->lod_bits[w]);
     }
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
-        TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, first->rungs, BITS32_WORDS(FAR_COPIES)));
-        TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, third->rungs, BITS32_WORDS(2)));
+        TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, first->rungs, first_words));
+        TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, third->rungs, third_words));
     }
     memset(first->rungs, UINT8_MAX, rung_words * sizeof(uint32_t));
     for (size_t w = 0; w < renderer_words; w++) {
         TEST_ASSERT_EQUAL_UINT32(0, scene->lod_bits[w]);
     }
-    TEST_ASSERT_EQUAL_PTR(scene->lod_bits + scene->lod_bit_words, third->rungs + BITS32_WORDS(2));
+    TEST_ASSERT_EQUAL_PTR(scene->lod_bits + scene->lod_bit_words, third->rungs + third_words);
+}
+
+static void
+test_a_scene_opens_all_three_far_levels(void) {
+    fixture();
+    const far_case_t spec = {.batches = 1, .copies = {2}, .far = {R3D_BATCH_FARS_MAX}};
+    make_far_pack(&spec);
+    asset_view_t entry;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&fx.pack, "test_far", SCENE_ASSET, &entry));
+    scene_asset_t asset;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(entry, &asset));
+    scene_asset_far_t* rows = (scene_asset_far_t*)asset.fars;
+    rows[0].kind = SCENE_FAR_VIEWS;
+    rows[0].views = 1;
+    rows[0].symmetric = 1;
+    rows[2].kind = SCENE_FAR_AXIAL;
+    const scene_t* scene = resolved(load("test_far"));
+    const r3d_batch_t* batch = scene->renderers[0].batch;
+    TEST_ASSERT_EQUAL_INT(R3D_BATCH_FARS_MAX, batch->far_count);
+    for (int k = 0; k < batch->far_count; k++) {
+        const scene_renderer_t* far = &scene->renderers[rows[k].renderer];
+        TEST_ASSERT_TRUE(far->far_only);
+        TEST_ASSERT_EQUAL_PTR(&far->mesh, batch->fars[k].mesh);
+        TEST_ASSERT_EQUAL_FLOAT(rows[k].error, batch->fars[k].error);
+        TEST_ASSERT_EQUAL_UINT8(rows[k].kind, batch->fars[k].kind);
+        TEST_ASSERT_EQUAL_UINT8(rows[k].views, batch->fars[k].views);
+        TEST_ASSERT_EQUAL_UINT8(rows[k].symmetric, batch->fars[k].symmetric);
+    }
+}
+
+static void
+expect_far_chain_refused(asset_view_t entry, const char* message) {
+    scene_asset_t asset;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_ERR_FORMAT, scene_asset_open(entry, &asset), message);
+}
+
+static void
+test_scene_refuses_malformed_far_chains(void) {
+    fixture();
+    const far_case_t spec = {.batches = 2, .copies = {2, 2}, .far = {R3D_BATCH_FARS_MAX, 1}};
+    make_far_pack(&spec);
+    asset_view_t entry;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&fx.pack, "test_far", SCENE_ASSET, &entry));
+    scene_asset_t asset;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(entry, &asset));
+    scene_asset_far_t* rows = (scene_asset_far_t*)asset.fars;
+    scene_asset_batch_t* batches = (scene_asset_batch_t*)asset.batches;
+    scene_asset_renderer_t* renderers = (scene_asset_renderer_t*)asset.renderers;
+    const scene_asset_far_t head = rows[0], second = rows[1], tail = rows[2], other = rows[3];
+    rows[0].next = asset.far_count;
+    expect_far_chain_refused(entry, "out of range");
+    rows[0].next = SCENE_ASSET_FAR_NONE;
+    expect_far_chain_refused(entry, "unused");
+    rows[0] = head;
+    rows[2].next = 0;
+    expect_far_chain_refused(entry, "cycle");
+    rows[2] = tail;
+    batches[1].far = head.next;
+    expect_far_chain_refused(entry, "shared tail");
+    batches[1].far = SCENE_ASSET_FAR_NONE;
+    rows[2].next = 3;
+    rows[3].error = tail.error + second.error;
+    renderers[other.renderer].entity = renderers[head.renderer].entity;
+    expect_far_chain_refused(entry, "four levels");
+    renderers[other.renderer].entity = renderers[batches[1].renderer].entity;
+    batches[1].far = 3;
+    rows[2] = tail;
+    rows[3] = other;
+    rows[1].error = head.error;
+    expect_far_chain_refused(entry, "equal error");
+    rows[1].error = head.error * 0.5F;
+    expect_far_chain_refused(entry, "descending error");
+    rows[1] = second;
+    rows[1].renderer = head.renderer;
+    expect_far_chain_refused(entry, "duplicate renderer");
+    rows[1] = second;
+    rows[0].kind = SCENE_FAR_AXIAL + 1;
+    expect_far_chain_refused(entry, "unknown kind");
+    rows[0].kind = SCENE_FAR_VIEWS;
+    expect_far_chain_refused(entry, "missing grid");
+    rows[0] = head;
+    rows[0].views = 1;
+    expect_far_chain_refused(entry, "cards with grid");
+    rows[0] = head;
+    rows[0].symmetric = 1;
+    expect_far_chain_refused(entry, "symmetric cards");
+    rows[0].kind = SCENE_FAR_VIEWS;
+    rows[0].views = 1;
+    rows[0].symmetric = 2;
+    expect_far_chain_refused(entry, "symmetry flag");
+    rows[0] = head;
+    rows[0].reserved = 1;
+    expect_far_chain_refused(entry, "reserved");
+    rows[0] = head;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(entry, &asset));
 }
 
 static void
@@ -9748,6 +9850,8 @@ run_scene_suite(void) {
     RUN_TEST(test_scene_failure_names_a_renderer_still_starved);
     RUN_TEST(test_a_scene_of_farless_batches_carves_no_rung_words);
     RUN_TEST(test_each_batch_with_an_impostor_carves_its_rung_words_after_the_renderers_bits);
+    RUN_TEST(test_a_scene_opens_all_three_far_levels);
+    RUN_TEST(test_scene_refuses_malformed_far_chains);
     RUN_TEST(test_an_impostor_with_levels_or_a_curve_is_refused);
     RUN_TEST(test_an_impostor_s_colours_must_cover_every_copy);
     RUN_TEST(test_a_batch_takes_its_impostor_s_arrays_and_starves_as_one);

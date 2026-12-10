@@ -174,7 +174,7 @@ scene_open(void) {
 
 static void
 place(scene_t* s, int slot, const part_t* part, const mat4f_t* model) {
-    s->instance[slot] = (r3d_instance_t){&part->quad.mesh, model, NULL, NULL, false};
+    s->instance[slot] = (r3d_instance_t){&part->quad.mesh, model, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
 }
 
 /* The raster over the first `count` instances; `upscaled` for a same-size upscale into `destination`. */

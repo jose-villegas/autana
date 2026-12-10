@@ -221,10 +221,10 @@ fill_scene(scene_t* scene, size_measure_t* measure, int* count, int* batches) {
         if (scene->skinned_renderers[r->entity].bound && scene_animator_due(scene, a)) {
             a->drawn_radius_px = drawn_radius(r->world_bounds, measure);
         }
-        const r3d_instance_t instance = {&r->mesh, r->placed ? &r->model : NULL, &r->world_bounds, r->lod_coarse,
-                                         r->backdrop};
+        const r3d_instance_t instance = {&r->mesh,    r->placed ? &r->model : NULL, &r->world_bounds, r->lod_coarse,
+                                         r->backdrop, R3D_INSTANCE_ALL_CLUSTERS};
         if (r->batch != NULL) {
-            drawn.batch_draws[(*batches)++] = (r3d_batch_draw_t){instance, r->batch, 0};
+            drawn.batch_draws[(*batches)++] = (r3d_batch_draw_t){.instance = instance, .batch = r->batch};
         } else {
             drawn.instances[(*count)++] = instance;
         }

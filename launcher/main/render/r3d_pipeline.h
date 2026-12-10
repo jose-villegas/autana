@@ -96,6 +96,10 @@ typedef struct r3d_depth_fit {
     float depth_near; /* inverse_depth_scale_fit(near_z, the nearest bound so far) */
 } r3d_depth_fit_t;
 
+/* Culls just the selected cluster's enclosing sphere and fits its depth. */
+int r3d_pipeline_cull_cluster(const r3d_lit_mesh_t* mesh, int cluster, const r3d_lens_t* lens, uint16_t* out,
+                              r3d_depth_fit_t* fit);
+
 /* The coarse clusters of the cut `lod_coarse` picks, for a mesh whose levels
  * are laid out apart (lod_finest_root set): those simplified from each coarse
  * group that belong to a fine group, or to none, written to `out` from

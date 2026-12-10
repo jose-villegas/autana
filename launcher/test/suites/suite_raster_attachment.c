@@ -204,7 +204,8 @@ place_trio(trio_t* t, unsigned culled, bool by_box) {
         if (out && by_box) {
             t->box[k] = (box3f_t){{TRIO_FAR, -TRIO_HALF, -TRIO_HALF}, {TRIO_FAR + 2 * TRIO_HALF, TRIO_HALF, TRIO_HALF}};
         }
-        t->instance[k] = (r3d_instance_t){&t->quad[k].mesh, NULL, out && !by_box ? NULL : &t->box[k], NULL, false};
+        t->instance[k] = (r3d_instance_t){
+            &t->quad[k].mesh, NULL, out && !by_box ? NULL : &t->box[k], NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     }
     /* A batch holds instances up to the largest mesh's vertices and clusters,
      * so this one, always off to the right and so never walked, is declared
@@ -214,7 +215,8 @@ place_trio(trio_t* t, unsigned culled, bool by_box) {
     t->quad[TRIO].mesh.vertex_count = TRIO * 4;
     t->quad[TRIO].mesh.cluster_count = TRIO;
     t->box[TRIO] = (box3f_t){{TRIO_FAR, -TRIO_HALF, -TRIO_HALF}, {TRIO_FAR + 2 * TRIO_HALF, TRIO_HALF, TRIO_HALF}};
-    t->instance[TRIO] = (r3d_instance_t){&t->quad[TRIO].mesh, NULL, &t->box[TRIO], NULL, false};
+    t->instance[TRIO] =
+        (r3d_instance_t){&t->quad[TRIO].mesh, NULL, &t->box[TRIO], NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
 }
 
 /* Draws the trio with `culled` out of it right after a frame that kept all
@@ -506,7 +508,8 @@ test_copies_share_a_hue_and_a_shape_drawn_once_is_grey(void) {
     mat4f_t* shifted = suite_test_calloc(1, sizeof(*shifted));
     *shifted = mat4f_identity();
     shifted->m[0][MAT3F_AXES] = COPY_SHIFT;
-    const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, shifted, NULL, NULL, false}};
+    const r3d_instance_t three[] = {
+        r->instance[0], r->instance[1], {copy, shifted, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
     r->raster.instances = three;
     r->raster.instance_count = 3;
     raster_rig_attach(r, one, 1);
@@ -547,7 +550,7 @@ test_copies_take_their_first_instance_and_each_shape_its_own_id(void) {
 
     r3d_instance_t* instances = suite_test_calloc(MESHES, sizeof(*instances));
     for (int i = 0; i < MESHES; i++) {
-        instances[i] = (r3d_instance_t){.mesh = &meshes[i]};
+        instances[i] = (r3d_instance_t){.mesh = &meshes[i], .cluster = R3D_INSTANCE_ALL_CLUSTERS};
     }
     /* The census's share of a scratch, holding the drawn list a census of
      * these instances would: each in place, no copies kept. */
@@ -578,9 +581,11 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     static const r3d_lit_mesh_t placed = {.cluster_count = 2};
     static const r3d_lit_mesh_t copied = {.cluster_count = 3};
     static const r3d_lit_mesh_t past = {.cluster_count = 7};
-    const r3d_instance_t instances[] = {{.mesh = &placed}, {.mesh = &past}};
+    const r3d_instance_t instances[] = {{.mesh = &placed, .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+                                        {.mesh = &past, .cluster = R3D_INSTANCE_ALL_CLUSTERS}};
     const r3d_batch_t batch = {.copy_count = 1};
-    const r3d_batch_draw_t packed = {.instance = {.mesh = &copied}, .batch = &batch};
+    const r3d_batch_draw_t packed = {.instance = {.mesh = &copied, .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+                                     .batch = &batch};
     raster_t raster = {.instances = instances, .instance_count = 1, .batches = &packed, .batch_count = 1};
     raster.scratch = malloc(raster_culled_bytes(&raster));
     TEST_ASSERT_NOT_NULL(raster.scratch);
@@ -901,7 +906,8 @@ test_printed_views_match_the_declared_names(void) {
 static void
 test_meshlet_writer_accepts_the_last_uint16_id(void) {
     const r3d_lit_mesh_t meshes[] = {{.cluster_count = UINT16_MAX - 1}, {.cluster_count = 1}};
-    const r3d_instance_t instances[] = {{.mesh = &meshes[0]}, {.mesh = &meshes[1]}};
+    const r3d_instance_t instances[] = {{.mesh = &meshes[0], .cluster = R3D_INSTANCE_ALL_CLUSTERS},
+                                        {.mesh = &meshes[1]}};
     const raster_t raster = {.instances = instances, .instance_count = 2};
     raster_meshlets_t state = {0};
     const raster_attachment_t view = raster_meshlets_view(&state);

@@ -25,6 +25,7 @@
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
+#include "render/raster_internal.h"
 #include "render/view/raster_cull_view.h"
 #include "testkit/cleanup.h"
 
@@ -141,7 +142,7 @@ static void
 test_a_mesh_with_no_model_draws_where_it_is(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
-    const r3d_instance_t one = {&red.mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t one = {&red.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     const drawn_t drawn = draw(&one, 1);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 0.0F));
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 3.0F));
@@ -161,8 +162,8 @@ test_two_instances_appear_at_their_own_models(void) {
 
     make_quad(&work->red, 255, 0, 0, 0);
     make_quad(&work->green, 0, 255, 0, 0);
-    const r3d_instance_t red_alone = {&work->red.mesh, NULL, NULL, NULL, false};
-    const r3d_instance_t green_alone = {&work->green.mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t red_alone = {&work->red.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
+    const r3d_instance_t green_alone = {&work->green.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     drawn_t alone = draw(&red_alone, 1);
     const uint16_t red_pixel = pixel(alone.color, 0.0F);
     free(alone.scratch);
@@ -173,8 +174,8 @@ test_two_instances_appear_at_their_own_models(void) {
 
     work->left = placed(-3.0F, 0.0F, 1.0F);
     work->right = placed(3.0F, 0.0F, 1.0F);
-    const r3d_instance_t both[] = {{&work->red.mesh, &work->left, NULL, NULL, false},
-                                   {&work->green.mesh, &work->right, NULL, NULL, false}};
+    const r3d_instance_t both[] = {{&work->red.mesh, &work->left, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                   {&work->green.mesh, &work->right, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
     const drawn_t drawn = draw(both, 2);
     TEST_ASSERT_EQUAL_HEX16(red_pixel, pixel(drawn.color, -3.0F));
     TEST_ASSERT_EQUAL_HEX16(green_pixel, pixel(drawn.color, 3.0F));
@@ -205,8 +206,8 @@ test_position_ticks_keep_a_placed_instance_in_model_units(void) {
     work->ticks.node.bounds = work->ticks.cluster.bounds;
     work->ticks.mesh.position_scale = POSITION_SCALE;
     const mat4f_t model = placed(3.0F, 0.0F, 1.0F);
-    const r3d_instance_t reference = {&work->unit.mesh, &model, NULL, NULL, false},
-                         scaled = {&work->ticks.mesh, &model, NULL, NULL, false};
+    const r3d_instance_t reference = {&work->unit.mesh, &model, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                         scaled = {&work->ticks.mesh, &model, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     const drawn_t expected = draw(&reference, 1);
     const drawn_t actual = draw(&scaled, 1);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(actual.color, 3.0F));
@@ -244,8 +245,8 @@ test_a_scale_widens_an_instance_about_its_position(void) {
     make_quad(&red, 255, 0, 0, 0);
     /* 1.5 units from the centre is outside the unit quad and inside a scale of 2. */
     const mat4f_t doubled_at = placed(0.0F, 0.0F, 2.0F);
-    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL, false};
-    const r3d_instance_t doubled = {&red.mesh, &doubled_at, NULL, NULL, false};
+    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
+    const r3d_instance_t doubled = {&red.mesh, &doubled_at, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     drawn_t drawn = draw(&plain, 1);
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 1.5F));
     free(drawn.scratch);
@@ -262,8 +263,8 @@ test_a_rotation_turns_an_instance_about_its_position(void) {
     transformf_t pose = transformf_identity();
     transformf_set_rotation(&pose, (quatf_t){0, 1, 0, 0});
     const mat4f_t half_turn = transformf_compute_matrix(&pose);
-    const r3d_instance_t as_built = {&offset.mesh, NULL, NULL, NULL, false};
-    const r3d_instance_t turned = {&offset.mesh, &half_turn, NULL, NULL, false};
+    const r3d_instance_t as_built = {&offset.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
+    const r3d_instance_t turned = {&offset.mesh, &half_turn, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     drawn_t drawn = draw(&as_built, 1);
     TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 3.0F));
     TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, -3.0F));
@@ -285,10 +286,10 @@ test_a_nearer_instance_covers_a_farther_one_whichever_is_drawn_first(void) {
     make_quad(&work->red, 255, 0, 0, 0);
     make_quad(&green, 0, 255, 0, 0);
     const mat4f_t nearer = placed(0.0F, -2.0F, 1.0F);
-    const r3d_instance_t near_first[] = {{&green.mesh, &nearer, NULL, NULL, false},
-                                         {&work->red.mesh, NULL, NULL, NULL, false}};
-    const r3d_instance_t far_first[] = {{&work->red.mesh, NULL, NULL, NULL, false},
-                                        {&green.mesh, &nearer, NULL, NULL, false}};
+    const r3d_instance_t near_first[] = {{&green.mesh, &nearer, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                         {&work->red.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
+    const r3d_instance_t far_first[] = {{&work->red.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                                        {&green.mesh, &nearer, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}};
     drawn_t drawn = draw(near_first, 2);
     const uint16_t first = pixel(drawn.color, 0.0F);
     free(drawn.scratch);
@@ -344,8 +345,8 @@ test_world_boxes_keep_every_copy_s_pixels_depth_and_clusters(void) {
     for (int i = 0; i < COPIES; i++) {
         const r3d_lit_mesh_t* mesh = i % 2 == 0 ? &unit->mesh : &ticks->mesh;
         boxes[i] = r3d_lit_mesh_world_bounds(mesh, &models[i]);
-        tested[i] = (r3d_instance_t){mesh, &models[i], NULL, NULL, false};
-        boxed[i] = (r3d_instance_t){mesh, &models[i], &boxes[i], NULL, false};
+        tested[i] = (r3d_instance_t){mesh, &models[i], NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
+        boxed[i] = (r3d_instance_t){mesh, &models[i], &boxes[i], NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     }
     const drawn_t expected = draw(tested, COPIES);
     const drawn_t actual = draw(boxed, COPIES);
@@ -366,15 +367,20 @@ test_world_boxes_keep_every_copy_s_pixels_depth_and_clusters(void) {
 }
 
 static void
+expect_world_box_at_centre(const r3d_lit_mesh_t* mesh, const box3f_t* box, bool visible) {
+    const r3d_instance_t boxed = {mesh, NULL, box, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
+    const drawn_t drawn = draw(&boxed, 1);
+    TEST_ASSERT_EQUAL_INT(visible, drawn.stats.clusters);
+    TEST_ASSERT_EQUAL_INT(visible, pixel(drawn.color, 0.0F) != CLEAR);
+    free(drawn.scratch);
+}
+
+static void
 test_an_instance_whose_world_box_is_off_screen_is_skipped(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
     const box3f_t behind = {{-1.0F, -1.0F, -30.0F}, {1.0F, 1.0F, -20.0F}};
-    const r3d_instance_t boxed = {&red.mesh, NULL, &behind, NULL, false};
-    const drawn_t drawn = draw(&boxed, 1);
-    TEST_ASSERT_EQUAL_INT(0, drawn.stats.clusters);
-    TEST_ASSERT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 0.0F));
-    free(drawn.scratch);
+    expect_world_box_at_centre(&red.mesh, &behind, false);
 }
 
 /* The camera at z = -10 sees x and y within the depth from it, so at z = 0 a
@@ -396,12 +402,12 @@ static void
 test_a_world_box_wholly_outside_one_plane_skips_its_instance(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
-    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t plain = {&red.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     const drawn_t seen = draw(&plain, 1);
     TEST_ASSERT_EQUAL_INT(1, seen.stats.clusters);
     free(seen.scratch);
     for (size_t i = 0; i < sizeof OUTSIDE / sizeof OUTSIDE[0]; i++) {
-        const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[i].box, NULL, false};
+        const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[i].box, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
         const drawn_t drawn = draw(&boxed, 1);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, drawn.stats.clusters, OUTSIDE[i].side);
         TEST_ASSERT_EQUAL_INT_MESSAGE(0, drawn.stats.triangles, OUTSIDE[i].side);
@@ -427,8 +433,8 @@ test_a_world_box_straddling_a_plane_keeps_the_instance_and_its_pixels(void) {
         transformf_set_position(&pose, (vec3f_t){EDGES[i].x, EDGES[i].y, 0.0F});
         const mat4f_t model = transformf_compute_matrix(&pose);
         const box3f_t box = r3d_lit_mesh_world_bounds(&red.mesh, &model);
-        const r3d_instance_t unboxed = {&red.mesh, &model, NULL, NULL, false},
-                             boxed = {&red.mesh, &model, &box, NULL, false};
+        const r3d_instance_t unboxed = {&red.mesh, &model, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS},
+                             boxed = {&red.mesh, &model, &box, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
         const drawn_t expected = draw(&unboxed, 1);
         const drawn_t actual = draw(&boxed, 1);
         TEST_ASSERT_EQUAL_INT_MESSAGE(1, expected.stats.clusters, EDGES[i].side);
@@ -440,18 +446,14 @@ test_a_world_box_straddling_a_plane_keeps_the_instance_and_its_pixels(void) {
         free(actual.scratch);
     }
     const box3f_t across_near = {{-0.1F, -0.1F, -9.5F}, {0.1F, 0.1F, -8.5F}};
-    const r3d_instance_t boxed = {&red.mesh, NULL, &across_near, NULL, false};
-    const drawn_t drawn = draw(&boxed, 1);
-    TEST_ASSERT_EQUAL_INT(1, drawn.stats.clusters);
-    TEST_ASSERT_NOT_EQUAL_HEX16(CLEAR, pixel(drawn.color, 0.0F));
-    free(drawn.scratch);
+    expect_world_box_at_centre(&red.mesh, &across_near, true);
 }
 
 static void
 test_with_culling_off_an_off_screen_world_box_does_not_skip(void) {
     quad_t red;
     make_quad(&red, 255, 0, 0, 0);
-    const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[0].box, NULL, false};
+    const r3d_instance_t boxed = {&red.mesh, NULL, &OUTSIDE[0].box, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     const drawn_t on = draw(&boxed, 1);
     TEST_ASSERT_EQUAL_INT(0, on.stats.clusters);
     free(on.scratch);
@@ -651,12 +653,14 @@ batch_rig(void) {
 static void
 draw_batch_and_each(batch_rig_t* rig, const r3d_batch_t* batch, int copies, bool backdrop, drawn_t* got,
                     drawn_t* want) {
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, backdrop}, batch, 0};
+    const r3d_batch_draw_t batched = {
+        {&rig->q.mesh, NULL, NULL, NULL, backdrop, R3D_INSTANCE_ALL_CLUSTERS}, batch, 0, 0, 0.0F};
     *got = draw_with(NULL, 0, &batched, 1);
     for (int i = 0; i < copies; i++) {
         rig->models[i] = r3d_batch_copy_model(batch, i);
         r3d_batch_copy_mesh(batch, &rig->q.mesh, i, &rig->views[i]);
-        rig->one_each[i] = (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL, backdrop};
+        rig->one_each[i] =
+            (r3d_instance_t){&rig->views[i], &rig->models[i], NULL, NULL, backdrop, R3D_INSTANCE_ALL_CLUSTERS};
     }
     *want = draw(rig->one_each, copies);
 }
@@ -750,11 +754,12 @@ test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour(void) {
     rig->turns[FAR] = turn_about_z(0.0F);
     uint32_t rungs = 0;
     r3d_batch_t batch = batch_of(&rig->q, &chunk, rig->places, rig->turns, COPIES);
-    batch.far = &far.mesh;
-    batch.far_radius = r3d_batch_copy_radius(&far.mesh);
+    const r3d_far_t level = {&far.mesh, 0.5F, r3d_batch_copy_radius(&far.mesh), R3D_FAR_CARDS, 0, 0};
+    batch.fars = &level;
+    batch.far_count = 1;
     batch.rungs = &rungs;
-    batch.far_error = 0.5F;
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, false}, &batch, 0};
+    const r3d_batch_draw_t batched = {
+        {&rig->q.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}, &batch, 0, 0, 0.0F};
     render_settings_t settings = RENDER_SETTINGS_DEFAULT;
     settings.lod.tolerance_px = 2.0F;
     settings.lod.hysteresis_px = 0.25F;
@@ -818,6 +823,7 @@ typedef struct {
 
 typedef struct {
     quad_t near, far;
+    r3d_far_t levels[R3D_BATCH_FARS_MAX];
     r3d_copy_chunk_t chunk;
     r3d_copy_place_t places[PICK_COPIES];
     r3d_copy_turn_t turns[PICK_COPIES];
@@ -828,6 +834,8 @@ typedef struct {
     render_settings_t settings;
     raster_t raster;
     raster_cull_t* cull_view;
+    raster_attachment_t cull_attachment;
+    const raster_attachment_t* attachments[1];
     float scale; /* what the model scales by: 1 without one */
 } pick_rig_t;
 
@@ -878,12 +886,14 @@ pick_rig(const pick_spec_t* spec) {
         r->turns[c] = turn_about_z(0.0F);
     }
     r->batch = batch_of(&r->near, &r->chunk, r->places, r->turns, PICK_COPIES);
-    r->batch.far = &r->far.mesh;
-    r->batch.far_radius = spec->far_radius > 0.0F ? spec->far_radius : r3d_batch_copy_radius(&r->far.mesh);
+    const float radius = spec->far_radius > 0.0F ? spec->far_radius : r3d_batch_copy_radius(&r->far.mesh);
+    r->levels[0] = (r3d_far_t){&r->far.mesh, 0.5F, radius, R3D_FAR_CARDS, 0, 0};
+    r->batch.fars = r->levels;
+    r->batch.far_count = 1;
     r->batch.rungs = &r->rungs;
-    r->batch.far_error = 0.5F;
     r->scale = spec->scale > 0.0F ? spec->scale : 1.0F;
-    r->draw = (r3d_batch_draw_t){{&r->near.mesh, NULL, NULL, NULL, false}, &r->batch, 0};
+    r->draw =
+        (r3d_batch_draw_t){{&r->near.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}, &r->batch, 0, 0, 0.0F};
     if (spec->scale > 0.0F) {
         r->model = mat4f_identity();
         r->model.m[0][0] = r->model.m[1][1] = r->model.m[2][2] = spec->scale;
@@ -904,6 +914,26 @@ pick_rig(const pick_spec_t* spec) {
     return r;
 }
 
+static void
+pick_resize(pick_rig_t* r) {
+    void* scratch = realloc(r->raster.scratch, raster_scratch_bytes(&r->raster));
+    TEST_ASSERT_NOT_NULL(scratch);
+    r->raster.scratch = scratch;
+}
+
+static raster_cull_t*
+pick_attach_cull_view(pick_rig_t* r) {
+    r->cull_view = memory_alloc(sizeof *r->cull_view, MEMORY_PSRAM);
+    TEST_ASSERT_NOT_NULL(r->cull_view);
+    memset(r->cull_view, 0, sizeof *r->cull_view);
+    r->cull_attachment = raster_cull_view(r->cull_view);
+    r->attachments[0] = &r->cull_attachment;
+    r->raster.attachments = r->attachments;
+    r->raster.attachment_count = sizeof r->attachments / sizeof r->attachments[0];
+    pick_resize(r);
+    return r->cull_view;
+}
+
 static render_view_t
 pick_view(pick_rig_t* r, float eye_z) {
     fixture_camera_t camera = CAMERA;
@@ -911,11 +941,27 @@ pick_view(pick_rig_t* r, float eye_z) {
     return render_view_fixture(&camera, &r->raster, 0);
 }
 
+static void
+pick_seed(pick_rig_t* r, uint32_t far) {
+    for (int c = 0; c < PICK_COPIES; c++) {
+        bits32_field_put(&r->rungs, c, R3D_BATCH_RUNG_BITS, (far >> c) & 1U);
+    }
+}
+
+static uint32_t
+pick_bits(const pick_rig_t* r) {
+    uint32_t far = 0;
+    for (int c = 0; c < PICK_COPIES; c++) {
+        far |= (bits32_field_get(&r->rungs, c, R3D_BATCH_RUNG_BITS) != 0 ? 1U : 0U) << c;
+    }
+    return far;
+}
+
 /* Which copies the census kept draw the impostor, as bits, with the rung
  * bits `was` standing before it and the eye at z = `eye_z`. */
 static uint32_t
 pick_census(pick_rig_t* r, float eye_z, uint32_t was) {
-    r->rungs = was;
+    pick_seed(r, was);
     const render_view_t view = pick_view(r, eye_z);
     (void)raster_census(&r->raster, &view);
     uint32_t far = 0;
@@ -931,7 +977,7 @@ pick_census(pick_rig_t* r, float eye_z, uint32_t was) {
 /* Draws at `eye_z` with the rung bits `was`, so the raster holds that census as drawn. */
 static void
 pick_draw(pick_rig_t* r, float eye_z, uint32_t was) {
-    r->rungs = was;
+    pick_seed(r, was);
     const render_view_t view = pick_view(r, eye_z);
     (void)raster_draw(&r->raster, &view);
 }
@@ -966,24 +1012,14 @@ test_disabling_far_draws_the_batch_mesh_without_picking_a_rung(void) {
     enum { FAR_COPIES = 1, FAR_COPY = PICK_COPIES - FAR_COPIES };
 
     pick_rig_t* r = pick_rig(&PICK_DEFAULT);
-    raster_cull_t* state = memory_alloc(sizeof *state, MEMORY_PSRAM);
-    TEST_ASSERT_NOT_NULL(state);
-    r->cull_view = state;
-    memset(state, 0, sizeof *state);
-    const raster_attachment_t attachment = raster_cull_view(state);
-    const raster_attachment_t* const attachments[] = {&attachment};
-    r->raster.attachments = attachments;
-    r->raster.attachment_count = sizeof attachments / sizeof attachments[0];
-    void* scratch = realloc(r->raster.scratch, raster_scratch_bytes(&r->raster));
-    TEST_ASSERT_NOT_NULL(scratch);
-    r->raster.scratch = scratch;
+    raster_cull_t* state = pick_attach_cull_view(r);
     const render_view_t view = render_view_fixture(&CAMERA, &r->raster, 0);
     render_view_t second;
     bool listed = false;
     static const bool options[] = {true, false};
     for (size_t i = 0; i < sizeof options / sizeof options[0]; i++) {
-        r->rungs = 0U;
         const bool far = options[i];
+        const uint32_t held = far ? 0U : r->rungs;
         r->settings.lod.far = far;
         (void)raster_draw(&r->raster, &view);
         TEST_ASSERT_EQUAL_INT(PICK_COPIES, raster_drawn_count(&r->raster));
@@ -992,7 +1028,7 @@ test_disabling_far_draws_the_batch_mesh_without_picking_a_rung(void) {
         (void)raster_cull_second_view(state, &r->raster, NULL, &second, &listed);
         TEST_ASSERT_EQUAL_INT(far ? FAR_COPIES : 0, state->frame.copies_far);
         if (!far) {
-            TEST_ASSERT_EQUAL_UINT32_MESSAGE(0U, r->rungs, "with lod.far off no rung bit is written");
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(held, r->rungs, "with lod.far off no rung bit is written");
         }
     }
     pick_rig_free(r);
@@ -1004,14 +1040,14 @@ test_each_copy_holds_its_own_rung_bit(void) {
     pick_rig_t* r = pick_rig(&PICK_DEFAULT);
     /* The farther copy flips and the nearer stays near, whichever it is. */
     TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, -10.0F, 0U));
-    TEST_ASSERT_EQUAL_UINT32(2U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_bits(r));
     pick_rig_free(r);
     r = pick_rig(&swapped);
     TEST_ASSERT_EQUAL_UINT32(1U, pick_census(r, -10.0F, 0U));
-    TEST_ASSERT_EQUAL_UINT32(1U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(1U, pick_bits(r));
     /* A copy held far by its own bit, the other held near by its own. */
     TEST_ASSERT_EQUAL_UINT32(1U, pick_census(r, -10.0F, 1U));
-    TEST_ASSERT_EQUAL_UINT32(1U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(1U, pick_bits(r));
     pick_rig_free(r);
 }
 
@@ -1027,10 +1063,10 @@ test_with_picks_off_a_copy_keeps_the_side_its_rung_bit_holds(void) {
     TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, near_pose, 2U));
     r->raster.picks_levels = false;
     TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, near_pose, 2U));
-    TEST_ASSERT_EQUAL_UINT32(2U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_bits(r));
     /* And a near one stays near where picks would send it far. */
     TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, far_pose, 0U));
-    TEST_ASSERT_EQUAL_UINT32(0U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_bits(r));
     r->raster.picks_levels = true;
     TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, far_pose, 0U));
     pick_rig_free(r);
@@ -1044,17 +1080,17 @@ test_a_census_reports_a_level_change_only_when_a_rung_flips(void) {
     const float tolerance = r->settings.lod.tolerance_px;
     const float pose = pick_threshold(r, 1, true) + 3.0F;
     pick_draw(r, pose, 0U);
-    pick_draw(r, pose, r->rungs);
+    pick_draw(r, pose, pick_bits(r));
     TEST_ASSERT_FALSE(raster_census_changed(&r->raster));
-    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, pose, r->rungs));
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, pose, pick_bits(r)));
     TEST_ASSERT_FALSE(raster_census_changed(&r->raster));
     r->settings.lod.tolerance_px = LOOSE_PX;
-    TEST_ASSERT_EQUAL_UINT32(PICK_ALL, pick_census(r, pose, r->rungs));
+    TEST_ASSERT_EQUAL_UINT32(PICK_ALL, pick_census(r, pose, pick_bits(r)));
     TEST_ASSERT_TRUE(raster_census_changed(&r->raster));
-    pick_draw(r, pose, r->rungs);
+    pick_draw(r, pose, pick_bits(r));
     TEST_ASSERT_FALSE(raster_census_changed(&r->raster));
     r->settings.lod.tolerance_px = tolerance;
-    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, pose, r->rungs));
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, pose, pick_bits(r)));
     TEST_ASSERT_TRUE(raster_census_changed(&r->raster));
     pick_rig_free(r);
 }
@@ -1067,9 +1103,9 @@ test_a_finest_cut_draws_geometry_and_keeps_the_rungs(void) {
     TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, far_pose, 0U));
     r->raster.finest_levels = true;
     TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, far_pose, 2U));
-    TEST_ASSERT_EQUAL_UINT32(2U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(2U, pick_bits(r));
     TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, far_pose, 0U));
-    TEST_ASSERT_EQUAL_UINT32(0U, r->rungs);
+    TEST_ASSERT_EQUAL_UINT32(0U, pick_bits(r));
     r->raster.finest_levels = false;
     TEST_ASSERT_EQUAL_UINT32(2U, pick_census(r, far_pose, 2U));
     pick_rig_free(r);
@@ -1149,6 +1185,131 @@ test_the_impostor_band_is_the_tolerance_less_and_plus_the_hysteresis(void) {
 }
 
 static void
+test_a_far_chain_steps_once_and_holds_every_boundary(void) {
+    pick_rig_t* r = pick_rig(&(const pick_spec_t){0});
+    r->batch.far_count = R3D_BATCH_FARS_MAX;
+    r3d_lit_mesh_t other_meshes[R3D_BATCH_FARS_MAX - 1];
+    for (int k = 1; k < R3D_BATCH_FARS_MAX; k++) {
+        r->levels[k] = r->levels[0];
+        other_meshes[k - 1] = r->far.mesh;
+        r->levels[k].mesh = &other_meshes[k - 1];
+        r->levels[k].error = r->levels[k - 1].error * 2.0F;
+    }
+    raster_cull_t* state = pick_attach_cull_view(r);
+
+    const render_view_t distant = pick_view(r, -100.0F), near = pick_view(r, -4.0F);
+    const float focal = distant.lens.fx;
+    render_view_t second;
+    bool listed = false;
+    for (int rung = 1; rung <= r->batch.far_count; rung++) {
+        (void)raster_draw(&r->raster, &distant);
+        TEST_ASSERT_EQUAL_INT(rung, raster_drawn_copy(&r->raster, 0)->rung);
+        TEST_ASSERT_EQUAL_PTR(r->levels[rung - 1].mesh, raster_drawn_at(&r->raster, 0)->mesh);
+        TEST_ASSERT_EQUAL_INT(rung, bits32_field_get(&r->rungs, 1, R3D_BATCH_RUNG_BITS));
+        (void)raster_cull_second_view(state, &r->raster, NULL, &second, &listed);
+        TEST_ASSERT_EQUAL_INT(PICK_COPIES, state->frame.copies_far);
+
+        const float band = -r->batch.copy_radius - r->levels[rung - 1].error * focal / r->settings.lod.tolerance_px;
+        const render_view_t between = pick_view(r, band);
+        (void)raster_census(&r->raster, &between);
+        TEST_ASSERT_EQUAL_INT(rung, raster_drawn_copy(&r->raster, 0)->rung);
+        bits32_field_put(&r->rungs, 0, R3D_BATCH_RUNG_BITS, (uint32_t)(rung - 1));
+        (void)raster_census(&r->raster, &between);
+        TEST_ASSERT_EQUAL_INT(rung - 1, raster_drawn_copy(&r->raster, 0)->rung);
+        bits32_field_put(&r->rungs, 0, R3D_BATCH_RUNG_BITS, (uint32_t)rung);
+    }
+
+    r->settings.lod.far = false;
+    const uint32_t held = r->rungs;
+    (void)raster_census(&r->raster, &near);
+    TEST_ASSERT_EQUAL_PTR(&r->near.mesh, raster_drawn_at(&r->raster, 0)->mesh);
+    TEST_ASSERT_EQUAL_UINT32(held, r->rungs);
+    r->settings.lod.far = true;
+    for (int rung = r->batch.far_count - 1; rung >= 0; rung--) {
+        (void)raster_census(&r->raster, &near);
+        TEST_ASSERT_EQUAL_INT(rung, raster_drawn_copy(&r->raster, 0)->rung);
+    }
+    pick_rig_free(r);
+}
+
+static void
+test_view_mapping_matches_the_python_hemisphere_grid_and_strip(void) {
+    enum { SIDE = 4 };
+
+    /* Generated by view_index(hemi=True) and strip_row in r3d/cards/octahedral/views.py. */
+    static const struct {
+        vec3f_t direction;
+        int cell, row;
+    } cases[] = {
+        {{1.0F, 0.0F, 0.0F}, 15, 0},  {{-1.0F, 0.0F, 0.0F}, 0, 0},  {{0.0F, 0.0F, 1.0F}, 3, 0},
+        {{0.0F, 0.0F, -1.0F}, 12, 0}, {{0.0F, 1.0F, 0.0F}, 10, 3},  {{1.0F, -3.0F, 1.0F}, 11, 0},
+        {{2.0F, 1.0F, -1.0F}, 14, 1}, {{-1.0F, 2.0F, -3.0F}, 8, 1}, {{-3.0F, 4.0F, 1.0F}, 5, 2},
+        {{1.0F, 3.0F, 2.0F}, 7, 2},   {{4.0F, 9.0F, -2.0F}, 10, 2}, {{0.5F, 4.0F, 0.5F}, 10, 3},
+    };
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        TEST_ASSERT_EQUAL_INT(cases[i].cell, r3d_batch_view_cluster(cases[i].direction, SIDE, false));
+        TEST_ASSERT_EQUAL_INT(cases[i].row, r3d_batch_view_cluster(cases[i].direction, SIDE, true));
+    }
+}
+
+static void
+test_an_axial_copy_faces_the_eye_about_its_own_up(void) {
+    pick_rig_t* r = pick_rig(&(const pick_spec_t){0});
+    r->levels[0].kind = R3D_FAR_AXIAL;
+    r->turns[0] = turn_about_z(0.5F);
+    fixture_camera_t camera = CAMERA;
+    camera.eye = (vec3f_t){3.0F, 4.0F, -30.0F};
+    const render_view_t view = render_view_fixture(&camera, &r->raster, 0);
+    (void)raster_census(&r->raster, &view);
+    TEST_ASSERT_EQUAL_INT(1, raster_drawn_copy(&r->raster, 0)->rung);
+    r3d_lens_t lens;
+    r3d_lens_init(&lens, &view, 1);
+    const mat4f_t world_from_lens = mat4f_invert_affine(lens.m);
+    raster_drawn_place(&r->raster, 0, &lens);
+    mat4f_pre_mul_affine(&world_from_lens, &lens.m);
+
+    const mat4f_t original = r3d_batch_copy_model(&r->batch, 0);
+    const vec3f_t up = mat4f_apply(&original, vec3f_unit_y());
+    const vec3f_t eye = view.position;
+    const vec3f_t horizontal = vec3f_sub(eye, vec3f_scale(up, vec3f_dot(eye, up)));
+    const vec3f_t normal = mat4f_apply(&lens.m, vec3f_unit_z());
+    TEST_ASSERT_FLOAT_WITHIN(1e-5F, 1.0F, vec3f_dot(normal, vec3f_normalize(horizontal)));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5F, 1.0F, vec3f_dot(up, mat4f_apply(&lens.m, vec3f_unit_y())));
+    pick_rig_free(r);
+}
+
+static void
+test_fixed_far_views_draw_just_the_selected_cluster(void) {
+    enum { SIDE = 2, CLUSTERS = SIDE * SIDE, BACK_CELL = 2 };
+
+    pick_rig_t* r = pick_rig(&(const pick_spec_t){0});
+    r3d_lit_cluster_t clusters[CLUSTERS];
+    for (int i = 0; i < CLUSTERS; i++) {
+        clusters[i] = r->far.cluster;
+    }
+    r->far.mesh.clusters = clusters;
+    r->far.mesh.cluster_count = CLUSTERS;
+    r->far.node.count = CLUSTERS;
+    r->levels[0].kind = R3D_FAR_VIEWS;
+    r->levels[0].views = SIDE;
+    pick_resize(r);
+    const render_view_t view = pick_view(r, -30.0F);
+    (void)raster_draw(&r->raster, &view);
+    const uint16_t* kept = raster_carve(&r->raster).culled;
+    TEST_ASSERT_EQUAL_UINT16(1, kept[0]);
+    TEST_ASSERT_EQUAL_UINT16(BACK_CELL, kept[1]);
+    TEST_ASSERT_EQUAL_INT(BACK_CELL, raster_drawn_at(&r->raster, 0)->cluster);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, raster_drawn_copy(&r->raster, 0)->yaw);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), raster_color(&r->raster)[CENTER * SIZE + CENTER]);
+
+    clusters[BACK_CELL].bounds = (box3s_t){{100, 100, 0}, {102, 102, 0}};
+    (void)raster_census(&r->raster, &view);
+    TEST_ASSERT_EQUAL_UINT16(0, kept[0]);
+    pick_rig_free(r);
+}
+
+static void
 test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours(void) {
     /* Two sets of a mesh with two vertices and one back colour: each set its
      * front colours, then its back ones, colour_stride elements apart. */
@@ -1183,10 +1344,11 @@ test_a_chunk_off_screen_draws_none_of_its_copies(void) {
         rig->turns[i] = turn_about_z(0.0F);
     }
     const r3d_batch_t batch = batch_of(&rig->q, chunks, rig->places, rig->turns, R3D_BATCH_CHUNK_COPIES + 1);
-    const r3d_batch_draw_t batched = {{&rig->q.mesh, NULL, NULL, NULL, false}, &batch, 0};
+    const r3d_batch_draw_t batched = {
+        {&rig->q.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}, &batch, 0, 0, 0.0F};
     const drawn_t got = draw_with(NULL, 0, &batched, 1);
     TEST_ASSERT_EQUAL_INT(1, got.drawn_count);
-    const r3d_instance_t alone = {&rig->q.mesh, NULL, NULL, NULL, false};
+    const r3d_instance_t alone = {&rig->q.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS};
     const drawn_t want = draw(&alone, 1);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(want.color, got.color, SIZE * SIZE);
     free(want.scratch);
@@ -1194,7 +1356,8 @@ test_a_chunk_off_screen_draws_none_of_its_copies(void) {
 
     /* Every copy away: nothing drawn, and the picture still clears. */
     const r3d_batch_t away = batch_of(&rig->q, chunks, rig->places, rig->turns, R3D_BATCH_CHUNK_COPIES);
-    const r3d_batch_draw_t gone = {{&rig->q.mesh, NULL, NULL, NULL, false}, &away, 0};
+    const r3d_batch_draw_t gone = {
+        {&rig->q.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}, &away, 0, 0, 0.0F};
     const drawn_t none = draw_with(NULL, 0, &gone, 1);
     TEST_ASSERT_EQUAL_INT(0, none.drawn_count);
     for (int p = 0; p < SIZE * SIZE; p++) {
@@ -1217,7 +1380,8 @@ test_a_copy_off_screen_in_a_kept_chunk_is_skipped(void) {
     const r3d_copy_place_t places[] = {{{0, 0, 0}, 0}, {{(int16_t)lroundf(WIDE * unit), 0, 0}, 0}};
     const r3d_copy_turn_t turns[] = {turn_about_z(0.0F), turn_about_z(0.0F)};
     const r3d_batch_t batch = batch_of(&q, &chunk, places, turns, 2);
-    const r3d_batch_draw_t batched = {{&q.mesh, NULL, NULL, NULL, false}, &batch, 0};
+    const r3d_batch_draw_t batched = {
+        {&q.mesh, NULL, NULL, NULL, false, R3D_INSTANCE_ALL_CLUSTERS}, &batch, 0, 0, 0.0F};
     const drawn_t got = draw_with(NULL, 0, &batched, 1);
     TEST_ASSERT_EQUAL_INT(1, got.drawn_count);
     free(got.scratch);
@@ -1254,6 +1418,10 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_wider_impostor_widens_the_cull_but_not_the_pick);
     RUN_TEST(test_the_impostor_band_is_the_tolerance_less_and_plus_the_hysteresis);
     RUN_TEST(test_a_backdrop_batch_draws_each_copy_as_a_backdrop);
+    RUN_TEST(test_a_far_chain_steps_once_and_holds_every_boundary);
+    RUN_TEST(test_view_mapping_matches_the_python_hemisphere_grid_and_strip);
+    RUN_TEST(test_an_axial_copy_faces_the_eye_about_its_own_up);
+    RUN_TEST(test_fixed_far_views_draw_just_the_selected_cluster);
     RUN_TEST(test_a_copy_in_a_later_set_reads_that_set_s_front_and_back_colours);
     RUN_TEST(test_a_chunk_off_screen_draws_none_of_its_copies);
     RUN_TEST(test_a_copy_off_screen_in_a_kept_chunk_is_skipped);
