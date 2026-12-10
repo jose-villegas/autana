@@ -1,0 +1,10 @@
+[[rows]]
+label = "Italian cypress"
+objects = ["Bistro_Research_Exterior__lod0_Italian_Cypress6_3933"]
+
+[[rows]]
+label = "Street lamp"
+objects = [
+    "Bistro_Research_Exterior_Paris_StreetLight_01B___9__6311",
+    "Bistro_Research_Exterior_Paris_StreetLight_Glass_01B___9__6367",
+]

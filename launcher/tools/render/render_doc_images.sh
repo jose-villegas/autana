@@ -55,9 +55,6 @@ done
 
 DEMO_SCENE=launcher/demo/sponza/sponza.scene.toml
 DEMO_OBJECT=atrium_fitted_full
-# The prototype the GPU stage circles for docs/render/offline/Impostors.md, and its octahedral grid side.
-ORBIT_MATERIAL=vase
-ORBIT_SIDE=16
 # The skinned mesh the skeleton and skin figures draw, a cached bake, and its clip.
 SKIN_BAKE=capybara.glb
 SKIN_CLIP=gallop
@@ -81,8 +78,7 @@ fi
 if [ "${1:-}" = --stage ]; then
     if [ "${2:-}" = gpu ] && [ "${3:-}" != --inputs ]; then
         shift 2
-        exec sh "$TOOLS_DIR/run_doc_gpu.sh" --scene "$DEMO_SCENE" --object "$DEMO_OBJECT" \
-            --orbit-material "$ORBIT_MATERIAL" --orbit-side "$ORBIT_SIDE" "$@"
+        exec sh "$TOOLS_DIR/run_doc_gpu.sh" --scene "$DEMO_SCENE" --object "$DEMO_OBJECT" "$@"
     fi
     . "$ROOT/scripts/lib/python.sh"
     # --inputs needs no third-party module (doc_stages.py checks the Python version).
@@ -458,7 +454,8 @@ run "$PYTHON" launcher/tools/render/impostor_figures.py switch docs/render/offli
     --chart "$OUT/render/impostor-switch.png" --tables "$OUT/tables" > "$WORK/impostor-switch.log"
 run "$PYTHON" launcher/tools/render/impostor_figures.py path --scene launcher/demo/bistro/bistro.scene.toml \
     --object street_fitted_full --camera camera --stem impostor-path-bistro --label Bistro --out "$OUT/render" \
-    --tables "$OUT/tables" --work "$WORK/impostor-path" > "$WORK/impostor-path.log"
+    --tables "$OUT/tables" --work "$WORK/impostor-path" --config "$TOOLS_DIR/impostor_figures.toml" \
+    --orbit-out "$OUT/render/gpu/impostor-orbit.gif" > "$WORK/impostor-path.log"
 # --orphans scans this runner: impostor-bound-dark.png, impostor-switch-dark.png, impostor-path-bistro-dark.png,
 # impostor-path-bistro-sheet.png
 

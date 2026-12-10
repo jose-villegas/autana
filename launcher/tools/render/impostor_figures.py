@@ -5,12 +5,12 @@ launcher/tools/render/render_doc_images.sh runs each subcommand.
     python launcher/tools/render/impostor_figures.py bound OUT.png
     python launcher/tools/render/impostor_figures.py switch DATA.csv... --chart OUT.png --tables DIR
     python launcher/tools/render/impostor_figures.py path --scene SCENE.scene.toml --object NAME --camera NAME
-        --stem STEM --label TEXT --out DIR --tables DIR --work DIR
+        --stem STEM --label TEXT --out DIR --tables DIR --work DIR [--config TOML] [--orbit-out GIF]
 
 bound: a point off a card seen at an angle, and how far it shifts on screen.
 switch: from the switch rows octahedral/compare.py writes, one per prototype, method and height, the parallax
   error and silhouette overlap against the copy's height per method, and DIR/STEM.md per scene: each
-  prototype's switch height and mask bytes per method.
+  prototype's switch height and packed page bytes per method.
 path: the scene viewer's counts along the camera path with impostors drawn and with render.lod.far off: STEM.png,
   the triangles the impostors save and the copies drawn far; STEM-sheet.png, the frame whose pictures differ most
   both ways, their difference, and its changed places enlarged; DIR/STEM.md, the path's triangles both ways, and
@@ -35,7 +35,7 @@ from docs.figures import save_png
 from docs.plot_style import FAINT, INK, LABEL_SIZE, MUTED, SLOTS, figure, save_themes, style_axes, subplots
 from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
 from render.doc_tables import markdown
-from render_compare import diff_panel, diff_pixels, find_clusters, still_sheet
+from render_compare import diff_panel, find_clusters, still_sheet
 
 PERCENTILE = 95
 SWITCH_SIZE = (10, 7)
@@ -90,7 +90,7 @@ def switch_height(rows):
 
 
 def switch_table(rows):
-    """A markdown table: each prototype's switch height and mask bytes per method."""
+    """A markdown table: each prototype's switch height and packed page bytes per method."""
     names = methods(rows)
     lines = []
     for prototype in sorted({row["prototype"] for row in rows}):
@@ -100,7 +100,7 @@ def switch_table(rows):
             height = switch_height(own)
             cells.append(f"{'never' if height is None else f'{height} px'}, {own[0]['page_bytes']:,} B")
         lines.append(cells)
-    return markdown(["Prototype", *(f"{method}: switch, masks" for method in names)], lines)
+    return markdown(["Prototype", *(f"{method}: switch, page bytes" for method in names)], lines)
 
 
 def switch(args):
@@ -189,12 +189,19 @@ def place_box(size):
 
 
 def place_panel(a, b, box):
-    """One changed place: B's pixels in `box` dimmed, the changed ones magenta, enlarged PLACE_ZOOM times."""
-    pa, pb = np.asarray(a.crop(box).convert("RGB")), np.asarray(b.crop(box).convert("RGB"))
-    changed = np.any(pa != pb, axis=2)
-    picture = Image.fromarray(diff_pixels(pb, changed))
-    return f"{int(changed.sum())} px, x{PLACE_ZOOM}", picture.resize(
-        (picture.width * PLACE_ZOOM, picture.height * PLACE_ZOOM), Image.NEAREST)
+    """Enlarge the changed pixels and their margin inside a selected place."""
+    label, picture = diff_panel(a.crop(box), b.crop(box), zoom=PLACE_ZOOM)
+    return label.replace(" changed", ""), picture
+
+
+def path_rows(a, b, label_a, label_b):
+    """Put the full path frames above the cropped overall and local diffs."""
+    box = place_box(a.size)
+    places = find_clusters(a, b, None, count=SHEET_PLACES, threshold=0, crop=box)
+    rows = [[(label_a, a), (label_b, b)], [diff_panel(a, b)]]
+    if places:
+        rows.append([place_panel(a, b, box(place)) for place in places])
+    return rows
 
 
 def path(args):
@@ -230,11 +237,16 @@ def path(args):
     index = max(range(len(far)), key=lambda frame: (changed[frame], far[frame]))
     a, b = (Image.fromarray(frames[index]) for frames in (without, with_far))
     at = f"{index * dt / 1000:.1f} s"
-    rows = [[(f"render.lod.far off, {at}", a), (f"impostors drawn, {far[index]} far", b), diff_panel(a, b)]]
-    places = find_clusters(a, b, None, count=SHEET_PLACES, threshold=0, crop=place_box(a.size))
-    if places:
-        rows.append([place_panel(a, b, place_box(a.size)(place)) for place in places])
-    save_png(still_sheet(rows), args.out / f"{args.stem}-sheet.png")
+    rows = path_rows(a, b, f"render.lod.far off, {at}", f"impostors drawn, {far[index]} far")
+    object_rows = []
+    if args.config is not None:
+        from r3d.cards.octahedral.orbit import eyes, orbit_rows, write_orbit
+
+        prototype, objects = orbit_rows(args.scene, args.object, args.config)
+        object_rows = [row.panels(eyes(row.centre, row.radius)[0]) for row in objects]
+        if args.orbit_out is not None:
+            write_orbit(args.orbit_out, [prototype, *objects])
+    save_png(still_sheet(rows + object_rows), args.out / f"{args.stem}-sheet.png")
     (args.tables / f"{args.stem}.md").write_text(path_table(args.label, runs, far), encoding="utf-8")
 
 
@@ -252,7 +264,11 @@ def main(argv=None):
         walk.add_argument(name, required=True, type=pathlib.Path)
     for name in ("--object", "--camera", "--stem", "--label"):
         walk.add_argument(name, required=True)
+    walk.add_argument("--config", type=pathlib.Path)
+    walk.add_argument("--orbit-out", type=pathlib.Path)
     args = parser.parse_args(argv)
+    if args.command == "path" and args.orbit_out and not args.config:
+        walk.error("--orbit-out needs --config")
     {"bound": bound, "switch": switch, "path": path}[args.command](args)
 
 

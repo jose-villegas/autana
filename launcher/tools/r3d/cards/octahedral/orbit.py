@@ -1,19 +1,14 @@
 #!/usr/bin/env python3
-"""One prototype circled: its textured source beside its crossed cards and its octahedral views, the source in its
-albedo and each impostor as the board draws a MASK1 card: its page's tint, the mean of its cards' corner colours, lit
-at the dithered luminance level of those corners. Then each impostor dimmed with the pixels where its silhouette
-differs from the source's in magenta. Writes a looping GIF to --out.
+"""Draw source objects beside the textured far levels used by the board.
 
-    python launcher/tools/r3d/cards/octahedral/orbit.py SCENE.scene.toml --object NAME (--match TEXT | --material NAME)
-        --side N --out OUT.gif
-
-The prototype is picked as compare.py picks one. The eye circles the prototype's sphere above its centre, so the
-octahedral grid covers the upper half. Colours are unlit albedo in 8-bit display values, before the panel's RGB565.
+    python launcher/tools/r3d/cards/octahedral/orbit.py SCENE.scene.toml --object NAME
+        --config FIGURES.toml --out OUT.gif
 """
 
 import argparse
 from pathlib import Path
 import sys
+import tomllib
 
 import numpy as np
 from PIL import Image
@@ -23,22 +18,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'render'))
 
 from docs.figures import save_gif  # noqa: E402
 from docs.plot_style import GIF_FPS, GIF_FRAMES, GIF_MILLISECONDS_PER_SECOND  # noqa: E402
-from r3d.cards.impostor import MASK_CUT, make_impostor, shape_sphere  # noqa: E402
-from r3d.cards.octahedral.compare import carved_object, prototypes  # noqa: E402
-from r3d.cards.views import PLANE_AXES, UP_AXIS, make_view_impostor  # noqa: E402
+from r3d.batch.copy_batches import FAR_AXIAL, FAR_KIND_NAMES  # noqa: E402
+from r3d.cards.far_chain import shape_sphere  # noqa: E402
+from r3d.cards.impostor import MASK_CUT, projected_mask_levels  # noqa: E402
+from r3d.cards.views import PLANE_AXES, UP_AXIS  # noqa: E402
 from r3d.cards.volume import replace_with_cards  # noqa: E402
+from r3d.geometry import compact  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
-from r3d.light import AlphaTest, albedo_from_uv, encode_srgb8  # noqa: E402
+from r3d.light import AlphaTest, encode_srgb8  # noqa: E402
+from r3d.mesh_import import bake_geometry, far_candidates  # noqa: E402
 from r3d.mesh_source import load_source, with_triangles  # noqa: E402
-from r3d.poses import camera_rays  # noqa: E402
+from r3d.objects.instances import Instance, place  # noqa: E402
+from r3d.poses import camera_rays, focal_px  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
-from render_compare import captioned, diff_pixels  # noqa: E402
+from render_compare import still_sheet  # noqa: E402
 
 ORBIT_PIXELS = 160  # each panel's side
 ORBIT_DISTANCE = 3.0  # the eye's distance from the prototype's centre, in sphere radii
 ORBIT_ELEVATION_DEGREES = 20  # the eye's height above the centre, as an angle
 BACKGROUND = 255  # the panels' white
-TEXTURE_LEVEL = 0  # the source's textures are sampled at their finest level
 
 
 def eyes(centre, radius):
@@ -52,39 +50,21 @@ def eyes(centre, radius):
     return centre + ORBIT_DISTANCE * radius * offsets
 
 
-def trace(query, eye, centre, radius):
-    """(hit mask, triangle, point) for each of the panel's pixels, row by row, the sphere just filling the panel."""
+def lens_for(eye, centre, radius):
     distance = np.linalg.norm(centre - eye)
-    lens = radius / np.sqrt(distance ** 2 - radius ** 2)
-    origins, directions = camera_rays(ORBIT_PIXELS, ORBIT_PIXELS, lens, eye, (centre - eye) / distance, 1)
-    hit, along, tri = query.first_hits(origins, directions)
-    return hit, tri, origins + directions * along[:, None]
+    return radius / np.sqrt(distance ** 2 - radius ** 2)
 
 
-def barycentric(corners, points):
-    """Barycentric weights (N x 3) of `points` in the triangles `corners` (N x 3 x 3)."""
-    a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
-    e1, e2, d = b - a, c - a, points - a
-    d11, d12, d22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
-    d31, d32 = (d * e1).sum(1), (d * e2).sum(1)
-    det = np.where(np.abs(d11 * d22 - d12 * d12) > 0, d11 * d22 - d12 * d12, 1.0)
-    v, w = (d22 * d31 - d12 * d32) / det, (d11 * d32 - d12 * d31) / det
-    return np.column_stack([1 - v - w, v, w])
-
-
-def source_albedo(model, tri, points):
-    """Linear albedo of the source at hits: each material's texture (or colour) times its vertex colours."""
-    bary = barycentric(model.p[model.tri_v[tri]], points)
-    albedo = np.ones((len(tri), 3))
-    for material in np.unique(model.tri_m[tri]):
-        rows = model.tri_m[tri] == material
-        kd = model.materials.get(model.names[material], {}).get('Kd', (1.0, 1.0, 1.0))
-        texture = model.textures[material]
-        uv = (model.uv[model.tri_t[tri[rows]]] * bary[rows, :, None]).sum(axis=1)
-        albedo[rows] = albedo_from_uv(texture, kd, uv, None if texture is None else np.full(len(uv), TEXTURE_LEVEL))
-    if model.colors is not None:
-        albedo *= (model.colors[model.tri_v[tri]] * bary[:, :, None]).sum(axis=1)
-    return albedo
+def trace(query, eye, centre, radius, turn=None):
+    """Trace the orbit camera, optionally moving its rays into a card's unturned frame."""
+    lens = lens_for(eye, centre, radius)
+    direction = centre - eye
+    origin, ray = camera_rays(ORBIT_PIXELS, ORBIT_PIXELS, lens, eye, direction / np.linalg.norm(direction), 1)
+    if turn is not None:
+        matrix, pivot = turn
+        origin, ray = place(origin - pivot, matrix, pivot), place(ray, matrix, 0)
+    hit, along, tri = query.first_hits(origin, ray)
+    return hit, tri[hit], origin[hit] + ray[hit] * along[hit, None]
 
 
 def picture(hit, colours):
@@ -94,73 +74,143 @@ def picture(hit, colours):
     return pixels.reshape(ORBIT_PIXELS, ORBIT_PIXELS, 3)
 
 
-def silhouette_diff(pixels, hit, source_hit):
-    """(the impostor's pixels dimmed with where its silhouette differs from the source's in magenta, that count)."""
-    differ = (hit != source_hit).reshape(ORBIT_PIXELS, ORBIT_PIXELS)
-    return diff_pixels(pixels, differ), int(differ.sum())
-
-
 class Drawn:
-    """An impostor's cards per view, traced and coloured, built once per view as the orbit first needs it."""
+    """Trace the packed page texels of the selected far level."""
 
-    def __init__(self, src, impostor, copy, cutoff):
-        self.src, self.impostor, self.copy, self.cutoff, self.views = src, impostor, copy, cutoff, {}
+    def __init__(self, src, level, copy):
+        self.src, self.level, self.copy = src, level, copy
+        self.shapes = level.shapes()
+        self.views = {}
+        self.mips = {}
+
+    def query(self, index):
+        if index not in self.views:
+            shape = self.shapes[index]
+            nothing = np.zeros(len(self.src.tri_v), dtype=bool)
+            cards = replace_with_cards(self.src, shape, [self.copy], nothing, nearest=True, mask_mips=True)
+            self.views[index] = RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, MASK_CUT))
+        return self.views[index]
 
     def draw(self, eye, centre, radius):
-        index = self.impostor.view(eye - centre)
-        if index not in self.views:
-            shape = self.impostor.shapes()[index]
-            nothing = np.zeros(len(self.src.tri_v), dtype=bool)
-            cards = replace_with_cards(self.src, shape, [self.copy], nothing, nearest=True)
-            self.views[index] = RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, self.cutoff))
-        query = self.views[index]
-        hit, tri, points = trace(query, eye, centre, radius)
-        colours = encode_srgb8(query.hit_filter.rgba(tri[hit], points[hit])[:, :3])
-        return hit, picture(hit, colours)
+        local = np.linalg.solve(self.copy.linear, eye - self.copy.position)
+        index = self.level.view(local)
+        horizontal = np.hypot(*local[list(PLANE_AXES)])
+        turn = None
+        if horizontal and (self.level.symmetric or self.level.kind == FAR_AXIAL):
+            sine, cosine = local[list(PLANE_AXES)] / horizontal
+            inverse_yaw = np.array([[cosine, 0, -sine], [0, 1, 0], [sine, 0, cosine]])
+            matrix = self.copy.linear @ inverse_yaw @ np.linalg.inv(self.copy.linear)
+            pivot = self.copy.position
+            turn = matrix, pivot
+        base = self.query(index)
+        model = base.hit_filter.source
+        corners = model.p[model.tri_v]
+        sides = np.array([model.textures[material].size[0] for material in model.tri_m])
+        texels = model.uv[model.tri_t] * sides[:, None, None]
+        level_count = len(self.shapes[index]['pages'][0].levels)
+        # Rays are traced in the unturned frame, but the mip footprint uses the camera's world-up basis.
+        if turn is not None:
+            corners = place(corners.reshape(-1, 3) - pivot, np.linalg.inv(matrix), pivot).reshape(corners.shape)
+        focal = focal_px(ORBIT_PIXELS, ORBIT_PIXELS, lens_for(eye, centre, radius))
+        mips = projected_mask_levels(corners, texels, eye, centre, focal, np.finfo(float).eps, level_count)
+        query = base
+        if mips.any():
+            key = index, tuple(mips)
+            if key not in self.mips:
+                mip_model = with_triangles(model, model.tri_v, model.tri_t, model.tri_m + mips)
+                self.mips[key] = RayQuery(model.p, model.tri_v, hit_filter=AlphaTest(mip_model, MASK_CUT))
+            query = self.mips[key]
+        hit, tri, points = trace(query, eye, centre, radius, turn)
+        colours = encode_srgb8(query.hit_filter.rgba(tri, points)[:, :3])
+        return Image.fromarray(picture(hit, colours))
+
+
+class OrbitRow:
+    """One source and the far levels shown alongside it, at a shared orbit pose."""
+
+    def __init__(self, label, source, copy, levels, keep_alpha):
+        self.label = label
+        self.source = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, keep_alpha))
+        self.centre, self.radius = shape_sphere(dict(positions=source.p))
+        self.levels = [(FAR_KIND_NAMES[level.kind], Drawn(source, level, copy)) for level in levels]
+
+    def panels(self, eye):
+        hit, tri, points = trace(self.source, eye, self.centre, self.radius)
+        albedo = self.source.hit_filter.rgba(tri, points, linear_albedo=True)[:, :3]
+        source = Image.fromarray(picture(hit, encode_srgb8(albedo)))
+        return [(f'{self.label} · source', source),
+                *((label, drawn.draw(eye, self.centre, self.radius)) for label, drawn in self.levels)]
+
+
+def source_row(src, names):
+    """Join the named source parts, retaining their individual materials and UVs."""
+    owners = [src.object_names.index(name) for name in names]
+    use = np.isin(src.tri_o, owners)
+    positions, tris = compact(src.p, src.tri_v[use])
+    colors = None if src.colors is None else src.colors[np.unique(src.tri_v[use])]
+    return with_triangles(src, tris, src.tri_t[use], src.tri_m[use], p=positions, colors=colors,
+                          tri_o=np.full(len(tris), owners[0]))
+
+
+def orbit_rows(scene_path, object_name, config):
+    """Load the retained prototype chain and bake missing comparison levels in memory."""
+    scene = load_scene(scene_path)
+    job = scene_mesh_renderer(scene, object_name)
+    if job is None:
+        raise ValueError(f'{object_name!r} must name a mesh renderer')
+    geometry = bake_geometry(job, scene, carve=True)
+    src = load_source(job.settings)
+    retained = next((shape for shape in geometry.shapes if shape.get('fars')), None)
+    if retained is None:
+        raise ValueError(f'{object_name!r} has no retained far levels to show')
+    copy, _ = retained['copies'][0]
+    name = src.object_names[int(copy.object_name)]
+    prototype = OrbitRow('retained prototype', source_row(src, [name]), copy, retained['fars'], job.settings.alpha_keep)
+    return prototype, comparison_rows(src, job, scene, geometry, config)
+
+
+def comparison_rows(src, job, scene, geometry, config):
+    """Draw configured objects using the prototype bake, with temporary levels for uncaptured parts."""
+    rows = []
+    for row in tomllib.loads(config.read_text(encoding='utf-8'))['rows']:
+        source = source_row(src, row['objects'])
+        owner = source.tri_o[0]
+        match = next(((shape, copy) for shape in geometry.shapes for copy, _ in shape['copies']
+                      if len(row['objects']) == 1 and int(copy.object_name) == owner), None)
+        if match is None:
+            centre, _ = shape_sphere(dict(positions=source.p))
+            copy = Instance(str(owner), np.eye(3), centre, False, 0.0)
+            shape = dict(copies=[(copy, None)], positions=source.p - centre)
+            levels = far_candidates(source, job, scene, geometry, shape)
+        else:
+            shape, copy = match
+            kept = {level.kind: level for level in shape.get('fars', ())}
+            candidates = far_candidates(src, job, scene, geometry, shape)
+            levels = [kept.get(level.kind, level) for level in candidates if level is not None]
+        if len([level for level in levels if level is not None]) != len(FAR_KIND_NAMES):
+            raise ValueError(f'{row["label"]}: the bake did not produce all comparison levels')
+        rows.append(OrbitRow(row['label'], source, copy, levels, job.settings.alpha_keep))
+    return rows
+
+
+def write_orbit(path, rows):
+    """Write all orbit rows, with every column shown at the same orbit angle."""
+    paths = [eyes(row.centre, row.radius) for row in rows]
+    frames = [np.asarray(still_sheet([row.panels(eye) for row, eye in zip(rows, positions, strict=True)]))
+              for positions in zip(*paths, strict=True)]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    save_gif(frames, path, GIF_MILLISECONDS_PER_SECOND / GIF_FPS)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('scene', type=Path)
     parser.add_argument('--object', required=True)
-    parser.add_argument('--match', action='append', default=[])
-    parser.add_argument('--material', action='append', default=[])
-    parser.add_argument('--side', required=True, type=int)
+    parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
     args = parser.parse_args(argv)
-    job = scene_mesh_renderer(load_scene(args.scene), args.object)
-    if job is None:
-        parser.error('--object must name a mesh renderer')
-    src = load_source(job.settings)
-    picked = prototypes(src, args.match, args.material)
-    if len(picked) != 1:
-        parser.error('give one --match or --material that names a prototype')
-    _, object_id = picked[0]
-    carved, _ = carved_object(src, object_id)
-    centre, radius = shape_sphere(carved)
-    copy = carved['copies'][0][0]
-    keep_alpha, seed = job.settings.alpha_keep, job.settings.seed
-    cutoff = keep_alpha or MASK_CUT
-    own = src.tri_o == object_id
-    alone = with_triangles(src, src.tri_v[own], src.tri_t[own], src.tri_m[own])
-    source = RayQuery(alone.p, alone.tri_v, hit_filter=AlphaTest(alone, keep_alpha))
-    octahedral, _, _ = make_view_impostor(src, carved, keep_alpha, seed, args.side, True)
-    methods = (('crossed cards', Drawn(src, make_impostor(src, carved, keep_alpha, seed), copy, cutoff)),
-               (f'octahedral {args.side}', Drawn(src, octahedral, copy, cutoff)))
-    frames = []
-    for eye in eyes(centre, radius):
-        truth, tri, points = trace(source, eye, centre, radius)
-        albedo = encode_srgb8(source_albedo(alone, tri[truth], points[truth]))
-        panels = [captioned(Image.fromarray(picture(truth, albedo)), 'source')]
-        differences = []
-        for label, drawn in methods:
-            hit, pixels = drawn.draw(eye, centre, radius)
-            panels.append(captioned(Image.fromarray(pixels), label))
-            marked, count = silhouette_diff(pixels, hit, truth)
-            differences.append(captioned(Image.fromarray(marked), f'{count} px differ'))
-        frames.append(np.concatenate([np.asarray(panel) for panel in panels + differences], axis=1))
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    save_gif(frames, args.out, GIF_MILLISECONDS_PER_SECOND / GIF_FPS)
+    prototype, rows = orbit_rows(args.scene, args.object, args.config)
+    write_orbit(args.out, [prototype, *rows])
     return 0
 
 

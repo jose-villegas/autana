@@ -1,7 +1,7 @@
 # Impostors
 
 An impostor is a far level of detail for a carved prototype. A batch draws a
-retained far level when the projected error fits its pixel budget.
+retained far level when the projected error fits its pixel budget<sup>[[161]](../../Citations.md#schaufler-1995)</sup>.
 
 ```mermaid
 flowchart LR
@@ -17,7 +17,7 @@ level its mesh, error, kind, view count and symmetry flag.
 | Level kind | Mesh and [LTEX](../../assets/formats/LTEX.md) data | Facing |
 |---|---|---|
 | Views | One quad and texture region per upper-hemisphere octahedral cell, or per elevation bin in the symmetry strip | The eye in copy-local space picks one cluster. Octahedral quads keep their baked orientation. The strip yaws toward the eye. |
-| Crossed cards | Textured quads on intersecting planes through the prototype | The planes keep the copy's orientation and draw together. |
+| Crossed cards | Textured quads on intersecting planes through the prototype, a billboard cloud<sup>[[133]](../../Citations.md#decoret-2003)</sup> | The planes keep the copy's orientation and draw together. |
 | Axial billboard | One upright quad with coverage and lit colour combined from azimuth samples | The quad yaws around the copy's up axis. |
 
 A symmetry test compares silhouette coverage from multiple azimuths. A
