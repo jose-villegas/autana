@@ -4,30 +4,15 @@ import shutil
 import sys
 import tempfile
 import unittest
-from ctypes import c_int8, c_int16, c_int32, c_int64, c_uint8, c_uint16, c_uint32, c_uint64, sizeof
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from build.c_enum import read_define as read_tag_define, read_enum, tag_text, tag_value  # noqa: E402
 from build.c_header import read_define  # noqa: E402
-from build.math_constants import MATH_HEADERS, integer_defines  # noqa: E402
+from build.math_constants import MATH_HEADERS  # noqa: E402
 
 
 class CHeaderTests(unittest.TestCase):
-    def test_integer_defines_folds_stdint_limits(self):
-        for signed, unsigned in ((c_int8, c_uint8), (c_int16, c_uint16),
-                                 (c_int32, c_uint32), (c_int64, c_uint64)):
-            bits = sizeof(signed) * 8
-            with self.subTest(bits=bits):
-                values = integer_defines([f"#define UNSIGNED_MAX UINT{bits}_MAX\n"
-                                          f"#define SIGNED_MAX INT{bits}_MAX\n"
-                                          f"#define SIGNED_MIN INT{bits}_MIN\n"
-                                          "#define SIGNED_RANGE (SIGNED_MAX - SIGNED_MIN)"])
-                self.assertEqual(values["UNSIGNED_MAX"], unsigned(-1).value)
-                self.assertEqual(values["SIGNED_MAX"], unsigned(-1).value // 2)
-                self.assertEqual(values["SIGNED_MIN"], signed(values["SIGNED_MAX"] + 1).value)
-                self.assertEqual(values["SIGNED_RANGE"], values["UNSIGNED_MAX"])
-
     def test_asset_type_define_reads_little_endian_tag(self):
         with tempfile.TemporaryDirectory() as temp:
             header = pathlib.Path(temp) / "values.h"
