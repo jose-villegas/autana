@@ -69,6 +69,7 @@ typedef struct {
     int copy_count;
     size_t curve_segments;
     bool curve_levels;
+    render_view_t curve_view; /* the view the visible curves' reach was measured through */
     r3d_batch_draw_t* copies;
     raster_instance_order_t* order; /* NULL when the draw walks census order */
 } raster_census_head_t;

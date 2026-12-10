@@ -977,6 +977,33 @@ test_a_curve_behind_drawn_depth_sets_up_nothing(void) {
     expect_shows(s, WALL, CARD);
 }
 
+#define FAR_BACK (4 * CAMERA_BACK) /* an eye this far back sees the line farther than the near eye sees the wall */
+
+/* A census drawn through another eye, as a second view draws it: the reach and depth the census measured hold
+ * only for its own eye. A far eye's census, drawn through the near eye, still shows the line over the wall. */
+static void
+test_a_census_drawn_through_another_eye_draws_its_curves_as_that_eye_sees_them(void) {
+    scene_t* s = line_over_wall(THICK, RED);
+    scene_raster(s, 2, false);
+    fixture_camera_t far = CAMERA;
+    far.eye.z = -(float)FAR_BACK;
+    const render_view_t census_view = render_view_fixture(&far, &s->raster, 0);
+    const render_view_t drawn_view = render_view_fixture(&CAMERA, &s->raster, 0);
+    const render_settings_t* original = s->raster.settings;
+    render_settings_t settings = raster_settings(&s->raster);
+    settings.curves = true;
+    settings.depth_fit = false; /* both eyes' depth at one scale, as a list drawn through another eye needs */
+    s->raster.settings = &settings;
+    (void)raster_census(&s->raster, &drawn_view);
+    (void)raster_draw_culled(&s->raster, &drawn_view);
+    const int expected = count_of(raster_color(&s->raster), RED);
+    TEST_ASSERT_GREATER_THAN_INT(0, expected);
+    (void)raster_census(&s->raster, &census_view);
+    (void)raster_draw_culled(&s->raster, &drawn_view);
+    TEST_ASSERT_EQUAL_INT(expected, count_of(raster_color(&s->raster), RED));
+    s->raster.settings = original;
+}
+
 static void
 test_an_inside_ribbon_skips_clip_and_fills_only_its_slice(void) {
     scene_t* s = scene_open();
@@ -1105,6 +1132,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_segments_set_up_in_each_band_their_reach_crosses);
     RUN_TEST(test_a_curve_in_one_band_sets_up_once);
     RUN_TEST(test_a_curve_behind_drawn_depth_sets_up_nothing);
+    RUN_TEST(test_a_census_drawn_through_another_eye_draws_its_curves_as_that_eye_sees_them);
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);
     RUN_TEST(test_curve_only_instances_balance_rows_inside_their_extent);
     RUN_TEST(test_segment_cap_keeps_cursor_order_inside_a_curve);

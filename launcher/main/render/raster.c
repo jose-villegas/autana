@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -176,6 +177,7 @@ typedef struct {
     raster_curve_storage_t* storage;
     int capacity;             /* each band's; 0 draws no curves */
     int32_t scale_x, scale_y; /* cull lens pixels to picture pixels, in Q(CURVE_SCALE_SHIFT) */
+    bool reach;               /* the census's view is this draw's, so each curve's reach holds */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     bool tint;
 #endif
@@ -1120,6 +1122,7 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
     raster_census_head(raster)->curve_levels = raster->picks_levels && !raster->finest_levels;
     raster_census_place(raster, &work->buffers);
     cull_begin(work, raster, view);
+    raster_census_head(raster)->curve_view = *view;
     work->cull.shared_curves = work->cull.settings.curves ? shared_curve_instance(raster) : -1;
     int16_t* share = raster->split != NULL ? &raster->split->cull_offset : NULL;
     (void)job_run_range_in(share, cull_slice, &work->cull, work->cull.drawn_count, work->cull.ranges);
@@ -1166,13 +1169,28 @@ curve_cursor_row(const curve_cursor_t* cursor) {
     return cursor->visible[1 + cursor->index];
 }
 
-/* `row`'s reach in picture pixels, edges floored and ceiled: the cull measured it with the view's own lens. */
-static recti_t
-curve_box(const draw_curves_t* curves, const r3d_pipeline_curve_row_t* row) {
-    return recti_from_edges(fx_mul_floor(row->left, curves->scale_x, CURVE_SCALE_SHIFT),
-                            fx_mul_floor(row->top, curves->scale_y, CURVE_SCALE_SHIFT),
-                            -fx_mul_floor(-row->right, curves->scale_x, CURVE_SCALE_SHIFT),
-                            -fx_mul_floor(-row->bottom, curves->scale_y, CURVE_SCALE_SHIFT));
+/* `row`'s reach in picture rows, edges floored and ceiled, when the census's view measured it; every row when
+ * another view draws the list. */
+static void
+curve_rows(const draw_curves_t* curves, const raster_t* raster, const r3d_pipeline_curve_row_t* row, int* top,
+           int* bottom) {
+    *top = curves->reach ? fx_mul_floor(row->top, curves->scale_y, CURVE_SCALE_SHIFT) : 0;
+    *bottom = curves->reach ? -fx_mul_floor(-row->bottom, curves->scale_y, CURVE_SCALE_SHIFT) : raster->height;
+}
+
+/* Its columns, likewise. */
+static void
+curve_columns(const draw_curves_t* curves, const raster_t* raster, const r3d_pipeline_curve_row_t* row, int* left,
+              int* right) {
+    *left = curves->reach ? fx_mul_floor(row->left, curves->scale_x, CURVE_SCALE_SHIFT) : 0;
+    *right = curves->reach ? -fx_mul_floor(-row->right, curves->scale_x, CURVE_SCALE_SHIFT) : raster->width;
+}
+
+/* Whether `a` and `b` see the same picture: the same pose, lens, size and shift. */
+static bool
+same_view(const render_view_t* a, const render_view_t* b) {
+    return memcmp(a, b, offsetof(render_view_t, viewport)) == 0 && a->viewport.width == b->viewport.width
+           && a->viewport.height == b->viewport.height && a->shift.x == b->shift.x && a->shift.y == b->shift.y;
 }
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -1200,18 +1218,29 @@ set_up_band(const raster_t* raster, draw_work_t* work, curve_band_t* band, const
 #endif
     curve_cursor_t cursor = {.visible = work->buffers.visible_curves};
     curve_cursor_seek(raster, &cursor);
+    const int first_row = target->rows.first_row;
+    const int end_row = gfx_target_end_row(&target->rows);
     int installed = -1;
     int count = 0;
     while (cursor.instance < raster->instance_count) {
         const int at = cursor.instance;
-        const r3d_instance_t* instance = &raster->instances[at];
         const r3d_pipeline_curve_row_t row = curve_cursor_row(&cursor);
-        const recti_t window = r3d_span_window_box(target, curve_box(curves, &row));
         cursor.index++;
         curve_cursor_seek(raster, &cursor);
+        int top;
+        int bottom;
+        curve_rows(curves, raster, &row, &top, &bottom);
+        if (bottom <= first_row || top >= end_row) {
+            continue;
+        }
+        int left;
+        int right;
+        curve_columns(curves, raster, &row, &left, &right);
+        const recti_t window = r3d_span_window_box(target, recti_from_edges(left, top, right, bottom));
         if (recti_is_empty(window)) {
             continue;
         }
+        const r3d_instance_t* instance = &raster->instances[at];
         if (at != installed) {
             instance_lens(&band->picture, instance, NULL, &band->lens);
             instance_depth_near(&band->lens, instance, *work->buffers.depth_near);
@@ -1224,7 +1253,7 @@ set_up_band(const raster_t* raster, draw_work_t* work, curve_band_t* band, const
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
         setup.kept_knots = row.segments + 1;
 #endif
-        if (row.near_recip > 0.0F
+        if (curves->reach && row.near_recip > 0.0F
             && r3d_curve_hidden(target, r3d_span_depth_limit(mathf_min(1.0F, band->lens.depth_near * row.near_recip)),
                                 window)) {
             R3D_PATH_ADD(curve_curves_hidden, 1);
@@ -1292,6 +1321,7 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     curves->capacity = storage->capacity / 2;
     curves->scale_x = (int32_t)(((int64_t)raster->width << CURVE_SCALE_SHIFT) / view->viewport.width);
     curves->scale_y = (int32_t)(((int64_t)raster->height << CURVE_SCALE_SHIFT) / view->viewport.height);
+    curves->reach = same_view(&raster_census_head(raster)->curve_view, view);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     curves->tint = false;
     for (int i = 0; i < raster->attachment_count; i++) {
@@ -1312,8 +1342,10 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
     for (curve_cursor_seek(raster, &cursor); cursor.instance < raster->instance_count;
          curve_cursor_seek(raster, &cursor)) {
         const r3d_pipeline_curve_row_t row = curve_cursor_row(&cursor);
-        const recti_t box = curve_box(curves, &row);
-        r3d_pipeline_split_add(&curves->rows, raster->height, box.y, recti_bottom(box), row.segments);
+        int top;
+        int bottom;
+        curve_rows(curves, raster, &row, &top, &bottom);
+        r3d_pipeline_split_add(&curves->rows, raster->height, top, bottom, row.segments);
         cursor.index++;
     }
     FRAME_COST_END(set_up_from, R3D_STAGE_CURVE_NAME);
