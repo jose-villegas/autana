@@ -21,7 +21,6 @@ from functools import partial
 from itertools import chain as iter_chain
 import pathlib
 import sys
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
@@ -52,7 +51,6 @@ from r3d.lod.morph import morph_blob
 from r3d.lit_mesh import (  # noqa: E402
     POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, build_lit_mesh, rest_bundle_entries,
 )
-from r3d.mapped_file import read_mapped, write_mapped
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
 from r3d.meshopt import PERMISSIVE
 from r3d.obj import alpha_tested
@@ -300,7 +298,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     """Everything a mesh needs before its colours are final: the source, its
     ray intersector and the simplified geometry with the colours a smooth bake
     keeps. `scene` is None for a bare import. `sweep_details(name)` can return
-    a sink for that prototype's selected sweep captures."""
+    a sink for that prototype's selected sweep captures and report row."""
     settings, renderer = job.settings, job.renderer
     rng = np.random.default_rng(settings.seed)
     recorder = NULL_RECORDER if recorder is None else recorder
@@ -578,28 +576,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
 
 
 def bake_far_levels(src, job, scene, geometry, shapes, view, sweep_details, recorder):
-    """Spill each prototype's products before the next sweep needs its working memory."""
+    """Attach the retained output of each prototype to the bake."""
     stored = drawn = 0
     rows = geometry.mesh_report['impostors'] = []
-    if not shapes:
-        return stored, drawn
-    geometry.far_storage = TemporaryDirectory(prefix='r3d-far-')
-    directory = pathlib.Path(geometry.far_storage.name)
-    for index, shape in enumerate(shapes):
+    for shape in shapes:
         row, shape_stored, shape_drawn = bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder)
-        for key in ('fars', 'level_meshes'):
-            if key in shape:
-                path = directory / f'{index}-{key}'
-                shape[key] = path, write_mapped(path, shape.pop(key))
         rows.append(row)
         stored += shape_stored
         drawn += shape_drawn
     return stored, drawn
-
-
-def retained_far_levels(shape):
-    """Load a baked prototype's chain for mesh emission or visual comparison."""
-    return read_mapped(*shape['fars']) if 'fars' in shape else ()
 
 
 def far_candidates(src, job, scene, geometry, shape):
@@ -663,7 +648,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             first, _ = group[0]
             reflect = np.diag([-1 if mirrored else 1, 1, 1])
             mesh, width = shape_mesh(job, scene, geometry, shape, group, reflect, double_sided, recorder)
-            meshes[first.object_name] = mesh, width
+            meshes[id(first)] = mesh, width
             cuts = drawn_levels(mesh, reflect)
             levels.update((int(instance.object_name), cuts) for instance, _ in group)
         coarsest = min(coarsest_triangles(mesh) for mesh, _ in meshes.values())
@@ -685,6 +670,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             pending = iter_chain((first_level,), pending)
         del first_level
         chain.extend(far_chain(pending, measure, carved=shape, limit_px=view.limit))
+        del levels, cuts, mesh
         cards_only = bool(chain) and (authored or always_card(sweeps.get(chain[0].kind, [])))
         if cards_only:
             chain[0] = replace(chain[0], error=0.0)
@@ -695,7 +681,8 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
                 mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first,
                                                sibling=mesh_bundle.FAR_SUFFIX_ROOM)
                 level_bytes += sum(len(blob) for _, _, blob in shape_products(
-                    job, shape, mesh_id, meshes[group[0][0].object_name]))
+                    job, shape, mesh_id, meshes[id(group[0][0])]))
+            meshes.clear()
             stored -= finest * len(groups)
             drawn = len(copies) * (far_drawn_triangles(chain[0]) - finest)
         else:
@@ -711,8 +698,6 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     first = chain[0] if chain else next(iter(summaries.values()), None)
     switch = switches.get(first.kind) if first is not None else None
     sweep = sweeps.get(first.kind, []) if first is not None else []
-    if first is not None and details_out is not None:
-        details_out(captures.get(first.kind, {}))
     row = dict(shape=name, impostor_policy=policy, copies=len(copies), finest_triangles=finest,
                coarsest_triangles=coarsest, single_card=one_card,
                impostor_triangles=far_drawn_triangles(chain[0]) if chain else 0,
@@ -723,6 +708,8 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
                switch_px=switch, cards_only=cards_only, dropped_triangles=level_triangles, dropped_bytes=level_bytes)
     log("impostor: " + ", ".join(f"{key}={value}" for key, value in row.items()))
     row['sweep'] = [asdict(step) for step in sweep]
+    if first is not None and details_out is not None:
+        details_out(captures.get(first.kind, {}), row)
     return row, stored, drawn
 
 
@@ -877,8 +864,8 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     which may differ in sidedness), with colour sets following its baked array order."""
     double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
     groups = prototype_groups(shape, double_sided)
-    chain = retained_far_levels(shape)
-    meshes = read_mapped(*shape['level_meshes']) if 'level_meshes' in shape else {}
+    chain = shape.get('fars', ())
+    meshes = shape.get('level_meshes', {})
     entries, rows = [], []
     for (mirrored, _), copies in sorted(groups.items(), key=lambda group: group[0][0]):
         first, _ = copies[0]
@@ -889,7 +876,7 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
         reflect = np.diag([-1 if mirrored else 1, 1, 1])
         cards_only = shape.get('cards_only', False)
         if not cards_only:
-            built = meshes.get(first.object_name)
+            built = meshes.get(id(first))
             if built is None:
                 built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
             entries.extend(shape_products(job, shape, mesh_id, built))

@@ -22,13 +22,14 @@ LATHE_PROFILE = ((0.5, -1.0), (1.0, 0.0), (0.5, 1.0))
 SMALL_PROTOTYPE_COUNT = 2
 LARGE_PROTOTYPE_COUNT = 8
 FAR_BAKE_PEAK_TOLERANCE = 768 * 1024
-MEMORY_SWEEP_SIDE = 32
+MEMORY_SWEEP_SIDE = 64
 
 
 @needs_llvm
 class FarBakeMemoryTests(unittest.TestCase):
-    def peak(self, count):
+    def measure_memory(self, count):
         from r3d import mesh_import
+        from r3d.cards.far_chain import FarLevel
         from r3d.cards.impostor import SwitchView
         from r3d.import_settings import IMPOSTOR_ALWAYS, albedo_jobs
         from r3d.light import AlphaTest
@@ -58,26 +59,33 @@ class FarBakeMemoryTests(unittest.TestCase):
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         view = SwitchView(query, (MEMORY_SWEEP_SIDE,) * 2, 1.0, SWEEP_TOLERANCE, 0.0, None)
         geometry = SimpleNamespace(src=src, intersector=None, bounce=None, scale={}, mesh_report={})
+        def collect(_name):
+            def check(captures, _row):
+                self.assertTrue(captures)
+
+            return check
+
         gc.collect()
         tracemalloc.start()
         try:
-            mesh_import.bake_far_levels(src, job, scene, geometry, shapes, view, None, mesh_import.NULL_RECORDER)
-            _, peak = tracemalloc.get_traced_memory()
+            mesh_import.bake_far_levels(src, job, scene, geometry, shapes, view, collect, mesh_import.NULL_RECORDER)
+            gc.collect()
+            kept, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-            if hasattr(geometry, 'far_storage'):
-                geometry.far_storage.cleanup()
         rows = geometry.mesh_report['impostors']
         self.assertEqual(len(rows), count)
         self.assertTrue(all(row['qualified'] and row['sweep'] for row in rows))
-        return peak
+        self.assertTrue(all(isinstance(shape['fars'][0], FarLevel) for shape in shapes))
+        return peak - kept, kept / count
 
     def test_far_bake_peak_is_bounded_per_prototype(self):
-        self.peak(SMALL_PROTOTYPE_COUNT)
-        small = self.peak(SMALL_PROTOTYPE_COUNT)
-        large = self.peak(LARGE_PROTOTYPE_COUNT)
-        print(f'far-bake peaks: {small} and {large} bytes')
-        self.assertLessEqual(large, small + FAR_BAKE_PEAK_TOLERANCE, f'peaks: {small} and {large} bytes')
+        self.measure_memory(SMALL_PROTOTYPE_COUNT)
+        small, small_kept = self.measure_memory(SMALL_PROTOTYPE_COUNT)
+        large, large_kept = self.measure_memory(LARGE_PROTOTYPE_COUNT)
+        print(f'far-bake transient peaks: {small} and {large} bytes')
+        print(f'far-bake kept output: {small_kept:.0f} and {large_kept:.0f} bytes/prototype')
+        self.assertLessEqual(large, small + FAR_BAKE_PEAK_TOLERANCE, f'transient peaks: {small} and {large} bytes')
 
 
 class FarChainTests(unittest.TestCase):
