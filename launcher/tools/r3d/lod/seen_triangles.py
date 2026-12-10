@@ -84,20 +84,27 @@ def seen_rays(positions, tris, double, camera):
     return Seen(first.reshape(2, -1).max(axis=0), reach.reshape(2, -1).max(axis=0))
 
 
-def cut_clusters(mesh, keep, score):
-    """Compact a mesh in place, keeping in each emptied finest cluster its best-scored triangle (the largest on a
-    tie). Returns (old vertex row of each new vertex, old triangle row of each new triangle)."""
+def kept_rows(mesh, keep, score):
+    """`keep` over a mesh's triangles, plus in each finest cluster it empties the best-scored triangle (the largest
+    on a tie), so every cluster, and so every object, keeps a floor."""
+    kept = np.array(keep, dtype=bool)
+    for (_, _, tb, tc, *_), fine in zip(mesh.clusters, lit_mesh.finest(mesh)):
+        rows = np.arange(tb, tb + tc)
+        if fine and not kept[rows].any():
+            _, areas = face_normals(mesh.pos, mesh.tris[rows])
+            kept[rows[np.lexsort((areas, score[rows]))[-1]]] = True
+    return kept | ~np.repeat(lit_mesh.finest(mesh), [cluster[3] for cluster in mesh.clusters])
+
+
+def cut_clusters(mesh, keep):
+    """Compact a mesh in place to the finest triangles `keep` holds (kept_rows()); coarser clusters stay whole.
+    Returns (old vertex row of each new vertex, old triangle row of each new triangle)."""
     entries, rows_kept = [], []
     rgb = lit_mesh.both_sides(mesh.rgb, mesh.back_rgb)
     face = lit_mesh.both_sides(mesh.face_colors, mesh.back_face_colors)
     for (_, _, tb, tc, lo, hi, double), fine in zip(mesh.clusters, lit_mesh.finest(mesh)):
         rows = np.arange(tb, tb + tc)
-        if fine:
-            kept = rows[keep[rows]]
-            if not len(kept):
-                _, areas = face_normals(mesh.pos, mesh.tris[rows])
-                kept = rows[[np.lexsort((areas, score[rows]))[-1]]]
-            rows = kept
+        rows = rows[keep[rows]]
         tris = mesh.tris[rows]
         rows_kept.append(rows)
         entries.append(dict(double=double, tris=tris, face=None if face is None else face[rows],
@@ -141,70 +148,89 @@ def finest_rows(mesh):
     return np.flatnonzero(fine), sides[fine]
 
 
-def cull_scene(rest_entries, entries, copies, camera, morph):
-    """Trace the rest's parts and every drawn copy placed in the scene as one solid; cut the rest's finest triangles
-    seen only through cracks, and a copy shape's where every copy of it is. Returns (rest entries in their
-    original order, `entries` with each cut shape's LMSH, LLOD and LCOL replaced)."""
-    parts = mesh_bundle.rest_parts(rest_entries, [])
-    meshes = [lit_mesh.read_bundle_mesh(rest_entries, name) for name in parts]
+class Cut(NamedTuple):
+    """The cut a scene's levels take. `rest`: each rest part's mesh and the rows it keeps (kept_rows()); `shapes`:
+    each cut copy shape's name, mesh and kept rows. `corners` (world, (N, 3, 3)) holds the finest triangles traced:
+    the rest's, then each drawn copy's; `seen` their counts and `kept` whether each stays in the levels."""
+    rest: list
+    shapes: list
+    corners: np.ndarray
+    seen: Seen
+    kept: np.ndarray
+
+
+def plan_cut(meshes, entries, copies, camera):
+    """Trace the rest parts `meshes` and every drawn copy placed in the scene as one solid. The rest keeps the
+    finest triangles seen more than through cracks; a copy shape keeps those any of its copies does."""
     joined = lit_mesh.join_rest_meshes(meshes)
     rest_rows, rest_double = finest_rows(joined)
-    scale = joined.position_scale
-    corners, double, owners = [joined.pos[joined.tris[rest_rows]] / scale], [rest_double], [len(rest_rows)]
+    corners, double, owners = [joined.pos[joined.tris[rest_rows]] / joined.position_scale], [rest_double], []
 
     keys = {key for key, _, _ in entries}
     placements = defaultdict(list)
     for row in drawn_copies(entries, copies):
         if uv_transfer.name_for_mesh(row["mesh"]) not in keys:
             placements[row["mesh"]].append(row)
-    shapes = {}
+    shapes = []
     for name, rows in placements.items():
         mesh = lit_mesh.read_bundle_mesh(entries, name)
         fine, sides = finest_rows(mesh)
         local = mesh.pos[mesh.tris[fine]] / mesh.position_scale
-        shapes[name] = (mesh, fine, len(rows))
+        shapes.append((name, mesh, fine))
         for row in rows:
             corners.append(local @ np.asarray(row["matrix"], dtype=np.float64).T + np.asarray(row["position"]))
             double.append(sides)
-            owners.append(len(fine))
+            owners.append(len(shapes) - 1)
 
     corners = np.concatenate(corners)
     seen = seen_rays(corners.reshape(-1, 3), np.arange(corners.size // 3).reshape(-1, 3), np.concatenate(double), camera)
-    kept, share = np.split(seen.kept(), np.cumsum(owners)[:-1]), np.split(seen.share(), np.cumsum(owners)[:-1])
+    kept_now, share = seen.kept(), seen.share()
+    final = np.zeros(len(corners), dtype=bool)
 
-    keep = np.ones(len(joined.tris), dtype=bool)
-    score = np.zeros(len(joined.tris))
-    keep[rest_rows], score[rest_rows] = kept[0], share[0]
-    rest = []
+    keep, score = np.ones(len(joined.tris), dtype=bool), np.zeros(len(joined.tris))
+    keep[rest_rows], score[rest_rows] = kept_now[:len(rest_rows)], share[:len(rest_rows)]
+    final[:len(rest_rows)] = kept_rows(joined, keep, score)[rest_rows]
     ends = np.cumsum([len(mesh.tris) for mesh in meshes[:-1]], dtype=np.intp)
-    for name, mesh, mask, best in zip(parts, meshes, np.split(keep, ends), np.split(score, ends)):
-        cut_clusters(mesh, mask, best)
-        rest.extend(lit_mesh.bundle_entries(name, mesh, morph))
-    cut = len(rest_rows) - sum(lit_mesh.finest_count(mesh) for mesh in meshes)
+    rest = [(mesh, kept_rows(mesh, mask, best)) for mesh, mask, best in zip(meshes, np.split(keep, ends),
+                                                                            np.split(score, ends))]
 
-    replaced, copy_cut, offset = {}, 0, 1
+    spans = np.cumsum([len(rest_rows)] + [len(shapes[owner][2]) for owner in owners])
+    cut_shapes = []
+    for index, (name, mesh, fine) in enumerate(shapes):
+        mine = [slice(spans[k], spans[k + 1]) for k, owner in enumerate(owners) if owner == index]
+        keep, score = np.ones(len(mesh.tris), dtype=bool), np.zeros(len(mesh.tris))
+        keep[fine] = np.any([kept_now[span] for span in mine], axis=0)
+        score[fine] = np.max([share[span] for span in mine], axis=0)
+        shape_keep = kept_rows(mesh, keep, score)
+        for span in mine:
+            final[span] = shape_keep[fine]
+        if not shape_keep.all():
+            cut_shapes.append((name, mesh, shape_keep))
+    return Cut(rest, cut_shapes, corners, seen, final)
+
+
+def cull_scene(rest_entries, entries, copies, camera, morph):
+    """Cut the levels as plan_cut() plans. Returns (rest entries in their original order, `entries` with each cut
+    shape's LMSH, LLOD and LCOL replaced)."""
+    parts = mesh_bundle.rest_parts(rest_entries, [])
+    cut = plan_cut([lit_mesh.read_bundle_mesh(rest_entries, name) for name in parts], entries, copies, camera)
+    rest = []
+    for name, (mesh, keep) in zip(parts, cut.rest):
+        cut_clusters(mesh, keep)
+        rest.extend(lit_mesh.bundle_entries(name, mesh, morph))
+
+    replaced = {}
     blobs = {key: blob for key, _, blob in entries}
-    for name, (mesh, fine, count) in shapes.items():
-        shape_keep = np.any(kept[offset:offset + count], axis=0)
-        shape_share = np.max(share[offset:offset + count], axis=0)
-        offset += count
-        if shape_keep.all():
-            continue
-        keep = np.ones(len(mesh.tris), dtype=bool)
-        score = np.zeros(len(mesh.tris))
-        keep[fine], score[fine] = shape_keep, shape_share
+    for name, mesh, keep in cut.shapes:
         old_clusters = list(mesh.clusters)
-        vertices, triangles = cut_clusters(mesh, keep, score)
-        if lit_mesh.finest_count(mesh) == len(fine):
-            continue
-        copy_cut += len(fine) - lit_mesh.finest_count(mesh)
-        for key, kind, blob in lit_mesh.bundle_entries(name, mesh):
-            replaced[key] = (kind, blob)
+        vertices, triangles = cut_clusters(mesh, keep)
+        replaced.update((key, (kind, blob)) for key, kind, blob in lit_mesh.bundle_entries(name, mesh))
         colours = lcol_asset.name_for_mesh(name)
         if colours in blobs:
             per_vertex = lcol_asset.decode(blobs[colours])[0] == lcol_asset.RGB888
             replaced[colours] = (lcol_asset.TYPE, gather_colours(blobs[colours], old_clusters, mesh.clusters,
                                                                  vertices if per_vertex else triangles))
-    log(f"camera probes cut {cut} of {len(rest_rows)} finest rest triangles and {copy_cut} of "
-        f"{sum(len(fine) for _, fine, _ in shapes.values())} finest copy-shape triangles")
+    rest_count = sum(len(finest_rows(mesh)[0]) for mesh, _ in cut.rest)
+    log(f"camera probes cut {np.count_nonzero(~cut.kept[:rest_count])} of {rest_count} finest rest triangles and "
+        f"{sum(np.count_nonzero(~keep) for _, _, keep in cut.shapes)} triangles of {len(cut.shapes)} copy shapes")
     return rest, [(key, *replaced.get(key, (kind, blob))) for key, kind, blob in entries]

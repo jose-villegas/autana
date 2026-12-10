@@ -248,7 +248,8 @@ class CutClustersTests(unittest.TestCase):
                 _, areas = face_normals(mesh.pos, mesh.tris)
                 small = areas < areas.max()
                 corners = mesh.pos[mesh.tris[np.flatnonzero(small == keeps_small)[0]]].copy()
-                cull.cut_clusters(mesh, np.zeros(len(mesh.tris), dtype=bool), np.where(small, small_score, 0.001))
+                cull.cut_clusters(mesh, cull.kept_rows(mesh, np.zeros(len(mesh.tris), dtype=bool),
+                                                       np.where(small, small_score, 0.001)))
                 self.assertEqual(len(mesh.tris), 1)
                 np.testing.assert_array_equal(mesh.pos[mesh.tris[0]], corners)
 
