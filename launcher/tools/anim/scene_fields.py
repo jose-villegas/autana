@@ -26,8 +26,9 @@ WIDTHS = read_define(TRACK_HEADER, "ANIM_VALUE_WIDTHS")
 CAMERA = read_define(LENS_HEADER, "ANIM_COMPONENT_CAMERA")
 TRANSFORM = read_define(TRACK_FORMAT_HEADER, "ANIM_COMPONENT_TRANSFORM")
 
-COMPONENT_DEFINITION = r"\banim_component_fields_t\s+\w+\s*="
+COMPONENT_DEFINITION = r"\banim_component_fields_t\s+(\w+)\s*="
 COMPONENT_TABLE = re.compile(COMPONENT_DEFINITION + r"\s*\{\s*(\w+)\s*,\s*(\w+)\s*,")
+COMPONENT_WRITER = re.compile(r"\s*X\(\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*,\s*\w+\s*,\s*(\w+)\s*\)")
 FIELD_TABLE = re.compile(r"\banim_field_t\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\}", re.DOTALL)
 FIELD_MACROS = {"ANIM_FIELD": False, "ANIM_FIELD_STEP": True}
 FIELD_CALL = r"\b(" + "|".join(FIELD_MACROS) + r")\s*\("
@@ -37,6 +38,10 @@ TRANSFORM_FIELDS = {"position": "translation", "rotation": "rotation", "scale": 
 
 def discover(root=MAIN):
     """Map (component tag, field name) to (value type, step only) from C."""
+    return _discover(root)[0]
+
+
+def _discover(root):
     tags, sources, field_lists = {}, {}, {}
     for path in sorted(root.rglob("*.[ch]")):
         source = path.read_text(encoding="utf-8")
@@ -52,7 +57,7 @@ def discover(root=MAIN):
                 tag = read_define(path, name)
                 if tags.setdefault(name, tag) != tag:
                     raise ValueError(f"{path}: conflicting definitions of {name}")
-    fields = {}
+    fields, component_tags = {}, {}
     for path, source in sources.items():
         if path.suffix != ".c":
             continue
@@ -61,10 +66,11 @@ def discover(root=MAIN):
             raise ValueError(f"{path}: unsupported animation component initializer")
         tables = dict(FIELD_TABLE.findall(source))
         matched = {}
-        for define, table in components:
+        for descriptor, define, table in components:
             if define not in tags or table not in tables:
                 raise ValueError(f"{path}: cannot resolve animation component {define} with field table {table}")
             tag = tags[define]
+            component_tags[descriptor] = tag
             initializer = tables[table].strip()
             body = field_lists.get(initializer, initializer)
             declarations = FIELD_DECL.findall(body)
@@ -80,7 +86,26 @@ def discover(root=MAIN):
                 fields[tag, field] = (VALUE_TYPES[value_type], FIELD_MACROS[macro])
         if sum(matched.values()) != len(re.findall(FIELD_CALL, source)):
             raise ValueError(f"{path}: animation field declaration outside a resolved component table")
-    return fields
+    return fields, component_tags
+
+
+@functools.cache
+def _director_only():
+    header = MAIN / "scene/scene_internal.h"
+    source = blank_comments(header.read_text(encoding="utf-8")).replace("\\\n", " ")
+    rows = re.search(r"^#define[ \t]+SCENE_COMPONENT_LIST\(X\)([^\n]+)$", source, re.M)
+    if rows is None or COMPONENT_WRITER.sub("", rows[1]).strip():
+        raise ValueError(f"{header}: unsupported SCENE_COMPONENT_LIST")
+    _, component_tags = _discover(MAIN)
+    return {component_tags[table] for table, writer in COMPONENT_WRITER.findall(rows[1])
+            if writer == "DIRECTOR_ONLY"}
+
+
+def __getattr__(name):
+    """Discover the packer's writer policy on demand."""
+    if name == "DIRECTOR_ONLY":
+        return _director_only()
+    raise AttributeError(name)
 
 
 @functools.cache

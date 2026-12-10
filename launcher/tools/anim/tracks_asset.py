@@ -12,7 +12,6 @@ collapses to one key. Standard library only.
 """
 
 from bisect import bisect_right
-from ctypes import c_uint32
 import math
 import pathlib
 import re
@@ -58,8 +57,7 @@ CLIP_FIELD, SPEED_FIELD, BLEND_FIELD = "clip", "speed", "blend_ms"
 assert {field for component, field in scene_fields.discover(scene_fields.ANIMATOR_HEADER.parent)
         if component == scene_fields.ANIMATOR} == {
     CLIP_FIELD, SPEED_FIELD, BLEND_FIELD}
-TIME_LIMITS = integer_defines((OWNER.read_text(encoding="utf-8"), PLAYHEAD_OWNER.read_text(encoding="utf-8"),
-                               f"#define UINT32_MAX {c_uint32(-1).value}"))
+TIME_LIMITS = integer_defines((OWNER.read_text(encoding="utf-8"), PLAYHEAD_OWNER.read_text(encoding="utf-8")))
 DURATION_MAX = TIME_LIMITS["ANIM_TRACKS_DURATION_MAX"]
 PLAYHEAD_SPEED_MAX = TIME_LIMITS["ANIM_PLAYHEAD_SPEED_MAX"]
 # Poses a second the ground speed is measured at: fine enough that a stance's

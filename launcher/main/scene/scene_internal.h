@@ -144,6 +144,9 @@ enum {
 
 extern const anim_component_fields_t ANIMATOR_FIELDS;
 
+#define SCENE_WRITER_ANY_WRITER    false
+#define SCENE_WRITER_DIRECTOR_ONLY true
+
 #define SCENE_COMPONENT_LIST(X)                                                                                        \
     X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER)                        \
     X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER)                                                      \

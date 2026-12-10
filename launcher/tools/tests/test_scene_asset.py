@@ -2,6 +2,7 @@
 scene file says, what it refuses to read, and the pack build_pack makes of a
 scene. The firmware's reader of the same bytes is suite_scene.c."""
 
+import importlib.util
 import pathlib
 import math
 import re
@@ -16,7 +17,7 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
-from anim import keys_file, tracks_asset  # noqa: E402
+from anim import keys_file, scene_fields, tracks_asset  # noqa: E402
 from gltf import gltf_read  # noqa: E402
 from anim_probe import write_camera_clip  # noqa: E402
 from asset.asset_pack import NAME_BYTES, parse_pack  # noqa: E402
@@ -852,6 +853,35 @@ class ClipScaleTests(unittest.TestCase):
 
 
 class ScenePackTests(SceneFiles):
+    def test_pack_writer_policy_follows_the_column(self):
+        clip = "move"
+        objects = SceneParentTests.objects(("prop", "empty", None))
+        objects[0].components["animator"] = SimpleNamespace(clips=[clip], default_clip=None, wrap="loop")
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        track = dict(track="prop", field="position", interp="step", keys=[dict(t=0, v=[0, 0, 0])])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation=clip, duration=1, tracks=[track])))
+        entry = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+        rows = [("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
+                (clip, tracks_asset.TYPE, to_engine(tracks_asset.TYPE, entry))]
+        build_pack.validate_scene_tracks(rows)
+
+        header = scene_fields.MAIN / "scene/scene_internal.h"
+        read_text = pathlib.Path.read_text
+
+        def restrict_transform(path, *args, **kwargs):
+            source = read_text(path, *args, **kwargs)
+            if path == header:
+                source, count = re.subn(r"(X\(TRANSFORM,[^\n]*?, )ANY_WRITER\)", r"\1DIRECTOR_ONLY)", source)
+                self.assertEqual(count, 1)
+            return source
+
+        spec = importlib.util.spec_from_file_location("restricted_scene_fields", scene_fields.__file__)
+        fields = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fields)
+        with patch.object(pathlib.Path, "read_text", restrict_transform), patch.object(scene_asset, "scene_fields", fields):
+            with self.assertRaisesRegex(SettingsError, "room: clip move: .*needs a director"):
+                build_pack.validate_scene_tracks(rows)
+
     """build_pack: a scene's pack holds its entry, its meshes and its camera's clip."""
 
     def test_pack_checks_clip_names_against_the_target_animator(self):

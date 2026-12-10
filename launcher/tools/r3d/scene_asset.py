@@ -307,16 +307,19 @@ def check_writers(scene, clips):
         for clip, track, target in owned_tracks(scene, clips, owner, director, names):
             if target is None:
                 raise SceneError(f"clip {clip}: unresolved track {track['path']!r}")
-            if track["component"] == scene_fields.ANIMATOR:
-                if director is None or target not in animator_clips:
-                    raise SceneError(f"clip {clip}: {track['name']} needs a director and a target with skinned_renderer and animator")
+            component = track["component"]
+            if component in scene_fields.DIRECTOR_ONLY and director is None:
+                raise SceneError(f"clip {clip}: {track['name']} needs a director")
+            if component == scene_fields.ANIMATOR:
+                if target not in animator_clips:
+                    raise SceneError(f"clip {clip}: {track['name']} needs a target with skinned_renderer and animator")
                 if track["field"] == tracks_asset.CLIP_FIELD:
                     for value in track["values"]:
                         selected = scene_fields.decode_name(value)
                         if selected not in animator_clips[target]:
                             entity = scene["entities"][target]["name"]
                             raise SceneError(f"clip {clip}: {track['name']} [{selected:08x}] is absent from {entity}'s clips")
-            field = (target, track["component"], track["field"])
+            field = (target, component, track["field"])
             if field in claimed or (director is not None and field in owned):
                 raise SceneError(f"clip {clip}: multiple writers for {scene['entities'][target]['name']}.{track['field']}")
             owned.add(field)

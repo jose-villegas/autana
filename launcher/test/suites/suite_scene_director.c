@@ -643,15 +643,8 @@ put_writer_track(test_pack_t* writer, int component) {
 
 static void
 test_component_writer_policy_follows_the_column(void) {
-#define TEST_WRITER_ANY_WRITER                         false
-#define TEST_WRITER_DIRECTOR_ONLY                      true
-#define TEST_WRITER(name, table, count, prior, writer) [SCENE_COMPONENT_##name] = TEST_WRITER_##writer,
-    const bool director_only[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(TEST_WRITER)};
-#undef TEST_WRITER
-#undef TEST_WRITER_DIRECTOR_ONLY
-#undef TEST_WRITER_ANY_WRITER
+    _Static_assert(!SCENE_WRITER_ANY_WRITER && SCENE_WRITER_DIRECTOR_ONLY, "component writer policy values");
     for (int component = 0; component < SCENE_COMPONENT_COUNT; component++) {
-        TEST_ASSERT_EQUAL_INT(director_only[component], scene_component_director_only(component));
         test_pack_t writer;
         fixture(&writer, 0, 0, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
         put_writer_track(&writer, component);
@@ -659,7 +652,7 @@ test_component_writer_policy_follows_the_column(void) {
         open_pack(&writer, &pack);
         const char* clips[] = {CLIP};
         const bool bound = animator_set_clips(director_owner(load(&pack)), NULL, clips, 1, NULL);
-        TEST_ASSERT_EQUAL_INT(!director_only[component], bound);
+        TEST_ASSERT_EQUAL_INT(!scene_component_director_only(component), bound);
         release_fixture();
     }
 }

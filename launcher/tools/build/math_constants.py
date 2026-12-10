@@ -15,6 +15,13 @@ COMMENT = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|/\*.*?\*/|//[^
 INTEGER_DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+([^\n]+)$", re.M)
 OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
              ast.LShift: operator.lshift, ast.RShift: operator.rshift}
+STDINT_LIMITS = {
+    name: limit
+    for bits in (8, 16, 32, 64)
+    for name, limit in ((f"UINT{bits}_MAX", (1 << bits) - 1),
+                        (f"INT{bits}_MAX", (1 << (bits - 1)) - 1),
+                        (f"INT{bits}_MIN", -(1 << (bits - 1))))
+}
 
 
 def blank_comments(text):
@@ -39,7 +46,7 @@ def split_args(text):
 
 
 def integer_defines(sources):
-    """Every #define in `sources` whose body folds to an integer, through the other defines it names."""
+    """Every #define in `sources` that folds to an integer using other defines and stdint limits."""
     expressions = {m[1]: re.sub(r"[uUlL]+\b", "", m[2]).strip()
                    for code in sources for m in INTEGER_DEFINE.finditer(code)}
     values = {}
@@ -47,8 +54,11 @@ def integer_defines(sources):
     def fold(node, seen):
         if isinstance(node, ast.Constant) and type(node.value) is int:
             return node.value
-        if isinstance(node, ast.Name) and node.id in expressions and node.id not in seen:
-            return value(node.id, seen | {node.id})
+        if isinstance(node, ast.Name) and node.id not in seen:
+            if node.id in expressions:
+                return value(node.id, seen | {node.id})
+            if node.id in STDINT_LIMITS:
+                return STDINT_LIMITS[node.id]
         if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
             return OPERATORS[type(node.op)](fold(node.left, seen), fold(node.right, seen))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):

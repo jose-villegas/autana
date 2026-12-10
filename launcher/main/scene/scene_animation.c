@@ -21,8 +21,6 @@ static const anim_component_fields_t* const SCENE_COMPONENTS[SCENE_COMPONENT_COU
 
 bool
 scene_component_director_only(int component) {
-#define SCENE_WRITER_ANY_WRITER                                   false
-#define SCENE_WRITER_DIRECTOR_ONLY                                true
 #define SCENE_COMPONENT_WRITER(name, table, count, prior, writer) [SCENE_COMPONENT_##name] = SCENE_WRITER_##writer,
     static const bool director_only[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_WRITER)};
     return director_only[component];
