@@ -77,7 +77,7 @@ write_ltex(uint8_t* b) {
     bytes_write_u32(b + R3D_TEXTURE_AT_TEXELS_OFF, TEXELS_OFF);
     for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
         const uint8_t level = i == WHITE_INDEX ? R3D_TEXTURE_ONE : (uint8_t)(i * 16);
-        memset(b + PALETTE_OFF + (i * R3D_TEXTURE_PALETTE_STRIDE), level, R3D_TEXTURE_CHANNELS);
+        memset(b + PALETTE_OFF + (i * R3D_TEXTURE_PALETTE_STRIDE), level, R3D_TEXTURE_TINT_RGB);
     }
     uint8_t* at = b + TEXELS_OFF;
     for (int l = 0; l < TEX_LEVELS; l++) {
@@ -251,8 +251,8 @@ test_minified_triangle_takes_the_matching_level(void) {
 #define LEVEL_2       2
 #define LEVEL_2_OFF   (TEXELS_OFF + 32 + 8)
 #define LEVEL_2_BYTES 2
-#define FAR_GREY      180.0F /* a light between levels, so the dither shows */
-#define DARK_INDEX    1      /* a colour far from the mean */
+#define FAR_GREY      180.0F
+#define DARK_INDEX    1 /* a colour far from the mean */
 static const vec2f_t minified[3] = {{0, 0}, {4 * SIDE, 0}, {0, 4 * SIDE}};
 
 /* Corner greys apart, so their mean is none of them. */
@@ -449,7 +449,7 @@ test_moved_texels_draw_without_the_entry(void) {
 }
 
 /* A texel at the material's mean (MEAN_INDEX) draws the vertex
- * colour itself: averaged over a 4x4 dither tile, within one level. */
+ * colour itself: averaged over the sampled tile, within one level. */
 static int
 tile_green(void) {
     int sum = 0;
@@ -472,26 +472,59 @@ test_texel_at_the_mean_draws_the_vertex_colour(void) {
     draw_corner(0, grey, uv);
     const int tile = BAYER4_SIDE * BAYER4_SIDE;
     const int expected = ((int)grey * (int)RGB565_G6_MAX / UINT8_MAX) * tile;
-    const int level_g6 = ((int)RGB565_G6_MAX / (R3D_TEXTURE_CHANNEL_LEVELS - 1)) + 1;
+    const int level_g6 = ((int)RGB565_G6_MAX / (R3D_TEXTURE_LIGHT_LEVELS - 1)) + 1;
     TEST_ASSERT_INT_WITHIN(level_g6 * tile, expected, tile_green());
+}
+
+static void
+test_tint_and_hue_match_reference_multiply(void) {
+    fixture();
+    const uint8_t tint[] = {192, 128, 64};
+    memcpy(ltex + R3D_TEXTURE_AT_TINT, tint, sizeof tint);
+    const uint8_t albedo[] = {96, 128, 160};
+    memcpy(ltex + PALETTE_OFF + (MEAN_INDEX * R3D_TEXTURE_PALETTE_STRIDE), albedo, sizeof albedo);
+    const asset_view_t view = {ltex, TEX_BYTES};
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
+
+    const vec2f_t uv[] = {{7.5F, 1.5F}, {7.5F, 1.5F}, {7.5F, 1.5F}};
+    const r3d_span_vertex_t tint_only = {0, 0, NEAR_DEPTH, 144, 96, 48};
+    const r3d_span_vertex_t hued = {0, 0, NEAR_DEPTH, 48, 96, 144};
+    const r3d_span_vertex_t corners[] = {tint_only, hued};
+    for (size_t i = 0; i < sizeof corners / sizeof corners[0]; i++) {
+        r3d_span_vertex_t a = corners[i], b = a, c = a;
+        b.x = r3d_span_snap(SIDE);
+        c.y = r3d_span_snap(SIDE);
+        const r3d_span_target_t target = target_at((int)i);
+        r3d_span_texture_setup_t setup;
+        r3d_span_textured_triangle_with(&target, &a, &b, &c, uv, texture, i == 0, &setup);
+        const uint16_t expected = rgb565_swap(r3d_span_pack_rgb(
+            a.r * albedo[0] / R3D_TEXTURE_ONE, a.g * albedo[1] / R3D_TEXTURE_ONE, a.b * albedo[2] / R3D_TEXTURE_ONE));
+        for (int y = 0; y < BAYER4_SIDE; y++) {
+            for (int x = 0; x < BAYER4_SIDE; x++) {
+                const uint16_t actual = rgb565_swap(buffers[i * 2 * PIXELS + y * SIDE + x]);
+                TEST_ASSERT_INT_WITHIN(1, rgb565_r5(expected), rgb565_r5(actual));
+                TEST_ASSERT_INT_WITHIN(1, rgb565_g6(expected), rgb565_g6(actual));
+                TEST_ASSERT_INT_WITHIN(1, rgb565_b5(expected), rgb565_b5(actual));
+            }
+        }
+    }
 }
 
 static void
 test_colormap_channels_pack_lit_albedo(void) {
     fixture();
     const uint8_t albedo[] = {64, R3D_TEXTURE_ONE, 192};
+    memset(ltex + R3D_TEXTURE_AT_TINT, UINT8_MAX, R3D_TEXTURE_TINT_RGB);
     memcpy(ltex + PALETTE_OFF + (MEAN_INDEX * R3D_TEXTURE_PALETTE_STRIDE), albedo, sizeof albedo);
     const asset_view_t view = {ltex, TEX_BYTES};
     TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
-    const int max_level = R3D_TEXTURE_CHANNEL_LEVELS - 1;
+    const int max_level = R3D_TEXTURE_LIGHT_LEVELS - 1;
     const int scale = R3D_TEXTURE_ONE * max_level;
     for (int level = 0; level <= max_level; level++) {
         const int red = mathi_min(albedo[0] * level * UINT8_MAX / scale, UINT8_MAX);
         const int green = mathi_min(albedo[1] * level * UINT8_MAX / scale, UINT8_MAX);
         const int blue = mathi_min(albedo[2] * level * UINT8_MAX / scale, UINT8_MAX);
-        const uint16_t (*cm)[R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS] = texture->colormap;
-        TEST_ASSERT_EQUAL_HEX16(r3d_span_pack_rgb(red, green, blue),
-                                cm[0][level][MEAN_INDEX] | cm[1][level][MEAN_INDEX] | cm[2][level][MEAN_INDEX]);
+        TEST_ASSERT_EQUAL_HEX16(r3d_span_pack_rgb(red, green, blue), texture->colormap[level][MEAN_INDEX]);
     }
 }
 
@@ -512,11 +545,11 @@ test_index4_preserves_red_vertex_light(void) {
 }
 
 static void
-test_dither_does_not_carry_between_channels(void) {
+test_packed_light_does_not_carry_between_channels(void) {
     fixture();
     const vec2f_t uv[3] = {{7.5F, 1.5F}, {7.5F, 1.5F}, {7.5F, 1.5F}};
     const r3d_span_target_t target = target_at(0);
-    for (int channel = 0; channel < R3D_TEXTURE_CHANNELS; channel++) {
+    for (unsigned channel = 0; channel < R3D_TEXTURE_TINT_RGB; channel++) {
         clear();
         const r3d_span_vertex_t a = {
             0, 0, NEAR_DEPTH, channel == 0 ? 0 : UINT8_MAX, channel == 1 ? 0 : UINT8_MAX, channel == 2 ? 0 : UINT8_MAX};
@@ -623,7 +656,7 @@ mask_entry(int log2, int levels, bool palette_last, uint32_t* size) {
     mask_ltex[R3D_TEXTURE_AT_LEVELS] = (uint8_t)levels;
     bytes_write_u32(mask_ltex + R3D_TEXTURE_AT_PALETTE_OFF, palette_off);
     bytes_write_u32(mask_ltex + R3D_TEXTURE_AT_TEXELS_OFF, texels_off);
-    memset(mask_ltex + palette_off + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_CHANNELS);
+    memset(mask_ltex + palette_off + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
     return mask_ltex;
 }
 
@@ -892,7 +925,7 @@ check_steep_texture_mode(int winding, int mode) {
                                   });
     r3d_span_texture_setup_t setup = {0};
     TEST_ASSERT_TRUE(
-        r3d_span_textured_fill_with(&target, a, b, c, uv, mode == MASKED ? mask_texture : texture, &setup));
+        r3d_span_textured_fill_with(&target, a, b, c, uv, mode == MASKED ? mask_texture : texture, false, &setup));
     TEST_ASSERT_EQUAL(mode == DIVIDED, setup.divide > 0);
     if (mode != MASKED) {
         TEST_ASSERT_EQUAL(mode == LEVELLED, setup.sampler.mask < TEX_SIDE - 1);
@@ -1441,6 +1474,13 @@ test_luvs_entry_opens_and_exposes_its_codes_and_uvs(void) {
     const r3d_lit_mesh_t mesh = read_mesh();
     const uint32_t size = write_read_entry(s);
     TEST_ASSERT_EQUAL(ASSET_OK, open_texturing(s, size, &mesh));
+    TEST_ASSERT_NULL(s->texturing.tint_only);
+    const size_t tint_bytes = BITS8_BYTES(READ_TRIANGLES);
+    bytes_write_u16(s->luvs + R3D_TEXTURE_UVS_AT_VERSION, R3D_TEXTURE_UVS_TINT_VERSION);
+    memset(s->luvs + size, 0, tint_bytes);
+    bits8_set(s->luvs + size, READ_LAST);
+    TEST_ASSERT_EQUAL(ASSET_OK, open_texturing(s, size + (uint32_t)tint_bytes, &mesh));
+    TEST_ASSERT_EQUAL_PTR(s->luvs + size, s->texturing.tint_only);
     TEST_ASSERT_EQUAL(1, s->texturing.material_count);
     TEST_ASSERT_EQUAL_PTR(s->material, s->texturing.materials);
     TEST_ASSERT_EQUAL_UINT8(0, s->texturing.cluster_material[0][0]);
@@ -2568,6 +2608,7 @@ rig_pixels_differing(int scale, render_texture_settings_t a, render_texture_sett
                                           t->cluster_material,
                                           t->cluster_shift,
                                           t->codes,
+                                          NULL,
                                           texture,
                                           1,
                                           (uint32_t)quad->vertex_count,
@@ -2930,9 +2971,10 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);
     RUN_TEST(test_moved_texels_draw_without_the_entry);
     RUN_TEST(test_texel_at_the_mean_draws_the_vertex_colour);
+    RUN_TEST(test_tint_and_hue_match_reference_multiply);
     RUN_TEST(test_colormap_channels_pack_lit_albedo);
     RUN_TEST(test_index4_preserves_red_vertex_light);
-    RUN_TEST(test_dither_does_not_carry_between_channels);
+    RUN_TEST(test_packed_light_does_not_carry_between_channels);
     RUN_TEST(test_entry_refuses_v1);
     RUN_TEST(test_entry_refuses_nonzero_reserved);
     RUN_TEST(test_entry_rejects_bad_headers);

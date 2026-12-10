@@ -3,7 +3,6 @@ masks made here.
 
     python -m unittest discover -s launcher/tools/tests
 """
-import re
 import sys
 import types
 import unittest
@@ -80,20 +79,13 @@ class OrbitTest(unittest.TestCase):
         self.assertEqual(tuple(pixels[0, 0]), (orbit.BYTE, 0, 0))
         self.assertEqual(tuple(pixels[0, 1]), (orbit.BACKGROUND,) * 3)
 
-    def test_the_dither_is_the_boards_bayer_matrix(self):
-        header = (TOOLS.parent / "packages/image/include/image/pixel/bayer.h").read_text(encoding="utf-8")
-        body = header[header.index("bayer4x4[BAYER4_SIDE][BAYER4_SIDE] = {"):]
-        values = [int(v) for v in re.findall(r"\d+", body[:body.index("};")].split("= {", 1)[1])]
-        np.testing.assert_array_equal(orbit.bayer(orbit.BAYER_SIDE).ravel(), values)
-
-    def test_card_dither_preserves_full_and_zero_channels(self):
+    def test_card_light_preserves_full_and_zero_channels(self):
         green = 0.5
         shape = {"albedo": np.tile([1.0, green, 0.0], (3, 1)), "tris": np.array([[0, 1, 2]])}
         cards = types.SimpleNamespace(p=np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0]]),
                                       tri_v=shape["tris"])
-        points = np.array([[0.5, 0.25, 0.0]] * orbit.BAYER_SIDE ** 2)
-        where = np.array([y * orbit.ORBIT_PIXELS + x for y in range(orbit.BAYER_SIDE) for x in range(orbit.BAYER_SIDE)])
-        drawn = orbit.card_pixels(cards, shape, 0, np.zeros(len(points), dtype=int), points, where)
+        points = np.array([[0.5, 0.25, 0.0]])
+        drawn = orbit.card_pixels(cards, shape, 0, np.zeros(len(points), dtype=int), points)
         np.testing.assert_array_equal(drawn[:, 0], orbit.BYTE)
         np.testing.assert_array_equal(drawn[:, 2], 0)
         self.assertAlmostEqual(drawn[:, 1].mean(), orbit.encode_srgb8(green), delta=2)

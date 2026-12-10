@@ -745,12 +745,12 @@ test_curves_in_a_dropped_frame_go_again_in_the_keyframe_after_it(void) {
 #define TEXTURED_SIZE_LOG2 2
 #define TEXTURED_CLUSTERS  4 /* at least the rig quad's */
 static const uint8_t texel_level[8] = {0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe};
-static const r3d_texture_t one_material = {
-    .texels = {texel_level},
-    .format = R3D_TEXTURE_INDEX4,
-    .size_log2 = TEXTURED_SIZE_LOG2,
-    .levels = 1,
-    .colormap = {{[1] = {0x0018}}, {[1] = {0xe000}}, {[R3D_TEXTURE_CHANNEL_LEVELS - 1] = {0x1f00}}}};
+static const r3d_texture_t one_material = {.texels = {texel_level},
+                                           .format = R3D_TEXTURE_INDEX4,
+                                           .size_log2 = TEXTURED_SIZE_LOG2,
+                                           .levels = 1,
+                                           .palette = {{R3D_TEXTURE_ONE, R3D_TEXTURE_ONE, R3D_TEXTURE_ONE}},
+                                           .colormap = {[1] = {0xe018}, [R3D_TEXTURE_LIGHT_LEVELS - 1] = {0x1f00}}};
 static const uint8_t cluster_charts[TEXTURED_CLUSTERS][R3D_TEXTURE_CHARTS] = {
     {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}};
 static const int32_t cluster_shifts[TEXTURED_CLUSTERS] = {3, 5, 7, 9};
@@ -788,9 +788,11 @@ test_a_built_meshs_texturing_goes_as_its_material_then_charts_shifts_and_codes(v
     TEST_ASSERT_EQUAL_UINT32(rows, head.cluster_rows);
     TEST_ASSERT_EQUAL_UINT32(codes, head.code_bytes);
     const uint8_t* at = sent->body + sizeof head;
-    const uint8_t shape[] = {R3D_TEXTURE_INDEX4, TEXTURED_SIZE_LOG2, 1};
+    const uint8_t shape[] = {R3D_TEXTURE_INDEX4, TEXTURED_SIZE_LOG2, 1, 0};
     TEST_ASSERT_EQUAL_MEMORY(shape, at, sizeof shape);
     at += sizeof shape;
+    TEST_ASSERT_EQUAL_MEMORY(one_material.palette, at, sizeof one_material.palette);
+    at += sizeof one_material.palette;
     TEST_ASSERT_EQUAL_MEMORY(one_material.colormap, at, sizeof one_material.colormap);
     at += sizeof one_material.colormap;
     TEST_ASSERT_EQUAL_MEMORY(texel_level, at, sizeof texel_level);

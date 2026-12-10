@@ -47,7 +47,7 @@ class PageTests(unittest.TestCase):
             y, x = divmod(count, side)
             self.assertEqual(bool(mip[y, x]), count >= texture_asset.MASK1_MIP_KEPT)
         blob = texture_asset.pack_ltex(indexed)
-        self.assertEqual(blob.hex(), '020002000302000000000000140000001c0000000000000080808000f4400303000000001c00')
+        self.assertEqual(blob.hex(), '030002000302000000000000140000001c0000000000000080808000f4400303000000001c00')
         decoded = texture_asset.decode(blob)
         self.assertEqual(decoded.format, texture_asset.MASK1)
         self.assertEqual(decoded.palette[1], (texture_asset.ONE,) * texture_asset.CHANNELS)

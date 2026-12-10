@@ -687,7 +687,7 @@ kept_under(const uint8_t* level, int side, int x, int y) {
  * level 0 from mask_kept(), each mip from the level above. */
 static void
 write_mask(uint8_t* palette, uint8_t* texels) {
-    memset(palette + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_CHANNELS);
+    memset(palette + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
     const uint8_t* above = NULL;
     for (int l = 0; l < STRESS_MASK_LEVELS; l++) {
         const int side = STRESS_MASK_SIDE >> l;

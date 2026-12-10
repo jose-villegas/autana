@@ -17,7 +17,8 @@ typedef struct {
 typedef struct {
     r3d_span_plane_t z;    /* 16.8 depth */
     r3d_span_plane_t s, t; /* u, v in the level's texels */
-    r3d_span_plane_t light[R3D_TEXTURE_CHANNELS];
+    r3d_span_plane_t light[R3D_TEXTURE_TINT_RGB];
+    bool tint_only;
     r3d_span_plane_t q; /* inverse depth, when the triangle divides */
     int32_t depth_max;
     int x0, y0;   /* the origin pixel */
@@ -28,14 +29,14 @@ typedef struct {
 
 bool r3d_span_textured_fill_with(const r3d_span_target_t* target, const r3d_span_vertex_t* a,
                                  const r3d_span_vertex_t* b, const r3d_span_vertex_t* c,
-                                 const vec2f_t uv[R3D_SPAN_CORNERS], const r3d_texture_t* texture,
+                                 const vec2f_t uv[R3D_SPAN_CORNERS], const r3d_texture_t* texture, bool tint_only,
                                  r3d_span_texture_setup_t* su);
 
 static inline __attribute__((always_inline)) void
 r3d_span_textured_triangle_with(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                                 const r3d_span_vertex_t* c, const vec2f_t uv[R3D_SPAN_CORNERS],
-                                const r3d_texture_t* texture, r3d_span_texture_setup_t* setup) {
-    if (!r3d_span_textured_fill_with(target, a, b, c, uv, texture, setup)) {
+                                const r3d_texture_t* texture, bool tint_only, r3d_span_texture_setup_t* setup) {
+    if (!r3d_span_textured_fill_with(target, a, b, c, uv, texture, tint_only, setup)) {
         r3d_span_triangle_mean(target, a, b, c);
     }
 }

@@ -7,6 +7,7 @@
 #include <string.h>
 #include "core/timing.h"
 #include "render/r3d_span.h"
+#include "render/texture/r3d_span_textured_internal.h"
 #include "render/texture/r3d_texture.h"
 #include "testkit/bench.h"
 #include "unity.h"
@@ -59,10 +60,11 @@ write_texture(uint8_t* ltex, uint8_t format) {
     ltex[R3D_TEXTURE_AT_SIZE_LOG2] = SPAN_TEXTURE_SIZE_LOG2;
     ltex[R3D_TEXTURE_AT_LEVELS] = SPAN_TEXTURE_LEVELS;
     ltex[R3D_TEXTURE_AT_PALETTE_OFF] = R3D_TEXTURE_HEADER_SIZE;
+    memset(ltex + R3D_TEXTURE_AT_TINT, UINT8_MAX, R3D_TEXTURE_TINT_RGB);
     ltex[R3D_TEXTURE_AT_TEXELS_OFF] = (uint8_t)(R3D_TEXTURE_HEADER_SIZE + palette);
     for (int i = 0; i < r3d_texture_colours(format); i++) {
         memset(ltex + R3D_TEXTURE_HEADER_SIZE + (i * R3D_TEXTURE_PALETTE_STRIDE), R3D_TEXTURE_ONE,
-               R3D_TEXTURE_CHANNELS);
+               R3D_TEXTURE_TINT_RGB);
     }
     uint8_t* texels = ltex + R3D_TEXTURE_HEADER_SIZE + palette;
     for (uint32_t i = 0; i < r3d_texture_level_bytes(format, SPAN_TEXTURE_SIZE_LOG2); i++) {
@@ -73,7 +75,8 @@ write_texture(uint8_t* ltex, uint8_t format) {
 /* The `format` row, reported as `name`. */
 static void
 report_textured(const r3d_span_target_t* target, uint16_t* depth,
-                r3d_span_vertex_t poses[SPAN_BATCH][SPAN_VERTEX_COUNT], uint8_t format, const char* name) {
+                r3d_span_vertex_t poses[SPAN_BATCH][SPAN_VERTEX_COUNT], uint8_t format, bool tint_only,
+                const char* name) {
     uint8_t* ltex = malloc(SPAN_TEXTURE_BYTES(format));
     r3d_texture_t* texture = malloc(sizeof *texture);
     TEST_ASSERT_NOT_NULL(ltex);
@@ -86,7 +89,9 @@ report_textured(const r3d_span_target_t* target, uint16_t* depth,
         memset(depth, R3D_DEPTH_EMPTY, SPAN_WIDTH * SPAN_HEIGHT * sizeof *depth);
         const int64_t start = timing_now_us();
         for (int i = 0; i < SPAN_BATCH; i++) {
-            r3d_span_textured_triangle(target, &poses[i][0], &poses[i][1], &poses[i][2], triangle_uv, texture);
+            r3d_span_texture_setup_t setup;
+            r3d_span_textured_triangle_with(target, &poses[i][0], &poses[i][1], &poses[i][2], triangle_uv, texture,
+                                            tint_only, &setup);
         }
         elapsed += timing_now_us() - start;
     }
@@ -127,8 +132,15 @@ test_span_instruction_rows(void) {
     for (int solid = 0; solid < SPAN_SHADING_MODES; solid++) {
         report_shading_mode(&target, depth, poses, solid);
     }
-    report_textured(&target, depth, poses, R3D_TEXTURE_INDEX4, "span_textured");
-    report_textured(&target, depth, poses, R3D_TEXTURE_MASK1, "span_masked");
+    report_textured(&target, depth, poses, R3D_TEXTURE_INDEX4, false, "span_textured");
+    report_textured(&target, depth, poses, R3D_TEXTURE_MASK1, false, "span_masked");
+    for (int i = 0; i < SPAN_BATCH; i++) {
+        for (int k = 0; k < SPAN_VERTEX_COUNT; k++) {
+            poses[i][k].g = poses[i][k].r;
+            poses[i][k].b = poses[i][k].r;
+        }
+    }
+    report_textured(&target, depth, poses, R3D_TEXTURE_INDEX4, true, "span_textured_tint");
     free(poses);
     free(depth);
     free(color);

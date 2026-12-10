@@ -9303,7 +9303,7 @@ make_textured_ltex(uint8_t* b) {
     test_pack_put32(b + R3D_TEXTURE_AT_TEXELS_OFF, TEXTURED_TEXELS_AT);
     for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
         memset(b + TEXTURED_PALETTE_AT + (i * R3D_TEXTURE_PALETTE_STRIDE), i * R3D_TEXTURE_COLOURS,
-               R3D_TEXTURE_CHANNELS);
+               R3D_TEXTURE_TINT_RGB);
     }
     uint8_t* at = b + TEXTURED_TEXELS_AT;
     for (int level = 0; level < TEXTURED_TEX_LEVELS; level++) {
@@ -9326,7 +9326,7 @@ make_cut_ltex(uint8_t* b) {
     b[R3D_TEXTURE_AT_LEVELS] = CUT_LEVELS;
     test_pack_put32(b + R3D_TEXTURE_AT_PALETTE_OFF, TEXTURED_PALETTE_AT);
     test_pack_put32(b + R3D_TEXTURE_AT_TEXELS_OFF, CUT_TEXELS_AT);
-    memset(b + TEXTURED_PALETTE_AT + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_CHANNELS);
+    memset(b + TEXTURED_PALETTE_AT + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
     uint8_t* at = b + CUT_TEXELS_AT;
     for (int level = 0; level < CUT_LEVELS; level++) {
         const int side = (1 << TEXTURED_TEX_LOG2) >> level;

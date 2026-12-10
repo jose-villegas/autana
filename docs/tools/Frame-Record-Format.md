@@ -303,7 +303,7 @@ config:
     bitWidth: 120
 ---
 packet-beta
-title TEXTURING content head, 29 bytes
+title TEXTURING content head, 30 bytes
 0-3: "id"
 4-7: "vertices"
 8-11: "clusters"
@@ -311,17 +311,20 @@ title TEXTURING content head, 29 bytes
 16-19: "uvs"
 20-23: "cluster_rows"
 24-27: "code_bytes"
-28-28: "materials"
+28: "materials"
+29: "tint_only"
 ```
 
 | After the head | Size | Holds |
 |---|---|---|
-| each material | `FRAME_RECORD_MATERIAL_BYTES`, then its levels' texels | `format`, `size_log2`, `levels`, then the colormap of byte-swapped RGB565 fields in channel, light level, palette index order |
+| each material | `FRAME_RECORD_MATERIAL_BYTES` | `format`, `size_log2`, `levels`, `tint_channel`, the RGB gain palette, and the byte-swapped RGB565 colormap in light row and palette index order |
 | texels | `r3d_texture_level_bytes()` per level | level 0 and each mip, row-major |
 | cluster charts | `cluster_rows` × 2 | each cluster's material per chart, or `R3D_TEXTURE_NONE` |
 | cluster shifts | `cluster_rows` × 4 | where each cluster's chart 1 UVs sit from its vertex index |
 | triangle codes | `code_bytes` | each triangle's chart, `R3D_TEXTURE_UVS_CODE_BITS` each |
+| tint bits | When `tint_only` is set | one bit per triangle, low bit first, padded with zero bits |
 
+Frame record version 7 describes the palette, scalar colormap and tint bits.
 The four counts after the id are the texturing's own. Its UVs are the ones
 the mesh's build copied, in the `DYNMESH`.
 

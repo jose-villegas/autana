@@ -1,26 +1,32 @@
 #include "render/texture/r3d_texture.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
+#include "collections/bits.h"
 #include "math/scalar/mathi.h"
 #include "render/r3d_span_internal.h"
 
 static void
-build_colormap(r3d_texture_t* t, const uint8_t* palette) {
+build_colormap(r3d_texture_t* t, const uint8_t tint[R3D_TEXTURE_TINT_RGB]) {
+    for (unsigned k = 1; k < R3D_TEXTURE_TINT_RGB; k++) {
+        if (tint[k] > tint[t->tint_channel]) {
+            t->tint_channel = (uint8_t)k;
+        }
+    }
     const int colours = r3d_texture_colours(t->format);
-    const int scale = (R3D_TEXTURE_CHANNEL_LEVELS - 1) * R3D_TEXTURE_ONE;
-    for (int k = 0; k < R3D_TEXTURE_CHANNELS; k++) {
-        for (int l = 0; l < R3D_TEXTURE_CHANNEL_LEVELS; l++) {
-            for (int i = 0; i < colours; i++) {
-                const int albedo = palette[(i * R3D_TEXTURE_PALETTE_STRIDE) + k];
-                const int32_t lit = mathi_min(albedo * l * UINT8_MAX / scale, UINT8_MAX) << R3D_SPAN_COLOR_FRAC_BITS;
-                int32_t channel[R3D_TEXTURE_CHANNELS] = {0};
-                channel[k] = lit;
-                t->colormap[k][l][i] = r3d_span_pack(channel[0], channel[1], channel[2]);
+    const int scale = mathi_max(tint[t->tint_channel], 1) * (R3D_TEXTURE_LIGHT_LEVELS - 1) * R3D_TEXTURE_ONE;
+    for (int l = 0; l < R3D_TEXTURE_LIGHT_LEVELS; l++) {
+        for (int i = 0; i < colours; i++) {
+            int32_t channel[R3D_TEXTURE_TINT_RGB];
+            for (unsigned k = 0; k < R3D_TEXTURE_TINT_RGB; k++) {
+                const int albedo = tint[k] * t->palette[i][k];
+                channel[k] = mathi_min(albedo * l * UINT8_MAX / scale, UINT8_MAX) << R3D_SPAN_COLOR_FRAC_BITS;
             }
+            t->colormap[l][i] = r3d_span_pack(channel[0], channel[1], channel[2]);
         }
     }
 }
@@ -72,7 +78,10 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     texture->format = (uint8_t)format;
     texture->size_log2 = (uint8_t)size_log2;
     texture->levels = (uint8_t)levels;
-    build_colormap(texture, data + palette_off);
+    memcpy(texture->palette, data + palette_off, (size_t)palette_bytes);
+    if (format == R3D_TEXTURE_INDEX4) {
+        build_colormap(texture, data + R3D_TEXTURE_AT_TINT);
+    }
     return ASSET_OK;
 }
 
@@ -116,8 +125,12 @@ r3d_texture_uv(const r3d_mesh_texturing_t* texturing, int cluster, int chart, in
 
 int
 r3d_texture_uvs_material_count(const asset_view_t* uvs) {
-    if (asset_entry_validate(*uvs, R3D_TEXTURE_UVS_VERSION, R3D_TEXTURE_UVS_AT_VERSION, R3D_TEXTURE_UVS_HEADER_SIZE,
-                             sizeof(int32_t))
+    if (uvs->data == NULL || uvs->size < R3D_TEXTURE_UVS_HEADER_SIZE) {
+        return 0;
+    }
+    const unsigned version = asset_read_u16(uvs->data + R3D_TEXTURE_UVS_AT_VERSION);
+    const unsigned expected = version == R3D_TEXTURE_UVS_TINT_VERSION ? version : R3D_TEXTURE_UVS_VERSION;
+    if (asset_entry_validate(*uvs, expected, R3D_TEXTURE_UVS_AT_VERSION, R3D_TEXTURE_UVS_HEADER_SIZE, sizeof(int32_t))
         != ASSET_OK) {
         return 0;
     }
@@ -185,7 +198,10 @@ charts_valid(const r3d_lit_mesh_t* mesh, int count, uint32_t uv_count, const r3d
             return false;
         }
         for (int i = 0; i < cluster->triangle_count; i++) {
-            if (r3d_texture_triangle_code(t, cluster->triangle_first + i) > (unsigned)charts) {
+            const int triangle = cluster->triangle_first + i;
+            const unsigned code = r3d_texture_triangle_code(t, triangle);
+            if (code > (unsigned)charts
+                || (code == R3D_TEXTURE_PLAIN && t->tint_only != NULL && bits8_get(t->tint_only, (size_t)triangle))) {
                 return false;
             }
         }
@@ -223,11 +239,15 @@ r3d_texture_texturing_from_asset(const asset_view_t* uvs, const asset_pack_t* pa
         return ASSET_ERR_FORMAT;
     }
     const uint32_t pair = 2U * sizeof(int16_t);
-    const uint32_t codes = (triangles + R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE - 1U) / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE;
+    const uint32_t codes =
+        triangles / R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE + (triangles % R3D_TEXTURE_UVS_TRIANGLES_PER_BYTE != 0U);
+    const bool has_tint = asset_read_u16(data + R3D_TEXTURE_UVS_AT_VERSION) == R3D_TEXTURE_UVS_TINT_VERSION;
+    const size_t tint_bytes = has_tint ? BITS8_BYTES(triangles) : 0U;
+    const uint64_t codes_end = (uint64_t)triangles_off + codes;
     if (!section_fits(uvs_off, uv_count, pair, sizeof(int16_t), uvs->size)
         || !section_fits(shifts_off, clusters, sizeof(int32_t), sizeof(int32_t), uvs->size)
         || !section_fits(clusters_off, clusters * R3D_TEXTURE_CHARTS, 1U, 1U, uvs->size)
-        || !section_fits(triangles_off, codes, 1U, 1U, uvs->size) || triangles_off + codes != uvs->size) {
+        || !section_fits(triangles_off, codes, 1U, 1U, uvs->size) || codes_end + tint_bytes != uvs->size) {
         return ASSET_ERR_BOUNDS;
     }
     const r3d_mesh_texturing_t read = {.uvs = (const int16_t (*)[2])(const void*)(data + uvs_off),
@@ -235,13 +255,16 @@ r3d_texture_texturing_from_asset(const asset_view_t* uvs, const asset_pack_t* pa
                                            (const uint8_t (*)[R3D_TEXTURE_CHARTS])(const void*)(data + clusters_off),
                                        .cluster_shift = (const int32_t*)(const void*)(data + shifts_off),
                                        .triangle_code = data + triangles_off,
+                                       .tint_only = has_tint ? data + codes_end : NULL,
                                        .materials = materials,
                                        .material_count = count,
                                        .vertex_count = vertices,
                                        .cluster_count = clusters,
                                        .triangle_count = triangles,
                                        .uv_count = uv_count};
-    if (!r3d_texture_texturing_fits(&read, mesh)) {
+    const unsigned last_bits = triangles % CHAR_BIT;
+    if ((last_bits != 0 && has_tint && read.tint_only[tint_bytes - 1] >> last_bits != 0)
+        || !r3d_texture_texturing_fits(&read, mesh)) {
         return ASSET_ERR_FORMAT;
     }
     const asset_status_t status = open_materials(pack, mesh_id, count, materials);

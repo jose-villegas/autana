@@ -1,4 +1,4 @@
-# LTEX v2 material texture
+# LTEX v3 material texture
 
 A material's albedo pattern as a tiled 4-bit indexed texture, which
 [`render/texture/`](../../../launcher/main/render/texture/r3d_texture.h)
@@ -39,29 +39,31 @@ divides by depth: [Texture-Mapping.md](../../render/frame/Texture-Mapping.md).
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 10
     bitWidth: 72
 ---
 packet-beta
 title Header, 20 bytes at 0, one cell a byte
-0-1: "version = 2"
+0-1: "version = 3"
 2-3: "format = 1"
 4: "size_log2"
 5: "levels"
-6-11: "0 (reserved)"
+6-8: "tint RGB"
+9-11: "reserved"
 12-15: "palette_off"
 16-19: "texels_off"
 ```
 
 | Part | At | Size |
 |---|---|---|
-| Version | 0 | u16, 2 |
+| Version | 0 | u16, 3 |
 | Format | 2 | u16, 1: INDEX4, 2: MASK1 |
 | Side | 4 | u8, level 0 is `1 << size_log2` texels square |
 | Levels | 5 | u8, level 0 and each mip, each half the last |
-| Reserved | 6 | 6 bytes, zero |
+| Tint | 6 | 3 bytes, display-space RGB of the material mean. MASK1 ignores it |
+| Reserved | 9 | 3 bytes, zero |
 | Palette | `palette_off` | INDEX4: 16, MASK1: 2 × {u8 r, g, b, 0}, 128 = the pattern's mean |
 | Texels | `texels_off` | each level's `side * side / 2` (INDEX4) or `side * side / 8` (MASK1) bytes, level 0 first |
 
@@ -72,8 +74,11 @@ title Header, 20 bytes at 0, one cell a byte
 | Sides | `size_log2` up to 8; the last level is at least 2 texels a side for INDEX4, 4 for MASK1, so every level is whole bytes |
 | MASK1 mips | A mip texel covers 2x2 texels of the finer level. A card cloud keeps it at `R3D_TEXTURE_MASK1_MIP_KEPT` set children. An impostor keeps it if any child is set. |
 | Palette | `R3D_TEXTURE_ONE` (128) is unity gain per channel. MASK1 colour 1 has unity gain in all three channels. |
-| Refusals | Versions other than 2 return `ASSET_ERR_VERSION`; another format, side or level count, or nonzero reserved bytes `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |
+| Refusals | Versions other than 3 return `ASSET_ERR_VERSION`; another format, side or level count, or nonzero reserved bytes `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |
 
-The renderer builds one colormap per RGB channel. Let $`L`$ be
-`R3D_TEXTURE_CHANNEL_LEVELS - 1`. For palette channel $`p`$ and row $`l`$,
-the byte-swapped RGB565 field stores $`\min(\lfloor 255pl / (L \times \mathrm{R3D\_TEXTURE\_ONE}) \rfloor, 255)`$.
+For INDEX4, the renderer builds one RGB565 colormap indexed by scalar light
+row and palette index. The tint's strongest channel, first on ties, sets the
+row. Each entry scales the tint to that row's light and applies the palette gain.
+
+Hued triangles and kept mask texels multiply the palette's three gains by
+the interpolated vertex RGB directly.

@@ -27,19 +27,22 @@ flowchart LR
 
 ## A pixel
 
-A textured pixel multiplies the palette colour by the interpolated vertex
-colour, channel by channel. The renderer looks up the texel's palette index
-in each channel's colormap and combines the three RGB565 fields with OR.
+The bake flags an INDEX4 triangle when every vertex colour on each drawn
+side follows its material tint within an RGB565 step per channel. The
+texture's strongest tint channel supplies scalar light for those triangles.
+The bake accounts for palette gain and rounding to the nearest light row.
+
+| Shading | Per-pixel work |
+|---|---|
+| Tint-only | Round the scalar light to the nearest row and read one RGB565 colormap entry |
+| Hued | Multiply interpolated 8.8 RGB by the palette gains, saturate, and pack RGB565 |
+| MASK1 | Skip holes and apply the kept palette colour to the interpolated RGB |
 
 | | INDEX4 | MASK1 |
 |---|---|---|
 | Texel | 4 bits: a palette colour | 1 bit: kept or not |
 | Pixel | palette colour × vertex RGB; far levels use the corners' mean | texel 0 leaves the pixel; texel 1 uses vertex RGB at unity gain |
 | Steps | affine, or dividing by depth | affine |
-
-Each channel walks in fixed point through the colormap's light levels. The
-same 4x4 Bayer threshold at the pixel's screen position dithers each
-channel between two rows.
 
 ## Mip level
 

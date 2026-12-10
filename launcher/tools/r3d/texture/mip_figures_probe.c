@@ -11,6 +11,7 @@
 
 #include "collections/bytes_write.h"
 #include "render/r3d_span.h"
+#include "render/r3d_span_internal.h"
 #include "render/texture/r3d_texture.h"
 
 enum {
@@ -141,10 +142,10 @@ draw_floor(const r3d_span_target_t* target, const r3d_texture_t* texture) {
 /* The level a drawn colour names, NONE where nothing was drawn. */
 static int
 level_of(const r3d_texture_t* texture, uint16_t drawn) {
-    const int row = R3D_TEXTURE_CHANNEL_LEVELS - 1;
     for (int l = 0; l < LEVELS; l++) {
-        const uint16_t (*cm)[R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS] = texture->colormap;
-        if ((cm[0][row][l] | cm[1][row][l] | cm[2][row][l]) == drawn) {
+        const uint8_t* p = texture->palette[l];
+        const float full_light = (float)UINT8_MAX / R3D_TEXTURE_ONE;
+        if (r3d_span_pack_rgb(p[0] * full_light, p[1] * full_light, p[2] * full_light) == drawn) {
             return l;
         }
     }

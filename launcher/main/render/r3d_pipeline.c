@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "collections/bits.h"
 #include "collections/sort.h"
 #include "core/job.h"
 #include "display/viewport.h"
@@ -1262,12 +1263,14 @@ draw_textured_whole(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* con
     const r3d_texture_t* texture = r3d_texture_chart_material(mesh->texturing, cluster, chart);
     r3d_span_vertex_t* const s = work->clip.projected;
     vec2f_t* const uv = work->clip.uv;
+    const uint8_t* tint = mesh->texturing->tint_only;
     for (int k = 0; k < 3; k++) {
         s[k] = span_corner(v[k], side_colour(mesh, back, tri[k]));
         uv[k] = r3d_texture_uv(mesh->texturing, cluster, chart, tri[k]);
     }
     FRAME_LAP("r3d.draw.set_up");
-    r3d_span_textured_triangle_with(target, &s[0], &s[1], &s[2], uv, texture, &work->clip.texture);
+    r3d_span_textured_triangle_with(target, &s[0], &s[1], &s[2], uv, texture,
+                                    tint != NULL && bits8_get(tint, (size_t)t), &work->clip.texture);
     FRAME_LAP("r3d.draw.cluster");
 }
 
@@ -1285,13 +1288,15 @@ draw_textured_cut(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, con
     const r3d_texture_t* texture = r3d_texture_chart_material(mesh->texturing, cluster, chart);
     const clip_vertex_t* poly = work->clip.poly;
     const r3d_span_vertex_t* s = work->clip.projected;
+    const uint8_t* tint = mesh->texturing->tint_only;
     for (int i = 1; i + 1 < n; i++) {
         vec2f_t* const uv = work->clip.uv;
         uv[0] = (vec2f_t){poly[0].u, poly[0].v};
         uv[1] = (vec2f_t){poly[i].u, poly[i].v};
         uv[2] = (vec2f_t){poly[i + 1].u, poly[i + 1].v};
         FRAME_LAP("r3d.draw.set_up");
-        r3d_span_textured_triangle_with(target, &s[0], &s[i], &s[i + 1], uv, texture, &work->clip.texture);
+        r3d_span_textured_triangle_with(target, &s[0], &s[i], &s[i + 1], uv, texture,
+                                        tint != NULL && bits8_get(tint, (size_t)t), &work->clip.texture);
         FRAME_LAP("r3d.draw.cluster");
     }
 }

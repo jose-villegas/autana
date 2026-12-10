@@ -1,4 +1,4 @@
-# LUVS v2 mesh texturing
+# LUVS mesh texturing
 
 Which triangles of an LMSH draw textured, on which of their cluster's charts,
 each chart's [LTEX](LTEX.md) material, and each vertex's UV per chart. Layout
@@ -22,7 +22,7 @@ config:
 ---
 packet-beta
 title Header, 36 bytes at 0, one cell a byte
-0-1: "version = 2"
+0-1: "version"
 2-3: "material_count"
 4-7: "vertex_count"
 8-11: "cluster_count"
@@ -36,7 +36,7 @@ title Header, 36 bytes at 0, one cell a byte
 
 | Part | At | Size |
 |---|---|---|
-| Version | 0 | u16 |
+| Version | 0 | u16, 2 for charts alone or 3 for charts with tint bits |
 | Materials | 2 | u16, 1 to 255 |
 | Vertices | 4 | u32, the mesh's |
 | Clusters | 8 | u32, the mesh's |
@@ -46,6 +46,7 @@ title Header, 36 bytes at 0, one cell a byte
 | Shifts | `shifts_off` | `cluster_count` × i32: a vertex's chart 1 UV is UV `vertex + shift` |
 | Cluster materials | `clusters_off` | `cluster_count` × 2 charts × u8, a material index or 255 for none |
 | Triangle codes | `triangles_off` | ⌈`triangle_count` / 4⌉ bytes, triangle t at bits 2 × (t % 4) of byte t / 4: 0 plain, else 1 + its chart |
+| Tint bits | after triangle codes | Version 3 only. One bit per triangle, low bit first, padded with zero bits. A set bit selects the scalar colormap for an INDEX4 triangle |
 
 | Rule | Detail |
 |---|---|
@@ -57,4 +58,4 @@ title Header, 36 bytes at 0, one cell a byte
 | Cuts | A MASK1 chart is coverage, never drawn plain: a scene opens the textures of every mesh whose LUVS names a MASK1 material as it loads, once per mesh id, keeps them until it unloads, refuses to turn them off, and refuses such a mesh with face colours (`ASSET_ERR_FORMAT`). The load also fails on a malformed LUVS, or a material it names missing or malformed, on any mesh |
 | Writers | A pass with writers draws MASK1 charts textured, the writers following each span, and INDEX4 charts plain |
 | Layout | Little-endian; the UV and shift sections aligned to their element; no trailing bytes |
-| Refusals | Versions other than 2 return `ASSET_ERR_VERSION`; counts that differ from the mesh's, no materials, a UV count below the vertex count, a material index past the count, a chart after one with no material, chart 1 UVs past `uv_count`, or a triangle code naming a chart its cluster lacks `ASSET_ERR_FORMAT`; a section outside the entry or misaligned `ASSET_ERR_BOUNDS`; a missing material `ASSET_ERR_NOT_FOUND` |
+| Refusals | Unsupported versions return `ASSET_ERR_VERSION`; counts that differ from the mesh's, no materials, a UV count below the vertex count, a material index past the count, a chart after one with no material, chart 1 UVs past `uv_count`, or a triangle code naming a chart its cluster lacks `ASSET_ERR_FORMAT`; a section outside the entry or misaligned `ASSET_ERR_BOUNDS`; a missing material `ASSET_ERR_NOT_FOUND` |

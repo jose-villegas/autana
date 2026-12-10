@@ -11,6 +11,7 @@
 
 #include "asset/asset_bytes.h"
 #include "asset/asset_store.h"
+#include "collections/bits.h"
 #include "core/tune.h"
 #include "gfx/gfx.h"
 #include "gfx/present/gfx_mode.h"
@@ -654,6 +655,8 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
         texture->format = material.format;
         texture->size_log2 = material.size_log2;
         texture->levels = material.levels;
+        texture->tint_channel = material.tint_channel;
+        memcpy(texture->palette, material.palette, sizeof texture->palette);
         memcpy(texture->colormap, material.colormap, sizeof texture->colormap);
         for (int l = 0; l < material.levels; l++) {
             texture->texels[l] = at;
@@ -669,6 +672,7 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
                                               .cluster_material = charts,
                                               .cluster_shift = shift,
                                               .triangle_code = at,
+                                              .tint_only = row.tint_only ? at + row.code_bytes : NULL,
                                               .materials = block->materials,
                                               .material_count = row.materials,
                                               .vertex_count = row.vertices,
@@ -996,7 +1000,7 @@ read_data(uint16_t type, size_t at, size_t length) {
             memcpy(&material, body + expected, sizeof material);
             if ((material.format != R3D_TEXTURE_INDEX4 && material.format != R3D_TEXTURE_MASK1)
                 || material.levels > R3D_TEXTURE_LEVELS_MAX || material.size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX
-                || material.levels > material.size_log2 + 1) {
+                || material.levels > material.size_log2 + 1 || material.tint_channel >= R3D_TEXTURE_TINT_RGB) {
                 return refuse("invalid TEXTURING material");
             }
             expected += sizeof material;
@@ -1005,6 +1009,9 @@ read_data(uint16_t type, size_t at, size_t length) {
             }
         }
         expected += (size_t)row.cluster_rows * (R3D_TEXTURE_CHARTS + sizeof(int32_t)) + row.code_bytes;
+        if (row.tint_only) {
+            expected += BITS8_BYTES(row.triangles);
+        }
     }
     if (length != expected) {
         return refuse("invalid %s length", type == FRAME_RECORD_CURVES ? "CURVES" : "TEXTURING");

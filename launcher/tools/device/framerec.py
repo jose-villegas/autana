@@ -20,7 +20,6 @@ import struct
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
-from math import prod
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -60,9 +59,12 @@ MESH = struct.Struct("<HBBBBB" + "BII" * 3 + "16f")
 POSE = struct.Struct("<HHH" + "BII")
 DYNMESH = struct.Struct("<HBBiIIBII")
 CURVES = struct.Struct("<IHIB")
-TEXTURING = struct.Struct("<IIIIIIIB")
-MATERIAL_COLORMAP_WORDS = prod(read_defines(TEXTURE_HEADER, "R3D_TEXTURE_", ("CHANNELS", "CHANNEL_LEVELS", "COLOURS")))
-MATERIAL = struct.Struct(f"<BBB{MATERIAL_COLORMAP_WORDS}H")
+TEXTURING = struct.Struct("<IIIIIIIBB")
+LTEX_HEADER = TEXTURE_HEADER.with_name("r3d_ltex_format.h")
+PALETTE_COLOURS, PALETTE_STRIDE = read_defines(LTEX_HEADER, "R3D_TEXTURE_", ("COLOURS", "PALETTE_STRIDE"))
+MATERIAL_COLORMAP_WORDS = read_define(TEXTURE_HEADER, "R3D_TEXTURE_LIGHT_LEVELS") * PALETTE_COLOURS
+MATERIAL_PALETTE_BYTES = PALETTE_COLOURS * PALETTE_STRIDE
+MATERIAL = struct.Struct(f"<BBBB{MATERIAL_PALETTE_BYTES}s{MATERIAL_COLORMAP_WORDS}H")
 BLOB = struct.Struct("<10fB")
 TUNE = struct.Struct("<32si")
 CHECK = struct.Struct("<IHHI")

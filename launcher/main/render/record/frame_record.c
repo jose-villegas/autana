@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "asset/asset_store.h"
+#include "collections/bits.h"
 #include "core/memory.h"
 #include "core/tune.h"
 #include "esp_log.h"
@@ -389,7 +390,7 @@ record_curves(const r3d_lit_mesh_t* mesh) {
 
 _Static_assert(sizeof(frame_record_material_t)
                    == offsetof(frame_record_material_t, colormap) + sizeof(((r3d_texture_t*)0)->colormap),
-               "a recorded material is its format, size and levels, then the texture's colormap");
+               "a recorded material is its format, size and levels, then the texture's palette and colormap");
 
 static size_t
 texturing_code_bytes(const r3d_lit_mesh_t* mesh) {
@@ -402,8 +403,9 @@ texturing_parts(const r3d_lit_mesh_t* mesh, part_t part, void* user) {
     const r3d_mesh_texturing_t* t = mesh->texturing;
     for (int m = 0; m < t->material_count; m++) {
         const r3d_texture_t* texture = &t->materials[m];
-        const uint8_t shape[] = {texture->format, texture->size_log2, texture->levels};
+        const uint8_t shape[] = {texture->format, texture->size_log2, texture->levels, texture->tint_channel};
         part(shape, sizeof shape, user);
+        part(texture->palette, sizeof texture->palette, user);
         part(texture->colormap, sizeof texture->colormap, user);
         for (int l = 0; l < texture->levels; l++) {
             part(texture->texels[l], r3d_texture_level_bytes(texture->format, texture->size_log2 - l), user);
@@ -412,6 +414,9 @@ texturing_parts(const r3d_lit_mesh_t* mesh, part_t part, void* user) {
     part(t->cluster_material, (size_t)mesh->cluster_count * sizeof t->cluster_material[0], user);
     part(t->cluster_shift, (size_t)mesh->cluster_count * sizeof t->cluster_shift[0], user);
     part(t->triangle_code, texturing_code_bytes(mesh), user);
+    if (t->tint_only != NULL) {
+        part(t->tint_only, BITS8_BYTES(mesh->triangle_count), user);
+    }
 }
 
 /* The texturing an app attached to a built mesh, as a TEXTURING record. */
@@ -429,6 +434,7 @@ record_texturing(const r3d_lit_mesh_t* mesh) {
         .cluster_rows = (uint32_t)mesh->cluster_count,
         .code_bytes = (uint32_t)texturing_code_bytes(mesh),
         .materials = (uint8_t)t->material_count,
+        .tint_only = t->tint_only != NULL,
     };
     return record_once(FRAME_RECORD_TEXTURING, &h, sizeof h, texturing_parts, mesh);
 }

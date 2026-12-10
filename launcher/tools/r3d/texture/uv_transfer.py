@@ -1,4 +1,4 @@
-"""LUVS v2 mesh texturing: a baked mesh's UVs, carried over from the source's, and each cluster's charts.
+"""LUVS mesh texturing: a baked mesh's UVs, carried over from the source's, and each cluster's charts.
 The layout constants belong to render/texture/r3d_luvs_format.h.
 
 A cluster takes up to CHARTS planar charts. Each is a textured material and the source triangle under the largest of
@@ -13,7 +13,7 @@ import fnmatch
 import numpy as np
 
 from r3d.geometry import face_normals, nearest_triangles, triangle_search
-from r3d.texture import luvs_layout
+from r3d.texture import luvs_layout, texture_asset
 from r3d.texture.luvs_layout import (CHARTS, HEADER, MATERIALS_MAX, NAME_SUFFIX, NONE, OWNER, PAIR, TEXTURE_SUFFIX,
                                      TRIANGLES_PER_BYTE, TYPE, UV_SHIFT, VERSION, name_for_mesh, texture_name)
 
@@ -35,6 +35,7 @@ class Luvs:
     codes: np.ndarray      # (triangles,) uint8, PLAIN or 1 + the chart it draws with
     vertex_count: int
     material_count: int    # its materials' LTEX entries are the mesh's siblings texture_name(mesh, 0..count-1)
+    tint_only: np.ndarray | None = None
 
 
 def matched(names, patterns):
@@ -177,20 +178,36 @@ def pack_luvs(luvs):
     shifts_off = uvs_off + len(luvs.uvs) * PAIR.size
     clusters_off = shifts_off + luvs.shifts.size * SHIFT.itemsize
     triangles_off = clusters_off + luvs.materials.size
-    return (HEADER.pack(VERSION, luvs.material_count, luvs.vertex_count, len(luvs.materials), len(luvs.codes),
+    tint = (np.packbits(luvs.tint_only, bitorder="little").tobytes()
+            if luvs.tint_only is not None and np.any(luvs.tint_only) else b"")
+    return (HEADER.pack(texture_asset.UVS_TINT_VERSION if tint else VERSION, luvs.material_count, luvs.vertex_count, len(luvs.materials), len(luvs.codes),
                         len(luvs.uvs), uvs_off, shifts_off, clusters_off, triangles_off)
             + luvs.uvs.astype("<i2").tobytes()
             + luvs.shifts.astype(SHIFT).tobytes() + luvs.materials.astype(np.uint8).tobytes()
-            + pack_codes(luvs.codes).tobytes())
+            + pack_codes(luvs.codes).tobytes() + tint)
 
 
 def decode(entry):
     """The Luvs an LUVS entry holds."""
+    fields = HEADER.unpack_from(entry)
+    version, _, _, _, triangles, *_, triangles_off = fields
+    size = -(-triangles // TRIANGLES_PER_BYTE)
+    codes_end = triangles_off + size
+    packed_tint = np.empty(0, dtype=np.uint8)
+    if version == texture_asset.UVS_TINT_VERSION:
+        packed_tint = np.frombuffer(entry[codes_end:], np.uint8)
+        width = np.iinfo(packed_tint.dtype).bits
+        if len(packed_tint) != -(-triangles // width) or np.any(np.unpackbits(packed_tint, bitorder="little")[triangles:]):
+            raise ValueError("LUVS tint flags are invalid")
+        entry = HEADER.pack(VERSION, *fields[1:]) + entry[HEADER.size:codes_end]
     (_, count, vertices, clusters, triangles, uv_count, uvs_off, shifts_off, clusters_off,
      triangles_off) = luvs_layout.header(entry)
     uvs = np.frombuffer(entry, "<i2", uv_count * 2, uvs_off).reshape(-1, 2)
     shifts = np.frombuffer(entry, SHIFT, clusters, shifts_off)
     materials = np.frombuffer(entry, np.uint8, clusters * CHARTS, clusters_off).reshape(-1, CHARTS)
-    size = len(entry) - triangles_off
     codes = unpack_codes(np.frombuffer(entry, np.uint8, size, triangles_off), triangles)
-    return Luvs(uvs.copy(), shifts.astype(np.int32), materials.copy(), codes, vertices, count)
+    tint = (np.unpackbits(packed_tint, count=triangles, bitorder="little").astype(bool)
+            if len(packed_tint) else np.zeros(triangles, dtype=bool))
+    if np.any(tint & (codes == PLAIN)):
+        raise ValueError("LUVS plain triangle has a tint flag")
+    return Luvs(uvs.copy(), shifts.astype(np.int32), materials.copy(), codes, vertices, count, tint)

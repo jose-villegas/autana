@@ -61,12 +61,13 @@ class LtexTests(unittest.TestCase):
     def test_round_trip(self):
         indexed = simple_indexed()
         entry = ltex.pack_ltex(indexed)
-        self.assertEqual(ltex.HEADER.unpack_from(entry)[0], 2)
+        self.assertEqual(ltex.HEADER.unpack_from(entry)[0], ltex.VERSION)
         reserved = [name for name, _ in ltex.HEADER_FIELDS].index("RESERVED")
         self.assertEqual(ltex.HEADER.unpack_from(entry)[reserved], bytes(ltex.RESERVED_BYTES))
         decoded = ltex.decode(entry)
         self.assertEqual(decoded.palette, indexed.palette)
         self.assertEqual(decoded.levels, indexed.levels)
+        self.assertEqual(decoded.tint, indexed.tint)
 
     def test_entry_length(self):
         indexed = simple_indexed(side=8, levels=3)
@@ -275,6 +276,15 @@ class TexturedEntriesTests(unittest.TestCase):
         self.assertEqual(decoded.material_count, 1)
         self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])
         self.assertEqual(len(decoded.uvs), 4)
+
+    def test_only_triangles_whose_corners_follow_the_material_tint_are_flagged(self):
+        mesh, source = fake_scene(names=("Brick",), textured=(True,), materials=(0, 0))
+        tint = np.array([180, 120, 60])
+        source.textures[0].levels[0] = np.broadcast_to(display_to_linear(tint / ltex.BYTE_MAX),
+                                                       (SIZE, SIZE, CHANNELS))
+        mesh.rgb = np.array([tint, tint // 2, tint // 3, [80, 120, 160]])
+        rows = textured_entries(mesh, "m", source, ["Brick"], SIZE)
+        self.assertEqual(list(luvs.decode(rows[-1][2]).tint_only), [True, False])
 
     def test_cluster_uvs_follow_planar_mapping(self):
         mesh, source = fake_scene()

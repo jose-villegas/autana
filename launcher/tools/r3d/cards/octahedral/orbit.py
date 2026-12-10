@@ -31,8 +31,6 @@ from r3d.light import AlphaTest, albedo_from_uv, encode_srgb8  # noqa: E402
 from r3d.mesh_source import load_source, with_triangles  # noqa: E402
 from r3d.poses import camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
-from r3d.texture.texture_asset import OWNER as TEXTURE_OWNER  # noqa: E402
-from build.c_header import read_define  # noqa: E402
 from render_compare import captioned, diff_pixels  # noqa: E402
 
 ORBIT_PIXELS = 160  # each panel's side
@@ -41,8 +39,6 @@ ORBIT_ELEVATION_DEGREES = 20  # the eye's height above the centre, as an angle
 BACKGROUND = 255  # the panels' white
 TEXTURE_LEVEL = 0  # the source's textures are sampled at their finest level
 BYTE = 255
-CHANNEL_LEVELS = read_define(TEXTURE_OWNER, "R3D_TEXTURE_CHANNEL_LEVELS")
-BAYER_SIDE = 4  # the span fill's ordered dither, bayer4x4 in image/pixel/bayer.h
 
 
 def eyes(centre, radius):
@@ -91,24 +87,12 @@ def source_albedo(model, tri, points):
     return albedo
 
 
-def bayer(side):
-    """The ordered-dither threshold matrix, side x side, values 0 .. side^2 - 1."""
-    matrix = np.zeros((1, 1), dtype=np.int64)
-    while len(matrix) < side:
-        matrix = np.block([[4 * matrix, 4 * matrix + 2], [4 * matrix + 3, 4 * matrix + 1]])
-    return matrix
-
-
-def card_pixels(cards, shape, first, tri, points, where):
+def card_pixels(cards, shape, first, tri, points):
     """Preview interpolated RGB light at kept MASK1 hits, in display RGB before RGB565 packing."""
     corners = cards.tri_v[tri]
     bary = barycentric(cards.p[corners], points)
     rgb = encode_srgb8(np.asarray(shape['albedo']))[corners - first]
-    level_max = CHANNEL_LEVELS - 1
-    levels = (rgb * bary[..., None]).sum(axis=1) * (level_max / BYTE)
-    threshold = bayer(BAYER_SIDE)[(where // ORBIT_PIXELS) % BAYER_SIDE, (where % ORBIT_PIXELS) % BAYER_SIDE]
-    lit = np.floor(levels + threshold[:, None] / BAYER_SIDE ** 2).clip(0, level_max)
-    return lit * BYTE // level_max
+    return (rgb * bary[..., None]).sum(axis=1).clip(0, BYTE)
 
 
 def picture(hit, colours):
@@ -139,7 +123,7 @@ class Drawn:
             self.views[index] = shape, cards, RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, self.cutoff))
         shape, cards, query = self.views[index]
         hit, tri, points = trace(query, eye, centre, radius)
-        colours = card_pixels(cards, shape, len(self.src.p), tri[hit], points[hit], np.flatnonzero(hit))
+        colours = card_pixels(cards, shape, len(self.src.p), tri[hit], points[hit])
         return hit, picture(hit, colours)
 
 

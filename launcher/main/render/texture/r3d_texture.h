@@ -24,16 +24,16 @@
 #include "render/texture/r3d_ltex_format.h"
 #include "render/texture/r3d_luvs_format.h"
 
-#define R3D_TEXTURE_CHANNELS       3
-#define R3D_TEXTURE_CHANNEL_LEVELS 64
+#define R3D_TEXTURE_LIGHT_LEVELS 64
 
 typedef struct {
     const uint8_t* texels[R3D_TEXTURE_LEVELS_MAX]; /* each level, row-major, r3d_texture_level_bytes() long */
     uint8_t format;                                /* R3D_TEXTURE_INDEX4 or R3D_TEXTURE_MASK1 */
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
-    /* One panel RGB565 field per channel, light level and palette colour. */
-    uint16_t colormap[R3D_TEXTURE_CHANNELS][R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS];
+    uint8_t tint_channel;                          /* the strongest channel, first on ties */
+    uint8_t palette[R3D_TEXTURE_COLOURS][R3D_TEXTURE_PALETTE_STRIDE];
+    uint16_t colormap[R3D_TEXTURE_LIGHT_LEVELS][R3D_TEXTURE_COLOURS];
 } r3d_texture_t;
 
 /* Fills `texture` from `asset`, pointing into it for the texels, so it must
@@ -111,6 +111,7 @@ typedef struct r3d_mesh_texturing {
     const uint8_t (*cluster_material)[R3D_TEXTURE_CHARTS]; /* an index into `materials`, or R3D_TEXTURE_NONE */
     const int32_t* cluster_shift;                          /* where chart 1's UVs sit from the vertex index */
     const uint8_t* triangle_code;                          /* R3D_TEXTURE_UVS_CODE_BITS per triangle */
+    const uint8_t* tint_only;                              /* optional bit per triangle */
     const r3d_texture_t* materials;
     int material_count;
     /* The counts of the mesh it was made for, and of its UVs. */

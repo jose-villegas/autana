@@ -4,7 +4,8 @@
 #include "asset/asset_pack.h"
 
 #define R3D_TEXTURE_ASSET               ASSET_TYPE('L', 'T', 'E', 'X')
-#define R3D_TEXTURE_VERSION             2U
+#define R3D_TEXTURE_VERSION             3U
+#define R3D_TEXTURE_UVS_TINT_VERSION    3U /* LUVS with a tint-only bit per triangle */
 #define R3D_TEXTURE_INDEX4              1U /* 16 colours, two texels a byte, low nibble the even column */
 #define R3D_TEXTURE_MASK1               2U /* 2 colours, eight texels a byte, low bit the first; texel 0 draws nothing */
 #define R3D_TEXTURE_HEADER_SIZE         20U
@@ -12,8 +13,10 @@
 #define R3D_TEXTURE_AT_FORMAT           2U
 #define R3D_TEXTURE_AT_SIZE_LOG2        4U
 #define R3D_TEXTURE_AT_LEVELS           5U
-#define R3D_TEXTURE_AT_RESERVED         6U
-#define R3D_TEXTURE_RESERVED_BYTES      6U
+#define R3D_TEXTURE_AT_TINT             6U /* material tint in display RGB */
+#define R3D_TEXTURE_TINT_RGB            3U
+#define R3D_TEXTURE_AT_RESERVED         9U
+#define R3D_TEXTURE_RESERVED_BYTES      3U
 #define R3D_TEXTURE_AT_PALETTE_OFF      12U
 #define R3D_TEXTURE_AT_TEXELS_OFF       16U
 #define R3D_TEXTURE_COLOURS             16  /* INDEX4's palette, and every texture's colormap row */
