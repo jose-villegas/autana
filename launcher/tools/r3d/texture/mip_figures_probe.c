@@ -33,7 +33,7 @@ static const float FAR_Z = 48.0F;
 static const float HALF_WIDTH = 6.0F;
 /* Inverse depth a vertex carries, (0, 1]: 1 at this depth. */
 static const float UNIT_Z = 1.0F;
-static const float FULL_LIGHT = 255.0F;
+static const float FULL_LIGHT = UINT8_MAX;
 
 static uint16_t color[HEIGHT][WIDTH];
 static uint16_t depth[HEIGHT][WIDTH];
@@ -57,7 +57,6 @@ solid_levels_ltex(size_t* bytes) {
     bytes_write_u16(b + R3D_TEXTURE_AT_FORMAT, R3D_TEXTURE_INDEX4);
     b[R3D_TEXTURE_AT_SIZE_LOG2] = SIZE_LOG2;
     b[R3D_TEXTURE_AT_LEVELS] = LEVELS;
-    memset(b + R3D_TEXTURE_AT_TINT, UINT8_MAX, R3D_TEXTURE_TINT_RGB);
     bytes_write_u32(b + R3D_TEXTURE_AT_PALETTE_OFF, (uint32_t)palette_off);
     bytes_write_u32(b + R3D_TEXTURE_AT_TEXELS_OFF, (uint32_t)texels_off);
     for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
@@ -142,11 +141,11 @@ draw_floor(const r3d_span_target_t* target, const r3d_texture_t* texture) {
 /* The level a drawn colour names, NONE where nothing was drawn. */
 static int
 level_of(const r3d_texture_t* texture, uint16_t drawn) {
-    for (int row = 0; row < R3D_TEXTURE_LIGHT_LEVELS; row++) {
-        for (int l = 0; l < LEVELS; l++) {
-            if (texture->colormap[row][l] == drawn) {
-                return l;
-            }
+    const int row = R3D_TEXTURE_CHANNEL_LEVELS - 1;
+    for (int l = 0; l < LEVELS; l++) {
+        const uint16_t (*cm)[R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS] = texture->colormap;
+        if ((cm[0][row][l] | cm[1][row][l] | cm[2][row][l]) == drawn) {
+            return l;
         }
     }
     return NONE;
@@ -184,7 +183,8 @@ main(void) {
         fprintf(stderr, "mip_figures_probe: the solid-level texture did not open\n");
         return 1;
     }
-    const r3d_span_target_t target = r3d_span_target(&color[0][0], &depth[0][0], WIDTH, 0, HEIGHT);
+    r3d_span_target_t target = r3d_span_target(&color[0][0], &depth[0][0], WIDTH, 0, HEIGHT);
+    target.texture_far_level = 0; /* Every mip needs its solid identifying texel. */
     draw_floor(&target, &texture);
     printf("{\"width\":%d,\"height\":%d,\"levels\":%d,\"texels\":%d", WIDTH, HEIGHT, LEVELS, 1 << SIZE_LOG2);
     print_map("picked", picked_at, &texture);

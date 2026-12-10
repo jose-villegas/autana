@@ -7,7 +7,7 @@ render writes it with `--record` ([Render harness](Render-Harness.md)).
 
 | Format | Version | Writer (C) | Reader (Python) |
 |---|---|---|---|
-| frame record stream | `FRAME_RECORD_VERSION` 5 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
+| frame record stream | `FRAME_RECORD_VERSION` 6 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
 
 The layout is [`frame_record_format.h`](../../launcher/main/render/record/frame_record_format.h).
 The stream is cut at the renderer's input, not at scene state and not at
@@ -316,7 +316,7 @@ title TEXTURING content head, 29 bytes
 
 | After the head | Size | Holds |
 |---|---|---|
-| each material | 1,027, then its levels' texels | `format`, `size_log2`, `levels`, then the `u16[32][16]` colormap: RGB565 per light level and colour |
+| each material | `FRAME_RECORD_MATERIAL_BYTES`, then its levels' texels | `format`, `size_log2`, `levels`, then the colormap of byte-swapped RGB565 fields in channel, light level, palette index order |
 | texels | `r3d_texture_level_bytes()` per level | level 0 and each mip, row-major |
 | cluster charts | `cluster_rows` × 2 | each cluster's material per chart, or `R3D_TEXTURE_NONE` |
 | cluster shifts | `cluster_rows` × 4 | where each cluster's chart 1 UVs sit from its vertex index |

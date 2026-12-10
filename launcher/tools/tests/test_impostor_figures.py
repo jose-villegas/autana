@@ -86,26 +86,17 @@ class OrbitTest(unittest.TestCase):
         values = [int(v) for v in re.findall(r"\d+", body[:body.index("};")].split("= {", 1)[1])]
         np.testing.assert_array_equal(orbit.bayer(orbit.BAYER_SIDE).ravel(), values)
 
-    def test_a_page_tint_is_its_cards_mean_corner_colour(self):
-        shape = {"albedo": np.array([[1.0, 0, 0]] * 4 + [[0, 0, 1.0]] * 4), "tris": np.array([[0, 1, 2], [0, 2, 3],
-                 [4, 5, 6], [4, 6, 7]]), "page_of_card": [0, 1]}
-        tints = orbit.page_tints(shape)
-        np.testing.assert_array_equal(tints[0], [orbit.BYTE, 0, 0])
-        np.testing.assert_array_equal(tints[1], [0, 0, orbit.BYTE])
-
-    def test_a_card_of_one_colour_draws_its_tint_at_its_own_level(self):
-        grey = 0.5
-        shape = {"albedo": np.full((4, 3), grey), "tris": np.array([[0, 1, 2], [0, 2, 3]]), "page_of_card": [0]}
-        cards = types.SimpleNamespace(p=np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]),
+    def test_card_dither_preserves_full_and_zero_channels(self):
+        green = 0.5
+        shape = {"albedo": np.tile([1.0, green, 0.0], (3, 1)), "tris": np.array([[0, 1, 2]])}
+        cards = types.SimpleNamespace(p=np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0]]),
                                       tri_v=shape["tris"])
         points = np.array([[0.5, 0.25, 0.0]] * orbit.BAYER_SIDE ** 2)
         where = np.array([y * orbit.ORBIT_PIXELS + x for y in range(orbit.BAYER_SIDE) for x in range(orbit.BAYER_SIDE)])
         drawn = orbit.card_pixels(cards, shape, 0, np.zeros(len(points), dtype=int), points, where)
-        value = orbit.encode_srgb8(grey)
-        # A grey page lights its tint at the corners' level, dithered between the two levels around it.
-        levels = drawn[:, 0] * (orbit.LIGHT_LEVELS - 1) / orbit.BYTE
-        self.assertTrue(np.all(drawn[:, 0] == drawn[:, 1]) and np.all(drawn[:, 1] == drawn[:, 2]))
-        self.assertAlmostEqual(levels.mean(), value * (orbit.LIGHT_LEVELS - 1) / orbit.BYTE, delta=0.5)
+        np.testing.assert_array_equal(drawn[:, 0], orbit.BYTE)
+        np.testing.assert_array_equal(drawn[:, 2], 0)
+        self.assertAlmostEqual(drawn[:, 1].mean(), orbit.encode_srgb8(green), delta=2)
 
     def test_the_silhouette_diff_marks_and_counts_coverage_that_differs_from_the_source(self):
         size = orbit.ORBIT_PIXELS ** 2

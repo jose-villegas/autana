@@ -22,7 +22,7 @@
 #include "render/lod/r3d_lod.h"
 #include "render/texture/r3d_texture.h"
 
-#define FRAME_RECORD_VERSION        5
+#define FRAME_RECORD_VERSION        6
 #define FRAME_RECORD_BUILD_ID_BYTES 32
 #define FRAME_RECORD_PACK_NAME      32
 #define FRAME_RECORD_MATRIX         16 /* floats of a mat4f_t */
@@ -166,10 +166,10 @@ _Static_assert(sizeof(frame_record_texturing_t) == FRAME_RECORD_TEXTURING_BYTES,
 
 typedef struct __attribute__((packed)) {
     uint8_t format, size_log2, levels;
-    uint16_t colormap[R3D_TEXTURE_LIGHT_LEVELS][R3D_TEXTURE_COLOURS];
+    uint16_t colormap[R3D_TEXTURE_CHANNELS][R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS];
 } frame_record_material_t;
 
-#define FRAME_RECORD_MATERIAL_BYTES 1027
+#define FRAME_RECORD_MATERIAL_BYTES 6147
 _Static_assert(sizeof(frame_record_material_t) == FRAME_RECORD_MATERIAL_BYTES, "material layout moved");
 
 /* A contact footprint; CONTACT_MASK_BYTES of coverage follow when `masked`. */

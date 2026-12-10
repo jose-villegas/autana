@@ -612,7 +612,6 @@ stress_cut_px(const stress_params_t* p, int short_px) {
 #define STRESS_BRICK_SEED       0xB21C7U
 #define STRESS_MORTAR           0
 #define STRESS_BRICK_COLOURS    (R3D_TEXTURE_COLOURS - 1)
-#define STRESS_BRICK_TINT       128
 #define STRESS_MORTAR_LEVEL     176
 #define STRESS_BRICK_LOW        72
 #define STRESS_BRICK_STEP       8
@@ -624,7 +623,6 @@ stress_cut_px(const stress_params_t* p, int short_px) {
  * the square, so the mask keeps about 0.7 of a card. */
 #define STRESS_MASK_HOLE_PERIOD 10
 #define STRESS_MASK_SEED        0x1EAFU
-#define STRESS_MASK_TINT        128
 
 static int
 brick_index(int x, int y) {
@@ -637,19 +635,17 @@ brick_index(int x, int y) {
     return 1 + (int)(rng_hash(STRESS_BRICK_SEED, brick, (uint32_t)course, 0) % STRESS_BRICK_COLOURS);
 }
 
-/* A textured surface's entry: its format, level 0's side, its levels and tint. */
+/* A textured surface's entry: its format, level 0's side, its mip count. */
 typedef struct {
     uint16_t format;
     int size_log2, levels;
-    uint8_t tint;
 } stress_entry_t;
 
 static stress_entry_t
 entry_of(stress_surface_t surface) {
     return surface == STRESS_SURFACE_MASKED
-               ? (stress_entry_t){R3D_TEXTURE_MASK1, STRESS_MASK_SIZE_LOG2, STRESS_MASK_LEVELS, STRESS_MASK_TINT}
-               : (stress_entry_t){R3D_TEXTURE_INDEX4, STRESS_TEXTURE_SIZE_LOG2, STRESS_TEXTURE_LEVELS,
-                                  STRESS_BRICK_TINT};
+               ? (stress_entry_t){R3D_TEXTURE_MASK1, STRESS_MASK_SIZE_LOG2, STRESS_MASK_LEVELS}
+               : (stress_entry_t){R3D_TEXTURE_INDEX4, STRESS_TEXTURE_SIZE_LOG2, STRESS_TEXTURE_LEVELS};
 }
 
 static size_t
@@ -691,7 +687,7 @@ kept_under(const uint8_t* level, int side, int x, int y) {
  * level 0 from mask_kept(), each mip from the level above. */
 static void
 write_mask(uint8_t* palette, uint8_t* texels) {
-    memset(palette + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
+    memset(palette + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_CHANNELS);
     const uint8_t* above = NULL;
     for (int l = 0; l < STRESS_MASK_LEVELS; l++) {
         const int side = STRESS_MASK_SIDE >> l;
@@ -742,7 +738,6 @@ stress_texture_write(stress_surface_t surface, uint8_t* ltex) {
     memcpy(ltex + R3D_TEXTURE_AT_FORMAT, &e.format, sizeof e.format);
     ltex[R3D_TEXTURE_AT_SIZE_LOG2] = (uint8_t)e.size_log2;
     ltex[R3D_TEXTURE_AT_LEVELS] = (uint8_t)e.levels;
-    memset(ltex + R3D_TEXTURE_AT_TINT, e.tint, R3D_TEXTURE_TINT_RGB);
     bytes_write_u32(ltex + R3D_TEXTURE_AT_PALETTE_OFF, R3D_TEXTURE_HEADER_SIZE);
     bytes_write_u32(ltex + R3D_TEXTURE_AT_TEXELS_OFF, R3D_TEXTURE_HEADER_SIZE + (uint32_t)palette_bytes(e));
     uint8_t* palette = ltex + R3D_TEXTURE_HEADER_SIZE;

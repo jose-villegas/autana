@@ -210,22 +210,6 @@ def textured_entries(mesh, mesh_id, source, patterns, size):
     chosen = [textured[k] for k in matched(names, patterns)]
     luvs = cluster_uvs(mesh, source, chosen, [size] * len(chosen))
     rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
-             texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], size,
-                                                                    drawn_tint(mesh, luvs, k))))
+             texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], size)))
             for k, i in enumerate(chosen)]
     return rows + [(name_for_mesh(mesh_id), TYPE, pack_luvs(luvs))]
-
-
-def drawn_tint(mesh, luvs, material):
-    """The mean vertex colour of the triangles `luvs` draws with `material`: the hue its colormap lights the pattern
-    with, so the light level keeps the fit's colour. None when no triangle takes it."""
-    if mesh.rgb is None:
-        return None
-    cluster = np.zeros(len(luvs.codes), dtype=np.int64)
-    for c, (_vb, _vc, tb, tc, *_box) in enumerate(mesh.clusters):
-        cluster[tb:tb + tc] = c
-    drawn = np.nonzero(luvs.codes != PLAIN)[0]
-    drawn = drawn[luvs.materials[cluster[drawn], luvs.codes[drawn] - 1] == material]
-    if not len(drawn):
-        return None
-    return np.asarray(mesh.rgb, dtype=np.float64)[np.asarray(mesh.tris)[drawn].ravel()].mean(axis=0)

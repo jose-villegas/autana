@@ -21,10 +21,9 @@
 #define SPAN_SOLID_COLOR             0xFFFF
 /* The textured rows' texture: one level of 32 texels a side, its texel
  * bytes counting up (INDEX4: through the palette; MASK1: a mixed cut), a
- * palette channel at the pattern's mean and a grey tint, so the timing does
+ * palette channel at the pattern's mean, so the timing does
  * not hang on the image. */
 #define SPAN_TEXTURE_SIZE_LOG2       5
-#define SPAN_TEXTURE_TINT            128
 #define SPAN_TEXTURE_LEVELS          1
 /* A `format` entry's palette and whole bytes. */
 #define SPAN_TEXTURE_PALETTE(format) ((uint32_t)r3d_texture_colours(format) * R3D_TEXTURE_PALETTE_STRIDE)
@@ -59,12 +58,11 @@ write_texture(uint8_t* ltex, uint8_t format) {
     ltex[R3D_TEXTURE_AT_FORMAT] = format;
     ltex[R3D_TEXTURE_AT_SIZE_LOG2] = SPAN_TEXTURE_SIZE_LOG2;
     ltex[R3D_TEXTURE_AT_LEVELS] = SPAN_TEXTURE_LEVELS;
-    memset(ltex + R3D_TEXTURE_AT_TINT, SPAN_TEXTURE_TINT, R3D_TEXTURE_TINT_RGB);
     ltex[R3D_TEXTURE_AT_PALETTE_OFF] = R3D_TEXTURE_HEADER_SIZE;
     ltex[R3D_TEXTURE_AT_TEXELS_OFF] = (uint8_t)(R3D_TEXTURE_HEADER_SIZE + palette);
     for (int i = 0; i < r3d_texture_colours(format); i++) {
         memset(ltex + R3D_TEXTURE_HEADER_SIZE + (i * R3D_TEXTURE_PALETTE_STRIDE), R3D_TEXTURE_ONE,
-               R3D_TEXTURE_TINT_RGB);
+               R3D_TEXTURE_CHANNELS);
     }
     uint8_t* texels = ltex + R3D_TEXTURE_HEADER_SIZE + palette;
     for (uint32_t i = 0; i < r3d_texture_level_bytes(format, SPAN_TEXTURE_SIZE_LOG2); i++) {

@@ -15,10 +15,10 @@ typedef struct {
 
 /* What the set-up hands the row walk. */
 typedef struct {
-    r3d_span_plane_t z;     /* 16.8 depth */
-    r3d_span_plane_t s, t;  /* u, v in the level's texels */
-    r3d_span_plane_t level; /* 8.8 light level */
-    r3d_span_plane_t q;     /* inverse depth, when the triangle divides */
+    r3d_span_plane_t z;    /* 16.8 depth */
+    r3d_span_plane_t s, t; /* u, v in the level's texels */
+    r3d_span_plane_t light[R3D_TEXTURE_CHANNELS];
+    r3d_span_plane_t q; /* inverse depth, when the triangle divides */
     int32_t depth_max;
     int x0, y0;   /* the origin pixel */
     int qx0, qy0; /* the dividing planes' origin pixel: the unclipped box's, alike in every window */

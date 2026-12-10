@@ -1,6 +1,7 @@
 /* frame_record: see frame_record.h; the bytes are frame_record_format.h's. */
 #include "render/record/frame_record.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "asset/asset_store.h"
@@ -386,7 +387,8 @@ record_curves(const r3d_lit_mesh_t* mesh) {
     return record_once(FRAME_RECORD_CURVES, &c, sizeof c, curve_parts, mesh);
 }
 
-_Static_assert(sizeof(frame_record_material_t) == 3 + sizeof(((r3d_texture_t*)0)->colormap),
+_Static_assert(sizeof(frame_record_material_t)
+                   == offsetof(frame_record_material_t, colormap) + sizeof(((r3d_texture_t*)0)->colormap),
                "a recorded material is its format, size and levels, then the texture's colormap");
 
 static size_t

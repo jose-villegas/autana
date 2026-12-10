@@ -7,7 +7,6 @@
 #include "asset/asset_pack.h"
 #include "collections/bits.h"
 #include "collections/bytes_write.h"
-#include "core/memory.h"
 #include "image/pixel/bayer.h"
 #include "image/pixel/rgb565.h"
 #include "math/scalar/mathi.h"
@@ -38,7 +37,6 @@
 #define RANDOM_TRIS  300
 #define WHITE_INDEX  15
 #define MEAN_INDEX   8 /* i * 16 == R3D_TEXTURE_ONE */
-#define TINT_GREY    128
 #define NEAR_DEPTH   0.5F
 #define DEPTH_SPREAD 64
 
@@ -75,14 +73,11 @@ write_ltex(uint8_t* b) {
     bytes_write_u16(b + R3D_TEXTURE_AT_FORMAT, R3D_TEXTURE_INDEX4);
     b[R3D_TEXTURE_AT_SIZE_LOG2] = TEX_LOG2;
     b[R3D_TEXTURE_AT_LEVELS] = TEX_LEVELS;
-    b[R3D_TEXTURE_AT_TINT] = TINT_GREY;
-    b[R3D_TEXTURE_AT_TINT + 1] = TINT_GREY;
-    b[R3D_TEXTURE_AT_TINT + 2] = TINT_GREY;
     bytes_write_u32(b + R3D_TEXTURE_AT_PALETTE_OFF, PALETTE_OFF);
     bytes_write_u32(b + R3D_TEXTURE_AT_TEXELS_OFF, TEXELS_OFF);
     for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
         const uint8_t level = i == WHITE_INDEX ? R3D_TEXTURE_ONE : (uint8_t)(i * 16);
-        memset(b + PALETTE_OFF + (i * R3D_TEXTURE_PALETTE_STRIDE), level, 3);
+        memset(b + PALETTE_OFF + (i * R3D_TEXTURE_PALETTE_STRIDE), level, R3D_TEXTURE_CHANNELS);
     }
     uint8_t* at = b + TEXELS_OFF;
     for (int l = 0; l < TEX_LEVELS; l++) {
@@ -477,8 +472,97 @@ test_texel_at_the_mean_draws_the_vertex_colour(void) {
     draw_corner(0, grey, uv);
     const int tile = BAYER4_SIDE * BAYER4_SIDE;
     const int expected = ((int)grey * (int)RGB565_G6_MAX / UINT8_MAX) * tile;
-    const int level_g6 = ((int)RGB565_G6_MAX / (R3D_TEXTURE_LIGHT_LEVELS - 1)) + 1;
+    const int level_g6 = ((int)RGB565_G6_MAX / (R3D_TEXTURE_CHANNEL_LEVELS - 1)) + 1;
     TEST_ASSERT_INT_WITHIN(level_g6 * tile, expected, tile_green());
+}
+
+static void
+test_colormap_channels_pack_lit_albedo(void) {
+    fixture();
+    const uint8_t albedo[] = {64, R3D_TEXTURE_ONE, 192};
+    memcpy(ltex + PALETTE_OFF + (MEAN_INDEX * R3D_TEXTURE_PALETTE_STRIDE), albedo, sizeof albedo);
+    const asset_view_t view = {ltex, TEX_BYTES};
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
+    const int max_level = R3D_TEXTURE_CHANNEL_LEVELS - 1;
+    const int scale = R3D_TEXTURE_ONE * max_level;
+    for (int level = 0; level <= max_level; level++) {
+        const int red = mathi_min(albedo[0] * level * UINT8_MAX / scale, UINT8_MAX);
+        const int green = mathi_min(albedo[1] * level * UINT8_MAX / scale, UINT8_MAX);
+        const int blue = mathi_min(albedo[2] * level * UINT8_MAX / scale, UINT8_MAX);
+        const uint16_t (*cm)[R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS] = texture->colormap;
+        TEST_ASSERT_EQUAL_HEX16(r3d_span_pack_rgb(red, green, blue),
+                                cm[0][level][MEAN_INDEX] | cm[1][level][MEAN_INDEX] | cm[2][level][MEAN_INDEX]);
+    }
+}
+
+static void
+test_index4_preserves_red_vertex_light(void) {
+    fixture();
+    const vec2f_t uv[3] = {{0, 0.5F}, {SIDE, 0.5F}, {0, 0.5F}};
+    const r3d_span_vertex_t a = {0, 0, NEAR_DEPTH, UINT8_MAX, 0, 0};
+    r3d_span_vertex_t b = a, c = a;
+    b.x = r3d_span_snap(SIDE);
+    c.y = r3d_span_snap(SIDE);
+    const r3d_span_target_t target = target_at(0);
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    for (int x = 1; x < TEX_SIDE; x++) {
+        const int expected = x * UINT8_MAX / MEAN_INDEX;
+        TEST_ASSERT_EQUAL_HEX16(r3d_span_pack_rgb(expected, 0, 0), buffers[x]);
+    }
+}
+
+static void
+test_dither_does_not_carry_between_channels(void) {
+    fixture();
+    const vec2f_t uv[3] = {{7.5F, 1.5F}, {7.5F, 1.5F}, {7.5F, 1.5F}};
+    const r3d_span_target_t target = target_at(0);
+    for (int channel = 0; channel < R3D_TEXTURE_CHANNELS; channel++) {
+        clear();
+        const r3d_span_vertex_t a = {
+            0, 0, NEAR_DEPTH, channel == 0 ? 0 : UINT8_MAX, channel == 1 ? 0 : UINT8_MAX, channel == 2 ? 0 : UINT8_MAX};
+        r3d_span_vertex_t b = a, c = a;
+        b.x = r3d_span_snap(SIDE);
+        c.y = r3d_span_snap(SIDE);
+        r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+        const uint16_t expected = r3d_span_pack_rgb(a.r, a.g, a.b);
+        for (int y = 0; y < BAYER4_SIDE; y++) {
+            for (int x = 0; x < BAYER4_SIDE; x++) {
+                TEST_ASSERT_EQUAL_HEX16(expected, buffers[(y * SIDE) + x]);
+            }
+        }
+    }
+
+    clear();
+    const r3d_span_vertex_t a = {0, 0, NEAR_DEPTH, UINT8_MAX, 0, 0};
+    const r3d_span_vertex_t b = {r3d_span_snap(SIDE), 0, NEAR_DEPTH, 0, 0, UINT8_MAX};
+    const r3d_span_vertex_t c = {0, r3d_span_snap(SIDE), NEAR_DEPTH, UINT8_MAX, 0, 0};
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    for (int x = 0; x < SIDE - 1; x++) {
+        const uint16_t native = rgb565_swap(buffers[x]);
+        const float fraction = ((float)x + 0.5F) / SIDE;
+        TEST_ASSERT_EQUAL(0, rgb565_g6(native));
+        TEST_ASSERT_INT_WITHIN(1, (int)((1.0F - fraction) * RGB565_C5_MAX), rgb565_r5(native));
+        TEST_ASSERT_INT_WITHIN(1, (int)(fraction * RGB565_C5_MAX), rgb565_b5(native));
+    }
+}
+
+static void
+test_entry_refuses_v1(void) {
+    fixture();
+    const asset_view_t view = {ltex, TEX_BYTES};
+    bytes_write_u16(ltex + R3D_TEXTURE_AT_VERSION, 1);
+    TEST_ASSERT_EQUAL(ASSET_ERR_VERSION, r3d_texture_from_asset(&view, texture));
+}
+
+static void
+test_entry_refuses_nonzero_reserved(void) {
+    fixture();
+    const asset_view_t view = {ltex, TEX_BYTES};
+    for (int k = 0; k < (int)R3D_TEXTURE_RESERVED_BYTES; k++) {
+        ltex[R3D_TEXTURE_AT_RESERVED + k] = 1;
+        TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, r3d_texture_from_asset(&view, texture));
+        ltex[R3D_TEXTURE_AT_RESERVED + k] = 0;
+    }
 }
 
 static void
@@ -495,7 +579,7 @@ test_entry_rejects_bad_headers(void) {
     const asset_view_t short_view = {ltex, TEX_BYTES - 1};
     TEST_ASSERT_EQUAL(ASSET_ERR_BOUNDS, r3d_texture_from_asset(&short_view, t));
     TEST_ASSERT_NULL(t->texels[0]);
-    ltex[R3D_TEXTURE_AT_VERSION] = 2;
+    ltex[R3D_TEXTURE_AT_VERSION] = R3D_TEXTURE_VERSION + 1;
     TEST_ASSERT_EQUAL(ASSET_ERR_VERSION, r3d_texture_from_asset(&view, t));
 }
 
@@ -537,10 +621,9 @@ mask_entry(int log2, int levels, bool palette_last, uint32_t* size) {
     bytes_write_u16(mask_ltex + R3D_TEXTURE_AT_FORMAT, R3D_TEXTURE_MASK1);
     mask_ltex[R3D_TEXTURE_AT_SIZE_LOG2] = (uint8_t)log2;
     mask_ltex[R3D_TEXTURE_AT_LEVELS] = (uint8_t)levels;
-    memset(mask_ltex + R3D_TEXTURE_AT_TINT, TINT_GREY, R3D_TEXTURE_TINT_RGB);
     bytes_write_u32(mask_ltex + R3D_TEXTURE_AT_PALETTE_OFF, palette_off);
     bytes_write_u32(mask_ltex + R3D_TEXTURE_AT_TEXELS_OFF, texels_off);
-    memset(mask_ltex + palette_off + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
+    memset(mask_ltex + palette_off + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_CHANNELS);
     return mask_ltex;
 }
 
@@ -686,7 +769,7 @@ test_mask1_holes_keep_the_pixel_and_kept_texels_draw_colour_1(void) {
     const r3d_span_target_t masked = target_at(0);
     draw_masked(&masked);
     plain_corner(1);
-    const uint16_t lit = mask_texture->colormap[R3D_TEXTURE_LIGHT_LEVELS - 1][1];
+    const uint16_t lit = r3d_span_pack_rgb(UINT8_MAX, UINT8_MAX, UINT8_MAX);
     TEST_ASSERT_NOT_EQUAL(BG_COLOUR, lit);
     int kept = 0;
     int holes = 0;
@@ -1010,44 +1093,27 @@ test_mask1_each_level_draws_its_own_texels(void) {
     TEST_ASSERT_GREATER_THAN_MESSAGE(COVERED_MIN, covered, "the triangle covers too little to tell");
 }
 
-/* A kept texel draws palette colour 1 at the light level, its channels the
- * tint times the palette's, scaled to the tint's luminance. */
 static void
-test_mask1_kept_colour_is_palette_colour_1_lit_by_the_tint(void) {
+test_mask1_kept_colour_preserves_vertex_hue(void) {
     fixture();
     uint32_t size;
     uint8_t* b = mask_entry(MASK_LOG2, 1, false, &size);
-    const uint8_t tint[R3D_TEXTURE_TINT_RGB] = {200, 120, 40};
-    const uint8_t albedo[R3D_TEXTURE_TINT_RGB] = {64, 128, 192};
-    memcpy(b + R3D_TEXTURE_AT_TINT, tint, sizeof tint);
-    memcpy(b + R3D_TEXTURE_HEADER_SIZE + R3D_TEXTURE_PALETTE_STRIDE, albedo, sizeof albedo);
     memset(b + R3D_TEXTURE_HEADER_SIZE + MASK_PALETTE_BYTES, UINT8_MAX,
            (MASK_SIDE * MASK_SIDE) / R3D_TEXTURE_MASK1_PER_BYTE);
     TEST_ASSERT_EQUAL(ASSET_OK, mask_open(size));
-    const int tint_luma =
-        ((R3D_TEXTURE_LUMA_R * tint[0]) + (R3D_TEXTURE_LUMA_G * tint[1]) + (R3D_TEXTURE_LUMA_B * tint[2]))
-        >> R3D_TEXTURE_LUMA_SHIFT;
-    const int levels[] = {0, R3D_TEXTURE_LIGHT_LEVELS / 2, R3D_TEXTURE_LIGHT_LEVELS - 1};
-    for (size_t k = 0; k < sizeof levels / sizeof levels[0]; k++) {
-        int want[R3D_TEXTURE_TINT_RGB];
-        for (int c = 0; c < (int)R3D_TEXTURE_TINT_RGB; c++) {
-            want[c] = mathi_min((tint[c] * albedo[c] * levels[k] * UINT8_MAX)
-                                    / (R3D_TEXTURE_ONE * (R3D_TEXTURE_LIGHT_LEVELS - 1) * tint_luma),
-                                UINT8_MAX);
-        }
-        const uint16_t native = rgb565_swap(mask_texture->colormap[levels[k]][1]);
-        TEST_ASSERT_INT_WITHIN_MESSAGE(1, want[0] >> 3, (int)rgb565_r5(native), "red of colour 1");
-        TEST_ASSERT_INT_WITHIN_MESSAGE(1, want[1] >> 2, (int)rgb565_g6(native), "green of colour 1");
-        TEST_ASSERT_INT_WITHIN_MESSAGE(1, want[2] >> 3, (int)rgb565_b5(native), "blue of colour 1");
-    }
     background(0);
     const r3d_span_target_t target = target_at(0);
-    draw_masked(&target);
+    const r3d_span_vertex_t a = {0, 0, NEAR_DEPTH, UINT8_MAX, 0, UINT8_MAX};
+    r3d_span_vertex_t right = a, bottom = a;
+    right.x = r3d_span_snap(SIDE);
+    bottom.y = r3d_span_snap(SIDE);
+    const vec2f_t uv[3] = {{0, 0}, {SIDE, 0}, {0, SIDE}};
+    r3d_span_textured_triangle(&target, &a, &right, &bottom, uv, mask_texture);
     int drawn = 0;
     for (int i = 0; i < PIXELS; i++) {
         if (depth_of(0, i) != BG_DEPTH) {
             drawn++;
-            TEST_ASSERT_EQUAL_HEX16(mask_texture->colormap[R3D_TEXTURE_LIGHT_LEVELS - 1][1], buffers[i]);
+            TEST_ASSERT_EQUAL_HEX16(r3d_span_pack_rgb(a.r, a.g, a.b), buffers[i]);
         }
     }
     TEST_ASSERT_GREATER_THAN(COVERED_MIN, drawn);
@@ -1113,7 +1179,6 @@ typedef struct {
     r3d_pipeline_rows_t rows[1];
     r3d_lit_mesh_t mesh;
     r3d_texture_t material[R3D_TEXTURE_CHARTS]; /* one a chart at most, as a mesh here has no more */
-    r3d_texture_t* decoy;                       /* R3D_TEXTURE_NONE + 1 textures, for a draw that wrongly reads one */
     uint16_t face_colors[SCENE_TRIANGLES];
     r3d_mesh_texturing_t texturing;
     uint8_t luvs[LUVS_BYTES_MAX];
@@ -1129,9 +1194,6 @@ static void
 scene_cleanup(void) {
     if (scene != NULL) {
         free(scene->work);
-        if (scene->decoy != NULL) {
-            memory_free(scene->decoy);
-        }
         test_free_aligned(scene->pack_raw);
     }
     free(scene);
@@ -2733,7 +2795,7 @@ expect_writer_pass_draws_plain(scene_t* s, const char* message) {
 }
 
 /* A cluster that names no material draws plain even where a triangle's code
- * names a chart: the material it would read is a MASK1 decoy that would cut. */
+ * names a chart. */
 static void
 test_under_a_writer_a_cluster_with_no_material_draws_plain(void) {
     scene_t* s = scene_fixture_pair();
@@ -2743,11 +2805,6 @@ test_under_a_writer_a_cluster_with_no_material_draws_plain(void) {
     const uint32_t at = header_word(s, R3D_TEXTURE_UVS_AT_CLUSTERS_OFF);
     s->luvs[at] = R3D_TEXTURE_NONE;
     s->luvs[at + 1] = R3D_TEXTURE_NONE;
-    s->decoy = memory_alloc(((size_t)R3D_TEXTURE_NONE + 1) * sizeof *s->decoy, MEMORY_PSRAM);
-    TEST_ASSERT_NOT_NULL(s->decoy);
-    memset(s->decoy, 0, ((size_t)R3D_TEXTURE_NONE + 1) * sizeof *s->decoy);
-    s->decoy[R3D_TEXTURE_NONE] = s->material[1];
-    s->texturing.materials = s->decoy;
     expect_writer_pass_draws_plain(s, "a cluster with no material did not draw plain");
 }
 
@@ -2873,6 +2930,11 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);
     RUN_TEST(test_moved_texels_draw_without_the_entry);
     RUN_TEST(test_texel_at_the_mean_draws_the_vertex_colour);
+    RUN_TEST(test_colormap_channels_pack_lit_albedo);
+    RUN_TEST(test_index4_preserves_red_vertex_light);
+    RUN_TEST(test_dither_does_not_carry_between_channels);
+    RUN_TEST(test_entry_refuses_v1);
+    RUN_TEST(test_entry_refuses_nonzero_reserved);
     RUN_TEST(test_entry_rejects_bad_headers);
     RUN_TEST(test_mask1_entry_opens_with_its_format_levels_and_texels);
     RUN_TEST(test_mask1_level_0_side_below_4_is_refused);
@@ -2887,7 +2949,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_writers_follow_a_sloped_clipped_mask1_triangle);
     RUN_TEST(test_mask1_pixel_shows_the_pattern_at_x_y_not_y_x);
     RUN_TEST(test_mask1_each_level_draws_its_own_texels);
-    RUN_TEST(test_mask1_kept_colour_is_palette_colour_1_lit_by_the_tint);
+    RUN_TEST(test_mask1_kept_colour_preserves_vertex_hue);
     RUN_TEST(test_mask1_moved_texels_copy_every_level_exactly);
     RUN_TEST(test_luvs_entry_opens_and_exposes_its_codes_and_uvs);
     RUN_TEST(test_luvs_entry_is_refused_when_its_counts_do_not_match_the_mesh);

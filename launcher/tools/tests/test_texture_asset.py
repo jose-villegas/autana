@@ -11,7 +11,7 @@ from r3d.texture import texture_asset as ltex
 from r3d.texture import uv_transfer as luvs
 
 SIZE = 8
-CHANNELS = ltex.TINT_RGB
+CHANNELS = ltex.CHANNELS
 # Display values the palette may stray from ONE by after 16-colour quantization of a pattern.
 ONE_TOLERANCE = ltex.ONE * 0.08
 
@@ -39,7 +39,7 @@ def simple_indexed(side=4, levels=2):
     for level in range(levels):
         out.append(rows[at:at + (side >> level)])
         at += side >> level
-    return ltex.Indexed((10, 20, 30), palette, out)
+    return ltex.Indexed(palette, out)
 
 
 def level_palette_values(indexed, level):
@@ -59,8 +59,11 @@ def assert_same_mapping(stored, expected):
 class LtexTests(unittest.TestCase):
     def test_round_trip(self):
         indexed = simple_indexed()
-        decoded = ltex.decode(ltex.pack_ltex(indexed))
-        self.assertEqual(decoded.tint, indexed.tint)
+        entry = ltex.pack_ltex(indexed)
+        self.assertEqual(ltex.HEADER.unpack_from(entry)[0], 2)
+        reserved = [name for name, _ in ltex.HEADER_FIELDS].index("RESERVED")
+        self.assertEqual(ltex.HEADER.unpack_from(entry)[reserved], bytes(ltex.RESERVED_BYTES))
+        decoded = ltex.decode(entry)
         self.assertEqual(decoded.palette, indexed.palette)
         self.assertEqual(decoded.levels, indexed.levels)
 
@@ -81,6 +84,10 @@ class LtexTests(unittest.TestCase):
             changed[names.index(name)] = value
             return ltex.HEADER.pack(*changed) + body
 
+        with self.assertRaisesRegex(ValueError, "version"):
+            ltex.check(with_field("VERSION", 1))
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            ltex.check(with_field("RESERVED", bytes([1]) + bytes(ltex.RESERVED_BYTES - 1)))
         log2 = fields[names.index("SIZE_LOG2")]
         for broken in (with_field("VERSION", ltex.VERSION + 1),
                        with_field("FORMAT", ltex.INDEX4 + 1),
@@ -128,15 +135,12 @@ class MaterialTextureTests(unittest.TestCase):
             self.assertEqual(len(rows), SIZE >> level)
             self.assertTrue(all(len(row) == SIZE >> level for row in rows))
 
-    def test_default_tint_is_display_mean(self):
+    def test_flat_coloured_source_is_neutral_after_normalization(self):
         display = np.array([0.2, 0.5, 0.8])
-        source = np.full((16, 16, CHANNELS), display_to_linear(display))
+        source = np.full((SIZE, SIZE, CHANNELS), display_to_linear(display))
         indexed = ltex.material_texture(source, SIZE)
-        self.assertEqual(indexed.tint, tuple(int(round(c)) for c in display * ltex.BYTE_MAX))
-
-    def test_explicit_tint_is_rounded(self):
-        indexed = ltex.material_texture(flat_source(0.4), SIZE, tint=(10.4, 20.6, 255.0))
-        self.assertEqual(indexed.tint, (10, 21, 255))
+        for level in range(len(indexed.levels)):
+            np.testing.assert_array_equal(level_palette_values(indexed, level), ltex.ONE)
 
     def test_rejects_bad_size(self):
         with self.assertRaises(ValueError):
@@ -266,8 +270,6 @@ class TexturedEntriesTests(unittest.TestCase):
                          [(luvs.texture_name("m", 0), ltex.TYPE), (luvs.name_for_mesh("m"), luvs.TYPE)])
         texture = ltex.decode(rows[0][2])
         self.assertEqual(len(texture.levels[0]), SIZE)
-        # The LTEX tint is the textured triangles' mean vertex colour.
-        self.assertEqual(texture.tint, (90, 90, 90))
         decoded = luvs.decode(rows[1][2])
         self.assertEqual(decoded.material_count, 1)
         self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])

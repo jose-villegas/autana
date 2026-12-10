@@ -1,4 +1,4 @@
-# LTEX v1 material texture
+# LTEX v2 material texture
 
 A material's albedo pattern as a tiled 4-bit indexed texture, which
 [`render/texture/`](../../../launcher/main/render/texture/r3d_texture.h)
@@ -39,31 +39,29 @@ divides by depth: [Texture-Mapping.md](../../render/frame/Texture-Mapping.md).
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #c7aaee !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 10
     bitWidth: 72
 ---
 packet-beta
 title Header, 20 bytes at 0, one cell a byte
-0-1: "version = 1"
+0-1: "version = 2"
 2-3: "format = 1"
 4: "size_log2"
 5: "levels"
-6-8: "tint"
-9-11: "reserved"
+6-11: "reserved (zero)"
 12-15: "palette_off"
 16-19: "texels_off"
 ```
 
 | Part | At | Size |
 |---|---|---|
-| Version | 0 | u16 |
+| Version | 0 | u16, 2 |
 | Format | 2 | u16, 1: INDEX4, 2: MASK1 |
 | Side | 4 | u8, level 0 is `1 << size_log2` texels square |
 | Levels | 5 | u8, level 0 and each mip, each half the last |
-| Tint | 6 | 3 × u8, r, g, b: the hue the colormap lights the pattern with, the mean vertex colour it is drawn on |
-| Reserved | 9 | 3 bytes, zero |
+| Reserved | 6 | 6 bytes, zero |
 | Palette | `palette_off` | INDEX4: 16, MASK1: 2 × {u8 r, g, b, 0}, 128 = the pattern's mean |
 | Texels | `texels_off` | each level's `side * side / 2` (INDEX4) or `side * side / 8` (MASK1) bytes, level 0 first |
 
@@ -73,5 +71,9 @@ title Header, 20 bytes at 0, one cell a byte
 | Texels | Row-major. INDEX4: two texels a byte, the low nibble the even column. MASK1: eight a byte, the low bit the first; 0 draws nothing. A sampler wraps u and v by the level's side |
 | Sides | `size_log2` up to 8; the last level is at least 2 texels a side for INDEX4, 4 for MASK1, so every level is whole bytes |
 | MASK1 mips | A mip texel covers 2x2 texels of the finer level. A card cloud keeps it at `R3D_TEXTURE_MASK1_MIP_KEPT` set children. An impostor keeps it if any child is set. |
-| Palette | A channel of 128 is the pattern's mean; up to 255, twice it, as the PS1's modulate. The device builds a colormap of `R3D_TEXTURE_LIGHT_LEVELS` light levels from the palette and the tint at open |
-| Refusals | Versions other than 1 return `ASSET_ERR_VERSION`; another format, side or level count, or nonzero reserved bytes `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |
+| Palette | `R3D_TEXTURE_ONE` (128) is unity gain per channel. MASK1 colour 1 has unity gain in all three channels. |
+| Refusals | Versions other than 2 return `ASSET_ERR_VERSION`; another format, side or level count, or nonzero reserved bytes `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |
+
+At open, the renderer builds one colormap per RGB channel. For palette channel
+`p` and row `l`, the entry is `min(p × l × 255 / (63 × R3D_TEXTURE_ONE), 255)`,
+using integer division and stored in its byte-swapped RGB565 field.

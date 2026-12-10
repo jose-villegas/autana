@@ -23,7 +23,7 @@
 #include "render/r3d_span.h"
 
 #define R3D_TEXTURE_ASSET               ASSET_TYPE('L', 'T', 'E', 'X')
-#define R3D_TEXTURE_VERSION             1U
+#define R3D_TEXTURE_VERSION             2U
 #define R3D_TEXTURE_INDEX4              1U /* 16 colours, two texels a byte, low nibble the even column */
 #define R3D_TEXTURE_MASK1               2U /* 2 colours, eight texels a byte, low bit the first; texel 0 draws nothing */
 #define R3D_TEXTURE_HEADER_SIZE         20U
@@ -31,9 +31,8 @@
 #define R3D_TEXTURE_AT_FORMAT           2U
 #define R3D_TEXTURE_AT_SIZE_LOG2        4U
 #define R3D_TEXTURE_AT_LEVELS           5U
-#define R3D_TEXTURE_AT_TINT             6U /* r, g, b: the hue the colormap lights the pattern with; then 3 zero bytes */
-#define R3D_TEXTURE_TINT_RGB            3U /* the tint's r, g, b */
-#define R3D_TEXTURE_TINT_BYTES          6U /* the tint and its zero padding */
+#define R3D_TEXTURE_AT_RESERVED         6U
+#define R3D_TEXTURE_RESERVED_BYTES      6U
 #define R3D_TEXTURE_AT_PALETTE_OFF      12U
 #define R3D_TEXTURE_AT_TEXELS_OFF       16U
 #define R3D_TEXTURE_COLOURS             16  /* INDEX4's palette, and every texture's colormap row */
@@ -47,25 +46,16 @@
 #define R3D_TEXTURE_MASK1_PER_BYTE      8U  /* MASK1 texels a byte */
 #define R3D_TEXTURE_SIZE_LOG2_MAX       8   /* 256 texels a side: a span wraps u and v at 8 bits */
 #define R3D_TEXTURE_LEVELS_MAX          R3D_TEXTURE_SIZE_LOG2_MAX
-/* A vertex colour's luminance as the light level reads it: BT.601 weights
- * in 1/256. */
-#define R3D_TEXTURE_LUMA_R              77
-#define R3D_TEXTURE_LUMA_G              150
-#define R3D_TEXTURE_LUMA_B              29
-#define R3D_TEXTURE_LUMA_SHIFT          8
-/* Light levels of the colormap light: level 0 is black, the last the
- * vertex light whose luminance is 255. */
-#define R3D_TEXTURE_LIGHT_LEVELS        32
+#define R3D_TEXTURE_CHANNELS            3
+#define R3D_TEXTURE_CHANNEL_LEVELS      64
 
 typedef struct {
     const uint8_t* texels[R3D_TEXTURE_LEVELS_MAX]; /* each level, row-major, r3d_texture_level_bytes() long */
     uint8_t format;                                /* R3D_TEXTURE_INDEX4 or R3D_TEXTURE_MASK1 */
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
-    /* Panel RGB565 of each colour's albedo at each light level: a span
-     * reads one a pixel. A streamer may point `texels` elsewhere: the span
-     * fill reads them only through this struct, at a triangle's set-up. */
-    uint16_t colormap[R3D_TEXTURE_LIGHT_LEVELS][R3D_TEXTURE_COLOURS];
+    /* One panel RGB565 field per channel, light level and palette colour. */
+    uint16_t colormap[R3D_TEXTURE_CHANNELS][R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS];
 } r3d_texture_t;
 
 /* Fills `texture` from `asset`, pointing into it for the texels, so it must

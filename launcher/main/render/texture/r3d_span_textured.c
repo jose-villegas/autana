@@ -26,27 +26,31 @@
 /* u and v walk as 8.8 texels, packed u high and v low in one word; a carry
  * out of v moves u by 1/256 texel. 8 integer bits wrap at 256 texels, a
  * multiple of every level's side. */
-#define UV_FRAC      8
-#define UV_ONE       (1 << UV_FRAC)
-#define UV_WRAP      256.0F
-#define UV_HALF_BITS 16
-#define UV_LOW_MASK  0xFFFFU
-#define U_INT_SHIFT  (UV_HALF_BITS + UV_FRAC)
-#define V_INT_SHIFT  UV_FRAC
-#define NIBBLE_BITS  4
-#define NIBBLE_MASK  0xFU
-#define MASK1_KEPT   1 /* the colour a kept MASK1 texel draws */
-/* The light level walks as 8.8. */
-#define LIGHT_FRAC   8
-#define LEVEL_MAX    ((R3D_TEXTURE_LIGHT_LEVELS - 1) << LIGHT_FRAC)
-/* A Bayer threshold, 0..15, in 1/256 of a level. */
-#define DITHER_SHIFT (LIGHT_FRAC - 4)
+#define UV_FRAC          8
+#define UV_ONE           (1 << UV_FRAC)
+#define UV_WRAP          256.0F
+#define UV_HALF_BITS     16
+#define UV_LOW_MASK      0xFFFFU
+#define U_INT_SHIFT      (UV_HALF_BITS + UV_FRAC)
+#define V_INT_SHIFT      UV_FRAC
+#define NIBBLE_BITS      4
+#define NIBBLE_MASK      0xFU
+#define MASK1_KEPT       1 /* the colour a kept MASK1 texel draws */
+#define LIGHT_FRAC       4
+#define LIGHT_FIELD      (6 + LIGHT_FRAC)
+#define LIGHT_GREEN      LIGHT_FIELD
+#define LIGHT_BLUE       (2 * LIGHT_FIELD)
+#define LIGHT_LEVEL_MASK (R3D_TEXTURE_CHANNEL_LEVELS - 1)
+#define LEVEL_MAX        (LIGHT_LEVEL_MASK << LIGHT_FRAC)
+#define LIGHT_REPEAT     (1U | (1U << LIGHT_GREEN) | (1U << LIGHT_BLUE))
+/* Refresh before truncating a step can drift by a whole level. */
+#define LIGHT_RUN        (1 << LIGHT_FRAC)
 /* Affine bends u and v by about the triangle's texel extent times the
  * relative spread of its inverse depth, divided by this. */
-#define BEND_SPREAD  4.0F
+#define BEND_SPREAD      4.0F
 
 /* 1 / n for every segment length n, so a span's short last segment costs no divide. */
-#define INVERSE_1(n) (1.0F / (float)(n)),
+#define INVERSE_1(n)     (1.0F / (float)(n)),
 #define INVERSE_8(n)                                                                                                   \
     INVERSE_1(n)                                                                                                       \
     INVERSE_1((n) + 1)                                                                                                 \
@@ -56,7 +60,11 @@ _Static_assert(sizeof segment_inverse / sizeof segment_inverse[0] == RENDER_TEXT
                "an inverse for every segment length");
 
 _Static_assert(RENDER_TEXTURE_LEVEL_MAX == R3D_TEXTURE_LEVELS_MAX - 1, "texture.far_level can name every level");
-_Static_assert(BAYER4_LEVELS << DITHER_SHIFT == 1 << LIGHT_FRAC, "a threshold stays under one level");
+_Static_assert(BAYER4_LEVELS == 1 << LIGHT_FRAC, "a threshold stays under one level");
+_Static_assert(LEVEL_MAX + (BAYER4_LEVELS - 1) < (1 << LIGHT_FIELD), "dither fits each packed light field");
+_Static_assert(R3D_TEXTURE_CHANNEL_LEVELS == 1 << (LIGHT_FIELD - LIGHT_FRAC)
+                   && R3D_TEXTURE_CHANNELS * LIGHT_FIELD <= 32,
+               "packed light covers every colormap row");
 _Static_assert((1 << (UV_HALF_BITS - UV_FRAC)) == (int)UV_WRAP, "u and v wrap at their integer bits");
 
 R3D_PATH(cut, "texture.cut");
@@ -79,7 +87,9 @@ sampler_level(const r3d_span_texture_sampler_t* sampler) {
 typedef struct {
     int32_t z, dz;
     uint32_t uv, duv;
-    int32_t level, dlevel;
+    float light_start[R3D_TEXTURE_CHANNELS], light_step[R3D_TEXTURE_CHANNELS];
+    int light_at, light_count, light_left;
+    uint32_t level, dlevel;
 } carry_t;
 
 /* The texel under `uv`, counted row-major across the level. */
@@ -99,34 +109,63 @@ kept(const r3d_span_texture_sampler_t* s, uint32_t uv) {
     return bits8_get(s->texels, texel_offset(s, uv));
 }
 
-/* The colormap row of the level, dithered between levels by the screen's
- * 4x4 Bayer threshold at absolute coordinates; `masked`, only the pixels
- * whose MASK1 texel is kept. */
+/* Signed steps add as a weighted sum modulo 2^32. With each component in
+ * range at both ends, the sum equals the independently stepped fields. */
+static inline __attribute__((always_inline)) void
+light_run(carry_t* c) {
+    const int count = mathi_min(LIGHT_RUN, c->light_count - c->light_at);
+    uint32_t level = 0, step = 0;
+    for (int k = 0; k < R3D_TEXTURE_CHANNELS; k++) {
+        int32_t start = (int32_t)fmaf(c->light_step[k], (float)c->light_at, c->light_start[k]);
+        int32_t delta = (int32_t)c->light_step[k];
+        r3d_span_clamp_to(LEVEL_MAX, count - 1, &start, &delta);
+        level |= (uint32_t)start << (k * LIGHT_FIELD);
+        step += (uint32_t)delta << (k * LIGHT_FIELD);
+    }
+    c->level = level;
+    c->dlevel = step;
+    c->light_at += count;
+    c->light_left = count;
+}
+
 static inline __attribute__((always_inline)) void
 fill_with(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_span_texture_sampler_t* s, int x, int y,
           bool masked) {
     int32_t z = c->z;
     uint32_t uv = c->uv;
-    int32_t level = c->level;
     const int32_t dz = c->dz;
     const uint32_t duv = c->duv;
-    const int32_t dlevel = c->dlevel;
     const uint8_t* threshold = bayer4x4[y & (BAYER4_SIDE - 1)];
-    const uint16_t (*colormap)[R3D_TEXTURE_COLOURS] = s->texture->colormap;
-    for (int i = 0; i < count; i++) {
-        const uint16_t zq = (uint16_t)(z >> R3D_DEPTH_SHIFT);
-        if (zq > depth[i] && (!masked || kept(s, uv))) {
-            const int32_t l = (level + ((int32_t)threshold[(x + i) & (BAYER4_SIDE - 1)] << DITHER_SHIFT)) >> LIGHT_FRAC;
-            depth[i] = zq;
-            color[i] = colormap[l][masked ? MASK1_KEPT : texel(s, uv)];
+    const uint16_t (*colormap)[R3D_TEXTURE_CHANNEL_LEVELS][R3D_TEXTURE_COLOURS] = s->texture->colormap;
+    for (int i = 0; i < count;) {
+        if (c->light_left == 0) {
+            light_run(c);
         }
-        z += dz;
-        uv += duv;
-        level += dlevel;
+        const int run = mathi_min(count - i, c->light_left);
+        const int end = i + run;
+        uint32_t level = c->level;
+        const uint32_t dlevel = c->dlevel;
+        for (; i < end; i++) {
+            const uint16_t zq = (uint16_t)(z >> R3D_DEPTH_SHIFT);
+            if (zq > depth[i] && (!masked || kept(s, uv))) {
+                const uint32_t dither = (uint32_t)threshold[(x + i) & (BAYER4_SIDE - 1)];
+                const uint32_t lit = level + (dither * LIGHT_REPEAT);
+                const uint32_t red = (lit >> LIGHT_FRAC) & LIGHT_LEVEL_MASK;
+                const uint32_t green = (lit >> (LIGHT_GREEN + LIGHT_FRAC)) & LIGHT_LEVEL_MASK;
+                const uint32_t blue = (lit >> (LIGHT_BLUE + LIGHT_FRAC)) & LIGHT_LEVEL_MASK;
+                const uint32_t index = masked ? MASK1_KEPT : texel(s, uv);
+                depth[i] = zq;
+                color[i] = colormap[0][red][index] | colormap[1][green][index] | colormap[2][blue][index];
+            }
+            z += dz;
+            uv += duv;
+            level += dlevel;
+        }
+        c->level = level;
+        c->light_left -= run;
     }
     c->z = z;
     c->uv = uv;
-    c->level = level;
 }
 
 static __attribute__((noinline)) void
@@ -166,9 +205,6 @@ span_carry(const r3d_span_texture_setup_t* su, int y, int first, int last, bool 
     c->z = (int32_t)mathf_clamp(plane_at(&su->z, fx, fy), -2.0e9F, 2.0e9F);
     c->dz = (int32_t)su->z.dx;
     r3d_span_clamp_to(su->depth_max, steps, &c->z, &c->dz);
-    c->level = (int32_t)mathf_clamp(plane_at(&su->level, fx, fy), -2.0e9F, 2.0e9F);
-    c->dlevel = (int32_t)su->level.dx;
-    r3d_span_clamp_to(LEVEL_MAX, steps, &c->level, &c->dlevel);
     if (!affine) {
         c->uv = 0;
         c->duv = 0;
@@ -176,6 +212,25 @@ span_carry(const r3d_span_texture_setup_t* su, int y, int first, int last, bool 
     }
     c->uv = pack_uv(fixed_uv(plane_at(&su->s, fx, fy)), fixed_uv(plane_at(&su->t, fx, fy)));
     c->duv = pack_uv((int32_t)(su->s.dx * (float)UV_ONE), 0) + (uint32_t)(int32_t)(su->t.dx * (float)UV_ONE);
+}
+
+static inline __attribute__((always_inline)) void
+span_light(const r3d_span_texture_setup_t* su, int y, int first, int last, carry_t* c) {
+    const float x = (float)(first - su->x0);
+    const float row = (float)(y - su->y0);
+    const float steps = (float)(last - first);
+    for (int k = 0; k < R3D_TEXTURE_CHANNELS; k++) {
+        const r3d_span_plane_t* p = &su->light[k];
+        const float start = plane_at(p, x, row);
+        const float end = fmaf(p->dx, steps, start);
+        const float lo = mathf_clamp(start, 0.0F, LEVEL_MAX);
+        const float hi = mathf_clamp(end, 0.0F, LEVEL_MAX);
+        c->light_start[k] = lo;
+        c->light_step[k] = steps > 0.0F && start == lo && end == hi ? p->dx : (hi - lo) / mathf_max(steps, 1.0F);
+    }
+    c->light_at = 0;
+    c->light_count = last - first + 1;
+    c->light_left = 0;
 }
 
 /* Wrap u and v once, then aim each fixed-point segment at the next unwrapped divide.
@@ -249,6 +304,7 @@ walk_span(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, i
         }
         return;
     }
+    span_light(su, y, first, last, &c);
     const r3d_span_row_t row = r3d_span_row(target, y);
     if (walk == WALK_CUT) {
         fill_masked(row.depth + first, row.color + first, last - first + 1, &c, &su->sampler, first, y);
@@ -291,13 +347,6 @@ is_far(const r3d_span_target_t* target, const r3d_texture_t* texture, int level)
 /* What set_up() left: nothing to draw, a far level for r3d_span_triangle_mean(), or
  * `su` set up. */
 typedef enum { SET_UP_EMPTY, SET_UP_FAR, SET_UP_DONE } set_up_result_t;
-
-/* A vertex colour's luminance, 0..255. */
-static inline float
-vertex_luma(const r3d_span_vertex_t* v) {
-    return vec3f_dot((vec3f_t){R3D_TEXTURE_LUMA_R, R3D_TEXTURE_LUMA_G, R3D_TEXTURE_LUMA_B}, (vec3f_t){v->r, v->g, v->b})
-           * (1.0F / (float)(1 << R3D_TEXTURE_LUMA_SHIFT));
-}
 
 RENDER_TAIL_ATTR int
 r3d_texture_segment_px(int divide_px, float affine_bend, float extent, float z_near, float z_far, float side) {
@@ -388,7 +437,9 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     su->sampler = (r3d_span_texture_sampler_t){texture->texels[level], mask, mask << side_log2,
                                                (uint32_t)(V_INT_SHIFT - side_log2), texture};
     const float level_scale = (float)LEVEL_MAX / (float)UINT8_MAX;
-    su->level = r3d_span_plane_scaled(&f, vertex_luma(v[0]), vertex_luma(v[1]), vertex_luma(v[2]), level_scale);
+    su->light[0] = r3d_span_plane_scaled(&f, v[0]->r, v[1]->r, v[2]->r, level_scale);
+    su->light[1] = r3d_span_plane_scaled(&f, v[0]->g, v[1]->g, v[2]->g, level_scale);
+    su->light[2] = r3d_span_plane_scaled(&f, v[0]->b, v[1]->b, v[2]->b, level_scale);
     return SET_UP_DONE;
 }
 

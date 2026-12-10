@@ -43,10 +43,9 @@ CROWDED = 4  # a level this many times narrower than level 0 has its label stagg
 ALIASED = SLOTS[7]
 
 
-def chain_image(indexed):
+def chain_image(indexed, vertex_light):
     """Every level of `indexed` as display RGB, side by side and bottom-aligned, on a transparent strip."""
-    tint = np.array(indexed.tint, dtype=np.float64) / texture_asset.BYTE_MAX
-    palette = np.array(indexed.palette, dtype=np.float64) / texture_asset.ONE * tint
+    palette = np.array(indexed.palette, dtype=np.float64) / texture_asset.ONE * vertex_light
     sides = [len(level) for level in indexed.levels]
     width = sum(sides) + CHAIN_GAP * (len(sides) - 1)
     strip = np.zeros((sides[0], width, 4))
@@ -68,10 +67,12 @@ def level_image(levels, count):
 
 
 def baked_texture(textures, source):
-    """`source` as the bake packs it at the size `textures` gives: an LTEX entry, decoded back."""
+    """`source` as the bake packs it at the size `textures` gives: a decoded LTEX entry with the source mean as vertex light."""
     size = tomllib.loads(textures.read_text(encoding="utf-8"))["renderers"][0]["size"]
-    indexed = texture_asset.material_texture(Texture(source).levels[0], size)
-    return texture_asset.decode(texture_asset.pack_ltex(indexed))
+    linear = Texture(source).levels[0]
+    indexed = texture_asset.material_texture(linear, size)
+    display = linear[..., :texture_asset.CHANNELS] ** (1.0 / texture_asset.GAMMA)
+    return texture_asset.decode(texture_asset.pack_ltex(indexed)), display.mean(axis=(0, 1))
 
 
 def mip_figure(data, args):
@@ -79,7 +80,7 @@ def mip_figure(data, args):
     picked = np.array(data["picked"]).reshape(shape)
     ideal = np.array(data["ideal"]).reshape(shape)
     count = data["levels"]
-    strip, sides = chain_image(baked_texture(args.textures, args.source))
+    strip, sides = chain_image(*baked_texture(args.textures, args.source))
     fig, axes = subplots(2, 2, FIGURE_SIZE, height_ratios=(CHAIN_HEIGHT_SHARE, 1))
     gs = axes[0, 0].get_gridspec()
     for axis in axes[0]:

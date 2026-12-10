@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "image/pixel/rgb565_layout.h"
+#include "image/pixel/rgb565.h"
 #include "raster_rig.h"
 #include "render/context/render_context.h"
 #include "render/lod/r3d_lod.h"
@@ -240,9 +240,10 @@ texture_wall(r3d_lit_mesh_t* mesh) {
     for (int i = 0; i < TEX_LEVELS; i++) {
         f->texture.texels[i] = f->texels;
     }
-    for (int light = 0; light < R3D_TEXTURE_LIGHT_LEVELS; light++) {
+    for (int light = 0; light < R3D_TEXTURE_CHANNEL_LEVELS; light++) {
         for (int color = 0; color < R3D_TEXTURE_COLOURS; color++) {
-            f->texture.colormap[light][color] = color % 2 == 0 ? RGB565_RED_MASK : RGB565_GREEN_MASK;
+            f->texture.colormap[0][light][color] = color % 2 == 0 ? rgb565_swap(RGB565_RED_MASK) : 0;
+            f->texture.colormap[1][light][color] = color % 2 != 0 ? rgb565_swap(RGB565_GREEN_MASK) : 0;
         }
     }
     f->texturing = (r3d_mesh_texturing_t){uvs, material, shift, codes, &f->texture, 1, 4, 1, 2, 4};

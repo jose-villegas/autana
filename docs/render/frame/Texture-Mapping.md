@@ -1,7 +1,7 @@
 # Texture mapping
 
 How the span fill draws a textured triangle: which texel each pixel takes,
-from which mip level, and how bright. The texture's bytes are
+from which mip level, and how vertex light colours it. The texture's bytes are
 [LTEX](../../assets/formats/LTEX.md); a mesh names its textures and u, v
 through its [LUVS](../../assets/formats/LUVS.md) entry. The fill is
 [`r3d_span_textured.c`](../../../launcher/main/render/texture/r3d_span_textured.c);
@@ -12,7 +12,7 @@ its texture type is
 flowchart LR
     Tri["triangle<br/>with u, v"] --> Mip["mip level<br/>from u, v"]
     Mip --> Format{format}
-    Format -- MASK1 --> Setup["set-up: light,<br/>u, v planes"]
+    Format -- MASK1 --> Setup["set-up: RGB light,<br/>u, v planes"]
     Setup -- MASK1 --> Cut["cut walk,<br/>affine"]
     Format -- INDEX4 --> Far{"level from<br/>far_level on?"}
     Far -- yes --> Plain["solid fill:<br/>corners' mean,<br/>no u, v or texel"]
@@ -20,28 +20,26 @@ flowchart LR
     Setup -- INDEX4 --> Tests{"divide<br/>tests"}
     Tests -- "any fails" --> Affine["affine walk"]
     Tests -- "all hold" --> Divided["divided walk:<br/>u, v by depth<br/>every segment"]
-    Cut --> Pixel["pixel: colormap<br/>at the dithered<br/>light level"]
+    Cut --> Pixel["pixel: combine<br/>RGB colormap fields"]
     Affine --> Pixel
     Divided --> Pixel
 ```
 
 ## A pixel
 
-A pixel's colour is one load from the texture's colormap: a row per light
-level, a column per palette colour. The texture builds it at open, lit by
-its tint, from black at level 0 up to `R3D_TEXTURE_LIGHT_LEVELS - 1`.
-A pixel takes only the vertex light's brightness: where a texture draws, a
-vertex's own hue, such as the warm bounce on Sponza's floor, is lost.
+A textured pixel multiplies the palette colour by the interpolated vertex
+colour, channel by channel. The renderer looks up the texel's palette index
+in each channel's colormap and combines the three RGB565 fields with OR.
 
 | | INDEX4 | MASK1 |
 |---|---|---|
 | Texel | 4 bits: a palette colour | 1 bit: kept or not |
-| Pixel | the colormap at the texel's colour; a far level, the corners' mean | texel 0 leaves the pixel; texel 1 draws palette colour 1 |
+| Pixel | palette colour × vertex RGB; far levels use the corners' mean | texel 0 leaves the pixel; texel 1 uses vertex RGB at unity gain |
 | Steps | affine, or dividing by depth | affine |
 
-The light level is the vertex light's luminance, stepped across the triangle
-in 8.8. A 4x4 Bayer threshold at the pixel's screen position dithers it
-between two rows.
+Each channel walks in fixed point through the colormap's light levels. The
+same 4x4 Bayer threshold at the pixel's screen position dithers each
+channel between two rows.
 
 ## Mip level
 

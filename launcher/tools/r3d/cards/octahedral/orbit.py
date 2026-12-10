@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """One prototype circled: its textured source beside its crossed cards and its octahedral views, the source in its
-albedo and each impostor as the board draws a MASK1 card: its page's tint, the mean of its cards' corner colours, lit
-at the dithered luminance level of those corners. Then each impostor dimmed with the pixels where its silhouette
+albedo and each impostor with the dithered RGB vertex light of its MASK1 cards. Then each impostor dimmed with the pixels where its silhouette
 differs from the source's in magenta. Writes a looping GIF to --out.
 
     python launcher/tools/r3d/cards/octahedral/orbit.py SCENE.scene.toml --object NAME (--match TEXT | --material NAME)
@@ -33,7 +32,7 @@ from r3d.mesh_source import load_source, with_triangles  # noqa: E402
 from r3d.poses import camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.texture.texture_asset import OWNER as TEXTURE_OWNER  # noqa: E402
-from build.c_header import read_defines  # noqa: E402
+from build.c_header import read_define  # noqa: E402
 from render_compare import captioned, diff_pixels  # noqa: E402
 
 ORBIT_PIXELS = 160  # each panel's side
@@ -42,8 +41,7 @@ ORBIT_ELEVATION_DEGREES = 20  # the eye's height above the centre, as an angle
 BACKGROUND = 255  # the panels' white
 TEXTURE_LEVEL = 0  # the source's textures are sampled at their finest level
 BYTE = 255
-LUMA_R, LUMA_G, LUMA_B, LUMA_SHIFT, LIGHT_LEVELS = read_defines(
-    TEXTURE_OWNER, "R3D_TEXTURE_", ("LUMA_R", "LUMA_G", "LUMA_B", "LUMA_SHIFT", "LIGHT_LEVELS"))
+CHANNEL_LEVELS = read_define(TEXTURE_OWNER, "R3D_TEXTURE_CHANNEL_LEVELS")
 BAYER_SIDE = 4  # the span fill's ordered dither, bayer4x4 in image/pixel/bayer.h
 
 
@@ -93,17 +91,6 @@ def source_albedo(model, tri, points):
     return albedo
 
 
-def luma_weights():
-    """The board's luminance weights per 8-bit channel, as r3d_texture.h's R3D_TEXTURE_LUMA_*."""
-    return np.array([LUMA_R, LUMA_G, LUMA_B]) / (1 << LUMA_SHIFT)
-
-
-def luma(rgb):
-    """The board's integer luminance of 8-bit colours, as r3d_texture.c's luma()."""
-    rgb = np.asarray(rgb, dtype=np.int64)
-    return (LUMA_R * rgb[..., 0] + LUMA_G * rgb[..., 1] + LUMA_B * rgb[..., 2]) >> LUMA_SHIFT
-
-
 def bayer(side):
     """The ordered-dither threshold matrix, side x side, values 0 .. side^2 - 1."""
     matrix = np.zeros((1, 1), dtype=np.int64)
@@ -112,29 +99,16 @@ def bayer(side):
     return matrix
 
 
-def page_tints(shape):
-    """Each page's tint: the mean 8-bit corner colour over the triangles drawn with it, as uv_transfer.drawn_tint."""
-    rgb = encode_srgb8(np.asarray(shape['albedo']))
-    tris = np.asarray(shape['tris'])
-    page = np.repeat(shape['page_of_card'], len(tris) // len(shape['page_of_card']))
-    return {p: rgb[tris[page == p]].reshape(-1, 3).mean(axis=0) for p in np.unique(page)}
-
-
 def card_pixels(cards, shape, first, tri, points, where):
-    """The 8-bit colours the board draws at hits on one copy's cards (`tri` counts the shape's faces): the page's tint
-    at the corners' dithered light level. `where` holds each hit's flat pixel index in the panel, for the dither."""
+    """Preview interpolated RGB light at kept MASK1 hits, in display RGB before RGB565 packing."""
     corners = cards.tri_v[tri]
     bary = barycentric(cards.p[corners], points)
     rgb = encode_srgb8(np.asarray(shape['albedo']))[corners - first]
-    level_max = LIGHT_LEVELS - 1
-    level = (rgb @ luma_weights()) * level_max / BYTE
+    level_max = CHANNEL_LEVELS - 1
+    levels = (rgb * bary[..., None]).sum(axis=1) * (level_max / BYTE)
     threshold = bayer(BAYER_SIDE)[(where // ORBIT_PIXELS) % BAYER_SIDE, (where % ORBIT_PIXELS) % BAYER_SIDE]
-    lit = np.minimum(np.floor((level * bary).sum(axis=1) + threshold / BAYER_SIDE ** 2), level_max)
-    tints = page_tints(shape)
-    page = np.repeat(shape['page_of_card'], len(shape['tris']) // len(shape['page_of_card']))[tri]
-    tint = np.array([tints[p] for p in page]).reshape(-1, 3)
-    tint_luma = np.maximum(luma(np.round(tint)), 1)
-    return np.minimum(np.round(tint) * lit[:, None] * BYTE // (level_max * tint_luma[:, None]), BYTE)
+    lit = np.floor(levels + threshold[:, None] / BAYER_SIDE ** 2).clip(0, level_max)
+    return lit * BYTE // level_max
 
 
 def picture(hit, colours):

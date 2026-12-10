@@ -16,7 +16,7 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 """
 
 import argparse
-from dataclasses import asdict, replace
+from dataclasses import asdict
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -856,11 +856,7 @@ def shape_products(job, shape, mesh_id, built):
     if masked:
         luvs = uv_transfer.card_luvs(mesh, mesh.vertex_uvs, mesh.page_of_cluster)
         entries.append((uv_transfer.name_for_mesh(mesh_id), uv_transfer.TYPE, uv_transfer.pack_luvs(luvs)))
-        coloured = SimpleNamespace(**vars(mesh))
-        coloured.rgb = mesh.colour_keys[:, :lcol_asset.STRIDES[lcol_asset.RGB888]]
         for page, texture in enumerate(shape['pages']):
-            tint = uv_transfer.drawn_tint(coloured, luvs, page)
-            texture = replace(texture, tint=tuple(int(round(c)) for c in tint))
             entries.append((uv_transfer.texture_name(mesh_id, page), texture_asset.TYPE,
                             texture_asset.pack_ltex(texture)))
     encoding = lcol_asset.RGB565 if flat else lcol_asset.RGB888
