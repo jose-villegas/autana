@@ -285,3 +285,23 @@ class CutClustersTests(unittest.TestCase):
         for old_set, new_set in zip(old[3], new[3], strict=True):
             rows = np.frombuffer(old_set, "u1").reshape(-1, stride)
             self.assertEqual(new_set, rows[kept_vertices].tobytes())
+
+
+@needs_llvm
+class OverlayTests(unittest.TestCase):
+    def test_cut_triangles_show_through_and_kept_ones_weigh_by_share(self):
+        from r3d.lod import seen_overlay
+
+        def square(z, half):
+            corners = np.array([[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]])
+            return corners[[[0, 1, 2], [0, 2, 3]]]
+
+        front, behind = square(2.0, 4.0), square(3.0, 0.5)
+        share = cull.SEEN_SHARE * 4
+        cut = cull.Cut(rest=[], shapes=[], corners=np.concatenate((front, behind)),
+                       seen=cull.Seen(np.array([share, share, 0, 0]), np.ones(4)), kept=np.array([True, True, False, False]))
+        size = (32, 32)
+        mask, = seen_overlay.masks(cut, [[0, 0, 0, 0, 0, 1]], size, 1.0)
+        self.assertEqual(mask.shape, size[::-1])
+        self.assertEqual(mask[16, 16], 1.0)
+        self.assertAlmostEqual(mask[2, 2], seen_overlay.KEPT_WEIGHT / 4)

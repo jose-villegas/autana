@@ -214,6 +214,8 @@ def cull_scene(rest_entries, entries, copies, camera, morph):
     shape's LMSH, LLOD and LCOL replaced)."""
     parts = mesh_bundle.rest_parts(rest_entries, [])
     cut = plan_cut([lit_mesh.read_bundle_mesh(rest_entries, name) for name in parts], entries, copies, camera)
+    rest_count = sum(len(finest_rows(mesh)[0]) for mesh, _ in cut.rest)
+    shape_count = sum(len(finest_rows(mesh)[0]) for _, mesh, _ in cut.shapes)
     rest = []
     for name, (mesh, keep) in zip(parts, cut.rest):
         cut_clusters(mesh, keep)
@@ -230,7 +232,7 @@ def cull_scene(rest_entries, entries, copies, camera, morph):
             per_vertex = lcol_asset.decode(blobs[colours])[0] == lcol_asset.RGB888
             replaced[colours] = (lcol_asset.TYPE, gather_colours(blobs[colours], old_clusters, mesh.clusters,
                                                                  vertices if per_vertex else triangles))
-    rest_count = sum(len(finest_rows(mesh)[0]) for mesh, _ in cut.rest)
     log(f"camera probes cut {np.count_nonzero(~cut.kept[:rest_count])} of {rest_count} finest rest triangles and "
-        f"{sum(np.count_nonzero(~keep) for _, _, keep in cut.shapes)} triangles of {len(cut.shapes)} copy shapes")
+        f"{sum(np.count_nonzero(~keep) for _, _, keep in cut.shapes)} of {shape_count} finest triangles of "
+        f"{len(cut.shapes)} copy shapes")
     return rest, [(key, *replaced.get(key, (kind, blob))) for key, kind, blob in entries]
