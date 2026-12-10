@@ -31,7 +31,7 @@ takes them from its two most different frames.
 
 --reference-bakes puts the ground truth in the comparison: per --sheet-frames
 frame one row of the reference then each bake, and under it each bake's CIE76 dE
-heatmap against the reference with its mean and p95; a --bake-reference adds the reference made with
+heatmap against the reference with its scores; a --bake-reference adds the reference made with
 that bake's own settings and the heatmap against it. With --crops N the crops
 sheet shows the places the first and last bake differ most, the reference above
 every bake. --reference-sheet writes the same frames one row each: the
@@ -55,7 +55,13 @@ labelled, plus with --csv one line of numbers per frame. The AVIs come from
 the renderer's own encoder; ffmpeg only packs the composed frames, as
 render_doc_images.sh does for its GIFs. --fps defaults to the AVIs' rate.
 
-Needs Pillow and numpy, and ffmpeg for --video.
+Reference scores report mean pixelwise CIE76 dE, mean dE after a 6 px Gaussian
+blur, mean LDR-FLIP perceptual error (Andersson et al. 2020), and mean Rec.709
+luma SSIM (Wang et al. 2004). The p95 and the edge/interior split use unblurred
+dE. See docs/Citations.md.
+
+Install requirements.txt and requirements-scoring.txt from launcher/tools/render/.
+Video output also needs ffmpeg.
 """
 
 import argparse
@@ -66,7 +72,7 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from check_avi import read_video
 from colour_maths import GAMMA, expand_565, lab
@@ -87,6 +93,14 @@ CHANGED_MAGENTA = (255, 0, 255)
 DIFF_ZOOM = 3  # a diff panel enlarges the changed pixels' box this many times
 DIFF_DIM = 0.5  # the share of B's brightness a diff panel keeps under its changed pixels
 DIFF_MARGIN = 4  # pixels kept around the changed box
+BLUR_RADIUS = 6
+RGB_CHANNEL_MAX = 255
+REC709_LUMA = (0.2126, 0.7152, 0.0722)
+SSIM_DEFAULT_WINDOW = 7
+REFERENCE_SCORE_CAPTION = "dE %.1f  p95 %.1f\nblurred dE %.1f\nFLIP %.3f\nSSIM %.3f"
+REFERENCE_SCORE_LINES = REFERENCE_SCORE_CAPTION.count("\n") + 1
+
+
 @dataclass
 class ReferenceStats:
     """Perceptual error of a host render against an offline reference."""
@@ -94,6 +108,8 @@ class ReferenceStats:
     mean_delta_e: float
     p95_delta_e: float
     ssim_luma: float
+    blurred_delta_e: float
+    mean_flip: float
     edge_delta_e: float = 0.0
     interior_delta_e: float = 0.0
     edge_share: float = 0.0
@@ -120,13 +136,13 @@ def _pixels(picture):
 
 
 def _linear_rgb(picture):
-    rgb = np.asarray(picture.convert("RGB"), dtype=float) / 255.0
+    rgb = np.asarray(picture.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX
     return rgb**GAMMA
 
 
 def _lab(picture):
     """CIELAB (D65) from this project's gamma-encoded RGB images."""
-    return lab(np, np.asarray(picture.convert("RGB"), dtype=float) / 255.0)
+    return lab(np, np.asarray(picture.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX)
 
 
 def delta_e76(a, b):
@@ -135,30 +151,29 @@ def delta_e76(a, b):
     return np.linalg.norm(_lab(a) - _lab(b), axis=2)
 
 
-SSIM_WINDOW = 8
-
-
-def _box_mean(values, size):
-    """The mean over every size x size window of a 2-D array, by cumulative sums."""
-    total = np.pad(values.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
-    window = total[size:, size:] - total[:-size, size:] - total[size:, :-size] + total[:-size, :-size]
-    return window / (size * size)
-
-
 def luma_ssim(a, b):
-    """Structural similarity of the luma of two pictures: the mean over every
-    8 x 8 window (the whole picture when it is smaller) of the usual SSIM
-    map, on Rec.709 luma of the 0..1 encoded colours."""
+    """Wang et al. 2004 on Rec.709 luma of the 0..1 encoded colours."""
+    from skimage.metrics import structural_similarity
+
     _same_size(a, b)
-    weights = np.array([0.2126, 0.7152, 0.0722])
-    la = np.asarray(a.convert("RGB"), dtype=float) / 255.0 @ weights
-    lb = np.asarray(b.convert("RGB"), dtype=float) / 255.0 @ weights
-    size = min(SSIM_WINDOW, *la.shape)
-    ma, mb = _box_mean(la, size), _box_mean(lb, size)
-    va, vb = _box_mean(la * la, size) - ma * ma, _box_mean(lb * lb, size) - mb * mb
-    cov = _box_mean(la * lb, size) - ma * mb
-    c1, c2 = 0.01**2, 0.03**2
-    return float(np.mean((2 * ma * mb + c1) * (2 * cov + c2) / ((ma * ma + mb * mb + c1) * (va + vb + c2))))
+    la = np.asarray(a.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX @ REC709_LUMA
+    lb = np.asarray(b.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX @ REC709_LUMA
+    # Extend tiny inputs so scikit-image can still use its default window.
+    if min(la.shape) < SSIM_DEFAULT_WINDOW:
+        pad = [(0, max(0, SSIM_DEFAULT_WINDOW - side)) for side in la.shape]
+        la, lb = np.pad(la, pad, mode="edge"), np.pad(lb, pad, mode="edge")
+    return float(structural_similarity(la, lb, data_range=1.0))
+
+
+def mean_flip(render, reference):
+    """Mean of the LDR-FLIP error map (Andersson et al. 2020)."""
+    from flip_evaluator import evaluate
+
+    _same_size(render, reference)
+    ref = np.asarray(reference.convert("RGB"), dtype=np.float32) / RGB_CHANNEL_MAX
+    test = np.asarray(render.convert("RGB"), dtype=np.float32) / RGB_CHANNEL_MAX
+    error, _, _ = evaluate(ref, test, "LDR", applyMagma=False, computeMeanError=False)
+    return float(error.mean(dtype=np.float64))
 
 
 EDGE_GRADIENT = 0.06
@@ -169,7 +184,7 @@ def edge_mask(reference):
     """Pixels on or beside a sharp change of the reference's luma: a lit or
     shadowed boundary, or a silhouette. The step is in gamma-encoded luma per
     pixel, and the mask grows one pixel each way."""
-    luma = np.asarray(reference.convert("L"), dtype=float) / 255.0
+    luma = np.asarray(reference.convert("L"), dtype=float) / RGB_CHANNEL_MAX
     if min(luma.shape) < 2:
         return np.zeros(luma.shape, dtype=bool)
     gy, gx = np.gradient(luma)
@@ -181,16 +196,18 @@ def edge_mask(reference):
     return grown
 
 
-def reference_measure(render, reference):
-    """Mean and p95 CIE76 ΔE, luma SSIM, and the ΔE on edge and interior
-    pixels of the reference, for one reference pair."""
-    error = delta_e76(render, reference)
+def reference_measure(render, reference, *, error=None):
+    """Score one reference pair, reusing its CIE76 map when supplied."""
+    if error is None:
+        error = delta_e76(render, reference)
+    blur = ImageFilter.GaussianBlur(BLUR_RADIUS)
+    blurred = delta_e76(render.convert("RGB").filter(blur), reference.convert("RGB").filter(blur))
     edge = edge_mask(reference)
     on_edge = float(error[edge].mean()) if edge.any() else 0.0
     inside = float(error[~edge].mean()) if (~edge).any() else 0.0
     share = float(error[edge].sum() / error.sum()) if error.sum() > 0 else 0.0
-    return ReferenceStats(float(error.mean()), float(np.percentile(error, 95)), luma_ssim(render, reference), on_edge, inside,
-                          share)
+    return ReferenceStats(float(error.mean()), float(np.percentile(error, 95)), luma_ssim(render, reference),
+                          float(blurred.mean()), mean_flip(render, reference), on_edge, inside, share)
 
 
 def edge_overlay(reference):
@@ -258,7 +275,7 @@ def reference_bake_sheet(frames, tile=0.8):
     """One sheet of every frame's reference beside each bake. `frames` is
     [(title, reference, [(label, render, own)])]: per frame a row of the
     reference then the bakes, and under it the reference's edge pixels then
-    each bake's dE heatmap, captioned with its mean and p95, over the heatmap's
+    each bake's dE heatmap, captioned with its scores, over the heatmap's
     colour scale. A bake with its own reference (`own`, rendered with the
     bake's own settings) gets two more rows: that reference, then the heatmap
     against it."""
@@ -271,10 +288,12 @@ def reference_bake_sheet(frames, tile=0.8):
 
         def caption(render, against):
             error = delta_e76(render, against)
-            return "dE mean %.2f  p95 %.1f" % (error.mean(), np.percentile(error, 95)), error
+            stats = reference_measure(render, against, error=error)
+            return (REFERENCE_SCORE_CAPTION %
+                    (stats.mean_delta_e, stats.p95_delta_e, stats.blurred_delta_e, stats.mean_flip, stats.ssim_luma)), error
 
         top = [captioned(shrink(reference), "reference  " + title)]
-        under = [captioned(shrink(edge_overlay(reference)), "reference edge pixels")]
+        under = [captioned(shrink(edge_overlay(reference)), "reference edge pixels" + "\n" * (REFERENCE_SCORE_LINES - 1))]
         own_top = [None]
         own_under = [None]
         for label, render, own in bakes:
@@ -284,13 +303,13 @@ def reference_bake_sheet(frames, tile=0.8):
             if own is not None:
                 text, error = caption(render, own)
                 own_top.append(captioned(shrink(own), "own reference: " + label))
-                own_under.append(captioned(shrink(reference_heatmap_from_error(error)), "dE vs own: " + label))
+                own_under.append(captioned(shrink(reference_heatmap_from_error(error)), text))
             else:
                 own_top.append(None)
                 own_under.append(None)
         sections = [top, under] + ([own_top, own_under] if any(cell is not None for cell in own_top) else [])
         for cells in sections:
-            row = Image.new("RGB", (sum(cell.width for cell in top), top[0].height))
+            row = Image.new("RGB", (sum(cell.width for cell in top), max(cell.height for cell in cells if cell is not None)))
             for column, cell in enumerate(cells):
                 if cell is not None:
                     row.paste(cell, (column * top[0].width, 0))
@@ -682,14 +701,18 @@ def outlined_text(draw, xy, text, fill, font):
 
 
 def captioned(picture, text, width=0):
-    """picture under a LABEL_BAR holding text, on a canvas at least width wide.
+    """Picture under one label bar per text line, on a canvas at least width wide.
 
     The default font has no Greek or multiplication sign, so labels are ASCII.
     """
     picture = picture.convert("RGB")
-    canvas = Image.new("RGB", (max(picture.width, width), picture.height + LABEL_BAR), (0, 0, 0))
-    canvas.paste(picture, (0, LABEL_BAR))
-    outlined_text(ImageDraw.Draw(canvas), (6, 3), text, (255, 255, 255), _font())
+    lines = text.split("\n")
+    bar = LABEL_BAR * len(lines)
+    canvas = Image.new("RGB", (max(picture.width, width), picture.height + bar), (0, 0, 0))
+    canvas.paste(picture, (0, bar))
+    draw, font = ImageDraw.Draw(canvas), _font()
+    for index, line in enumerate(lines):
+        outlined_text(draw, (6, 3 + LABEL_BAR * index), line, (255, 255, 255), font)
     return canvas
 
 
@@ -816,11 +839,11 @@ def summary_line(label, stats):
 
 
 def reference_line(label, stats):
-    """One reference comparison line: CIE76 ΔE and windowed luma SSIM. In the
-    frames-mean line, p95 is the mean of the frames' own 95th percentiles."""
-    return "%s: mean DeltaE76 %.4f, p95 DeltaE76 %.4f, luma SSIM %.6f, edge DeltaE76 %.4f, interior DeltaE76 %.4f, edge share %.4f" % (
-        label, stats.mean_delta_e, stats.p95_delta_e, stats.ssim_luma, stats.edge_delta_e, stats.interior_delta_e, stats.edge_share
-    )
+    """The frame-mean line averages the frames' own p95 values."""
+    return ("%s: mean DeltaE76 %.4f, p95 DeltaE76 %.4f, blurred DeltaE76 %.4f, mean FLIP %.6f, luma SSIM %.6f, "
+            "edge DeltaE76 %.4f, interior DeltaE76 %.4f, edge share %.4f" %
+            (label, stats.mean_delta_e, stats.p95_delta_e, stats.blurred_delta_e, stats.mean_flip, stats.ssim_luma,
+             stats.edge_delta_e, stats.interior_delta_e, stats.edge_share))
 
 
 def reference_video(path, reference_dir, scale=None, heatmaps=None, keep=None, sink=None, first=0):
@@ -864,6 +887,8 @@ def reference_video(path, reference_dir, scale=None, heatmaps=None, keep=None, s
         sum(item.mean_delta_e for item in values) / len(values),
         sum(item.p95_delta_e for item in values) / len(values),
         sum(item.ssim_luma for item in values) / len(values),
+        sum(item.blurred_delta_e for item in values) / len(values),
+        sum(item.mean_flip for item in values) / len(values),
         sum(item.edge_delta_e for item in values) / len(values),
         sum(item.interior_delta_e for item in values) / len(values),
         sum(item.edge_share for item in values) / len(values),

@@ -15,10 +15,9 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from doc_tables import LOOK_COLUMNS, SCORE_COLUMNS, parse_table  # noqa: E402
+from doc_tables import EDGE, INTERIOR, LOOK_MEAN_COLUMNS, MEAN, P95, SSIM, parse_table  # noqa: E402
 from docs.plot_style import LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE, save, subplots  # noqa: E402
 
-MEAN, P95, SSIM, EDGE, INTERIOR = SCORE_COLUMNS
 DELTA_E = (MEAN, P95, EDGE, INTERIOR)
 PANEL = (3.6, 2.8)  # inches per panel
 BAR_SPAN = 0.8
@@ -85,7 +84,7 @@ def indirect_chart(table, path):
 def look_chart(table, path):
     """Each look's mean error against the physical reference and against its own."""
     looks = list(table)
-    columns = {"against the physical reference": LOOK_COLUMNS[0], "against its own reference": LOOK_COLUMNS[1]}
+    columns = {"against the physical reference": LOOK_MEAN_COLUMNS[0], "against its own reference": LOOK_MEAN_COLUMNS[1]}
     fig, axis = subplots(1, 1, (PANEL[0] * 1.6, PANEL[1] * 1.25))
     grouped_bars(axis, looks, list(columns), {name: [number(table[look][column]) for look in looks]
                                               for name, column in columns.items()},
@@ -104,11 +103,11 @@ def main():
 
 
 def write_charts(tables, render, scene_id):
-    scores = lambda name: rows(tables / f"{scene_id}-{name}.md", "Variant", SCORE_COLUMNS)  # noqa: E731
+    scores = lambda name: rows(tables / f"{scene_id}-{name}.md", "Variant", (MEAN, P95, SSIM, EDGE, INTERIOR))  # noqa: E731
     chart = lambda name: render / f"{scene_id}-{name}.png"  # noqa: E731
     fidelity_chart(scores("fidelity"), chart("fidelity"))
     indirect_chart(scores("indirect"), chart("indirect"))
-    look_chart(rows(tables / f"{scene_id}-indirect-look.md", "Look", LOOK_COLUMNS), chart("indirect-look"))
+    look_chart(rows(tables / f"{scene_id}-indirect-look.md", "Look", LOOK_MEAN_COLUMNS), chart("indirect-look"))
 
 
 if __name__ == "__main__":

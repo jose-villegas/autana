@@ -14,12 +14,17 @@ SETTINGS_HEADER = pathlib.Path(__file__).resolve().parents[2] / "main/render/set
 SWEEP_GATE_OFF = 64
 # A fidelity table's score columns after Variant, as r3d/bake_fidelity.py's table() writes them too; the doc
 # charts read them back by these names.
-SCORE_COLUMNS = ("Mean dE76", "p95 dE76", "Luma SSIM", "Edge dE76", "Interior dE76")
+MEAN, P95, SSIM, EDGE, INTERIOR, BLURRED, FLIP = (
+    "Mean dE76", "p95 dE76", "Luma SSIM", "Edge dE76", "Interior dE76", "Blurred dE76", "Mean FLIP")
+SCORE_COLUMNS = (MEAN, P95, BLURRED, FLIP, SSIM, EDGE, INTERIOR)
 # The indirect-look table's columns after Look; the doc charts read them back by these names.
-LOOK_COLUMNS = ("Mean dE76, physical", "Mean dE76, own", "p95, physical", "SSIM, physical")
+LOOK_MEAN_COLUMNS = ("Mean dE76, physical", "Mean dE76, own")
+LOOK_COLUMNS = LOOK_MEAN_COLUMNS + ("p95, physical", "Blurred dE76, physical", "Mean FLIP, physical", "SSIM, physical",
+                                   "Blurred dE76, own", "Mean FLIP, own", "SSIM, own")
 MICROSECONDS_PER_MILLISECOND = 1000
 
-SCORE = re.compile(r"^(.+): mean DeltaE76 ([\d.]+), p95 DeltaE76 ([\d.]+), luma SSIM (-?[\d.]+), "
+SCORE = re.compile(r"^(.+): mean DeltaE76 ([\d.]+), p95 DeltaE76 ([\d.]+), "
+                   r"(?:blurred DeltaE76 ([\d.]+), mean FLIP ([\d.]+), )?luma SSIM (-?[\d.]+), "
                    r"edge DeltaE76 ([\d.]+), interior DeltaE76 ([\d.]+)", re.M)
 
 
@@ -83,8 +88,10 @@ def collapsed(summary, table):
 
 
 def scores(path):
-    found = {label: tuple(float(value) for value in values) for label, *values in
-             SCORE.findall(path.read_text(encoding="utf-8"))}
+    found = {}
+    for label, mean, p95, blurred, flip, ssim, edge, interior in SCORE.findall(path.read_text(encoding="utf-8")):
+        found[label] = tuple(float(value) if value else None
+                             for value in (mean, p95, ssim, edge, interior, blurred, flip))
     if not found:
         raise ValueError(f"no fidelity scores in {path}")
     return found
@@ -170,7 +177,13 @@ def write_small_fill(work, out, scene_id, object_name, data):
 def score_table(rows):
     """A fidelity table of (label, scores) rows in the order given."""
     lines = ["| Variant | " + " | ".join(SCORE_COLUMNS) + " |", "|---|" + "---:|" * len(SCORE_COLUMNS)]
-    lines += [f"| {label} | {v[0]:.3f} | {v[1]:.3f} | {v[2]:.4f} | {v[3]:.3f} | {v[4]:.3f} |" for label, v in rows]
+    for label, values in rows:
+        mean, p95, ssim, edge, interior, *perceptual = values
+        blurred, flip = perceptual or (None, None)
+        cells = (mean, p95, blurred, flip, ssim, edge, interior)
+        formats = (".3f", ".3f", ".3f", ".4f", ".4f", ".3f", ".3f")
+        lines.append("| " + " | ".join([label] + [
+            format(value, form) if value is not None else "" for value, form in zip(cells, formats)]) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -185,11 +198,17 @@ def write_tables(work, out, scene_id, object_name):
          for kind, label in (("direct", "direct light only"), ("indirect", "two bounces"))]), encoding="utf-8")
     look = scores(work / "indirect-look.log")
     lines = ["| Look | " + " | ".join(LOOK_COLUMNS) + " |", "|---|" + "---:|" * len(LOOK_COLUMNS)]
-    direct = indirect["direct light only"]
-    lines.append(f"| Direct light only | {direct[0]:.3f} | | {direct[1]:.3f} | {direct[2]:.4f} |")
-    for label in ("intensity 1", "intensity 2", "intensity 3", "albedo boost 2"):
-        physical, own = look[label], look[label + " (own reference)"]
-        lines.append(f"| {label} | {physical[0]:.3f} | {own[0]:.3f} | {physical[1]:.3f} | {physical[2]:.4f} |")
+    for label, (physical, own) in [("Direct light only", (indirect["direct light only"], None))] + [
+        (label, (look[label], look[label + " (own reference)"]))
+        for label in ("intensity 1", "intensity 2", "intensity 3", "albedo boost 2")
+    ]:
+        mean, p95, ssim, _edge, _interior, *perceptual = physical
+        blurred, flip = perceptual or (None, None)
+        own_mean, _p95, own_ssim, _edge, _interior, *own_perceptual = own or (None,) * 5
+        own_blurred, own_flip = own_perceptual or (None, None)
+        cells = (mean, own_mean, p95, blurred, flip, ssim, own_blurred, own_flip, own_ssim)
+        lines.append("| " + " | ".join([label] + [
+            f"{value:.4f}" if value is not None else "" for value in cells]) + " |")
     (out / f"{scene_id}-indirect-look.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

@@ -51,7 +51,7 @@
 # mean and 95th-percentile dE and SSIM per frame. A render's first frame is
 # one --dt in, so the reference skips the pose at time zero. --start N scores
 # from render frame N, for a poses file that begins at pose N. --r3d-python names
-# the interpreter with the r3d requirements; the default is r3d/.cache/venv's.
+# the interpreter with the r3d and render scoring requirements. The default is r3d/.cache/venv's.
 #
 # --reference-frames with --reference and --poses alone makes (or finds) that
 # cache and prints its directory, for a caller that scores the frames itself.

@@ -26,7 +26,7 @@ CAMERA=$4
 shift 4
 mkdir -p "$W" "$FRAMES"
 
-echo "scene,filter,width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim,edge_delta_e,interior_delta_e" > "$CSV"
+echo "scene,filter,width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim,edge_delta_e,interior_delta_e,blurred_delta_e,mean_flip" > "$CSV"
 for scene in "$@"; do
     file=${scene%:*}
     key=${scene##*:}

@@ -108,10 +108,31 @@ class MeasureTest(unittest.TestCase):
 
 
 class ReferenceMetricTest(unittest.TestCase):
-    def test_identical_images_have_zero_delta_e_and_one_ssim(self):
-        picture = image([[DRAWN, CLEAR], [CLEAR, DRAWN]])
-        stats = render_compare.reference_measure(picture, picture.copy())
-        self.assertEqual((stats.mean_delta_e, stats.p95_delta_e, stats.ssim_luma), (0.0, 0.0, 1.0))
+    def test_identical_pictures_score_one_ssim_and_zero_flip(self):
+        picture = Image.new("RGB", (16, 16), DRAWN)
+        self.assertEqual(render_compare.luma_ssim(picture, picture.copy()), 1.0)
+        self.assertEqual(render_compare.mean_flip(picture, picture.copy()), 0.0)
+
+    def test_blurred_delta_e_discounts_a_one_pixel_shift(self):
+        reference = Image.fromarray(np.tile([0, 0, 255, 255], (32, 8)).astype(np.uint8))
+        shifted = Image.fromarray(np.roll(np.asarray(reference), 1, axis=1))
+        stats = render_compare.reference_measure(shifted, reference)
+        self.assertLess(stats.blurred_delta_e, stats.mean_delta_e)
+
+    def test_hue_change_increases_flip(self):
+        reference = Image.new("RGB", (16, 16), DRAWN)
+        changed = Image.new("RGB", reference.size, DRAWN[::-1])
+        self.assertGreater(render_compare.mean_flip(changed, reference),
+                           render_compare.mean_flip(reference.copy(), reference))
+
+    def test_reference_measure_returns_all_four_scores(self):
+        reference = Image.new("RGB", (16, 16), DRAWN)
+        render = Image.new("RGB", reference.size, CLEAR)
+        stats = render_compare.reference_measure(render, reference)
+        self.assertGreater(stats.mean_delta_e, 0)
+        self.assertAlmostEqual(stats.blurred_delta_e, stats.mean_delta_e)
+        self.assertEqual(stats.mean_flip, render_compare.mean_flip(render, reference))
+        self.assertEqual(stats.ssim_luma, render_compare.luma_ssim(render, reference))
 
     def test_black_to_white_is_a_hundred_delta_e(self):
         black, white = image([[(0, 0, 0)]]), image([[(255, 255, 255)]])
@@ -125,29 +146,6 @@ class ReferenceMetricTest(unittest.TestCase):
 
 
 STEP = [[(0, 0, 0)] * 4 + [(255, 255, 255)] * 4 for _ in range(8)]
-
-
-class SsimTest(unittest.TestCase):
-    def test_the_score_is_the_mean_of_the_ssim_map_over_every_eight_by_eight_window(self):
-        rng = np.random.default_rng(3)
-        a = rng.integers(0, 256, (12, 13, 3), dtype=np.uint8)
-        b = np.clip(a // 2 + rng.integers(0, 90, (12, 13, 3)), 0, 255).astype(np.uint8)
-        luma = lambda pixels: pixels / 255.0 @ np.array([0.2126, 0.7152, 0.0722])
-        la, lb = luma(a.astype(float)), luma(b.astype(float))
-        scores = []
-        for y in range(12 - 7):
-            for x in range(13 - 7):
-                wa, wb = la[y : y + 8, x : x + 8].ravel(), lb[y : y + 8, x : x + 8].ravel()
-                ma, mb = wa.mean(), wb.mean()
-                cov = ((wa - ma) * (wb - mb)).mean()
-                scores.append((2 * ma * mb + 1e-4) * (2 * cov + 9e-4) / ((ma**2 + mb**2 + 1e-4) * (wa.var() + wb.var() + 9e-4)))
-        got = render_compare.luma_ssim(Image.fromarray(a), Image.fromarray(b))
-        self.assertAlmostEqual(got, float(np.mean(scores)), places=9)
-        self.assertEqual(render_compare.luma_ssim(Image.fromarray(a), Image.fromarray(a)), 1.0)
-
-    def test_a_picture_smaller_than_a_window_is_one_window(self):
-        a, b = image([[(0, 0, 0), (255, 255, 255)]] * 2), image([[(255, 255, 255), (0, 0, 0)]] * 2)
-        self.assertLess(render_compare.luma_ssim(a, b), 0.0)
 
 
 class Expand565Test(unittest.TestCase):
@@ -198,8 +196,10 @@ class ReferenceBakeSheetTest(unittest.TestCase):
         reference, near, far = image(STEP), image(STEP), Image.new("RGB", (8, 8), DRAWN)
         sheet = render_compare.reference_bake_sheet([("frame 0", reference, [("near", near, None), ("far", far, None)])], tile=1.0)
         self.assertEqual(sheet.width, 3 * reference.width)
-        self.assertEqual(sheet.height, 2 * (reference.height + render_compare.LABEL_BAR) + 70)
-        heat = np.asarray(sheet)[render_compare.LABEL_BAR + reference.height + render_compare.LABEL_BAR:][:reference.height]
+        caption_height = render_compare.REFERENCE_SCORE_LINES * render_compare.LABEL_BAR
+        heat_start = render_compare.LABEL_BAR + reference.height + caption_height
+        self.assertEqual(sheet.height, heat_start + reference.height + 70)
+        heat = np.asarray(sheet)[heat_start:heat_start + reference.height]
         self.assertEqual(int(heat[:, reference.width:2 * reference.width].max()), 0)
         self.assertGreater(int(heat[:, 2 * reference.width:].max()), 0)
 
@@ -209,15 +209,17 @@ class OwnReferenceSheetTest(unittest.TestCase):
         reference, own = image(STEP), Image.new("RGB", (8, 8), DRAWN)
         without = render_compare.reference_bake_sheet([("f", reference, [("a", own, None)])], tile=1.0)
         with_own = render_compare.reference_bake_sheet([("f", reference, [("a", own, own)])], tile=1.0)
-        self.assertEqual(with_own.height - without.height, 2 * (8 + render_compare.LABEL_BAR))
+        bars = (1 + render_compare.REFERENCE_SCORE_LINES) * render_compare.LABEL_BAR
+        self.assertEqual(with_own.height - without.height, 2 * own.height + bars)
         self.assertEqual(int(np.asarray(with_own)[-70 - 8:-70, 8:].max()), 0, "a bake matches its own reference")
 
     def test_own_reference_rows_leave_the_reference_column_as_the_sheet_background(self):
         reference, own = image(STEP), Image.new("RGB", (8, 8), DRAWN)
         sheet = render_compare.reference_bake_sheet([("f", reference, [("intensity 1", own, own)])], tile=1.0)
-        panel_height = reference.height + render_compare.LABEL_BAR
+        bars = (1 + render_compare.REFERENCE_SCORE_LINES) * render_compare.LABEL_BAR
+        rows_height = 2 * reference.height + bars
         pixels = np.asarray(sheet)
-        self.assertFalse(pixels[2 * panel_height:4 * panel_height, :reference.width].any())
+        self.assertFalse(pixels[rows_height:2 * rows_height, :reference.width].any())
 
 
 class OutlinedTextTest(unittest.TestCase):
@@ -529,7 +531,7 @@ class VideoTest(unittest.TestCase):
                 render_compare.main()
             lines = summary.read_text().splitlines()
         self.assertEqual([line.split(":")[0] for line in lines], ["frame 0", "frame 1", "frames mean"])
-        self.assertTrue(all(line.startswith(("frame", "frames")) and "mean DeltaE76 0.0000" in line and "luma SSIM 1.000000" in line
+        self.assertTrue(all(line.startswith(("frame", "frames")) and "mean DeltaE76 0.0000" in line and "blurred DeltaE76 0.0000, mean FLIP 0.000000, luma SSIM 1.000000" in line
                             for line in lines))
 
     NEAR, FAR = Image.new("RGB", (4, 4), DRAWN), Image.new("RGB", (4, 4), CLEAR)

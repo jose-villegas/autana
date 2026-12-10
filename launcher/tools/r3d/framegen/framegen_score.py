@@ -18,7 +18,7 @@ the most holes that are not pinholes (disocclusions and screen edges), and
 writes render_compare's sheet of that frame and the sampled frame the
 generated one strays from most (true | generated | difference), and beside it
 the crops of where they differ most.
-Needs Pillow and numpy (tools/r3d/requirements.txt).
+Needs the r3d and render scoring requirements.
 """
 import argparse
 import pathlib
@@ -64,7 +64,7 @@ MS_PER_SECOND = 1000
 # The places --sheet's crops show per frame.
 SHEET_CROPS = 2
 FILLS = ("row", "previous")
-CSV_HEADER = ("scene,width,height,frame,ahead,holes_pct,pinholes_pct,fill,mean_delta_e,p95_delta_e,ssim")
+CSV_HEADER = ("scene,width,height,frame,ahead,holes_pct,pinholes_pct,fill,mean_delta_e,p95_delta_e,ssim,blurred_delta_e,mean_flip")
 
 
 def camera_poses(scene_file, camera_name):
@@ -184,7 +184,7 @@ def main():
                     for holes, fill, stats in score(frame_path, lens, poses, frame, ahead):
                         csv.write("%s,%d,%d,%d,%d,%.3f,%.3f,%s,%.3f,%.3f,%.4f\n" % (
                             args.scene, width, height, frame, ahead, *holes, fill, stats.mean_delta_e,
-                            stats.p95_delta_e, stats.ssim_luma))
+                            stats.p95_delta_e, stats.ssim_luma, stats.blurred_delta_e, stats.mean_flip))
                         if ahead == AHEAD[0]:
                             gaps[frame] = holes[0] - holes[1]
                         if ahead == AHEAD[0] and fill == "previous":

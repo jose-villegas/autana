@@ -59,16 +59,22 @@ def column(rows, name):
 
 def scores_table(groups):
     lines = ["| Scene | Size | Ahead | Holes %% (pinholes) | dE warp, row fill | dE warp, previous fill | dE repeat |"
-             " p%d frame dE warp / repeat | SSIM warp / repeat |" % WORST_PERCENTILE,
-             "|---|---|---|---|---|---|---|---|---|"]
+             " p%d frame dE warp / repeat | Blurred dE warp / previous / repeat | FLIP warp / previous / repeat | SSIM warp / previous / repeat |" % WORST_PERCENTILE,
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for (scene, size, ahead), fills in groups.items():
         warp, previous, repeat = fills["row"], fills["previous"], fills["repeat"]
         worst = lambda rows: np.percentile(column(rows, "mean_delta_e"), WORST_PERCENTILE)  # noqa: E731
-        lines.append("| %s | %s | %d | %.1f (%.1f) | %.2f | %.2f | %.2f | %.2f / %.2f | %.3f / %.3f |" % (
+        perceptual = []
+        for field in ("blurred_delta_e", "mean_flip", "ssim"):
+            means = []
+            for rows in (warp, previous, repeat):
+                known = [row for row in rows if row.get(field)]
+                means.append(f"{column(known, field).mean():.3f}" if known else "-")
+            perceptual.append(" / ".join(means))
+        lines.append("| %s | %s | %d | %.1f (%.1f) | %.2f | %.2f | %.2f | %.2f / %.2f | %s | %s | %s |" % (
             scene, size, ahead, column(warp, "holes_pct").mean(), column(warp, "pinholes_pct").mean(),
             column(warp, "mean_delta_e").mean(), column(previous, "mean_delta_e").mean(),
-            column(repeat, "mean_delta_e").mean(), worst(warp), worst(repeat), column(warp, "ssim").mean(),
-            column(repeat, "ssim").mean()))
+            column(repeat, "mean_delta_e").mean(), worst(warp), worst(repeat), *perceptual))
     return "\n".join(lines) + "\n"
 
 

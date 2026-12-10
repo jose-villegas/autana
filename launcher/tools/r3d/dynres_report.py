@@ -12,7 +12,7 @@ CAPTURE is a device log holding the frame-cost suite's `scale_split`,
 `scale_spans`, `dynres_step` and `dynres_frames` lines; a later line replaces
 an earlier one of the same key, so several captures merge with the newest
 last. CSV is the per-size reference score a scene's quality script writes
-(width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim); each flown frame takes
+(width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim and the appended scores); each flown frame takes
 the score of its size at the nearest scored time. DIR receives
 dynres-stages.md, dynres-findings.md, dynres-policies.md and
 dynres-prediction.md, one per block. --upscale takes the upscale filter
@@ -80,6 +80,10 @@ def read_captures(paths, refit=None, quarter="portrait"):
     return splits, spans, ladders, runs
 
 
+QUALITY_COLUMNS = (("mean_delta_e", "Mean dE", "%.2f"), ("blurred_delta_e", "Blurred dE", "%.2f"),
+                   ("mean_flip", "Mean FLIP", "%.4f"), ("ssim", "Mean SSIM", "%.4f"))
+
+
 def read_quality(path):
     scores = {}
     if path is None:
@@ -87,7 +91,8 @@ def read_quality(path):
     with open(path, newline="") as handle:
         for row in csv.DictReader(handle):
             size = (int(row["width"]), int(row["height"]))
-            scores.setdefault(size, []).append((int(row["t_ms"]), float(row["mean_delta_e"]), float(row["ssim"])))
+            metrics = {field: float(row[field]) for field, _, _ in QUALITY_COLUMNS if row.get(field)}
+            scores.setdefault(size, []).append((int(row["t_ms"]), metrics))
     return scores
 
 
@@ -204,13 +209,16 @@ def policy_rows(runs, ladders, scores, splits):
                     steps[size] = steps.get(size, 0) + 1
                 switches = sum(1 for a, b in zip(sizes, sizes[1:]) if a != b)
                 quality = [quality_at(scores.get(camera, {}), size, (i + 1) * 50) for i, size in enumerate(sizes)]
-                known = [q for q in quality if q is not None]
+                known = [q[1] for q in quality if q is not None]
+                metrics = {}
+                for field, _, _ in QUALITY_COLUMNS:
+                    values = [q[field] for q in known if field in q]
+                    metrics[field] = statistics.mean(values) if values else None
                 rows.append({
                     "camera": camera, "policy": policy, "ladder": ladder, "budget": budget, "costs": costs, "sizes": sizes,
                     "p50": percentile(costs, 0.5), "p95": percentile(costs, 0.95), "max": max(costs),
                     "over": sum(1 for c in costs if c > budget) / len(costs), "switches": switches, "steps": steps,
-                    "delta_e": sum(q[1] for q in known) / len(known) if known else None,
-                    "ssim": sum(q[2] for q in known) / len(known) if known else None,
+                    **metrics,
                 })
     return rows
 
@@ -225,8 +233,8 @@ def policies_table(rows):
     out = []
     for camera in sorted({r["camera"] for r in rows}):
         lines = [f"**{camera}**", "",
-                 "| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | Mean dE | SSIM |",
-                 "|---|---|---|---|---|---|---|---|---|---|"]
+                 "| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | " + " | ".join(label for _, label, _ in QUALITY_COLUMNS) + " |",
+                 "|---|---|---|---|---|---|---|---|" + "---|" * len(QUALITY_COLUMNS)]
         seen = set()
         for r in (r for r in rows if r["camera"] == camera):
             if r["policy"] == "fixed":
@@ -234,12 +242,13 @@ def policies_table(rows):
                     continue
                 seen.add((r["ladder"], r["policy"]))
             budget = "any" if r["policy"] == "fixed" else ms(r["budget"])
-            quality = "- | -" if r["delta_e"] is None else f"{r['delta_e']:.2f} | {r['ssim']:.4f}"
+            quality = " | ".join(form % r[field] if r[field] is not None else "-"
+                                 for field, _, form in QUALITY_COLUMNS)
             lines.append(f"| {budget} | {r['policy']} | {r['ladder']} | {ms(r['p50'])} | {ms(r['p95'])} "
                          f"| {ms(r['max'])} | {100 * r['over']:.1f}% | {r['switches']} | {quality} |")
         out.append("\n".join(lines))
-    return "\n\n".join(out) + ("\n\nFrame time is the scaled part, draw plus upscale, in milliseconds; dE and SSIM "
-                               "are against the reference at full size, lower dE and higher SSIM being closer.")
+    return "\n\n".join(out) + ("\n\nFrame time is the scaled part, draw plus upscale, in milliseconds; scores "
+                               "use full-size references. Lower dE and FLIP and higher SSIM are closer.")
 
 
 SHARE_COLOURMAP = "turbo"  # one distinct colour per step, like a height map
@@ -316,9 +325,8 @@ def prediction_table(runs, refit=None):
     return "\n".join(lines)
 
 
-UPSCALE_COLUMNS = (("mean_delta_e", "mean dE", "%.2f"), ("p95_delta_e", "p95 dE", "%.1f"), ("ssim", "SSIM", "%.3f"),
-                   ("edge_delta_e", "edge dE", "%.2f"), ("interior_delta_e", "interior dE", "%.2f"))
-UPSCALE_MAIN = ("mean_delta_e", "p95_delta_e", "ssim")
+UPSCALE_MAIN = QUALITY_COLUMNS[:1] + (("p95_delta_e", "p95 dE", "%.1f"),) + QUALITY_COLUMNS[1:]
+UPSCALE_COLUMNS = UPSCALE_MAIN + (("edge_delta_e", "edge dE", "%.2f"), ("interior_delta_e", "interior dE", "%.2f"))
 MAIN_SIZE = (DESTINATION[0] // 2, DESTINATION[1] // 2)
 
 
@@ -335,17 +343,21 @@ def upscale_table(path):
         raise SystemExit(f"{path}: needs two filters, has {filters}")
 
     def means(by_filter, field):
-        return [statistics.mean(float(row[field]) for row in by_filter[name]) for name in filters]
+        pairs = [[float(row[field]) for row in by_filter[name] if row.get(field)] for name in filters]
+        return [statistics.mean(values) for values in pairs] if all(pairs) else None
 
-    columns = {field: (label, form) for field, label, form in UPSCALE_COLUMNS}
-    lines = ["| Scene | " + " | ".join(columns[f][0] for f in UPSCALE_MAIN) + " |", "|---|" + "---|" * len(UPSCALE_MAIN)]
+    lines = ["| Scene | " + " | ".join(label for _, label, _ in UPSCALE_MAIN) + " |",
+             "|---|" + "---|" * len(UPSCALE_MAIN)]
     for (scene, size), by_filter in groups.items():
         if size != MAIN_SIZE:
             continue
         row = []
-        for field in UPSCALE_MAIN:
-            a, b = means(by_filter, field)
-            form = columns[field][1]
+        for field, _, form in UPSCALE_MAIN:
+            pair = means(by_filter, field)
+            if pair is None:
+                row.append("-")
+                continue
+            a, b = pair
             row.append(f"{form % a} → {form % b} ({form.replace('%', '%+') % (b - a)})")
         lines.append(f"| {scene} | " + " | ".join(row) + " |")
     lines += ["", f"At {MAIN_SIZE[0]}x{MAIN_SIZE[1]}, each cell is {filters[0]} → {filters[1]} (change), the mean over the "
@@ -356,8 +368,8 @@ def upscale_table(path):
     for (scene, (width, height)), by_filter in groups.items():
         cells = []
         for field, _label, form in UPSCALE_COLUMNS:
-            a, b = means(by_filter, field)
-            cells.append(f"{form % a} → {form % b}")
+            pair = means(by_filter, field)
+            cells.append(" → ".join(form % value for value in pair) if pair else "-")
         lines.append(f"| {scene} | {width}x{height} | " + " | ".join(cells) + " |")
     lines += ["", f"Each cell is {filters[0]} → {filters[1]}.", "", "</details>"]
     return "\n".join(lines)

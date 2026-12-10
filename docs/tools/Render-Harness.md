@@ -705,7 +705,24 @@ is missing or stands anywhere else is refused (`reference_poses.py`). It writes
 `<label>.mp4` (reference, render, error heatmap) at `--fps`
 30, 40, 60 or 80, and one reference line per frame in `summary.txt`. The
 header of `render_compare.sh` has the details.
-The tool needs Pillow and numpy (`launcher/tools/render/requirements.txt`).
+
+| Reference score | What it measures |
+|---|---|
+| Mean dE76 | Average CIE76 colour distance between corresponding pixels. |
+| Blurred dE76 | The same distance after blurring both images with a 6 px Gaussian radius, reducing sensitivity to small shifts. |
+| Mean FLIP<sup>[[164]](../Citations.md#andersson-2020)</sup> | Average LDR-FLIP error, which models visible colour and feature differences. |
+| Mean SSIM<sup>[[9]](../Citations.md#wang-2004)</sup> | Structural similarity of encoded Rec.709 luma, using scikit-image's default window and a data range of 1. |
+
+Zero is best for dE and FLIP. SSIM reaches 1 for identical luma. The p95 and
+edge/interior scores use unblurred dE76 and take their edge mask from the
+reference.
+
+Install both dependency files for reference scoring. FLIP builds from source
+with a C++ compiler on Python versions without a matching wheel.
+
+```sh
+python -m pip install -r launcher/tools/render/requirements.txt -r launcher/tools/render/requirements-scoring.txt
+```
 
 ---
 

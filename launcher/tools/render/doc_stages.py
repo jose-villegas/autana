@@ -26,7 +26,7 @@ from frame_profile import poses
 from frame_cost import US_PER_MS
 from build import compile_db
 from generated_blocks import apply_tables, tracked_files
-from doc_tables import markdown
+from doc_tables import BLURRED, FLIP, MEAN, P95, SSIM, markdown
 from layout_measure import parse_timings, MEAN_RE
 from r3d.process_budget import WSL_MEMORY_REQUIRED_BYTES, WINDOWS_MEMORY_REQUIRED_BYTES
 from r3d.import_settings import content_checksum, load_import_settings, source_files
@@ -346,9 +346,12 @@ def measure_worker(label, job, mesh, held_out, work, host, weights, scene_path):
     angle = normal_error(start_mesh(mesh), views, size, angle_dir=directory / "angles")
     triangles = len(finest_triangles(read_lit_mesh(mesh))[2])
     predicted = float(predict(weights, mesh_rows(mesh, held_out / HELD_OUT[0])).mean())
-    row = (label, triangles, *(f"{value:.3f}" for value in metrics[:3]), f"{angle:.3f}", f"{predicted:.3f}")
-    return row, directory / "frames.avi", {"triangles": triangles, "mean_delta_e": metrics[0],
-                                         "p95_delta_e": metrics[1], "predicted_ms": predicted}
+    mean, p95, ssim, _edge, _interior, blurred, flip = metrics
+    row = (label, triangles, *(f"{value:.3f}" for value in (mean, p95, blurred, flip, ssim, angle, predicted)))
+    return row, directory / "frames.avi", {"triangles": triangles, "mean_delta_e": mean,
+                                         "p95_delta_e": p95, "predicted_ms": predicted,
+                                         "blurred_delta_e": blurred, "mean_flip": flip, "ssim": ssim}
+
 
 # A kept result's files in its folder: the steps the run that made it recorded, a fit's mesh.
 STEPS = "steps.json"
@@ -770,7 +773,7 @@ def _gpu(args, out, work, executor):
         measure(f"normal-{normal:g}", job, mesh, held_out)
         normal_rows.append(rows[-1])
     (out / f"tables/{id}-normal.md").write_text(markdown(
-        ["Normal weight", "Triangles", "Mean dE76", "p95 dE76", "SSIM", "Normal angle", "Predicted ms"], normal_rows) +
+        ["Normal weight", "Triangles", MEAN, P95, BLURRED, FLIP, SSIM, "Normal angle", "Predicted ms"], normal_rows) +
         "\n![Normal angle heatmaps](../images/render/gpu/appearance-normal-heat.png)\n")
     command = [sys.executable, ROOT / "launcher/tools/render/render_compare.py", "--out",
                out / "render/gpu/appearance-normal-heat.png"]
@@ -794,12 +797,13 @@ def _gpu(args, out, work, executor):
     write_sweep_csv(out / "sweep.csv", sweep)
     plot_pareto(out / "render/gpu/appearance-pareto.png", sweep)
     (out / f"tables/{id}-budget.md").write_text(markdown(
-        ["Cost weight", "Triangles", "Held-out dE76", "Predicted ms"],
-        [(row["cost_weight"], row["triangles"], f'{row["mean_delta_e"]:.3f}', f'{row["predicted_ms"]:.3f}')
+        ["Cost weight", "Triangles", MEAN, BLURRED, FLIP, SSIM, "Predicted ms"],
+        [(row["cost_weight"], row["triangles"], *(f"{row[key]:.3f}" if key in row else ""
+          for key in ("mean_delta_e", "blurred_delta_e", "mean_flip", "ssim", "predicted_ms")))
          for row in sweep]) + "\n![Cost weight sweep](../images/render/gpu/appearance-pareto.png)\n")
     gpu_images = ["appearance-indirect", "appearance-indirect.crops"]
     (out / f"tables/{id}-gpu.md").write_text(markdown(
-        ["Mesh", "Triangles", "Mean dE76", "p95 dE76", "SSIM", "Normal angle", "Predicted ms"], gpu_rows) + "\n" +
+        ["Mesh", "Triangles", MEAN, P95, BLURRED, FLIP, SSIM, "Normal angle", "Predicted ms"], gpu_rows) + "\n" +
         "\n".join(f"![{name}](../images/render/gpu/{name}.png)" for name in gpu_images) + "\n")
     machine = machine_table()
     from bake_steps import block as steps_block, chart as steps_chart

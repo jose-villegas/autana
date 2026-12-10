@@ -238,7 +238,7 @@ class SweepTests(unittest.TestCase):
                 mock.patch.object(fitted_variant, "sweep_references"), \
                 mock.patch.object(fitted_variant, "run_sweep_points", side_effect=run_points), \
                 mock.patch.object(stage, "fit", return_value=pathlib.Path("scratch.bundle")) as fit, \
-                mock.patch.object(fitted_variant, "held_out_score", return_value=(1, 2)), \
+                mock.patch.object(fitted_variant, "held_out_score", return_value=(1, 2, .5, 3, 4, .75, .1)), \
                 mock.patch.object(fitted_variant, "plot_pareto"), mock.patch.object(fitted_variant, "sweep_rows", return_value=[]), \
                 mock.patch.object(bake_fidelity, "build_host", return_value=pathlib.Path("host")) as build, \
                 mock.patch.object(cost_model, "load", return_value=([], [], [], [])), \

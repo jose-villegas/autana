@@ -127,7 +127,7 @@ class DocStagesTests(unittest.TestCase):
         job = NS(asset_name="gallery.paint", object=NS(name="painting"),
                  renderer=NS(fit=NS(score=NS(every_ms=17, size=(8, 6)))))
         with mock.patch.object(poses, "read_poses", return_value=(1, 1, .5, 1, [[0, 0, 0, 0, 0, -1], [1, 0, 0, 0, 0, -1]])), \
-                mock.patch.object(bake_fidelity, "score", return_value=(1, 2, 3, 4, 5)) as score, \
+                mock.patch.object(bake_fidelity, "score", return_value=(1, 2, 3, 4, 5, 6, 7)) as score, \
                 mock.patch.object(bake_fidelity, "pack_bytes", return_value={}) as pack, \
                 mock.patch.object(bake_fidelity, "write_packs"), \
                 mock.patch.object(appearance_simplify, "load_views", return_value=([], 1)), \

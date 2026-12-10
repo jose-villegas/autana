@@ -15,7 +15,7 @@
 # suite measures (suite_raster_scale_perf.c), so launcher/tools/r3d/
 # dynres_report.py can weigh a policy's frames by the quality of their size.
 # Run from the repository root with $PYTHON set to a Python with Pillow and
-# numpy; the reference needs launcher/tools/r3d/requirements.txt.
+# numpy and render/requirements-scoring.txt. The reference needs r3d/requirements.txt.
 
 set -eu
 
@@ -64,15 +64,15 @@ FRAMES=$(cat "$W/frames.txt")
 REFERENCE=$(sh launcher/tools/render/render_compare.sh --reference-frames \
     --reference "$SCENE_FILE" --poses "$W/poses.txt" 2> "$W/reference.log")
 
-echo "width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim,edge_delta_e,interior_delta_e" > "$CSV"
+echo "width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim,edge_delta_e,interior_delta_e,blurred_delta_e,mean_flip" > "$CSV"
 for size in "$@"; do
     # shellcheck disable=SC2086 # ARGS splits on spaces, as documented above
     "$W/render_lab_render" --quarter 0 --no-hud --scene "$SCENE" --camera "$CAMERA" --size "$size" \
         --frames "$FRAMES" --dt "$POSE_MS" $ARGS -o "$W/$size.bmp" --video "$W/$size.avi" 2> "$W/$size.log"
     "$PYTHON" launcher/tools/render/render_compare.py --out "$W/$size-unused.png" \
         --reference-video "$W/$size.avi" "$REFERENCE" --reference-scale 1 > "$W/$size-compare.log"
-    sed -n 's/^frame \([0-9]*\): mean DeltaE76 \([0-9.]*\), p95 DeltaE76 \([0-9.]*\), luma SSIM \(-\{0,1\}[0-9.]*\), edge DeltaE76 \([0-9.]*\), interior DeltaE76 \([0-9.]*\),.*/\1 \2 \3 \4 \5 \6/p' \
-        "$W/$size-compare.log" | while read -r frame mean p95 ssim edge interior; do
-        echo "${size%x*},${size#*x},$frame,$(((frame + 1) * POSE_MS)),$mean,$p95,$ssim,$edge,$interior"
+    sed -n 's/^frame \([0-9]*\): mean DeltaE76 \([0-9.]*\), p95 DeltaE76 \([0-9.]*\), blurred DeltaE76 \([0-9.]*\), mean FLIP \([0-9.]*\), luma SSIM \(-\{0,1\}[0-9.]*\), edge DeltaE76 \([0-9.]*\), interior DeltaE76 \([0-9.]*\),.*/\1 \2 \3 \6 \7 \8 \4 \5/p' \
+        "$W/$size-compare.log" | while read -r frame mean p95 ssim edge interior blurred flip; do
+        echo "${size%x*},${size#*x},$frame,$(((frame + 1) * POSE_MS)),$mean,$p95,$ssim,$edge,$interior,$blurred,$flip"
     done >> "$CSV"
 done

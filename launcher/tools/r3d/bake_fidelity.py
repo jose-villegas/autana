@@ -24,7 +24,6 @@ No --variant scores the mesh as its import file declares it.
 import argparse
 import os
 import pathlib
-import re
 import subprocess
 import sys
 
@@ -43,8 +42,6 @@ from r3d.mesh_bundle import start_file
 from r3d.mesh_import import REPO, bake_geometry, finish_skirts, flat_colours  # noqa: E402
 
 LAUNCHER = REPO / "launcher"
-SCORE = re.compile(r"^frames mean: mean DeltaE76 ([\d.]+), p95 DeltaE76 ([\d.]+), luma SSIM ([\d.]+), edge DeltaE76 ([\d.]+), interior DeltaE76 ([\d.]+)",
-                   re.M)
 
 
 def parse_samples(text, median):
@@ -109,7 +106,8 @@ def write_variant(job, scene, geometry, spec, out):
 
 
 def score(args, host, assets, work):
-    """(mean, p95, ssim, edge, interior) of the frames `host` renders from the packs in `assets`."""
+    """The reference scores of the frames `host` renders from `assets`."""
+    from render.doc_tables import scores
     video = work / "frames.avi"
     render_args = args.render_args.split() if isinstance(args.render_args, str) else args.render_args
     subprocess.run([host.as_posix(), *render_args, "-o", (work / "last.bmp").as_posix(), "--video", video.as_posix()],
@@ -118,15 +116,16 @@ def score(args, host, assets, work):
     done = subprocess.run([sys.executable, compare.as_posix(), "--out", (work / "unused.png").as_posix(), "--reference-video",
                            video.as_posix(), pathlib.Path(args.reference).as_posix(), "--reference-scale", str(args.reference_scale),
                            "--heatmap-dir", (work / "heatmaps").as_posix()], check=True, capture_output=True, text=True)
-    (work / "score.txt").write_text(done.stdout)
-    return tuple(float(value) for value in SCORE.search(done.stdout).groups())
+    summary = work / "score.txt"
+    summary.write_text(done.stdout, encoding="utf-8")
+    return scores(summary)["frames mean"]
 
 
 def table(rows):
-    lines = ["| Variant | Mean dE76 | p95 dE76 | Luma SSIM | Edge dE76 | Interior dE76 |", "|---|---:|---:|---:|---:|---:|"]
-    for label, values in sorted(rows, key=lambda row: row[1][0]):
-        lines.append(f"| {label} | {values[0]:.3f} | {values[1]:.3f} | {values[2]:.4f} | {values[3]:.3f} | {values[4]:.3f} |")
-    return "\n".join(lines)
+    from render.doc_tables import score_table
+
+    return score_table(sorted(rows, key=lambda row: row[1][0]))
+
 
 
 def main(argv=None):
