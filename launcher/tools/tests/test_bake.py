@@ -632,12 +632,18 @@ class StageTests(unittest.TestCase):
         self.assertEqual((keys["reference"], keys["fit"]), (rebaked["reference"], rebaked["fit"]))
 
     def test_openings_key_the_mesh_and_use_its_camera_region(self):
-        scene = load_scene(write_fitted_tree(pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())),
-                                             visibility=""))
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = write_fitted_tree(root, visibility="")
+        geometry = SIMPLIFY.replace("seal_seams = true", "seal_seams = false") + PROBES
+        write_import(root, output=VARIANT_OUTPUT, body=geometry + VARIANT)
+        scene = load_scene(path)
         job = scene.renderers[0]
-        job.settings.cards = types.SimpleNamespace()
         disabled = bake.stage_keys(job, scene, TOOL_KEYS)
-        job.settings.cards.openings = types.SimpleNamespace(metre=100)
+        write_import(root, output=VARIANT_OUTPUT, body=geometry + 'openings = { metre = 100 }\n' + VARIANT)
+        scene = load_scene(path)
+        job = scene.renderers[0]
+        self.assertIsNone(job.settings.cards)
+        self.assertIsNone(job.settings.alpha_keep)
         enabled = bake.stage_keys(job, scene, TOOL_KEYS)
         self.assertNotEqual(disabled["start"], enabled["start"])
         for stage in ("reference", "reference_pose"):

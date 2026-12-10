@@ -143,6 +143,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | Option | Keys | What it does | Default | Cost (bake / frame) | Option link |
 |---|---|---|---|---|---|
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
+| `geometry.openings` | `metre` | Bakes lit cards for enclosed wall openings. | Off. | Pocket detection and capture / cut-out quads. | [openings](#openings) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
@@ -229,10 +230,6 @@ group becomes a double-sided shape with vertex colours,
 | Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
 | Ordinary geometry | Excluded or rejected objects keep their geometry and follow the applicable mesh and [thin](#thin) rules. |
 | Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. The acceptance gates still apply. |
-
-`geometry.cards.openings = { metre = ... }` enables lit cards for enclosed wall openings.
-`metre` is the positive number of model units per metre. This option needs a baked mesh
-renderer and a scene camera region. Omit it to disable opening cards.
 
 1. Select and bake planes by probe-weighted area. Resume selection by the
    combined shortfall in individual object coverage or if the silhouettes
@@ -331,6 +328,15 @@ requested 37988, ceiling 35500, rest budget 23550, emitted by the unlit import 3
 
 requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 73216
 <!-- /generated: bistro-street-fitted-full-cards -->
+
+#### openings
+
+`geometry.openings = { metre = ... }` enables lit cards for enclosed wall openings.
+`metre` is the positive number of source units per metre. The setting requires a baked mesh
+renderer and a scene camera region. Alpha masking and alpha cards are optional.
+
+Opening detection uses the triangles left after any alpha-card replacements.
+The pocket faces leave the drawn mesh and stay in the light bake and camera references.
 
 #### thin
 

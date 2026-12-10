@@ -197,13 +197,18 @@ class PipelineTests(unittest.TestCase):
 
         geometry = {'alpha_mask': {'keep_alpha': .5}}
         steps = SimpleNamespace(simplify=None)
-        load_geometry(geometry, steps)
+        load_geometry(dict(geometry, cards={}), steps)
+        self.assertIsNone(steps.openings)
         self.assertFalse(hasattr(steps.cards, "openings"))
-        load_geometry(dict(geometry, cards={'openings': {'metre': UNIT}}), steps)
-        self.assertEqual(steps.cards.openings.metre, UNIT)
-        for openings in ({'metre': 0}, {'metre': True}, {'metre': UNIT, 'extra': 1}, {}):
+        steps = SimpleNamespace(alpha_keep=None, simplify=None)
+        load_geometry({'openings': {'metre': UNIT}}, steps)
+        self.assertEqual(steps.openings.metre, UNIT)
+        self.assertIsNone(steps.cards)
+        for openings in ({'metre': 0}, {'metre': -UNIT}, {'metre': True}, {'metre': UNIT, 'extra': 1}, {}):
             with self.subTest(openings=openings), self.assertRaises(SettingsError):
-                load_geometry(dict(geometry, cards={'openings': openings}), steps)
+                load_geometry({'openings': openings}, steps)
+        with self.assertRaisesRegex(SettingsError, r"geometry\.cards\.openings"):
+            load_geometry(dict(geometry, cards={'openings': {'metre': UNIT}}), steps)
 
     @needs_llvm
     def test_import_removes_pocket_faces_from_mesh_and_keeps_light_and_reference(self):
@@ -236,27 +241,29 @@ class PipelineTests(unittest.TestCase):
         job.object = None
         job.settings = SimpleNamespace(seed=1, position_scale=None, alpha_keep=None, simplify=None, thin=None,
                                        meshes=[], double_sided=set())
-        load_geometry({'alpha_mask': {'keep_alpha': .5}, 'cards': {'openings': {'metre': UNIT}}}, job.settings)
         job.renderer = SimpleNamespace(visibility=None, face_samples=None, variant=SimpleNamespace(triangles=None))
         job.asset_name = 'fixture'
-        with (patch.object(mesh_import, 'load_source', return_value=source),
-              patch.object(reference_render, 'load_source', return_value=source),
-              patch('r3d.cards.openings.street.street_eyes', return_value=STREET_EYES),
-              patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
-              tempfile.TemporaryDirectory() as directory):
-            geometry = mesh_import.bake_geometry(job, scene)
-            root = pathlib.Path(directory)
-            mesh_import.write_baked(job, scene, root, job.asset_name, geometry)
-            bundle = (root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes()
-            entries, copies = mesh_bundle.decode(bundle)
-            reference = reference_render.lit_source(job, scene, lit=False, hide_cards=True,
-                                                     hidden_cards=hidden_cards(entries, copies))
-        self.assertNotIn(INTERIOR, geometry.src.tri_o)
-        self.assertEqual(len(geometry.intersector.tris), len(source.tri_v))
-        self.assertFalse(reference.camera_hidden.any())
-        copy, = copies
-        np.testing.assert_array_equal(copy['source_triangles'], np.flatnonzero(source.tri_o == INTERIOR))
-        self.assertEqual(copy['stand_in_objects'], [INTERIOR])
-        textures = {name: blob for name, kind, blob in entries if kind == texture_asset.TYPE}
-        texture = texture_asset.decode(textures[uv_transfer.texture_name(copy['mesh'], 0)])
-        self.assertEqual(texture.format, texture_asset.INDEX4_CUT)
+        for cards in ({}, {'alpha_mask': {'keep_alpha': .5}, 'cards': {}}):
+            with (self.subTest(cards=cards),
+                  patch.object(mesh_import, 'load_source', return_value=source),
+                  patch.object(reference_render, 'load_source', return_value=source),
+                  patch('r3d.cards.openings.street.street_eyes', return_value=STREET_EYES),
+                  patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
+                  tempfile.TemporaryDirectory() as directory):
+                load_geometry(dict(cards, openings={'metre': UNIT}), job.settings)
+                geometry = mesh_import.bake_geometry(job, scene)
+                root = pathlib.Path(directory)
+                mesh_import.write_baked(job, scene, root, job.asset_name, geometry)
+                bundle = (root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes()
+                entries, copies = mesh_bundle.decode(bundle)
+                reference = reference_render.lit_source(job, scene, lit=False, hide_cards=True,
+                                                         hidden_cards=hidden_cards(entries, copies))
+                self.assertNotIn(INTERIOR, geometry.src.tri_o)
+                self.assertEqual(len(geometry.intersector.tris), len(source.tri_v))
+                self.assertFalse(reference.camera_hidden.any())
+                copy, = copies
+                np.testing.assert_array_equal(copy['source_triangles'], np.flatnonzero(source.tri_o == INTERIOR))
+                self.assertEqual(copy['stand_in_objects'], [INTERIOR])
+                textures = {name: blob for name, kind, blob in entries if kind == texture_asset.TYPE}
+                texture = texture_asset.decode(textures[uv_transfer.texture_name(copy['mesh'], 0)])
+                self.assertEqual(texture.format, texture_asset.INDEX4_CUT)

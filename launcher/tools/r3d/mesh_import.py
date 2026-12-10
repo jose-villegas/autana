@@ -308,7 +308,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards):
 
     camera = getattr(getattr(scene, "camera", None), "component", None)
     if camera is None or camera.region is None or job.bake is None:
-        raise SettingsError("geometry.cards.openings needs a baked mesh renderer and a scene camera region")
+        raise SettingsError("geometry.openings needs a baked mesh renderer and a scene camera region")
     replaced = np.zeros(len(src.tri_v), dtype=bool)
     holes = [hole for plane in wall_planes(src, unit) for hole in wall_holes(src, plane)]
     log(f"openings holes: {len(holes)} enclosed openings")
@@ -377,9 +377,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), spill={report['spill']:.3f}, "
                 f"objects kept={len(report['objects_kept'])}, accepted={report['accepted']}")
-        matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
+    matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
+    openings = getattr(settings, "openings", None)
+    if matches or openings is not None:
         selected_cards = card_decide.replaced_triangles(src, matches)[keep]
-        openings = getattr(settings.cards, "openings", None)
         if openings is not None:
             rows = np.flatnonzero(~selected_cards)
             remainder = with_triangles(kept_src, tri_v[rows], tri_t[rows], tri_m[rows], tri_o=kept_src.tri_o[rows])
