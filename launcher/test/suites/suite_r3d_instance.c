@@ -833,6 +833,7 @@ typedef struct {
     r3d_batch_draw_t draw;
     render_settings_t settings;
     raster_t raster;
+    void* extra_mesh_storage;
     raster_cull_t* cull_view;
     raster_attachment_t cull_attachment;
     const raster_attachment_t* attachments[1];
@@ -854,6 +855,7 @@ pick_rig_free(pick_rig_t* r) {
     }
     memory_free(r->cull_view);
     free(r->raster.scratch);
+    free(r->extra_mesh_storage);
     free(r);
 }
 
@@ -1284,28 +1286,35 @@ test_zero_error_views_draw_only_the_selected_cluster_on_the_first_frame(void) {
     enum { SIDE = 2, CLUSTERS = SIDE * SIDE, BACK_CELL = 2, VERTICES = 4, TRIANGLES = 2 };
 
     pick_rig_t* r = pick_rig(&(const pick_spec_t){0});
-    r3d_lit_cluster_t clusters[CLUSTERS];
-    int16_t positions[CLUSTERS * VERTICES][3];
-    uint8_t colours[CLUSTERS * VERTICES][3];
-    uint16_t triangles[CLUSTERS * TRIANGLES][3];
+
+    struct {
+        r3d_lit_cluster_t clusters[CLUSTERS];
+        int16_t positions[CLUSTERS * VERTICES][3];
+        uint8_t colours[CLUSTERS * VERTICES][3];
+        uint16_t triangles[CLUSTERS * TRIANGLES][3];
+    }* mesh_data = malloc(sizeof *mesh_data);
+
+    TEST_ASSERT_NOT_NULL(mesh_data);
+    r->extra_mesh_storage = mesh_data;
     for (int i = 0; i < CLUSTERS; i++) {
-        clusters[i] = r->far.cluster;
-        clusters[i].vertex_first = (uint16_t)(i * VERTICES);
-        clusters[i].triangle_first = (uint16_t)(i * TRIANGLES);
-        memcpy(positions + clusters[i].vertex_first, r->far.positions, sizeof r->far.positions);
-        memcpy(colours + clusters[i].vertex_first, r->far.colors, sizeof r->far.colors);
+        r3d_lit_cluster_t* cluster = &mesh_data->clusters[i];
+        *cluster = r->far.cluster;
+        cluster->vertex_first = (uint16_t)(i * VERTICES);
+        cluster->triangle_first = (uint16_t)(i * TRIANGLES);
+        memcpy(mesh_data->positions + cluster->vertex_first, r->far.positions, sizeof r->far.positions);
+        memcpy(mesh_data->colours + cluster->vertex_first, r->far.colors, sizeof r->far.colors);
         for (int t = 0; t < TRIANGLES; t++) {
             for (int v = 0; v < 3; v++) {
-                triangles[clusters[i].triangle_first + t][v] = r->far.triangles[t][v] + clusters[i].vertex_first;
+                mesh_data->triangles[cluster->triangle_first + t][v] = r->far.triangles[t][v] + cluster->vertex_first;
             }
         }
     }
-    r->far.mesh.positions = positions;
-    r->far.mesh.colors = colours;
-    r->far.mesh.triangles = triangles;
+    r->far.mesh.positions = mesh_data->positions;
+    r->far.mesh.colors = mesh_data->colours;
+    r->far.mesh.triangles = mesh_data->triangles;
     r->far.mesh.vertex_count = CLUSTERS * VERTICES;
     r->far.mesh.triangle_count = CLUSTERS * TRIANGLES;
-    r->far.mesh.clusters = clusters;
+    r->far.mesh.clusters = mesh_data->clusters;
     r->far.mesh.cluster_count = CLUSTERS;
     r->far.node.count = CLUSTERS;
     r->levels[0].kind = R3D_FAR_VIEWS;
@@ -1329,7 +1338,7 @@ test_zero_error_views_draw_only_the_selected_cluster_on_the_first_frame(void) {
     TEST_ASSERT_EQUAL_INT(PICK_COPIES, state->frame.counts.clusters_tested);
     TEST_ASSERT_EQUAL_INT(PICK_COPIES, state->frame.counts.clusters_kept);
 
-    clusters[BACK_CELL].bounds = (box3s_t){{100, 100, 0}, {102, 102, 0}};
+    mesh_data->clusters[BACK_CELL].bounds = (box3s_t){{100, 100, 0}, {102, 102, 0}};
     (void)raster_census(&r->raster, &view);
     TEST_ASSERT_EQUAL_UINT16(0, kept[0]);
     pick_rig_free(r);
