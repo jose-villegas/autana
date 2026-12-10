@@ -17,6 +17,7 @@ from r3d.lod import seen_triangles as cull
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.levels_stage import levels
 from r3d.lod.morph import morph_blob
+from r3d.objects.instances import place
 from tests.r3d_env import needs_llvm
 from test_mesh_bundle import bundle_fixture
 from test_r3d_lod_bake import wavy_grid
@@ -216,15 +217,22 @@ class CutClustersTests(unittest.TestCase):
 
     def test_a_copy_shape_keeps_what_any_copy_sees_and_cuts_what_every_copy_hides(self):
         quad = np.array([[0., 0, 0], [4, 0, 0], [0, 4, 0], [4, 4, 0]])
-        with tempfile.TemporaryDirectory() as folder:
-            start, _, _, job, _ = bundle_fixture(pathlib.Path(folder), positions=quad, triangles=[[0, 1, 2], [2, 1, 3]])
+        for flat, back in ((False, None), (True, None), (False, 30), (True, 30)):
+            with self.subTest(flat=flat, back=back), tempfile.TemporaryDirectory() as folder:
+                start, _, _, job, _ = bundle_fixture(pathlib.Path(folder), flat=flat, back=back, positions=quad,
+                                                     triangles=[[0, 1, 2], [2, 1, 3]])
+                self.check_copy_cut(start, job)
+
+    def check_copy_cut(self, start, job):
         entries, copies = mesh_bundle.decode(start)
         shape = copies[0]["mesh"]
         self.assertEqual(copies[1]["mesh"], shape)
         before = lit_mesh.read_bundle_mesh(entries, shape)
         self.assertEqual(lit_mesh.finest_count(before), 2)
+        traced = []
 
         def seen(points, faces, double, camera):
+            traced.append(points)
             seen = np.ones(len(faces), dtype=bool)
             # copies follow the rest, grouped by shape, each its shape's finest rows in order; the first shape's
             # row 0 shows in its second copy only
@@ -235,17 +243,29 @@ class CutClustersTests(unittest.TestCase):
             result, result_copies = mesh_bundle.decode(levels(start, job.asset_name, False, MESHLET_TRIANGLES,
                                                               start=start, camera=CAMERA))
         self.assertEqual(result_copies, copies)
+        # each copy's corners are its shape's placed by its row, one product per axis (the fixture's copies differ
+        # by position, a mirror and the renderer's scale)
+        local = (before.pos[before.tris] / before.position_scale).reshape(-1, 3)
+        rows = [row for row in copies if row["mesh"] == shape]
+        expected = np.concatenate([place(local, row["matrix"], row["position"]) for row in rows])
+        placed = traced[0][-3 * 2 * len(copies):][:len(expected)]
+        np.testing.assert_array_equal(placed, expected)
+        self.assertFalse(np.array_equal(rows[0]["matrix"], rows[-1]["matrix"]))
+
         after = lit_mesh.read_bundle_mesh(result, shape)
         self.assertEqual(len(after.tris), 1)
         np.testing.assert_array_equal(after.pos[after.tris[0]], before.pos[before.tris[0]])
-        kept_vertices, _ = lit_mesh.local_vertices(before.tris[[0]])
         colours = lcol_asset.name_for_mesh(shape)
         old, new = (lcol_asset.decode(dict((k, b) for k, _, b in bundle)[colours]) for bundle in (entries, result))
-        self.assertEqual(new[:3], (old[0], len(kept_vertices), old[2]))
+        per_vertex = old[0] == lcol_asset.RGB888
+        kept = lit_mesh.local_vertices(before.tris[[0]])[0] if per_vertex else np.array([0])
+        self.assertEqual(new[:2], (old[0], len(kept)))
+        self.assertEqual(new[2], len(kept) if old[2] else 0)
         stride = lcol_asset.STRIDES[old[0]]
         for old_set, new_set in zip(old[3], new[3], strict=True):
             rows = np.frombuffer(old_set, "u1").reshape(-1, stride)
-            self.assertEqual(new_set, rows[kept_vertices].tobytes())
+            front, back = rows[:old[1]], rows[old[1]:]
+            self.assertEqual(new_set, front[kept].tobytes() + (back[kept].tobytes() if old[2] else b""))
 
 
 @needs_llvm
