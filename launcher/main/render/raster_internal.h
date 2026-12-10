@@ -77,11 +77,16 @@ typedef struct {
 /* Where the census list starts, past the head. */
 #define RASTER_CULLED_AT sizeof(raster_census_head_t)
 
+/* Where the visible curves' rows start, past the culled cluster lists of `lengths`. */
+static inline size_t
+raster_census_curves_at(raster_lengths_t lengths) {
+    return mathi_size_ceil(RASTER_CULLED_AT + (sizeof(uint16_t) * lengths.culled), _Alignof(r3d_pipeline_curve_row_t));
+}
+
 /* Where the kept copies start, past the census list of `lengths`. */
 static inline size_t
 raster_census_copies_at(raster_lengths_t lengths) {
-    return mathi_size_ceil(RASTER_CULLED_AT + (sizeof(uint16_t) * lengths.culled)
-                               + (sizeof(r3d_pipeline_curve_row_t) * lengths.curve_rows),
+    return mathi_size_ceil(raster_census_curves_at(lengths) + (sizeof(r3d_pipeline_curve_row_t) * lengths.curve_rows),
                            _Alignof(r3d_batch_draw_t));
 }
 
@@ -176,7 +181,7 @@ raster_carve(const raster_t* raster) {
     b.depth_near = (float*)p;
     b.culled = (uint16_t*)(p + RASTER_CULLED_AT);
     const raster_lengths_t lengths = raster_lengths(raster);
-    b.visible_curves = (r3d_pipeline_curve_row_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
+    b.visible_curves = (r3d_pipeline_curve_row_t*)(p + raster_census_curves_at(lengths));
     b.copies = (r3d_batch_draw_t*)(p + raster_census_copies_at(lengths));
     b.order = (raster_instance_order_t*)(p + raster_census_order_at(lengths));
     p += raster_culled_bytes_of(lengths);
