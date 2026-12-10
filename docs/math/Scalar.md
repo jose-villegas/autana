@@ -130,6 +130,8 @@ test $`m(y+\tfrac12)^2 \le 2^{92}`$ for rounding to nearest.
 | `mathf_round_i32_in_range(v)` | as `mathf_round_i32` for a finite input whose nearest integer fits int32; no limit tests | $`\mathrm{round}(v)`$ |
 | `mathf_round_i16(v)` | nearest int16, ties away from zero; saturates, NaN maps to `INT16_MIN` | $`\mathrm{round}(\mathrm{clamp}(v))`$ |
 | `mathf_round_s(v, scale)` | int16, rounded and saturated | $`\mathrm{round}(v/scale)`$ |
+| `mathf_floor_i32_in(v, limit)` | floor within ±`limit` (at most 2^24), no library call; NaN maps to `-limit` | $`\lfloor \mathrm{clamp}(v, -limit, limit) \rfloor`$ |
+| `mathf_ceil_i32_in(v, limit)` | ceiling within ±`limit`, likewise | $`\lceil \mathrm{clamp}(v, -limit, limit) \rceil`$ |
 
 `MATH_FLOAT_INT_LIMIT` is the largest float below 2^31 that converts to int32.
 

@@ -42,3 +42,20 @@ static inline int16_t
 mathf_round_s(float v, float scale) {
     return mathf_round_i16(v / scale);
 }
+
+/* The floor of `v` clamped to [-limit, limit], 0 < limit <= 2^24 so every integer in range is a float, with no
+ * library call: truncate, then step down where truncation went up. NaN maps to -limit. */
+static inline int32_t
+mathf_floor_i32_in(float v, int32_t limit) {
+    const float clamped = mathf_clamp_finite(v, (float)-limit, (float)limit);
+    const int32_t whole = (int32_t)clamped;
+    return whole - ((float)whole > clamped ? 1 : 0);
+}
+
+/* The ceiling of `v` clamped to [-limit, limit], as mathf_floor_i32_in() takes `limit`. NaN maps to -limit. */
+static inline int32_t
+mathf_ceil_i32_in(float v, int32_t limit) {
+    const float clamped = mathf_clamp_finite(v, (float)-limit, (float)limit);
+    const int32_t whole = (int32_t)clamped;
+    return whole + ((float)whole < clamped ? 1 : 0);
+}

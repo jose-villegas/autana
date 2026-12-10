@@ -1,6 +1,7 @@
 #include "render/render_view.h"
 
 #include <assert.h>
+#include <string.h>
 
 static void
 view_frame(render_view_t* view, vec3f_t right, vec3f_t down, float half_fov_short_tan, viewport_t viewport) {
@@ -64,4 +65,13 @@ void
 render_view_set_shift(render_view_t* view, vec2f_t shift) {
     view->shift = shift;
     render_view_refit(view, view->viewport);
+}
+
+#define SAME_BYTES(field) (memcmp(&a->field, &b->field, sizeof a->field) == 0)
+
+bool
+render_view_same_picture(const render_view_t* a, const render_view_t* b) {
+    return SAME_BYTES(position) && SAME_BYTES(screen_x) && SAME_BYTES(screen_y) && SAME_BYTES(forward)
+           && SAME_BYTES(lens) && a->viewport.width == b->viewport.width && a->viewport.height == b->viewport.height
+           && a->viewport.quarter == b->viewport.quarter && SAME_BYTES(shift);
 }

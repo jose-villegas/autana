@@ -16,7 +16,7 @@ box3f_from_box3s(box3s_t b, float scale) {
     return (box3f_t){vec3f_from_vec3s(b.lo, scale), vec3f_from_vec3s(b.hi, scale)};
 }
 
-/* The least box holding nonempty `b` under affine `m` (w = 1, no divide), as Arvo's box transform bounds one:
+/* The least box holding nonempty `b` under affine `m` (w = 1, no divide), as Arvo's box transform (docs/Citations.md#arvo-1990-aabb) bounds one:
  * the centre moved, each row's reach the sum of |m[r][k]| half_k. */
 static inline box3f_t
 box3f_affine(const mat4f_t* m, box3f_t b) {

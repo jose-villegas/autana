@@ -117,22 +117,23 @@ int r3d_pipeline_cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse
 int r3d_pipeline_cull(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse, uint16_t* out,
                       r3d_pipeline_work_t* work, r3d_depth_fit_t* fit);
 
-/* A curve the cull keeps; a list's first entry holds its count in `index`. */
+/* A curve's reach stops this many lens pixels from the origin: past it no picture shows it. Far inside
+ * R3D_PIXEL_LIMIT, which bounds a projected point, so the reach fits int16. */
+#define R3D_CURVE_REACH_LIMIT 4096
+
+/* A curve the cull keeps. */
 typedef struct {
     uint16_t index;
     uint16_t segments;
-    /* The lens pixels its ribbons can reach, a pixel wider each side than its box's projection and within
-     * R3D_CURVE_REACH_LIMIT of the origin; right and bottom are one past. */
+    /* The lens pixels its box projects to, within R3D_CURVE_REACH_LIMIT of the origin; right and bottom are one
+     * past. The draw widens it to what its ribbons can reach. */
     int16_t left, top, right, bottom;
-    float
-        near_recip; /* 1 / its box's nearest lens depth; 0 when the box reaches the near plane, which no depth hides */
+    /* 1 / its box's nearest lens depth; 0 when the box reaches the near plane, which no depth hides */
+    float near_recip;
 } r3d_pipeline_curve_row_t;
 
-/* A curve's reach stops this many lens pixels from the origin: past it no picture shows it. */
-#define R3D_CURVE_REACH_LIMIT 4096
-
 /* Lists the curves the lens keeps with where each can draw, adds their source segments, and lowers the optional
- * depth fit. */
+ * depth fit. The list's first entry holds its count in `index`. */
 int r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
                             r3d_depth_fit_t* fit, float row_padding, r3d_pipeline_curve_row_t* visible,
                             size_t* segments, uint32_t* curve_state, int first, int end);
@@ -232,7 +233,7 @@ int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_coun
 
 #define R3D_DRAW_SPLIT_BUCKETS   64
 
-/* Work over picture rows beside the clusters', for the draw split: a difference array of DRAW_SPLIT_BUCKETS
+/* Work over picture rows beside the clusters', for the draw split: a difference array of R3D_DRAW_SPLIT_BUCKETS
  * buckets. Zeroed, it adds nothing. */
 typedef struct {
     int bucket[R3D_DRAW_SPLIT_BUCKETS + 1];

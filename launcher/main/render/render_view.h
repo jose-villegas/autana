@@ -30,6 +30,10 @@ typedef struct {
 
 render_view_t render_view_make(const transformf_t* pose, float half_fov_short_tan, float near_z, viewport_t viewport);
 
+/* Whether `a` and `b` show the same picture: the same pose, lens, viewport (size and quarter) and shift, field by
+ * field so padding is not compared. */
+bool render_view_same_picture(const render_view_t* a, const render_view_t* b);
+
 /* The tangent of half the field of view across the picture's shorter side,
  * as render_view_make() took it. */
 float render_view_half_fov_short_tan(const render_view_t* view);

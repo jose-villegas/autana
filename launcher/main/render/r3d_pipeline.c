@@ -24,6 +24,7 @@
 #include "math/projection/inverse_depth.h"
 #include "math/scalar/float_bits.h"
 #include "math/scalar/mathf.h"
+#include "math/scalar/mathf_round.h"
 #include "math/scalar/mathi.h"
 #include "profile/frame_laps.h"
 #include "render/code_layout.h"
@@ -296,27 +297,18 @@ ratio_most(float hi, float near_recip, float far_recip) {
     return hi * (hi >= 0.0F ? near_recip : far_recip);
 }
 
-/* Truncating a positive value floors it, with no library call: shift into positive range first. */
-#define CURVE_REACH_BIAS (2 * R3D_CURVE_REACH_LIMIT)
-
-static inline float
-reach_clamp(float v) {
-    return mathf_clamp(v, (float)-R3D_CURVE_REACH_LIMIT, (float)R3D_CURVE_REACH_LIMIT);
-}
-
 static inline int16_t
 reach_floor(float v) {
-    return (int16_t)((int)(reach_clamp(v) + (float)CURVE_REACH_BIAS) - CURVE_REACH_BIAS);
+    return (int16_t)mathf_floor_i32_in(v, R3D_CURVE_REACH_LIMIT);
 }
 
 static inline int16_t
 reach_ceil(float v) {
-    return (int16_t)(CURVE_REACH_BIAS - (int)((float)CURVE_REACH_BIAS - reach_clamp(v)));
+    return (int16_t)mathf_ceil_i32_in(v, R3D_CURVE_REACH_LIMIT);
 }
 
-/* Where `box`'s ribbons can draw under `lens`: its lens-space box's x and y over its depth range, a pixel wider
- * each side for the least drawn width, and its nearest depth. A box reaching the near plane reaches the whole
- * picture. */
+/* Where `box` projects under `lens`: its lens-space box's x and y over its depth range, and its nearest depth. A
+ * box reaching the near plane reaches the whole picture. */
 static void
 curve_reach(box3f_t box, const r3d_lens_t* lens, r3d_pipeline_curve_row_t* row) {
     const box3f_t seen = box3f_affine(&lens->m, box);
@@ -329,12 +321,11 @@ curve_reach(box3f_t box, const r3d_lens_t* lens, r3d_pipeline_curve_row_t* row) 
     }
     const float n = mathf_recip(near);
     const float f = mathf_recip(seen.hi.z);
-    const float pad = R3D_CURVE_MIN_WIDTH_PX;
     row->near_recip = n;
-    row->left = reach_floor(ratio_least(seen.lo.x, n, f) + lens->project.cx - pad);
-    row->right = reach_ceil(ratio_most(seen.hi.x, n, f) + lens->project.cx + pad);
-    row->top = reach_floor(ratio_least(seen.lo.y, n, f) + lens->project.cy - pad);
-    row->bottom = reach_ceil(ratio_most(seen.hi.y, n, f) + lens->project.cy + pad);
+    row->left = reach_floor(ratio_least(seen.lo.x, n, f) + lens->project.cx);
+    row->right = reach_ceil(ratio_most(seen.hi.x, n, f) + lens->project.cx);
+    row->top = reach_floor(ratio_least(seen.lo.y, n, f) + lens->project.cy);
+    row->bottom = reach_ceil(ratio_most(seen.hi.y, n, f) + lens->project.cy);
 }
 
 int
@@ -758,12 +749,10 @@ r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, i
     return position;
 }
 
-#define DRAW_SPLIT_BUCKETS R3D_DRAW_SPLIT_BUCKETS
-
 static void
 draw_split_add(int* weight, int height, int first, int last, int cost) {
-    const int bucket_first = first * DRAW_SPLIT_BUCKETS / height;
-    const int bucket_last = last * DRAW_SPLIT_BUCKETS / height;
+    const int bucket_first = first * R3D_DRAW_SPLIT_BUCKETS / height;
+    const int bucket_last = last * R3D_DRAW_SPLIT_BUCKETS / height;
     weight[bucket_first] += cost;
     weight[bucket_last + 1] -= cost;
 }
@@ -788,7 +777,7 @@ static int
 draw_split_row(const int* weight, int height, int top_permille) {
     int total = 0;
     int current = 0;
-    for (int bucket = 0; bucket < DRAW_SPLIT_BUCKETS; bucket++) {
+    for (int bucket = 0; bucket < R3D_DRAW_SPLIT_BUCKETS; bucket++) {
         current += weight[bucket];
         total += current;
     }
@@ -798,12 +787,12 @@ draw_split_row(const int* weight, int height, int top_permille) {
     const int64_t target = (int64_t)total * top_permille;
     current = 0;
     int prefix = 0;
-    for (int bucket = 0; bucket < DRAW_SPLIT_BUCKETS; bucket++) {
+    for (int bucket = 0; bucket < R3D_DRAW_SPLIT_BUCKETS; bucket++) {
         current += weight[bucket];
         if (current > 0 && (int64_t)(prefix + current) * JOB_SHARE_PERMILLE >= target) {
             const int64_t bucket_weight = (int64_t)current * JOB_SHARE_PERMILLE;
             const int64_t position = ((bucket * bucket_weight) + target) - ((int64_t)prefix * JOB_SHARE_PERMILLE);
-            return mathi_clamp((int)(position * height / (bucket_weight * DRAW_SPLIT_BUCKETS)), 1, height - 1);
+            return mathi_clamp((int)(position * height / (bucket_weight * R3D_DRAW_SPLIT_BUCKETS)), 1, height - 1);
         }
         prefix += current;
     }
@@ -821,7 +810,7 @@ int
 r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_pipeline_split_extra_t* extra,
                         int height, int top_permille, int* out_weight) {
     assert(top_permille >= 0 && top_permille <= JOB_SHARE_PERMILLE);
-    int weight[DRAW_SPLIT_BUCKETS + 1] = {0};
+    int weight[R3D_DRAW_SPLIT_BUCKETS + 1] = {0};
     if (extra != NULL) {
         memcpy(weight, extra->bucket, sizeof weight);
     }

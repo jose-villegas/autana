@@ -1223,6 +1223,30 @@ test_scalar_int16_rounding_saturates_and_preserves_half_neighbors(void) {
     }
 }
 
+#define CLAMPED_INT_LIMIT 4096
+
+static void
+test_scalar_floor_and_ceil_in_a_limit_match_the_library_and_clamp(void) {
+    static const float edges[] = {NAN, -INFINITY, INFINITY, -FLT_MAX, FLT_MAX};
+    static const int32_t floors[] = {-CLAMPED_INT_LIMIT, -CLAMPED_INT_LIMIT, CLAMPED_INT_LIMIT, -CLAMPED_INT_LIMIT,
+                                     CLAMPED_INT_LIMIT};
+    for (size_t i = 0; i < sizeof edges / sizeof edges[0]; i++) {
+        TEST_ASSERT_EQUAL_INT32(floors[i], mathf_floor_i32_in(edges[i], CLAMPED_INT_LIMIT));
+        TEST_ASSERT_EQUAL_INT32(floors[i], mathf_ceil_i32_in(edges[i], CLAMPED_INT_LIMIT));
+    }
+    for (int whole = -CLAMPED_INT_LIMIT; whole < CLAMPED_INT_LIMIT; whole++) {
+        const float neighbors[] = {nextafterf((float)whole, -INFINITY), (float)whole,
+                                   nextafterf((float)whole, INFINITY), (float)whole + 0.5F};
+        for (size_t i = 0; i < sizeof neighbors / sizeof neighbors[0]; i++) {
+            const float v = neighbors[i];
+            TEST_ASSERT_EQUAL_INT32((int32_t)fmaxf(floorf(v), -CLAMPED_INT_LIMIT),
+                                    mathf_floor_i32_in(v, CLAMPED_INT_LIMIT));
+            TEST_ASSERT_EQUAL_INT32((int32_t)fminf(ceilf(v), CLAMPED_INT_LIMIT),
+                                    mathf_ceil_i32_in(v, CLAMPED_INT_LIMIT));
+        }
+    }
+}
+
 static void
 test_transform_matrix_refusals_and_shear_tolerance_boundary(void) {
     mat4f_t matrix = mat4f_identity();
@@ -2425,6 +2449,7 @@ suite_math_numbers(void) {
     RUN_TEST(test_scalar_clamp_maps_nonfinite_values_to_bounds);
     RUN_TEST(test_scalar_rounding_preserves_large_integers_and_half_away_ties);
     RUN_TEST(test_scalar_int16_rounding_saturates_and_preserves_half_neighbors);
+    RUN_TEST(test_scalar_floor_and_ceil_in_a_limit_match_the_library_and_clamp);
     RUN_TEST(test_transform_matrix_refusals_and_shear_tolerance_boundary);
     RUN_TEST(test_integer_repeat_and_wrap_cover_negative_values_and_int_limits);
     RUN_TEST(test_unsigned_repeat_keeps_clock_precision_and_clamp_covers_the_range);

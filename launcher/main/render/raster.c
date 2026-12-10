@@ -3,7 +3,6 @@
 #include <assert.h>
 #include <math.h>
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -173,16 +172,20 @@ typedef struct {
 } curve_band_t;
 
 /* The picture's curves this draw: set up and filled by each core for its rows, after the mesh. */
+/* The draw's bands, one a core, each setting up its own curves: a curve crossing their edge is set up in both. */
+#define RASTER_CURVE_BANDS 2
+
 typedef struct {
     raster_curve_storage_t* storage;
     int capacity;             /* each band's; 0 draws no curves */
     int32_t scale_x, scale_y; /* cull lens pixels to picture pixels, in Q(CURVE_SCALE_SHIFT) */
+    int32_t scale_max;        /* the larger, which a ribbon's width takes */
     bool reach;               /* the census's view is this draw's, so each curve's reach holds */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     bool tint;
 #endif
-    r3d_pipeline_split_extra_t rows; /* each visible curve's segments over its rows, for the draw split */
-    curve_band_t band[2];            /* by slice work_index */
+    r3d_pipeline_split_extra_t rows;       /* each visible curve's segments over its rows, for the draw split */
+    curve_band_t band[RASTER_CURVE_BANDS]; /* by slice work_index */
 } draw_curves_t;
 
 typedef struct {
@@ -1122,7 +1125,7 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
     raster_census_head(raster)->curve_levels = raster->picks_levels && !raster->finest_levels;
     raster_census_place(raster, &work->buffers);
     cull_begin(work, raster, view);
-    raster_census_head(raster)->curve_view = *view;
+    raster_census_head(raster)->view = *view;
     work->cull.shared_curves = work->cull.settings.curves ? shared_curve_instance(raster) : -1;
     int16_t* share = raster->split != NULL ? &raster->split->cull_offset : NULL;
     (void)job_run_range_in(share, cull_slice, &work->cull, work->cull.drawn_count, work->cull.ranges);
@@ -1169,28 +1172,39 @@ curve_cursor_row(const curve_cursor_t* cursor) {
     return cursor->visible[1 + cursor->index];
 }
 
-/* `row`'s reach in picture rows, edges floored and ceiled, when the census's view measured it; every row when
- * another view draws the list. */
+/* Lens pixels [lo, hi) in picture pixels along an axis of `scale`. A ribbon's width takes the larger axis scale
+ * (r3d_curve_radius_scale()), so the span widens about its middle by the gap to it, and by the least drawn width,
+ * which is in picture pixels. */
+static void
+curve_span(const draw_curves_t* curves, int lo, int hi, int32_t scale, int* first, int* end) {
+    const int widen = -fx_mul_floor(-((hi - lo + 1) / 2), curves->scale_max - scale, CURVE_SCALE_SHIFT);
+    const int pad = (int)R3D_CURVE_MIN_WIDTH_PX;
+    *first = fx_mul_floor(lo, scale, CURVE_SCALE_SHIFT) - widen - pad;
+    *end = -fx_mul_floor(-hi, scale, CURVE_SCALE_SHIFT) + widen + pad;
+}
+
+/* `row`'s reach in picture rows when the census's view measured it; every row when another view draws the list. */
 static void
 curve_rows(const draw_curves_t* curves, const raster_t* raster, const r3d_pipeline_curve_row_t* row, int* top,
            int* bottom) {
-    *top = curves->reach ? fx_mul_floor(row->top, curves->scale_y, CURVE_SCALE_SHIFT) : 0;
-    *bottom = curves->reach ? -fx_mul_floor(-row->bottom, curves->scale_y, CURVE_SCALE_SHIFT) : raster->height;
+    if (curves->reach) {
+        curve_span(curves, row->top, row->bottom, curves->scale_y, top, bottom);
+    } else {
+        *top = 0;
+        *bottom = raster->height;
+    }
 }
 
 /* Its columns, likewise. */
 static void
 curve_columns(const draw_curves_t* curves, const raster_t* raster, const r3d_pipeline_curve_row_t* row, int* left,
               int* right) {
-    *left = curves->reach ? fx_mul_floor(row->left, curves->scale_x, CURVE_SCALE_SHIFT) : 0;
-    *right = curves->reach ? -fx_mul_floor(-row->right, curves->scale_x, CURVE_SCALE_SHIFT) : raster->width;
-}
-
-/* Whether `a` and `b` see the same picture: the same pose, lens, size and shift. */
-static bool
-same_view(const render_view_t* a, const render_view_t* b) {
-    return memcmp(a, b, offsetof(render_view_t, viewport)) == 0 && a->viewport.width == b->viewport.width
-           && a->viewport.height == b->viewport.height && a->shift.x == b->shift.x && a->shift.y == b->shift.y;
+    if (curves->reach) {
+        curve_span(curves, row->left, row->right, curves->scale_x, left, right);
+    } else {
+        *left = 0;
+        *right = raster->width;
+    }
 }
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -1289,7 +1303,8 @@ grow_curve_storage(raster_curve_storage_t* storage, int needed) {
     if (needed <= storage->capacity) {
         return;
     }
-    const int capacity = mathi_min(2 * R3D_CURVE_SEGMENT_CAP, mathi_max(needed, 2 * storage->capacity));
+    const int capacity =
+        mathi_min(RASTER_CURVE_BANDS * R3D_CURVE_SEGMENT_CAP, mathi_max(needed, 2 * storage->capacity));
     /* Not the context's take: a taken block outlives the frames that grow it. */
     void* grown = memory_alloc((size_t)capacity * (sizeof(r3d_curve_segment_t) + sizeof(uint16_t)), MEMORY_APP);
     if (grown != NULL) {
@@ -1316,12 +1331,13 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
         *storage = (raster_curve_storage_t){0};
     }
     const int wanted = visible < R3D_CURVE_SEGMENT_CAP ? (int)visible : R3D_CURVE_SEGMENT_CAP;
-    grow_curve_storage(storage, 2 * wanted);
+    grow_curve_storage(storage, RASTER_CURVE_BANDS * wanted);
     curves->storage = storage;
-    curves->capacity = storage->capacity / 2;
+    curves->capacity = storage->capacity / RASTER_CURVE_BANDS;
     curves->scale_x = (int32_t)(((int64_t)raster->width << CURVE_SCALE_SHIFT) / view->viewport.width);
     curves->scale_y = (int32_t)(((int64_t)raster->height << CURVE_SCALE_SHIFT) / view->viewport.height);
-    curves->reach = same_view(&raster_census_head(raster)->curve_view, view);
+    curves->scale_max = mathi_max(curves->scale_x, curves->scale_y);
+    curves->reach = render_view_same_picture(&raster_census_head(raster)->view, view);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     curves->tint = false;
     for (int i = 0; i < raster->attachment_count; i++) {
@@ -1330,7 +1346,7 @@ prepare_curves(const raster_t* raster, const render_view_t* view, draw_work_t* w
 #endif
     r3d_curve_segment_t* segments = storage->segments;
     uint16_t* order = (uint16_t*)(segments + storage->capacity);
-    for (int half = 0; half < 2; half++) {
+    for (int half = 0; half < RASTER_CURVE_BANDS; half++) {
         curve_band_t* band = &curves->band[half];
         picture_lens_init(&band->picture, raster, view, true);
         band->segments = segments + (half * curves->capacity);
@@ -1680,6 +1696,10 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
         if (raster->curve_storage == NULL) {
             raster_curve_storage_free(&work->temporary_curves);
         }
+    } else if (work->draw_curves) {
+        /* No storage: every visible segment is dropped (none when nothing was visible). */
+        stats->segments_dropped += raster_census_head(raster)->curve_segments;
+        R3D_PATH_ADD(curve_segments_dropped, stats->segments_dropped);
     }
     draw_post(raster, view, work);
 }

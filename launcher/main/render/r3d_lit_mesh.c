@@ -601,12 +601,5 @@ r3d_lit_mesh_world_bounds(const r3d_lit_mesh_t* mesh, const mat4f_t* model) {
 
 box3f_t
 r3d_box_placed(box3f_t box, const mat4f_t* model) {
-    if (model == NULL) {
-        return box;
-    }
-    box3f_t world = box3f_empty();
-    for (int k = 0; k < BOX3_CORNERS; k++) {
-        world = box3f_extend(world, mat4f_apply(model, box3f_corner(box, k)));
-    }
-    return world;
+    return model == NULL ? box : box3f_affine(model, box);
 }

@@ -1,7 +1,6 @@
 #include "render/partial/render_partial.h"
 
 #include <math.h>
-#include <string.h>
 
 #include "math/scalar/mathf.h"
 #include "math/scalar/mathi.h"
@@ -25,15 +24,9 @@ render_partial_set_changed(render_partial_t* partial, const box3f_t* boxes, int 
     partial->changed_count = count;
 }
 
-#define SAME_BYTES(field) (memcmp(&a->field, &b->field, sizeof a->field) == 0)
-
-/* Field by field: a view's padding is not part of what it shows. */
 static bool
 same_view(const render_view_t* a, const render_view_t* b) {
-    return SAME_BYTES(position) && SAME_BYTES(screen_x) && SAME_BYTES(screen_y) && SAME_BYTES(forward)
-           && SAME_BYTES(lens) && a->viewport.width == b->viewport.width && a->viewport.height == b->viewport.height
-           && a->viewport.quarter == b->viewport.quarter && a->present == b->present && a->skip_hidden == b->skip_hidden
-           && SAME_BYTES(shift);
+    return render_view_same_picture(a, b) && a->present == b->present && a->skip_hidden == b->skip_hidden;
 }
 
 bool
