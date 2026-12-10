@@ -14,8 +14,8 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     """Rebake the fitted rest with levels beside the start's copy geometry and curves.
 
     Fitted copy colours require the start's copy layout. Keep the rest's morph targets.
-    With `camera`, cut finest rest and copy-shape triangles that free-space probes see only through cracks, keeping
-    each cluster nonempty."""
+    With `camera`, cut finest rest and copy-shape triangles no free-space probe sees, keeping each
+    cluster nonempty."""
     if start is not None:
         entries, copies = mesh_bundle.decode(start)
     try:
