@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "launcher/tools"))
 from check_avi import read_video  # noqa: E402
 from generated_blocks import replace_block  # noqa: E402
 from r3d.lod.pick import PERMILLE, UNCAPPED  # noqa: E402
+from render.host_build import build_host
 from render_temporal import temporal_change  # noqa: E402
 
 TUNABLE = "render.lod_coverage_permille"
@@ -36,14 +37,6 @@ FINEST = 0
 CAPS = (UNCAPPED, 500, 250, 100)
 PERCENTILE = 95
 BLOCK = "lod-coverage"
-
-
-def build(script, work):
-    run = subprocess.run(["sh", script, "-o", str(work), "--build-only"], cwd=ROOT, capture_output=True, text=True)
-    built = [line[len("built "):] for line in run.stdout.splitlines() if line.startswith("built ")]
-    if run.returncode or not built:
-        raise SystemExit(f"{script} --build-only failed:\n{run.stdout[-2000:]}{run.stderr[-2000:]}")
-    return built[-1]
 
 
 def render(renderer, args, cap, out):
@@ -110,7 +103,7 @@ def main():
     caps = [int(cap) for cap in options.caps.split(",")]
     with tempfile.TemporaryDirectory() as temporary:
         work = pathlib.Path(options.work or temporary)
-        body = table(build(options.script, work / "build"), options.render, caps, work)
+        body = table(build_host(options.script, work / "build", cwd=ROOT), options.render, caps, work)
     if options.doc:
         replace_block(options.doc, BLOCK, "\n" + body + "\n")
     else:

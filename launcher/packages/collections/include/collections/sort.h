@@ -1,7 +1,6 @@
-/* sort: stable in-place insertion sort of small arrays. SORT_DEFINE_INSERTION makes one per element type, moving
- * elements by value so a small one stays in registers; sort_insertion serves records whose size is known only at run
- * time. O(n^2) compares, so for the tens of elements a caller holds, where it beats qsort and keeps equal elements in
- * their order, which qsort does not promise. */
+/* sort: stable in-place insertion sort of small arrays. SORT_DEFINE_INSERTION moves elements by value.
+ * sort_insertion takes the record size at runtime. SORT_DEFINE_LAST_AT_MOST finds the last sorted key at or below
+ * a limit. */
 #pragma once
 
 #include <assert.h>

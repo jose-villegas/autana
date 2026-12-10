@@ -9,11 +9,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef DEVICE_BUILD
+#include "clock_fake.h"
+#endif
 #include "math/scalar/mathf_round.h"
 #include "raster_rig.h"
 #include "render_view_fixture.h"
 #include "suites.h"
 #include "test_alloc.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #include "core/memory.h"
@@ -23,6 +27,7 @@
 #include "math/linear/mat4f.h"
 #include "render/context/render_context.h"
 #include "render/r3d_lit_mesh.h"
+#include "render/r3d_pipeline.h"
 #include "render/raster.h"
 #include "render/raster_internal.h"
 #include "render/view/raster_copies.h"
@@ -131,16 +136,15 @@ test_every_attachment_is_carved_at_the_drawn_size(void) {
     raster_t plain = r->raster;
     plain.attachment_count = 0;
     TEST_ASSERT_EQUAL_size_t(raster_scratch_bytes(&plain) + (4U * W * H), raster_scratch_bytes(&r->raster));
-    const raster_buffers_t small_buffers = raster_carve(&r->raster);
-    const gfx_target_t* small = &small_buffers.picture;
+    raster_buffers_t buffers = raster_carve(&r->raster);
+    const gfx_target_t* picture = &buffers.picture;
+    TEST_ASSERT_EQUAL_PTR((char*)picture->attachment[1].pixels + (2U * W * H), picture->attachment[2].pixels);
     r->raster.width = 2 * W;
     r->raster.height = 2 * H;
-    const raster_buffers_t large_buffers = raster_carve(&r->raster);
-    const gfx_target_t* large = &large_buffers.picture;
-    TEST_ASSERT_EQUAL_INT(2 * W, large->attachment[0].width);
-    TEST_ASSERT_EQUAL_INT(2 * H, large->attachment[0].height);
-    TEST_ASSERT_EQUAL_PTR((char*)small->attachment[1].pixels + (2U * W * H), small->attachment[2].pixels);
-    TEST_ASSERT_EQUAL_PTR((char*)large->attachment[1].pixels + (8U * W * H), large->attachment[2].pixels);
+    buffers = raster_carve(&r->raster);
+    TEST_ASSERT_EQUAL_INT(2 * W, picture->attachment[0].width);
+    TEST_ASSERT_EQUAL_INT(2 * H, picture->attachment[0].height);
+    TEST_ASSERT_EQUAL_PTR((char*)picture->attachment[1].pixels + (8U * W * H), picture->attachment[2].pixels);
 }
 
 static void
@@ -200,7 +204,7 @@ place_trio(trio_t* t, unsigned culled, bool by_box) {
         if (out && by_box) {
             t->box[k] = (box3f_t){{TRIO_FAR, -TRIO_HALF, -TRIO_HALF}, {TRIO_FAR + 2 * TRIO_HALF, TRIO_HALF, TRIO_HALF}};
         }
-        t->instance[k] = (r3d_instance_t){&t->quad[k].mesh, NULL, out && !by_box ? NULL : &t->box[k], NULL};
+        t->instance[k] = (r3d_instance_t){&t->quad[k].mesh, NULL, out && !by_box ? NULL : &t->box[k], NULL, false};
     }
     /* A batch holds instances up to the largest mesh's vertices and clusters,
      * so this one, always off to the right and so never walked, is declared
@@ -210,7 +214,7 @@ place_trio(trio_t* t, unsigned culled, bool by_box) {
     t->quad[TRIO].mesh.vertex_count = TRIO * 4;
     t->quad[TRIO].mesh.cluster_count = TRIO;
     t->box[TRIO] = (box3f_t){{TRIO_FAR, -TRIO_HALF, -TRIO_HALF}, {TRIO_FAR + 2 * TRIO_HALF, TRIO_HALF, TRIO_HALF}};
-    t->instance[TRIO] = (r3d_instance_t){&t->quad[TRIO].mesh, NULL, &t->box[TRIO], NULL};
+    t->instance[TRIO] = (r3d_instance_t){&t->quad[TRIO].mesh, NULL, &t->box[TRIO], NULL, false};
 }
 
 /* Draws the trio with `culled` out of it right after a frame that kept all
@@ -499,9 +503,10 @@ test_copies_share_a_hue_and_a_shape_drawn_once_is_grey(void) {
     TEST_ASSERT_NOT_NULL(copy);
     *copy = *r->instance[1].mesh;
     copy->colors = red;
-    mat4f_t shifted = mat4f_identity();
-    shifted.m[0][MAT3F_AXES] = COPY_SHIFT;
-    const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, &shifted, NULL, NULL}};
+    mat4f_t* shifted = suite_test_calloc(1, sizeof(*shifted));
+    *shifted = mat4f_identity();
+    shifted->m[0][MAT3F_AXES] = COPY_SHIFT;
+    const r3d_instance_t three[] = {r->instance[0], r->instance[1], {copy, shifted, NULL, NULL, false}};
     r->raster.instances = three;
     r->raster.instance_count = 3;
     raster_rig_attach(r, one, 1);
@@ -540,7 +545,7 @@ test_copies_take_their_first_instance_and_each_shape_its_own_id(void) {
 
     enum { MESHES = sizeof meshes / sizeof meshes[0] };
 
-    r3d_instance_t instances[MESHES];
+    r3d_instance_t* instances = suite_test_calloc(MESHES, sizeof(*instances));
     for (int i = 0; i < MESHES; i++) {
         instances[i] = (r3d_instance_t){.mesh = &meshes[i]};
     }
@@ -549,8 +554,8 @@ test_copies_take_their_first_instance_and_each_shape_its_own_id(void) {
     raster_t raster = {.instances = instances, .instance_count = MESHES};
     raster.scratch = malloc(raster_culled_bytes(&raster));
     TEST_ASSERT_NOT_NULL(raster.scratch);
-    (void)raster_census_place(&raster);
-    raster_census_head(&raster)->copy_count = 0;
+    const raster_buffers_t buffers = raster_carve(&raster);
+    raster_census_place(&raster, &buffers);
     raster_copies_t state = {0};
     const raster_attachment_t view = raster_copies_view(&state);
     const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
@@ -574,11 +579,14 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     static const r3d_lit_mesh_t copied = {.cluster_count = 3};
     static const r3d_lit_mesh_t past = {.cluster_count = 7};
     const r3d_instance_t instances[] = {{.mesh = &placed}, {.mesh = &past}};
-    raster_t raster = {.instances = instances, .instance_count = 1};
-    raster.scratch =
-        malloc(raster_culled_bytes_of((raster_lengths_t){.copies = 1, .culled = raster_lengths(&raster).culled}));
+    const r3d_batch_t batch = {.copy_count = 1};
+    const r3d_batch_draw_t packed = {.instance = {.mesh = &copied}, .batch = &batch};
+    raster_t raster = {.instances = instances, .instance_count = 1, .batches = &packed, .batch_count = 1};
+    raster.scratch = malloc(raster_culled_bytes(&raster));
     TEST_ASSERT_NOT_NULL(raster.scratch);
-    raster_census_place(&raster)[0] = (r3d_batch_draw_t){.instance = {.mesh = &copied}};
+    const raster_buffers_t buffers = raster_carve(&raster);
+    raster_census_place(&raster, &buffers);
+    buffers.copies[0] = packed;
     raster_census_head(&raster)->copy_count = 1;
     raster_meshlets_t state = {0};
     const raster_attachment_t view = raster_meshlets_view(&state);
@@ -594,14 +602,11 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     free(raster.scratch);
 }
 
-/* The wall alone covers the corner; the centre is covered by both quads, and
- * the card in front wins its test in either order, while the wall wins it
- * only when drawn first. */
+/* Both quads test the centre. The card writes it first in either input order. */
 static void
 test_overdraw_counts_every_fill_and_each_win(void) {
     static const int16_t (*const card_first[RASTER_RIG_QUADS])[3] = {raster_rig_card, raster_rig_wall};
     const int16_t (*const* const orders[])[3] = {raster_rig_wall_and_card, card_first};
-    const uint8_t centre_written[] = {2, 1};
     const int centre = (H / 2 * W) + (W / 2);
     const int corner = (2 * W) + 2;
     for (int i = 0; i < 2; i++) {
@@ -610,10 +615,12 @@ test_overdraw_counts_every_fill_and_each_win(void) {
         const raster_attachment_t* one[] = {&view};
         raster_rig_t* r = raster_rig_open(orders[i], RASTER_RIG_QUADS, 0, W, H, 0);
         raster_rig_attach(r, one, 1);
-        draw(r);
+        r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+        r->view.skip_hidden = true;
+        raster_draw(&r->raster, &r->view);
         const raster_overdraw_px_t* layers = raster_rig_attachment(r, 0);
         TEST_ASSERT_EQUAL_UINT8(2, layers[centre].tested);
-        TEST_ASSERT_EQUAL_UINT8(centre_written[i], layers[centre].written);
+        TEST_ASSERT_EQUAL_UINT8(1, layers[centre].written);
         TEST_ASSERT_EQUAL_UINT8(1, layers[corner].tested);
         TEST_ASSERT_EQUAL_UINT8(1, layers[corner].written);
         int32_t both = 0;
@@ -625,9 +632,9 @@ test_overdraw_counts_every_fill_and_each_win(void) {
         const raster_overdraw_frame_t f = raster_overdraw_frame(&state);
         TEST_ASSERT_EQUAL_INT32(W * H, f.pixels);
         TEST_ASSERT_EQUAL_INT64(W * H + both, f.tested);
-        TEST_ASSERT_EQUAL_INT64(i == 0 ? W * H + both : W * H, f.written);
+        TEST_ASSERT_EQUAL_INT64(W * H, f.written);
         TEST_ASSERT_EQUAL_INT(2, f.tested_max);
-        TEST_ASSERT_EQUAL_INT(centre_written[i], f.written_max);
+        TEST_ASSERT_EQUAL_INT(1, f.written_max);
         TEST_ASSERT_TRUE(raster_color(&r->raster)[centre] != raster_color(&r->raster)[corner]);
         raster_rig_release();
     }
@@ -726,6 +733,28 @@ test_zero_context_draws_shaded_and_meshlet_context_paints_colour(void) {
     free(c);
 }
 
+/* A view that shows curves draws them whenever it is picked, not only when a
+ * caller turned the curves setting on first; another view keeps the setting. */
+static void
+test_a_view_that_needs_curves_draws_them_when_picked(void) {
+    raster_rig_t* r = rig_open(NULL, 0);
+    render_context_t* c = calloc(1, sizeof(*c)); /* too big for the device stack */
+    TEST_ASSERT_NOT_NULL(c);
+    render_context_set_scale(c, 100);
+    TEST_ASSERT_FALSE(c->settings.curves);
+    const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_FALSE(c->drawn_settings.curves);
+    render_context_set_debug_view(c, render_context_debug_view_named("curve-lod"));
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_TRUE(c->drawn_settings.curves);
+    render_context_set_debug_view(c, render_context_debug_view_named("meshlets"));
+    TEST_ASSERT_TRUE(render_context_draw(c, r->instance, 2, &frame_view, 0));
+    TEST_ASSERT_FALSE(c->drawn_settings.curves);
+    render_context_release(c);
+    free(c);
+}
+
 #ifdef HOST_HEAP_ARENA
 typedef struct held_block {
     struct held_block* next;
@@ -783,8 +812,8 @@ test_view_table_and_context_ownership(void) {
     heap_arena_snapshot(&before_blocks, &before_bytes);
     const size_t app_before = app_heap_blocks();
 #endif
-    static const char* const names[] = {"depth", "tiles",    "meshlets", "cull",
-                                        "boxes", "overdraw", "copies",   "triangles"};
+    static const char* const names[] = {"depth",  "tiles",    "meshlets", "cull",      "boxes",
+                                        "probes", "overdraw", "copies",   "triangles", "curve-lod"};
     TEST_ASSERT_EQUAL_INT(sizeof names / sizeof names[0], RENDER_DEBUG_VIEW_COUNT);
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_SHADED, render_context_debug_view_named("shaded"));
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_UNKNOWN, render_context_debug_view_named("unknown"));
@@ -859,7 +888,8 @@ test_printed_views_match_the_declared_names(void) {
     char names[128] = {0};
     const size_t bytes = fread(names, 1, sizeof names - 1, out);
     fclose(out);
-    TEST_ASSERT_EQUAL_STRING("shaded, depth, tiles, meshlets, cull, boxes, overdraw, copies, triangles", names);
+    TEST_ASSERT_EQUAL_STRING(
+        "shaded, depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles, curve-lod", names);
     int count = 1;
     for (size_t i = 0; i < bytes; i++) {
         count += names[i] == ',';
@@ -1029,7 +1059,7 @@ test_split_state_forgets_every_share(void) {
 static int
 first_instance_split(const r3d_lit_mesh_t* mesh, const raster_buffers_t* buffers, int height, int top_permille) {
     const r3d_pipeline_part_t part = {mesh, buffers->culled + 1, buffers->culled[0], buffers->rows};
-    return r3d_pipeline_draw_split(&part, 1, height, top_permille);
+    return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille, NULL);
 }
 
 typedef struct {
@@ -1058,12 +1088,11 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
     raster_rig_t* r = rig_open(attached, 2);
     draw(r);
     TEST_ASSERT_EQUAL_INT(rows.even, rows.top);
-    const raster_buffers_t picture_buffers = raster_carve(&r->raster);
-    const gfx_target_t* picture = &picture_buffers.picture;
+    const gfx_color_t* picture = raster_color(&r->raster);
     const size_t bytes = gfx_attachment_bytes(IMAGE_U16, W, H);
     void* expected = malloc(2 * bytes);
     TEST_ASSERT_NOT_NULL(expected);
-    memcpy(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
+    memcpy(expected, picture, bytes);
     memcpy((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     raster_split_t split = {0};
     r->raster.split = &split;
@@ -1077,13 +1106,33 @@ test_split_feedback_preserves_pixels_and_null_uses_even_rows(void) {
         TEST_ASSERT_TRUE(share < JOB_SHARE_EVEN    ? rows.top < rows.even
                          : share == JOB_SHARE_EVEN ? rows.top == rows.even
                                                    : rows.top > rows.even);
-        TEST_ASSERT_EQUAL_MEMORY(expected, picture->attachment[GFX_ATTACHMENT_COLOR].pixels, bytes);
+        TEST_ASSERT_EQUAL_MEMORY(expected, picture, bytes);
         TEST_ASSERT_EQUAL_MEMORY((uint8_t*)expected + bytes, raster_rig_attachment(r, 1), bytes);
     }
     free(expected);
 }
 
 #ifndef DEVICE_BUILD
+static void
+test_a_tiny_batch_keeps_its_transform_and_draw_offsets(void) {
+    raster_rig_t* r = raster_rig_open(raster_rig_wall_and_card, 1, 0, W, H, 0);
+    const int16_t offset = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+    raster_split_t split = {.top_offset = {offset}, .transform_offset = {offset}};
+    r->raster.split = &split;
+    r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+    const raster_stats_t stats = raster_census(&r->raster, &r->view);
+    TEST_ASSERT_EQUAL_INT(1, stats.clusters);
+    TEST_ASSERT_FALSE(job_fork_pays(r->quad[0].cluster.vertex_count, R3D_TRANSFORM_SPLIT_VERTEX_NS));
+
+    /* Steering moves the offset when the two halves take different positive times. */
+    const int64_t readings_us[] = {0, 8, 15, 21, 26, 30, 33, 35, 36};
+    clock_fake_script(readings_us, sizeof readings_us / sizeof readings_us[0]);
+    raster_draw_culled(&r->raster, &r->view);
+    clock_fake_reset();
+    TEST_ASSERT_EQUAL_INT(offset, split.transform_offset[0]);
+    TEST_ASSERT_EQUAL_INT(offset, split.top_offset[0]);
+}
+
 static int* observed_top;
 
 static void
@@ -1179,6 +1228,7 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_triangle_attachment_stores_and_shows_ids_wider_than_uint16);
     RUN_TEST(test_context_owns_and_forgets_split);
 #ifndef DEVICE_BUILD
+    RUN_TEST(test_a_tiny_batch_keeps_its_transform_and_draw_offsets);
     RUN_TEST(test_draw_retains_only_the_drawn_instance_and_bounds_state);
 #endif
     RUN_TEST(test_split_state_forgets_every_share);
@@ -1204,6 +1254,7 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_writer_slot_is_zeroed_before_each_hook);
     RUN_TEST(test_same_view_survives_frames_and_contexts_own_their_states);
     RUN_TEST(test_zero_context_draws_shaded_and_meshlet_context_paints_colour);
+    RUN_TEST(test_a_view_that_needs_curves_draws_them_when_picked);
     RUN_TEST(test_view_table_and_context_ownership);
     RUN_TEST(test_two_writing_attachments_each_record_the_instance_that_won);
     RUN_TEST(test_overdraw_counts_every_fill_and_each_win);

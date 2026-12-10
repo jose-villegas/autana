@@ -18,15 +18,27 @@
 #include "render/render_view.h"
 #include "render/resolution/resolution.h"
 #include "render/settings/render_settings.h"
+#include "render/skin/r3d_skin_light.h"
 #include "render/upscale.h"
 
+struct sh_probes;
 struct r3d_span_target;
 struct r3d_lens;
 
 typedef struct raster_post {
-    void (*draw)(const struct r3d_span_target* target, const struct r3d_lens* lens, void* user);
+    void (*draw)(const struct r3d_span_target* target, const struct r3d_lens* lens, void* scratch, void* user);
+    size_t scratch_bytes; /* scratch aligned to max_align_t; zero passes NULL */
     void* user;
 } raster_post_t;
+
+typedef struct {
+    void* segments;
+    int capacity;
+    struct r3d_curve_clip_page* clipped[2];
+} raster_curve_storage_t;
+
+/* Releases the reusable storage first allocated when visible curves draw. */
+void raster_curve_storage_free(raster_curve_storage_t* storage);
 
 /* The caller's options; the scratch block holds everything else. */
 struct raster {
@@ -50,17 +62,21 @@ struct raster {
      * whatever size the picture is drawn at. A second view of the frame
      * leaves it off and draws the levels the frame picked. */
     bool picks_levels;
+    /* Selects the finest cut for a settle band. The lod quality fields tell
+     * render_settle_refines() whether a band can improve. */
+    bool finest_levels;
     int destination_width, destination_height;
     camera_present_t present;
     upscale_t upscale;     /* maps retained in `scratch`, rebuilt when size changes */
     raster_split_t* split; /* optional feedback retained between continuous frames */
-    /* The frame's count, which share of the instances a spread pick takes;
-     * round 0, a scene's or view's first frame, picks every instance. */
+    /* Counts frames that made picks in a live draw or census. Round 0 picks
+     * every instance. Later rounds pick one share. */
     uint32_t pick_round;
     /* With lod.triangle_budget set, steers the pick's tolerance from round
      * to round; NULL picks at lod.tolerance_px. */
     struct r3d_lod_steer* steer;
-    void* scratch; /* raster_scratch_bytes() of it */
+    void* scratch;                         /* raster_scratch_bytes() of it */
+    raster_curve_storage_t* curve_storage; /* optional, zeroed by its owner */
     /* Drawn beside colour and depth, at most GFX_ATTACHMENTS_FURTHER_MAX. */
     const raster_attachment_t* const* attachments;
     int attachment_count;
@@ -73,12 +89,17 @@ struct raster {
      * changed a cut, redraws every row. */
     int first_row, end_row;
     const raster_post_t* post;
+    /* Borrowed scene lighting for development overlays, valid through composition. */
+    const struct sh_probes* probes;
+    const r3d_skin_light_transfer_t* light_transfer;
+    float tonemap_white;
 };
 
 /* What a draw uses: the raster's settings. */
 static inline render_settings_t
 raster_settings(const raster_t* raster) {
-    return raster->settings != NULL ? *raster->settings : RENDER_SETTINGS_DEFAULT;
+    static const render_settings_t defaults = RENDER_SETTINGS_DEFAULT;
+    return *(raster->settings != NULL ? raster->settings : &defaults);
 }
 
 /* The viewport a view frames: destination size when upscaled, otherwise drawn size. */
@@ -89,7 +110,8 @@ raster_viewport(const raster_t* raster, int quarter) {
 }
 
 typedef struct {
-    int clusters, triangles; /* what culling kept, after the level cut: lod.triangle_budget counts these */
+    int clusters, triangles; /* kept by the cull and level cut; lod.triangle_budget adds curve segments */
+    size_t segments_dropped; /* visible source segments beyond available draw storage */
 } raster_stats_t;
 
 /* The most vertices and clusters any mesh the raster draws has: what its
@@ -112,7 +134,8 @@ uint16_t* raster_depth(const raster_t* raster);
 /* The depth encoding's scale that picture was drawn with: a stored depth d
  * is the view depth raster_depth_near() R3D_DEPTH_NEAREST / d. Each draw
  * fits it to the nearest bound of what it kept, never under the view's
- * near_z, so far surfaces keep their depth steps (r3d_lens_set_depth_near()). */
+ * near_z, so far surfaces keep their depth steps (r3d_lens_set_depth_near()).
+ * A backdrop's pixel reads as 1 / R3D_BACKDROP_DEPTH_GAIN times its depth. */
 float raster_depth_near(const raster_t* raster);
 
 /* Whether a census since the last draw changed an instance's cut or the
@@ -164,8 +187,8 @@ void raster_drawn_place(const raster_t* raster, int i, struct r3d_lens* lens);
 raster_stats_t raster_census(const raster_t* raster, const render_view_t* view);
 /* raster_draw()'s draw alone: that list at the raster's size, through the
  * lens fitted to it. An upscaled raster may change render size with a fixed
- * destination; any other keeps the census size. */
-void raster_draw_culled(const raster_t* raster, const render_view_t* view);
+ * destination; any other keeps the census size. Returns the number of curve segments dropped. */
+size_t raster_draw_culled(const raster_t* raster, const render_view_t* view);
 
 /* The half picture can hold the width and every drawn row, the row map
  * spreading an uneven height. */

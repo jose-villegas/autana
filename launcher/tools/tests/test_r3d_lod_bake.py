@@ -22,7 +22,7 @@ from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.geometry import closest_point_on_triangles
 from r3d.lod import pick
 from r3d.lit_mesh import MAX_TRIANGLES, MAX_VERTICES
-from r3d.lod.bake_levels import INT16_MAX, push_outward, quantised_groups, within_format
+from r3d.lod.bake_levels import INT16_MAX, Level0, finish, push_outward, quantised_groups, within_format
 from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
 import test_r3d_lod
 
@@ -250,6 +250,19 @@ class CrowdedLevelsTest(unittest.TestCase):
         self.assertLessEqual(len(mesh.tris), MAX_TRIANGLES)
         finest = lit_mesh.finest(mesh)
         self.assertTrue(len(mesh.groups) and not finest.all(), "no coarser level was kept")
+
+
+class CoarseColoursTest(unittest.TestCase):
+    def test_a_bright_face_with_dark_coarse_corners_stays_lit(self):
+        pos = SPACING * np.array([[0, 0, 0], [3, 0, 0], [0, 3, 0], [1, 1, 0]])
+        fine = np.array([[0, 1, 3], [1, 2, 3], [2, 0, 3]])
+        rgb = np.zeros_like(pos)
+        rgb[-1] = 255
+        coarse = [{"double": False, "corners": pos[[[0, 1, 2]]], "own": 0, "parent": LOD_NONE}]
+        level0 = Level0(pos, rgb, fine, None)
+        baked = finish(pos, rgb, level0, [], coarse, np.zeros((1, 5), dtype=int), np.array([True]))
+        # The mean colour over the fine triangles is one third of the bright centre colour.
+        np.testing.assert_allclose(baked.col[baked.entries[0]["tris"]].mean(axis=1), 255 / 3, atol=8)
 
 
 def tree_depth(nodes):

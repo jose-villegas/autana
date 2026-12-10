@@ -42,9 +42,28 @@ camera_first(entity_t within) {
 }
 
 entity_t
+camera_director(entity_t camera) {
+    scene_t* scene;
+    const scene_camera_t* component = camera_component(camera, &scene);
+    if (component == NULL) {
+        return ENTITY_NONE;
+    }
+    const uint8_t* dirty = &scene->flags[component->entity];
+    for (int d = 0; d < scene->asset.director_count; d++) {
+        const scene_director_t* director = &scene->directors[d];
+        for (int field = 0; field < director->field_count; field++) {
+            if (scene->director_fields[director->field_first + field].dirty == dirty) {
+                return director->entity;
+            }
+        }
+    }
+    return ENTITY_NONE;
+}
+
+entity_t
 camera_flight(entity_t within) {
     for (entity_t e = entity_next(within, ENTITY_NONE); !handle_is_none(e); e = entity_next(within, e)) {
-        if (camera_of(e) != NULL && animator_clip_count(e) > 0) {
+        if (camera_of(e) != NULL && (!handle_is_none(camera_director(e)) || animator_clip_count(e) > 0)) {
             return e;
         }
     }

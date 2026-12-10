@@ -1,7 +1,6 @@
 /*
  * draw_palette_gen, host-only build-time helpers for GFX_LAYOUT_INDEXED: the
- * OKLab colour space every palette generator measures with, and the tables
- * derived from a finished palette (the reverse RGB565 -> index map and the
+ * tables derived from a finished palette (the reverse RGB565 -> index map and the
  * per-(index, Bayer phase) dither tables gfx_indexed.h reads). Choosing the
  * palette's colours is the generator's own work and stays out of this file;
  * nearest entries are found in OKLab so two entries close together do not
@@ -14,27 +13,27 @@
 #include <stdint.h>
 
 #include "gfx/target/gfx_color.h"
+#include "image/colour/oklab.h"
 #include "image/palette/palette.h"
 #include "image/pixel/bayer.h"
 
-/* OKLab (Ottosson 2020), scaled by 100 so a distance reads like a CIE
- * delta E (about 1-2 is a just noticeable difference), from linear-light
- * sRGB. Exported so every palette generator measures colour the same way. */
+/* A dither of a palette's entries for one target colour: `lo` and `hi`
+ * alternated, `level` of `levels` steps of the way to `hi` (0: `lo` alone). */
 typedef struct {
-    double l, a, b;
-} gfx_lab_t;
+    uint8_t lo, hi, level;
+    double error; /* OKLab distance from the target to the pattern's linear-light average */
+    double grain; /* OKLab distance between lo and hi, 0 for a solid entry */
+} draw_palette_dither_t;
 
-typedef struct {
-    double r, g, b;
-} gfx_lin_t;
+/* The single nearest of `count` entries, never a blend. */
+draw_palette_dither_t draw_palette_gen_nearest(const oklabf_t* lab, int count, oklabf_t target);
 
-/* 0xRRGGBB to linear light. */
-gfx_lin_t gfx_rgb_to_lin(uint32_t rgb888);
-
-gfx_lab_t gfx_lin_to_lab(gfx_lin_t c);
-
-/* Squared OKLab distance. */
-double gfx_lab_dist2(gfx_lab_t p, gfx_lab_t q);
+/* The cheapest dither of `count` entries (linear light `lin`, OKLab `lab`)
+ * for `target` (`target_lin` in linear light), by error + grain_charge *
+ * grain: the nearest entry, or for each pair the level nearest the target's
+ * least-squares projection onto their segment and one on each side. */
+draw_palette_dither_t draw_palette_gen_choose_dither(const vec3f_t* lin, const oklabf_t* lab, int count, int levels,
+                                                     double grain_charge, oklabf_t target, vec3f_t target_lin);
 
 /* Nearest-OKLab index of every one of the 65536 possible native RGB565
  * keys among `palette->entries[first_index .. palette->count)`, a plain

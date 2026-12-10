@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "launcher/tools"))
 
 import framerec  # noqa: E402
 from build.c_header import read_define  # noqa: E402
+from build.math_constants import INTEGER_DEFINE, blank_comments  # noqa: E402
 
 FORMAT_HEADER = ROOT / "launcher/main/render/record/frame_record_format.h"
 
@@ -38,7 +39,7 @@ def frame(index, flags=0):
 
 
 class FormatTests(unittest.TestCase):
-    def test_the_type_numbers_and_flags_are_the_firmware_header_s(self):
+    def test_the_reader_s_type_numbers_kinds_and_flags_are_the_header_s(self):
         text = FORMAT_HEADER.read_text(encoding="utf-8")
         for table, enum in ((framerec.RECORD_TYPES, "frame_record_type_t"), (framerec.MESH_KINDS, "frame_record_kind_t")):
             with self.subTest(enum=enum):
@@ -48,7 +49,23 @@ class FormatTests(unittest.TestCase):
             with self.subTest(flag=name):
                 self.assertEqual(getattr(framerec, name), read_define(FORMAT_HEADER, "FRAME_RECORD_" + name))
 
-        self.assertEqual(framerec.MESH.size, read_define(FORMAT_HEADER, "FRAME_RECORD_MESH_BYTES"))
+    def test_every_bytes_define_is_a_reader_layout_of_that_size_or_a_field_width(self):
+        text = blank_comments(FORMAT_HEADER.read_text(encoding="utf-8"))
+        sizes = {define.removeprefix("FRAME_RECORD_").removesuffix("_BYTES"): int(value.strip())
+                 for define, value in INTEGER_DEFINE.findall(text)
+                 if define.startswith("FRAME_RECORD_") and define.endswith("_BYTES")}
+        self.assertIn("MESH", sizes)
+        widths = {int(n) for layout in vars(framerec).values() if isinstance(layout, struct.Struct)
+                  for n in re.findall(r"(\d+)s", layout.format)}
+        for name, size in sizes.items():
+            with self.subTest(define=name):
+                if hasattr(framerec, name):
+                    layout = getattr(framerec, name)
+                    self.assertIsInstance(layout, struct.Struct)
+                    self.assertEqual(layout.size, size)
+                else:
+                    self.assertIn(size, widths, f"FRAME_RECORD_{name}_BYTES is neither a layout nor a field width")
+        self.assertEqual(re.findall(r"(\d+)s", framerec.HEADER.format), [str(sizes["BUILD_ID"])])
 
 
 class RecordTests(unittest.TestCase):
@@ -97,10 +114,12 @@ class RecordTests(unittest.TestCase):
 
     def test_a_mesh_lit_per_face_reads_back_with_its_face_colours_where_they_are(self):
         positions, colours, batch = (1, 10, 100), (1, 11, 200), (2, 12, 300)
-        body = framerec.MESH.pack(3, framerec.MESH_KINDS["STATIC"], True, True, *positions, *colours, *batch,
+        body = framerec.MESH.pack(3, framerec.MESH_KINDS["STATIC"], True, True, True, True, *positions, *colours, *batch,
                                   *[0.0] * 16)
         mesh = framerec.decode_mesh(body)
         self.assertTrue(mesh["faces"])
+        self.assertTrue(mesh["textured"])
+        self.assertTrue(mesh["backdrop"])
         self.assertEqual((mesh["positions"], mesh["colours"], mesh["batch"]), (positions, colours, batch))
 
 

@@ -36,6 +36,7 @@ integer coordinates have y down.
 | `P_equal(a, b)` | exact component equality | $`a_x = b_x \land a_y = b_y`$ |
 | `P_length(a)` | length; `f` only | $`\lVert a\rVert = \sqrt{a \cdot a}`$ |
 | `P_clamp_length(a, m)` | `a` cut to length `m` when longer, direction kept; `f` only | $`a \min(1, m / \lVert a\rVert)`$ |
+| `P_reject(a, b)` | `a`'s part perpendicular to nonzero `b`; `f` only | $`a - b\,(a \cdot b)/(b \cdot b)`$ |
 | `P_<c1><c2>(v)` | swizzle, each `c` one of `x y`: `vec2f_yx(v)` swaps | $`(v_{c_1},\ v_{c_2})`$ |
 | `P_<c1><c2><c3>(v)` | swizzle to the vec3 of the same number type, each `c` one of `x y` | $`(v_{c_1},\ v_{c_2},\ v_{c_3})`$ |
 
@@ -65,12 +66,14 @@ The left-handed frame has x right, y up and z forward; right cross up is forward
 | `P_add(a, b)` | component sum | $`a + b = (a_x + b_x,\ a_y + b_y,\ a_z + b_z)`$ |
 | `P_sub(a, b)` | component difference | $`a - b = (a_x - b_x,\ a_y - b_y,\ a_z - b_z)`$ |
 | `P_scale(a, s)` | every component times the scalar `s` | $`s\,a = (s\,a_x,\ s\,a_y,\ s\,a_z)`$ |
+| `P_madd(a, s, acc)` | scaled vector added to `acc`. Float fuses each lane and Q16.16 rounds and saturates each operation | $`acc + s\,a`$ |
 | `P_dot(a, b)` | dot product, in the wide type of the number type | $`a \cdot b = a_x b_x + a_y b_y + a_z b_z`$ |
 | `P_equal(a, b)` | exact component equality | $`a_x = b_x \land a_y = b_y \land a_z = b_z`$ |
 | `P_cross(a, b)` | cross product; x × y = z | $`(a \times b)_x = a_y b_z - a_z b_y`$<br> $`(a \times b)_y = a_z b_x - a_x b_z`$<br> $`(a \times b)_z = a_x b_y - a_y b_x`$ |
 | `P_length(a)` | length; `f` only | $`\lVert a\rVert = \sqrt{a \cdot a}`$ |
 | `P_normalize(a)` | unit vector; `f` and `x` only; `f` needs `a` nonzero | $`\hat a = \frac{a}{\sqrt{a \cdot a}}`$ |
 | `P_normalize_divide(a, t, &q)` | normalize and divide a scalar by the same length; `f` and `x` only | $`\mathrm{out}=a/\lVert a\rVert,\ q=t/\lVert a\rVert`$ |
+| `P_reject(a, b)` | `a`'s part perpendicular to nonzero `b`; `f` only | $`a - b\,(a \cdot b)/(b \cdot b)`$ |
 | `P_<c1><c2><c3>(v)` | swizzle, each `c` one of `x y z`: `vec3f_zyx(v)` reverses | $`(v_{c_1},\ v_{c_2},\ v_{c_3})`$ |
 | `P_<c1><c2>(v)` | swizzle to the vec2 of the same number type, each `c` one of `x y z` | $`(v_{c_1},\ v_{c_2})`$ |
 | `P_from_xy(xy, z)` | the vec3 of a vec2 and a `z` | $`(\mathit{xy}_x,\ \mathit{xy}_y,\ z)`$ |
@@ -117,6 +120,7 @@ Always an explicit call named for destination and source, both `vec2` and `vec3`
 | `P_identity()` | the no-rotation quaternion | $`(0,\ 0,\ 0,\ 1)`$ |
 | `P_from_axis_angle(axis, angle)` | rotation of `angle` about unit `axis` | $`u = \mathit{axis}\,\sin\tfrac{\mathit{angle}}{2}`$<br> $`w = \cos\tfrac{\mathit{angle}}{2}`$<br> $`(u_x,\ u_y,\ u_z,\ w)`$ |
 | `P_conjugate(q)` | inverse of a unit rotation | $`(-q_x, -q_y, -q_z, q_w)`$ |
+| `P_dot(a, b)` | four-component dot product in the quaternion's scalar type | $`a_x b_x + a_y b_y + a_z b_z + a_w b_w`$ |
 | `P_mul(a, b)` | composition: `b` first, then `a` | $`a\,b = (a_w \vec b + b_w \vec a + \vec a \times \vec b,\ a_w b_w - \vec a \cdot \vec b)`$<br> with $`\vec a = (a_x, a_y, a_z)`$ |
 | `P_from_euler(angles)` | Z, then X, then Y; `angles` is a vec3 of radians (`f`) or turns (`x`) | $`q_y\,q_x\,q_z`$<br> with $`q_k`$ the rotation by $`\mathit{angles}_k`$ about axis $`k`$ |
 | `quatf_to_euler(q)` | the angles `quatf_from_euler` takes back from unit `q` (`quatf_euler.h`; `f` only); at pitch $`\pm\frac{\pi}{2}`$ (cos pitch below `QUATF_EULER_LOCK`) roll is 0 and yaw takes the whole turn | with $`R = R_y R_x R_z`$:<br> $`\mathit{pitch} = \mathrm{atan2}(-R_{12},\ \sqrt{R_{10}^2 + R_{11}^2})`$<br> $`\mathit{yaw} = \mathrm{atan2}(R_{02}, R_{22})`$, $`\mathit{roll} = \mathrm{atan2}(R_{10}, R_{11})`$<br> locked: $`\mathit{yaw} = \mathrm{atan2}(-R_{20}, R_{00})`$ |
@@ -124,8 +128,9 @@ Always an explicit call named for destination and source, both `vec2` and `vec3`
 | `P_normalize(q)` | unit length; `q` must not be zero | $`\frac{q}{\sqrt{q_x^2 + q_y^2 + q_z^2 + q_w^2}}`$ |
 | `P_from_basis(r, u, f)` | the rotation whose right, up and forward axes are `r`, `u`, `f`; when the trace is not positive, `s` comes from the largest diagonal entry instead<sup>[[53]](../Citations.md#shepperd-1978)</sup> | $`s = 2\sqrt{1 + r_x + u_y + f_z}`$<br> $`\left(\frac{u_z - f_y}{s},\ \frac{f_x - r_z}{s},\ \frac{r_y - u_x}{s},\ \frac{s}{4}\right)`$ |
 | <a id="quat-looking"></a>`quatf_looking(forward, up)` | aims local +Z along `forward`. Zero or nonfinite forward gives identity. Float only, no fixed-point twin | For unit forward $`f`$, $`r = \mathrm{normalize}(up \times f)`$, $`u = f \times r`$, then $`\mathrm{from\_basis}(r,u,f)`$ |
-| <a id="quat-from-to"></a>`quatf_from_to(a, b)` | shortest turn from direction `a` to `b`<sup>[[150]](../Citations.md#melax-2000)</sup>. Zero or nonfinite input gives identity. Float only, no fixed-point twin | $`\mathrm{normalize}(c,L+d)`$, where $`c=a\times b`$, $`d=a\cdot b`$ and $`L=\lVert a\rVert\lVert b\rVert`$<br>For $`d<0`$, use $`\mathrm{normalize}((L-d)\hat c,\lVert c\rVert)`$ with the axis projected perpendicular to $`a`$. Near opposition, use a half-turn about the least-aligned basis axis crossed with $`a`$ |
+| <a id="quat-from-to"></a>`quatf_from_to(a, b)` | shortest turn from direction `a` to `b`<sup>[[145]](../Citations.md#melax-2000)</sup>. Zero or nonfinite input gives identity. Float only, no fixed-point twin | $`\mathrm{normalize}(c,L+d)`$, where $`c=a\times b`$, $`d=a\cdot b`$ and $`L=\lVert a\rVert\lVert b\rVert`$<br>For $`d<0`$, use $`\mathrm{normalize}((L-d)\hat c,\lVert c\rVert)`$ with the axis projected perpendicular to $`a`$. Near opposition, use a half-turn about the least-aligned basis axis crossed with $`a`$ |
 | `P_nlerp(a, b, t)` | unit-length shortest arc; negate `b` when the 4D dot is negative | $`\mathrm{normalize}(a(1-t)+bt)`$ |
+| `quatf_from_smallest_three(rest, largest)` | the unit quaternion whose components other than slot `largest` (0..3: x, y, z, w) are `rest`, in order: the smallest-three decode; `f` only | $`q_{\mathit{largest}} = \sqrt{\max(1 - \lVert \mathit{rest} \rVert^2,\ 0)}`$ |
 | `quatf_slerp(a, b, t)` | shortest-arc interpolation<sup>[[19]](../Citations.md#shoemake-1985)</sup>, `t` in 0..1; `f` only; `b` is negated first when $`a \cdot b < 0`$ | $`\frac{\sin((1 - t)\,\Omega)}{\sin\Omega}\,a + \frac{\sin(t\,\Omega)}{\sin\Omega}\,b`$<br> with $`\cos\Omega = a \cdot b`$: nearly parallel inputs take `P_nlerp`, the rest evaluated by Eberly's series in cos - 1, halving the arc past a 120-degree rotation ($`a \cdot b < \frac{1}{2}`$) and summing until its terms fall below float precision, with no last-term correction<sup>[[71]](../Citations.md#eberly-2011)</sup> |
 
 Both rotations scale input directions by powers of two before computing
@@ -182,7 +187,7 @@ the columns of `L = [a c; b d]` and its translation.
 
 | `mat3f_identity()` | identity linear matrix | $`m_{rc} = [r=c]`$ |
 - `mat3f_from_mat4()` takes a mat4's linear part, without translation; `mat3f_mul()` multiplies two; `mat3f_scale()` multiplies every entry by a scalar.
-- `mat3f_cofactor()` is the determinant times the inverse-transpose, with no division.
+- `mat3f_cofactor()` is the determinant times the inverse-transpose, with no division; `mat3f_det()` is the determinant, expanded along row 0 against it.
 - It satisfies $`\mathrm{cofactor}(M)\,M^{T} = \det(M)\,I`$, a reflection's determinant negative.
 - Dividing it by the determinant gives the inverse-transpose.
 

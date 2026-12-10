@@ -447,8 +447,8 @@ def pmu_owner(root, path, text):
 
 LAYER_BANDS = (
     ("system", ("apps", "shell", "boot selftest", "lab", "app")),
-    ("engine", ("ui scene", "render", "draw anim sound", "asset")),
-    ("platform", ("input audio", "power", "display", "gfx", "services", "profile", "console", "core", "board",
+    ("engine", ("ui scene", "haptics", "render", "draw anim sound", "asset")),
+    ("platform", ("input audio", "power clock", "display", "gfx", "services", "profile", "console", "core", "board",
                   "build")),
 )
 LAYER_ROWS = tuple(row for _band, rows in LAYER_BANDS for row in rows)

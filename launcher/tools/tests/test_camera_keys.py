@@ -11,6 +11,7 @@ sys.path.insert(0, str(TOOLS / "tests"))
 
 from anim import keys_file, track_host, tracks_asset
 from anim_probe import has_compiler
+from asset.asset_pack import NAME_BYTES
 
 
 def keys_toml(keys):
@@ -28,6 +29,23 @@ def clip_of(root, keys_text):
 
 
 class CameraKeysSourceTests(unittest.TestCase):
+    def test_role_at_pack_byte_limit_is_refused(self):
+        track = dict(track="a" * NAME_BYTES, field="position", interp="linear",
+                     keys=[dict(t=0, v=[0, 0, 0]), dict(t=1, v=[1, 0, 0])])
+        with self.assertRaisesRegex(ValueError, "track must be an identifier"):
+            keys_file.build(dict(animation="path", tracks=[track]))
+
+    def test_role_path_bakes_as_one_binding(self):
+        track = dict(track="lead", path="body/head", field="position", interp="linear",
+                     keys=[dict(t=0, v=[0, 0, 0]), dict(t=1, v=[1, 0, 0])])
+        with tempfile.TemporaryDirectory() as directory:
+            source = pathlib.Path(directory) / "path.glb"
+            source.write_bytes(keys_file.build(dict(animation="path", tracks=[track])))
+            clip = source.with_suffix(".anim.toml")
+            clip.write_text('source = "path.glb"\nanimation = "path"\n')
+            rows, _ = tracks_asset.decode(tracks_asset.bake(clip))
+            self.assertEqual(rows[0]["path"], "lead/body/head")
+
     def test_a_keys_source_bakes_as_the_glb_it_builds(self):
         keys = [dict(t=0, eye=[0, 0, 0], look_at=[0, 0, -1]), dict(t=2, eye=[1, 2, 3], look_at=[1, 2, 0])]
         with tempfile.TemporaryDirectory() as directory:

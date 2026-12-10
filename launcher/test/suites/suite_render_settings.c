@@ -51,6 +51,7 @@ release_all(void) {
     release_contexts();
     (void)tune_reset(tune_shared(), TUNE_NAME(render, cull));
     (void)tune_reset(tune_shared(), TUNE_NAME(render, depth_fit));
+    (void)tune_reset(tune_shared(), TUNE_NAME(render, curves));
     (void)tune_reset(tune_shared(), TUNE_NAME(render, batched));
     (void)tune_reset(tune_shared(), TUNE_NAME(render, lod_coverage_permille));
     raster_rig_release();
@@ -116,18 +117,17 @@ cull_off(void) {
     return off;
 }
 
-#define SHIPPED_FAR_LEVEL 3 /* the first mip level the default draws untextured */
+#define SHIPPED_FAR_LEVEL 4 /* the first mip level the default draws untextured */
 
-/* The shipped default draws mip level 3 on in one colour a triangle, not 0 (off): a
+/* The shipped default draws mip level SHIPPED_FAR_LEVEL on in one colour a triangle, not 0 (off): a
  * texture's far levels read no texels unless a pack or knob says otherwise. */
 static void
-test_the_default_far_level_is_three(void) {
+test_the_default_far_level_is_four(void) {
     TEST_ASSERT_EQUAL_INT(SHIPPED_FAR_LEVEL, RENDER_SETTINGS_DEFAULT.texture.far_level);
 }
 
-static void
-test_the_default_is_every_setting_on_as_the_raster_drew_before(void) {
-    raster_rig_t* r = open_rig();
+static __attribute__((noinline)) void
+assert_default_settings(const render_context_t* c, const raster_rig_t* r) {
     /* Before settings, the raster always culled, fitted depth and batched;
      * partial redraw draws the same picture; LOD switches at once, as it did. */
     const render_settings_t on = {.cull = true,
@@ -140,7 +140,8 @@ test_the_default_is_every_setting_on_as_the_raster_drew_before(void) {
                                           .pick_every = 4,
                                           .triangle_budget = 0,
                                           .blend = RENDER_LOD_BLEND_SWITCH,
-                                          .blend_px = 0.25F},
+                                          .blend_px = 0.25F,
+                                          .far = true},
                                   .anim = {.mid_px = (RENDER_SETTINGS_DEFAULT.anim.mid_px),
                                            .far_px = (RENDER_SETTINGS_DEFAULT.anim.far_px),
                                            .mid_every = (RENDER_SETTINGS_DEFAULT.anim.mid_every),
@@ -148,12 +149,19 @@ test_the_default_is_every_setting_on_as_the_raster_drew_before(void) {
                                            .hysteresis_px = (RENDER_SETTINGS_DEFAULT.anim.hysteresis_px)},
                                   .texture = RENDER_SETTINGS_DEFAULT.texture,
                                   /* Small fill keeps the smooth picture exact, as the camera's default did. */
-                                  .small_fill = SMALL_FILL_SMOOTH};
+                                  .small_fill = SMALL_FILL_SMOOTH,
+                                  .settle = RENDER_SETTINGS_DEFAULT.settle};
     assert_settings(&on, &RENDER_SETTINGS_DEFAULT);
     const render_settings_t bare = raster_settings(&r->raster);
     assert_settings(&on, &bare);
+    assert_settings(&on, render_context_settings(c));
+}
+
+static void
+test_the_default_is_every_setting_on_as_the_raster_drew_before(void) {
+    raster_rig_t* r = open_rig();
     render_context_t* c = open_contexts();
-    assert_settings(&on, render_context_settings(&c[0]));
+    assert_default_settings(&c[0], r);
     /* Culled: the card behind the camera keeps nothing. */
     TEST_ASSERT_EQUAL_INT(clusters_of(r, 0), draw(&c[0], r).clusters);
 }
@@ -201,7 +209,7 @@ test_an_override_beats_the_callers_value_until_a_reset_brings_it_back(void) {
 /* Whether every field of `s` is on but field `off`, which is off; SIZE_MAX for none. */
 static void
 assert_only_off(render_settings_t s, size_t off) {
-    const bool fields[] = {s.cull, s.depth_fit, s.batched};
+    const bool fields[] = {s.cull, s.depth_fit, s.curves, s.batched};
     for (size_t f = 0; f < sizeof fields / sizeof fields[0]; f++) {
         TEST_ASSERT_EQUAL(f != off, fields[f]);
     }
@@ -210,17 +218,19 @@ assert_only_off(render_settings_t s, size_t off) {
 static void
 test_each_field_and_each_knob_reach_only_their_own_slot(void) {
     static const char* const knobs[] = {TUNE_NAME(render, cull), TUNE_NAME(render, depth_fit),
-                                        TUNE_NAME(render, batched)};
+                                        TUNE_NAME(render, curves), TUNE_NAME(render, batched)};
     render_settings_t set;
-    bool* const fields[] = {&set.cull, &set.depth_fit, &set.batched};
+    bool* const fields[] = {&set.cull, &set.depth_fit, &set.curves, &set.batched};
     _Static_assert(sizeof fields / sizeof fields[0] == sizeof knobs / sizeof knobs[0], "a field per knob");
     for (size_t k = 0; k < sizeof knobs / sizeof knobs[0]; k++) {
         set = RENDER_SETTINGS_DEFAULT;
+        set.curves = true;
         *fields[k] = false;
         assert_only_off(render_settings_tuned(&set), k);
         TEST_ASSERT_TRUE(tune_set(tune_shared(), knobs[k], 1));
         assert_only_off(render_settings_tuned(&set), SIZE_MAX);
         set = RENDER_SETTINGS_DEFAULT;
+        set.curves = true;
         TEST_ASSERT_TRUE(tune_set(tune_shared(), knobs[k], 0));
         assert_only_off(render_settings_tuned(&set), k);
         TEST_ASSERT_TRUE(tune_reset(tune_shared(), knobs[k]));
@@ -253,7 +263,7 @@ test_the_partial_redraw_knob_overrides_the_callers_value(void) {
 static void
 test_the_coverage_knob_overrides_only_the_coverage_cap(void) {
     render_settings_t set = RENDER_SETTINGS_DEFAULT;
-    set.lod = (render_lod_settings_t){3.0F, 0.25F, 100, 2, 7, RENDER_LOD_BLEND_ON, 0.5F};
+    set.lod = (render_lod_settings_t){3.0F, 0.25F, 100, 2, 7, RENDER_LOD_BLEND_ON, 0.5F, true};
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, lod_coverage_permille), 500));
     render_settings_t used = render_settings_tuned(&set);
     TEST_ASSERT_EQUAL_INT(500, used.lod.coverage_permille);
@@ -261,6 +271,7 @@ test_the_coverage_knob_overrides_only_the_coverage_cap(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.25F, used.lod.hysteresis_px);
     TEST_ASSERT_EQUAL_INT(2, used.lod.pick_every);
     TEST_ASSERT_EQUAL_INT(7, used.lod.triangle_budget);
+    TEST_ASSERT_TRUE(used.lod.far);
     TEST_ASSERT_EQUAL_INT(100, set.lod.coverage_permille);
     TEST_ASSERT_TRUE(tune_reset(tune_shared(), TUNE_NAME(render, lod_coverage_permille)));
     used = render_settings_tuned(&set);
@@ -375,6 +386,7 @@ static void
 test_a_packs_render_entry_reads_every_field(void) {
     const int16_t values[FIELDS] = {0,
                                     1,
+                                    1,
                                     0,
                                     1,
                                     (3 * STEP) + (STEP / 2),
@@ -384,6 +396,7 @@ test_a_packs_render_entry_reads_every_field(void) {
                                     12000,
                                     RENDER_LOD_BLEND_ON,
                                     STEP / 2,
+                                    0,
                                     (int16_t)(RENDER_SETTINGS_DEFAULT.anim.mid_px * STEP),
                                     (int16_t)(RENDER_SETTINGS_DEFAULT.anim.far_px * STEP),
                                     (RENDER_SETTINGS_DEFAULT.anim.mid_every),
@@ -395,11 +408,14 @@ test_a_packs_render_entry_reads_every_field(void) {
                                     RENDER_TEXTURE_LEVEL_MAX,
                                     SMALL_FILL_CEILING_MAX,
                                     SMALL_FILL_GATE_MAX,
-                                    SMALL_FILL_DITHER};
+                                    SMALL_FILL_DITHER,
+                                    RENDER_SETTINGS_DEFAULT.settle.frame_us,
+                                    RENDER_SETTLE_HOLD_MIN};
     render_settings_t read;
     TEST_ASSERT_EQUAL(ASSET_OK, read_entry(FIELDS, values, RENDER_SETTINGS_FRAC_BITS, &read));
     TEST_ASSERT_FALSE(read.cull);
     TEST_ASSERT_TRUE(read.depth_fit);
+    TEST_ASSERT_TRUE(read.curves);
     TEST_ASSERT_FALSE(read.batched);
     TEST_ASSERT_TRUE(read.partial_redraw);
     TEST_ASSERT_EQUAL_FLOAT(3.5F, read.lod.tolerance_px);
@@ -409,6 +425,7 @@ test_a_packs_render_entry_reads_every_field(void) {
     TEST_ASSERT_EQUAL_INT(12000, read.lod.triangle_budget); /* an int is held as itself, past 2047 */
     TEST_ASSERT_EQUAL_INT(RENDER_LOD_BLEND_ON, read.lod.blend);
     TEST_ASSERT_EQUAL_FLOAT(0.5F, read.lod.blend_px);
+    TEST_ASSERT_FALSE(read.lod.far);
     TEST_ASSERT_EQUAL_INT(RENDER_TEXTURE_DIVIDE_PX_MAX, read.texture.divide_px);
     TEST_ASSERT_EQUAL_FLOAT(0.25F, read.texture.affine_bend);
     TEST_ASSERT_EQUAL_INT(RENDER_TEXTURE_LEVEL_MAX, read.texture.affine_level);
@@ -416,19 +433,24 @@ test_a_packs_render_entry_reads_every_field(void) {
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_CEILING_MAX, read.small_fill.ceiling);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_GATE_MAX, read.small_fill.gate);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_DITHER, read.small_fill.style);
+    TEST_ASSERT_EQUAL_INT(RENDER_SETTINGS_DEFAULT.settle.frame_us, read.settle.frame_us);
+    TEST_ASSERT_EQUAL_INT(RENDER_SETTLE_HOLD_MIN, read.settle.hold_frames);
 }
 
-/* Rows by place: the lod blend pair, then the anim fields (mid_px, far_px, mid_every, far_every, hysteresis_px),
- * the texture fields (divide_px, affine_bend, affine_level, far_level), then the small fill (ceiling, gate, style). */
+/* Rows by place: the lod pick fields through far, then the anim fields (mid_px, far_px, mid_every, far_every, hysteresis_px),
+ * the texture fields (divide_px, affine_bend, affine_level, far_level), then the small fill (ceiling, gate, style), then settle (frame_us, hold_frames). */
 enum {
+    SETTLE_ROWS = 2,
     SMALL_FILL_ROWS = 3,
     TEXTURE_ROWS = 4,
     ANIM_ROWS = 5,
-    PICK_EVERY_ROW = FIELDS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS - 4,
-    BLEND_ROW = FIELDS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS - 2,
-    BLEND_PX_ROW,
-    MID_PX_ROW = FIELDS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS,
-    FAR_PX_ROW,
+    MID_PX_ROW = FIELDS - SETTLE_ROWS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS,
+    FAR_ROW = MID_PX_ROW - 1,
+    BLEND_PX_ROW = FAR_ROW - 1,
+    BLEND_ROW = BLEND_PX_ROW - 1,
+    TRIANGLE_BUDGET_ROW = BLEND_ROW - 1,
+    PICK_EVERY_ROW = TRIANGLE_BUDGET_ROW - 1,
+    FAR_PX_ROW = MID_PX_ROW + 1,
     MID_EVERY_ROW,
     FAR_EVERY_ROW,
     HYSTERESIS_PX_ROW,
@@ -439,6 +461,8 @@ enum {
     CEILING_ROW,
     GATE_ROW,
     STYLE_ROW,
+    SETTLE_FRAME_ROW,
+    SETTLE_HOLD_ROW,
 };
 
 /* Rows of zeros but for the intervals whose least is one: lod.pick_every and
@@ -449,6 +473,7 @@ zero_rows(int16_t values[FIELDS]) {
     values[PICK_EVERY_ROW] = 1;
     values[MID_EVERY_ROW] = RENDER_ANIM_EVERY_MIN;
     values[FAR_EVERY_ROW] = RENDER_ANIM_EVERY_MIN;
+    values[SETTLE_HOLD_ROW] = RENDER_SETTLE_HOLD_MIN;
 }
 
 static void
@@ -619,7 +644,8 @@ test_an_app_starts_with_its_packs_settings_and_without_one_the_default(void) {
     int16_t values[FIELDS];
     zero_rows(values);
     values[BLEND_PX_ROW] = STEP;
-    const render_settings_t off = {.lod = {.pick_every = 1, .blend_px = 1.0F},
+    const render_settings_t off = {.settle.hold_frames = RENDER_SETTLE_HOLD_MIN,
+                                   .lod = {.pick_every = 1, .blend_px = 1.0F},
                                    .anim = {.mid_every = RENDER_ANIM_EVERY_MIN, .far_every = RENDER_ANIM_EVERY_MIN}};
     void* raw = NULL;
     asset_pack_t opened;
@@ -635,7 +661,7 @@ void
 suite_render_settings(void) {
     RUN_TEST(test_anim_pixel_ranges_refuse_negative_and_above_max);
     RUN_TEST(test_the_default_is_every_setting_on_as_the_raster_drew_before);
-    RUN_TEST(test_the_default_far_level_is_three);
+    RUN_TEST(test_the_default_far_level_is_four);
     RUN_TEST(test_release_returns_the_settings_to_the_default);
     RUN_TEST(test_the_call_and_the_knob_each_take_effect_the_next_frame);
     RUN_TEST(test_an_override_beats_the_callers_value_until_a_reset_brings_it_back);

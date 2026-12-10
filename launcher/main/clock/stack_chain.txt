@@ -1,0 +1,3 @@
+indirect clock_start : pcf85063.c:pcf85063_open pcf85063.c:pcf85063_read
+indirect clock_set : pcf85063.c:pcf85063_present pcf85063.c:pcf85063_write
+indirect clock_probe : pcf85063.c:pcf85063_read_second pcf85063.c:pcf85063_read

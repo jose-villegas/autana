@@ -30,7 +30,7 @@ trace(const char* path) {
     while (fscanf(in, "%15s %u %*d %*d %*d %d %d %d", step, &ms, &lx, &ly, &lz) == 5) {
         const vec3f_t linear = {(float)lx / PROBE_MILLI, (float)ly / PROBE_MILLI, (float)lz / PROBE_MILLI};
         shake_update(&s, linear, INPUT_MOTION_SAMPLE_US);
-        printf("%s[\"%s\",%u,%g,%g,%g]", separator, step, ms, (double)sqrtf(vec3f_dot(linear, linear)) * PROBE_MILLI,
+        printf("%s[\"%s\",%u,%g,%g,%g]", separator, step, ms, (double)vec3f_length(linear) * PROBE_MILLI,
                (double)s.smooth_g * PROBE_MILLI, (double)shake_level(&s));
         separator = ",";
     }

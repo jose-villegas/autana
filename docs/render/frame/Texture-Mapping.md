@@ -30,6 +30,8 @@ flowchart LR
 A pixel's colour is one load from the texture's colormap: a row per light
 level, a column per palette colour. The texture builds it at open, lit by
 its tint, from black at level 0 up to `R3D_TEXTURE_LIGHT_LEVELS - 1`.
+A pixel takes only the vertex light's brightness: where a texture draws, a
+vertex's own hue, such as the warm bounce on Sponza's floor, is lost.
 
 | | INDEX4 | MASK1 |
 |---|---|---|
@@ -65,8 +67,8 @@ the solid fill, `r3d_span_triangle_mean()`, in one colour, its corners'
 mean, which is the surface's mean lit colour. It steps no u, v or light,
 and never divides. 0 textures every level.
 
-The default, level 3, starts where a pixel steps eight texels or more, so
-the texels it would read average out towards that colour. The pattern is
+The default, level 4, starts where a pixel steps sixteen texels or more,
+so the texels it would read average out towards that colour. The pattern is
 gone there, the colour is the same:
 
 ![Bistro's street from above: the source, the street with every level's texels, with its far levels untextured, and each one's CIE76 against the source](../../images/render/bistro-street-far-levels.png)
@@ -104,7 +106,8 @@ CIE76 is the distance between two colours in CIELAB.
 ## Related
 
 - [LTEX](../../assets/formats/LTEX.md): the texture's bytes, its levels and
-  palette, and a textured frame against its source
+  palette, the scenes drawn textured, and each one's textured frame
+  against its source
 - [Mesh-Rendering.md](../Mesh-Rendering.md): the raster this fill is part of
 - [Render-Settings.md](../Render-Settings.md): `texture.divide_px`,
   `texture.affine_bend`, `texture.affine_level` and `texture.far_level`

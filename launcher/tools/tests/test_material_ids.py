@@ -214,6 +214,26 @@ class MaterialIdsTests(unittest.TestCase):
                                               material_ids.BOTH_EMPTY]])
         self.assertEqual(material_ids.material_confusions([ref], drawn[:1], [after]), [])
 
+    def test_object_maps_name_each_pixels_source_object_and_leave_empty_pixels_empty(self):
+        root, bundle, source, _mesh, _metadata = self.capture()
+        source.tri_o = np.array([0, 1])
+        maps = []
+        material_ids.drawn_ids(root, bundle, source, object_maps=maps)
+        empty = material_ids.EMPTY
+        np.testing.assert_array_equal(maps, [[[0, 1, empty]], [[empty, 1, 0]]])
+
+    def test_other_bundles_pass_over_another_renderers_entries_and_keep_their_id_ranges(self):
+        root, bundle, source, _mesh, metadata = self.capture()
+        for row in metadata['entries']:
+            if row['entry'] == 'plain':
+                row['bundle_sha256'] = 'another renderer'
+        (root / 'entries.json').write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(ValueError, 'plain: capture bundle SHA-256 differs'):
+            material_ids.drawn_ids(root, bundle, source)
+        drawn, _pattern = material_ids.drawn_ids(root, bundle, source, other_bundles=True)
+        empty = material_ids.EMPTY
+        np.testing.assert_array_equal(drawn, [[[0, empty, empty]], [[empty, empty, 0]]])
+
     def test_drawn_card_uses_embedded_luvs_and_bundle_coverage_counts_uncaptured_meshes(self):
         from r3d import lcol_asset
         from r3d.texture import texture_asset
@@ -232,7 +252,7 @@ class MaterialIdsTests(unittest.TestCase):
                                        np.array([True]), colourless=True)
             entries.extend(bundle_entries(name, copy_mesh))
             entries.append((lcol_asset.name_for_mesh(name), lcol_asset.TYPE,
-                            lcol_asset.encode(lcol_asset.RGB888, len(copy_mesh.pos), [bytes(copy_mesh.pos.size)])))
+                            lcol_asset.encode(lcol_asset.RGB888, len(copy_mesh.pos), 0, [bytes(copy_mesh.pos.size)])))
             copies.append(dict(name=name + '.place', mesh=name, colour_set=0, owner='fixture',
                                source='dropped', first='fixture', match={}, matrix=np.eye(3).tolist(),
                                position=[x, 0, 0]))

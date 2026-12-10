@@ -4,14 +4,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "core/tune.h"
 #include "math/linear/transformf.h"
 #include "math/scalar/mathi.h"
 #include "render/r3d_skin_format.h"
+#include "render/settings/render_settings.h"
 #include "render/skin/r3d_skin_light_directions.h"
 #include "render/skin/r3d_skin_light_internal.h"
+#include "render/skin/r3d_skin_light_tune.h"
 #include "skin_light_reference.h"
 #include "suites.h"
 #include "unity.h"
+
+/* A radiance far past the encode table's last bin. */
+#define SKIN_LIGHT_FAR_OVER_RANGE 4096.0F
 
 enum { VERTICES = 4, CLUSTERS = 2, JOINTS = 4, SENTINEL = 19 };
 
@@ -133,7 +139,8 @@ test_transfer_error_against_float_bake(void) {
             }
         }
         TEST_ASSERT_EQUAL_UINT8(0, light_encode(0, transfer));
-        TEST_ASSERT_UINT8_WITHIN(1, skin_light_reference_encode(4096, whites[w]), light_encode(4096, transfer));
+        TEST_ASSERT_UINT8_WITHIN(1, skin_light_reference_encode(SKIN_LIGHT_FAR_OVER_RANGE, whites[w]),
+                                 light_encode(SKIN_LIGHT_FAR_OVER_RANGE, transfer));
     }
     free(transfer);
 }
@@ -155,7 +162,7 @@ test_rsqrt_dense_normals_match_exact_light_bytes(void) {
         const vec3f_t unit = {radius * cosf(angle), radius * sinf(angle), z};
         for (int length = 1; length <= LENGTHS; length++) {
             const vec3f_t n = vec3f_scale(unit, exp2f((float)length - LENGTHS / 2));
-            const vec3f_t exact = vec3f_scale(n, 1.0F / sqrtf(vec3f_dot(n, n)));
+            const vec3f_t exact = vec3f_scale(n, 1.0F / vec3f_length(n));
             const float squared = vec3f_dot(n, n);
             const float exact_recip = 1.0F / sqrtf(squared);
             TEST_ASSERT_FLOAT_WITHIN(exact_recip * MATHF_RSQRT_APPROX_RELATIVE_LIMIT, exact_recip,
@@ -354,7 +361,7 @@ assert_scaled_lighting(bool joint_scale, bool rotate, bool distinct) {
         const float first = (float)(R3D_SKIN_WEIGHT_SUM / 2 + 1) * R3D_SKIN_WEIGHT_RECIP;
         expected = (vec3f_t){first + (1 - first) / joint.scale.x, 1, 0};
     }
-    const float facing = fmaxf(0, expected.y / sqrtf(vec3f_dot(expected, expected)));
+    const float facing = fmaxf(0, expected.y / vec3f_length(expected));
     fixture_light(f, r3d_skin_clusters_renormalised);
     for (int v = 0; v < VERTICES; v++) {
         TEST_ASSERT_UINT8_WITHIN(2, skin_light_reference_encode(facing, 0), f->out[v][0]);
@@ -388,6 +395,67 @@ test_normal_palette_refuses_nonfinite_inverse(void) {
     const mat4f_t palette = transformf_compute_matrix(&transform);
     mat3f_t normal;
     TEST_ASSERT_FALSE(r3d_skin_normal_palette(&palette, 1, mat4f_identity(), &normal));
+}
+
+static void
+test_normal_palette_refuses_proportional_rows(void) {
+    const vec3f_t repeated = {2.0F, 0.9F, 0.2F};
+    const vec3f_t distinct = {0.2F, 2.0F, 0.1F};
+    const float factors[] = {1.0F, -2.0F, 3.0F};
+    for (size_t i = 0; i < sizeof factors / sizeof factors[0]; i++) {
+        const vec3f_t scaled = vec3f_scale(repeated, factors[i]);
+        unsigned accepted = 0;
+        for (int row = 0; row < MAT3F_AXES; row++) {
+            mat4f_t palette = mat4f_identity();
+            const vec3f_t rows[] = {distinct, repeated, scaled};
+            for (int offset = 0; offset < MAT3F_AXES; offset++) {
+                const vec3f_t v = rows[offset];
+                const int r = (row + offset) % MAT3F_AXES;
+                palette.m[r][0] = v.x;
+                palette.m[r][1] = v.y;
+                palette.m[r][2] = v.z;
+            }
+            mat3f_t normal;
+            if (r3d_skin_normal_palette(&palette, 1, mat4f_identity(), &normal)) {
+                accepted |= 1U << row;
+            }
+        }
+        TEST_ASSERT_EQUAL_UINT(0, accepted);
+    }
+}
+
+/* Row 3 is row 1 + row 2 plus `delta` along z. All values are powers of two, so the sums are exact and the ratio
+ * sum|m*C| / |det| (limit 2^21) measures the conditioning alone: delta 2^-17 gives 327683 (2^18.3), accepted;
+ * delta 2^-22 gives 9830400 (2^23.2), refused. */
+static bool
+nearly_dependent_palette(float delta, mat3f_t* normal) {
+    mat4f_t palette = mat4f_identity();
+    const float rows[3][3] = {{2.0F, 1.0F, 0.5F}, {0.25F, 2.0F, 0.125F}, {2.25F, 3.0F, 0.625F + delta}};
+    for (int r = 0; r < MAT3F_AXES; r++) {
+        for (int c = 0; c < MAT3F_AXES; c++) {
+            palette.m[r][c] = rows[r][c];
+        }
+    }
+    return r3d_skin_normal_palette(&palette, 1, mat4f_identity(), normal);
+}
+
+static void
+test_normal_palette_condition_limit_separates_near_singular_from_ill_scaled(void) {
+    mat3f_t normal;
+    TEST_ASSERT_TRUE(nearly_dependent_palette(ldexpf(1.0F, -17), &normal));
+    for (int r = 0; r < MAT3F_AXES; r++) {
+        for (int c = 0; c < MAT3F_AXES; c++) {
+            TEST_ASSERT_TRUE(isfinite(normal.m[r][c]));
+        }
+    }
+    TEST_ASSERT_FALSE(nearly_dependent_palette(ldexpf(1.0F, -22), &normal));
+
+    mat4f_t scaled = mat4f_identity();
+    scaled.m[0][0] = 1000.0F;
+    scaled.m[2][2] = 0.01F;
+    TEST_ASSERT_TRUE(r3d_skin_normal_palette(&scaled, 1, mat4f_identity(), &normal));
+    TEST_ASSERT_TRUE(isfinite(normal.m[0][0]) && isfinite(normal.m[2][2]));
+    TEST_ASSERT_TRUE(normal.m[2][2] > normal.m[0][0]);
 }
 
 static void
@@ -741,7 +809,7 @@ test_constant_and_gradient_sh_through_each_kernel(void) {
 }
 
 static void
-test_table_gradient_ignores_uniform_entity_scale(void) {
+test_sh_gradient_ignores_uniform_entity_scale(void) {
     ambient_fixture_t* fx = fixture_ambient();
     fixture_t* f = &fx->skin;
     r3d_skin_lights_t* lights = &fx->lights;
@@ -749,22 +817,104 @@ test_table_gradient_ignores_uniform_entity_scale(void) {
     const sh1_irradiance_t ambient = {.constant = {0.4F, 0.4F, 0.4F},
                                       .gradient = {{{0, 0.2F, 0}, {0, 0.2F, 0}, {0, 0.2F, 0}}}};
     lights->table_scale = r3d_skin_light_table_build(lights, &fx->table);
-    r3d_skin_clusters_ambient(&f->skin, &f->bind, f->palette, 0, CLUSTERS, &fx->posed, f->normals, lights, f->out,
-                              &ambient, R3D_SKIN_LIGHT_TABLE);
-    uint8_t expected[VERTICES][3];
-    memcpy(expected, f->out, sizeof expected);
-    const transformf_t scaled = {.rotation = quatf_identity(), .scale = {100, 100, 100}};
-    TEST_ASSERT_TRUE(r3d_skin_normal_palette(f->palette, JOINTS, transformf_compute_matrix(&scaled), f->normals));
-    r3d_skin_clusters_ambient(&f->skin, &f->bind, f->palette, 0, CLUSTERS, &fx->posed, f->normals, lights, f->out,
-                              &ambient, R3D_SKIN_LIGHT_TABLE);
-    TEST_ASSERT_EQUAL_MEMORY(expected, f->out, sizeof expected);
+    static const float scales[] = {100.0F, 0.5F};
+    const mat3f_t identity = mat3f_identity();
+    for (size_t k = 0; k < sizeof modes / sizeof modes[0]; k++) {
+        TEST_ASSERT_TRUE(r3d_skin_normal_palette(f->palette, JOINTS, mat4f_identity(), f->normals));
+        for (int j = 0; j < JOINTS; j++) {
+            TEST_ASSERT_EQUAL_MEMORY(&identity, &f->normals[j], sizeof identity);
+        }
+        r3d_skin_clusters_ambient(&f->skin, &f->bind, f->palette, 0, CLUSTERS, &fx->posed, f->normals, lights, f->out,
+                                  &ambient, modes[k].mode);
+        uint8_t expected[VERTICES][3];
+        memcpy(expected, f->out, sizeof expected);
+        for (size_t i = 0; i < sizeof scales / sizeof scales[0]; i++) {
+            const float scale = scales[i];
+            const transformf_t scaled = {.rotation = quatf_identity(), .scale = {scale, scale, scale}};
+            TEST_ASSERT_TRUE(
+                r3d_skin_normal_palette(f->palette, JOINTS, transformf_compute_matrix(&scaled), f->normals));
+            r3d_skin_clusters_ambient(&f->skin, &f->bind, f->palette, 0, CLUSTERS, &fx->posed, f->normals, lights,
+                                      f->out, &ambient, modes[k].mode);
+            TEST_ASSERT_EQUAL_MEMORY(expected, f->out, sizeof expected);
+        }
+    }
+    free(fx->block);
+    free(fx);
+}
+
+static void
+test_white_albedo_matches_probe_irradiance(void) {
+    ambient_fixture_t* fx = fixture_ambient();
+    fixture_t* f = &fx->skin;
+    static const uint8_t colors[VERTICES][3] = {{32, 64, 128}, {19, 83, 47}, {211, 128, 91}, {173, 237, 64}};
+    f->bind.colors = colors;
+    fx->lights.white_albedo = true;
+    const sh1_rgb_t radiance = {.c = {{0.5F, 0.75F, 1.0F}, {0.1F, 0.2F, 0.3F}}};
+    const sh1_irradiance_t ambient = r3d_skin_light_ambient_sh(&radiance);
+    fx->lights.table_scale = r3d_skin_light_table_build(&fx->lights, &fx->table);
+    for (size_t k = 0; k < sizeof modes / sizeof modes[0]; k++) {
+        r3d_skin_clusters_ambient(&f->skin, &f->bind, f->palette, 0, CLUSTERS, &fx->posed, f->normals, &fx->lights,
+                                  f->out, &ambient, modes[k].mode);
+        for (int v = 0; v < VERTICES; v++) {
+            const vec3f_t normal = skin_light_reference_normal(&f->skin, f->normals, v, modes[k].normalise);
+            const vec3f_t sum = sh1_irradiance_eval(&ambient, normal);
+            const uint8_t expected[] = {r3d_skin_light_encode(sum.x, &fx->transfer),
+                                        r3d_skin_light_encode(sum.y, &fx->transfer),
+                                        r3d_skin_light_encode(sum.z, &fx->transfer)};
+            TEST_ASSERT_EQUAL_MEMORY(expected, f->out[v], sizeof expected);
+        }
+    }
+    free(fx->block);
+    free(fx);
+}
+
+static void
+test_debug_defaults_preserve_source_bytes(void) {
+    ambient_fixture_t* fx = fixture_ambient();
+    r3d_skin_lights_t* lights = &fx->lights;
+    lights->count = 1;
+    TEST_ASSERT_TRUE(tune_reset(tune_shared(), "skin.albedo"));
+    TEST_ASSERT_TRUE(tune_reset(tune_shared(), "skin.direct"));
+    (void)r3d_skin_lights_tune(lights);
+    TEST_ASSERT_EQUAL_INT(1, lights->count);
+    TEST_ASSERT_FALSE(lights->white_albedo);
+    const vec3f_t sum = {0.2F, 0.4F, 0.6F};
+    const uint8_t albedo[] = {32, 128, 211};
+    const uint8_t expected[] = {light_encode(light_decode(albedo[0], lights->transfer) * sum.x, lights->transfer),
+                                light_encode(light_decode(albedo[1], lights->transfer) * sum.y, lights->transfer),
+                                light_encode(light_decode(albedo[2], lights->transfer) * sum.z, lights->transfer)};
+    uint8_t got[R3D_SKIN_LIGHT_CHANNELS];
+    light_shade(sum, lights, albedo, got);
+    TEST_ASSERT_EQUAL_MEMORY(expected, got, sizeof got);
+    free(fx->block);
+    free(fx);
+}
+
+static void
+test_direct_off_matches_no_sun(void) {
+    ambient_fixture_t* fx = fixture_ambient();
+    fx->lights.count = 1;
+    fx->lights.direction[0] = vec3f_unit_y();
+    fx->lights.color[0] = vec3f_one();
+    fx->lights.ambient = (vec3f_t){0.2F, 0.4F, 0.6F};
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), "skin.direct", R3D_SKIN_TUNE_DIRECT_OFF));
+    (void)r3d_skin_lights_tune(&fx->lights);
+    TEST_ASSERT_EQUAL_INT(0, fx->lights.count);
+    const vec3f_t got = light_irradiance(vec3f_unit_y(), &fx->lights);
+    TEST_ASSERT_EQUAL_FLOAT(fx->lights.ambient.x, got.x);
+    TEST_ASSERT_EQUAL_FLOAT(fx->lights.ambient.y, got.y);
+    TEST_ASSERT_EQUAL_FLOAT(fx->lights.ambient.z, got.z);
+    TEST_ASSERT_TRUE(tune_reset(tune_shared(), "skin.direct"));
     free(fx->block);
     free(fx);
 }
 
 void
 suite_skin_light(void) {
-    RUN_TEST(test_table_gradient_ignores_uniform_entity_scale);
+    RUN_TEST(test_debug_defaults_preserve_source_bytes);
+    RUN_TEST(test_direct_off_matches_no_sun);
+    RUN_TEST(test_white_albedo_matches_probe_irradiance);
+    RUN_TEST(test_sh_gradient_ignores_uniform_entity_scale);
     RUN_TEST(test_table_flat_ambient_is_quantized_with_direct_light);
     RUN_TEST(test_flat_ambient_kernels_match_flat_reference);
     RUN_TEST(test_constant_and_gradient_sh_through_each_kernel);
@@ -775,6 +925,8 @@ suite_skin_light(void) {
     RUN_TEST(test_irradiance_table_preserves_range_and_matches_float);
     RUN_TEST(test_default_direct_preserves_blended_normal_length);
     RUN_TEST(test_normal_palette_refuses_nonfinite_inverse);
+    RUN_TEST(test_normal_palette_refuses_proportional_rows);
+    RUN_TEST(test_normal_palette_condition_limit_separates_near_singular_from_ill_scaled);
     RUN_TEST(test_distinct_joint_determinants_preserve_weights);
     RUN_TEST(test_joint_nonuniform_scale);
     RUN_TEST(test_entity_nonuniform_scale);

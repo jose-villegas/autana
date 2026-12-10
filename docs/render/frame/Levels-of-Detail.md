@@ -4,10 +4,11 @@ A baked mesh carries coarser levels of its clusters; the cull picks a level per
 cluster group by its error in output pixels, and a blend can soften the switch.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Host["host, at bake"]
         direction LR
         Fit[fitted mesh] --> Levels[levels<br/>clusterlod] --> Bake[outward push,<br/>LLOD records]
+        Bake --> Trim[cut finest triangles<br/>no probe sees]
     end
     subgraph Board["board, every frame"]
         direction LR
@@ -43,11 +44,15 @@ flowchart TB
 | Rule | Why |
 |---|---|
 | Level 0 is `clusterlod`'s own clusters of the fitted mesh | one tree; a fit starts without levels |
-| Positions only; a coarse cluster samples colour from the nearest level-0 surface facing its way | a one-colour strip is not simplified alone |
+| In a fitted rest, cut level-0 triangles no free-space probe sees. A cluster that would be empty keeps its largest triangle | the board draws fewer hidden triangles while the cluster tree and level groups keep their references |
+| Positions only | a one-colour strip is not simplified alone |
 | One hierarchy per sidedness, shared positions locked | the two meet without a crack |
 | Coarse vertices pushed outward up to the group's error | a coarse level never sits inside the surface it replaces |
 | Spheres and errors rounded outward into position ticks | ordering holds after rounding ([LLOD](../../assets/formats/LLOD.md)) |
 | `[geometry] lod = false` | no levels; level 0 is the baked meshlets |
+
+Coarse clusters fit vertex colours to level-0 colours sampled across their faces.
+Flat shading samples once per face. Both prefer the nearest level-0 surface facing the same way.
 
 ## The pick
 
@@ -55,12 +60,15 @@ flowchart TB
 |---|---|
 | A cluster draws when its error ≤ tolerance < its group's error, each projected at the group's sphere | neighbours in a group switch together: no crack |
 | Coarse below `tolerance - hysteresis_px`, fine above `tolerance + hysteresis_px` | a still camera never flickers |
+| A copy switches to its far impostor below `tolerance - hysteresis_px` and returns to levels above `tolerance + hysteresis_px`, using error projected at its sphere | the copy keeps its current rung inside the band |
 | A group whose radius spans more than `coverage_permille` of the height stays fine | no large coarse patch shimmering under drift |
 | A coarse group's finer groups are coarse too; a closing pass fixes float rounding | the cut stays crack-free |
 | Each instance every `lod.pick_every` frames, all on a scene's first | the cull walk only reads the bits |
 
 Settings: [`lod.*`](../Render-Settings.md#lod). The rest mesh is one
-hierarchy across welded objects; each copy shape has its own, shared by its copies.
+hierarchy across welded objects. Each copy shape draws its shared mesh levels, then its impostor as the projected error falls;
+one whose impostor passes the [switch test](../offline/Impostors.md#the-switch-test) at every measured height, up to the panel's
+full height, draws only the impostor.
 
 Each coverage cap along the paths, against the finest level. Blocks popping is
 frame-to-frame change beyond the finest level's own; triangles are those submitted.
@@ -87,6 +95,19 @@ python launcher/tools/r3d/lod/coverage_table.py --script HOST_RENDER.sh \
 
 **Gate:** at the levels a pose picks, no more hidden surface shows and the
 sky-through-walls test finds no more holed frames than at the finest level.
+
+## Curves
+
+The same pick schedule and hysteresis apply to [thin curves](../Thin-Curves.md#levels-of-detail).
+At the nearest point of a curve's bounding sphere, project the box's diagonal
+and each knot's load-time error. Below the threshold the curve drops or the
+knot is skipped, respectively.
+
+The flags live with each instance after its group state. Clear flags keep all
+curves and knots. The finest draw uses the full curves. The budget counts a
+curve segment as its ribbon's two triangles: the pick adds them to the finest,
+a skipped knot's segment at its error's bin and the rest at the bin where the
+curve drops, and the frame's kept segments to what it drew.
 
 ## The budget
 
@@ -158,8 +179,7 @@ stateDiagram-v2
 ![The 4x4 screen door at five points of the ramp past leave: coarse and fine pixels](../../images/render/lod-blend-dither.png)
 
 A camera closing in on a carved relief down the fitted Sponza atrium:
-finest, switch, dither and morph. It is drawn at `lod.tolerance_px = 16`, so
-each switch is large enough to see.
+finest, switch, dither and morph, at `lod.tolerance_px = 4`.
 
 ![A camera closing in on a carved relief in the fitted Sponza atrium: finest, switch, dither and morph side by side](../../images/render/lod-blend-pop.gif)
 
@@ -172,33 +192,42 @@ each switch is large enough to see.
 | Colour | the coarse colour where it lands; face-colour meshes blend positions only |
 | Shared position | stays put across clusters under different parents, so no crack |
 
-Each path against the finest level; the morph rows add morph targets to the
-locked meshes. The 4×4 columns average luma over the screen door's tile, where
-a dither reads as its blend; the worst pop is each arm's peak where the switch
-pops most, scored only at frames whose coarse clusters drawn change. Each
-group's blending bit is set one ramp ([`R3D_LOD_BLEND_LEAD`](../../../launcher/main/render/lod/r3d_lod.h)) before its
-weight rises, so a pick spread over frames never starts a blend partway. Stacked vertices are those whose target's own level was blending
-too, so the target sits off its neighbour.
+Each path's first 10 s at a quarter of its speed and `lod.tolerance_px = 4`,
+against the finest level: the Sponza approach whole, Bistro's street from its
+start. The morph rows add morph targets to the locked meshes. A switch is a
+frame whose coarse clusters drawn change on the switched path. An event spans
+20 frames either side of its switches, merged where they overlap. Its pop is
+the largest change of a 64-pixel square beyond the finest level's own within
+that span, so a blend scores its fade's largest step. The 4×4
+columns average luma over the screen door's tile, where a dither reads as its
+blend. Each group's blending bit is set one ramp
+([`R3D_LOD_BLEND_LEAD`](../../../launcher/main/render/lod/r3d_lod.h)) before
+its weight rises, so a pick spread over frames never starts a blend partway.
+Stacked vertices are those whose target's own level was blending too, so the
+target sits off its neighbour.
 
-<!-- generated: lod-morph sha256=e811a72f821ffd2dc64fe0303253bcc294036f832337348a0317f277697f3879 -->
-| Path | Arm | Blocks popping | Mean difference /255 | 4×4 | Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Sponza | switches | 0.1085% | 0.075 | 0.058 | 6.03 | 6.01 | 0.0% | 0.0% | 0.00% | 0.00 |
-| Sponza | blend, dither | 0.1173% | 0.084 | 0.064 | 3.69 | 2.68 | 4.0% | 0.0% | 0.00% | 0.00 |
-| Sponza | blend, morph | 0.1196% | 0.082 | 0.063 | 3.19 | 2.47 | 2.5% | 2.3% | 0.03% | 0.26 |
-| Bistro | switches | 0.1537% | 0.087 | 0.075 | 4.88 | 3.78 | 0.0% | 0.0% | 0.00% | 0.00 |
-| Bistro | blend, dither | 0.2015% | 0.128 | 0.108 | 4.88 | 3.78 | 10.0% | 0.0% | 0.00% | 0.00 |
-| Bistro | blend, morph | 0.1967% | 0.121 | 0.104 | 4.88 | 3.78 | 5.4% | 0.0% | 0.00% | 0.00 |
+<!-- generated: lod-morph sha256=20a100cb03372a1d16907b7a63ac6b789a60813d138bd6c615728f9d615443cb -->
+| Path | Arm | Switch events | Blocks popping | Mean difference /255 | 4×4 | Mean switch pop /255 | 4×4 | Worst switch pop /255 | 4×4 | Vertices blended | Frames stacked | Vertices stacked | Stacked, most px |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sponza | switches | 3 | 0.0003% | 0.054 | 0.051 | 1.26 | 1.21 | 3.52 | 3.43 | 0.0% | 0.0% | 0.00% | 0.00 |
+| Sponza | blend, dither | 3 | 0.0000% | 0.059 | 0.056 | 0.19 | 0.17 | 0.33 | 0.31 | 1.8% | 0.0% | 0.00% | 0.00 |
+| Sponza | blend, morph | 3 | 0.0000% | 0.058 | 0.056 | 0.36 | 0.32 | 0.85 | 0.76 | 0.8% | 0.0% | 0.00% | 0.00 |
+| Bistro | switches | 8 | 0.0720% | 0.229 | 0.201 | 1.48 | 1.41 | 2.28 | 1.98 | 0.0% | 0.0% | 0.00% | 0.00 |
+| Bistro | blend, dither | 8 | 0.0842% | 0.254 | 0.220 | 1.60 | 1.49 | 2.29 | 1.99 | 19.7% | 0.0% | 0.00% | 0.00 |
+| Bistro | blend, morph | 8 | 0.0908% | 0.256 | 0.222 | 1.62 | 1.51 | 2.29 | 1.99 | 13.0% | 2.3% | 0.01% | 0.04 |
 <!-- /generated: lod-morph -->
 
-Today the blend wins at Sponza's worst switch, whose peak falls from 6.03 to
-3.69 dithered and 3.19 morphed. It loses slightly on blocks popping and on the
-mean difference in both scenes, and Bistro's worst switch pops the same in
-every arm.
+On the Sponza approach the blend fades the switch that shows: the worst pop
+falls from 3.52 to 0.33 dithered and 0.85 morphed, for a mean difference
+0.005 higher. On Bistro's street it does not: its worst switch pops
+as much in every arm, and the blend adds to the mean pop and difference. At
+the default `lod.tolerance_px = 2` the approach's switches do not show, so the
+blend pays where the tolerance is coarser.
 
 ```sh
 python launcher/tools/r3d/lod/morph_table.py --script HOST_RENDER.sh \
     --morph sponza.atrium_fitted_full --morph bistro.street_fitted_full \
-    --render Sponza "--scene sponza --no-hud --frames 1101 --dt 33" \
-    --render Bistro "--scene bistro --no-hud --frames 900 --dt 33" --doc docs/render/frame/Levels-of-Detail.md
+    --render Sponza "--scene sponza --camera lion --no-hud --frames 1240 --dt 8 --set render.lod.tolerance_px=4" \
+    --render Bistro "--scene bistro --no-hud --frames 1240 --dt 8 --set render.lod.tolerance_px=4" \
+    --doc docs/render/frame/Levels-of-Detail.md
 ```

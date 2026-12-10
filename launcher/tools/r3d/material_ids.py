@@ -11,7 +11,7 @@ import numpy as np
 
 from asset.asset_pack import parse_pack
 from asset.engine_frame import AXIS_COUNT, mirror_matrix, mirror_point
-from r3d import mesh_asset, mesh_bundle
+from r3d import mesh_bundle
 from render import reference_poses
 
 EMPTY = -1
@@ -80,9 +80,8 @@ def entry_points(mesh, row, placement=None):
 
 def bundle_placements(entries, copies, placement):
     """Each bundle mesh as placed for drawing, in the capture row's engine axes."""
-    prototypes = {row['mesh'] for row in copies}
     rests = (dict(mesh=name, matrix=np.eye(AXIS_COUNT), position=np.zeros(AXIS_COUNT))
-             for name, kind, _ in entries if kind == mesh_asset.TYPE and name not in prototypes)
+             for name in mesh_bundle.rest_parts(entries, copies, allow_empty=True))
     for row in (*rests, *copies):
         matrix, position = row['matrix'], row['position']
         if placement is not None:
@@ -91,8 +90,30 @@ def bundle_placements(entries, copies, placement):
         yield dict(entry=row['mesh'], matrix=mirror_matrix(np.asarray(matrix)), position=mirror_point(position))
 
 
-def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *, drawn_objects=None):
-    """Captured material and texture maps, optionally collecting all source objects mapped by the bundle."""
+def drawn_assets(scene_path, object_name):
+    """The renderer's unlit source, its import job, the bundle and texture pack it draws (the locked bakes for a
+    tracked asset) and its world placement."""
+    from bake import bake
+    from r3d.import_settings import load_scene, world_placement
+    from r3d.reference_render import source_for
+    from r3d.texture.texture_settings import renderer_textures
+
+    scene = load_scene(scene_path)
+    source, job = source_for(scene, object_name, lit=False)
+    bundle, texture_pack = job.asset_path, None
+    if job.asset_path.resolve().is_relative_to(bake.REPO):
+        kind = 'levels' if job.renderer.fit else 'mesh'
+        bundle = bake.fetch(bake.locked_bake(scene_path, object_name, kind))
+        if renderer_textures(scene_path, object_name) is not None:
+            texture_pack = bake.fetch(bake.locked_bake(scene_path, object_name, 'texture'))
+    return source, job, bundle, texture_pack, world_placement(scene, job.object)
+
+
+def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *, drawn_objects=None, object_maps=None,
+              other_bundles=False):
+    """Captured material and texture maps, optionally collecting all source objects mapped by the bundle and, in
+    `object_maps`, each frame's map of the source object every pixel's triangle maps to. With `other_bundles`, the
+    entries of a scene's other renderers are passed over and their pixels left empty."""
     from r3d.lit_mesh import read_bundle_mesh
     from r3d.texture import uv_transfer
 
@@ -109,16 +130,18 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
     if sorted(poses) != list(range(len(poses))):
         raise ValueError('captured frames must start at zero without gaps')
 
-    frames = defaultdict(list)
+    frames, own_rows = defaultdict(list), 0
     for row in metadata['entries']:
         if row['frame'] not in poses:
             raise ValueError('captured entry is outside the capture pose log')
-        if row.get('bundle_sha256') != expected_bundle:
+        other = row.get('bundle_sha256') != expected_bundle
+        if other and not other_bundles:
             raise ValueError(f"{row['entry']}: capture bundle SHA-256 differs from the reference bundle")
-        if 'texture_sha256' not in row or row['texture_sha256'] != expected_texture:
+        if not other and ('texture_sha256' not in row or row['texture_sha256'] != expected_texture):
             raise ValueError(f"{row['entry']}: capture texture pack SHA-256 differs from the reference pack")
-        frames[row['frame']].append(row)
-    if not frames:
+        frames[row['frame']].append((row, other))
+        own_rows += not other
+    if not own_rows:
         raise ValueError('id capture has no entries identifying the drawn bundle')
 
     entries, copies = mesh_bundle.decode(bundle)
@@ -146,7 +169,7 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
         if key not in mappings:
             points = entry_points(mesh, row, placement)
             near, material, *_ = uv_transfer.nearest_materials(points, mesh.tris, source, search)
-            mappings[key] = (near if drawn_objects is not None else None), material
+            mappings[key] = (near if drawn_objects is not None or object_maps is not None else None), material
         near, material = mappings[key]
         return near, material, codes
 
@@ -154,29 +177,36 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
     for frame, path in paths:
         ids = np.fromfile(path, '<u4').reshape(metadata['height'], metadata['width'])
         material = np.full(ids.shape, EMPTY, dtype=np.int32)
+        owner = np.full(ids.shape, EMPTY, dtype=np.int32)
         pattern = np.zeros(ids.shape, dtype=bool)
         next_id = 1
-        for row in frames.get(frame, ()):
+        for row, other in frames.get(frame, ()):
             if row['step'] != 'triangle':
                 raise ValueError('material attribution requires --view triangles')
-            _, source_material, codes = mapped_entry(row)
-            if row['triangle_count'] != len(source_material) or row['id_count'] != len(source_material):
-                raise ValueError('captured triangle count differs from bundle')
             first_id = row['first_id']
             if first_id < next_id:
                 raise ValueError('captured id ranges overlap')
             if first_id > next_id:
                 raise ValueError('captured id ranges have a gap')
             next_id += row['id_count']
+            if other:
+                continue
+            near, source_material, codes = mapped_entry(row)
+            if row['triangle_count'] != len(source_material) or row['id_count'] != len(source_material):
+                raise ValueError('captured triangle count differs from bundle')
             own = (ids >= first_id) & (ids < next_id)
             local = ids[own].astype(np.int64) - first_id
             material[own] = source_material[local]
+            if object_maps is not None:
+                owner[own] = np.asarray(source.tri_o)[near[local]]
             if codes is not None:
                 pattern[own] = codes[local] != uv_transfer.PLAIN
         if np.any(ids >= next_id):
             raise ValueError(f'{path}: id outside captured entry ranges')
         materials.append(material)
         textured.append(pattern)
+        if object_maps is not None:
+            object_maps.append(owner)
     if drawn_objects is not None:
         owners = np.asarray(source.tri_o)
         for row in bundle_placements(entries, copies, placement):

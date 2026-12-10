@@ -10,24 +10,28 @@ import threading
 import traceback
 import signal
 import sys
-import ctypes
 import contextlib
 from collections import deque
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/lib"))
+from process_tree import end_with_parent  # noqa: E402
 
 GIB = 1024 ** 3
 WSL_MEMORY_REQUIRED_BYTES = 6 * GIB
 WINDOWS_MEMORY_REQUIRED_BYTES = 2 * GIB
 # Estimates are (WSL RSS, GPU reserved, cgroup bytes), re-derived from workers' logged peaks.
-# The prepare estimate covers the parent and, for a source without bounced light, its pose pool.
+# The prepare estimate covers the process that traces the reference poses.
 FLOORS = (GIB, GIB // 2, GIB // 4)
 FIT_BYTES = (22 * GIB // 10, 7 * GIB // 10, 22 * GIB // 10)
 PREPARE_BYTES = (21 * GIB // 4, 0, 21 * GIB // 4)
 BAKE_BYTES = (17 * GIB // 4, 0, 17 * GIB // 4)
+# A doc stage's start peaked at 10.23e9 B in the largest scene; its reservation is that plus a tenth, more than a
+# 10.9 GB WSL holds beside its floor, so a start there runs with no other worker beside it.
+START_BYTES = (11_253_000_000, 0, 11_253_000_000)
 MEASURE_BYTES = (3 * GIB // 2, 128 * 1024 ** 2, 3 * GIB // 2)
 SMOKE_PREPARE_BYTES = (2 * GIB, 0, 2 * GIB)
-# One CUDA reference worker (reference_render.gpu_workers): the source and its bounced light. The largest peaks
-# measured on an RTX 5080 over the repository's fitted scenes: 3.24 GiB RSS and 2.03 GiB GPU.
-REFERENCE_GPU_BYTES = (4 * GIB, 5 * GIB // 2, 4 * GIB)
+# The doc orbit loads the scene's whole source; its ray queries reserve what a measure's do.
+ORBIT_BYTES = (17 * GIB // 4, 128 * 1024 ** 2, 17 * GIB // 4)
 GPU_QUERY_FAILURE_SECONDS = 300
 GPU_QUERY_LOG_SECONDS = 60
 _task_reservation = None
@@ -143,15 +147,6 @@ def gpu_resident_bytes():
     return gpu
 
 
-def parent_death_signal(parent_pid):
-    if sys.platform == "linux":
-        library = ctypes.CDLL(None, use_errno=True)
-        if library.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG failed")
-        if os.getppid() != parent_pid:
-            os.kill(os.getpid(), signal.SIGKILL)
-
-
 def peak_rss(pid=None):
     return status_bytes(pid or os.getpid(), "VmHWM")
 
@@ -265,7 +260,7 @@ def function_name(function):
 
 def _task(connection, function, args, estimates=FIT_BYTES, parent_pid=None):
     global _task_reservation
-    parent_death_signal(parent_pid if parent_pid is not None else os.getppid())
+    end_with_parent(parent_pid)
     if hasattr(os, "setsid"):
         os.setsid()
     _task_reservation = estimates
@@ -284,6 +279,20 @@ def _task(connection, function, args, estimates=FIT_BYTES, parent_pid=None):
               f"peak_rss_bytes={peak_rss()} "
               f"peak_gpu_reserved_bytes={device}", flush=True)
         connection.close()
+
+
+def worker_pool(max_workers=None, initializer=None, initargs=(), context=None):
+    """A process pool whose workers end with this process (spawn unless `context` is given).
+
+    Every pool in the tools starts here, so none can miss the parent-death hook."""
+    return concurrent.futures.ProcessPoolExecutor(max_workers, mp_context=context or multiprocessing.get_context("spawn"),
+                                                  initializer=_pool_worker_init, initargs=(initializer, initargs))
+
+
+def _pool_worker_init(initializer, initargs):
+    end_with_parent()
+    if initializer is not None:
+        initializer(*initargs)
 
 
 class TaskExecutor:

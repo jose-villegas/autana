@@ -33,7 +33,7 @@ any type-specific operations.
 | Template header | Macros | Generates | Instantiated for |
 |---|---|---|---|
 | `vec2_template.h` | `MATH_DEFINE_VEC2` | the vec2 type, arithmetic, dot | `vec2f`, `vec2i`, `vec2s`, `vec2x` |
-| `vec3_template.h` | `MATH_DEFINE_VEC3`, `MATH_DEFINE_VEC3_NORMALIZE` | the vec3 type, arithmetic, dot, cross; normalize | all four; normalize `f` only; `vec3x` normalization is hand-written |
+| `vec3_template.h` | `MATH_DEFINE_VEC3`, `MATH_DEFINE_VEC3_MADD`, `MATH_DEFINE_VEC3_NORMALIZE` | the vec3 type, arithmetic, dot, cross, `P_madd`, normalize | all four; madd `f x`; normalize `f` (`vec3x` hand-written) |
 | `vec_ops_template.h` | `MATH_DEFINE_VEC_OPS`, `MATH_DEFINE_VEC_LERP`, `MATH_DEFINE_VEC_LERP_RATIO` | component-wise operations, lerp | every vector; lerp `f x`, ratio lerp `i s` |
 | `vec_swizzle_template.h` | `MATH_DEFINE_VEC_SWIZZLE` | swizzles between vec2 and vec3 | `vec3f`, `vec3i`, `vec3s`, `vec3x` |
 | `quat_template.h` | `MATH_DEFINE_QUAT`, `MATH_DEFINE_QUAT_NORMALIZE` | rotations | `quatf`, `quatx` |
@@ -62,11 +62,16 @@ The macro arguments:
 | `T` | The scalar (`float`, `int`, `int32_t`, `int16_t`); `recti` keeps plain `int` |
 | `W` | The type a dot product sums in (wider than `T` for an integer) |
 | `AIM` | The direction-to-rotation function for `MATH_DEFINE_TRANSFORM` |
-| `OPS` | The scalar operations' prefix (`mathf`, `mathi`, `maths`, `mathx`): the static inline functions `OPS_add`, `OPS_mul`, `OPS_one` and the rest in `mathf.h`, `mathi.h`, `maths.h` and `mathx.h`. A family names only the ones it uses, so normalization requires `OPS_rsqrt` (reciprocal square root), supplied by `mathf` and `mathx`. |
+| `OPS` | The scalar operations' prefix (`mathf`, `mathi`, `maths`, `mathx`): the static inline functions `OPS_add`, `OPS_mul`, `OPS_one` and the rest in `mathf.h`, `mathi.h`, `maths.h` and `mathx.h`. A family names only the ones it uses, so normalization requires `OPS_rsqrt` (reciprocal square root), supplied by `mathf` and `mathx`. The widening operations are internal; see below. |
 | `N` | A vector's component count: the vector's own for component-wise operations (`vec_ops_template.h`), a swizzle source's otherwise |
 | `D`, `S` | A swizzle's result and source vector types (`vec_swizzle_template.h`) |
 | `CROSS` | `MATH_DEFINE_CLIP_NEAR`'s crossing step, `_projectf_cross_near` or `_projectx_cross_near`; it defines `P_clip_near` and no type |
 | `SUFFIX`, `MAP` | `MATH_DEFINE_AFFINE2_RECT`'s generated function name and point mapper; the pixel instantiations use `vec2i`, `recti`, `mathi`, `map_recti` and `map_pixel` |
+
+Products, dot products and multiply-adds call `_OPS_wmul(a, b)`, `_OPS_wmadd(a, b, acc)` and
+`_OPS_wmsub(a, b, acc)`. Each scalar header defines them for the templates alone. The `w` is for
+widening, as in RISC-V's `vwmacc` and ARM's `SMLAL`: `mathi` and `maths` return int64 and `mathx`
+saturates each step. `mathf` widens nothing, so its callers use `mathf_fma`.
 
 `MATH_DEFINE_RECT(P, T, OPS)` takes no vector type and calls only `OPS_min` and
 `OPS_max`. Its arithmetic does not saturate, so sums and differences must fit `T`.
@@ -79,6 +84,15 @@ and the rules are in [Build-Variants.md](../tools/Build-Variants.md):
 | Rule | Where |
 |---|---|
 | `-Werror=double-promotion`, `-Werror=float-conversion` | the whole `main` component |
-| `-ffp-contract=off` | the host builds [Build-Variants.md](../tools/Build-Variants.md#float-maths-is-single-precision-and-the-build-holds-it-there) names; the device fuses |
+| `-ffp-contract=off` | every build, including firmware. A fused step is spelled `fmaf`. |
 | soft-double link gate | `launcher/tools/build/check_no_soft_double.py`: a function calling a soft-double routine fails unless it also logs |
 | libm | float needs `sqrtf`, `sinf`, `cosf`, `lroundf`; link it |
+
+## C-runtime calls in hot code
+
+The [hot-call link gate](../tools/Build-Variants.md#hot-call-link-gate) requires
+a reason for C-runtime calls in hot functions.
+
+In hot functions, use [`bytes_read_u16` or `bytes_read_u32`](../../launcher/packages/collections/include/collections/bytes.h)
+for unaligned reads. The hot-call gate rejects the library call from
+`memcpy(&v, p, 2)` without a `Library call:` note.<sup>[[155]](../Citations.md#deki-engine-esp32-s3-60fps)</sup>

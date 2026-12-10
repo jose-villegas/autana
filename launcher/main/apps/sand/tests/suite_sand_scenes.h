@@ -112,6 +112,18 @@ void filling_basin_pour(sand_t* s);
 #define FILLING_BASIN_POUR_EVERY     10
 #define FILLING_BASIN_MEASURED_STEPS 30
 
+void build_acid_on_lava_scene(sand_t* s);
+void acid_on_lava_pour(sand_t* s);
+
+/* Let the gas drift up to the roof while the pour still has lava to quench. */
+#define ACID_ON_LAVA_SETTLE_STEPS   448
+#define ACID_ON_LAVA_POUR_EVERY     8
+#define ACID_ON_LAVA_MEASURED_STEPS 30
+#define ACID_ON_LAVA_SEED           61U
+
+/* Match the app's impulse capacity so blasts can scatter material. */
+#define ACID_ON_LAVA_IMPULSE_MAX    2048
+
 /* Snow drifting onto a bed of sand and dirt, the two partners it is measured
  * to be dearest against. Callers must sand_set_crust() it up - the shipped
  * rate ices a bank over in minutes, so a scene left at it holds no ice at

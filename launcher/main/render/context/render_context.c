@@ -21,7 +21,14 @@
 #include "render/view/raster_cull_view.h"
 #include "render/view/raster_meshlets.h"
 #include "render/view/raster_overdraw.h"
+#include "render/view/raster_probes.h"
 #include "render/view/raster_show.h"
+
+static raster_attachment_t
+curve_lod_view(void* state) {
+    (void)state;
+    return (raster_attachment_t){.curve_lod_tint = true};
+}
 
 static const render_debug_view_t views[] = {
     {.name = "depth", .attachment = raster_depth_view},
@@ -36,9 +43,15 @@ static const render_debug_view_t views[] = {
      .state_bytes = sizeof(raster_boxes_t),
      .attachment = raster_boxes_view,
      .overlay = raster_boxes_overlay},
+    {.name = "probes",
+     .state_bytes = sizeof(raster_probes_t),
+     .attachment = raster_probes_view,
+     .overlay = raster_probes_overlay,
+     .needs_probes = true},
     {.name = "overdraw", .state_bytes = sizeof(raster_overdraw_t), .attachment = raster_overdraw_view},
     {.name = "copies", .state_bytes = sizeof(raster_copies_t), .attachment = raster_copies_view},
     {.name = "triangles", .state_bytes = sizeof(raster_meshlets_t), .attachment = raster_triangles_view},
+    {.name = "curve-lod", .attachment = curve_lod_view, .needs_curves = true},
 };
 _Static_assert(RENDER_DEBUG_VIEW_COUNT == sizeof views / sizeof views[0], "view table length");
 #endif
@@ -120,6 +133,7 @@ render_context_drop_scratch(render_context_t* c) {
     if (c->take == NULL) {
         memory_free(c->scratch);
     }
+    raster_curve_storage_free(&c->curve_storage);
     c->scratch = NULL;
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
@@ -293,8 +307,9 @@ render_context_debug_view_widest(void) {
 
 /* The scratch the raster needs as it stands, and in a build that can show a
  * debug view no less than with the widest view's pixels: showing a view, or
- * another after it, then needs no larger block. */
-static size_t
+ * another after it, then needs no larger block. Keep the attachment
+ * locals off the raster draw's stack chain. */
+static __attribute__((noinline)) size_t
 scratch_bytes_with_view(render_context_t* c) {
     size_t needed = raster_scratch_bytes(&c->raster);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -373,6 +388,13 @@ draw_second_view(render_context_t* c) {
     /* Its own views and clusters: none may steer the frame's core split, and
      * the hook reads the settings the frame drew with; only its own draw has
      * cull off, set in place, as a copy would cost the draw chain's stack. */
+    if (c->frame.settled_rows != 0) {
+        c->raster.split = NULL;
+        c->raster.picks_levels = false;
+        (void)raster_census(&c->raster, &c->frame_view);
+        c->raster.picks_levels = true;
+        c->raster.split = &c->split;
+    }
     const transformf_t* observer = c->observing ? &c->observer : NULL;
     render_view_t* second = &c->second;
     bool listed = false;
@@ -383,7 +405,7 @@ draw_second_view(render_context_t* c) {
         c->raster.split = NULL;
         c->raster.picks_levels = false;
         if (listed) {
-            raster_draw_culled(&c->raster, second);
+            (void)raster_draw_culled(&c->raster, second);
         } else {
             const bool cull = c->drawn_settings.cull;
             c->drawn_settings.cull = false;
@@ -438,6 +460,9 @@ can_generate(render_context_t* c, const render_view_t* view) {
 /* The kept frame warped to `view` into the framegen target, which compose shows. */
 bool
 render_context_generate(render_context_t* c, const render_view_t* view) {
+    render_settle_forget(&c->settle);
+    c->frame.settle_us = 0;
+    c->frame.settled_rows = 0;
     if (!c->kept) {
         return false;
     }
@@ -484,7 +509,7 @@ census_changed(render_context_t* c, const render_view_t* view) {
         r->pick_round++; /* the census took this frame's share */
         return false;
     }
-    raster_draw_culled(r, view);
+    c->frame.stats.segments_dropped = raster_draw_culled(r, view);
     return true;
 }
 
@@ -516,6 +541,8 @@ static __attribute__((noinline)) void
 begin_draw(render_context_t* c) {
     c->frame.generated = false;
     c->frame.unchanged = false;
+    c->frame.settle_us = 0;
+    c->frame.settled_rows = 0;
     c->kept = false;
     if (c->drawn_in_row < FRAMEGEN_RETRY_DRAWN) {
         c->drawn_in_row++;
@@ -530,9 +557,15 @@ aim_raster(render_context_t* c, const r3d_instance_t* instances, int count, cons
     const int step = current_step(c);
     raster_t* r = &c->raster;
     r->split = &c->split;
+    r->curve_storage = &c->curve_storage;
     r->steer = &c->steer;
     r->picks_levels = true;
     c->drawn_settings = render_settings_tuned(&c->settings);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    /* A view that shows curves draws them, picked when the run opened or mid-run alike. */
+    const render_debug_view_t* shown = render_context_debug_view(c->debug_view);
+    c->drawn_settings.curves |= shown != NULL && shown->needs_curves;
+#endif
     r->settings = &c->drawn_settings;
     r->instances = instances;
     r->instance_count = count;
@@ -571,26 +604,12 @@ aim_still(render_context_t* c, const render_view_t* view, bool held) {
     return true;
 }
 
-/* Off: the plain draw, nothing timed or chosen, unless frame generation needs the drawn cost.
- * False when the partial redraw found nothing to draw. */
-static bool
-draw_fixed(render_context_t* c, const render_view_t* view) {
-    raster_t* r = &c->raster;
-    const bool partial = raster_settings(r).partial_redraw;
-    if (partial && !draw_partial(c, view)) {
-        return false;
-    }
-    if (!partial) {
-        c->frame.stats = raster_draw(r, view);
-    }
-    return true;
-}
-
 /* The draw the resolution policy times, choosing the size first when it predicts. */
 static void
 draw_timed(render_context_t* c, const render_view_t* view) {
     raster_t* r = &c->raster;
     render_partial_forget(&c->partial);
+    render_settle_forget(&c->settle);
     const int64_t began_us = timing_now_us();
     if (c->policy == RENDER_PREDICTED) {
         /* Culled once: the census prices the frame and the draw reuses its list. */
@@ -603,11 +622,82 @@ draw_timed(render_context_t* c, const render_view_t* view) {
         r->height = raster_present_size(c->ladder.steps[chosen], r->present).height;
         c->frame.width = r->width;
         c->frame.height = r->height;
-        raster_draw_culled(r, view);
+        c->frame.stats.segments_dropped = raster_draw_culled(r, view);
     } else {
         c->frame.stats = raster_draw(r, view);
     }
     c->frame.draw_us = (int32_t)(timing_now_us() - began_us);
+}
+
+/* Select refined rows, keeping the settings temporary off the draw's stack chain. */
+static __attribute__((noinline)) bool
+settle_aim(render_context_t* c, bool held, render_rows_t live) {
+    raster_t* r = &c->raster;
+    if (!held || c->drawn_settings.settle.frame_us <= 0 || !render_settle_refines(&c->drawn_settings)) {
+        render_settle_forget(&c->settle);
+        return false;
+    }
+    render_settle_age(&c->settle, r->height, live);
+    const render_rows_t rows = render_settle_next(&c->settle, r->height, c->drawn_settings.settle);
+    if (rows.first == rows.end) {
+        return false;
+    }
+    c->settle_settings = render_settle_quality(&c->drawn_settings);
+    r->settings = &c->settle_settings;
+    r->picks_levels = false;
+    r->finest_levels = true;
+    r->first_row = rows.first;
+    r->end_row = rows.end;
+    return true;
+}
+
+/* Account for the refined rows and restore live settings. raster_draw() writes
+ * work->first_row and work->end_row, leaving the raster's own row bounds intact. */
+static __attribute__((noinline)) void
+settle_finish(render_context_t* c, render_rows_t live, bool picks_levels, int32_t cost_us) {
+    raster_t* r = &c->raster;
+    r->settings = &c->drawn_settings;
+    r->picks_levels = picks_levels;
+    r->finest_levels = false;
+    render_rows_t rows =
+        raster_drew_every_row(r) ? (render_rows_t){0, r->height} : (render_rows_t){r->first_row, r->end_row};
+    render_settle_done(&c->settle, r->height, rows, cost_us);
+    c->frame.settle_us = cost_us;
+    c->frame.settled_rows = rows.end - rows.first;
+    c->settle_live_rows = mathi_max(live.end - live.first, 0);
+    if (live.first < live.end) {
+        rows.first = mathi_min(rows.first, live.first);
+        rows.end = mathi_max(rows.end, live.end);
+    }
+    r->first_row = rows.first;
+    r->end_row = rows.end;
+    c->frame.unchanged = false;
+}
+
+/* Keep live and refinement costs separate. settle_aim() and settle_finish()
+ * bracket the second raster_draw() in the caller's frame. */
+static inline __attribute__((always_inline)) bool
+draw_fixed_and_settle(render_context_t* c, const render_view_t* view, bool held) {
+    raster_t* r = &c->raster;
+    const int64_t began_us = timing_now_us();
+    const bool partial = raster_settings(r).partial_redraw;
+    const bool drawn = !partial || draw_partial(c, view);
+    if (!partial) {
+        c->frame.stats = raster_draw(r, view);
+    }
+    c->frame.draw_us = (int32_t)(timing_now_us() - began_us);
+    r->pick_round += drawn;
+    const render_rows_t live = !drawn                     ? (render_rows_t){0, 0}
+                               : raster_drew_every_row(r) ? (render_rows_t){0, r->height}
+                                                          : (render_rows_t){r->first_row, r->end_row};
+    const bool picks_levels = r->picks_levels;
+    if (!settle_aim(c, held, live)) {
+        return drawn;
+    }
+    const int64_t refine_began_us = timing_now_us();
+    (void)raster_draw(r, view);
+    settle_finish(c, live, picks_levels, (int32_t)(timing_now_us() - refine_began_us));
+    return true;
 }
 
 /* Records the drawn frame so the next one can reuse it. Not inlined: a leaf
@@ -651,6 +741,11 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     c->observed = false;
     c->frame_view = *view;
 #endif
+    if (frame_record_keyframe_due()) {
+        /* A keyframe's records redraw it alone: no row kept or refined from a frame before it. */
+        render_partial_forget(&c->partial);
+        render_settle_forget(&c->settle);
+    }
     record_before_draw(c, instances, count);
     begin_draw(c);
     aim_raster(c, instances, count, view, clear);
@@ -668,17 +763,14 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     const bool fixed = c->policy == RENDER_FIXED && (!c->generating || held);
     c->fixed_drawn = fixed || still;
     if (c->fixed_drawn) {
-        const int64_t began_us = timing_now_us();
-        const bool drawn = draw_fixed(c, view);
-        c->frame.draw_us = (int32_t)(timing_now_us() - began_us);
-        if (!drawn) {
+        if (!draw_fixed_and_settle(c, view, held)) {
             return true;
         }
     } else {
         draw_timed(c, view);
+        r->pick_round++;
         c->priced = c->policy != RENDER_FIXED;
     }
-    r->pick_round++;
     c->frame.step = still ? c->ladder.top : current_step(c);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     if (r->attachment_count != 0) {
@@ -727,6 +819,18 @@ compose_rows(render_context_t* c, int height) {
     c->frame.rows_end = end * per;
 }
 
+/* The compose cost a held frame is judged on: under settle, only the live
+ * rows' share of the rows composed, so refining never hands the camera back. */
+static int32_t
+judged_upscale_us(const render_context_t* c) {
+    const raster_t* r = &c->raster;
+    const int composed = raster_drew_every_row(r) ? r->height : r->end_row - r->first_row;
+    if (c->frame.settled_rows <= 0 || composed <= 0) {
+        return c->frame.upscale_us;
+    }
+    return (int32_t)((int64_t)c->frame.upscale_us * mathi_min(c->settle_live_rows, composed) / composed);
+}
+
 /* A fixed-path frame's compose: only the rows it drew. A judged held frame
  * over the budget hands the held camera back to the policy. */
 static void
@@ -738,7 +842,7 @@ compose_fixed(render_context_t* c, uint16_t* destination, uint8_t* seams, resolu
     }
     c->frame.upscale_us = (int32_t)(timing_now_us() - began_us);
     if (c->still_judged) {
-        c->still_over = c->frame.draw_us + c->frame.upscale_us > c->ladder.budget_us;
+        c->still_over = c->frame.draw_us + judged_upscale_us(c) > c->ladder.budget_us;
     }
 }
 
@@ -871,46 +975,54 @@ render_context_checkpoint_capture(checkpoint_t* saved, render_context_t* context
 }
 
 static uint16_t*
-checkpoint_map(const render_context_t* source, const render_context_t* destination, const uint16_t* map) {
-    return map == NULL ? NULL
-                       : (uint16_t*)((uint8_t*)destination->scratch + ((uintptr_t)map - (uintptr_t)source->scratch));
+checkpoint_map(const void* source, void* destination, const uint16_t* map) {
+    return map == NULL ? NULL : (uint16_t*)((uint8_t*)destination + ((uintptr_t)map - (uintptr_t)source));
 }
 
 bool
 render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context) {
     checkpoint_block_t* block = checkpoint_find(saved, context);
-    void* data = block == NULL ? NULL : block->data;
-    if (data == NULL) {
+    if (block == NULL || block->bytes != CARRIED_BYTES) {
         return false;
     }
-    render_context_t source = *context;
-    memcpy(&source, data, CARRIED_BYTES);
-    if (source.take != context->take) {
+    memory_take_fn take;
+    size_t scratch_bytes;
+    CHECKPOINT_FIELD_GET(block, render_context_t, take, take);
+    CHECKPOINT_FIELD_GET(block, render_context_t, scratch_bytes, scratch_bytes);
+    if (take != context->take) {
         return false;
     }
-    if (source.scratch_bytes != 0 && (context->scratch == NULL || context->scratch_bytes < source.scratch_bytes)) {
+    if (scratch_bytes != 0 && (context->scratch == NULL || context->scratch_bytes < scratch_bytes)) {
         if (context->take != NULL) {
             return false;
         }
-        void* scratch = memory_alloc(source.scratch_bytes, MEMORY_APP);
+        void* scratch = memory_alloc(scratch_bytes, MEMORY_APP);
         if (scratch == NULL) {
             return false;
         }
         memory_free(context->scratch);
         context->scratch = scratch;
-        context->scratch_bytes = source.scratch_bytes;
+        context->scratch_bytes = scratch_bytes;
     }
-    if (source.debug_view == RENDER_DEBUG_VIEW_SHADED) {
+    int debug_view;
+    CHECKPOINT_FIELD_GET(block, render_context_t, debug_view, debug_view);
+    if (debug_view == RENDER_DEBUG_VIEW_SHADED) {
         free_view_state(context);
     }
-    source.raster.upscale.columns = checkpoint_map(&source, context, source.raster.upscale.columns);
-    source.raster.upscale.rows = checkpoint_map(&source, context, source.raster.upscale.rows);
-    source.raster.upscale.blends = checkpoint_map(&source, context, source.raster.upscale.blends);
-    (void)checkpoint_retarget(saved, source.scratch, context->scratch);
-    source.scratch = context->scratch;
-    source.scratch_bytes = context->scratch_bytes;
-    source.raster.scratch = context->scratch;
-    memcpy(data, &source, CARRIED_BYTES);
+    /* The checkpoint is byte storage. Only the fields that refer to the
+     * scratch block need rewriting when its destination changes. */
+    void* source_scratch = checkpoint_pointer(block->data + offsetof(render_context_t, scratch));
+    upscale_t upscale;
+    CHECKPOINT_FIELD_GET(block, render_context_t, raster.upscale, upscale);
+    upscale.columns = checkpoint_map(source_scratch, context->scratch, upscale.columns);
+    upscale.rows = checkpoint_map(source_scratch, context->scratch, upscale.rows);
+    upscale.blends = checkpoint_map(source_scratch, context->scratch, upscale.blends);
+    (void)checkpoint_retarget(saved, source_scratch, context->scratch);
+    CHECKPOINT_FIELD_SET(block, render_context_t, raster.upscale, upscale);
+    CHECKPOINT_FIELD_SET(block, render_context_t, scratch, context->scratch);
+    CHECKPOINT_FIELD_SET(block, render_context_t, scratch_bytes, context->scratch_bytes);
+    CHECKPOINT_FIELD_SET(block, render_context_t, raster.scratch, context->scratch);
+    CHECKPOINT_FIELD_SET(block, render_context_t, curve_storage, context->curve_storage);
     return true;
 }
 #endif

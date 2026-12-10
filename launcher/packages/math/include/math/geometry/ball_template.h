@@ -15,7 +15,7 @@
     /* contains_point = |p-c|^2 <= r^2. */                                                                             \
     static inline bool P##_contains_point(P##_t c, V##_t p) {                                                          \
         const V##_t d = V##_sub(p, c.centre);                                                                          \
-        return V##_dot(d, d) <= OPS##_wmul(c.radius, c.radius);                                                        \
+        return V##_dot(d, d) <= _##OPS##_wmul(c.radius, c.radius);                                                     \
     }                                                                                                                  \
     /* contains_ball = q=r_o-r_i-margin >= 0 && |co-ci|^2 <= q^2, in the wide type; touching counts. */                \
     static inline bool P##_contains_ball(P##_t outer, P##_t inner, T margin) {                                         \
@@ -28,7 +28,7 @@
     static inline bool P##_overlaps(P##_t a, P##_t b) {                                                                \
         const V##_t d = V##_sub(a.centre, b.centre);                                                                   \
         const T r = OPS##_add(a.radius, b.radius);                                                                     \
-        return V##_dot(d, d) <= OPS##_wmul(r, r);                                                                      \
+        return V##_dot(d, d) <= _##OPS##_wmul(r, r);                                                                   \
     }
 
 #define MATH_DEFINE_BALL_REAL(P, V, T, OPS)                                                                            \
@@ -38,7 +38,7 @@
             return p;                                                                                                  \
         }                                                                                                              \
         const V##_t d = V##_sub(p, c.centre);                                                                          \
-        return V##_add(c.centre, V##_scale(d, OPS##_div(c.radius, OPS##_sqrt(V##_dot(d, d)))));                        \
+        return V##_add(c.centre, V##_scale(d, OPS##_div(c.radius, V##_length(d))));                                    \
     }                                                                                                                  \
     /* t = (-B-sqrt(A*D))/A (Haines et al. 2019); finite values, first entry in [0,1], inside t = 0. */                \
     static inline bool P##_segment_hit(P##_t s, V##_t a, V##_t c, T* t) {                                              \
@@ -52,7 +52,7 @@
         if (length == OPS##_zero() || projection >= OPS##_zero()) {                                                    \
             return false;                                                                                              \
         }                                                                                                              \
-        const V##_t perpendicular = V##_sub(m, V##_scale(v, OPS##_div(projection, length)));                           \
+        const V##_t perpendicular = V##_reject(m, v);                                                                  \
         const T discriminant = OPS##_sub(OPS##_mul(s.radius, s.radius), V##_dot(perpendicular, perpendicular));        \
         if (discriminant < OPS##_zero()) {                                                                             \
             return false;                                                                                              \

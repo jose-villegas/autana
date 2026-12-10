@@ -24,10 +24,8 @@ TUNE(cullview, level, 0, 0, R3D_LIT_TREE_DEPTH_MAX);
 
 /* Fates as the view paints them. */
 static const uint32_t FATE_RGB[RASTER_FATE_COUNT] = {
-    [RASTER_FATE_CULLED] = 0x505050,
-    [RASTER_FATE_NOT_SET_UP] = 0x2F6FE0,
-    [RASTER_FATE_HIDDEN] = 0xE03C2F,
-    [RASTER_FATE_DRAWN] = 0x3CC850,
+    [RASTER_FATE_CULLED] = 0x505050,  [RASTER_FATE_NOT_SET_UP] = 0x2F6FE0, [RASTER_FATE_HIDDEN] = 0xE03C2F,
+    [RASTER_FATE_SKIPPED] = 0xAA63EE, [RASTER_FATE_DRAWN] = 0x3CC850,
 };
 #define FRUSTUM_RGB 0xFFFFFF
 /* A culled cluster is a screen door: one pixel of each square this many on a
@@ -41,6 +39,7 @@ static const unsigned FATE_KEEP[RASTER_FATE_COUNT] = {
     [RASTER_FATE_CULLED] = RGB565_SCALE_UNIT * 3 / KEEP_STEPS,
     [RASTER_FATE_NOT_SET_UP] = RGB565_SCALE_UNIT * 7 / KEEP_STEPS,
     [RASTER_FATE_HIDDEN] = RGB565_SCALE_UNIT * 11 / KEEP_STEPS,
+    [RASTER_FATE_SKIPPED] = RGB565_SCALE_UNIT * 9 / KEEP_STEPS,
     [RASTER_FATE_DRAWN] = RGB565_SCALE_UNIT,
 };
 
@@ -66,6 +65,7 @@ list_drawn(raster_cull_t* s, const raster_t* raster) {
         const r3d_lit_mesh_t* mesh = instance->mesh;
         assert(at < RASTER_CULL_CLUSTERS_MAX);
         const int head = at++;
+        s->drawn_head[i] = (uint16_t)head;
         const int count = r3d_lod_list_drawn(mesh, instance->lod_coarse, raster_lod_dithering(raster, instance),
                                              &s->drawn[at], RASTER_CULL_CLUSTERS_MAX - at);
         for (int k = 0; k < count; k++) {
@@ -124,8 +124,16 @@ clear(const raster_attachment_t* self, const raster_t* raster, void* pixels, siz
 static void
 begin(const raster_attachment_t* self, const raster_t* raster, const render_view_t* view) {
     raster_cull_t* s = self->state;
-    s->next_cluster = 0;
-    s->next_triangle = 0;
+    if (s->pass != RASTER_CULL_PASS_KEPT) {
+        const int count = raster_drawn_count(raster);
+        assert(count <= RASTER_CULL_CLUSTERS_MAX);
+        uint32_t first = 1U;
+        for (int i = 0; i < count; i++) {
+            const r3d_lit_mesh_t* mesh = raster_drawn_at(raster, i)->mesh;
+            s->tag_base[i] = first;
+            first += (uint32_t)(s->spectating ? mesh->cluster_count : mesh->triangle_count);
+        }
+    }
     if (s->spectating) {
         return;
     }
@@ -134,24 +142,36 @@ begin(const raster_attachment_t* self, const raster_t* raster, const render_view
     s->from = (raster_cull_from_t)from;
     memset(&s->frame, 0, sizeof s->frame);
     memset(s->covered, 0, sizeof s->covered);
+    /* The spectator paints the live level picks. A refinement may draw a different cut. */
+    if (!raster->finest_levels) {
+        memset(s->skipped, 0, sizeof s->skipped);
+        if (view->skip_hidden) {
+            list_drawn(s, raster);
+        }
+    }
+}
+
+static void
+hidden_skipped(void* state, int entry, int cluster, unsigned slice) {
+    raster_cull_t* s = state;
+    if (s->spectating || s->raster->finest_levels) {
+        return;
+    }
+    const int head = s->drawn_head[entry];
+    const int j = index_in(s, head, cluster);
+    assert(j >= 0);
+    /* Each preceding entry has one header ahead of its cluster slots. */
+    bits32_set(s->skipped[slice], (size_t)(head - entry + j));
 }
 
 /* The camera's draw tags each pixel with its triangle, a spectator's with
  * its cluster; both count from 1 across the drawn list. */
 static bool
 writer(const raster_attachment_t* self, int entry, r3d_span_writer_t* out) {
-    raster_cull_t* s = self->state;
-    const r3d_lit_mesh_t* mesh = raster_drawn_at(s->raster, entry)->mesh;
-    *out = (r3d_span_writer_t){.span = raster_attachment_tag};
-    if (s->spectating) {
-        out->step = R3D_SPAN_STEP_CLUSTER;
-        out->value = 1U + (uint32_t)s->next_cluster;
-    } else {
-        out->step = R3D_SPAN_STEP_TRIANGLE;
-        out->value = 1U + (uint32_t)s->next_triangle;
-    }
-    s->next_cluster += mesh->cluster_count;
-    s->next_triangle += mesh->triangle_count;
+    const raster_cull_t* s = self->state;
+    *out = (r3d_span_writer_t){.span = raster_attachment_tag,
+                               .step = s->spectating ? R3D_SPAN_STEP_CLUSTER : R3D_SPAN_STEP_TRIANGLE,
+                               .value = s->tag_base[entry]};
     return true;
 }
 
@@ -184,15 +204,26 @@ count_vertices(r3d_pipeline_counts_t* counts, const r3d_lod_morph_t* morph, cons
     }
 }
 
-/* The fates of the instance at `w`'s `count` kept clusters: hidden where set
- * up, else not set up. */
+/* Depth skips take precedence over the replay until pixel tags establish coverage. */
 static void
 mark_set_up(raster_cull_t* s, const drawn_at_t* w, const uint16_t* kept, int count) {
     for (int k = 0; k < count; k++) {
         const int j = index_in(s, w->at, kept[k]);
         assert(j >= 0);
-        s->fate[w->base + j] = s->set_up[k] != 0 ? RASTER_FATE_HIDDEN : RASTER_FATE_NOT_SET_UP;
+        const size_t slot = (size_t)(w->base + j);
+        if (bits32_get(s->skipped[0], slot) || bits32_get(s->skipped[1], slot)) {
+            s->fate[slot] = RASTER_FATE_SKIPPED;
+        } else {
+            s->fate[slot] = s->set_up[k] != 0 ? RASTER_FATE_HIDDEN : RASTER_FATE_NOT_SET_UP;
+        }
     }
+}
+
+static __attribute__((noinline)) void
+count_buffers(const raster_t* raster, uint16_t** culled, r3d_pipeline_vertex_t** vertices) {
+    const raster_buffers_t buffers = raster_carve(raster);
+    *culled = buffers.culled;
+    *vertices = buffers.cs;
 }
 
 /* After the camera's draw, which picked each instance's level, its drawn
@@ -205,36 +236,40 @@ static void
 count_frame(raster_cull_t* s, const raster_t* raster) {
     list_drawn(s, raster);
     memset(s->fate, RASTER_FATE_CULLED, (size_t)s->clusters);
-    const raster_buffers_t b = raster_carve(raster);
+    uint16_t* culled;
+    r3d_pipeline_vertex_t* vertices;
+    count_buffers(raster, &culled, &vertices);
     const bool culls = raster_settings(raster).cull; /* whether the frame culled at all */
     drawn_at_t w = {0};
     for (int i = 0; i < raster_drawn_count(raster); i++) {
         const r3d_instance_t* instance = raster_drawn_at(raster, i);
-        r3d_lit_mesh_t counted_mesh = *instance->mesh;
+        const r3d_lit_mesh_t* mesh = instance->mesh;
         const r3d_batch_draw_t* copy = raster_drawn_copy(raster, i);
         if (copy != NULL) {
-            r3d_batch_copy_mesh(copy->batch, instance->mesh, copy->copy, &counted_mesh);
+            if (mesh == copy->batch->far) {
+                s->frame.copies_far++;
+            }
+            r3d_batch_copy_mesh(copy->batch, mesh, copy->copy, &s->count_mesh);
+            mesh = &s->count_mesh;
         }
-        const r3d_lit_mesh_t* mesh = &counted_mesh;
-        r3d_lens_t lens;
-        raster_lens(raster, &s->camera, mesh->position_scale, &lens);
-        raster_drawn_place(raster, i, &lens);
+        raster_lens(raster, &s->camera, mesh->position_scale, &s->count_lens);
+        raster_drawn_place(raster, i, &s->count_lens);
         const uint16_t* kept = &s->drawn[w.at + 1];
         int count = s->drawn[w.at];
         if (culls) {
-            kept = b.culled;
-            count = r3d_pipeline_cull_counted(mesh, &lens, instance->lod_coarse, raster_lod_dithering(raster, instance),
-                                              b.culled, &s->walk, &s->frame.counts);
+            kept = culled;
+            count =
+                r3d_pipeline_cull_counted(mesh, &s->count_lens, instance->lod_coarse,
+                                          raster_lod_dithering(raster, instance), culled, &s->walk, &s->frame.counts);
         } else {
             keep_drawn(mesh, kept, count, &s->frame.counts);
         }
-        r3d_lod_morph_t morph;
-        raster_lod_morph(raster, &s->camera, instance, &lens, &morph);
-        r3d_pipeline_transform_morphed(mesh, &lens, &morph, kept, count, b.cs, NULL, false);
+        raster_lod_morph(raster, &s->camera, instance, &s->count_lens, &s->count_morph);
+        r3d_pipeline_transform_morphed(mesh, &s->count_lens, &s->count_morph, kept, count, vertices, NULL, false);
         for (int k = 0; k < count; k++) {
-            count_vertices(&s->frame.counts, &morph, mesh, kept[k]);
+            count_vertices(&s->frame.counts, &s->count_morph, mesh, kept[k]);
         }
-        r3d_pipeline_count_triangles(mesh, &lens, kept, count, b.cs, &s->frame.counts, s->set_up);
+        r3d_pipeline_count_triangles(mesh, &s->count_lens, kept, count, vertices, &s->frame.counts, s->set_up);
         mark_set_up(s, &w, kept, count);
         walk_next(s, &w);
     }
@@ -362,8 +397,8 @@ mark_covered(raster_cull_t* s, const raster_t* raster) {
     }
 }
 
-/* A cluster owning a covered triangle is drawn; then the fates are counted. */
-static void
+/* Keep coverage's raster buffers off the stack while count_frame() transforms vertices. */
+static __attribute__((noinline)) void
 tally(raster_cull_t* s, const raster_t* raster) {
     mark_covered(s, raster);
     drawn_at_t w = {0};
@@ -456,15 +491,15 @@ world_bounds(const raster_t* raster) {
     return bounds;
 }
 
-/* From `observer` when given, else from cullview.from's pose, written to
- * `pose`; the lens is the camera's either way. */
-static render_view_t
-spectator_view(const raster_cull_t* s, const raster_t* raster, const transformf_t* observer, transformf_t* pose) {
+/* Keep the spectator's view temporary off the stack during count_frame(). */
+static __attribute__((noinline)) void
+spectator_view(raster_cull_t* s, const raster_t* raster, const transformf_t* observer) {
     const render_view_t* camera = &s->camera;
+    transformf_t* pose = &s->spectator_pose;
     const box3f_t bounds = world_bounds(raster);
     const vec3f_t centre = box3f_centre(bounds);
     const vec3f_t half = box3f_half_extent(bounds);
-    const float radius = sqrtf(vec3f_dot(half, half));
+    const float radius = vec3f_length(half);
     const float tan_half = render_view_half_fov_short_tan(camera);
     const float near_z = mathf_max(camera->lens.near_z, radius * SPECTATOR_NEAR);
     if (observer != NULL) {
@@ -478,9 +513,8 @@ spectator_view(const raster_cull_t* s, const raster_t* raster, const transformf_
                                       (vec3f_t){0.0F, CHASE_UP * radius, 0.0F});
         *pose = transformf_looking(eye, vec3f_sub(ahead, eye), vec3f_unit_y());
     }
-    render_view_t view = render_view_make(pose, tan_half, near_z, camera->viewport);
-    view.present = camera->present;
-    return view;
+    s->spectator = render_view_make(pose, tan_half, near_z, camera->viewport);
+    s->spectator.present = camera->present;
 }
 
 /* The census list of each instance: its culled drawn clusters, or its kept
@@ -510,7 +544,7 @@ static void paint_picture(raster_cull_t* s, const raster_t* raster, const gfx_ta
 
 /* The culled clusters' picture painted and kept with its depth, for the
  * kept clusters' to be layered on. */
-static void
+static __attribute__((noinline)) void
 keep_under(raster_cull_t* s, const raster_t* raster) {
     const raster_buffers_t b = raster_carve(raster);
     const int index = attachment_index(raster, s);
@@ -546,7 +580,7 @@ raster_cull_second_view(void* state, const raster_t* raster, const transformf_t*
             if (!s->spectated) {
                 return false;
             }
-            s->spectator = spectator_view(s, raster, observer, &s->spectator_pose);
+            spectator_view(s, raster, observer);
             s->spectating = true;
             s->pass = RASTER_CULL_PASS_CULLED;
             list_clusters(s, raster, true);
@@ -674,8 +708,13 @@ show(const raster_attachment_t* self, const raster_t* raster, const gfx_target_t
 
 raster_attachment_t
 raster_cull_view(void* state) {
-    return (raster_attachment_t){
-        .format = IMAGE_U32, .clear = clear, .begin = begin, .writer = writer, .show = show, .state = state};
+    return (raster_attachment_t){.format = IMAGE_U32,
+                                 .clear = clear,
+                                 .begin = begin,
+                                 .writer = writer,
+                                 .show = show,
+                                 .hidden_skipped = hidden_skipped,
+                                 .state = state};
 }
 
 /* The camera's frustum to `depth` world units, its apex at the camera. */
@@ -745,7 +784,7 @@ raster_cull_overlay(void* state, int width, int height) {
         r3d_lens_t lens;
         r3d_lens_init(&lens, &seen, 1);
         const vec3f_t half = box3f_half_extent(world_bounds(raster));
-        const float depth = sqrtf(vec3f_dot(half, half));
+        const float depth = vec3f_length(half);
         frustum_lines(&lens, &s->camera, depth, RGB565BE(FRUSTUM_RGB));
     }
 }

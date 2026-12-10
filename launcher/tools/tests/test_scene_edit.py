@@ -1,6 +1,5 @@
 """scene_edit: placements read from a scene, and changed ones written back with nothing else in the file touched."""
 
-import collections
 import contextlib
 import io
 import json
@@ -8,6 +7,7 @@ import pathlib
 import sys
 import tempfile
 import tomlkit
+import tomllib
 import unittest
 from unittest import mock
 
@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from scene import scene_edit  # noqa: E402
 from test_r3d_import import (  # noqa: E402
-    FIT, FIT_HEAD, HEAD, NO_LEVELS, PATH, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object, tree_scenes,
+    HEAD, NO_LEVELS, camera, renderer, sun_object,
     write_import, write_scene)
 
 SUN_LINE = "rotation = [40.0, 30.0, 0.0]   # toward the front: above and to the right\n"
@@ -71,31 +71,63 @@ class SceneEditTests(unittest.TestCase):
         self.assertEqual(self.scene.read_bytes(), self.before)
         self.assertEqual(sorted(self.folder.iterdir()), listing)
 
+    def test_component_fields_can_be_changed(self):
+        self.assertEqual(run("set", self.scene, "--set", "camera.camera.near_z=2")[0], 0)
+        objects = json.loads(run("read", self.scene)[1])["objects"]
+        camera = next(item for item in objects if item["name"] == "camera")
+        self.assertEqual(camera["components"]["camera"]["near_z"], 2)
+
+    def test_component_add_and_remove(self):
+        self.assertEqual(run("add-component", self.scene, "box", "camera")[0], 0)
+        self.assertIn(b"[objects.camera]", self.scene.read_bytes())
+        self.assertEqual(run("remove-component", self.scene, "box", "camera")[0], 0)
+        self.assertEqual(run("read", self.scene)[0], 0)
+
+    def test_add_camera_writes_only_an_empty_table(self):
+        self.assertEqual(run("add-component", self.scene, "box", "camera")[0], 0)
+        objects = tomllib.loads(self.scene.read_text())["objects"]
+        self.assertEqual(next(obj["camera"] for obj in objects if obj["name"] == "box"), {})
+
+    def test_add_component_reports_all_required_fields_before_writing(self):
+        code, _, error = run("add-component", self.scene, "box", "director")
+        self.assertEqual(code, 1)
+        self.assertRegex(error, r"director.*timeline.*bind")
+        self.assertEqual(self.scene.read_bytes(), self.before)
+
+    def test_add_component_accepts_required_fields(self):
+        clip = self.folder / "flight.anim.toml"
+        clip.write_text('source = "flight.glb"\nanimation = "flight"\n')
+        code, _, error = run("add-component", self.scene, "camera", "director", "--set",
+                             'director.timeline="flight"', "--set", 'director.bind={ camera = "camera" }')
+        self.assertEqual(code, 0, error)
+        director = json.loads(run("read", self.scene)[1])["objects"][2]["components"]["director"]
+        self.assertEqual(director["bind"], {"camera": "camera"})
+        self.assertEqual(director["wrap"], "hold")
+        self.assertFalse(director["play"])
+
+    def test_locked_transform_field(self):
+        objects = json.loads(run("read", self.scene)[1])["objects"]
+        self.assertIn("transform", objects[0]["locked"])
+        self.assert_refused("ground.transform.position=1,2,3", why="baked")
+
     def test_read_lists_every_object_as_authored_with_defaults(self):
         code, out, _ = run("read", self.scene)
         self.assertEqual(code, 0)
         objects = {item["name"]: item for item in json.loads(out)["objects"]}
         self.assertEqual(list(objects), ["ground", "sun", "camera", "box", "lid", "shelf", "pet"])
-        self.assertEqual(objects["box"], dict(name="box", parent=None, kind="mesh_renderer", baked=False,
-                                              locked=None, position=[1.0, 2.0, 3.0], rotation=[0.0] * 3,
-                                              scale=[1.0] * 3))
+        self.assertEqual(objects["box"], dict(name="box", parent=None, locked={},
+            transform=dict(position=[1.0, 2.0, 3.0], rotation=[0.0] * 3, scale=[1.0] * 3),
+            components=dict(mesh_renderer=dict(mesh="mesh.import.toml", bake=False))))
         self.assertEqual(objects["lid"]["parent"], "box")
-        self.assertTrue(objects["ground"]["baked"])
-        self.assertEqual((objects["sun"]["kind"], objects["sun"]["rotation"]), ("light", [40.0, 30.0, 0.0]))
+        self.assertTrue(objects["ground"]["components"]["mesh_renderer"]["bake"])
+        self.assertIn("light", objects["sun"]["components"])
+        self.assertEqual(objects["sun"]["transform"]["rotation"], [40.0, 30.0, 0.0])
 
-    def test_read_says_why_set_would_refuse_each_object(self):
+    def test_read_says_why_set_would_refuse_a_baked_transform(self):
         _, out, _ = run("read", self.scene)
         locked = {item["name"]: item["locked"] for item in json.loads(out)["objects"]}
-        self.assertEqual([name for name, why in locked.items() if why is None], ["box", "lid", "shelf", "pet"])
-        self.assertRegex(locked["ground"], "baked")
-        self.assertRegex(locked["sun"], "light")
-        self.assertRegex(locked["camera"], "camera")
-        # What read says is what set does: each locked object is refused for the reason read gave.
-        for name, why in locked.items():
-            if why is not None:
-                code, _, err = run("set", self.scene, "--set", f"{name}.position=1,2,3")
-                self.assertEqual(code, 1)
-                self.assertIn(why, err)
+        self.assertEqual([name for name, why in locked.items() if why], ["ground", "sun", "camera"])
+        self.assert_refused("ground.transform.position=1,2,3", why=locked["ground"]["transform"])
 
     def test_read_writes_its_json_to_a_file_when_asked(self):
         out_path = self.folder / "objects.json"
@@ -112,24 +144,24 @@ class SceneEditTests(unittest.TestCase):
 
     def test_an_existing_value_changes_in_place_and_keeps_its_comment(self):
         before = self.lines()
-        self.assertEqual(run("set", self.scene, "--set", "box.position=0.5,-2,4.25")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "box.transform.position=0.5,-2,4.25")[0], 0)
         after = self.lines()
         changed = [(old, new) for old, new in zip(before, after) if old != new]
         self.assertEqual(len(after), len(before))
         self.assertEqual(changed, [(BOX_POSITION, "position = [0.5, -2.0, 4.25]  # on the table\n")])
 
     def test_a_value_over_several_lines_keeps_its_layout(self):
-        self.assertEqual(run("set", self.scene, "--set", "shelf.position=4,5,6")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "shelf.transform.position=4,5,6")[0], 0)
         self.assertIn(SHELF_POSITION.replace("1.0", "4.0").replace("2.0", "5.0").replace("3.0", "6.0"), self.scene.read_text())
 
     def test_a_skinned_renderer_is_placed(self):
-        self.assertEqual(run("set", self.scene, "--set", "pet.position=0.5,0,-0.25", "--set", "pet.scale=2,2,2")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "pet.transform.position=0.5,0,-0.25", "--set", "pet.transform.scale=2,2,2")[0], 0)
         pet = {item["name"]: item for item in json.loads(run("read", self.scene)[1])["objects"]}["pet"]
-        self.assertEqual((pet["kind"], pet["baked"]), ("skinned_renderer", False))
-        self.assertEqual((pet["position"], pet["scale"]), ([0.5, 0.0, -0.25], [2.0, 2.0, 2.0]))
+        self.assertIn("skinned_renderer", pet["components"])
+        self.assertEqual((pet["transform"]["position"], pet["transform"]["scale"]), ([0.5, 0.0, -0.25], [2.0, 2.0, 2.0]))
 
     def test_the_last_of_two_values_for_one_field_stays(self):
-        self.assertEqual(run("set", self.scene, "--set", "lid.position=1,1,1", "--set", "lid.position=2,2,2")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "lid.transform.position=1,1,1", "--set", "lid.transform.position=2,2,2")[0], 0)
         text = self.scene.read_text()
         self.assertIn("position = [2.0, 2.0, 2.0]" + chr(10), text)
         self.assertNotIn("position = [1.0, 1.0, 1.0]", text)
@@ -137,72 +169,72 @@ class SceneEditTests(unittest.TestCase):
 
     def test_a_missing_value_is_one_added_line_in_its_object(self):
         before = self.lines()
-        self.assertEqual(run("set", self.scene, "--set", "lid.scale=1.5,1.5,2")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "lid.transform.scale=1.5,1.5,2")[0], 0)
         after = self.lines()
         added = after.index("scale = [1.5, 1.5, 2.0]\n")
         self.assertEqual(after[:added] + after[added + 1:], before)
         self.assertEqual(after[added - 1], 'parent = "box"\n')
 
     def test_added_values_take_the_scene_formats_order(self):
-        self.assertEqual(run("set", self.scene, "--set", "lid.scale=2,2,2", "--set", "lid.position=0,1,0")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "lid.transform.scale=2,2,2", "--set", "lid.transform.position=0,1,0")[0], 0)
         after = self.lines()
         lid = after.index('name = "lid"\n')
         self.assertEqual(after[lid + 1:lid + 4], ['parent = "box"\n', "position = [0.0, 1.0, 0.0]\n",
                                                   "scale = [2.0, 2.0, 2.0]\n"])
 
     def test_several_values_in_one_call(self):
-        self.assertEqual(run("set", self.scene, "--set", "box.rotation=0,90,0", "--set", "lid.position=0,1,0")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "box.transform.rotation=0,90,0", "--set", "lid.transform.position=0,1,0")[0], 0)
         objects = {item["name"]: item for item in json.loads(run("read", self.scene)[1])["objects"]}
-        self.assertEqual(objects["box"]["rotation"], [0.0, 90.0, 0.0])
-        self.assertEqual(objects["lid"]["position"], [0.0, 1.0, 0.0])
+        self.assertEqual(objects["box"]["transform"]["rotation"], [0.0, 90.0, 0.0])
+        self.assertEqual(objects["lid"]["transform"]["position"], [0.0, 1.0, 0.0])
 
     def test_windows_line_ends_stay(self):
         self.scene.write_bytes(self.before.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
-        self.assertEqual(run("set", self.scene, "--set", "lid.position=0,1,0")[0], 0)
+        self.assertEqual(run("set", self.scene, "--set", "lid.transform.position=0,1,0")[0], 0)
         text = self.scene.read_bytes()
         self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
         self.assertIn(b"position = [0.0, 1.0, 0.0]\r\n", text)
 
     def test_a_baked_renderer_is_refused(self):
-        self.assert_refused("ground.position=1,0,0", why="'ground' is baked")
+        self.assert_refused("ground.transform.position=1,0,0", why="baked renderer")
 
-    def test_a_light_and_a_camera_are_refused(self):
-        self.assert_refused("sun.rotation=10,30,0", why="'sun' is a light")
-        self.assert_refused("camera.position=0,1,0", why="'camera' is a camera")
+    def test_a_light_and_a_camera_have_locked_transforms(self):
+        self.assert_refused("sun.transform.rotation=10,30,0", why="every bake traces")
+        self.assert_refused("camera.transform.position=0,1,0", why="every bake traces")
 
     def test_one_refusal_writes_none_of_the_call(self):
-        self.assert_refused("box.position=9,9,9", "ground.scale=2,2,2", why="'ground' is baked")
+        self.assert_refused("box.transform.position=9,9,9", "ground.transform.scale=2,2,2", why="baked renderer")
 
     def test_a_result_the_scene_rules_refuse_is_not_written(self):
-        self.assert_refused("box.scale=0,1,1", why="scale must be positive")
+        self.assert_refused("box.transform.scale=0,1,1", why="scale must be positive")
 
     def test_a_check_that_cannot_read_the_result_puts_the_file_back(self):
         load = scene_edit.import_settings.load_scene
         with mock.patch.object(scene_edit.import_settings, "load_scene", side_effect=[load(self.scene), OSError("held")]):
-            self.assert_refused("box.position=9,9,9", why="held")
+            self.assert_refused("box.transform.position=9,9,9", why="held")
 
     def test_unknown_objects_fields_and_values_are_refused(self):
-        self.assert_refused("chair.position=0,0,0", why="no object 'chair'")
-        self.assert_refused("box.colour=0,0,0", why="FIELD is one of position, rotation, scale")
-        self.assert_refused("box.position=0,0", why="3 numbers")
-        self.assert_refused("box.position=0,0,0,0", why="3 numbers")
-        self.assert_refused("box.position=0,x,0", why="could not convert")
-        self.assert_refused("box=0,0,0", why="expected NAME.FIELD=X,Y,Z")
+        self.assert_refused("chair.transform.position=0,0,0", why="no object 'chair'")
+        self.assert_refused("box.transform.colour=0,0,0", why="transform.colour")
+        self.assert_refused("box.transform.position=0,0", why="3 numbers")
+        self.assert_refused("box.transform.position=0,0,0,0", why="3 numbers")
+        self.assert_refused("box.transform.position=0,x,0", why="could not convert")
+        self.assert_refused("box=0,0,0", why="expected NAME.COMPONENT.FIELD=VALUE")
 
     def test_only_a_scene_file_is_written(self):
         mesh = self.folder / "mesh.import.toml"
         before = mesh.read_bytes()
-        code, _, err = run("set", mesh, "--set", "mesh.position=0,0,0")
+        code, _, err = run("set", mesh, "--set", "mesh.transform.position=0,0,0")
         self.assertEqual((code, mesh.read_bytes()), (1, before))
         self.assertIn("only a .scene.toml is written", err)
         backup = self.folder / "scene.scene.toml.bak"
         backup.write_bytes(self.before)
-        self.assertEqual(run("set", backup, "--set", "box.position=0,0,0")[0], 1)
+        self.assertEqual(run("set", backup, "--set", "box.transform.position=0,0,0")[0], 1)
         self.assertEqual(backup.read_bytes(), self.before)
 
     def test_a_missing_or_invalid_scene_is_refused_without_a_traceback(self):
         absent = self.folder / "absent.scene.toml"
-        for command in (["read", absent], ["set", absent, "--set", "box.position=0,0,0"]):
+        for command in (["read", absent], ["set", absent, "--set", "box.transform.position=0,0,0"]):
             code, out, err = run(*command)
             self.assertEqual((code, out), (1, ""))
             self.assertIn("absent.scene.toml", err)
@@ -254,13 +286,13 @@ class KeysEditTests(unittest.TestCase):
         self.keys = self.folder / "walk.keys.toml"
         self.keys.write_text(WALK_KEYS, newline="\n")
         (self.folder / "walk.anim.toml").write_text(WALK_ANIM)
-        objects = (renderer(extra="bake = true\n" + PATH) + sun_object() + camera_object("walker", "walk.anim.toml")
+        objects = (renderer(extra="bake = true\n") + sun_object() + camera_object("walker", "walk.anim.toml")
                    + camera_object("flyer", "fly.anim.toml") + camera_object("still"))
         self.scene = write_scene(self.folder, objects, HEAD)
         self.before = self.keys.read_bytes()
 
     def set_keys(self, *keys):
-        return run("set-keys", self.keys, *(part for key in keys for part in ("--key", key)))
+        return run("set-keys", self.keys, *(f"--key={key}" for key in keys))
 
     def assert_refused(self, *keys, why):
         """`set-keys` with `keys` exits 1 naming `why`, and leaves the folder as it was."""
@@ -276,19 +308,14 @@ class KeysEditTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         return {item["name"]: item for item in json.loads(out)["objects"]}
 
-    def test_read_gives_each_camera_its_path_and_whether_bakes_read_it(self):
+    def test_read_lists_each_camera_director(self):
         objects = self.read_objects()
-        walker, flyer = objects["walker"]["path"], objects["flyer"]["path"]
-        self.assertEqual(pathlib.Path(walker["keys"]), self.keys.resolve())
-        self.assertEqual(pathlib.Path(walker["anim"]), (self.folder / "walk.anim.toml").resolve())
-        self.assertTrue(walker["feeds_bakes"])
-        self.assertEqual((flyer["keys"], flyer["feeds_bakes"]), (None, False))
-        self.assertIsNone(objects["still"]["path"])
-        self.assertNotIn("path", objects["mesh"])
-
-    def test_a_camera_path_no_bake_reads_feeds_no_bakes(self):
-        self.scene.write_text(self.scene.read_text().replace(PATH, ""))
-        self.assertFalse(self.read_objects()["walker"]["path"]["feeds_bakes"])
+        walker = objects["walker"]["components"]["director"]
+        flyer = objects["flyer"]["components"]["director"]
+        self.assertEqual((walker["timeline"], walker["bind"]), ("walk", {"camera": "walker"}))
+        self.assertEqual((flyer["timeline"], flyer["bind"]), ("fly", {"camera": "flyer"}))
+        self.assertNotIn("director", objects["still"]["components"])
+        self.assertNotIn("director", objects["mesh"]["components"])
 
     def test_read_keys_lists_the_keys_as_authored(self):
         code, out, _ = run("read-keys", self.keys)
@@ -377,25 +404,8 @@ class KeysEditTests(unittest.TestCase):
         self.assertIn("increase strictly", err)
 
 
-    def test_a_fit_feeds_bakes_with_probes_or_without(self):
-        """A fit takes reference views along the path whenever there is one, probes or not."""
-        for body, fit in ((SIMPLIFY + VARIANT, FIT),
-                          (SIMPLIFY + "probes = { face = 64 }\n" + VARIANT, FIT.replace("budget = 8\n", ""))):
-            with self.subTest(probes="probes" in body):
-                write_import(self.folder, output=VARIANT_OUTPUT, body=body)
-                fitted = renderer(extra='bake = true\nvariant = "mesh"\n' + fit)
-                self.scene.write_text(FIT_HEAD + fitted + sun_object() + camera_object("walker", "walk.anim.toml"))
-                self.assertTrue(self.read_objects()["walker"]["path"]["feeds_bakes"])
-
-    def test_only_the_scene_camera_path_feeds_bakes(self):
-        self.scene.write_text(self.scene.read_text().replace('"fly.anim.toml"', '"walk.anim.toml"'))
-        objects = self.read_objects()
-        self.assertEqual(objects["flyer"]["path"]["keys"], objects["walker"]["path"]["keys"])
-        self.assertEqual((objects["walker"]["path"]["feeds_bakes"], objects["flyer"]["path"]["feeds_bakes"]),
-                         (True, False))
-
-    def test_a_clip_file_that_does_not_read_is_refused_without_a_traceback(self):
-        (self.folder / "walk.anim.toml").write_text('source = "walk.keys.toml"\n')
+    def test_a_missing_timeline_is_refused_without_a_traceback(self):
+        (self.folder / "walk.anim.toml").unlink()
         code, out, err = run("read", self.scene)
         self.assertEqual((code, out), (1, ""))
         self.assertIn("walk.anim.toml", err)
@@ -481,40 +491,6 @@ class KeysEditTests(unittest.TestCase):
         self.assertEqual(self.set_keys(WALK[0], WALK[1], "2:5:0,1,-6:0,1,0")[0], 0)
         self.assertIn("[[ keys ]]\nt = 5\neye = [0, 1, -6]\n", self.keys.read_text())
 
-
-class RecordedPoses:
-    """bake.Poses as stage_keys asks it, recording which cameras' paths a bake samples."""
-
-    def __init__(self):
-        self.cameras = []
-
-    def digest(self, camera, every_ms, size, tools, unavailable=None):
-        self.cameras.append(camera)
-        return "poses"
-
-    def reason(self, unavailable):
-        return ""
-
-
-class FeedsBakesTreeTests(unittest.TestCase):
-    def test_feeds_bakes_is_true_exactly_where_a_bake_samples_the_path(self):
-        """On every scene in the tree whose camera has a path, read's feeds_bakes says whether any of its bakes'
-        keys samples that path (bake.stage_keys asking Poses for it): the rule stays the bake's."""
-        from bake import bake
-
-        checked = 0
-        for path in tree_scenes():
-            scene = scene_edit.import_settings.load_scene(path)
-            if scene.camera is None or scene.camera.component.path is None:
-                continue
-            with self.subTest(scene=path.name):
-                poses = RecordedPoses()
-                for job in scene.renderers:
-                    bake.stage_keys(job, scene, collections.defaultdict(str), None, poses)
-                sampled = any(camera is scene.camera.component for camera in poses.cameras)
-                self.assertEqual(scene_edit.path_baked(scene), sampled)
-                checked += sampled
-        self.assertGreater(checked, 0, "no scene in the tree has a path a bake reads")
 
 
 if __name__ == "__main__":

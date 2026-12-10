@@ -3,36 +3,45 @@
 import json
 import math
 import struct
+from pathlib import Path
 
 from asset.asset_pack import NAME_BYTES, PackError, build_pack, parse_pack
 from build.name_hash import name_hash
 from r3d import lcol_asset, lod_asset, mesh_asset, morph_asset
 from r3d.lcol_asset import NAME_SUFFIX
-from r3d.texture import texture_asset
+from r3d.curves import curve_format
+from r3d.texture import luvs_layout, texture_asset
 
 SUFFIX = ".bundle"
 MANIFEST = "copies"
 MANIFEST_TYPE = b"MCOP"
-VERSION = 1
+VERSION = 2
 HEADER = struct.Struct("<HHIII")
 U16_MAX = (1 << 16) - 1
 NAME = struct.Struct(f"<{NAME_BYTES}s")
 TRANSFORM_AXES = 3
 TRANSFORM = struct.Struct(f"<{TRANSFORM_AXES * (TRANSFORM_AXES + 1)}f")
 RENDERER = struct.Struct(f"<H{NAME_BYTES}s")
+FAR = struct.Struct(f"<{NAME_BYTES}sf")
 METADATA = struct.Struct("<4I")
 METADATA_FIELDS = ("owner", "first", "source", "match")
 HASH_HEX_DIGITS = 8
+PART_SUFFIX = "~p"
+FAR_SUFFIX = "~far"
 
 
-def shape_id(mesh, rule, first):
+def start_file(job, work):
+    """Path to the asset-named start bundle in a work directory."""
+    return Path(work) / (job.asset_name + SUFFIX)
+
+
+def shape_id(mesh, rule, first, *, sibling=""):
     """A bounded shape id, stable under output ordering and copy count."""
-    from r3d.texture import uv_transfer  # numpy; bake.py reads SUFFIX without it
     key = name_hash(json.dumps([mesh, rule, first], sort_keys=True))
     suffix = f".{key:0{HASH_HEX_DIGITS}x}"
-    longest = max(len(NAME_SUFFIX), len(uv_transfer.NAME_SUFFIX),
-                  len(f"{uv_transfer.TEXTURE_SUFFIX}{uv_transfer.MATERIALS_MAX - 1}"))
-    room = NAME_BYTES - 1 - len(suffix) - longest
+    longest = max(len(NAME_SUFFIX), len(luvs_layout.NAME_SUFFIX),
+                  len(f"{luvs_layout.TEXTURE_SUFFIX}{luvs_layout.MATERIALS_MAX - 1}"))
+    room = NAME_BYTES - 1 - len(suffix) - len(sibling) - longest
     result = mesh.split(".", 1)[0][:max(room, 0)] + suffix
     return result
 
@@ -41,6 +50,17 @@ def copy_name(owner, mesh, index):
     name = f"{owner}.{mesh.rsplit('.', 1)[-1]}.{index}"
     return name if len(name.encode("ascii")) < NAME_BYTES else f"{mesh}.{index}"
 
+
+def part_name(name, index):
+    """The first part keeps the rest id. Other ids leave room for asset siblings."""
+    if index == 0:
+        return name
+    suffix = f"{PART_SUFFIX}{index}"
+    room = NAME_BYTES - 1 - len(suffix) - len(NAME_SUFFIX)
+    if len(name) > room:
+        key = f".{name_hash(name):0{HASH_HEX_DIGITS}x}"
+        name = name[:room - len(key)] + key
+    return lcol_asset.sibling_name(name, suffix)
 
 def field(value, what):
     raw = value.encode("ascii")
@@ -63,16 +83,20 @@ def encode_manifest(copies):
     for row in copies:
         metadata = []
         for key in METADATA_FIELDS:
-            value = json.dumps(row[key], sort_keys=True) if key == "match" else row[key]
+            value = row[key]
+            if key == "match":
+                value = json.dumps(value, sort_keys=True)
             if "\0" in value:
                 raise PackError("mesh bundle metadata contains NUL")
             if value not in offsets:
                 offsets[value] = len(strings)
                 strings.extend(value.encode("utf-8") + b"\0")
             metadata.append(offsets[value])
+        far = row.get("far", "")
         records.append(NAME.pack(field(row["name"], "copy")) +
                        TRANSFORM.pack(*[v for axis in row["matrix"] for v in axis], *row["position"]) +
                        RENDERER.pack(row["colour_set"], field(row["mesh"], "mesh")) +
+                       FAR.pack(field(far, "far mesh") if far else b"", row.get("far_error", 0.0)) +
                        METADATA.pack(*metadata))
     data = b"".join(records)
     result = HEADER.pack(VERSION, 0, len(copies), HEADER.size + len(data), len(strings)) + data + strings
@@ -86,7 +110,7 @@ def decode_manifest(data):
     version, reserved, count, at, size = HEADER.unpack_from(data)
     if version != VERSION:
         raise PackError("unknown mesh bundle manifest version")
-    stride = NAME.size + TRANSFORM.size + RENDERER.size + METADATA.size
+    stride = NAME.size + TRANSFORM.size + RENDERER.size + FAR.size + METADATA.size
     if reserved or count > U16_MAX or at != HEADER.size + count * stride or at + size != len(data):
         raise PackError("mesh bundle manifest sections are invalid")
     strings = data[at:]
@@ -100,10 +124,16 @@ def decode_manifest(data):
         offset += TRANSFORM.size
         colour_set, mesh = RENDERER.unpack_from(data, offset)
         offset += RENDERER.size
+        far, far_error = FAR.unpack_from(data, offset)
+        offset += FAR.size
         if name in names or not all(map(math.isfinite, transform)):
             raise PackError("mesh bundle copy row is invalid")
+        far = text_at(far, "far mesh") if any(far) else ""
+        if not math.isfinite(far_error) or far_error < 0 or (not far and far_error):
+            raise PackError("mesh bundle far error is invalid")
         names.add(name)
         row = dict(name=name, mesh=text_at(mesh, "mesh"), colour_set=colour_set,
+                   far=far, far_error=far_error,
                    matrix=[list(transform[i:i + TRANSFORM_AXES])
                            for i in range(0, TRANSFORM_AXES ** 2, TRANSFORM_AXES)],
                    position=list(transform[TRANSFORM_AXES ** 2:]))
@@ -121,7 +151,8 @@ def encode(entries, copies):
     return build_pack(sorted([*entries, (MANIFEST, MANIFEST_TYPE, encode_manifest(copies))]))
 
 
-def decode(data):
+def decode(data, *, rest_only=False):
+    """Decode the bundle. A levels rebuild taking copies from its start only validates the fit's rest."""
     entries = parse_pack(data)
     if MANIFEST not in entries:
         raise PackError("mesh bundle has no manifest")
@@ -129,6 +160,11 @@ def decode(data):
     if kind != MANIFEST_TYPE:
         raise PackError("mesh bundle manifest has the wrong type")
     copies = decode_manifest(manifest)
+    if rest_only:
+        rows = [(name, kind, blob) for name, (kind, blob) in entries.items()]
+        rest = rest_asset_names(rows, rest_parts(rows, copies))
+        entries = {name: entries[name] for name in rest}
+        copies = []
     for name, (kind, blob) in entries.items():
         if kind == mesh_asset.TYPE:
             levels = entries.get(lod_asset.name_for_mesh(name))
@@ -140,18 +176,17 @@ def decode(data):
                 raise PackError("LLOD sibling has no LMSH")
             lod_asset.validate_mesh(blob, mesh[1])
         if kind == texture_asset.UVS_TYPE:
-            from r3d.texture import uv_transfer  # numpy: only a textured mesh's bundle needs it, not the firmware build
-            stem = name.removesuffix(uv_transfer.NAME_SUFFIX)
+            stem = name.removesuffix(luvs_layout.NAME_SUFFIX)
             mesh = entries.get(stem)
             if mesh is None or mesh[0] != mesh_asset.TYPE or stem == name:
                 raise PackError("LUVS sibling has no LMSH")
             try:
-                luvs = uv_transfer.decode(blob)
-                for page in range(luvs.material_count):
-                    texture = entries.get(uv_transfer.texture_name(stem, page))
+                _, materials, *_ = luvs_layout.header(blob)
+                for page in range(materials):
+                    texture = entries.get(luvs_layout.texture_name(stem, page))
                     if texture is None or texture[0] != texture_asset.TYPE:
                         raise PackError("LUVS material has no LTEX sibling")
-                    texture_asset.decode(texture[1])
+                    texture_asset.check(texture[1])
             except (ValueError, struct.error) as error:
                 raise PackError(str(error)) from error
         if kind == morph_asset.TYPE:
@@ -161,34 +196,72 @@ def decode(data):
                 raise PackError("LMOR sibling has no LMSH with levels")
             morph_asset.validate_mesh(blob, mesh[1])
     for row in copies:
-        mesh = entries.get(row["mesh"])
-        colours = entries.get(lcol_asset.name_for_mesh(row["mesh"]))
-        if mesh is None or mesh[0] != mesh_asset.TYPE or colours is None or colours[0] != lcol_asset.TYPE:
-            raise PackError("mesh bundle copy needs an LMSH and LCOL")
-        lcol_asset.validate_mesh(colours[1], mesh[1], row["colour_set"])
+        for mesh_id in filter(None, (row["mesh"], row["far"])):
+            mesh = entries.get(mesh_id)
+            colours = entries.get(lcol_asset.name_for_mesh(mesh_id))
+            if mesh is None or mesh[0] != mesh_asset.TYPE or colours is None or colours[0] != lcol_asset.TYPE:
+                raise PackError("mesh bundle copy needs an LMSH and LCOL")
+            lcol_asset.validate_mesh(colours[1], mesh[1], row["colour_set"])
+        far = row["far"]
+        if far and (entries.get(luvs_layout.name_for_mesh(far), (None,))[0] != texture_asset.UVS_TYPE
+                    or lod_asset.name_for_mesh(far) in entries):
+            raise PackError("mesh bundle far mesh needs LUVS and has no levels")
     return [(name, kind, blob) for name, (kind, blob) in sorted(entries.items())], copies
 
 
-def rest_name(entries, copies):
-    """The unique mesh not used as a copy prototype."""
-    shapes = {row["mesh"] for row in copies}
-    rests = [key for key, kind, _ in entries if kind == mesh_asset.TYPE and key not in shapes]
-    if len(rests) != 1:
-        raise PackError("a mesh bundle needs one rest mesh")
-    return rests[0]
+def part_names(name, meshes):
+    """Consecutive part ids starting from a known rest or standalone mesh."""
+    parts = [name]
+    for index in range(1, len(meshes)):
+        part = part_name(name, index)
+        if part not in meshes:
+            break
+        parts.append(part)
+    return parts
+
+def rest_parts(entries, copies, *, allow_empty=False):
+    """The rest ids in cluster range order, excluding copy prototypes."""
+    shapes = {mesh for row in copies for mesh in (row["mesh"], row.get("far")) if mesh}
+    rests = sorted(key for key, kind, _ in entries if kind == mesh_asset.TYPE and key not in shapes)
+    if not rests and not allow_empty:
+        raise PackError("a mesh bundle needs a rest mesh")
+    if len(rests) <= 1:
+        return rests
+    candidates = set(rests)
+    for name in rests:
+        parts = part_names(name, candidates)
+        if len(parts) == len(rests):
+            return parts
+    raise PackError("mesh bundle rest parts do not form one sequence")
+
+
+def rest_asset_names(entries, parts):
+    """Map each rest entry to its part id and sibling suffix."""
+    parts = set(parts)
+    names = {}
+    suffixes = {lcol_asset.TYPE: lcol_asset.NAME_SUFFIX, lod_asset.TYPE: lod_asset.NAME_SUFFIX,
+                morph_asset.TYPE: morph_asset.NAME_SUFFIX, curve_format.TYPE: curve_format.NAME_SUFFIX,
+                mesh_asset.TYPE: ""}
+    if any(kind in (texture_asset.UVS_TYPE, texture_asset.TYPE) for _, kind, _ in entries):
+        from r3d.texture import uv_transfer
+        suffixes[texture_asset.UVS_TYPE] = uv_transfer.NAME_SUFFIX
+    for key, kind, _ in entries:
+        suffix = suffixes.get(kind)
+        if kind == texture_asset.TYPE:
+            stem, marker, page = key.rpartition(uv_transfer.TEXTURE_SUFFIX)
+            if marker and page.isdecimal() and stem in parts:
+                names[key] = stem, marker + page
+        elif suffix is not None and key.removesuffix(suffix) in parts and key.endswith(suffix):
+            names[key] = key.removesuffix(suffix), suffix
+    return names
 
 
 def rename_rest(entries, copies, name):
-    """Retarget a replacement bundle's sole rest mesh and its siblings to a pack entry id."""
-    from r3d.texture import uv_transfer  # numpy; bake.py reads SUFFIX without it
-    old = rest_name(entries, copies)
-    if old == name:
+    """Retarget a replacement bundle's rest parts and siblings to a pack entry id."""
+    parts = rest_parts(entries, copies)
+    if parts[0] == name:
         return entries
-    names = {old: name}
-    for key, _, _ in entries:
-        if key.startswith(old) and key[len(old):] in (lcol_asset.NAME_SUFFIX, lod_asset.NAME_SUFFIX,
-                                                         morph_asset.NAME_SUFFIX, uv_transfer.NAME_SUFFIX):
-            names[key] = lcol_asset.sibling_name(name, key[len(old):])
-        if key.startswith(old + uv_transfer.TEXTURE_SUFFIX):
-            names[key] = lcol_asset.sibling_name(name, key[len(old):])
+    renamed = {old: part_name(name, index) for index, old in enumerate(parts)}
+    names = {key: lcol_asset.sibling_name(renamed[part], suffix)
+             for key, (part, suffix) in rest_asset_names(entries, parts).items()}
     return [(names.get(key, key), kind, blob) for key, kind, blob in entries]

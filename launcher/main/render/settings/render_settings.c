@@ -48,6 +48,7 @@ TUNE_OVERRIDE(render, cull, 1);
 /* 0 encodes depth with the clip plane's near_z: the depth-precision figures
  * render both. */
 TUNE_OVERRIDE(render, depth_fit, 1);
+TUNE_OVERRIDE(render, curves, 1);
 /* Off draws one instance a batch. */
 TUNE_OVERRIDE(render, batched, 1);
 /* Set, overrides the app's partial redraw setting either way: the board compares both. */
@@ -72,6 +73,8 @@ TUNE_OVERRIDE(render, texture_bend_steps, (int32_t)(RENDER_TEXTURE_BEND_MAX * RE
 TUNE_OVERRIDE(render, texture_affine_level, RENDER_TEXTURE_LEVEL_MAX);
 /* Overrides texture.far_level; 0 reads every level's texels. */
 TUNE_OVERRIDE(render, texture_far_level, RENDER_TEXTURE_LEVEL_MAX);
+/* Overrides settle.frame_us; 0 never refines a held view. */
+TUNE_OVERRIDE(render, settle_frame_us, RENDER_SETTLE_FRAME_US_MAX);
 
 TUNE_OWNER(anim);
 /* Override the pose-rate tiers in whole pixels and frames; an interval below
@@ -98,19 +101,22 @@ render_settings_tuned(const render_settings_t* set) {
     render_settings_t tuned = {
         tune_override(cull, s.cull) != 0,
         tune_override(depth_fit, s.depth_fit) != 0,
+        tune_override(curves, s.curves) != 0,
         tune_override(batched, s.batched) != 0,
         tune_override(partial_redraw, s.partial_redraw) != 0,
         {s.lod.tolerance_px, s.lod.hysteresis_px, tune_override(lod_coverage_permille, s.lod.coverage_permille),
          tune_override(lod_pick_every, s.lod.pick_every), tune_override(lod_triangle_budget, s.lod.triangle_budget),
          tune_override(lod_blend, s.lod.blend),
-         lod_blend_centipixels == TUNE_UNSET ? s.lod.blend_px : (float)lod_blend_centipixels / LOD_BLEND_CENTI},
+         lod_blend_centipixels == TUNE_UNSET ? s.lod.blend_px : (float)lod_blend_centipixels / LOD_BLEND_CENTI,
+         s.lod.far},
         s.anim,
         {tune_override(texture_divide_px, s.texture.divide_px),
          texture_bend_steps == TUNE_UNSET ? s.texture.affine_bend
                                           : (float)texture_bend_steps / RENDER_TEXTURE_BEND_STEPS,
          tune_override(texture_affine_level, s.texture.affine_level),
          tune_override(texture_far_level, s.texture.far_level)},
-        s.small_fill};
+        s.small_fill,
+        {tune_override(settle_frame_us, s.settle.frame_us), s.settle.hold_frames}};
     render_anim_settings_tune(&tuned.anim);
     return tuned;
 }

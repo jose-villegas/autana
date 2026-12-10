@@ -212,7 +212,7 @@ check_line_point(const render_view_t* view, const r3d_line_projector_t* fixed, c
     const float center_magnitude = fmaxf(view->lens.cx, view->lens.cy);
     const vec3f_t delta = vec3f_sub(point, view->position);
     const float z = vec3f_dot(view->forward, delta);
-    const float point_magnitude = sqrtf(vec3f_dot(point, point));
+    const float point_magnitude = vec3f_length(point);
     const float projection_magnitude = center_magnitude + view->lens.fx * point_magnitude / z;
     const float lens_bound_px = FLT_EPSILON * projection_magnitude * (float)projection_roundings;
     const float expected_x = view->lens.cx + view->lens.fx * vec3f_dot(view->screen_x, delta) / z;

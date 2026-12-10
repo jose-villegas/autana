@@ -25,6 +25,7 @@ $`d_{near}`$ is fitted each frame, apart from the clip plane:
 |---|---|---|
 | Cull every instance | `raster_draw()`, `raster_census()` | all lists first, so every instance draws with one scale |
 | Bound each kept cluster | `r3d_pipeline_cull()` | the least view depth of its box inside each frustum plane it crosses, the best of them (`box3f_plane_distance_min_inside()`) |
+| Bound each kept curve | `r3d_pipeline_fit_curves()` | the same bound for each curve box in the frustum, since curves draw after the clusters with the same scale |
 | Fit | `raster.c` | the least bound, `inverse_depth_scale_fit()`: down to a power of two, never under `near_z` |
 | Draw | `r3d_lens_set_depth_near()` | each instance's lens encodes with it; the clip plane stays `near_z` |
 | Decode | `raster_depth_near()` | the scale the picture was drawn with, for readers of depth |
@@ -36,6 +37,37 @@ ground the picture can see.
 The scale is stored beside the census list, so a draw at another render
 size encodes with the census's. Snapping to a power of two keeps it still
 while the bound drifts, so ties do not flip from frame to frame.
+
+### Backdrop
+
+A ground under the whole scene lies a few units below surfaces that sit on
+it, too few steps apart from far or high up. A backdrop renderer encodes its
+depth with $`d_{near}`$ times `R3D_BACKDROP_DEPTH_GAIN` (½), as if it were twice
+as far as it is (set where `raster.c` gives each instance its depth scale):
+
+| A surface on the ray, against the backdrop | Shows |
+|---|---|
+| In front of it | the surface, by at least a factor of two in stored depth |
+| Up to twice its distance | the surface |
+| Beyond twice its distance | the backdrop |
+
+The ratio holds at every distance, where a fixed gap under the ground does
+not. The encoding keeps the two a whole step apart while the backdrop is
+nearer than $`(1 - g) \cdot 65535 \cdot d_{near}`$, with $`g`$ the gain:
+about 32 768 $`d_{near}`$. Past that they can round to the same step. A fill
+may write up to `R3D_SPAN_DEPTH_DRIFT` codes above the encoding, so across a
+large triangle the guarantee is the encoding's, not every pixel's. The
+backdrop still bounds the fit like any instance, so its stored depth stays
+within 16 bits.
+
+Readers of the depth buffer see a backdrop pixel at twice its distance:
+
+| Reader | What it sees |
+|---|---|
+| Frame generation | the backdrop moves with half its parallax in a generated frame |
+| Contact shadows | nothing changes: they refuse only nearer depths, and a backdrop's is farther |
+| Development line overlay | lines up to twice the backdrop's distance behind it show |
+| Upscale | nothing changes: it tests only for empty pixels |
 
 Looking down from 26 m, the nearest roof is metres away while `near_z` is
 6 cm. The fitted scale gives the street about a hundred times the steps. Below,

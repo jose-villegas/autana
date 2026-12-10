@@ -122,18 +122,34 @@ scene_set_take(memory_take_fn take) {
     return replaced;
 }
 
+typedef struct {
+    anim_tracks_t tracks;
+    scene_director_blocks_t blocks;
+    uint16_t shared;
+} director_clip_t;
+
+typedef struct {
+    director_clip_t* clips;
+    uint16_t unique_count, field_count, driver_count, block_fields;
+    size_t time_keys, clip_keys;
+} director_load_t;
+
 static scene_t*
-instantiate(const scene_asset_t* asset, const anim_tracks_t* timeline, const scene_timeline_blocks_t* blocks) {
+instantiate(const scene_asset_t* asset, const director_load_t* load) {
     size_t total = place(asset, NULL);
-    size_t timeline_at = 0, drivers_at = 0, times_at = 0, slots_at = 0;
-    if (asset->timeline_count != 0) {
-        timeline_at = mem_carve(&total, sizeof(scene_timeline_t) + timeline->count * sizeof(anim_bound_t),
-                                alignof(scene_timeline_t));
-        drivers_at =
-            mem_carve(&total, blocks->drivers * sizeof(scene_timeline_driver_t), alignof(scene_timeline_driver_t));
-        times_at = mem_carve(&total, blocks->time_keys * sizeof(uint32_t), alignof(uint32_t));
-        slots_at = mem_carve(&total, blocks->clip_keys, alignof(uint8_t));
+    const size_t directors_at =
+        mem_carve(&total, asset->director_count * sizeof(scene_director_t), alignof(scene_director_t));
+    const size_t tracks_at = mem_carve(&total, load->unique_count * sizeof(anim_tracks_t), alignof(anim_tracks_t));
+    const size_t fields_at =
+        mem_carve(&total, (load->field_count - load->block_fields) * sizeof(anim_bound_t), alignof(anim_bound_t));
+    const size_t drivers_at =
+        mem_carve(&total, load->driver_count * sizeof(scene_director_driver_t), alignof(scene_director_driver_t));
+    if (load->clip_keys > SIZE_MAX - total
+        || load->time_keys > (SIZE_MAX - total - load->clip_keys) / sizeof(uint32_t)) {
+        return NULL;
     }
+    const size_t times_at = mem_carve(&total, load->time_keys * sizeof(uint32_t), alignof(uint32_t));
+    const size_t slots_at = mem_carve(&total, load->clip_keys, alignof(uint8_t));
     uint8_t* block = scene_allocate_kept(total);
     if (block == NULL) {
         return NULL;
@@ -144,17 +160,36 @@ instantiate(const scene_asset_t* asset, const anim_tracks_t* timeline, const sce
     scene->block_bytes = total;
     scene->renderer_count = asset->renderer_count + asset->skinned_renderer_count;
     (void)place(asset, scene);
-    if (asset->timeline_count != 0) {
-        scene->timeline = (scene_timeline_t*)(void*)(block + timeline_at);
-        scene->timeline->tracks = *timeline;
-        scene->timeline->drivers = (scene_timeline_driver_t*)(void*)(block + drivers_at);
-        scene->timeline->times_ms = (const uint32_t*)(const void*)(block + times_at);
-        scene->timeline->slots = block + slots_at;
-        if (blocks->time_keys != 0) {
-            memcpy(block + times_at, blocks->times_ms, blocks->time_keys * sizeof(uint32_t) + blocks->clip_keys);
+    if (asset->director_count != 0) {
+        scene->directors = (scene_director_t*)(void*)(block + directors_at);
+        scene->director_fields = (anim_bound_t*)(void*)(block + fields_at);
+        anim_tracks_t* tracks = (anim_tracks_t*)(void*)(block + tracks_at);
+        scene_director_driver_t* drivers = (scene_director_driver_t*)(void*)(block + drivers_at);
+        uint32_t* times_ms = (uint32_t*)(void*)(block + times_at);
+        uint8_t* slots = block + slots_at;
+        uint16_t copied = 0, field_first = 0;
+        for (int d = 0; d < asset->director_count; d++) {
+            const scene_asset_director_t* row = &asset->directors[d];
+            const director_clip_t* source = &load->clips[d];
+            if (source->shared == copied) {
+                tracks[copied++] = source->tracks;
+            }
+            scene_director_t* director = &scene->directors[d];
+            director->tracks = &tracks[source->shared];
+            director->field_first = field_first;
+            field_first += director->tracks->count - source->blocks.field_count;
+            if (source->blocks.drivers != 0) {
+                const scene_director_blocks_t* blocks = &source->blocks;
+                director->drivers = drivers;
+                director->times_ms = times_ms;
+                director->slots = slots;
+                drivers += blocks->drivers;
+                times_ms += blocks->time_keys;
+                slots += blocks->clip_keys;
+            }
+            anim_playhead_init(&director->clock, (anim_wrap_t)row->wrap);
+            director->clock.paused = !(row->flags & SCENE_ASSET_DIRECTOR_PLAY);
         }
-        anim_playhead_init(&scene->timeline->clock, (anim_wrap_t)asset->timeline->wrap);
-        scene->timeline->clock.paused = true;
     }
     scene->active_renderers_stale = true;
     scene->ambient_color = asset->settings->ambient_color;
@@ -194,14 +229,9 @@ request_pack_async(const char* id, asset_id_t parts, entity_t root) {
     return asset_store_load_async(pack, NULL, root);
 }
 
-/* `id`, cut to what a pack name holds: an id from the pack always fits, a
- * caller's may not. */
 static void
-copy_id(char out[ASSET_NAME_MAX], const char* id) {
-    size_t length = strlen(id);
-    if (length >= ASSET_NAME_MAX) {
-        length = ASSET_NAME_MAX - 1U;
-    }
+copy_id(char* out, size_t capacity, const char* id) {
+    const size_t length = mathi_clamp_u64(strlen(id), 0, capacity - 1U);
     (void)memcpy(out, id, length);
     out[length] = '\0';
 }
@@ -209,7 +239,7 @@ copy_id(char out[ASSET_NAME_MAX], const char* id) {
 scene_failure_t
 scene_failure_make(scene_status_t status, asset_status_t asset, const char* what) {
     scene_failure_t out = {status, asset, ""};
-    copy_id(out.what, what);
+    copy_id(out.what, sizeof out.what, what);
     return out;
 }
 
@@ -234,15 +264,21 @@ drawn_copies(const scene_renderer_t* r) {
     return r->batch != NULL ? r->batch->copy_count : 1U;
 }
 
+static void hand_out_lod_bits(scene_t* scene);
+
 /* One block of coarse bits for the meshes with levels, each renderer's
- * words its own and each copy's its own, all clear: every mesh starts at its
- * finest. */
+ * words its own and each copy's its own, then a far bit a copy for each batch
+ * with an impostor, all clear: every mesh starts at its finest. */
 static scene_failure_t
 open_lod_bits(scene_t* scene) {
     size_t words = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
-        words += R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * (size_t)drawn_copies(r);
+        words += r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) * drawn_copies(r)
+                                  : r3d_lod_instance_words(&r->mesh);
+    }
+    for (int i = 0; i < scene->asset.batch_count; i++) {
+        words += r3d_batch_far_words(&scene->batches[i]);
     }
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -253,10 +289,18 @@ open_lod_bits(scene_t* scene) {
     }
     scene->lod_bit_words = words;
     memset(scene->lod_bits, 0, words * sizeof(uint32_t));
+    hand_out_lod_bits(scene);
+    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+/* Each renderer's slice of the coarse bits, then each impostor batch's far bits. */
+static void
+hand_out_lod_bits(scene_t* scene) {
     uint32_t* next = scene->lod_bits;
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
-        const size_t copy_words = R3D_LOD_STATE_WORDS(r->mesh.lod_group_count);
+        const size_t copy_words =
+            r->batch != NULL ? R3D_LOD_STATE_WORDS(r->mesh.lod_group_count) : r3d_lod_instance_words(&r->mesh);
         r->lod_words = (uint32_t)copy_words * (uint32_t)drawn_copies(r);
         r->lod_coarse = r->lod_words > 0 ? next : NULL;
         if (r->batch != NULL) {
@@ -265,7 +309,41 @@ open_lod_bits(scene_t* scene) {
         }
         next += r->lod_words;
     }
-    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+    for (int i = 0; i < scene->asset.batch_count; i++) {
+        r3d_batch_t* batch = &scene->batches[i];
+        batch->rungs = batch->far != NULL ? next : NULL;
+        next += r3d_batch_far_words(batch);
+    }
+}
+
+static scene_failure_t
+open_batch_far(scene_t* scene, const asset_pack_t* pack, const scene_asset_far_t* far, r3d_batch_t* batch,
+               uint16_t sets) {
+    const char* mesh = scene->asset.renderers[far->renderer].mesh;
+    scene_renderer_t* r = &scene->renderers[far->renderer];
+    r->colour_sets = (uint16_t)mathi_max(sets, batch->copy_count);
+    const asset_status_t status =
+        r->mesh.lod_group_count != 0 || r->mesh.curve_count != 0
+            ? ASSET_ERR_FORMAT
+            : r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(r->colour_sets - 1U), &r->mesh);
+    if (status != ASSET_OK) {
+        return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
+    }
+    batch->far = &r->mesh;
+    batch->far_error = far->error;
+    batch->far_radius = r3d_batch_copy_radius(&r->mesh);
+    return scene_failure_make(SCENE_OK, ASSET_OK, mesh);
+}
+
+/* The count of colour sets a batch's copies name: one past the highest. */
+static uint32_t
+batch_colour_sets(const scene_asset_t* asset, const scene_asset_batch_t* row) {
+    uint32_t sets = 0;
+    for (int c = 0; c < row->copy_count; c++) {
+        const uint32_t set = asset->places[row->first_copy + c].colour_set;
+        sets = set >= sets ? set + 1U : sets;
+    }
+    return sets;
 }
 
 /* The copies of each batch: its renderer's mesh, opened at colour set 0,
@@ -286,28 +364,33 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
         const scene_asset_batch_t* row = &asset->batches[i];
         scene_renderer_t* r = &scene->renderers[row->renderer];
         const char* mesh = asset->renderers[row->renderer].mesh;
-        uint16_t sets = 0;
-        for (int c = 0; c < row->copy_count; c++) {
-            sets = asset->places[row->first_copy + c].colour_set >= sets
-                       ? (uint16_t)(asset->places[row->first_copy + c].colour_set + 1U)
-                       : sets;
-        }
-        /* The highest set opens only when every lower one is there too. */
-        r3d_lit_mesh_t highest = r->mesh;
-        highest.colors = NULL;
-        highest.face_colors = NULL;
-        const asset_status_t status = asset->renderers[row->renderer].colour_set != 0
-                                          ? ASSET_ERR_FORMAT
-                                          : r3d_lit_mesh_open_colours(pack, mesh, (uint16_t)(sets - 1U), &highest);
+        const uint32_t sets = batch_colour_sets(asset, row);
+        /* The highest set opens only when every lower one is there too; the
+         * sets' count fits the renderer's. */
+        const asset_status_t status =
+            r->mesh.curve_count != 0 || asset->renderers[row->renderer].colour_set != 0 || sets > UINT16_MAX
+                ? ASSET_ERR_FORMAT
+                : r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(sets - 1U), &r->mesh);
         if (status != ASSET_OK) {
             return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
         }
         r3d_batch_t* batch = &scene->batches[i];
         *batch = scene_asset_batch(asset, i, &r->mesh, scene->chunks);
-        r->batch = batch;
-        r->colour_sets = sets;
+        r->colour_sets = (uint16_t)sets;
+        if (row->far != SCENE_ASSET_FAR_NONE) {
+            const scene_failure_t opened = open_batch_far(scene, pack, &asset->fars[row->far], batch, r->colour_sets);
+            if (opened.status != SCENE_OK) {
+                return opened;
+            }
+        }
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+static void*
+take_curve_errors(size_t bytes, size_t align) {
+    (void)align;
+    return scene_allocate_kept(bytes);
 }
 
 /* Opens renderer `i`'s mesh and its colours. */
@@ -317,7 +400,13 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
     const char* mesh =
         lit ? scene->asset.renderers[i].mesh : scene->asset.skinned_renderers[i - scene->asset.renderer_count].mesh;
     r3d_lit_mesh_t* view = &scene->renderers[i].mesh;
-    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view);
+    const scene_renderer_t* r = &scene->renderers[i];
+    const memory_take_fn take = r->batch == NULL && !r->far_only ? take_curve_errors : NULL;
+    asset_status_t status = r3d_lit_mesh_open(pack, mesh, view, take);
+    scene->renderers[i].opened_curve_errors = view->curve_errors;
+    if (status == ASSET_ERR_MEMORY) {
+        return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, mesh);
+    }
     if (status == ASSET_OK && lit && scene->asset.renderers[i].colour_set != SCENE_ASSET_COLOUR_SET_OWN) {
         status = r3d_lit_mesh_open_colours(pack, mesh, scene->asset.renderers[i].colour_set, view);
     }
@@ -328,12 +417,19 @@ open_mesh(scene_t* scene, const asset_pack_t* pack, int i) {
         return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
     }
     scene->renderers[i].colour_sets = 1;
+    scene->renderers[i].backdrop = lit && (scene->asset.renderers[i].flags & SCENE_RENDERER_BACKDROP) != 0;
     return scene_failure_make(SCENE_OK, ASSET_OK, mesh);
 }
 
 /* Opens every renderer's mesh, then their coarse bits; stops at the first that fails. */
 static scene_failure_t
 open_meshes(scene_t* scene, const asset_pack_t* pack) {
+    for (int i = 0; i < scene->asset.batch_count; i++) {
+        scene->renderers[scene->asset.batches[i].renderer].batch = &scene->batches[i];
+    }
+    for (int i = 0; i < scene->asset.far_count; i++) {
+        scene->renderers[scene->asset.fars[i].renderer].far_only = true;
+    }
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_failure_t opened = open_mesh(scene, pack, i);
         if (opened.status != SCENE_OK) {
@@ -415,11 +511,31 @@ open_skins(scene_t* scene) {
 }
 
 static scene_failure_t
+open_probes(scene_t* scene, const asset_pack_t* pack) {
+    if (strlen(scene->root->id) + sizeof SH_PROBES_NAME_SUFFIX > ASSET_NAME_MAX) {
+        return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+    }
+    asset_view_t entry;
+    asset_status_t status =
+        r3d_lit_mesh_open_sibling(pack, scene->root->id, SH_PROBES_NAME_SUFFIX, SH_PROBES_ASSET, false, &entry);
+    if (status != ASSET_OK || entry.data == NULL) {
+        return scene_failure_make(status == ASSET_OK ? SCENE_OK : SCENE_ERR_ASSET, status, scene->root->id);
+    }
+    status = sh_probes_read(entry, &scene->owned_probes);
+    if (status != ASSET_OK) {
+        return scene_failure_make(SCENE_ERR_ASSET, status, scene->root->id);
+    }
+    scene_set_probes(scene->root->root, &scene->owned_probes);
+    return scene_failure_make(scene->probes != NULL ? SCENE_OK : SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
+}
+
+static scene_failure_t
 open_lights(scene_t* scene) {
     for (int i = 0; i < scene->asset.light_count; i++) {
         const scene_asset_light_t* row = &scene->asset.lights[i];
         if (!light_set_color(scene_row_entity(scene, row->entity), row->color)
-            || !light_set_intensity(scene_row_entity(scene, row->entity), row->intensity)) {
+            || !light_set_intensity(scene_row_entity(scene, row->entity), row->intensity)
+            || !light_set_mode(scene_row_entity(scene, row->entity), (light_mode_t)row->mode)) {
             return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->asset.names[row->entity].name);
         }
     }
@@ -481,6 +597,7 @@ free_columns(scene_t* scene) {
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_texturing_free(&scene->renderers[i]);
         scene_mesh_release(&scene->renderers[i]);
+        scene_free_kept((void*)scene->renderers[i].opened_curve_errors);
     }
     scene_hierarchy_release(scene);
     scene_free_kept(scene);
@@ -497,20 +614,55 @@ next_property_animator(const scene_asset_t* asset, int first) {
     return asset->animator_count;
 }
 
+static scene_failure_t
+read_directors(const scene_asset_t* asset, const asset_pack_t* pack, const char* id, director_load_t* load) {
+    if (asset->director_count == 0) {
+        return scene_failure_make(SCENE_OK, ASSET_OK, id);
+    }
+    load->clips = memory_alloc(asset->director_count * sizeof *load->clips, MEMORY_APP);
+    if (load->clips == NULL) {
+        return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, id);
+    }
+    memset(load->clips, 0, asset->director_count * sizeof *load->clips);
+    for (int d = 0; d < asset->director_count; d++) {
+        const char* clip = asset->directors[d].clip;
+        director_clip_t* row = &load->clips[d];
+        int previous = 0;
+        while (previous < d && strcmp(clip, asset->directors[previous].clip) != 0) {
+            previous++;
+        }
+        if (previous != d) {
+            row->tracks = load->clips[previous].tracks;
+            row->shared = load->clips[previous].shared;
+        } else {
+            anim_binding_t rejected;
+            const asset_status_t status =
+                scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &row->tracks, &rejected);
+            if (status != ASSET_OK) {
+                return rejected.path != NULL ? scene_binding_failure(status, &rejected)
+                                             : scene_failure_make(SCENE_ERR_ASSET, status, clip);
+            }
+            row->shared = load->unique_count++;
+        }
+        if (row->tracks.count > UINT16_MAX - load->field_count) {
+            return scene_failure_make(SCENE_ERR_FULL, ASSET_OK, clip);
+        }
+        load->field_count += row->tracks.count;
+    }
+    return scene_failure_make(SCENE_OK, ASSET_OK, id);
+}
+
 /* A lender cannot reclaim refused scene blocks, so check writers with scratch rows first. */
 static scene_failure_t
-check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const anim_tracks_t* timeline, const char* id,
-              scene_field_mask_t** writes, uint16_t** protected_rows, scene_timeline_blocks_t* blocks) {
+check_writers(const scene_asset_t* asset, const asset_pack_t* pack, director_load_t* load, const char* id,
+              scene_field_mask_t** writes, uint16_t** protected_rows) {
     scene_failure_t result = scene_failure_make(SCENE_OK, ASSET_OK, id);
     *writes = NULL;
     *protected_rows = NULL;
     const int first = next_property_animator(asset, 0);
     const bool constrained = asset->position_constraint_count != 0 || asset->aim_constraint_count != 0;
-    if (first == asset->animator_count && timeline->count == 0 && !constrained) {
+    if (first == asset->animator_count && load->field_count == 0 && !constrained) {
         return result;
-    }
-    if (asset->entity_count == 0) {
-        return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, asset->timeline->clip);
     }
     const size_t bytes = asset->entity_count * sizeof **writes;
     scene_field_mask_t* scratch = memory_alloc(2 * bytes, MEMORY_APP);
@@ -527,9 +679,27 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const anim_t
             result = scene_constraint_claim(&claims);
         }
     }
-    if (result.status == SCENE_OK && timeline->count != 0) {
-        result =
-            scene_animation_claim_clip(&claims, &targets, timeline, asset->timeline->clip, ANIM_BIND_NO_SELF, NULL);
+    for (int d = 0; result.status == SCENE_OK && d < asset->director_count; d++) {
+        const scene_asset_director_t* row = &asset->directors[d];
+        result = scene_animation_claim_clip(&claims, &targets, &load->clips[d].tracks, row->clip, ANIM_BIND_NO_SELF,
+                                            NULL, row);
+        if (result.status != SCENE_OK) {
+            break;
+        }
+        scene_director_blocks_t* blocks = &load->clips[d].blocks;
+        result = scene_director_check_blocks(asset, row, &load->clips[d].tracks, blocks);
+        if (result.status != SCENE_OK) {
+            break;
+        }
+        if (blocks->time_keys > SIZE_MAX / sizeof(uint32_t) - load->time_keys
+            || blocks->clip_keys > SIZE_MAX - load->clip_keys) {
+            result = scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, row->clip);
+            break;
+        }
+        load->driver_count += blocks->drivers;
+        load->block_fields += blocks->field_count;
+        load->time_keys += blocks->time_keys;
+        load->clip_keys += blocks->clip_keys;
     }
     scene_field_mask_t* owned = scratch == NULL ? NULL : scratch + asset->entity_count;
     for (int a = first; result.status == SCENE_OK && a < asset->animator_count;
@@ -539,14 +709,11 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const anim_t
         for (int c = 0; result.status == SCENE_OK && c < row->clip_count; c++) {
             const char* clip = asset->clips[row->first_clip + c];
             anim_tracks_t tracks;
-            const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &tracks);
+            const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &tracks, NULL);
             result = status == ASSET_OK
-                         ? scene_animation_claim_clip(&claims, &targets, &tracks, clip, row->entity, owned)
+                         ? scene_animation_claim_clip(&claims, &targets, &tracks, clip, row->entity, owned, NULL)
                          : scene_failure_make(SCENE_ERR_ASSET, status, clip);
         }
-    }
-    if (result.status == SCENE_OK && timeline->count != 0) {
-        result = scene_timeline_resolve(asset, &targets, scratch, timeline, blocks);
     }
     memory_free(targets.block);
     if (result.status == SCENE_OK) {
@@ -568,36 +735,25 @@ open_columns(scene_root_t* record, const asset_pack_t* pack, scene_t** opened) {
     if (read.status != SCENE_OK) {
         return read;
     }
-    anim_tracks_t timeline = {0};
-    if (asset.timeline_count != 0) {
-        const char* clip = asset.timeline->clip;
-        anim_binding_t rejected;
-        const asset_status_t status = anim_tracks_from_pack(pack, clip, &timeline, &rejected);
-        if (status != ASSET_OK) {
-            return rejected.path != NULL ? scene_binding_failure(status, &rejected)
-                                         : scene_failure_make(SCENE_ERR_ASSET, status, clip);
-        }
-        if (timeline.root != ANIM_ROOT_SCENE) {
-            return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
-        }
+    director_load_t directors = {0};
+    scene_field_mask_t* writes = NULL;
+    uint16_t* protected_rows = NULL;
+    scene_failure_t failure = read_directors(&asset, pack, record->id, &directors);
+    if (failure.status == SCENE_OK) {
+        failure = check_writers(&asset, pack, &directors, record->id, &writes, &protected_rows);
     }
-    scene_field_mask_t* writes;
-    uint16_t* protected_rows;
-    scene_timeline_blocks_t blocks = {0};
-    const scene_failure_t writers =
-        check_writers(&asset, pack, &timeline, record->id, &writes, &protected_rows, &blocks);
-    if (writers.status != SCENE_OK) {
-        memory_free(blocks.times_ms);
-        return writers;
+    if (failure.status == SCENE_OK && !scene_world_issue_rows(record, asset.entity_count)) {
+        failure = scene_failure_make(SCENE_ERR_FULL, ASSET_OK, record->id);
     }
-    if (!scene_world_issue_rows(record, asset.entity_count)) {
-        memory_free(blocks.times_ms);
+    if (failure.status == SCENE_OK) {
+        *opened = instantiate(&asset, &directors);
+    }
+    memory_free(directors.clips);
+    if (failure.status != SCENE_OK) {
         memory_free(writes);
         memory_free(protected_rows);
-        return scene_failure_make(SCENE_ERR_FULL, ASSET_OK, record->id);
+        return failure;
     }
-    *opened = instantiate(&asset, &timeline, &blocks);
-    memory_free(blocks.times_ms);
     if (*opened != NULL && writes != NULL) {
         memcpy((*opened)->writes, writes, asset.entity_count * sizeof *writes);
         if (protected_rows != NULL) {
@@ -638,12 +794,15 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
         done = open_animators(scene);
     }
     if (done.status == SCENE_OK) {
+        done = open_probes(scene, pack);
+    }
+    if (done.status == SCENE_OK) {
         done = open_skins(scene);
     }
     if (done.status == SCENE_OK) {
         scene_constraint_open(scene);
-        if (scene->timeline != NULL) {
-            done = scene_timeline_bind(scene);
+        if (scene->asset.director_count != 0) {
+            done = scene_director_bind(scene);
         }
     }
     if (done.status == SCENE_OK) {
@@ -722,7 +881,7 @@ claim(const char* id) {
         ESP_LOGW("scene", "%s not requested: no entity slot left", id);
         return NULL;
     }
-    copy_id(found->id, id);
+    copy_id(found->id, sizeof found->id, id);
     found->state = PENDING_WAIT;
     found->order = ++requests;
     found->local = transformf_identity();
@@ -902,12 +1061,22 @@ scene_unload_all(void) {
     scene_draw_release();
 }
 
+const char*
+scene_held_id(void) {
+    for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
+        if (!handle_is_none(scene_roots[i].root)) {
+            return scene_roots[i].id;
+        }
+    }
+    return NULL;
+}
+
 /* The index of the entity's renderer, or -1 when it draws nothing. */
 int
 scene_renderer_index(const scene_t* scene, scene_row_t entity) {
     assert(entity < scene->asset.entity_count);
     for (int i = 0; i < scene->renderer_count; i++) {
-        if (scene->renderers[i].entity == entity) {
+        if (scene->renderers[i].entity == entity && !scene->renderers[i].far_only) {
             return i;
         }
     }

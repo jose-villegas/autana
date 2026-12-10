@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "launcher/tools/device"))
 import console_packets  # noqa: E402
 
 TAG = "SAMPLETAG"
+END = "SAMPLETAG_END "
 
 
 def packet(data):
@@ -26,7 +27,7 @@ def packet(data):
 
 
 def split(wire, cut):
-    packets = console_packets.Packets(TAG)
+    packets = console_packets.Packets(TAG, END)
     events = packets.feed(wire[:cut]) + packets.feed(wire[cut:])
     return events, packets.rest()
 
@@ -66,7 +67,7 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(rest, b"I (1) cut off" + packet(b"short")[:-2])
 
     def test_a_packet_waits_for_all_its_bytes(self):
-        packets = console_packets.Packets(TAG)
+        packets = console_packets.Packets(TAG, END)
         self.assertEqual(packets.feed(packet(b"abcdef")[:-1]), [])
         self.assertEqual(packets.feed(b"f"), [("data", b"abcdef")])
 
@@ -78,11 +79,11 @@ class PacketTests(unittest.TestCase):
         damaged = bytearray(packet(b"abcdef"))
         damaged[-1] ^= 1
         with self.assertRaisesRegex(console_packets.PacketError, "damaged"):
-            console_packets.Packets(TAG).feed(bytes(damaged))
+            console_packets.Packets(TAG, END).feed(bytes(damaged))
 
     def test_a_head_opening_a_line_that_does_not_parse_is_refused(self):
         with self.assertRaisesRegex(console_packets.PacketError, "not a packet line"):
-            console_packets.Packets(TAG).feed(b"SAMPLETAG_BIN twelve\n")
+            console_packets.Packets(TAG, END).feed(b"SAMPLETAG_BIN twelve\n")
 
 
 if __name__ == "__main__":

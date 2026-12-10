@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,10 +16,15 @@ import numpy as np
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
+sys.path.insert(0, str(TOOLS / "device"))
+import framerec  # noqa: E402
 from anim_probe import has_compiler, write_camera_clip  # noqa: E402
 from anim import track_host
 from build.c_header import read_define
-from r3d import build_pack
+from r3d import build_pack, mesh_bundle
+from r3d.curves.curve_asset import write_curves
+from r3d.curves.curve_fit import Curve
+from r3d.curves import curve_format
 from r3d.import_settings import load_scene  # noqa: E402
 from r3d.lit_mesh import write_lit_mesh  # noqa: E402
 from r3d.poses import flight_camera  # noqa: E402
@@ -29,11 +35,23 @@ SCRIPT = TOOLS / "render/scenes/scene_viewer_render_host.sh"
 def write_card(directory, colour):
     """The test scene's one coloured triangle, its import settings and camera clip in `directory`."""
     positions = np.array([[-2, -2, -6], [2, -2, -6], [0, 2, -6]], dtype=float)
-    write_lit_mesh(directory, "card", positions, np.array([colour] * 3), np.array([[0, 1, 2]]), np.array([True]))
+    mesh = write_lit_mesh(directory, "card", positions, np.array([colour] * 3), np.array([[0, 1, 2]]), np.array([True]))
     (directory / "card.import.toml").write_text(
         '[source]\npath = "card.obj"\ncredit = "fixture"\n[output]\nname = "card"\n')
     (directory / "card.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
     write_camera_clip(directory, reach=2.0)
+    return mesh
+
+
+def add_packed_curve(directory, mesh):
+    # Span several raster rows so the LOD tint is visible at the viewer's resolution.
+    positions = np.array([[-2.0, 1.6, -5.75], [0.0, 1.61, -5.75], [2.0, 1.6, -5.75]])
+    curve = Curve(positions, np.full(len(positions), 0.125), np.tile([0.0, 1.0, 0.0], (len(positions), 1)))
+    path = directory / ("card" + mesh_bundle.SUFFIX)
+    entries, copies = mesh_bundle.decode(path.read_bytes())
+    name = next(name for name, kind, _ in entries if kind == b"LMSH")
+    entries.append((name + curve_format.NAME_SUFFIX, curve_format.TYPE, write_curves([curve], mesh.position_scale)))
+    path.write_bytes(mesh_bundle.encode(entries, copies))
 
 
 @unittest.skipUnless(has_compiler(), "needs sh and a C compiler")
@@ -43,7 +61,8 @@ class SceneViewer(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix="scene viewer ")
         cls.root = pathlib.Path(cls.temp.name)
         cls.scene = cls.root / "room.scene.toml"
-        write_card(cls.root, [255, 40, 20])
+        mesh = write_card(cls.root, [255, 40, 20])
+        add_packed_curve(cls.root, mesh)
         cls.scene.write_text('''[[objects]]
 name = "card"
 [objects.mesh_renderer]
@@ -65,7 +84,11 @@ name = "camera"
 half_fov_short_tan = 0.6
 near_z = 1.0
 background = 0x204080
-path = { animation = "fly.anim.toml", node = "camera" }
+[objects.director]
+timeline = "fly"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 ''')
         cls.out = cls.root / "build"
         build = subprocess.run([shutil.which("sh"), str(SCRIPT), "-o", str(cls.out), "--build-only",
@@ -92,6 +115,29 @@ path = { animation = "fly.anim.toml", node = "camera" }
         self.assertEqual(run.returncode, 0, run.stderr)
         with Image.open(out) as image:
             return image.copy()
+
+    def test_packed_curve_knot_state_replays_from_keyframes(self):
+        record = self.root / "packed-curves.frec"
+        run, _ = self.render("--object", "card", "--curves", "on", "--record-keyframe-every", "1",
+                             "--record", str(record))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        stream = framerec.parse(record.read_bytes())
+        # One curve bit precedes three knot bits; the run flags take the second word.
+        # The chord's middle knot is skipped.
+        inner_knot = 1 << (1 + 1)
+        for frame, expected in zip(stream.frames, [0, inner_knot], strict=True):
+            self.assertEqual(frame.instances, 1)
+            state = next(body for name, body in frame.records if name == "LODSTATE")
+            self.assertEqual(struct.unpack("<II", state[-12:-4]), (2, expected))
+
+        env = dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets"))
+        script = TOOLS / "render/stream_render.sh"
+        replay = subprocess.run([shutil.which("sh"), str(script), "--stream", str(record), "--check",
+                                 "-o", str(self.root / "packed-curves-replay.bmp")],
+                                capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(replay.returncode, 0, replay.stderr[-4000:])
+        for frame in stream.frames:
+            self.assertIn(f"CHECK {frame.index} SAME", replay.stderr)
 
     def test_id_capture_uses_saved_picture_orientation(self):
         full = self.pixels('--quarter', '0').size
@@ -230,8 +276,8 @@ path = { animation = "fly.anim.toml", node = "camera" }
     def test_triangle_sizes_source_poses_match_the_runtime_engine_clip_pixels(self):
         clip = write_camera_clip(self.root, name="asymmetric", reach=2.0, degrees=30.0)
         source = self.root / "probe.scene.toml"
-        source.write_text(self.scene.read_text().replace('path = { animation = "fly.anim.toml"',
-                                                        'path = { animation = "asymmetric.anim.toml"'))
+        source.write_text(self.scene.read_text().replace('timeline = "fly"',
+                                                        'timeline = "asymmetric"'))
         assets = self.root / "probe-assets"
         build_pack.write_packs(assets, build_pack.pack_bytes([source]))
         env = dict(os.environ, AUTANA_ASSET_DIR=str(assets))
@@ -325,7 +371,14 @@ path = { animation = "fly.anim.toml", node = "camera" }
         shaded = self.pixels("--object", "card", "--view", "shaded")
         for name in names[1:]:
             with self.subTest(name=name):
-                picture = self.pixels("--object", "card", "--view", name)
+                run, out = self.render("--object", "card", "--view", name)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                with Image.open(out) as image:
+                    picture = image.copy()
+                if "draws the shaded picture" in run.stderr:
+                    # A view whose required scene data is missing must draw exactly the shaded picture.
+                    self.assertTrue(shaded.tobytes() == picture.tobytes())
+                    continue
                 # Not assertNotEqual: its failure message would print both frames' bytes.
                 self.assertFalse(shaded.tobytes() == picture.tobytes())
 
@@ -358,7 +411,7 @@ path = { animation = "fly.anim.toml", node = "camera" }
             f'[[objects]]\nname = "kid"\nparent = "rig"\nposition = [2.0, 0.0, -1.0]\n{mesh}'
             f'[[objects]]\nname = "other"\nposition = [-2.0, 0.0, -1.0]\n{mesh}'
             '[[objects]]\nname = "camera"\n[objects.camera]\nhalf_fov_short_tan = 0.6\nnear_z = 1.0\n'
-            'background = 0x204080\npath = { animation = "fly.anim.toml", node = "camera" }\n')
+            'background = 0x204080\n[objects.director]\ntimeline = "fly"\nwrap = "loop"\nplay = true\nbind = { camera = "camera" }\n')
         assets = self.root / "family-assets"
         build_pack.write_packs(assets, build_pack.pack_bytes([source]))
         out = self.root / "family.bmp"
@@ -398,7 +451,8 @@ path = { animation = "fly.anim.toml", node = "camera" }
 
     def test_unknown_camera_and_invalid_options_fail(self):
         for args, word in ((["--camera", "absent"], "absent"), (["--view", "invalid"], "invalid"),
-                           (["--size", "80x64junk"], "--size"), (["--object"], "needs a value")):
+                           (["--size", "80x64junk"], "--size"), (["--curves", "yes"], "--curves"),
+                           (["--object"], "needs a value")):
             with self.subTest(args=args):
                 run, _ = self.render(*args)
                 self.assertNotEqual(run.returncode, 0)
@@ -473,8 +527,8 @@ path = { animation = "fly.anim.toml", node = "camera" }
             with open(rows) as handle:
                 return list(csv.DictReader(handle))
         scene = load_scene(self.scene)
-        flight = flight_camera(scene)
-        named = next(obj.name for obj in scene.objects if obj.component is flight)
+        camera, _ = flight_camera(scene)
+        named = camera.name
         self.assertEqual(poses(), poses("--camera", named))
 
     def test_packer_replaces_a_scratch_mesh_for_one_render_only(self):

@@ -22,12 +22,14 @@ PERF = Path(__file__).resolve().parents[1]
 REPO = PERF.parents[2]
 sys.path.insert(0, str(PERF))
 sys.path.insert(0, str(PERF.parent / "build"))
+sys.path.insert(0, str(REPO / "scripts" / "gates"))
+from check_suite_guards import REGISTRATION_CANDIDATE, registers
 from build_paths import remove_output
 import autana_config
 from capture import require_same_board
 from device_lock import normalise_board, short_id, write_json
 from layout_measure import autana_command, capture_for, run_flash, run_stamped, REPORT_LINE, latest_build
-from device_report import parse_suite_results, read_capture_text, registration_re
+from device_report import parse_suite_results, read_capture_text
 from device_capture import board_steps_completed
 from ci_step import output, summarize
 from process_tree import (launch_process_tree, stop_process_tree, close_process_tree, install_console_interrupt_handler,
@@ -146,18 +148,21 @@ def image_hash(build_dir):
 
 
 def git(repo, *words):
-    return subprocess.check_output(["git", "-C", str(repo), "-c", "core.longpaths=true", *words], text=True, stderr=subprocess.STDOUT).strip()
+    return subprocess.check_output(["git", "-C", str(repo), "-c", "core.longpaths=true", *words],
+                                   encoding="utf-8", stderr=subprocess.STDOUT).strip()
 
 
 def registered_suites(repo, suites, commit=None):
-    """The suites `commit` registers (device_report.registration_re), the checked-out one by default."""
+    """The suites registered at commit, or in the working tree by default."""
     try:
-        found = git(repo, "grep", "-h", "-F", "SUITE_REGISTER", *([commit] if commit else []), "--", "launcher/*.c")
+        found = git(repo, "grep", "-lzE", REGISTRATION_CANDIDATE, *([commit] if commit else []), "--", "launcher/*.c")
     except subprocess.CalledProcessError as error:
         if error.returncode != 1:  # 1: no line matched
             raise RuntimeError(f"git grep for suite registrations failed: {error.output.strip()}") from error
-        found = ""
-    return [suite for suite in suites if registration_re(suite[0]).search(found)]
+        return []
+    sources = [git(repo, "show", path) if commit else (repo / path).read_text(encoding="utf-8")
+               for path in found.rstrip("\0").split("\0")]
+    return [suite for suite in suites if any(registers(source, suite[0]) for source in sources)]
 
 
 def step_suites(worktree, suites):
@@ -183,11 +188,15 @@ def history_steps(repo, tip):
     return steps
 
 
-def on_history(history, commit, name):
-    """The step of `commit` on the tip's first-parent history; `name` says which cursor it is."""
+def on_history(history, commit, name, fallback=None):
+    """The step of `commit` on the tip's first-parent history; `name` says which cursor it is. A saved cursor passes
+    `fallback`: off history (history was rewritten) it logs that the night starts from `fallback` and gives None."""
     found = next((step for step in history if step.commit == commit), None)
     if found is None:
-        raise ValueError(f"{name} is not on the tip's first-parent history")
+        if fallback is None:
+            raise ValueError(f"{name} is not on the tip's first-parent history")
+        print(f"scoped_chain: {name} {commit[:REPORT_SHA_DIGITS]} is not on the tip's first-parent history; "
+              f"starting from {fallback}", file=sys.stderr)
     return found
 
 
@@ -195,18 +204,20 @@ def night_queue(repo, tip, data, from_sha=None):
     """The night's new steps, oldest first: what the last night record still owes, then every commit after its tip;
     `--from` replaces it with history from that commit on. No commit is dropped, a commit may be measured twice."""
     history = history_steps(repo, tip)
+    first_night = history[-1:]  # the first night ever takes the tip
     if from_sha:
         first = git(repo, "rev-parse", from_sha + "^{commit}")
         return history[on_history(history, first, "--from").position - 1:]
     saved = read_last_night_record(data)
     if saved:
         key, record = saved
-        through = on_history(history, record["through"], "the night record's tip").position
+        through = on_history(history, record["through"], "the night record's tip", "the tip, as a first night")
+        after = history[through.position:] if through else first_night
         owed = {*(commit for dealt in record["dealt"].values() for commit in dealt), *record["rest"],
-                *(step.commit for step in history[through:])}
+                *(step.commit for step in after)}
         settled = attempted(manifests_since(data, key))
     else:
-        owed, settled = {history[-1].commit}, set()  # the first night ever takes the tip
+        owed, settled = {step.commit for step in first_night}, set()
     return [step for step in history if step.commit in owed and step.commit not in settled]
 
 
@@ -258,7 +269,8 @@ def deal(repo, tip, previous, queue, count):
     (all with None)."""
     history = history_steps(repo, tip)
     anchor = previous and previous.get("last_measured")
-    anchors = [Step(**dict(asdict(on_history(history, anchor, "last_measured")), role="anchor"))] if anchor else []
+    found = anchor and on_history(history, anchor, "last_measured", "no anchor, as a board's first night")
+    anchors = [Step(**dict(asdict(found), role="anchor"))] if found else []
     new = [step for step in queue if step.commit != anchor]
     dealt = new[:count] if count is not None else new
     return anchors + dealt, [step for step in queue if step not in dealt]

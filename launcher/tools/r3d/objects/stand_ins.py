@@ -9,8 +9,10 @@ from scipy.sparse.csgraph import connected_components
 
 from render.colour_maths import lab
 from r3d import log
-from r3d.geometry import bounds_diagonal, closest_point_on_triangles
-from r3d.meshopt import simplify_with_update
+from r3d.geometry import (BOX_FACES, bounds_diagonal, closest_point_on_triangles, face_normals, flap_groups,
+                          nearest_triangles, principal_frame, triangle_areas, triangle_search)
+from r3d.lit_mesh import RGB_CHANNELS
+from r3d.meshopt import PRUNE, merge_vertex_locks, simplify_sloppy, simplify_with_update, vertex_locks
 from r3d.objects.contact import surface_border
 from r3d.ray_query import RayQuery
 from r3d.simplify import _label_after, object_groups
@@ -47,24 +49,111 @@ class StandIn:
     kept: np.ndarray | None
 
 
-def regular(positions, rgb, tris, materials, budget, weight, options, lock):
-    p, c, t, kept = simplify_with_update(positions, rgb, tris, budget, weight, options, vertex_lock=lock)
+# The fit sets the stand-in and copy colours, so collapses price shape alone while simplify_with_update carries colours.
+COLOUR_WEIGHT = 0.0
+
+
+def regular(positions, rgb, tris, materials, budget, options, lock):
+    p, c, t, kept = simplify_with_update(positions, rgb, tris, budget, COLOUR_WEIGHT, options, vertex_lock=lock)
     return StandIn('regular', p, c, t, _label_after(tris, materials, kept, t), kept)
 
 
 def _frame(points):
-    centre = points.mean(axis=0)
-    _, axes = np.linalg.eigh((points - centre).T @ (points - centre))
-    local = (points - centre) @ axes
-    order = np.argsort(np.ptp(local, axis=0))
-    axes, local = axes[:, order], local[:, order]
+    centre, axes, local = principal_frame(points)
     return centre, axes, local.min(axis=0), local.max(axis=0)
 
 
-def plane(positions, rgb, tris, materials, budget, weight, options, lock):
+# Two triangles on each of the six faces, wound outwards in a right-handed frame.
+BOX_TRIANGLES = len(BOX_FACES)
+
+
+def oriented_box(points):
+    """Fit a box in the plate frame, with a two-sided rectangle for coplanar points."""
+    centre, axes, low, high = _frame(points)
+    extent = high - low
+    if extent[0] <= extent[-1] * np.finfo(axes.dtype).eps:
+        corners = np.array([[low[0], low[1], low[2]], [low[0], high[1], low[2]],
+                            [low[0], high[1], high[2]], [low[0], low[1], high[2]]])
+        return corners @ axes.T + centre, RECTANGLE_TRIS
+    corners = np.array(list(product(*zip(low, high))))
+    faces = BOX_FACES if np.linalg.det(axes) > 0 else BOX_FACES[:, ::-1]
+    return corners @ axes.T + centre, faces
+
+
+def box_minimum(positions, tris):
+    if len(tris) <= len(RECTANGLE_TRIS):
+        return len(tris)
+    _, faces = oriented_box(positions[np.unique(tris)])
+    return min(len(tris), len(faces))
+
+
+def box_stand_in(positions, rgb, tris, materials):
+    """The source itself is the minimum when it has fewer faces than its box."""
+    used = np.unique(tris)
+    if len(tris) >= len(RECTANGLE_TRIS):
+        corners, faces = oriented_box(positions[used])
+        if len(faces) <= len(tris):
+            values, counts = np.unique(materials, return_counts=True)
+            return StandIn('box', corners, np.tile(rgb[used].mean(axis=0), (len(corners), 1)), faces,
+                           np.full(len(faces), values[np.argmax(counts)]), None)
+    return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
+
+
+def shape_at_floor(positions, rgb, tris, materials, options, lock=None):
+    """Use the object's surface at its floor count, preserving locked vertices."""
+    floor = box_minimum(positions, tris)
+    source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
+    if floor == len(tris) or (lock is not None and np.any(lock)):
+        return source
+    groups = flap_groups(positions, tris)
+    locks = vertex_locks(positions, tris, flap_groups=groups)
+    stand = source
+    # Leave room for the sheet if flap faces alone would fill the floor.
+    if locks is None or np.count_nonzero(groups >= 0) < floor:
+        regular_floor = regular(positions, rgb, tris, materials, floor, options & ~PRUNE, locks)
+        if len(regular_floor.tris) == floor:
+            return regular_floor
+        if len(regular_floor.tris) > floor:
+            stand = regular_floor
+            faces = simplify_sloppy(positions, tris, floor, locks)
+            if len(faces):
+                faces, labels = _fill_sloppy_floor(positions, tris, materials, faces, floor)
+                if len(faces) == floor:
+                    used, local = np.unique(faces, return_inverse=True)
+                    return StandIn('regular', positions[used], rgb[used], local.reshape(-1, 3), labels, used)
+    if locks is None:
+        area = triangle_areas(stand.positions, stand.tris)
+        rows = np.argsort(-area, kind='stable')[:floor]
+    else:
+        stand = source
+        sheet = np.flatnonzero(groups < 0)
+        area = triangle_areas(positions, tris[sheet])
+        rows = sheet[np.argsort(-area, kind='stable')[:floor]]
+        flaps = np.flatnonzero(groups >= 0)
+        _, slots, counts = np.unique(groups[flaps], return_inverse=True, return_counts=True)
+        rows = np.concatenate((rows, flaps[counts.cumsum()[slots] <= floor - len(rows)]))
+    rows.sort()
+    used, faces = np.unique(stand.tris[rows], return_inverse=True)
+    return StandIn('regular', stand.positions[used], stand.rgb[used], faces.reshape(-1, 3), stand.materials[rows],
+                   stand.kept[used])
+
+
+def _fill_sloppy_floor(positions, tris, materials, faces, floor):
+    labels = _label_after(tris, materials, np.arange(len(positions)), faces)
+    if len(faces) == floor:
+        return faces, labels
+    already_kept = (np.sort(tris)[:, None] == np.sort(faces)[None, :]).all(axis=2).any(axis=1)
+    rows = np.flatnonzero(~already_kept)
+    corners = positions[tris[rows]]
+    distances = nearest_triangles(corners.mean(axis=1), triangle_search(positions[faces]))[2]
+    rows = rows[np.argsort(-distances, kind='stable')[:floor - len(faces)]]
+    return np.concatenate([faces, tris[rows]]), np.concatenate([labels, materials[rows]])
+
+
+def plane(positions, rgb, tris, materials, budget, options, lock, *, flaps=None):
     if lock is not None and np.any(lock):
         return None
-    parts = object_groups(positions, tris, np.arange(len(tris)))
+    parts = object_groups(positions.astype(np.float32), tris, np.arange(len(tris)))
     plates = []
     for part in np.unique(parts):
         faces = np.flatnonzero(parts == part)
@@ -110,8 +199,10 @@ def plane(positions, rgb, tris, materials, budget, weight, options, lock):
         out_m.append(np.full(len(RECTANGLE_TRIS), values[np.argmax(counts)]))
     if np.any(remaining):
         used, local = np.unique(tris[remaining], return_inverse=True)
+        # Removing whole welded parts cannot expose a new flap.
         rest = regular(positions[used], rgb[used], local.reshape(-1, 3), materials[remaining],
-                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), weight, options, None)
+                       max(1, budget - len(groups) * len(RECTANGLE_TRIS)), options,
+                       None if flaps is None else flaps[used])
         out_t.append(rest.tris + sum(len(p) for p in out_p))
         out_p.append(rest.positions)
         out_c.append(rest.rgb)
@@ -123,11 +214,17 @@ def plane(positions, rgb, tris, materials, budget, weight, options, lock):
 
 
 def _draw(mesh, query, origins, directions):
-    colours = np.zeros((len(origins), 3))
+    """What each ray sees of `mesh`: with back colours beside the front ones (lit_mesh.both_sides()), the side
+    of the triangle it meets."""
+    colours = np.zeros((len(origins), RGB_CHANNELS))
     locations, rays, hits = query.first_hit(origins, directions)
     faces = mesh.positions[mesh.tris[hits]]
     bary, _ = closest_point_on_triangles(locations, faces[:, 0], faces[:, 1], faces[:, 2])
-    colours[rays] = (mesh.rgb[mesh.tris[hits]] * bary[:, :, None]).sum(axis=1) / RGB_MAX
+    seen = (mesh.rgb[mesh.tris[hits]] * bary[:, :, None]).sum(axis=1) / RGB_MAX
+    if seen.shape[1] > RGB_CHANNELS:
+        behind = np.einsum("ij,ij->i", face_normals(mesh.positions, mesh.tris[hits])[0], directions[rays]) > 0
+        seen = np.where(behind[:, None], seen[:, RGB_CHANNELS:], seen[:, :RGB_CHANNELS])
+    colours[rays] = seen
     covered = np.zeros(len(origins), dtype=bool)
     covered[rays] = True
     return colours, covered
@@ -155,13 +252,16 @@ def view_error(source, candidate):
     return float(np.mean(errors))
 
 
-CANDIDATES = (regular, plane)
-
-
-def best_stand_in(positions, rgb, tris, materials, budget, weight, options, lock):
+def best_stand_in(positions, rgb, tris, materials, budget, options, lock, *, accept=None, surface=None):
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
-    candidates = [candidate for bake in CANDIDATES
-                  if (candidate := bake(positions, rgb, tris, materials, budget, weight, options, lock)) is not None]
+    flaps = vertex_locks(positions, tris) if surface is None else surface.flap_locks
+    locks = merge_vertex_locks(positions, lock, flaps)
+    candidates = [regular(positions, rgb, tris, materials, budget, options, locks),
+                  plane(positions, rgb, tris, materials, budget, options, lock, flaps=flaps)]
+    candidates = [candidate for candidate in candidates
+                  if candidate is not None and (accept is None or accept(candidate))]
+    if not candidates:
+        return None, []
     errors = [view_error(source, candidate) for candidate in candidates] if len(candidates) > 1 else [None]
     chosen = 0
     for i in range(1, len(candidates)):
@@ -172,5 +272,5 @@ def best_stand_in(positions, rgb, tris, materials, budget, weight, options, lock
     result = candidates[chosen]
     error_text = 'unscored' if errors[chosen] is None else f'error {errors[chosen]:.6g}'
     log(f'  simplified {len(tris)} -> {len(result.tris)} triangles '
-        f'(budget {budget}, colour weight {weight:.3g}, {result.kind}, {error_text})')
+        f'(budget {budget}, {result.kind}, {error_text})')
     return result, rows

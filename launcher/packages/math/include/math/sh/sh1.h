@@ -3,7 +3,11 @@
 #include "math/linear/mat3f.h"
 #include "math/scalar/math_const.h"
 
-enum { SH1_COEFFICIENTS = 4, SH1_CHANNELS = 3 };
+#define SH1_COEFFICIENT_COUNT 4
+#define SH1_CHANNEL_COUNT     3
+
+/* GCC 16.1 and Xtensa GCC 14.2 reject macros in GCC unroll pragmas. */
+enum { SH1_COEFFICIENTS = SH1_COEFFICIENT_COUNT, SH1_CHANNELS = SH1_CHANNEL_COUNT };
 
 #define SH1_Y00 0.282094791774F
 #define SH1_Y1  0.488602511903F
@@ -30,8 +34,11 @@ sh1_irradiance_eval(const sh1_irradiance_t* e, vec3f_t normal) {
     float channels[SH1_CHANNELS] = {e->constant.x, e->constant.y, e->constant.z};
 #pragma GCC unroll SH1_CHANNELS
     for (int row = 0; row < SH1_CHANNELS; row++) {
-        channels[row] = channels[row] + e->gradient.m[row][0] * normal.x + e->gradient.m[row][1] * normal.y
-                        + e->gradient.m[row][2] * normal.z;
+        channels[row] = mathf_dot3c(e->gradient.m[row][0], normal.x, e->gradient.m[row][1], normal.y,
+                                    e->gradient.m[row][2], normal.z, channels[row]);
     }
     return (vec3f_t){channels[0], channels[1], channels[2]};
 }
+
+/* Returns zero for an isotropic field. */
+vec3f_t sh1_rgb_dominant_direction(const sh1_rgb_t* radiance, vec3f_t channel_weights);

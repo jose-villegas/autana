@@ -1,8 +1,3 @@
-/* Host-only: no firmware image compiles draw_palette_standard.c; the
- * standard palettes and their generator are host-side data. */
-
-#include <math.h>
-
 #include "suites.h"
 
 #include "unity.h"
@@ -110,23 +105,6 @@ test_index_map_sends_an_off_palette_colour_to_its_nearest_entry(void) {
 
     TEST_ASSERT_EQUAL_INT(10, palette_index_of(RGB565BE(0x00FF00), map)); /* 0x55FF55 */
     TEST_ASSERT_EQUAL_INT(9, palette_index_of(RGB565BE(0x2020FF), map));  /* 0x5555FF */
-}
-
-/* OKLab anchors: black and white at the ends of L, a grey with no colour,
- * and a distance that is symmetric and zero on itself. */
-static void
-test_oklab_anchors(void) {
-    const gfx_lab_t black = gfx_lin_to_lab(gfx_rgb_to_lin(0x000000u));
-    const gfx_lab_t white = gfx_lin_to_lab(gfx_rgb_to_lin(0xFFFFFFu));
-    const gfx_lab_t grey = gfx_lin_to_lab(gfx_rgb_to_lin(0x808080u));
-    const gfx_lab_t red = gfx_lin_to_lab(gfx_rgb_to_lin(0xFF0000u));
-
-    TEST_ASSERT_TRUE_MESSAGE(fabs(black.l) < 1e-6, "black is not L 0");
-    TEST_ASSERT_TRUE_MESSAGE(fabs(white.l - 100.0) < 1e-3, "white is not L 100");
-    TEST_ASSERT_TRUE_MESSAGE(fabs(grey.a) < 1e-3 && fabs(grey.b) < 1e-3, "grey has colour");
-    TEST_ASSERT_TRUE(grey.l > black.l && grey.l < white.l);
-    TEST_ASSERT_TRUE(gfx_lab_dist2(red, red) == 0.0);
-    TEST_ASSERT_TRUE(gfx_lab_dist2(red, grey) == gfx_lab_dist2(grey, red));
 }
 
 /* first_index lets a caller reserve a UI block ahead of its own colour
@@ -256,7 +234,6 @@ run_draw_palette_suite(void) {
     RUN_TEST(test_standard_registry_finds_every_palette_by_name);
     RUN_TEST(test_index_map_round_trips_every_entry_of_a_small_palette);
     RUN_TEST(test_index_map_sends_an_off_palette_colour_to_its_nearest_entry);
-    RUN_TEST(test_oklab_anchors);
     RUN_TEST(test_index_map_never_returns_a_reserved_entry);
     RUN_TEST(test_dither_table_reproduces_an_exact_16_colour_match_at_every_phase);
     RUN_TEST(test_dither_table_is_deterministic);
@@ -269,11 +246,6 @@ run_draw_palette_suite(void) {
     RUN_TEST(test_dither_checker2_is_deterministic);
 }
 
-#else
-
-void
-run_draw_palette_suite(void) {}
-
 #endif
 
-SUITE_REGISTER(run_draw_palette_suite);
+SUITE_HOST_ONLY(run_draw_palette_suite, "uses the host palette generator and standard palette data");

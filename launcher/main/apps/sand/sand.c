@@ -53,12 +53,12 @@ sand_skip_sites_report(void) {
 }
 #endif
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "build/build_variant.h"
 #include "math/scalar/fixed.h"
-#include "math/scalar/mathi.h"
 #include "render/code_layout.h"
 #include "sand_limits.h"
 #include "sand_liquid_move.h"
@@ -208,6 +208,7 @@ sand_init(sand_t* s, uint8_t* cells, int w, int h, uint32_t seed) {
     s->stamp_side_x = 0;
     s->stamp_side_y = 0;
     s->stamped = false;
+    s->impulse_stamps_valid = false;
     s->lane_scratch = NULL;
     s->impulse_buf = NULL;
     s->impulse_max = 0;
@@ -293,6 +294,7 @@ sand_step_stamp_bytes(int w, int h) {
 void
 sand_enable_step_stamps(sand_t* s, uint8_t* bits) {
     s->step_stamps = bits;
+    s->impulse_stamps_valid = false;
     if (bits != NULL) {
         memset(bits, 0, sand_step_stamp_bytes(s->w, s->h));
     }
@@ -468,6 +470,7 @@ sand_clear(sand_t* s) {
      * no longer matches. Dropping them here avoids paying for it later: no
      * stale index survives. */
     s->impulse_count = 0;
+    sand_impulse_stamps_clear(s);
 }
 
 cell_t
@@ -794,25 +797,22 @@ sand_gravity_direction_dithered(sand_t* s, int gx, int gy, int* dx, int* dy) {
     }
 }
 
+/* A test override: negative restores `unset` (each material's own figure,
+ * or the built-in default), anything else forces every material alike,
+ * capped at `most`. */
+static int
+override_or(int value, int unset, int most) {
+    return value < 0 ? unset : mathi_min(value, most);
+}
+
 void
 sand_set_scatter(sand_t* s, int chance) {
-    /* Negative means "each material's own figure", which is what the app
-     * wants; anything else overrides every material alike, which is what a
-     * test wants. */
-    if (chance < 0) {
-        s->scatter = SAND_SCATTER_PER_MATERIAL;
-    } else {
-        s->scatter = chance > 255 ? 255 : chance;
-    }
+    s->scatter = override_or(chance, SAND_SCATTER_PER_MATERIAL, UINT8_MAX);
 }
 
 void
 sand_set_soak(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->soak = SAND_SOAK_PER_MATERIAL;
-    } else {
-        s->soak = chance > 255 ? 255 : chance;
-    }
+    s->soak = override_or(chance, SAND_SOAK_PER_MATERIAL, UINT8_MAX);
 }
 
 void
@@ -822,29 +822,17 @@ sand_set_soak_convert(sand_t* s, int period) {
 
 void
 sand_set_decay(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->decay = SAND_DECAY_PER_MATERIAL;
-    } else {
-        s->decay = chance > 255 ? 255 : chance;
-    }
+    s->decay = override_or(chance, SAND_DECAY_PER_MATERIAL, UINT8_MAX);
 }
 
 void
 sand_set_evaporates(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->evaporates = SAND_EVAPORATES_PER_MATERIAL;
-    } else {
-        s->evaporates = chance > 255 ? 255 : chance;
-    }
+    s->evaporates = override_or(chance, SAND_EVAPORATES_PER_MATERIAL, UINT8_MAX);
 }
 
 void
 sand_set_mobility(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->mobility = SAND_MOBILITY_PER_MATERIAL;
-    } else {
-        s->mobility = chance > 255 ? 255 : chance;
-    }
+    s->mobility = override_or(chance, SAND_MOBILITY_PER_MATERIAL, UINT8_MAX);
 }
 
 void
@@ -854,80 +842,52 @@ sand_set_gas_walk(sand_t* s, bool on) {
 
 void
 sand_set_flammability(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->flammability = SAND_FLAMMABILITY_PER_MATERIAL;
-    } else {
-        s->flammability = chance > 255 ? 255 : chance;
-    }
+    s->flammability = override_or(chance, SAND_FLAMMABILITY_PER_MATERIAL, UINT8_MAX);
 }
 
 void
 sand_set_conduction(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->conduction = SAND_CONDUCTION_PER_MATERIAL;
-    } else {
-        s->conduction = chance > 255 ? 255 : chance;
-    }
+    s->conduction = override_or(chance, SAND_CONDUCTION_PER_MATERIAL, UINT8_MAX);
 }
 
 void
 sand_set_boils(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->boils = SAND_BOILS_PER_MATERIAL;
-    } else {
-        s->boils = chance > 255 ? 255 : chance;
-    }
+    s->boils = override_or(chance, SAND_BOILS_PER_MATERIAL, UINT8_MAX);
 }
 
 void
 sand_set_condenses(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->condenses = SAND_CONDENSES_PER_MATERIAL;
-    } else {
-        s->condenses = chance > 255 ? 255 : chance;
-    }
+    s->condenses = override_or(chance, SAND_CONDENSES_PER_MATERIAL, UINT8_MAX);
 }
 
 void
 sand_set_lava_cooloff(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->lava_cooloff = SAND_LAVA_COOLOFF_DEFAULT;
-    } else {
-        s->lava_cooloff = chance > 255 ? 255 : chance;
-    }
+    s->lava_cooloff = override_or(chance, SAND_LAVA_COOLOFF_DEFAULT, UINT8_MAX);
 }
 
 void
 sand_set_fuse_cooldown(sand_t* s, int steps) {
-    s->fuse_cooldown = (steps < 0) ? -1 : (steps > 255 ? 255 : steps);
+    s->fuse_cooldown = override_or(steps, -1, UINT8_MAX);
 }
 
 void
 sand_set_crust(sand_t* s, int chance) {
-    s->crust = (chance < 0) ? -1 : (chance > 65535 ? 65535 : chance);
+    s->crust = override_or(chance, -1, UINT16_MAX);
 }
 
 void
 sand_set_lava_burst(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->lava_burst = SAND_LAVA_BURST_DEFAULT;
-    } else {
-        s->lava_burst = chance > 255 ? 255 : chance;
-    }
+    s->lava_burst = override_or(chance, SAND_LAVA_BURST_DEFAULT, UINT8_MAX);
 }
 
 void
 sand_set_acid_rain(sand_t* s, int chance) {
-    if (chance < 0) {
-        s->acid_rain = SAND_ACID_RAIN_DEFAULT;
-    } else {
-        s->acid_rain = chance > 255 ? 255 : chance;
-    }
+    s->acid_rain = override_or(chance, SAND_ACID_RAIN_DEFAULT, UINT8_MAX);
 }
 
 void
 sand_set_acid_dilute_mass_bias(sand_t* s, int bias) {
-    s->acid_dilute_mass_bias = (bias < 0) ? SAND_ACID_DILUTE_MASS_BIAS_DEFAULT : bias;
+    s->acid_dilute_mass_bias = override_or(bias, SAND_ACID_DILUTE_MASS_BIAS_DEFAULT, INT_MAX);
 }
 
 /* Each slide's tilt for hot table rows depends on direction and angle of
@@ -1135,7 +1095,8 @@ compute_settled_bit(sand_t* s, int jostle, int dx, int dy, int load_dx, int load
     if (jostle > 0 || load_dx != s->last_load_dx || load_dy != s->last_load_dy) {
         /* A mass wake leaves nothing settled, so the sweep will walk every
          * block and re-establish BLOCK_HAS_LIQUID for all of them - clearing
-         * it here along with everything else is exactly right. */
+         * it here along with everything else is exactly right.
+         * Library call: one bulk clear of the block grid per step, on a mass wake only. */
         memset(s->block_state, 0, (size_t)n);
     } else {
         for (int i = 0; i < n; i++) {

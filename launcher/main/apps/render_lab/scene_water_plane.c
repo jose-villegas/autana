@@ -29,7 +29,7 @@ water_plane_step(water_plane_t* p, float dt_s, vec3f_t accel_g, float hz, float 
         vec3f_sub(vec3f_scale(vec3f_sub(target, p->up), w * w), vec3f_scale(p->rate, 2.0F * damping * w));
     p->rate = vec3f_add(p->rate, vec3f_scale(pull, dt_s));
     p->up = vec3f_normalize(vec3f_add(p->up, vec3f_scale(p->rate, dt_s)));
-    p->rate = vec3f_sub(p->rate, vec3f_scale(p->up, vec3f_dot(p->rate, p->up)));
+    p->rate = vec3f_reject(p->rate, p->up);
 }
 
 /* The plane at `level` as density: 1 below it, 0 above, ramping across it,

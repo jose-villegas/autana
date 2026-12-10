@@ -6,21 +6,10 @@
  * past 32,000 lines across 500+ tests. Shared fixtures and assertion helpers
  * live in suite_sand_common.{c,h}, see that header.
  */
-#include <math.h> /* not every file in the split still needs atan2()/M_PI,
-                     * but every file inherited suite_sand.c's own include
-                     * block rather than being pruned by hand, to keep the
-                     * split itself mechanical and low-risk */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef M_PI
-/* Not every libc defines this in <math.h> without a feature-test macro this
- * file has no other reason to set (MinGW's, notably, on the host build) -
- * cheaper to supply it directly than to widen this file's own feature-test
- * exposure for one constant. */
-#define M_PI 3.14159265358979323846
-#endif
 
 #include "hash/name_hash.h"
 
@@ -698,6 +687,8 @@ burst_board_from_frame(uint8_t fill) {
     sand_t s;
     memset(&s, fill, sizeof s);
     sand_init(&s, cells, BW, BH, 29U);
+    const unsigned explosions_at_init = s.explosions_this_step;
+    const unsigned confined_blasts_at_init = s.confined_blasts_this_step;
     sand_set_mobility(&s, 0);
     impulse_t* impulses = impulses_open(&s, BW * BH);
     for (int i = 0; i < 6; i++) {
@@ -711,23 +702,16 @@ burst_board_from_frame(uint8_t fill) {
     const name_hash_t hash = name_hash_n(cells, BW * BH);
     free(impulses);
     free(cells);
+
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, explosions_at_init, "sand_init() left the explosion count unset");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, confined_blasts_at_init, "sand_init() left the blast cap unset");
     return hash;
 }
 
 static void
 test_a_reaction_driven_board_does_not_read_the_callers_frame(void) {
-    sand_t s;
-    uint8_t* cells = malloc(16 * 16);
-    TEST_ASSERT_NOT_NULL(cells);
-
     TEST_ASSERT_EQUAL_HEX32_MESSAGE(burst_board_from_frame(0x00), burst_board_from_frame(0xFF),
                                     "the pockets burst differently on a dirty frame than on a clean one");
-
-    memset(&s, 0xA5, sizeof s);
-    sand_init(&s, cells, 16, 16, 1U);
-    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s.explosions_this_step, "sand_init() left the explosion count unset");
-    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, s.confined_blasts_this_step, "sand_init() left the blast cap unset");
-    free(cells);
 }
 
 static void
