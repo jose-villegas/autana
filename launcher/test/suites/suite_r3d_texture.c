@@ -1942,27 +1942,22 @@ test_a_floor_divides_only_past_the_bend_the_setting_allows(void) {
 }
 
 /* The steep floor with its UVs times COARSE_UV_TIMES reads level 1, which the
- * test fills with a pattern. A coarse level bends as a fine one does, so the
- * bend test alone decides: by default it divides. */
+ * test fills with a pattern. The bend is measured in the read level's texels:
+ * by default it divides. */
 #define COARSE_UV_TIMES 2.0F
 #define COARSE_LEVEL    1
 
 static void
-draw_floor_reading(int which, render_texture_settings_t settings, float uv_times) {
+draw_coarse_floor(int which, render_texture_settings_t settings) {
     r3d_span_vertex_t v[3];
     vec2f_t uv[3];
     floor_triangle_sized(v, uv, FLOOR_Z_STEEP, vec2f_zero(), FLOOR_SPAN, FLOOR_SPAN);
     for (int i = 0; i < 3; i++) {
-        uv[i] = vec2f_scale(uv[i], uv_times);
+        uv[i] = vec2f_scale(uv[i], COARSE_UV_TIMES);
     }
     r3d_span_target_t target = target_at(which);
     r3d_span_set_texture(&target, &settings);
     r3d_span_textured_triangle(&target, &v[0], &v[1], &v[2], uv, texture);
-}
-
-static void
-draw_coarse_floor(int which, render_texture_settings_t settings) {
-    draw_floor_reading(which, settings, COARSE_UV_TIMES);
 }
 
 static void

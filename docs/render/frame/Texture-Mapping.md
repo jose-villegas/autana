@@ -89,11 +89,7 @@ of these hold on the triangle's unclipped box, so every row slice agrees:
 |---|---|
 | Dividing is on | `texture.divide_px` is not 0 |
 | It is wider than one segment | its box's longer side exceeds `texture.divide_px` |
-| Affine would bend it too far | its estimated bend exceeds `texture.affine_bend` texels |
-
-The mip level is not a test: a level comes from the triangle's mean
-footprint, so a long floor reading a coarse level still bends most at its
-near end.
+| Affine would bend it too far | its estimated bend, in texels of the level it reads, exceeds `texture.affine_bend` |
 
 A dividing triangle starts from segments of `texture.divide_px` pixels. It
 doubles them, up to `RENDER_TEXTURE_DIVIDE_PX_MAX`, while one segment would
