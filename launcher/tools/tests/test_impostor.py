@@ -238,6 +238,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(self.sweep(slab, impostor=viewed), self.sweep(slab, impostor=plain))
         # The camera region sits above the slab along +z, so every eye's copy-local direction points that way.
         self.assertTrue(directions and all(direction[2] > 0 for direction in directions))
+        np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1.0, err_msg="view_of gets unit directions")
         self.assertNotEqual(self.sweep(slab, impostor=replace(viewed, view_of=lambda direction: 0))[1],
                             self.sweep(slab, impostor=plain)[1])
 

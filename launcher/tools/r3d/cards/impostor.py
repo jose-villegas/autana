@@ -41,7 +41,8 @@ class Impostor:
     error: float
     # The largest distance from the prototype's geometry to its nearest card (a billboard cloud's epsilon).
     deviation: float = 0.0
-    # A view-dependent impostor: one shape a view, and the view a copy-local direction toward the eye draws.
+    # A view-dependent impostor: one shape a view, and view_of(direction) the view a unit copy-local direction toward
+    # the eye draws.
     views: tuple = ()
     view_of: object = None
 
@@ -49,7 +50,11 @@ class Impostor:
         return self.views or (self.shape,)
 
     def view(self, direction):
-        return 0 if self.view_of is None else self.view_of(direction)
+        """The view toward `direction`, any copy-local vector toward the eye: its length (a copy's scale) is dropped."""
+        if self.view_of is None:
+            return 0
+        direction = np.asarray(direction, dtype=float)
+        return self.view_of(direction / np.linalg.norm(direction))
 
 
 @dataclass(frozen=True)
@@ -268,24 +273,22 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
     is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
     the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
     each row states the impostor's card deviation as parallax at the copy's nearest point."""
-    query, size, panel_scale = view.query, view.size, view.panel_scale
-    placement, tolerance_px = view.placement, view.tolerance
     camera = getattr(getattr(scene, 'camera', None), 'component', None)
     if camera is None or camera.region is None:
         return None, []
     centre, radius = shape_sphere(carved)
     if not radius:
         return None, []
-    focal = focal_px(*size, camera.half_fov_short_tan)
-    alpha = getattr(query.hit_filter, 'keep_alpha', None)
-    hidden = getattr(query.hit_filter, 'hidden', None)
+    focal = focal_px(*view.size, camera.half_fov_short_tan)
+    alpha = getattr(view.query.hit_filter, 'keep_alpha', None)
+    hidden = getattr(view.query.hit_filter, 'hidden', None)
     to_source, scale = None, 1.0
-    if placement is not None:
-        inverse = np.linalg.inv(placement.matrix)
-        to_source = inverse, -inverse @ placement.position
-        scale = np.linalg.norm(placement.matrix, ord=2)
+    if view.placement is not None:
+        inverse = np.linalg.inv(view.placement.matrix)
+        to_source = inverse, -inverse @ view.placement.position
+        scale = np.linalg.norm(view.placement.matrix, ord=2)
     # Runtime projects errors at the sphere's nearest distance.
-    ladder = sweep_pixels(size[1])
+    ladder = sweep_pixels(view.size[1])
     steps = np.asarray(ladder)
     nearest = 2 * radius * scale * focal / steps
     usable = nearest >= camera.near_z
@@ -294,8 +297,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
     for copy, _ in carved['copies']:
         object_id = int(copy.object_name)
         source_centre = place(centre[None], copy.linear, copy.position)[0]
-        world_centre = (source_centre if placement is None else
-                        place(source_centre[None], placement.matrix, placement.position)[0])
+        world_centre = (source_centre if view.placement is None else
+                        place(source_centre[None], view.placement.matrix, view.placement.position)[0])
         eyes = sweep_eyes(world_centre, distances, camera.region)
         if not any(len(view) for view in eyes):
             continue
@@ -304,13 +307,13 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         def version(model, added, cutoff):
             masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
             owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
-            return RayQuery(model.p, model.tri_v, variant=query.variant,
+            return RayQuery(model.p, model.tri_v, variant=view.query.variant,
                             hit_filter=AlphaTest(model, cutoff, masked)), owners
 
         drawn = {}
 
         def level_version(pixels):
-            level_points, level_tris = levels[object_id](tolerance_px * 2 * radius / pixels)
+            level_points, level_tris = levels[object_id](view.tolerance * 2 * radius / pixels)
             key = id(level_tris)
             if key not in drawn:
                 level_points = place(level_points, copy.linear, copy.position)
@@ -332,8 +335,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                 card_faces = slice(-len(shape['tris']), None)
                 card_tris = replacement.tri_v[card_faces]
                 corners = replacement.p[card_tris.ravel()]
-                if placement is not None:
-                    corners = place(corners, placement.matrix, placement.position)
+                if view.placement is not None:
+                    corners = place(corners, view.placement.matrix, view.placement.position)
                 materials = replacement.tri_m[card_faces]
                 page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
                 texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
@@ -344,7 +347,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     levels=len(shape['pages'][0].levels), mips=np.zeros(len(materials), dtype=int))
             return cards[index]
 
-        versions = [(query, src.tri_o), None, None]
+        versions = [(view.query, src.tri_o), None, None]
         level_points = np.concatenate([level_version(pixels)[1] for pixels in steps])
         card_points = [place(shape['positions'], copy.linear, copy.position) for shape in impostor.shapes()]
         points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), *card_points, level_points])
@@ -364,7 +367,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     mask_filter = shown.query[0].hit_filter
                     shown.query[0].hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
                     shown.mips = mips
-                values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, size, to_source)
+                values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, view.size, to_source)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
                 if details is not None:
@@ -382,7 +385,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
     for pixels in reversed(ladder):
         if pixels in counts:
             summed += counts[pixels]
-            deviation_px = impostor.deviation * pixels * panel_scale / (2 * radius)
+            deviation_px = impostor.deviation * pixels * view.panel_scale / (2 * radius)
             row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px)
             rows.append(row)
             if row.switches():

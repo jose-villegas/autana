@@ -753,6 +753,9 @@ keep_copy(const r3d_batch_draw_t* draw, r3d_batch_draw_t* kept, int copy) {
 static int
 expand_batch(cull_job_t* job, const r3d_batch_draw_t* draw, r3d_batch_draw_t* copies, int count, float focal) {
     const r3d_batch_t* batch = draw->batch;
+    /* With lod.far off no rung bit is read or written, so turning it back on
+     * starts each copy from the bit it last had: the next pick moves it. */
+    const bool far_enabled = job->settings.lod.far;
     const mat4f_t* model = draw->instance.model;
     const float scale = model_scale(model);
     const float cull_radius = mathf_max(batch->copy_radius, batch->far_radius);
@@ -770,7 +773,7 @@ expand_batch(cull_job_t* job, const r3d_batch_draw_t* draw, r3d_batch_draw_t* co
                 r3d_batch_draw_t* kept = &copies[count++];
                 keep_copy(draw, kept, copy);
                 const int index = job->raster->instance_count + count - 1;
-                if (batch->far != NULL && pick_far(job, kept, sphere.centre, lod_radius, error, index)) {
+                if (far_enabled && batch->far != NULL && pick_far(job, kept, sphere.centre, lod_radius, error, index)) {
                     kept->instance.mesh = batch->far;
                     kept->instance.lod_coarse = NULL;
                 }
