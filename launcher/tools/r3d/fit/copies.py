@@ -33,7 +33,7 @@ def drawn_copies(entries, rows):
 
 
 def masked_copies(entries, rows):
-    """Copy rows whose shape draws MASK1 pages."""
+    """Copy rows whose shape draws cut pages."""
     data = {name: (kind, blob) for name, kind, blob in entries}
 
     def masked(mesh):
@@ -41,8 +41,8 @@ def masked_copies(entries, rows):
         if row is None or row[0] != uv_transfer.TYPE:
             return False
         luvs = uv_transfer.decode(row[1])
-        return any(texture_asset.decode(data[uv_transfer.texture_name(mesh, int(page))][1]).format == texture_asset.MASK1
-                   for page in range(luvs.material_count))
+        return any(texture_asset.decode(data[uv_transfer.texture_name(mesh, int(page))][1]).format
+                   in (texture_asset.MASK1, texture_asset.INDEX4_CUT) for page in range(luvs.material_count))
     return [row for row in rows if masked(row["mesh"])]
 
 
@@ -50,8 +50,8 @@ def hidden_cards(entries, rows):
     """The bundle's card matches excluded from camera references. A copy drawn only as its impostor hides its own source
     object, as its shape's match names no card material."""
     masked = masked_copies(entries, rows)
-    cards = tuple(row["match"] for row in masked if not row["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
-    impostors = [row["source"] for row in masked if row["mesh"].endswith(mesh_bundle.FAR_SUFFIX)]
+    cards = tuple(row["match"] for row in masked if not row.get("fars"))
+    impostors = [row["source"] for row in masked if row.get("fars")]
     return cards + (({CARD_MATCH_OBJECTS: impostors},) if impostors else ())
 
 

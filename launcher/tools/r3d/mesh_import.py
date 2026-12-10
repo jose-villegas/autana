@@ -58,10 +58,13 @@ from r3d.objects.carve import free_repeats
 from r3d.objects import allocate, skirts
 from r3d.objects.stacked_copies import stacked_copies
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
-from r3d.cards import decide as card_decide, emit as card_emit
-from r3d.cards.emit import QUAD_CORNERS
+from r3d.cards import VIEWS_SIDE, decide as card_decide, emit as card_emit, symmetry, views
+from r3d.cards.axial import make_axial
+from r3d.batch.copy_batches import FAR_KIND_NAMES, FAR_VIEWS
+from r3d.cards.far_chain import far_chain, shape_sphere
+from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
 from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
-                                measured_switch, single_card, with_switch_error)
+                                measured_switch, single_card)
 from r3d.texture import texture_asset, uv_transfer
 from r3d.process_budget import NULL_RECORDER
 from r3d.repair import seal_tolerance
@@ -574,27 +577,42 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     return geometry
 
 
+def far_candidates(src, job, scene, geometry, shape):
+    first, _ = shape['copies'][0]
+    centre, radius = shape_sphere(shape)
+    ids = src.tri_o == int(first.object_name)
+    sub = with_triangles(src, src.tri_v[ids], src.tri_t[ids], src.tri_m[ids])
+    query = RayQuery(sub.p, sub.tri_v, hit_filter=AlphaTest(sub, job.settings.alpha_keep))
+    symmetric = radius > 0 and symmetry.is_symmetric(symmetry.rotational_difference(
+        query, place(centre[None], first.linear, first.position)[0], radius, first.linear[:, views.UP_AXIS]))
+    args = src, shape, job.settings.alpha_keep, job.settings.seed
+    radiance = card_radiance(job, scene, geometry.intersector, geometry.bounce)
+    lighting = radiance, scene.tonemap_white if job.bake else 0.0
+    return (views.make_views(*args, VIEWS_SIDE, symmetric, *lighting), make_impostor(*args, *lighting),
+            make_axial(*args, *lighting))
+
+
 def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder):
-    """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
-    stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
+    """Measure and attach the prototype's chain, with its stored and drawn triangle costs."""
     copies = shape['copies']
     finest = len(copies[0][1][2])
     name = src.object_names[int(copies[0][0].object_name)]
     policy = shape['rule'].get('impostor', IMPOSTOR_AUTO)
     authored = policy == IMPOSTOR_ALWAYS
-    # The sweep needs the camera region's query; an authored impostor is made without it.
-    impostor = (make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed)
-                if (view.query is not None or authored) and policy != IMPOSTOR_NEVER else None)
-    one_card = impostor is not None and single_card(impostor)
+    candidates = (far_candidates(src, job, scene, geometry, shape)
+                  if policy != IMPOSTOR_NEVER and (view.query is not None or authored) else (None, None, None))
+    crossed = candidates[1]
+    one_card = crossed is not None and single_card(crossed)
+    if authored and all(level is None for level in candidates):
+        raise SettingsError(f'{name}: impostor = "{IMPOSTOR_ALWAYS}", but its cards cover nothing')
     if one_card and not authored:
-        impostor = None
-    if authored and impostor is None:
-        raise SettingsError(f"{name}: impostor = \"{IMPOSTOR_ALWAYS}\", but its cards cover nothing")
-    triangles = len(impostor.shape['tris']) if impostor is not None else 0
-    candidate = 0 < triangles
-    details = sweep_details(name) if impostor is not None and sweep_details is not None else None
-    switch, sweep, coarsest = None, [], None
-    if candidate or details is not None:
+        candidates = ()
+    coarsest, chain, level_triangles, level_bytes = None, [], 0, 0
+    candidates = [level for level in candidates if level is not None]
+    switches, sweeps, captures = {}, {}, {}
+    details_out = sweep_details(name) if candidates and sweep_details is not None else None
+    stored = drawn = 0
+    if candidates:
         double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
         groups = prototype_groups(shape, double_sided)
         levels, meshes = {}, {}
@@ -607,44 +625,62 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             levels.update((int(instance.object_name), cuts) for instance, _ in group)
         shape['level_meshes'] = meshes
         coarsest = min(coarsest_triangles(mesh) for mesh, _ in meshes.values())
-        # Cards that draw no fewer triangles than the geometry's coarsest cut save nothing; switching to them only pops.
-        # An authored impostor is the only level even where it stores more; it still measures its rows.
-        candidate = candidate and (authored or triangles < coarsest)
-        if candidate or details is not None:
-            switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details)
-            impostor = with_switch_error(impostor, shape, switch, view.limit)
-    qualified = candidate and (authored or switch is not None)
-    cards_only = qualified and (authored or always_card(sweep))
-    stored = drawn = texture_bytes = level_bytes = level_triangles = 0
-    if cards_only:
-        # The impostor stands in at every height, so the prototype's mesh levels leave the bake.
-        shape['cards_only'] = True
-        level_triangles = sum(len(mesh.tris) for mesh, _ in meshes.values())
-        for group in groups.values():
-            first = geometry.src.object_names[int(group[0][0].object_name)]
-            mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first,
-                                           sibling=mesh_bundle.FAR_SUFFIX)
-            level_bytes += sum(len(data) for _, _, data in shape_products(job, shape, mesh_id, meshes[id(group[0][0])]))
-        stored -= finest * len(groups)
-        drawn = len(copies) * (triangles - finest)
-    if qualified:
-        material = int(impostor.shape['labels'][0])
-        group = SimpleNamespace(material=material, copies=[instance for instance, _ in copies])
-        shade_cards(src, job, scene, group, impostor.shape, geometry.intersector, geometry.bounce)
-        shape['impostor'] = impostor
-        stored += triangles * len(groups)
-        texture_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages']) * len(groups)
+
+        def measure(level):
+            eligible = authored or far_drawn_triangles(level) < coarsest
+            if view.query is None or (not eligible and details_out is None):
+                return None
+            details = captures.setdefault(level.kind, {}) if details_out is not None else None
+            switch, sweep = measured_switch(src, shape, level, scene, levels, view, details=details)
+            switches[level.kind], sweeps[level.kind] = switch, sweep
+            return switch if eligible else None
+
+        if authored:
+            head, *candidates = candidates
+            measure(head)
+            chain = [head]
+        chain.extend(far_chain(candidates, measure, carved=shape, limit_px=view.limit))
+        cards_only = bool(chain) and (authored or always_card(sweeps.get(chain[0].kind, [])))
+        if cards_only:
+            chain[0] = replace(chain[0], error=0.0)
+            shape['cards_only'] = True
+            level_triangles = sum(len(mesh.tris) for mesh, _ in meshes.values())
+            for group in groups.values():
+                first = geometry.src.object_names[int(group[0][0].object_name)]
+                mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first,
+                                               sibling=mesh_bundle.FAR_SUFFIX_ROOM)
+                level_bytes += sum(len(blob) for _, _, blob in shape_products(
+                    job, shape, mesh_id, meshes[id(group[0][0])]))
+            stored -= finest * len(groups)
+            drawn = len(copies) * (far_drawn_triangles(chain[0]) - finest)
+        if chain:
+            shape['fars'] = chain
+            stored += len(groups) * sum(len(level.shape['tris']) for level in chain)
+    else:
+        cards_only = False
+    report_levels = [dict(kind=FAR_KIND_NAMES[level.kind], triangles=len(level.shape['tris']),
+                          page_bytes=sum(len(texture_asset.pack_ltex(page)) for page in level.shape['pages']),
+                          switch_px=switches.get(level.kind), error=level.error) for level in chain]
+    first = chain[0] if chain else crossed or next(iter(candidates), None)
+    switch = switches.get(first.kind) if first is not None else None
+    sweep = sweeps.get(first.kind, []) if first is not None else []
+    if first is not None and details_out is not None:
+        details_out.update(captures.get(first.kind, {}))
     row = dict(shape=name, impostor_policy=policy, copies=len(copies), finest_triangles=finest,
                coarsest_triangles=coarsest, single_card=one_card,
-               impostor_triangles=triangles,
-               silhouette=None if impostor is None else impostor.silhouette, depth=None if impostor is None else impostor.depth,
-               openness=None if impostor is None else impostor.openness, error=None if impostor is None else impostor.error,
-               deviation=None if impostor is None else impostor.deviation,
-               qualified=qualified, texture_bytes=texture_bytes, switch_px=switch, cards_only=cards_only,
-               dropped_triangles=level_triangles, dropped_bytes=level_bytes)
+               impostor_triangles=far_drawn_triangles(chain[0]) if chain else 0,
+               silhouette=None if first is None else first.silhouette, depth=None if first is None else first.depth,
+               openness=None if first is None else first.openness, error=None if first is None else first.error,
+               deviation=None if first is None else first.deviation, levels=report_levels,
+               qualified=bool(chain), texture_bytes=sum(level['page_bytes'] for level in report_levels),
+               switch_px=switch, cards_only=cards_only, dropped_triangles=level_triangles, dropped_bytes=level_bytes)
     log("impostor: " + ", ".join(f"{key}={value}" for key, value in row.items()))
     row['sweep'] = [asdict(step) for step in sweep]
     return row, stored, drawn
+
+
+def far_drawn_triangles(level):
+    return len(QUAD_TRIANGLES) if level.kind == FAR_VIEWS else len(level.shape['tris'])
 
 
 def card_radiance(job, scene, occluder, bounce, *, double_sided=True):
@@ -794,15 +830,15 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     which may differ in sidedness), with colour sets following its baked array order."""
     double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
     groups = prototype_groups(shape, double_sided)
-    impostor = shape.get('impostor')
+    chain = shape.get('fars', ())
     meshes = shape.get('level_meshes', {})
-    far_lit = {} if impostor is None else {id(instance): lit for instance, lit in impostor.shape['copies']}
     entries, rows = [], []
     for (mirrored, _), copies in sorted(groups.items(), key=lambda group: group[0][0]):
         first, _ = copies[0]
         first_name = geometry.src.object_names[int(first.object_name)]
-        suffix = mesh_bundle.FAR_SUFFIX if impostor is not None else ""
-        mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name, sibling=suffix)
+        suffix = mesh_bundle.FAR_SUFFIX_ROOM
+        mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name,
+                                       sibling=suffix if chain else "")
         reflect = np.diag([-1 if mirrored else 1, 1, 1])
         cards_only = shape.get('cards_only', False)
         if not cards_only:
@@ -810,22 +846,43 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
             if built is None:
                 built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
             entries.extend(shape_products(job, shape, mesh_id, built))
-        if impostor is not None:
-            far = mesh_id + suffix
-            far_copies = [(instance, far_lit[id(instance)]) for instance, _ in copies]
-            built = shape_mesh(job, scene, geometry, impostor.shape, far_copies, reflect, double_sided, recorder)
-            entries.extend(shape_products(job, impostor.shape, far, built))
+        fars = []
+        for level in chain:
+            far = mesh_id + mesh_bundle.far_suffix(level.kind)
+            built = far_mesh(job, geometry, level, reflect, recorder)
+            entries.extend(shape_products(job, level.shape, far, built))
+            fars.append(dict(mesh=far, kind=level.kind, error=level.error, views=level.views,
+                             symmetric=int(level.symmetric)))
         for index, (instance, _) in enumerate(copies):
             row = dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index),
-                       mesh=far if cards_only else mesh_id,
+                       mesh=fars[0]['mesh'] if cards_only else mesh_id,
                        matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
-                       colour_set=index, owner=job.object.name if job.object else name,
+                       colour_set=0 if cards_only else index, owner=job.object.name if job.object else name,
                        match=shape["rule"]["match"], first=first_name,
-                       source=geometry.src.object_names[int(instance.object_name)])
-            if impostor is not None and not cards_only:
-                row.update(far=far, far_error=impostor.error)
+                       source=geometry.src.object_names[int(instance.object_name)], fars=fars)
             rows.append(row)
     return entries, rows
+
+
+def far_mesh(job, geometry, level, reflect, recorder):
+    shape = level.shape
+    mirrored = reflect[0, 0] < 0
+    positions = shape['positions'] * np.diag(reflect)
+    quads = np.arange(len(shape['page_of_card']))
+    if mirrored and level.kind == FAR_VIEWS and not level.symmetric:
+        quads = quads.reshape(level.views, level.views)[::-1, ::-1].T.ravel()
+    tris = shape['tris'].reshape(-1, *QUAD_TRIANGLES.shape)[quads].reshape(-1, QUAD_TRIANGLES.shape[1])
+    if mirrored:
+        tris = tris[:, ::-1]
+    white = np.full((len(positions), RGB_CHANNELS), lcol_asset.STORED_CHANNEL_MAX)
+    mesh = build_lit_mesh(positions, white, tris, np.ones(len(tris), dtype=int),
+                          colourless=True, recorder=recorder, mesh_builder=bake_lit_mesh,
+                          meshlet_triangles=job.settings.meshlet_triangles, lod=False,
+                          vertex_uvs=shape['vertex_uvs'],
+                          vertex_pages=np.repeat(shape['page_of_card'], len(QUAD_CORNERS)),
+                          triangles_per_cluster=len(QUAD_TRIANGLES) if level.kind == FAR_VIEWS else None,
+                          **geometry.scale)
+    return mesh, RGB_CHANNELS
 
 
 def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder):
@@ -871,8 +928,9 @@ def shape_products(job, shape, mesh_id, built):
         coloured = SimpleNamespace(**vars(mesh))
         coloured.rgb = mesh.colour_keys[:, :lcol_asset.STRIDES[lcol_asset.RGB888]]
         for page, texture in enumerate(shape['pages']):
-            tint = uv_transfer.drawn_tint(coloured, luvs, page)
-            texture = replace(texture, tint=tuple(int(round(c)) for c in tint))
+            if texture.format == texture_asset.MASK1:
+                tint = uv_transfer.drawn_tint(coloured, luvs, page)
+                texture = replace(texture, tint=tuple(int(round(c)) for c in tint))
             entries.append((uv_transfer.texture_name(mesh_id, page), texture_asset.TYPE,
                             texture_asset.pack_ltex(texture)))
     encoding = lcol_asset.RGB565 if flat else lcol_asset.RGB888

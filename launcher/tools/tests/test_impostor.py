@@ -192,7 +192,7 @@ class ImpostorTests(unittest.TestCase):
     def test_thin_legs_keep_overlap_at_the_smallest_height(self):
         from r3d.cards import CARD_MIP_LEVELS, IMPOSTOR_TEXELS
         from r3d.cards.emit import masked_shape
-        from r3d.cards.impostor import Impostor, sweep_pixels
+        from r3d.cards.impostor import FAR_CARDS, FarLevel, sweep_pixels
         from r3d.poses import focal_px
 
         focal = focal_px(*SWEEP_RENDER_SIZE, SWEEP_LENS)
@@ -215,7 +215,7 @@ class ImpostorTests(unittest.TestCase):
         mask[:, shifted] = True
         quad, _ = plate(SIDE, SIDE, 0)
         shape = masked_shape('frame', 0, [quad], [np.ones_like(quad)], [mask], [{'n': [0, 0, 1]}], side=None)
-        _, rows = self.sweep({'frame': frame}, impostor=Impostor(shape, 0., 0., 0., 0.))
+        _, rows = self.sweep({'frame': frame}, impostor=FarLevel(FAR_CARDS, shape, 0., 0, False))
         self.assertEqual(rows[-1].pixels, smallest)
         self.assertGreater(rows[-1].iou, 0)
 
@@ -234,13 +234,13 @@ class ImpostorTests(unittest.TestCase):
             directions.append(direction)
             return 1
 
-        viewed = replace(plain, views=(aside, plain.shape), view_of=toward_eye)
-        self.assertEqual(self.sweep(slab, impostor=viewed), self.sweep(slab, impostor=plain))
-        # The camera region sits above the slab along +z, so every eye's copy-local direction points that way.
+        viewed = replace(plain, view_of=toward_eye)
+        expected = self.sweep(slab, impostor=plain)
+        with patch.object(type(plain), 'shapes', return_value=(aside, plain.shape)):
+            self.assertEqual(self.sweep(slab, impostor=viewed), expected)
+            self.assertNotEqual(self.sweep(slab, impostor=replace(viewed, view_of=lambda direction: 0))[1], expected[1])
         self.assertTrue(directions and all(direction[2] > 0 for direction in directions))
         np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1.0, err_msg="view_of gets unit directions")
-        self.assertNotEqual(self.sweep(slab, impostor=replace(viewed, view_of=lambda direction: 0))[1],
-                            self.sweep(slab, impostor=plain)[1])
 
     def test_slab_switches_at_the_largest_height_its_cards_stay_within_a_pixel(self):
         from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, sweep_pixels
@@ -274,11 +274,11 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(rows[-1].level_wrong_order, 0)
 
     def test_switch_raises_error_to_the_tolerance_at_its_projected_height(self):
-        from r3d.cards.impostor import Impostor, shape_sphere, with_switch_error
+        from r3d.cards.far_chain import FAR_CARDS, FarLevel, shape_sphere, with_switch_error
 
         _, radius = shape_sphere(dict(positions=SLAB))
         switch, _ = self.sweep({'slab': (SLAB, BOX_FACES)}, plate(SIDE / 2, SIDE / 2, SIDE))
-        impostor = Impostor({}, 0., 0., 0., 0.)
+        impostor = FarLevel(FAR_CARDS, {}, 0., 0, False)
         raised = with_switch_error(impostor, dict(positions=SLAB), switch, SWEEP_TOLERANCE)
         self.assertAlmostEqual(raised.error * switch / (2 * radius), SWEEP_TOLERANCE)
         self.assertIs(with_switch_error(raised, dict(positions=SLAB), None, SWEEP_TOLERANCE), raised)
@@ -344,8 +344,11 @@ class ImpostorTests(unittest.TestCase):
                 self.assertEqual(report['cards_only'], cards_only)
                 self.assertEqual(bool(report['sweep']), far)
                 mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
-                entries, _ = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
-                self.assertEqual(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries), far)
+                _, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+                self.assertEqual(bool(mesh_bundle.copy_far_meshes(rows)), far)
+                if cards_only:
+                    self.assertTrue(all(row['fars'][0]['error'] == 0 and row['mesh'] == row['fars'][0]['mesh']
+                                        for row in rows))
 
     def test_an_unknown_impostor_policy_is_refused(self):
         from r3d.import_settings import SettingsError, load_object_meshes
@@ -379,38 +382,51 @@ class ImpostorTests(unittest.TestCase):
         _, written = mesh_import.write_shape(job, scene, self.root, job.asset_name, geometry, geometry.shapes[0],
                                              mesh_import.NULL_RECORDER)
         for row in written:
-            self.assertNotIn('far', row)
-            self.assertNotIn('far_error', row)
-        self.assertFalse(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
+            self.assertEqual(row['fars'], [])
+        self.assertFalse(mesh_bundle.copy_far_meshes(rows))
         self.assertEqual(len(rows), 2)
-        self.assertTrue(all(not row['far'] and not row['far_error'] for row in rows))
+        self.assertTrue(all(not row['fars'] for row in rows))
 
-    def test_two_copies_share_the_far_mesh_and_its_pages(self):
-        from r3d import lcol_asset, lod_asset, mesh_asset, mesh_bundle, mesh_import
-        from r3d.texture import texture_asset
+    def test_two_copies_share_every_far_mesh_and_its_pages(self):
+        from r3d import lcol_asset, lod_asset, mesh_bundle, mesh_import
+        from r3d.cards.impostor import SwitchRow, sweep_pixels
+        from r3d.batch.copy_batches import FAR_AXIAL, FAR_CARDS, FAR_VIEWS
+        from r3d.texture import texture_asset, uv_transfer
 
-        job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+        kinds = (FAR_VIEWS, FAR_CARDS, FAR_AXIAL)
+
+        def measure(src, carved, level, scene, levels, view, *, details):
+            heights = sweep_pixels(view.size[1])
+            switch = min(heights) * (2 ** (len(kinds) - kinds.index(level.kind) - 1))
+            rows = [SwitchRow(height, 1., 0., 0, 0, 1., 0., 0, 0, float(height > switch) * 2)
+                    for height in heights]
+            return switch, rows
+
+        with patch('r3d.mesh_import.measured_switch', measure):
+            job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
         entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+        entries = {name: blob for name, _, blob in entries}
         first, second = rows
-        far, = [name for name, kind, _ in entries if kind == mesh_asset.TYPE and name.endswith('~far')]
-        self.assertEqual([row['far'] for row in rows], [far, far])
-        self.assertEqual(far, first['mesh'] + '~far')
+        self.assertEqual(first['fars'], second['fars'])
+        self.assertEqual([level['kind'] for level in first['fars']], list(kinds))
         self.assertEqual([first['colour_set'], second['colour_set']], [0, 1])
-        self.assertNotIn(lod_asset.name_for_mesh(far), {name for name, _, _ in entries})
-        page, = [texture_asset.decode(blob) for name, kind, blob in entries
-                 if kind == texture_asset.TYPE and name.startswith(far)]
-        self.assertLess(len(page.levels[0]), 256)
-        colours, = [blob for name, _, blob in entries if name == lcol_asset.name_for_mesh(far)]
-        self.assertEqual(len(lcol_asset.decode(colours)[3]), 2)
         report, = geometry.mesh_report['impostors']
-        self.assertTrue(report['qualified'])
-        self.assertIn(report['switch_px'], [row['pixels'] for row in report['sweep']])
-        self.assertAlmostEqual(first['far_error'], report['error'], places=5)
-        self.assertEqual(second['far_error'], first['far_error'])
+        for level, measured in zip(first['fars'], report['levels'], strict=True):
+            far = level['mesh']
+            self.assertAlmostEqual(level['error'], measured['error'], places=5)
+            self.assertNotIn(lod_asset.name_for_mesh(far), entries)
+            luvs = uv_transfer.decode(entries[uv_transfer.name_for_mesh(far)])
+            for index in range(luvs.material_count):
+                page = texture_asset.decode(entries[uv_transfer.texture_name(far, index)])
+                self.assertEqual(page.format, texture_asset.INDEX4_CUT)
+            _, _, _, sets = lcol_asset.decode(entries[lcol_asset.name_for_mesh(far)])
+            white, = sets
+            self.assertEqual(set(white), {lcol_asset.STORED_CHANNEL_MAX})
         rest = len(geometry.tris)
         self.assertEqual(geometry.mesh_report['scene_total'], rest + 2 * report['finest_triangles'])
-        self.assertEqual(geometry.mesh_report['stored_total'], rest + report['finest_triangles'] + report['impostor_triangles'])
+        self.assertEqual(geometry.mesh_report['stored_total'],
+                         rest + report['finest_triangles'] + sum(level['triangles'] for level in report['levels']))
 
     def test_cards_costing_as_many_triangles_as_the_coarsest_cut_never_switch(self):
         from r3d import mesh_bundle, mesh_import
@@ -428,8 +444,8 @@ class ImpostorTests(unittest.TestCase):
         self.assertIsNone(report['switch_px'])
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
         entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
-        self.assertFalse(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
-        self.assertTrue(all(not row['far'] for row in rows))
+        self.assertFalse(mesh_bundle.copy_far_meshes(rows))
+        self.assertTrue(all(not row['fars'] for row in rows))
 
     def test_a_flat_prototype_never_takes_its_own_plane_as_an_impostor(self):
         from r3d import mesh_bundle, mesh_import
@@ -444,14 +460,15 @@ class ImpostorTests(unittest.TestCase):
         # A shape with depth keeps more than one card, so the rule leaves it to the measured switch.
         job, _, deep = self.bake_repeats(SHARED_VIEW_REGION)
         self.assertFalse(deep.mesh_report['impostors'][0]['single_card'])
-        self.assertFalse(single_card(make_impostor(deep.src, deep.shapes[0], job.settings.alpha_keep, job.settings.seed)))
+        crossed = make_impostor(deep.src, deep.shapes[0], job.settings.alpha_keep, job.settings.seed)
+        self.assertFalse(single_card(crossed))
         # An authored impostor is still made from the single card.
         job, scene, authored = self.bake_repeats(SHARED_VIEW_REGION, impostor='always', **source)
         report, = authored.mesh_report['impostors']
         self.assertTrue(report['single_card'] and report['qualified'])
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=authored)
-        entries, _ = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
-        self.assertTrue(any(name.endswith(mesh_bundle.FAR_SUFFIX) for name, _, _ in entries))
+        _, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
+        self.assertTrue(mesh_bundle.copy_far_meshes(rows))
 
     def test_a_copy_passing_at_every_height_drops_its_mesh_levels(self):
         from r3d import mesh_asset, mesh_bundle, mesh_import
@@ -476,12 +493,11 @@ class ImpostorTests(unittest.TestCase):
         self.assertGreater(report['dropped_bytes'], 0)
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
         entries, rows = mesh_bundle.decode((self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes())
-        far, = [name for name, kind, _ in entries if kind == mesh_asset.TYPE and name.endswith(mesh_bundle.FAR_SUFFIX)]
+        far = rows[0]['fars'][0]['mesh']
         self.assertEqual([row['mesh'] for row in rows], [far, far])
-        self.assertTrue(all(not row['far'] and not row['far_error'] for row in rows))
-        self.assertFalse(any(name.startswith(far.removesuffix(mesh_bundle.FAR_SUFFIX) + '.')
-                             or name == far.removesuffix(mesh_bundle.FAR_SUFFIX)
-                             for name, kind, _ in entries if kind == mesh_asset.TYPE))
+        self.assertTrue(all(row['colour_set'] == 0 and row['fars'][0]['error'] == 0 for row in rows))
+        self.assertEqual({name for name, kind, _ in entries if kind == mesh_asset.TYPE} - set(
+            mesh_bundle.rest_parts(entries, rows)), mesh_bundle.copy_far_meshes(rows))
         saved = report['finest_triangles'] - report['impostor_triangles']
         self.assertEqual(geometry.mesh_report['stored_total'], kept['stored_total'] - report['finest_triangles'])
         self.assertEqual(geometry.mesh_report['scene_total'], kept['scene_total'] - len(rows) * saved)
@@ -504,7 +520,7 @@ class ImpostorTests(unittest.TestCase):
         mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
         start = (self.root / (job.asset_name + mesh_bundle.SUFFIX)).read_bytes()
         entries, rows = mesh_bundle.decode(start)
-        far = rows[0]['far']
+        far = rows[0]['fars'][0]['mesh']
         self.assertTrue(far)
         rebuilt = levels(start, job.asset_name, job.settings.lod, job.settings.meshlet_triangles, start=start)
         after, placed = mesh_bundle.decode(rebuilt)
@@ -517,7 +533,7 @@ class ImpostorTests(unittest.TestCase):
             with self.subTest(region=region):
                 _, _, geometry = self.bake_repeats(region, prototype=(BOX * SIDE, BOX_FACES))
                 shape, = geometry.shapes
-                self.assertNotIn('impostor', shape)
+                self.assertNotIn('fars', shape)
                 report, = geometry.mesh_report['impostors']
                 self.assertFalse(report['qualified'])
                 self.assertIsNone(report['switch_px'])

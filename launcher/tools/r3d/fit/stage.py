@@ -27,6 +27,8 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     None) and write the renderer's mesh to `target`. A carved start bundle fits its rest and its unmasked
     copies' colours, and checks copy coverage over the held-out poses. Copies keep their geometry and
     transforms. The start leaves room for seam splits within the variant's drawn and stored limits."""
+    from r3d.batch.copy_batches import FAR_VIEWS
+    from r3d.cards.emit import QUAD_TRIANGLES
     from r3d.objects.budget import bundle_count
 
     renderer = job.renderer
@@ -89,10 +91,11 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     entries += fitted_entries
     rest_count = bundle_count(fitted_entries, [job.asset_name])
     counts = {name: bundle_count(entries, [name]) for name in set(shapes)}
-    drawn = rest_count + sum(counts[name] for name in shapes)
+    drawn = rest_count + sum(len(QUAD_TRIANGLES) if row.get("fars") and row["fars"][0]["error"] == 0
+                             and row["fars"][0]["kind"] == FAR_VIEWS else counts[row["mesh"]] for row in copies)
     limit = getattr(variant, "triangles", None)
-    far_shapes = {row["far"] for row in copies if row.get("far")}
-    stored = rest_count + sum(counts.values()) + bundle_count(entries, far_shapes)
+    far_shapes = mesh_bundle.copy_far_meshes(copies)
+    stored = rest_count + sum(counts.values()) + bundle_count(entries, far_shapes - counts.keys())
     try:
         allocate.check(drawn, stored, limit, ceiling)
     except SettingsError as error:

@@ -714,18 +714,23 @@ level_pick_due(const level_pick_t* pick, int index) {
 
 /* Writes core 0's half alone, as copies are placed before the cull splits. */
 static void
-pick_far(cull_job_t* job, r3d_batch_draw_t* kept, vec3f_t centre, float radius, const float* errors, int index) {
-    if (job->raster->finest_levels) {
+pick_far(cull_job_t* job, r3d_batch_draw_t* kept, vec3f_t centre, float radius, const float* errors, int index,
+         bool far_enabled) {
+    const r3d_batch_t* batch = kept->batch;
+    const unsigned minimum = batch->fars[0].error == 0.0F;
+    const bool switching = far_enabled && !job->raster->finest_levels;
+    if (!switching && minimum == 0) {
         return;
     }
-    const r3d_batch_t* batch = kept->batch;
     const unsigned was =
-        (unsigned)mathi_min((int)bits32_field_get(batch->rungs, kept->copy, R3D_BATCH_RUNG_BITS), batch->far_count);
+        switching ? (unsigned)mathi_clamp((int)bits32_field_get(batch->rungs, kept->copy, R3D_BATCH_RUNG_BITS),
+                                          (int)minimum, batch->far_count)
+                  : minimum;
     unsigned rung = was;
     float nearest = 0.0F;
-    if (job->pick.picks) {
+    if (switching && job->pick.picks) {
         nearest = r3d_lod_nearest(vec3f_sub(centre, job->view->position), radius, job->view->lens.near_z);
-        if (was > 0 && errors[was - 1] >= r3d_lod_limit_px(&job->pick.lod, true) * nearest) {
+        if (was > minimum && errors[was - 1] >= r3d_lod_limit_px(&job->pick.lod, true) * nearest) {
             rung--;
         } else if (was < batch->far_count && errors[was] < r3d_lod_limit_px(&job->pick.lod, false) * nearest) {
             rung++;
@@ -741,7 +746,7 @@ pick_far(cull_job_t* job, r3d_batch_draw_t* kept, vec3f_t centre, float radius, 
     kept->rung = (uint8_t)rung;
     kept->instance.lod_coarse = NULL;
     r3d_batch_face_far(kept, job->view->position);
-    if (job->pick.picks && job->pick.steer != NULL && level_pick_due(&job->pick, index)) {
+    if (switching && job->pick.picks && job->pick.steer != NULL && level_pick_due(&job->pick, index)) {
         r3d_lod_histogram_t* histogram = &job->pick.steer->halves[0];
         const int finest = r3d_lod_finest_triangles(kept->instance.mesh);
         const int cluster = kept->instance.cluster;
@@ -794,8 +799,8 @@ expand_batch(cull_job_t* job, const r3d_batch_draw_t* draw, r3d_batch_draw_t* co
                 r3d_batch_draw_t* kept = &copies[count++];
                 keep_copy(draw, kept, copy);
                 const int index = job->raster->instance_count + count - 1;
-                if (far_enabled && batch->far_count != 0) {
-                    pick_far(job, kept, sphere.centre, lod_radius, errors, index);
+                if (batch->far_count != 0) {
+                    pick_far(job, kept, sphere.centre, lod_radius, errors, index, far_enabled);
                 }
             }
         }

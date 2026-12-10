@@ -170,19 +170,26 @@ class MeshBundleTests(unittest.TestCase):
         raw = parse_pack(data)[mesh_bundle.MANIFEST][1]
         self.assertEqual(raw[mesh_bundle.HEADER.size:mesh_bundle.HEADER.size + NAME_BYTES],
                          copies[0]['name'].encode('ascii').ljust(NAME_BYTES, b'\0'))
-        stride = NAME_BYTES * 3 + struct.calcsize('<12fHf') + mesh_bundle.METADATA.size
+        stride = (mesh_bundle.NAME.size + mesh_bundle.TRANSFORM.size + mesh_bundle.RENDERER.size
+                  + mesh_bundle.FAR_BYTES + mesh_bundle.METADATA.size)
         self.assertEqual(mesh_bundle.HEADER.unpack_from(raw)[3], mesh_bundle.HEADER.size + len(copies) * stride)
         self.assertEqual(mesh_bundle.decode_manifest(mesh_bundle.encode_manifest(copies)), copies)
 
-    def test_manifest_v2_round_trips_with_and_without_far_and_refuses_v1(self):
+    def test_manifest_round_trips_with_and_without_far_and_refuses_an_old_version(self):
         with tempfile.TemporaryDirectory() as directory:
             _, copies = mesh_bundle.decode(bundle_fixture(directory)[0])
         present, absent, *_ = copies
-        self.assertEqual((absent['far'], absent['far_error']), ('', 0.0))
-        present.update(far=present['mesh'] + '~far', far_error=1.25)
+        self.assertEqual(absent['fars'], [])
+        from r3d.batch.copy_batches import FAR_AXIAL, FAR_CARDS, FAR_VIEWS
+
+        present['fars'] = [dict(mesh=present['mesh'] + mesh_bundle.far_suffix(kind), kind=kind, error=error,
+                                views=views, symmetric=symmetric)
+                           for kind, error, views, symmetric in ((FAR_VIEWS, 0.0, 4, 1),
+                                                                  (FAR_CARDS, 1.25, 0, 0),
+                                                                  (FAR_AXIAL, 2.5, 0, 0))]
         raw = mesh_bundle.encode_manifest(copies)
         self.assertEqual(mesh_bundle.decode_manifest(raw), copies)
-        self.assertEqual(struct.unpack_from('<H', raw)[0], 2)
+        self.assertEqual(struct.unpack_from('<H', raw)[0], mesh_bundle.VERSION)
         with self.assertRaisesRegex(PackError, 'unknown mesh bundle manifest version'):
             mesh_bundle.decode_manifest(struct.pack('<H', 1) + raw[2:])
 

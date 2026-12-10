@@ -116,7 +116,7 @@ def local_vertices(tris):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, leaf_triangles=LEAF_TRIANGLES,
                   meshlet_triangles=MESHLET_TRIANGLES, face_rgb=None, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None):
+                  back_rgb=None, back_face_rgb=None, triangles_per_cluster=None):
     """Bakes positions (model units), rgb (0..255 per vertex) and tris
     (counter-clockwise seen from the front, `double` one flag per triangle)
     into a SimpleNamespace holding pos, rgb, tris, clusters, nodes, the
@@ -139,6 +139,14 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, l
     col, face = (None, both) if flat else (both, None)
     assert not flat or len(face) == len(tris), "a flat bake needs one face colour per triangle"
     channels = 0 if col is None else col.shape[1]
+    if triangles_per_cluster is not None:
+        if len(tris) % triangles_per_cluster:
+            raise ValueError("fixed clusters need equal triangle runs")
+        runs = np.arange(0, len(tris), triangles_per_cluster)
+        entries = [dict(double=int(double[start]), tris=tris[start:start + triangles_per_cluster], face=None,
+                        page=int(vertex_pages[tris[start, 0]])) for start in runs]
+        return split_back(assemble(q, col, entries, position_scale, leaf_triangles,
+                                   vertex_uvs=vertex_uvs, ordered=True), sided)
     if vertex_uvs is not None:
         keys = np.column_stack([np.empty((len(q), 0)) if col is None else col, vertex_uvs, vertex_pages])
         q, keys, tris, double, face = weld_quantised(q, keys, np.asarray(tris, dtype=np.int64), double, face)
@@ -218,7 +226,7 @@ def meshlet_entries(q, tris, double, face, meshlet_triangles):
     return entries
 
 
-def assemble(q, col, entries, position_scale, leaf_triangles, groups=None, vertex_uvs=None):
+def assemble(q, col, entries, position_scale, leaf_triangles, groups=None, vertex_uvs=None, ordered=False):
     """The baked mesh of clusters cut by any means: a surface-area tree over
     the finest clusters' boxes, the coarse ones in runs under their own nodes,
     each cluster owning its vertices, checked against the format.
@@ -242,6 +250,8 @@ def assemble(q, col, entries, position_scale, leaf_triangles, groups=None, verte
     if coarse.any():
         by_own = sorted(np.flatnonzero(coarse), key=lambda i: entries[i]["own"])
         order, nodes = two_trees(*tree(np.flatnonzero(~coarse)), *run_tree(by_own, weights, leaf_triangles))
+    elif ordered:
+        order, nodes = run_tree(np.arange(len(entries)), weights, leaf_triangles)
     else:
         order, nodes = tree(np.arange(len(entries)))
 

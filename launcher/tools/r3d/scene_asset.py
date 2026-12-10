@@ -14,6 +14,7 @@ from build.name_hash import NONE as HASH_NONE, name_hash
 from r3d.import_settings import ANIM_WRAPS, LIGHT_MODES, LOCAL_LIGHTS, SettingsError, color_fits, load_scene
 from r3d import skin_pack
 from r3d.batch import copy_batches
+from r3d.batch.copy_batches import FAR_VIEWS, FAR_CARDS, FAR_AXIAL, FARS_MAX
 from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, NAME, RENDERER, TRANSFORM, TRANSFORM_AXES, U16_MAX,
                             SceneError, decode_transform, field, text_at)
 
@@ -31,9 +32,6 @@ TONEMAP_NONE = read_define(INTERNAL, "SCENE_TONEMAP_WHITE_NONE")
 DEFAULT_CLIP_NONE = read_define(OWNER, "SCENE_ASSET_DEFAULT_CLIP_NONE")
 PARENT_ROOT = read_define(OWNER, "SCENE_ASSET_PARENT_ROOT")
 FAR_NONE = read_define(OWNER, "SCENE_ASSET_FAR_NONE")
-FAR_OWNER = OWNER.parents[1] / "render/batch/r3d_batch.h"
-FAR_VIEWS, FAR_CARDS, FAR_AXIAL = (read_define(FAR_OWNER, "R3D_FAR_" + kind) for kind in ("VIEWS", "CARDS", "AXIAL"))
-FARS_MAX = read_define(FAR_OWNER, "R3D_BATCH_FARS_MAX")
 SCALE_TOLERANCE = read_define(OWNER.parents[2] / "packages/math/include/math/linear/transformf.h",
                               "TRANSFORMF_MATRIX_TOLERANCE")
 WRAPS = {name: read_define(ANIM_OWNER, "ANIM_WRAP_" + name.upper()) for name in ANIM_WRAPS}
@@ -343,14 +341,14 @@ def decode_batches(rows, renderers, colour_set_counts=None):
         seen.add(renderer)
         if reserved:
             raise SceneError("batch: reserved field is not zero")
-        levels, previous = [], 0.0
+        levels, previous = [], -1.0
         while far != FAR_NONE:
             if far >= len(rows["fars"]) or far in far_rows or len(levels) >= FARS_MAX:
                 raise SceneError("batch: invalid, shared or overlong far chain")
             far_rows.add(far)
             far_renderer, far, error, kind, views, symmetric, far_reserved = rows["fars"][far]
             if (far_renderer >= len(renderers) or far_renderer in batch_renderers or far_renderer in far_renderers
-                    or far_reserved or not math.isfinite(error) or error <= previous):
+                    or far_reserved or not math.isfinite(error) or error < 0 or error <= previous):
                 raise SceneError("batch: invalid or repeated far renderer, reserved field or non-increasing error")
             if (kind not in (FAR_VIEWS, FAR_CARDS, FAR_AXIAL) or bool(views) != (kind == FAR_VIEWS)
                     or symmetric not in (0, 1) or (symmetric and kind != FAR_VIEWS)):
@@ -358,10 +356,8 @@ def decode_batches(rows, renderers, colour_set_counts=None):
             alternate = renderers[far_renderer]
             if alternate["entity"] != renderers[renderer]["entity"] or alternate["colour_set"] != BATCH_COLOUR_SET:
                 raise SceneError("batch: far renderer must share the entity and open colour set zero")
-            if colour_set_counts is not None:
-                needed = max(count, max((row[-1] + 1 for row in rows["places"][copies:copies + count]), default=0))
-                if colour_set_counts.get(alternate["mesh"], 0) < needed:
-                    raise SceneError("batch: far mesh has too few colour sets")
+            if colour_set_counts is not None and colour_set_counts.get(alternate["mesh"], 0) != 1:
+                raise SceneError("batch: far mesh must have exactly one colour set")
             far_renderers.add(far_renderer)
             levels.append(dict(renderer=far_renderer, error=error, kind=kind, views=views, symmetric=symmetric))
             previous = error

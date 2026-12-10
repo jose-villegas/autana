@@ -70,7 +70,6 @@ from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from r3d import mesh_bundle, mesh_asset, scene_asset, scene_name, skin_asset, skin_pack, lcol_asset  # noqa: E402
 from r3d.import_settings import SettingsError, albedo_jobs, load_demo_assets, load_import_settings, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
-from r3d.batch.copy_batches import f32  # noqa: E402
 from r3d.sh_probe_asset import TYPE as SH_PROBES  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
@@ -380,8 +379,6 @@ def validate_colour_sets(rows):
         for batch in scene["batches"]:
             sets = {colour_set for *_, colour_set in batch["copies"]}
             copy_sets[batch["renderer"]] = sets
-            for level in batch["fars"]:
-                copy_sets[level["renderer"]] = sets
         for index, row in enumerate(scene["renderers"] + scene["skinned_renderers"]):
             if row["mesh"] not in entries:
                 raise SettingsError(f"{name}: renderer mesh is missing")
@@ -419,22 +416,11 @@ def batch_name(owner, mesh):
 
 
 def copy_far(mesh, rows):
-    """The shape's shared impostor id and representable SCNE error."""
-    far = rows[0].get("far", "")
-    if any(row.get("far", "") != far for row in rows):
-        raise SettingsError(f"{mesh}: copies must agree on their far mesh")
-    if not far:
-        return None, 0.0
-    error = rows[0].get("far_error", 0.0)
-    if any(row.get("far_error", 0.0) != error for row in rows):
-        raise SettingsError(f"{mesh}: copies must agree on their far error")
-    try:
-        stored = f32(error)
-    except OverflowError as exc:
-        raise SettingsError(f"{mesh}: far error must fit an f32") from exc
-    if not math.isfinite(stored) or stored <= 0:
-        raise SettingsError(f"{mesh}: far error must be finite and positive")
-    return far, stored
+    """The shared chain, with errors rounded to their stored precision."""
+    levels = rows[0].get("fars", [])
+    if any(row.get("fars", []) != levels for row in rows):
+        raise SettingsError(f"{mesh}: copies must agree on their far chain")
+    return mesh_bundle.decode_fars(mesh_bundle.encode_fars(levels))
 
 
 def expand_copies(scene, copies, rest_parts=None):
@@ -456,18 +442,14 @@ def expand_copies(scene, copies, rest_parts=None):
             obj = SimpleNamespace(name=batch_name(item.object.name, mesh), matrix=IDENTITY, position=[0.0, 0.0, 0.0],
                                   parent=item.object.name, kind="mesh_renderer", animator=None)
             objects.append(obj)
-            far, error = copy_far(mesh, rows)
-            alternate = (SimpleNamespace(object=obj, asset_name=far,
-                                         renderer=SimpleNamespace(colour_set=scene_asset.BATCH_COLOUR_SET))
-                         if far else None)
-            levels = []
-            if alternate is not None:
-                levels.append(dict(kind=scene_asset.FAR_CARDS, renderer=alternate, error=error, views=0, symmetric=0))
+            levels = [dict(level, renderer=SimpleNamespace(
+                object=obj, asset_name=level["mesh"],
+                renderer=SimpleNamespace(colour_set=scene_asset.BATCH_COLOUR_SET)))
+                for level in copy_far(mesh, rows)]
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
                                              renderer=SimpleNamespace(copies=rows, fars=levels,
                                                                        backdrop=getattr(item.renderer, "backdrop", False))))
-            if alternate is not None:
-                renderers.append(alternate)
+            renderers.extend(level["renderer"] for level in levels)
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
 
 

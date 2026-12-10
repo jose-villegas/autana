@@ -13,7 +13,7 @@ from r3d.cards import CARD_EPSILON, CANDIDATE_MIN_SAMPLES, SAMPLES_PER_TRIANGLE
 from r3d.cards.choose import card_batches, card_from, probe_weights, samples, split_cards
 from r3d.views.probes import FACE_LENS
 from r3d.cards import bake
-from r3d.cards.octahedral.views import strip_row
+from r3d.cards.views import strip_row
 from r3d.cards.bake import bake_card, corner_colours
 from r3d import mesh_bundle, mesh_import
 from r3d.lit_mesh import read_bundle_mesh

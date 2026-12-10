@@ -204,7 +204,7 @@ title Content: parents, 2 bytes an entity from parents_off
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #c7aaee !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 16
     bitWidth: 52
@@ -222,7 +222,7 @@ title Content: batch, 16 bytes from batches_off
 ```mermaid
 ---
 config:
-  themeCSS: "rect { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 8
     bitWidth: 52
@@ -235,7 +235,7 @@ title Content: far, 12 bytes from fars_off
 8: "kind"
 9: "views"
 10: "sym."
-11: "pad"
+11: "0"
 ```
 
 ```mermaid
@@ -338,7 +338,7 @@ flowchart LR
 | Renderer | `renderer` names a renderers row, at most one batch each. That row's `colour_set` is 0 and its entity's transform is the batch's frame. |
 | Chain | `far` points to the first level and `next` links to the next coarser one. Both use `SCENE_ASSET_FAR_NONE` (0xFFFF) for no row. Every row belongs to exactly one chain, with at most `R3D_BATCH_FARS_MAX` levels. |
 | Far renderer | Unique among far rows, shares the batch entity, opens colour set 0 and draws only through that batch. A far renderer cannot own a batch. |
-| Error | Finite and positive, in model units. Errors strictly increase along the chain. Threshold hysteresis lets each pick move a copy by at most one level. |
+| Error | Finite in model units and strictly increasing along the chain. A zero first error makes that level the finest draw, including when far switching is disabled. Other errors are positive. Each pick moves at most one level. |
 | Kind | `SCENE_FAR_VIEWS` (0) selects one octahedral view, `SCENE_FAR_CARDS` (1) draws crossed cards, and `SCENE_FAR_AXIAL` (2) draws a billboard about local +Y. |
 | Views | Grid side for views, zero otherwise. The mesh contains one cluster per quad in row order. Fixed views use the eye direction in the copy's frame. |
 | Symmetric | 1 for a views strip, 0 otherwise. Its quads cover uniform elevation bins from horizon to zenith. The selected quad turns about local +Y. |
@@ -347,4 +347,4 @@ flowchart LR
 | Chunks | a batch's copy *k* is in its chunk *k* / 16; `centre` is finite, `reach` at least 0 and no copy's position farther from `centre`. The writer orders a batch's copies by the Morton code of their positions, so a chunk's copies are near each other |
 | Position | `centre + offset * reach / R3D_COPY_STEPS`, the batch's frame |
 | Turn | the three smaller components of the copy's unit quaternion, each in `R3D_COPY_STEPS` steps of `R3D_COPY_TURN_RANGE`, and `largest` (0 to 3: x, y, z, w) the one left out, never negative, rebuilt from the others. A copy turns and moves only: the writer refuses one that scales, shears or reflects |
-| Colour set | each copy uses the same LCOL index at every level. Each far mesh must hold at least one set per copy and cover the highest referenced set. Set *s* starts at *s* times its mesh's set length. |
+| Colour set | Each copy selects its geometry mesh's LCOL set. A far mesh holds exactly one colour set, read by every copy. Baked far meshes use white vertices and store their light in INDEX4_CUT pages. |

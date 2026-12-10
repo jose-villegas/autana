@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from r3d.texture import texture_asset
 from r3d.cards import decide, CARD_RING_VIEWS
 from r3d.cards.choose import card_from, plane_axes
 from r3d.geometry import principal_frame
@@ -144,9 +145,12 @@ def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=
     for page in shape['pages']:
         page_materials.append(len(textures))
         for level in page.levels if mask_mips else page.levels[:1]:
-            mask = np.asarray(level)
-            rgba = np.ones((*mask.shape, 4))
-            rgba[..., 3] = mask
+            indices = np.asarray(level)
+            rgba = np.ones((*indices.shape, 4))
+            rgba[..., 3] = indices != texture_asset.CUT
+            if page.format == texture_asset.INDEX4_CUT:
+                palette = np.asarray(page.palette) / texture_asset.ONE
+                rgba[..., :3] = palette[indices] ** texture_asset.GAMMA
             textures.append(Texture.from_levels([rgba]))
     placed = [place_triangles(shape['positions'], shape['tris'], copy) for copy in copies]
     stride = len(shape['positions'])

@@ -153,7 +153,7 @@ batch_fits(const scene_asset_t* scene, const void* row) {
 static bool
 far_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_far_t* far = row;
-    return far->renderer < scene->renderer_count && far->reserved == 0 && isfinite(far->error) && far->error > 0.0F
+    return far->renderer < scene->renderer_count && far->reserved == 0 && nonnegative(far->error)
            && scene->renderers[far->renderer].colour_set == 0
            && (far->next == SCENE_ASSET_FAR_NONE || far->next < scene->far_count)
            && (far->kind == SCENE_FAR_VIEWS || far->kind == SCENE_FAR_CARDS || far->kind == SCENE_FAR_AXIAL)
@@ -216,7 +216,7 @@ batches_cover(const scene_asset_t* scene) {
         if (b->first_copy != copies || b->first_chunk != chunks || renderer_taken(scene, i, b->renderer)) {
             return false;
         }
-        float previous = 0.0F;
+        float previous = -1.0F;
         int count = 0;
         for (uint16_t at = b->far; at != SCENE_ASSET_FAR_NONE; at = scene->fars[at].next) {
             const scene_asset_far_t* far = &scene->fars[at];

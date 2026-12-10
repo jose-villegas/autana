@@ -253,15 +253,13 @@ hand_out_lod_bits(scene_t* scene) {
 }
 
 static scene_failure_t
-open_batch_far(scene_t* scene, const asset_pack_t* pack, const scene_asset_far_t* far, r3d_far_t* level,
-               uint16_t sets) {
+open_batch_far(scene_t* scene, const asset_pack_t* pack, const scene_asset_far_t* far, r3d_far_t* level) {
     const char* mesh = scene->asset.renderers[far->renderer].mesh;
     scene_renderer_t* r = &scene->renderers[far->renderer];
-    r->colour_sets = sets;
+    r->colour_sets = 1;
     *level = (r3d_far_t){&r->mesh, far->error, r3d_batch_copy_radius(&r->mesh), far->kind, far->views, far->symmetric};
-    const asset_status_t status = r3d_batch_far_mesh_fits(level)
-                                      ? r3d_lit_mesh_validate_colours(pack, mesh, (uint16_t)(sets - 1U), &r->mesh)
-                                      : ASSET_ERR_FORMAT;
+    const asset_status_t status =
+        r3d_batch_far_mesh_fits(level) ? r3d_lit_mesh_single_colour_set(pack, mesh, &r->mesh) : ASSET_ERR_FORMAT;
     if (status != ASSET_OK) {
         return scene_failure_make(SCENE_ERR_ASSET, status, mesh);
     }
@@ -321,8 +319,7 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
             batch->fars = next_far;
         }
         for (uint16_t at = row->far; at != SCENE_ASSET_FAR_NONE; at = asset->fars[at].next) {
-            const uint16_t far_sets = (uint16_t)mathi_max(r->colour_sets, batch->copy_count);
-            const scene_failure_t opened = open_batch_far(scene, pack, &asset->fars[at], next_far, far_sets);
+            const scene_failure_t opened = open_batch_far(scene, pack, &asset->fars[at], next_far);
             if (opened.status != SCENE_OK) {
                 return opened;
             }

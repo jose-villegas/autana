@@ -4954,7 +4954,7 @@ make_far_pack(const far_case_t* spec) {
     const int entries = FAR_ENTRIES + spec->levelled + spec->far_levelled + spec->far_curved;
     test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, entries);
     put_far_mesh(&pack, "red", spec->levelled, level_rows, LCOL_TEST_SETS);
-    put_far_mesh(&pack, "far", spec->far_levelled, level_rows, spec->far_sets != 0 ? spec->far_sets : FAR_COPIES);
+    put_far_mesh(&pack, "far", spec->far_levelled, level_rows, spec->far_sets != 0 ? spec->far_sets : 1);
     if (spec->far_curved) {
         enum { KNOTS = 3, RADIUS = 1, EXTENT = 10 };
 
@@ -5161,16 +5161,24 @@ test_an_impostor_with_levels_or_a_curve_is_refused(void) {
 /* A copy draws the impostor in a colour set of its own: the impostor's
  * colours must hold one for each copy, though the batch's own use two. */
 static void
-test_an_impostor_s_colours_must_cover_every_copy(void) {
+test_every_copy_uses_the_far_mesh_s_only_colour_set(void) {
     fixture();
-    const far_case_t spec = {.batches = 1, .copies = {FAR_COPIES}, .far = {true}};
+    const far_case_t spec = {.batches = 1, .copies = {FAR_COPIES}, .far = {true}, .far_sets = 1};
     make_far_pack(&spec);
     const scene_t* scene = resolved(load("test_far"));
     TEST_ASSERT_EQUAL_INT(LCOL_TEST_SETS, scene->renderers[0].colour_sets);
-    TEST_ASSERT_EQUAL_INT(FAR_COPIES, scene->renderers[1].colour_sets);
+    TEST_ASSERT_EQUAL_INT(1, scene->renderers[1].colour_sets);
+    const r3d_batch_t* batch = scene->renderers[0].batch;
+    for (int copy = 0; copy < batch->copy_count; copy++) {
+        const r3d_lit_mesh_t* far = batch->fars[0].mesh;
+        r3d_lit_mesh_t mesh;
+        r3d_batch_copy_mesh(batch, far, copy, &mesh);
+        TEST_ASSERT_NOT_NULL(far->colors);
+        TEST_ASSERT_EQUAL_PTR(far->colors, mesh.colors);
+    }
     scene_unload_all();
-    const far_case_t short_by_one = {.batches = 1, .copies = {FAR_COPIES}, .far = {true}, .far_sets = FAR_COPIES - 1};
-    make_far_pack(&short_by_one);
+    const far_case_t multiple = {.batches = 1, .copies = {FAR_COPIES}, .far = {true}, .far_sets = LCOL_TEST_SETS};
+    make_far_pack(&multiple);
     scene_failure_t why;
     TEST_ASSERT_TRUE(fails(scene_load_from(&fx.pack, "test_far"), &why));
     TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
@@ -9853,7 +9861,7 @@ run_scene_suite(void) {
     RUN_TEST(test_a_scene_opens_all_three_far_levels);
     RUN_TEST(test_scene_refuses_malformed_far_chains);
     RUN_TEST(test_an_impostor_with_levels_or_a_curve_is_refused);
-    RUN_TEST(test_an_impostor_s_colours_must_cover_every_copy);
+    RUN_TEST(test_every_copy_uses_the_far_mesh_s_only_colour_set);
     RUN_TEST(test_a_batch_takes_its_impostor_s_arrays_and_starves_as_one);
     RUN_TEST(test_an_entity_s_renderer_is_its_batch_s_not_its_impostor_s);
     RUN_TEST(test_a_shared_array_is_copied_once_whichever_renderer_is_shown_first);

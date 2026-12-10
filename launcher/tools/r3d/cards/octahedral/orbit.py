@@ -25,15 +25,13 @@ from docs.figures import save_gif  # noqa: E402
 from docs.plot_style import GIF_FPS, GIF_FRAMES, GIF_MILLISECONDS_PER_SECOND  # noqa: E402
 from r3d.cards.impostor import MASK_CUT, make_impostor, shape_sphere  # noqa: E402
 from r3d.cards.octahedral.compare import carved_object, prototypes  # noqa: E402
-from r3d.cards.octahedral.views import PLANE_AXES, UP_AXIS, make_view_impostor  # noqa: E402
+from r3d.cards.views import PLANE_AXES, UP_AXIS, make_view_impostor  # noqa: E402
 from r3d.cards.volume import replace_with_cards  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.light import AlphaTest, albedo_from_uv, encode_srgb8  # noqa: E402
 from r3d.mesh_source import load_source, with_triangles  # noqa: E402
 from r3d.poses import camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
-from r3d.texture.texture_asset import OWNER as TEXTURE_OWNER  # noqa: E402
-from build.c_header import read_defines  # noqa: E402
 from render_compare import captioned, diff_pixels  # noqa: E402
 
 ORBIT_PIXELS = 160  # each panel's side
@@ -41,10 +39,6 @@ ORBIT_DISTANCE = 3.0  # the eye's distance from the prototype's centre, in spher
 ORBIT_ELEVATION_DEGREES = 20  # the eye's height above the centre, as an angle
 BACKGROUND = 255  # the panels' white
 TEXTURE_LEVEL = 0  # the source's textures are sampled at their finest level
-BYTE = 255
-LUMA_R, LUMA_G, LUMA_B, LUMA_SHIFT, LIGHT_LEVELS = read_defines(
-    TEXTURE_OWNER, "R3D_TEXTURE_", ("LUMA_R", "LUMA_G", "LUMA_B", "LUMA_SHIFT", "LIGHT_LEVELS"))
-BAYER_SIDE = 4  # the span fill's ordered dither, bayer4x4 in image/pixel/bayer.h
 
 
 def eyes(centre, radius):
@@ -93,50 +87,6 @@ def source_albedo(model, tri, points):
     return albedo
 
 
-def luma_weights():
-    """The board's luminance weights per 8-bit channel, as r3d_texture.h's R3D_TEXTURE_LUMA_*."""
-    return np.array([LUMA_R, LUMA_G, LUMA_B]) / (1 << LUMA_SHIFT)
-
-
-def luma(rgb):
-    """The board's integer luminance of 8-bit colours, as r3d_texture.c's luma()."""
-    rgb = np.asarray(rgb, dtype=np.int64)
-    return (LUMA_R * rgb[..., 0] + LUMA_G * rgb[..., 1] + LUMA_B * rgb[..., 2]) >> LUMA_SHIFT
-
-
-def bayer(side):
-    """The ordered-dither threshold matrix, side x side, values 0 .. side^2 - 1."""
-    matrix = np.zeros((1, 1), dtype=np.int64)
-    while len(matrix) < side:
-        matrix = np.block([[4 * matrix, 4 * matrix + 2], [4 * matrix + 3, 4 * matrix + 1]])
-    return matrix
-
-
-def page_tints(shape):
-    """Each page's tint: the mean 8-bit corner colour over the triangles drawn with it, as uv_transfer.drawn_tint."""
-    rgb = encode_srgb8(np.asarray(shape['albedo']))
-    tris = np.asarray(shape['tris'])
-    page = np.repeat(shape['page_of_card'], len(tris) // len(shape['page_of_card']))
-    return {p: rgb[tris[page == p]].reshape(-1, 3).mean(axis=0) for p in np.unique(page)}
-
-
-def card_pixels(cards, shape, first, tri, points, where):
-    """The 8-bit colours the board draws at hits on one copy's cards (`tri` counts the shape's faces): the page's tint
-    at the corners' dithered light level. `where` holds each hit's flat pixel index in the panel, for the dither."""
-    corners = cards.tri_v[tri]
-    bary = barycentric(cards.p[corners], points)
-    rgb = encode_srgb8(np.asarray(shape['albedo']))[corners - first]
-    level_max = LIGHT_LEVELS - 1
-    level = (rgb @ luma_weights()) * level_max / BYTE
-    threshold = bayer(BAYER_SIDE)[(where // ORBIT_PIXELS) % BAYER_SIDE, (where % ORBIT_PIXELS) % BAYER_SIDE]
-    lit = np.minimum(np.floor((level * bary).sum(axis=1) + threshold / BAYER_SIDE ** 2), level_max)
-    tints = page_tints(shape)
-    page = np.repeat(shape['page_of_card'], len(shape['tris']) // len(shape['page_of_card']))[tri]
-    tint = np.array([tints[p] for p in page]).reshape(-1, 3)
-    tint_luma = np.maximum(luma(np.round(tint)), 1)
-    return np.minimum(np.round(tint) * lit[:, None] * BYTE // (level_max * tint_luma[:, None]), BYTE)
-
-
 def picture(hit, colours):
     """The panel's pixels: the 8-bit `colours` where hit, white elsewhere."""
     pixels = np.full((ORBIT_PIXELS * ORBIT_PIXELS, 3), BACKGROUND, dtype=np.uint8)
@@ -162,10 +112,10 @@ class Drawn:
             shape = self.impostor.shapes()[index]
             nothing = np.zeros(len(self.src.tri_v), dtype=bool)
             cards = replace_with_cards(self.src, shape, [self.copy], nothing, nearest=True)
-            self.views[index] = shape, cards, RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, self.cutoff))
-        shape, cards, query = self.views[index]
+            self.views[index] = RayQuery(cards.p, cards.tri_v, hit_filter=AlphaTest(cards, self.cutoff))
+        query = self.views[index]
         hit, tri, points = trace(query, eye, centre, radius)
-        colours = card_pixels(cards, shape, len(self.src.p), tri[hit], points[hit], np.flatnonzero(hit))
+        colours = encode_srgb8(query.hit_filter.rgba(tri[hit], points[hit])[:, :3])
         return hit, picture(hit, colours)
 
 

@@ -52,14 +52,12 @@ r3d_batch_chunk_sphere(const r3d_batch_t* batch, int chunk, float cull_radius) {
 void
 r3d_batch_copy_mesh(const r3d_batch_t* batch, const r3d_lit_mesh_t* mesh, int copy, r3d_lit_mesh_t* out) {
     *out = *mesh;
-    uint32_t stride = batch->colour_stride;
     for (int i = 0; i < batch->far_count; i++) {
         if (mesh == batch->fars[i].mesh) {
-            stride = r3d_lit_mesh_colour_stride(mesh);
-            break;
+            return;
         }
     }
-    const uint32_t at = (uint32_t)batch->places[copy].colour_set * stride;
+    const uint32_t at = (uint32_t)batch->places[copy].colour_set * batch->colour_stride;
     if (out->colors != NULL) {
         out->colors += at;
     }

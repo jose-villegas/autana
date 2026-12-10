@@ -202,8 +202,8 @@ class AlphaTest:
 
         return solid
 
-    def rgba(self, hits, locations):
-        """Level-zero linear RGBA at NumPy source hits; untextured materials return white."""
+    def rgba(self, hits, locations, *, linear_albedo=False):
+        """Level-zero linear RGBA at NumPy hits, optionally including material and vertex albedo."""
         from r3d.mitsuba_reference import import_mitsuba
 
         if not len(hits):
@@ -212,9 +212,12 @@ class AlphaTest:
         if not is_jit(mi.variant()):
             mi.set_variant(VARIANT)
         bary = hit_barycentrics(self.source.p, self.source.tri_v, hits, locations).astype(np.float32)
-        rgba = surface_table(self.source, mi).rgba(mi.UInt32(np.asarray(hits, np.uint32)),
-                                                   [mi.Float(bary[:, corner]) for corner in range(3)], mi.Bool(True))
-        return rows(rgba, len(hits), 4)
+        table = surface_table(self.source, mi)
+        args = mi.UInt32(np.asarray(hits, np.uint32)), [mi.Float(bary[:, corner]) for corner in range(3)], mi.Bool(True)
+        rgba = rows(table.rgba(*args), len(hits), 4)
+        if linear_albedo:
+            rgba = np.column_stack((rows(table.albedo(*args), len(hits), 3), rgba[:, 3]))
+        return rgba
 
     def __call__(self, hits, locations):
         hits = np.asarray(hits)

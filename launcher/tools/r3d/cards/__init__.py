@@ -53,3 +53,7 @@ SYMMETRY_TOLERANCE = 0.02
 CARD_MIP_LEVELS = 3
 # Copy match metadata for the represented source object names of a partial material.
 CARD_MATCH_OBJECTS = "objects"
+
+VIEWS_SIDE = 4
+AXIAL_TURNS = 8
+AXIAL_KEEP = AXIAL_TURNS // 2

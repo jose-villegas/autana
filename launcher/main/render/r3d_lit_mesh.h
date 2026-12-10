@@ -189,6 +189,9 @@ asset_status_t r3d_lit_mesh_open_colours(const asset_pack_t* pack, const char* m
 asset_status_t r3d_lit_mesh_validate_colours(const asset_pack_t* pack, const char* mesh_id, uint16_t set,
                                              const r3d_lit_mesh_t* mesh);
 
+asset_status_t r3d_lit_mesh_single_colour_set(const asset_pack_t* pack, const char* mesh_id,
+                                              const r3d_lit_mesh_t* mesh);
+
 /* The entries of one colour set of `mesh`: a colour per vertex (or per
  * triangle, with face colours), then its back colours. */
 uint32_t r3d_lit_mesh_colour_stride(const r3d_lit_mesh_t* mesh);

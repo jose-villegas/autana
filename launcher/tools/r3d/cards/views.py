@@ -4,15 +4,13 @@ blend between views). The hemi grid covers the directions above the prototype's 
 
 import numpy as np
 
-from r3d.cards import IMPOSTOR_TEXELS
-from r3d.cards.bake import bake_card
-from r3d.cards.choose import material_samples, plane_axes
-from r3d.cards.emit import card_corners, masked_shape
-from r3d.cards.impostor import Impostor
-from r3d.geometry import compact
-from r3d.light import AlphaTest
+from r3d.cards import IMPOSTOR_TEXELS, VIEWS_SIDE
+from r3d.cards.bake import bake_card, lit_texels, prototype_samples, source_card
+from r3d.cards.choose import plane_axes
+from r3d.cards.emit import cut_shape
+from r3d.cards.far_chain import FAR_VIEWS, FarLevel
+from r3d.cards.pages import PAGE_SIDE
 from r3d.objects.instances import place
-from r3d.ray_query import RayQuery
 from r3d.texture import texture_asset
 
 UP_AXIS = 1
@@ -37,7 +35,8 @@ def encode(directions, hemi):
     """Directions to the unit square: the octahedron's upper faces fill the hemi square, the lower ones fold into
     the full square's corners."""
     d = np.atleast_2d(np.asarray(directions, dtype=float))
-    d = d / np.abs(d).sum(axis=-1, keepdims=True)
+    length = np.abs(d).sum(axis=-1, keepdims=True)
+    d = np.divide(d, length, out=np.zeros_like(d), where=length != 0)
     x, y, z = d[:, PLANE_AXES[0]], d[:, UP_AXIS], d[:, PLANE_AXES[1]]
     if hemi:
         u, v = x + z, x - z
@@ -126,53 +125,64 @@ def view_errors(vertices, centre, side, hemi, samples=ERROR_SAMPLES):
     return deviation, pop
 
 
-def make_view_impostor(src, carved, keep_alpha, seed, side, hemi):
-    """(impostor, pop, page_bytes): the prototype's first copy baked from each grid direction (the grid in the
-    copy's own frame), its deviation and pop bounds, and the bytes of all views' masks packed into pages. None when
-    nothing is opaque. A view that sees no texel, the prototype edge-on, borrows the first view's quad."""
-    first, _ = carved['copies'][0]
-    ids = np.flatnonzero(src.tri_o == int(first.object_name))
-    sub, _, (_, _, _, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
-    if not opaque.any():
+def strip_directions(side):
+    """Elevation-bin centres facing copy-local +Z at azimuth zero."""
+    elevations = (np.arange(side) + 0.5) * (np.pi / 2) / side
+    return _directions(np.zeros(side), np.sin(elevations), np.cos(elevations))
+
+
+def bake_views(src, carved, keep_alpha, seed, side, symmetric, radiance, tonemap_white, *, hemi, page_side):
+    sampled = prototype_samples(src, carved, keep_alpha, seed)
+    if sampled is None:
         return None
-    material = int(np.bincount(sub.tri_m[hits[opaque]]).argmax())
-    bounds, triangles = compact(sub.p, sub.tri_v)
-    centre = (bounds.min(axis=0) + bounds.max(axis=0)) / 2
-    texel_size = 2 * float(np.linalg.norm(bounds - centre, axis=1).max()) / IMPOSTOR_TEXELS
-    query = RayQuery(bounds, triangles, hit_filter=AlphaTest(sub, keep_alpha))
-    name = src.names[material]
-    kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
-    shapes, quads, colours, masks, cards = [], [], [], [], []
-    for direction in view_directions(side, hemi):
-        normal = first.linear @ direction
-        normal /= np.linalg.norm(normal)
-        a, b = plane_axes(normal)
-        xy = np.column_stack([(bounds - centre) @ a, (bounds - centre) @ b])
-        reach = float(np.abs((bounds - centre) @ normal).max())
-        card = dict(c=centre, a=a, b=b, n=normal, lo=xy.min(axis=0), hi=xy.max(axis=0), depth=(-reach, reach),
-                    texel_size=texel_size)
-        baked = bake_card(card, query)
-        if baked is None:
-            shapes.append(None)
+    first, material, bounds, _, query, _, _ = sampled
+    local = place(bounds - first.position, first.linear.T, 0)
+    centre = (local.min(axis=0) + local.max(axis=0)) / 2
+    if symmetric:
+        centre[list(PLANE_AXES)] = 0
+    relative = local - centre
+    radius = np.linalg.norm(relative, axis=1).max()
+    texel_size = 2 * radius / IMPOSTOR_TEXELS
+    directions = strip_directions(side) if symmetric else view_directions(side, hemi)
+    baked = []
+    for normal in directions:
+        right, up = plane_axes(normal)
+        xy = relative @ np.stack((right, up)).T
+        reach = np.abs(relative @ normal).max()
+        card = source_card(first, centre, right, up, normal, xy.min(axis=0), xy.max(axis=0), reach, texel_size)
+        result = bake_card(card, query, linear_albedo=True)
+        if result is None:
+            baked.append(None)
             continue
-        card, mask, albedo, coverage, _ = baked
-        quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material])
-        shape = masked_shape(name, material, [quad], [rgb], [mask], [card], side=None)
-        shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
-        shapes.append(shape)
-        quads.append(quad)
-        colours.append(rgb)
-        masks.append(mask)
-        cards.append(card)
-    if not cards:
+        card, mask, albedo, _, points = result
+        baked.append((card, mask, lit_texels(mask, albedo, points, card['n'], radiance, tonemap_white)))
+    fallback = next((result for result in baked if result is not None), None)
+    if fallback is None:
         return None
-    shapes = [next(s for s in shapes if s is not None) if shape is None else shape for shape in shapes]
-    # Fixed pages hold every grid; a dense grid fills several.
-    packed = masked_shape(name, material, quads, colours, masks, cards)
-    page_bytes = sum(len(texture_asset.pack_ltex(page)) for page in packed['pages'])
-    local = place(bounds - first.position, first.linear.T, 0.0)
-    local_centre = place((centre - first.position)[None], first.linear.T, 0.0)[0]
-    deviation, pop = view_errors(local, local_centre, side, hemi)
-    impostor = Impostor(shapes[0], 0.0, 0.0, 0.0, 0.0, deviation, views=tuple(shapes),
-                        view_of=lambda direction: view_index(direction, side, hemi))
+    cards, masks, colours = zip(*(result or fallback for result in baked))
+    shape = cut_shape(src.names[material], material, masks, colours, cards, first, side=page_side)
+    if symmetric:
+        deviation = radius * np.sin(np.pi / (4 * side))
+        pop = radius * np.sin(np.pi / (2 * side))
+        picker = lambda direction: strip_row(direction, side)  # noqa: E731
+    else:
+        deviation, pop = view_errors(local, centre, side, hemi)
+        picker = lambda direction: view_index(direction, side, hemi)  # noqa: E731
+    return FarLevel(FAR_VIEWS, shape, 0.0, side, symmetric, deviation=deviation, view_of=picker), pop
+
+
+def make_views(src, carved, keep_alpha, seed, side, symmetric, radiance, tonemap_white) -> FarLevel | None:
+    result = bake_views(src, carved, keep_alpha, seed, side, symmetric, radiance, tonemap_white,
+                        hemi=True, page_side=None if side <= VIEWS_SIDE else PAGE_SIDE)
+    return None if result is None else result[0]
+
+
+def make_view_impostor(src, carved, keep_alpha, seed, side, hemi):
+    """An unlit grid with the bounds and packed byte count used by the comparison tools."""
+    result = bake_views(src, carved, keep_alpha, seed, side, False, lambda points, normal: 1.0, 0.0,
+                        hemi=hemi, page_side=PAGE_SIDE)
+    if result is None:
+        return None
+    impostor, pop = result
+    page_bytes = sum(len(texture_asset.pack_ltex(page)) for page in impostor.shape['pages'])
     return impostor, pop, page_bytes

@@ -528,11 +528,14 @@ lcol_layout(const asset_view_t* asset, uint16_t set, const r3d_lit_mesh_t* mesh,
 
 static asset_status_t
 open_colours(const asset_pack_t* pack, const char* mesh_id, uint16_t set, const r3d_lit_mesh_t* mesh,
-             r3d_lit_mesh_t* out) {
+             r3d_lit_mesh_t* out, bool single) {
     asset_view_t view;
     asset_status_t status = r3d_lit_mesh_open_sibling(pack, mesh_id, LCOL_NAME_SUFFIX, LCOL_ASSET, true, &view);
     if (status == ASSET_OK) {
         status = asset_entry_validate(view, LCOL_VERSION, LCOL_AT_VERSION, LCOL_HEADER_SIZE, ENTRY_ALIGNMENT);
+    }
+    if (status == ASSET_OK && single && asset_read_u32(view.data + LCOL_AT_SET_COUNT) != 1) {
+        return ASSET_ERR_FORMAT;
     }
     lcol_layout_t layout;
     if (status == ASSET_OK) {
@@ -556,12 +559,17 @@ open_colours(const asset_pack_t* pack, const char* mesh_id, uint16_t set, const 
 
 asset_status_t
 r3d_lit_mesh_open_colours(const asset_pack_t* pack, const char* mesh_id, uint16_t set, r3d_lit_mesh_t* mesh) {
-    return open_colours(pack, mesh_id, set, mesh, mesh);
+    return open_colours(pack, mesh_id, set, mesh, mesh, false);
 }
 
 asset_status_t
 r3d_lit_mesh_validate_colours(const asset_pack_t* pack, const char* mesh_id, uint16_t set, const r3d_lit_mesh_t* mesh) {
-    return open_colours(pack, mesh_id, set, mesh, NULL);
+    return open_colours(pack, mesh_id, set, mesh, NULL, false);
+}
+
+asset_status_t
+r3d_lit_mesh_single_colour_set(const asset_pack_t* pack, const char* mesh_id, const r3d_lit_mesh_t* mesh) {
+    return open_colours(pack, mesh_id, 0, mesh, NULL, true);
 }
 
 static box3f_t

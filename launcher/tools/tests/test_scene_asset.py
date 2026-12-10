@@ -71,7 +71,8 @@ class SceneFarTests(SceneFiles):
         copies = [
             dict(name=f"{shape}{index}", mesh=shape, matrix=build_pack.IDENTITY,
                  position=[float(index), 0.0, 0.0], colour_set=index,
-                 **(dict(far=f"{shape}~far", far_error=0.25) if far else {}))
+                 fars=[dict(mesh=f"{shape}~far", error=0.25, kind=scene_asset.FAR_CARDS, views=0, symmetric=0)]
+                 if far else [])
             for shape in ("shape-a", "shape-b") for index in range(2)]
         return scene, copies
 
@@ -95,15 +96,18 @@ class SceneFarTests(SceneFiles):
                     else:
                         self.assertEqual(batch["fars"], [])
 
-    def test_shape_rows_agree_on_far_mesh_and_positive_f32_error(self):
-        for change in (dict(far=""), dict(far="other"), dict(far_error=0.5),
-                       dict(far_error=0.0), dict(far_error=-0.25), dict(far_error=math.inf),
-                       dict(far_error=math.nan), dict(far_error=1e-100), dict(far_error=1e100)):
-            with self.subTest(change=change):
+    def test_shape_rows_agree_on_far_chain_and_require_a_representable_error(self):
+        scene, copies = self.expanded()
+        copies[1]["fars"] = []
+        with self.assertRaisesRegex(ValueError, "far"):
+            build_pack.expand_copies(scene, {"a": copies})
+        for error in (-0.25, math.inf, math.nan, 1e-100, 1e100):
+            with self.subTest(error=error):
                 scene, copies = self.expanded()
-                copies[1].update(change)
+                for row in copies[:2]:
+                    row["fars"][0]["error"] = error
                 with self.assertRaisesRegex(ValueError, "far"):
-                    scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
+                    build_pack.expand_copies(scene, {"a": copies})
 
     def test_three_far_levels_round_trip(self):
         scene, copies = self.expanded()
@@ -114,19 +118,19 @@ class SceneFarTests(SceneFiles):
                         for kind in ("views", "axial"))
         expanded.renderers.extend((views, axial))
         source.renderer.fars = [
-            dict(kind=scene_asset.FAR_VIEWS, renderer=views, error=0.125, views=4, symmetric=1),
+            dict(kind=scene_asset.FAR_VIEWS, renderer=views, error=0.0, views=4, symmetric=1),
             dict(kind=scene_asset.FAR_CARDS, renderer=cards, error=0.25, views=0, symmetric=0),
             dict(kind=scene_asset.FAR_AXIAL, renderer=axial, error=0.5, views=0, symmetric=0),
         ]
         decoded = scene_asset.decode(scene_asset.encode(expanded))
         levels = decoded["batches"][0]["fars"]
         self.assertEqual([(level["kind"], level["error"], level["views"], level["symmetric"]) for level in levels],
-                         [(scene_asset.FAR_VIEWS, 0.125, 4, 1), (scene_asset.FAR_CARDS, 0.25, 0, 0),
+                         [(scene_asset.FAR_VIEWS, 0.0, 4, 1), (scene_asset.FAR_CARDS, 0.25, 0, 0),
                           (scene_asset.FAR_AXIAL, 0.5, 0, 0)])
         self.assertEqual([decoded["renderers"][level["renderer"]]["mesh"] for level in levels],
                          ["views", cards.asset_name, "axial"])
 
-        for error in (levels[0]["error"], levels[0]["error"] / 2):
+        for error in (levels[0]["error"], -0.25):
             with self.subTest(error=error), self.assertRaisesRegex(SceneError, "non-increasing error"):
                 source.renderer.fars[1]["error"] = error
                 scene_asset.encode(expanded)
@@ -161,7 +165,6 @@ class SceneFarTests(SceneFiles):
                 ("fars", 0, 10, "B", 1),
                 ("fars", 0, 10, "B", 2),
                 ("fars", 0, 11, "B", 1),
-                ("fars", 0, 4, "f", 0.0),
                 ("fars", 0, 4, "f", -0.25),
                 ("fars", 0, 4, "f", math.inf),
                 ("fars", 0, 4, "f", math.nan)):
@@ -173,22 +176,14 @@ class SceneFarTests(SceneFiles):
                 with self.assertRaisesRegex(SceneError, "far|reserved"):
                     scene_asset.decode(broken)
 
-    def test_far_mesh_needs_a_set_per_copy_and_each_referenced_set(self):
+    def test_far_mesh_has_one_set_regardless_of_copy_colour_sets(self):
         scene, copies = self.expanded()
         entry = scene_asset.encode(build_pack.expand_copies(scene, {"a": copies}))
-        sufficient = {"shape-a~far": 2, "shape-b~far": 2}
+        sufficient = {"shape-a~far": 1, "shape-b~far": 1}
         scene_asset.decode(entry, colour_set_counts=sufficient)
-        for mesh in sufficient:
-            with self.subTest(mesh=mesh), self.assertRaisesRegex(SceneError, "far.*colour sets"):
-                scene_asset.decode(entry, colour_set_counts=sufficient | {mesh: 1})
-        broken = bytearray(entry)
-        part = scene_asset.PARTS.index("places")
-        at = HEADER.unpack_from(entry)[1 + len(scene_asset.PARTS) + part]
-        place = scene_asset.ROWS[part]
-        *offset, _ = place.unpack_from(entry, at)
-        place.pack_into(broken, at, *offset, sufficient["shape-a~far"])
-        with self.assertRaisesRegex(SceneError, "far.*colour sets"):
-            scene_asset.decode(broken, colour_set_counts=sufficient)
+        for mesh, count in zip(sufficient, (0, 2)):
+            with self.subTest(mesh=mesh, count=count), self.assertRaisesRegex(SceneError, "far.*colour set"):
+                scene_asset.decode(entry, colour_set_counts=sufficient | {mesh: count})
 
     def test_v6_is_refused_with_the_version_message(self):
         with self.assertRaisesRegex(SceneError, f"version 6, this reads {scene_asset.VERSION}"):

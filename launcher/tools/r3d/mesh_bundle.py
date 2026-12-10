@@ -9,25 +9,35 @@ from asset.asset_pack import NAME_BYTES, PackError, build_pack, parse_pack
 from build.name_hash import name_hash
 from r3d import lcol_asset, lod_asset, mesh_asset, morph_asset
 from r3d.lcol_asset import NAME_SUFFIX
+from r3d.batch.copy_batches import FAR_KIND_NAMES, FAR_VIEWS, FARS_MAX, f32
 from r3d.curves import curve_format
 from r3d.texture import luvs_layout, texture_asset
 
 SUFFIX = ".bundle"
 MANIFEST = "copies"
 MANIFEST_TYPE = b"MCOP"
-VERSION = 2
+VERSION = 3
 HEADER = struct.Struct("<HHIII")
+U8_MAX = (1 << 8) - 1
 U16_MAX = (1 << 16) - 1
 NAME = struct.Struct(f"<{NAME_BYTES}s")
 TRANSFORM_AXES = 3
 TRANSFORM = struct.Struct(f"<{TRANSFORM_AXES * (TRANSFORM_AXES + 1)}f")
 RENDERER = struct.Struct(f"<H{NAME_BYTES}s")
-FAR = struct.Struct(f"<{NAME_BYTES}sf")
+FAR = struct.Struct(f"<{NAME_BYTES}sfBBB")
+FAR_BYTES = FAR.size * FARS_MAX
 METADATA = struct.Struct("<4I")
 METADATA_FIELDS = ("owner", "first", "source", "match")
 HASH_HEX_DIGITS = 8
 PART_SUFFIX = "~p"
 FAR_SUFFIX = "~far"
+
+
+FAR_SUFFIX_ROOM = f"{FAR_SUFFIX}{max(FAR_KIND_NAMES)}"
+
+
+def far_suffix(kind):
+    return f"{FAR_SUFFIX}{kind}"
 
 
 def start_file(job, work):
@@ -76,6 +86,43 @@ def text_at(raw, what):
     return value.decode("ascii")
 
 
+def copy_far_meshes(copies):
+    return {level["mesh"] for row in copies for level in row.get("fars", ())}
+
+
+def encode_fars(levels):
+    if len(levels) > FARS_MAX:
+        raise PackError("mesh bundle far chain is too long")
+    previous, seen = -1.0, set()
+    records = bytearray()
+    for level in levels:
+        mesh, kind, views, symmetric = (level[key] for key in ("mesh", "kind", "views", "symmetric"))
+        try:
+            error = f32(level["error"])
+        except OverflowError as exc:
+            raise PackError("mesh bundle far error must fit f32") from exc
+        if not math.isfinite(error) or error < 0 or error <= previous or (not error and level["error"]):
+            raise PackError("mesh bundle far errors must be finite and increasing")
+        if (mesh in seen or kind not in FAR_KIND_NAMES or not 0 <= views <= U8_MAX or bool(views) != (kind == FAR_VIEWS)
+                or symmetric not in (0, 1) or (symmetric and kind != FAR_VIEWS)):
+            raise PackError("mesh bundle far mesh, kind, views or symmetry is invalid")
+        records.extend(FAR.pack(field(mesh, "far mesh"), error, kind, views, symmetric))
+        previous = error
+        seen.add(mesh)
+    return bytes(records).ljust(FAR_BYTES, b"\0")
+
+
+def decode_fars(data):
+    levels = []
+    for mesh, error, kind, views, symmetric in FAR.iter_unpack(data):
+        if not any(mesh):
+            break
+        levels.append(dict(mesh=text_at(mesh, "far mesh"), error=error, kind=kind, views=views, symmetric=symmetric))
+    if encode_fars(levels) != data:
+        raise PackError("mesh bundle far chain padding is invalid")
+    return levels
+
+
 def encode_manifest(copies):
     if len(copies) > U16_MAX:
         raise PackError("too many copies in a mesh bundle")
@@ -92,11 +139,10 @@ def encode_manifest(copies):
                 offsets[value] = len(strings)
                 strings.extend(value.encode("utf-8") + b"\0")
             metadata.append(offsets[value])
-        far = row.get("far", "")
         records.append(NAME.pack(field(row["name"], "copy")) +
                        TRANSFORM.pack(*[v for axis in row["matrix"] for v in axis], *row["position"]) +
                        RENDERER.pack(row["colour_set"], field(row["mesh"], "mesh")) +
-                       FAR.pack(field(far, "far mesh") if far else b"", row.get("far_error", 0.0)) +
+                       encode_fars(row.get("fars", ())) +
                        METADATA.pack(*metadata))
     data = b"".join(records)
     result = HEADER.pack(VERSION, 0, len(copies), HEADER.size + len(data), len(strings)) + data + strings
@@ -110,7 +156,7 @@ def decode_manifest(data):
     version, reserved, count, at, size = HEADER.unpack_from(data)
     if version != VERSION:
         raise PackError("unknown mesh bundle manifest version")
-    stride = NAME.size + TRANSFORM.size + RENDERER.size + FAR.size + METADATA.size
+    stride = NAME.size + TRANSFORM.size + RENDERER.size + FAR_BYTES + METADATA.size
     if reserved or count > U16_MAX or at != HEADER.size + count * stride or at + size != len(data):
         raise PackError("mesh bundle manifest sections are invalid")
     strings = data[at:]
@@ -124,16 +170,12 @@ def decode_manifest(data):
         offset += TRANSFORM.size
         colour_set, mesh = RENDERER.unpack_from(data, offset)
         offset += RENDERER.size
-        far, far_error = FAR.unpack_from(data, offset)
-        offset += FAR.size
+        fars = decode_fars(data[offset:offset + FAR_BYTES])
+        offset += FAR_BYTES
         if name in names or not all(map(math.isfinite, transform)):
             raise PackError("mesh bundle copy row is invalid")
-        far = text_at(far, "far mesh") if any(far) else ""
-        if not math.isfinite(far_error) or far_error < 0 or (not far and far_error):
-            raise PackError("mesh bundle far error is invalid")
         names.add(name)
-        row = dict(name=name, mesh=text_at(mesh, "mesh"), colour_set=colour_set,
-                   far=far, far_error=far_error,
+        row = dict(name=name, mesh=text_at(mesh, "mesh"), colour_set=colour_set, fars=fars,
                    matrix=[list(transform[i:i + TRANSFORM_AXES])
                            for i in range(0, TRANSFORM_AXES ** 2, TRANSFORM_AXES)],
                    position=list(transform[TRANSFORM_AXES ** 2:]))
@@ -196,16 +238,18 @@ def decode(data, *, rest_only=False):
                 raise PackError("LMOR sibling has no LMSH with levels")
             morph_asset.validate_mesh(blob, mesh[1])
     for row in copies:
-        for mesh_id in filter(None, (row["mesh"], row["far"])):
+        far_meshes = copy_far_meshes([row])
+        for mesh_id in far_meshes | {row["mesh"]}:
             mesh = entries.get(mesh_id)
             colours = entries.get(lcol_asset.name_for_mesh(mesh_id))
             if mesh is None or mesh[0] != mesh_asset.TYPE or colours is None or colours[0] != lcol_asset.TYPE:
                 raise PackError("mesh bundle copy needs an LMSH and LCOL")
-            lcol_asset.validate_mesh(colours[1], mesh[1], row["colour_set"])
-        far = row["far"]
-        if far and (entries.get(luvs_layout.name_for_mesh(far), (None,))[0] != texture_asset.UVS_TYPE
-                    or lod_asset.name_for_mesh(far) in entries):
-            raise PackError("mesh bundle far mesh needs LUVS and has no levels")
+            lcol_asset.validate_mesh(colours[1], mesh[1], row["colour_set"] if mesh_id == row["mesh"] else 0)
+            if mesh_id in far_meshes:
+                if (lcol_asset.HEADER.unpack_from(colours[1])[2] != 1
+                        or entries.get(luvs_layout.name_for_mesh(mesh_id), (None,))[0] != texture_asset.UVS_TYPE
+                        or lod_asset.name_for_mesh(mesh_id) in entries):
+                    raise PackError("mesh bundle far mesh needs one colour set, LUVS and no geometry levels")
     return [(name, kind, blob) for name, (kind, blob) in sorted(entries.items())], copies
 
 
@@ -221,7 +265,7 @@ def part_names(name, meshes):
 
 def rest_parts(entries, copies, *, allow_empty=False):
     """The rest ids in cluster range order, excluding copy prototypes."""
-    shapes = {mesh for row in copies for mesh in (row["mesh"], row.get("far")) if mesh}
+    shapes = {row["mesh"] for row in copies} | copy_far_meshes(copies)
     rests = sorted(key for key, kind, _ in entries if kind == mesh_asset.TYPE and key not in shapes)
     if not rests and not allow_empty:
         raise PackError("a mesh bundle needs a rest mesh")

@@ -8,9 +8,11 @@ import numpy as np
 from scipy.ndimage import binary_erosion
 
 from r3d.cards import IMPOSTOR_TEXELS
-from r3d.cards.bake import bake_card
-from r3d.cards.choose import material_samples, plane_axes
-from r3d.cards.emit import card_corners, masked_shape
+from r3d.cards.bake import bake_card, lit_texels, prototype_samples
+from r3d.cards.choose import plane_axes
+from r3d.cards.emit import cut_shape, quad_positions
+from r3d.batch.copy_batches import FAR_AXIAL, FAR_CARDS
+from r3d.cards.far_chain import FarLevel, shape_sphere
 from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
 from r3d.geometry import compact
 from r3d.light import AlphaTest
@@ -30,31 +32,6 @@ BACKGROUND_ID = -1
 MASK_CUT = 0.5
 # Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
 IMPOSTOR_MAX_DEVIATION_PX = 1.0
-
-
-@dataclass(frozen=True)
-class Impostor:
-    shape: dict
-    silhouette: float
-    depth: float
-    openness: float
-    error: float
-    # The largest distance from the prototype's geometry to its nearest card (a billboard cloud's epsilon).
-    deviation: float = 0.0
-    # A view-dependent impostor: one shape a view, and view_of(direction) the view a unit copy-local direction toward
-    # the eye draws.
-    views: tuple = ()
-    view_of: object = None
-
-    def shapes(self):
-        return self.views or (self.shape,)
-
-    def view(self, direction):
-        """The view toward `direction`, any copy-local vector toward the eye: its length (a copy's scale) is dropped."""
-        if self.view_of is None:
-            return 0
-        direction = np.asarray(direction, dtype=float)
-        return self.view_of(direction / np.linalg.norm(direction))
 
 
 @dataclass(frozen=True)
@@ -106,12 +83,6 @@ def always_card(rows):
     return bool(rows) and all(row.switches() for row in rows)
 
 
-def shape_sphere(carved):
-    positions = carved['positions']
-    centre = (positions.min(axis=0) + positions.max(axis=0)) / 2
-    return centre, float(np.linalg.norm(positions - centre, axis=1).max())
-
-
 @dataclass(frozen=True)
 class SwitchView:
     """Where the switch is measured: the camera region's query (None without a region), the sweep's picture size,
@@ -127,15 +98,6 @@ class SwitchView:
     def limit(self):
         """The projected error a far copy stays far under: the LOD tolerance plus its hysteresis."""
         return self.tolerance + self.hysteresis
-
-
-def with_switch_error(impostor, carved, switch_px, limit_px):
-    """The impostor with the far error that holds it no closer than `switch_px`: a far copy stays far while its
-    projected error is under `limit_px`, the LOD tolerance plus its hysteresis."""
-    if switch_px is None:
-        return impostor
-    _, radius = shape_sphere(carved)
-    return replace(impostor, error=max(impostor.error, limit_px * 2 * radius / switch_px))
 
 
 def region_shell_points(centre, distance, samples, region):
@@ -325,12 +287,19 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
             return drawn[key]
 
         cards = {}
+        shapes = impostor.shapes()
 
-        def card_version(index):
+        def card_version(index, yaw=0.0):
             """The source with this copy drawn as view `index`'s cards, and what its mask levels are picked from."""
-            if index not in cards:
-                shape = impostor.shapes()[index]
-                replacement = replace_with_cards(src, shape, [copy], keep, nearest=True, source_alpha=bool(alpha),
+            key = index, yaw
+            if key not in cards:
+                shape = shapes[index]
+                faced = copy
+                if yaw:
+                    sine, cosine = np.sin(yaw), np.cos(yaw)
+                    turn = np.array([[cosine, 0, sine], [0, 1, 0], [-sine, 0, cosine]])
+                    faced = replace(copy, linear=copy.linear @ turn)
+                replacement = replace_with_cards(src, shape, [faced], keep, nearest=True, source_alpha=bool(alpha),
                                                  mask_mips=True)
                 card_faces = slice(-len(shape['tris']), None)
                 card_tris = replacement.tri_v[card_faces]
@@ -340,23 +309,24 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                 materials = replacement.tri_m[card_faces]
                 page_sides = np.asarray([replacement.textures[material].size[0] for material in materials])
                 texels = replacement.uv[replacement.tri_t[card_faces]] * page_sides[:, None, None]
-                cards[index] = SimpleNamespace(
+                cards[key] = SimpleNamespace(
                     replacement=replacement, faces=card_faces, query=version(replacement, len(shape['tris']),
                                                                              alpha or MASK_CUT),
                     corners=corners.reshape(*card_tris.shape, -1), texels=texels,
                     levels=len(shape['pages'][0].levels), mips=np.zeros(len(materials), dtype=int))
-            return cards[index]
+            return cards[key] if not yaw else cards.pop(key)
 
         versions = [(view.query, src.tri_o), None, None]
         level_points = np.concatenate([level_version(pixels)[1] for pixels in steps])
-        card_points = [place(shape['positions'], copy.linear, copy.position) for shape in impostor.shapes()]
-        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), *card_points, level_points])
+        points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), level_points])
         extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
         for pixels, views in zip(steps, eyes):
             versions[1] = level_version(pixels)[0]
             for eye in views:
                 toward = eye if to_source is None else place(eye[None], *to_source)[0]
-                shown = card_version(impostor.view(np.linalg.solve(copy.linear, toward - source_centre)))
+                direction = np.linalg.solve(copy.linear, toward - copy.position)
+                yaw = np.arctan2(direction[0], direction[2]) if impostor.symmetric or impostor.kind == FAR_AXIAL else 0
+                shown = card_version(impostor.view(direction), yaw)
                 versions[2] = shown.query
                 mips = projected_mask_levels(shown.corners, shown.texels, eye, world_centre, focal, camera.near_z,
                                              shown.levels)
@@ -367,7 +337,9 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     mask_filter = shown.query[0].hit_filter
                     shown.query[0].hit_filter = AlphaTest(model, mask_filter.keep_alpha, mask_filter.hidden)
                     shown.mips = mips
-                values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, view.size, to_source)
+                card_extent = np.linalg.norm(shown.corners - world_centre, axis=2).max()
+                values, crop = sweep_view(versions, object_id, eye, world_centre, max(extent, card_extent),
+                                          camera, view.size, to_source)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
                 if details is not None:
@@ -455,31 +427,25 @@ def row_span_count(mask):
     return (mask.shape[1] - occupied.argmax(axis=1) - occupied[:, ::-1].argmax(axis=1)).sum()
 
 
-def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
-    first, _ = carved['copies'][0]
-    ids = np.flatnonzero(src.tri_o == int(first.object_name))
-    sub, _, (points, _, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
-    if not opaque.any():
+def make_impostor(src, carved, keep_alpha, seed, radiance=lambda points, normal: 1.0,
+                  tonemap_white=0.0) -> FarLevel | None:
+    sampled = prototype_samples(src, carved, keep_alpha, seed)
+    if sampled is None:
         return None
-    material = int(np.bincount(sub.tri_m[hits[opaque]], weights=area[opaque]).argmax())
-    bounds, triangles = compact(sub.p, sub.tri_v)
-    candidates = crossed_cards(points[opaque], area[opaque], bounds, bounded=True)
+    first, material, bounds, triangles, query, points, area = sampled
+    candidates = crossed_cards(points, area, bounds, bounded=True)
     if not candidates:
         return None
     texel_size = max(max(card['hi'] - card['lo']) for card in candidates) / IMPOSTOR_TEXELS
-    query = RayQuery(bounds, triangles, hit_filter=AlphaTest(sub, keep_alpha))
-    name = src.names[material]
-    kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
     quads, colours, masks, cards = [], [], [], []
     openness_sum = card_area = 0.0
     for card in candidates:
-        baked = bake_card(dict(card, texel_size=texel_size), query)
+        baked = bake_card(dict(card, texel_size=texel_size), query, linear_albedo=True)
         if baked is None:
             continue
-        card, mask, albedo, coverage, _ = baked
-        quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material])
-        quads.append(quad)
-        colours.append(rgb)
+        card, mask, albedo, _, points = baked
+        quads.append(quad_positions(card))
+        colours.append(lit_texels(mask, albedo, points, card['n'], radiance, tonemap_white))
         masks.append(mask)
         cards.append(card)
         extent = (card['hi'] - card['lo']).prod()
@@ -490,7 +456,6 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
         return None
     silhouette, depth = view_errors(query, bounds, quads, cards, masks, texel_size)
     openness = float(openness_sum / card_area)
-    shape = masked_shape(name, material, quads, colours, masks, cards, side=None)
-    shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
-    shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
-    return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, triangles, cards))
+    shape = cut_shape(src.names[material], material, masks, colours, cards, first)
+    return FarLevel(FAR_CARDS, shape, max(silhouette, depth), 0, False,
+                    card_deviation(bounds, triangles, cards), silhouette, depth, openness)

@@ -487,27 +487,14 @@ where_entry(frame_record_where_t where, asset_entry_t* entry, size_t bytes) {
 static bool open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
                                 const char* mesh_id);
 
-/* The colour sets a batch's copies name: one past the highest. */
-static uint32_t
-batch_colour_sets(const r3d_batch_t* batch) {
-    uint32_t sets = 0;
-    for (int c = 0; c < batch->copy_count; c++) {
-        sets = batch->places[c].colour_set >= sets ? batch->places[c].colour_set + 1U : sets;
-    }
-    return sets;
-}
-
-/* Opens batch `m`'s impostor from `pack` as the scene does: its colour set 0, checked
- * against every copy's, and its cut textures, which a cut mesh always draws. */
 static bool
 open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_far_t* far, const asset_pack_t* pack) {
     const char* name = asset->renderers[far->renderer].mesh;
-    const uint32_t sets = mathi_max((int)batch_colour_sets(&m->batch), m->batch.copy_count);
     const int k = m->batch.far_count;
     r3d_lit_mesh_t* mesh = &m->far_meshes[k];
     if (r3d_lit_mesh_open(pack, name, mesh, NULL) != ASSET_OK
         || r3d_lit_mesh_open_colours(pack, name, 0, mesh) != ASSET_OK
-        || r3d_lit_mesh_validate_colours(pack, name, (uint16_t)(sets - 1U), mesh) != ASSET_OK) {
+        || r3d_lit_mesh_single_colour_set(pack, name, mesh) != ASSET_OK) {
         return refuse("cannot open impostor %s", name);
     }
     m->fars[k] = (r3d_far_t){mesh, far->error, r3d_batch_copy_radius(mesh), far->kind, far->views, far->symmetric};
