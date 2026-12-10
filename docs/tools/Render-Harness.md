@@ -724,6 +724,14 @@ with a C++ compiler on Python versions without a matching wheel.
 python -m pip install -r launcher/tools/render/requirements.txt -r launcher/tools/render/requirements-scoring.txt
 ```
 
+On Windows, flip-evaluator builds with whichever C++ compiler CMake finds first.
+If that is MinGW, the build fails at the link step. Set `CMAKE_GENERATOR` to the
+installed Visual Studio for that one command, in the same PowerShell:
+
+```powershell
+$env:CMAKE_GENERATOR = 'Visual Studio 18 2026'; python -m pip install -r launcher/tools/render/requirements-scoring.txt
+```
+
 ---
 
 ### Temporal video columns
