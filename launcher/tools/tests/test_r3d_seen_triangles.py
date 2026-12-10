@@ -257,7 +257,7 @@ class OverlayTests(unittest.TestCase):
             corners = np.array([[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]])
             return corners[[[0, 1, 2], [0, 2, 3]]]
 
-        # a kept wall, a cut square right behind its middle, a kept backdrop, and a cut square left of centre in front
+        # a kept wall, a cut square right behind its middle, a kept backdrop, and a cut square off centre in front
         corners = np.concatenate((square(2.0, 4.0), square(3.0, 0.5), square(4.0, 3.0),
                                   square(1.0, 0.25) + [-0.5, 0, 0]))
         cut = cull.Cut(rest=[], shapes=[], corners=corners,
@@ -266,5 +266,5 @@ class OverlayTests(unittest.TestCase):
         mask, = seen_overlay.masks(cut, [[0, 0, 0, 0, 0, 1]], size, 1.0)
         self.assertEqual(mask.shape, size[::-1])
         self.assertEqual(mask[16, 16], seen_overlay.BEHIND_WEIGHT)
-        self.assertEqual(mask[16, 8], 1.0)
-        self.assertEqual(mask[16, 24], 0.0)
+        self.assertEqual(mask[16, 24], 1.0)
+        self.assertEqual(mask[16, 8], 0.0)
