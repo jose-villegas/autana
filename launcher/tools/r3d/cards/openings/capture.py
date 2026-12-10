@@ -2,11 +2,24 @@
 
 import numpy as np
 
-from r3d.cards.bake import MIN_TEXELS, SUPERSAMPLES, texel_grid
+from r3d.cards import CARD_MIP_LEVELS
+from r3d.cards.bake import MIN_TEXELS, SUPERSAMPLES
 from r3d.cards.openings.pockets import Pocket
-from r3d.cards.pages import PAGE_CONTENT_SIDE
+from r3d.cards.pages import PAGE_SIDE
 from r3d.poses import focal_px
 from r3d.reference_render import shade_rays
+
+
+# Match the mip border budget in cards.choose.split_cards.
+PAGE_CONTENT_SIDE = PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))
+
+
+def texel_grid(width, height, samples=1):
+    """Row-major texel or subsample centres in the unit square."""
+    # Match the subsample grid in cards.bake.bake_pixels.
+    x = (np.arange(width * samples) + 0.5) / (width * samples)
+    y = (np.arange(height * samples) + 0.5) / (height * samples)
+    return np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
 
 
 def texel_size(pocket: Pocket, size: tuple[int, int], lens: float) -> float:
@@ -15,7 +28,7 @@ def texel_size(pocket: Pocket, size: tuple[int, int], lens: float) -> float:
     lo_u, lo_v, hi_u, hi_v = pocket.hole.box
     centre = ((lo_u + hi_u) / 2 * plane.u + (lo_v + hi_v) / 2 * plane.v +
               (plane.d0 - pocket.card_depth) * plane.n)
-    return float(np.linalg.norm(pocket.nearest_eye - centre) / focal_px(*size, lens))
+    return float(np.linalg.norm(pocket.nearest_eye - centre, axis=0) / focal_px(*size, lens))
 
 
 def capture(pocket: Pocket, source, job, scene, texel: float) -> tuple[np.ndarray, np.ndarray]:

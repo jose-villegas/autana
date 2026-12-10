@@ -1,5 +1,10 @@
 """Geometric opening cards on synthetic walls and interiors."""
 
+import os
+import pathlib
+import subprocess
+import sys
+import textwrap
 import unittest
 from types import SimpleNamespace
 
@@ -45,6 +50,52 @@ def fixture(*, panel=False, extra=None):
 
 
 class DetectionTests(unittest.TestCase):
+    def test_street_eyes_on_a_wall_keep_their_side_across_blas_threads(self):
+        check = textwrap.dedent("""
+            import sys
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            import numpy as np
+            from r3d.cards.openings.holes import Hole
+            from r3d.cards.openings.street import PROBE_PASSES, street_eyes
+            from r3d.cards.openings.walls import WallPlane
+            from r3d.views import probes
+
+            eye = np.array([0.4, 0., -0.3])
+            points = np.tile(eye, (1024, 1))
+            plane = WallPlane(np.array([0.6, 0., 0.8]), 0., np.array([-0.8, 0., 0.6]),
+                              np.array([0., 1., 0.]), np.empty(0, dtype=int), 1.)
+            hole = Hole(plane, (-1., -1., 1., 1.), np.ones((2, 2), dtype=bool), 1.)
+            camera = SimpleNamespace(region=((-1., -1., -1.), (1., 1., 1.)), near_z=0.1)
+            query = SimpleNamespace(blocked=lambda origins, directions: np.zeros(len(origins), dtype=bool))
+            with (patch.object(probes, 'probe_points', return_value=(points, 1.)),
+                  patch.object(probes, 'classify', return_value=(points, np.full(len(points), 'kept')))):
+                eyes = street_eyes(query, np.empty((0, 3)), [hole], camera)
+            np.testing.assert_array_equal(eyes, np.tile(points, (PROBE_PASSES, 1)))
+            sys.stdout.buffer.write(eyes.tobytes())
+        """)
+        tools = pathlib.Path(__file__).resolve().parents[1]
+        outputs = [subprocess.check_output([sys.executable, "-c", check], cwd=tools,
+                                           env=os.environ | {"OPENBLAS_NUM_THREADS": count, "MKL_NUM_THREADS": count})
+                   for count in ("1", "4")]
+        self.assertEqual(*outputs)
+
+    def test_street_rays_count_only_when_crossing_a_wall_plane(self):
+        from r3d.cards.openings.holes import Hole
+        from r3d.cards.openings.street import SAMPLES, street_views
+        from r3d.cards.openings.walls import WallPlane
+
+        source = SimpleNamespace(p=np.array([[0., 0., -1.], [0.1, 0., -1.], [0., 0.1, -1.]]),
+                                 tri_v=np.array([[0, 1, 2]]), tri_o=np.array([0]))
+        plane = WallPlane(np.array([0., 0., 1.]), 0., np.array([-1., 0., 0.]), np.array([0., 1., 0.]),
+                          np.empty(0, dtype=int), UNIT)
+        hole = Hole(plane, (-1., -1., 1., 1.), np.ones((2, 2), dtype=bool), UNIT)
+        eyes = np.array([[0., 0., 1.], [0., 0., -2.]])
+        query = SimpleNamespace(blocked=lambda origins, directions, reach: np.zeros(len(origins), dtype=bool))
+        views = street_views(source, [hole, hole], eyes, query)
+        self.assertEqual(views.seen[views.labels[0]], SAMPLES)
+        self.assertEqual(views.through[views.labels[0]], SAMPLES)
+
     def detect(self, source, eyes=STREET_EYES):
         from r3d.cards.openings.holes import wall_holes
         from r3d.cards.openings.pockets import pockets
@@ -76,8 +127,8 @@ class DetectionTests(unittest.TestCase):
         source = fixture(extra='protruding')
         found, views = self.detect(source, np.vstack([STREET_EYES, [2.4, 0, 1]]))
         part = views.labels[source.tri_o == EXTRA][0]
-        self.assertGreater(views.seen[part], views.through[0][part])
-        self.assertGreater(views.through[0][part], 0)
+        self.assertGreater(views.through[part], 0)
+        self.assertEqual(views.seen[part], views.through[part])
         self.assertEqual(len(found), 1)
         self.assertNotIn(EXTRA, source.tri_o[found[0].tris])
 
@@ -147,7 +198,7 @@ class PipelineTests(unittest.TestCase):
         geometry = {'alpha_mask': {'keep_alpha': .5}}
         steps = SimpleNamespace(simplify=None)
         load_geometry(geometry, steps)
-        self.assertIsNone(steps.cards.openings)
+        self.assertFalse(hasattr(steps.cards, "openings"))
         load_geometry(dict(geometry, cards={'openings': {'metre': UNIT}}), steps)
         self.assertEqual(steps.cards.openings.metre, UNIT)
         for openings in ({'metre': 0}, {'metre': True}, {'metre': UNIT, 'extra': 1}, {}):

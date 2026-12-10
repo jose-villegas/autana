@@ -7,8 +7,6 @@ from r3d.cards import CARD_MIP_LEVELS
 from r3d.texture.texture_asset import MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
 
 PAGE_SIDE = 1 << SIZE_LOG2_MAX
-# Largest drawable side with an empty border on each end at every card mip.
-PAGE_CONTENT_SIDE = PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))
 # Try a larger page once the interleaving search has visited this many candidate positions.
 SINGLE_PAGE_TRIALS = 1 << 14
 

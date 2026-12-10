@@ -631,6 +631,22 @@ class StageTests(unittest.TestCase):
         self.assertNotEqual(keys["start"], rebaked["start"])
         self.assertEqual((keys["reference"], keys["fit"]), (rebaked["reference"], rebaked["fit"]))
 
+    def test_openings_key_the_mesh_and_use_its_camera_region(self):
+        scene = load_scene(write_fitted_tree(pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())),
+                                             visibility=""))
+        job = scene.renderers[0]
+        job.settings.cards = types.SimpleNamespace()
+        disabled = bake.stage_keys(job, scene, TOOL_KEYS)
+        job.settings.cards.openings = types.SimpleNamespace(metre=100)
+        enabled = bake.stage_keys(job, scene, TOOL_KEYS)
+        self.assertNotEqual(disabled["start"], enabled["start"])
+        for stage in ("reference", "reference_pose"):
+            self.assertEqual(disabled[stage], enabled[stage], stage)
+        camera = scene.camera.component
+        lo, hi = camera.region
+        camera.region = (lo, tuple(value + 1 for value in hi))
+        self.assertNotEqual(enabled["start"], bake.stage_keys(job, scene, TOOL_KEYS)["start"])
+
     def test_the_fit_is_keyed_on_its_starts_bytes_and_unknown_without_them(self):
         job, scene = fitted_job()
         keys = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())

@@ -677,7 +677,7 @@ def mesh_recipe(job, scene, tools):
     if job.bake is not None:
         recipe["scene"] = {"lights": canonical(scene.lights), "tonemap_white": scene.tonemap_white,
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
-        if job.renderer.visibility is not None:
+        if job.renderer.visibility is not None or getattr(job.settings.cards, "openings", None) is not None:
             recipe["camera"] = camera_inputs(scene)
     region = far_skin_region(job.settings, scene)
     if region is not None:
@@ -700,6 +700,9 @@ def reference_recipe(inputs, tools):
         value = getattr(inputs, field.name)
         if field.name == "settings":
             recipe["settings"], recipe["sources"] = import_recipe(value, tools)
+            cards = recipe["settings"].get("cards")
+            if cards is not None:
+                cards.pop("openings", None)
         elif field.name == "camera":
             recipe["camera"] = camera_inputs(inputs.scene())
         else:

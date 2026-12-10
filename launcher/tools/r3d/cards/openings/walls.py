@@ -30,6 +30,14 @@ class WallPlane:
     tris: np.ndarray
     unit: float
 
+    def depth(self, points: np.ndarray) -> np.ndarray:
+        """Signed depth behind the wall, with a fixed-order coordinate contraction."""
+        return self.d0 - np.einsum("...i,i->...", points, self.n)
+
+    def uv(self, points: np.ndarray) -> np.ndarray:
+        """Project points onto the wall raster axes without a BLAS reduction."""
+        return np.einsum("...i,ji->...j", points, np.stack((self.u, self.v)))
+
 
 def wall_planes(src, unit: float) -> list[WallPlane]:
     """Wall planes in descending azimuth support, with each face assigned at most once."""
@@ -53,7 +61,8 @@ def wall_planes(src, unit: float) -> list[WallPlane]:
         if area[pool].sum() < minimum:
             continue
         angle = index * AZIMUTH_STEP
-        offsets = centres[pool] @ np.array([np.cos(angle), 0, np.sin(angle)])
+        axis = np.array([np.cos(angle), 0, np.sin(angle)])
+        offsets = np.einsum("ij,j->i", centres[pool], axis)
         while len(pool):
             rows = ((offsets - offsets.min()) / (OFFSET_STEP * unit)).astype(int)
             hist = np.bincount(rows, weights=area[pool])
@@ -65,11 +74,12 @@ def wall_planes(src, unit: float) -> list[WallPlane]:
             tris = pool[take]
             free[tris] = False
             pool, offsets = pool[~take], offsets[~take]
-            n = area[tris] @ normals[tris]
+            n = (area[tris, None] * normals[tris]).sum(axis=0)
             n[1] = 0
-            n /= np.linalg.norm(n)
+            n /= np.linalg.norm(n, axis=0)
             u = np.array([-n[2], 0, n[0]])
             v = np.array([0., 1., 0.])
-            planes.append(WallPlane(n, float(np.median(centres[tris] @ n)), u, v, tris, unit))
+            d0 = float(np.median(np.einsum("ij,j->i", centres[tris], n)))
+            planes.append(WallPlane(n, d0, u, v, tris, unit))
     log(f"openings walls: {len(planes)} planes")
     return planes

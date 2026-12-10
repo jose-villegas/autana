@@ -2,19 +2,10 @@
 
 import numpy as np
 
-from r3d.light import tone_map
-
 
 SUPERSAMPLES = 2
 MIN_TEXELS = 2
 KEEP_COVERAGE = 0.5
-
-
-def texel_grid(width, height, samples=1):
-    """Row-major texel or subsample centres in the unit square."""
-    x = (np.arange(width * samples) + 0.5) / (width * samples)
-    y = (np.arange(height * samples) + 0.5) / (height * samples)
-    return np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
 
 
 def bake_pixels(card, query, *, linear_albedo=False):
@@ -22,7 +13,9 @@ def bake_pixels(card, query, *, linear_albedo=False):
     size = card['hi'] - card['lo']
     texel_size = card["texel_size"]
     width, height = np.maximum(MIN_TEXELS, np.rint(size / texel_size).astype(int))
-    xy = card['lo'] + texel_grid(width, height, SUPERSAMPLES) * size
+    gx, gy = np.meshgrid((np.arange(width * SUPERSAMPLES) + 0.5) / (width * SUPERSAMPLES),
+                         (np.arange(height * SUPERSAMPLES) + 0.5) / (height * SUPERSAMPLES))
+    xy = card['lo'] + np.column_stack([gx.ravel(), gy.ravel()]) * size
     origins = (card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b'] +
                card['depth'][1] * card['n'])
     directions = np.tile(-card['n'], (len(origins), 1))
@@ -71,7 +64,7 @@ def lit_texels(mask, albedo, points, normal, radiance, tonemap_white):
     colours = np.zeros(albedo.shape, dtype=float)
     if mask.any():
         linear = albedo[mask] * radiance(points[mask], normal)
-        colours[mask] = tone_map(linear, tonemap_white)
+        colours[mask] = linear / (1 + linear * tonemap_white)
     return colours
 
 

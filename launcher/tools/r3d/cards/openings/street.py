@@ -7,10 +7,9 @@ import numpy as np
 
 from r3d import log
 from r3d.cards.openings.holes import DEPTH, Hole
-from r3d.geometry import grouped_indices, triangle_areas
-from r3d.objects.object_error import part_labels
+from r3d.geometry import grouped_indices, part_labels, triangle_areas
 from r3d.ray_query import RayQuery
-from r3d.surface_samples import area_samples
+from r3d.surface_samples import area_samples, uniform_barycentric
 from r3d.views import probes
 
 # Independent probe jitters and spacing relative to the reference probe spacing.
@@ -38,8 +37,9 @@ SEED = 1
 class StreetViews:
     labels: np.ndarray
     seen: Counter[int]
-    through: list[Counter[int]]
+    through: Counter[int]
     nearest: dict[int, np.ndarray]
+    part_eyes: dict[int, np.ndarray]
 
 
 def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], camera) -> np.ndarray:
@@ -54,11 +54,11 @@ def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], camera)
     eyes = np.concatenate(kept)
     for hole in holes:
         plane = hole.plane
-        depth = plane.d0 - eyes @ plane.n
+        depth = plane.depth(eyes)
         within = np.flatnonzero((depth > 0) & (depth < DEPTH * plane.unit))
         points = eyes[within]
         outside = np.ones(len(eyes), dtype=bool)
-        outside[within] = ~hole.contains(np.column_stack([points @ plane.u, points @ plane.v]))
+        outside[within] = ~hole.contains(plane.uv(points))
         eyes = eyes[outside]
     up = np.column_stack([np.sin(SKY_TILT) * np.cos(SKY_AZIMUTHS),
                           np.full(len(SKY_AZIMUTHS), np.cos(SKY_TILT)),
@@ -69,11 +69,11 @@ def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], camera)
 
 
 def street_views(src, holes: list[Hole], eyes: np.ndarray, query: RayQuery) -> StreetViews:
-    """Count visible sample rays per part and per opening, and retain each opening's nearest eye."""
+    """Count visible plane-crossing rays and their passage through the union of openings."""
     labels, _ = part_labels(src.p, src.tri_v, src.tri_o)
-    views = StreetViews(labels, Counter(), [Counter() for _ in holes], {})
+    views = StreetViews(labels, Counter(), Counter(), {}, {})
     if not holes or not len(eyes):
-        log(f"openings street: {len(eyes)} eyes, 0 visible parts")
+        log(f"openings street: {len(eyes)} eyes, 0 parts with visible plane crossings")
         return views
     unit = holes[0].plane.unit
     depth_limit = DEPTH * unit
@@ -82,16 +82,21 @@ def street_views(src, holes: list[Hole], eyes: np.ndarray, query: RayQuery) -> S
     candidates = set()
     for hole in holes:
         plane = hole.plane
-        depth = plane.d0 - centres @ plane.n
+        depth = plane.depth(centres)
         rows = np.flatnonzero((depth > 0) & (depth < depth_limit))
         points = centres[rows]
-        inside = hole.contains(np.column_stack([points @ plane.u, points @ plane.v]))
+        inside = hole.contains(plane.uv(points))
         candidates.update(labels[rows[inside]])
-    hole_centres = []
+    hole_centres, hole_uv = [], []
     for hole in holes:
         lo_u, lo_v, hi_u, hi_v = hole.box
         plane = hole.plane
-        hole_centres.append((lo_u + hi_u) / 2 * plane.u + (lo_v + hi_v) / 2 * plane.v + plane.d0 * plane.n)
+        u, v = (lo_u + hi_u) / 2, (lo_v + hi_v) / 2
+        hole_centres.append(u * plane.u + v * plane.v + plane.d0 * plane.n)
+        hole_uv.append((u, v))
+    plane_normals = np.array([hole.plane.n for hole in holes])
+    plane_offsets = np.array([hole.plane.d0 for hole in holes])
+    plane_uv = np.array([(hole.plane.u, hole.plane.v) for hole in holes])
     distances = np.full(len(holes), np.inf)
     rng = np.random.default_rng(SEED)
     for part in sorted(candidates):
@@ -99,7 +104,9 @@ def street_views(src, holes: list[Hole], eyes: np.ndarray, query: RayQuery) -> S
         if triangle_areas(src.p, src.tri_v[tris]).any():
             samples, _ = area_samples(src, tris, SAMPLES, rng)
         else:
-            samples = centres[rng.choice(tris, SAMPLES)]
+            picks = rng.choice(len(tris), SAMPLES)
+            vertices = src.p[src.tri_v[tris[picks]]]
+            samples = (uniform_barycentric(rng, SAMPLES)[..., None] * vertices).sum(axis=1)
         nearby = np.flatnonzero(np.linalg.norm(eyes - samples.mean(axis=0), axis=1) < REACH * unit)
         if not len(nearby):
             continue
@@ -114,27 +121,37 @@ def street_views(src, holes: list[Hole], eyes: np.ndarray, query: RayQuery) -> S
         visible = ~query.blocked(origins, directions, reach)
         if not visible.any():
             continue
-        views.seen[part] = int(visible.sum())
         ends = np.tile(chosen, (len(samples), 1))[valid][visible]
         origins, directions, reach = origins[visible], directions[visible], reach[visible]
+        crossed = np.zeros(len(origins), dtype=bool)
+        through = np.zeros_like(crossed)
         centre = centres[tris].mean(axis=0)
-        for index, (hole, target) in enumerate(zip(holes, hole_centres)):
+        depths = plane_offsets - np.einsum("ij,j->i", plane_normals, centre)
+        relative_uv = np.einsum("hji,i->hj", plane_uv, centre) - hole_uv
+        nearby_holes = np.flatnonzero((depths > 0) & (depths < depth_limit) &
+                                      (np.hypot(*relative_uv.T) < depth_limit))
+        for index in nearby_holes:
+            hole, target = holes[index], hole_centres[index]
             plane = hole.plane
-            depth = plane.d0 - centre @ plane.n
-            if not (0 < depth < depth_limit and np.linalg.norm(centre - target + depth * plane.n) < depth_limit):
-                continue
-            cosine = directions @ plane.n
-            t = (plane.d0 - origins @ plane.n) / np.where(np.abs(cosine) > PARALLEL_LIMIT, cosine, np.nan)
+            cosine = np.einsum("ij,j->i", directions, plane.n)
+            t = plane.depth(origins) / np.where(np.abs(cosine) > PARALLEL_LIMIT, cosine, np.nan)
             crossing = np.flatnonzero((t > 0) & (t < reach))
+            crossed[crossing] = True
             points = origins[crossing] + directions[crossing] * t[crossing, None]
-            inside = hole.contains(np.column_stack([points @ plane.u, points @ plane.v]), RIM_SLACK * unit)
-            through = ends[crossing[inside]]
-            if len(through):
-                views.through[index][part] = len(through)
-                distance = np.linalg.norm(through - target, axis=1)
+            inside = hole.contains(plane.uv(points), RIM_SLACK * unit)
+            passing = crossing[inside]
+            through[passing] = True
+            if len(passing):
+                distance = np.linalg.norm(ends[passing] - target, axis=1)
                 nearest = np.argmin(distance)
                 if distance[nearest] < distances[index]:
                     distances[index] = distance[nearest]
-                    views.nearest[index] = through[nearest]
-    log(f"openings street: {len(eyes)} eyes, {len(views.seen)} visible parts")
+                    views.nearest[index] = ends[passing[nearest]]
+        if crossed.any():
+            views.seen[part] = int(crossed.sum())
+        if through.any():
+            views.through[part] = int(through.sum())
+            passing_eyes = ends[through]
+            views.part_eyes[part] = passing_eyes[np.argmin(np.linalg.norm(passing_eyes - centre, axis=1))]
+    log(f"openings street: {len(eyes)} eyes, {len(views.seen)} parts with visible plane crossings")
     return views

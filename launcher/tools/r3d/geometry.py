@@ -188,6 +188,31 @@ def closed_shells(p, tris, tolerance=WELD_TOLERANCE):
     return np.where(np.isin(piece, open_pieces), -1, piece)
 
 
+def part_labels(p, tri_v, tri_o):
+    """Per triangle, its connected part: triangles of one object that share a welded position. Parts are numbered
+    by object, then by first triangle. Also per part, whether it shares a welded position with another object."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    _, welded = weld_keeping(p, tri_v)
+    nodes, node = np.unique(np.column_stack([np.repeat(tri_o, 3), welded.ravel()]), axis=0, return_inverse=True)
+    node = node.reshape(-1, 3)
+    graph = coo_matrix((np.ones(2 * len(node)), (np.r_[node[:, 0], node[:, 0]], np.r_[node[:, 1], node[:, 2]])),
+                       shape=(len(nodes), len(nodes)))
+    _, component = connected_components(graph, directed=False)
+    raw = component[node[:, 0]]
+    _, first = np.unique(raw, return_index=True)
+    order = np.lexsort((first, tri_o[first]))
+    rank = np.empty(len(order), dtype=np.int64)
+    rank[order] = np.arange(len(order))
+    labels = rank[np.unique(raw, return_inverse=True)[1]]
+    owners = np.unique(nodes[:, 1], return_counts=True)
+    shared_positions = owners[0][owners[1] > 1]
+    shared = np.zeros(len(order), dtype=bool)
+    shared[np.unique(labels[np.isin(welded, shared_positions).any(axis=1)])] = True
+    return labels, shared
+
+
 def vertex_normals(p, tris, index=None, count=None):
     """Area-weighted unit normals of `tris` at each point of `p`, or at each of `count` vertices `index` (one per
     point) maps the points onto, as weld_map()'s inverse does."""

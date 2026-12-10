@@ -47,7 +47,7 @@ def wall_holes(src, plane: WallPlane) -> list[Hole]:
     """Every sufficiently large gap bounded on all sides by the rasterized wall."""
     res = RASTER * plane.unit
     points = src.p[src.tri_v[plane.tris]]
-    uv = points @ np.stack([plane.u, plane.v], axis=1)
+    uv = plane.uv(points)
     lo = uv.min(axis=(0, 1))
     pixels = (uv - lo) / res + BORDER
     width, height = np.ceil(pixels.max(axis=(0, 1))).astype(int) + BORDER

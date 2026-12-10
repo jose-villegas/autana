@@ -15,6 +15,16 @@ sys.path.insert(0, str(TOOLS))
 from bake import bake, code_units  # noqa: E402
 
 
+class ReferenceKeyTests(unittest.TestCase):
+    def test_bistro_and_sponza_reference_keys(self):
+        demos = TOOLS.parent / "demo"
+        found = bake.bakes([demos / "bistro", demos / "sponza"], starts={})
+        self.assertEqual({item.output: item.key for item in found if item.kind == "reference"}, {
+            "bistro.street_fitted_full.reference.tar.xz": "a0b4e30ccf2b2abef62f530492949891b63a6a9a12edfb28d832db223baa5eec",
+            "sponza.atrium_fitted_full.reference.tar.xz": "cda2b9372b5481ecd67237f2a7cd3872dc52f758dd072e4c8d25e4a83a911ca2",
+        })
+
+
 class WalkCase(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

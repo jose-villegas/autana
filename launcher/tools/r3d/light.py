@@ -739,14 +739,9 @@ def encode_srgb8(linear):
     return np.clip(np.round(255.0 * np.clip(linear, 0, 1) ** (1 / LIGHT_GAMMA)), 0, 255).astype(np.int64)
 
 
-def tone_map(linear, tonemap_white):
-    """Map lit radiance to linear display light."""
-    return linear / (1.0 + linear * tonemap_white)
-
-
 def to_srgb8(linear, tonemap_white):
     """Lit radiance to 8-bit: the tone map, then the gamma."""
-    return encode_srgb8(tone_map(linear, tonemap_white))
+    return encode_srgb8(linear / (1.0 + linear * tonemap_white))
 
 
 def adaptive_sample_counts(areas, reference, cap, floor=1):

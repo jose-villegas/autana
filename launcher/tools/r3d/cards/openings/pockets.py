@@ -44,22 +44,42 @@ class Pocket:
     nearest_eye: np.ndarray
 
 
-def _card_depth(hole: Hole, query: RayQuery, rng: np.random.Generator) -> float | None:
-    plane = hole.plane
-    y, x = np.nonzero(hole.mask)
-    if len(x) * (hole.res / plane.unit) ** 2 < MIN_AREA:
-        return None
-    pick = rng.choice(len(x), min(RAYS, len(x)), replace=False)
-    u = hole.box[0] + (x[pick] + rng.random(len(pick))) * hole.res
-    v = hole.box[1] + (y[pick] + rng.random(len(pick))) * hole.res
-    offset = START_OFFSET * plane.unit
-    origins = u[:, None] * plane.u + v[:, None] * plane.v + (plane.d0 + offset) * plane.n
-    hit, distance, _ = query.first_hits(origins, np.broadcast_to(-plane.n, origins.shape))
-    depth = np.where(hit, distance - offset, np.inf)
-    closed = depth < DEPTH * plane.unit
-    if closed.mean() < CLOSED or (closed & (depth > DEEP * plane.unit)).mean() < DEEP_SHARE:
-        return None
-    return max(float(np.percentile(depth, CARD_PCT)), 0.)
+def _card_depths(holes: list[Hole], query: RayQuery) -> dict[int, float]:
+    """Trace inward rays in hole order and place a card in each closed, deep pocket."""
+    rng = np.random.default_rng(SEED)
+    origins, directions, sizes, indices = [], [], [], []
+    for index, hole in enumerate(holes):
+        plane = hole.plane
+        y, x = np.nonzero(hole.mask)
+        if len(x) * hole.res * hole.res < MIN_AREA * plane.unit ** 2:
+            continue
+        pick = rng.choice(len(x), min(RAYS, len(x)), replace=False)
+        u = hole.box[0] + (x[pick] + rng.random(len(pick))) * hole.res
+        v = hole.box[1] + (y[pick] + rng.random(len(pick))) * hole.res
+        start = plane.d0 + START_OFFSET * plane.unit
+        points = u[:, None] * plane.u + v[:, None] * plane.v + start * plane.n
+        origins.append(points)
+        directions.append(np.broadcast_to(-plane.n, points.shape))
+        sizes.append(len(points))
+        indices.append(index)
+    if not origins:
+        return {}
+    hit, distance, _ = query.first_hits(np.concatenate(origins), np.concatenate(directions))
+    depths = np.split(np.where(hit, distance, np.inf), np.cumsum(sizes[:-1]))
+    cards = {}
+    for index, distance in zip(indices, depths, strict=True):
+        unit = holes[index].plane.unit
+        depth = distance - START_OFFSET * unit
+        closed = depth < DEPTH * unit
+        if closed.mean() >= CLOSED and (closed & (depth > DEEP * unit)).mean() >= DEEP_SHARE:
+            cards[index] = max(float(np.percentile(depth, CARD_PCT)), 0.)
+    return cards
+
+
+def _inside_pocket(points, plane, card, lo, hi):
+    depth = plane.depth(points)
+    uv = plane.uv(points)
+    return (depth > card) & (depth < DEPTH * plane.unit) & ((uv > lo) & (uv < hi)).all(axis=1)
 
 
 def pockets(src, holes: list[Hole], views: StreetViews, query: RayQuery) -> list[Pocket]:
@@ -67,32 +87,39 @@ def pockets(src, holes: list[Hole], views: StreetViews, query: RayQuery) -> list
     parts = grouped_indices(views.labels)
     normals, areas = face_normals(src.p, src.tri_v)
     claimed = set()
+    eligible = [part for part, through in views.through.items()
+                if through >= THROUGH_SHARE * views.seen[part]]
+    rows = np.isin(views.labels, eligible)
+    labels = views.labels[rows]
+    centres = src.p[src.tri_v[rows]].mean(axis=1)
     result = []
-    rng = np.random.default_rng(SEED)
-    for index, hole in enumerate(holes):
-        card = _card_depth(hole, query, rng)
-        if card is None:
-            continue
+    for index, card in _card_depths(holes, query).items():
+        hole = holes[index]
         plane = hole.plane
         x0, y0, x1, y1 = hole.box
         mx, my = FOOTPRINT_MARGIN * (x1 - x0), FOOTPRINT_MARGIN * (y1 - y0)
+        lo, hi = (x0 - mx, y0 - my), (x1 + mx, y1 + my)
         drop = []
-        for part, through in sorted(views.through[index].items()):
-            seen = views.seen[part]
-            if part in claimed or not seen or through < THROUGH_SHARE * seen:
+        for part in np.unique(labels[_inside_pocket(centres, plane, card, lo, hi)]):
+            if part in claimed:
                 continue
             tris = parts[part]
             vertices = src.p[np.unique(src.tri_v[tris])]
-            depth = plane.d0 - vertices @ plane.n
-            u, v = vertices @ plane.u, vertices @ plane.v
-            inside = ((depth > card) & (depth < DEPTH * plane.unit) &
-                      (u > x0 - mx) & (u < x1 + mx) & (v > y0 - my) & (v < y1 + my))
-            facing = np.abs(normals[tris] @ plane.n) > FLAT_COSINE
-            if inside.all() and areas[tris[facing]].sum() < FLAT_SHARE * areas[tris].sum():
+            if not _inside_pocket(vertices, plane, card, lo, hi).all():
+                continue
+            facing = np.abs(np.einsum("ij,j->i", normals[tris], plane.n)) > FLAT_COSINE
+            if areas[tris[facing]].sum() < FLAT_SHARE * areas[tris].sum():
                 drop.append(int(part))
         if any(views.seen[part] >= ANCHOR_SEEN for part in drop):
             claimed.update(drop)
             tris = np.sort(np.concatenate([parts[part] for part in drop]))
-            result.append(Pocket(hole, card, tuple(drop), tris, views.nearest[index]))
+            eye = views.nearest.get(index)
+            if eye is None:
+                # A part can qualify through another opening.
+                centre = (x0 + x1) / 2 * plane.u + (y0 + y1) / 2 * plane.v + (plane.d0 - card) * plane.n
+                nearby = np.array([views.part_eyes[part] for part in drop])
+                eye = nearby[np.argmin(np.linalg.norm(nearby - centre, axis=1))]
+            result.append(Pocket(hole, card, tuple(drop), tris, eye))
     log(f"openings pockets: {len(result)} pockets, {sum(len(p.tris) for p in result)} triangles")
+    log(f"openings pocket triangles: {[len(p.tris) for p in result]}")
     return result
