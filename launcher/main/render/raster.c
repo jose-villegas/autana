@@ -1173,14 +1173,12 @@ curve_cursor_row(const curve_cursor_t* cursor) {
 }
 
 /* Lens pixels [lo, hi) in picture pixels along an axis of `scale`. A ribbon's width takes the larger axis scale
- * (r3d_curve_radius_scale()), so the span widens about its middle by the gap to it, and by the least drawn width,
- * which is in picture pixels. */
+ * (r3d_curve_radius_scale()), so the span widens about its middle by the gap to it. */
 static void
 curve_span(const draw_curves_t* curves, int lo, int hi, int32_t scale, int* first, int* end) {
     const int widen = -fx_mul_floor(-((hi - lo + 1) / 2), curves->scale_max - scale, CURVE_SCALE_SHIFT);
-    const int pad = (int)R3D_CURVE_MIN_WIDTH_PX;
-    *first = fx_mul_floor(lo, scale, CURVE_SCALE_SHIFT) - widen - pad;
-    *end = -fx_mul_floor(-hi, scale, CURVE_SCALE_SHIFT) + widen + pad;
+    *first = fx_mul_floor(lo, scale, CURVE_SCALE_SHIFT) - widen;
+    *end = -fx_mul_floor(-hi, scale, CURVE_SCALE_SHIFT) + widen;
 }
 
 /* `row`'s reach in picture rows when the census's view measured it; every row when another view draws the list. */
