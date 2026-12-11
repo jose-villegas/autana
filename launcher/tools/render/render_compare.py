@@ -68,14 +68,13 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from check_avi import read_video
-from colour_maths import GAMMA, expand_565, lab
-
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "device"))
 from video_encode import VideoWriter
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import material_ids
 from render import reference_poses
+from render.check_avi import read_video
+from render.colour_maths import GAMMA, expand_565, lab
 
 HOLE_RED = (255, 0, 0)
 LABEL_BAR = 22
@@ -125,14 +124,19 @@ def _linear_rgb(picture):
 
 
 def _lab(picture):
-    """CIELAB (D65) from this project's gamma-encoded RGB images."""
-    return lab(np, np.asarray(picture.convert("RGB"), dtype=float) / 255.0)
+    """CIELAB (D65) from this project's gamma-encoded RGB."""
+    rgb = picture if isinstance(picture, np.ndarray) else np.asarray(picture.convert("RGB"), dtype=float) / 255.0
+    return lab(np, rgb)
 
 
 def delta_e76(a, b):
-    """Per-pixel CIE76 ΔE for two equal-sized RGB pictures."""
-    _same_size(a, b)
-    return np.linalg.norm(_lab(a) - _lab(b), axis=2)
+    """CIE76 ΔE for two equal-sized RGB pictures or arrays of gamma-encoded RGB in [0, 1]."""
+    if isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
+        if a.shape != b.shape:
+            raise ValueError(f"colour array sizes differ: {a.shape} and {b.shape}")
+    else:
+        _same_size(a, b)
+    return np.linalg.norm(_lab(a) - _lab(b), axis=-1)
 
 
 SSIM_WINDOW = 8

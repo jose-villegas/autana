@@ -15,13 +15,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from r3d.cards.impostor import BACKGROUND_ID, IMPOSTOR_MAX_DEVIATION_PX, SwitchRow  # noqa: E402
+from r3d.cards.impostor import AXIAL_MAX_MEAN_DE76, BACKGROUND_ID, IMPOSTOR_MAX_DEVIATION_PX, SwitchRow  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.mesh_import import REPO, bake_geometry  # noqa: E402
 
 FIELDS = ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou', 'wrong_order', 'level_wrong_order',
           'pass', 'summed_iou', 'summed_level_iou', 'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
-          'deviation_px', 'switches', 'distance_min', 'distance_max')
+          'deviation_px', 'kind', 'mean_de76', 'switches', 'distance_min', 'distance_max')
 PANELS = ('Source', 'Drawn level', 'Impostor', 'Impostor wrong order')
 MIN_CROP_HEIGHT = 96
 LABEL_GAP = 6
@@ -36,9 +36,10 @@ WRONG_ORDER = (246, 94, 74)
 def report_tables(out, shapes, distances):
     lines = ['# Impostor switch sweep', '', 'Eye distances are in source units.', '',
              'Each height compares the impostor with the level the copy draws there. The switch is the largest height',
-             f'where the card deviation is at most {IMPOSTOR_MAX_DEVIATION_PX:g} panel px, IoU from summed intersections and',
-             'unions meets or exceeds that level and summed wrong-order pixels are no higher. Each sum covers that',
-             'height and smaller rows. A shape that switches at every height is drawn as cards only.']
+             'where summed IoU meets or exceeds that level and summed wrong-order pixels are no higher.',
+             'Each sum covers that height and smaller rows. A shape that switches at every height draws only cards.', '',
+             f'Views and crossed cards allow {IMPOSTOR_MAX_DEVIATION_PX:g} panel px of deviation.',
+             f'Axial billboards allow a mean CIE76 difference of {AXIAL_MAX_MEAN_DE76:g} at that height.']
     with (out / 'switch.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()
@@ -48,19 +49,22 @@ def report_tables(out, shapes, distances):
             lines += ['', f'## {title}', '', f'Depth error {depth:.4g} source units.']
             lines += ['', '| Height (px) | Impostor IoU | Level IoU | Impostor wrong order | Level wrong order |'
                       ' Pass | Summed impostor IoU | Summed level IoU | Summed impostor wrong order |'
-                      ' Summed level wrong order | Summed pass | Card deviation (panel px) | Switches | Eye distance |',
-                      '|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---:|:---:|---:|:---:|---:|']
+                      ' Summed level wrong order | Summed pass | Card deviation (panel px) | Mean dE76 | Switches |'
+                      ' Eye distance |',
+                      '|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---:|:---:|---:|---:|:---:|---:|']
             for entry in shape['sweep']:
                 row = SwitchRow(**entry)
                 near, far = distances[name][row.pixels]
                 passed = row.passes()
                 summed_pass, switches = row.summed_passes(), row.switches()
+                colour = '' if row.mean_de76 is None else f'{row.mean_de76:.2f}'
                 writer.writerow(dict(shape=name, depth_error=depth, switch_px=switch, **entry, **{'pass': passed},
                                      summed_pass=summed_pass, switches=switches, distance_min=near, distance_max=far))
                 lines.append(f'| {row.pixels} | {row.iou:.3f} | {row.level_iou:.3f} | {row.wrong_order} | '
                              f'{row.level_wrong_order} | {"yes" if passed else "no"} | {row.summed_iou:.3f} | '
                              f'{row.summed_level_iou:.3f} | {row.summed_wrong_order} | {row.summed_level_wrong_order} | '
-                             f'{"yes" if summed_pass else "no"} | {row.deviation_px:.2f} | {"yes" if switches else "no"} | '
+                             f'{"yes" if summed_pass else "no"} | {row.deviation_px:.2f} | {colour} | '
+                             f'{"yes" if switches else "no"} | '
                              f'{near:.4g}–{far:.4g} |')
             verdict = ('No switch: keeps its geometry.' if switch is None else
                        f'Switches at every height: cards only, {shape["dropped_triangles"]} level triangles and '

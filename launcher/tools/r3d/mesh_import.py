@@ -62,7 +62,7 @@ from r3d.objects.stacked_copies import stacked_copies
 from r3d.objects.stand_ins import box_stand_in, shape_at_floor
 from r3d.cards import VIEWS_SIDE, decide as card_decide, emit as card_emit, symmetry, views
 from r3d.cards.axial import make_axial
-from r3d.batch.copy_batches import FAR_KIND_NAMES, FAR_VIEWS
+from r3d.batch.copy_batches import FAR_AXIAL, FAR_KIND_NAMES, FAR_VIEWS
 from r3d.cards.far_chain import far_chain, shape_sphere
 from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
 from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
@@ -614,9 +614,10 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     policy = shape['rule'].get('impostor', IMPOSTOR_AUTO)
     authored = policy == IMPOSTOR_ALWAYS
     crossed = None
+    axial_empty = False
 
     def candidates():
-        nonlocal crossed
+        nonlocal crossed, axial_empty
         make_views, make_crossed, make_axial = far_candidates(src, job, scene, geometry, shape)
         # The crossed candidate identifies flat prototypes before a grid is baked.
         crossed = make_crossed()
@@ -625,7 +626,9 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         yield make_views()
         yield crossed
         crossed = None
-        yield make_axial()
+        axial = make_axial()
+        axial_empty = axial is None
+        yield axial
 
     pending = filter(None, candidates()) if (
         policy != IMPOSTOR_NEVER and (view.query is not None or authored)) else iter(())
@@ -643,7 +646,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     if first_level is not None:
         double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
         groups = prototype_groups(shape, double_sided)
-        levels, meshes = {}, {}
+        levels, meshes, copy_colours = {}, {}, {}
         for (mirrored, _), group in groups.items():
             first, _ = group[0]
             reflect = np.diag([-1 if mirrored else 1, 1, 1])
@@ -651,6 +654,10 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             meshes[id(first)] = mesh, width
             cuts = drawn_levels(mesh, reflect)
             levels.update((int(instance.object_name), cuts) for instance, _ in group)
+            flat = mesh.face_keys is not None
+            keys = mesh.face_keys if flat else mesh.colour_keys
+            for index, (instance, _) in enumerate(group):
+                copy_colours[int(instance.object_name)] = (keys[:, index * width:(index + 1) * width], flat)
         coarsest = min(coarsest_triangles(mesh) for mesh, _ in meshes.values())
 
         def measure(level):
@@ -659,7 +666,8 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             if view.query is None or (not eligible and details_out is None):
                 return None
             details = captures.setdefault(level.kind, {}) if details_out is not None else None
-            switch, sweep = measured_switch(src, shape, level, scene, levels, view, details=details)
+            switch, sweep = measured_switch(src, shape, level, scene, levels, view, details=details,
+                                            copy_colours=copy_colours)
             switches[level.kind], sweeps[level.kind] = switch, sweep
             return switch if eligible else None
 
@@ -670,7 +678,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             pending = iter_chain((first_level,), pending)
         del first_level
         chain.extend(far_chain(pending, measure, carved=shape, limit_px=view.limit))
-        del levels, cuts, mesh
+        del levels, cuts, mesh, copy_colours, keys
         cards_only = bool(chain) and (authored or always_card(sweeps.get(chain[0].kind, [])))
         if cards_only:
             chain[0] = replace(chain[0], error=0.0)
@@ -695,6 +703,10 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     report_levels = [dict(kind=FAR_KIND_NAMES[level.kind], triangles=len(level.shape['tris']),
                           page_bytes=sum(len(texture_asset.pack_ltex(page)) for page in level.shape['pages']),
                           switch_px=switches.get(level.kind), error=level.error) for level in chain]
+    axial_rows = sweeps.get(FAR_AXIAL, [])
+    for level, report in zip(chain, report_levels, strict=True):
+        if level.kind == FAR_AXIAL:
+            report['mean_de76'] = next((step.mean_de76 for step in axial_rows if step.pixels == report['switch_px']), None)
     first = chain[0] if chain else next(iter(summaries.values()), None)
     switch = switches.get(first.kind) if first is not None else None
     sweep = sweeps.get(first.kind, []) if first is not None else []
@@ -706,6 +718,15 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
                deviation=None if first is None else first.deviation, levels=report_levels,
                qualified=bool(chain), texture_bytes=sum(level['page_bytes'] for level in report_levels),
                switch_px=switch, cards_only=cards_only, dropped_triangles=level_triangles, dropped_bytes=level_bytes)
+    if axial_rows and not any(level.kind == FAR_AXIAL for level in chain):
+        row['axial_switch_px'] = switches[FAR_AXIAL]
+        row['axial_sweep'] = [dict(px=step.pixels, iou_pass=step.summed_iou >= step.summed_level_iou,
+                                  order_pass=step.summed_wrong_order <= step.summed_level_wrong_order,
+                                  mean_de76=step.mean_de76) for step in axial_rows]
+    elif axial_empty:
+        row['axial_status'] = 'empty'
+    elif FAR_AXIAL in summaries and not axial_rows:
+        row['axial_status'] = ('no sweep rows' if FAR_AXIAL in sweeps else 'triangle cost')
     log("impostor: " + ", ".join(f"{key}={value}" for key, value in row.items()))
     row['sweep'] = [asdict(step) for step in sweep]
     if first is not None and details_out is not None:

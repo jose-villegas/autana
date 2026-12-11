@@ -8,6 +8,11 @@ from r3d.batch.copy_batches import FAR_AXIAL, FAR_CARDS, FAR_VIEWS, f32_up
 from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
 
 
+def fixed_plane(kind):
+    """Whether the level uses Schaufler's fixed-plane parallax bound."""
+    return kind != FAR_AXIAL
+
+
 @dataclass(frozen=True)
 class FarLevel:
     kind: int

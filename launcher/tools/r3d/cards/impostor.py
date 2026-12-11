@@ -1,23 +1,26 @@
 """Bake and measure the final geometry level of a carved prototype."""
 
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import product
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 from scipy.ndimage import binary_erosion
 
+from render.colour_maths import GAMMA, SRGB_BYTE_MAX
+from render.render_compare import delta_e76
 from r3d.cards import IMPOSTOR_TEXELS
 from r3d.cards.bake import bake_card, lit_texels, prototype_samples
 from r3d.cards.choose import plane_axes
 from r3d.cards.emit import cut_shape, quad_positions
 from r3d.batch.copy_batches import FAR_AXIAL, FAR_CARDS
-from r3d.cards.far_chain import FarLevel, shape_sphere
+from r3d.cards.far_chain import FarLevel, fixed_plane, shape_sphere
 from r3d.cards.volume import card_yaw, crossed_cards, placed_cards, ring_directions
-from r3d.geometry import compact
+from r3d.geometry import compact, hit_barycentrics
 from r3d.light import AlphaTest
-from r3d.lit_mesh import cut_count, object_cuts
+from r3d.lit_mesh import RGB_CHANNELS, cut_count, object_cuts, panel_colour, rgb888
 from r3d.mesh_source import with_triangles
 from r3d.objects.instances import place
 from r3d.poses import camera_basis, camera_rays, focal_px
@@ -35,6 +38,8 @@ BACKGROUND_ID = -1
 MASK_CUT = 0.5
 # Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
 IMPOSTOR_MAX_DEVIATION_PX = 1.0
+# A just-noticeable CIE76 difference is about 2.3 (Sharma, Digital Color Imaging Handbook, 2003).
+AXIAL_MAX_MEAN_DE76 = 2.3
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,8 @@ class SwitchRow:
     summed_level_wrong_order: int
     # The largest card deviation as on-screen parallax in panel pixels at this height.
     deviation_px: float
+    kind: int = FAR_CARDS
+    mean_de76: float | None = None
 
     def passes(self):
         return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
@@ -58,9 +65,9 @@ class SwitchRow:
         return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
 
     def switches(self):
-        """The impostor may stand in at this height: its cards stay within a pixel of the geometry and the summed
-        picture is no worse than the level's."""
-        return self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX and self.summed_passes()
+        if fixed_plane(self.kind):
+            return self.summed_passes() and self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX
+        return self.summed_passes() and self.mean_de76 is not None and self.mean_de76 <= AXIAL_MAX_MEAN_DE76
 
 
 @dataclass
@@ -165,6 +172,14 @@ def coarsest_triangles(mesh):
     return cut_count(mesh, object_cuts(mesh)[-1])
 
 
+class DrawnCut(NamedTuple):
+    positions: np.ndarray
+    triangles: np.ndarray
+    faces: np.ndarray
+    vertices: np.ndarray
+    double_sided: np.ndarray
+
+
 def drawn_levels(mesh, reflect):
     """The stored cut a copy draws at an error tolerance in model units, in the prototype frame shared by the
     impostor: every group whose error is within the tolerance is coarsened, as the cut ranks them."""
@@ -174,9 +189,11 @@ def drawn_levels(mesh, reflect):
 
     @lru_cache(maxsize=SWEEP_MESH_CUTS)
     def geometry_at(cut):
-        tris = np.concatenate([mesh.tris[base:base + count]
-                               for (_, _, base, count, *_), shown in zip(mesh.clusters, cuts[cut]) if shown])
-        return compact(positions, tris)
+        clusters = [cluster for cluster, shown in zip(mesh.clusters, cuts[cut]) if shown]
+        faces = np.concatenate([np.arange(base, base + count) for _, _, base, count, *_ in clusters])
+        points, triangles, vertices = compact(positions, mesh.tris[faces], return_used=True)
+        double_sided = np.repeat([bool(cluster[-1]) for cluster in clusters], [cluster[3] for cluster in clusters])
+        return DrawnCut(points, triangles, faces, vertices, double_sided)
 
     def at(tolerance):
         return geometry_at(int(np.searchsorted(errors, tolerance, side='right')))
@@ -212,7 +229,26 @@ def projected_mask_levels(corners, texels, eye, centre, focal, near, levels):
     return np.count_nonzero(rho2[:, None] >= np.square(steps), axis=1)
 
 
-def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source, *, card_to_base=None):
+def cut_pixel_colours(query, cut, keys, flat, triangles, points, directions):
+    """Read the copy's baked scene light and tone mapping at the drawn cut's visible hits."""
+    if flat:
+        rgb = keys[cut.faces[triangles]]
+    else:
+        bary = hit_barycentrics(query.positions, query.tris, triangles, points)
+        rgb = np.einsum('ij,ijk->ik', bary, keys[cut.vertices[query.tris[triangles]]])
+    front = rgb[:, :RGB_CHANNELS]
+    if rgb.shape[1] > RGB_CHANNELS:
+        corners = query.positions[query.tris[triangles]]
+        normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        back = cut.double_sided[triangles] & (np.einsum('ij,ij->i', normal, directions) > 0)
+        front = np.where(back[:, None], rgb[:, RGB_CHANNELS:], front)
+    if flat:
+        front = rgb888(panel_colour(np.rint(front)))
+    return np.clip(front, 0, SRGB_BYTE_MAX) / SRGB_BYTE_MAX
+
+
+def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source, *, card_to_base=None,
+               shade_cut=None, colour_total=None):
     """Compare the source, mesh cut and card on one crop, sharing the background query."""
     width, height = size
     distance = np.linalg.norm(centre - eye)
@@ -232,15 +268,27 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
     source_query, owners, background_query, background_owners, level_query, card_query = versions
     source, _ = first_ids(source_query, owners, origins, directions)
     background, depth = first_ids(background_query, background_owners, origins, directions)
-    level_hit, level_depth, _ = level_query.first_hits(origins, directions)
+    level_hit, level_depth, level_tri = level_query.first_hits(origins, directions)
+    # At equal depth the existing background owns the pixel.
+    level_visible = level_hit & (level_depth < depth)
+    if shade_cut is not None:
+        points = origins[level_visible] + level_depth[level_visible, None] * directions[level_visible]
+        truth = shade_cut(level_tri[level_visible], points, directions[level_visible])
     if card_to_base is not None:
         matrix, pivot = card_to_base
         origins = place(origins - pivot, matrix, pivot)
         directions = place(directions, matrix, 0)
-    card_hit, card_depth, _ = card_query.first_hits(origins, directions)
-    # At equal depth the existing background owns the pixel.
-    level = np.where(level_hit & (level_depth < depth), object_id, background).reshape(pixels.shape)
-    actual = np.where(card_hit & (card_depth < depth), object_id, background).reshape(pixels.shape)
+    card_hit, card_depth, card_tri = card_query.first_hits(origins, directions)
+    card_visible = card_hit & (card_depth < depth)
+    if shade_cut is not None:
+        shared = level_visible & card_visible
+        points = origins[shared] + card_depth[shared, None] * directions[shared]
+        linear = card_query.hit_filter.rgba(card_tri[shared], points)[:, :RGB_CHANNELS]
+        picture = np.zeros_like(truth)
+        picture[card_visible[level_visible]] = np.clip(linear, 0, 1) ** (1 / GAMMA)
+        colour_total += delta_e76(truth, picture).sum(), len(truth)
+    level = np.where(level_visible, object_id, background).reshape(pixels.shape)
+    actual = np.where(card_visible, object_id, background).reshape(pixels.shape)
     source = source.reshape(pixels.shape)
     impostor_counts, wrong = switch_counts(source, actual, object_id)
     level_counts, _ = switch_counts(source, level, object_id)
@@ -248,7 +296,7 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
 
 
 def measured_switch(src, carved, impostor, scene, levels, view, *,
-                    details=None) -> tuple[int | None, list[SwitchRow]]:
+                    details=None, copy_colours=None) -> tuple[int | None, list[SwitchRow]]:
     """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
     is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
     the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
@@ -273,7 +321,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
     nearest = 2 * radius * scale * focal / steps
     usable = nearest >= camera.near_z
     steps, distances = steps[usable], nearest[usable] + radius * scale
-    counts = {}
+    counts, colours = {}, {}
+    measure_colour = not fixed_plane(impostor.kind)
     for copy, _ in carved['copies']:
         object_id = int(copy.object_name)
         source_centre = place(centre[None], copy.linear, copy.position)[0]
@@ -308,7 +357,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         extent = np.linalg.norm(points - source_centre, axis=1).max()
         previous = None
         for pixels in steps:
-            positions, tris = cut(pixels)
+            positions, tris = cut(pixels)[:2]
             if tris is not previous:
                 extent = max(extent, np.linalg.norm(place(positions, copy.linear, copy.position) -
                                                     source_centre, axis=1).max())
@@ -319,10 +368,14 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         for pixels, bearings in zip(steps, eyes):
             if not len(bearings):
                 continue
-            positions, tris = cut(pixels)
+            drawn = cut(pixels)
+            positions, tris = drawn[:2]
             if tris is not previous:
                 level_query = RayQuery(place(positions, copy.linear, copy.position), tris, variant=view.query.variant)
+                shade_cut = (partial(cut_pixel_colours, level_query, drawn, *copy_colours[object_id])
+                             if measure_colour else None)
                 previous = tris
+            colour_total = colours.setdefault(pixels, np.zeros(2)) if measure_colour else None
             for eye in bearings:
                 toward = eye if to_source is None else place(eye[None], *to_source)[0]
                 direction = inverse_linear @ (toward - copy.position)
@@ -349,7 +402,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                 versions = (view.query, src.tri_o, background_query, background_owners, level_query, shown.query)
                 card_extent = np.linalg.norm(corners - world_centre, axis=2).max()
                 values, crop = sweep_view(versions, object_id, eye, world_centre, max(extent, card_extent),
-                                          camera, view.size, to_source, card_to_base=card_to_base)
+                                          camera, view.size, to_source, card_to_base=card_to_base,
+                                          shade_cut=shade_cut, colour_total=colour_total)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
                 if details is not None:
@@ -361,7 +415,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     if rank > detail.rank:
                         detail.crop, detail.rank = crop, rank
         card_model.cache_clear()
-        del versions, background_query, level_query, shown
+        del versions, background_query, level_query, shade_cut, shown
     if not counts:
         return None, []
     switch, rows = None, []
@@ -370,7 +424,10 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         if pixels in counts:
             summed += counts[pixels]
             deviation_px = impostor.deviation * pixels * view.panel_scale / (2 * radius)
-            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px)
+            total_de76, samples = colours.get(pixels, (0, 0))
+            mean_de76 = float(total_de76 / samples) if samples else None
+            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px,
+                            impostor.kind, mean_de76)
             rows.append(row)
             if row.switches():
                 switch = pixels

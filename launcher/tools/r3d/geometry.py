@@ -63,9 +63,10 @@ def face_normals(p, tris):
     return normal / np.maximum(length, 1e-30)[:, None], 0.5 * length
 
 
-def compact(p, tris):
+def compact(p, tris, *, return_used=False):
     used, inverse = np.unique(tris, return_inverse=True)
-    return p[used], inverse.reshape(-1, 3)
+    geometry = p[used], inverse.reshape(-1, 3)
+    return (*geometry, used) if return_used else geometry
 
 
 def distinct_corners(tris):

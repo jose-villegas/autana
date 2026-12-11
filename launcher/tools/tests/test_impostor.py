@@ -109,7 +109,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(positions[:, 0].max(), 1.01 * SIDE)
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
-    def sweep(self, objects, coarse=None, *, impostor=None, levels=None):
+    def sweep(self, objects, coarse=None, *, impostor=None, levels=None, eye_x=SIDE / 2, copy_colours=None):
         from r3d.cards.impostor import SwitchView, make_impostor, measured_switch
         from r3d.light import AlphaTest
         from r3d.ray_query import RayQuery
@@ -121,13 +121,13 @@ class ImpostorTests(unittest.TestCase):
         if impostor is None:
             impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
         camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR,
-                                 region=((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE)))
+                                 region=((eye_x, SIDE / 2, SIDE), (eye_x, SIDE / 2, 128 * SIDE)))
         scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         level = coarse or (positions, triangles)
         levels = levels or (lambda tolerance: level)
         view = SwitchView(query, SWEEP_RENDER_SIZE, 1.0, SWEEP_TOLERANCE_PX, 0.0)
-        return measured_switch(src, carved, impostor, scene, {0: levels}, view)
+        return measured_switch(src, carved, impostor, scene, {0: levels}, view, copy_colours=copy_colours)
 
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
         from r3d.cards.impostor import sweep_pixels
@@ -283,6 +283,56 @@ class ImpostorTests(unittest.TestCase):
         worst = min(resolved, key=lambda row: row.iou)
         self.assertGreater(worst.iou, SLAB_IOU_MIN, f"face-on outline lost at {worst.pixels} px")
 
+    def billboard_sweep(self, kind, colour, deviation):
+        from render.colour_maths import GAMMA, SRGB_BYTE_MAX
+        from r3d.cards.emit import cut_shape
+        from r3d.cards.far_chain import shape_sphere
+        from r3d.cards.impostor import DrawnCut, FarLevel
+
+        positions, triangles = plate(SIDE, SIDE, 0)
+        positions[:, 0] -= SIDE / 2
+        panel = positions, triangles
+        mask = np.ones((2, 2), bool)
+        rgb = np.broadcast_to(np.asarray(colour) ** GAMMA, (*mask.shape, 3))
+        card = dict(c=np.zeros(3), a=np.array([1, 0, 0]), b=np.array([0, 1, 0]), n=np.array([0, 0, 1]),
+                    lo=np.array([-SIDE / 2, 0]), hi=np.array([SIDE / 2, SIDE]))
+        first = carved_of(None, 0)['copies'][0][0]
+        shape = cut_shape('panel', 0, [mask], [rgb], [card], first)
+        _, radius = shape_sphere(dict(positions=panel[0]))
+        drawn = DrawnCut(positions, triangles, np.arange(len(triangles)), np.arange(len(positions)),
+                         np.ones(len(triangles), bool))
+        colours = np.full_like(positions, SRGB_BYTE_MAX / 2)
+        return self.sweep({'panel': panel}, impostor=FarLevel(kind, shape, 0., 0, False, deviation * radius),
+                          eye_x=0, levels=lambda _: drawn, copy_colours={0: (colours, False)})
+
+    def test_axial_rejects_wrong_colour_with_matching_coverage_and_order(self):
+        from r3d.cards.far_chain import FAR_AXIAL
+
+        switch, rows = self.billboard_sweep(FAR_AXIAL, (1., 0., 0.), deviation=0.)
+        self.assertTrue(rows and all(row.summed_passes() for row in rows))
+        self.assertIsNone(switch)
+
+    def test_axial_switches_with_matching_colour_above_one_pixel_of_deviation(self):
+        from r3d.cards.far_chain import FAR_AXIAL
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
+
+        switch, rows = self.billboard_sweep(FAR_AXIAL, (0.5, 0.5, 0.5), deviation=1.)
+        self.assertTrue(rows and all(row.summed_passes() for row in rows))
+        self.assertEqual(switch, rows[0].pixels)
+        self.assertGreater(rows[0].deviation_px, IMPOSTOR_MAX_DEVIATION_PX)
+
+    def test_views_and_crossed_cards_keep_the_one_pixel_deviation_bound(self):
+        from r3d.cards.far_chain import FAR_CARDS, FAR_VIEWS
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, always_card
+
+        for kind in (FAR_CARDS, FAR_VIEWS):
+            with self.subTest(kind=kind):
+                switch, rows = self.billboard_sweep(kind, (0.5, 0.5, 0.5), deviation=1.)
+                self.assertTrue(rows and all(row.summed_passes() for row in rows))
+                self.assertGreater(min(row.deviation_px for row in rows), IMPOSTOR_MAX_DEVIATION_PX)
+                self.assertIsNone(switch)
+                self.assertFalse(always_card(rows))
+
     def test_interleaving_plate_breaks_depth_order_at_the_smallest_height(self):
         frame = open_frame()
         switch, rows = self.sweep({'frame': frame, 'neighbour': plate(SIDE, SIDE, SIDE * 0.75)})
@@ -322,7 +372,8 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(tuple(rows[0]), ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou',
                                           'wrong_order', 'level_wrong_order', 'pass', 'summed_iou', 'summed_level_iou',
                                           'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
-                                          'deviation_px', 'switches', 'distance_min', 'distance_max'))
+                                          'deviation_px', 'kind', 'mean_de76', 'switches', 'distance_min',
+                                          'distance_max'))
         self.assertIn('Summed impostor IoU', (out / 'switch.md').read_text())
 
         self.assertEqual(PANELS, ('Source', 'Drawn level', 'Impostor', 'Impostor wrong order'))
@@ -412,11 +463,11 @@ class ImpostorTests(unittest.TestCase):
 
         kinds = (FAR_VIEWS, FAR_CARDS, FAR_AXIAL)
 
-        def measure(src, carved, level, scene, levels, view, *, details):
+        def measure(src, carved, level, scene, levels, view, *, details, copy_colours):
             heights = sweep_pixels(view.size[1])
             switch = min(heights) * (2 ** (len(kinds) - kinds.index(level.kind) - 1))
-            rows = [SwitchRow(height, 1., 0., 0, 0, 1., 0., 0, 0, float(height > switch) * 2)
-                    for height in heights]
+            rows = [SwitchRow(height, 1., 0., 0, 0, 1., 0., 0, 0, float(height > switch) * 2, level.kind,
+                              0. if level.kind == FAR_AXIAL and height <= switch else None) for height in heights]
             return switch, rows
 
         with patch('r3d.mesh_import.measured_switch', measure):
@@ -429,6 +480,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual([level['kind'] for level in first['fars']], list(kinds))
         self.assertEqual([first['colour_set'], second['colour_set']], [0, 1])
         report, = geometry.mesh_report['impostors']
+        self.assertEqual(report['levels'][-1]['mean_de76'], 0.)
         for level, measured in zip(first['fars'], report['levels'], strict=True):
             far = level['mesh']
             self.assertAlmostEqual(level['error'], measured['error'], places=5)
