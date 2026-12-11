@@ -106,7 +106,7 @@ jobs:
 
       - name: Install the r3d requirements into the GPU environment
         run: |
-          "$HOME/gpu/env/bin/python" -m pip install -r launcher/tools/r3d/requirements.txt
+          "$HOME/gpu/env/bin/python" -m pip install -r launcher/tools/r3d/requirements.txt -r launcher/tools/r3d/requirements-openings.txt
 
       - name: Bake
         env:

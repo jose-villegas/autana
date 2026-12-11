@@ -49,7 +49,8 @@ mesh. Nothing here runs on the board.
 | [source/reduce_source.py](source/reduce_source.py), [source/blend_export_obj.py](source/blend_export_obj.py) | Reduces a model too large to commit or to trace to an OBJ an import reads: Blender exports its meshes and base-colour textures, then meshoptimizer removes what moves the surface less than an error cap, object by object, each written as its own group. |
 | [isa.py](isa.py) | Pins Mitsuba's CPU backend to one instruction set before Mitsuba loads: Dr.Jit's LLVM kernels for x86-64-v3 at 8 lanes, Embree capped at AVX2 through [embree_cap.c](embree_cap.c), so ray results depend on the CPU's vendor alone. |
 
-The environment is pinned in [requirements.txt](requirements.txt), and the
+The environment is pinned in [requirements.txt](requirements.txt) and
+[requirements-openings.txt](requirements-openings.txt). The
 simplifier needs the meshoptimizer submodule and a host C++ compiler (`CXX`,
 else `c++` or `g++`). The bake traces its rays on Mitsuba's LLVM variant, so it also
 needs libLLVM and Dr.Jit needs libatomic1 (`apt install libatomic1 llvm` on Linux); without them the bake stops with an error.
@@ -63,7 +64,7 @@ From `launcher/`:
 ```sh
 git submodule update --init ../third_party/upstream/meshoptimizer
 python -m venv tools/r3d/.cache/venv
-tools/r3d/.cache/venv/Scripts/python -m pip install -r tools/r3d/requirements.txt   # bin/python on Linux
+tools/r3d/.cache/venv/Scripts/python -m pip install -r tools/r3d/requirements.txt -r tools/r3d/requirements-openings.txt   # bin/python on Linux
 ```
 
 An import's source files sit in `launcher/demo/*/source/`, which uses Git LFS (MTL and
@@ -268,7 +269,7 @@ Repeat `--poses` for more paths; `--clear` is the scene background divided by 25
 Larger differences sit on silhouette edges where the two antialiasers pick a different edge.
 
 The fit runs on a CUDA GPU in its own environment with
-[requirements.txt](requirements.txt).
+[requirements.txt](requirements.txt) and [requirements-openings.txt](requirements-openings.txt).
 From the repository root, one setup on WSL 2 Ubuntu 24.04 with the Windows
 NVIDIA driver uses a conda environment for
 the CUDA 12.8 compiler and a GCC that CUDA 12.8 accepts:
@@ -279,7 +280,7 @@ micromamba create -y -p ~/gpu/env -c nvidia/label/cuda-12.8.1 -c conda-forge \
 GPU_ENV=~/gpu/env
 "$GPU_ENV/bin/python3" -m ensurepip
 "$GPU_ENV/bin/python3" -m pip install -q --progress-bar off torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-"$GPU_ENV/bin/python3" -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt
+"$GPU_ENV/bin/python3" -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt -r launcher/tools/r3d/requirements-openings.txt
 "$GPU_ENV/bin/python3" -m pip install -q --progress-bar off ninja setuptools wheel
 TORCH_CUDA_ARCH_LIST=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1)
 export TORCH_CUDA_ARCH_LIST

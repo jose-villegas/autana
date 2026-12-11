@@ -128,7 +128,7 @@ jobs:
       # The mesh bakes trace rays on Mitsuba's LLVM variant, on the libLLVM the runner holds.
       - name: Install the r3d requirements
         if: steps.missing.outputs.mesh != '0'
-        run: python -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt
+        run: python -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt -r launcher/tools/r3d/requirements-openings.txt
 
       - name: Install the sound requirements
         if: steps.missing.outputs.sound != '0'
@@ -223,7 +223,7 @@ jobs:
 
       - name: Install the r3d requirements
         if: steps.missing.outputs.count != '0'
-        run: python -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt
+        run: python -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt -r launcher/tools/r3d/requirements-openings.txt
 
       - name: Trace and pack each set
         if: steps.missing.outputs.count != '0'
@@ -308,7 +308,7 @@ jobs:
         run: git lfs pull --exclude="" --include="launcher/demo/*/source/**"
 
       - name: Install the r3d requirements
-        run: pip install -r launcher/tools/r3d/requirements.txt
+        run: pip install -r launcher/tools/r3d/requirements.txt -r launcher/tools/r3d/requirements-openings.txt
 
       - name: Check the full camera flythrough for enclosed sky
         # A scene whose source the LFS pull missed skips rather than fails; here a skip is a failure.

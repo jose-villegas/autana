@@ -104,8 +104,8 @@ git submodule update --init --depth 1 third_party/upstream/meshoptimizer
 ```
 
 The demo image script needs the packages in
-`launcher/tools/r3d/requirements.txt`. Demo source models live in
-`launcher/demo/*/source/` under Git LFS; fetch them with
+`launcher/tools/r3d/requirements.txt` and `launcher/tools/r3d/requirements-openings.txt`.
+Demo source models live in `launcher/demo/*/source/` under Git LFS. Fetch them with
 `git lfs pull --exclude=""` before a reference render. The CPU workflow caches
 the LFS objects.
 A render failure prints the failed command and the tails of its work logs,

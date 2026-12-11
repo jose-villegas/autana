@@ -15,13 +15,14 @@ from r3d.import_settings import ANIM_WRAPS, LIGHT_MODES, LOCAL_LIGHTS, SettingsE
 from r3d import skin_pack
 from r3d.batch import copy_batches
 from r3d.batch.copy_batches import FAR_VIEWS, FAR_CARDS, FAR_AXIAL, FARS_MAX
-from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, NAME, RENDERER, TEXTURED, TRANSFORM, TRANSFORM_AXES, U16_MAX,
+from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, NAME, RENDERER, TRANSFORM, TRANSFORM_AXES, U16_MAX,
                             SceneError, decode_transform, field, text_at)
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/scene/scene_format.h"
 INTERNAL = OWNER.with_name("scene_internal.h")
 ANIM_OWNER = OWNER.parents[1] / "anim/anim_track.h"
 TYPE = b"SCNE"
+TEXTURED = read_define(OWNER.with_name("scene_asset.h"), "SCENE_RENDERER_TEXTURED")
 VERSION = read_define(OWNER, "SCENE_ASSET_VERSION")
 DIRECTIONAL = read_define(OWNER, "SCENE_LIGHT_KIND_DIRECTIONAL")
 LIGHT_KINDS = {"directional": DIRECTIONAL}

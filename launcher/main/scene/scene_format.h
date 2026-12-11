@@ -14,7 +14,6 @@
 #define SCENE_ASSET_COLOUR_SET_OWN    0xFFFFU
 /* A renderers row flag: its mesh is drawn as a backdrop (R3D_BACKDROP_DEPTH_GAIN). */
 #define SCENE_RENDERER_BACKDROP       0x0001U
-#define SCENE_RENDERER_TEXTURED       0x0002U
 #define SCENE_ASSET_PARENT_ROOT       0xFFFFU /* an entity_parents row: no parent */
 #define SCENE_ASSET_FAR_NONE          0xFFFFU
 #define SCENE_ASSET_HEADER_SIZE       92U

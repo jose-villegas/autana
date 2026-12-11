@@ -18,6 +18,8 @@ typedef struct {
     char name[ASSET_NAME_MAX];
 } scene_asset_name_t;
 
+#define SCENE_RENDERER_TEXTURED 0x0002U
+
 typedef struct {
     uint16_t entity, colour_set;
     uint16_t flags; /* SCENE_RENDERER_* */

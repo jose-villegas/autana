@@ -95,7 +95,7 @@ jobs:
       # The doc generators span every tool folder, so every tool's requirements are installed.
       - name: Install the tool requirements
         run: |
-          pip install $(find launcher/tools -name requirements.txt -printf '-r %p ')
+          pip install $(find launcher/tools -name requirements.txt -printf '-r %p ') -r launcher/tools/r3d/requirements-openings.txt
           sudo sh scripts/ci/apt_install.sh -y --no-install-recommends llvm
 
       - id: ffmpeg
@@ -161,7 +161,7 @@ jobs:
       # refresh_branch.py regenerates the figure index, which imports compare_images and
       # docs.figures (numpy, Pillow, matplotlib); comment-rules runs it on the same set on every PR.
       - name: Figure index dependencies
-        run: pip install -r launcher/tools/render/requirements.txt -r launcher/tools/r3d/requirements.txt
+        run: pip install -r launcher/tools/render/requirements.txt -r launcher/tools/r3d/requirements.txt -r launcher/tools/r3d/requirements-openings.txt
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: rendered-docs

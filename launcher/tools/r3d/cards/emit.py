@@ -304,24 +304,25 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
     return dict(page_shape(name, material, positions, planes, textures, rects), albedo=np.concatenate(colours))
 
 
-def page_shape(name, material, positions, planes, textures, rects, *, uvs=None, triangles=None):
-    if uvs is None:
-        uvs = [QUAD_CORNERS] * len(positions)
-    if triangles is None:
-        triangles = [QUAD_TRIANGLES] * len(positions)
-    # Keep the max corner inside the last texel.
-    uv = np.concatenate([corners * ([width * UV_SCALE - 1, height * UV_SCALE - 1]) +
-                         [x * UV_SCALE, y * UV_SCALE]
-                         for corners, (_, x, y, width, height) in zip(uvs, rects, strict=True)])
-    sizes = [len(card) for card in positions]
-    starts = np.cumsum([0, *sizes[:-1]])
-    t = np.concatenate([faces + start for faces, start in zip(triangles, starts, strict=True)])
+def page_shape(name, material, positions, planes, textures, rects):
+    # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
+    uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
+                          [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])
+    p = np.concatenate(positions)
+    t = np.concatenate([QUAD_TRIANGLES + k * len(QUAD_CORNERS) for k in range(len(positions))])
     labels = np.full(len(t), material)
-    pages = [rect[0] for rect in rects]
-    return dict(positions=np.concatenate(positions), tris=t, materials=labels,
-                normals=np.repeat([card['n'] for card in planes], sizes, axis=0),
-                vertex_uvs=uv, pages=textures, page_of_card=pages, vertex_pages=np.repeat(pages, sizes),
-                name=name, rule=dict(match=dict(material=name)), labels=labels)
+    normal = np.repeat([card['n'] for card in planes], len(QUAD_CORNERS), axis=0)
+    return dict(positions=p, tris=t, materials=labels, normals=normal,
+                vertex_uvs=uvs, pages=textures, page_of_card=[r[0] for r in rects],
+                name=name, rule=dict(match=dict(material=name)),
+                labels=labels)
+
+
+def page_uvs(corners, rect):
+    """Map normalized vertices to an atlas rectangle in fixed-point texel units."""
+    _, x, y, width, height = rect
+    # Keep the max corner inside the last texel.
+    return corners * [width * UV_SCALE - 1, height * UV_SCALE - 1] + [x * UV_SCALE, y * UV_SCALE]
 
 
 def carded(src, settings, scene, rules):

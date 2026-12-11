@@ -4,7 +4,7 @@ import numpy as np
 
 from r3d import log
 from r3d.cards import CARD_MIP_LEVELS
-from r3d.cards.emit import page_shape
+from r3d.cards.emit import page_uvs
 from r3d.cards.openings.capture import rim_mask
 from r3d.cards.pages import pack_pages, padded_side
 from r3d.light import to_srgb8
@@ -78,7 +78,15 @@ def opening_shape(pockets, captures, *, tonemap_white):
             errors.extend(np.linalg.norm(expected - quantized, axis=-1))
         log(f"openings page {page}: mean dE76 {np.mean(errors) if errors else 0.:.3f} ({len(errors)} texels)")
     positions, uvs, triangles = zip(*(rim_mesh(pocket) for pocket in pockets), strict=True)
-    shape = page_shape(SHAPE_NAME, TEXTURED_MATERIAL, positions, [dict(n=p.hole.plane.n) for p in pockets],
-                       textures, rects, uvs=uvs, triangles=triangles)
-    colours = np.repeat(means, [len(card) for card in positions], axis=0)
+    sizes = [len(card) for card in positions]
+    starts = np.cumsum([0, *sizes[:-1]])
+    tris = np.concatenate([faces + start for faces, start in zip(triangles, starts, strict=True)])
+    vertex_uvs = np.concatenate([page_uvs(corners, rect) for corners, rect in zip(uvs, rects, strict=True)])
+    pages = [rect[0] for rect in rects]
+    labels = np.full(len(tris), TEXTURED_MATERIAL)
+    shape = dict(positions=np.concatenate(positions), tris=tris, materials=labels,
+                 normals=np.repeat([pocket.hole.plane.n for pocket in pockets], sizes, axis=0),
+                 vertex_uvs=vertex_uvs, pages=textures, page_of_card=pages, vertex_pages=np.repeat(pages, sizes),
+                 name=SHAPE_NAME, rule=dict(match=dict(material=SHAPE_NAME)), labels=labels)
+    colours = np.repeat(means, sizes, axis=0)
     return shape, both_sides(colours, colours)

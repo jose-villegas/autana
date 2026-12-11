@@ -11,8 +11,8 @@ bake/bake.py into the bake cache and locked, so without --out the bake refuses.
 PATH is an .import.toml, which imports albedo geometry alone, or a
 .scene.toml, which writes each placed renderer; renderers marked `bake = true`
 use its lights, camera region and tone map. Run from the repository root after
-installing tools/r3d/requirements.txt and initializing
-third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
+installing tools/r3d/requirements.txt and tools/r3d/requirements-openings.txt,
+and initializing third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 """
 
 import argparse
@@ -1048,10 +1048,14 @@ def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recor
     local = place(p[t].reshape(-1, 3) - first.position, first.linear.T, 0.0) * np.diag(reflect)
     tris = np.arange(len(local)).reshape(-1, 3)
     double = np.isin(labels, double_sided).astype(int)
+    options = {}
     if masked:
         double[:] = 1
-    options = dict(vertex_uvs=shape['vertex_uvs'][t].reshape(-1, 2),
-                   vertex_pages=shape['vertex_pages'][t].ravel()) if masked else {}
+        if 'vertex_pages' in shape:
+            pages = shape['vertex_pages'][t]
+        else:
+            pages = np.asarray(shape['page_of_card'])[t // len(QUAD_CORNERS)]
+        options = dict(vertex_uvs=shape['vertex_uvs'][t].reshape(-1, 2), vertex_pages=pages.ravel())
     colours = []
     for instance, (p, rgb, t, labels) in copies:
         if flat:
