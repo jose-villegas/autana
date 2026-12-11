@@ -244,30 +244,23 @@ director_find(entity_t entity, scene_t** owner) {
 }
 
 static void
-director_camera_cut(const scene_t* scene, const scene_director_t* director) {
+director_camera_cut(scene_t* scene, const scene_director_t* director) {
     const anim_bound_t* fields = scene->director_fields + director->field_first;
     for (int i = 0; i < director->field_count; i++) {
         if (scene_draw_camera_cut(scene, (scene_row_t)(fields[i].dirty - scene->flags))) {
             return;
         }
     }
-    for (int i = 0; i < scene->asset.position_constraint_count; i++) {
-        if (scene_draw_camera_cut(scene, scene->asset.position_constraints[i].entity)) {
-            return;
-        }
-    }
-    for (int i = 0; i < scene->asset.aim_constraint_count; i++) {
-        if (scene_draw_camera_cut(scene, scene->asset.aim_constraints[i].entity)) {
-            return;
-        }
-    }
+    scene->cut_director = director;
+    scene_constraint_cut(scene);
+    scene->cut_director = NULL;
 }
 
 static bool
 director_step(scene_t* scene, scene_director_t* director, uint32_t dt_ms) {
     anim_playhead_t* clock = &director->clock;
     const anim_clip_t* clip = &director->tracks->clip;
-    const bool wrapped = anim_playhead_advance(clock, clip, dt_ms);
+    director->wrapped = anim_playhead_advance(clock, clip, dt_ms);
     const uint32_t now = clock->t_ms;
     const bool applied = director->dirty || now != director->applied_ms;
     if (applied) {
@@ -284,17 +277,24 @@ director_step(scene_t* scene, scene_director_t* director, uint32_t dt_ms) {
         director->dirty = false;
         director->applied_ms = now;
     }
-    if (wrapped) {
-        director_camera_cut(scene, director);
-    }
     return applied;
 }
 
 bool
 scene_director_step(scene_t* scene, uint32_t dt_ms) {
     bool applied = false;
+    bool wrapped = false;
     for (int d = 0; d < scene->asset.director_count; d++) {
-        applied |= director_step(scene, &scene->directors[d], dt_ms);
+        scene_director_t* director = &scene->directors[d];
+        applied |= director_step(scene, director, dt_ms);
+        wrapped |= director->wrapped;
+    }
+    if (wrapped) {
+        for (int d = 0; d < scene->asset.director_count; d++) {
+            if (scene->directors[d].wrapped) {
+                director_camera_cut(scene, &scene->directors[d]);
+            }
+        }
     }
     return applied;
 }
@@ -385,13 +385,14 @@ director_seek(entity_t entity, uint32_t t_ms) {
     }
     anim_playhead_seek(&director->clock, &director->tracks->clip, t_ms);
     director->dirty = true;
-    scene_constraint_step(scene, director_step(scene, director, 0));
+    const bool applied = director_step(scene, director, 0);
+    director_camera_cut(scene, director);
+    scene_drivers_settle(scene, applied);
     for (int i = 0; i < director->driver_count; i++) {
         scene->animators[director->drivers[i].entity].dirty = true;
     }
     scene_skins_settle(scene);
     scene_animation_repose(scene, 0);
-    director_camera_cut(scene, director);
 }
 
 uint32_t

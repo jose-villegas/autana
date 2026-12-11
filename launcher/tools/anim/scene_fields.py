@@ -11,6 +11,7 @@ TRACK_HEADER = MAIN / "anim/anim_track.h"
 TRACK_FORMAT_HEADER = MAIN / "anim/anim_tracks_format.h"
 LENS_HEADER = MAIN / "scene/camera/lens.h"
 ANIMATOR_HEADER = MAIN / "scene/animator/animator.h"
+CONSTRAINT_HEADER = MAIN / "scene/constraint/constraint.h"
 SCENE_FIELDS_EXTENSION = "AUTANA_scene_fields"
 VALUE_TYPES = read_enum(TRACK_HEADER, "anim_value_t")
 VALUE_FLOAT = VALUE_TYPES["ANIM_VALUE_FLOAT"]
@@ -25,10 +26,12 @@ ANIMATOR = read_define(ANIMATOR_HEADER, "ANIM_COMPONENT_ANIMATOR")
 WIDTHS = read_define(TRACK_HEADER, "ANIM_VALUE_WIDTHS")
 CAMERA = read_define(LENS_HEADER, "ANIM_COMPONENT_CAMERA")
 TRANSFORM = read_define(TRACK_FORMAT_HEADER, "ANIM_COMPONENT_TRANSFORM")
+POSITION_CONSTRAINT = read_define(CONSTRAINT_HEADER, "ANIM_COMPONENT_POSITION_CONSTRAINT")
+AIM_CONSTRAINT = read_define(CONSTRAINT_HEADER, "ANIM_COMPONENT_AIM_CONSTRAINT")
 
 COMPONENT_DEFINITION = r"\banim_component_fields_t\s+(\w+)\s*="
 COMPONENT_TABLE = re.compile(COMPONENT_DEFINITION + r"\s*\{\s*(\w+)\s*,\s*(\w+)\s*,")
-COMPONENT_WRITER = re.compile(r"\s*X\(\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*,\s*\w+\s*,\s*(\w+)\s*\)")
+COMPONENT_WRITER = re.compile(r"\s*X\(\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*,\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*\)")
 FIELD_TABLE = re.compile(r"\banim_field_t\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\}", re.DOTALL)
 FIELD_MACROS = {"ANIM_FIELD": False, "ANIM_FIELD_STEP": True}
 FIELD_CALL = r"\b(" + "|".join(FIELD_MACROS) + r")\s*\("

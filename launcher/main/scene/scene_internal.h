@@ -55,21 +55,28 @@ typedef struct {
     float intensity;
 } scene_light_t;
 
-#define SCENE_FLAG_ENABLED           1U
-#define SCENE_FLAG_DIRTY             2U
-#define SCENE_FLAG_SKIN_DIRTY        4U
-#define SCENE_FLAG_CHANGED           (SCENE_FLAG_DIRTY | SCENE_FLAG_SKIN_DIRTY)
-#define SCENE_FLAG_ACTIVE            8U  /* enabled, and every ancestor enabled */
-#define SCENE_FLAG_MOVED             16U /* its world changed in this resolve */
+#define SCENE_FLAG_ENABLED             1U
+#define SCENE_FLAG_DIRTY               2U
+#define SCENE_FLAG_SKIN_DIRTY          4U
+#define SCENE_FLAG_CHANGED             (SCENE_FLAG_DIRTY | SCENE_FLAG_SKIN_DIRTY)
+#define SCENE_FLAG_ACTIVE              8U  /* enabled, and every ancestor enabled */
+#define SCENE_FLAG_MOVED               16U /* its world changed in this resolve */
 /* Its transform was set since its skin was last lit: a copy whose playing
  * clip paces it relights at its next pose, any other at once; a moved light
  * relights every skin at once. */
-#define SCENE_FLAG_RELIGHT           32U
-#define SCENE_FLAG_PENDING_PLACEMENT 64U /* placed since the last driver step */
-#define SCENE_FLAG_PLACED            (SCENE_FLAG_DIRTY | SCENE_FLAG_RELIGHT | SCENE_FLAG_PENDING_PLACEMENT)
-#define SCENE_WORLD_SLOT_NONE        0xFFFFU
-#define SCENE_LIGHT_FAILURE_ALBEDO   "skin vertex colors required"
-#define SCENE_LIGHT_FAILURE_NORMAL   "skin normal transform invalid"
+#define SCENE_FLAG_RELIGHT             32U
+#define SCENE_FLAG_PENDING_PLACEMENT   64U /* placed since the last driver step */
+#define SCENE_FLAG_PLACED              (SCENE_FLAG_DIRTY | SCENE_FLAG_RELIGHT | SCENE_FLAG_PENDING_PLACEMENT)
+#define SCENE_FLAG_PROTECTED_TRANSFORM 128U
+#define SCENE_FLAG_MASK                                                                                                \
+    (SCENE_FLAG_ENABLED | SCENE_FLAG_CHANGED | SCENE_FLAG_ACTIVE | SCENE_FLAG_MOVED | SCENE_FLAG_PLACED                \
+     | SCENE_FLAG_PROTECTED_TRANSFORM)
+
+_Static_assert(SCENE_FLAG_MASK == (uint8_t)SCENE_FLAG_MASK, "scene flags fit in a byte");
+
+#define SCENE_WORLD_SLOT_NONE      0xFFFFU
+#define SCENE_LIGHT_FAILURE_ALBEDO "skin vertex colors required"
+#define SCENE_LIGHT_FAILURE_NORMAL "skin normal transform invalid"
 
 #include "scene/scene_asset.h"
 
@@ -144,17 +151,18 @@ extern const anim_component_fields_t ANIMATOR_FIELDS;
 #define SCENE_WRITER_DIRECTOR_ONLY true
 
 #define SCENE_COMPONENT_LIST(X)                                                                                        \
-    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER)                        \
-    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER)                                                      \
-    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY)                                            \
-    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY)                        \
-    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY)
+    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, NULL)                  \
+    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, lens_value_fits)                                     \
+    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, NULL)                                      \
+    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY,                        \
+      scene_constraint_weight_fits)                                                                                    \
+    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, scene_constraint_weight_fits)
 
-#define SCENE_COMPONENT_ID(name, table, count, prior, writer) SCENE_COMPONENT_##name,
+#define SCENE_COMPONENT_ID(name, table, count, prior, writer, fits) SCENE_COMPONENT_##name,
 
 enum { SCENE_COMPONENT_LIST(SCENE_COMPONENT_ID) SCENE_COMPONENT_COUNT };
 
-#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer)                                                       \
+#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, fits)                                                 \
     SCENE_FIELD_BASE_##name = SCENE_FIELD_END_##prior, SCENE_FIELD_END_##name = SCENE_FIELD_BASE_##name + count,
 
 enum { SCENE_FIELD_END_NONE = 0, SCENE_COMPONENT_LIST(SCENE_COMPONENT_RANGE) };
@@ -166,7 +174,7 @@ _Static_assert(SCENE_FIELD_END_CAIM <= sizeof(scene_field_mask_t) * CHAR_BIT,
 
 static inline scene_field_mask_t
 scene_field_bit(int component, int field) {
-#define SCENE_COMPONENT_BIT(name, table, count, prior, writer)                                                         \
+#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, fits)                                                   \
     case SCENE_COMPONENT_##name: return (scene_field_mask_t)(1U << (SCENE_FIELD_BASE_##name + field));
     switch (component) {
         SCENE_COMPONENT_LIST(SCENE_COMPONENT_BIT)
@@ -191,7 +199,7 @@ typedef struct {
     const anim_tracks_t* tracks;
     anim_playhead_t clock;
     uint32_t applied_ms;
-    bool dirty;
+    bool dirty, wrapped;
     uint16_t field_first, field_count, driver_count;
     scene_director_driver_t* drivers;
     uint32_t* times_ms;
@@ -205,17 +213,9 @@ typedef struct {
     int count;
 } scene_anim_targets_t;
 
-/* Only SCENE_PROTECTED_TRANSFORM is copied into scene flags. */
-enum {
-    SCENE_PROTECTED_TRANSFORM = 128U,
-    SCENE_CLAIM_DRIVEN = 256U,
-};
+enum { SCENE_CLAIM_DRIVEN = SCENE_FLAG_MASK + 1U };
 
-_Static_assert((SCENE_CLAIM_DRIVEN
-                & (SCENE_FLAG_ENABLED | SCENE_FLAG_CHANGED | SCENE_FLAG_ACTIVE | SCENE_FLAG_MOVED | SCENE_FLAG_PLACED
-                   | SCENE_PROTECTED_TRANSFORM))
-                   == 0,
-               "claim-only bits are disjoint from scene flags");
+_Static_assert((SCENE_CLAIM_DRIVEN & SCENE_FLAG_MASK) == 0, "claim-only bits are disjoint from scene flags");
 
 typedef struct {
     const scene_asset_t* asset;
@@ -346,6 +346,7 @@ struct scene {
     scene_position_constraint_t* positions;
     scene_aim_constraint_t* aims;
     scene_director_t* directors;
+    const scene_director_t* cut_director; /* Scope a cut to the director that jumped. */
     anim_bound_t* director_fields;
     size_t block_bytes;
     scene_skinned_renderer_t* skinned_renderers;
@@ -459,16 +460,17 @@ void scene_animation_release(scene_t* scene);
 scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_t* scene);
 bool scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t field);
 scene_failure_t scene_constraint_claim(scene_claims_t* claims);
-int scene_constraint_source_count(const scene_asset_t* asset, scene_row_t row, int component);
 void scene_constraint_open(scene_t* scene);
 void scene_constraint_step(scene_t* scene, bool applied);
+bool scene_constraint_cut(scene_t* scene);
+void scene_drivers_settle(scene_t* scene, bool applied);
 
 static inline bool
-scene_constraint_covers(const scene_claims_t* claims, scene_row_t row) {
+scene_constraint_covers(const scene_claims_t* claims, scene_row_t row, int component) {
     const uint16_t flags = claims->protected_rows != NULL ? claims->protected_rows[row]
                            : claims->flags != NULL        ? claims->flags[row]
                                                           : 0;
-    return (flags & SCENE_PROTECTED_TRANSFORM) != 0;
+    return component == SCENE_COMPONENT_TRANSFORM && (flags & SCENE_FLAG_PROTECTED_TRANSFORM) != 0;
 }
 
 static inline scene_row_t
@@ -480,6 +482,7 @@ scene_asset_parent(const scene_asset_t* asset, scene_row_t row) {
 scene_failure_t scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets,
                                            const anim_tracks_t* tracks, const char* clip, int self,
                                            scene_field_mask_t* owned, const scene_asset_director_t* director);
+scene_row_t scene_animation_placement_row(const scene_t* scene, const anim_bound_t* field);
 void scene_animation_apply_fields(scene_t* scene, const anim_bound_t* fields, int count,
                                   const anim_playhead_t* playhead, const anim_clip_t* clip);
 asset_status_t scene_animator_read_clip(const asset_pack_t* pack, const char* id, uint8_t root, anim_tracks_t* out,

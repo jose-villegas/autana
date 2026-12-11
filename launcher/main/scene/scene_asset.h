@@ -158,7 +158,7 @@ typedef struct {
 
 static inline bool
 scene_constraint_weight_fits(float weight) {
-    return weight >= 0.0F && weight <= 1.0F;
+    return weight >= SCENE_CONSTRAINT_WEIGHT_MIN && weight <= SCENE_CONSTRAINT_WEIGHT_MAX;
 }
 
 _Static_assert(sizeof(scene_asset_constraint_source_t) == SCENE_ASSET_CONSTRAINT_SOURCE_SIZE

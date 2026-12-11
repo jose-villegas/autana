@@ -2017,6 +2017,53 @@ test_aim_constraint_camera_cut_on_loop_wrap(void) {
 }
 
 static void
+test_unrelated_director_wrap_keeps_constrained_camera_history(void) {
+    test_pack_t writer;
+    uint8_t* entry = fixture(&writer, 2, 1, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
+    set_first_constraint_source(entry, ANCHOR_NAME);
+    keep_first_track(&writer);
+    uint8_t* directors = part_row(entry, SCENE_ASSET_DIRECTORS);
+    directors[SCENE_ASSET_DIRECTOR_SIZE + SCENE_ASSET_DIRECTOR_AT_WRAP] = ANIM_LOOP;
+    test_pack_put16(part_row(entry, SCENE_ASSET_DIRECTOR_BINDINGS) + SCENE_ASSET_DIRECTOR_BINDING_AT_ENTITY, ANCHOR);
+
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    const entity_t root = load(&pack);
+    scene_t* scene = columns(root);
+    TEST_ASSERT_TRUE(camera_activate(scene_row_entity(scene, CAMERA)));
+    const entity_t prop = scene_row_entity(scene, SUBJECT);
+    director_play(prop);
+    render_context_t* render = render_context_main();
+    render->kept = true;
+    scene_animation_step(scene, DURATION);
+    TEST_ASSERT_EQUAL_UINT32(0, director_time_ms(prop));
+    TEST_ASSERT_TRUE(render->kept);
+
+    director_play(director_owner(root));
+    scene_animation_step(scene, DURATION / 2);
+    scene_animation_step(scene, DURATION / 2);
+    TEST_ASSERT_EQUAL_UINT32(0, director_time_ms(prop));
+    TEST_ASSERT_EQUAL_FLOAT(6.0F, scene->locals[ANCHOR].position.x);
+    TEST_ASSERT_TRUE(render->kept);
+}
+
+static void
+test_director_seek_consumes_constraint_placement(void) {
+    test_pack_t writer;
+    uint8_t* entry = fixture(&writer, 1, 1, 0, 0, false, ANCHOR_NAME, POSITION, DURATION);
+    set_first_constraint_source(entry, ANCHOR_NAME);
+    keep_first_track(&writer);
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    const entity_t root = load(&pack);
+    const scene_t* scene = columns(root);
+    director_seek(director_owner(root), DURATION / 2);
+    TEST_ASSERT_EQUAL_FLOAT(4.5F, scene->locals[CAMERA].position.x);
+    TEST_ASSERT_BITS_LOW(SCENE_FLAG_PENDING_PLACEMENT, scene->flags[ANCHOR]);
+    TEST_ASSERT_BITS_LOW(SCENE_FLAG_PENDING_PLACEMENT, scene->flags[CAMERA]);
+}
+
+static void
 test_director_seek_clears_fraction(void) {
     test_pack_t writer;
     fixture(&writer, 1, 0, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
@@ -2491,6 +2538,8 @@ suite_scene_director(void) {
     RUN_TEST(test_clamped_constraint_keeps_end_sample);
     RUN_TEST(test_position_constraint_camera_cut_on_loop_wrap);
     RUN_TEST(test_aim_constraint_camera_cut_on_loop_wrap);
+    RUN_TEST(test_unrelated_director_wrap_keeps_constrained_camera_history);
+    RUN_TEST(test_director_seek_consumes_constraint_placement);
     RUN_TEST(test_pending_position_survives_bounds_and_animator_seek);
     RUN_TEST(test_position_consumes_placement_without_an_animator);
     RUN_TEST(test_position_blend_at_full_weight_returns_exact_target);

@@ -17,6 +17,7 @@ from r3d.cards import CARD_EPSILON, CARD_AREA_COST
 
 from anim import clip_name, tracks_asset
 from build.c_header import read_define
+from build.math_constants import blank_comments, integer_defines
 from build.name_hash import NONE as HASH_NONE, name_hash
 from build.identifier import is_identifier
 from asset.asset_pack import NAME_BYTES
@@ -38,11 +39,13 @@ ANIM_WRAPS = ("clamp", "loop")
 BINDING_MODES = ("world_space", "lock_to_target", "lock_to_target_with_world_up")
 WORLD_UP_TYPES = ("scene_up", "object_up", "object_rotation_up", "vector", "none")
 WORLD_UP_OBJECT_TYPES = frozenset(("object_up", "object_rotation_up"))
-CONSTRAINT_SOURCES_MAX = read_define(SCENE_OWNER.with_name("scene_format.h"), "SCENE_CONSTRAINT_SOURCES_MAX")
+SCENE_LIMITS = integer_defines((blank_comments(SCENE_OWNER.with_name("scene_format.h").read_text(encoding="utf-8")),))
+CONSTRAINT_SOURCES_MAX = SCENE_LIMITS["SCENE_CONSTRAINT_SOURCES_MAX"]
+CONSTRAINT_WEIGHT_MIN = SCENE_LIMITS["SCENE_CONSTRAINT_WEIGHT_MIN"]
+CONSTRAINT_WEIGHT_MAX = SCENE_LIMITS["SCENE_CONSTRAINT_WEIGHT_MAX"]
 SCENE_FORWARD = (0.0, 0.0, -1.0)
 SCENE_UP = (0.0, 1.0, 0.0)
 ZERO_VECTOR = (0.0, 0.0, 0.0)
-FULL_WEIGHT = 1.0
 
 LIGHT_MODES = ("realtime", "baked")
 LIGHT_MODE_REALTIME, LIGHT_MODE_BAKED = LIGHT_MODES
@@ -674,10 +677,14 @@ def load_director(table, base, where):
     return clip
 
 
+def constraint_weight_fits(weight):
+    return CONSTRAINT_WEIGHT_MIN <= weight <= CONSTRAINT_WEIGHT_MAX
+
+
 def constraint_weight(value, where):
     weight = number(value, where)
-    if not 0 <= weight <= FULL_WEIGHT:
-        raise SettingsError(f"{where} must be in 0..1")
+    if not constraint_weight_fits(weight):
+        raise SettingsError(f"{where} must be in {CONSTRAINT_WEIGHT_MIN}..{CONSTRAINT_WEIGHT_MAX}")
     return weight
 
 
@@ -691,7 +698,7 @@ def load_constraint(table, where, readers, defaults):
         spot = f"{where}.sources[{index}]"
         check_keys(source, ("target",), spot, optional=("weight",))
         parsed.append(SimpleNamespace(target=text(source["target"], f"{spot}.target"),
-                                      weight=constraint_weight(source.get("weight", FULL_WEIGHT), f"{spot}.weight")))
+                                      weight=constraint_weight(source.get("weight", CONSTRAINT_WEIGHT_MAX), f"{spot}.weight")))
     values = defaults | table
     for key, reader in readers.items():
         if key in table:
@@ -815,9 +822,9 @@ COMPONENT_DEFAULTS = {
     "animator": {"wrap": "loop"},
     "director": {"timeline": REQUIRED, "bind": REQUIRED, "wrap": "hold", "play": False},
     "position_constraint": {"sources": REQUIRED, "binding_mode": BINDING_MODES[0], "translation_offset": ZERO_VECTOR,
-                            "weight": FULL_WEIGHT},
+                            "weight": CONSTRAINT_WEIGHT_MAX},
     "aim_constraint": {"sources": REQUIRED, "aim_vector": SCENE_FORWARD, "up_vector": SCENE_UP, "world_up_type": WORLD_UP_TYPES[0],
-                       "world_up_vector": SCENE_UP, "rotation_offset": ZERO_VECTOR, "weight": FULL_WEIGHT},
+                       "world_up_vector": SCENE_UP, "rotation_offset": ZERO_VECTOR, "weight": CONSTRAINT_WEIGHT_MAX},
     "hinge": {"axis": REQUIRED, "min": REQUIRED, "max": REQUIRED, "angle": 0.0},
 }
 COMPONENTS = tuple(COMPONENT_DEFAULTS)

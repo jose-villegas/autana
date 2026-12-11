@@ -758,7 +758,7 @@ open_columns(scene_root_t* record, const asset_pack_t* pack, scene_t** opened) {
         memcpy((*opened)->writes, writes, asset.entity_count * sizeof *writes);
         if (protected_rows != NULL) {
             for (int e = 0; e < asset.entity_count; e++) {
-                (*opened)->flags[e] |= protected_rows[e] & SCENE_PROTECTED_TRANSFORM;
+                (*opened)->flags[e] |= protected_rows[e] & SCENE_FLAG_PROTECTED_TRANSFORM;
             }
         }
     }

@@ -35,7 +35,7 @@ protect_path(scene_claims_t* claims, scene_row_t row) {
         if (claims->protected_rows[row] & SCENE_CLAIM_DRIVEN) {
             return row;
         }
-        claims->protected_rows[row] |= SCENE_PROTECTED_TRANSFORM;
+        claims->protected_rows[row] |= SCENE_FLAG_PROTECTED_TRANSFORM;
     }
     return SCENE_ROW_NONE;
 }
@@ -51,7 +51,7 @@ protect_inputs(scene_claims_t* claims, scene_row_t owner, int first, int count, 
 
 static void
 claim_transform(scene_claims_t* claims, scene_row_t row, int field) {
-    claims->protected_rows[row] |= SCENE_CLAIM_DRIVEN | SCENE_PROTECTED_TRANSFORM;
+    claims->protected_rows[row] |= SCENE_CLAIM_DRIVEN | SCENE_FLAG_PROTECTED_TRANSFORM;
     const bool claimed = scene_field_claim(claims, row, scene_field_bit(SCENE_COMPONENT_TRANSFORM, field));
     assert(claimed);
     (void)claimed;
@@ -95,24 +95,6 @@ scene_constraint_claim(scene_claims_t* claims) {
     return scene_failure_make(SCENE_OK, ASSET_OK, "");
 }
 
-int
-scene_constraint_source_count(const scene_asset_t* asset, scene_row_t row, int component) {
-    if (component == SCENE_COMPONENT_CPOS) {
-        for (int i = 0; i < asset->position_constraint_count; i++) {
-            if (asset->position_constraints[i].entity == row) {
-                return asset->position_constraints[i].source_count;
-            }
-        }
-    } else {
-        for (int i = 0; i < asset->aim_constraint_count; i++) {
-            if (asset->aim_constraints[i].entity == row) {
-                return asset->aim_constraints[i].source_count;
-            }
-        }
-    }
-    return 0;
-}
-
 static void
 open_inputs(const scene_asset_t* asset, scene_constraint_inputs_t* inputs, float weight, int first, int count) {
     inputs->weights.weight = weight;
@@ -140,7 +122,7 @@ scene_constraint_open(scene_t* scene) {
 
 static float
 weight_at(const scene_constraint_inputs_t* inputs, int field) {
-    return mathf_clamp(inputs->weights.values[field], 0.0F, 1.0F);
+    return mathf_clamp(inputs->weights.values[field], SCENE_CONSTRAINT_WEIGHT_MIN, SCENE_CONSTRAINT_WEIGHT_MAX);
 }
 
 static bool
@@ -237,9 +219,24 @@ apply_aim(scene_t* scene, const scene_asset_aim_constraint_t* row, const scene_a
 }
 
 static bool
+row_placed(const scene_t* scene, scene_row_t row) {
+    const scene_director_t* director = scene->cut_director;
+    if (director == NULL) {
+        return (scene->flags[row] & SCENE_FLAG_PENDING_PLACEMENT) != 0;
+    }
+    const anim_bound_t* fields = scene->director_fields + director->field_first;
+    for (int i = 0; i < director->field_count; i++) {
+        if (scene_animation_placement_row(scene, &fields[i]) == row) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
 path_placed(const scene_t* scene, scene_row_t row) {
     for (; row != SCENE_ROW_NONE; row = scene_row_parent(scene, row)) {
-        if (scene->flags[row] & SCENE_FLAG_PENDING_PLACEMENT) {
+        if (row_placed(scene, row)) {
             return true;
         }
     }
@@ -256,6 +253,31 @@ inputs_placed(const scene_t* scene, const scene_constraint_inputs_t* inputs, sce
     return path_placed(scene, owner);
 }
 
+static bool
+aim_inputs_placed(const scene_t* scene, int index) {
+    const scene_asset_aim_constraint_t* row = &scene->asset.aim_constraints[index];
+    return inputs_placed(scene, &scene->aims[index].inputs, row->entity, row->source_count)
+           || path_placed(scene, row->world_up_object);
+}
+
+bool
+scene_constraint_cut(scene_t* scene) {
+    for (int i = 0; i < scene->asset.position_constraint_count; i++) {
+        const scene_asset_position_constraint_t* row = &scene->asset.position_constraints[i];
+        if (inputs_placed(scene, &scene->positions[i].inputs, row->entity, row->source_count)
+            && scene_draw_camera_cut(scene, row->entity)) {
+            return true;
+        }
+    }
+    for (int i = 0; i < scene->asset.aim_constraint_count; i++) {
+        const scene_asset_aim_constraint_t* row = &scene->asset.aim_constraints[i];
+        if (aim_inputs_placed(scene, i) && scene_draw_camera_cut(scene, row->entity)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void
 scene_constraint_step(scene_t* scene, bool applied) {
     for (int i = 0; i < scene->asset.position_constraint_count; i++) {
@@ -268,8 +290,7 @@ scene_constraint_step(scene_t* scene, bool applied) {
     for (int i = 0; i < scene->asset.aim_constraint_count; i++) {
         const scene_asset_aim_constraint_t* row = &scene->asset.aim_constraints[i];
         const scene_aim_constraint_t* c = &scene->aims[i];
-        if (applied || inputs_placed(scene, &c->inputs, row->entity, row->source_count)
-            || path_placed(scene, row->world_up_object)) {
+        if (applied || aim_inputs_placed(scene, i)) {
             apply_aim(scene, row, c);
         }
     }

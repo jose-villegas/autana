@@ -12,8 +12,8 @@ from anim import scene_fields, tracks_asset
 from build.c_header import read_define
 from build.name_hash import NONE as HASH_NONE, name_hash
 from r3d.import_settings import (ANIM_WRAPS, BINDING_MODES, CONSTRAINT_SOURCES_MAX, DIRECTOR_WRAP_NAMES,
-                                 LIGHT_MODES, LOCAL_LIGHTS, WORLD_UP_OBJECT_TYPES, WORLD_UP_TYPES, SettingsError, color_fits, load_scene,
-                                 rotation_matrix)
+                                 LIGHT_MODES, LOCAL_LIGHTS, WORLD_UP_OBJECT_TYPES, WORLD_UP_TYPES, SettingsError, color_fits,
+                                 constraint_weight_fits, load_scene, rotation_matrix)
 from r3d import skin_pack
 from r3d.float32 import f32
 from r3d.mesh_asset import checked_struct
@@ -295,8 +295,49 @@ def owned_tracks(scene, clips, owner, director, names):
             yield clip, track, target
 
 
+def constraint_claims(scene):
+    """The transform fields owned by constraints and the paths they read."""
+    constrained = set()
+    source_counts = {}
+    protected = set()
+    entities = scene["entities"]
+    hashed = {row["name_hash"]: index for index, row in enumerate(entities)}
+    for part, component, field in (
+            ("position_constraints", scene_fields.POSITION_CONSTRAINT, "position"),
+            ("aim_constraints", scene_fields.AIM_CONSTRAINT, "rotation")):
+        for row in scene[part]:
+            owner = row["entity"]
+            source_counts[owner, component] = row["source_count"]
+            protected.add(owner)
+            first = row["source_first"]
+            inputs = [entities[owner]["parent"]]
+            inputs.extend(hashed[source["target"]] for source in scene["sources"][first:first + row["source_count"]])
+            up = row.get("world_up_object", WORLD_UP_OBJECT_NONE)
+            if up != WORLD_UP_OBJECT_NONE:
+                inputs.append(up)
+            for target in inputs:
+                while target is not None and target not in protected:
+                    protected.add(target)
+                    target = entities[target]["parent"]
+            constrained.add((owner, scene_fields.TRANSFORM, field))
+    return constrained, protected, source_counts
+
+
+def check_constraint_track(track, source_count, clip):
+    fields = [field for component, field in scene_fields.fields() if component == track["component"]]
+    if track["field"] not in fields[:len(fields) - CONSTRAINT_SOURCES_MAX + source_count]:
+        raise SceneError(f"clip {clip}: {track['name']} has no such constraint source")
+    values = track["values"]
+    if track["interpolation"] == "CUBICSPLINE":
+        runs = tracks_asset.CUBIC_RUNS
+        values = values[runs // 2::runs]
+    if any(not constraint_weight_fits(value[0]) for value in values):
+        raise SceneError(f"clip {clip}: {track['name']} has a weight key outside the allowed range")
+
+
 def check_writers(scene, clips):
-    """Refuse competing writers. An animator's alternative clips share its claims."""
+    """Refuse competing writers and invalid constraint tracks."""
+    constrained, protected, source_counts = constraint_claims(scene)
     claimed = set()
     skins = {row["entity"] for row in scene["skinned_renderers"]}
     animator_clips = {entity: {name_hash(name) for name in names}
@@ -321,6 +362,12 @@ def check_writers(scene, clips):
                             entity = scene["entities"][target]["name"]
                             raise SceneError(f"clip {clip}: {track['name']} [{selected:08x}] is absent from {entity}'s clips")
             field = (target, component, track["field"])
+            if field in constrained:
+                raise SceneError(f"clip {clip}: {track['name']} is written by a constraint")
+            if director is None and component == scene_fields.TRANSFORM and target in protected:
+                raise SceneError(f"clip {clip}: {track['name']} writes a constraint input")
+            if (target, component) in source_counts:
+                check_constraint_track(track, source_counts[target, component], clip)
             if field in claimed or (director is not None and field in owned):
                 raise SceneError(f"clip {clip}: multiple writers for {scene['entities'][target]['name']}.{track['field']}")
             owned.add(field)
@@ -508,7 +555,7 @@ def decode_motion_rows(rows, out):
         raise SceneError("director: unused bindings")
     targets = {row["name_hash"] for row in entities}
     for target, weight in rows["sources"]:
-        if target not in targets or not 0 <= weight <= 1:
+        if target not in targets or not constraint_weight_fits(weight):
             raise SceneError("constraint source: invalid target or weight")
         out["sources"].append(dict(target=target, weight=weight))
     for part in ("position_constraints", "aim_constraints", "hinges"):
@@ -528,12 +575,13 @@ def decode_constraint(part, row, entity_count, total_sources):
     mode, count, first, reference, weight, *values = row
     if not 1 <= count <= CONSTRAINT_SOURCES_MAX or first + count > total_sources:
         raise SceneError(f"{part}: invalid sources range")
-    if not 0 <= weight <= 1:
-        raise SceneError(f"{part}: invalid weight or nonfinite vector or rotation")
+    invalid_values = f"{part}: invalid weight or nonfinite vector or rotation"
+    if not constraint_weight_fits(weight):
+        raise SceneError(invalid_values)
     fields = dict(source_count=count, source_first=first, weight=weight)
     if part == "position_constraints":
         if not all(map(math.isfinite, values)):
-            raise SceneError(f"{part}: invalid weight or nonfinite vector or rotation")
+            raise SceneError(invalid_values)
         if mode not in BINDS.values() or reference:
             raise SceneError(f"{part}: invalid binding_mode or padding")
         return dict(**fields, binding_mode=mode, translation_offset=tuple(values))
@@ -553,7 +601,7 @@ def decode_constraint(part, row, entity_count, total_sources):
         if not all(map(math.isfinite, direction)) or not any(direction):
             raise SceneError(f"{part}: {field} must be finite and nonzero")
     if not all(map(math.isfinite, rotation)):
-        raise SceneError(f"{part}: invalid weight or nonfinite vector or rotation")
+        raise SceneError(invalid_values)
     length_squared = 0.0
     for value in rotation:
         length_squared = f32(length_squared + f32(value * value))

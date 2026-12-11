@@ -890,6 +890,43 @@ class ClipScaleTests(unittest.TestCase):
 class ScenePackTests(SceneFiles):
     """build_pack: a scene's pack holds its entry, its meshes and its camera's clip."""
 
+    def constraint_pack(self, target, field, value, *, director=True):
+        objects = SceneParentTests.objects(("owner", "empty", None), ("parent", "empty", None),
+                                           ("source", "empty", "parent"))
+        clip = "move"
+        objects[0].components["position_constraint"] = SimpleNamespace(
+            sources=[SimpleNamespace(target="source", weight=1)], binding_mode="world_space",
+            translation_offset=[0, 0, 0], weight=1)
+        if director:
+            objects[0].components["director"] = SimpleNamespace(
+                clip=clip, bind={target: target}, wrap="loop", play=False)
+        else:
+            objects[0].components["animator"] = SimpleNamespace(clips=[clip], default_clip=None, wrap="loop")
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        track = dict(track=target, field=field, interp="step", keys=[dict(t=0, v=value)])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation=clip, duration=1, tracks=[track])))
+        entry = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+        build_pack.validate_scene_tracks([("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
+                                          (clip, tracks_asset.TYPE, to_engine(tracks_asset.TYPE, entry))])
+
+    def test_pack_refuses_writer_on_constrained_field(self):
+        with self.assertRaisesRegex(SettingsError, r"owner.*position.*constraint"):
+            self.constraint_pack("owner", "TRNS.position", [1, 0, 0])
+
+    def test_pack_refuses_property_animator_on_constraint_input_path(self):
+        with self.assertRaisesRegex(SettingsError, r"parent.*position.*constraint input"):
+            self.constraint_pack("parent", "TRNS.position", [1, 0, 0], director=False)
+
+    def test_pack_refuses_weight_field_past_constraint_sources(self):
+        self.constraint_pack("owner", "CPOS.weight0", 1)
+        with self.assertRaisesRegex(SettingsError, r"weight1.*source"):
+            self.constraint_pack("owner", "CPOS.weight1", 1)
+
+    def test_pack_refuses_weight_keys_outside_constraint_range(self):
+        for weight in (-0.25, 1.25):
+            with self.subTest(weight=weight), self.assertRaisesRegex(SettingsError, r"weight0.*range"):
+                self.constraint_pack("owner", "CPOS.weight0", weight)
+
     def test_pack_writer_policy_follows_the_column(self):
         clip = "move"
         objects = SceneParentTests.objects(("prop", "empty", None), ("source", "empty", None))
@@ -912,7 +949,7 @@ class ScenePackTests(SceneFiles):
         def allow_constraint(path, *args, **kwargs):
             source = read_text(path, *args, **kwargs)
             if path == header:
-                source, count = re.subn(r"(X\(CPOS,[^\n]*?, )DIRECTOR_ONLY\)", r"\1ANY_WRITER)", source)
+                source, count = re.subn(r"(X\(CPOS,[^\n]*?, )DIRECTOR_ONLY, ", r"\1ANY_WRITER, ", source)
                 self.assertEqual(count, 1)
             return source
 
