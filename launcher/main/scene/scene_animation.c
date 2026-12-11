@@ -34,6 +34,14 @@ attach_component(anim_target_t* targets, anim_component_ref_t* refs, int row, in
     targets[row].component_count = component + 1;
 }
 
+static void
+attach_constraint(anim_target_t* targets, anim_component_ref_t* refs, anim_component_fields_t* fields,
+                  scene_row_t entity, int component, int source_count, scene_constraint_weights_t* weights) {
+    *fields = *SCENE_COMPONENTS[component];
+    fields->field_count = CONSTRAINT_FIRST_SOURCE_FIELD + source_count;
+    attach_component(targets, refs, entity, component, fields, weights);
+}
+
 scene_anim_targets_t
 scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
     const int entities = asset->entity_count;
@@ -41,7 +49,9 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
     const size_t targets = mem_carve(&end, sizeof(anim_target_t) * (size_t)entities, alignof(anim_target_t));
     const size_t components = mem_carve(&end, sizeof(anim_component_ref_t) * (size_t)entities * SCENE_COMPONENT_COUNT,
                                         alignof(anim_component_ref_t));
-    const int constraints = asset->position_constraint_count + asset->aim_constraint_count;
+    const int position_count = asset->position_constraint_count;
+    const int aim_count = asset->aim_constraint_count;
+    const int constraints = position_count + aim_count;
     const size_t descriptors =
         mem_carve(&end, sizeof(anim_component_fields_t) * (size_t)constraints, alignof(anim_component_fields_t));
     uint8_t* block = memory_alloc(end, MEMORY_APP);
@@ -70,27 +80,15 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
         attach_component(out.targets, refs, e, SCENE_COMPONENT_ANIMATOR, SCENE_COMPONENTS[SCENE_COMPONENT_ANIMATOR],
                          NULL);
     }
-    for (int i = 0; i < constraints; i++) {
-        int component, source_count;
-        scene_row_t entity;
-        scene_constraint_weights_t* weights;
-        if (i < asset->position_constraint_count) {
-            const scene_asset_position_constraint_t* position = &asset->position_constraints[i];
-            component = SCENE_COMPONENT_CPOS;
-            source_count = position->source_count;
-            entity = position->entity;
-            weights = scene ? &scene->positions[i].inputs.weights : NULL;
-        } else {
-            const int a = i - asset->position_constraint_count;
-            const scene_asset_aim_constraint_t* aim = &asset->aim_constraints[a];
-            component = SCENE_COMPONENT_CAIM;
-            source_count = aim->source_count;
-            entity = aim->entity;
-            weights = scene ? &scene->aims[a].inputs.weights : NULL;
-        }
-        fields[i] = *SCENE_COMPONENTS[component];
-        fields[i].field_count = CONSTRAINT_FIRST_SOURCE_FIELD + source_count;
-        attach_component(out.targets, refs, entity, component, &fields[i], weights);
+    for (int i = 0; i < position_count; i++) {
+        const scene_asset_position_constraint_t* position = &asset->position_constraints[i];
+        attach_constraint(out.targets, refs, fields++, position->entity, SCENE_COMPONENT_CPOS, position->source_count,
+                          scene ? &scene->positions[i].inputs.weights : NULL);
+    }
+    for (int i = 0; i < aim_count; i++) {
+        const scene_asset_aim_constraint_t* aim = &asset->aim_constraints[i];
+        attach_constraint(out.targets, refs, fields++, aim->entity, SCENE_COMPONENT_CAIM, aim->source_count,
+                          scene ? &scene->aims[i].inputs.weights : NULL);
     }
     return out;
 }

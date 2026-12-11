@@ -917,6 +917,18 @@ class ScenePackTests(SceneFiles):
         with self.assertRaisesRegex(SettingsError, r"parent.*position.*constraint input"):
             self.constraint_pack("parent", "TRNS.position", [1, 0, 0], director=False)
 
+    def test_pack_refuses_constraint_chain_through_source_parent(self):
+        objects = SceneParentTests.objects(("owner", "empty", None), ("parent", "empty", None),
+                                           ("source", "empty", "parent"), ("anchor", "empty", None))
+        for obj, target in zip(objects, ("source", "anchor")):
+            obj.components["position_constraint"] = SimpleNamespace(
+                sources=[SimpleNamespace(target=target, weight=1)], binding_mode="world_space",
+                translation_offset=[0, 0, 0], weight=1)
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        rows = [("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))]
+        with self.assertRaisesRegex(SettingsError, r"parent.*driven by a constraint"):
+            build_pack.validate_scene_tracks(rows)
+
     def test_pack_refuses_weight_field_past_constraint_sources(self):
         self.constraint_pack("owner", "CPOS.weight0", 1)
         with self.assertRaisesRegex(SettingsError, r"weight1.*source"):

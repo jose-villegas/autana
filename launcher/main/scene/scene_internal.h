@@ -199,7 +199,7 @@ typedef struct {
     const anim_tracks_t* tracks;
     anim_playhead_t clock;
     uint32_t applied_ms;
-    bool dirty, wrapped;
+    bool dirty;
     uint16_t field_first, field_count, driver_count;
     scene_director_driver_t* drivers;
     uint32_t* times_ms;
@@ -346,7 +346,6 @@ struct scene {
     scene_position_constraint_t* positions;
     scene_aim_constraint_t* aims;
     scene_director_t* directors;
-    const scene_director_t* cut_director; /* Scope a cut to the director that jumped. */
     anim_bound_t* director_fields;
     size_t block_bytes;
     scene_skinned_renderer_t* skinned_renderers;
@@ -462,7 +461,7 @@ bool scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_m
 scene_failure_t scene_constraint_claim(scene_claims_t* claims);
 void scene_constraint_open(scene_t* scene);
 void scene_constraint_step(scene_t* scene, bool applied);
-bool scene_constraint_cut(scene_t* scene);
+bool scene_constraint_cut(scene_t* scene, const scene_director_t* director);
 void scene_drivers_settle(scene_t* scene, bool applied);
 
 static inline bool

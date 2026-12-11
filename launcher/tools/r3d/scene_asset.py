@@ -297,18 +297,18 @@ def owned_tracks(scene, clips, owner, director, names):
 
 def constraint_claims(scene):
     """The transform fields owned by constraints and the paths they read."""
+    parts = (("position_constraints", scene_fields.POSITION_CONSTRAINT, "position"),
+             ("aim_constraints", scene_fields.AIM_CONSTRAINT, "rotation"))
+    owners = {row["entity"] for part, _, _ in parts for row in scene[part]}
     constrained = set()
     source_counts = {}
     protected = set()
     entities = scene["entities"]
     hashed = {row["name_hash"]: index for index, row in enumerate(entities)}
-    for part, component, field in (
-            ("position_constraints", scene_fields.POSITION_CONSTRAINT, "position"),
-            ("aim_constraints", scene_fields.AIM_CONSTRAINT, "rotation")):
+    for part, component, field in parts:
         for row in scene[part]:
             owner = row["entity"]
             source_counts[owner, component] = row["source_count"]
-            protected.add(owner)
             first = row["source_first"]
             inputs = [entities[owner]["parent"]]
             inputs.extend(hashed[source["target"]] for source in scene["sources"][first:first + row["source_count"]])
@@ -317,21 +317,30 @@ def constraint_claims(scene):
                 inputs.append(up)
             for target in inputs:
                 while target is not None and target not in protected:
+                    if target in owners:
+                        raise SceneError(f"{entities[target]['name']}: constraint input is driven by a constraint")
                     protected.add(target)
                     target = entities[target]["parent"]
             constrained.add((owner, scene_fields.TRANSFORM, field))
-    return constrained, protected, source_counts
+    return constrained, owners | protected, source_counts
+
+
+def key_stride(track):
+    return tracks_asset.CUBIC_RUNS if track["interpolation"] == "CUBICSPLINE" else 1
+
+
+def key_values(track):
+    """The sampled key values, with cubic tangents skipped."""
+    runs = key_stride(track)
+    values = track["values"]
+    return values[runs // 2::runs] if runs > 1 else values
 
 
 def check_constraint_track(track, source_count, clip):
     fields = [field for component, field in scene_fields.fields() if component == track["component"]]
-    if track["field"] not in fields[:len(fields) - CONSTRAINT_SOURCES_MAX + source_count]:
+    if track["field"] not in fields[:scene_fields.CONSTRAINT_FIRST_SOURCE_FIELD + source_count]:
         raise SceneError(f"clip {clip}: {track['name']} has no such constraint source")
-    values = track["values"]
-    if track["interpolation"] == "CUBICSPLINE":
-        runs = tracks_asset.CUBIC_RUNS
-        values = values[runs // 2::runs]
-    if any(not constraint_weight_fits(value[0]) for value in values):
+    if any(not constraint_weight_fits(value[0]) for value in key_values(track)):
         raise SceneError(f"clip {clip}: {track['name']} has a weight key outside the allowed range")
 
 
@@ -385,7 +394,7 @@ def check_clip_scales(scene, clips):
             if target not in parents:
                 continue
             target = entities[target]["name"]
-            runs = tracks_asset.CUBIC_RUNS if track["interpolation"] == "CUBICSPLINE" else 1
+            runs = key_stride(track)
             for index, value in enumerate(track["values"]):
                 if not scale_is_even(value):
                     time = track["times"][index // runs]

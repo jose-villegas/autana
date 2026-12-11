@@ -1965,14 +1965,20 @@ test_runtime_animator_cannot_take_director_field(void) {
 }
 
 static void
-assert_camera_cut_on_wrap(bool position, bool aim, bool keyed) {
+assert_camera_cut_on_wrap(bool position, bool aim, bool weighted) {
     test_pack_t writer;
-    uint8_t* entry =
-        fixture(&writer, 1, position, aim, 0, false, keyed ? CAMERA_NAME : ANCHOR_NAME, POSITION, DURATION);
-    part_row(entry, SCENE_ASSET_DIRECTORS)[SCENE_ASSET_DIRECTOR_AT_WRAP] = ANIM_LOOP;
-    if (!keyed) {
-        set_first_constraint_source(entry, ANCHOR_NAME);
-        keep_first_track(&writer);
+    if (weighted) {
+        weighted_fixture(&writer, ANIM_LOOP, false);
+        put_constraint_weights(&writer, 0, CAMERA_NAME, ANIM_COMPONENT_POSITION_CONSTRAINT);
+    } else {
+        const bool constrained = position || aim;
+        uint8_t* entry =
+            fixture(&writer, 1, position, aim, 0, false, constrained ? ANCHOR_NAME : CAMERA_NAME, POSITION, DURATION);
+        part_row(entry, SCENE_ASSET_DIRECTORS)[SCENE_ASSET_DIRECTOR_AT_WRAP] = ANIM_LOOP;
+        if (constrained) {
+            set_first_constraint_source(entry, ANCHOR_NAME);
+            keep_first_track(&writer);
+        }
     }
     asset_pack_t pack;
     open_pack(&writer, &pack);
@@ -1984,9 +1990,16 @@ assert_camera_cut_on_wrap(bool position, bool aim, bool keyed) {
     director_play(director_owner(root));
     scene_animation_step(scene, DURATION - 1);
     TEST_ASSERT_TRUE(render->kept);
+    const vec3f_t before_wrap = scene->locals[CAMERA].position;
     scene_animation_step(scene, 1);
     TEST_ASSERT_FALSE(render->kept);
     TEST_ASSERT_EQUAL_UINT32(0, director_time_ms(director_owner(root)));
+    if (weighted) {
+        TEST_ASSERT_NOT_EQUAL(0, memcmp(&before_wrap, &scene->locals[CAMERA].position, sizeof before_wrap));
+        render->kept = true;
+        TEST_ASSERT_TRUE(scene_constraint_cut(scene, &scene->directors[0]));
+        TEST_ASSERT_FALSE(render->kept);
+    }
     render->kept = true;
     scene_animation_step(scene, 2 * DURATION);
     TEST_ASSERT_FALSE(render->kept);
@@ -2003,12 +2016,17 @@ assert_camera_cut_on_wrap(bool position, bool aim, bool keyed) {
 
 static void
 test_camera_cut_on_loop_wrap(void) {
-    assert_camera_cut_on_wrap(false, false, true);
+    assert_camera_cut_on_wrap(false, false, false);
 }
 
 static void
 test_position_constraint_camera_cut_on_loop_wrap(void) {
     assert_camera_cut_on_wrap(true, false, false);
+}
+
+static void
+test_constraint_weight_camera_cut_on_loop_wrap(void) {
+    assert_camera_cut_on_wrap(true, false, true);
 }
 
 static void
@@ -2537,6 +2555,7 @@ suite_scene_director(void) {
     RUN_TEST(test_constraint_source_curves_match_play_and_seek);
     RUN_TEST(test_clamped_constraint_keeps_end_sample);
     RUN_TEST(test_position_constraint_camera_cut_on_loop_wrap);
+    RUN_TEST(test_constraint_weight_camera_cut_on_loop_wrap);
     RUN_TEST(test_aim_constraint_camera_cut_on_loop_wrap);
     RUN_TEST(test_unrelated_director_wrap_keeps_constrained_camera_history);
     RUN_TEST(test_director_seek_consumes_constraint_placement);

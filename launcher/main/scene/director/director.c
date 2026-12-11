@@ -251,16 +251,14 @@ director_camera_cut(scene_t* scene, const scene_director_t* director) {
             return;
         }
     }
-    scene->cut_director = director;
-    scene_constraint_cut(scene);
-    scene->cut_director = NULL;
+    scene_constraint_cut(scene, director);
 }
 
 static bool
 director_step(scene_t* scene, scene_director_t* director, uint32_t dt_ms) {
     anim_playhead_t* clock = &director->clock;
     const anim_clip_t* clip = &director->tracks->clip;
-    director->wrapped = anim_playhead_advance(clock, clip, dt_ms);
+    const bool wrapped = anim_playhead_advance(clock, clip, dt_ms);
     const uint32_t now = clock->t_ms;
     const bool applied = director->dirty || now != director->applied_ms;
     if (applied) {
@@ -277,24 +275,17 @@ director_step(scene_t* scene, scene_director_t* director, uint32_t dt_ms) {
         director->dirty = false;
         director->applied_ms = now;
     }
+    if (wrapped) {
+        director_camera_cut(scene, director);
+    }
     return applied;
 }
 
 bool
 scene_director_step(scene_t* scene, uint32_t dt_ms) {
     bool applied = false;
-    bool wrapped = false;
     for (int d = 0; d < scene->asset.director_count; d++) {
-        scene_director_t* director = &scene->directors[d];
-        applied |= director_step(scene, director, dt_ms);
-        wrapped |= director->wrapped;
-    }
-    if (wrapped) {
-        for (int d = 0; d < scene->asset.director_count; d++) {
-            if (scene->directors[d].wrapped) {
-                director_camera_cut(scene, &scene->directors[d]);
-            }
-        }
+        applied |= director_step(scene, &scene->directors[d], dt_ms);
     }
     return applied;
 }
