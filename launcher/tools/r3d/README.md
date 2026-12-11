@@ -64,7 +64,7 @@ From `launcher/`:
 ```sh
 git submodule update --init ../third_party/upstream/meshoptimizer
 python -m venv tools/r3d/.cache/venv
-tools/r3d/.cache/venv/Scripts/python -m pip install -r tools/r3d/requirements.txt   # bin/python on Linux
+tools/r3d/.cache/venv/Scripts/python -m pip install -r tools/r3d/requirements.txt -r tools/render/requirements-scoring.txt   # bin/python on Linux
 ```
 
 An import's source files sit in `launcher/demo/*/source/`, which uses Git LFS (MTL and
@@ -129,7 +129,9 @@ $PY tools/render/render_compare.py --out unused.png --reference-video host.avi r
 ```
 
 The line for each frame, and for the frames' mean, has mean and 95th-percentile
-CIE76 ΔE<sup>[[4]](../../../docs/Citations.md#iso-11664-4)</sup> over its pixels, luma SSIM<sup>[[9]](../../../docs/Citations.md#wang-2004)</sup>, and the mean ΔE on edge and on interior
+CIE76 ΔE<sup>[[4]](../../../docs/Citations.md#iso-11664-4)</sup> over its pixels,
+blurred ΔE, mean FLIP, luma SSIM<sup>[[9]](../../../docs/Citations.md#wang-2004)</sup>,
+and mean ΔE on edge and interior
 pixels; the frames-mean line averages each frame's value, p95 included. The
 sheet is, left to right, the reference, the render and the ΔE heatmap, over
 the heatmap's colour scale: ΔE 0 is black, about 20 red, 50 or more yellow.
@@ -280,7 +282,7 @@ micromamba create -y -p ~/gpu/env -c nvidia/label/cuda-12.8.1 -c conda-forge \
 GPU_ENV=~/gpu/env
 "$GPU_ENV/bin/python3" -m ensurepip
 "$GPU_ENV/bin/python3" -m pip install -q --progress-bar off torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-"$GPU_ENV/bin/python3" -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt
+"$GPU_ENV/bin/python3" -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt -r launcher/tools/render/requirements-scoring.txt
 "$GPU_ENV/bin/python3" -m pip install -q --progress-bar off ninja setuptools wheel
 TORCH_CUDA_ARCH_LIST=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1)
 export TORCH_CUDA_ARCH_LIST

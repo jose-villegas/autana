@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 
 try:
     from r3d import fitted_variant
+    from render.render_compare import ReferenceStats
     from r3d.fit import stage
     from r3d.reference_set import poses_text
     from r3d.poses import parse_poses
@@ -207,7 +208,7 @@ class SweepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             (work / "held_out.txt").write_text(poses_text(2, 3, .5, 1, [[0, 0, 0, 0, 0, -1]]))
-            with mock.patch.object(bake_fidelity, "score", return_value=(1, 2)) as score, \
+            with mock.patch.object(bake_fidelity, "score", return_value=ReferenceStats(mean_delta_e=1, p95_delta_e=2)) as score, \
                     mock.patch.object(bake_fidelity, "pack_bytes", return_value={}) as pack, \
                     mock.patch.object(bake_fidelity, "write_packs"):
                 fitted_variant.held_out_score(job, pathlib.Path("scratch.bundle"), work, work / "host", scene, inputs=work)
@@ -238,7 +239,7 @@ class SweepTests(unittest.TestCase):
                 mock.patch.object(fitted_variant, "sweep_references"), \
                 mock.patch.object(fitted_variant, "run_sweep_points", side_effect=run_points), \
                 mock.patch.object(stage, "fit", return_value=pathlib.Path("scratch.bundle")) as fit, \
-                mock.patch.object(fitted_variant, "held_out_score", return_value=(1, 2)), \
+                mock.patch.object(fitted_variant, "held_out_score", return_value=ReferenceStats(mean_delta_e=1, p95_delta_e=2, ssim_luma=.5)), \
                 mock.patch.object(fitted_variant, "plot_pareto"), mock.patch.object(fitted_variant, "sweep_rows", return_value=[]), \
                 mock.patch.object(bake_fidelity, "build_host", return_value=pathlib.Path("host")) as build, \
                 mock.patch.object(cost_model, "load", return_value=([], [], [], [])), \
@@ -342,13 +343,13 @@ class SweepTests(unittest.TestCase):
                 one_pose_late = self._synthetic_score(
                     SimpleNamespace(render_args="--scene tiny --object fitted --frames 3 --dt 5", reference=references,
                                     reference_first=1), job.asset_name, meshes[0], work / "late", work / "host")
-        self.assertLess(aligned[0], 0.01)
-        self.assertNotAlmostEqual(first[0], second[0], places=3)
-        self.assertGreater(one_pose_late[0], aligned[0] + 8.0)
+        self.assertLess(aligned.mean_delta_e, 0.01)
+        self.assertNotAlmostEqual(first.mean_delta_e, second.mean_delta_e, places=3)
+        self.assertGreater(one_pose_late.mean_delta_e, aligned.mean_delta_e + 8.0)
 
     @staticmethod
     def _synthetic_picture(mesh, pose):
-        return Image.new("RGB", (4, 4), (30 + mesh * 50 + pose * 25, 60 + mesh * 40 + pose * 15, 90 + mesh * 30 + pose * 10))
+        return Image.new("RGB", (8, 8), (30 + mesh * 50 + pose * 25, 60 + mesh * 40 + pose * 15, 90 + mesh * 30 + pose * 10))
 
     @classmethod
     def _synthetic_score(cls, args, _name, pack, _work, _host, _scene=None):
@@ -361,7 +362,7 @@ class SweepTests(unittest.TestCase):
         if len(rendered) != len(references):
             raise ValueError("render and reference frame counts differ")
         values = [render_compare.reference_measure(render, reference).mean_delta_e for render, reference in zip(rendered, references)]
-        return sum(values) / len(values), max(values), 1.0, 0.0, 0.0
+        return ReferenceStats(mean_delta_e=sum(values) / len(values), p95_delta_e=max(values))
 
     def test_board_cost_uses_the_native_held_out_render_size(self):
         with tempfile.TemporaryDirectory() as directory:

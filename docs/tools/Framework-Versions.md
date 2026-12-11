@@ -15,6 +15,7 @@ each pin to the newest release, so the pins do not fall behind.
 | QEMU and its patches | ESP-IDF's `tools/tools.json` ([`patched_qemu.py`](../../launcher/test/qemu/patched_qemu.py)) | moves with ESP-IDF | a patch that no longer applies stops the QEMU build, naming the file |
 | Python | [`.python-version`](../../.python-version) | Renovate | CI proves it; a new minor waits for the bake stack's wheels |
 | Python packages | `requirements*.txt` beside the tools that use them | Renovate, one PR for all | a bake package moves bake keys: the Bakes workflow bakes, then `bake.py lock --from-run N` |
+| FLIP and scikit-image | [`requirements-scoring.txt`](../../launcher/tools/render/requirements-scoring.txt) | Renovate | Render comparison tests and reference reports |
 | PyTorch and nvdiffrast for the GPU fit | [`requirements-gpu.txt`](../../launcher/tools/r3d/requirements-gpu.txt) | Renovate, from the dashboard | the GPU runner's environment is rebuilt by hand ([r3d README](../../launcher/tools/r3d/README.md)) |
 | Node | [`.node-version`](../../.node-version) | Renovate | CI proves it |
 | Node packages | `package.json` + `package-lock.json` in [`scripts/gates/`](../../scripts/gates/package.json) and [`scripts/gates/mermaid/`](../../scripts/gates/mermaid/package.json) | Renovate, one PR for all | CI proves it |

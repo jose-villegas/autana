@@ -7,13 +7,18 @@ import numpy as np
 from PIL import Image
 
 from check_avi import read_video
-from render_compare import _box_mean, captioned
+from render_compare import captioned, window_sums
 from video_encode import VideoWriter
 
 TEMPORAL_BLOCK_SIDE = 4
 TEMPORAL_POP_THRESHOLD = 8
 CHANNEL_MAX = 255
 TEMPORAL_COLUMNS = ("extra_change_levels", "blocks_popping_pct")
+
+
+def box_mean(values, size):
+    """Mean over each square window of a 2-D array."""
+    return window_sums(values, size, size) / (size * size)
 
 
 def temporal_change(previous_a, a, previous_b, b):
@@ -23,7 +28,7 @@ def temporal_change(previous_a, a, previous_b, b):
     if any(frame.shape != frames[0].shape for frame in frames):
         raise ValueError("temporal frames must have the same shape")
     size = min(TEMPORAL_BLOCK_SIDE, *frames[0].shape[:2])
-    pa, ca, pb, cb = [_box_mean(frame.mean(axis=2), size) for frame in frames]
+    pa, ca, pb, cb = [box_mean(frame.mean(axis=2), size) for frame in frames]
     difference = np.abs((cb - pb) - (ca - pa))
     return float(difference.mean()), float(100 * np.mean(difference > TEMPORAL_POP_THRESHOLD))
 

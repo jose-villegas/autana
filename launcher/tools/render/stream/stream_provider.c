@@ -21,6 +21,7 @@
 #include "render/curve/r3d_curve_lod.h"
 #include "render/dynamic/r3d_dynamic_mesh.h"
 #include "render/lcol_format.h"
+#include "render/record/frame_record.h"
 #include "render/record/frame_record_format.h"
 #include "render/skin/r3d_skinning.h"
 #include "render/texture/r3d_texture.h"
@@ -1115,11 +1116,7 @@ decode_record(uint16_t type, size_t at, size_t length, int count) {
         case FRAME_RECORD_POSE:
         case FRAME_RECORD_DYNMESH: return read_mesh(type, at, length, count);
         case FRAME_RECORD_SETTINGS:
-            if (length != sizeof stream.settings) {
-                return refuse("invalid SETTINGS length");
-            }
-            memcpy(&stream.settings, body, length);
-            return true;
+            return frame_record_settings_read(body, length, &stream.settings) || refuse("invalid SETTINGS");
         default: return true;
     }
 }

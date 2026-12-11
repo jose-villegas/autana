@@ -226,27 +226,39 @@ class HandshakeSchedulerTests(ProcessTests):
     def test_nonresident_reservation_blocks_second_worker(self):
         self.exercise_residency((0,) * 3)
 
-    def test_a_doc_start_runs_with_no_worker_beside_it(self):
-        """The WSL bytes a full stage saw when it admitted a fit beside a start and ran out of memory."""
+    def assert_second_waits(self, available, first, second):
+        """With `available` bytes, a worker reserving `second` does not start while one reserving `first` runs, and
+        starts once it ends."""
         from unittest.mock import patch
         from r3d import task_executor as budget
-        from r3d.process_budget import FIT_BYTES, START_BYTES
         context = __import__('multiprocessing').get_context('spawn')
-        started, release, fit_started = [context.Event() for _ in range(3)]
-        with (patch.object(budget, 'available_bytes', return_value=(10_263_703_552, 6_244_270_080, 1 << 60)),
+        started, release, second_started = [context.Event() for _ in range(3)]
+        with (patch.object(budget, 'available_bytes', return_value=available),
+              patch.object(budget._GpuSampler, 'read', lambda _sampler, _now: (available[1], {})),
               patch.object(budget, 'resident_bytes', return_value=(0,) * 3),
               patch.object(budget, 'cores_available', return_value=2)):
             with budget.TaskExecutor() as executor:
                 try:
-                    start = executor.submit(handshake_worker, started, release, 'start', estimates=START_BYTES)
+                    running = executor.submit(handshake_worker, started, release, 'first', estimates=first)
                     self.assertTrue(started.wait(20))
-                    fit = executor.submit(handshake_worker, fit_started, release, 'fit', estimates=FIT_BYTES)
-                    self.assertFalse(fit_started.wait(3))
+                    waiting = executor.submit(handshake_worker, second_started, release, 'second', estimates=second)
+                    self.assertFalse(second_started.wait(3))
                     release.set()
-                    self.assertEqual(start.result(timeout=20)[0], 'start')
-                    self.assertEqual(fit.result(timeout=30)[0], 'fit')
+                    self.assertEqual(running.result(timeout=20)[0], 'first')
+                    self.assertEqual(waiting.result(timeout=30)[0], 'second')
                 finally:
                     release.set()
+
+    def test_a_doc_start_runs_with_no_worker_beside_it(self):
+        """The WSL bytes a full stage saw when it admitted a fit beside a start and ran out of memory."""
+        from r3d.process_budget import FIT_BYTES, START_BYTES
+        self.assert_second_waits((10_263_703_552, 6_244_270_080, 1 << 60), START_BYTES, FIT_BYTES)
+
+    def test_a_fit_never_runs_beside_a_reference_trace_on_a_6_gib_gpu(self):
+        """The GPU bytes a full stage saw when it admitted a fit beside a reference trace and stalled for four hours,
+        with host memory to spare so only the GPU decides."""
+        from r3d.process_budget import FIT_BYTES, PREPARE_BYTES
+        self.assert_second_waits((1 << 40, 6_244_270_080, 1 << 60), PREPARE_BYTES, FIT_BYTES)
 
     def test_resident_worker_leaves_room_for_second(self):
         from r3d.process_budget import FIT_BYTES
