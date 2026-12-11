@@ -329,17 +329,22 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards):
         texel = texel_size(pocket, size, camera.half_fov_short_tan)
         sampled = capture(pocket, source, job, scene, texel)
         texels += sampled[0].size
-        shape = opening_shape([pocket], [sampled], tonemap_white=scene.tonemap_white, name=f"{SHAPE_NAME}-{index}")
+        points = src.p[src.tri_v[pocket.tris]].reshape(-1, src.p.shape[-1])
+        shape, rgb = opening_shape([pocket], [sampled], [points], tonemap_white=scene.tonemap_white,
+                                   name=f"{SHAPE_NAME}-{index}")
         replaced[pocket.tris] = True
         shape["rule"]["match"] = None
         shape["source_triangles"] = source_rows[pocket.tris].tolist()
         shape["stand_in_objects"] = np.unique(src.tri_o[pocket.tris]).tolist()
         placement = Instance(shape["stand_in_objects"][0], np.eye(3), np.zeros(3), False, 0.)
-        white = np.full((len(shape["positions"]), 2 * RGB_CHANNELS), lcol_asset.STORED_CHANNEL_MAX)
-        shape["copies"] = [(placement, (shape["positions"], white, shape["tris"], shape["materials"]))]
+        shape["copies"] = [(placement, (shape["positions"], rgb, shape["tris"], shape["materials"]))]
         shapes.append(shape)
+        log(f"openings pocket {index}: {len(shape['tris'])} furniture and room triangles, "
+            f"{len(pocket.tris)} source triangles freed")
     log(f"openings capture: {len(shapes)} cards, {texels} texels")
-    log(f"openings emit: {sum(len(shape['pages']) for shape in shapes)} cut pages")
+    triangles = sum(len(shape["tris"]) for shape in shapes)
+    log(f"openings emit: {sum(len(shape['pages']) for shape in shapes)} cut pages, "
+        f"{triangles} furniture and room triangles, {replaced.sum()} source triangles freed")
     return shapes, replaced
 
 

@@ -88,7 +88,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     if fitted_colours != replaced_colours:
         missing = sorted(replaced_colours - fitted_colours)
         unexpected = sorted(fitted_colours - replaced_colours)
-        raise SettingsError("fit output must contain the colour sets of the trainable copies "
+        raise SettingsError("fit output must contain the colour sets of the drawn copies "
                             f"(missing {missing}, unexpected {unexpected})")
     entries = [row for row in bundle_entries if row[0] not in rest_assets and row[0] not in replaced_colours]
     entries += fitted_entries

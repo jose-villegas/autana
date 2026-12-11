@@ -173,19 +173,30 @@ class CaptureTests(unittest.TestCase):
         np.testing.assert_array_equal(linear[~mask], 0.)
 
     def test_emit_uses_one_cut_palette_per_pocket_and_faces_the_street(self):
-        from r3d.cards.openings.emit import opening_shape
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+        from r3d.cards.openings.emit import ROOM_CORNERS, opening_shape
         from r3d.geometry import face_normals
-        from r3d.texture import texture_asset
+        from r3d.lcol_asset import STORED_CHANNEL_MAX
+        from r3d.texture import texture_asset, uv_transfer
 
         pocket = self.pocket()
         mask = pocket.hole.mask
         red = np.broadcast_to([1., 0., 0.], (*mask.shape, 3))
         blue = np.broadcast_to([0., 0., 1.], red.shape)
-        shape = opening_shape([pocket, pocket], [(mask, red), (mask, blue)], tonemap_white=0.)
-        normals, _ = face_normals(shape['positions'], shape['tris'])
+        points = np.array([[-1., -1., -1.], [1., 1., -.5]])
+        captures = [(mask, red), (mask, blue)]
+        shape, colours = opening_shape([pocket] * len(captures), captures, [points] * len(captures),
+                                       tonemap_white=0.)
+        furniture_points = len(captures) * len(QUAD_CORNERS)
+        furniture_faces = len(captures) * len(QUAD_TRIANGLES)
+        normals, _ = face_normals(shape['positions'], shape['tris'][:furniture_faces])
         np.testing.assert_array_equal(normals, np.broadcast_to(pocket.hole.plane.n, normals.shape))
-        self.assertTrue(np.all(shape['positions'][:, 2] == -pocket.card_depth))
-        self.assertEqual(shape['page_of_card'], [0, 1])
+        self.assertTrue(np.all(shape['positions'][:furniture_points, 2] == -pocket.card_depth))
+        self.assertEqual(shape['page_of_card'], [0, 1] + [uv_transfer.NONE] * (len(captures) * len(ROOM_CORNERS)))
+        room_colours = colours[furniture_points:].reshape(len(captures), -1, colours.shape[-1])
+        for room, colour in zip(room_colours, (red, blue), strict=True):
+            front = colour[0, 0] * STORED_CHANNEL_MAX
+            np.testing.assert_array_equal(room, np.broadcast_to(np.tile(front, 2), room.shape))
         for page, rgb in zip(shape['pages'], (red, blue), strict=True):
             self.assertEqual(page.format, texture_asset.INDEX4_CUT)
             indices = np.asarray(page.levels[0])
@@ -199,8 +210,11 @@ class PipelineTests(unittest.TestCase):
         import tempfile
 
         from r3d import mesh_bundle, mesh_import
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+        from r3d.cards.openings.emit import ROOM_CORNERS
         from r3d.cards.openings.holes import wall_holes
         from r3d.cards.openings.walls import wall_planes
+        from r3d.texture import uv_transfer
 
         launcher = pathlib.Path(__file__).resolve().parents[2]
         preset_header = launcher / "main/apps/render_lab/stress/stress_preset.h"
@@ -219,7 +233,12 @@ class PipelineTests(unittest.TestCase):
         cards = sorted(geometry.shapes, key=lambda shape: shape["positions"][:, 0].mean())
         for window, shape in enumerate(cards, start=1):
             with self.subTest(window=window):
-                self.assertEqual(len(shape["tris"]), 2)
+                furniture_faces = len(QUAD_TRIANGLES)
+                self.assertEqual(len(shape["tris"]), (1 + len(ROOM_CORNERS)) * furniture_faces)
+                pocket = source.p[source.tri_v[shape["source_triangles"]]].reshape(-1, 3)
+                room = shape["positions"][len(QUAD_CORNERS):]
+                np.testing.assert_allclose(room.min(axis=0), pocket.min(axis=0), atol=1e-6)
+                np.testing.assert_allclose(room.max(axis=0), pocket.max(axis=0), atol=1e-6)
                 self.assertEqual(len(shape["pages"]), 1)
                 owners = [source.object_names[i] for i in shape["stand_in_objects"]]
                 self.assertIn(f"W{window}_room", owners)
@@ -230,8 +249,13 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             mesh_import.write_baked(job, scene, directory, job.asset_name, geometry)
             bundle = pathlib.Path(directory) / (job.asset_name + mesh_bundle.SUFFIX)
-            _, copies = mesh_bundle.decode(bundle.read_bytes())
+            entries, copies = mesh_bundle.decode(bundle.read_bytes())
             self.assertEqual(len(copies), len(cards))
+            charts = {name: uv_transfer.decode(blob) for name, kind, blob in entries if kind == uv_transfer.TYPE}
+            for copy in copies:
+                codes = charts[uv_transfer.name_for_mesh(copy["mesh"])].codes
+                self.assertEqual(np.count_nonzero(codes != uv_transfer.PLAIN), len(QUAD_TRIANGLES))
+                self.assertEqual(np.count_nonzero(codes == uv_transfer.PLAIN), len(ROOM_CORNERS) * len(QUAD_TRIANGLES))
 
     def test_setting_enables_with_positive_metres_and_defaults_off(self):
         from r3d.import_settings import SettingsError, load_geometry

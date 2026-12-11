@@ -347,7 +347,8 @@ The [opening-card fixture](../../../launcher/demo/stress_openings/stress_opening
 exercises this with W1 through W3, three pocketed windows, E1, an open sky gap,
 and E2, a hole across the corner.
 
-The card is an interior-mapping furniture plane at the pocket's near depth, with no room planes.<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>
+The card draws room planes plus the furniture plane at the pocket's near depth.<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>
+The room planes span the pocket's source bounds and take their flat colours from the capture's edges.
 
 #### thin
 
@@ -422,7 +423,7 @@ Overlapping rules are rejected. A carved bake also carves rigid repeats whose co
 The scene fit trains the rest and the unmasked copies' colours. Coarse copy rows take colours from the nearest
 finest rows on each stored side.
 
-Training and held-out views depth-test fixed cut pages where the reference retains the replaced source.
+Training and held-out views draw fixed copies with alpha-tested cut pages where the reference retains the replaced source.
 
 Collapses price geometry alone for stand-ins, carved shapes, and small rest objects restored by
 `_Collapse.keep_objects` through `shape_at_floor`.

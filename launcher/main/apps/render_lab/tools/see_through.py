@@ -29,7 +29,7 @@ EVERY_MS = 500
 MOST_SEE_THROUGH = {
     "bistro": 398295,
     "sponza": 2306,
-    "stress_openings": 10148,  # Oblique rays pass beside cards set behind the wall plane.
+    "stress_openings": 664,  # Facade sweep with the furniture and room planes.
 }
 PEG_MARGIN = 0.01
 
