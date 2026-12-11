@@ -699,6 +699,22 @@ test_cull_view_frame_counts_clusters_by_fate(void) {
 }
 
 static void
+test_cull_view_skips_far_content_when_both_roots_contain_the_eye(void) {
+    scene_t* s = scene_open();
+    s->view.skip_hidden = true;
+    s->quad[SCENE_HIDDEN].node.bounds.lo.z = BEHIND_EYE;
+    s->quad[SCENE_WALL].node.bounds.lo.z = BEHIND_EYE;
+    const r3d_instance_t instances[] = {s->instance[SCENE_HIDDEN], s->instance[SCENE_WALL]};
+    TEST_ASSERT_TRUE(render_context_draw(&s->context, instances, sizeof instances / sizeof instances[0], &s->view, 0));
+
+    raster_cull_frame_t frame;
+    raster_cull_frame(scene_state(s), &frame);
+    TEST_ASSERT_EQUAL_INT(0, frame.clusters[RASTER_FATE_HIDDEN]);
+    TEST_ASSERT_EQUAL_INT(1, frame.clusters[RASTER_FATE_SKIPPED]);
+    TEST_ASSERT_EQUAL_INT(1, frame.clusters[RASTER_FATE_DRAWN]);
+}
+
+static void
 test_cull_view_paints_and_counts_skipped_clusters(void) {
     scene_t* s = scene_open();
     s->view.skip_hidden = true;
@@ -1523,6 +1539,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_cull_view_writer_tags_follow_census_entry);
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
+    RUN_TEST(test_cull_view_skips_far_content_when_both_roots_contain_the_eye);
     RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);
     RUN_TEST(test_cull_view_reports_skips_in_a_later_batch);
     RUN_TEST(test_cull_view_skip_setting_preserves_pixels);
