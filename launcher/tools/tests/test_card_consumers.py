@@ -120,7 +120,7 @@ class AlphaConsumerTests(unittest.TestCase):
             for target, value in ((reference_render, ('load_source', source)),
                                   (mesh_bundle, ('decode', ([('mesh', b'LMSH', b'')], []))),
                                   (copies, ('placed_copies', None)),
-                                  (bake_fidelity, ('build_host', 'host')), (fitted_variant, ('held_out_score', (0., 0.))),
+                                  (bake_fidelity, ('build_host', 'host')), (fitted_variant, ('held_out_score', fitted_variant.ReferenceStats(mean_delta_e=0.))),
                                   (error, ('rows_for', ([], 0., 0.)))):
                 stack.enter_context(patch.object(target, value[0], return_value=value[1]))
             stack.enter_context(patch('r3d.poses.read_poses', return_value=(4, 4, .4, .01,

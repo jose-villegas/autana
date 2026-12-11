@@ -99,7 +99,7 @@ jobs:
         if: steps.gate.outputs.render == 'true'
         run: |
           "$GPU_ENV/bin/python3" -m pip install \
-            -r launcher/tools/r3d/requirements.txt
+            -r launcher/tools/r3d/requirements.txt -r launcher/tools/render/requirements-scoring.txt
 
       - name: GPU memory before the full stage
         if: steps.gate.outputs.render == 'true'
