@@ -94,7 +94,9 @@ static uint64_t
 speed_integral(const anim_block_curve_t* speed, uint32_t from, uint32_t t_ms) {
     int next = block_key_at(speed->times_ms, speed->count, from) + 1;
     uint32_t rate = ANIM_PLAYHEAD_SPEED_ONE;
-    (void)anim_playhead_speed_q16(anim_block_curve_step(speed, from, 1.0F), &rate);
+    if (next > 0) {
+        (void)anim_playhead_speed_q16(speed->values[next - 1], &rate);
+    }
     uint64_t ticks = 0;
     while (next < speed->count && speed->times_ms[next] < t_ms) {
         const uint32_t to = speed->times_ms[next];

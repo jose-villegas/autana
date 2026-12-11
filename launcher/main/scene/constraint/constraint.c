@@ -58,16 +58,9 @@ claim_transform(scene_claims_t* claims, scene_row_t row, int field) {
 }
 
 static scene_failure_t
-hinge_conflict(const scene_asset_t* asset, scene_row_t owner) {
-    const anim_binding_t hinge = {
-        .path = asset->names[owner].name, .component = ANIM_COMPONENT_HINGE, .field = HINGE_FIELDS.fields[0].name};
-    return scene_binding_failure(ASSET_ERR_FORMAT, &hinge);
-}
-
-static scene_failure_t
 driven_failure(const scene_claims_t* claims, scene_row_t row) {
     if (claims->protected_rows[row] & SCENE_HINGE_TRANSFORM) {
-        return hinge_conflict(claims->asset, row);
+        return scene_hinge_conflict(claims->asset, row);
     }
     const scene_field_mask_t position = scene_field_bit(SCENE_COMPONENT_TRANSFORM, ANIM_POSE_POSITION_FIELD);
     const int field = claims->writes[row] & position ? ANIM_POSE_POSITION_FIELD : ANIM_POSE_ROTATION_FIELD;
@@ -80,13 +73,6 @@ driven_failure(const scene_claims_t* claims, scene_row_t row) {
 scene_failure_t
 scene_constraint_claim(scene_claims_t* claims) {
     const scene_asset_t* asset = claims->asset;
-    for (int i = 0; i < asset->hinge_count; i++) {
-        const scene_row_t owner = asset->hinges[i].entity;
-        claims->protected_rows[owner] |= SCENE_HINGE_TRANSFORM;
-        (void)scene_field_claim(claims, owner,
-                                scene_field_bit(SCENE_COMPONENT_TRANSFORM, ANIM_POSE_POSITION_FIELD)
-                                    | scene_field_bit(SCENE_COMPONENT_TRANSFORM, ANIM_POSE_ROTATION_FIELD));
-    }
     const int positions = asset->position_constraint_count;
     const int constraints = positions + asset->aim_constraint_count;
     for (int i = 0; i < constraints; i++) {
@@ -94,7 +80,7 @@ scene_constraint_claim(scene_claims_t* claims) {
         const scene_row_t owner =
             position ? asset->position_constraints[i].entity : asset->aim_constraints[i - positions].entity;
         if (claims->protected_rows[owner] & SCENE_HINGE_TRANSFORM) {
-            return hinge_conflict(asset, owner);
+            return scene_hinge_conflict(asset, owner);
         }
         claim_transform(claims, owner, position ? ANIM_POSE_POSITION_FIELD : ANIM_POSE_ROTATION_FIELD);
     }

@@ -5,10 +5,33 @@
 #include "scene/scene_internal.h"
 
 static const anim_field_t FIELDS[] = {
-    ANIM_FIELD(scene_hinge_t, angle, ANIM_VALUE_FLOAT),
+    [HINGE_FIELD_ANGLE] = ANIM_FIELD(scene_hinge_t, angle, ANIM_VALUE_FLOAT),
 };
 
 const anim_component_fields_t HINGE_FIELDS = {ANIM_COMPONENT_HINGE, FIELDS, HINGE_FIELD_COUNT};
+
+scene_failure_t
+scene_hinge_conflict(const scene_asset_t* asset, scene_row_t owner) {
+    const anim_binding_t hinge = {.path = asset->names[owner].name,
+                                  .component = ANIM_COMPONENT_HINGE,
+                                  .field = HINGE_FIELDS.fields[HINGE_FIELD_ANGLE].name};
+    return scene_binding_failure(ASSET_ERR_FORMAT, &hinge);
+}
+
+scene_failure_t
+scene_hinge_claim(scene_claims_t* claims) {
+    const scene_asset_t* asset = claims->asset;
+    const scene_field_mask_t fields = scene_field_bit(SCENE_COMPONENT_TRANSFORM, ANIM_POSE_POSITION_FIELD)
+                                      | scene_field_bit(SCENE_COMPONENT_TRANSFORM, ANIM_POSE_ROTATION_FIELD);
+    for (int i = 0; i < asset->hinge_count; i++) {
+        const scene_row_t owner = asset->hinges[i].entity;
+        if (!scene_field_claim(claims, owner, fields)) {
+            return scene_hinge_conflict(asset, owner);
+        }
+        claims->protected_rows[owner] |= SCENE_HINGE_TRANSFORM;
+    }
+    return scene_failure_make(SCENE_OK, ASSET_OK, "");
+}
 
 void
 scene_hinge_open(scene_t* scene) {

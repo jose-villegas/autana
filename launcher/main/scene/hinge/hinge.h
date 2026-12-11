@@ -6,7 +6,7 @@
 
 #define ANIM_COMPONENT_HINGE ASSET_TYPE('H', 'N', 'G', 'E')
 
-enum { HINGE_FIELD_COUNT = 1 };
+enum { HINGE_FIELD_ANGLE, HINGE_FIELD_COUNT };
 
 extern const anim_component_fields_t HINGE_FIELDS;
 

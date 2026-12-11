@@ -21,5 +21,4 @@ enum {
 };
 
 uint8_t* scene_test_director_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, const uint16_t* counts,
-
                                    const size_t* sizes, bool property);

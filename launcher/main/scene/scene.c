@@ -679,7 +679,10 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, director_loa
         memset(scratch, 0, bytes);
         if (driven) {
             memset(protected, 0, protected_bytes);
-            result = scene_constraint_claim(&claims);
+            result = scene_hinge_claim(&claims);
+            if (result.status == SCENE_OK) {
+                result = scene_constraint_claim(&claims);
+            }
         }
     }
     for (int d = 0; result.status == SCENE_OK && d < asset->director_count; d++) {

@@ -30,6 +30,7 @@
 #include "scene/camera/camera.h"
 #include "scene/constraint/constraint.h"
 #include "scene/entity/entity.h"
+#include "scene/entity/entity_internal.h"
 #include "scene/hinge/hinge.h"
 #include "scene/light/light.h"
 #include "scene/scene.h"
@@ -148,30 +149,25 @@ enum {
 
 extern const anim_component_fields_t ANIMATOR_FIELDS;
 
-#define ANIM_COMPONENT_ENTITY ASSET_TYPE('E', 'N', 'T', 'Y')
-
-enum { ENTITY_FIELD_COUNT = 1 };
-
-extern const anim_component_fields_t ENTITY_FIELDS;
-
 #define SCENE_WRITER_ANY_WRITER    false
 #define SCENE_WRITER_DIRECTOR_ONLY true
 
 #define SCENE_COMPONENT_LIST(X)                                                                                        \
-    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, NULL)                  \
-    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, lens_value_fits)                                     \
-    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, NULL)                                      \
-    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY,                        \
+    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, FIELD, NULL)           \
+    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, FIELD, lens_value_fits)                              \
+    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, BLOCK, NULL)                               \
+    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY, FIELD,                 \
       scene_constraint_weight_fits)                                                                                    \
-    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, scene_constraint_weight_fits)   \
-    X(HNGE, HINGE_FIELDS, HINGE_FIELD_COUNT, CAIM, DIRECTOR_ONLY, NULL)                                                \
-    X(ENTY, ENTITY_FIELDS, ENTITY_FIELD_COUNT, HNGE, DIRECTOR_ONLY, NULL)
+    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, FIELD,                          \
+      scene_constraint_weight_fits)                                                                                    \
+    X(HNGE, HINGE_FIELDS, HINGE_FIELD_COUNT, CAIM, DIRECTOR_ONLY, FIELD, NULL)                                         \
+    X(ENTY, ENTITY_FIELDS, ENTITY_FIELD_COUNT, HNGE, DIRECTOR_ONLY, BLOCK, NULL)
 
-#define SCENE_COMPONENT_ID(name, table, count, prior, writer, fits) SCENE_COMPONENT_##name,
+#define SCENE_COMPONENT_ID(name, table, count, prior, writer, sample, fits) SCENE_COMPONENT_##name,
 
 enum { SCENE_COMPONENT_LIST(SCENE_COMPONENT_ID) SCENE_COMPONENT_COUNT };
 
-#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, fits)                                                 \
+#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, sample, fits)                                         \
     SCENE_FIELD_BASE_##name = SCENE_FIELD_END_##prior, SCENE_FIELD_END_##name = SCENE_FIELD_BASE_##name + count,
 
 enum { SCENE_FIELD_END_NONE = 0, SCENE_COMPONENT_LIST(SCENE_COMPONENT_RANGE) };
@@ -183,7 +179,7 @@ _Static_assert(SCENE_FIELD_END_ENTY <= sizeof(scene_field_mask_t) * CHAR_BIT,
 
 static inline scene_field_mask_t
 scene_field_bit(int component, int field) {
-#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, fits)                                                   \
+#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, sample, fits)                                           \
     case SCENE_COMPONENT_##name: return (scene_field_mask_t)(1U << (SCENE_FIELD_BASE_##name + field));
     switch (component) {
         SCENE_COMPONENT_LIST(SCENE_COMPONENT_BIT)
@@ -191,7 +187,9 @@ scene_field_bit(int component, int field) {
     }
 }
 
+int scene_component_index(uint32_t tag);
 bool scene_component_director_only(int component);
+bool scene_component_block(int component);
 
 typedef struct {
     anim_blocks_t blocks;
@@ -480,6 +478,8 @@ void scene_constraint_open(scene_t* scene);
 void scene_constraint_step(scene_t* scene, bool applied);
 bool scene_constraint_cut(scene_t* scene, const scene_director_t* director);
 void scene_drivers_settle(scene_t* scene, bool applied);
+scene_failure_t scene_hinge_claim(scene_claims_t* claims);
+scene_failure_t scene_hinge_conflict(const scene_asset_t* asset, scene_row_t owner);
 void scene_hinge_open(scene_t* scene);
 void scene_hinge_step(scene_t* scene, bool applied);
 

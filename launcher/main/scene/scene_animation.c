@@ -15,16 +15,37 @@
 #include "scene/scene_anim_stages.h"
 #include "scene/scene_internal.h"
 
-#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer, fits) [SCENE_COMPONENT_##name] = &table,
+#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer, sample, fits) [SCENE_COMPONENT_##name] = &table,
 static const anim_component_fields_t* const SCENE_COMPONENTS[SCENE_COMPONENT_COUNT] = {
     SCENE_COMPONENT_LIST(SCENE_COMPONENT_TABLE)};
 
+int
+scene_component_index(uint32_t tag) {
+    for (int component = 0; component < SCENE_COMPONENT_COUNT; component++) {
+        if (SCENE_COMPONENTS[component]->component == tag) {
+            return component;
+        }
+    }
+    return SCENE_COMPONENT_COUNT;
+}
+
 bool
 scene_component_director_only(int component) {
-#define SCENE_COMPONENT_WRITER(name, table, count, prior, writer, fits)                                                \
+#define SCENE_COMPONENT_WRITER(name, table, count, prior, writer, sample, fits)                                        \
     [SCENE_COMPONENT_##name] = SCENE_WRITER_##writer,
     static const bool director_only[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_WRITER)};
     return director_only[component];
+}
+
+#define SCENE_SAMPLE_FIELD false
+#define SCENE_SAMPLE_BLOCK true
+#define SCENE_COMPONENT_SAMPLE(name, table, count, prior, writer, sample, fits)                                        \
+    [SCENE_COMPONENT_##name] = SCENE_SAMPLE_##sample,
+
+bool
+scene_component_block(int component) {
+    static const bool block[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_SAMPLE)};
+    return (unsigned)component < SCENE_COMPONENT_COUNT && block[component];
 }
 
 static void
@@ -253,7 +274,7 @@ scene_failure_t
 scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets, const anim_tracks_t* tracks,
                            const char* clip, int self, scene_field_mask_t* owned,
                            const scene_asset_director_t* director) {
-#define SCENE_COMPONENT_FITS(name, table, count, prior, writer, fits) [SCENE_COMPONENT_##name] = fits,
+#define SCENE_COMPONENT_FITS(name, table, count, prior, writer, sample, fits) [SCENE_COMPONENT_##name] = fits,
     static bool (*const fits_keys[SCENE_COMPONENT_COUNT])(float) = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_FITS)};
     for (int i = 0; i < tracks->count; i++) {
         anim_binding_t binding;
