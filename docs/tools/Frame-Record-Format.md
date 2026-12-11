@@ -247,10 +247,12 @@ that list names it, so a field added or removed does not move the others.
 | m | value | a `bool` as u8, an `int` as i32, a `float` as f32 |
 
 A reader skips a name it does not know and gives a field no entry names its
-`RENDER_SETTINGS_DEFAULT` value. It refuses the record when an entry runs
-past it, or a field it knows has another value size or a value outside the
-interval its field comment gives. The named entries follow protobuf's
+`RENDER_SETTINGS_DEFAULT` value. The named entries follow protobuf's
 [unknown fields](https://protobuf.dev/programming-guides/proto3/#unknowns): an older reader keeps what it knows.
+
+It refuses the record when an entry runs past its end, or when a field it
+knows has another value size, a bool past 1, or a value outside the interval
+its field comment gives.
 
 ## LODSTATE
 

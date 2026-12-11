@@ -192,8 +192,16 @@ typedef struct __attribute__((packed)) {
  * length, the name (lod.far), u8 value size, then the value: a bool as u8, an
  * int as i32, a float as f32. A reader skips a name it does not know and
  * gives a field no entry names its default. */
-#define FRAME_RECORD_SETTINGS_ENTRY_BYTES(field, type, valid) +(2U + sizeof(#field) - 1U + sizeof(type))
-#define FRAME_RECORD_SETTINGS_BYTES                           (0U RENDER_SETTINGS_FIELDS(FRAME_RECORD_SETTINGS_ENTRY_BYTES))
+#define FRAME_RECORD_SETTINGS_WIRE_bool           uint8_t
+#define FRAME_RECORD_SETTINGS_WIRE_int            int32_t
+#define FRAME_RECORD_SETTINGS_WIRE_float          float
+/* Whether a value read off the wire is one the writer could have written. */
+#define FRAME_RECORD_SETTINGS_WIRE_OK_bool(wire)  ((wire) <= 1U)
+#define FRAME_RECORD_SETTINGS_WIRE_OK_int(wire)   true
+#define FRAME_RECORD_SETTINGS_WIRE_OK_float(wire) true
+#define FRAME_RECORD_SETTINGS_ENTRY_BYTES(field, type, valid)                                                          \
+    +(2U + sizeof(#field) - 1U + sizeof(FRAME_RECORD_SETTINGS_WIRE_##type))
+#define FRAME_RECORD_SETTINGS_BYTES (0U RENDER_SETTINGS_FIELDS(FRAME_RECORD_SETTINGS_ENTRY_BYTES))
 
 /* The picture composed after frame `index` was drawn: the half picture or
  * the framebuffer, whichever the compose wrote, rows top to bottom. */

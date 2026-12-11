@@ -105,7 +105,8 @@ typedef struct {
     bool check_due; /* the last frame was a keyframe the sink took: hash what composes from it */
     bool checked;   /* `check` holds a hash for the next frame's records */
     frame_record_check_t check;
-    render_settings_t settings; /* as last recorded */
+    render_settings_t settings;                         /* as last recorded */
+    uint8_t settings_body[FRAME_RECORD_SETTINGS_BYTES]; /* the SETTINGS record, written here off the frame's stack */
     frame_record_counts_t counts;
     uint32_t sent[SENT_IDS_MAX]; /* CURVES and TEXTURING ids since the last keyframe */
     int sent_count;
@@ -304,17 +305,13 @@ head(frame_record_type_t type, size_t length) {
     put(&h, sizeof h);
 }
 
-/* A field's value on the wire: a bool as u8, an int as i32, a float as f32. */
-#define WIRE_bool  uint8_t
-#define WIRE_int   int32_t
-#define WIRE_float float
-
 size_t
 frame_record_settings_write(const render_settings_t* settings, uint8_t* out) {
     size_t at = 0;
 #define WRITE_FIELD(field, type, valid)                                                                                \
     {                                                                                                                  \
-        const WIRE_##type value = (WIRE_##type)settings->field;                                                        \
+        _Static_assert(sizeof(#field) - 1U <= UINT8_MAX, "a settings name fits its length byte");                      \
+        const FRAME_RECORD_SETTINGS_WIRE_##type value = (FRAME_RECORD_SETTINGS_WIRE_##type)settings->field;            \
         out[at++] = (uint8_t)(sizeof(#field) - 1U);                                                                    \
         memcpy(out + at, #field, sizeof(#field) - 1U);                                                                 \
         at += sizeof(#field) - 1U;                                                                                     \
@@ -345,11 +342,14 @@ frame_record_settings_read(const uint8_t* body, size_t length, render_settings_t
         at += size;
 #define READ_FIELD(field, type, valid)                                                                                 \
     if (name_length == sizeof(#field) - 1U && memcmp(name, #field, name_length) == 0) {                                \
-        WIRE_##type wire;                                                                                              \
+        FRAME_RECORD_SETTINGS_WIRE_##type wire;                                                                        \
         if (size != sizeof wire) {                                                                                     \
             return false;                                                                                              \
         }                                                                                                              \
         memcpy(&wire, bytes, sizeof wire);                                                                             \
+        if (!FRAME_RECORD_SETTINGS_WIRE_OK_##type(wire)) {                                                             \
+            return false;                                                                                              \
+        }                                                                                                              \
         const type value = (type)wire;                                                                                 \
         if (!(valid)) {                                                                                                \
             return false;                                                                                              \
@@ -796,8 +796,7 @@ record_frame_head(const frame_record_context_t* context, const raster_t* raster,
     }
     const render_settings_t* settings = context->settings;
     if (keyframe || !render_settings_equal(settings, &rec->settings)) {
-        uint8_t body[FRAME_RECORD_SETTINGS_BYTES];
-        record(FRAME_RECORD_SETTINGS, body, frame_record_settings_write(settings, body));
+        record(FRAME_RECORD_SETTINGS, rec->settings_body, frame_record_settings_write(settings, rec->settings_body));
         if (!rec->sizing) {
             rec->settings = *settings;
         }

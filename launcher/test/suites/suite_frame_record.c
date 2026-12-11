@@ -1109,7 +1109,8 @@ test_a_settings_field_this_engine_does_not_know_is_skipped(void) {
     TEST_ASSERT_EQUAL_INT(pick_every, read.lod.pick_every);
 }
 
-/* A known field of another size, a value outside its interval, or an entry cut short is refused, `out` untouched. */
+/* A known field of another size, a value outside its interval (a bool past 1), or an entry cut short anywhere is
+ * refused, `out` untouched. */
 static void
 test_a_settings_body_the_engine_cannot_read_is_refused(void) {
     const int16_t short_value = 3;
@@ -1121,11 +1122,19 @@ test_a_settings_body_the_engine_cannot_read_is_refused(void) {
     const size_t wrong_size_length = put_setting(wrong_size, "lod.pick_every", sizeof short_value, &short_value);
     const size_t out_of_range_length = put_setting(out_of_range, "lod.pick_every", sizeof past_max, &past_max);
     const size_t cut_length = put_setting(cut, "lod.pick_every", sizeof pick_every, &pick_every) - 1;
+    const uint8_t name_past_end[] = {5, 'l', 'o'};
+    const uint8_t lone_length[] = {0};
+    const uint8_t not_a_bool = 2;
+    uint8_t bool_past_one[64];
+    const size_t bool_past_one_length = put_setting(bool_past_one, "lod.far", sizeof not_a_bool, &not_a_bool);
     const render_settings_t untouched = RENDER_SETTINGS_DEFAULT;
     render_settings_t read = untouched;
     TEST_ASSERT_FALSE(frame_record_settings_read(wrong_size, wrong_size_length, &read));
     TEST_ASSERT_FALSE(frame_record_settings_read(out_of_range, out_of_range_length, &read));
     TEST_ASSERT_FALSE(frame_record_settings_read(cut, cut_length, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(name_past_end, sizeof name_past_end, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(lone_length, sizeof lone_length, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(bool_past_one, bool_past_one_length, &read));
     TEST_ASSERT_TRUE(render_settings_equal(&untouched, &read));
 }
 
