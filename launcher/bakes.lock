@@ -10,6 +10,15 @@ run = 48525851098
 host = "Linux x86_64"
 
 [[bake]]
+output = "bistro.street_fitted_full.bundle"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "59a700b4354457581357f50ca89bd39a4d03d9c11fc79ec612a45944ed10ae71"
+sha256 = "6cff7261ba86c62dd49d86be4ce0854b044ccbf1753eb25e85ec2daef8002bf4"
+size = 2041106
+run = 48722308761
+host = "Linux x86_64"
+
+[[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
 key = "a851a353890803bb36680ce51ce4cd6cf06526544de642600261a04f7a1446ae"
@@ -36,6 +45,15 @@ key = "3b863350f72f0c8b5e00f435c98c36a87f4dfbf01723227896cbd05a9c83d99f"
 sha256 = "ee6e34f06a1a7bbc14a8b5ce05c1edde8496375919cd0be2819d205d6c1d7636"
 size = 1843826
 run = 48525851098
+host = "Linux x86_64"
+
+[[bake]]
+output = "bistro.street_fitted_full.texture.pack"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "78dd2257f45450f7431393baa410b3d50f168df4bdac1bfcc83dcc484a3719bb"
+sha256 = "aeb54a2fe039a1e7693fff0a5e7a380d886a8d04afb03e1e7ecb25518451ed08"
+size = 601997
+run = 48722308761
 host = "Linux x86_64"
 
 [[bake]]
@@ -102,6 +120,15 @@ run = 48525851098
 host = "Linux x86_64"
 
 [[bake]]
+output = "sponza.atrium_fitted_full.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "0297827c3b59823ea47f0dfcbd334f3ac373bb56b3aa0cb2001a6b8e47b3e84a"
+sha256 = "c51a4390e072549ebccb49ae9fbdbfb379c12a87d80c3d615eab2d6fbb245dcd"
+size = 1008964
+run = 48722308761
+host = "Linux x86_64"
+
+[[bake]]
 output = "sponza.atrium_fitted_full.fit.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
 key = "e317682f9f30a58459bf9493ba60e4f0fa22548e7152d8f2402c601e3cf82f46"
@@ -128,6 +155,15 @@ key = "8b2ea2a770580d84f61bf95bc06b161047b2f332cf0d0e91f5c56a2289a7ce47"
 sha256 = "e61830a107a7af2f4303dc05787bf663770a7b99f3c6a6c352f79f81e17a3941"
 size = 633540
 run = 48525851098
+host = "Linux x86_64"
+
+[[bake]]
+output = "sponza.atrium_fitted_full.texture.pack"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "a73937bee0d70a99946e2017f187518b5b7e32f2aa34fc9841b3dde4de7fa8e2"
+sha256 = "ade71aaca6a413feb4e71bc40a9a113a4d396c6e4c410582dd91edb11e50cd66"
+size = 235257
+run = 48722308761
 host = "Linux x86_64"
 
 [[bake]]
