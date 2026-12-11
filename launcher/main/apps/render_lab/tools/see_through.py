@@ -26,7 +26,11 @@ EVERY_MS = 500
 # Per scene, the most see-through pixels its bakes may show over the path: the measured sum plus PEG_MARGIN of it.
 # Bistro's is the probe-only fit's, mostly facade windows and doors, until carving touching repeats (autana-dazb3)
 # lands; autana-zgnw3 brings it back down.
-MOST_SEE_THROUGH = {"bistro": 398295, "sponza": 2306}
+MOST_SEE_THROUGH = {
+    "bistro": 398295,
+    "sponza": 2306,
+    "stress_openings": 118211,  # Mostly window interiors behind masked cards, which the trace omits.
+}
 PEG_MARGIN = 0.01
 
 

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from build.c_header import read_define  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 UNIT = 1.0
@@ -201,8 +202,10 @@ class PipelineTests(unittest.TestCase):
         from r3d.cards.openings.holes import wall_holes
         from r3d.cards.openings.walls import wall_planes
 
-        demo = pathlib.Path(__file__).resolve().parents[2] / "demo" / "stress_openings"
-        scene = mesh_import.load_scene(demo / "stress_openings.scene.toml")
+        launcher = pathlib.Path(__file__).resolve().parents[2]
+        preset_header = launcher / "main/apps/render_lab/stress/stress_preset.h"
+        scene_key = read_define(preset_header, "STRESS_OPENINGS_SCENE")
+        scene = mesh_import.load_scene(launcher / "demo" / scene_key / f"{scene_key}.scene.toml")
         job, = scene.renderers
         source = mesh_import.load_source(job.settings)
         holes = [hole for plane in wall_planes(source, UNIT) for hole in wall_holes(source, plane)]
