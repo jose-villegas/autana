@@ -73,7 +73,7 @@ def material_texture(linear_rgb, size, tint=None):
                    [level.astype(int).tolist() for level in levels])
 
 
-def mask_texture(pages_bits, levels):
+def mask_texture(pages_bits, levels, *, keep_any=False):
     """A MASK1 page and its coverage mips; palette colour 1 preserves vertex light."""
     import numpy as np
 
@@ -84,7 +84,8 @@ def mask_texture(pages_bits, levels):
     chain = [bits.astype(int).tolist()]
     for _ in range(1, levels):
         side = len(bits) // 2
-        bits = bits.reshape(side, 2, side, 2).sum(axis=(1, 3)) >= MASK1_MIP_KEPT
+        children = bits.reshape(side, 2, side, 2)
+        bits = children.any(axis=(1, 3)) if keep_any else children.sum(axis=(1, 3)) >= MASK1_MIP_KEPT
         chain.append(bits.astype(int).tolist())
     palette = [(0,) * TINT_RGB, (ONE,) * TINT_RGB]
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)
@@ -122,10 +123,9 @@ def pack_ltex(indexed):
     return header + palette + bytes(texels)
 
 
-def decode(entry):
-    """The Indexed an LTEX entry holds."""
-    import numpy as np
-
+def check(entry):
+    """An LTEX entry's (format, size log2, levels, tint, palette offset, texels offset), after checking its header
+    and that its levels fill the entry exactly; struct only, so a build without numpy can check a texture."""
     version, fmt, log2, count, tint, palette_off, texels_off = HEADER.unpack_from(entry)
     masked = fmt == MASK1
     minimum = MASK1_SIZE_LOG2_MIN if masked else SIZE_LOG2_MIN
@@ -135,22 +135,31 @@ def decode(entry):
     colours = MASK1_COLOURS if masked else COLOURS
     if palette_off != HEADER.size or texels_off != palette_off + colours * PALETTE_STRIDE:
         raise ValueError("LTEX palette offsets are invalid")
+    per_byte = MASK1_PER_BYTE if masked else INDEX4_PER_BYTE
+    if texels_off + sum((1 << (log2 - level)) ** 2 // per_byte for level in range(count)) != len(entry):
+        raise ValueError("LTEX levels do not match the entry size")
+    return fmt, log2, count, tint, palette_off, texels_off
+
+
+def decode(entry):
+    """The Indexed an LTEX entry holds."""
+    import numpy as np
+
+    fmt, log2, count, tint, palette_off, texels_off = check(entry)
+    masked = fmt == MASK1
+    colours = MASK1_COLOURS if masked else COLOURS
     palette = [tuple(entry[palette_off + i * PALETTE_STRIDE:palette_off + i * PALETTE_STRIDE + TINT_RGB])
                for i in range(colours)]
+    per_byte = MASK1_PER_BYTE if masked else INDEX4_PER_BYTE
     levels, at = [], texels_off
     for level in range(count):
         side = 1 << (log2 - level)
-        per_byte = MASK1_PER_BYTE if masked else INDEX4_PER_BYTE
         size = side * side // per_byte
         packed = np.frombuffer(entry[at:at + size], dtype=np.uint8)
-        if len(packed) != size:
-            raise ValueError("LTEX levels do not match the entry size")
         if masked:
             indices = np.unpackbits(packed, bitorder="little")
         else:
             indices = np.column_stack([packed & ((1 << NIBBLE_BITS) - 1), packed >> NIBBLE_BITS]).ravel()
         levels.append(indices.reshape(side, side).astype(int).tolist())
         at += size
-    if at != len(entry):
-        raise ValueError("LTEX levels do not match the entry size")
     return Indexed(tuple(tint), palette, levels, fmt)

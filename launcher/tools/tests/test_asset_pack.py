@@ -16,14 +16,14 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from anim import tracks_asset  # noqa: E402
+from anim import clip_name, tracks_asset  # noqa: E402
 from asset import asset_pack  # noqa: E402
 from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from asset.asset_pack import PackError, build_pack as make_pack, parse_pack  # noqa: E402
 from r3d import build_pack, scene_asset, scene_name
 from asset.engine_frame import to_engine
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene  # noqa: E402
+from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
 from asset import table_asset  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
@@ -292,20 +292,21 @@ class RenderSettingsPackTests(unittest.TestCase):
             write(root / "app" / "app.pack.toml", 'render = "fast.render.toml"\n')
             kind, data = parse_pack(build_pack.pack_bytes([root])["app"])[render_asset.ENTRY]
             self.assertEqual(kind, render_asset.TYPE)
-            self.assertEqual(table_asset.decode(data), ({"cull": [0], "depth_fit": [1], "batched": [1],
+            self.assertEqual(table_asset.decode(data), ({"cull": [0], "depth_fit": [1], "curves": [0], "batched": [1],
                                                     "partial_redraw": [1],
                                                     "lod.tolerance_px": [32],
                                                     "lod.hysteresis_px": [8], "lod.coverage_permille": [250],
                                                     "lod.pick_every": [4], "lod.triangle_budget": [0],
-                                                    "lod.blend": [0], "lod.blend_px": [4],
+                                                    "lod.blend": [0], "lod.blend_px": [4], "lod.far": [1],
                                                     "anim.mid_px": [768], "anim.far_px": [320],
                                                     "anim.mid_every": [2], "anim.far_every": [4],
                                                     "anim.hysteresis_px": [64],
                                                     "texture.divide_px": [16], "texture.affine_bend": [16],
                                                     "texture.affine_level": [1],
-                                                    "texture.far_level": [3],
+                                                    "texture.far_level": [4],
                                                     "small_fill.ceiling": [4], "small_fill.gate": [0],
-                                                    "small_fill.style": [0]}, 4))
+                                                    "small_fill.style": [0],
+                                                    "settle.frame_us": [4000], "settle.hold_frames": [6]}, 4))
 
     def test_each_app_pack_has_its_own_render_entry_whichever_root_selects_it(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -461,25 +462,28 @@ class TreeTests(unittest.TestCase):
                 self.assertIn(mesh, entries, f"{path.name} names mesh {mesh!r}, which its pack does not hold")
                 self.assertEqual(entries[mesh][0], LIT_MESH)
             authored = load_scene(path)
-            target = tracks_asset.read_define(tracks_asset.BINDING_OWNER, "ANIM_TARGET_SELF")
-            animators = {row["entity"]: row for row in scene["animators"]}
+            clips = {}
+            bound = set()
+            for director in scene["directors"]:
+                clip_id = director["clip"]
+                self.assertIn(clip_id, entries, f"{path.name}: clip {clip_id!r} is absent from its pack")
+                kind, clip = entries[clip_id]
+                self.assertEqual(kind, tracks_asset.TYPE)
+                clips[clip_id] = {(row["path"], row["component"], row["field"]) for row in tracks_asset.decode(clip)[0]}
+                start = director["binding_first"]
+                bindings = scene["director_bindings"][start:start + director["binding_count"]]
+                bound.update((clip_id, row["track"], row["entity"]) for row in bindings)
             for camera in scene["cameras"]:
-                camera_path = authored.objects[camera["entity"]].component.path
+                camera_path = flight_clip(authored, authored.objects[camera["entity"]])
                 if camera_path is None:
                     continue
-                self.assertIn(camera["entity"], animators, f"{path.name}: camera path has no animator")
-                animator = animators[camera["entity"]]
-                first = animator["first_clip"]
-                clips = scene["clips"][first:first + animator["clip_count"]]
-                self.assertIn(camera_path.clip, clips, f"{path.name}: camera animator has no path clip")
-                for clip_id in clips:
-                    self.assertIn(clip_id, entries, f"{path.name}: clip {clip_id!r} is absent from its pack")
-                    kind, clip = entries[clip_id]
-                    self.assertEqual(kind, tracks_asset.TYPE)
-                    tracks = {(track["path"], track["component"], track["field"]) for track in tracks_asset.decode(clip)[0]}
-                    for field in ("position", "rotation"):
-                        self.assertIn((target, tracks_asset.TRANSFORM, field), tracks,
-                                      f"{path.name}: clip {clip_id!r}")
+                animation, role = camera_path
+                clip_id = clip_name.clip_id(animation)
+                self.assertIn((clip_id, scene_asset.name_hash(role), camera["entity"]), bound,
+                              f"{path.name}: camera path has no director binding")
+                for field in ("position", "rotation"):
+                    self.assertIn((role, tracks_asset.TRANSFORM, field), clips[clip_id],
+                                  f"{path.name}: clip {clip_id!r}")
 
 
 if __name__ == "__main__":

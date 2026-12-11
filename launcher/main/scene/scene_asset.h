@@ -34,6 +34,7 @@ typedef struct {
 
 typedef struct {
     uint16_t entity, colour_set;
+    uint16_t flags; /* SCENE_RENDERER_BACKDROP or 0 */
     char mesh[ASSET_NAME_MAX];
 } scene_asset_renderer_t;
 
@@ -42,7 +43,13 @@ typedef struct {
 typedef struct {
     uint16_t renderer, copy_count;
     uint32_t first_copy, first_chunk; /* into places and turns, and into chunks */
+    uint16_t far, reserved;
 } scene_asset_batch_t;
+
+typedef struct {
+    uint16_t renderer, reserved;
+    float error;
+} scene_asset_far_t;
 
 typedef struct {
     uint16_t entity, pad;
@@ -57,7 +64,7 @@ typedef struct {
 
 typedef struct {
     uint16_t entity;
-    uint8_t kind, pad;
+    uint8_t kind, mode;
     vec3f_t color;
     float intensity;
 } scene_asset_light_t;
@@ -79,15 +86,31 @@ typedef struct {
 #define SCNE_HINGE_AT(field, offset)      SCNE_FIELD_AT(scene_asset_hinge_t, field, HINGE_AT_##offset)
 
 typedef struct {
+    uint16_t entity, binding_first;
+    uint8_t binding_count, wrap, flags, pad;
     char clip[ASSET_NAME_MAX];
-    uint8_t wrap, pad[SCENE_ASSET_TIMELINE_PAD_BYTES];
-} scene_asset_timeline_t;
+} scene_asset_director_t;
 
-_Static_assert(sizeof(scene_asset_timeline_t) == SCENE_ASSET_TIMELINE_SIZE
-                   && SCNE_FIELD_AT(scene_asset_timeline_t, clip, TIMELINE_AT_CLIP)
-                   && SCNE_FIELD_AT(scene_asset_timeline_t, wrap, TIMELINE_AT_WRAP)
-                   && SCNE_FIELD_AT(scene_asset_timeline_t, pad, TIMELINE_AT_PAD),
-               "SCNE timeline row layout");
+typedef struct {
+    name_hash_t track;
+    uint16_t entity, pad;
+} scene_asset_director_binding_t;
+
+_Static_assert(sizeof(scene_asset_director_t) == SCENE_ASSET_DIRECTOR_SIZE
+                   && SCNE_FIELD_AT(scene_asset_director_t, entity, DIRECTOR_AT_ENTITY)
+                   && SCNE_FIELD_AT(scene_asset_director_t, binding_first, DIRECTOR_AT_BINDING_FIRST)
+                   && SCNE_FIELD_AT(scene_asset_director_t, binding_count, DIRECTOR_AT_BINDING_COUNT)
+                   && SCNE_FIELD_AT(scene_asset_director_t, wrap, DIRECTOR_AT_WRAP)
+                   && SCNE_FIELD_AT(scene_asset_director_t, flags, DIRECTOR_AT_FLAGS)
+                   && SCNE_FIELD_AT(scene_asset_director_t, pad, DIRECTOR_AT_PAD)
+                   && SCNE_FIELD_AT(scene_asset_director_t, clip, DIRECTOR_AT_CLIP),
+               "SCNE director row layout");
+
+_Static_assert(sizeof(scene_asset_director_binding_t) == SCENE_ASSET_DIRECTOR_BINDING_SIZE
+                   && SCNE_FIELD_AT(scene_asset_director_binding_t, track, DIRECTOR_BINDING_AT_TRACK)
+                   && SCNE_FIELD_AT(scene_asset_director_binding_t, entity, DIRECTOR_BINDING_AT_ENTITY)
+                   && SCNE_FIELD_AT(scene_asset_director_binding_t, pad, DIRECTOR_BINDING_AT_PAD),
+               "SCNE director_binding row layout");
 
 #define SCNE_CONSTRAINT_COMMON_LAYOUT(row, prefix)                                                                     \
     (sizeof(row) == SCENE_ASSET_##prefix##_SIZE && SCNE_FIELD_AT(row, entity, prefix##_AT_ENTITY)                      \
@@ -135,7 +158,7 @@ typedef struct {
 
 static inline bool
 scene_constraint_weight_fits(float weight) {
-    return weight >= 0.0F && weight <= 1.0F;
+    return weight >= SCENE_CONSTRAINT_WEIGHT_MIN && weight <= SCENE_CONSTRAINT_WEIGHT_MAX;
 }
 
 _Static_assert(sizeof(scene_asset_constraint_source_t) == SCENE_ASSET_CONSTRAINT_SOURCE_SIZE
@@ -158,8 +181,9 @@ _Static_assert(sizeof(scene_asset_hinge_t) == SCENE_ASSET_HINGE_SIZE && SCNE_HIN
 struct scene_asset {
     uint16_t entity_count, renderer_count, camera_count;
     uint16_t light_count, skinned_renderer_count, animator_count, clip_count;
-    uint16_t batch_count, chunk_count, copy_count;
-    uint16_t timeline_count, position_constraint_count, aim_constraint_count, source_count, hinge_count;
+    uint16_t batch_count, chunk_count, copy_count, far_count;
+    uint16_t director_count, director_binding_count;
+    uint16_t position_constraint_count, aim_constraint_count, source_count, hinge_count;
     const scene_asset_name_t* names;
     const scene_asset_transform_t* transforms;
     const scene_asset_renderer_t* renderers;
@@ -174,7 +198,9 @@ struct scene_asset {
     const r3d_copy_chunk_t* chunks;
     const r3d_copy_place_t* places; /* copy_count */
     const r3d_copy_turn_t* turns;   /* copy_count */
-    const scene_asset_timeline_t* timeline;
+    const scene_asset_far_t* fars;
+    const scene_asset_director_t* directors;
+    const scene_asset_director_binding_t* director_bindings;
     const scene_asset_position_constraint_t* position_constraints;
     const scene_asset_aim_constraint_t* aim_constraints;
     const scene_asset_constraint_source_t* sources;

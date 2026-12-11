@@ -1,4 +1,4 @@
-/* oklab: the OKLab perceptual colour space (Ottosson 2020) from and to linear-light sRGB. */
+/* oklab: the OKLab perceptual colour space (Ottosson 2020) from and to linear-light sRGB, and distance in it. */
 #pragma once
 
 #include <math.h>
@@ -33,4 +33,30 @@ oklabf_to_linear(oklabf_t lab) {
     return (vec3f_t){(4.0767416621F * l3) - (3.3077115913F * m3) + (0.2309699292F * s3),
                      (-1.2684380046F * l3) + (2.6097574011F * m3) - (0.3413193965F * s3),
                      (-0.0041960863F * l3) - (0.7034186147F * m3) + (1.7076147010F * s3)};
+}
+
+/* Squared Euclidean distance: OKLab's own colour difference, squared. */
+static inline float
+oklabf_distance_squared(oklabf_t p, oklabf_t q) {
+    const float dl = p.l - q.l;
+    const float da = p.a - q.a;
+    const float db = p.b - q.b;
+    return (dl * dl) + (da * da) + (db * db);
+}
+
+/* The index of the entry of set[0 .. count) nearest `target`, the first on a
+ * tie; *out_distance_squared is its squared distance. count > 0. */
+static inline int
+oklabf_nearest(const oklabf_t* set, int count, oklabf_t target, float* out_distance_squared) {
+    int best = 0;
+    float best_d = oklabf_distance_squared(target, set[0]);
+    for (int i = 1; i < count; i++) {
+        const float d = oklabf_distance_squared(target, set[i]);
+        if (d < best_d) {
+            best_d = d;
+            best = i;
+        }
+    }
+    *out_distance_squared = best_d;
+    return best;
 }

@@ -11,6 +11,7 @@ from r3d.cards import CARD_MIP_LEVELS
 from r3d.cards.pages import pack_pages
 from r3d.mesh_source import with_triangles
 from r3d.texture import texture_asset, uv_transfer
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 
 class PageTests(unittest.TestCase):
@@ -45,11 +46,22 @@ class PageTests(unittest.TestCase):
         for count in range(5):
             y, x = divmod(count, side)
             self.assertEqual(bool(mip[y, x]), count >= texture_asset.MASK1_MIP_KEPT)
-        decoded = texture_asset.decode(texture_asset.pack_ltex(indexed))
+        blob = texture_asset.pack_ltex(indexed)
+        self.assertEqual(blob.hex(), '010002000302ffffff000000140000001c0000000000000080808000f4400303000000001c00')
+        decoded = texture_asset.decode(blob)
         self.assertEqual(decoded.format, texture_asset.MASK1)
         self.assertEqual(decoded.palette[1], (texture_asset.ONE,) * texture_asset.TINT_RGB)
         np.testing.assert_array_equal(decoded.levels[0], bits)
         np.testing.assert_array_equal(decoded.levels[1], mip)
+
+    def test_mask1_any_child_keeps_one_texel_through_each_mip(self):
+        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS - 1)
+        bits = np.zeros((side, side), bool)
+        bits[-1, -1] = True
+        indexed = texture_asset.mask_texture(bits, CARD_MIP_LEVELS, keep_any=True)
+        for mip in indexed.levels:
+            self.assertEqual(np.count_nonzero(mip), 1)
+            self.assertEqual(mip[-1][-1], 1)
 
     def test_card_luvs_chart_zero_is_page_and_every_code_is_one(self):
         from types import SimpleNamespace
@@ -95,6 +107,7 @@ class PageTests(unittest.TestCase):
 
 
 class CardSamplingTests(unittest.TestCase):
+    @needs_llvm
     def test_a_wall_hides_samples_but_a_cut_texel_passes_them(self):
         import tempfile
         from r3d.cards.choose import probe_weights, VISIBILITY_MARGIN
@@ -108,13 +121,14 @@ class CardSamplingTests(unittest.TestCase):
             points[:, 2] = PLANE_Z - VISIBILITY_MARGIN
             normals = np.tile([0., 0., 1.], (len(points), 1))
             faces = [np.array([0., 0., EYE_Z, 0., 0., -1.])]
-            wall = RayQuery(source.p, source.tri_v, "scalar_rgb")
+            wall = RayQuery(source.p, source.tri_v, "llvm_ad_rgb")
             np.testing.assert_array_equal(probe_weights(points, faces, wall, 1.0, near_floor=0.), 0)
-            cut = RayQuery(source.p, source.tri_v, "scalar_rgb", hit_filter=AlphaTest(source, KEEP_ALPHA))
+            cut = RayQuery(source.p, source.tri_v, "llvm_ad_rgb", hit_filter=AlphaTest(source, KEEP_ALPHA))
             weight = probe_weights(points, faces, cut, 1.0, near_floor=0.)
             np.testing.assert_array_equal(weight[np.asarray(SOLID)], 0)
             self.assertTrue((weight[~np.asarray(SOLID)] > 0).all())
 
+    @needs_llvm
     def test_slab_rejects_hits_outside_epsilon(self):
         from r3d.cards import CARD_EPSILON
         from r3d.cards.bake import bake_pixels
@@ -130,7 +144,7 @@ class CardSamplingTests(unittest.TestCase):
             positions = np.array([[-1., -1., z], [1., -1., z], [-1., 1., z], [1., 1., z]])
             sub = with_triangles(SimpleNamespace(p=positions, textures=[None]),
                                  tris, tris, np.zeros(len(tris), int))
-            query = RayQuery(positions, tris, "scalar_rgb", hit_filter=AlphaTest(sub, .5))
+            query = RayQuery(positions, tris, "llvm_ad_rgb", hit_filter=AlphaTest(sub, .5))
             mask, _, _ = bake_pixels(card, query)
             self.assertEqual(bool(mask.any()), kept, z)
 

@@ -12,6 +12,7 @@
 #include "boot/boot_anim.h"
 #include "boot/boot_report.h"
 #include "build/build_variant.h"
+#include "clock/clock.h"
 #include "core/memory.h"
 #include "core/timing.h"
 #include "display/display.h"
@@ -120,6 +121,7 @@ app_boot_init(void) {
 
     heap_mark("after gfx_init");
     display_load_panel_clock();
+    clock_start();
     (void)sound_init();
 
     if (!post_run_after_display()) {

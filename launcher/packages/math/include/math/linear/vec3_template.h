@@ -61,7 +61,7 @@
                                                                                                                        \
     /* dot = ax*bx + ay*by + az*bz, summed in the wide type W so integer products cannot wrap. */                      \
     static inline W P##_dot(P##_t a, P##_t b) {                                                                        \
-        return OPS##_wadd(OPS##_wadd(OPS##_wmul(a.x, b.x), OPS##_wmul(a.y, b.y)), OPS##_wmul(a.z, b.z));               \
+        return _##OPS##_wmadd(a.z, b.z, _##OPS##_wmadd(a.y, b.y, _##OPS##_wmul(a.x, b.x)));                            \
     }                                                                                                                  \
                                                                                                                        \
     /* equal = (ax == bx && ay == by && az == bz), exact, no tolerance. */                                             \
@@ -69,9 +69,8 @@
                                                                                                                        \
     /* Right-handed: a x b = (ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx) */                                          \
     static inline P##_t P##_cross(P##_t a, P##_t b) {                                                                  \
-        return (P##_t){OPS##_sub(OPS##_mul(a.y, b.z), OPS##_mul(a.z, b.y)),                                            \
-                       OPS##_sub(OPS##_mul(a.z, b.x), OPS##_mul(a.x, b.z)),                                            \
-                       OPS##_sub(OPS##_mul(a.x, b.y), OPS##_mul(a.y, b.x))};                                           \
+        return (P##_t){OPS##_diff_products(a.y, b.z, a.z, b.y), OPS##_diff_products(a.z, b.x, a.x, b.z),               \
+                       OPS##_diff_products(a.x, b.y, a.y, b.x)};                                                       \
     }                                                                                                                  \
                                                                                                                        \
     /* P_c1c2c3(v) = (v.c1, v.c2, v.c3), each c one of x, y, z. */                                                     \
@@ -89,4 +88,15 @@
     }                                                                                                                  \
                                                                                                                        \
     /* normalize = a * (1 / sqrt(dot(a, a))). Precondition: `a` is not the zero vector. */                             \
-    static inline P##_t P##_normalize(P##_t a) { return P##_scale(a, OPS##_rsqrt(P##_dot(a, a))); }
+    static inline P##_t P##_normalize(P##_t a) { return P##_scale(a, OPS##_rsqrt(P##_dot(a, a))); }                    \
+                                                                                                                       \
+    /* reject = a - b * (dot(a, b) / dot(b, b)), a's part perpendicular to b. Precondition: b is nonzero. */           \
+    static inline P##_t P##_reject(P##_t a, P##_t b) {                                                                 \
+        return P##_sub(a, P##_scale(b, OPS##_div(P##_dot(a, b), P##_dot(b, b))));                                      \
+    }
+
+#define MATH_DEFINE_VEC3_MADD(P, T, OPS)                                                                               \
+    static inline P##_t P##_madd(P##_t a, T scale, P##_t acc) {                                                        \
+        return (P##_t){_##OPS##_wmadd(a.x, scale, acc.x), _##OPS##_wmadd(a.y, scale, acc.y),                           \
+                       _##OPS##_wmadd(a.z, scale, acc.z)};                                                             \
+    }

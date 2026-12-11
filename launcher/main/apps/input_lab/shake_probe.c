@@ -47,6 +47,6 @@ shake_probe_prompt(shake_probe_step_t step) {
 
 void
 shake_probe_feed(shake_probe_levels_t* levels, vec3f_t linear_g) {
-    levels->size = sqrtf(vec3f_dot(linear_g, linear_g)) * IMU_PROBE_MILLI;
+    levels->size = vec3f_length(linear_g) * IMU_PROBE_MILLI;
     shake_update(&levels->shake, linear_g, INPUT_MOTION_SAMPLE_US);
 }

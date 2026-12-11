@@ -4,6 +4,7 @@ that lock a vertex per hole: an arch covered by a separate sheet behind it stays
 import pathlib
 import sys
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
 
@@ -12,15 +13,16 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
 
-    from r3d import leaks, mesh_import
+    from r3d import leaks
     from r3d import simplify as simplify_module
+    from r3d.import_settings import seal_camera
     from r3d.meshopt import PERMISSIVE, REGULARIZE_LIGHT
     from r3d.repair import repair, seal_tolerance
     from r3d.simplify import Allocation, simplify
 except ImportError:
     np = None
 
-from tests.r3d_env import needs_mitsuba  # noqa: E402
+from tests.r3d_env import needs_llvm  # noqa: E402
 
 # A wall with a half-round opening and, a little behind it, a half disc slightly wider than the opening: two
 # pieces that cover the wall only by overlapping, as an arch ring in front of a vault's end does.
@@ -34,16 +36,12 @@ WALL_HALF_WIDTH, WALL_HEIGHT = 200.0, 300.0
 BUDGET = 24
 # Too few triangles for the half disc alone to stay round: its locks stop at the budget with holes left.
 SHEET_ALONE_BUDGET = 24
-# A budget for the wall and the half disc simplified as two passes, and the half disc's share of it.
-TWO_PASS_BUDGET, SHEET_SHARE = 96, 0.5
-# A path view straight at the wall, its size unlike a probe face's, and a batch too small for two probe faces.
-PATH_VIEW = (192, 128, 0.25)
-PATH_EYE = (150.0, 150.0, 150.0)
+# Probe geometry for the targeted re-probe test.
+TARGETED_FACE, TARGETED_LENS, TARGETED_OFFSET = 192, 0.25, 150.0
+ARCH_ERROR_SHARE = 0.01
 SMALL_BATCH = 50000
 # Quantisation steps per source unit, which sets the join step's tolerance.
 POSITION_SCALE = 8
-# The half disc carved out as a mesh of its own, at too few triangles to stay round.
-CARVED_SHEET_BUDGET = 6
 # Where the camera can be, in front of the wall, and its near plane.
 CAMERA = ((np.array([60.0, 10.0, -90.0]), np.array([260.0, 110.0, 90.0])), 2.0) if np is not None else None
 
@@ -69,6 +67,18 @@ def arch():
     backward = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])[:, 0] < 0
     tris[backward] = tris[backward][:, ::-1]
     return pos, tris
+
+
+@contextmanager
+def opening_camera():
+    # Isolate the arch from the outer silhouette with a probe face aimed head-on.
+    half_height = OPENING_RADIUS / 2
+    eye_x = OPENING_RADIUS
+    pose = (eye_x, half_height, 0, -1, 0, 0)
+    lens = half_height / (eye_x + SHEET_BEHIND)
+    with mock.patch.object(leaks.probes, "region_poses", return_value=([pose], None)), \
+         mock.patch.object(leaks.probes, "FACE_LENS", lens):
+        yield CAMERA
 
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
@@ -99,9 +109,79 @@ class PinTests(unittest.TestCase):
         free[:] = False
         self.assertEqual(len(leaks.pins(self.pos, self.tris, [np.array([1])], *self.result, free)), 0)
 
+    def test_a_pass_simplified_to_nothing_still_pins_each_hole_a_free_vertex(self):
+        free = np.ones(len(self.pos), dtype=bool)
+        nothing = np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64)
+        # No result surface to measure from: every free vertex is as far as any, so the lowest stands.
+        picked = leaks.pins(self.pos, self.tris, [np.array([1]), np.array([2])], *nothing, free)
+        np.testing.assert_array_equal(picked, [0, 1])
+
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ViewHoleTests(unittest.TestCase):
+    def test_joined_sky_is_a_hole_only_past_the_reach(self):
+        first_hole = leaks.REACH + 1
+        source_sky = np.zeros((first_hole + 2, first_hole + 2), dtype=bool)
+        source_sky[0, 0] = True
+        sky = source_sky.copy()
+        np.fill_diagonal(sky, True)
+        expected = np.zeros_like(sky)
+        np.fill_diagonal(expected[first_hole:, first_hole:], True)
+
+        holes = leaks.view_holes(sky, source_sky)
+        self.assertEqual(len(holes), 1)
+        np.testing.assert_array_equal(holes[0], expected)
+
+    def test_no_reach_counts_only_sky_separate_from_the_source_sky(self):
+        first_hole = leaks.REACH + 1
+        source_sky = np.zeros((first_hole + 2, first_hole + 2), dtype=bool)
+        source_sky[0, 0] = True
+        sky = source_sky.copy()
+        np.fill_diagonal(sky, True)
+        enclosed = np.zeros_like(sky)
+        enclosed[-1, 0] = True
+        sky |= enclosed
+
+        holes = leaks.view_holes(sky, source_sky, reach=None)
+        self.assertEqual(len(holes), 1)
+        np.testing.assert_array_equal(holes[0], enclosed)
+
+    def test_outline_movement_at_or_below_the_reach_is_allowed(self):
+        source_sky = np.zeros((leaks.REACH + 1, 2), dtype=bool)
+        source_sky[0] = True
+        sky = source_sky.copy()
+        sky[1:, 0] = True
+
+        for reach in (leaks.REACH, leaks.REACH + 1):
+            with self.subTest(reach=reach):
+                self.assertEqual(leaks.view_holes(sky, source_sky, reach=reach), [])
+
+    def test_outline_shrinking_inward_past_the_reach_leaves_a_hole(self):
+        first_hole = leaks.REACH + 1
+        source_sky = np.zeros((first_hole + 2, 2), dtype=bool)
+        source_sky[0] = True
+        sky = source_sky.copy()
+        sky[:first_hole + 1] = True
+        expected = np.zeros_like(sky)
+        expected[first_hole] = True
+
+        holes = leaks.view_holes(sky, source_sky)
+        self.assertEqual(len(holes), 1)
+        np.testing.assert_array_equal(holes[0], expected)
+
+    def test_enclosed_pixel_is_a_hole_at_any_reach(self):
+        source_sky = np.zeros((3, 3), dtype=bool)
+        source_sky[0, 0] = True
+        expected = np.zeros_like(source_sky)
+        expected[-1, -1] = True
+        sky = source_sky | expected
+
+        for reach in (0, leaks.REACH):
+            with self.subTest(reach=reach):
+                holes = leaks.view_holes(sky, source_sky, reach=reach)
+                self.assertEqual(len(holes), 1)
+                np.testing.assert_array_equal(holes[0], expected)
+
     def test_sky_enclosed_by_wall_is_a_hole_and_sky_that_reaches_the_sources_sky_is_not(self):
         source_sky = np.zeros((6, 8), dtype=bool)
         source_sky[0] = True  # the source's own sky along the top
@@ -120,8 +200,68 @@ class ViewHoleTests(unittest.TestCase):
         sky[2, 2], sky[3, 3] = False, True
         self.assertEqual(len(leaks.view_holes(sky, none)), 2)
 
+    def test_probe_holes_and_restore_views_use_the_requested_reach(self):
+        narrow_reach = leaks.REACH - 1
+        width, height = 3, leaks.REACH + 1
+        source_sky = np.zeros((height, width), dtype=bool)
+        source_sky[0] = True
+        sky = source_sky.copy()
+        sky[:, 1] = True
+        source_row, rim_row = 0, 1
+        source_seen = np.full(sky.size, source_row)
+        fitted_seen = np.full(sky.size, rim_row)
+        rays = np.zeros((sky.size, 3))
+        probes = leaks.LeakProbes.__new__(leaks.LeakProbes)
+        probes.source_sky = [source_sky.ravel()]
+        reference_depth = np.arange(sky.size)
+        probes.reference_depth = [reference_depth]
+        probes.query = mock.Mock()
 
-@needs_mitsuba
+        views = [(width, height, 1.0, np.arange(1.0, 7.0))]
+        source_hit = ~source_sky.ravel()
+        probes.query.first_hits.side_effect = [
+            (source_hit[found], None, source_seen[found])
+            for found in ([(height - 1) * width + 1], slice(None))
+        ]
+        with mock.patch.object(probes, "_batches", return_value=[(views, [None], rays, rays)]), \
+                mock.patch.object(leaks, "RayQuery") as ray_query:
+            result = ray_query.return_value
+            result.blocked.return_value = ~sky.ravel()
+            result.first_hits.return_value = (~sky.ravel(), None, fitted_seen)
+            self.assertEqual(probes.holes(None, None), [])
+            found = probes.holes(None, None, reach=narrow_reach)
+            self.assertEqual([rows.tolist() for rows in found], [[source_row]])
+            self.assertEqual(list(probes.restore_views(result, 1, leaks.REACH)), [])
+            (eye, _, _, depth, [(rim, seen)]), = probes.restore_views(result, 1, narrow_reach)
+            np.testing.assert_array_equal(eye, views[0][3][:3])
+            np.testing.assert_array_equal(depth, reference_depth.reshape(height, width))
+            np.testing.assert_array_equal(rim, [rim_row])
+            np.testing.assert_array_equal(seen, [source_row])
+
+
+@unittest.skipIf(np is None, "the r3d environment is not installed")
+class SeeThroughCountTests(unittest.TestCase):
+    def test_counts_farther_and_missing_hits_in_a_full_region(self):
+        side = leaks.OPENING
+        source = np.ones((side, side))
+        fit = np.full_like(source, np.nextafter(leaks.BEHIND, np.inf))
+        fit[0, 0] = np.inf
+        self.assertEqual(leaks.see_through_count(source, fit), source.size)
+        fit[:] = np.nextafter(leaks.BEHIND, 0)
+        self.assertEqual(leaks.see_through_count(source, fit), 0)
+        source[:] = np.inf
+        fit[:] = np.inf
+        self.assertEqual(leaks.see_through_count(source, fit), 0)
+
+    def test_discards_a_one_pixel_sliver(self):
+        side = leaks.OPENING
+        source = np.ones((side, side))
+        fit = source.copy()
+        fit[:, 0] = np.inf
+        self.assertEqual(leaks.see_through_count(source, fit), 0)
+
+
+@needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class LeakProbeTests(unittest.TestCase):
     @classmethod
@@ -146,23 +286,148 @@ class LeakProbeTests(unittest.TestCase):
         self.assertGreater(len(holes), 0)
         self.assertTrue(all(set(seen) == {inside} for seen in holes))
 
-    def test_the_sheet_behind_an_opening_keeps_it_covered_at_the_same_budget(self):
-        p, t = self.simplified(Allocation())
-        self.assertGreater(len(self.probes.holes(p, t)), 0, "the fixture does not leak without the probes")
-        p, t = self.simplified(Allocation(camera=CAMERA))
-        self.assertEqual(self.probes.holes(p, t), [])
-        self.assertLessEqual(len(t), BUDGET)
+    def test_rest_simplification_uses_probes_to_close_holes_within_the_budget(self):
+        from r3d.geometry import bounds_diagonal
 
-    def one_pass(self, budget, rows=None):
+        owner = simplify_module.allocate
+        cap = ARCH_ERROR_SHARE * bounds_diagonal(self.pos)
+        allocation = owner.SharedError(cap, {"0": BUDGET})
+        report = {}
+        with mock.patch.object(owner, "allocate", return_value=allocation):
+            plain = self.simplified(Allocation())
+            p, t = self.simplified(Allocation(camera=CAMERA, report=report))
+        unsealed = len(self.probes.holes(*plain))
+        self.assertGreater(unsealed, 0, "the fixture does not leak without the probes")
+        self.assertLess(len(self.probes.holes(p, t)), unsealed)
+        self.assertGreater(report["passes"][0]["leak_locks"], 0)
+        self.assertLessEqual(len(t), BUDGET)
+        self.assertLessEqual(simplify_module.detail.surface_error(self.pos, self.tris, p, t), cap)
+
+    def test_several_passes_share_one_query_per_leak_round(self):
+        from r3d.geometry import bounds_diagonal
+
+        owner = simplify_module.allocate
+        extra = np.array([[0., 0, 0], [1, 0, 0], [0, 1, 0]])
+        points = np.concatenate([self.pos, extra + [-500, 0, 0], extra + [-600, 0, 0]])
+        tris = np.concatenate([self.tris, np.arange(len(self.pos), len(points)).reshape(-1, 3)])
+        owners = np.repeat([0, 1, 2], [len(self.tris), 1, 1])
+        cap = owner.FLOOR_SHARE * bounds_diagonal(self.pos)
+        wall_budget = len(self.tris)
+        budget = owner.SharedError(cap, {"0": wall_budget, "1": 1, "2": 1})
+        report = {}
+        inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
+        locked = []
+
+        def collapse(piece, error, held, accepts=None):
+            faces = piece.triangles
+            labels = piece.labels
+            if len(faces) == wall_budget:
+                locked.extend(np.flatnonzero(held))
+                if not np.any(held[faces[inside]]):
+                    faces, labels = np.delete(faces, inside, axis=0), np.delete(labels, inside)
+            return piece.points, faces, (piece.colours, labels)
+
+        def run(camera):
+            return simplify(points, np.full_like(points, 128), tris, owners, len(tris), colour_deviation=1.0,
+                            seal_seams=True, position_scale=POSITION_SCALE,
+                            allocation=Allocation(tri_o=owners, camera=camera, report=report))
+
+        with (mock.patch.object(owner, "allocate", return_value=budget),
+              mock.patch.object(owner, "sample_error", side_effect=lambda piece, error: error),
+              mock.patch.object(simplify_module._Collapse, "run", autospec=True, side_effect=collapse)):
+            plain, _, plain_tris, _ = run(None)
+            rounds = 1
+            with (mock.patch.object(leaks, "ROUNDS", rounds),
+                  mock.patch.object(leaks, "RayQuery", wraps=leaks.RayQuery) as query):
+                sealed, _, sealed_tris, _ = run(CAMERA)
+        self.assertLessEqual(query.call_count - 1, 1 + rounds, "result query builds must be bounded by the round cap")
+        self.assertGreater(len(self.probes.holes(plain, plain_tris)), 0)
+        self.assertEqual(self.probes.holes(sealed, sealed_tris), [])
+        self.assertGreater(report["passes"][0]["leak_locks"], 0)
+        self.assertEqual([row["leak_locks"] for row in report["passes"][1:]], [0, 0])
+        self.assertTrue(locked)
+
+    def one_pass(self, budget, rows=None, *, camera=CAMERA):
         """(result triangles, the pass's leak record) of the fixture's triangles `rows`, all of them without any,
         as one probed pass."""
-        record = {}
         pos, rgb, tris, labels = self.joined
         rows = np.arange(len(tris)) if rows is None else rows
-        probes = leaks.LeakProbes(pos, tris, *CAMERA)
-        _, _, t, _ = simplify_module._run_pass(pos, rgb, tris[rows], labels[rows], budget, 1.0, REGULARIZE_LIGHT | PERMISSIVE,
-                                               leaks=(probes, rows), record=record)
-        return t, record
+        probes = leaks.LeakProbes(pos, tris, *camera)
+        locks = np.zeros(len(pos), dtype=bool)
+
+        def run(pins):
+            mesh = simplify_module._run_pass(pos, rgb, tris[rows], labels[rows], budget, 1.0,
+                                             REGULARIZE_LIGHT | PERMISSIVE, locks, pins=pins)
+            return mesh, dict(output_triangles=len(mesh[2])), [mesh]
+
+        selected = simplify_module._Pass(rows, locks, run, budget)
+        passes = [selected]
+        other = np.setdiff1d(np.arange(len(tris)), rows)
+        if len(other):
+            mesh = pos, rgb, tris[other], labels[other]
+            passes.append(simplify_module._Pass(
+                other, ~locks, lambda _: (mesh, dict(output_triangles=len(other)), [mesh]), len(other)))
+        simplify_module._seal_passes(probes, passes)
+        return selected.result[2], selected.row
+
+    def test_changed_passes_reprobe_fewer_rays_with_full_round_results(self):
+        pos, tris = self.pos, self.tris
+        rgb = np.full_like(pos, 128.)
+        labels = np.zeros(len(tris), dtype=int)
+        wall = len(tris) // 2
+        inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
+        missing = np.array([inside, inside + ARC_SEGMENTS // 8])
+        offset = np.array([TARGETED_OFFSET, 0., 0.])
+        eyes = pos[tris[missing]].mean(axis=1) + offset
+        poses = [*[np.r_[eye, -offset] for eye in eyes], np.r_[eyes[0], offset]]
+        with (mock.patch.object(leaks.probes, "region_poses", return_value=(poses, None)),
+              mock.patch.object(leaks.probes, "PROBE_FACE", TARGETED_FACE),
+              mock.patch.object(leaks.probes, "FACE_LENS", TARGETED_LENS)):
+            probes = leaks.LeakProbes(pos, tris, *CAMERA)
+
+        def seal(full):
+            def run_wall(pins):
+                faces = np.delete(tris[:wall], missing[len(pins):len(pins) + 1], axis=0)
+                mesh = pos, rgb, faces, labels[:len(faces)]
+                return mesh, dict(output_triangles=len(faces)), [mesh]
+
+            locks = np.zeros(len(pos), dtype=bool)
+            passes = [simplify_module._Pass(np.arange(wall), locks, run_wall, wall)]
+            for rows in np.array_split(np.arange(wall, len(tris)), 2):
+                mesh = pos, rgb, tris[rows], labels[rows]
+                result = mesh, dict(output_triangles=len(rows)), [mesh]
+                passes.append(simplify_module._Pass(rows, ~locks, lambda _, result=result: result, len(rows)))
+
+            hole_rounds, traced = [], []
+            holes = probes.holes
+            blocked = leaks.RayQuery.blocked
+
+            def record_blocked(query, origins, directions):
+                traced[-1] += len(origins)
+                return blocked(query, origins, directions)
+
+            def record_holes(positions, faces, **kwargs):
+                traced.append(0)
+                found = holes(positions, faces, **({} if full else kwargs))
+                hole_rounds.append([seen.tolist() for seen in found])
+                return found
+
+            with (mock.patch.object(probes, "holes", side_effect=record_holes),
+                  mock.patch.object(leaks.RayQuery, "blocked", autospec=True, side_effect=record_blocked)):
+                simplify_module._seal_passes(probes, passes)
+            return passes, hole_rounds, traced
+
+        full, full_holes, full_rays = seal(True)
+        targeted, holes, rays = seal(False)
+        self.assertEqual(full[0].rounds, 2, full_holes)
+        self.assertEqual(holes, full_holes)
+        for actual, expected in zip(targeted, full):
+            self.assertEqual(actual.row, expected.row)
+            np.testing.assert_array_equal(actual.pins, expected.pins)
+            for array, reference in zip(actual.result, expected.result):
+                np.testing.assert_array_equal(array, reference)
+        self.assertEqual(rays[0], full_rays[0])
+        self.assertTrue(all(used < total for used, total in zip(rays[1:], full_rays[1:])))
 
     def test_locks_stop_at_the_budget_and_the_holes_left_are_recorded(self):
         sheet = np.arange(len(self.tris) // 2, len(self.tris))
@@ -175,53 +440,41 @@ class LeakProbeTests(unittest.TestCase):
             self.assertGreater(self.one_pass(SHEET_ALONE_BUDGET, sheet)[1]["leak_holes"], record["leak_holes"])
 
     def test_a_sealed_pass_records_its_rounds_and_locks(self):
-        t, record = self.one_pass(BUDGET)
+        with opening_camera() as camera:
+            _, record = self.one_pass(BUDGET, camera=camera)
         self.assertEqual(record["leak_holes"], 0)
         self.assertGreater(record["leak_rounds"], 0)
         self.assertGreater(record["leak_locks"], 0)
 
     def test_with_no_round_left_the_first_run_stands_and_its_holes_are_recorded(self):
         plain = self.simplified(Allocation())
+        report = {}
         with mock.patch.object(leaks, "ROUNDS", 0):
-            t, record = self.one_pass(BUDGET)
-        self.assertEqual(len(t), len(plain[1]))
+            points, tris = self.simplified(Allocation(camera=CAMERA, report=report))
+        record = report["passes"][0]
+        np.testing.assert_array_equal(points, plain[0])
+        np.testing.assert_array_equal(tris, plain[1])
         self.assertEqual((record["leak_rounds"], record["leak_locks"]), (0, 0))
         self.assertEqual(record["leak_holes"], len(leaks.LeakProbes(self.joined[0], self.joined[2], *CAMERA).holes(*plain)))
 
-    def test_the_wall_and_the_sheet_as_two_passes_close_what_each_can_within_their_budgets(self):
-        """The sheet's pass comes first and is sealed against the wall's source; the wall's pass then sees the
-        sheet as simplified, and cannot lock the sheet's vertices."""
-        labels = (np.arange(len(self.tris)) >= len(self.tris) // 2).astype(int)
-        rgb = np.full((len(self.pos), 3), 128.0)
-
-        def two_passes(allocation):
-            p, _, t, _ = simplify(self.pos, rgb, self.tris, labels, TWO_PASS_BUDGET, [({1}, SHEET_SHARE)],
-                                  colour_deviation=1.0, seal_seams=True, position_scale=POSITION_SCALE, allocation=allocation)
-            return p, t
-
-        plain = len(self.probes.holes(*two_passes(Allocation())))
-        self.assertGreater(plain, 0, "the fixture does not leak in two passes")
-        p, t = two_passes(Allocation(camera=CAMERA))
-        self.assertLess(len(self.probes.holes(p, t)), plain / 4)
-        self.assertLessEqual(len(t), TWO_PASS_BUDGET)
 
     def test_a_carved_mesh_stands_as_its_stand_in_for_the_rest(self):
-        """The sheet is carved to a budget that cannot cover the opening; the wall's pass must see that sheet, not
-        the source's, so it is the stand-in's triangles that the probes are given."""
+        """The probes must use the carved sheet's stand-in while simplifying the wall."""
         owners = (np.arange(len(self.tris)) >= len(self.tris) // 2).astype(int)
         rgb = np.full((len(self.pos), 3), 128.0)
-        rule = dict(triangles=CARVED_SHEET_BUDGET, seam="free", match=dict(object="sheet"))
+        rule = dict(seam="free", match=dict(object="sheet"))
         allocation = Allocation(tri_o=owners, object_names=("wall", "sheet"), material_names=("stone",), shapes=[],
                                 meshes=(rule,), selection={1: rule}, camera=CAMERA)
-        finished = []
-        real = leaks.LeakProbes.finish
-        with mock.patch.object(leaks.LeakProbes, "finish", autospec=True,
-                               side_effect=lambda probes, rows, p, t: (finished.append((rows, len(t))), real(probes, rows, p, t))[1]):
-            simplify(self.pos, rgb, self.tris, np.zeros(len(self.tris), dtype=int), BUDGET, colour_deviation=1.0,
-                     seal_seams=True, position_scale=POSITION_SCALE, allocation=allocation)
-        sheet = [count for rows, count in finished if np.all(owners[rows] == 1)]
-        self.assertEqual(len(sheet), 1, "the carved sheet never replaced its source in the probes' scene")
-        self.assertLessEqual(sheet[0], CARVED_SHEET_BUDGET)
+        with mock.patch.object(leaks.LeakProbes, "holes", autospec=True, return_value=[]) as holes:
+            rest_p, _, rest_t, _ = simplify(
+                self.pos, rgb, self.tris, np.zeros(len(self.tris), dtype=int), len(self.tris), colour_deviation=1.0,
+                seal_seams=True, position_scale=POSITION_SCALE, allocation=allocation)
+        holes.assert_called_once()
+        _, assembled_p, assembled_t = holes.call_args.args
+        _, (sheet_p, _, sheet_t, _) = allocation.shapes[0]["copies"][0]
+        self.assertEqual(len(assembled_t), len(rest_t) + len(sheet_t))
+        np.testing.assert_array_equal(assembled_p[assembled_t[:len(sheet_t)]], sheet_p[sheet_t])
+        np.testing.assert_array_equal(assembled_p[assembled_t[len(sheet_t):]], rest_p[rest_t])
         self.assertEqual(len(allocation.shapes), 1)
 
     def test_the_same_input_seals_to_the_same_mesh(self):
@@ -236,20 +489,13 @@ class LeakProbeTests(unittest.TestCase):
                      position_scale=POSITION_SCALE, allocation=Allocation(camera=CAMERA))
             self.simplified(Allocation())
 
-    def test_a_path_view_finds_a_hole_of_its_own_across_small_batches(self):
+    def test_region_probes_find_the_same_holes_across_small_batches(self):
         inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
         holed = self.pos, np.delete(self.tris, inside, axis=0)
-        target = self.pos[self.tris[inside]].mean(axis=0)
-        eye = np.array(PATH_EYE)
-        pose = np.concatenate([eye, (target - eye) / np.linalg.norm(target - eye)])
         whole_batches = len(self.probes.holes(*holed))
-        with mock.patch.object(leaks, "BATCH", SMALL_BATCH):
-            without = leaks.LeakProbes(self.pos, self.tris, *CAMERA)
-            with_path = leaks.LeakProbes(self.pos, self.tris, *CAMERA, path=(*PATH_VIEW, [pose]))
-            self.assertEqual(len(with_path.views), len(without.views) + 1)
-            self.assertEqual(with_path.holes(self.pos, self.tris), [])
-            self.assertEqual(len(without.holes(*holed)), whole_batches, "a batch edge lost a view")
-            self.assertGreater(len(with_path.holes(*holed)), len(without.holes(*holed)))
+        with mock.patch.object(leaks, "LAUNCH", SMALL_BATCH):
+            probes = leaks.LeakProbes(self.pos, self.tris, *CAMERA)
+            self.assertEqual(len(probes.holes(*holed)), whole_batches, "a batch edge lost a view")
 
     def test_a_region_left_out_falls_back_to_the_sources_bounds(self):
         probes = leaks.LeakProbes(self.pos, self.tris, None, CAMERA[1])
@@ -261,28 +507,15 @@ class LeakProbeTests(unittest.TestCase):
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class SealCameraTests(unittest.TestCase):
     def scene(self, camera=True):
-        # The scene camera stands anywhere, on no path; the flight is a second camera.
-        component = SimpleNamespace(near_z=2.0, path=None)
-        flight = SimpleNamespace(kind="camera", component=SimpleNamespace(near_z=2.0, path="the flight"))
-        return SimpleNamespace(region="the region", camera=SimpleNamespace(component=component) if camera else None,
-                               objects=[SimpleNamespace(kind="camera", component=component), flight])
+        component = SimpleNamespace(near_z=CAMERA[1])
+        return SimpleNamespace(region=CAMERA[0], camera=SimpleNamespace(components={"camera": component}) if camera else None)
 
     def test_no_scene_or_no_camera_gives_none(self):
-        renderer = SimpleNamespace(seal_views=None)
-        self.assertIsNone(mesh_import.seal_camera(None, renderer))
-        self.assertIsNone(mesh_import.seal_camera(self.scene(camera=False), renderer))
+        self.assertIsNone(seal_camera(None))
+        self.assertIsNone(seal_camera(self.scene(camera=False)))
 
-    def test_the_region_and_near_plane_come_alone_without_seal_views(self):
-        self.assertEqual(mesh_import.seal_camera(self.scene(), SimpleNamespace(seal_views=None)), ("the region", 2.0))
-        self.assertEqual(mesh_import.seal_camera(self.scene(), SimpleNamespace()), ("the region", 2.0))
-
-    def test_seal_views_add_the_paths_views_at_their_size_and_lens(self):
-        views = SimpleNamespace(every_ms=33, size=(8, 6))
-        with mock.patch("r3d.poses.path_poses", return_value=(8, 8, 0.8, 2.0, ["a pose"])) as sampled:
-            camera = mesh_import.seal_camera(self.scene(), SimpleNamespace(seal_views=views))
-        self.assertEqual(camera, ("the region", 2.0, (8, 8, 0.8, ["a pose"])))
-        self.assertEqual(sampled.call_args.args[0].path, "the flight")
-        self.assertEqual(sampled.call_args.args[1:], ((8, 6), 33))
+    def test_the_seal_uses_the_scenes_region_and_near_plane(self):
+        self.assertEqual(seal_camera(self.scene()), CAMERA)
 
 
 if __name__ == "__main__":

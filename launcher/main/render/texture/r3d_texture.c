@@ -252,12 +252,29 @@ r3d_texture_texturing_from_asset(const asset_view_t* uvs, const asset_pack_t* pa
     return ASSET_OK;
 }
 
+size_t
+r3d_mesh_textures_bytes(const asset_view_t* uvs) {
+    return sizeof(r3d_mesh_textures_t) + ((size_t)r3d_texture_uvs_material_count(uvs) * sizeof(r3d_texture_t));
+}
+
+asset_status_t
+r3d_mesh_textures_open(const asset_view_t* uvs, const asset_pack_t* pack, const char* mesh_id,
+                       const r3d_lit_mesh_t* mesh, r3d_mesh_textures_t* block) {
+    block->texels = NULL;
+    return r3d_texture_texturing_from_asset(uvs, pack, mesh_id, mesh, block->materials,
+                                            r3d_texture_uvs_material_count(uvs), &block->texturing);
+}
+
+asset_status_t
+r3d_texture_open_uvs(const asset_pack_t* pack, const char* mesh_id, asset_view_t* uvs) {
+    return r3d_lit_mesh_open_sibling(pack, mesh_id, R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, false, uvs);
+}
+
 asset_status_t
 r3d_texture_mesh_cuts(const asset_pack_t* pack, const char* mesh_id, bool* cuts) {
     *cuts = false;
     asset_view_t uvs;
-    asset_status_t status =
-        r3d_lit_mesh_open_sibling(pack, mesh_id, R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, false, &uvs);
+    asset_status_t status = r3d_texture_open_uvs(pack, mesh_id, &uvs);
     if (status != ASSET_OK || uvs.data == NULL) {
         return status;
     }

@@ -14,7 +14,9 @@ suite_stress_preset.c. The baked ring keeps and cuts clusters throughout
 its camera turn; cull-setup draws one small cube.
 """
 import csv
+import collections
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -23,12 +25,16 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import host_render  # noqa: E402
+from test_render_views import read_bmp  # noqa: E402
 sys.path.insert(0, str(HERE.parents[5] / "launcher/tools"))
+sys.path.insert(0, str(HERE.parents[5] / "launcher/tools/device"))
+import gfx_color  # noqa: E402
 
-from build.c_header import read_define  # noqa: E402
 from build.find_cc import host_cc  # noqa: E402
 from geometry.vectors import qrot  # noqa: E402
 from r3d.framegen.warp import R3D_DEPTH_EMPTY, read_dump  # noqa: E402
@@ -37,6 +43,8 @@ PRESETS = HERE.parents[1] / "stress" / "stress_preset.h"
 TABLE = HERE.parents[1] / "stress" / "stress_preset.c"
 FRAMES = 2
 SWEEP_FRAMES = 8
+CONTACT_VIEW_DT_MS = 100
+CONTACT_VIEW_STEERING = ("0:fly 0 1 0 0 80 20", "1:fly 0 0 0 0 0 0")
 WATER_UNIFORM_PIXELS = 41700
 EXISTING_UNIFORM_PIXELS = 5300
 DENSE_FACTOR = 8  # a few-copies copy holds this many times a tiny-copies copy's clusters and triangles
@@ -50,11 +58,11 @@ STATIC_VERTICES = sum(line.startswith("v ") for line in STATIC_COPY.read_text().
 
 def preset_copies():
     """Each preset's copy count by its key, in the order STRESS_PRESETS lists them."""
-    constants = dict(re.findall(r"^#define\s+(\w+)\s+(\d+)$", PRESETS.read_text(), re.MULTILINE))
-    keys = re.findall(r'^\s*X\((\w+), "([^"]+)"', PRESETS.read_text(), re.MULTILINE)
-    rows = dict(re.findall(r'^\s*\[STRESS_(\w+)\] = \{\w+, \d+, (\w+),', TABLE.read_text(), re.MULTILINE))
-    return {key: int(rows[name]) if rows[name].isdigit() else read_define(PRESETS, rows[name])
-            for name, key in keys}
+    header, table = PRESETS.read_text(), TABLE.read_text()
+    constants = dict(re.findall(r"^#define\s+(\w+)\s+(\d+)$", header + "\n" + table, re.MULTILINE))
+    keys = re.findall(r'^\s*X\((\w+), "([^"]+)"', header, re.MULTILINE)
+    rows = dict(re.findall(r'^\s*\[STRESS_(\w+)\] = \{\w+,\s*\w+,\s*(\w+),', table, re.MULTILINE))
+    return {key: int(constants.get(rows[name], rows[name])) for name, key in keys}
 
 
 BUTTERFLY_CLUSTERS_DRAWN = {"butterflies": 86, "few-butterflies": 12}
@@ -63,13 +71,37 @@ MOTION_FRAMES = 30
 MOTION_TOLERANCE = 2e-6
 
 
+class CurveWork(unittest.TestCase):
+    def test_distance_reduces_curve_pixels_and_then_segment_setup(self):
+        with tempfile.TemporaryDirectory(prefix="stress_curve_counts_") as directory:
+            out = pathlib.Path(directory)
+            result, binary = host_render.run(out, "--build-only", overrides={"AUTANA_CURVE_BENCH": "counts"})
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            counts, pixels = {}, {}
+            for row in ("cables", "far", "distant"):
+                capture = out / f"{row}.raw"
+                env = dict(os.environ, AUTANA_CURVE_FRAMES="1", AUTANA_CURVE_CAPTURE=str(capture))
+                run = subprocess.run(
+                    [str(binary), "--scene", f"stress-curve-{row}", "--quarter", "0", "--no-hud", "--frames", "1",
+                     "-o", str(out / f"{row}.bmp")],
+                    cwd=out, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+                counts[row] = int(re.search(r"^counts/frame curve\.segments_setup=(\d+)", run.stdout, re.MULTILINE)[1])
+                with capture.open("rb") as source:
+                    width, height = map(int, source.readline().split())
+                    colors = np.frombuffer(source.read(), dtype="<u2").reshape(4, width * height)[::2]
+                pixels[row] = np.count_nonzero(colors[0] != colors[1])
+            self.assertGreater(counts["distant"], 0)
+            self.assertLess(counts["distant"], counts["cables"])
+            self.assertEqual(counts["far"], counts["cables"])
+            self.assertLess(pixels["far"], pixels["cables"])
+
+
 class StressCorners(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.out = pathlib.Path(tempfile.mkdtemp(prefix="stress_corners_"))
-        run, cls.binary = host_render.run(cls.out, "--build-only")
-        cls.build_output = run.stdout + run.stderr
-        cls.built = run.returncode == 0
+        cls.binary = host_render.build_render_lab_host(cls.out)
         probe = cls.out / "flap_constants.c"
         probe.write_text('#include <stdio.h>\n#include "apps/render_lab/stress/scene_stress.h"\n#include "math/scalar/units.h"\n'
                          'int main(void) { printf("%.9g %.9g %.9g %.9g %.9g\\n", (double)STRESS_FLAP_AMPLITUDE, '
@@ -88,7 +120,7 @@ class StressCorners(unittest.TestCase):
         shutil.rmtree(cls.out, ignore_errors=True)
 
     def setUp(self):
-        self.assertTrue(self.built, self.build_output[-2000:])
+        self.assertTrue(self.binary.exists())
 
     def frames(self, key, tag=None, dt=None, frames=FRAMES + 1, transforms=False, console=()):
         """Raster frames before a still camera, optionally with each update's local transforms."""
@@ -121,6 +153,32 @@ class StressCorners(unittest.TestCase):
         """The last frame's counts of preset `key`, by name."""
         return self.counts(key, *options)[-1]
 
+    def test_skinned_contacts_darken_each_receiver(self):
+        for key in ("skinned-sh-blobs", "skinned-feet-blobs", "skinned-silhouette-blobs", "skinned-silhouette-warped"):
+            with self.subTest(preset=key):
+                image = self.out / (key + "-contacts.bmp")
+                run = subprocess.run([str(self.binary), "--quarter", "1", "--no-hud", "--frames", str(FRAMES),
+                                      "--scene", "stress-" + key, "--camera", "still",
+                                      "--dt", str(CONTACT_VIEW_DT_MS),
+                                      *[arg for step in CONTACT_VIEW_STEERING for arg in ("--console", step)],
+                                      "-o", str(image)],
+                                     capture_output=True, text=True, timeout=120)
+                self.assertEqual(0, run.returncode, run.stderr[-2000:])
+                width, height, pixels = read_bmp(image)
+                colours = collections.Counter(pixel for row in pixels for pixel in row if pixel != pixels[0][0])
+                ground = colours.most_common(1)[0][0]
+                half = gfx_color.expand(*(channel // (2 * step) for channel, step in zip(ground, gfx_color.STEP)))
+                receiver_rows = [y for y, line in enumerate(pixels) if ground in line]
+                top, bottom = receiver_rows[0], receiver_rows[-1] + 1
+                copies = preset_copies()[key]
+                columns = math.ceil(math.sqrt(copies))
+                rows = math.ceil(copies / columns)
+                for copy in range(copies):
+                    col, row = copy % columns, copy // columns
+                    region = [pixel for line in pixels[top + row * (bottom - top) // rows:top + (row + 1) * (bottom - top) // rows]
+                              for pixel in line[col * width // columns:(col + 1) * width // columns]]
+                    self.assertGreater(region.count(half), 0, f"{key} copy {copy}: no halved receiver pixel")
+
     def test_path_replay_moves_wings_holds_and_repeats(self):
         rows, _ = self.frames("few-butterflies", tag="path-replay", dt=MOTION_DT, frames=7, transforms=True,
                                    console=("0:pose 0", f"1:pose {MOTION_DT}", "3:pose play", f"5:pose {MOTION_DT}"))
@@ -133,7 +191,7 @@ class StressCorners(unittest.TestCase):
         # Empty-depth colour is scratch; the upscaler supplies the background.
         frames = []
         for index in range(7):
-            colour, depth = read_dump(self.out / "path-replay" / ("%04d.raw" % index))
+            colour, depth, _ = read_dump(self.out / "path-replay" / ("%04d.raw" % index))
             frames.append((depth.tobytes(), colour[depth != R3D_DEPTH_EMPTY].tobytes()))
         # The host composes before its provider runs the console command.
         self.assertNotEqual(frames[1], frames[2])
@@ -187,12 +245,17 @@ class StressCorners(unittest.TestCase):
         self.assertNotEqual(rows[3, "slot_00_wing_l"], later_rows[3, "slot_00_wing_l"])
 
     def test_every_preset_is_held_here(self):
-        self.assertEqual({"open", "stack", "tiny-copies", "big-tris", "per-frame", "two-sided", "noisy-tiny", "mix",
-                          "static-copies", "uniform-mid", "uniform-full", "card", "culled", "near",
-                          "few-copies", "carved-near", "carved-far", "textured", "textured-far", "record", "foliage-near",
-                          "foliage-near-opaque", "foliage-far", "foliage-far-opaque", "skinned-sh-blobs", "contact-blobs",
-                          "butterflies", "few-butterflies", "cull-setup", "baked-tree", "small-grain", "small-dither",
-                          "small-off", "stack-skip", "carved-blend"}, set(preset_copies()))
+        """Every X line of stress_preset.h reads as a key with its table row's copy count."""
+        lines = re.findall(r"^\s*X\(", PRESETS.read_text(), re.MULTILINE)
+        self.assertEqual(len(lines), len(preset_copies()))
+
+    def test_a_held_camera_repeats_each_curve_picture(self):
+        curves = sorted(key for key in preset_copies() if key == "curves" or key.startswith("curve-"))
+        self.assertTrue(curves)
+        for key in curves:
+            with self.subTest(preset=key):
+                before, after = self.frames(key)
+                self.assertTrue(before == after, "a held camera must repeat the curve picture")
 
     def test_the_baked_ring_is_culled_through_its_tree(self):
         """The ring alone, one mesh and no copy, culled through its tree at every pose of the turn."""

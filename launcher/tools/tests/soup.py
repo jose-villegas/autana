@@ -6,14 +6,10 @@ from types import SimpleNamespace
 import numpy as np
 
 from r3d.import_settings import LIGHT_MODE_BAKED, load_light
-from r3d import ray_query
-from r3d.geometry import corner_normals
+from r3d.geometry import BOX_FACES, corner_normals
 from r3d.light import LIGHT_GAMMA
 from r3d.ray_query import RayQuery
 from tests import r3d_env  # noqa: F401  (keeps Windows LLVM loaded until exit)
-
-# Every ray query the tests make, in the bake too, traces one ray at a time: no LLVM needed.
-ray_query.VARIANT = "scalar_rgb"
 
 
 class Soup:
@@ -29,9 +25,7 @@ def box(extents):
     """An axis-aligned box centred on the origin with outward-facing triangles."""
     half = np.asarray(extents, dtype=np.float64) / 2.0
     corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=np.float64) * half
-    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-    faces = [tri for a, b, c, d in quads for tri in ((a, b, c), (a, c, d))]
-    soup = Soup(corners, faces)
+    soup = Soup(corners, BOX_FACES)
     centre = corners.mean(axis=0)
     for index, (a, b, c) in enumerate(soup.faces):
         normal = np.cross(corners[b] - corners[a], corners[c] - corners[a])
@@ -51,11 +45,40 @@ def rays(soup):
     return RayQuery(soup.vertices, soup.faces)
 
 
+class Open:
+    """Ray queries without a mesh, on `ray_query.VARIANT`: nothing blocks."""
+
+    def __init__(self):
+        from r3d import mitsuba_reference, ray_query
+
+        self.mi = mitsuba_reference.import_mitsuba()
+        self.mi.set_variant(ray_query.VARIANT)
+
+    def device_blocked(self, ray, active=True):
+        import drjit as dr
+
+        return dr.zeros(self.mi.Bool, dr.width(ray.d))
+
+    positions, tris = np.empty((0, 3)), np.empty((0, 3), int)
+
+    def first_hits(self, origins, directions):
+        return np.zeros(len(origins), bool), np.zeros(len(origins)), np.zeros(len(origins), int)
+
+
 def sun(direction=(0, 1, 0), color=(1, 1, 1), intensity=1):
     light = load_light(dict(type="directional", mode=LIGHT_MODE_BAKED, color=list(color), intensity=intensity),
                        [0, 0, 0], "test light")
     light["direction"] = direction
     return light
+
+
+def lamp(position, range_, cone=None, rotation=(0, 0, 0), color=(1, 1, 1), intensity=1):
+    """A baked point light, or with `cone` (inner, outer degrees) a spot shining down -Y turned by `rotation`."""
+    fields = dict(type="point" if cone is None else "spot", mode=LIGHT_MODE_BAKED, color=list(color),
+                  intensity=intensity, range=range_)
+    if cone is not None:
+        fields.update(inner_angle=cone[0], outer_angle=cone[1])
+    return load_light(fields, list(rotation), "test light", position)
 
 
 # The bounce scene: a large floor facing +y at y = 0 and a large wall at x = 0 facing it, lit by a sun on the wall's
@@ -134,11 +157,11 @@ def edge_counts(faces):
     return np.unique(edges, axis=0, return_counts=True)[1]
 
 
-def split_sphere(seed, budget, seam, report=None):
+def split_sphere(seed, seam, report=None):
     from r3d.simplify import Allocation
 
     points, faces = sphere(seed)
     owners = (points[faces].mean(axis=1)[:, 0] > 0).astype(int)
     allocation = Allocation(tri_o=owners, object_names=('left', 'right'), material_names=('plain',), report=report,
-                            meshes=({'match': {'object': 'left'}, 'triangles': budget, 'seam': seam},))
+                            meshes=({'match': {'object': 'left'}, 'seam': seam},))
     return points, faces, owners, allocation

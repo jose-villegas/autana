@@ -192,19 +192,19 @@ class DeviceReportArgumentsTest(unittest.TestCase):
         self.dir = pathlib.Path(temp.name)
         self.calls = self.dir / "calls.txt"
 
-    def run_report(self, *arguments, board="", suite=""):
+    def run_report(self, *arguments, board="", suite="", seconds="1"):
         script = (
-            'report_name=t; report_dir="$1"; report_timeout=1; report_suite="$4"\n'
+            'report_name=t; report_dir="$1"; report_timeout="$5"; report_suite="$4"\n'
             'report_generate() { :; }\n'
             '. "$2"\n'
             'calls="$3"\n'
             'autana() { echo "$*" >> "$calls"; return 1; }\n'
-            'shift 4\n'
+            'shift 5\n'
             'device_report_run "$@"\n')
         return subprocess.run(
             [self.bash, "-c", script, str(TOOLS / "quality" / "report_test_results.sh"),
              self.dir.as_posix(), (TOOLS / "device" / "device_report.sh").as_posix(),
-             self.calls.as_posix(), suite, "--no-restore",
+             self.calls.as_posix(), suite, seconds, "--no-restore",
              *(("--board", board) if board else ()), *arguments],
             cwd=self.dir, stdin=subprocess.DEVNULL, capture_output=True, text=True,
             timeout=60)
@@ -259,6 +259,11 @@ class DeviceReportArgumentsTest(unittest.TestCase):
         # device_report.sh is passing a flag autana would refuse outright.
         self.assertNotIn("--worktree", argv)
         self.assertNotIn("--purpose", argv)
+
+    def test_the_boot_time_report_uses_the_capture_default_when_the_cap_is_empty(self):
+        self.run_report("out.md", seconds="")
+        [call] = self.device_calls()
+        self.assertIn("selftest --out", call)
 
     def test_a_runsuite_report_calls_autana_suite_with_the_name_runs_and_flash(self):
         self.run_report("out.md", suite="run_gfx_suite")

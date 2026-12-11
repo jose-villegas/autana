@@ -65,8 +65,12 @@ quiet_error_lines() {
 
 quiet_failed_sections() {
     printf '%s\n' "$QUIET_FAILED_LABELS" | while IFS= read -r quiet_label; do
-        [ -z "$quiet_label" ] || sed -n "\\|^== $quiet_label ==$|,\\|^== |p" "$QUIET_LOG" |
-            tail -n "$QUIET_LIMIT"
+        [ -n "$quiet_label" ] || continue
+        # The label's header, then the end of its own output: the next section's header is not part of it. The
+        # header goes through the environment, which awk reads without escapes (-v would turn \x into an escape).
+        printf '== %s ==\n' "$quiet_label"
+        QUIET_HEADER="== $quiet_label ==" awk 'inside && /^== / { exit } inside { print }
+            $0 == ENVIRON["QUIET_HEADER"] { inside = 1 }' "$QUIET_LOG" | tail -n "$QUIET_LIMIT"
     done
 }
 

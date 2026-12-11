@@ -12,7 +12,6 @@ sweep.md to the output folder.
 """
 
 import argparse
-import ctypes
 import json
 import os
 import pathlib
@@ -26,6 +25,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 
+from r3d.host_memory import windows_memory
 from r3d.process_budget import PeakSampler
 from r3d import mitsuba_reference
 from r3d.import_settings import load_scene
@@ -37,15 +37,8 @@ from colour_maths import lab
 def available_memory_gib():
     """Host memory a new allocation can use now, in GiB."""
     if sys.platform == "win32":
-
-        class Status(ctypes.Structure):
-            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("phys", ctypes.c_ulonglong),
-                        ("avail", ctypes.c_ulonglong), ("page", ctypes.c_ulonglong), ("page_avail", ctypes.c_ulonglong),
-                        ("virt", ctypes.c_ulonglong), ("virt_avail", ctypes.c_ulonglong), ("ext", ctypes.c_ulonglong)]
-
-        status = Status(length=ctypes.sizeof(Status))
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
-        return status.avail / 2**30
+        physical, _ = windows_memory()
+        return physical / 2**30
     for line in pathlib.Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) / 2**20
@@ -180,7 +173,7 @@ def main(argv=None):
     sky = mitsuba_reference.sky_from(args)
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    background = scene.camera.component.background
+    background = scene.camera.components["camera"].background
     baseline = VramPeak.used()
 
     def picture(linear, covered):

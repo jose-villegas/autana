@@ -21,16 +21,6 @@ scene_hinge_open(scene_t* scene) {
     }
 }
 
-int
-scene_hinge_index(const scene_asset_t* asset, scene_row_t row) {
-    for (int i = 0; i < asset->hinge_count; i++) {
-        if (asset->hinges[i].entity == row) {
-            return i;
-        }
-    }
-    return -1;
-}
-
 static void
 apply_pose(const scene_hinge_t* hinge, float angle, transformf_t* local) {
     const transformf_t pose = hinge_pose(&hinge->joint, angle);

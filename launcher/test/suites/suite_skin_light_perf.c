@@ -40,7 +40,7 @@ open_model(const asset_pack_t* pack, anim_skeleton_t* skeleton, r3d_skin_t* skin
     char mesh_id[ASSET_NAME_MAX];
     memcpy(mesh_id, skin_id, mesh_length);
     mesh_id[mesh_length] = '\0';
-    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, mesh_id, bind),
+    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, mesh_id, bind, NULL),
                                   "skin_light_perf: model mesh missing; flash demo assets");
 }
 

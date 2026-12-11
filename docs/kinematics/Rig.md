@@ -12,7 +12,7 @@ Open circles mark the starts.
 ## Follow position
 
 `rig_follow_position` adds a target-relative offset along the bind's axes.
-The Cinemachine column maps names.<sup>[[149]](../Citations.md#unity-cinemachine-binding)</sup>
+The Cinemachine column maps names.<sup>[[144]](../Citations.md#unity-cinemachine-binding)</sup>
 
 | Bind | Cinemachine | Offset axes |
 |---|---|---|
@@ -28,7 +28,7 @@ p_{\mathrm{follow}} = p + Ro
 
 The world bind uses the identity for $R$. Target scale has no effect.
 
-The yaw bind follows the target's forward vector projected onto the horizontal plane.<sup>[[149]](../Citations.md#unity-cinemachine-binding)</sup>
+The yaw bind follows the target's forward vector projected onto the horizontal plane.<sup>[[144]](../Citations.md#unity-cinemachine-binding)</sup>
 When that projection is near zero, the offset uses world axes.
 
 ## Look rotation

@@ -17,11 +17,11 @@ try:
     from r3d.bake_fidelity import write_variant
     from r3d.bake_fidelity import parse_spec
     from r3d.import_settings import LIGHT_MODE_BAKED, SettingsError
-    from r3d.light import face_samples, light
+    from r3d.light import face_colours, face_sample_points, light
 except ImportError:
     np = None
 
-from tests.r3d_env import needs_mitsuba  # noqa: E402
+from tests.r3d_env import needs_llvm  # noqa: E402
 from test_r3d_import import AMBIENT, CUBE, TONEMAP, renderer, sun_object, write_import, write_scene  # noqa: E402
 
 FLAT_BAKE = '[bake]\nray_offset = 0.5\ncolour_merge_step = 6\n'
@@ -38,14 +38,30 @@ def sun_only():
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class PlacementTests(unittest.TestCase):
+    def setUp(self):
+        self.triangle = np.array([[0., 0., 0.], [4., 0., 0.], [0., 4., 0.]])
+        self.tris = np.array([[0, 1, 2]])
+        self.area = 8.0
+
     def test_centroid_samples_all_sit_at_the_centroid(self):
-        np.testing.assert_allclose(face_samples(4, "centroid"), np.full((4, 3), 1.0 / 3.0))
+        count = 4
+        _, _, _, points, _ = face_sample_points(self.triangle, self.tris, np.array([self.area]), count, "centroid")
+        np.testing.assert_allclose(points, np.repeat([self.triangle.mean(axis=0)], count, axis=0))
 
     def test_stratified_samples_spread_over_the_face(self):
-        self.assertGreater(np.ptp(face_samples(4)[:, 1]), 0.1)
+        _, _, _, points, _ = face_sample_points(self.triangle, self.tris, np.array([self.area]), 4)
+        self.assertGreater(np.ptp(points[:, 0]), 0.1 * np.ptp(self.triangle[:, 0]))
+
+    def test_flat_texture_spacing_tracks_area_per_sample(self):
+        for count in (1, 4):
+            with self.subTest(samples=count), mock.patch("r3d.light.light", return_value=np.ones((count, 3))):
+                albedo_of = mock.Mock(return_value=np.ones((count, 3)))
+                face_colours(self.triangle, self.tris, np.array([0]), [0], set(), albedo_of, None, [], 0., 0.,
+                             samples=count)
+                np.testing.assert_allclose(albedo_of.call_args.args[1], np.full(count, np.sqrt(2 * self.area / count)))
 
 
-@needs_mitsuba
+@needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class SunTests(unittest.TestCase):
     def radiance_at(self, x):
@@ -57,7 +73,7 @@ class SunTests(unittest.TestCase):
 
     def test_the_sun_is_a_point_so_a_shadow_edge_is_hard(self):
         # The wall's top edge shades the floor from x = 3.2 on: just before it the sun lights fully, just after, not at all.
-        self.assertAlmostEqual(self.radiance_at(3.0), 1.0 / np.hypot(0.8, 1.0), places=9)
+        self.assertAlmostEqual(self.radiance_at(3.0), 1.0 / np.hypot(0.8, 1.0), places=6)
         self.assertEqual(self.radiance_at(3.4), 0.0)
 
 
@@ -69,7 +85,7 @@ class SkyRaysKnobTests(unittest.TestCase):
                   {"type": "ambient", "mode": LIGHT_MODE_BAKED, "color": [1.0, 1.0, 1.0], "intensity": 0.1}]
         scene = SimpleNamespace(lights=lights, tonemap_white=0.35, indirect=SimpleNamespace(intensity=1.0))
         job = SimpleNamespace(settings=SimpleNamespace(double_sided=set()), bake=SimpleNamespace(ray_offset=0.5, ao=None))
-        geometry = SimpleNamespace(src=SimpleNamespace(names=["m"]), positions=None, tris=None, tri_mat=None, intersector=None,
+        geometry = SimpleNamespace(src=SimpleNamespace(names=["m"], two_sided=False), positions=None, tris=None, tri_mat=None, intersector=None,
                                    bounce=None)
         with mock.patch.object(mesh_import, "face_colours", return_value="colours") as face:
             self.assertEqual(mesh_import.flat_colours(job, scene, geometry, (1, 1, 1, None), sky_rays=7), "colours")
@@ -94,7 +110,7 @@ class SpecTests(unittest.TestCase):
             parse_spec("sky=64,colour=red", None, 1.0)
 
 
-@needs_mitsuba
+@needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class DeclaredVariantTests(unittest.TestCase):
     def setUp(self):

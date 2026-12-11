@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/job.h"
 #include "display/viewport.h"
 #include "math/geometry/planef.h"
 #include "math/linear/mat4f.h"
@@ -23,6 +24,7 @@
 #include "render/r3d_instance.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span.h"
+#include "render/raster_attachment.h"
 #include "render/raster_split.h"
 #include "render/render_view.h"
 
@@ -35,6 +37,13 @@ typedef struct r3d_lens {
     float depth_near;       /* inverse-depth encoding scale */
     float focal_x, focal_y; /* pixels a view unit spans at unit depth, as m's rows apply them */
 } r3d_lens_t;
+
+/* Lens space's z is view depth: the plane z = 0, read in mesh ticks. */
+static inline planef_t
+r3d_lens_depth_plane(const r3d_lens_t* lens) {
+    const float* f = lens->m.m[2];
+    return (planef_t){{f[0], f[1], f[2]}, f[3]};
+}
 
 /* 8 bytes: the screen position is snapped to r3d_span's subpixels once, so
  * every test on it is exact. A triangle with a vertex that has no position
@@ -51,7 +60,8 @@ void r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_sca
 /* The inverse-depth encoding's scale: a point at view depth z stores
  * depth_near / z, so depth_near is the nearest depth the 16 bits can tell
  * apart and the steps per unit at z are R3D_DEPTH_NEAREST depth_near / z^2.
- * Every instance of one picture must share it; the clip plane stays near_z. */
+ * Every instance of one picture is set from the picture's one value, a
+ * backdrop with R3D_BACKDROP_DEPTH_GAIN of it; the clip plane stays near_z. */
 static inline void
 r3d_lens_set_depth_near(r3d_lens_t* lens, float depth_near) {
     lens->depth_near = depth_near;
@@ -107,6 +117,19 @@ int r3d_pipeline_cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse
 int r3d_pipeline_cull(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse, uint16_t* out,
                       r3d_pipeline_work_t* work, r3d_depth_fit_t* fit);
 
+typedef struct {
+    uint16_t index;
+    uint16_t segments;
+} r3d_pipeline_curve_row_t;
+
+/* Lists the curves the lens keeps, adds their source segments, and lowers the optional depth fit. */
+int r3d_pipeline_fit_curves(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
+                            r3d_depth_fit_t* fit, float row_padding, r3d_pipeline_curve_row_t* visible,
+                            size_t* segments, uint32_t* curve_state, int first, int end);
+
+/* Marks the runs of `mesh`'s curves the lens keeps, for the pick and r3d_pipeline_fit_curves(). */
+void r3d_pipeline_mark_curve_runs(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, r3d_pipeline_work_t* work,
+                                  float row_padding, uint32_t* curve_state);
 /* r3d_pipeline_cull() keeping what r3d_lod_drawn_blending() draws: both
  * levels of each group blending in `blending`, for the dither. */
 int r3d_pipeline_cull_blending(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse,
@@ -126,6 +149,15 @@ typedef struct {
      * morph targets, up to R3D_LOD_MORPH_ONE. */
     uint8_t blend;
 } r3d_pipeline_rows_t;
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+struct r3d_hidden_slice {
+    raster_hidden_report_t report;
+    void* report_state;
+    int entry;
+    unsigned slice;
+};
+#endif
 
 /* True when every pixel of `target` under a cluster's box already holds
  * depth nearer than any its fill writes, so drawing it would change nothing,
@@ -169,16 +201,33 @@ typedef struct {
     const r3d_pipeline_rows_t* rows;
 } r3d_pipeline_part_t;
 
+/* Core-0 time each visible vertex saves when the transform splits: a fit of
+ * the forked transform over the stress rows gives 25.6–26.1 us per batch plus
+ * 190–215 ns per visible vertex (R² = 0.996). */
+#define R3D_TRANSFORM_SPLIT_VERTEX_NS 200
+
+int r3d_pipeline_vertex_count(const r3d_pipeline_part_t* parts, int part_count);
+
 /* The length of the shortest prefix of the parts' clusters, counted across
  * them in order, holding at least first_permille / JOB_SHARE_PERMILLE of their
  * vertices; 0 when there are none. */
-int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int first_permille);
+int r3d_pipeline_transform_split(const r3d_pipeline_part_t* parts, int part_count, int total, int first_permille);
 
-/* A row between 1 and height - 1 assigning top_permille / JOB_SHARE_PERMILLE
- * of estimated draw weight to the top slice, interpolated within its bucket.
- * Weight is each visible cluster's triangle count across the buckets it spans.
- * With no weight, returns the middle row. */
-int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, int height, int top_permille);
+/* Core-0 time each triangle-row saves when the draw splits: timed forked
+ * against one core drawing every row, batches break even near 183
+ * triangle-rows (a triangle-row is one triangle times one row it spans). */
+#define R3D_DRAW_SPLIT_WEIGHT_NS 125
+/* The least draw weight whose fork pays. */
+#define R3D_DRAW_FORK_WEIGHT     ((JOB_FORK_JOIN_NS + R3D_DRAW_SPLIT_WEIGHT_NS - 1) / R3D_DRAW_SPLIT_WEIGHT_NS)
+
+typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;
+
+/* A row assigning top_permille / JOB_SHARE_PERMILLE of estimated work to the
+ * top slice, or the middle row with no work. The histogram weighs triangles
+ * and ribbons per bucket. out_weight, when set, counts the clusters'
+ * triangle-rows. */
+int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
+                            int height, int top_permille, int* out_weight);
 
 /* Pointer-bearing state needs host alignment without widening the board's
  * four-byte carve. */

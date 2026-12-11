@@ -38,6 +38,6 @@ def recipe(job, scene, sources):
     settings = job.settings
     return canonical(dict(probes=load(scene.path), sources=sources,
                           seed=settings.seed, alpha_keep=settings.alpha_keep,
-                          double_sided=settings.double_sided, camera=scene.camera.component.region,
-                          near=scene.camera.component.near_z, lights=scene.lights,
+                          double_sided=settings.double_sided, camera=scene.camera.components["camera"].region,
+                          near=scene.camera.components["camera"].near_z, lights=scene.lights,
                           bounces=job.bake.indirect.bounces, albedo_boost=scene.indirect.albedo_boost))

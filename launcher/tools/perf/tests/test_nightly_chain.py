@@ -9,6 +9,7 @@ import math
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,29 @@ class Replay(FakeAutana):
 
 
 class NightlyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The six-commit repository every test starts from, made once: each test takes a copy of it,
+        # which is cheaper than the git launches that make it.
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.template = Path(temp.name) / "repo"
+        cls.template.mkdir()
+        chain.git(cls.template, "init")
+        chain.git(cls.template, "config", "user.email", "test@example.invalid")
+        chain.git(cls.template, "config", "user.name", "Test")
+        chain.git(cls.template, "config", "core.hooksPath", str(Path(temp.name) / "no-hooks"))
+        header = cls.template / "launcher/test/suites.h"
+        header.parent.mkdir(parents=True)
+        header.write_text("#define SUITE_FILTER_LEN 24\n#define SUITE_FILTER_MAX 4\n")
+        (cls.template / "launcher/test/suite_fixture.c").write_text("SUITE_REGISTER(suite);")
+        cls.template_commits = []
+        for number in range(6):
+            (cls.template / "code").write_text(str(number))
+            chain.git(cls.template, "add", ".")
+            chain.git(cls.template, "commit", "-qm", f"change (#{100 + number})")
+            cls.template_commits.append(chain.git(cls.template, "rev-parse", "HEAD"))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         marker_env = patch.dict(os.environ, _AUTANA_HEAVY_LOCK_ROOT=str(Path(self.temp.name) / "heavy"))
@@ -124,11 +148,7 @@ class NightlyTests(unittest.TestCase):
         close.start()
         self.addCleanup(close.stop)
         self.repo = self.root / "repo"
-        self.repo.mkdir()
-        chain.git(self.repo, "init")
-        chain.git(self.repo, "config", "user.email", "test@example.invalid")
-        chain.git(self.repo, "config", "user.name", "Test")
-        chain.git(self.repo, "config", "core.hooksPath", str(self.root / "no-hooks"))
+        shutil.copytree(self.template, self.repo)
         plugged = patch.object(chain, "plugged_boards", return_value=["20E8", "2124"])
         self.plugged_patch = plugged
         plugged.start()
@@ -137,16 +157,7 @@ class NightlyTests(unittest.TestCase):
         self.local_patch = patch.object(chain, "local_boards", return_value=[])
         self.local_patch.start()
         self.addCleanup(self.local_patch.stop)
-        self.commits = []
-        header = self.repo / "launcher/test/suites.h"
-        header.parent.mkdir(parents=True)
-        header.write_text("#define SUITE_FILTER_LEN 24\n#define SUITE_FILTER_MAX 4\n")
-        (self.repo / "launcher/test/suite_fixture.c").write_text("SUITE_REGISTER(suite);")
-        for number in range(6):
-            (self.repo / "code").write_text(str(number))
-            chain.git(self.repo, "add", ".")
-            chain.git(self.repo, "commit", "-qm", f"change (#{100 + number})")
-            self.commits.append(chain.git(self.repo, "rev-parse", "HEAD"))
+        self.commits = list(self.template_commits)
         self.clock = Clock(22, 30)
         self.args = SimpleNamespace(repo=self.repo, out=self.root / "out", data=self.root / "data",
                                     board="20E8", lane="0/2", previous=None, tip=self.commits[-1],
@@ -216,6 +227,22 @@ class NightlyTests(unittest.TestCase):
         results, replay, _ = self.run_chain(steps)
         ran = [command[command.index("suite") + 1] for command in replay.calls if "suite" in command]
         return ran, [result.outcome for result in results]
+
+    def test_registrations_at_each_revision_include_platform_macros(self):
+        kinds = ("REGISTER", "REGISTER_ON_REQUEST", "HOST_ONLY", "HOST_ONLY_ON_REQUEST",
+                 "DEVICE_ONLY", "DEVICE_ONLY_ON_REQUEST")
+        probe = self.repo / "launcher/test/suite_probe.c"
+        candidates = [(kind.lower(), "-", "-") for kind in kinds]
+        reason = ', "uses the fixture harness"'
+        probe.write_text("".join(f"/* probe */ SUITE_{kind}\n({name}{reason if 'ONLY' in kind else ''});\n"
+                                 for kind, (name, _, _) in zip(kinds, candidates)))
+        chain.git(self.repo, "add", str(probe))
+        chain.git(self.repo, "commit", "-qm", "register probe suites")
+        revision = chain.git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(candidates, chain.registered_suites(self.repo, candidates))
+        probe.write_text("/*\nSUITE_REGISTER(register);\n*/\n")
+        self.assertEqual([], chain.registered_suites(self.repo, candidates))
+        self.assertEqual(candidates, chain.registered_suites(self.repo, candidates, revision))
 
     def test_a_step_older_than_a_suite_measures_without_it(self):
         (self.repo / "launcher/test/suite_late.c").write_text("SUITE_REGISTER_ON_REQUEST(late);")
@@ -1906,12 +1933,29 @@ class NightlyTests(unittest.TestCase):
         self.assertTrue(suites)
         self.assertEqual(suites[0][suites[0].index("--runs") + 1], "1")
 
-    def test_invalid_history_and_range(self):
-        with self.assertRaisesRegex(ValueError, "last_measured"):
-            chain.deal(self.repo, "HEAD", {"last_measured": "missing"}, [], None)
-        self.record_through("missing")
-        with self.assertRaisesRegex(ValueError, "night record's tip"):
-            chain.night_queue(self.repo, "HEAD", self.args.data)
+    def test_rewritten_history_starts_as_a_first_night_and_says_so(self):
+        # A history rewrite leaves the saved cursors naming commits the tip's history no longer holds.
+        tip = self.commits[-1]
+        rewritten = "1265fbd5b86fb6e399877578be14b239a2292e74"
+        self.record_through(rewritten)
+        with patch("sys.stderr", new_callable=io.StringIO) as log:
+            queue = chain.night_queue(self.repo, tip, self.args.data)
+            steps, rest = chain.deal(self.repo, tip, {"last_measured": rewritten}, queue, None)
+        self.assertEqual([step.commit for step in queue], [tip])
+        self.assertEqual([(step.role, step.commit) for step in steps], [("new", tip)])
+        self.assertEqual(rest, [])
+        self.assertIn("the night record's tip 1265fbd5b86f is not on the tip's first-parent history; "
+                      "starting from the tip, as a first night", log.getvalue())
+        self.assertIn("last_measured 1265fbd5b86f is not on the tip's first-parent history; "
+                      "starting from no anchor, as a board's first night", log.getvalue())
+        # A partial rewrite: the record's owed steps still on the history stay queued.
+        chain.write_json(lnt.night_record_path(self.args.data, "2026-10-17-0300"),
+                         dict(through=rewritten, rest=[self.commits[1]], dealt={"20E8": [self.commits[2]]}))
+        with patch("sys.stderr", new_callable=io.StringIO):
+            queue = chain.night_queue(self.repo, tip, self.args.data)
+        self.assertEqual([step.commit for step in queue], [self.commits[1], self.commits[2], tip])
+
+    def test_invalid_range(self):
         chain.git(self.repo, "checkout", "-qb", "off", self.commits[0])
         chain.git(self.repo, "commit", "--allow-empty", "-qm", "off history")
         off = chain.git(self.repo, "rev-parse", "HEAD")

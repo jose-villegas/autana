@@ -52,9 +52,9 @@ in the panel's quarter turn, fits the lens to the shorter picture side,
 ignores the pose's scale and keeps its roll. Poses follow
 [math/linear's conventions](../math/Conventions.md#conventions).
 
-Several meshes share one picture: the raster draws each instance in turn
-without clearing between, and the depth buffer decides what covers what, so
-the order does not matter.
+Mesh instances share one depth buffer. With hidden-cluster skipping, the raster
+sorts them by nearest root-box depth, including depth behind the eye. Otherwise
+it draws in census order. Packed batch copies follow the instances.
 
 `r3d_lens_place()` composes an instance's model matrix with the lens
 `r3d_lens_init()` built, so culling, the vertex transform and near clipping
@@ -111,17 +111,18 @@ flowchart TB
         direction LR
         Expand["drawn list<br/><i>each instance, then each copy<br/>a batch's chunk and copy spheres keep</i>"] --> Picture
         Picture["r3d_lens_init()<br/><i>for the picture</i><br/>world box, r3d_lens_place()<br/><i>per drawn instance</i>"] --> Cull
-        Cull["r3d_pipeline_cull()<br/><i>walk the tree, nearest first;<br/>bound each kept box's depth</i>"] --> Scale
+        Cull["r3d_pipeline_cull()<br/><i>walk the tree, nearest first;<br/>bound each kept box's depth</i><br/>r3d_pipeline_fit_curves()<br/><i>keep visible curve boxes</i>"] --> Scale
         Scale["inverse_depth_scale_fit()<br/><i>the depth scale</i>"]
     end
-    Census --> List["the scratch block's census<br/><i>head, culled list, kept copies;<br/>fixed offset across render sizes</i>"]
+    Census --> List["the scratch block's census<br/><i>head, visible clusters and curves,<br/>kept copies</i>"]
     View --> Draw
     Size["the render size"] --> Draw
     List --> Draw
     subgraph Draw["raster_draw_culled()"]
         direction LR
-        Fit["r3d_lens_init(), r3d_lens_fit()<br/><i>once, fitted to the render size</i><br/>r3d_lens_place(), r3d_lens_set_depth_near()<br/><i>per kept instance</i>"] --> Transform["r3d_pipeline_transform()<br/><i>each vertex once</i>"]
+        Fit["r3d_lens_init(), r3d_lens_fit()<br/><i>once, fitted to the render size</i><br/>r3d_lens_place(), r3d_lens_set_depth_near()<br/><i>per kept instance</i><br/>r3d_curve_prepare()<br/><i>visible ribbons</i>"] --> Transform["r3d_pipeline_transform()<br/><i>each vertex once</i>"]
         Transform --> DrawStage["r3d_pipeline_draw()<br/><i>near clip, r3d_span</i>"]
+        DrawStage --> Curves["r3d_curve_draw_segment()<br/><i>last batch: opaque ribbons,<br/>then faded ones</i>"]
     end
     Draw --> Upscale["raster_upscale()<br/><i>into the destination</i>"]
 ```
@@ -181,12 +182,22 @@ app exits.
 ### On both cores
 
 The work before the framebuffer runs in the app's `update()`, overlapped
-with sending the previous frame. Each stage is split between the two cores:
+with sending the previous frame.
+
+A batch forks when the estimated savings reach `JOB_FORK_JOIN_NS`.
+Transform savings are visible vertices × `R3D_TRANSFORM_SPLIT_VERTEX_NS`.
+Draw savings are visible triangles × each cluster's clamped row span,
+summed over the batch and scaled by `R3D_DRAW_SPLIT_WEIGHT_NS`.
+
+Batches with curve segments and partial redraws always fork the draw.
+A partial redraw splits at the midpoint of its row window without steering.
+Below the break-even the caller transforms the whole batch in one call, or
+draws both halves itself, and keeps the learned share.
 
 - Core 1's half is dispatched through `core/job.h`. It runs inline when
   core 1 is busy, and always on a host.
-- Present shares core 1, so `job_run_steered()` times both halves of every
-  stage and moves work toward the faster core.
+- Present shares core 1, so `job_run_steered()` times both halves of each
+  forked stage and moves work toward the faster core.
 
 ```mermaid
 sequenceDiagram
@@ -198,14 +209,34 @@ sequenceDiagram
     C0->>J: cull the instances past the cull share
     Note over C0: cull the instances before it
     J-->>C0: job_wait()
-    C0->>J: transform the clusters past the instance's transform share
-    Note over C0: transform the clusters before it
-    J-->>C0: job_wait()
+    C0->>J: cull the dominant curve set's boxes, then set up visible ribbons, past each share
+    Note over C0: the same before each share
+    J-->>C0: job_wait() after each, the last before the first batch
+    alt transform forks
+        C0->>J: transform the clusters past the batch's share
+        Note over C0: transform the clusters before that share
+        J-->>C0: job_wait(), then steer the share by both halves' times
+    else below the break-even
+        Note over C0: transform the whole batch
+    end
     Note over C0: pick the row at the instance's top share
-    C0->>J: clear depth and draw the rows above it
-    Note over C0: clear depth and draw the rows below it
-    J-->>C0: job_wait()
-    Note over C0: job_share_update() steers each share by both halves' times
+    alt draw forks
+        C0->>J: clear and draw the top rows, the last batch's curves in them
+        Note over C0: the same for the bottom rows
+        J-->>C0: job_wait(), then steer the share by both halves' times
+    else below the break-even
+        Note over C0: clear and draw both halves
+    end
+```
+
+The app's `frame()` then upscales into the framebuffer once present has
+sent the previous frame:
+
+```mermaid
+sequenceDiagram
+    participant C0 as core 0, shell and app
+    participant J as core 1 job worker
+    participant P as present on core 1
     C0->>P: gfx_present_wait()
     Note over C0: frame()
     C0->>J: upscale the top rows at the upscale share
@@ -251,6 +282,11 @@ The caller decides where it lives, so it need not consume internal RAM.
 A mesh with levels of detail is drawn through its instance's coarse bits, one
 bit a group, which persist between frames; the scene owns them, one block for
 all its renderers.
+
+## Thin curves
+
+Thin parts an import takes out of the mesh draw as lit ribbons after every
+triangle cluster: [Thin-Curves.md](Thin-Curves.md).
 
 ## Rules the layer keeps
 

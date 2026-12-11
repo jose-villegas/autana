@@ -6,6 +6,7 @@
 
 #define ANIM_COMPONENT_POSITION_CONSTRAINT ASSET_TYPE('C', 'P', 'O', 'S')
 #define ANIM_COMPONENT_AIM_CONSTRAINT      ASSET_TYPE('C', 'A', 'I', 'M')
+#define CONSTRAINT_FIRST_SOURCE_FIELD      1
 
 #define CONSTRAINT_WEIGHT_FIELD_LIST                                                                                   \
     ANIM_FIELD(scene_constraint_weights_t, weight, ANIM_VALUE_FLOAT),                                                  \
@@ -16,7 +17,6 @@
 
 enum {
     CONSTRAINT_WEIGHT_FIELD,
-    CONSTRAINT_FIRST_SOURCE_FIELD,
     CONSTRAINT_WEIGHT_FIELD_COUNT = CONSTRAINT_FIRST_SOURCE_FIELD + SCENE_CONSTRAINT_SOURCES_MAX
 };
 

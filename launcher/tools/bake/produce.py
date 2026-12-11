@@ -109,7 +109,7 @@ def check_environment(stages):
 
 def export_file(settings, lock, cache):
     """The export a .blend source's import reads: made here, or locked and fetched."""
-    key = keys.blend_key(settings, {stage: keys.tool_digest(stage) for stage in keys.STAGES})
+    key = keys.blend_key(settings, keys.tool_digests())
     row = made(key, cache) or lock.get(key)
     if row is None:
         raise keys.BakeMissing(f"{keys.relative(settings.source['path'])}: its export {key} is neither made here "
@@ -132,15 +132,16 @@ def with_source(job, path):
 
 
 def produce_mesh(bake, cache, lock):
+    from r3d.mesh_bundle import start_file
     from r3d.mesh_import import write_baked
 
     job = bake.job
     if keys.is_blend(job.settings):
         job = with_source(job, export_file(job.settings, lock, cache))
     with tempfile.TemporaryDirectory() as work:
-        name = job.asset_name
-        write_baked(job, bake.scene, pathlib.Path(work), name)
-        return record(bake, pathlib.Path(work) / (name + bake.suffix), cache)
+        start = start_file(job, work)
+        write_baked(job, bake.scene, work, job.asset_name)
+        return record(bake, start, cache)
 
 
 def blender_program(given=None):
@@ -211,6 +212,20 @@ def prune_references(cache, now=None):
 REFERENCE_VARIANT = "cuda_ad_rgb"
 
 
+def require_reference_variant(what):
+    """Raises SettingsError unless this machine traces reference sets on REFERENCE_VARIANT; `what` names the caller.
+    Elsewhere a set traces on the CPU for hours: under WSL 2 CUDA traces only with r3d/optix_env.sh sourced, as
+    r3d/gpu_python.sh does."""
+    from r3d.reference_render import reference_variant
+
+    found = reference_variant()
+    if found != REFERENCE_VARIANT:
+        raise keys.SettingsError(f"{what}: a reference set is traced on Mitsuba's {REFERENCE_VARIANT} only, and this "
+                                 f"machine traces on {found}; under WSL 2 run it through launcher/tools/r3d/gpu_python.sh or "
+                                 "source launcher/tools/r3d/optix_env.sh first "
+                                 "(r3d/README.md, \"Reference on the GPU\")")
+
+
 def trace_machine():
     """What a reference trace's bytes differ by besides its inputs: the Mitsuba variant it traces on, the GPU and its
     driver. A set's folder and each PoseStore key name it, so nothing traced on another machine, variant or driver
@@ -261,6 +276,35 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
     return folder
 
 
+def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
+    """Trace the camera path's held-out rows into their scoring cache folder (bake.held_out_key under the tool
+    digests `tools`, every stage's when None, with `poses` memoizing the sampled rows), each pose shared through
+    the pose store of the job's reference poses. Returns the folder."""
+    from process_tree import progressed
+    from r3d.import_settings import flight_camera
+    from r3d.reference_render import render_sets
+    from r3d.reference_set import HELD_OUT, held_out_rows, poses_text, reference_inputs
+
+    tools = keys.tool_digests() if tools is None else tools
+    camera_flight = flight_camera(scene) if camera_flight is None else camera_flight
+    if camera_flight is None:
+        raise keys.SettingsError("held-out scoring requires a fitted renderer and a camera path")
+    folder = reference_folder(cache, keys.held_out_key(job, scene, tools, poses, camera_flight=camera_flight))
+    inputs = reference_inputs(job, scene)
+    store = PoseStore(cache, keys.stage_keys(job, scene, tools)["reference_pose"])
+
+    def render(partial):
+        poses, reference = (partial / name for name in HELD_OUT)
+        camera, flight = camera_flight
+        rows = held_out_rows(flight, camera.components["camera"], job.renderer.fit.score)
+        poses.write_text(poses_text(*rows))
+        render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
+
+    keyed_folder(folder, render)
+    read_references(folder)
+    return folder
+
+
 def input_file(bake, cache, lock, dependency=None):
     """The input whose bytes `bake`'s key names (its start, or its reference set when `dependency` is "reference"),
     from the lock or, when this run made it, this cache."""
@@ -275,12 +319,9 @@ def input_file(bake, cache, lock, dependency=None):
 
 
 def produce_reference(bake, cache, fresh_references):
-    from r3d.reference_render import reference_variant
     from r3d.reference_set import pack_references, reference_inputs
 
-    if reference_variant() != REFERENCE_VARIANT:
-        raise keys.SettingsError(f"{bake.output}: a reference set is baked on Mitsuba's {REFERENCE_VARIANT} only, and "
-                                 f"this machine traces on {reference_variant()} (r3d/README.md, \"Reference on the GPU\")")
+    require_reference_variant(bake.output)
     folder = reference_set(bake.key, bake.job, bake.scene, cache, fresh_references, bake.stages.get("reference_pose"))
     with tempfile.TemporaryDirectory() as work:
         target = pathlib.Path(work) / bake.output
@@ -334,13 +375,15 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         return produce_sound(bake, cache)
     if bake.kind == "levels":
         check_environment(("levels",))
+        from r3d.import_settings import seal_camera
         from r3d.lod.levels_stage import levels
         with tempfile.TemporaryDirectory() as work:
             target = pathlib.Path(work) / bake.output
             fit = input_file(bake, cache, lock or {})
             start = input_file(bake.start, cache, lock or {})
             target.write_bytes(levels(fit.read_bytes(), bake.job.asset_name, bake.job.settings.lod,
-                                      bake.job.settings.meshlet_triangles, start=start.read_bytes()))
+                                      bake.job.settings.meshlet_triangles, start=start.read_bytes(),
+                                      camera=seal_camera(bake.scene)))
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))

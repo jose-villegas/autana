@@ -113,7 +113,17 @@ way: a refused `--test` filter or tunable, or a board that stopped reading
 its console. `--perf-scope` builds the perf-scoped image. `--out PATH`
 writes the one raw capture to `PATH`, only with exactly one suite and
 `--runs 1`. `selftest` builds the autorun diagnostics image and captures the
-boot-time run until `SELFTEST_COMPLETE`.
+boot-time run until `SELFTEST_COMPLETE`. Five minutes without non-shell output
+ends the capture as idle. The two-hour cap can be set with `selftest [seconds]`.
+
+A suite starts from home. The shell leaves an open app first and logs
+`RUNSUITE left <app> first`. A suite that ends with a scene still held fails
+`test_a_suite_releases_every_scene_it_loads`, and the scene is unloaded.
+
+Full runs report declared skips as `SUITE_SKIP name=<suite> reason=<reason>`.
+A named skip reports `skipped=1` and fails the request. A full device run
+prints `SUITE_DONE name=<suite>` after each runner. The suite listing appends
+`skip_reason=<reason>` to skipped entries.
 
 A suite capture stops at the shell's `RUNSUITE_COMPLETE name=<suite>` line
 or after its non-`shell:` output is idle. A capture without its completion
@@ -154,8 +164,8 @@ once, with nothing sent and exit 75, rather than waited for. A global
 `--wait` asks to queue for the board instead, as every other command does.
 
 From a script that names its own owner, `device.py` takes the same
-arguments (the interpreter is ESP-IDF's Python, and `--owner` names
-the lock holder):
+arguments (any Python with pyserial, else it re-runs under ESP-IDF's;
+`--owner` names the lock holder):
 
 ```sh
 python scripts/device/device.py --owner maintainer send "SET ridge.theme_rgb 0x1199C8"

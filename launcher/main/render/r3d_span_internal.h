@@ -15,16 +15,21 @@
 #include <stdint.h>
 
 #include "math/scalar/mathf.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_span.h"
 
+#define R3D_CURVE_FILL_LAP          "r3d.curve.fill"
+
 /* Span colour channels are fixed point with this many fraction bits (8.8). */
-#define R3D_SPAN_COLOR_FRAC_BITS 8
-#define R3D_SPAN_COLOR_SCALE     ((float)(1 << R3D_SPAN_COLOR_FRAC_BITS))
+#define R3D_SPAN_COLOR_FRAC_BITS    8
+#define R3D_SPAN_COLOR_SCALE        ((float)(1 << R3D_SPAN_COLOR_FRAC_BITS))
 
 /* A position's pixels from its subpixels. */
+#define R3D_SPAN_PIXEL_PER_SUBPIXEL (1.0F / (float)R3D_SUBPIXEL)
+
 static inline float
 r3d_span_pixels(int32_t subpixels) {
-    return (float)subpixels * (1.0F / (float)R3D_SUBPIXEL);
+    return (float)subpixels * R3D_SPAN_PIXEL_PER_SUBPIXEL;
 }
 
 /* What every attribute's plane over a triangle shares: the edges from corner
@@ -46,11 +51,11 @@ r3d_span_frame_of(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const 
                   int y_anchor, r3d_span_frame_t* f) {
     const float ax = r3d_span_pixels(a->x);
     const float ay = r3d_span_pixels(a->y);
-    f->e1x = r3d_span_pixels(b->x) - ax;
-    f->e1y = r3d_span_pixels(b->y) - ay;
-    f->e2x = r3d_span_pixels(c->x) - ax;
-    f->e2y = r3d_span_pixels(c->y) - ay;
-    const float area2 = (f->e1x * f->e2y) - (f->e2x * f->e1y);
+    f->e1x = fmaf((float)b->x, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ax);
+    f->e1y = fmaf((float)b->y, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ay);
+    f->e2x = fmaf((float)c->x, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ax);
+    f->e2y = fmaf((float)c->y, R3D_SPAN_PIXEL_PER_SUBPIXEL, -ay);
+    const float area2 = fmaf(f->e1x, f->e2y, -(f->e2x * f->e1y));
     if (area2 > -1e-6F && area2 < 1e-6F) {
         return false;
     }
@@ -60,14 +65,22 @@ r3d_span_frame_of(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const 
     return true;
 }
 
-/* The plane of an attribute worth va, vb, vc at the frame's corners. */
 static inline __attribute__((always_inline)) r3d_span_plane_t
+r3d_span_plane_from_differences(const r3d_span_frame_t* f, float va, float d1, float d2) {
+    const float ddx = fmaf(d1, f->e2y, -(d2 * f->e1y)) * f->inv;
+    const float ddy = fmaf(d2, f->e1x, -(d1 * f->e2x)) * f->inv;
+    return (r3d_span_plane_t){mathf_dot2c(ddx, f->ox, ddy, f->oy, va), ddx, ddy};
+}
+
+static inline r3d_span_plane_t
 r3d_span_plane_of(const r3d_span_frame_t* f, float va, float vb, float vc) {
-    const float d1 = vb - va;
-    const float d2 = vc - va;
-    const float ddx = ((d1 * f->e2y) - (d2 * f->e1y)) * f->inv;
-    const float ddy = ((d2 * f->e1x) - (d1 * f->e2x)) * f->inv;
-    return (r3d_span_plane_t){va + (ddx * f->ox) + (ddy * f->oy), ddx, ddy};
+    return r3d_span_plane_from_differences(f, va, vb - va, vc - va);
+}
+
+static inline r3d_span_plane_t
+r3d_span_plane_scaled(const r3d_span_frame_t* f, float va, float vb, float vc, float scale) {
+    /* A constant attribute must step by exactly zero even when its scaled value rounds. */
+    return r3d_span_plane_from_differences(f, va * scale, (vb - va) * scale, (vc - va) * scale);
 }
 
 /* An upper bound on the depth a triangle writes inside `box`, as the
@@ -83,6 +96,12 @@ bool r3d_span_plane_in_range(int32_t top, int32_t dx, int32_t dy, int32_t max, r
  * `bound`, so a triangle bounded by it would write none of them. Kept out
  * of line, as its layout is pinned. */
 __attribute__((noinline)) bool r3d_span_hidden(const r3d_span_target_t* target, int32_t bound, recti_t box);
+
+static inline int
+r3d_span_plane_anchor(int first_row, int end_row) {
+    const int margin = 1;
+    return mathi_clamp(first_row, -margin, end_row + margin);
+}
 
 /* The part of `centres` inside `target`'s window: its full width, its own
  * rows. Runs once per triangle, so a miss is left as a size at or below zero
@@ -100,7 +119,16 @@ r3d_span_window_box(const r3d_span_target_t* target, recti_t centres) {
  * z * R3D_DEPTH_NEAREST truncated: one for the float set-up's rounding at its
  * first centre, and one 16.8 unit for each pixel stepped from it, as a step
  * is truncated, across the widest box a span takes, both axes. */
-#define R3D_SPAN_DEPTH_DRIFT (1 + ((2 * 2 * R3D_SPAN_RANGE / R3D_SUBPIXEL) >> R3D_DEPTH_SHIFT))
+#define R3D_SPAN_DEPTH_DRIFT       (1 + ((2 * 2 * R3D_SPAN_RANGE / R3D_SUBPIXEL) >> R3D_DEPTH_SHIFT))
+
+/* Under this sum of 16.8 steps, setup rounds by less than a depth code
+ * across the span range. The drift includes rounding and step truncation. */
+#define R3D_SPAN_DEPTH_STEPS_EXACT (INT32_MAX / (R3D_SPAN_RANGE / R3D_SUBPIXEL))
+
+static inline bool
+r3d_span_depth_is_steep(int32_t steps) {
+    return steps >= R3D_SPAN_DEPTH_STEPS_EXACT;
+}
 
 /* The nearest 16-bit depth a fill from vertices no nearer than `iz` writes.
  * The drift covers a plane set up from a triangle of real area; a sliver's
@@ -112,20 +140,39 @@ r3d_span_depth_limit(float iz) {
     return (uint16_t)(depth < R3D_DEPTH_NEAREST ? depth : R3D_DEPTH_NEAREST);
 }
 
-/* Added before truncating, so the sum is positive and truncating floors. */
-#define R3D_SNAP_BIAS ((float)R3D_SPAN_RANGE + 0.5F)
+#define R3D_SPAN_DEPTH_MAX ((int32_t)R3D_DEPTH_NEAREST << R3D_DEPTH_SHIFT)
 
-/* A subpixel position plus R3D_SNAP_BIAS, as a float, to the nearest
- * subpixel. `biased` must lie in (0, 2 R3D_SPAN_RANGE). */
+/* The largest fixed-point value with the given depth code. */
+static inline int32_t
+r3d_span_depth_cap_max(uint16_t cap) {
+    return cap >= R3D_DEPTH_NEAREST ? R3D_SPAN_DEPTH_MAX
+                                    : ((int32_t)cap << R3D_DEPTH_SHIFT) | ((1 << R3D_DEPTH_SHIFT) - 1);
+}
+
+static inline uint16_t
+r3d_span_depth_cap(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r3d_span_vertex_t* c) {
+    return r3d_span_depth_limit(mathf_max(a->z, mathf_max(b->z, c->z)));
+}
+
+#define R3D_SNAP_HALF_STEP 0.5F
+
+/* Added before truncating, so the sum is positive and truncating floors. */
+#define R3D_SNAP_BIAS      ((float)R3D_SPAN_RANGE + R3D_SNAP_HALF_STEP)
+
+/* A subpixel position plus R3D_SNAP_BIAS to the nearest subpixel.
+ * `biased` must lie in (0, 2 R3D_SPAN_RANGE). */
 static inline int32_t
 r3d_span_unbias(float biased) {
     return (int32_t)biased - R3D_SPAN_RANGE;
 }
 
-/* A position in pixels, under 1024 from the origin, to the nearest subpixel. */
+/* Snap to the nearest subpixel, with ties toward positive infinity. */
 static inline int32_t
 r3d_span_snap(float pixels) {
-    return r3d_span_unbias((pixels * (float)R3D_SUBPIXEL) + R3D_SNAP_BIAS);
+    const float subpixels = pixels * (float)R3D_SUBPIXEL;
+    const int32_t snapped = r3d_span_unbias(subpixels + R3D_SNAP_BIAS);
+    /* Adding the bias can round a value just below a half-step up to the tie. */
+    return snapped - (subpixels < (float)snapped - R3D_SNAP_HALF_STEP);
 }
 
 /* The first pixel whose centre is at or past subpixel position v. */
@@ -184,6 +231,11 @@ r3d_span_max3(int32_t a, int32_t b, int32_t c) {
 #define R3D_SPAN_FLAT_MAX_ROWS  2
 #define R3D_SPAN_FLAT_MAX_WIDTH (3 * R3D_SUBPIXEL)
 
+static inline bool
+r3d_span_takes_flat_depth(int rows, int width_subpixels, int max_rows, int max_width) {
+    return rows <= max_rows && width_subpixels <= max_width;
+}
+
 /* A triangle's pixel centres in its bounding box, over the whole screen and
  * not a window's rows: what r3d_span chooses its path by, so every window
  * takes the same path for it. */
@@ -199,7 +251,7 @@ r3d_span_extent_limits(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, c
     const int32_t hi_x = r3d_span_max3(a->x, b->x, c->x);
     const recti_t centres =
         r3d_span_centres(lo_x, r3d_span_min3(a->y, b->y, c->y), hi_x, r3d_span_max3(a->y, b->y, c->y));
-    return (r3d_span_extent_t){centres, centres.h <= max_rows && hi_x - lo_x <= max_width};
+    return (r3d_span_extent_t){centres, r3d_span_takes_flat_depth(centres.h, hi_x - lo_x, max_rows, max_width)};
 }
 
 static inline r3d_span_extent_t

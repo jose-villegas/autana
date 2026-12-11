@@ -11,16 +11,37 @@
 #include "profile/frame_cost.h"
 #include "render/context/render_context.h"
 #include "render/record/frame_record.h"
+#include "render/skin/r3d_skin_light_tune.h"
 #include "scene/scene_anim_stages.h"
 #include "scene/scene_internal.h"
 
-#define SCENE_COMPONENT_TABLE(name, table, count, prior) [SCENE_COMPONENT_##name] = &table,
+#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer, fits) [SCENE_COMPONENT_##name] = &table,
 static const anim_component_fields_t* const SCENE_COMPONENTS[SCENE_COMPONENT_COUNT] = {
     SCENE_COMPONENT_LIST(SCENE_COMPONENT_TABLE)};
 
+bool
+scene_component_director_only(int component) {
+#define SCENE_COMPONENT_WRITER(name, table, count, prior, writer, fits)                                                \
+    [SCENE_COMPONENT_##name] = SCENE_WRITER_##writer,
+    static const bool director_only[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_WRITER)};
+    return director_only[component];
+}
+
 static void
-attach_component(anim_component_ref_t* refs, int row, int component, void* base) {
-    refs[row * SCENE_COMPONENT_COUNT + component] = (anim_component_ref_t){SCENE_COMPONENTS[component], base};
+attach_component(anim_target_t* targets, anim_component_ref_t* refs, int row, int component,
+                 const anim_component_fields_t* fields, void* base) {
+    refs[row * SCENE_COMPONENT_COUNT + component] = (anim_component_ref_t){fields, base};
+    if (targets[row].component_count <= component) {
+        targets[row].component_count = component + 1;
+    }
+}
+
+static void
+attach_constraint(anim_target_t* targets, anim_component_ref_t* refs, anim_component_fields_t* fields,
+                  scene_row_t entity, int component, int source_count, scene_constraint_weights_t* weights) {
+    *fields = *SCENE_COMPONENTS[component];
+    fields->field_count = CONSTRAINT_FIRST_SOURCE_FIELD + source_count;
+    attach_component(targets, refs, entity, component, fields, weights);
 }
 
 scene_anim_targets_t
@@ -30,6 +51,11 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
     const size_t targets = mem_carve(&end, sizeof(anim_target_t) * (size_t)entities, alignof(anim_target_t));
     const size_t components = mem_carve(&end, sizeof(anim_component_ref_t) * (size_t)entities * SCENE_COMPONENT_COUNT,
                                         alignof(anim_component_ref_t));
+    const int position_count = asset->position_constraint_count;
+    const int aim_count = asset->aim_constraint_count;
+    const int constraints = position_count + aim_count;
+    const size_t descriptors =
+        mem_carve(&end, sizeof(anim_component_fields_t) * (size_t)constraints, alignof(anim_component_fields_t));
     uint8_t* block = memory_alloc(end, MEMORY_APP);
     scene_anim_targets_t out = {.block = block, .count = entities};
     if (block == NULL) {
@@ -37,31 +63,44 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
     }
     out.targets = (anim_target_t*)(void*)(block + targets);
     anim_component_ref_t* refs = (anim_component_ref_t*)(void*)(block + components);
+    anim_component_fields_t* fields = (anim_component_fields_t*)(void*)(block + descriptors);
     memset(refs, 0, sizeof *refs * (size_t)entities * SCENE_COMPONENT_COUNT);
     for (int e = 0; e < entities; e++) {
-        attach_component(refs, e, SCENE_COMPONENT_TRANSFORM, scene == NULL ? NULL : &scene->locals[e]);
-        attach_component(refs, e, SCENE_COMPONENT_ENTY, NULL);
-        out.targets[e] = (anim_target_t){asset->names[e].hash, refs + (e * SCENE_COMPONENT_COUNT),
-                                         SCENE_COMPONENT_COUNT, scene ? &scene->flags[e] : NULL, SCENE_FLAG_CHANGED};
+        anim_component_ref_t* components_for_row = refs + (e * SCENE_COMPONENT_COUNT);
+        components_for_row[SCENE_COMPONENT_TRANSFORM] =
+            (anim_component_ref_t){SCENE_COMPONENTS[SCENE_COMPONENT_TRANSFORM], scene ? &scene->locals[e] : NULL};
+        out.targets[e] = (anim_target_t){asset->names[e].hash, components_for_row, SCENE_COMPONENT_TRANSFORM + 1,
+                                         scene ? &scene->flags[e] : NULL, SCENE_FLAG_CHANGED};
+        attach_component(out.targets, refs, e, SCENE_COMPONENT_ENTY, SCENE_COMPONENTS[SCENE_COMPONENT_ENTY], NULL);
     }
-
-    for (int i = 0; i < asset->camera_count; i++) {
-        lens_t* lens = scene == NULL ? NULL : &scene->cameras[i].lens;
-        attach_component(refs, asset->cameras[i].entity, SCENE_COMPONENT_LENS, lens);
+    for (int c = 0; c < asset->camera_count; c++) {
+        const int e = asset->cameras[c].entity;
+        attach_component(out.targets, refs, e, SCENE_COMPONENT_LENS, SCENE_COMPONENTS[SCENE_COMPONENT_LENS],
+                         scene ? &scene->cameras[c].lens : NULL);
     }
-    for (int i = 0; i < asset->skinned_renderer_count; i++) {
-        attach_component(refs, asset->skinned_renderers[i].entity, SCENE_COMPONENT_ANIMATOR, NULL);
+    for (int s = 0; s < asset->skinned_renderer_count; s++) {
+        const int e = asset->skinned_renderers[s].entity;
+        attach_component(out.targets, refs, e, SCENE_COMPONENT_ANIMATOR, SCENE_COMPONENTS[SCENE_COMPONENT_ANIMATOR],
+                         NULL);
     }
-    for (int i = 0; i < asset->position_constraint_count; i++) {
-        attach_component(refs, asset->position_constraints[i].entity, SCENE_COMPONENT_CPOS,
-                         scene == NULL ? NULL : &scene->positions[i].inputs.weights);
-    }
-    for (int i = 0; i < asset->aim_constraint_count; i++) {
-        attach_component(refs, asset->aim_constraints[i].entity, SCENE_COMPONENT_CAIM,
-                         scene == NULL ? NULL : &scene->aims[i].inputs.weights);
+    for (int i = 0; i < constraints; i++) {
+        const bool position = i < position_count;
+        const int row = position ? i : i - position_count;
+        const scene_row_t entity =
+            position ? asset->position_constraints[row].entity : asset->aim_constraints[row].entity;
+        const int sources =
+            position ? asset->position_constraints[row].source_count : asset->aim_constraints[row].source_count;
+        scene_constraint_weights_t* weights = NULL;
+        if (scene != NULL) {
+            weights = position ? &scene->positions[row].inputs.weights : &scene->aims[row].inputs.weights;
+        }
+        attach_constraint(out.targets, refs, &fields[i], entity, position ? SCENE_COMPONENT_CPOS : SCENE_COMPONENT_CAIM,
+                          sources, weights);
     }
     for (int i = 0; i < asset->hinge_count; i++) {
-        attach_component(refs, asset->hinges[i].entity, SCENE_COMPONENT_HNGE, scene == NULL ? NULL : &scene->hinges[i]);
+        const int e = asset->hinges[i].entity;
+        attach_component(out.targets, refs, e, SCENE_COMPONENT_HNGE, SCENE_COMPONENTS[SCENE_COMPONENT_HNGE],
+                         scene ? &scene->hinges[i] : NULL);
     }
     return out;
 }
@@ -118,13 +157,13 @@ advance_animator(scene_animator_t* a, uint32_t dt_ms) {
     const uint32_t current = a->layer.current.playhead.t_ms;
     const uint32_t previous = a->layer.previous.playhead.t_ms;
     const uint32_t blended = a->layer.blended_ms;
-    if (a->timeline_driver == 0) {
+    if (!scene_animator_directed(a)) {
         anim_layer_advance(&a->layer, dt_ms);
     }
-    const bool changed = a->dirty || a->timeline_pose_pending || current != a->layer.current.playhead.t_ms
+    const bool changed = a->dirty || a->director_pose_pending || current != a->layer.current.playhead.t_ms
                          || previous != a->layer.previous.playhead.t_ms || blended != a->layer.blended_ms;
     a->dirty = false;
-    a->timeline_pose_pending = false;
+    a->director_pose_pending = false;
     return changed;
 }
 
@@ -133,7 +172,7 @@ static bool
 paced(const scene_t* scene, scene_row_t e) {
     const scene_animator_t* a = &scene->animators[e];
     return a->storage != NULL && a->root == ANIM_ROOT_SKELETON
-           && (a->timeline_driver != 0 || a->layer.current.clip != ANIM_LAYER_CLIP_NONE)
+           && (scene_animator_directed(a) || a->layer.current.clip != ANIM_LAYER_CLIP_NONE)
            && (scene->flags[e] & SCENE_FLAG_ACTIVE);
 }
 
@@ -146,9 +185,8 @@ pose_due(const scene_t* scene, scene_row_t e, const render_anim_settings_t* sett
         return true;
     }
     scene_animator_t* a = &scene->animators[e];
-    a->interval =
-        scene_animator_due(scene->animation_frame, a) ? animation_interval(a, settings) : tier_every(a->tier, settings);
-    return scene_animator_due(scene->animation_frame, a);
+    a->interval = scene_animator_due(scene, a) ? animation_interval(a, settings) : tier_every(a->tier, settings);
+    return scene_animator_due(scene, a);
 }
 
 void
@@ -164,7 +202,7 @@ scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const 
         const bool due = pose_due(scene, e, settings);
         /* A zero-time repose belongs to its dirty copy; others keep their debt. */
         if (!force && (dt_ms == 0 || !due)) {
-            if (a->timeline_driver == 0) {
+            if (!scene_animator_directed(a)) {
                 a->owed_ms += dt_ms;
             }
             continue;
@@ -213,28 +251,36 @@ scalar_keys_fit(const anim_track_t* curve, bool (*fits)(float)) {
 
 scene_failure_t
 scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets, const anim_tracks_t* tracks,
-                           const char* clip, int self, scene_field_mask_t* owned) {
+                           const char* clip, int self, scene_field_mask_t* owned,
+                           const scene_asset_director_t* director) {
+#define SCENE_COMPONENT_FITS(name, table, count, prior, writer, fits) [SCENE_COMPONENT_##name] = fits,
+    static bool (*const fits_keys[SCENE_COMPONENT_COUNT])(float) = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_FITS)};
     for (int i = 0; i < tracks->count; i++) {
         anim_binding_t binding;
         (void)anim_tracks_binding_at(tracks, i, &binding);
+        const char* path = binding.path;
+        int target = self;
+        if (director != NULL) {
+            const scene_row_t row = scene_director_target(claims->asset, director, binding.path);
+            if (row == SCENE_ROW_NONE) {
+                return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
+            }
+            target = row;
+            binding.path = ANIM_TARGET_SELF;
+        }
         anim_binding_location_t location;
-        if (anim_bind_locate(&binding, targets->targets, targets->count, self, &location) != ANIM_BIND_OK) {
+        const anim_bind_status_t status =
+            anim_bind_locate(&binding, targets->targets, targets->count, target, &location);
+        binding.path = path;
+        if (status != ANIM_BIND_OK) {
             return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
         const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
         const scene_row_t entity = location.target;
-        const bool constraint =
-            location.component == SCENE_COMPONENT_CPOS || location.component == SCENE_COMPONENT_CAIM;
-        if ((owned != NULL
-             && (location.component == SCENE_COMPONENT_ANIMATOR || constraint
-                 || location.component == SCENE_COMPONENT_HNGE || location.component == SCENE_COMPONENT_ENTY))
-            || (owned != NULL && location.component == SCENE_COMPONENT_TRANSFORM
-                && scene_constraint_covers(claims, entity) && scene_hinge_index(claims->asset, entity) < 0)
-            || (binding.component == ANIM_COMPONENT_CAMERA && !scalar_keys_fit(&binding.curve, lens_value_fits))
-            || (constraint
-                && (location.field >= CONSTRAINT_FIRST_SOURCE_FIELD
-                                          + scene_constraint_source_count(claims->asset, entity, location.component)
-                    || !scalar_keys_fit(&binding.curve, scene_constraint_weight_fits)))
+        bool (*const fits)(float) = fits_keys[location.component];
+        if ((scene_component_director_only(location.component) && director == NULL)
+            || (owned != NULL && scene_constraint_covers(claims, entity, location.component))
+            || (fits != NULL && !scalar_keys_fit(&binding.curve, fits))
             || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
             return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
@@ -245,18 +291,25 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
     return scene_failure_make(SCENE_OK, ASSET_OK, clip);
 }
 
+scene_row_t
+scene_animation_placement_row(const scene_t* scene, const anim_bound_t* field) {
+    const scene_row_t row = (scene_row_t)(field->dirty - scene->flags);
+    const transformf_t* local = &scene->locals[row];
+    const float* target = field->target;
+    return target == &local->position.x || target == &local->rotation.x || target == &local->scale.x ? row
+                                                                                                     : SCENE_ROW_NONE;
+}
+
 void
 scene_animation_apply_fields(scene_t* scene, const anim_bound_t* fields, int count, const anim_playhead_t* playhead,
                              const anim_clip_t* clip) {
     anim_apply(fields, count, anim_playhead_sample_seconds(playhead, clip));
     for (int i = 0; i < count; i++) {
         const ptrdiff_t entity = fields[i].dirty - scene->flags;
-        transformf_t* local = &scene->locals[entity];
-        const float* target = fields[i].target;
-        if (target == &local->position.x || target == &local->rotation.x || target == &local->scale.x) {
+        if (scene_animation_placement_row(scene, &fields[i]) != SCENE_ROW_NONE) {
             scene->flags[entity] |= SCENE_FLAG_PENDING_PLACEMENT;
         }
-        local->cached = false;
+        scene->locals[entity].cached = false;
     }
 }
 
@@ -408,7 +461,9 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
         FRAME_COST_END(posed_from, SCENE_ANIM_STAGE_POSE_NAME);
     }
     FRAME_COST_BEGIN(lit_from);
-    const bool lights_dirty = skin_lights_changed(scene);
+    const uint32_t revision = r3d_skin_lights_tune(NULL);
+    const bool lights_dirty = skin_lights_changed(scene) || revision != scene->light_revision;
+    scene->light_revision = revision;
     const int clusters = skin_stage_prepare(scene, lights_dirty);
     if (lights_dirty || (clusters > 0 && scene->light_transfer != NULL)) {
         scene_lights_prepare(scene);
@@ -432,7 +487,7 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
 }
 
 void
-scene_drivers_step(scene_t* scene, bool applied) {
+scene_drivers_settle(scene_t* scene, bool applied) {
     scene_constraint_step(scene, applied);
     scene_hinge_step(scene, applied);
     for (int row = 0; row < scene->asset.entity_count; row++) {
@@ -441,15 +496,10 @@ scene_drivers_step(scene_t* scene, bool applied) {
 }
 
 void
-scene_animation_advance(scene_t* scene, uint32_t dt_ms) {
-    const bool applied = scene_timeline_step(scene, dt_ms);
-    scene_skins_settle(scene);
-    scene_drivers_step(scene, applied);
-}
-
-void
 scene_animation_step(scene_t* scene, uint32_t dt_ms) {
-    scene_animation_advance(scene, dt_ms);
+    const bool applied = scene_director_step(scene, dt_ms);
+    scene_skins_settle(scene);
+    scene_drivers_settle(scene, applied);
     scene_animation_repose(scene, dt_ms);
     scene->animation_frame++;
     /* Only a draw between steps can supply the next step's visible size. */
@@ -478,6 +528,10 @@ scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene) {
                 : (size_t)((uint8_t*)(skin->normal_palette + joints) - (uint8_t*)skin->light_storage);
         checkpoint_capture_at(saved, &skin->storage, internal_bytes);
         checkpoint_capture_at(saved, &skin->light_storage, light_bytes);
+        checkpoint_capture_at(saved, &skin->contact_joints,
+                              skin->contact_joints == NULL ? 0 : joints * sizeof *skin->contact_joints);
+        checkpoint_capture_at(saved, &skin->contact_mask.coverage,
+                              skin->contact_mask.coverage == NULL ? 0 : CONTACT_MASK_BYTES);
     }
 }
 #endif

@@ -60,3 +60,8 @@ bool render_lab_framegen_set_on(bool on);
  * textures with them (renderer_set_textured()), 0 plain. */
 bool render_lab_textures_on(void);
 bool render_lab_textures_set_on(bool on);
+
+/* The tunable render_lab.curves, the menu's CURVES toggle: 1, the default, draws the curves
+ * a mesh's bake carries (render_settings_t.curves), 0 skips them. */
+bool render_lab_curves_on(void);
+bool render_lab_curves_set_on(bool on);

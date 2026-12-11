@@ -1,58 +1,164 @@
-"""Select cut-out materials by their alpha-cut surface samples and their baked cards' opaque-area coverage."""
+"""Select cut-out materials by alpha cut, then accept cards by coverage and silhouette."""
+
+from dataclasses import dataclass, replace
 
 import numpy as np
 
-from r3d.cards import CARD_COVERED_MIN, CARD_SEE_THROUGH_MIN
-from r3d.import_settings import SettingsError, match_meshes
+from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
+                       CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
+from r3d.import_settings import SettingsError
 from r3d.cards.choose import material_samples
+from r3d.geometry import grouped_indices
 from r3d.obj import alpha_tested
+from r3d.objects.budget import prototype_groups
+from r3d.objects.instances import Instance, match_instances, source_objects
+
+
+@dataclass(frozen=True)
+class CardGroup:
+    material: int
+    share: float | None
+    copies: tuple[Instance, ...]
+    triangles: np.ndarray
+
+    def keeping(self, objects) -> "CardGroup":
+        """A group with only the copies belonging to the selected source object IDs."""
+        return replace(self, copies=tuple(copy for copy in self.copies if int(copy.object_name) in objects))
 
 
 def see_through_share(src, ids, keep_alpha, seed):
     """The share of surface samples on triangles `ids` that the alpha test cuts: leaves cut tight around each
     triangle count as see-through, though no triangle's mean alpha is under keep_alpha."""
-    _, _, (_, _, _, opaque) = material_samples(src, ids, keep_alpha, seed)
+    _, _, (_, _, _, opaque, _) = material_samples(src, ids, keep_alpha, seed)
     return float(1 - opaque.mean()) if len(opaque) else 0.0
 
 
-def candidates(src, settings):
-    """(material, see-through share) for each material the cards may replace: one with a cut-out texture, not
-    carved by an objects.meshes rule nor thinned, see-through enough (`see_through_share`); or named by `always`,
-    its share None."""
+def candidates(src, settings, rules) -> list[CardGroup]:
+    """Eligible cut-out materials, with carved and uncarved objects matched separately."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
         raise SettingsError(f"geometry.cards names materials the source lacks: {', '.join(unknown)}")
-    rules = match_meshes(src.tri_o, src.tri_m, src.object_names, src.names, settings.meshes) if settings.meshes else {}
-    thin = settings.thin.material if settings.thin else None
     tested = alpha_tested(src.textures)
     out = []
     for material, name in enumerate(src.names):
         ids = np.flatnonzero(src.tri_m == material)
         if name in cards.never or not len(ids):
             continue
-        drawn_apart = name == thin or any(obj in rules for obj in src.tri_o[ids])
-        if name in cards.always:
-            if drawn_apart:
-                raise SettingsError(f"material {name} is drawn by cards")
-            out.append((material, None))
-        elif not drawn_apart and tested[material]:
+        share = None
+        if name not in cards.always:
+            if not tested[material]:
+                continue
             share = see_through_share(src, ids, settings.alpha_keep, settings.seed)
-            if share >= CARD_SEE_THROUGH_MIN:
-                out.append((material, share))
+            if share < CARD_SEE_THROUGH_MIN:
+                continue
+        owners = src.tri_o[ids]
+        carved = np.isin(owners, list(rules))
+        if carved.any():
+            names = [str(i) for i in range(len(src.object_names))]
+            for partition in (ids[carved], ids[~carved]):
+                partition_owners = src.tri_o[partition]
+                by_object = grouped_indices(partition_owners)
+                objects = source_objects(src.p, src.tri_v[partition], src.tri_m[partition], partition_owners, names)
+                for shape in match_instances(objects):
+                    first = int(shape.instances[0].object_name)
+                    out.append(CardGroup(material, share, shape.instances, partition[by_object[first]]))
+        else:
+            identity = Instance(str(owners[0]), np.eye(3), np.zeros(3), False, 0.0)
+            out.append(CardGroup(material, share, (identity,), ids))
     return out
 
 
-def carded(src, settings, make):
-    """[(material, shape, report)] for the materials cards replace, and every candidate's report keyed by its
-    name; `make(material)` builds a candidate's (shape, report) (cards.emit.make_shape)."""
-    accepted, reports = [], {}
-    for material, share in candidates(src, settings):
-        shape, report = make(material)
-        forced = share is None
-        report = dict(report, see_through=share, forced=forced,
-                      accepted=shape is not None and (forced or report['covered'] >= CARD_COVERED_MIN))
-        reports[src.names[material]] = report
-        if report['accepted']:
-            accepted.append((material, shape, report))
-    return accepted, reports
+def coverage_passes(covered):
+    """Whether the baked masks cover the required share of the seen opaque area."""
+    return covered >= CARD_COVERED_MIN
+
+
+def slab_passes(report):
+    """Whether the baked masks cover enough source area without hiding too much background."""
+    return coverage_passes(report['covered']) and report['spill'] <= CARD_SPILL_MAX
+
+
+def covered_objects(object_coverage):
+    """Source objects whose own opaque samples pass the coverage gate."""
+    return [obj for obj, covered in object_coverage.items() if coverage_passes(covered)]
+
+
+def replaced_triangles(src, matches):
+    """Source triangles for the card matches, resolving material and object names on this source. A match without a
+    material takes every triangle of its objects."""
+    def index(names, name, kind):
+        if name not in names:
+            raise SettingsError(f"card match names {kind} {name} the source lacks")
+        return names.index(name)
+
+    replaced = np.zeros(len(src.tri_m), bool)
+    for match in matches:
+        rows = (src.tri_m == index(src.names, match['material'], "material") if 'material' in match
+                else np.ones(len(src.tri_m), bool))
+        if CARD_MATCH_OBJECTS in match:
+            objects = [index(src.object_names, name, "object") for name in match[CARD_MATCH_OBJECTS]]
+            if any(src.object_names.count(name) != 1 for name in match[CARD_MATCH_OBJECTS]):
+                raise SettingsError(f"duplicate source object names in card match {match!r}")
+            rows &= np.isin(src.tri_o, objects)
+        replaced |= rows
+    return replaced
+
+
+def fit_passes(report):
+    """Whether the masks meet coverage, spill and silhouette thresholds."""
+    return slab_passes(report) and volume_passes(report['silhouette'], report.get('ring_iou'))
+
+
+def volume_passes(silhouette, ring_iou):
+    """Whether the training and available ring silhouettes meet their thresholds."""
+    return (silhouette is not None and silhouette >= CARD_SILHOUETTE_MIN
+            and (ring_iou is None or ring_iou >= CARD_RING_SILHOUETTE_MIN))
+
+
+def carded(src, settings, rules, make):
+    """Accepted (group, shape, report) rows and one report per candidate material."""
+    accepted, by_material = [], {}
+    for group in candidates(src, settings, rules):
+        shape, report = make(group)
+        forced = group.share is None
+        passed = shape is not None and fit_passes(report)
+        prototypes = 0
+        if passed:
+            if len(group.copies) > 1:
+                group = group.keeping(report['objects_kept'])
+            # MASK1 cards use the same sidedness for every placement.
+            lit = None, None, shape['tris'], shape['labels']
+            prototypes = len(prototype_groups({'copies': [(copy, lit) for copy in group.copies]}, (group.material,)))
+        report = dict(report, see_through=group.share, forced=forced, accepted=passed,
+                      objects_kept=report.get('objects_kept', []) if passed else [],
+                      match=shape['rule']['match'] if passed else None,
+                      copies=len(group.copies) if passed else 0,
+                      drawn=report.get('triangles', 0) * len(group.copies) if passed else 0)
+        for key in ('triangles', 'pages', 'texture_bytes'):
+            report[key] = report.get(key, 0) * prototypes
+        if 'opaque_area' in report:
+            report['opaque_area'] *= len(group.copies)
+        by_material.setdefault(src.names[group.material], []).append(report)
+        if passed:
+            accepted.append((group, shape, report))
+    return accepted, {name: material_report(rows) for name, rows in by_material.items()}
+
+
+def material_report(rows):
+    """Sum stored and drawn costs, and combine coverage by the area each group sampled."""
+    if len(rows) == 1:
+        return rows[0]
+    totals = {key: sum(row[key] for row in rows) for key in ('triangles', 'pages', 'texture_bytes', 'copies', 'drawn')}
+    for share, area in (('covered', 'seen_area'), ('covered_area', 'opaque_area')):
+        total = sum(row[area] for row in rows)
+        totals[share] = sum(row[share] * row[area] for row in rows) / total if total else 0.0
+    measured = [row for row in rows if row['silhouette'] is not None]
+    area = sum(row['opaque_area'] for row in measured)
+    totals['silhouette'] = sum(row['silhouette'] * row['opaque_area'] for row in measured) / area if area else None
+    totals['spill'] = max(row['spill'] for row in rows)
+    totals['objects_kept'] = sorted({obj for row in rows for obj in row['objects_kept']})
+    half_depths = [row['epsilon'] for row in rows if row['epsilon'] is not None]
+    return dict(totals, see_through=rows[0]['see_through'], forced=rows[0]['forced'],
+                accepted=any(row['accepted'] for row in rows), epsilon=max(half_depths, default=None),
+                groups=rows)

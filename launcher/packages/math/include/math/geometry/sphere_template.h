@@ -12,7 +12,13 @@
     /* from_box = (box centre, length(box half extent)). */                                                            \
     static inline P##_t P##_from_box(B##_t b) {                                                                        \
         const V##_t e = B##_half_extent(b);                                                                            \
-        return (P##_t){B##_centre(b), OPS##_sqrt(V##_dot(e, e))};                                                      \
+        return (P##_t){B##_centre(b), V##_length(e)};                                                                  \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* bounds = (centre - r, centre + r), the enclosing box. */                                                        \
+    static inline B##_t P##_bounds(P##_t s) {                                                                          \
+        const V##_t r = {s.radius, s.radius, s.radius};                                                                \
+        return (B##_t){V##_sub(s.centre, r), V##_add(s.centre, r)};                                                    \
     }                                                                                                                  \
                                                                                                                        \
     /* overlaps_box = |closest_point(box, centre) - centre|^2 <= radius^2 (Arvo 1990). */                              \

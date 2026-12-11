@@ -30,7 +30,7 @@ DEVICE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEVICE))
 import device
 from console_protocol import TUNE_REPLY_ENDS, TUNE_VALUE_MAX
-from fake_serial import FakeConnection, FakeUsbBoard
+from fake_serial import FakeConnection, FakeUsbBoard, VanishingConnection
 import fake_flash  # noqa: E402
 import device_lock
 import device_hook
@@ -75,37 +75,51 @@ class InterpreterTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, self.MISSING), \
                 mock.patch.object(device, "idf_python", return_value="C:/idf/python.exe"), \
                 mock.patch.object(device, "python_version", return_value=device.PYTHON_MINIMUM), \
-                mock.patch.object(device.subprocess, "call", return_value=3) as call:
+                mock.patch.object(device.subprocess, "Popen") as call:
+            call.return_value.wait.return_value = 3
             status = device.rerun_under_idf_python(["status"])
         self.assertEqual(status, 3)
         self.assertEqual(call.call_args.args[0][0], "C:/idf/python.exe")
         self.assertEqual(call.call_args.args[0][-1], "status")
 
     def test_a_tool_reruns_its_own_script_rather_than_device_py(self):
-        with mock.patch.dict(sys.modules, self.MISSING),                 mock.patch.object(device, "idf_python", return_value="C:/idf/python.exe"),                 mock.patch.object(device, "python_version", return_value=device.PYTHON_MINIMUM),                 mock.patch.object(device.subprocess, "call", return_value=0) as call:
+        with mock.patch.dict(sys.modules, self.MISSING),                 mock.patch.object(device, "idf_python", return_value="C:/idf/python.exe"),                 mock.patch.object(device, "python_version", return_value=device.PYTHON_MINIMUM),                 mock.patch.object(device.subprocess, "Popen") as call:
             device.rerun_under_idf_python(["--plan"], "tools/perf_compare.py")
         self.assertEqual(call.call_args.args[0][1], str(Path("tools/perf_compare.py").resolve()))
         self.assertEqual(call.call_args.args[0][2:], ["--plan"])
 
     def test_an_idf_python_below_the_minimum_is_refused_naming_the_fix(self):
-        with mock.patch.dict(sys.modules, self.MISSING),                 mock.patch.object(device, "idf_python", return_value="C:/idf/python.exe"),                 mock.patch.object(device, "python_version", return_value=(3, 11)),                 mock.patch.object(device.subprocess, "call") as call:
+        with mock.patch.dict(sys.modules, self.MISSING),                 mock.patch.object(device, "idf_python", return_value="C:/idf/python.exe"),                 mock.patch.object(device, "python_version", return_value=(3, 11)),                 mock.patch.object(device.subprocess, "Popen") as call:
             with self.assertRaises(SystemExit) as refused:
                 device.rerun_under_idf_python(["status"])
         call.assert_not_called()
         for named in ("pyserial", sys.executable, "C:/idf/python.exe", "3.11", device.PYTHON_MINIMUM_TEXT):
             self.assertIn(named, str(refused.exception))
 
+    def test_an_interrupt_waits_for_the_child_to_unwind(self):
+        """Ctrl+Break reaches the child too; killing it would lose its lock
+        release and its capture, so the rerun waits for its own exit."""
+        with mock.patch.dict(sys.modules, self.MISSING), \
+                mock.patch.object(device, "idf_python", return_value="C:/idf/python.exe"), \
+                mock.patch.object(device, "python_version", return_value=device.PYTHON_MINIMUM), \
+                mock.patch.object(device.subprocess, "Popen") as child:
+            child.return_value.wait.side_effect = [KeyboardInterrupt, 130]
+            status = device.rerun_under_idf_python(["status"])
+        self.assertEqual(status, 130)
+        child.return_value.kill.assert_not_called()
+        child.return_value.terminate.assert_not_called()
+
     def test_it_does_not_rerun_when_idf_python_is_this_interpreter(self):
         with mock.patch.dict(sys.modules, self.MISSING), \
                 mock.patch.object(device, "idf_python", return_value=sys.executable), \
-                mock.patch.object(device.subprocess, "call") as call:
+                mock.patch.object(device.subprocess, "Popen") as call:
             status = device.rerun_under_idf_python(["status"])
         self.assertIsNone(status)
         call.assert_not_called()
 
     def test_with_pyserial_it_runs_where_it_is(self):
         with mock.patch.dict(sys.modules, self.PRESENT), \
-                mock.patch.object(device.subprocess, "call") as call:
+                mock.patch.object(device.subprocess, "Popen") as call:
             status = device.rerun_under_idf_python(["status"])
         self.assertIsNone(status)
         call.assert_not_called()
@@ -267,6 +281,30 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(arrived, list(sent))
         self.assertIn(reply, out.getvalue())
+
+    @unittest.skipUnless(hasattr(os, "openpty") and importlib.util.find_spec("serial"),
+                         "needs a pseudo-terminal and pyserial")
+    def test_a_read_returns_what_the_board_sent_without_waiting_out_the_timeout(self):
+        line = b"FRAMEREC 1\n"
+        with port_guard.fake_port() as (board, name), \
+                mock.patch.object(device, "locked_port", return_value=name):
+            connection = device.open_serial()
+            try:
+                os.write(board, line)
+                self.wait_for_waiting(connection, len(line))
+                began = time.monotonic()
+                data = device.board_serial.read_ready(connection)
+                took = time.monotonic() - began
+            finally:
+                connection.close()
+        self.assertEqual(data, line)
+        self.assertLess(took, connection.timeout / 2)
+
+    @staticmethod
+    def wait_for_waiting(connection, count):
+        deadline = time.monotonic() + STREAM_WAIT_SECONDS
+        while connection.in_waiting < count and time.monotonic() < deadline:
+            time.sleep(0.01)
 
     def test_a_line_that_is_not_ascii_is_refused_and_the_lock_released(self):
         store = mock_store()
@@ -675,6 +713,37 @@ class DeviceTests(unittest.TestCase):
                 self.assertEqual(reason, ending)
                 self.assertEqual(marker in data, ending == "complete")
 
+    def test_shell_chatter_does_not_hide_a_stalled_selftest(self):
+        marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
+        shell = b"I (1) shell: 12.0 fps\n"
+        connection = FakeConnection([b"SUITE_DONE name=run_first_suite\n", *([shell] * 8), marker])
+        ticks = itertools.count()
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(device.time, "monotonic", side_effect=lambda: next(ticks)):
+            data, reason = device.capture(connection, Path(directory) / "capture.log", 60, 3)
+        self.assertEqual(reason, "idle")
+        self.assertIn(shell, data)
+        self.assertNotIn(marker, data)
+
+    def test_suite_progress_keeps_selftest_capture_alive(self):
+        progress = b"SUITE_DONE name=run_first_suite\n"
+        marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
+        shell = b"I (1) shell: 12.0 fps\n"
+        chunks = [progress, shell] * 4 + [marker]
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(device.time, "monotonic", side_effect=itertools.count()):
+            data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", 60, 5)
+        self.assertEqual(reason, "complete")
+        self.assertEqual(data, b"".join(chunks))
+
+    def test_console_ready_uses_complete_lines_across_chunks(self):
+        chunks = [b"BUILD_ID=expected\nlistening", b" for 'screenshot'\n", b"late output\n"]
+        with tempfile.TemporaryDirectory() as directory:
+            data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", 1, None,
+                                          "expected", complete=device.console_up("expected"))
+        self.assertEqual(reason, "complete")
+        self.assertEqual(data, b"".join(chunks[:2]))
+
     def test_capture_rejects_build_id_seen_after_expected_id(self):
         connection = FakeConnection([
             b"BUILD_ID=expected\n",
@@ -717,12 +786,6 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(reason, "timeout")
 
     def test_capture_keeps_what_it_read_when_the_port_goes_away(self):
-        class VanishingConnection(FakeConnection):
-            def read(self, size):
-                if not self.chunks:
-                    raise OSError(22, "ClearCommError failed")
-                return super().read(size)
-
         connection = VanishingConnection([b":1:test_one:PASS\n"])
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "capture.log"
@@ -1568,6 +1631,29 @@ class BuildWorktreeTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+class FlashFailureLineTests(unittest.TestCase):
+    def test_a_missing_install_names_the_reason_not_its_last_command(self):
+        import espressif
+
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            pin = project / espressif.IDF_PIN
+            pin.parent.mkdir(parents=True)
+            pin.write_text(json.dumps({"image": "espressif/idf:release-v6.1", "commit": "0" * 40}))
+            errors = io.StringIO()
+            environ = {key: value for key, value in os.environ.items() if not key.startswith("IDF_")}
+            with mock.patch.object(sys, "argv", ["espressif.py", "env", str(project)]), \
+                    mock.patch.dict(os.environ, environ, clear=True), contextlib.redirect_stderr(errors):
+                self.assertEqual(1, espressif.main())
+        reason = errors.getvalue().splitlines()[0]
+        self.assertTrue(reason.startswith("error: "), reason)
+        self.assertEqual(reason, device.flash_failure_line(errors.getvalue()))
+
+    def test_an_error_line_still_wins_over_the_last_line(self):
+        log = "ninja: build stopped\nA fatal error occurred: Could not open COM5\ntrailing line\n"
+        self.assertEqual("A fatal error occurred: Could not open COM5", device.flash_failure_line(log))
+
+
 class FlashCommandLineTests(unittest.TestCase):
     """main()'s own `flash` dispatch: --perf-scope becomes an extra_flags
     entry, the same way batch() and selftest() already build theirs."""
@@ -1591,6 +1677,7 @@ class FlashCommandLineTests(unittest.TestCase):
              mock.patch.object(device, "build_image", fake_build_image), \
              mock.patch.object(device, "write_image", side_effect=fake_write_image), \
              mock.patch.object(device, "await_console", side_effect=lambda args, board, build_id, acquired, connection: connection.close()), \
+             mock.patch.object(device, "sync_clock_after_flash"), \
              mock.patch.object(device.device_lock, "LockStore", return_value=store):
             device.main(argv)
         connection.close.assert_called_once_with()
@@ -1610,7 +1697,8 @@ class FlashCommandLineTests(unittest.TestCase):
                  mock.patch.object(device.device_lock, "LockStore", return_value=store), \
                  mock.patch.object(device, "run_to_end", side_effect=fake_flash.scripts()), \
                  mock.patch.object(device, "find_board", return_value=device.Board(BOARD, BOARD)), \
-                 mock.patch.object(device, "reconnect_after_reset", return_value=connection):
+                 mock.patch.object(device, "reconnect_after_reset", return_value=connection), \
+                 mock.patch.object(device, "sync_clock_after_flash"):
                 code = device.main(["--owner", "a", "flash", "--variant", "dev",
                                     "--worktree", str(worktree)])
             self.assertEqual(code, 0)
@@ -1706,6 +1794,45 @@ class RunSuiteReportGenerationTests(unittest.TestCase):
                 self.assertEqual(device.run_suite(args, store, BOARD), 0)
 
 
+class SuiteSkipOutputTests(unittest.TestCase):
+    def test_full_capture_prints_the_skip_once_in_each_output_mode(self):
+        capture = b"SUITE_SKIP name=host_runner reason=fixture uses host precision = reference input\r\n"
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose), contextlib.redirect_stdout(io.StringIO()) as out:
+                device.print_suite_output(capture, Path("console.log"), "selftest", "complete",
+                                          verbose, device.BOOTS_FROM_RESET)
+                self.assertEqual(out.getvalue().count("fixture uses host precision = reference input"), 1)
+
+    def test_explicit_skip_is_a_non_success_with_its_own_verdict(self):
+        connection = FakeConnection([
+            b"SUITE_SKIP name=sand reason=fixture uses host precision = reference input\r\n"
+            b"RUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0 skipped=1\r\n",
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "records"
+            with recorded_serial(connection, root), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(device.run_suite(suite_args(), mock_store(), BOARD), 1)
+                self.assertIn("suite sand: skipped on this platform", out.getvalue())
+
+
+    def test_explicit_skip_requires_only_the_completion_flag(self):
+        connection = FakeConnection([b"RUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0 skipped=1\n"])
+        with tempfile.TemporaryDirectory() as directory, \
+             recorded_serial(connection, Path(directory) / "records"), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(device.run_suite(suite_args(), mock_store(), BOARD), 1)
+        self.assertIn("suite sand: skipped on this platform", out.getvalue())
+
+    def test_incomplete_capture_names_the_last_finished_suite(self):
+        capture = b"SUITE_DONE name=run_first_suite\nSUITE_DONE name=run_second_suite\n"
+        for reason in ("idle", "timeout"):
+            with self.subTest(reason=reason), contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaisesRegex(RuntimeError, "no completion line"):
+                    device.print_suite_output(capture, Path("console.log"), "selftest", reason,
+                                              False, device.BOOTS_FROM_RESET)
+                self.assertIn("last finished: run_second_suite", out.getvalue())
+
+
 class RunSuiteRecordsWorktreeTests(unittest.TestCase):
     """The manifest documents 'the worktree and commit involved' for every
     invocation (Device-Lock.md); run-suite used to leave worktree null."""
@@ -1776,8 +1903,10 @@ class TuneSetTests(unittest.TestCase):
 
     def test_a_dropped_line_is_asked_again(self):
         class AnswersSecondAsk(FakeConnection):
-            def read(self, unused_size):
-                return b"TUNE_OK r3d.side=3\n" if len(self.writes) == 2 else b""
+            def write(self, data):
+                super().write(data)
+                if len(self.writes) == 2:
+                    self.chunks.append(b"TUNE_OK r3d.side=3\n")
 
         connection = AnswersSecondAsk()
         with mock.patch.object(device, "EXCHANGE_SECONDS", 0.05), mock.patch("builtins.print"):
@@ -3348,10 +3477,6 @@ class ResetCommandTests(unittest.TestCase):
         self.assertEqual(args.seconds, 15.0)
 
     def test_capture_reconnects_after_a_lost_handle_and_records(self):
-        class VanishingConnection(FakeConnection):
-            def read(self, unused_size):
-                raise OSError("USB device disappeared")
-
         store = mock_store()
         args = Namespace(owner="agent", purpose="autana reset", wait=0, capture=True,
                          seconds=1.0, out=None)
@@ -3375,12 +3500,6 @@ class ResetCommandTests(unittest.TestCase):
         self.assertEqual(entry["reason"], "complete")
 
     def test_capture_keeps_data_when_a_later_reconnect_runs_out_of_time(self):
-        class VanishingConnection(FakeConnection):
-            def read(self, unused_size):
-                if self.chunks:
-                    return super().read(unused_size)
-                raise OSError("USB device disappeared")
-
         store = mock_store()
         args = Namespace(owner="agent", purpose="autana reset", wait=0, capture=True,
                          seconds=20.0, out=None)
@@ -3826,12 +3945,11 @@ class RecordFramesTests(unittest.TestCase):
         class Interrupted:
             Empty = device.queue.Empty
 
-            class Queue:
-                def get(self, timeout=None):
-                    raise KeyboardInterrupt
-
-                def put(self, item):
-                    pass
+            class Queue(device.queue.Queue):
+                def get(self, block=True, timeout=None):
+                    if timeout is not None:  # steer's wait for a console line
+                        raise KeyboardInterrupt
+                    return super().get(block, timeout)
 
         connection = RecordingBoard([framerec_packet(self.FIRST)])
         with mock.patch.object(device, "queue", Interrupted):
@@ -3859,6 +3977,15 @@ class RecordFramesTests(unittest.TestCase):
                 self.record(RecordingBoard([], after_stop=[]), store=store)
         store.release.assert_called_once_with(BOARD, "token")
 
+    def test_a_board_that_never_ends_after_a_damaged_packet_names_the_damage(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        with mock.patch.object(device, "RECORD_END_SECONDS", 0.05), \
+                mock.patch.object(device, "STREAM_CHECK_SECONDS", 0.01):
+            with self.assertRaisesRegex(RuntimeError, "no FRAMEREC_END.*arrived damaged") as caught:
+                self.record(RecordingBoard([framerec_packet(self.FIRST), bytes(damaged)], after_stop=[]))
+        self.assertIn("arrived damaged", str(caught.exception.__cause__), "the damage is the timeout's cause")
+
     def test_a_refusal_fails_the_record_and_is_logged(self):
         store = mock_store()
         connection = RecordingBoard([b"FRAMEREC_REFUSED: no room in PSRAM\n"])
@@ -3867,6 +3994,93 @@ class RecordFramesTests(unittest.TestCase):
         self.assertEqual(written, b"")
         self.assertIn("FRAMEREC_REFUSED: no room in PSRAM", log)
         store.release.assert_called_once_with(BOARD, "token")
+
+    def test_a_stalled_sink_never_stops_the_board_being_read(self):
+        # A pipe nobody drains holds the sink's write; a board unread meanwhile loses USB packets.
+        connection = RecordingBoard([framerec_packet(self.FIRST), framerec_packet(self.SECOND)])
+
+        class StalledSink(io.BytesIO):
+            read_while_held = None
+
+            def write(self, data):
+                if self.read_while_held is None:
+                    deadline = time.monotonic() + 2
+                    while connection.chunks and time.monotonic() < deadline:
+                        time.sleep(0.001)
+                    self.read_while_held = not connection.chunks
+                return super().write(data)
+
+        sink, log = StalledSink(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        with mock.patch.object(device, "open_when_free", return_value=connection):
+            status = device.record_frames(args, mock_store(), BOARD, [], sink, log)
+        self.assertTrue(sink.read_while_held, "the board went unread while the sink was held")
+        self.assertEqual(status, 0)
+        self.assertEqual(sink.getvalue(), self.FIRST + self.SECOND)
+
+    def test_a_damaged_packet_stops_the_board_without_waiting_for_a_stalled_sink(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        connection = RecordingBoard([framerec_packet(self.FIRST), bytes(damaged), framerec_packet(self.FIRST)])
+        quiet = threading.Event()
+
+        def lines():  # stdin stays open: only the damage ends the record
+            quiet.wait(STREAM_WAIT_SECONDS)
+            yield from ()
+
+        class StalledSink(io.BytesIO):
+            stopped_while_held = None
+
+            def write(self, data):
+                if self.stopped_while_held is None:
+                    deadline = time.monotonic() + 2
+                    while b"FRAMEREC STOP\n" not in connection.writes and time.monotonic() < deadline:
+                        time.sleep(0.001)
+                    self.stopped_while_held = b"FRAMEREC STOP\n" in connection.writes
+                return super().write(data)
+
+        sink, log = StalledSink(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    self.assertRaisesRegex(RuntimeError, "arrived damaged"):
+                device.record_frames(args, mock_store(), BOARD, lines(), sink, log)
+        finally:
+            quiet.set()
+        self.assertTrue(sink.stopped_while_held, "STOP waited for the sink to take the data before the damage")
+        self.assertEqual(sink.getvalue(), self.FIRST, "the data before the damage is kept, nothing after")
+
+    def test_a_failed_record_does_not_wait_for_a_stalled_sink(self):
+        held = threading.Event()
+
+        class StalledSink(io.BytesIO):
+            def write(self, data):
+                held.wait(10)
+                return super().write(data)
+
+        connection = RecordingBoard([framerec_packet(self.FIRST)], after_stop=[])  # the board never ends
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        started = time.monotonic()
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    mock.patch.object(device, "RECORD_END_SECONDS", 0.05), \
+                    self.assertRaisesRegex(RuntimeError, "no FRAMEREC_END"):
+                device.record_frames(args, mock_store(), BOARD, [], StalledSink(), io.StringIO())
+        finally:
+            held.set()
+        self.assertLess(time.monotonic() - started, 5, "the failure waited for the stalled sink")
+
+    def test_a_recording_the_board_abandoned_fails_keeping_what_came_before(self):
+        # No reader drained the board's ring for its whole wait: it ended the stream mid-frame.
+        connection = RecordingBoard([framerec_packet(self.FIRST),
+                                     b"FRAMEREC_END frames=1 dropped=1 resent=0 abandoned=1 bytes=9\n"], after_stop=[])
+        sink = io.BytesIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        with mock.patch.object(device, "open_when_free", return_value=connection), \
+                self.assertRaisesRegex(RuntimeError, "abandoned"):
+            device.record_frames(args, mock_store(), BOARD, [], sink, io.StringIO())
+        self.assertEqual(sink.getvalue(), self.FIRST)
+        self.assertNotIn(b"FRAMEREC STOP\n", connection.writes, "the board had already ended")
 
     def test_a_refusal_after_begin_answers_a_typed_line_and_the_record_goes_on(self):
         connection = RecordingBoard([b"FRAMEREC_BEGIN ring=98304 keyframe_every=30\n", framerec_packet(self.FIRST),
@@ -3901,6 +4115,30 @@ class RecordFramesTests(unittest.TestCase):
         store.release.assert_called_once_with(BOARD, "token")
         # The board is still recording: STOP is written before the port goes.
         self.assertEqual(connection.writes[-1], b"FRAMEREC STOP\n")
+
+    def test_after_a_damaged_packet_the_board_is_read_to_its_end_and_nothing_after_the_damage_is_kept(self):
+        damaged = bytearray(framerec_packet(self.SECOND))
+        damaged[-1] ^= 0xFF
+        quiet = threading.Event()
+
+        def lines():  # stdin stays open: only the damage ends the record
+            quiet.wait(STREAM_WAIT_SECONDS)
+            yield from ()
+
+        connection = RecordingBoard([framerec_packet(self.FIRST), bytes(damaged), framerec_packet(self.FIRST)],
+                                    after_stop=[framerec_packet(self.SECOND), b"FRAMEREC_END frames=4 dropped=0\n"])
+        out, log = io.BytesIO(), io.StringIO()
+        args = Namespace(owner="agent", wait=0, out=None, seconds=None)
+        try:
+            with mock.patch.object(device, "open_when_free", return_value=connection), \
+                    self.assertRaisesRegex(RuntimeError, r"reading the board failed: a \d+-byte packet arrived damaged"):
+                device.record_frames(args, mock_store(), BOARD, lines(), out, log)
+        finally:
+            quiet.set()
+        self.assertEqual(connection.writes, [b"FRAMEREC START\n", b"FRAMEREC STOP\n"])
+        self.assertIn("FRAMEREC_END frames=4", log.getvalue(), "the board's end is read before the port goes")
+        self.assertEqual(connection.chunks, [], "nothing the board sent is left unread")
+        self.assertEqual(out.getvalue(), self.FIRST, "nothing after the damage is kept")
 
     def test_a_crc_given_wrong_for_intact_bytes_fails_the_same(self):
         connection = RecordingBoard([framerec_packet(self.FIRST, crc=zlib.crc32(self.FIRST) ^ 1)])

@@ -1,5 +1,6 @@
 #include "render/skin/r3d_skinning.h"
 #include <assert.h>
+#include <float.h>
 #include <limits.h>
 #include <string.h>
 #include "math/scalar/mathf_round.h"
@@ -55,18 +56,36 @@ r3d_skin_output_init(const r3d_lit_mesh_t* bind, void* block, size_t bytes, r3d_
     return true;
 }
 
+/* Condition limit of the determinant: sum |m_ij * C_ij| / |det| bounds how far rounding in `m` moves det,
+ * relative to det. Dependent rows cancel det to a residual at the scale of that sum, so past 2^21 (det within
+ * 4 float epsilons of the sum) the determinant is rounding noise and the joint is refused as singular. */
+#define SKIN_NORMAL_CONDITION_LIMIT (1.0F / (4.0F * FLT_EPSILON))
+
+/* Whether `matrix`, with cofactors `cofactor` and determinant `det`, is within the condition limit to invert. */
+static bool
+normal_matrix_invertible(const mat3f_t* matrix, const mat3f_t* cofactor, float det) {
+    float terms = 0.0F;
+    for (int row = 0; row < MAT3F_AXES; row++) {
+        for (int col = 0; col < MAT3F_AXES; col++) {
+            terms += fabsf(matrix->m[row][col]) * fabsf(cofactor->m[row][col]);
+        }
+    }
+    return isfinite(det) && terms < fabsf(det) * SKIN_NORMAL_CONDITION_LIMIT;
+}
+
 bool
 r3d_skin_normal_palette(const mat4f_t* palette, int joints, mat4f_t world, mat3f_t* normals) {
     const mat3f_t linear = mat3f_from_mat4(world);
+    /* One factor for the instance keeps differently scaled joints in proportion when blended. */
+    const float world_scale = cbrtf(fabsf(mat3f_det(linear)));
     for (int joint = 0; joint < joints; joint++) {
         const mat3f_t matrix = mat3f_mul(linear, mat3f_from_mat4(palette[joint]));
         const mat3f_t cofactor = mat3f_cofactor(matrix);
-        const float det = (matrix.m[0][0] * cofactor.m[0][0]) + (matrix.m[0][1] * cofactor.m[0][1])
-                          + (matrix.m[0][2] * cofactor.m[0][2]);
-        if (det == 0.0F || !isfinite(det)) {
+        const float det = mat3f_det(matrix);
+        if (!normal_matrix_invertible(&matrix, &cofactor, det)) {
             return false;
         }
-        const float reciprocal = 1.0F / det;
+        const float reciprocal = world_scale / det;
         float sum = 0.0F;
         for (int row = 0; row < MAT3F_AXES; row++) {
             for (int col = 0; col < MAT3F_AXES; col++) {
@@ -82,7 +101,7 @@ r3d_skin_normal_palette(const mat4f_t* palette, int joints, mat4f_t world, mat3f
     return true;
 }
 
-enum { POSITION_AXES = 3, MATRIX_COLUMNS = 4 };
+enum { POSITION_AXES = 3, MATRIX_COLUMNS = 4, MAX_INFLUENCES = R3D_SKIN_INFLUENCES_MAX };
 
 enum { LIGHT_DIRECT, LIGHT_RENORMALISED, LIGHT_TABLE };
 
@@ -90,26 +109,19 @@ void
 r3d_skin_palette(const r3d_skin_t* skin, const mat4f_t* model, int position_scale, mat4f_t* palette) {
     assert(position_scale > 0);
     for (int j = 0; j < skin->joint_count; j++) {
-        mat4f_t inverse = mat4f_identity();
-        memcpy(inverse.m, skin->inverse_binds[j], sizeof skin->inverse_binds[j]);
-        palette[j] = mat4f_mul(model[j], inverse);
+        palette[j] = mat4f_mul(model[j], r3d_skin_inverse_bind(skin, j));
         for (int axis = 0; axis < POSITION_AXES; axis++) {
             palette[j].m[axis][POSITION_AXES] *= (float)position_scale;
         }
     }
 }
 
-static inline __attribute__((always_inline)) float
-skin_weight(const uint8_t* record, int influences, int influence) {
-    return (float)record[influences + influence] * R3D_SKIN_WEIGHT_RECIP;
-}
-
 static inline __attribute__((always_inline)) void
 skin_blend_position_axis(const mat4f_t* joint, const int16_t bind[POSITION_AXES], int axis, float weight,
                          float* posed) {
-    const float position = (joint->m[axis][0] * (float)bind[0]) + (joint->m[axis][1] * (float)bind[1])
-                           + (joint->m[axis][2] * (float)bind[2]) + joint->m[axis][POSITION_AXES];
-    *posed += position * weight;
+    const float position = mathf_dot3c(joint->m[axis][0], (float)bind[0], joint->m[axis][1], (float)bind[1],
+                                       joint->m[axis][2], (float)bind[2], joint->m[axis][POSITION_AXES]);
+    *posed = fmaf(position, weight, *posed);
 }
 
 static inline __attribute__((always_inline)) void
@@ -123,9 +135,10 @@ static inline __attribute__((always_inline)) void
 skin_vertex(const uint8_t* record, int influences, const mat4f_t* palette, const int16_t bind[POSITION_AXES],
             int16_t out[POSITION_AXES]) {
     float posed[POSITION_AXES] = {0};
+#pragma GCC unroll MAX_INFLUENCES
     for (int i = 0; i < influences; i++) {
         const mat4f_t* joint = &palette[record[i]];
-        const float weight = skin_weight(record, influences, i);
+        const float weight = r3d_skin_weight(record, influences, i);
         for (int axis = 0; axis < POSITION_AXES; axis++) {
             skin_blend_position_axis(joint, bind, axis, weight, &posed[axis]);
         }
@@ -141,12 +154,13 @@ skin_lit_vertex(const uint8_t* record, int influences, const mat4f_t* palette, c
     const vec3f_t n = {(float)packed[0] * R3D_SKIN_NORMAL_RECIP, (float)packed[1] * R3D_SKIN_NORMAL_RECIP,
                        (float)packed[2] * R3D_SKIN_NORMAL_RECIP};
     float blended[POSITION_AXES] = {0};
+#pragma GCC unroll MAX_INFLUENCES
     for (int i = 0; i < influences; i++) {
-        const float weight = skin_weight(record, influences, i);
+        const float weight = r3d_skin_weight(record, influences, i);
         const mat3f_t* matrix = &normals[record[i]];
         for (int axis = 0; axis < POSITION_AXES; axis++) {
             const vec3f_t row = {matrix->m[axis][0], matrix->m[axis][1], matrix->m[axis][2]};
-            blended[axis] += vec3f_dot(row, n) * weight;
+            blended[axis] = fmaf(vec3f_dot(row, n), weight, blended[axis]);
         }
     }
     *normal = (vec3f_t){blended[0], blended[1], blended[2]};

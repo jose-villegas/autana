@@ -1,6 +1,7 @@
 # The shell and the board drivers. Apps are NOT listed here; see below.
 set(app_srcs
     "main.c"
+    "haptics/haptics.c"
     "sound/sound_mixer.c"
     "sound/sound_mixer_device.c"
     "audio/audio_codec.c"
@@ -38,6 +39,7 @@ set(app_srcs
     "input/motion/imu_calib.c"
     "input/touch/touch_calib.c"
     "input/touch/touch_fsm.c"
+    "input/touch/touch_report.c"
     "input/buttons/button_fsm.c"
     "input/buttons/buttons.c"
     "input/touch/gesture.c"
@@ -51,6 +53,10 @@ set(app_srcs
     "power/power_log.c"
     "power/power_log_device.c"
     "power/power_device.c"
+    "clock/clock_decode.c"
+    "clock/clock_device.c"
+    "clock/pcf85063/pcf85063.c"
+    "clock/pcf85063/pcf85063_decode.c"
     "input/input_device.c"
     "input/motion/motion_reader.c"
     "input/motion/gravity.c"
@@ -66,6 +72,7 @@ set(app_srcs
     "ui/input/ui_pointer.c"
     "ui/input/ui_snap.c"
     "shell/ui/ui_ridge.c"
+    "ui/controls/ui_status_bar.c"
     "ui/controls/ui_widgets.c"
     "sound/sound.c"
     "audio/audio_adpcm.c"
@@ -123,7 +130,7 @@ if(CONFIG_LAUNCHER_DEVELOPMENT)
         "${CMAKE_CURRENT_LIST_DIR}/console/*.c"
         "${CMAKE_CURRENT_LIST_DIR}/*/console/*.c")
     list(APPEND app_srcs "gfx/present/capture/panelcap.c")
-    list(APPEND app_srcs ${console_srcs} "input/touch/touch_inject_fsm.c")
+    list(APPEND app_srcs ${console_srcs} "clock/clock_probe_device.c" "input/touch/touch_inject_fsm.c")
     # Acoustic detection belongs to the development console.
     list(APPEND app_srcs
         "audio/audio_loopback.c"
@@ -251,7 +258,7 @@ if(CONFIG_LAUNCHER_SELFTEST)
     # for by name (CONFIG_LAUNCHER_SELFTEST_SCOPE_*, Kconfig.projbuild). The
     # perf scope includes only what engine and app manifests declare.
     if(CONFIG_LAUNCHER_SELFTEST_SCOPE_PERF)
-        launcher_glob(perf_scope_files "${CMAKE_CURRENT_LIST_DIR}/../test/scope_perf.cmake")
+        set(perf_scope_files "${CMAKE_CURRENT_LIST_DIR}/../test/scope_perf.cmake")
         foreach(app_root IN LISTS app_roots)
             launcher_glob(root_scope_files "${app_root}/*/scope_perf.cmake")
             list(APPEND perf_scope_files ${root_scope_files})
@@ -276,6 +283,7 @@ if(CONFIG_LAUNCHER_SELFTEST)
 
     list(APPEND app_srcs
         "selftest/selftest.c"
+        "../test/clock_fake.c"
         "../test/suites.c"
         "../test/timing.c"
         "../test/bench_env.c"
@@ -441,6 +449,9 @@ if(CONFIG_LAUNCHER_SELFTEST)
     # Tells the shared suite headers they are being built for the target, which
     # is what enables the hardware-only suites.
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DEVICE_BUILD=1)
+    if(NOT CONFIG_LAUNCHER_SELFTEST_SCOPE_PERF)
+        target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=haptic_pulse")
+    endif()
     # Unity's ROM output bypasses the app's USB serial console.
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_system_console_put_char")
 endif()

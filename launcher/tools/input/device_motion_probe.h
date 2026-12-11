@@ -8,10 +8,8 @@
 #include "board_config.h"
 #include "input/input.h"
 #include "input/motion/imu_sample.h"
+#include "math/scalar/math_const.h"
 #include "math/scalar/mathf.h"
-
-#define PROBE_PI         3.14159265F
-#define PROBE_DEG_TO_RAD (PROBE_PI / 180.0F)
 
 typedef struct {
     float m[3][3];
@@ -20,10 +18,15 @@ typedef struct {
 typedef probe_pose_t (*probe_pose_at_t)(float t);
 typedef void (*probe_linear_at_t)(float t, float out[3]);
 
+typedef struct {
+    float offset_g[3];
+    float scale[3];
+} probe_accel_error_t;
+
 static inline float
 probe_ease(float t, float start, float end) {
     const float fraction = mathf_clamp((t - start) / (end - start), 0.0F, 1.0F);
-    return (1.0F - cosf(PROBE_PI * fraction)) / 2;
+    return (1.0F - cosf(MATH_PI * fraction)) / 2;
 }
 
 static const float probe_chip_axes[3][3] = {BOARD_IMU_AXIS_X, BOARD_IMU_AXIS_Y, BOARD_IMU_AXIS_Z};
@@ -83,9 +86,11 @@ probe_body_rate(probe_pose_at_t pose, float t, float dt, float rate[3]) {
 }
 
 /* Screen counts of specific force (world linear acceleration minus gravity) and body rate plus offset_dps.
- * linear supplies world acceleration in g; NULL means zero. */
+ * linear supplies world acceleration in g; error supplies chip-axis acceleration error before quantization.
+ * NULL means zero linear acceleration or an ideal accelerometer, respectively. */
 static inline input_motion_t
-probe_motion_sample(probe_pose_at_t pose, float t, float dt, const float offset_dps[3], probe_linear_at_t linear) {
+probe_motion_sample(probe_pose_at_t pose, float t, float dt, const float offset_dps[3], probe_linear_at_t linear,
+                    const probe_accel_error_t* error) {
     const probe_pose_t now = pose(t);
     float force_device[3], rate[3];
     float force[3] = {0, 0, 0};
@@ -97,8 +102,12 @@ probe_motion_sample(probe_pose_at_t pose, float t, float dt, const float offset_
     probe_body_rate(pose, t, dt, rate);
     int16_t accel[3], gyro[3];
     for (int i = 0; i < 3; i++) {
-        accel[i] = (int16_t)lroundf(probe_dot(force_device, probe_chip_axes[i]) * IMU_COUNTS_PER_G);
-        gyro[i] = (int16_t)lroundf((probe_dot(rate, probe_chip_axes[i]) / PROBE_DEG_TO_RAD + offset_dps[i])
+        float chip_g = probe_dot(force_device, probe_chip_axes[i]);
+        if (error != NULL) {
+            chip_g = chip_g * error->scale[i] + error->offset_g[i];
+        }
+        accel[i] = (int16_t)lroundf(chip_g * IMU_COUNTS_PER_G);
+        gyro[i] = (int16_t)lroundf((probe_dot(rate, probe_chip_axes[i]) / MATH_RADIANS_PER_DEGREE + offset_dps[i])
                                    * IMU_COUNTS_PER_DPS);
     }
     return (input_motion_t){.acceleration = imu_axes_screen(accel[0], accel[1], accel[2]),

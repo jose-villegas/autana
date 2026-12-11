@@ -2,7 +2,6 @@
 
 import contextlib
 import datetime
-import errno
 import getpass
 import json
 import math
@@ -22,7 +21,8 @@ import device_hook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import autana_config  # noqa: E402  (path must be set up first)
-from process_tree import terminate_unwinds  # noqa: E402
+from process_tree import (PROCESS_QUERY_LIMITED_INFORMATION, terminate_unwinds,  # noqa: E402
+                          windows_kernel32, windows_process_alive)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "autana"))
 from version import __version__  # noqa: E402  (path must be set up first)
 
@@ -275,52 +275,6 @@ def posix_process_alive(pid, kill=None):
         if fields:
             return fields[0] not in LINUX_EXITED_PROCESS_STATES
     return True
-
-
-ERROR_ACCESS_DENIED = 5
-PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-STILL_ACTIVE = 259
-
-
-def windows_kernel32():
-    """kernel32 with the calls the process table and job code share typed:
-    an untyped HANDLE is truncated to 32 bits on a 64-bit build."""
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    return kernel32
-
-
-def windows_process_alive(pid, kernel32=None):
-    """Never os.kill(pid, 0) on Windows: signal 0 there is CTRL_C_EVENT, so
-    CPython calls GenerateConsoleCtrlEvent and treats the pid as a console
-    process group. For a process on another console that fails with
-    ERROR_INVALID_PARAMETER: a live holder reads as dead and its lock is
-    taken, and for one sharing the caller's console it delivers Ctrl+C.
-    Asks the process table instead: a pid that cannot be opened for any
-    reason but access denied is gone, and an opened one is alive until it
-    reports an exit code."""
-    import ctypes
-    from ctypes import wintypes
-
-    if kernel32 is None:
-        kernel32 = windows_kernel32()
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
-        return ctypes.get_last_error() == ERROR_ACCESS_DENIED
-    try:
-        code = wintypes.DWORD()
-        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return True
-        return code.value == STILL_ACTIVE
-    finally:
-        kernel32.CloseHandle(handle)
 
 
 def windows_process_start(pid):

@@ -10,8 +10,9 @@ vertices are pushed outward until no finer vertex lies outside it, at most by
 the group's error, so a coarser level covers what the finer one covered, short
 of rounding to ticks and of a point next to the locked border. Its
 border stays where the finer level put it, and neighbours never crack. A
-coarse vertex takes its colour from the nearest level-0 point facing its way,
-one colour per cluster, and a flat triangle from the nearest to its middle.
+coarse cluster fits its vertex colours to samples across its faces. Each
+sample reads the nearest level-0 point facing its way, as does the middle
+of each flat triangle.
 
 Group bounds and errors are rounded outward and up, then grown so each holds
 every group simplified into it with LOD_ENCLOSE_MARGIN to spare and carries
@@ -28,8 +29,9 @@ from typing import NamedTuple
 import numpy as np
 from scipy.spatial import cKDTree
 
-from r3d.geometry import closest_point_on_triangles
-from r3d.lit_mesh import MAX_CLUSTERS, MAX_TRIANGLES, MAX_VERTICES, oriented
+from r3d.geometry import closest_point_on_triangles, edge_uses, face_normals, vertex_normals
+from r3d import face_fit, lit_mesh
+from r3d.lit_mesh import oriented
 from r3d.lod.levels import build_levels
 from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
 
@@ -59,9 +61,8 @@ class Baked(NamedTuple):
 def border_vertices(ids):
     """The welded ids on an edge that bounds the triangles `ids` (T x 3): used
     by one triangle, or by more than two."""
-    edges = np.sort(np.stack([ids[:, [0, 1]], ids[:, [1, 2]], ids[:, [2, 0]]], axis=1).reshape(-1, 2), axis=1)
-    unique, count = np.unique(edges, axis=0, return_counts=True)
-    return np.unique(unique[count != 2])
+    edges, _slot, uses = edge_uses(ids)
+    return np.unique(edges[uses != 2])
 
 
 def push_outward(fine_ids, fine_pos, coarse_ids, cap):
@@ -183,7 +184,7 @@ def within_format(rows, kept, cost, used):
     clusters) would take the mesh's `used` past the format's counts."""
     order = np.lexsort((np.arange(len(rows)), rows[:, 4]))
     total = used + np.cumsum(cost[order] * kept[order, None], axis=0)
-    fits = np.all(total <= (MAX_VERTICES, MAX_TRIANGLES, MAX_CLUSTERS), axis=1)
+    fits = np.all(total <= (lit_mesh.MAX_VERTICES, lit_mesh.MAX_TRIANGLES, lit_mesh.MAX_CLUSTERS), axis=1)
     kept = kept.copy()
     kept[order[np.argmin(fits):] if not fits.all() else []] = False
     return kept
@@ -291,50 +292,47 @@ def finish(q, col, level0, entries, coarse, rows, kept):
 
     coarse = [e for e in coarse if kept[e["own"]]]
     flat, coloured = level0.face is not None, col is not None
-    # Each coarse cluster's vertices: its corners' distinct positions, with the
-    # area-weighted normal of its triangles around each.
-    vertices, normals, corner_of = [], [], []
-    for e in coarse:
-        unique, inverse = np.unique(e["corners"].reshape(-1, 3), axis=0, return_inverse=True)
-        corners = e["corners"].astype(np.float64)
-        area = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        around = np.zeros((len(unique), 3))
-        np.add.at(around, inverse.reshape(-1), np.repeat(area, 3, axis=0))
-        vertices.append(unique)
-        normals.append(around / np.maximum(np.linalg.norm(around, axis=1, keepdims=True), 1e-12))
-        corner_of.append(inverse.reshape(-1, 3))
-    sampled = face = None
-    if coarse and coloured:
-        sampled = level0.vertex_colours(np.concatenate(vertices).astype(np.float64), np.concatenate(normals))
+    face = None
     if coarse and flat:
         corners = np.concatenate([e["corners"] for e in coarse]).astype(np.float64)
-        area = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        face = level0.face_colours(corners.mean(axis=1), area / np.maximum(np.linalg.norm(area, axis=1, keepdims=True),
-                                                                          1e-12))
-    rows_q, rows_col, base, at_vertex, at_face = [q], [col], len(q), 0, 0
+        normals, _ = face_normals(corners.reshape(-1, 3), np.arange(corners.size // 3).reshape(-1, 3))
+        face = level0.face_colours(corners.mean(axis=1), normals)
+    rows_q, rows_col, base, at_face = [q], [col], len(q), 0
     out = [renumbered(e) for e in entries]
-    for e, unique, local in zip(coarse, vertices, corner_of):
+    fits, query_points, query_normals = [], [], []
+    for e in coarse:
+        unique, inverse = np.unique(e["corners"].reshape(-1, 3), axis=0, return_inverse=True)
+        local = inverse.reshape(-1, 3)
         rows_q.append(unique)
         if coloured:
-            rows_col.append(sampled[at_vertex:at_vertex + len(unique)])
+            p = unique.astype(np.float64)
+            samples, weights, area, points, normals, _ = face_fit.face_points(p, vertex_normals(p, local), local)
+            fits.append((len(p), local, samples, weights, area))
+            query_points.append(points)
+            query_normals.append(normals)
         out.append(renumbered({"double": e["double"], "tris": base + local,
                                "face": face[at_face:at_face + len(local)] if flat else None, "own": e["own"],
                                "parent": e["parent"]}))
         base += len(unique)
-        at_vertex += len(unique)
         at_face += len(local)
+    if fits:
+        colours = level0.vertex_colours(np.concatenate(query_points), np.concatenate(query_normals))
+        splits = np.cumsum([len(points) for points in query_points[:-1]], dtype=int)
+        rows_col.extend(face_fit.vertex_colours(*fit, samples)
+                        for fit, samples in zip(fits, np.split(colours, splits), strict=True))
     return Baked(np.concatenate(rows_q), np.concatenate(rows_col) if coloured else None, out, rows[kept])
 
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triangles=None,
-                  meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None):
-    """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles."""
-    from r3d import lit_mesh
+                  meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None,
+                  back_rgb=None, back_face_rgb=None):
+    """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles; back colours ride every
+    level beside the front ones (lit_mesh.both_sides())."""
     position_scale = lit_mesh.POSITION_SCALE if position_scale is None else position_scale
     leaf_triangles = lit_mesh.LEAF_TRIANGLES if leaf_triangles is None else leaf_triangles
     meshlet_triangles = lit_mesh.MESHLET_TRIANGLES if meshlet_triangles is None else meshlet_triangles
     plain = lit_mesh.bake_lit_mesh(positions, rgb, tris, double, position_scale, leaf_triangles,
-                                  meshlet_triangles, face_rgb, vertex_uvs, vertex_pages)
+                                  meshlet_triangles, face_rgb, vertex_uvs, vertex_pages, back_rgb, back_face_rgb)
     if not lod or vertex_uvs is not None:
         return plain
     q, col, tris, double, face = lit_mesh.finest_triangles(plain)
@@ -349,5 +347,6 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     levels = bake_levels(q, col, tris, double, face, meshlet_triangles, np.repeat(np.arange(len(counts)), counts[by_cut]))
     if not len(levels.groups):
         return plain
-    return lit_mesh.assemble(levels.q, levels.col, levels.entries, position_scale, leaf_triangles,
-                             levels.groups)
+    sided = (plain.back_rgb if face is None else plain.back_face_colors) is not None
+    return lit_mesh.split_back(lit_mesh.assemble(levels.q, levels.col, levels.entries, position_scale,
+                                                 leaf_triangles, levels.groups), sided)

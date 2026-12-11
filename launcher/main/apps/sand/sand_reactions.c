@@ -3152,11 +3152,14 @@ reach_rescan(sand_t* s) {
  * consume a cell outright, before the re-scan sees it. */
 static unsigned
 sand_step_reaction_reach(sand_t* s) {
+    SAND_PASS_BEGIN(reach);
     reach_confined_ignitions(s);
     reach_lava_bursts(s);
     reach_fuse_explosions(s);
     reach_cracks_and_cooloffs(s);
-    return reach_rescan(s);
+    const unsigned found = reach_rescan(s);
+    SAND_PASS_END(s, reach);
+    return found;
 }
 
 /* MUST BE ASKED BEFORE the pass clears may_have_materials: growers and

@@ -3,12 +3,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/tune.h"
 #include "gfx/gfx.h"
 #include "math/text/math_text.h"
 #include "render/context/render_context.h"
 #include "render_counts.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene_viewer.h"
@@ -21,6 +23,8 @@ static const char* textured_name; /* the renderer drawn with its textures, or NU
 static bool generating;
 static recti_t size_rect;
 static camera_present_t present;
+static int32_t curves, curves_before;
+static bool curves_overridden;
 static int view = RENDER_DEBUG_VIEW_SHADED;
 static const char* counts_path;
 static FILE* counts;
@@ -38,6 +42,7 @@ reset_options(void) {
     textured_name = NULL;
     size_rect = recti_empty();
     present = CAMERA_PRESENT_NEAREST;
+    curves = TUNE_UNSET;
     view = RENDER_DEBUG_VIEW_SHADED;
     counts_path = NULL;
 }
@@ -67,6 +72,12 @@ options(int argc, char** argv) {
                 fprintf(stderr, "scene_viewer: --size is WxH within %dx%d, not %s\n", GFX_WIDTH, GFX_HEIGHT, value);
                 return false;
             }
+        } else if (strcmp(flag, "--curves") == 0) {
+            if (strcmp(value, "on") != 0 && strcmp(value, "off") != 0) {
+                fprintf(stderr, "scene_viewer: --curves is on or off\n");
+                return false;
+            }
+            curves = strcmp(value, "on") == 0;
         } else if (strcmp(flag, "--present") == 0) {
             if (strcmp(value, "nearest") == 0) {
                 present = CAMERA_PRESENT_NEAREST;
@@ -189,14 +200,30 @@ setup(int quarter) {
         return false;
     }
     if (view != RENDER_DEBUG_VIEW_SHADED) {
-        bool has_mesh = false;
+        bool has_mesh = false, has_curves = false;
         for (entity_t e = entity_next(scene, ENTITY_NONE); !handle_is_none(e); e = entity_next(scene, e)) {
-            has_mesh |= entity_enabled(e) && renderer_mesh_id(e) != NULL;
+            const r3d_lit_mesh_t* mesh = renderer_mesh(e);
+            if (entity_enabled(e) && mesh != NULL) {
+                has_mesh = true;
+                has_curves |= mesh->curve_count != 0;
+            }
         }
         if (!has_mesh) {
             fprintf(stderr, "scene_viewer: scene '%s' has no enabled mesh for --view\n", scene_id);
             scene_release(scene);
             return false;
+        }
+        const render_debug_view_t* debug = render_context_debug_view(view);
+        const char* missing = NULL;
+        if (debug->needs_probes && scene_probes(scene) == NULL) {
+            missing = "probe grid";
+        }
+        if (debug->needs_curves && !has_curves) {
+            missing = "enabled curves";
+        }
+        if (missing != NULL) {
+            fprintf(stderr, "scene_viewer: scene '%s' has no %s: --view %s draws the shaded picture\n", scene_id,
+                    missing, debug->name);
         }
     }
     for (entity_t e = entity_next(scene, ENTITY_NONE); !handle_is_none(e); e = entity_next(scene, e)) {
@@ -216,6 +243,12 @@ setup(int quarter) {
         const resolution_config_t one = resolution_config(&size, 1, 1, INT32_MAX);
         render_context_set_dynamic_resolution(context, &one, NULL, 0);
     }
+    /* The host applies its --set render fields after this setup. */
+    const tune_entry_t* entry = tune_find(tune_shared(), TUNE_NAME(render, curves));
+    if (curves != TUNE_UNSET && entry != NULL) {
+        curves_before = *entry->value;
+        curves_overridden = tune_set(tune_shared(), entry->name, curves);
+    }
     return true;
 }
 
@@ -230,6 +263,10 @@ draw(const provider_frame_t* frame) {
 /* The rows a run that stopped early left open closed; render_host_close unloads the scene. */
 static void
 teardown(void) {
+    if (curves_overridden) {
+        (void)tune_set(tune_shared(), TUNE_NAME(render, curves), curves_before);
+        curves_overridden = false;
+    }
     if (counts != NULL) {
         fclose(counts);
         counts = NULL;
@@ -240,12 +277,14 @@ teardown(void) {
 
 static uint32_t
 path_ms(void) {
-    return animator_clip_duration_ms(camera, 0);
+    const entity_t director = camera_director(camera);
+    return handle_is_none(director) ? animator_clip_duration_ms(camera, 0) : director_duration_ms(director);
 }
 
 static void
 seek(uint32_t t_ms) {
     for (entity_t e = entity_next(shown, ENTITY_NONE); !handle_is_none(e); e = entity_next(shown, e)) {
+        director_seek(e, t_ms);
         (void)animator_seek(e, ANIMATOR_CURRENT, t_ms);
     }
     /* Seeking cuts only when the active camera itself is animated; objects

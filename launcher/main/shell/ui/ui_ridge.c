@@ -24,6 +24,7 @@
 #include "math/geometry/rect_overlap.h"
 #include "math/scalar/ease.h"
 #include "math/scalar/fixed.h"
+#include "math/scalar/math_const.h"
 #include "math/scalar/mathi.h"
 #include "math/scalar/mathx.h"
 #include "physics/spring/spring_line.h"
@@ -105,7 +106,6 @@ TUNE(ridge, ambient_ease_ms, 4000, 0, 30000);
  * gravity can span. */
 #define RIDGE_SKY_ENTRIES   600
 #define RIDGE_SKY_EDGES     96
-#define RIDGE_PI            3.14159265f
 #define LEVEL_STEADY_STEP   29
 #define LEVEL_STEADY_MS     300
 #define STRUM_STEP_PX       12
@@ -159,6 +159,7 @@ typedef struct {
     float shake;
     int last_pluck_x, strips, down_sign;
     bool by_column, axis_on_screen, ambient, painted, scanline_dither;
+    gfx_color_t row_scratch[GFX_WIDTH];
 } ridge_t;
 
 #define RIDGE_ENTRY        "ridge"
@@ -392,10 +393,10 @@ pose_scale(int32_t value) {
  * settles on one of them instead of flickering. */
 static bool
 snap_pose_on_screen(void) {
-    const float step = 2.0F * RIDGE_PI / POSE_STEPS;
+    const float step = 2.0F * MATH_PI / POSE_STEPS;
     const float angle = atan2f((float)ridge->attitude.pose.down_x, (float)ridge->attitude.pose.down_y);
     float off = angle - ((float)ridge->pose_step * step);
-    off -= 2.0F * RIDGE_PI * floorf((off / (2.0F * RIDGE_PI)) + 0.5F);
+    off -= 2.0F * MATH_PI * floorf((off / (2.0F * MATH_PI)) + 0.5F);
     if (ridge->painted && fabsf(off) < 0.75F * step) {
         return false;
     }
@@ -708,7 +709,7 @@ commit_row(const gfx_color_t* from, int y, int lo, int hi) {
 
 static void
 repaint_row_strip(int y, int lo, int hi) {
-    gfx_color_t scratch[GFX_WIDTH];
+    gfx_color_t* const scratch = ridge->row_scratch;
     if (ridge->scanline_dither) {
         paint_row_into(scratch, y, lo, hi);
     } else {

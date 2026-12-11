@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from geometry.vectors import cross  # noqa: E402
 from docs.figures import save_gif  # noqa: E402
 from r3d import gltf_skin  # noqa: E402
+from render.colour_maths import srgb_encode_byte  # noqa: E402
 
 LIGHT = (0.45, 0.80, 0.40)
 AMBIENT = 0.38
@@ -36,11 +37,6 @@ VIEWS = {"front": (0.0, 8.0), "side": (90.0, 5.0), "top": (0.0, 88.0), "three-qu
 def normalize(v):
     length = math.sqrt(sum(x * x for x in v)) or 1.0
     return tuple(x / length for x in v)
-
-
-def linear_to_srgb(c):
-    c = min(max(c, 0.0), 1.0)
-    return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1.0 / 2.4) - 0.055
 
 
 class Camera:
@@ -103,7 +99,7 @@ def flat_shading(positions, colors):
                                  tuple(q - p for p, q in zip(pos[0], pos[2]))))
         shade = AMBIENT + (1.0 - AMBIENT) * max(0.0, sum(x * y for x, y in zip(normal, light)))
         base = [sum(colors[v][k] for v in (a, b, c)) / 3.0 for k in range(3)]
-        color = tuple(int(round(255 * linear_to_srgb(ch * shade))) for ch in base)
+        color = tuple(int(v) for v in srgb_encode_byte([ch * shade for ch in base]))
         return color, color, color
 
     return corners

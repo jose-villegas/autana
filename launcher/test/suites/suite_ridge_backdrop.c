@@ -409,11 +409,6 @@ suite_ridge_backdrop(void) {
     RUN_TEST(test_speaker_vibration_never_plucks_but_deliberate_shake_does);
 }
 
-#else
-
-void
-suite_ridge_backdrop(void) {}
-
 #endif
 
-SUITE_REGISTER(suite_ridge_backdrop);
+SUITE_HOST_ONLY(suite_ridge_backdrop, "drives fake motion samples through the host launcher harness");

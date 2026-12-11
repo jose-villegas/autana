@@ -183,28 +183,27 @@ a vector by a sampled rotation, such as a camera's look direction.
 
 Set a `NAME.keys.toml` as the source in a `NAME.anim.toml`.
 [`keys_file.py`](../../../launcher/tools/anim/keys_file.py) builds it into glTF
-in memory. Track form uses `animation` and `[[tracks]]` to key fields by scene
-object name.
+in memory. In track form, `track` names a role. A [director](../scene/Scene-Files.md#director) binds it to a scene object.
 
 <!-- generated: anim-path-keys-example check: python launcher/tools/gen/examples_doc.py --check -->
 ```toml
 animation = "path"
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "position"
 interp = "cubic"
 offset = { position = [0, 2, 0] }
 keys = [{ t = 0, v = [0, 0, 0] }, { t = 1, v = [3, 0, 0] }, { t = 3, v = [6, 0, 0] }]
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "scale"
 interp = "step"
 keys = [{ t = 0, v = [1, 1, 1] }, { t = 2, v = [2, 3, 4] }]
 
 [[tracks]]
-object = "camera"
+track = "camera"
 field = "half_fov_short_tan"
 interp = "linear"
 keys = [{ t = 0, v = 0.25 }, { t = 3, v = 0.75 }]
@@ -213,7 +212,7 @@ keys = [{ t = 0, v = 0.25 }, { t = 3, v = 0.75 }]
 
 | Entry | Rule |
 |---|---|
-| `object`, `field` | One channel per object, component and field. Use a bare field name when it identifies one component. When multiple components declare it, use `field = "CCCC.field"` with the component's four-character tag. |
+| `track`, `path`, `field` | One channel per role, optional child path, component and field. A channel targets `track[/path]`. Use a bare field name when it identifies one component. When multiple components declare it, use `field = "CCCC.field"` with the component's four-character tag. |
 | `t`, `v` | Seconds start at zero and increase strictly per track. Values are finite and match the declared type. Rotations are unit xyzw quaternions aligned to the preceding key's sign. |
 | `interp` | `step`, `linear` or `cubic`. For cubic, supply both `in` and `out` tangents in units per second on every key, or let the tool derive time-scaled Catmull-Rom tangents. |
 | `ENTY.enabled` | Step float. Zero disables, nonzero enables. Enabled before its first key. See [Enabled state](../scene/Scene-Components.md#enabled-state). |
@@ -228,32 +227,34 @@ as strings and use step interpolation.
 
 An omitted offset member defaults to zero position or identity rotation.
 
-Camera shorthand uses `node`, `animation` and `[[keys]]` with `t`,
+Camera shorthand uses `node = "camera"`, `animation` and `[[keys]]` with `t`,
 `eye` and `look_at`. Translation uses Catmull-Rom<sup>[[20]](../../Citations.md#catmull-1974)</sup>.
 Rotation uses short-way quaternion interpolation with +Y up. Repeat the
 first key at the end to close the loop.
 
 #### Clip blocks
 
-A timeline's `clip` track can use `blocks` for a skinned object's animator.
-Each block starts at `t` seconds and names an entry in the animator's
-`clips` list.
+A timeline's `clip` track can use `blocks` on a role bound to an object with
+`skinned_renderer` and `animator`. See [director bindings](../scene/Scene-Files.md#director).
+
+Each block starts at `t` seconds, names a clip from the target animator's
+`clips`, and accepts an optional transition length, `blend_ms`.
 
 ```toml
 animation = "performance"
 duration = 10
 
 [[tracks]]
-object = "subject"
+track = "lead"
 field = "clip"
 blocks = [
     { t = 0, clip = "idle" },
-    { t = 6.5, clip = "glance", speed = 1, blend = 250 },
-    { t = 8, clip = "walk", speed = 1.15, blend = 300 },
+    { t = 6.5, clip = "glance", speed = 1, blend_ms = 250 },
+    { t = 8, clip = "walk", speed = 1.15, blend_ms = 300 },
 ]
 
 [[tracks]]
-object = "subject"
+track = "lead"
 field = "speed"
 interp = "step"
 keys = [{ t = 9, v = 1.25 }]
@@ -262,8 +263,8 @@ keys = [{ t = 9, v = 1.25 }]
 Each block adds a step key to `ANMR.clip`, `ANMR.speed` and
 `ANMR.blend_ms`. The defaults are speed 1 and a blend of 0 ms. An extra
 step speed track can key between block starts. Duplicate speed times fail.
-Block times resolve to the nearest millisecond. The first block starts
-without a blend.
+Block times resolve to the nearest millisecond, with half milliseconds rounded
+up. The first block starts without a blend.
 
 `duration` is the clip end in seconds and applies to every track. A block-only
 clip requires it. Each block must start before that end and finish blending

@@ -23,10 +23,6 @@ ray_offset = 5.0
 colour_merge_step = 6
 indirect = { bounces = 2, rays = 64 }
 ao = { distance = 40.0, rays = 32, indirect = true }
-# The fit's references, traced with every hemisphere term turned per point (docs/render/scene/Scene-Files.md#bake-reference-traces);
-# no vertex bake reads these two.
-aa_samples = 4      # 4 x 4 rays per pixel
-denoise = true      # OIDN with albedo + normal guides
 
 [[objects]]
 name = "sun"
@@ -45,7 +41,13 @@ name = "camera"
 half_fov_short_tan = 0.62
 near_z = 6.0
 background = 0x9CC0E6
-path = { animation = "street.anim.toml", node = "camera" }
+# Camera-region visibility keeps surfaces seen from inside the source bounds.
+region = { min = [-3903.641, -472.618, -5496.061], max = [6956.372, 2720.772, 6030.092] }
+[objects.director]
+timeline = "street"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 
 [[objects]]
 name = "street_fitted_full"
@@ -54,16 +56,15 @@ name = "street_fitted_full"
 mesh = "bistro.import.toml"
 variant = "bistro_fitted_full"
 bake = true
-visibility = { source = "camera_path", every_ms = 500, size = [184, 224] }
-
-[objects.mesh_renderer.fit.prune]
-budget = 18678
-coverage_every_ms = 20
+visibility = { source = "camera_region", rounds = 160 }
 
 [objects.mesh_renderer.fit.poses]
+samples = 4         # 4 x 4 rays per pixel (docs/render/scene/Scene-Files.md#fitposes)
+denoise = true      # OIDN with albedo + normal guides
+
+[objects.mesh_renderer.fit.score]
+every_ms = 5000
 size = [184, 224]
-train_every_ms = 1000
-held_out_every_ms = 5000
 
 [objects.mesh_renderer.fit.optimise]
 steps = 2000
@@ -76,6 +77,9 @@ normal_weight = 1.0
 [[objects]]
 name = "ground"
 
+# A backdrop: the street lies a few units above it, closer than its depth
+# steps from a high view, and would tie with it.
 [objects.mesh_renderer]
 mesh = "ground.import.toml"
 bake = true
+backdrop = true

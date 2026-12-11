@@ -69,12 +69,20 @@ console_take_unclaimed_line(char* out, size_t out_size) {
  * terminator itself, and translating would turn one keypress's '\r' into
  * two line endings. */
 #if CONFIG_LAUNCHER_QEMU
-#define CONSOLE_UART        ((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM)
-#define CONSOLE_UART_RX_BUF 256
+#define CONSOLE_UART               ((uart_port_t)CONFIG_ESP_CONSOLE_UART_NUM)
+#define CONSOLE_UART_RX_BUF        256
+/* One byte raises the FIFO-full interrupt. QEMU's RX timeout is a one-shot
+ * timer: when the host is slow, it can fire inside the driver's interrupt,
+ * after the FIFO was read and before the flag is cleared, and the clear then
+ * strands bytes that arrived meanwhile. The full flag follows the FIFO count. */
+#define CONSOLE_UART_RX_FULL_BYTES 1
 
 static esp_err_t
 console_driver_install(void) {
-    const esp_err_t err = uart_driver_install(CONSOLE_UART, CONSOLE_UART_RX_BUF, 0, 0, NULL, 0);
+    esp_err_t err = uart_driver_install(CONSOLE_UART, CONSOLE_UART_RX_BUF, 0, 0, NULL, 0);
+    if (err == ESP_OK) {
+        err = uart_set_rx_full_threshold(CONSOLE_UART, CONSOLE_UART_RX_FULL_BYTES);
+    }
     if (err == ESP_OK) {
         uart_vfs_dev_use_driver(CONSOLE_UART);
         uart_vfs_dev_port_set_rx_line_endings(CONSOLE_UART, ESP_LINE_ENDINGS_LF);

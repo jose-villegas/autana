@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from asset import table_asset
 from gfx import curve_asset
+from render.colour_maths import oklab_from_linear, oklab_to_linear, srgb_decode, srgb_encode_byte
 
 W, H = curve_asset.VIEW_W, curve_asset.VIEW_H
 FPS, SECONDS = 25, 6.0
@@ -35,32 +36,13 @@ TENSION, STIFFNESS, DAMPING, TICK_MS = 40, 4, 8, 4
 PLUCK_TAP, PLUCK_STRUM, PLUCK_WIDTH, STRUM_STEP_PX = 4.5, 3.0, 40, 12
 
 
-def linear(v):
-    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-
-
-def srgb(v):
-    return v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
-
-
 def to_oklch(rgb):
-    r, g, b = (linear(((rgb >> s) & 0xFF) / 255) for s in (16, 8, 0))
-    l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
-    m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
-    s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
-    a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
-    bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
-    return 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, math.hypot(a, bb), math.atan2(bb, a)
+    l, a, b = oklab_from_linear(srgb_decode([((rgb >> s) & 0xFF) / 255 for s in (16, 8, 0)]))
+    return l, math.hypot(a, b), math.atan2(b, a)
 
 
 def linear_rgb(l, c, h):
-    a, b = c * math.cos(h), c * math.sin(h)
-    ll = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
-    mm = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
-    ss = (l - 0.0894841775 * a - 1.2914855480 * b) ** 3
-    return (4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss,
-            -1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss,
-            -0.0041960863 * ll - 0.7034186147 * mm + 1.7076147010 * ss)
+    return oklab_to_linear([l, c * math.cos(h), c * math.sin(h)])
 
 
 def role(seed, l, chroma_scale):
@@ -71,7 +53,7 @@ def role(seed, l, chroma_scale):
         c *= 0.8
     else:
         c = 0.0
-    return tuple(min(255, max(0, int(srgb(v) * 255 + 0.5))) for v in linear_rgb(l, c, seed[2]))
+    return tuple(int(v) for v in srgb_encode_byte(linear_rgb(l, c, seed[2])))
 
 
 def to565(rgb):

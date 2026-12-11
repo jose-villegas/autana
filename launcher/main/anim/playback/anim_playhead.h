@@ -3,10 +3,9 @@
 #include <stdbool.h>
 #include "anim/anim_track.h"
 
-enum { ANIM_PLAYHEAD_SPEED_SHIFT = 16 };
-
-#define ANIM_PLAYHEAD_SPEED_ONE (1U << ANIM_PLAYHEAD_SPEED_SHIFT)
-#define ANIM_PLAYHEAD_SPEED_MAX 65535U
+#define ANIM_PLAYHEAD_SPEED_SHIFT 16
+#define ANIM_PLAYHEAD_SPEED_ONE   (1U << ANIM_PLAYHEAD_SPEED_SHIFT)
+#define ANIM_PLAYHEAD_SPEED_MAX   (UINT32_MAX >> ANIM_PLAYHEAD_SPEED_SHIFT)
 
 typedef struct {
     uint32_t t_ms;
