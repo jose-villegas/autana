@@ -498,7 +498,7 @@ class SceneEntryRefusalTests(unittest.TestCase):
             cases.extend((part, offset, "<f", value) for part, offset in
                          (("lights", 16), ("settings", 12), ("settings", 16)))
         flags_at = struct.calcsize("<HH")
-        for flags in (scene_asset.BACKDROP << 1, 0x8000):
+        for flags in (scene_asset.TEXTURED << 1, 0x8000):
             with self.subTest(flags=flags), self.assertRaisesRegex(SceneError, "unknown flags"):
                 entry = bytearray(original)
                 struct.pack_into("<H", entry, offsets[scene_asset.PARTS.index("renderers")] + flags_at, flags)

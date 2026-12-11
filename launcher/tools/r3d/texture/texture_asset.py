@@ -119,7 +119,7 @@ def nearest_cut(linear, palette, used):
     return used[np.argmin((delta ** 2).sum(axis=2), axis=1)]
 
 
-def cut_texture(mask, linear_rgb, levels, *, colours=None) -> Indexed:
+def cut_texture(mask, linear_rgb, levels) -> Indexed:
     """An INDEX4_CUT page quantized from the kept base texels, with coverage-filtered mips."""
     import numpy as np
 
@@ -132,16 +132,10 @@ def cut_texture(mask, linear_rgb, levels, *, colours=None) -> Indexed:
 
     palette = np.zeros((COLOURS, TINT_RGB), dtype=np.int32)
     indices = np.full(mask.shape, CUT, dtype=np.uint8)
-    if colours is None:
-        if mask.any():
-            quantized, indices[mask] = quantize_cut(rgb[mask])
-            palette[1:1 + len(quantized)] = quantized
-        used = np.unique(indices[mask])
-    else:
-        palette[1:1 + len(colours)] = colours
-        used = np.arange(1, 1 + len(colours))
-        if mask.any():
-            indices[mask] = nearest_cut(rgb[mask], palette, used)
+    if mask.any():
+        quantized, indices[mask] = quantize_cut(rgb[mask])
+        palette[1:1 + len(quantized)] = quantized
+    used = np.unique(indices[mask])
     chain = [indices.tolist()]
     for _ in range(1, levels):
         side //= 2
@@ -156,6 +150,38 @@ def cut_texture(mask, linear_rgb, levels, *, colours=None) -> Indexed:
             indices[mask] = nearest_cut(rgb[mask], palette, used)
         chain.append(indices.tolist())
     return Indexed((BYTE_MAX,) * TINT_RGB, [tuple(colour) for colour in palette.tolist()], chain, INDEX4_CUT)
+
+
+def opaque_page(mask, pattern, levels):
+    """Quantize an INDEX4 atlas from its occupied texels, with box-filtered mips."""
+    import numpy as np
+    from PIL import Image
+
+    side = len(mask)
+    max_levels = size_log2_of(side) - SIZE_LOG2_MIN + 1
+    if mask.shape != (side, side) or pattern.shape != (*mask.shape, TINT_RGB) or not 1 <= levels <= max_levels:
+        raise ValueError("INDEX4 page shape or mip count is invalid")
+    used = Image.fromarray(pattern[mask][None]).quantize(COLOURS)
+    palette = used.getpalette()[:COLOURS * TINT_RGB]
+    palette += [0] * (COLOURS * TINT_RGB - len(palette))
+    colours = np.array(palette).reshape(COLOURS, TINT_RGB)
+    chain = []
+    rgb = pattern.astype(float)
+    for level in range(levels):
+        if level:
+            side //= 2
+            rgb = rgb.reshape(side, 2, side, 2, TINT_RGB).mean(axis=(1, 3))
+        frame = Image.fromarray(np.rint(rgb).astype(np.uint8))
+        chain.append(np.asarray(frame.quantize(palette=used, dither=Image.Dither.NONE)).tolist())
+    return Indexed((BYTE_MAX,) * TINT_RGB, [tuple(colour) for colour in colours.tolist()], chain)
+
+
+def display_luma(rgb):
+    """Display-space luminance with the textured span's channel weights."""
+    import numpy as np
+
+    r, g, b, shift = read_defines(OWNER, "R3D_TEXTURE_LUMA_", ("R", "G", "B", "SHIFT"))
+    return np.asarray(rgb) @ np.array([r, g, b]) / (1 << shift)
 
 
 def pack_ltex(indexed):

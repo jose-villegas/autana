@@ -296,14 +296,16 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
 
 def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass):
     """Capture opening cards and return their shapes and source-local replacement mask."""
-    from r3d.cards.openings.capture import capture, texel_size
-    from r3d.cards.openings.emit import SHAPE_NAME, opening_shape, room_bounds
+    from r3d.cards.openings.capture import PATH_STEP_MS, capture, texel_size
+    from r3d.cards.openings.emit import opening_shape
     from r3d.cards.openings.holes import wall_holes
     from r3d.cards.openings.pockets import pockets
-    from r3d.cards.openings.street import street_eyes, street_views
+    from r3d.cards.openings.street import nearest_opening_eye, street_eyes
     from r3d.cards.openings.walls import wall_planes
     from r3d.mesh_source import camera_filter
     from r3d.objects.instances import Instance
+    from r3d.import_settings import flight_camera
+    from r3d.poses import path_poses
     from r3d.reference_render import lit_source, reference_variant
 
     camera = getattr(getattr(scene, "camera", None), "component", None)
@@ -316,40 +318,58 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass):
         return [], replaced
     src.alpha_test = AlphaTest(src, job.settings.alpha_keep)
     query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
-    normals, _ = face_normals(src.p, src.tri_v)
-    eyes = street_eyes(query, normals, holes, camera)
-    detected = pockets(src, holes, street_views(src, holes, eyes, query), query, glass)
+    detected = pockets(src, holes, query, glass)
     if not detected:
         return [], replaced
     source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
     size, _, _ = switch_inputs()
-    shapes = []
-    texels = 0
+    lens = camera.half_fov_short_tan
+    path = np.empty((0, src.p.shape[-1]))
+    path_camera = flight_camera(scene) if hasattr(scene, "objects") else None
+    if path_camera is not None:
+        _, _, lens, _, poses = path_poses(path_camera, size, PATH_STEP_MS)
+        path = np.asarray(poses)[:, :src.p.shape[-1]]
+        if job.object is not None:
+            placement = world_placement(scene, job.object)
+            path = (path - placement.position) @ np.linalg.inv(placement.matrix).T
+    street = None
+    captures, records = [], []
     for index, pocket in enumerate(detected):
-        texel = texel_size(pocket, size, camera.half_fov_short_tan)
-        points = src.p[src.tri_v[pocket.tris]].reshape(-1, src.p.shape[-1])
-        bounds = room_bounds(pocket, points)
-        sampled = capture(pocket, source, job, scene, texel, bounds)
-        texels += sampled[0].size
-        shape, rgb = opening_shape([pocket], [sampled], [bounds], tonemap_white=scene.tonemap_white,
-                                   name=f"{SHAPE_NAME}-{index}")
+        eye = nearest_opening_eye(pocket, path, query)
+        sizing_lens = lens
+        if eye is None:
+            if street is None:
+                normals, _ = face_normals(src.p, src.tri_v)
+                street = street_eyes(query, normals, holes, camera)
+            eye = nearest_opening_eye(pocket, street, query)
+            sizing_lens = camera.half_fov_short_tan
+            if eye is None:
+                candidates = street if len(street) else np.asarray(camera.region).mean(axis=0, keepdims=True)
+                eye = candidates[np.argmin(np.linalg.norm(candidates - pocket.centre, axis=1))]
+        pocket = replace(pocket, nearest_eye=eye)
+        detected[index] = pocket
+        captures.append(capture(pocket, source, job, scene, texel_size(pocket, size, sizing_lens)))
         replaced[pocket.tris] = True
-        shape["rule"]["match"] = None
-        shape[mesh_bundle.OPENING_RIM] = dict(polygons=[loop.tolist() for loop in pocket.rim.polygons],
-                                            points=pocket.rim.points.tolist())
-        shape["source_triangles"] = source_rows[pocket.tris].tolist()
-        shape["stand_in_objects"] = np.unique(src.tri_o[pocket.tris]).tolist()
-        placement = Instance(shape["stand_in_objects"][0], np.eye(3), np.zeros(3), False, 0.)
-        shape["copies"] = [(placement, (shape["positions"], rgb, shape["tris"], shape["materials"]))]
-        shapes.append(shape)
+        records.append({
+            mesh_bundle.OPENING_RIM: dict(polygons=[loop.tolist() for loop in pocket.rim.polygons],
+                                         points=pocket.rim.points.tolist()),
+            "source_triangles": source_rows[pocket.tris].tolist(),
+            "stand_in_objects": np.unique(src.tri_o[pocket.tris]).tolist(),
+        })
         plane = "glass" if pocket.has_glass else "rim"
         log(f"openings pocket {index}: {plane} at {pocket.card_depth / unit:.3f} m, "
-            f"{len(shape['tris'])} furniture and room triangles, {len(pocket.tris)} source triangles freed")
-    log(f"openings capture: {len(shapes)} cards, {texels} texels")
-    triangles = sum(len(shape["tris"]) for shape in shapes)
-    log(f"openings emit: {sum(len(shape['pages']) for shape in shapes)} cut pages, "
-        f"{triangles} furniture and room triangles, {replaced.sum()} source triangles freed")
-    return shapes, replaced
+            f"{len(pocket.tris)} source triangles freed")
+    shape, rgb = opening_shape(detected, captures, tonemap_white=scene.tonemap_white)
+    shape["name"] += f".{job.asset_name}"
+    shape["rule"]["match"] = None
+    shape[mesh_bundle.OPENINGS] = records
+    placement = Instance(int(src.tri_o[0]), np.eye(3), np.zeros(3), False, 0.)
+    shape["copies"] = [(placement, (shape["positions"], rgb, shape["tris"], shape["materials"]))]
+    log(f"openings capture: {len(records)} cards, {sum(image.shape[0] * image.shape[1] for image in captures)} texels")
+    bytes_ = sum(len(texture_asset.pack_ltex(page)) for page in shape["pages"])
+    log(f"openings emit: {len(shape['pages'])} pages, {bytes_} bytes, "
+        f"{len(shape['tris'])} card triangles, {replaced.sum()} source triangles freed")
+    return [shape], replaced
 
 
 def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None):
@@ -492,7 +512,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
+            view_query = intersector
+            if opening_shapes:
+                card, = opening_shapes
+                view_query = RayQuery(np.concatenate((src.p, card["positions"])),
+                                      np.concatenate((tri_v, card["tris"] + len(src.p))))
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, view_query, settings.seed,
                                      visibility_unit)
         if rim is not None:
             from r3d.cards.openings.rims import rim_locks
@@ -666,8 +691,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 owner = int(copy.object_name)
                 counts[owner] = counts.get(owner, 0) + len(shape['tris'])
         for shape in opening_shapes:
-            for owner in shape["stand_in_objects"]:
-                counts[owner] = counts.get(owner, 0) + len(shape["tris"])
+            for record in mesh_bundle.opening_records(shape):
+                loops = record[mesh_bundle.OPENING_RIM]["polygons"]
+                triangles = sum(map(len, loops)) + 2 * len(loops) - 4
+                for owner in record["stand_in_objects"]:
+                    counts[owner] = counts.get(owner, 0) + triangles
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
@@ -1023,7 +1051,7 @@ def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recor
     if masked:
         double[:] = 1
     options = dict(vertex_uvs=shape['vertex_uvs'][t].reshape(-1, 2),
-                   vertex_pages=np.repeat(shape['page_of_card'], len(QUAD_CORNERS))[t].ravel()) if masked else {}
+                   vertex_pages=shape['vertex_pages'][t].ravel()) if masked else {}
     colours = []
     for instance, (p, rgb, t, labels) in copies:
         if flat:

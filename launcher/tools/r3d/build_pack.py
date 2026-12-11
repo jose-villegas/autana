@@ -448,6 +448,7 @@ def expand_copies(scene, copies, rest_parts=None):
                 for level in copy_far(mesh, rows)]
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
                                              renderer=SimpleNamespace(copies=rows, fars=levels,
+                                                                       textured=any(mesh_bundle.OPENINGS in row for row in rows),
                                                                        backdrop=getattr(item.renderer, "backdrop", False))))
             renderers.extend(level["renderer"] for level in levels)
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))

@@ -114,7 +114,7 @@ void scene_renderer_texturing_free(scene_renderer_t* r);
  * (r3d_texture_mesh_cuts()), so a MASK1 chart never draws plain. Fails with
  * SCENE_ERR_ASSET when they cannot open, or ASSET_ERR_FORMAT for a flat-shaded
  * mesh, which has no vertex colours to light them. */
-scene_failure_t scene_renderer_open_cuts(scene_t* scene);
+scene_failure_t scene_renderer_open_default_textures(scene_t* scene);
 
 /* Sets `r`'s world box from its mesh and model; call after either changes,
  * a skinned mesh's refit included. */

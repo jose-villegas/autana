@@ -1,4 +1,4 @@
-# MCOP v3 copy manifest
+# MCOP copy manifest
 
 The copy manifest inside a host bake bundle; it never reaches the board. The bundle cache is [Bakes.md](../Bakes.md).
 
@@ -41,6 +41,11 @@ title MCOP v3 header, 16 bytes at 0, one cell a byte
 | Far chain | `FARS_MAX` slots of `FAR`, with unused slots zero-filled |
 | `FAR` | NUL-padded mesh id of `asset_pack.NAME_BYTES`, float32 error in model units, and one byte each for kind, views and symmetry |
 | `METADATA` | uint32 string offsets for owner, first source, copy source and sorted JSON match map |
+
+Version 4 adds a string offset to `METADATA` for JSON source metadata.
+An opening batch stores its openings in an `openings` array. Each record
+owns the `opening_rim` loops and lock points, `source_triangles` and
+`stand_in_objects`. Single-opening metadata can also occupy a copy row directly.
 
 Copies of a shape share its far chain. Each far mesh has one white LCOL set
 and INDEX4_CUT pages. When the first level has zero error, the copy uses that

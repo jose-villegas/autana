@@ -12,7 +12,7 @@ from r3d import lcol_asset, mesh_bundle, log
 from r3d.reference_set import fit_sets
 from r3d.import_settings import SettingsError
 from r3d.objects import allocate
-from r3d.fit.copies import drawn_copies, hidden_cards, masked_occluders
+from r3d.fit.copies import drawn_copies, hidden_cards, fixed_occluders
 from r3d.curves import curve_asset
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
@@ -54,7 +54,8 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     steps = min(recipe.steps, 8) if smoke else recipe.steps
     command = ["--scene", str(scene_path), "--start", str(start),
                "--hidden-cards", json.dumps(hidden_cards(bundle_entries, copies))]
-    excluded = sorted({triangle for row in copies for triangle in row.get("source_triangles", ())})
+    excluded = sorted({triangle for row in copies for record in mesh_bundle.opening_records(row) or (row,)
+                       for triangle in record.get("source_triangles", ())})
     if excluded:
         command += ["--exclude-source-triangles", json.dumps(excluded)]
     sets = fit_sets()
@@ -69,7 +70,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                 "--object", job.object.name, "--surface-weight", str(recipe.surface_weight),
                 "--surface-margin", str(recipe.surface_margin)]
     drawn_rows = drawn_copies(bundle_entries, copies)
-    if drawn_rows or masked_occluders(bundle_entries, copies) or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
+    if drawn_rows or fixed_occluders(bundle_entries, copies) or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
                          for _name, kind, data in bundle_entries):
         # Each fit checks its copies and curves in its own held-out views.
         command += ["--copies", str(bundle), "--copy-poses", str(inputs / sets.held_out[0][0]),

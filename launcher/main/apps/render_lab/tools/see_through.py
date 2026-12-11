@@ -29,7 +29,7 @@ EVERY_MS = 500
 MOST_SEE_THROUGH = {
     "bistro": 398295,
     "sponza": 2306,
-    "stress_openings": 716,  # Facade sweep with the furniture and room planes.
+    "stress_openings": 716,  # Facade sweep with opaque opening cards.
 }
 PEG_MARGIN = 0.01
 

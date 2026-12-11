@@ -1,76 +1,84 @@
-"""Pack lit opening furniture planes and the flat-colour rooms around them."""
+"""Pack opaque opening pictures and emit their exact rim polygons."""
 
 import numpy as np
 
-from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES, cut_batches
-from r3d.cards.openings.capture import ROOM_CORNERS, tile_bounds, tile_slices
-from r3d.cards.openings.pockets import Pocket
-from r3d.geometry import face_normals
-from r3d.lcol_asset import STORED_CHANNEL_MAX
-from r3d.light import encode_srgb8
-from r3d.lit_mesh import RGB_CHANNELS, both_sides
-from r3d.objects.instances import Instance
-from r3d.texture.texture_asset import quantize_cut
-from r3d.texture.uv_transfer import NONE
+from r3d import log
+from r3d.cards import CARD_MIP_LEVELS
+from r3d.cards.emit import page_shape
+from r3d.cards.openings.capture import rim_mask
+from r3d.cards.pages import pack_pages, padded_side
+from r3d.light import to_srgb8
+from r3d.lit_mesh import both_sides
+from r3d.texture import texture_asset
+from render.colour_maths import lab
 
-# Output entry prefix for opening cards.
 SHAPE_NAME = "opening"
-# Baked colours and the cut texture carry the light; the mesh material label is unused.
+# One shape and material let the openings share transform batches.
 TEXTURED_MATERIAL = 0
 
 
+def rim_mesh(pocket):
+    """Inward axes give counterclockwise UV triangles inward normals."""
+    from shapely import Polygon, constrained_delaunay_triangles
 
-def room_bounds(pocket, points):
-    """The source bounds of the parts assigned to the room."""
+    uv = np.concatenate(pocket.rim.polygons)
+    outer, *holes = pocket.rim.polygons
+    by_uv = {tuple(point): index for index, point in enumerate(uv)}
+    triangles = []
+    for triangle in constrained_delaunay_triangles(Polygon(outer, holes)).geoms:
+        ring = list(triangle.exterior.coords)[:-1]
+        if triangle.exterior.is_ccw:
+            ring.reverse()
+        triangles.append([by_uv[point] for point in ring])
+    tris = np.asarray(triangles, dtype=int)
+    if np.unique(tris).size != len(uv):
+        raise ValueError("opening triangulation did not retain every rim vertex")
     plane = pocket.hole.plane
-    local = np.column_stack((plane.uv(points), plane.depth(points)))
-    return local.min(axis=0), local.max(axis=0)
+    points = uv @ np.array([plane.u, plane.v]) + (plane.d0 - pocket.card_depth) * plane.n
+    lo, hi = pocket.box.reshape(2, 2)
+    return points, (uv - lo) / (hi - lo), tris
 
 
-def room_planes(pocket, bounds, colours):
-    """The five inward room quads and one baked colour per quad."""
-    plane = pocket.hole.plane
-    lo, hi = bounds
-    u, v, depth = (lo + ROOM_CORNERS * (hi - lo)).reshape(-1, lo.size).T
-    positions = u[:, None] * plane.u + v[:, None] * plane.v + (plane.d0 - depth[:, None]) * plane.n
-    return positions, np.repeat(encode_srgb8(colours), len(QUAD_CORNERS), axis=0)
-
-
-def opening_shape(pockets: list[Pocket], captures, bounds, *, tonemap_white: float, name: str = SHAPE_NAME):
-    """Emit each pocket's furniture and room planes together."""
-    batches, rooms, palettes = [], [], []
-    for pocket, (mask, linear, colours), room in zip(pockets, captures, bounds, strict=True):
-        plane = pocket.hole.plane
-        height, width = mask.shape
-        mapped = linear / (1.0 + linear * tonemap_white)
-        colours_for_tiles = None
-        tiles = list(tile_slices(width, height))
-        if len(tiles) > 1 and mask.any():
-            palette, ids = quantize_cut(mapped[mask])
-            colours_for_tiles = palette[:ids.max()]
-        for tile in tiles:
-            (lo_u, lo_v), (hi_u, hi_v) = tile_bounds(pocket, width, height, tile)
-            # The wall axes face inward. Reverse u for the quad's outward winding.
-            quad = dict(c=(plane.d0 - pocket.card_depth) * plane.n, a=-plane.u, b=plane.v, n=plane.n,
-                        lo=np.array([-hi_u, lo_v]), hi=np.array([-lo_u, hi_v]))
-            tile_mask, colours_at_tile = mask[tile], mapped[tile]
-            if not tile_mask.any():
-                tile_mask, colours_at_tile = tile_mask[:1, :1], colours_at_tile[:1, :1]
-            batches.append(([tile_mask[:, ::-1]], [colours_at_tile[:, ::-1]], [quad]))
-            palettes.append(colours_for_tiles)
-        rooms.append(room_planes(pocket, room, colours / (1.0 + colours * tonemap_white)))
-    placement = Instance(0, np.eye(3), np.zeros(3), False, 0.)
-    shape = cut_batches(name, TEXTURED_MATERIAL, batches, placement, palettes=palettes)
-    room_positions, room_rgb = map(np.concatenate, zip(*rooms, strict=True))
-    start = len(shape["positions"])
-    room_bases = start + np.arange(0, len(room_positions), len(QUAD_CORNERS))
-    room_tris = (QUAD_TRIANGLES + room_bases[:, None, None]).reshape(-1, QUAD_TRIANGLES.shape[-1])
-    room_normals, _ = face_normals(room_positions, room_tris[::len(QUAD_TRIANGLES)] - start)
-    shape["positions"] = np.concatenate((shape["positions"], room_positions))
-    shape["tris"] = np.concatenate((shape["tris"], room_tris))
-    shape["normals"] = np.concatenate((shape["normals"], np.repeat(room_normals, len(QUAD_CORNERS), axis=0)))
-    shape["vertex_uvs"] = np.concatenate((shape["vertex_uvs"], np.zeros((len(room_positions), QUAD_CORNERS.shape[1]))))
-    shape["page_of_card"].extend([NONE] * len(room_bases))
-    shape["materials"] = shape["labels"] = np.full(len(shape["tris"]), TEXTURED_MATERIAL)
-    rgb = np.concatenate((np.full((start, RGB_CHANNELS), STORED_CHANNEL_MAX), room_rgb))
-    return shape, both_sides(rgb, rgb)
+def opening_shape(pockets, captures, *, tonemap_white):
+    """Put all cards in one shape, with one INDEX4 palette per page."""
+    rgb = [to_srgb8(image, tonemap_white) for image in captures]
+    inside = [rim_mask(pocket, *image.shape[:2][::-1]) for pocket, image in zip(pockets, rgb, strict=True)]
+    means = [np.rint(image[mask].mean(axis=0) if mask.any() else image.mean(axis=(0, 1))).astype(int)
+             for image, mask in zip(rgb, inside, strict=True)]
+    # The shelf packer's size ordering keeps the page count fixed when equal-sized cards are grouped by colour.
+    mean_lab = lab(np, np.asarray(means) / texture_asset.BYTE_MAX)
+    order = sorted(range(len(means)), key=lambda index: tuple(mean_lab[index]))
+    masks, packed = pack_pages([inside[index] for index in order])
+    rects = [packed[index] for index in np.argsort(order)]
+    padding = 1 << (CARD_MIP_LEVELS - 1)
+    textures = []
+    for page, mask in enumerate(masks):
+        pattern = np.zeros((*mask.shape, texture_asset.TINT_RGB), dtype=np.uint8)
+        cards = [i for i, rect in enumerate(rects) if rect[0] == page]
+        for i in cards:
+            _, x, y, w, h = rects[i]
+            light = max(texture_asset.display_luma(means[i]), 1)
+            ratio = np.clip(np.rint(rgb[i] * texture_asset.ONE / light), 0, texture_asset.BYTE_MAX).astype(np.uint8)
+            pattern[y - padding:y - padding + padded_side(h, padding),
+                    x - padding:x - padding + padded_side(w, padding)] = np.pad(
+                        ratio, ((padding, padded_side(h, padding) - h - padding),
+                                (padding, padded_side(w, padding) - w - padding), (0, 0)), mode="edge")
+        # A narrow polygon can miss every base texel centre.
+        texture = texture_asset.opaque_page(mask if mask.any() else ~mask, pattern, CARD_MIP_LEVELS)
+        textures.append(texture)
+        indices, palette = np.asarray(texture.levels[0]), np.asarray(texture.palette)
+        errors = []
+        for i in cards:
+            _, x, y, w, h = rects[i]
+            light = texture_asset.display_luma(means[i])
+            restored = np.minimum(palette[indices[y:y + h, x:x + w]] * light / texture_asset.ONE,
+                                  texture_asset.BYTE_MAX)
+            expected = lab(np, rgb[i][inside[i]] / texture_asset.BYTE_MAX)
+            quantized = lab(np, restored[inside[i]] / texture_asset.BYTE_MAX)
+            errors.extend(np.linalg.norm(expected - quantized, axis=-1))
+        log(f"openings page {page}: mean dE76 {np.mean(errors) if errors else 0.:.3f} ({len(errors)} texels)")
+    positions, uvs, triangles = zip(*(rim_mesh(pocket) for pocket in pockets), strict=True)
+    shape = page_shape(SHAPE_NAME, TEXTURED_MATERIAL, positions, [dict(n=p.hole.plane.n) for p in pockets],
+                       textures, rects, uvs=uvs, triangles=triangles)
+    colours = np.repeat(means, [len(card) for card in positions], axis=0)
+    return shape, both_sides(colours, colours)

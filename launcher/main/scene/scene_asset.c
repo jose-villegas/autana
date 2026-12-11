@@ -102,7 +102,8 @@ parent_fits(const scene_asset_t* scene, const void* row) {
 static bool
 renderer_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_renderer_t* r = row;
-    return r->entity < scene->entity_count && (r->flags & ~SCENE_RENDERER_BACKDROP) == 0 && text_fits(r->mesh);
+    return r->entity < scene->entity_count && (r->flags & ~(SCENE_RENDERER_BACKDROP | SCENE_RENDERER_TEXTURED)) == 0
+           && text_fits(r->mesh);
 }
 
 static bool

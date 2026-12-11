@@ -17,6 +17,7 @@ TRANSFORM_AXES = 3
 TRANSFORM = struct.Struct(f"<{TRANSFORM_AXES * (TRANSFORM_AXES + 1)}f")
 RENDERER = struct.Struct(f"<HHH{NAME_BYTES}s")  # entity, colour set, flags, mesh id
 BACKDROP = read_define(OWNER, "SCENE_RENDERER_BACKDROP")
+TEXTURED = read_define(OWNER, "SCENE_RENDERER_TEXTURED")
 
 
 class SceneError(ValueError):

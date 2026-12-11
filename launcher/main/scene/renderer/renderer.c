@@ -334,17 +334,19 @@ renderer_cuts(const scene_renderer_t* r) {
 }
 
 scene_failure_t
-scene_renderer_open_cuts(scene_t* scene) {
+scene_renderer_open_default_textures(scene_t* scene) {
     for (int i = 0; i < scene->asset.renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
-        const char* mesh_id = scene->asset.renderers[i].mesh;
-        /* Only cuts are open yet: a mesh id with textures open cuts. */
-        bool cuts = shared_texturing(scene, i) != NULL;
-        const asset_status_t status = cuts ? ASSET_OK : r3d_texture_mesh_cuts(scene->pack, mesh_id, &cuts);
-        if (status != ASSET_OK) {
-            return scene_failure_make(SCENE_ERR_ASSET, status, mesh_id);
+        const scene_asset_renderer_t* row = &scene->asset.renderers[i];
+        const char* mesh_id = row->mesh;
+        bool textured = (row->flags & SCENE_RENDERER_TEXTURED) != 0;
+        if (!textured) {
+            const asset_status_t status = r3d_texture_mesh_cuts(scene->pack, mesh_id, &textured);
+            if (status != ASSET_OK) {
+                return scene_failure_make(SCENE_ERR_ASSET, status, mesh_id);
+            }
         }
-        if (!cuts) {
+        if (!textured) {
             continue;
         }
         scene_failure_t why;

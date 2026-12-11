@@ -28,7 +28,7 @@ HIDDEN_WORST_GROWTH = 0.010
 def drawn_copies(entries, rows):
     """The unmasked copy rows eligible for colour training and copy levels."""
     masked = masked_copies(entries, rows)
-    return [row for row in rows if row not in masked]
+    return [row for row in rows if row not in masked and mesh_bundle.OPENINGS not in row]
 
 
 def masked_copies(entries, rows):
@@ -60,14 +60,15 @@ def hidden_cards(entries, rows):
     return tuple(cards)
 
 
-def masked_occluders(entries, rows):
-    """Masked replacements of source triangles retained by the references and the alpha-filtered source."""
+def fixed_occluders(entries, rows):
+    """Textured stand-ins whose full-source triangles still appear in the references."""
+    openings = [row for row in rows if mesh_bundle.OPENINGS in row]
     candidates = [row for row in rows if row.get("source_triangles") and row["match"] is None]
     if not candidates:
-        return []
+        return openings
     hidden_objects = {name for match in hidden_cards(entries, rows) for name in match.get(CARD_MATCH_OBJECTS, ())}
     # Explicit triangle IDs come from the import remainder after alpha drops and card matches (mesh_import).
-    return [row for row in masked_copies(entries, candidates) if row["source"] not in hidden_objects]
+    return openings + [row for row in masked_copies(entries, candidates) if row["source"] not in hidden_objects]
 
 
 class CutPage(NamedTuple):
@@ -188,7 +189,7 @@ def placed_copy_cuts(bundle, flat):
             scale = mesh_asset.BLOB_HEADER.unpack_from(mesh_blob)[mesh_asset.POSITION_SCALE_INDEX]
             tube = placed_curves(curve_asset.read_curves(blob, scale), flat)
             curves = tube if curves is None else joined(curves, tube)
-    occluders = _placed_occluders(entries, masked_occluders(entries, rows), flat)
+    occluders = _placed_occluders(entries, fixed_occluders(entries, rows), flat)
     rows = drawn_copies(entries, rows)
     if not rows:
         fine = None if curves is None else CopyCut(curves)
@@ -237,7 +238,7 @@ def _stored_colours(mesh, flat, encoding, count, back_count, blob):
 
 
 def _placed_occluders(entries, rows, flat):
-    """Place the finest cut geometry and retain its per-face chart and page."""
+    """Place fixed textured geometry with its per-face charts and pages."""
     if not rows:
         return None
     data = {name: blob for name, _, blob in entries}
@@ -252,6 +253,9 @@ def _placed_occluders(entries, rows, flat):
         colours = {}
         for index in dict.fromkeys(row["colour_set"] for row in placements):
             rgb = _stored_colours(mesh, False, encoding, count, back_count, sets[index])
+            if mesh_bundle.OPENINGS in placements[0]:
+                luma = texture_asset.display_luma(rgb.reshape(-1, RGB_CHANNELS))
+                rgb = np.broadcast_to(luma[:, None], (len(luma), RGB_CHANNELS)).reshape(rgb.shape)
             colours[index] = rgb[mesh.tris].mean(axis=1) if flat else rgb
         mask = finest(mesh)
         shapes.append((mesh, placements, colours, None, None, None))

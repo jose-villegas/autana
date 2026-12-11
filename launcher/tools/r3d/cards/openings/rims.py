@@ -8,7 +8,7 @@ import numpy as np
 
 from r3d.geometry import (WELD_TOLERANCE, compact, corner_edges, grouped_indices, triangle_search,
                           triangles_within, weld_map)
-from r3d.mesh_bundle import OPENING_RIM
+from r3d.mesh_bundle import OPENING_RIM, opening_records
 
 
 class Rim(NamedTuple):
@@ -138,7 +138,7 @@ def polygon(uv):
 
 def rim_ticks(rows, position_scale):
     """The bundle's source rim positions in mesh output ticks, or None without openings."""
-    points = [row[OPENING_RIM]["points"] for row in rows if OPENING_RIM in row]
+    points = [record[OPENING_RIM]["points"] for row in rows for record in opening_records(row)]
     return np.rint(np.concatenate(points) * position_scale).astype(np.int64) if points else None
 
 

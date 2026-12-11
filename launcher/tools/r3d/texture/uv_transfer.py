@@ -127,24 +127,19 @@ def cluster_uvs(mesh, source, material_ids, sizes):
 
 
 def card_luvs(mesh, uvs, page_of_cluster):
-    """Card UVs in UV_SHIFT units, with one texture page or plain vertex colours per cluster."""
+    """Card UVs already in UV_SHIFT units, one texture page on each cluster's chart 0."""
     pages = np.asarray(page_of_cluster, dtype=np.int64)
     uv = np.asarray(uvs)
     if len(pages) != len(mesh.clusters) or uv.shape != (len(mesh.pos), 2):
         raise ValueError("card UVs or page assignments do not match the mesh")
-    used = pages[pages != NONE]
-    if not len(used) or used.min() < 0 or used.max() >= MATERIALS_MAX:
+    if not len(pages) or pages.min() < 0 or pages.max() >= MATERIALS_MAX:
         raise ValueError("card pages exceed LUVS materials")
     if uv.min() < INT16.min or uv.max() > INT16.max:
         raise ValueError("card UVs exceed int16")
     materials = np.full((len(pages), CHARTS), NONE, dtype=np.uint8)
     materials[:, 0] = pages
-    codes = np.ones(len(mesh.tris), dtype=np.uint8)
-    for (_, _, first, count, *_), page in zip(mesh.clusters, pages):
-        if page == NONE:
-            codes[first:first + count] = PLAIN
     return Luvs(uv.astype(np.int16), np.zeros(len(pages), dtype=np.int32), materials,
-                codes, len(mesh.pos), int(used.max()) + 1)
+                np.ones(len(mesh.tris), dtype=np.uint8), len(mesh.pos), int(pages.max()) + 1)
 
 
 def cluster_chart(points, own, own_area, left, near, source_corners, source, sizes):

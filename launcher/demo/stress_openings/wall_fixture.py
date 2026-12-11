@@ -38,6 +38,7 @@ MATERIALS = {
     "street": (0.26, 0.31, 0.36),
     "trim": (0.22, 0.34, 0.40),
     "room": (0.80, 0.61, 0.36),
+    "floor": (0.34, 0.25, 0.47),
     "coral": (0.87, 0.19, 0.12),
     "mint": (0.11, 0.71, 0.47),
     "blue": (0.14, 0.35, 0.85),
@@ -62,8 +63,11 @@ def generate(path):
         a, b, c, d = (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)
         e, f, g, h = (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)
         faces = [(a, b, c, d), (f, e, h, g), (e, a, d, h), (b, f, g, c), (e, f, b, a), (d, c, g, h)]
-        for face in faces[1:] if inside else faces:
-            quad(name, material, *(face[::-1] if inside else face))
+        for index, face in enumerate(faces):
+            if inside and index == 0:
+                continue
+            surface = "floor" if inside and index == 4 else material
+            quad(name, surface, *(face[::-1] if inside else face))
 
     gaps = [(center - width, center + width) for _, center, width, _ in WINDOWS]
     gaps.extend((SKY_GAP, (WALL_END - CORNER_GAP, WALL_END)))
@@ -110,6 +114,8 @@ def generate(path):
                 (center + ROOM_CLEARANCE, HEAD, near))
             box(name + "_curtain", "coral", (left + ROOM_CLEARANCE, CURTAIN_BASE, -CURTAIN_DEPTH),
                 (center - ROOM_CLEARANCE, CURTAIN_TOP, -GLASS_DEPTH - ROOM_CLEARANCE))
+        rectangle(name + "_panel", "room", center - width / 2, center + width / 2,
+                  HEAD - 2 * HEADER_HEIGHT, HEAD - HEADER_HEIGHT, -ROOM_DEPTH + ROOM_CLEARANCE)
         room_front = min(near, -GLASS_DEPTH) if name == "W1" else near
         floor = SILL - ROOM_CLEARANCE
         box(name + "_room", "room", (left - ROOM_CLEARANCE, floor, -ROOM_DEPTH),

@@ -15,7 +15,7 @@ from r3d.import_settings import ANIM_WRAPS, LIGHT_MODES, LOCAL_LIGHTS, SettingsE
 from r3d import skin_pack
 from r3d.batch import copy_batches
 from r3d.batch.copy_batches import FAR_VIEWS, FAR_CARDS, FAR_AXIAL, FARS_MAX
-from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, NAME, RENDERER, TRANSFORM, TRANSFORM_AXES, U16_MAX,
+from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, NAME, RENDERER, TEXTURED, TRANSFORM, TRANSFORM_AXES, U16_MAX,
                             SceneError, decode_transform, field, text_at)
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/scene/scene_format.h"
@@ -84,6 +84,8 @@ def encode(scene, cache=None, offline=False):
                 field(skin, "skin id"), field(skeleton, "skeleton id")))
             continue
         flags = BACKDROP if getattr(item.renderer, "backdrop", False) else 0
+        if getattr(item.renderer, "textured", False):
+            flags |= TEXTURED
         if getattr(item.renderer, "copies", None):
             chunks, places, turns = copy_batches.pack(item.renderer.copies)
             levels = getattr(item.renderer, "fars", ())
@@ -306,10 +308,12 @@ def decode(entry, *, colour_set_counts=None):
                 out[part].append(dict(entity=entity, half_fov_short_tan=tan, near_z=near, clear_rgb=clear))
             elif part == "renderers":
                 _, colour_set, flags, raw = row
-                if flags & ~BACKDROP:
+                if flags & ~(BACKDROP | TEXTURED):
                     raise SceneError(f"renderer of entity {entity}: unknown flags {flags:#x}")
                 out[part].append(dict(entity=entity, mesh=text_at(raw, "mesh id"), colour_set=colour_set,
                                       backdrop=bool(flags & BACKDROP)))
+                if flags & TEXTURED:
+                    out[part][-1]["textured"] = True
             else:
                 names = ("mesh", "skin", "skeleton")
                 out[part].append(dict(entity=entity, **{key: text_at(raw, key + " id") for key, raw in zip(names, row[2:])}))

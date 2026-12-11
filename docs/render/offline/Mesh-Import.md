@@ -143,7 +143,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | Option | Keys | What it does | Default | Cost (bake / frame) | Option link |
 |---|---|---|---|---|---|
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
-| `geometry.openings` | `metre` | Bakes lit cards for enclosed wall openings. | Off. | Pocket detection and capture / cut-out quads. | [openings](#openings) |
+| `geometry.openings` | `metre` | Bakes lit cards for enclosed wall openings. | Off. | Pocket detection and capture / opaque rim meshes. | [openings](#openings) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
@@ -336,25 +336,30 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 renderer and a scene camera region. Alpha masking and alpha cards are optional.
 
 Opening detection uses the triangles left after any alpha-card replacements.
-The pocket faces stay in the light bake and camera references, and the drawn mesh uses alpha-tested cards.
+Replaced faces stay in the light bake and camera references.
 
 Detection is a variant of cell-and-portal generation.<sup>[[165]](../../Citations.md#teller-1991)</sup>
-Each portal is an enclosed gap in one fitted vertical wall plane. Rays sampled from camera-region
-eyes classify a pocket, where a volumetric method grows cells from a distance field.<sup>[[164]](../../Citations.md#haumont-2003)</sup>
-An opening that spans two planes at a corner touches its plane's border and is not detected.
+Each portal is an enclosed gap in one fitted vertical wall plane. Inward
+rays from the gap find closed, deep pockets. Volumetric cell generation
+grows cells from a distance field.<sup>[[164]](../../Citations.md#haumont-2003)</sup>
+
+An opening that spans two planes at a corner touches its plane's border.
 
 The [opening-card fixture](../../../launcher/demo/stress_openings/stress_openings.scene.toml)
 exercises this with W1 through W3, three pocketed windows, E1, an open sky gap,
 and E2, a hole across the corner.
 
-The furniture card sits at the median depth of alpha-dropped glass, or at the median rim depth
-when there is no glass, and replaces only parts wholly behind that plane.<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>
+Interior mapping traces rays per pixel at runtime<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>.
+An opening card stores a flat picture from rays traced during the bake.
 
-The wall's frontal coverage defines the orthographic rim mask and the source vertices pinned
-through import simplification, the fit and every LOD level.
-
-The card's orthographic capture colours room-box faces from nearby hits inside the rim, and
-texels dominated by room hits or misses let the room show through.
+| | |
+|---|---|
+| Plane | The card sits at the median depth of alpha-dropped glass, or at the median rim depth when there is no glass. |
+| Freeing | A triangle is freed when it lies wholly behind the plane, within the pocket depth limit and inside the outer rim. |
+| Capture | Orthographic rays average shaded hits on every surface, filling misses with the picture's mean hit colour. |
+| Texel size | The nearest clear camera-path eye sets one pixel per texel, with a street-eye fallback and the bounds in `capture.py`. |
+| Pages | The cards share mip-padded INDEX4 pages, each with a single palette. |
+| Rim | The opaque mesh follows the wall's frontal outline and any islands, with supporting wall vertices pinned through simplification, fitting and LOD. |
 
 #### thin
 

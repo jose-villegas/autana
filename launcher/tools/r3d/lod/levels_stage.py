@@ -1,11 +1,13 @@
 """CPU levels stage: rebake a fit's rest mesh beside its start's copy entries."""
+import numpy as np
+
 from asset.asset_pack import PackError, parse_pack
 from r3d import lcol_asset, lod_asset, mesh_bundle, morph_asset
 from r3d.cards.openings.rims import rim_ticks
 from r3d.curves import curve_format
 from r3d.fit.copies import drawn_copies
 from r3d.import_settings import SettingsError
-from r3d.lit_mesh import finest_triangles, read_rest_mesh, rest_bundle_entries
+from r3d.lit_mesh import finest_triangles, read_bundle_mesh, read_rest_mesh, rest_bundle_entries
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
 from r3d.lod.seen_triangles import cull_rest
@@ -38,7 +40,14 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
                                   morph=build_morph if camera is None else None, locked_ticks=locked_ticks, **options)
     if camera is not None:
-        rest = cull_rest(rest, camera, build_morph, locked_ticks=locked_ticks)
+        occluders = []
+        for row in copies:
+            if mesh_bundle.OPENINGS in row:
+                card = read_bundle_mesh(entries, row["mesh"])
+                points, _, triangles, *_ = finest_triangles(card)
+                placed = (points / card.position_scale) @ np.asarray(row["matrix"]).T + row["position"]
+                occluders.append(placed[triangles])
+        rest = cull_rest(rest, camera, build_morph, locked_ticks=locked_ticks, occluders=occluders)
     return mesh_bundle.encode([row for row in entries if row[0] not in replaced] + rest, copies)
 
 

@@ -17,6 +17,10 @@ INDEX4_CUT stores a colour and coverage per texel. Its palette holds display
 colours with white tint, so white vertex light draws those colours. Texel 0
 preserves the pixel and its depth.
 
+Opening cards share INDEX4 pages. Their vertex colour is the card mean
+used for flat far-level fill, and the palette stores the picture relative
+to that luminance.
+
 ![Bistro's street on host: the source render, the vertex colours alone, and the cobblestones and beige brick textured, with each one's CIE76 error against the source](../../images/render/bistro-street-textured.png)
 
 ![The same frame's squares that differ most, zoomed: source, vertex colours and textured](../../images/render/bistro-street-textured.crops.png)

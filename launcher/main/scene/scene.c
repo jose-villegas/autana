@@ -575,7 +575,7 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     done = scene_hierarchy_open(scene) ? open_meshes(scene, pack)
                                        : scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, record->id);
     if (done.status == SCENE_OK) {
-        done = scene_renderer_open_cuts(scene);
+        done = scene_renderer_open_default_textures(scene);
     }
     if (done.status == SCENE_OK) {
         done = open_transforms(scene);

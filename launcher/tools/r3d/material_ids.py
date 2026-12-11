@@ -152,7 +152,8 @@ def drawn_ids(ids_dir, bundle_path, source, placement=None, texture_pack=None, *
     stand_ins = defaultdict(set)
     if object_maps is not None or drawn_objects is not None:
         for copy in copies:
-            owners = copy.get('stand_in_objects', ())
+            owners = [owner for record in mesh_bundle.opening_records(copy) or (copy,)
+                      for owner in record.get('stand_in_objects', ())]
             if not owners:
                 continue
             if max(owners) >= len(source.object_names):
