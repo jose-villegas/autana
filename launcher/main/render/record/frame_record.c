@@ -304,6 +304,65 @@ head(frame_record_type_t type, size_t length) {
     put(&h, sizeof h);
 }
 
+/* A field's value on the wire: a bool as u8, an int as i32, a float as f32. */
+#define WIRE_bool  uint8_t
+#define WIRE_int   int32_t
+#define WIRE_float float
+
+size_t
+frame_record_settings_write(const render_settings_t* settings, uint8_t* out) {
+    size_t at = 0;
+#define WRITE_FIELD(field, type, valid)                                                                                \
+    {                                                                                                                  \
+        const WIRE_##type value = (WIRE_##type)settings->field;                                                        \
+        out[at++] = (uint8_t)(sizeof(#field) - 1U);                                                                    \
+        memcpy(out + at, #field, sizeof(#field) - 1U);                                                                 \
+        at += sizeof(#field) - 1U;                                                                                     \
+        out[at++] = (uint8_t)sizeof value;                                                                             \
+        memcpy(out + at, &value, sizeof value);                                                                        \
+        at += sizeof value;                                                                                            \
+    }
+    RENDER_SETTINGS_FIELDS(WRITE_FIELD)
+    return at;
+}
+
+bool
+frame_record_settings_read(const uint8_t* body, size_t length, render_settings_t* out) {
+    render_settings_t read = RENDER_SETTINGS_DEFAULT;
+    size_t at = 0;
+    while (at < length) {
+        if (length - at < 2U + (size_t)body[at]) { /* the name length, the name and the value size */
+            return false;
+        }
+        const char* name = (const char*)body + at + 1;
+        const size_t name_length = body[at];
+        const size_t size = body[at + 1 + name_length];
+        const uint8_t* bytes = body + at + 2 + name_length;
+        at += 2 + name_length;
+        if (length - at < size) {
+            return false;
+        }
+        at += size;
+#define READ_FIELD(field, type, valid)                                                                                 \
+    if (name_length == sizeof(#field) - 1U && memcmp(name, #field, name_length) == 0) {                                \
+        WIRE_##type wire;                                                                                              \
+        if (size != sizeof wire) {                                                                                     \
+            return false;                                                                                              \
+        }                                                                                                              \
+        memcpy(&wire, bytes, sizeof wire);                                                                             \
+        const type value = (type)wire;                                                                                 \
+        if (!(valid)) {                                                                                                \
+            return false;                                                                                              \
+        }                                                                                                              \
+        read.field = value;                                                                                            \
+        continue;                                                                                                      \
+    }
+        RENDER_SETTINGS_FIELDS(READ_FIELD)
+    }
+    *out = read;
+    return true;
+}
+
 static void
 record(frame_record_type_t type, const void* body, size_t length) {
     head(type, length);
@@ -737,7 +796,8 @@ record_frame_head(const frame_record_context_t* context, const raster_t* raster,
     }
     const render_settings_t* settings = context->settings;
     if (keyframe || !render_settings_equal(settings, &rec->settings)) {
-        record(FRAME_RECORD_SETTINGS, settings, sizeof *settings);
+        uint8_t body[FRAME_RECORD_SETTINGS_BYTES];
+        record(FRAME_RECORD_SETTINGS, body, frame_record_settings_write(settings, body));
         if (!rec->sizing) {
             rec->settings = *settings;
         }

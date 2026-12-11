@@ -7,7 +7,7 @@ render writes it with `--record` ([Render harness](Render-Harness.md)).
 
 | Format | Version | Writer (C) | Reader (Python) |
 |---|---|---|---|
-| frame record stream | `FRAME_RECORD_VERSION` 5 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
+| frame record stream | `FRAME_RECORD_VERSION` 6 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
 
 The layout is [`frame_record_format.h`](../../launcher/main/render/record/frame_record_format.h).
 The stream is cut at the renderer's input, not at scene state and not at
@@ -51,7 +51,7 @@ title Record head, 6 bytes before every body
 | `DYNMESH` | 8 | a mesh built this frame: then `float[3]` + `u8[3]` per vertex, `u16[3]` per triangle, and a textured mesh's `i16[2]` UV per vertex; the ids of the curves and texturing the app attached |
 | `TUNE` | 9 | a tunable's value: on a keyframe each off its initial, else each that changed |
 | `CHECK` | 10 | the crc32 of a keyframe's composed picture, carried by the next frame the sink takes |
-| `SETTINGS` | 11 | the context's `render_settings_t`, on keyframes and changes |
+| `SETTINGS` | 11 | the context's `render_settings_t` by field name, on keyframes and changes |
 | `LODSTATE` | 12 | pre-draw pick phase, triangle-budget steering and coarse LOD words for every instance and every batch copy |
 | `CURVES` | 13 | curves an app attached to a built mesh, named by id: the rows, then their knots |
 | `TEXTURING` | 14 | texturing an app attached to a built mesh, named by id: its materials, cluster charts and shifts, and triangle codes |
@@ -224,8 +224,8 @@ the same frame's `POSE` or `DYNMESH`.
 | 6 | 1 | `backdrop` | 1 when the instance drew as a backdrop, 0 otherwise. |
 
 `POSE.skin` names the skin entry. Its palette follows the head, then `lit`
-vertex colours when the posed mesh owns its lighting. `SETTINGS` and `VIEW`
-carry the engine structs; writer and reader must share their layout.
+vertex colours when the posed mesh owns its lighting. `VIEW` carries the
+engine struct; writer and reader must share its layout.
 
 | Kind | Number | The mesh |
 |---|---|---|
@@ -233,6 +233,24 @@ carry the engine structs; writer and reader must share their layout.
 | `BATCH` | 1 | a pack mesh's copies, placed by a pack batch |
 | `SKINNED` | 2 | a pack mesh posed by the `POSE` of the same index |
 | `BUILT` | 3 | built at run time from the `DYNMESH` of the same index |
+
+## SETTINGS
+
+`SETTINGS` holds one entry per field of `RENDER_SETTINGS_FIELDS`, named as
+that list names it, so a field added or removed does not move the others.
+
+| Size | Field | Meaning |
+|---:|---|---|
+| 1 | name length | bytes of the name |
+| n | name | the field, such as `lod.far`, not terminated |
+| 1 | value size | bytes of the value |
+| m | value | a `bool` as u8, an `int` as i32, a `float` as f32 |
+
+A reader skips a name it does not know and gives a field no entry names its
+`RENDER_SETTINGS_DEFAULT` value. It refuses the record when an entry runs
+past it, or a field it knows has another value size or a value outside the
+interval its field comment gives. The named entries follow protobuf's
+[unknown fields](https://protobuf.dev/programming-guides/proto3/#unknowns): an older reader keeps what it knows.
 
 ## LODSTATE
 

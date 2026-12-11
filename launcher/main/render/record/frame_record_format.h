@@ -20,9 +20,10 @@
 #include <stdint.h>
 
 #include "render/lod/r3d_lod.h"
+#include "render/settings/render_settings.h"
 #include "render/texture/r3d_texture.h"
 
-#define FRAME_RECORD_VERSION        5
+#define FRAME_RECORD_VERSION        6
 #define FRAME_RECORD_BUILD_ID_BYTES 32
 #define FRAME_RECORD_PACK_NAME      32
 #define FRAME_RECORD_MATRIX         16 /* floats of a mat4f_t */
@@ -47,7 +48,7 @@ typedef enum {
                                * then a textured mesh's i16[2] UV per vertex */
     FRAME_RECORD_TUNE = 9,       /* a tunable's value: on a keyframe each off its initial, else each that changed */
     FRAME_RECORD_CHECK = 10,     /* the crc32 of a keyframe's composed picture, in a later frame's records */
-    FRAME_RECORD_SETTINGS = 11,  /* the context's render_settings_t, as the engine holds it: each keyframe and change */
+    FRAME_RECORD_SETTINGS = 11,  /* the context's render_settings_t by field name: each keyframe and change */
     FRAME_RECORD_LODSTATE = 12,  /* pre-draw pick phase and steering, then coarse word counts and words */
     FRAME_RECORD_CURVES = 13,    /* frame_record_curves_t, then the curve rows and their knots, as an LCRV holds them */
     FRAME_RECORD_TEXTURING = 14, /* frame_record_texturing_t, then each material, cluster charts, shifts and codes */
@@ -186,6 +187,13 @@ typedef struct __attribute__((packed)) {
     char name[FRAME_RECORD_TUNE_NAME];
     int32_t value;
 } frame_record_tune_t;
+
+/* A SETTINGS body is one entry per RENDER_SETTINGS_FIELDS field: u8 name
+ * length, the name (lod.far), u8 value size, then the value: a bool as u8, an
+ * int as i32, a float as f32. A reader skips a name it does not know and
+ * gives a field no entry names its default. */
+#define FRAME_RECORD_SETTINGS_ENTRY_BYTES(field, type, valid) +(2U + sizeof(#field) - 1U + sizeof(type))
+#define FRAME_RECORD_SETTINGS_BYTES                           (0U RENDER_SETTINGS_FIELDS(FRAME_RECORD_SETTINGS_ENTRY_BYTES))
 
 /* The picture composed after frame `index` was drawn: the half picture or
  * the framebuffer, whichever the compose wrote, rows top to bottom. */
