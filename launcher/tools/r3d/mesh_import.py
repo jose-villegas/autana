@@ -63,7 +63,7 @@ from r3d.cards.emit import QUAD_CORNERS
 from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
                                 measured_switch, single_card, with_switch_error)
 from r3d.texture import texture_asset, uv_transfer
-from r3d.process_budget import NULL_RECORDER
+from r3d.worker_pool import NULL_RECORDER
 from r3d.repair import seal_tolerance
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402

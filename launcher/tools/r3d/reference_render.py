@@ -425,7 +425,7 @@ def render_poses(source, job, scene, poses, width, height, lens, samples, out, n
     """Trace the poses one after another in this process, which keeps the device busy alone: on the GPU a launch
     fills it, on the CPU Mitsuba's LLVM threads trace one pose on every core. done(index) is called as each pose's
     files are written. Returns the process's peak PSS after a pose."""
-    from r3d.process_budget import pss_bytes
+    from r3d.worker_pool import pss_bytes
 
     out = pathlib.Path(out)
     peak = 0

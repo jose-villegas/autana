@@ -742,7 +742,7 @@ class CardTests(unittest.TestCase):
         from r3d.cards import decide, emit
         from r3d.fit.copies import hidden_cards
         from r3d.import_settings import albedo_jobs
-        from r3d.process_budget import NULL_RECORDER
+        from r3d.worker_pool import NULL_RECORDER
 
         settings, src, _, eyes, _ = self.placed_leaf_fixture()
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
@@ -916,7 +916,7 @@ class CardTests(unittest.TestCase):
         from r3d.cards import CARD_COVERED_MIN
         from r3d.cards.emit import QUAD_TRIANGLES
         from r3d.objects.instances import place
-        from r3d.process_budget import NULL_RECORDER
+        from r3d.worker_pool import NULL_RECORDER
 
         settings, src, transforms = self.repeated_card_fixture()
         geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
@@ -940,7 +940,7 @@ class CardTests(unittest.TestCase):
 
     def test_two_accepted_groups_of_one_material_have_distinct_bundle_assets(self):
         from r3d.cards import CARD_COVERED_MIN, emit
-        from r3d.process_budget import NULL_RECORDER
+        from r3d.worker_pool import NULL_RECORDER
 
         settings, src, _ = self.repeated_card_fixture(distinct=True)
         geometry, job = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN)
@@ -1054,7 +1054,7 @@ class CardTests(unittest.TestCase):
         from r3d.cards import CARD_COVERED_MIN
         from r3d.fit.copies import hidden_cards
         from r3d.import_settings import active_mesh_rules
-        from r3d.process_budget import NULL_RECORDER
+        from r3d.worker_pool import NULL_RECORDER
         from r3d.reference_render import camera_hidden
 
         settings, src, transforms = self.repeated_card_fixture(distinct=True)
