@@ -325,19 +325,26 @@ ribbon_edge_at(const ribbon_edge_t* edge, int row) {
 }
 
 static inline __attribute__((always_inline)) void
+mixed_pixel(uint16_t* depth, uint16_t* color, uint16_t z, const rgb565_mix_toward_t* mix, uint16_t over_clear) {
+    if (*depth == R3D_DEPTH_EMPTY) {
+        *color = over_clear;
+        *depth = z;
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+    } else if (z > *depth) {
+        *color = rgb565be_mix_onto(*color, mix);
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+    }
+}
+
+static inline __attribute__((always_inline)) void
 ribbon_pixels(uint16_t* depth, uint16_t* color, int count, uint32_t z, int32_t step, uint16_t face,
               const rgb565_mix_toward_t* mix, uint16_t over_clear) {
     for (int i = 0; i < count; i++, z += (uint32_t)step) {
         const uint16_t incoming = (uint16_t)(z >> R3D_DEPTH_SHIFT);
         if (mix == NULL) {
             solid_pixel(&depth[i], &color[i], incoming, face);
-        } else if (depth[i] == R3D_DEPTH_EMPTY) {
-            color[i] = over_clear;
-            depth[i] = incoming;
-            R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
-        } else if (incoming > depth[i]) {
-            color[i] = rgb565be_mix_onto(color[i], mix);
-            R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+        } else {
+            mixed_pixel(&depth[i], &color[i], incoming, mix, over_clear);
         }
     }
 }
@@ -1284,6 +1291,85 @@ r3d_span_triangle_cover(const r3d_span_target_t* target, const r3d_span_vertex_t
 _Static_assert(((int64_t)GFX_HEIGHT + 1) << LINE_PIXEL_SHIFT <= INT32_MAX, "a line's fixed-point position fits int32");
 
 static inline __attribute__((always_inline)) void
+line_pixel(r3d_span_row_t* row, int width, ptrdiff_t pitch, int* previous_y, int32_t minor, int32_t depth,
+           uint16_t color, const rgb565_mix_toward_t* mix, uint16_t over_clear, bool columns) {
+    const int pixel = minor >> LINE_PIXEL_SHIFT;
+    R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
+    int x = pixel;
+    if (columns) {
+        const ptrdiff_t offset = (pixel - *previous_y) * pitch;
+        row->depth += offset;
+        row->color += offset;
+        *previous_y = pixel;
+        x = 0;
+    } else if ((unsigned)x >= (unsigned)width) {
+        return;
+    }
+    const uint16_t z = (uint16_t)(depth >> R3D_DEPTH_SHIFT);
+    if (mix != NULL) {
+        mixed_pixel(&row->depth[x], &row->color[x], z, mix, over_clear);
+    } else {
+        solid_pixel(&row->depth[x], &row->color[x], z, color);
+    }
+}
+
+/* First column at or beyond an edge in the direction of the walk. A falling line crosses below the edge. */
+static inline __attribute__((always_inline)) int
+line_column_cut(int first, int end, int32_t start, int32_t length, int32_t base, int32_t slope, int band_edge) {
+    const int32_t edge = band_edge << LINE_PIXEL_SHIFT;
+    const int32_t distance = slope < 0 ? base - (edge - 1) : edge - base;
+    const int32_t step = slope < 0 ? -slope : slope;
+    if (distance <= 0) {
+        return first;
+    }
+    if (distance > step * length) {
+        return end;
+    }
+    const int32_t t = 1 + (distance - 1) / step;
+    return mathi_clamp(r3d_span_first_centre(start + t), first, end);
+}
+
+static inline __attribute__((always_inline)) void
+line_fill(const r3d_span_target_t* target, int first, int last, int32_t start, int32_t length, int32_t base,
+          int32_t slope, int32_t z0, int32_t z_slope, uint16_t color, const rgb565_mix_toward_t* mix, bool columns) {
+    const ptrdiff_t pitch = (ptrdiff_t)(target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch / sizeof(uint16_t));
+    const ptrdiff_t advance = columns ? 1 : pitch;
+    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+    const uint16_t over_clear = mix != NULL ? rgb565be_mix_onto(target->clear, mix) : 0;
+    int32_t t = first * R3D_SUBPIXEL + R3D_SPAN_HALF_PIXEL - start;
+    const int32_t last_t = mathi_clamp(t + (last - first) * R3D_SUBPIXEL, 0, length);
+    int y = columns ? (base + slope * mathi_clamp(t, 0, length)) >> LINE_PIXEL_SHIFT : first;
+    r3d_span_row_t row = r3d_span_row(target, y);
+    if (columns) {
+        row.depth += first;
+        row.color += first;
+    }
+
+    /* Only the two endpoint centres can lie outside the segment. */
+    if (t < 0 && first < last) {
+        line_pixel(&row, width, pitch, &y, base, z0, color, mix, over_clear, columns);
+        first++;
+        row.depth += advance;
+        row.color += advance;
+        t += R3D_SUBPIXEL;
+    }
+    if (first < last) {
+        uint32_t minor = (uint32_t)(base + slope * t);
+        uint32_t depth = (uint32_t)(z0 + z_slope * t);
+        const uint32_t dminor = (uint32_t)slope * R3D_SUBPIXEL;
+        const uint32_t dz = (uint32_t)z_slope * R3D_SUBPIXEL;
+        for (int major = first; major < last; major++) {
+            line_pixel(&row, width, pitch, &y, (int32_t)minor, (int32_t)depth, color, mix, over_clear, columns);
+            row.depth += advance;
+            row.color += advance;
+            minor += dminor;
+            depth += dz;
+        }
+    }
+    line_pixel(&row, width, pitch, &y, base + slope * last_t, z0 + z_slope * last_t, color, mix, over_clear, columns);
+}
+
+static inline __attribute__((always_inline)) void
 line_walk(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS], uint16_t color,
           unsigned coverage, bool columns) {
     const bool forward = columns ? ends[0].x <= ends[1].x : ends[0].y <= ends[1].y;
@@ -1291,37 +1377,37 @@ line_walk(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R
     const r3d_span_ribbon_vertex_t* b = &ends[forward ? 1 : 0];
     const int32_t start = columns ? a->x : a->y;
     const int32_t stop = columns ? b->x : b->y;
-    const int32_t minor_start = columns ? a->y : a->x;
-    const int32_t minor_stop = columns ? b->y : b->x;
-    const int32_t length = stop - start;
-    const int32_t base = minor_start * (1 << LINE_FRACTION_BITS);
-    const int32_t slope = length > 0 ? ((minor_stop - minor_start) * (1 << LINE_FRACTION_BITS)) / length : 0;
-    const int32_t z0 = (int32_t)(a->z * DEPTH_SCALE);
-    const int32_t z_slope = length > 0 ? ((int32_t)(b->z * DEPTH_SCALE) - z0) / length : 0;
-    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
     const int top = target->rows.first_row;
     const int bottom = gfx_target_end_row(&target->rows);
-    const int first = mathi_max(r3d_span_first_centre(start - R3D_SPAN_HALF_PIXEL), columns ? 0 : top);
-    const int end = mathi_min(r3d_span_first_centre(stop + R3D_SPAN_HALF_PIXEL), columns ? width : bottom);
-    for (int major = first; major < end; major++) {
-        const int32_t t = mathi_clamp((major * R3D_SUBPIXEL) + R3D_SPAN_HALF_PIXEL - start, 0, length);
-        const int minor = (base + (slope * t)) >> LINE_PIXEL_SHIFT;
-        const int x = columns ? major : minor;
-        const int y = columns ? minor : major;
-        if (columns && (y < top || y >= bottom)) {
-            continue;
+    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+    int first = mathi_max(r3d_span_first_centre(start - R3D_SPAN_HALF_PIXEL), columns ? 0 : top);
+    int end = mathi_min(r3d_span_first_centre(stop + R3D_SPAN_HALF_PIXEL), columns ? width : bottom);
+    if (first >= end) {
+        return;
+    }
+
+    const int32_t length = stop - start;
+    const int32_t minor_start = columns ? a->y : a->x;
+    const int32_t minor_stop = columns ? b->y : b->x;
+    const int32_t base = minor_start * (1 << LINE_FRACTION_BITS);
+    const int32_t slope = length > 0 ? ((minor_stop - minor_start) * (1 << LINE_FRACTION_BITS)) / length : 0;
+    if (columns) {
+        const int low = slope < 0 ? bottom : top;
+        const int high = slope < 0 ? top : bottom;
+        first = line_column_cut(first, end, start, length, base, slope, low);
+        end = line_column_cut(first, end, start, length, base, slope, high);
+        if (first >= end) {
+            return;
         }
-        R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
-        if (!columns && (x < 0 || x >= width)) {
-            continue;
-        }
-        const r3d_span_row_t row = r3d_span_row(target, y);
-        const uint16_t z = (uint16_t)((z0 + (z_slope * t)) >> R3D_DEPTH_SHIFT);
-        if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-            cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, target->clear);
-        } else {
-            solid_pixel(&row.depth[x], &row.color[x], z, color);
-        }
+    }
+
+    const int32_t z0 = (int32_t)(a->z * DEPTH_SCALE);
+    const int32_t z_slope = length > 0 ? ((int32_t)(b->z * DEPTH_SCALE) - z0) / length : 0;
+    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+        const rgb565_mix_toward_t mix = rgb565be_mix_toward(color, (uint8_t)coverage);
+        line_fill(target, first, end - 1, start, length, base, slope, z0, z_slope, color, &mix, columns);
+    } else {
+        line_fill(target, first, end - 1, start, length, base, slope, z0, z_slope, color, NULL, columns);
     }
 }
 

@@ -319,6 +319,30 @@ line_segment_of(const int example[4]) {
 }
 
 static void
+test_a_faded_line_blends_over_clear_and_drawn_pixels(void) {
+    const r3d_span_target_t target = fixture();
+    r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
+    line_ends(line_cases[1], ends);
+    const int empty = line_cases[1][1] * SIZE + line_cases[1][0];
+    const int drawn = empty + SIZE;
+    const int occluded = drawn + SIZE;
+    const uint16_t incoming = (uint16_t)((int32_t)(ends[0].z * (float)R3D_SPAN_DEPTH_MAX) >> R3D_DEPTH_SHIFT);
+    const uint16_t behind = incoming - 1;
+    color[empty] = color[drawn] = color[occluded] = BLUE;
+    depth[drawn] = behind;
+    depth[occluded] = incoming;
+
+    r3d_span_line(&target, ends, RED, FADE_SHARE, false);
+
+    TEST_ASSERT_EQUAL_UINT16(rgb565be_mix(BACKGROUND, RED, FADE_SHARE), color[empty]);
+    TEST_ASSERT_EQUAL_UINT16(incoming, depth[empty]);
+    TEST_ASSERT_EQUAL_UINT16(rgb565be_mix(BLUE, RED, FADE_SHARE), color[drawn]);
+    TEST_ASSERT_EQUAL_UINT16(behind, depth[drawn]);
+    TEST_ASSERT_EQUAL_UINT16(BLUE, color[occluded]);
+    TEST_ASSERT_EQUAL_UINT16(incoming, depth[occluded]);
+}
+
+static void
 test_a_line_drawn_in_two_bands_equals_the_whole_line(void) {
     const picture_t whole = picture_new();
     for (int i = 0; i < LINE_CASES; i++) {
@@ -1091,6 +1115,7 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_curve_near_crossing);
     RUN_TEST(test_curve_cover_solid_parity);
     RUN_TEST(test_a_line_draws_one_pixel_per_row);
+    RUN_TEST(test_a_faded_line_blends_over_clear_and_drawn_pixels);
     RUN_TEST(test_a_line_drawn_in_two_bands_equals_the_whole_line);
     RUN_TEST(test_a_line_behind_nearer_depth_leaves_those_pixels);
 #if R3D_PATHS
