@@ -38,7 +38,8 @@ BACKGROUND_ID = -1
 MASK_CUT = 0.5
 # Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
 IMPOSTOR_MAX_DEVIATION_PX = 1.0
-# A just-noticeable CIE76 difference is about 2.3 (Sharma, Digital Color Imaging Handbook, 2003).
+# A turning billboard has no fixed plane, so its picture is judged instead: a mean CIE76 difference up to a
+# just-noticeable one, about 2.3 (Sharma 2003).
 AXIAL_MAX_MEAN_DE76 = 2.3
 
 

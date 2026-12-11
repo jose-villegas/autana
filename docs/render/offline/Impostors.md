@@ -62,8 +62,12 @@ as its source, as the level drawn there, and as the impostor.
 | Test at a height | Passes when |
 |---|---|
 | Parallax | the card deviation, projected at the copy's nearest point, is at most `IMPOSTOR_MAX_DEVIATION_PX` panel pixels |
+| Colour, axial billboard only | the mean CIE76 dE between the billboard and the level over the copy's pixels is at most `AXIAL_MAX_MEAN_DE76`, a just-noticeable difference<sup>[[164]](../../Citations.md#sharma-2003)</sup> |
 | Silhouette | the impostor's overlap with the source, summed from the smallest height up, is at least the level's |
 | Depth order | it shows no more pixels in front of or behind the wrong neighbour than the level does |
+
+Views and crossed cards keep a fixed plane, so they take the parallax test. An axial billboard turns to face the
+eye, so it has no fixed plane and takes the colour test in its place.
 
 The largest passing height sets a lower bound on the candidate's stored
 error. The [runtime pick](../frame/Levels-of-Detail.md#the-pick) projects that
