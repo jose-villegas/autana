@@ -160,9 +160,11 @@ def split_layers(p, tris, objects, gap, *, inner_ok=True, outer_ok=True):
         else:
             triangles = shapely.get_parts(shapely.constrained_delaunay_triangles(keep))
             triangles = triangles[shapely.area(triangles) > roundoff_area]
-            if not len(triangles) or (shapely.area(triangles) < MIN_PIECE_AREA).any():
-                # Keep the parent if its exact boundary would force a sliver.
+            sliver = shapely.area(triangles) < MIN_PIECE_AREA
+            if sliver.all() or shapely.area(triangles[sliver]).sum() >= MIN_PIECE_AREA:
+                # Keep the parent where only slivers would stay, or where dropping them opens a visible gap.
                 continue
+            triangles = triangles[~sliver]
             triangles = shapely.orient_polygons(triangles)
             xy = shapely.get_coordinates(triangles).reshape(-1, 4, 2)[:, :3]
             pieces = xy @ _plane(inner)[:2] + inner[0]

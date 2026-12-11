@@ -80,6 +80,19 @@ class LayerSplitTests(unittest.TestCase):
         result = split(shifted(MIN_PIECE_AREA / (2 * SIDE)))
         self.assertEqual(len(result.barycentrics), 0)
 
+    def test_a_sliver_beside_a_full_piece_is_dropped_and_the_face_still_cut(self):
+        from r3d.objects.layer_split import MIN_PIECE_AREA, split_layers
+
+        # The cover's corner sits a hair inside the face's edge, so triangulating the rest leaves a sliver there.
+        points = np.array([[0, 0, 0], [SIDE, 0, 0], [0, SIDE, 0],
+                           [HALF, MIN_PIECE_AREA / SIDE ** 2, FRONT], [SIDE, SIDE, FRONT], [-SIDE, SIDE, FRONT]])
+        result = split_layers(points, np.array([[0, 1, 2], [3, 4, 5]]), np.array([0, 1]), TOLERANCE)
+        self.assertEqual(result.replaced.tolist(), [0])
+        pieces = result.barycentrics @ points[[[0, 1, 2]]][0]
+        areas = triangle_areas(pieces.reshape(-1, 3), np.arange(pieces.size // 3).reshape(-1, 3))
+        self.assertTrue((areas >= MIN_PIECE_AREA).all())
+        self.assertAlmostEqual(areas.sum(), SIDE * SIDE / 2 - result.coverage[0].area, delta=MIN_PIECE_AREA)
+
     def test_piece_attributes_interpolate_from_parent(self):
         from r3d.mesh_source import with_layer_pieces
 
