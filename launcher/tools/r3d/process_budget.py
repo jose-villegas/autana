@@ -1,12 +1,14 @@
 """Process admission against available host, cgroup and device memory."""
 import concurrent.futures
 import functools
+import math
 import multiprocessing
 import os
 import pathlib
 import subprocess
 import time
 import tomllib
+from fractions import Fraction
 import threading
 import traceback
 import signal
@@ -22,9 +24,12 @@ WSL_MEMORY_REQUIRED_BYTES = 6 * GIB
 WINDOWS_MEMORY_REQUIRED_BYTES = 2 * GIB
 # Floors and estimates are bytes of WSL RSS, GPU memory and cgroup memory, in that order.
 FLOORS = (GIB, GIB // 2, GIB // 4)
-# Each worker kind's reservation, read from data so a new measurement never moves a bake key.
+# Each worker kind's measured peak, read from data so a new measurement never moves a bake key.
 ESTIMATES_FILE = pathlib.Path(__file__).with_name("admission_estimates.toml")
-_ESTIMATES = {name: tuple(value) for name, value in tomllib.loads(ESTIMATES_FILE.read_text()).items()}
+# A worker reserves its peak plus a tenth; exact, so a reservation rounds up to the byte.
+HEADROOM = Fraction(11, 10)
+_ESTIMATES = {name: tuple(math.ceil(peak * HEADROOM) for peak in value)
+              for name, value in tomllib.loads(ESTIMATES_FILE.read_text()).items()}
 FIT_BYTES = _ESTIMATES["fit"]
 PREPARE_BYTES = _ESTIMATES["prepare"]
 BAKE_BYTES = _ESTIMATES["bake"]
