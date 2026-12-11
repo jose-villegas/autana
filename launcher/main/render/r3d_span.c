@@ -228,13 +228,13 @@ fill_solid(uint16_t* depth, uint16_t* color, int count, int32_t z, int32_t dz, u
 /* A covered pixel mixes over what is behind it and keeps its depth; over empty depth, nothing is behind but the
  * clear colour, and the pixel takes the depth so that it is shown. */
 static inline __attribute__((always_inline)) void
-cover_pixel(uint16_t* depth, uint16_t* color, uint16_t z, uint16_t face, unsigned coverage, uint16_t clear) {
+mixed_pixel(uint16_t* depth, uint16_t* color, uint16_t z, const rgb565_mix_toward_t* mix, uint16_t over_clear) {
     if (*depth == R3D_DEPTH_EMPTY) {
-        *color = rgb565be_mix(clear, face, (uint8_t)coverage);
-        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+        *color = over_clear;
         *depth = z;
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
     } else if (z > *depth) {
-        *color = rgb565be_mix(*color, face, (uint8_t)coverage);
+        *color = rgb565be_mix_onto(*color, mix);
         R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
     }
 }
@@ -242,8 +242,10 @@ cover_pixel(uint16_t* depth, uint16_t* color, uint16_t z, uint16_t face, unsigne
 static void
 fill_cover(uint16_t* depth, uint16_t* color, int count, int32_t z, int32_t dz, uint16_t face, unsigned coverage,
            uint16_t clear) {
+    const rgb565_mix_toward_t mix = rgb565be_mix_toward(face, (uint8_t)coverage);
+    const uint16_t over_clear = rgb565be_mix_onto(clear, &mix);
     for (int i = 0; i < count; i++, z += dz) {
-        cover_pixel(&depth[i], &color[i], (uint16_t)(z >> R3D_DEPTH_SHIFT), face, coverage, clear);
+        mixed_pixel(&depth[i], &color[i], (uint16_t)(z >> R3D_DEPTH_SHIFT), &mix, over_clear);
     }
 }
 
@@ -322,18 +324,6 @@ ribbon_edge_at(const ribbon_edge_t* edge, int row) {
     const r3d_span_vertex_t top = {.x = edge->x0, .y = edge->y0};
     const r3d_span_vertex_t bottom = {.x = edge->x1, .y = edge->y1};
     return r3d_span_walk_edge_at(&top, &bottom, row);
-}
-
-static inline __attribute__((always_inline)) void
-mixed_pixel(uint16_t* depth, uint16_t* color, uint16_t z, const rgb565_mix_toward_t* mix, uint16_t over_clear) {
-    if (*depth == R3D_DEPTH_EMPTY) {
-        *color = over_clear;
-        *depth = z;
-        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
-    } else if (z > *depth) {
-        *color = rgb565be_mix_onto(*color, mix);
-        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
-    }
 }
 
 static inline __attribute__((always_inline)) void
@@ -821,18 +811,6 @@ small_visible(const r3d_span_edge_t edges[R3D_SPAN_CORNERS], const r3d_span_row_
 
 /* Pineda 1988 [32]: test pixel centres against three edge functions.
  * Keep small-triangle temporaries off the row-walk call chain. */
-/* A covered pixel as cover_pixel(); an opaque one writes colour and depth. */
-static inline __attribute__((always_inline)) void
-small_put(const r3d_span_row_t* row, int x, const fill_t* f, unsigned coverage, uint16_t clear) {
-    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-        cover_pixel(&row->depth[x], &row->color[x], f->flat_z, f->flat_color, coverage, clear);
-    } else {
-        row->depth[x] = f->flat_z;
-        row->color[x] = f->flat_color;
-        R3D_PATH_ADD_IN_CURVES(curve_pixels_filled, 1);
-    }
-}
-
 static inline __attribute__((always_inline)) void
 fill_small_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
               const r3d_span_vertex_t* c, bool positive, recti_t box, uint32_t face, unsigned coverage) {
@@ -847,6 +825,10 @@ fill_small_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const
     const r3d_span_vertex_t* p = positive ? b : c;
     const r3d_span_vertex_t* q = positive ? c : b;
     const r3d_span_edge_t e[R3D_SPAN_CORNERS] = {r3d_span_edge(a, p), r3d_span_edge(p, q), r3d_span_edge(q, a)};
+    const bool covered = coverage <= R3D_SPAN_COVERAGE_FULL;
+    const rgb565_mix_toward_t mix =
+        covered ? rgb565be_mix_toward(f.flat_color, (uint8_t)coverage) : (rgb565_mix_toward_t){0};
+    const uint16_t over_clear = covered ? rgb565be_mix_onto(target->clear, &mix) : 0;
     R3D_PATH_ADD_IN_CURVES(curve_rows, box.h);
     for (int y = box.y; y < recti_bottom(box); y++) {
         const r3d_span_row_t row = r3d_span_row(target, y);
@@ -856,7 +838,11 @@ fill_small_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const
                  | r3d_span_side(&e[2], cx, row.centre))
                     >= 0
                 && f.flat_z > row.depth[x]) {
-                small_put(&row, x, &f, coverage, target->clear);
+                if (covered) {
+                    mixed_pixel(&row.depth[x], &row.color[x], f.flat_z, &mix, over_clear);
+                } else {
+                    solid_pixel(&row.depth[x], &row.color[x], f.flat_z, f.flat_color);
+                }
             }
         }
     }

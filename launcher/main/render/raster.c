@@ -1129,12 +1129,11 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
     }
     raster_census_head_t* head = raster_census_head(raster);
     head->curve_segments = work->cull.halves[0].curve_segments + work->cull.halves[1].curve_segments;
-    if (!raster->finest_levels) {
-        work->census_changed |= levels_changed;
-        const float tolerance = work->cull.pick.lod.tolerance_px;
-        work->census_changed |= head->curve_segments != 0 && head->curve_tolerance_px != tolerance;
-        head->curve_tolerance_px = tolerance;
-    }
+    const float tolerance = work->cull.pick.lod.tolerance_px;
+    const float previous_tolerance = head->curve_tolerance_px;
+    head->curve_tolerance_px = raster->finest_levels ? 0.0F : tolerance;
+    work->census_changed |= (!raster->finest_levels && levels_changed)
+                            || (head->curve_segments != 0 && head->curve_tolerance_px != previous_tolerance);
     if (work->cull.pick.steer != NULL) {
         const size_t curve_triangles = R3D_CURVE_SEGMENT_TRIANGLES * head->curve_segments;
         steer_end(&work->cull.pick, stats->triangles + (int)curve_triangles);
@@ -1177,10 +1176,8 @@ curve_setup_slice(void* ctx) {
     int installed = -1;
     r3d_curve_clip_t clip = {.next = &job->storage->clipped[half]};
     const raster_census_head_t* head = raster_census_head(raster);
-    r3d_curve_prepare_t setup = {.lens = lens,
-                                 .tolerance_px = raster->finest_levels ? 0.0F : head->curve_tolerance_px,
-                                 .dropped = &job->dropped[half],
-                                 .clip = &clip};
+    r3d_curve_prepare_t setup = {
+        .lens = lens, .tolerance_px = head->curve_tolerance_px, .dropped = &job->dropped[half], .clip = &clip};
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     setup.tint = job->tint;
 #endif
