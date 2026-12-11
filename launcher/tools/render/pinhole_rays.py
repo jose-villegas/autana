@@ -47,8 +47,13 @@ FIT_RENDER_SCALE = 2
 class FrontMesh:
     """A mesh with face planes ready for culling from a pinhole camera."""
 
-    def __init__(self, positions, triangles, double):
+    def __init__(self, positions, triangles, double, cut_pages=()):
         self.positions, self.triangles, self.double = positions, triangles, double
+        self.cut = None
+        if cut_pages:
+            from r3d.fit.copies import cut_atlas
+
+            self.cut = cut_atlas(len(triangles), cut_pages)
         a, b, c = (positions[triangles[:, corner]] for corner in range(3))
         self.anchors = a
         self.normals = np.cross(b - a, c - a)
@@ -77,7 +82,12 @@ def front_hits(mesh, eye, origins, directions):
     # A culled face must stay out of the intersection tree because it can share a depth with a drawable face.
     kept = np.flatnonzero(mesh.double | (np.einsum('ij,ij->i', mesh.normals, eye - mesh.anchors) > 0))
     if len(kept):
-        query = RayQuery(mesh.positions, mesh.triangles[kept])
+        hit_filter = None
+        if mesh.cut is not None:
+            from r3d.fit.copies import CutPageFilter
+
+            hit_filter = CutPageFilter(mesh.cut, kept)
+        query = RayQuery(mesh.positions, mesh.triangles[kept], hit_filter=hit_filter)
         hit, distance, tri = query.first_hits(origins, directions)
         triangles[hit] = kept[tri[hit]]
         depths[hit] = distance[hit]

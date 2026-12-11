@@ -1,4 +1,4 @@
-"""Recolour placed copies and draw frozen curves beside the fitted rest.
+"""Recolour placed copies and draw fixed cut pages and curves beside the fitted rest.
 
 Unmasked copies keep their geometry and transforms. Placements of the same mesh and LCOL set share colours.
 """
@@ -26,8 +26,7 @@ HIDDEN_WORST_GROWTH = 0.010
 
 
 def drawn_copies(entries, rows):
-    """The copy rows the fit draws. A masked shape (cards) is left out: the fit's references hide the source triangles it
-    replaces (reference_render.lit_source), so the fit sees the surfaces it is later drawn over."""
+    """The unmasked copy rows eligible for colour training and copy levels."""
     masked = masked_copies(entries, rows)
     return [row for row in rows if row not in masked]
 
@@ -61,6 +60,87 @@ def hidden_cards(entries, rows):
     return tuple(cards)
 
 
+def masked_occluders(entries, rows):
+    """Masked replacements of source triangles retained by the references and the alpha-filtered source."""
+    candidates = [row for row in rows if row.get("source_triangles") and row["match"] is None]
+    if not candidates:
+        return []
+    hidden_objects = {name for match in hidden_cards(entries, rows) for name in match.get(CARD_MATCH_OBJECTS, ())}
+    # Explicit triangle IDs come from the import remainder after alpha drops and card matches (mesh_import).
+    return [row for row in masked_copies(entries, candidates) if row["source"] not in hidden_objects]
+
+
+class CutPage(NamedTuple):
+    """A level-zero LTEX page and its placed triangles' UV corners, in texels."""
+    faces: np.ndarray
+    uv: np.ndarray
+    indices: np.ndarray
+    palette: np.ndarray
+    cut: bool
+
+
+class CutAtlas(NamedTuple):
+    """Packed lookup for the raster and ray samplers, with face row zero reserved for opaque geometry."""
+    face_rows: np.ndarray
+    uv: np.ndarray
+    side: np.ndarray
+    offset: np.ndarray
+    solid: np.ndarray
+    rgb: np.ndarray
+
+
+def cut_atlas(count, pages):
+    """Pack the cut texels once per page, with a solid white fallback for ordinary faces."""
+    face_rows = np.zeros(count, dtype=np.int64)
+    uv, side, offset = [np.zeros((1, 3, 2))], [np.ones(1, dtype=np.int64)], [np.zeros(1, dtype=np.int64)]
+    solid, rgb = [np.ones(1, dtype=bool)], [np.ones((1, RGB_CHANNELS), dtype=np.float32)]
+    face_base = texel_base = 1
+    page_offsets = {}
+    for page in pages:
+        length, size = len(page.faces), len(page.indices)
+        face_rows[page.faces] = np.arange(face_base, face_base + length)
+        uv.append(page.uv)
+        side.append(np.full(length, size))
+        key = id(page.indices)
+        if key not in page_offsets:
+            page_offsets[key] = texel_base
+            indices = page.indices.ravel()
+            solid.append(indices != texture_asset.CUT if page.cut else np.ones(len(indices), dtype=bool))
+            rgb.append(page.palette[indices])
+            texel_base += indices.size
+        offset.append(np.full(length, page_offsets[key]))
+        face_base += length
+    return CutAtlas(face_rows, *(np.concatenate(rows) for rows in (uv, side, offset, solid, rgb)))
+
+
+class CutPageFilter:
+    """RayQuery alpha testing with the same level-zero chart and wrapped texels as the fit."""
+
+    def __init__(self, atlas, kept):
+        self.atlas = atlas
+        self.rows = atlas.face_rows[kept].astype(np.uint32)
+
+    def device(self, query):
+        dr, mi = query.dr, query.mi
+        atlas = self.atlas
+        face_rows = mi.UInt32(self.rows)
+        offsets, sides = mi.UInt32(atlas.offset.astype(np.uint32)), mi.UInt32(atlas.side.astype(np.uint32))
+        uvs = tuple(mi.Point2f(atlas.uv[:, corner, :].astype(np.float32).T) for corner in range(3))
+        solid_texels = mi.Bool(atlas.solid)
+
+        def solid(prim, where, active):
+            row = dr.gather(mi.UInt32, face_rows, prim, active)
+            cut = active & (row != 0)
+            weights = query.barycentrics(prim, where, cut)
+            uv = sum(dr.gather(mi.Point2f, uv, row, cut) * weight for uv, weight in zip(uvs, weights))
+            side = dr.gather(mi.UInt32, sides, row, active)
+            x, y = (mi.UInt32(mi.Int32(dr.floor(axis))) & (side - 1) for axis in (uv.x, uv.y))
+            texel = dr.gather(mi.UInt32, offsets, row, active) + y * side + x
+            return ~cut | dr.gather(mi.Bool, solid_texels, texel, cut)
+
+        return solid
+
+
 class CopyColourSource(NamedTuple):
     """Stored sets and their row maps into this prototype's finest colours."""
     name: str
@@ -86,12 +166,13 @@ class PlacedCopies(NamedTuple):
     rgb: np.ndarray | None = None
     has_back: np.ndarray | None = None
     sources: tuple[CopyColourSource, ...] = ()
+    occluders: "FitMesh | None" = None
 
 
 def placed_copies(bundle, flat):
     """The finest clusters of every drawn copy under its transform with the curves, or None."""
-    fine = placed_copy_cuts(bundle, flat).fine
-    return None if fine is None else fine.mesh
+    placed = placed_copy_cuts(bundle, flat)
+    return joined(None if placed.fine is None else placed.fine.mesh, placed.occluders)
 
 
 def placed_copy_cuts(bundle, flat):
@@ -107,10 +188,11 @@ def placed_copy_cuts(bundle, flat):
             scale = mesh_asset.BLOB_HEADER.unpack_from(mesh_blob)[mesh_asset.POSITION_SCALE_INDEX]
             tube = placed_curves(curve_asset.read_curves(blob, scale), flat)
             curves = tube if curves is None else joined(curves, tube)
+    occluders = _placed_occluders(entries, masked_occluders(entries, rows), flat)
     rows = drawn_copies(entries, rows)
     if not rows:
         fine = None if curves is None else CopyCut(curves)
-        return PlacedCopies(fine, () if fine is None else (fine,))
+        return PlacedCopies(fine, () if fine is None else (fine,), occluders=occluders)
     data = {name: blob for name, _kind, blob in entries}
     shapes, rgb, has_back, sources = [], [], [], []
     colour_count = 0
@@ -126,11 +208,7 @@ def placed_copy_cuts(bundle, flat):
         back_map[back_indices] = back_source
         colours_by_set, spans = {}, {}
         for index in dict.fromkeys(row["colour_set"] for row in placements):
-            stored = lcol_asset.unpack_rows(encoding, sets[index])
-            front = stored[:count]
-            colours = front if not back_count else both_sides(
-                front, filled_back(mesh.clusters, front, stored[count:], not flat))
-            colours_by_set[index] = colours / STORED_CHANNEL_MAX
+            colours_by_set[index] = _stored_colours(mesh, flat, encoding, count, back_count, sets[index])
             spans[index] = slice(colour_count, colour_count + len(fine_rows))
             colour_count += len(fine_rows)
             rgb.append(colours_by_set[index][fine_rows])
@@ -148,7 +226,60 @@ def placed_copy_cuts(bundle, flat):
         else:
             placed.append(_place_clusters(shapes, masks, flat, curves))
     tied = np.concatenate(same_sides(*rgb))
-    return PlacedCopies(fine, tuple(placed), tied, np.concatenate(has_back), tuple(sources))
+    return PlacedCopies(fine, tuple(placed), tied, np.concatenate(has_back), tuple(sources), occluders)
+
+
+def _stored_colours(mesh, flat, encoding, count, back_count, blob):
+    stored = lcol_asset.unpack_rows(encoding, blob)
+    front = stored[:count]
+    return (front if not back_count else both_sides(
+        front, filled_back(mesh.clusters, front, stored[count:], not flat))) / STORED_CHANNEL_MAX
+
+
+def _placed_occluders(entries, rows, flat):
+    """Place the finest cut geometry and retain its per-face chart and page."""
+    if not rows:
+        return None
+    data = {name: blob for name, _, blob in entries}
+    shapes, masks, pages = [], [], []
+    offset = 0
+    for name in dict.fromkeys(row["mesh"] for row in rows):
+        mesh = read_bundle_mesh(entries, name)
+        encoding, count, back_count, sets = lcol_asset.decode(data[lcol_asset.name_for_mesh(name)])
+        if encoding != lcol_asset.RGB888:
+            raise ValueError(f"cut mesh {name} needs vertex colours")
+        placements = [row for row in rows if row["mesh"] == name]
+        colours = {}
+        for index in dict.fromkeys(row["colour_set"] for row in placements):
+            rgb = _stored_colours(mesh, False, encoding, count, back_count, sets[index])
+            colours[index] = rgb[mesh.tris].mean(axis=1) if flat else rgb
+        mask = finest(mesh)
+        shapes.append((mesh, placements, colours, None, None, None))
+        masks.append(mask)
+        luvs = uv_transfer.decode(data[uv_transfer.name_for_mesh(name)])
+        chart_faces, chart_uv = {}, {}
+        face_base = 0
+        for cluster_id in np.flatnonzero(mask):
+            _, _, first, count, *_ = mesh.clusters[cluster_id]
+            codes = luvs.codes[first:first + count]
+            for code in np.unique(codes[codes != uv_transfer.PLAIN]):
+                local = np.flatnonzero(codes == code)
+                chart = int(code) - 1
+                page = int(luvs.materials[cluster_id, chart])
+                shift = luvs.shifts[cluster_id] if chart else 0
+                chart_faces.setdefault(page, []).append(face_base + local)
+                chart_uv.setdefault(page, []).append(luvs.uvs[mesh.tris[first + local] + shift])
+            face_base += count
+        for page, faces in chart_faces.items():
+            texture = texture_asset.decode(data[uv_transfer.texture_name(name, page)])
+            cut = texture.format in (texture_asset.MASK1, texture_asset.INDEX4_CUT)
+            indices = np.asarray(texture.levels[0], dtype=np.uint8)
+            palette = np.asarray(texture.palette, dtype=np.float32) / texture_asset.ONE
+            uv = np.concatenate(chart_uv[page]) / (1 << uv_transfer.UV_SHIFT)
+            pages.extend(CutPage(np.concatenate(faces) + offset + i * face_base, uv, indices, palette, cut)
+                         for i in range(len(placements)))
+        offset += len(placements) * face_base
+    return _place_clusters(shapes, masks, flat, None).mesh._replace(cut_pages=tuple(pages))
 
 
 def _cluster_rows(mesh, mask):
@@ -177,10 +308,11 @@ def _place_clusters(shapes, masks, flat, curves):
         local, welded = local / float(mesh.position_scale), welded.reshape(-1)
         for row in rows:
             index = row["colour_set"]
-            offset = spans[index].start
-            back = back_map[stored]
-            front_ids.append(front_map[stored] + offset)
-            back_ids.append(np.where(back == NO_BACK_ROW, NO_BACK_ROW, back + offset))
+            if spans is not None:
+                offset = spans[index].start
+                back = back_map[stored]
+                front_ids.append(front_map[stored] + offset)
+                back_ids.append(np.where(back == NO_BACK_ROW, NO_BACK_ROW, back + offset))
             points.append(local @ np.asarray(row["matrix"], dtype=np.float64).T + np.asarray(row["position"]))
             rgb.append(colours[index][stored])
             tris.append(renumber[mesh.tris[faces]] + vertex_count)
@@ -190,7 +322,8 @@ def _place_clusters(shapes, masks, flat, curves):
             vertex_count += len(welded)
     mesh = FitMesh(np.concatenate(points), np.concatenate(same_sides(*rgb)), np.concatenate(tris),
                    np.concatenate(double), 1, np.concatenate(vertex_point), flat)
-    return CopyCut(joined(mesh, curves), np.concatenate(front_ids), np.concatenate(back_ids))
+    return CopyCut(joined(mesh, curves), np.concatenate(front_ids) if front_ids else None,
+                   np.concatenate(back_ids) if back_ids else None)
 
 
 def _colour_sources(mesh, flat, count, back_count):
@@ -254,12 +387,16 @@ def joined(rest, copies):
     """The rest and frozen geometry as one mesh to raster, the rest's triangles first."""
     if copies is None:
         return rest
+    if rest is None:
+        return copies
     rest, copies = matched(rest, copies)
     return rest._replace(points=np.concatenate([rest.points, copies.points]),
                          rgb=np.concatenate([rest.rgb, copies.rgb]),
                          tris=np.concatenate([rest.tris, copies.tris + len(rest.vertex_point)]),
                          double=np.concatenate([np.asarray(rest.double), copies.double]),
-                         vertex_point=np.concatenate([rest.vertex_point, copies.vertex_point + len(rest.points)]))
+                         vertex_point=np.concatenate([rest.vertex_point, copies.vertex_point + len(rest.points)]),
+                         cut_pages=rest.cut_pages + tuple(page._replace(faces=page.faces + len(rest.tris))
+                                                        for page in copies.cut_pages))
 
 
 def drawn_mesh(bundle):
@@ -270,9 +407,8 @@ def drawn_mesh(bundle):
     return joined(rest, placed_copies(bundle, rest.flat))
 
 
-def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda"):
-    """For each mesh of `meshes`, per pose of `poses_path`: the fraction of the frame where the source shows
-    a frozen part (`carved`, one flag per source triangle) and the mesh stands in front of it."""
+def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda", occluders=None):
+    """Per mesh and pose, the fraction where rest hides a carved source face after testing the cut pages."""
     import torch
 
     from r3d.appearance_simplify import Renderer, projection
@@ -282,14 +418,15 @@ def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda"):
     as_points = lambda p: torch.as_tensor(p, dtype=torch.float32, device=device)
     matrices = [as_points(projection(pose[:3], pose[3:], width, height, lens, near)) for pose in poses]
     buffers = reference_buffers(source, carved, matrices, [(width, height)] * len(poses), device)
-    renders = [(Renderer(m.tris, m.double, m.vertex_point, (width, height), device, flat=m.flat), as_points(m.points))
-               for m in meshes]
+    renders = [(Renderer(m.tris, m.double, m.vertex_point, (width, height), device, flat=m.flat,
+                         cut_pages=m.cut_pages), as_points(m.points), len(rest.tris))
+               for rest in meshes for m in (joined(rest, occluders),)]
     hidden = np.zeros((len(meshes), len(poses)))
     with torch.no_grad():
         for i, (matrix, reference, copy) in enumerate(zip(matrices, *buffers)):
-            for k, (render, points) in enumerate(renders):
-                fitted, _shown = distance(render, points, matrix)
-                hidden[k, i] = float((copy & (fitted < reference * (1 - IN_FRONT))).float().mean())
+            for k, (render, points, rest_count) in enumerate(renders):
+                fitted, shown = distance(render, points, matrix)
+                hidden[k, i] = float((copy & (shown < rest_count) & (fitted < reference * (1 - IN_FRONT))).float().mean())
     return hidden
 
 

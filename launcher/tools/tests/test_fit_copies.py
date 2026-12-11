@@ -1,6 +1,7 @@
 """Fit copies: masked copies hide their card matches, and impostor-only copies hide their source objects."""
 import pathlib
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace as NS
 
@@ -11,8 +12,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import lcol_asset, mesh_bundle  # noqa: E402
 from r3d.batch.copy_batches import FAR_CARDS  # noqa: E402
 from r3d.cards import CARD_MATCH_OBJECTS  # noqa: E402
-from r3d.fit.copies import hidden_cards  # noqa: E402
-from r3d.lit_mesh import build_lit_mesh, bundle_entries  # noqa: E402
+from r3d.fit.copies import drawn_mesh, hidden_cards, placed_copy_cuts  # noqa: E402
+from r3d.lit_mesh import build_lit_mesh, bundle_entries, read_lit_mesh  # noqa: E402
 from r3d.texture import texture_asset as ltex, uv_transfer as luvs  # noqa: E402
 
 LEAF = dict(material='leaf')
@@ -70,6 +71,69 @@ class HiddenCopyTests(unittest.TestCase):
 
     def test_no_copy_rows_hide_nothing(self):
         self.assertEqual(hidden_for([]), ())
+
+
+def cut_bundle(path, *rows):
+    """Write a view with a cut quad and rest geometry outside the frame."""
+    points = np.array([[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]])
+    tris = np.array([[0, 1, 2], [0, 2, 3]])
+    rgb = np.full((len(points), 3), lcol_asset.STORED_CHANNEL_MAX)
+    mesh = build_lit_mesh(points, rgb, tris, np.ones(len(tris)), colourless=True)
+    entries = bundle_entries(CARD, mesh)
+    packed = next(blob for name, _, blob in entries if name == CARD)
+    stored = read_lit_mesh(packed)
+    side = 4
+    uv = (stored.pos[:, :2] / stored.position_scale + 1) * (side << luvs.UV_SHIFT) / 2
+    pages = luvs.card_luvs(stored, uv.round(), [0] * len(stored.clusters))
+    mask = np.tile([True, True, False, False], (side, 1))
+    rgb_page = np.zeros((*mask.shape, 3))
+    rgb_page[:side // 2, :, 0] = 1.
+    rgb_page[side // 2:, :, 2] = 1.
+    texture = ltex.cut_texture(mask, rgb_page, 1)
+    colours = lcol_asset.pack_rows(lcol_asset.RGB888, np.full_like(stored.pos, lcol_asset.STORED_CHANNEL_MAX))
+    entries += [(lcol_asset.name_for_mesh(CARD), lcol_asset.TYPE,
+                 lcol_asset.encode(lcol_asset.RGB888, len(stored.pos), 0, [colours])),
+                (luvs.name_for_mesh(CARD), luvs.TYPE, luvs.pack_luvs(pages)),
+                (luvs.texture_name(CARD, 0), ltex.TYPE, ltex.pack_ltex(texture))]
+    rest = build_lit_mesh(points + [3., 0., 0.], rgb, tris, np.ones(len(tris)))
+    path.write_bytes(mesh_bundle.encode(entries + bundle_entries('rest', rest), list(rows)))
+    return path
+
+
+class MaskedOccluderTests(unittest.TestCase):
+    def test_only_a_copy_with_visible_replaced_source_is_drawn(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = pathlib.Path(work) / 'mesh.bundle'
+            hidden = copy_row(CARD, 'leaves') | dict(source_triangles=[0])
+            visible = copy_row(CARD, 'pocket') | dict(match=None, source_triangles=[1])
+            alpha = drawn_mesh(cut_bundle(path, hidden))
+            opening = drawn_mesh(cut_bundle(path, visible))
+            self.assertEqual(len(alpha.tris), 2)
+            self.assertEqual(len(opening.tris), 4)
+            self.assertIsNone(placed_copy_cuts(path, False).rgb)
+
+    def test_a_cut_quad_draws_its_texture_and_leaves_clear_texels(self):
+        try:
+            import nvdiffrast.torch  # noqa: F401
+            import torch
+        except ImportError:
+            self.skipTest("needs CUDA, PyTorch and nvdiffrast")
+        if not torch.cuda.is_available():
+            self.skipTest("needs CUDA")
+        from r3d.appearance_simplify import Renderer
+
+        with tempfile.TemporaryDirectory() as work:
+            row = copy_row(CARD, 'pocket') | dict(match=None, source_triangles=[0])
+            mesh = drawn_mesh(cut_bundle(pathlib.Path(work) / 'mesh.bundle', row))
+        device, size = 'cuda', (16, 16)
+        render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device,
+                          cut_pages=mesh.cut_pages)
+        points = torch.as_tensor(mesh.points, dtype=torch.float32, device=device)
+        colours = torch.as_tensor(mesh.rgb, dtype=torch.float32, device=device)
+        image = render(points, colours, torch.eye(4, device=device)).cpu().numpy()
+        np.testing.assert_array_equal(image[12, 4], [1., 0., 0.])
+        np.testing.assert_array_equal(image[4, 4], [0., 0., 1.])
+        np.testing.assert_array_equal(image[8, 12], [0., 0., 0.])
 
 
 if __name__ == '__main__':

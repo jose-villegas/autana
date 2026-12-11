@@ -29,7 +29,7 @@ EVERY_MS = 500
 MOST_SEE_THROUGH = {
     "bistro": 398295,
     "sponza": 2306,
-    "stress_openings": 118211,  # Mostly window interiors behind masked cards, which the trace omits.
+    "stress_openings": 10148,  # Oblique rays pass beside cards set behind the wall plane.
 }
 PEG_MARGIN = 0.01
 
@@ -53,12 +53,13 @@ def kept_source(scene, job, source, *, thin):
 
 
 def drawn_bake(scene, job, locked=None):
-    """The bundle the scene draws for the renderer: (points, triangles, double-sided flags) placed in the scene."""
+    """The bundle the renderer draws, with world-space positions and its cut pages."""
     if locked is None:
         locked = bake.locked_bake(scene.path, job.object.name, "levels" if job.renderer.fit else "mesh")
     bundle = bake.fetch(locked)
     mesh = drawn_mesh(bundle)
-    return placed(mesh.points[mesh.vertex_point], scene, job), np.asarray(mesh.tris), np.asarray(mesh.double, bool)
+    return (placed(mesh.points[mesh.vertex_point], scene, job), np.asarray(mesh.tris),
+            np.asarray(mesh.double, bool), mesh.cut_pages)
 
 
 def merged(parts):
@@ -140,7 +141,11 @@ def measure_see_through(scene, sources=None, locked=None):
     source = sources.kept_query()
     drawn = [drawn_bake(scene, job, locked[job.object.name] if locked is not None else None)
              for job in scene.renderers if job.bake]
-    tracer = Tracer(source, merged(drawn))
+    pages, offset = [], 0
+    for _points, triangles, _double, cut_pages in drawn:
+        pages.extend(page._replace(faces=page.faces + offset) for page in cut_pages)
+        offset += len(triangles)
+    tracer = Tracer(source, (*merged([part[:3] for part in drawn]), tuple(pages)))
     width, height, lens, near, poses = path_poses(flight_camera(scene), RENDER_SIZE, EVERY_MS)
     return [int(tracer.see_through(width, height, lens, near, pose)) for pose in poses]
 

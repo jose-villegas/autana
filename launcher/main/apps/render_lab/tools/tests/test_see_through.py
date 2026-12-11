@@ -5,8 +5,8 @@
 Every demo scene with a camera path is sampled every EVERY_MS at RENDER_SIZE, and each pixel's centre ray is traced into
 the source as the import keeps it (alpha-masked triangles and the whole thinned material left out, where the import
 keeps a seeded share of it) and into the bundles the scene draws (the rest at its finest level and its placed copies).
-Each pose traces the first drawn hit after culling back faces from the camera eye. Masked card copies are outside the
-trace. Only baked renderers are traced.
+Each pose traces the first drawn hit after culling back faces and testing cut pages from the camera eye.
+Only baked renderers are traced.
 
 A pixel sees through where the source hits and the bake hits nothing or lies beyond BEHIND times the source's distance.
 Opening by OPENING removes silhouettes a pixel wide. The remaining pixels across the path must fit the scene's ceiling

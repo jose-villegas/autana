@@ -336,7 +336,7 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 renderer and a scene camera region. Alpha masking and alpha cards are optional.
 
 Opening detection uses the triangles left after any alpha-card replacements.
-The pocket faces leave the drawn mesh and stay in the light bake and camera references.
+The pocket faces stay in the light bake and camera references, and the drawn mesh uses alpha-tested cards.
 
 Detection is a variant of cell-and-portal generation.<sup>[[165]](../../Citations.md#teller-1991)</sup>
 Each portal is an enclosed gap in one fitted vertical wall plane. Rays sampled from camera-region
@@ -421,6 +421,8 @@ Overlapping rules are rejected. A carved bake also carves rigid repeats whose co
 
 The scene fit trains the rest and the unmasked copies' colours. Coarse copy rows take colours from the nearest
 finest rows on each stored side.
+
+Training and held-out views depth-test fixed cut pages where the reference retains the replaced source.
 
 Collapses price geometry alone for stand-ins, carved shapes, and small rest objects restored by
 `_Collapse.keep_objects` through `shape_at_floor`.

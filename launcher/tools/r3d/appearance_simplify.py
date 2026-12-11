@@ -38,7 +38,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import lcol_asset, log, mesh_bundle  # noqa: E402
 from r3d.lcol_asset import STORED_CHANNEL_MAX  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, open_edges, triangle_areas  # noqa: E402
-from r3d.fit.copies import (NO_BACK_ROW, check_hidden_copies, hidden_cards,  # noqa: E402
+from r3d.fit.copies import (NO_BACK_ROW, CopyCut, CutPage, check_hidden_copies, cut_atlas, hidden_cards,  # noqa: E402
                             hidden_copy_pixels, joined, matched, placed_copy_cuts, same_sides, write_colours)
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
@@ -144,6 +144,7 @@ class FitMesh(NamedTuple):
     vertex_point: np.ndarray
     flat: bool = False
     hidden_cards: tuple[dict, ...] = ()
+    cut_pages: tuple[CutPage, ...] = ()
 
 
 def start_mesh(path):
@@ -522,7 +523,7 @@ class Renderer:
     back colours beside the front ones: a pixel of a triangle seen from behind
     shows the back ones, as the device picks the side by winding."""
 
-    def __init__(self, tris, double, vertex_point, size, device, clear=(0.0, 0.0, 0.0), flat=False):
+    def __init__(self, tris, double, vertex_point, size, device, clear=(0.0, 0.0, 0.0), flat=False, cut_pages=()):
         import nvdiffrast.torch as dr
         import torch
 
@@ -539,6 +540,12 @@ class Renderer:
         self.size = size
         self.clear = torch.as_tensor(clear, dtype=torch.float32, device=device)
         self._normal_signs = None
+        self.cut = None
+        if cut_pages:
+            atlas = cut_atlas(len(tris), cut_pages)
+            self.cut = type(atlas)(*(torch.as_tensor(a, device=device) for a in atlas))
+            self.cut = self.cut._replace(uv=self.cut.uv.float())
+            self.cut_layers = 1 + sum(len(page.faces) for page in cut_pages)
 
     @property
     def normal_signs(self):
@@ -598,9 +605,41 @@ class Renderer:
         keep = torch.nonzero(self.facing(clip))[:, 0]
         width, height = self.size
         with torch.no_grad():
-            rast, _ = self.dr.rasterize(self.context, clip[None].detach().contiguous(),
-                                       self.tris[keep].contiguous(), resolution=[height, width])
+            positions, triangles = clip[None].detach().contiguous(), self.tris[keep].contiguous()
+            if self.cut is None:
+                rast, _ = self.dr.rasterize(self.context, positions, triangles, resolution=[height, width])
+            else:
+                rast = self.cut_raster(positions, triangles, keep, (height, width))
         return clip, rast, keep
+
+    def cut_texels(self, rast, keep):
+        """The wrapped level-zero texel, or the solid white fallback for ordinary faces."""
+        import torch
+
+        shown = self.pixel_triangles(rast, keep)
+        rows = self.cut.face_rows[shown.clamp_min(0)]
+        bary = rast[0, ..., :2]
+        weights = torch.cat([bary, 1 - bary.sum(dim=-1, keepdim=True)], dim=-1)
+        uv = (weights[..., None] * self.cut.uv[rows]).sum(dim=-2)
+        side = self.cut.side[rows]
+        x, y = torch.remainder(uv.floor().long(), side[..., None]).unbind(-1)
+        return self.cut.offset[rows] + y * side + x
+
+    def cut_raster(self, positions, triangles, keep, size):
+        """Fill each pixel with its first hit that survives cut-page alpha testing."""
+        import torch
+
+        result = positions.new_zeros((1, *size, 4))
+        pending = torch.ones(size, dtype=torch.bool, device=positions.device)
+        with self.dr.DepthPeeler(self.context, positions, triangles, size) as peeler:
+            for _ in range(self.cut_layers):
+                layer, _ = peeler.rasterize_next_layer()
+                cut = (layer[0, ..., 3] > 0) & ~self.cut.solid[self.cut_texels(layer, keep)]
+                result = torch.where((pending & ~cut)[None, ..., None], layer, result)
+                pending = pending & cut
+                if not pending.any():
+                    break
+        return result
 
     def barycentrics(self, clip, rast, keep, locations=None):
         """Perspective weights via 2D homogeneous coordinates (Olano and Greer 1997)."""
@@ -690,6 +729,8 @@ class Renderer:
             valid &= (crossing >= -RASTER_EPSILON) & (crossing <= 1 + RASTER_EPSILON)
             selected = valid.to(torch.int64).argmax(-1)
             active = valid.any(-1)
+            if self.cut is not None:
+                active &= self.cut.face_rows[near] == 0
         selected = torch.arange(crossing.shape[1], device=selected.device) == selected[:, None]
         crossing = torch.where(selected, crossing, 0).sum(-1).clamp(0, 1)
         weight = torch.where(active, 0.5 - crossing, 0)
@@ -733,6 +774,8 @@ class Renderer:
         if colour.shape[-1] > RGB_CHANNELS:
             colour = torch.where(self.front_pixels(clip, rast, keep)[..., None], colour[..., :RGB_CHANNELS],
                                  colour[..., RGB_CHANNELS:])
+        if self.cut is not None:
+            colour = (colour * self.cut.rgb[self.cut_texels(rast, keep)]).clamp(0, 1)
         colour = torch.where(rast[0, ..., 3:] > 0, colour, self.clear.expand_as(colour))
         return self.antialias(colour, clip, rast, keep).flip(0)
 
@@ -836,7 +879,7 @@ def hole_pixels(mesh, views, size, clear, device="cuda"):
     clear colour: surface the mesh lost."""
     import torch
 
-    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, clear, mesh.flat)
+    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, clear, mesh.flat, cut_pages=mesh.cut_pages)
     points = torch.as_tensor(mesh.points, dtype=torch.float32, device=device)
     holes = 0
     with torch.no_grad():
@@ -857,7 +900,7 @@ def delta_e_total(mesh, views, size, clear, device="cuda"):
     views' references."""
     import torch
 
-    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, clear, mesh.flat)
+    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, clear, mesh.flat, cut_pages=mesh.cut_pages)
     points = torch.as_tensor(mesh.points, dtype=torch.float32, device=device)
     colours = torch.as_tensor(mesh.rgb, dtype=torch.float32, device=device)
     total, pixels = 0.0, 0
@@ -889,7 +932,7 @@ def triangle_error(mesh, views, size, clear, device="cuda"):
     """Per triangle, the dE76 summed over the pixels it shows in every view."""
     import torch
 
-    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, clear, mesh.flat)
+    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, clear, mesh.flat, cut_pages=mesh.cut_pages)
     points = torch.as_tensor(mesh.points, dtype=torch.float32, device=device)
     colours = torch.as_tensor(mesh.rgb, dtype=torch.float32, device=device)
     total = torch.zeros(len(mesh.tris), device=device)
@@ -910,7 +953,7 @@ def refine(mesh, error, budget):
     mesh's halves keep their triangle's colour."""
     from r3d.tessellate import split_marked_edges
 
-    points, rgb, tris, double, _scale, vertex_point, flat, _hidden = mesh
+    points, rgb, tris, double, _scale, vertex_point, flat, _hidden, _cut = mesh
     positions = points[vertex_point]
     while len(tris) < budget:
         corners = vertex_point[tris]
@@ -971,10 +1014,13 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     from r3d.appearance_gather import gather
 
     cuts = () if copies is None else copies.cuts
+    if copies is not None and copies.occluders is not None:
+        cuts = (tuple(cut._replace(mesh=joined(cut.mesh, copies.occluders)) for cut in cuts)
+                if cuts else (CopyCut(copies.occluders),))
     if cuts:
         widest = max((cut.mesh for cut in cuts), key=lambda cut: cut.rgb.shape[1])
         mesh, _ = matched(mesh, widest)
-    points0, rgb0, tris, double, _scale, vertex_point, flat, _hidden = mesh
+    points0, rgb0, tris, double, _scale, vertex_point, flat, _hidden, _cut = mesh
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     diagonal = float(np.linalg.norm(points0.max(axis=0) - points0.min(axis=0)))
@@ -986,7 +1032,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         if key not in renderers:
             joined_mesh = drawn[cut]
             renderers[key] = Renderer(joined_mesh.tris, joined_mesh.double, joined_mesh.vertex_point,
-                                      size, device, clear, flat)
+                                      size, device, clear, flat, cut_pages=joined_mesh.cut_pages)
         return renderers[key]
 
     edges = torch.as_tensor(point_edges(tris, vertex_point), device=device)
@@ -1111,7 +1157,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                 values = render.interpolate(attributes, *raster)
                 samples = dict(raster=raster, values=values[..., :channels])
             if buffers is not None:
-                samples.setdefault("raster", render.raster(draw, matrices[i], clip))
+                if "raster" not in samples:
+                    samples["raster"] = render.raster(draw, matrices[i], clip)
                 fitted, shown = gbuffer.distance(render, draw, matrices[i], samples["raster"])
                 rest_shown = (shown >= 0) & (shown < len(tris))
                 front = front + gbuffer.front_loss(fitted, rest_shown, buffers.depth[i], buffers.copy[i]) / len(chosen)
@@ -1303,8 +1350,9 @@ def main(argv=None):
             if source_exclude is None:
                 source_exclude = np.zeros(len(source.tri_v), dtype=bool)
             source_exclude[indices] = True
+        occluders = None if placed is None else placed.occluders
         carved = None
-        if copies is not None:
+        if copies is not None or occluders is not None:
             carved = np.zeros(len(source.object_names), dtype=bool)
             carved[list(match_meshes(source.tri_o, source.tri_m, source.object_names, source.names,
                                      job.settings.meshes))] = True
@@ -1312,7 +1360,7 @@ def main(argv=None):
             if source_exclude is not None:
                 carved |= source_exclude
         geometry = {}
-        if copies is not None and job.settings.fit.probes is not None:
+        if carved is not None and job.settings.fit.probes is not None:
             from r3d.fit.geometry_views import select
 
             camera = scene.camera.component
@@ -1346,7 +1394,7 @@ def main(argv=None):
         split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
         with ExitStack() as staging:
             bundle_dir = out
-            if held_out or copies is not None:
+            if held_out or carved is not None:
                 # A failed gate must leave any previously accepted output in place.
                 out.mkdir(parents=True, exist_ok=True)
                 bundle_dir = pathlib.Path(staging.enter_context(tempfile.TemporaryDirectory(dir=out)))
@@ -1354,16 +1402,17 @@ def main(argv=None):
             if bundle_dir != out:
                 stored = start_mesh(bundle_dir / start.name)
                 if held_out:
-                    scored = joined(stored, fitted_copies)
+                    scored = joined(joined(stored, fitted_copies), occluders)
                     if args.closure:
                         pixels = sum(len(held_views) * held_size[0] * held_size[1] for held_views, held_size in held_out)
                         start_holes, fitted_holes = (sum(hole_pixels(candidate, held_views, held_size, clear)
                                                          for held_views, held_size in held_out)
-                                                     for candidate in (joined(fit_start, copies), scored))
+                                                     for candidate in (joined(joined(fit_start, copies), occluders), scored))
                         log(check_closure(start_holes, fitted_holes, pixels))
                     log(held_out_line(scored, held_out, clear))
-                if copies is not None:
-                    hidden = hidden_copy_pixels(source, carved, (fit_start, stored), args.copy_poses)
+                if carved is not None:
+                    hidden = hidden_copy_pixels(source, carved, (fit_start, stored), args.copy_poses,
+                                                occluders=occluders)
                     log(check_hidden_copies(*hidden))
                 if trained is not None:
                     product = bundle_dir / start.name
