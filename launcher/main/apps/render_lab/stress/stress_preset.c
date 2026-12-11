@@ -46,6 +46,10 @@ enum { STRESS_PRESETS(STRESS_PRESET_SURFACE) };
 #define STRESS_CURVE_DISTANT_FACTOR 8.0F
 #define STRESS_CURVE_HIDDEN_COUNT   (STRESS_CABLE_COUNT * 3 / 4)
 #define STRESS_CURVE_SHORT_PX       (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
+#define STRESS_OCCLUSION_FAR_CUTS   24
+#define STRESS_OCCLUSION_WALL_CUTS  1
+#define STRESS_OCCLUSION_COVERAGE   160
+#define STRESS_OCCLUSION_POSES      1
 
 /* Shape, cuts, copies, layout, coverage percent, surface, camera, replay poses and recording. */
 const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
@@ -187,6 +191,10 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
     /* The stack, its camera skipping clusters behind drawn depth. */
     [STRESS_STACK_SKIP] = {STRESS_SHAPE_PLANE, 8, 8, STRESS_LAYOUT_STACK, 90, STRESS_SURFACE_OF(STACK_SKIP),
                            STRESS_CAMERA, 6, .skip_hidden = true},
+    [STRESS_OCCLUSION_ORDER] = {STRESS_SHAPE_PLANE, STRESS_OCCLUSION_FAR_CUTS, STRESS_OCCLUSION_COPIES,
+                                STRESS_LAYOUT_OCCLUDING_PAIR, STRESS_OCCLUSION_COVERAGE,
+                                STRESS_SURFACE_OF(OCCLUSION_ORDER), STRESS_CAMERA, STRESS_OCCLUSION_POSES,
+                                .hold_camera = true, .skip_hidden = true},
     /* One coarse sphere, its camera skipping: the triangles at its outline,
      * seen almost edge-on, are slivers whose depth plane saturates, so their
      * row walk caps depth at the vertex limit. */
@@ -204,6 +212,9 @@ stress_copy_params(const stress_params_t* p, int copy) {
     stress_params_t result = *p;
     if (p->shape == STRESS_SHAPE_GRID) {
         result.cuts = cuts[stress_copy_mesh(p, copy)];
+    }
+    if (p->layout == STRESS_LAYOUT_OCCLUDING_PAIR && copy == STRESS_OCCLUSION_WALL) {
+        result.cuts = STRESS_OCCLUSION_WALL_CUTS;
     }
     return result;
 }
@@ -544,7 +555,7 @@ wall_columns(const stress_params_t* p) {
 /* A front copy's width, as a share of the arrangement's size. */
 static float
 copy_share(const stress_params_t* p) {
-    if (p->layout == STRESS_LAYOUT_STACK) {
+    if (p->layout != STRESS_LAYOUT_WALL) {
         return 1.0F;
     }
     return (float)STRESS_WALL_FILL_PERCENT / STRESS_PERCENT / (float)wall_columns(p);
@@ -554,7 +565,8 @@ transformf_t
 stress_copy_place(const stress_params_t* p, int copy, stress_framing_t framing) {
     const float size = extent(p, framing);
     const float scale = size * copy_share(p) / shape_span(p->shape);
-    vec3f_t at = {0.0F, 0.0F, -(float)copy * size * (float)STRESS_STACK_SPACING_PERCENT / STRESS_PERCENT};
+    const int layer = p->layout == STRESS_LAYOUT_OCCLUDING_PAIR ? STRESS_OCCLUSION_WALL - copy : copy;
+    vec3f_t at = {0.0F, 0.0F, -(float)layer * size * (float)STRESS_STACK_SPACING_PERCENT / STRESS_PERCENT};
     if (p->layout == STRESS_LAYOUT_WALL) {
         const int columns = wall_columns(p);
         const int rows = (p->copies + columns - 1) / columns;
@@ -581,6 +593,9 @@ int
 stress_copy_mesh(const stress_params_t* p, int copy) {
     if (p->shape == STRESS_SHAPE_GRID) {
         return copy % STRESS_MIX_LEVELS;
+    }
+    if (p->layout == STRESS_LAYOUT_OCCLUDING_PAIR) {
+        return copy;
     }
     return stress_draws_curves(p) && copy > 0 ? 1 : 0;
 }

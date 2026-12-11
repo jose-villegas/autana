@@ -1063,9 +1063,11 @@ order_instances(const raster_t* raster, draw_work_t* work) {
         if (culled[0] != 0 && !instance->backdrop) {
             r3d_lens_t lens;
             instance_lens(&work->picture, instance, NULL, &lens);
-            const box3f_t bounds = box3f_from_box3s(instance->mesh->nodes[0].bounds, 1.0F);
-            /* A root behind the eye can still cover farther clusters. Keep its full depth as the key. */
-            depth = box3f_plane_distance_min(bounds, r3d_lens_depth_plane(&lens));
+            const planef_t plane = r3d_lens_depth_plane(&lens);
+            for (int c = 1; c <= culled[0]; c++) {
+                const box3f_t bounds = box3f_from_box3s(instance->mesh->clusters[culled[c]].bounds, 1.0F);
+                depth = mathf_min(depth, box3f_plane_distance_min(bounds, plane));
+            }
         }
         order[i] = (raster_instance_order_t){.culled = culled, .depth = depth, .entry = i};
         culled += 1 + (size_t)instance->mesh->cluster_count;

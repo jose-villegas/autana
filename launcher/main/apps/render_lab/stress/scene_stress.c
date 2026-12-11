@@ -368,6 +368,16 @@ copy_extras(int i) {
     }
 }
 
+#define STRESS_OCCLUSION_ROOT_MARGIN (STRESS_TICKS_PER_UNIT / 8)
+
+/* Both roots enclose the held eye, and the far mesh's root extends closer along the view axis. */
+static void
+expand_occlusion_root(int copy, float eye_distance, const transformf_t* place) {
+    const float eye_ticks = (eye_distance - place->position.z) * (float)STRESS_TICKS_PER_UNIT / place->scale.z;
+    const int margin = copy == STRESS_OCCLUSION_FAR ? 2 * STRESS_OCCLUSION_ROOT_MARGIN : STRESS_OCCLUSION_ROOT_MARGIN;
+    mesh[copy].nodes[0].bounds.hi.z = (int16_t)mathi_min((int)ceilf(eye_ticks) + margin, INT16_MAX);
+}
+
 /* The arrangement is sized to where the camera's swing starts, and turned
  * about the origin's up so its +z faces it there. */
 static void
@@ -387,6 +397,9 @@ place_copies(void) {
         entity_set_enabled(slots[i], used);
         if (used) {
             const transformf_t place = copy_local(i, seen, &shape);
+            if (shown->layout == STRESS_LAYOUT_OCCLUDING_PAIR) {
+                expand_occlusion_root(i, seen.distance, &place);
+            }
             transform_set_local(slots[i], transformf_compose(&facing, &place));
         }
     }
