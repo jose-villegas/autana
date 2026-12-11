@@ -138,8 +138,8 @@ uint16_t* raster_depth(const raster_t* raster);
  * A backdrop's pixel reads as 1 / R3D_BACKDROP_DEPTH_GAIN times its depth. */
 float raster_depth_near(const raster_t* raster);
 
-/* Whether a census since the last draw changed an instance's cut or the
- * depth scale, so the next draw redraws every row. */
+/* Whether a census since the last draw changed a cut, the curve tolerance
+ * or the depth scale, so the next draw redraws every row. */
 bool raster_census_changed(const raster_t* raster);
 /* Whether the last draw redrew every row, asked to or not (first_row). */
 bool raster_drew_every_row(const raster_t* raster);

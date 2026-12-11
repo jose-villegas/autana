@@ -290,7 +290,7 @@ test_a_line_draws_one_pixel_per_row(void) {
         const r3d_span_target_t target = fixture();
         r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
         line_ends(example, ends);
-        r3d_span_line(&target, ends, RED, FADE_SHARE);
+        r3d_span_line(&target, ends, RED, FADE_SHARE, false);
         const int lo = mathi_min(example[1], example[3]);
         const int hi = mathi_max(example[1], example[3]);
         TEST_ASSERT_EQUAL_INT(hi - lo + 1, changed());
@@ -324,7 +324,7 @@ test_a_line_drawn_in_two_bands_equals_the_whole_line(void) {
     for (int i = 0; i < LINE_CASES; i++) {
         const r3d_curve_segment_t line = line_segment_of(line_cases[i]);
         const r3d_span_target_t target = fixture();
-        r3d_span_line(&target, line.corners, RED, FADE_SHARE);
+        r3d_span_line(&target, line.corners, RED, FADE_SHARE, false);
         picture_keep(&whole);
         (void)fixture();
         draw_segment_halves(&line);
@@ -341,7 +341,7 @@ test_a_line_behind_nearer_depth_leaves_those_pixels(void) {
     }
     r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
     line_ends(line_cases[1], ends);
-    r3d_span_line(&target, ends, RED, R3D_SPAN_COVERAGE_OPAQUE);
+    r3d_span_line(&target, ends, RED, R3D_SPAN_COVERAGE_OPAQUE, false);
     TEST_ASSERT_EQUAL_INT(line_cases[1][3] - MID + 1, changed());
     for (int y = 0; y < MID; y++) {
         TEST_ASSERT_EQUAL_UINT16(BACKGROUND, color[(y * SIZE) + line_cases[1][0]]);
@@ -408,6 +408,78 @@ test_a_clipped_tilted_line_steps_its_depth(void) {
 }
 
 #if R3D_PATHS
+static void
+test_coarse_shallow_segment_draws_one_pixel_per_column(void) {
+    enum { BEYOND = SIZE * FAR_Z / SCALE, RISE = BEYOND / 4 };
+
+    const r3d_curve_knot_t knots[] = {{-BEYOND, -RISE, FAR_Z, FADE_RADIUS, RED},
+                                      {BEYOND, RISE, FAR_Z, FADE_RADIUS, RED}};
+    const r3d_curve_t curve = {.count = sizeof knots / sizeof knots[0]};
+    const r3d_lens_t camera = lens();
+    const r3d_curve_prepare_t setup = {
+        .lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera), .tolerance_px = R3D_CURVE_MIN_WIDTH_PX};
+    r3d_curve_segment_t segment;
+    TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&curve, knots, 1}, 0, &setup, &segment, 1));
+    TEST_ASSERT_EQUAL_INT(R3D_SPAN_LINE_ENDS, segment.count);
+
+    const r3d_span_target_t target = fixture();
+    r3d_curve_draw_segment(&segment, &target);
+    for (int x = 0; x < SIZE; x++) {
+        int drawn = 0;
+        for (int y = 0; y < SIZE; y++) {
+            drawn += color[y * SIZE + x] != BACKGROUND;
+        }
+        TEST_ASSERT_EQUAL_INT(1, drawn);
+    }
+    const picture_t whole = picture_new();
+    picture_keep(&whole);
+    (void)fixture();
+    draw_segment_halves(&segment);
+    picture_expect(&whole);
+    picture_free(whole);
+
+    const r3d_curve_knot_t top[] = {{-BEYOND, 0, FAR_Z, FADE_RADIUS, RED}, {BEYOND, 0, FAR_Z, FADE_RADIUS, RED}};
+    r3d_lens_t top_camera = camera;
+    top_camera.project.cy = 0.0F;
+    r3d_curve_prepare_t top_setup = setup;
+    top_setup.lens = &top_camera;
+    TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&curve, top, 1}, 0, &top_setup, &segment, 1));
+    TEST_ASSERT_EQUAL_INT(R3D_SPAN_LINE_ENDS, segment.count);
+    (void)fixture();
+    r3d_curve_draw_segment(&segment, &target);
+    TEST_ASSERT_EQUAL_INT(SIZE, changed());
+    for (int x = 0; x < SIZE; x++) {
+        TEST_ASSERT_NOT_EQUAL(BACKGROUND, color[x]);
+    }
+}
+
+static void
+test_near_wide_segment_keeps_its_quad_and_pixels(void) {
+    enum { NEAR_Z = FAR_Z / 2, REACH = SEGMENT_HALF_LENGTH / 2 };
+
+    const r3d_curve_knot_t knots[] = {{-REACH, 0, NEAR_Z, WIDE_RADIUS, RED}, {REACH, 0, NEAR_Z, WIDE_RADIUS, RED}};
+    const r3d_curve_t curve = {.count = sizeof knots / sizeof knots[0]};
+    const r3d_curve_set_t set = {&curve, knots, 1};
+    const r3d_lens_t camera = lens();
+    r3d_curve_prepare_t setup = {.lens = &camera, .radius_scale = r3d_curve_radius_scale(&camera)};
+    const r3d_span_target_t target = fixture();
+    r3d_curve_segment_t segment;
+    TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare(set, 0, &setup, &segment, 1));
+    TEST_ASSERT_TRUE(segment.quad);
+    r3d_curve_draw_segment(&segment, &target);
+    TEST_ASSERT_GREATER_THAN_INT(0, changed());
+    const picture_t expected = picture_new();
+    picture_keep(&expected);
+
+    (void)fixture();
+    setup.tolerance_px = 2 * R3D_CURVE_MIN_WIDTH_PX;
+    TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare(set, 0, &setup, &segment, 1));
+    TEST_ASSERT_TRUE(segment.quad);
+    r3d_curve_draw_segment(&segment, &target);
+    picture_expect(&expected);
+    picture_free(expected);
+}
+
 enum { RIBBON_CORNERS = 4 };
 
 typedef struct {
@@ -1027,6 +1099,8 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_a_line_on_a_pixel_edge_shows_through_its_column);
     RUN_TEST(test_a_clipped_tilted_line_steps_its_depth);
 #if R3D_PATHS
+    RUN_TEST(test_coarse_shallow_segment_draws_one_pixel_per_column);
+    RUN_TEST(test_near_wide_segment_keeps_its_quad_and_pixels);
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);
     RUN_TEST(test_a_steep_sub_pixel_segment_draws_as_a_line_and_a_shallow_one_as_a_ribbon);
     RUN_TEST(test_shared_knot_projects_once);

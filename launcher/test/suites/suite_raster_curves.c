@@ -380,7 +380,10 @@ test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
     r3d_curve_segment_t segments[sizeof(lines) / sizeof(lines[0])];
     raster_curve_storage_t storage = {0};
     r3d_curve_clip_t clip = {.next = &storage.clipped[0]};
-    const r3d_curve_prepare_t setup = {.lens = &lens, .radius_scale = r3d_curve_radius_scale(&lens), .clip = &clip};
+    const r3d_curve_prepare_t setup = {.lens = &lens,
+                                       .radius_scale = r3d_curve_radius_scale(&lens),
+                                       .tolerance_px = raster_settings(&s->raster).lod.tolerance_px,
+                                       .clip = &clip};
     for (int i = 0; i < set.curve_count; i++) {
         TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare(set, i, &setup, &segments[i], 1));
         r3d_curve_draw_segment(&segments[i], &target);
