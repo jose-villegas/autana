@@ -325,19 +325,26 @@ ribbon_edge_at(const ribbon_edge_t* edge, int row) {
 }
 
 static inline __attribute__((always_inline)) void
+mixed_pixel(uint16_t* depth, uint16_t* color, uint16_t z, const rgb565_mix_toward_t* mix, uint16_t over_clear) {
+    if (*depth == R3D_DEPTH_EMPTY) {
+        *color = over_clear;
+        *depth = z;
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+    } else if (z > *depth) {
+        *color = rgb565be_mix_onto(*color, mix);
+        R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+    }
+}
+
+static inline __attribute__((always_inline)) void
 ribbon_pixels(uint16_t* depth, uint16_t* color, int count, uint32_t z, int32_t step, uint16_t face,
               const rgb565_mix_toward_t* mix, uint16_t over_clear) {
     for (int i = 0; i < count; i++, z += (uint32_t)step) {
         const uint16_t incoming = (uint16_t)(z >> R3D_DEPTH_SHIFT);
         if (mix == NULL) {
             solid_pixel(&depth[i], &color[i], incoming, face);
-        } else if (depth[i] == R3D_DEPTH_EMPTY) {
-            color[i] = over_clear;
-            depth[i] = incoming;
-            R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
-        } else if (incoming > depth[i]) {
-            color[i] = rgb565be_mix_onto(color[i], mix);
-            R3D_PATH_ADD_IN_CURVES(curve_pixels_mixed, 1);
+        } else {
+            mixed_pixel(&depth[i], &color[i], incoming, mix, over_clear);
         }
     }
 }
@@ -1283,6 +1290,57 @@ r3d_span_triangle_cover(const r3d_span_target_t* target, const r3d_span_vertex_t
 /* A landscape picture is as wide as the panel is tall. */
 _Static_assert(((int64_t)GFX_HEIGHT + 1) << LINE_PIXEL_SHIFT <= INT32_MAX, "a line's fixed-point column fits int32");
 
+static inline __attribute__((always_inline)) void
+line_pixel(r3d_span_row_t row, int width, int32_t column, int32_t depth, uint16_t color, const rgb565_mix_toward_t* mix,
+           uint16_t over_clear) {
+    const int x = column >> LINE_PIXEL_SHIFT;
+    R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
+    if ((unsigned)x >= (unsigned)width) {
+        return;
+    }
+    const uint16_t z = (uint16_t)(depth >> R3D_DEPTH_SHIFT);
+    if (mix != NULL) {
+        mixed_pixel(&row.depth[x], &row.color[x], z, mix, over_clear);
+    } else {
+        solid_pixel(&row.depth[x], &row.color[x], z, color);
+    }
+}
+
+static inline __attribute__((always_inline)) void
+line_rows(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t* a, const r3d_span_ribbon_vertex_t* b,
+          int first, int last, uint16_t color, const rgb565_mix_toward_t* mix) {
+    const int32_t length = b->y - a->y;
+    const int32_t base = a->x * (1 << LINE_FRACTION_BITS);
+    const int32_t slope = length > 0 ? ((b->x - a->x) * (1 << LINE_FRACTION_BITS)) / length : 0;
+    const int32_t z0 = (int32_t)(a->z * DEPTH_SCALE);
+    const int32_t z_slope = length > 0 ? ((int32_t)(b->z * DEPTH_SCALE) - z0) / length : 0;
+    const size_t pitch = target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch / sizeof(uint16_t);
+    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+    const uint16_t over_clear = mix != NULL ? rgb565be_mix_onto(target->clear, mix) : 0;
+    r3d_span_row_t row = r3d_span_row(target, first);
+    int32_t t = row.centre - a->y;
+    const int32_t last_t = mathi_clamp(t + (last - first) * R3D_SUBPIXEL, 0, length);
+
+    /* Only the two endpoint rows can have centres outside the segment. */
+    if (t < 0 && first < last) {
+        line_pixel(row, width, base, z0, color, mix, over_clear);
+        first++;
+        row.depth += pitch;
+        row.color += pitch;
+        t += R3D_SUBPIXEL;
+    }
+    if (first < last) {
+        uint32_t column = (uint32_t)(base + slope * t);
+        uint32_t depth = (uint32_t)(z0 + z_slope * t);
+        const uint32_t dx = (uint32_t)slope * R3D_SUBPIXEL;
+        const uint32_t dz = (uint32_t)z_slope * R3D_SUBPIXEL;
+        for (int y = first; y < last; y++, row.depth += pitch, row.color += pitch, column += dx, depth += dz) {
+            line_pixel(row, width, (int32_t)column, (int32_t)depth, color, mix, over_clear);
+        }
+    }
+    line_pixel(row, width, base + slope * last_t, z0 + z_slope * last_t, color, mix, over_clear);
+}
+
 void
 r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS], uint16_t color,
               unsigned coverage) {
@@ -1292,27 +1350,15 @@ r3d_span_line(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t en
     const bool down = ends[0].y <= ends[1].y;
     const r3d_span_ribbon_vertex_t* a = &ends[down ? 0 : 1];
     const r3d_span_ribbon_vertex_t* b = &ends[down ? 1 : 0];
-    const int32_t length = b->y - a->y;
-    const int32_t base = a->x * (1 << LINE_FRACTION_BITS);
-    const int32_t slope = length > 0 ? ((b->x - a->x) * (1 << LINE_FRACTION_BITS)) / length : 0;
-    const int32_t z0 = (int32_t)(a->z * DEPTH_SCALE);
-    const int32_t z_slope = length > 0 ? ((int32_t)(b->z * DEPTH_SCALE) - z0) / length : 0;
     const int first = mathi_max(r3d_span_first_centre(a->y - R3D_SPAN_HALF_PIXEL), target->rows.first_row);
     const int end = mathi_min(r3d_span_first_centre(b->y + R3D_SPAN_HALF_PIXEL), gfx_target_end_row(&target->rows));
-    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
-    for (int y = first; y < end; y++) {
-        const int32_t t = mathi_clamp((y * R3D_SUBPIXEL) + R3D_SPAN_HALF_PIXEL - a->y, 0, length);
-        const int x = (base + (slope * t)) >> LINE_PIXEL_SHIFT;
-        R3D_PATH_ADD_IN_CURVES(curve_line_pixels, 1);
-        if (x < 0 || x >= width) {
-            continue;
-        }
-        const r3d_span_row_t row = r3d_span_row(target, y);
-        const uint16_t z = (uint16_t)((z0 + (z_slope * t)) >> R3D_DEPTH_SHIFT);
-        if (coverage <= R3D_SPAN_COVERAGE_FULL) {
-            cover_pixel(&row.depth[x], &row.color[x], z, color, coverage, target->clear);
-        } else {
-            solid_pixel(&row.depth[x], &row.color[x], z, color);
-        }
+    if (first >= end) {
+        return;
+    }
+    if (coverage <= R3D_SPAN_COVERAGE_FULL) {
+        const rgb565_mix_toward_t mix = rgb565be_mix_toward(color, (uint8_t)coverage);
+        line_rows(target, a, b, first, end - 1, color, &mix);
+    } else {
+        line_rows(target, a, b, first, end - 1, color, NULL);
     }
 }
