@@ -55,6 +55,9 @@ done
 
 DEMO_SCENE=launcher/demo/sponza/sponza.scene.toml
 DEMO_OBJECT=atrium_fitted_full
+# The prototype the GPU stage circles for docs/render/offline/Impostors.md, and its octahedral grid side.
+ORBIT_MATERIAL=vase
+ORBIT_SIDE=16
 # The skinned mesh the skeleton and skin figures draw, a cached bake, and its clip.
 SKIN_BAKE=capybara.glb
 SKIN_CLIP=gallop
@@ -78,7 +81,8 @@ fi
 if [ "${1:-}" = --stage ]; then
     if [ "${2:-}" = gpu ] && [ "${3:-}" != --inputs ]; then
         shift 2
-        exec sh "$TOOLS_DIR/run_doc_gpu.sh" --scene "$DEMO_SCENE" --object "$DEMO_OBJECT" "$@"
+        exec sh "$TOOLS_DIR/run_doc_gpu.sh" --scene "$DEMO_SCENE" --object "$DEMO_OBJECT" \
+            --orbit-material "$ORBIT_MATERIAL" --orbit-side "$ORBIT_SIDE" "$@"
     fi
     . "$ROOT/scripts/lib/python.sh"
     # --inputs needs no third-party module (doc_stages.py checks the Python version).
@@ -258,6 +262,8 @@ run bash "$TOOLS_DIR/doc_images_demo.sh" "$OUT" "$WORK/demo" "$DEMO_SCENE" "$DEM
 # shellcheck source=../build/find_cc.sh
 . launcher/tools/build/find_cc.sh
 cc=$(find_cc) || exit 2
+run "$PYTHON" launcher/tools/input/contact_figures.py --cc "$cc" --button "$OUT/input/button-timeline.png" \
+    > "$WORK/button_timeline.log"
 run "$PYTHON" launcher/tools/input/shake_figures.py --cc "$cc" --out "$OUT/input/shake-level.png" \
     > "$WORK/shake_figures.log"
 run "$PYTHON" launcher/tools/input/gravity_figures.py --cc "$cc" --out "$OUT/input" \
@@ -266,6 +272,9 @@ run "$PYTHON" launcher/tools/input/gravity_figures.py --cc "$cc" --out "$OUT/inp
 run "$PYTHON" launcher/tools/input/motion_axes_figures.py --cc "$cc" --out "$OUT/input" \
     > "$WORK/motion_axes_figures.log"
 # --orphans scans this runner: motion-axes.png, motion-rotation.gif
+run "$PYTHON" launcher/tools/input/motion_calibration_figures.py --cc "$cc" --out "$OUT/input" \
+    > "$WORK/motion_calibration_figures.log"
+# --orphans scans this runner: motion-calibration-round.gif, motion-calibration-fit.png
 # The producers that declare their images (launcher/tools/docs/producer.py) and need only this machine and the
 # bake cache, in parallel. A run whose inputs match its record is skipped and leaves the committed images in
 # $OUT; deleting launcher/tools/results/doc_images/fingerprints.json runs them all.
@@ -341,6 +350,9 @@ run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/bake_figures.py --out "$OUT/re
 # The import's seam policies: a pillar on a floor through the importer's contact graph and simplify pass.
 run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/contact_figures.py --out "$OUT/render" > "$WORK/contact_figures.log" 2>&1
 # --orphans scans this runner: import-mesh-contact.png
+# A point and a spot light baked into a floor, a box and a pillar, drawn by the host renderer.
+run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/light_figures.py --out "$OUT/render" > "$WORK/light_figures.log" 2>&1
+# --orphans scans this runner: light-point-spot.png
 
 # The baked mesh's figures: the demo scene's delivered mesh, its clusters and tree, and the clusterizer's build.
 run "$R3D_PYTHON" launcher/tools/r3d/bake_figures/mesh_figures.py --mesh "$tree_mesh" --rest "$tree_stem" --out "$OUT/render" \
@@ -389,15 +401,16 @@ run "$PYTHON" launcher/tools/render/frame_stages.py --present docs/render/data/p
 
 # What the cull keeps along each scene's camera path, from the cull view, and
 # what a cluster and a triangle cost, from the board capture beside the page.
-# A fifth word also draws that scene's overdraw sheet under that stem.
-for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro overdraw-bistro" \
+for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bistro Bistro --overdraw overdraw-bistro" \
     "$DEMO_SCENE atrium_fitted_full cull-sponza Sponza"; do
-    # shellcheck disable=SC2086 # four or five words: scene, object, stem, label, overdraw stem
+    # shellcheck disable=SC2086 # scene, object, stem, label and optional flags
     set -- $cull
-    run "$PYTHON" launcher/tools/render/cull_figures.py --scene "$1" --object "$2" --camera camera --stem "$3" \
-        --label "$4" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
-        ${5:+--overdraw "$5"} > "$WORK/$3.log"
-    run "$PYTHON" launcher/tools/docs/figures.py gif "$WORK/cull/$3-chase.avi" "$OUT/render/$3-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
+    scene=$1 object=$2 stem=$3 label=$4
+    shift 4
+    run "$PYTHON" launcher/tools/render/cull_figures.py --scene "$scene" --object "$object" --camera camera --stem "$stem" \
+        --label "$label" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
+        "$@" > "$WORK/$stem.log"
+    run "$PYTHON" launcher/tools/docs/figures.py gif "$WORK/cull/$stem-chase.avi" "$OUT/render/$stem-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
 done
 # --orphans scans this runner: cull-bistro-sheet.png, cull-bistro-counts.png, cull-bistro-chase.gif,
 # overdraw-bistro-sheet.png, cull-sponza-sheet.png, cull-sponza-counts.png, cull-sponza-chase.gif
@@ -413,6 +426,11 @@ run "$PYTHON" launcher/tools/render/depth_figures.py --scene launcher/demo/bistr
     --object street_fitted_full --object ground --camera camera --at-ms "$DEPTH_FIT_AT_MS" \
     --out "$OUT/render/depth-fit-bistro.png" --work "$WORK/depth" > "$WORK/depth.log"
 # --orphans scans this runner: depth-fit-bistro-diff.png, depth-fit-bistro-diff.crops.png, depth-fit-bistro.gif
+
+# The same locked bakes drawn with the view's curves off and on, cut where they add the most.
+run "$PYTHON" launcher/tools/render/curves_figures.py --scene launcher/demo/bistro/bistro.scene.toml \
+    --object street_fitted_full --object ground --camera camera \
+    --out "$OUT/render/import-curves.png" --work "$WORK/curves" > "$WORK/curves.log"
 
 # Each fitted scene's held-out error by source object part, from the rows
 # objects_report.py --held-out --docs keeps beside the page.
@@ -432,6 +450,17 @@ for data in docs/render/offline/data/*-cards.csv; do
     run "$PYTHON" launcher/tools/r3d/cards/cards_report.py "$data" \
         --table "$OUT/tables/$stem.md" > "$WORK/$stem.log"
 done
+
+# Impostors: the parallax bound, each fitted scene's switch rows from
+# octahedral/compare.py kept beside the page, and the far rung along Bistro's path.
+run "$PYTHON" launcher/tools/render/impostor_figures.py bound "$OUT/render/impostor-bound.png"
+run "$PYTHON" launcher/tools/render/impostor_figures.py switch docs/render/offline/data/*-switch.csv \
+    --chart "$OUT/render/impostor-switch.png" --tables "$OUT/tables" > "$WORK/impostor-switch.log"
+run "$PYTHON" launcher/tools/render/impostor_figures.py path --scene launcher/demo/bistro/bistro.scene.toml \
+    --object street_fitted_full --camera camera --stem impostor-path-bistro --label Bistro --out "$OUT/render" \
+    --tables "$OUT/tables" --work "$WORK/impostor-path" > "$WORK/impostor-path.log"
+# --orphans scans this runner: impostor-bound-dark.png, impostor-switch-dark.png, impostor-path-bistro-dark.png,
+# impostor-path-bistro-sheet.png
 
 # Each picture's frame cost in each framebuffer layout, from the scene and
 # boot animation captures beside the render pages.

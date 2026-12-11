@@ -28,6 +28,7 @@ file drawn on a host by `ui_examples_render_host.sh` (see
 | [Dropdown with icons](dropdown_icons.md) | `ui_dropdown_icons()` | the same, an icon beside each name |
 | [Text](text.md) | `ui_text()`, `ui_text_right()`, `ui_text_centre()`, `ui_caption()`, `ui_caption_centre()` | a line of text in a rect |
 | [Header](header.md) | `ui_header()` | a title bar |
+| [Status bar](status_bar.md) | `ui_status_bar()` | clock and battery readout |
 | [Panel](panel.md) | `ui_panel()` | a captioned section |
 | [Swatches](swatches.md) | `ui_swatches()` | a grid of colours |
 | [Icon](icon.md) | `ui_icon()`, `ui_check()` | an icon, or the check mark |

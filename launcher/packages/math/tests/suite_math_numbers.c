@@ -241,7 +241,7 @@ test_normalize_divide_zero_and_float(void) {
         float q;
         const vec3f_t divided = vec3f_normalize_divide(A, float_numerators[i], &q);
         TEST_ASSERT_TRUE(vec3f_equal(normalized, divided));
-        TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, float_numerators[i] / sqrtf(vec3f_dot(A, A)), q);
+        TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON, float_numerators[i] / vec3f_length(A), q);
     }
 }
 
@@ -264,6 +264,18 @@ test_vec2_length_and_clamp_length(void) {
     TEST_ASSERT_EQUAL_FLOAT(2.0F, cut.y);
     TEST_ASSERT_TRUE(vec2f_equal(three_four, vec2f_clamp_length(three_four, 5.0F)));
     TEST_ASSERT_TRUE(vec2f_equal(vec2f_zero(), vec2f_clamp_length(vec2f_zero(), 0.0F)));
+}
+
+/* reject keeps only the part across b, whatever b's length, and leaves a perpendicular a alone. */
+static void
+test_reject_removes_the_part_along_b(void) {
+    static const vec3f_t a = {3.0F, 4.0F, 12.0F};
+    const vec3f_t across = vec3f_reject(a, (vec3f_t){0.0F, 2.0F, 0.0F});
+    TEST_ASSERT_TRUE(vec3f_equal((vec3f_t){3.0F, 0.0F, 12.0F}, across));
+    TEST_ASSERT_TRUE(vec3f_equal(across, vec3f_reject(across, vec3f_up())));
+    TEST_ASSERT_FLOAT_WITHIN(FLT_EPSILON * 16.0F, 0.0F, vec3f_dot(vec3f_reject(a, A), A));
+    const vec2f_t flat = vec2f_reject((vec2f_t){3.0F, 4.0F}, (vec2f_t){-5.0F, 0.0F});
+    TEST_ASSERT_TRUE(vec2f_equal((vec2f_t){0.0F, 4.0F}, flat));
 }
 
 /* The double-precision reference runs on the host only: the device's FPU is single precision. */
@@ -722,8 +734,8 @@ test_fixed_affine_product_applies_the_right_matrix_first(void) {
 /* A swizzle family as rows of name and function, built by the template's own
  * iterator. The source holds 10, 20 and 30, so the letters in a name alone say
  * what the result holds; the row count catches an iterator that skips one. */
-#define SWIZZLE_ROW2(D, S, a, b)    {#a #b, S##_##a##b},
-#define SWIZZLE_ROW3(D, S, a, b, c) {#a #b #c, S##_##a##b##c},
+#define SWIZZLE_ROW2(D, S, a, b)    {#a #b, S##_##a##b(v)},
+#define SWIZZLE_ROW3(D, S, a, b, c) {#a #b #c, S##_##a##b##c(v)},
 #define SWIZZLE_GOT2(r)             {(int)(r).x, (int)(r).y}
 #define SWIZZLE_GOT3(r)             {(int)(r).x, (int)(r).y, (int)(r).z}
 
@@ -732,12 +744,12 @@ test_fixed_affine_product_applies_the_right_matrix_first(void) {
         const S##_t v = {__VA_ARGS__};                                                                                 \
         const struct {                                                                                                 \
             const char* name;                                                                                          \
-            D##_t (*fn)(S##_t);                                                                                        \
+            D##_t value;                                                                                               \
         } rows[] = {MATH_SWIZZLE_EACH##K(N, SWIZZLE_ROW##K, D, S)};                                                    \
         const int count = (int)(sizeof rows / sizeof rows[0]);                                                         \
         TEST_ASSERT_EQUAL_INT(K == 2 ? N * N : N * N * N, count);                                                      \
         for (int i = 0; i < count; i++) {                                                                              \
-            const D##_t r = rows[i].fn(v);                                                                             \
+            const D##_t r = rows[i].value;                                                                             \
             const int got[] = SWIZZLE_GOT##K(r);                                                                       \
             for (int c = 0; c < K; c++) {                                                                              \
                 TEST_ASSERT_EQUAL_INT_MESSAGE(10 * (rows[i].name[c] - 'w'), got[c], rows[i].name);                     \
@@ -898,6 +910,84 @@ test_fast_path_period_bins_and_fractional_ulp(void) {
 
 #endif
 
+#ifndef ESP_PLATFORM
+static void
+test_seeded_reciprocal_and_root_compose_named_steps(void) {
+    const float powers[] = {0x1p-20F, 0.5F, 1.0F, 2.0F, 4.0F, 0x1p20F};
+    for (unsigned i = 0; i < sizeof powers / sizeof powers[0]; i++) {
+        const float samples[] = {nextafterf(powers[i], 0.0F), powers[i], nextafterf(powers[i], INFINITY)};
+        for (unsigned j = 0; j < sizeof samples / sizeof samples[0]; j++) {
+            for (int sign = -1; sign <= 1; sign += 2) {
+                const float x = sign * samples[j];
+                const float recip = mathf_recip_step(x, mathf_recip_seed(x));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(recip), mathf_bits(mathf_recip_approx(x)));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(mathf_recip_step(x, recip)), mathf_bits(mathf_recip(x)));
+
+                const float root = mathf_rsqrt_seed(x);
+                const float approx = mathf_rsqrt_approx_step(x, root);
+                const float normal = mathf_rsqrt_step(x, mathf_rsqrt_step(x, root));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(approx), mathf_bits(mathf_rsqrt_approx(x)));
+                TEST_ASSERT_EQUAL_HEX32(mathf_bits(normal), mathf_bits(mathf_rsqrt_normal(x)));
+            }
+        }
+    }
+}
+
+/* The accuracy oracle assumes single rounding, while QEMU's madd.s rounds the product first. */
+static void
+test_diff_products_exact_cancellation_and_double_reference(void) {
+    const float factors[] = {0.1F, 1.0F / 3.0F, 1e-20F, 1e20F};
+    for (unsigned i = 0; i < sizeof factors / sizeof factors[0]; i++) {
+        const float a = factors[i], b = factors[(i + 1) % (sizeof factors / sizeof factors[0])];
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(mathf_diff_products(a, b, a, b)));
+        TEST_ASSERT_EQUAL_HEX32(mathf_bits(0.0F), mathf_bits(mathf_diff_products(a, b, b, a)));
+    }
+
+    const float cases[][4] = {
+        {0.1F, 0.7F, 0.2F, 1.0F / 3.0F},
+        {-0.3F, 1.7F, 0.4F, 0.6F},
+        {0x1.000002p0F, 0x1.fffffep-1F, 1.0F, 1.0F},
+        {1e-20F, 1e20F, 0.3F, 3.0F},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        const float a = cases[i][0], b = cases[i][1], c = cases[i][2], d = cases[i][3];
+        const double exact = (double)a * b - (double)c * d;
+        const float got = mathf_diff_products(a, b, c, d);
+        TEST_ASSERT_TRUE(fast_path_fractional_ulp(got, exact) <= 1.0);
+    }
+}
+
+static void
+test_wmadd_widens_integer_products(void) {
+    const int64_t acc = INT64_C(1) << 32;
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT32_MIN * INT32_MIN + acc, _mathi_wmadd(INT32_MIN, INT32_MIN, acc));
+    TEST_ASSERT_EQUAL_INT64((int64_t)INT16_MIN * INT16_MIN + acc, _maths_wmadd(INT16_MIN, INT16_MIN, acc));
+}
+
+static void
+test_wmadd_saturates_fixed_product_before_saturating_sum(void) {
+    const int32_t one = mathx_one(), two = mathx_two();
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX - one, _mathx_wmadd(INT32_MIN, -two, -one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN + one, _mathx_wmadd(INT32_MIN, two, one));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, _mathx_wmadd(one, one, INT32_MAX));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, _mathx_wmadd(-one, one, INT32_MIN));
+}
+#endif
+
+static void
+test_fma_rounds_float_once(void) {
+#if defined(__XTENSA__) && !CONFIG_MATH_FPU_FUSED_MADD
+    TEST_IGNORE_MESSAGE("QEMU's madd.s rounds the product before the sum");
+#else
+    const volatile float input = 0x1.000002p0F;
+    const float a = input, b = 0x1.fffffep-1F, acc = -1.0F;
+    const float expected = 0x1.fffffcp-25F;
+    TEST_ASSERT_TRUE(expected != a * b + acc);
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(mathf_fma(a, b, acc)));
+    TEST_ASSERT_EQUAL_HEX32(mathf_bits(expected), mathf_bits(_mathf_wmadd(a, b, acc)));
+#endif
+}
+
 /* Within an ulp of the quotient, measured on the side the result landed:
  * both signs, a geometric sweep over 2^-20..2^20 and each octave's edges (a
  * power of two, its neighbours, the largest mantissa below it). On the
@@ -957,14 +1047,9 @@ test_the_reciprocal_is_within_an_ulp_of_the_quotient_and_usually_on_it(void) {
     printf("MATHERROR name=mathf_recip type=f max=%lu unit=ulp method=sweep\n", (unsigned long)maximum);
 }
 
-#define FLOAT_FRACTION_BITS   (FLT_MANT_DIG - 1)
-#define FLOAT_SIGNIFICAND_ONE (UINT32_C(1) << FLOAT_FRACTION_BITS)
-#define FLOAT_FRACTION_MASK   (FLOAT_SIGNIFICAND_ONE - 1)
-#define FLOAT_EXPONENT_BIAS   (FLT_MAX_EXP - 1)
-
 #if !defined(ESP_PLATFORM) || (defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP)
-#define RECIP_EXPONENT_FIRST  (FLOAT_EXPONENT_BIAS + FLT_MIN_EXP - 1)
-#define RECIP_EXPONENT_LAST   (FLOAT_EXPONENT_BIAS - FLT_MIN_EXP)
+#define RECIP_EXPONENT_FIRST  (MATHF_EXPONENT_BIAS + FLT_MIN_EXP - 1)
+#define RECIP_EXPONENT_LAST   (MATHF_EXPONENT_BIAS - FLT_MIN_EXP)
 #define RECIP_MANTISSA_STRIDE 4093
 #ifdef ESP_PLATFORM
 #define RECIP_PERIOD_STRIDE 1
@@ -988,14 +1073,14 @@ static void
 test_recip_approx_mantissas_and_normal_exponent_edges(void) {
     double maximum = 0.0;
     double bins[FAST_PATH_BINS_PER_UNIT] = {0};
-    const uint32_t first = RECIP_EXPONENT_FIRST << FLOAT_FRACTION_BITS;
+    const uint32_t first = RECIP_EXPONENT_FIRST << MATHF_FRACTION_BITS;
     for (int exponent = RECIP_EXPONENT_FIRST; exponent <= RECIP_EXPONENT_LAST; exponent++) {
-        const uint32_t power = (uint32_t)exponent << FLOAT_FRACTION_BITS;
-        const uint32_t stride = exponent == FLOAT_EXPONENT_BIAS ? RECIP_PERIOD_STRIDE : RECIP_MANTISSA_STRIDE;
-        for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += stride) {
+        const uint32_t power = (uint32_t)exponent << MATHF_FRACTION_BITS;
+        const uint32_t stride = exponent == MATHF_EXPONENT_BIAS ? RECIP_PERIOD_STRIDE : RECIP_MANTISSA_STRIDE;
+        for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += stride) {
             recip_approx_measure(power | mantissa, &maximum, bins);
         }
-        recip_approx_measure(power | FLOAT_FRACTION_MASK, &maximum, bins);
+        recip_approx_measure(power | MATHF_FRACTION_MASK, &maximum, bins);
         for (int offset = -1; offset <= 1; offset++) {
             const uint32_t input = power + offset;
             if (input >= first) {
@@ -1003,7 +1088,7 @@ test_recip_approx_mantissas_and_normal_exponent_edges(void) {
             }
         }
     }
-    const uint32_t upper = (RECIP_EXPONENT_LAST + 1) << FLOAT_FRACTION_BITS;
+    const uint32_t upper = (RECIP_EXPONENT_LAST + 1) << MATHF_FRACTION_BITS;
     recip_approx_measure(upper, &maximum, bins);
     for (unsigned bin = 0; bin < FAST_PATH_BINS_PER_UNIT; bin++) {
         printf("MATHERRORBIN name=mathf_recip_approx type=f x=%g max=%a unit=relative axis=period\n",
@@ -1560,20 +1645,20 @@ test_rsqrt_tiny_inputs_preserve_exact_bits(void) {
 /* The 24-by-25-by-25-bit product needs three words; no rounded float reference enters the bracket. */
 static int
 rsqrt_product_compare(uint32_t input, uint32_t significand, int exponent) {
-    const uint32_t mantissa = (input & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE;
+    const uint32_t mantissa = (input & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE;
     const uint64_t square = (uint64_t)significand * significand;
     const uint64_t low = (uint64_t)(uint32_t)square * mantissa;
     const uint64_t high = (square >> RSQRT_WORD_BITS) * mantissa + (low >> RSQRT_WORD_BITS);
     const int power =
-        3 * (FLOAT_EXPONENT_BIAS + FLOAT_FRACTION_BITS) - (int)(input >> FLOAT_FRACTION_BITS) - 2 * exponent;
+        3 * (MATHF_EXPONENT_BIAS + MATHF_FRACTION_BITS) - (int)(input >> MATHF_FRACTION_BITS) - 2 * exponent;
     const uint64_t target = UINT64_C(1) << (power - RSQRT_WORD_BITS);
     return high < target ? -1 : (high > target || (uint32_t)low != 0 ? 1 : 0);
 }
 
 static int
 rsqrt_candidate_compare(uint32_t input, uint32_t candidate) {
-    return rsqrt_product_compare(input, (candidate & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE,
-                                 (int)(candidate >> FLOAT_FRACTION_BITS));
+    return rsqrt_product_compare(input, (candidate & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE,
+                                 (int)(candidate >> MATHF_FRACTION_BITS));
 }
 
 static uint32_t
@@ -1585,10 +1670,10 @@ rsqrt_reference_bits(uint32_t input, uint32_t candidate) {
         candidate++;
     }
     const uint32_t upper = candidate + 1;
-    const int exponent = (int)(candidate >> FLOAT_FRACTION_BITS);
-    const uint32_t lower_mantissa = (candidate & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE;
-    const uint32_t upper_mantissa = ((upper & FLOAT_FRACTION_MASK) | FLOAT_SIGNIFICAND_ONE)
-                                    << ((upper >> FLOAT_FRACTION_BITS) - (uint32_t)exponent);
+    const int exponent = (int)(candidate >> MATHF_FRACTION_BITS);
+    const uint32_t lower_mantissa = (candidate & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE;
+    const uint32_t upper_mantissa = ((upper & MATHF_FRACTION_MASK) | MATHF_SIGNIFICAND_ONE)
+                                    << ((upper >> MATHF_FRACTION_BITS) - (uint32_t)exponent);
     const int midpoint = rsqrt_product_compare(input, lower_mantissa + upper_mantissa, exponent - 1);
     return midpoint < 0 || (midpoint == 0 && (candidate & 1)) ? upper : candidate;
 }
@@ -1598,11 +1683,11 @@ static void
 assert_rsqrt_integer_bracket_midpoints(void) {
     /* A float midpoint has an odd significand greater than one; its square times a binary input cannot be one. */
     for (int exponent = 1; exponent <= RSQRT_EXPONENT_MAX; exponent++) {
-        const uint32_t stride = exponent == FLOAT_EXPONENT_BIAS || exponent == FLOAT_EXPONENT_BIAS + 1
+        const uint32_t stride = exponent == MATHF_EXPONENT_BIAS || exponent == MATHF_EXPONENT_BIAS + 1
                                     ? RSQRT_DENSE_STRIDE
                                     : RSQRT_MANTISSA_STRIDE;
-        for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += stride) {
-            const uint32_t input = ((uint32_t)exponent << FLOAT_FRACTION_BITS) | mantissa;
+        for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += stride) {
+            const uint32_t input = ((uint32_t)exponent << MATHF_FRACTION_BITS) | mantissa;
             const double reference = 1.0 / sqrt((double)mathf_from_bits(input));
             const float rounded = (float)reference;
             const float adjacent = nextafterf(rounded, reference < (double)rounded ? 0.0F : INFINITY);
@@ -1654,9 +1739,11 @@ rsqrt_component_error(float expected, float actual) {
     return a > b ? a - b : b - a;
 }
 
+/* The sweep isolates the rsqrt error: its dot products are quatf_dot and its interpolation takes
+ * quatf_nlerp's fused steps, so only the normalization is exact. */
 static quatf_t
 rsqrt_exact_quaternion(quatf_t q) {
-    const float d = ((q.x * q.x + q.y * q.y) + q.z * q.z) + q.w * q.w;
+    const float d = quatf_dot(q, q);
     const float k = 1.0F / sqrtf(d);
     return (quatf_t){q.x * k, q.y * k, q.z * k, q.w * k};
 }
@@ -1673,7 +1760,7 @@ static void
 rsqrt_normalize_direction(vec3f_t direction, uint32_t* maximum) {
     for (int exponent = RSQRT_MAGNITUDE_MIN; exponent <= RSQRT_MAGNITUDE_MAX; exponent += RSQRT_MAGNITUDE_STEP) {
         const vec3f_t v = vec3f_scale(direction, ldexpf(1.0F, exponent));
-        const vec3f_t want = vec3f_scale(v, 1.0F / sqrtf(vec3f_dot(v, v)));
+        const vec3f_t want = vec3f_scale(v, 1.0F / vec3f_length(v));
         const vec3f_t got = vec3f_normalize(v);
         rsqrt_track_component(want.x, got.x, maximum);
         rsqrt_track_component(want.y, got.y, maximum);
@@ -1688,15 +1775,15 @@ rsqrt_nlerp_direction(vec3f_t direction, uint32_t* maximum) {
         const float angle = (float)pair * MATH_TAU / RSQRT_QUATERNION_STEPS;
         quatf_t b = {sinf(angle), 0.0F, 0.0F, cosf(angle)};
         const quatf_t input_b = b;
-        const float dot = ((a.x * b.x + a.y * b.y) + a.z * b.z) + a.w * b.w;
-        if (dot < 0.0F) {
+        if (quatf_dot(a, b) < 0.0F) {
             b = (quatf_t){-b.x, -b.y, -b.z, -b.w};
         }
         for (int step = 0; step <= RSQRT_QUATERNION_STEPS; step++) {
             const float t = (float)step / RSQRT_QUATERNION_STEPS;
             const float wa = 1.0F - t;
-            const quatf_t want = rsqrt_exact_quaternion(
-                (quatf_t){a.x * wa + b.x * t, a.y * wa + b.y * t, a.z * wa + b.z * t, a.w * wa + b.w * t});
+            const quatf_t want =
+                rsqrt_exact_quaternion((quatf_t){mathf_fma(b.x, t, a.x * wa), mathf_fma(b.y, t, a.y * wa),
+                                                 mathf_fma(b.z, t, a.z * wa), mathf_fma(b.w, t, a.w * wa)});
             const quatf_t got = quatf_nlerp(a, input_b, t);
             rsqrt_track_component(want.x, got.x, maximum);
             rsqrt_track_component(want.y, got.y, maximum);
@@ -1766,18 +1853,18 @@ test_rsqrt_device_mantissas_and_normal_exponent_edges(void) {
     float max_relative = 0.0F;
     double* bins = calloc(2 * FAST_PATH_RSQRT_BINS, sizeof(*bins));
     TEST_ASSERT_NOT_NULL(bins);
-    const uint32_t first = FLOAT_EXPONENT_BIAS << FLOAT_FRACTION_BITS;
-    const uint32_t end = (FLOAT_EXPONENT_BIAS + 2) << FLOAT_FRACTION_BITS;
+    const uint32_t first = MATHF_EXPONENT_BIAS << MATHF_FRACTION_BITS;
+    const uint32_t end = (MATHF_EXPONENT_BIAS + 2) << MATHF_FRACTION_BITS;
     for (int exponent = 1; exponent <= RSQRT_EXPONENT_MAX; exponent++) {
-        const uint32_t power = (uint32_t)exponent << FLOAT_FRACTION_BITS;
+        const uint32_t power = (uint32_t)exponent << MATHF_FRACTION_BITS;
         const uint32_t stride = power >= first && power < end ? 1 : RSQRT_MANTISSA_STRIDE;
-        for (uint32_t mantissa = 0; mantissa < FLOAT_SIGNIFICAND_ONE; mantissa += stride) {
+        for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += stride) {
             rsqrt_measure(power | mantissa, &max_ulp, &max_relative, bins);
         }
-        rsqrt_measure(power | FLOAT_FRACTION_MASK, &max_ulp, &max_relative, bins);
+        rsqrt_measure(power | MATHF_FRACTION_MASK, &max_ulp, &max_relative, bins);
         for (int offset = -1; offset <= 1; offset++) {
             const uint32_t input = power + offset;
-            if (input >= FLOAT_SIGNIFICAND_ONE) {
+            if (input >= MATHF_SIGNIFICAND_ONE) {
                 rsqrt_measure(input, &max_ulp, &max_relative, bins);
             }
         }
@@ -1793,6 +1880,144 @@ test_rsqrt_device_mantissas_and_normal_exponent_edges(void) {
     printf("MATHERROR name=mathf_rsqrt_approx type=f max=%g unit=relative method=proof\n", (double)max_relative);
     TEST_ASSERT_LESS_OR_EQUAL_UINT32(MATHF_RSQRT_ULP_LIMIT, max_ulp);
     TEST_ASSERT_TRUE(max_relative <= MATHF_RSQRT_APPROX_RELATIVE_LIMIT);
+}
+#endif
+
+#if !defined(ESP_PLATFORM) || (defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP)
+/* The seeded paths, hashed over every input in [1,4) and, at both signs, a mantissa stride of every exponent, each
+ * power of two's neighbours and every subnormal octave. The hashes were captured on the board. A NaN result hashes as
+ * one value (payloads are the CPU's). Bytes fold one at a time (FNV-1a) so paired sign flips do not cancel. */
+#define SEED_HASH_OFFSET     UINT32_C(2166136261)
+#define SEED_HASH_PRIME      UINT32_C(16777619)
+#define SEED_HASH_NAN        UINT32_C(0x7FC00000)
+#define SEED_MANTISSA_STRIDE 4093
+#define SEED_EXPONENT_LAST   255
+
+typedef struct {
+    const char* name;
+    float (*function)(float);
+    uint32_t board_hash;
+} seed_path_t;
+
+static float
+seed_recip_seed(float x) {
+    return mathf_recip_seed(x);
+}
+
+static float
+seed_rsqrt_seed(float x) {
+    return mathf_rsqrt_seed(x);
+}
+
+static float
+seed_recip_approx(float x) {
+    return mathf_recip_approx(x);
+}
+
+static float
+seed_recip(float x) {
+    return mathf_recip(x);
+}
+
+static float
+seed_rsqrt_approx(float x) {
+    return mathf_rsqrt_approx(x);
+}
+
+static float
+seed_rsqrt(float x) {
+    return mathf_rsqrt(x);
+}
+
+static uint32_t
+seed_hash_input(uint32_t hash, float (*function)(float), uint32_t input) {
+    const float result = function(mathf_from_bits(input));
+    const uint32_t bits = isnan(result) ? SEED_HASH_NAN : mathf_bits(result);
+    for (int shift = 0; shift < 32; shift += CHAR_BIT) {
+        hash = (hash ^ ((bits >> shift) & UCHAR_MAX)) * SEED_HASH_PRIME;
+    }
+    return hash;
+}
+
+static uint32_t
+seed_hash(float (*function)(float)) {
+    uint32_t hash = SEED_HASH_OFFSET;
+    const uint32_t first = MATHF_EXPONENT_BIAS << MATHF_FRACTION_BITS;
+    const uint32_t end = (MATHF_EXPONENT_BIAS + 2) << MATHF_FRACTION_BITS;
+    for (uint32_t input = first; input < end; input++) {
+        hash = seed_hash_input(hash, function, input);
+    }
+    for (uint32_t half = 0; half < 2; half++) {
+        const uint32_t sign = half ? MATHF_SIGN_BIT : 0;
+        for (uint32_t exponent = 0; exponent <= SEED_EXPONENT_LAST; exponent++) {
+            const uint32_t power = sign | (exponent << MATHF_FRACTION_BITS);
+            for (uint32_t mantissa = 0; mantissa < MATHF_SIGNIFICAND_ONE; mantissa += SEED_MANTISSA_STRIDE) {
+                hash = seed_hash_input(hash, function, power | mantissa);
+            }
+            hash = seed_hash_input(hash, function, power | MATHF_FRACTION_MASK);
+            hash = seed_hash_input(hash, function, power | 1U);
+        }
+        for (int bit = 0; bit < MATHF_FRACTION_BITS; bit++) {
+            const uint32_t octave = UINT32_C(1) << bit;
+            hash = seed_hash_input(hash, function, sign | octave);
+            hash = seed_hash_input(hash, function, sign | (octave + 1U));
+            hash = seed_hash_input(hash, function, sign | (2U * octave - 1U));
+        }
+    }
+    return hash;
+}
+
+static void
+test_seeded_paths_reproduce_the_boards_bits(void) {
+    static const seed_path_t paths[] = {
+        {"mathf_recip_seed", seed_recip_seed, UINT32_C(0xAF5E2F65)},
+        {"mathf_rsqrt_seed", seed_rsqrt_seed, UINT32_C(0x81141D9C)},
+        {"mathf_recip_approx", seed_recip_approx, UINT32_C(0x19AD76A6)},
+        {"mathf_recip", seed_recip, UINT32_C(0x2B8E729E)},
+        {"mathf_rsqrt_approx", seed_rsqrt_approx, UINT32_C(0x096EA251)},
+        {"mathf_rsqrt", seed_rsqrt, UINT32_C(0xBE823EBB)},
+    };
+    bool same = true;
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        const uint32_t hash = seed_hash(paths[i].function);
+        printf("SEEDHASH name=%s hash=%08lx board=%08lx\n", paths[i].name, (unsigned long)hash,
+               (unsigned long)paths[i].board_hash);
+        same = same && hash == paths[i].board_hash;
+    }
+    TEST_ASSERT_TRUE(same);
+}
+
+/* Seeds and one-step roots the board gave at the edges: zero, subnormals, powers of two, the range limits and
+ * infinity. */
+static void
+test_seeds_match_the_board_at_the_edges(void) {
+    static const struct {
+        uint32_t input, rsqrt_seed, recip_seed, rsqrt_approx;
+    } edges[] = {
+        {0x00000000, 0x7F800000, 0x7F800000, 0x7FC00000}, {0x80000000, 0xFF800000, 0xFF800000, 0x7FC00000},
+        {0x00000001, 0x64B40000, 0x7F800000, 0x65070000}, {0x00400000, 0x5F340000, 0x7EFF0000, 0x5F3502C0},
+        {0x007FFFFF, 0x5F000000, 0x7E810000, 0x5F000000}, {0x00800000, 0x5EFF0000, 0x7E7F0000, 0x5EFFFE80},
+        {0x00800001, 0x5EFF0000, 0x7E7F0000, 0x5EFFFE80}, {0x01000000, 0x5EB40000, 0x7DFF0000, 0x5EB502C0},
+        {0x0A000000, 0x5A340000, 0x74FF0000, 0x5A3502C0}, {0x34000000, 0x45340000, 0x4AFF0000, 0x453502C0},
+        {0x3F7FFFFF, 0x3F800000, 0x3F810000, 0x3F800000}, {0x3F800000, 0x3F7F0000, 0x3F7F0000, 0x3F7FFE80},
+        {0x40000000, 0x3F340000, 0x3EFF0000, 0x3F3502C0}, {0x40800000, 0x3EFF0000, 0x3E7F0000, 0x3EFFFE80},
+        {0x4B000000, 0x39B40000, 0x33FF0000, 0x39B502C0}, {0x5F000000, 0x2FB40000, 0x1FFF0000, 0x2FB502C0},
+        {0x7E800000, 0x1FFF0000, 0x007F8000, 0x1FFFFE80}, {0x7F000000, 0x1FB40000, 0x003FC000, 0x1FB502C0},
+        {0x7F7FFFFF, 0x1F800000, 0x00204000, 0x1F800000}, {0x7F800000, 0x00000000, 0x00000000, 0x7FC00000},
+        {0xBF800000, 0xFFFF0000, 0xBF7F0000, 0xFFFF0000}, {0xFF800000, 0xFFFF0000, 0x80000000, 0xFFFF0000},
+    };
+
+    for (size_t i = 0; i < sizeof edges / sizeof edges[0]; i++) {
+        const float x = mathf_from_bits(edges[i].input);
+        TEST_ASSERT_EQUAL_HEX32(edges[i].rsqrt_seed, mathf_bits(mathf_rsqrt_seed(x)));
+        TEST_ASSERT_EQUAL_HEX32(edges[i].recip_seed, mathf_bits(mathf_recip_seed(x)));
+        const float approx = mathf_rsqrt_approx(x);
+        if (isnan(approx)) {
+            TEST_ASSERT_TRUE(isnan(mathf_from_bits(edges[i].rsqrt_approx)));
+        } else {
+            TEST_ASSERT_EQUAL_HEX32(edges[i].rsqrt_approx, mathf_bits(approx));
+        }
+    }
 }
 #endif
 
@@ -2158,6 +2383,10 @@ suite_math_numbers(void) {
     RUN_TEST(test_rsqrt_device_mantissas_and_normal_exponent_edges);
     RUN_TEST(test_rsqrt_normalize_and_nlerp_component_sweeps);
 #endif
+#if !defined(ESP_PLATFORM) || (defined(__XTENSA__) && CONFIG_MATH_FPU_RECIP)
+    RUN_TEST(test_seeds_match_the_board_at_the_edges);
+    RUN_TEST(test_seeded_paths_reproduce_the_boards_bits);
+#endif
     RUN_TEST(test_mathf_lerp);
     RUN_TEST(test_ease_smoothstep);
     RUN_TEST(test_mathi_lerp);
@@ -2205,6 +2434,7 @@ suite_math_numbers(void) {
     RUN_TEST(test_normalize_divide_zero_and_float);
     RUN_TEST(test_length_is_the_root_of_the_self_dot);
     RUN_TEST(test_vec2_length_and_clamp_length);
+    RUN_TEST(test_reject_removes_the_part_along_b);
 #ifndef ESP_PLATFORM
     RUN_TEST(test_fixed_normalize_saturation_edges);
 #endif
@@ -2240,6 +2470,13 @@ suite_math_numbers(void) {
     RUN_TEST(test_every_swizzle_family_moves_the_named_components_for_every_number_type);
     RUN_TEST(test_a_cross_dimension_swizzle_returns_the_other_vector_type);
     RUN_TEST(test_a_vec3_from_a_vec2_and_z_keeps_every_component_for_every_number_type);
+#ifndef ESP_PLATFORM
+    RUN_TEST(test_seeded_reciprocal_and_root_compose_named_steps);
+    RUN_TEST(test_diff_products_exact_cancellation_and_double_reference);
+    RUN_TEST(test_wmadd_widens_integer_products);
+    RUN_TEST(test_wmadd_saturates_fixed_product_before_saturating_sum);
+#endif
+    RUN_TEST(test_fma_rounds_float_once);
     RUN_TEST(test_the_reciprocal_is_within_an_ulp_of_the_quotient_and_usually_on_it);
 }
 

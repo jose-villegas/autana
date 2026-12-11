@@ -6,20 +6,9 @@
  * past 32,000 lines across 500+ tests. Shared fixtures and assertion helpers
  * live in suite_sand_common.{c,h}, see that header.
  */
-#include <math.h> /* not every file in the split still needs atan2()/M_PI,
-                     * but every file inherited suite_sand.c's own include
-                     * block rather than being pruned by hand, to keep the
-                     * split itself mechanical and low-risk */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef M_PI
-/* Not every libc defines this in <math.h> without a feature-test macro this
- * file has no other reason to set (MinGW's, notably, on the host build) -
- * cheaper to supply it directly than to widen this file's own feature-test
- * exposure for one constant. */
-#define M_PI 3.14159265358979323846
-#endif
 
 #include "suites.h"
 #include "unity.h"
@@ -1050,34 +1039,36 @@ test_water_wets_gunpowder_and_it_dries_out_slowly(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(dirt_grid, "dirt dry-out comparison grid must fit in what the framebuffer "
                                             "leaves");
 
-    sand_t gp;
-    sand_t dirt;
-    sand_init(&gp, gp_grid, 3, WET_DRY_TRIALS, 21U);
-    sand_init(&dirt, dirt_grid, 3, WET_DRY_TRIALS, 21U);
+    sand_t* const gp = malloc(sizeof *gp);
+    TEST_ASSERT_NOT_NULL(gp);
+    sand_t* const dirt = malloc(sizeof *dirt);
+    TEST_ASSERT_NOT_NULL(dirt);
+    sand_init(gp, gp_grid, 3, WET_DRY_TRIALS, 21U);
+    sand_init(dirt, dirt_grid, 3, WET_DRY_TRIALS, 21U);
 
     for (int y = 0; y < WET_DRY_TRIALS; y++) {
-        sand_set(&gp, 0, y, STONE);
-        sand_set(&gp, 2, y, STONE);
-        sand_set(&gp, 1, y, with_moisture(GUNPOWDER_CELL(0), 1, gp_r));
+        sand_set(gp, 0, y, STONE);
+        sand_set(gp, 2, y, STONE);
+        sand_set(gp, 1, y, with_moisture(GUNPOWDER_CELL(0), 1, gp_r));
 
-        sand_set(&dirt, 0, y, STONE);
-        sand_set(&dirt, 2, y, STONE);
-        sand_set(&dirt, 1, y, CELL_SOIL(MAT_DIRT, 0, 1));
+        sand_set(dirt, 0, y, STONE);
+        sand_set(dirt, 2, y, STONE);
+        sand_set(dirt, 1, y, CELL_SOIL(MAT_DIRT, 0, 1));
     }
 
     const int budget = 150;
     for (int i = 0; i < budget; i++) {
-        sand_step(&gp, 0, 1000, 0);
-        sand_step(&dirt, 0, 1000, 0);
+        sand_step(gp, 0, 1000, 0);
+        sand_step(dirt, 0, 1000, 0);
     }
 
     int gp_wet = 0;
     int dirt_wet = 0;
     for (int y = 0; y < WET_DRY_TRIALS; y++) {
-        if (moisture_of(sand_at(&gp, 1, y), gp_r) != 0) {
+        if (moisture_of(sand_at(gp, 1, y), gp_r) != 0) {
             gp_wet++;
         }
-        if (CELL_MOISTURE(sand_at(&dirt, 1, y)) != 0) {
+        if (CELL_MOISTURE(sand_at(dirt, 1, y)) != 0) {
             dirt_wet++;
         }
     }
@@ -1103,6 +1094,8 @@ test_water_wets_gunpowder_and_it_dries_out_slowly(void) {
              budget, gp_wet, WET_DRY_TRIALS, dirt_wet, WET_DRY_TRIALS, WET_DRY_TRIALS);
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(dirt_wet, gp_wet, why);
     free(why);
+    free(dirt);
+    free(gp);
 }
 
 /* An upper bound, not full conservation: a lit cell reads moisture_of()

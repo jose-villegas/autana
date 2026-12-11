@@ -14,8 +14,7 @@ _Static_assert(SCENE_WORLD_SLOT_NONE == 0xFFFFU, "world_slots are cleared with 0
 
 static scene_row_t
 parent_of(const scene_t* scene, scene_row_t entity) {
-    const uint16_t parent = scene->asset.parents[entity];
-    return parent == SCENE_ASSET_PARENT_ROOT ? SCENE_ROW_NONE : (scene_row_t)parent;
+    return scene_asset_parent(&scene->asset, entity);
 }
 
 bool
@@ -81,9 +80,7 @@ static __attribute__((noinline)) box3f_t
 batch_world_bounds(const r3d_batch_t* batch, const mat4f_t* model) {
     box3f_t local = box3f_empty();
     for (int c = 0; c < batch->chunk_count; c++) {
-        const spheref_t s = r3d_batch_chunk_sphere(batch, c);
-        const vec3f_t reach = {s.radius, s.radius, s.radius};
-        local = box3f_union(local, (box3f_t){vec3f_sub(s.centre, reach), vec3f_add(s.centre, reach)});
+        local = box3f_union(local, spheref_bounds(r3d_batch_chunk_sphere(batch, c)));
     }
     return r3d_box_placed(local, model);
 }
@@ -115,9 +112,11 @@ static void
 list_active_renderers(scene_t* scene) {
     scene->active_renderer_count = 0;
     for (int i = 0; i < scene->renderer_count; i++) {
-        const scene_row_t e = scene->renderers[i].entity;
+        const scene_renderer_t* r = &scene->renderers[i];
+        const scene_row_t e = r->entity;
         /* A skin settled without its buffers did not fit: it is not drawn. */
-        if ((scene->flags[e] & SCENE_FLAG_ACTIVE) != 0 && !scene->skinned_renderers[e].starved && resident(scene, i)) {
+        if (!r->far_only && (scene->flags[e] & SCENE_FLAG_ACTIVE) != 0 && !scene->skinned_renderers[e].starved
+            && resident(scene, i)) {
             scene->active_renderers[scene->active_renderer_count++] = (uint16_t)i;
         }
     }
@@ -228,6 +227,12 @@ scene_row_world(const scene_root_t* root, scene_row_t row) {
     return transformf_compose(&root->local, &world);
 }
 
+transformf_t
+scene_row_parent_world(const scene_root_t* root, scene_row_t row) {
+    const scene_row_t parent = scene_row_parent(root->scene, row);
+    return scene_row_world(root, parent == SCENE_ROW_NONE ? SCENE_ROW_ROOT : parent);
+}
+
 mat4f_t
 scene_row_world_matrix(const scene_root_t* root, scene_row_t row) {
     const transformf_t local = scene_row_local(root, row);
@@ -236,19 +241,22 @@ scene_row_world_matrix(const scene_root_t* root, scene_row_t row) {
         return world;
     }
     for (scene_row_t e = parent_of(root->scene, row); e != SCENE_ROW_NONE; e = parent_of(root->scene, e)) {
-        world = mat4f_mul_affine(transformf_compute_matrix(&root->scene->locals[e]), world);
+        const mat4f_t parent = transformf_compute_matrix(&root->scene->locals[e]);
+        mat4f_pre_mul_affine(&parent, &world);
     }
-    return root->placed ? mat4f_mul_affine(root->world, world) : world;
+    if (root->placed) {
+        mat4f_pre_mul_affine(&root->world, &world);
+    }
+    return world;
 }
 
 void
 scene_row_set_world(scene_root_t* root, scene_row_t row, transformf_t world) {
-    const scene_row_t parent = scene_row_parent(root->scene, row);
     if (row == SCENE_ROW_ROOT) {
         scene_row_set_local(root, row, world);
         return;
     }
-    const transformf_t parent_world = scene_row_world(root, parent == SCENE_ROW_NONE ? SCENE_ROW_ROOT : parent);
+    const transformf_t parent_world = scene_row_parent_world(root, row);
     scene_row_set_local(root, row, transformf_relative(&parent_world, &world));
 }
 

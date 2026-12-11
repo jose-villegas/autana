@@ -61,7 +61,7 @@ fixture_begin(void) {
         for (int y = 0; y < SAMPLES; y++) {
             for (int z = 0; z < SAMPLES; z++) {
                 const vec3f_t d = {(float)x - CENTRE, (float)y - CENTRE, (float)z - CENTRE};
-                values[(((x * SAMPLES) + y) * SAMPLES) + z] = RADIUS - sqrtf(vec3f_dot(d, d));
+                values[(((x * SAMPLES) + y) * SAMPLES) + z] = RADIUS - vec3f_length(d);
             }
         }
     }
@@ -81,7 +81,7 @@ test_a_sphere_comes_back_on_the_sphere(void) {
     TEST_ASSERT_GREATER_THAN_INT(0, m.triangle_count);
     for (int i = 0; i < m.vertex_count; i++) {
         const vec3f_t d = vec3f_sub(positions[i], (vec3f_t){CENTRE, CENTRE, CENTRE});
-        TEST_ASSERT_FLOAT_WITHIN(CELL_DIAGONAL, RADIUS, sqrtf(vec3f_dot(d, d)));
+        TEST_ASSERT_FLOAT_WITHIN(CELL_DIAGONAL, RADIUS, vec3f_length(d));
         /* Lit outward: the normal leans along the radius. */
         TEST_ASSERT_GREATER_THAN_FLOAT(0.9F, vec3f_dot(normals[i], vec3f_normalize(d)));
     }

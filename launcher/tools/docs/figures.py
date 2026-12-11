@@ -1,7 +1,8 @@
 """What the doc-figure producers share: a C probe built against the engine's libraries, a scene viewer run,
 and the one way to write a PNG or a GIF.
 
-    python launcher/tools/docs/figures.py gif AVI GIF --fps 15 [--rate R] [--first N] [--end N] [--seconds S] [--quarter Q]
+    python launcher/tools/docs/figures.py gif AVI GIF --fps 15 [--rate R] [--first N] [--end N] [--seconds S]
+        [--quarter Q] [--crop-box LEFT TOP RIGHT BOTTOM]
     python launcher/tools/docs/figures.py png PICTURE PNG [--quarter Q]
 """
 import argparse
@@ -25,6 +26,7 @@ from build.packages import include_roots  # noqa: E402
 from docs.probe_standard import PROBE_STANDARD  # noqa: E402
 from docs.producer import DEPENDS_FOLDER  # noqa: E402
 from render.check_avi import read_video  # noqa: E402
+from render.colour_maths import oklab_from_linear, srgb_decode  # noqa: E402
 
 # Every probe links the packages whole, as a library: a package function an engine source starts
 # calling never leaves a probe with an undefined reference.
@@ -68,6 +70,8 @@ def probe_into_folder(description, sources, *arguments):
 
 
 SCENE_VIEWER = ROOT / "launcher/tools/render/scene_viewer.sh"
+# The variable a host renderer reads its asset folder from (launcher/main/asset/asset_store.h).
+ASSET_DIR_ENV = "AUTANA_ASSET_DIR"  # magic: the C side names it in a header Python cannot include
 
 
 def render_scene(scene, *flags, log):
@@ -140,14 +144,7 @@ def unpacked_colours(keys):
 
 def oklab(colours):
     """sRGB colours, (n, 3) uint8, in OKLab, where distance follows how different two colours look."""
-    linear = np.asarray(colours, np.float64) / 255
-    linear = np.where(linear <= 0.04045, linear / 12.92, ((linear + 0.055) / 1.055) ** 2.4)
-    cone = linear @ np.array([[0.4122214708, 0.2119034982, 0.0883024619],
-                              [0.5363325363, 0.6806995451, 0.2817188376],
-                              [0.0514459929, 0.1073970566, 0.6299787005]])
-    return np.cbrt(cone) @ np.array([[0.2104542553, 1.9779984951, 0.0259040371],
-                                      [0.7936177850, -2.4285922050, 0.7827717662],
-                                      [-0.0040720468, 0.4505937099, -0.8086757660]])
+    return oklab_from_linear(srgb_decode(np.asarray(colours, np.float64) / 255))
 
 
 def nearest(points, table):
@@ -259,12 +256,13 @@ def clip(frames, rate, fps, *, first=0, end=None, seconds=None):
     return [frames[bisect.bisect_right(landed, tick) - 1] for tick in range(count)]
 
 
-def gif_from_avi(avi, out, fps, *, rate=None, first=0, end=None, seconds=None, quarter=0):
+def gif_from_avi(avi, out, fps, *, rate=None, first=0, end=None, seconds=None, quarter=0, crop=None):
     """A host render's AVI as a doc GIF at `fps`, turned `quarter` quarters counterclockwise. `rate` replaces the
     AVI's own frame rate, so rate == fps shows every frame once."""
     source_rate, frames = read_video(avi)
     shown = clip(frames, rate or source_rate, fps, first=first, end=end, seconds=seconds)
-    save_gif([np.rot90(frame, quarter) for frame in shown], out, 1000 / fps)
+    frames = [Image.fromarray(np.rot90(frame, quarter)) for frame in shown]
+    save_gif([frame.crop(crop) for frame in frames] if crop else frames, out, 1000 / fps)
 
 
 def main(argv=None):
@@ -279,6 +277,8 @@ def main(argv=None):
     gif.add_argument("--end", type=int, help="the AVI frame after the last one shown")
     gif.add_argument("--seconds", type=float, help="show at most this much of the AVI")
     gif.add_argument("--quarter", type=int, default=0, help="quarter turns counterclockwise")
+    gif.add_argument("--crop-box", nargs=4, type=int, metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+                     help="crop after rotation")
     png = commands.add_parser("png", help="any picture Pillow opens to a PNG with no metadata")
     png.add_argument("picture", type=pathlib.Path)
     png.add_argument("png", type=pathlib.Path)
@@ -288,7 +288,7 @@ def main(argv=None):
         save_png(Image.open(args.picture).rotate(90 * args.quarter, expand=True), args.png)
         return
     gif_from_avi(args.avi, args.gif, args.fps, rate=args.rate, first=args.first, end=args.end, seconds=args.seconds,
-                 quarter=args.quarter)
+                 quarter=args.quarter, crop=args.crop_box)
 
 
 if __name__ == "__main__":

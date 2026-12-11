@@ -1,14 +1,14 @@
 """A scene's textured look against its source: LTEX.md's sheet of one path frame, drawn plain and with its textures.
 
-    python launcher/tools/r3d/texture/texture_figures.py --scene SCENE.scene.toml --object NAME --reference BAKE
+    python launcher/tools/r3d/texture/texture_figures.py --scene SCENE.scene.toml --object NAME
         --frame N --dt MS --title TEXT --image NAME.png [--divides 1,0,16,8 --divide-image NAME.png]
         [--far-frame N --far-image NAME.png] --out DIR
 
 Renders frame N of the object's path on host (scene_viewer.sh) plain and with the object's textures (--textured),
-takes the same pose from the reference bake BAKE (a .reference.tar.xz, bake.py path), scaled to the render's size,
+takes the same pose from the cached held-out set, scaled to the render's size,
 and lays the three out with render_compare.py: the source, the plain draw, the textured draw and each one's error
 against the source. Frame N is the pose at (N + 1) * MS, as the viewer steps the path before it draws; it must be
-one of the fit's training poses, the only ones the bake holds.
+one of the camera path's held-out poses.
 
 --divides draws the textured frame at each texture.divide_px value, the first the truth (1, with affine_bend 0, so
 every triangle divides). --divide-image writes the squares of the frame's lowest third where the second value differs
@@ -22,7 +22,6 @@ import argparse
 import pathlib
 import subprocess
 import sys
-import tarfile
 import tempfile
 
 import numpy as np
@@ -31,14 +30,13 @@ from PIL import Image
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 VIEWER = ROOT / "launcher/tools/render/scene_viewer.sh"
 COMPARE = ROOT / "launcher/tools/render/render_compare.py"
-BAKE = ROOT / "launcher/tools/bake/bake.py"
 sys.path.insert(0, str(COMPARE.parent))
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 import render_compare  # noqa: E402
 from r3d.import_settings import load_scene  # noqa: E402
-from r3d.reference_set import TRAINING, split_poses  # noqa: E402
-# The reference archive's portrait training references, one PNG per training pose.
-REFERENCE_FRAME = TRAINING[0][1] + "/{index:04d}.png"
+from r3d.fitted_variant import placed_variant  # noqa: E402
+from r3d.reference_set import HELD_OUT  # noqa: E402
+REFERENCE_FRAME = HELD_OUT[1] + "/{index:04d}.png"
 # The draws compared: whether textured, and its label.
 DRAWS = ((False, "vertex colours"), (True, "textured"))
 # Squares render_compare.py zooms on.
@@ -91,33 +89,18 @@ def divide_sets(divide):
 
 
 def reference_member(fit, frame, dt_ms):
-    """The reference archive's picture of the pose the viewer draws as path frame `frame`, `dt_ms` apart: the
-    viewer steps the path by dt_ms before each draw, so frame N is at (N + 1) * dt_ms."""
+    """The held-out picture at the time of the viewer's path frame."""
     time_ms = (frame + 1) * dt_ms
-    training, _ = split_poses(fit, [index * fit.train_every_ms for index in range(time_ms // fit.train_every_ms + 1)])
-    if time_ms not in training:
-        raise SystemExit(f"frame {frame} is the pose at {time_ms} ms, not one of the fit's training poses "
-                         f"(every {fit.train_every_ms} ms, those at multiples of {fit.held_out_every_ms} ms held out)")
-    return REFERENCE_FRAME.format(index=training.index(time_ms))
+    index, remainder = divmod(time_ms, fit.score.every_ms)
+    if index < 1 or remainder:
+        raise SystemExit(f"frame {frame} at {time_ms} ms is outside the held-out set")
+    return REFERENCE_FRAME.format(index=index - 1)
 
 
-def object_fit(scene, name):
-    """The fit settings of the scene's object `name`."""
-    for item in load_scene(scene).objects:
-        if item.name == name:
-            return item.component.fit
-    raise SystemExit(f"{scene} has no object {name}")
-
-
-def reference(args, name, size, work):
-    """The reference bake's picture `name`, scaled to `size`."""
-    archive = run([sys.executable, BAKE, "path", args.reference]).strip().splitlines()[-1]
-    with tarfile.open(archive) as tar:
-        member = tar.extractfile(name)
-        if member is None:
-            raise SystemExit(f"{args.reference} has no {name}")
-        image = Image.open(member).convert("RGB")
-        image.load()
+def reference(folder, name, size, work):
+    """The cached held-out picture scaled to the host render size."""
+    with Image.open(folder / name) as picture:
+        image = picture.convert("RGB")
     png = work / "reference.png"
     image.resize(size, Image.NEAREST).save(png)
     return png
@@ -125,6 +108,15 @@ def reference(args, name, size, work):
 
 def divide_label(divide):
     return "affine" if divide == 0 else "true" if divide == TRUTH else f"N{divide}"
+
+
+def square_box(cluster, size):
+    """The square around `cluster`, its longer side, centred on it and moved inside a `size` picture, so every
+    square of the sheet is one cell whatever the cluster's shape."""
+    side = min(max(cluster.x1 - cluster.x0, cluster.y1 - cluster.y0), *size)
+    x0 = min(max((cluster.x0 + cluster.x1 - side) // 2, 0), size[0] - side)
+    y0 = min(max((cluster.y0 + cluster.y1 - side) // 2, 0), size[1] - side)
+    return (x0, y0, x0 + side, y0 + side)
 
 
 def divide_sheet(args, work):
@@ -142,25 +134,23 @@ def divide_sheet(args, work):
         print(labels[-1])
     lower = truth.copy()
     lower.paste(pictures[1].crop((0, top, truth.width, truth.height)), (0, top))
-    clusters = render_compare.find_clusters(truth, lower, None, DIVIDE_CROPS)
+    clusters = render_compare.find_clusters(truth, lower, None, DIVIDE_CROPS,
+                                           crop=lambda cluster: square_box(cluster, truth.size))
     rows = []
     for cluster in clusters:
-        box = (cluster.x0, cluster.y0, cluster.x1, cluster.y1)
-        scale = DIVIDE_CELL / max(cluster.x1 - cluster.x0, cluster.y1 - cluster.y0)
-        size = (round((cluster.x1 - cluster.x0) * scale), round((cluster.y1 - cluster.y0) * scale))
-        crops = [picture.crop(box).resize(size, Image.NEAREST) for picture in pictures]
+        box = square_box(cluster, truth.size)
+        crops = [picture.crop(box).resize((DIVIDE_CELL, DIVIDE_CELL), Image.NEAREST) for picture in pictures]
         rows.append(list(zip(labels, crops)))
     sheet = render_compare.still_sheet(rows)
     sheet.save(args.out / args.divide_image, optimize=True)
 
 
-def far_sheet(args, fit, work):
+def far_sheet(args, name, folder, work):
     """Path frame args.far_frame textured with every level's texels and with the default far level, beside the
     source."""
-    name = reference_member(fit, args.far_frame, args.dt)
     every = draw(args, True, work, "far_every", args.far_frame, ((FAR_TUNABLE, EVERY_LEVEL),))
     far = draw(args, True, work, "far_default", args.far_frame)
-    source = reference(args, name, Image.open(every).size, work)
+    source = reference(folder, name, Image.open(every).size, work)
     run([sys.executable, COMPARE, "--out", args.out / args.far_image, "--reference-stills", args.far_title, source,
          every, far, "--label-a", "every level's texels", "--label-b", "far levels: one colour", "--crops", CROPS])
 
@@ -169,7 +159,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--scene", required=True)
     parser.add_argument("--object", required=True)
-    parser.add_argument("--reference", required=True, help="the reference bake's output name")
     parser.add_argument("--frame", type=int, required=True)
     parser.add_argument("--dt", type=int, required=True, help="milliseconds a path frame")
     parser.add_argument("--title", required=True)
@@ -185,21 +174,25 @@ def main(argv=None):
         parser.error("--divides and --divide-image go together")
     if len({args.far_frame is None, args.far_image is None, args.far_title is None}) != 1:
         parser.error("--far-frame, --far-image and --far-title go together")
-    fit = object_fit(args.scene, args.object)
+    from bake import bake, produce
+
+    scene = load_scene(args.scene)
+    job = placed_variant(scene, args.object)
+    fit = job.renderer.fit
     name = reference_member(fit, args.frame, args.dt)
-    if args.far_frame is not None:
-        reference_member(fit, args.far_frame, args.dt)
-    with tempfile.TemporaryDirectory() as folder:
-        work = pathlib.Path(folder)
+    far_name = reference_member(fit, args.far_frame, args.dt) if args.far_frame is not None else None
+    folder = produce.held_out_set(job, scene, bake.default_cache())
+    with tempfile.TemporaryDirectory() as scratch:
+        work = pathlib.Path(scratch)
         plain, textured = (draw(args, value, work, f"draw{value}") for value, _ in DRAWS)
-        source = reference(args, name, Image.open(plain).size, work)
+        source = reference(folder, name, Image.open(plain).size, work)
         args.out.mkdir(parents=True, exist_ok=True)
         run([sys.executable, COMPARE, "--out", args.out / args.image, "--reference-stills", args.title, source,
              plain, textured, "--label-a", DRAWS[0][1], "--label-b", DRAWS[1][1], "--crops", CROPS])
         if args.divides:
             divide_sheet(args, work)
         if args.far_image:
-            far_sheet(args, fit, work)
+            far_sheet(args, far_name, folder, work)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ morph targets (morph_packs.py). lod-blend-pop.gif plays the whole path, the midd
 side, so each level switch shows as the camera closes in; a coarse lod.tolerance_px in --render makes each
 switch large enough to see. lod-blend-pop.png zooms on the frame and square
 of that middle whose frame-to-frame change differs most from the finest level's, on luma averaged over the screen door's tile
-(morph_table.py's worst pop): the frame before and the frame of the pop, with each arm's difference from the
+(morph_table.py's square_changes): the frame before and the frame of the pop, with each arm's difference from the
 finest level.
 """
 import argparse
@@ -27,10 +27,11 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE.parents[1] / "render"))
 from check_avi import read_video  # noqa: E402
-from coverage_table import ROOT, build  # noqa: E402
+from coverage_table import ROOT  # noqa: E402
 from docs.figures import save_gif, save_png  # noqa: E402
 from morph_packs import morph_packs  # noqa: E402
-from morph_table import AVERAGED, FINEST, POP_SQUARE, SWITCHES, blended, worst_pop  # noqa: E402
+from morph_table import AVERAGED, FINEST, POP_SQUARE, SWITCHES, blended, square_changes  # noqa: E402
+from render.host_build import build_host  # noqa: E402
 from render_compare import captioned  # noqa: E402
 
 ARMS = (("finest", FINEST, False), ("switch", SWITCHES, False), ("dither", blended("on", None), False),
@@ -53,6 +54,16 @@ def render(renderer, args, sets, out, assets=None):
     if run.returncode:
         raise SystemExit(f"{' '.join(command)} failed:\n{run.stderr[-2000:]}")
     return list(read_video(out / "path.avi")[1])
+
+
+def worst_pop(finest, arm, side):
+    """(change /255, frame, top, left) of the square and frame where `arm` pops most beyond the finest."""
+    best = (-1.0, 0, 0, 0)
+    for t, (_, squares) in enumerate(square_changes(finest, arm, side), start=1):
+        top, left = np.unravel_index(int(np.argmax(squares)), squares.shape)
+        if squares[top, left] > best[0]:
+            best = (float(squares[top, left]), t, int(top), int(left))
+    return best
 
 
 def crop(frame, top, left):
@@ -102,7 +113,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as scratch:
         work = args.work or pathlib.Path(scratch)
-        renderer = build(args.script, work)
+        renderer = str(build_host(args.script, work, cwd=ROOT))
         packs = morph_packs(args.morph, work / "morph-packs")
         videos = {name: render(renderer, args.render, sets, work / name, packs if morph else None)
                   for name, sets, morph in ARMS}

@@ -59,16 +59,16 @@ tilt_pose(float pitch, float roll) {
 /* Device to world at time t: pitch about device x, then roll about device y; world z is up. */
 static probe_pose_t
 pose(float t) {
-    return tilt_pose(PROBE_PITCH_DEG * PROBE_DEG_TO_RAD * sinf(2 * PROBE_PI * t / PROBE_PITCH_S),
-                     PROBE_ROLL_DEG * PROBE_DEG_TO_RAD * sinf(2 * PROBE_PI * t / PROBE_ROLL_S));
+    return tilt_pose(PROBE_PITCH_DEG * MATH_RADIANS_PER_DEGREE * sinf(2 * MATH_PI * t / PROBE_PITCH_S),
+                     PROBE_ROLL_DEG * MATH_RADIANS_PER_DEGREE * sinf(2 * MATH_PI * t / PROBE_ROLL_S));
 }
 
 static probe_pose_t
 reader_pose(float t) {
     const float roll_time = fminf(READER_ROLL_END_S, fmaxf(READER_TILT_END_S, t)) - READER_TILT_END_S;
-    return tilt_pose(READER_PITCH_DEG * PROBE_DEG_TO_RAD * probe_ease(t, READER_TILT_START_S, READER_TILT_END_S),
-                     READER_ROLL_DEG * PROBE_DEG_TO_RAD
-                         * sinf(2 * PROBE_PI * roll_time / (READER_ROLL_END_S - READER_TILT_END_S)));
+    return tilt_pose(READER_PITCH_DEG * MATH_RADIANS_PER_DEGREE * probe_ease(t, READER_TILT_START_S, READER_TILT_END_S),
+                     READER_ROLL_DEG * MATH_RADIANS_PER_DEGREE
+                         * sinf(2 * MATH_PI * roll_time / (READER_ROLL_END_S - READER_TILT_END_S)));
 }
 
 static void
@@ -78,15 +78,15 @@ reader_linear(float t, float out[3]) {
 
 static probe_pose_t
 motion_pose(float t) {
-    return tilt_pose(MOTION_PITCH_DEG * PROBE_DEG_TO_RAD,
-                     MOTION_ROLL_DEG * PROBE_DEG_TO_RAD * sinf(2 * PROBE_PI * t / MOTION_ROLL_PERIOD_S));
+    return tilt_pose(MOTION_PITCH_DEG * MATH_RADIANS_PER_DEGREE,
+                     MOTION_ROLL_DEG * MATH_RADIANS_PER_DEGREE * sinf(2 * MATH_PI * t / MOTION_ROLL_PERIOD_S));
 }
 
 static void
 motion_linear(float t, float out[3]) {
     const float envelope = probe_ease(t, MOTION_START_S, MOTION_START_S + MOTION_FADE_S)
                            * (1.0F - probe_ease(t, MOTION_END_S - MOTION_FADE_S, MOTION_END_S));
-    out[0] = MOTION_ACCEL_G * envelope * sinf(2 * PROBE_PI * t / MOTION_ACCEL_PERIOD_S);
+    out[0] = MOTION_ACCEL_G * envelope * sinf(2 * MATH_PI * t / MOTION_ACCEL_PERIOD_S);
 }
 
 static void
@@ -99,7 +99,7 @@ step_batch(gravity_t* g, probe_pose_at_t pose_at, probe_linear_at_t linear, cons
            int count, float dt) {
     input_motion_batch_t batch = {.count = count};
     for (int i = 0; i < batch.count; i++, (*index)++) {
-        batch.samples[i] = probe_motion_sample(pose_at, *index * dt, dt, bias, linear);
+        batch.samples[i] = probe_motion_sample(pose_at, *index * dt, dt, bias, linear, NULL);
     }
     gravity_update_batch(g, &batch);
     return (*index - 1) * dt;

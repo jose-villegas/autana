@@ -188,6 +188,7 @@ with the squared radius (Arvo 1990<sup>[[83]](../Citations.md#arvo-1990)</sup>).
 | Function | Purpose | Formula |
 |---|---|---|
 | `spheref_from_box(b)` | circumscribed sphere | $`c=\mathrm{centre}(b),\ r=\lVert\mathrm{half\_extent}(b)\rVert`$ |
+| `spheref_bounds(s)` | enclosing box | $`(c-r,\ c+r)`$ on every axis |
 | `spheref_overlaps_box(s, b)` | closest box point inside the sphere | $`q=\mathrm{closest\_point}(b,c)`$<br>$`\lVert q-c\rVert^2\le r^2`$ |
 | `spheref_from_spheres(s, units)` | convert position ticks to float units | $`(c\,units,\ r\,units)`$ |
 

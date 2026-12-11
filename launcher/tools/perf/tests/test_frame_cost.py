@@ -62,6 +62,23 @@ class FrameCostTests(unittest.TestCase):
         self.assertEqual(takes["capybara-close quarter=landscape"][0]["a.b"], (3.998, 0.002))
         self.assertEqual(takes["capybara-close quarter=portrait"][0]["a.b"], (8.998, 0.002))
 
+    def test_stress_row_laps_mean_selects_preset_size_and_quarter(self):
+        header = LAUNCHER / "test/frame_profile.h"
+        prefix = read_define(header, "FRAME_PROFILE_LAPS")
+        quarter = read_define(header, "FRAME_PROFILE_QUARTER")
+        row = "stress-curve-cables"
+        laps = f"{frame_cost.LAPS_PREFIX} lap 1000 ns | cpu1 r3d.curve.box 3.000/2"
+        with tempfile.TemporaryDirectory() as directory:
+            capture = pathlib.Path(directory) / "stress.log"
+            capture.write_text("\n".join(
+                f"I (7719) stress_perf: {prefix % key}{laps} {quarter}{orientation}"
+                for key, orientation in ((row, "landscape"), (row, "portrait"),
+                                         (row + "/curves-off", "landscape"))
+            ), encoding="utf-8")
+            self.assertEqual(frame_cost.frame_laps_means(capture, row=row + " quarter=landscape"),
+                             {1: {"r3d.curve.box": (2.998, 0.002)}})
+            self.assertEqual(len(frame_cost.frame_laps_takes(capture)), 3)
+
     def test_order_new_bracket_and_missing_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             capture = pathlib.Path(directory) / "frame.log"

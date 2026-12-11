@@ -40,7 +40,7 @@ a split is kept when the boxes' area-weighted cluster tests, plus `NODE_TEST_COS
 in [`cluster_tree.py`](../../../launcher/tools/r3d/cluster_tree.py), come below testing the run as one leaf;
 a run over `LEAF_TRIANGLES` triangles always splits.
 The binary splits then collapse into nodes of up to `R3D_LIT_NODE_CHILDREN_MAX` children;
-a tree deeper than `R3D_LIT_TREE_DEPTH_MAX` is built again by median splits, and the bake log says so.
+a subtree past `R3D_LIT_TREE_DEPTH_MAX` is built again by median splits within the levels it has left, and the bake log says so.
 Coarse clusters hang in runs under nodes of their own.
 
 ![The clusterizer cutting a small flat patch into meshlets, one per step](../../images/render/meshlet-build.gif)

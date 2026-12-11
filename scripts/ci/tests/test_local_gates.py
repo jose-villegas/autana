@@ -336,11 +336,26 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - run: echo ${{ matrix.shard }}/2
+      - run: echo ${{ matrix.shard }}/${{ strategy.job-total }}
 ''')
         rows = list(local_gates.rows(root))
         self.assertEqual([(row['job'], row['kind'], row['command']) for row in rows],
                          [('test:check-1', 'gate', 'echo 1/2'), ('test:check-2', 'gate', 'echo 2/2')])
+
+    def test_a_step_can_be_kept_to_one_matrix_value(self):
+        root = self.fixture('''on: [pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [1, 2]
+    steps:
+      - if: ${{ matrix.shard == 1 }}
+        run: echo first
+''')
+        rows = list(local_gates.rows(root))
+        self.assertEqual([(row['job'], row['kind']) for row in rows], [('test:check-1', 'gate'), ('test:check-2', 'skip')])
 
     def test_unknown_condition_warns(self):
         root = self.fixture('''on: [pull_request]

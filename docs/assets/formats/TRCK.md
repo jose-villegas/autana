@@ -76,4 +76,8 @@ A row's `component` and `field` name what it drives. The components a scene bind
 | `CAMR` | `ANIM_COMPONENT_CAMERA`, `scene/camera/lens.h` | `half_fov_short_tan` float, `near_z` float (`LENS_FIELDS` in `scene/camera/lens.c`); the glTF bake writes only `half_fov_short_tan` |
 | `ANMR` | `ANIM_COMPONENT_ANIMATOR`, [animator.h](../../../launcher/main/scene/animator/animator.h) | `clip` name, `speed` float, `blend_ms` float. All require step interpolation. |
 
+A [director](../../render/scene/Scene-Files.md#director) resolves a scene
+track's role path through its bindings. For [clip blocks](../../render/animation/Animation-Tracks.md#clip-blocks),
+the target's skinned animator supplies the clip slots for `ANMR.clip` name keys.
+
 [Binding any field](../../render/animation/Animation-Tracks.md#binding-any-field) adds a component.

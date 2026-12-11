@@ -152,6 +152,14 @@ sand_stamp_crossing(sand_t* s, int x0, int y0, int x1, int y1) {
     s->stamped = true;
 }
 
+static inline void
+sand_impulse_stamps_clear(sand_t* s) {
+    if (s->impulse_stamps_valid) {
+        memset(s->step_stamps, 0, sand_step_stamp_bytes(s->w, s->h));
+        s->impulse_stamps_valid = false;
+    }
+}
+
 /* Bracket one chunk-parallel pass, taking the sides of the plan that pass is
  * running on: two passes of one step can be cut differently, and a mark left
  * by one would name another chunk under the other. Stamps are per pass, not
@@ -159,6 +167,7 @@ sand_stamp_crossing(sand_t* s, int x0, int y0, int x1, int y1) {
  * one already moved. */
 static inline void
 sand_stamps_arm(sand_t* s, int side_x, int side_y) {
+    sand_impulse_stamps_clear(s);
     s->stamps_live = s->step_stamps;
     s->stamp_side_x = side_x;
     s->stamp_side_y = side_y;
@@ -167,7 +176,8 @@ sand_stamps_arm(sand_t* s, int side_x, int side_y) {
 static inline void
 sand_stamps_disarm(sand_t* s) {
     if (s->stamped) {
-        memset(s->step_stamps, 0, sand_step_stamp_bytes(s->w, s->h));
+        uint8_t* const stamps = s->step_stamps;
+        memset(stamps, 0, sand_step_stamp_bytes(s->w, s->h));
         s->stamped = false;
     }
     s->stamps_live = NULL;
@@ -526,6 +536,16 @@ extern unsigned sand_reactions_cells_dispatched;
 extern unsigned sand_reactions_defer_queued[SAND_LANE_COUNT];
 extern unsigned sand_reactions_defer_applied;
 extern unsigned sand_reactions_defer_peak_q8;
+
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
+/* Counts entry comparisons in the queue and flight lookups for host cost tests. */
+extern unsigned sand_impulse_index_checks;
+#endif
+
+#if !defined(DEVICE_BUILD) && !defined(ESP_PLATFORM)
+/* Test-only override: lets the reference arm scan for impulses while using chunk crossing stamps. */
+extern bool sand_impulse_map_off_for_test;
+#endif
 
 /* Test-only override: on, forces every pass to walk the full board even
  * where soak-only conditions hold, so a suite can diff the fast path's

@@ -9,6 +9,7 @@
 #include "asset/asset_entry.h"
 #include "collections/bits.h"
 #include "core/memory.h"
+#include "math/scalar/mathi.h"
 #include "scene/scene_asset.h"
 #include "scene/scene_internal.h"
 
@@ -18,15 +19,18 @@ enum {
     AT_HEADER_PAD = SCENE_ASSET_AT_COUNTS + (SCENE_ASSET_PART_COUNT * sizeof(uint16_t)) /* zero up to the offsets */
 };
 
+_Static_assert(SCENE_LIGHT_MODE_REALTIME == LIGHT_MODE_REALTIME && SCENE_LIGHT_MODE_BAKED == LIGHT_MODE_BAKED,
+               "the SCNE light mode byte is the light_mode_t value");
 _Static_assert(sizeof(scene_asset_name_t) == SCENE_ASSET_NAME_SIZE
                    && SCNE_FIELD_AT(scene_asset_name_t, hash, NAME_AT_HASH)
                    && SCNE_FIELD_AT(scene_asset_name_t, name, NAME_AT_TEXT),
                "SCNE names row layout");
-_Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_renderer_t) == 36
+_Static_assert(sizeof(scene_asset_transform_t) == 48 && sizeof(scene_asset_renderer_t) == 38
                    && sizeof(scene_asset_camera_t) == 16 && sizeof(scene_asset_light_t) == 20
                    && sizeof(scene_asset_skinned_renderer_t) == 100 && sizeof(scene_asset_animator_t) == 12
-                   && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 12
-                   && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8 && sizeof(r3d_copy_turn_t) == 8,
+                   && sizeof(scene_asset_settings_t) == 20 && sizeof(scene_asset_batch_t) == 16
+                   && sizeof(scene_asset_far_t) == 8 && sizeof(r3d_copy_chunk_t) == 16 && sizeof(r3d_copy_place_t) == 8
+                   && sizeof(r3d_copy_turn_t) == 8,
                "SCNE mapped row layouts");
 _Static_assert(SCENE_ASSET_AT_COUNTS == sizeof(uint16_t)
                    && SCENE_ASSET_AT_OFFSETS
@@ -81,13 +85,18 @@ nonnegative(float value) {
 static bool
 parents_pad_zero(asset_view_t entry, const scene_asset_t* scene) {
     const uint32_t end = (uint32_t)((const uint8_t*)(scene->parents + scene->entity_count) - entry.data);
-    const uint32_t padded = end + ((ENTRY_ALIGNMENT - (end % ENTRY_ALIGNMENT)) % ENTRY_ALIGNMENT);
+    const size_t padded = mathi_size_ceil(end, ENTRY_ALIGNMENT);
     return asset_entry_zero(entry, end, padded < entry.size ? padded : entry.size);
 }
 
 static bool
+root_entity_fits(const scene_asset_t* scene, uint16_t entity) {
+    return entity < scene->entity_count && scene->parents[entity] == SCENE_ASSET_PARENT_ROOT;
+}
+
+static bool
 root_row_fits(const scene_asset_t* scene, uint16_t entity, uint16_t pad) {
-    return pad == 0 && entity < scene->entity_count && scene->parents[entity] == SCENE_ASSET_PARENT_ROOT;
+    return pad == 0 && root_entity_fits(scene, entity);
 }
 
 /* A parent comes before its child, so one forward pass sees every parent first. */
@@ -100,7 +109,7 @@ parent_fits(const scene_asset_t* scene, const void* row) {
 static bool
 renderer_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_renderer_t* r = row;
-    return r->entity < scene->entity_count && text_fits(r->mesh);
+    return r->entity < scene->entity_count && (r->flags & ~SCENE_RENDERER_BACKDROP) == 0 && text_fits(r->mesh);
 }
 
 static bool
@@ -113,8 +122,9 @@ camera_fits(const scene_asset_t* scene, const void* row) {
 static bool
 light_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_light_t* light = row;
-    return root_row_fits(scene, light->entity, light->pad) && light->kind == SCENE_LIGHT_KIND_DIRECTIONAL
-           && scene_light_color_fits(light->color) && nonnegative(light->intensity);
+    return root_entity_fits(scene, light->entity) && light->mode <= SCENE_LIGHT_MODE_BAKED
+           && light->kind == SCENE_LIGHT_KIND_DIRECTIONAL && scene_light_color_fits(light->color)
+           && nonnegative(light->intensity);
 }
 
 static bool
@@ -133,10 +143,39 @@ animator_fits(const scene_asset_t* scene, const void* row) {
 }
 
 static bool
-timeline_fits(const scene_asset_timeline_t* timeline) {
-    static const uint8_t ZERO[sizeof timeline->pad] = {0};
-    return text_fits(timeline->clip) && (timeline->wrap == ANIM_CLAMP || timeline->wrap == ANIM_LOOP)
-           && memcmp(timeline->pad, ZERO, sizeof ZERO) == 0;
+director_fits(const scene_asset_t* scene, const scene_asset_director_t* row) {
+    return row->entity < scene->entity_count && text_fits(row->clip) && row->pad == 0
+           && (row->wrap == ANIM_CLAMP || row->wrap == ANIM_LOOP) && (row->flags & ~SCENE_ASSET_DIRECTOR_PLAY) == 0
+           && row->binding_first + row->binding_count <= scene->director_binding_count;
+}
+
+static bool
+cover_rows(uint32_t* end, uint32_t first, uint32_t count) {
+    if (*end != first) {
+        return false;
+    }
+    *end += count;
+    return true;
+}
+
+static bool
+director_bindings_cover(const scene_asset_t* scene) {
+    uint32_t end = 0;
+    for (int d = 0; d < scene->director_count; d++) {
+        const scene_asset_director_t* director = &scene->directors[d];
+        if (!cover_rows(&end, director->binding_first, director->binding_count)) {
+            return false;
+        }
+        const scene_asset_director_binding_t* bindings = scene->director_bindings + director->binding_first;
+        for (int b = 0; b < director->binding_count; b++) {
+            for (int before = 0; before < b; before++) {
+                if (bindings[b].track == bindings[before].track) {
+                    return false;
+                }
+            }
+        }
+    }
+    return end == scene->director_binding_count;
 }
 
 static bool
@@ -144,14 +183,14 @@ vector_finite(vec3f_t value) {
     return isfinite(value.x) && isfinite(value.y) && isfinite(value.z);
 }
 
-static bool
-target_fits(const scene_asset_t* scene, name_hash_t target) {
-    for (int i = 0; i < scene->entity_count; i++) {
+scene_row_t
+scene_asset_find_row(const scene_asset_t* scene, name_hash_t target) {
+    for (scene_row_t i = 0; i < scene->entity_count; i++) {
         if (scene->names[i].hash == target) {
-            return true;
+            return i;
         }
     }
-    return false;
+    return SCENE_ROW_NONE;
 }
 
 static bool
@@ -160,16 +199,11 @@ source_range_fits(const scene_asset_t* scene, uint16_t first, uint8_t count) {
 }
 
 static bool
-constraint_weight_fits(float weight) {
-    return weight >= 0.0F && weight <= 1.0F;
-}
-
-static bool
 position_constraint_fits(const scene_asset_t* scene, const scene_asset_position_constraint_t* position) {
     return position->entity < scene->entity_count && position->pad == 0
            && position->binding_mode <= SCENE_ASSET_BIND_LOCK_TO_TARGET_WITH_WORLD_UP
            && source_range_fits(scene, position->source_first, position->source_count)
-           && constraint_weight_fits(position->weight) && vector_finite(position->translation_offset);
+           && scene_constraint_weight_fits(position->weight) && vector_finite(position->translation_offset);
 }
 
 static bool
@@ -181,18 +215,22 @@ static bool
 aim_constraint_fits(const scene_asset_t* scene, const scene_asset_aim_constraint_t* aim) {
     const bool object_up = aim->world_up_type == SCENE_ASSET_WORLD_UP_OBJECT_UP
                            || aim->world_up_type == SCENE_ASSET_WORLD_UP_OBJECT_ROTATION_UP;
+    const bool uses_vector = aim->world_up_type == SCENE_ASSET_WORLD_UP_VECTOR
+                             || aim->world_up_type == SCENE_ASSET_WORLD_UP_OBJECT_ROTATION_UP;
     const quatf_t rotation = aim->rotation_offset;
     return aim->entity < scene->entity_count && aim->world_up_type <= SCENE_ASSET_WORLD_UP_NONE
            && (object_up ? aim->world_up_object < scene->entity_count
                          : aim->world_up_object == SCENE_ASSET_WORLD_UP_OBJECT_NONE)
-           && source_range_fits(scene, aim->source_first, aim->source_count) && constraint_weight_fits(aim->weight)
-           && direction_fits(aim->aim_vector) && direction_fits(aim->up_vector) && vector_finite(aim->world_up_vector)
-           && isfinite(rotation.x) && isfinite(rotation.y) && isfinite(rotation.z) && isfinite(rotation.w);
+           && source_range_fits(scene, aim->source_first, aim->source_count)
+           && scene_constraint_weight_fits(aim->weight) && direction_fits(aim->aim_vector)
+           && direction_fits(aim->up_vector) && (!uses_vector || direction_fits(aim->world_up_vector))
+           && fabsf(quatf_dot(rotation, rotation) - 1.0F) <= SCENE_ASSET_AIM_ROTATION_TOLERANCE;
 }
 
 static bool
 constraint_source_fits(const scene_asset_t* scene, const scene_asset_constraint_source_t* source) {
-    return constraint_weight_fits(source->weight) && target_fits(scene, source->target);
+    return scene_constraint_weight_fits(source->weight)
+           && scene_asset_find_row(scene, source->target) != SCENE_ROW_NONE;
 }
 
 static bool
@@ -212,7 +250,15 @@ settings_fit(const scene_asset_t* scene, const void* row) {
 static bool
 batch_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_batch_t* b = row;
-    return b->renderer < scene->renderer_count && b->copy_count > 0;
+    return b->renderer < scene->renderer_count && b->copy_count > 0 && b->reserved == 0
+           && (b->far == SCENE_ASSET_FAR_NONE || b->far < scene->far_count);
+}
+
+static bool
+far_fits(const scene_asset_t* scene, const void* row) {
+    const scene_asset_far_t* far = row;
+    return far->renderer < scene->renderer_count && far->reserved == 0 && isfinite(far->error) && far->error > 0.0F
+           && scene->renderers[far->renderer].colour_set == 0;
 }
 
 static bool
@@ -227,20 +273,55 @@ turn_fits(const void* row) {
     return t->largest < 4U;
 }
 
+/* Whether an earlier batch already draws `renderer`. */
+static bool
+renderer_taken(const scene_asset_t* scene, int before, uint16_t renderer) {
+    for (int j = 0; j < before; j++) {
+        if (scene->batches[j].renderer == renderer) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A far renderer shares its batch's entity, and no batch draws it and no earlier batch takes it as its far. */
+static bool
+far_owned_once(const scene_asset_t* scene, int i) {
+    const scene_asset_batch_t* b = &scene->batches[i];
+    const uint16_t renderer = scene->fars[b->far].renderer;
+    if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity
+        || renderer_taken(scene, scene->batch_count, renderer)) {
+        return false;
+    }
+    for (int j = 0; j < i; j++) {
+        const scene_asset_batch_t* other = &scene->batches[j];
+        if (other->far != SCENE_ASSET_FAR_NONE && scene->fars[other->far].renderer == renderer) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Batches take the copies and chunks in turn, every one, and a renderer at most once. */
 static bool
 batches_cover(const scene_asset_t* scene) {
     uint32_t copies = 0;
     uint32_t chunks = 0;
+    int fars = 0;
     for (int i = 0; i < scene->batch_count; i++) {
         const scene_asset_batch_t* b = &scene->batches[i];
-        if (b->first_copy != copies || b->first_chunk != chunks) {
+        if (!cover_rows(&copies, b->first_copy, b->copy_count)
+            || !cover_rows(&chunks, b->first_chunk, (uint32_t)r3d_batch_chunks(b->copy_count))) {
             return false;
         }
-        copies += b->copy_count;
-        chunks += (uint32_t)r3d_batch_chunks(b->copy_count);
+        if (b->far != SCENE_ASSET_FAR_NONE) {
+            if (!far_owned_once(scene, i)) {
+                return false;
+            }
+            fars++;
+        }
     }
-    return copies == scene->copy_count && chunks == scene->chunk_count;
+    return copies == scene->copy_count && chunks == scene->chunk_count && fars == scene->far_count;
 }
 
 typedef struct {
@@ -265,7 +346,9 @@ static const part_layout_t LAYOUT[SCENE_ASSET_PART_COUNT] = {
     PART_LAYOUT(chunks, chunk_count),
     PART_LAYOUT(places, copy_count),
     {sizeof(r3d_copy_turn_t), offsetof(scene_asset_t, turns), offsetof(scene_asset_t, copy_count)},
-    PART_LAYOUT(timeline, timeline_count),
+    PART_LAYOUT(fars, far_count),
+    PART_LAYOUT(directors, director_count),
+    PART_LAYOUT(director_bindings, director_binding_count),
     PART_LAYOUT(position_constraints, position_constraint_count),
     PART_LAYOUT(aim_constraints, aim_constraint_count),
     PART_LAYOUT(sources, source_count),
@@ -289,7 +372,12 @@ row_fits(const scene_asset_t* scene, int part, const void* row) {
         case SCENE_ASSET_CHUNKS: return chunk_fits(row);
         case SCENE_ASSET_PLACES: return true;
         case SCENE_ASSET_TURNS: return turn_fits(row);
-        case SCENE_ASSET_TIMELINE: return timeline_fits(row);
+        case SCENE_ASSET_FARS: return far_fits(scene, row);
+        case SCENE_ASSET_DIRECTORS: return director_fits(scene, row);
+        case SCENE_ASSET_DIRECTOR_BINDINGS: {
+            const scene_asset_director_binding_t* binding = row;
+            return binding->entity < scene->entity_count && binding->track != NAME_HASH_NONE && binding->pad == 0;
+        }
         case SCENE_ASSET_POSITION_CONSTRAINTS: return position_constraint_fits(scene, row);
         case SCENE_ASSET_AIM_CONSTRAINTS: return aim_constraint_fits(scene, row);
         case SCENE_ASSET_CONSTRAINT_SOURCES: return constraint_source_fits(scene, row);
@@ -341,9 +429,9 @@ check_rows(const scene_asset_t* scene) {
                 return ASSET_ERR_FORMAT;
             }
         }
-        if (part == SCENE_ASSET_LIGHTS || part == SCENE_ASSET_SKINS || part == SCENE_ASSET_ANIMATORS
-            || part == SCENE_ASSET_POSITION_CONSTRAINTS || part == SCENE_ASSET_AIM_CONSTRAINTS
-            || part == SCENE_ASSET_HINGES || part == SCENE_ASSET_BATCHES) {
+        if (part == SCENE_ASSET_CAMERAS || part == SCENE_ASSET_DIRECTORS || part == SCENE_ASSET_LIGHTS
+            || part == SCENE_ASSET_SKINS || part == SCENE_ASSET_ANIMATORS || part == SCENE_ASSET_POSITION_CONSTRAINTS
+            || part == SCENE_ASSET_AIM_CONSTRAINTS || part == SCENE_ASSET_HINGES || part == SCENE_ASSET_BATCHES) {
             const uint16_t limit = part == SCENE_ASSET_BATCHES ? scene->renderer_count : scene->entity_count;
             const asset_status_t status = indices_unique(rows, layout->stride, count, limit);
             if (status != ASSET_OK) {
@@ -357,7 +445,7 @@ check_rows(const scene_asset_t* scene) {
 asset_status_t
 scene_asset_open(asset_view_t entry, scene_asset_t* out) {
     *out = (scene_asset_t){0};
-    /* Report a version mismatch even when the entry is shorter than this header. */
+    /* Older entries can have shorter headers, so check the version first. */
     if (entry.size >= sizeof(uint16_t) && asset_read_u16(entry.data) != SCENE_ASSET_VERSION) {
         return ASSET_ERR_VERSION;
     }
@@ -369,8 +457,7 @@ scene_asset_open(asset_view_t entry, scene_asset_t* out) {
     const uint16_t entities = count(entry, SCENE_ASSET_NAMES);
     if (count(entry, SCENE_ASSET_TRANSFORMS) != entities || count(entry, SCENE_ASSET_PARENTS) != entities
         || count(entry, SCENE_ASSET_TURNS) != count(entry, SCENE_ASSET_PLACES) || entities == SCENE_ROW_NONE
-        || count(entry, SCENE_ASSET_SETTINGS) != 1 || count(entry, SCENE_ASSET_TIMELINE) > 1
-        || !asset_entry_zero(entry, AT_HEADER_PAD, SCENE_ASSET_AT_OFFSETS)) {
+        || count(entry, SCENE_ASSET_SETTINGS) != 1 || !asset_entry_zero(entry, AT_HEADER_PAD, SCENE_ASSET_AT_OFFSETS)) {
         return ASSET_ERR_FORMAT;
     }
     scene_asset_t scene = {0};
@@ -410,7 +497,7 @@ scene_asset_open(asset_view_t entry, scene_asset_t* out) {
         return ASSET_ERR_FORMAT;
     }
     asset_status_t checked = check_rows(&scene);
-    if (checked == ASSET_OK && !batches_cover(&scene)) {
+    if (checked == ASSET_OK && (!batches_cover(&scene) || !director_bindings_cover(&scene))) {
         checked = ASSET_ERR_FORMAT;
     }
     if (checked == ASSET_OK) {
@@ -425,7 +512,7 @@ scene_asset_batch(const scene_asset_t* asset, int row, const r3d_lit_mesh_t* mes
     return (r3d_batch_t){.chunks = chunks + batch->first_chunk,
                          .places = asset->places + batch->first_copy,
                          .turns = asset->turns + batch->first_copy,
-                         .colour_stride = (uint32_t)(mesh->colors != NULL ? mesh->vertex_count : mesh->triangle_count),
+                         .colour_stride = r3d_lit_mesh_colour_stride(mesh),
                          .copy_radius = r3d_batch_copy_radius(mesh),
                          .copy_count = batch->copy_count,
                          .chunk_count = (uint16_t)r3d_batch_chunks(batch->copy_count)};

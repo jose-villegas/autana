@@ -369,9 +369,10 @@ measure_mode(const colour_scene_t* scene, colour_mode_t mode, gfx_dither_mode_t 
     TEST_ASSERT_NOT_NULL(prev_grid);
     prev_grid_valid = false;
 
-    sand_t sim;
-    sand_init(&sim, grid, CM_GRID_W, CM_GRID_H, 0xC0107000U);
-    scene->build(&sim);
+    sand_t* const sim = malloc(sizeof *sim);
+    TEST_ASSERT_NOT_NULL(sim);
+    sand_init(sim, grid, CM_GRID_W, CM_GRID_H, 0xC0107000U);
+    scene->build(sim);
 
     const bool indexed = mode != CM_MODE_FULL;
     gfx_indexed_repaint_kind_t kind = GFX_INDEXED_REPAINT_RAW;
@@ -391,7 +392,7 @@ measure_mode(const colour_scene_t* scene, colour_mode_t mode, gfx_dither_mode_t 
     int64_t cells_marked_total = 0;
 
     for (int i = 0; i < CM_MEASURED_FRAMES; i++) {
-        measure_mode_frame(&sim, grid, i, scene, indexed, kind, class_table, cell_table, &draw_total, &present_total,
+        measure_mode_frame(sim, grid, i, scene, indexed, kind, class_table, cell_table, &draw_total, &present_total,
                            &cells_marked_total);
     }
 
@@ -406,6 +407,7 @@ measure_mode(const colour_scene_t* scene, colour_mode_t mode, gfx_dither_mode_t 
     free(grid);
     memory_free(prev_grid);
     prev_grid = NULL;
+    free(sim);
 }
 
 static const char* const mode_names[] = {"FULL", "256", "16"};
@@ -506,16 +508,16 @@ test_the_start_button_itself_does_not_crash_the_menu(void) {
 
 #endif /* DEVICE_BUILD */
 
+#ifdef DEVICE_BUILD
 void
 run_sand_colour_modes_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_indexed_mode_does_not_survive_a_return_to_the_menu);
     RUN_TEST(test_the_start_button_itself_does_not_crash_the_menu);
     RUN_TEST(test_mixed_flip);
     RUN_TEST(test_gas_over_pile);
     RUN_TEST(test_levelling_pool);
     RUN_TEST(test_settled_pour);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_sand_colour_modes_suite);
+SUITE_DEVICE_ONLY(run_sand_colour_modes_suite, "exercises sand through device framebuffer layout changes");

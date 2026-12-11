@@ -8,9 +8,9 @@ from gltf.gltf_read import ASSET_SUFFIXES
 from r3d import log, ray_query
 from r3d.gltf_mesh import load_gltf_mesh
 from r3d.import_settings import BLEND_SUFFIX, SettingsError, lfs_pointer_oid, source_files
+from r3d.light import drop_masked
 from r3d.obj import load_mtl, load_obj, load_textures
 from r3d.path_bake import PathLight
-from r3d.poses import either_way, sample_camera_path
 
 
 def load_source(settings, texture_dtype=np.float64):
@@ -28,7 +28,8 @@ def load_source(settings, texture_dtype=np.float64):
     log(f"loaded {len(p)} vertices, {len(tri_v)} triangles, {len(names)} materials")
     textures = load_textures(obj_path.parent, materials, names, texture_dtype)
     return SimpleNamespace(p=p, uv=uv, tri_v=tri_v, tri_t=tri_t, tri_m=tri_m, names=names, materials=materials,
-                           textures=textures, colors=None, tri_o=tri_o, object_names=object_names)
+                           textures=textures, colors=None, tri_o=tri_o, object_names=object_names,
+                           **sides(settings, names))
 
 
 def load_glb_source(settings):
@@ -40,12 +41,29 @@ def load_glb_source(settings):
                            tri_t=tri_v.copy(), tri_m=np.array(mesh.tri_m, dtype=np.int64), names=mesh.names,
                            materials={}, textures=[None] * len(mesh.names),
                            tri_o=np.asarray(mesh.tri_o, dtype=np.int64), object_names=mesh.object_names,
-                           colors=np.array(mesh.colors, dtype=np.float64))
+                           colors=np.array(mesh.colors, dtype=np.float64), **sides(settings, mesh.names))
+
+
+def sides(settings, names):
+    """two_sided: whether any material is double_sided, so colours hold a back beside the front
+    (lit_mesh.both_sides()); far_skin: what a midsurface sheet shows from behind, set by the import's collapse
+    (midsurface.collapse()), None until then."""
+    return dict(two_sided=any(name in settings.double_sided for name in names), far_skin=None)
 
 
 def with_triangles(src, tri_v, tri_t, tri_m, **attributes):
-    """`src` with other triangles and optional replacement vertex, UV or material arrays."""
-    return SimpleNamespace(**(vars(src) | dict(tri_v=tri_v, tri_t=tri_t, tri_m=tri_m) | attributes))
+    """`src` with other triangles and optional replacement vertex, UV or material arrays; `src`'s SurfaceTable is
+    not carried over, so the copy does not keep `src` alive."""
+    kept = {key: value for key, value in vars(src).items() if key != "_surface_table"}
+    return SimpleNamespace(**(kept | dict(tri_v=tri_v, tri_t=tri_t, tri_m=tri_m) | attributes))
+
+
+def alpha_kept_source(src, keep_alpha):
+    """Source faces surviving the triangle alpha mask, and their mask in source order."""
+    if keep_alpha is None:
+        return src, slice(None)
+    tri_v, tri_t, tri_m, keep = drop_masked(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m, src.textures, keep_alpha)
+    return with_triangles(src, tri_v, tri_t, tri_m, tri_o=src.tri_o[keep]), keep
 
 
 def camera_filter(source, *, alpha=True):
@@ -56,8 +74,9 @@ def camera_filter(source, *, alpha=True):
     hidden = hidden if hidden is not None and hidden.any() else None
     if alpha is None and hidden is None:
         return None
-    return lambda hits, where: ((True if hidden is None else ~hidden[hits]) &
-                               (True if alpha is None else alpha(hits, where)))
+    from r3d.light import AlphaTest
+
+    return AlphaTest(source, None if alpha is None else alpha.keep_alpha, hidden)
 
 
 PATH_LIGHTS = {}
@@ -79,14 +98,3 @@ def path_light_for(src, job, scene, variant=None):
         PATH_LIGHTS.clear()
         PATH_LIGHTS[key] = PathLight(src, scene.lights, settings.double_sided, job.bake.indirect, boost, variant)
     return PATH_LIGHTS[key]
-
-
-def camera_path_poses(scene, visibility, every_ms=None, either_way_up=True):
-    """The scene camera's path sampled every `every_ms` (the visibility
-    step's own when None) at the step's size, through a square view that
-    covers the panel held either way up unless `either_way_up` is False."""
-    camera = scene.camera.component
-    width, height = visibility.size
-    poses = sample_camera_path(camera.path.animation, camera.path.node,
-                               every_ms or visibility.every_ms, width, height, camera.half_fov_short_tan, camera.near_z)
-    return either_way(*poses) if either_way_up else poses

@@ -57,7 +57,7 @@ make_slab(slab_t* s, int16_t reach, int16_t y, uint16_t color) {
         bounds = box3s_extend(bounds, vec3s_from_array(s->corners[i]));
     }
     s->faces[0] = s->faces[1] = color;
-    s->cluster = (r3d_lit_cluster_t){0, 4, 0, 2, bounds, true};
+    s->cluster = (r3d_lit_cluster_t){0, 4, 0, 2, bounds, true, 0, 0};
     s->node = (r3d_lit_node_t){bounds, 0, 1, true};
     s->mesh = r3d_quad_mesh(s->corners, NULL, s->faces, &s->cluster, &s->node);
 }
@@ -76,8 +76,8 @@ draw_street(void) {
     TEST_ASSERT_NOT_NULL(s);
     make_slab(&s->ground, GROUND_REACH, 0, GROUND_COLOR);
     make_slab(&s->street, STREET_REACH, STREET_GAP, STREET_COLOR);
-    s->instances[0] = (r3d_instance_t){&s->ground.mesh, NULL, NULL, NULL};
-    s->instances[1] = (r3d_instance_t){&s->street.mesh, NULL, NULL, NULL};
+    s->instances[0] = (r3d_instance_t){&s->ground.mesh, NULL, NULL, NULL, false};
+    s->instances[1] = (r3d_instance_t){&s->street.mesh, NULL, NULL, NULL, false};
     s->raster =
         (raster_t){.instances = s->instances, .instance_count = 2, .width = SIZE, .height = SIZE, .clear = CLEAR};
     s->raster.scratch = malloc(raster_scratch_bytes(&s->raster));

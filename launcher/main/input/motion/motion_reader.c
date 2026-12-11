@@ -86,7 +86,7 @@ update_rest_learning(const input_motion_t* sample, int64_t elapsed) {
 #endif
     const vec3f_t a = vec3f_scale(vec3f_from_vec3i(sample->acceleration), 1.0F / INPUT_ACCEL_ONE_G);
     const uint32_t rest_dt_us = elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed;
-    if (imu_rest_step(&rest, sample, rest_dt_us, gravity_accel_trusted(sqrtf(vec3f_dot(a, a)))) == IMU_REST_DONE
+    if (imu_rest_step(&rest, sample, rest_dt_us, gravity_accel_trusted(vec3f_length(a))) == IMU_REST_DONE
         && input_learn_gyro_offset(imu_rest_mean(&rest).rotation)) {
         gravity_clear_gyro_bias(&gravity);
     }

@@ -437,8 +437,7 @@ draw_hud(void) {
         draw_offsets();
     }
     if (panel_max_x >= 0) {
-        if (snprintf(line, sizeof line, "PANEL X %d-%d Y %d-%d", panel_min_x, panel_max_x, panel_min_y, panel_max_y)
-            < 0) {
+        if (snprintf(line, sizeof line, "X %d-%d Y %d-%d", panel_min_x, panel_max_x, panel_min_y, panel_max_y) < 0) {
             line[0] = '\0';
         }
         hud_line(3, line);
@@ -596,10 +595,11 @@ read_motion(uint32_t dt_ms) {
                  "grav_mg %d,%d,%d bias_dps10 %d,%d,%d samples %d lost %d drain_us %lld",
                  raw_acceleration.x, raw_acceleration.y, raw_acceleration.z, (int)lroundf(motion_probe.tilt_deg),
                  motion_probe.bearing_deg, (int)lroundf(g.x * INPUT_ACCEL_ONE_G), (int)lroundf(g.y * INPUT_ACCEL_ONE_G),
-                 (int)lroundf(hypotf(g.x, g.y) * MOTION_STRENGTH_ONE), (int)lroundf(input_shake() * SHAKE_SHARED_FULL),
-                 motion.turn_speed, motion.rotation.x, motion.rotation.y, motion.rotation.z, display_quarter_now(),
-                 (int)down_mg.x, (int)down_mg.y, (int)down_mg.z, (int)bias_dps10.x, (int)bias_dps10.y,
-                 (int)bias_dps10.z, motion_samples, motion_lost, (long long)motion_drain_us);
+                 (int)lroundf(vec2f_length(vec3f_xy(g)) * MOTION_STRENGTH_ONE),
+                 (int)lroundf(input_shake() * SHAKE_SHARED_FULL), motion.turn_speed, motion.rotation.x,
+                 motion.rotation.y, motion.rotation.z, display_quarter_now(), (int)down_mg.x, (int)down_mg.y,
+                 (int)down_mg.z, (int)bias_dps10.x, (int)bias_dps10.y, (int)bias_dps10.z, motion_samples, motion_lost,
+                 (long long)motion_drain_us);
         motion_samples = 0;
         motion_lost = 0;
         motion_drain_us = 0;
@@ -699,7 +699,7 @@ update_imu_round(uint32_t dt_ms, const input_t* input) {
         LOG_IMU_LINE("turn ms %u down %.*f %.*f %.*f accel %.*f %.*f %.*f gyro_deg %.1f", (unsigned)imu_round.trace_ms,
                      IMU_GRAVITY_DIGITS, (double)down.x, IMU_GRAVITY_DIGITS, (double)down.y, IMU_GRAVITY_DIGITS,
                      (double)down.z, IMU_GRAVITY_DIGITS, (double)direction.x, IMU_GRAVITY_DIGITS, (double)direction.y,
-                     IMU_GRAVITY_DIGITS, (double)direction.z, (double)sqrtf(vec3f_dot(turn_gyro_deg, turn_gyro_deg)));
+                     IMU_GRAVITY_DIGITS, (double)direction.z, (double)vec3f_length(turn_gyro_deg));
     }
     if (previous != IMU_PROBE_DONE && imu_round.step == IMU_PROBE_DONE) {
         imu_flash_ms = IMU_DONE_FLASH_MS;
@@ -994,8 +994,8 @@ draw_motion(void) {
     }
     hud_line(2, line);
     if (snprintf(line, sizeof line, "F %s,%s S%d K%d T%d", values[VALUE_FILTER_X], values[VALUE_FILTER_Y],
-                 (int)lroundf(hypotf(g.x, g.y) * MOTION_STRENGTH_ONE), (int)lroundf(input_shake() * SHAKE_SHARED_FULL),
-                 motion.turn_speed)
+                 (int)lroundf(vec2f_length(vec3f_xy(g)) * MOTION_STRENGTH_ONE),
+                 (int)lroundf(input_shake() * SHAKE_SHARED_FULL), motion.turn_speed)
         < 0) {
         line[0] = '\0';
     }

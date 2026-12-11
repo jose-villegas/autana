@@ -64,6 +64,11 @@ mathx_mul(int32_t a, int32_t b) {
 }
 
 static inline int32_t
+mathx_diff_products(int32_t a, int32_t b, int32_t c, int32_t d) {
+    return mathx_sub(mathx_mul(a, b), mathx_mul(c, d));
+}
+
+static inline int32_t
 mathx_div(int32_t num, int32_t den) {
     if (den == 0) {
         return num > 0 ? INT32_MAX : (num < 0 ? INT32_MIN : 0);
@@ -274,14 +279,20 @@ mathx_half_cos(int32_t turns) {
     return mathx_cos_turns(turns / 2);
 }
 
+/* The templates' widening operations (docs/math/Conventions.md#templates), not for callers. */
 static inline int32_t
-mathx_wadd(int32_t a, int32_t b) {
-    return mathx_add(a, b);
+_mathx_wmul(int32_t a, int32_t b) {
+    return mathx_mul(a, b);
 }
 
 static inline int32_t
-mathx_wmul(int32_t a, int32_t b) {
-    return mathx_mul(a, b);
+_mathx_wmadd(int32_t a, int32_t b, int32_t acc) {
+    return mathx_add(acc, mathx_mul(a, b));
+}
+
+static inline int32_t
+_mathx_wmsub(int32_t a, int32_t b, int32_t acc) {
+    return mathx_sub(acc, mathx_mul(a, b));
 }
 
 static inline int32_t

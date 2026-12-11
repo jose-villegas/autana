@@ -32,7 +32,7 @@ check_path(void) {
     if (scene_provider.path_ms == NULL || scene_provider.seek == NULL) {
         return false;
     }
-    const uint32_t duration = animator_clip_duration_ms(camera, 0);
+    const uint32_t duration = director_duration_ms(camera_director(camera));
     if (duration == 0 || scene_provider.path_ms() != duration) {
         return false;
     }

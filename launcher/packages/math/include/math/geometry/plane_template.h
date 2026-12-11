@@ -15,6 +15,9 @@ enum {
     PLANE_FRUSTUM_COUNT,
 };
 
+/* A mask holding every frustum plane. */
+#define PLANE_FRUSTUM_ALL ((1U << PLANE_FRUSTUM_COUNT) - 1U)
+
 #define MATH_DEFINE_PLANE(P, V, R, M, L, T, OPS)                                                                       \
     typedef struct {                                                                                                   \
         V##_t normal;                                                                                                  \
@@ -48,7 +51,7 @@ enum {
     static inline __attribute__((always_inline)) P##_t P##_from_rows(const M##_t* m, T a, T b, T c, T e) {             \
         T w[4];                                                                                                        \
         for (int j = 0; j < 4; j++) {                                                                                  \
-            w[j] = OPS##_add(OPS##_add(OPS##_mul(a, m->m[0][j]), OPS##_mul(b, m->m[1][j])), OPS##_mul(c, m->m[2][j])); \
+            w[j] = _##OPS##_wmadd(c, m->m[2][j], _##OPS##_wmadd(b, m->m[1][j], OPS##_mul(a, m->m[0][j])));             \
         }                                                                                                              \
         return (P##_t){{w[0], w[1], w[2]}, OPS##_add(w[3], e)};                                                        \
     }                                                                                                                  \

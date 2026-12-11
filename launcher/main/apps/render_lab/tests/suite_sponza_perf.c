@@ -45,7 +45,7 @@
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span_internal.h"
 #include "render/raster_internal.h"
-#include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "services/build_id.h"
@@ -147,7 +147,7 @@ bench_open(const r3d_instance_t* instance) {
 
 static __attribute__((noinline)) void
 view_at(const r3d_lit_mesh_t* mesh, uint32_t t_ms, r3d_lens_t* lens) {
-    (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+    director_seek(camera_entity, t_ms);
     const resolution_step_t size = render_lab_render_size(GFX_WIDTH, GFX_HEIGHT);
     const render_view_t view = sponza_suite_view(flythrough, sponza, camera_entity,
                                                  (viewport_t){size.width, size.height, perf_quarter->quarter});
@@ -231,18 +231,18 @@ open_the_meshes(void) {
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(bake), baked_sponza.bake);
     const char* id = renderer_mesh_id(bake);
     TEST_ASSERT_NOT_NULL_MESSAGE(id, baked_sponza.bake);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, &bake_mesh), id);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(ASSET_OK, r3d_lit_mesh_open(pack, id, &bake_mesh, NULL), id);
 }
 
 /* The bake's draw split into its stages, one core, as the mean over the
  * flythrough's poses: each stage is the difference of two stopped draws. */
 static __attribute__((noinline)) void
 report_stage_split(void) {
-    const r3d_instance_t instance = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t instance = {&bake_mesh, NULL, NULL, NULL, false};
     bench_t* b = bench_open(&instance);
     const raster_buffers_t* parts = &b->buffers;
     const r3d_lens_t* lens = &b->lens;
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     int64_t stopped[4] = {0};
     int poses = 0;
     for (uint32_t t_ms = 0; t_ms < period; t_ms += SPONZA_POSE_EVERY_MS) {
@@ -285,7 +285,7 @@ void
 test_sponza_draw_stage_breakdown(void) {
     open_the_meshes();
     report_stage_split();
-    const r3d_instance_t atrium = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t atrium = {&bake_mesh, NULL, NULL, NULL, false};
     bench_t* b = bench_open(&atrium);
     view_at(atrium.mesh, 0, &b->lens);
     const r3d_lens_t* lens = &b->lens;
@@ -332,7 +332,7 @@ report_frame_cost(const char* label, const char* object_name, const r3d_instance
             size = mesh->clusters[i].triangle_count;
         }
     }
-    const uint32_t period = animator_clip_duration_ms(camera_entity, 0);
+    const uint32_t period = director_duration_ms(camera_entity);
     ESP_LOGI(TAG,
              "CAPTURE build_id=%s pack_crc32=%08x object=%s size=%d cull=%ld period_ms=%u "
              "pose_every_ms=%u raster=%dx%d present=%d" LAB_PERF_QUARTER_FORMAT,
@@ -352,7 +352,7 @@ report_frame_cost(const char* label, const char* object_name, const r3d_instance
     int samples = 0;
     const int pick_every = raster_settings(&b->raster).lod.pick_every;
     for (uint32_t t_ms = 0; t_ms < period; t_ms += SPONZA_PERF_POSE_EVERY_MS) {
-        (void)animator_seek(camera_entity, ANIMATOR_CURRENT, t_ms);
+        director_seek(camera_entity, t_ms);
         const render_view_t view = sponza_suite_view(flythrough, sponza, camera_entity,
                                                      (viewport_t){GFX_WIDTH, GFX_HEIGHT, perf_quarter->quarter});
         if (placed) {
@@ -428,7 +428,7 @@ test_sponza_frame_cost_along_the_flythrough(void) {
      * a meshlet size capture and the docs' board stage read. */
     static const perf_budget_t showcase_budget[LAB_PERF_QUARTER_COUNT] = {{41877, 53439}, {39437, 49049}};
     static const perf_budget_t cull_off_budget[LAB_PERF_QUARTER_COUNT] = {{61138, 67896}, {58104, 66246}};
-    const r3d_instance_t shown = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t shown = {&bake_mesh, NULL, NULL, NULL, false};
     report_frame_cost(baked_sponza.bake, baked_sponza.bake, &shown, false, showcase_budget);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, cull), 0));
     report_frame_cost("cull_off", baked_sponza.bake, &shown, false, cull_off_budget);
@@ -442,48 +442,32 @@ test_sponza_frame_cost_placed(void) {
     /* Worst of a 5-run capture on 20E8, + 1%; per quarter, portrait then
      * landscape. */
     static const perf_budget_t placed_budget[LAB_PERF_QUARTER_COUNT] = {{39512, 49324}, {36129, 42843}};
-    const r3d_instance_t placed = {&bake_mesh, NULL, NULL, NULL};
+    const r3d_instance_t placed = {&bake_mesh, NULL, NULL, NULL, false};
     report_frame_cost("placed", baked_sponza.bake, &placed, true, placed_budget);
     TEST_PASS();
 }
 
 /* `tests` once per perf quarter, with the scene loaded. */
-static void
-run_with_sponza(void (*tests)(void)) {
+void
+run_sponza_perf_suite(void) {
     sponza_suite_t loaded = sponza_suite_load();
-    sponza = loaded.scene;
+    sponza = loaded.base.scene;
     pack = asset_store_loaded(loaded.load);
     flythrough = loaded.lens;
     camera_entity = handle_is_none(sponza) ? ENTITY_NONE : entity_find(sponza, name_hash(sponza_cameras[0]));
     (void)render_lab_apply_camera_settings(camera_entity);
     for (size_t q = 0; q < LAB_PERF_QUARTER_COUNT; q++) {
         perf_quarter = &lab_perf_quarters[q];
-        tests();
+        RUN_TEST_CASE(test_sponza_draw_stage_breakdown, perf_quarter->name);
+        RUN_TEST_CASE(test_sponza_frame_cost_along_the_flythrough, perf_quarter->name);
+        RUN_TEST_CASE(test_sponza_frame_cost_placed, perf_quarter->name);
     }
-    loaded = (sponza_suite_t){sponza, loaded.load, flythrough, loaded.arena_mark};
     sponza_suite_release(&loaded);
     sponza = ENTITY_NONE;
     pack = NULL;
     flythrough = NULL;
 }
 
-static void
-perf_tests(void) {
-    RUN_TEST_CASE(test_sponza_draw_stage_breakdown, perf_quarter->name);
-    RUN_TEST_CASE(test_sponza_frame_cost_along_the_flythrough, perf_quarter->name);
-    RUN_TEST_CASE(test_sponza_frame_cost_placed, perf_quarter->name);
-}
-
-void
-run_sponza_perf_suite(void) {
-    run_with_sponza(perf_tests);
-}
-
-#else /* !DEVICE_BUILD */
-
-void
-run_sponza_perf_suite(void) {}
-
 #endif /* DEVICE_BUILD */
 
-SUITE_REGISTER(run_sponza_perf_suite);
+SUITE_DEVICE_ONLY(run_sponza_perf_suite, "measures device performance with the live graphics target");

@@ -120,7 +120,7 @@ test_orbit_motion_pose_stands_at_the_distance_looking_at_the_target_and_level(vo
     const orbit_motion_t orbit = orbit_at(40.0F * MATH_RADIANS_PER_DEGREE, 25.0F * MATH_RADIANS_PER_DEGREE);
     const transformf_t pose = orbit_motion_pose(&orbit);
     const vec3f_t to_target = vec3f_sub(TARGET, pose.position);
-    const float d = sqrtf(vec3f_dot(to_target, to_target));
+    const float d = vec3f_length(to_target);
     TEST_ASSERT_FLOAT_WITHIN(STATE_EPSILON, expf(orbit.at.log_dist), d);
     const vec3f_t forward = quatf_rotate(pose.rotation, vec3f_unit_z());
     TEST_ASSERT_FLOAT_WITHIN(STATE_EPSILON, 1.0F, vec3f_dot(forward, vec3f_scale(to_target, 1.0F / d)));

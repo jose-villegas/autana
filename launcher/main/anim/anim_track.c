@@ -41,9 +41,12 @@ hermite(const anim_track_t* track, int lo, float s, float dt, float* out) {
     const float* p1 = key_value(track, lo + 1);
     const float* m0 = key_tangent(track, lo, true);
     const float* m1 = key_tangent(track, lo + 1, false);
+    const float h00 = fmaf(2.0F, s3, -(3.0F * s2)) + 1.0F;
+    const float h10 = (fmaf(-2.0F, s2, s3) + s) * dt;
+    const float h01 = fmaf(-2.0F, s3, 3.0F * s2);
+    const float h11 = (s3 - s2) * dt;
     for (int i = 0; i < track->width; i++) {
-        out[i] = (((2.0F * s3) - (3.0F * s2) + 1.0F) * p0[i]) + ((s3 - (2.0F * s2) + s) * dt * m0[i])
-                 + (((-2.0F * s3) + (3.0F * s2)) * p1[i]) + ((s3 - s2) * dt * m1[i]);
+        out[i] = mathf_dot3c(h10, m0[i], h01, p1[i], h11, m1[i], h00 * p0[i]);
     }
     if (track->quaternion) {
         store_quat(quatf_normalize(load_quat(out)), out);

@@ -18,6 +18,7 @@
 | [render_diff.sh](render_diff.sh) | Shell entry point for image comparisons. |
 | [render_temporal.py](render_temporal.py) | Adds triangle-scale temporal metrics to video CSVs and composes labelled look-range videos. |
 | [render_compare.py](render_compare.py) | Builds the A, B and difference sheet, the side-by-side video, the zoomed crops and the change numbers; every panel is labelled by `--label-a` and `--label-b`, which stills require. |
+| [object_pixels.py](object_pixels.py) | Counts the pixels each source object draws in a triangle ID capture and lists the objects one revision never draws along the path where another does. |
 | [render_compare.sh](render_compare.sh) | Runs a scene at two revisions and compares the images: `--script S [--clear RRGGBB] [--video [--fps N]] [--crops N] A B [--render LABEL "ARGS"]`; `--reference SCENE --poses FILE` scores one render's whole path against the source model. |
 | [render_png.py](render_png.py) | Converts host BMP frames to PNG. |
 | [render_qemu.sh](render_qemu.sh) | Captures a QEMU screen and compares it with a host render. |
@@ -133,4 +134,4 @@ geometry or render sizes fail. Monitor logs cannot supply this table.
 
 `python launcher/tools/render/pinhole_rays.py rays SCENE.scene.toml --mesh DRAWN.bundle --video FRAMES.avi --dt MS` traces enclosed sky in a HUD-free host video made with `--quarter 1`. It reports raster misses, geometry holes and random-pixel projection agreement (which should approach one). `--frames 0,1,2` selects zero-based video frames; `--against OTHER.bundle ...` compares each hole with other geometry at neighbouring drawn depth. Mitsuba's scalar CPU variant needs no LLVM runtime.
 
-`python launcher/tools/render/pinhole_rays.py shown SCENE.scene.toml --object OBJECT START.bundle ...` estimates visible triangles for each fitted start using the selected object's fit coverage spacing and square coverage view at its pose size. First-hit front-face rays use Mitsuba's LLVM CPU variant and require libLLVM. The count estimates post-fit pruning coverage; it is not the GPU raster count.
+`python launcher/tools/render/pinhole_rays.py shown SCENE.scene.toml --object OBJECT START.bundle ...` estimates visible triangles for each fitted start in the selected object's training probe faces. First-hit front-face rays use Mitsuba's LLVM CPU variant and require libLLVM. The count uses first-hit rays at the fit’s render scale.

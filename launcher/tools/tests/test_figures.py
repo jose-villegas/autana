@@ -126,6 +126,21 @@ class GifFromAviTests(Folder):
         self.assertEqual(tuple(shown[0][2, 0]), colours[100])  # counterclockwise: top-left goes to bottom-left
         self.assertEqual(info["duration"], 200)
 
+    def test_crop_box_uses_the_rotated_frame(self):
+        colours = palette_colours()
+        picture = Image.new("RGB", (3, 2), colours[0])
+        picture.putpixel((0, 0), colours[100])
+        avi = self.folder / "clip.avi"
+        output = self.folder / "clip.gif"
+        avi.write_bytes(avi_bytes(3, 2, [picture], 100))
+
+        figures.main(["gif", str(avi), str(output), "--fps", "10", "--quarter", "1",
+                      "--crop-box", "0", "1", "1", "3"])
+
+        shown, _ = self.gif_frames(output)
+        self.assertEqual(shown[0].shape, (2, 1, 3))
+        self.assertEqual(tuple(shown[0][1, 0]), colours[100])
+
     def test_rate_replaces_the_avis_own(self):
         frames = [Image.new("RGB", (2, 2), palette_colours()[index]) for index in range(4)]
         avi = self.folder / "clip.avi"
@@ -324,18 +339,6 @@ class SaveGifInputTests(Folder):
 
 
 class OklabTests(Folder):
-    def test_white_black_and_greys(self):
-        greys = np.array([[level] * 3 for level in range(0, 256, 15)] + [[255] * 3], np.uint8)
-        lab = figures.oklab(greys)
-        self.assertTrue(np.allclose(lab[-1], [1, 0, 0], atol=1e-3))
-        self.assertTrue(np.allclose(lab[0], 0, atol=1e-9))
-        self.assertTrue(np.allclose(lab[:, 1:], 0, atol=1e-3))
-        self.assertTrue(np.all(np.diff(lab[:-1, 0]) > 0))
-
-    def test_red_matches_the_published_oklab_value(self):
-        lab = figures.oklab(np.array([[255, 0, 0]], np.uint8))[0]
-        self.assertTrue(np.allclose(lab, [0.6280, 0.2249, 0.1258], atol=1e-3))
-
     def test_save_gif_picks_the_oklab_nearest_entry_not_the_rgb_nearest(self):
         table = np.array(palette_colours(), np.int64)
         lab_table = figures.oklab(table)

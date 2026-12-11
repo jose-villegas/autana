@@ -48,6 +48,7 @@ products, never committed.
 import argparse
 import functools
 import hashlib
+import math
 import os
 import pathlib
 from types import SimpleNamespace
@@ -69,6 +70,8 @@ from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from r3d import mesh_bundle, mesh_asset, scene_asset, scene_name, skin_asset, skin_pack, lcol_asset  # noqa: E402
 from r3d.import_settings import SettingsError, albedo_jobs, load_demo_assets, load_import_settings, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
+from r3d.batch.copy_batches import f32  # noqa: E402
+from r3d.sh_probe_asset import TYPE as SH_PROBES  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -127,12 +130,10 @@ def scene_entries(path, scene):
     add_entry(entries, scene_name.scene_id(path), path, path)
     for item in scene.renderers:
         add_entry(entries, item.asset_name, item.asset_path, path)
-    for camera in (obj for obj in scene.objects if obj.kind == "camera"):
-        clip = camera.component.path
-        if clip:
-            add_entry(entries, clip.clip, clip.animation, path)
-    if scene.timeline:
-        add_entry(entries, scene.timeline.clip, scene.timeline.animation, path)
+    for obj in scene.objects:
+        if "director" in obj.components:
+            director = obj.components["director"]
+            add_entry(entries, director.clip, director.animation, path)
     return entries
 
 
@@ -260,7 +261,8 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         if found.packed and found.output.removesuffix(found.suffix) not in replaced:
             # A texture bake joins the pack of the mesh it textures.
             entry = found.start if found.kind == "texture" else found
-            wanted.setdefault(owner[entry.tree.resolve()], []).append(found)
+            source = found.scene.path if found.kind == "sh_probes" else entry.tree
+            wanted.setdefault(owner[source.resolve()], []).append(found)
     lock, cache = bake.read_lock(), cache or bake.default_cache()
     fetched, errors = {}, []
     for name in sorted(packs):
@@ -294,30 +296,16 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         raise SettingsError("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
     result = {}
     for name, sources in sorted(packs.items()):
-        camera_nodes = {}
-        timelines = set()
-        for source in sources.values():
-            if source.name.endswith(SCENE):
-                scene = load_scene(source)
-                if scene.timeline:
-                    timelines.add(scene.timeline.animation)
-                for obj in scene.objects:
-                    path = obj.component.path if obj.kind == "camera" else None
-                    if path:
-                        previous = camera_nodes.setdefault(path.animation, path.node)
-                        if previous != path.node:
-                            raise SettingsError(f"{source}: camera clip {path.clip!r} selects different nodes")
-        for animation in timelines.intersection(camera_nodes):
-            raise SettingsError(f"{animation}: a timeline clip cannot also select a camera path node")
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
                          for found in wanted.get(name, []) if found.kind == "texture"}
-        bundle_rows, bundle_copies, provenance = [], {}, []
+        bundle_rows, bundle_copies, rest_parts, provenance = [], {}, {}, []
         for key, source in sources.items():
             if source.suffix == mesh_bundle.SUFFIX:
                 data = source.read_bytes()
                 rows, bundle_copies[key] = mesh_bundle.decode(data)
                 if key in replaced:
                     rows = mesh_bundle.rename_rest(rows, bundle_copies[key], key)
+                rest_parts[key] = mesh_bundle.rest_parts(rows, bundle_copies[key], allow_empty=True)[1:]
                 bundle_rows.extend(rows)
                 if host_provenance:
                     texture = texture_packs.get(original_packs[name][key].resolve())
@@ -325,8 +313,9 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                     texture_hash = hashlib.sha256(texture).digest() if texture is not None else bytes(len(bundle_hash))
                     provenance.extend(mesh.encode("ascii").ljust(NAME_BYTES, b"\0") + bundle_hash + texture_hash
                                       for mesh, kind, _ in rows if kind == LIT_MESH)
-        entry_rows = [pack_entry(key, source, engine_frame=False, camera_node=camera_nodes.get(source.resolve()),
-                                 cache=cache, offline=offline, copies=bundle_copies) for key, source in sorted(sources.items())
+        entry_rows = [pack_entry(key, source, engine_frame=False, cache=cache, offline=offline,
+                                 copies=bundle_copies, rest_parts=rest_parts)
+                      for key, source in sorted(sources.items())
                       if source.suffix != mesh_bundle.SUFFIX]
         entry_rows.extend(bundle_rows)
         for texture in texture_packs.values():
@@ -335,6 +324,9 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                      if kind == LIT_MESH and key in original_packs[name] and original_packs[name][key].resolve() in jobs]
         additions = skin_pack.entries(mesh_rows, jobs, cache or bake.default_cache(), offline, max_influences)
         skin_pack.append(entry_rows, additions, dict(original_packs[name]))
+        entry_rows.extend((found.output, SH_PROBES,
+                         fetched[found.tree.resolve()].read_bytes())
+                        for found in wanted.get(name, []) if found.kind == "sh_probes")
         mirrored = []
         for key, kind, data in entry_rows:
             try:
@@ -342,7 +334,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
             except ValueError as error:
                 raise SettingsError(f"entry {key!r}: {error}") from error
         validate_colour_sets(mirrored)
-        validate_clip_scales(mirrored)
+        validate_scene_tracks(mirrored)
         if provenance:
             header = REPO / "launcher/tools/render/render_host.h"
             entry = read_define(header, "RENDER_HOST_BAKE_PROVENANCE_NAME")
@@ -352,12 +344,13 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
     return result
 
 
-def validate_clip_scales(rows):
-    """Refuse a scene whose clips scale a parent unevenly; clips not in this pack are skipped."""
+def validate_scene_tracks(rows):
+    """Validate writers and parent scale curves from the clips in the pack."""
     scenes = {name: scene_asset.decode(data) for name, kind, data in rows if kind == scene_asset.TYPE}
     clips = {name: tracks_asset.decode(data)[0] for name, kind, data in rows if kind == tracks_asset.TYPE}
     for name, scene in scenes.items():
         try:
+            scene_asset.check_writers(scene, clips)
             scene_asset.check_clip_scales(scene, clips)
         except scene_asset.SceneError as error:
             raise SettingsError(f"{name}: {error}") from error
@@ -366,11 +359,21 @@ def validate_clip_scales(rows):
 def validate_colour_sets(rows):
     """Validate each scene renderer against its mesh and optional LCOL owner."""
     entries = {name: (kind, data) for name, kind, data in rows}
+    colour_set_counts = {}
+    for name, kind, data in rows:
+        if kind == lcol_asset.TYPE and len(data) >= lcol_asset.HEADER.size and name.endswith(lcol_asset.NAME_SUFFIX):
+            _, _, count, _, _ = lcol_asset.HEADER.unpack_from(data)
+            colour_set_counts[name.removesuffix(lcol_asset.NAME_SUFFIX)] = count
     for name, kind, data in rows:
         if kind != scene_asset.TYPE:
             continue
-        scene = scene_asset.decode(data)
-        copy_sets = {batch["renderer"]: {colour_set for *_, colour_set in batch["copies"]} for batch in scene["batches"]}
+        scene = scene_asset.decode(data, colour_set_counts=colour_set_counts)
+        copy_sets = {}
+        for batch in scene["batches"]:
+            sets = {colour_set for *_, colour_set in batch["copies"]}
+            copy_sets[batch["renderer"]] = sets
+            if batch["far_renderer"] is not None:
+                copy_sets[batch["far_renderer"]] = sets
         for index, row in enumerate(scene["renderers"] + scene["skinned_renderers"]):
             if row["mesh"] not in entries:
                 raise SettingsError(f"{name}: renderer mesh is missing")
@@ -407,22 +410,57 @@ def batch_name(owner, mesh):
     return mesh_bundle.copy_name(owner, mesh, "copies")
 
 
-def expand_copies(scene, copies):
-    """`scene` with each renderer's bundle copies as batches: one child renderer a shape, at the owner's frame."""
+def copy_far(mesh, rows):
+    """The shape's shared impostor id and representable SCNE error."""
+    far = rows[0].get("far", "")
+    if any(row.get("far", "") != far for row in rows):
+        raise SettingsError(f"{mesh}: copies must agree on their far mesh")
+    if not far:
+        return None, 0.0
+    error = rows[0].get("far_error", 0.0)
+    if any(row.get("far_error", 0.0) != error for row in rows):
+        raise SettingsError(f"{mesh}: copies must agree on their far error")
+    try:
+        stored = f32(error)
+    except OverflowError as exc:
+        raise SettingsError(f"{mesh}: far error must fit an f32") from exc
+    if not math.isfinite(stored) or stored <= 0:
+        raise SettingsError(f"{mesh}: far error must be finite and positive")
+    return far, stored
+
+
+def expand_copies(scene, copies, rest_parts=None):
+    """The scene with one child for each rest part after the first, and one batch child per copy shape."""
     objects, renderers = list(scene.objects), list(scene.renderers)
+    rest_parts = {} if rest_parts is None else rest_parts
     for item in scene.renderers:
+        for index, mesh in enumerate(rest_parts.get(item.asset_name, ()), 1):
+            obj = SimpleNamespace(name=mesh_bundle.part_name(item.object.name, index), matrix=IDENTITY,
+                                  position=[0.0, 0.0, 0.0], parent=item.object.name, components={"mesh_renderer": {}})
+            objects.append(obj)
+            renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
+                                             renderer=SimpleNamespace(colour_set=getattr(item.renderer, "colour_set", None),
+                                                                      backdrop=getattr(item.renderer, "backdrop", False))))
         shapes = {}
         for row in copies.get(item.asset_name, ()):
             shapes.setdefault(row["mesh"], []).append(row)
         for mesh, rows in shapes.items():
             obj = SimpleNamespace(name=batch_name(item.object.name, mesh), matrix=IDENTITY, position=[0.0, 0.0, 0.0],
-                                  parent=item.object.name, kind="mesh_renderer", animator=None)
+                                  parent=item.object.name, components={"mesh_renderer": {}})
             objects.append(obj)
-            renderers.append(SimpleNamespace(object=obj, asset_name=mesh, renderer=SimpleNamespace(copies=rows)))
+            far, error = copy_far(mesh, rows)
+            alternate = (SimpleNamespace(object=obj, asset_name=far,
+                                         renderer=SimpleNamespace(colour_set=scene_asset.BATCH_COLOUR_SET))
+                         if far else None)
+            renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
+                                             renderer=SimpleNamespace(copies=rows, far=alternate, far_error=error,
+                                                                       backdrop=getattr(item.renderer, "backdrop", False))))
+            if alternate is not None:
+                renderers.append(alternate)
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
 
 
-def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, offline=False, copies=None):
+def pack_entry(key, source, engine_frame=True, cache=None, offline=False, copies=None, rest_parts=None):
     """The pack entry `key`: a scene, clip, picture, icon, sound, curve or render settings
     baked from its recipe, or cached mesh or sound bytes. A scene, clip or mesh is in the
     engine frame unless `engine_frame` is false (the skin step matches the
@@ -441,10 +479,10 @@ def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, off
         if source.name.endswith(ICONS):
             return key, image_asset.TYPE, icons_asset.bake(source, key)
         if source.name.endswith(SCENE):
-            scene = expand_copies(load_scene(source), copies or {})
+            scene = expand_copies(load_scene(source), copies or {}, rest_parts)
             kind, data = scene_asset.TYPE, scene_asset.encode(scene, cache, offline)
         elif source.name.endswith(CLIP):
-            kind, data = tracks_asset.TYPE, tracks_asset.bake(source, camera_node)
+            kind, data = tracks_asset.TYPE, tracks_asset.bake(source)
         else:
             raise SettingsError("unsupported asset source: " + str(source))
         return key, kind, to_engine(kind, data) if engine_frame else data

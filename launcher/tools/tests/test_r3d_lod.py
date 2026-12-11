@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.lod import lod_replay, pick
 from r3d.lod.levels import build_levels
+from r3d.procedural import wave_sheet
 from r3d.poses import camera_basis
 
 GRID = 48
@@ -26,13 +27,11 @@ PLACEMENT = (2.0 * Rotation.from_euler("xyz", [20, -35, 50], degrees=True).as_ma
 
 
 def wavy_grid(n=GRID, height=0.4, waves=(4.0, 5.0)):
-    """An n x n quad grid in z = 0, bent `height` over `waves` so simplifying it costs error."""
-    x, y = np.meshgrid(np.arange(n + 1, dtype=float), np.arange(n + 1, dtype=float))
-    points = np.stack([x.ravel(), y.ravel(), height * np.sin(x.ravel() / waves[0]) * np.cos(y.ravel() / waves[1])], axis=1)
-    corner = (np.arange(n)[None, :] + np.arange(n)[:, None] * (n + 1)).ravel()
-    triangles = np.concatenate([np.stack([corner, corner + 1, corner + n + 2], 1),
-                                np.stack([corner, corner + n + 2, corner + n + 1], 1)])
-    return points, triangles
+    """An n x n quad grid of unit cells, bent `height` by sin(x / waves[0]) cos(y / waves[1]) so simplifying it
+    costs error."""
+    card = wave_sheet.sheet(n, size=n, centre=(n / 2, n / 2), shape="sine", amplitude=height,
+                            frequency=(n / (2 * np.pi * waves[0]), n / (2 * np.pi * waves[1])), phase=(0.0, 0.25))
+    return card.positions, card.tris
 
 
 def clip_looking(eye, target, lens=1.0):
@@ -265,7 +264,7 @@ class ReplayTest(unittest.TestCase):
         turn = Rotation.from_euler("z", 90, degrees=True).as_matrix()
         rows = [dict(mesh="chair", matrix=turn.tolist(), position=[1.0, 0.0, 0.0])]
         renderer, offset = 2 * Rotation.from_euler("x", 90, degrees=True).as_matrix(), np.array([0.0, 0.0, 5.0])
-        rest, chair = lod_replay.placed_meshes(shapes, rows, "rest", renderer, offset)
+        rest, chair = lod_replay.placed_meshes(shapes, rows, ["rest"], renderer, offset)
         self.assertEqual((rest.levels, chair.levels), ("rest levels", "chair levels"))
         local = np.array([1.0, 2.0, 3.0])
         np.testing.assert_allclose(chair.matrix @ local + chair.position, renderer @ (turn @ local + [1, 0, 0]) + offset)

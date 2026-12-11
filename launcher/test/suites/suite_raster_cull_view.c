@@ -5,6 +5,7 @@
  */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/raster.h"
+#include "render/raster_internal.h"
 #include "render/view/r3d_pipeline_count.h"
 #include "render/view/raster_cull_view.h"
 #ifndef DEVICE_BUILD
@@ -102,9 +104,9 @@ static const int16_t tree_positions[][3] = {
 static const uint16_t tree_triangles[][3] = {{0, 1, 2}, {3, 4, 5}, {6, 7, 8}};
 static const uint16_t tree_colors[] = {UINT16_MAX, UINT16_MAX, UINT16_MAX};
 static const r3d_lit_cluster_t tree_clusters[] = {
-    {0, TRIANGLE_CORNERS, 0, 1, {{-HALF, -HALF, 0}, {HALF, HALF, 0}}, true},
-    {3, TRIANGLE_CORNERS, 1, 1, {{-HALF, -HALF, DEEPER_Z}, {HALF, HALF, DEEPER_Z}}, true},
-    {6, TRIANGLE_CORNERS, 2, 1, {{FAR_X, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, true},
+    {0, TRIANGLE_CORNERS, 0, 1, {{-HALF, -HALF, 0}, {HALF, HALF, 0}}, true, 0, 0},
+    {3, TRIANGLE_CORNERS, 1, 1, {{-HALF, -HALF, DEEPER_Z}, {HALF, HALF, DEEPER_Z}}, true, 0, 0},
+    {6, TRIANGLE_CORNERS, 2, 1, {{FAR_X, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, true, 0, 0},
 };
 static const r3d_lit_node_t tree_nodes[] = {
     {{{-HALF, -HALF, 0}, {FAR_X + HALF, HALF, DEEPER_Z}}, 1, 3, false},
@@ -209,8 +211,8 @@ static const int16_t sort_positions[SORT_VERTICES][3] = {
 static const uint16_t sort_triangles[][3] = {{0, 1, 2}, {3, 4, 5}, {6, 7, 8}, {9, 10, 11}, {12, 13, 14}};
 static const uint16_t sort_colors[] = {UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX};
 static const r3d_lit_cluster_t sort_clusters[] = {
-    {0, 9, 0, 3, {{-HALF, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, false},
-    {9, 6, 3, 2, {{-HALF, -HALF, BEHIND_EYE}, {HALF, HALF, 0}}, false},
+    {0, 9, 0, 3, {{-HALF, -HALF, 0}, {FAR_X + HALF, HALF, 0}}, false, 0, 0},
+    {9, 6, 3, 2, {{-HALF, -HALF, BEHIND_EYE}, {HALF, HALF, 0}}, false, 0, 0},
 };
 static const r3d_lit_node_t sort_nodes[] = {
     {{{-HALF, -HALF, BEHIND_EYE}, {FAR_X + HALF, HALF, 0}}, 0, 2, true},
@@ -365,11 +367,13 @@ test_set_up_per_cluster_counts_set_up_and_clipped_triangles(void) {
     const r3d_lit_mesh_t mesh = sort_mesh();
     const r3d_lens_t lens = lens_for(&looking_at_origin);
     const uint16_t second[] = {1};
-    r3d_pipeline_vertex_t cs[SORT_VERTICES];
+    r3d_pipeline_vertex_t* const cs = malloc(sizeof(*cs) * SORT_VERTICES);
+    TEST_ASSERT_NOT_NULL(cs);
     r3d_pipeline_transform(&mesh, &lens, second, 1, cs, NULL, false);
     r3d_pipeline_counts_t only = {0};
     uint16_t alone[UNLISTED] = {SENTINEL, SENTINEL, SENTINEL};
     r3d_pipeline_count_triangles(&mesh, &lens, second, 1, cs, &only, alone);
+    free(cs);
     TEST_ASSERT_EQUAL_UINT16(1, alone[0]); /* the one listed cluster's, by its place in the list */
     TEST_ASSERT_EQUAL_UINT16(SENTINEL, alone[1]);
     TEST_ASSERT_EQUAL_INT(1, only.triangles_behind);
@@ -546,16 +550,18 @@ static const int16_t scene_corners[SCENE_QUADS][4][3] = {
 };
 static const fixture_camera_t scene_camera = {{0.0F, 0.0F, -300.0F}, {0.0F, 0.0F, 1.0F}, 0.5F, 1.0F};
 static const char* const CULL_VIEW = "cull";
-/* The cull view's colours for a culled and a drawn cluster, as raster_cull_view.c paints them. */
+/* The cull view's fate colours. */
 static const uint32_t CULLED_RGB = 0x505050;
 static const uint32_t DRAWN_RGB = 0x3CC850;
+static const uint32_t SKIPPED_RGB = 0xAA63EE;
 /* What scene_draw() clears to. */
 static const uint32_t CLEAR_RGB = 0x000000;
 static const int TRIANGLES_PER_QUAD = 2;
 
 typedef struct {
     r3d_quad_t quad[SCENE_QUADS];
-    r3d_instance_t instance[SCENE_QUADS];
+    r3d_instance_t instance[RASTER_BATCH_INSTANCES + 1];
+    render_view_t view;
     render_context_t context;
     render_context_t straight; /* a second context, for a run the observer never touches */
 } scene_t;
@@ -605,6 +611,7 @@ scene_open(void) {
     TEST_ASSERT_NOT_NULL(s);
     scene_now = s;
     suite_set_test_cleanup(scene_release);
+    s->view = render_view_fixture_at(&scene_camera, (viewport_t){W, H, 0});
     /* Flat fates, so a culled cluster's pixels carry its colour to count. */
     const tune_entry_t* paint = tune_find(tune_shared(), TUNE_NAME(cullview, paint));
     TEST_ASSERT_NOT_NULL(paint);
@@ -612,7 +619,7 @@ scene_open(void) {
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(cullview, paint), RASTER_CULL_PAINT_FATES));
     for (int i = 0; i < SCENE_QUADS; i++) {
         r3d_quad_init(&s->quad[i], scene_corners[i]);
-        s->instance[i] = (r3d_instance_t){&s->quad[i].mesh, NULL, NULL, NULL};
+        s->instance[i] = (r3d_instance_t){&s->quad[i].mesh, NULL, NULL, NULL, false};
     }
     s->quad[SCENE_AWAY].cluster.double_sided = false;
     s->context = s->straight = RENDER_CONTEXT_DEFAULT;
@@ -625,8 +632,7 @@ scene_open(void) {
 
 static void
 context_draw(scene_t* s, render_context_t* context) {
-    const render_view_t view = render_view_fixture_at(&scene_camera, (viewport_t){W, H, 0});
-    TEST_ASSERT_TRUE(render_context_draw(context, s->instance, SCENE_QUADS, &view, 0));
+    TEST_ASSERT_TRUE(render_context_draw(context, s->instance, SCENE_QUADS, &s->view, 0));
 }
 
 static void
@@ -647,6 +653,19 @@ pixels_of(const scene_t* s, uint32_t rgb) {
         count += color[p] == RGB565BE(rgb);
     }
     return count;
+}
+
+static void
+test_cull_view_writer_tags_follow_census_entry(void) {
+    scene_t* s = scene_open();
+    scene_draw(s);
+    const raster_attachment_t attachment = raster_cull_view(s->context.debug_view_state);
+    r3d_span_writer_t tag;
+    for (int entry = SCENE_QUADS - 1; entry >= 0; entry--) {
+        TEST_ASSERT_TRUE(attachment.writer(&attachment, entry, &tag));
+        TEST_ASSERT_EQUAL_UINT32(1 + entry * TRIANGLES_PER_QUAD, tag.value);
+        TEST_ASSERT_EQUAL_INT(R3D_SPAN_STEP_TRIANGLE, tag.step);
+    }
 }
 
 static void
@@ -677,6 +696,139 @@ test_cull_view_frame_counts_clusters_by_fate(void) {
         total += frame.clusters[f];
     }
     TEST_ASSERT_EQUAL_INT(SCENE_QUADS, total);
+}
+
+static void
+test_cull_view_paints_and_counts_skipped_clusters(void) {
+    scene_t* s = scene_open();
+    s->view.skip_hidden = true;
+    static const int16_t second_hidden[4][3] = {{-54, -15, 100}, {-24, -15, 100}, {-24, 15, 100}, {-54, 15, 100}};
+    r3d_quad_init(&s->quad[SCENE_CARD], second_hidden);
+
+    /* The wall contributes two slots before the two skipped instances. */
+    enum { WALL_CLUSTERS = 2, WALL_VERTICES = 6, WALL_TRI_VERTICES = 3 };
+
+    static const int16_t wall_vertices[WALL_VERTICES][3] = {
+        {-400, -400, 0}, {400, -400, 0}, {400, 400, 0}, {-400, -400, 0}, {400, 400, 0}, {-400, 400, 0},
+    };
+    static const uint16_t wall_triangles[WALL_CLUSTERS][3] = {{0, 1, 2}, {3, 4, 5}};
+    static const uint16_t wall_colours[WALL_CLUSTERS] = {UINT16_MAX, UINT16_MAX};
+    r3d_quad_t* wall = &s->quad[SCENE_WALL];
+    r3d_lit_cluster_t clusters[WALL_CLUSTERS] = {wall->cluster, wall->cluster};
+    for (uint16_t i = 0; i < WALL_CLUSTERS; i++) {
+        clusters[i].vertex_first = i * WALL_TRI_VERTICES;
+        clusters[i].vertex_count = WALL_TRI_VERTICES;
+        clusters[i].triangle_first = i;
+        clusters[i].triangle_count = 1;
+    }
+    wall->node.count = WALL_CLUSTERS;
+    wall->mesh.positions = wall_vertices;
+    wall->mesh.triangles = wall_triangles;
+    wall->mesh.vertex_count = WALL_VERTICES;
+    wall->mesh.clusters = clusters;
+    wall->mesh.cluster_count = WALL_CLUSTERS;
+    wall->mesh.colors = NULL;
+    wall->mesh.face_colors = wall_colours;
+    set_cull_from(RASTER_CULL_FROM_CHASE);
+    /* Both skipped clusters are visible from the far side of the wall. */
+    const fixture_camera_t back = {{0.0F, 0.0F, 400.0F}, {0.0F, 0.0F, -1.0F}, 0.5F, 1.0F};
+    const transformf_t observer = transformf_looking(back.eye, back.forward, vec3f_unit_y());
+    render_context_set_observer(&s->context, &observer);
+    scene_draw(s);
+    const raster_cull_t* state = scene_state(s);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_HIDDEN + WALL_CLUSTERS - 1]);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_CARD + WALL_CLUSTERS - 1]);
+    TEST_ASSERT_EQUAL_INT(2, state->frame.clusters[RASTER_FATE_SKIPPED]);
+    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_HIDDEN]);
+    const raster_buffers_t buffers = raster_carve(&s->context.raster);
+    const uint32_t* tag = buffers.picture.attachment[GFX_ATTACHMENT_FURTHER].pixels;
+    const gfx_color_t* colour = raster_color(&s->context.raster);
+    const unsigned skipped[] = {SCENE_CARD, SCENE_HIDDEN};
+    for (size_t k = 0; k < sizeof skipped / sizeof skipped[0]; k++) {
+        int covered = 0;
+        for (int i = 0; i < W * H; i++) {
+            if (tag[i] == skipped[k] + WALL_CLUSTERS) {
+                TEST_ASSERT_EQUAL_HEX16(RGB565BE(SKIPPED_RGB), colour[i]);
+                covered++;
+            }
+        }
+        TEST_ASSERT_GREATER_THAN(0, covered);
+    }
+}
+
+static void
+test_cull_view_skip_setting_preserves_pixels(void) {
+    scene_t* s = scene_open();
+    s->view.skip_hidden = true;
+    r3d_quad_init(&s->quad[SCENE_CARD], scene_corners[SCENE_HIDDEN]);
+    scene_draw(s);
+    const raster_cull_t* state = scene_state(s);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_CARD]);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[SCENE_HIDDEN]);
+    TEST_ASSERT_EQUAL_INT(2, state->frame.clusters[RASTER_FATE_SKIPPED]);
+    int total = 0;
+    for (int fate = 0; fate < RASTER_FATE_COUNT; fate++) {
+        total += state->frame.clusters[fate];
+    }
+    TEST_ASSERT_EQUAL_INT(SCENE_QUADS, total);
+
+    const int submitted = state->frame.counts.triangles_submitted;
+    const int vertices = state->frame.counts.vertices_transformed;
+    const int kept = SCENE_QUADS - 1;
+    TEST_ASSERT_EQUAL_INT(kept * TRIANGLES_PER_QUAD, submitted);
+    TEST_ASSERT_EQUAL_INT(kept * s->quad[SCENE_WALL].mesh.vertex_count, vertices);
+
+    context_draw(s, &s->straight);
+    render_context_forget(&s->context);
+    s->view.skip_hidden = false;
+    scene_draw(s);
+    state = scene_state(s);
+    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_CARD]);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_HIDDEN, state->fate[SCENE_HIDDEN]);
+    TEST_ASSERT_EQUAL_INT(submitted, state->frame.counts.triangles_submitted);
+    TEST_ASSERT_EQUAL_INT(vertices, state->frame.counts.vertices_transformed);
+    for (unsigned slice = 0; slice < 2; slice++) {
+        TEST_ASSERT_FALSE(bits32_get(state->skipped[slice], SCENE_CARD));
+        TEST_ASSERT_FALSE(bits32_get(state->skipped[slice], SCENE_HIDDEN));
+    }
+    const size_t bytes = gfx_attachment_bytes(IMAGE_U16, W, H);
+    TEST_ASSERT_EQUAL_MEMORY(raster_depth(&s->straight.raster), raster_depth(&s->context.raster), bytes);
+    render_context_set_debug_view(&s->context, RENDER_DEBUG_VIEW_SHADED);
+    context_draw(s, &s->context);
+    TEST_ASSERT_EQUAL_MEMORY(raster_color(&s->straight.raster), raster_color(&s->context.raster), bytes);
+}
+
+static void
+test_cull_view_reports_skips_in_a_later_batch(void) {
+    scene_t* s = scene_open();
+    s->view.skip_hidden = true;
+    for (int i = SCENE_QUADS; i < RASTER_BATCH_INSTANCES; i++) {
+        s->instance[i] = s->instance[SCENE_SIDE];
+    }
+    s->instance[RASTER_BATCH_INSTANCES] = s->instance[SCENE_HIDDEN];
+    TEST_ASSERT_TRUE(render_context_draw(&s->context, s->instance, RASTER_BATCH_INSTANCES + 1, &s->view, 0));
+    const raster_cull_t* state = scene_state(s);
+    TEST_ASSERT_LESS_OR_EQUAL(RASTER_BATCH_INSTANCES, raster_batch_end(&s->context.raster, 0));
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_DRAWN, state->fate[SCENE_WALL]);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[RASTER_BATCH_INSTANCES]);
+}
+
+static void
+test_cull_view_counts_a_cluster_drawn_in_one_slice_as_drawn(void) {
+    scene_t* s = scene_open();
+    s->view.skip_hidden = true;
+    static const int16_t half_wall[4][3] = {{-400, 0, 0}, {400, 0, 0}, {400, 400, 0}, {-400, 400, 0}};
+    static const int16_t tall_quad[4][3] = {{-15, -120, 100}, {15, -120, 100}, {15, 120, 100}, {-15, 120, 100}};
+    r3d_quad_init(&s->quad[SCENE_WALL], half_wall);
+    r3d_quad_init(&s->quad[SCENE_HIDDEN], tall_quad);
+    set_cull_from(RASTER_CULL_FROM_TOP);
+    scene_draw(s);
+    const raster_cull_t* state = scene_state(s);
+    TEST_ASSERT_TRUE(bits32_get(state->skipped[0], SCENE_HIDDEN) != bits32_get(state->skipped[1], SCENE_HIDDEN));
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_DRAWN, state->fate[SCENE_HIDDEN]);
+    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_SKIPPED]);
+    TEST_ASSERT_EQUAL_INT(0, pixels_of(s, SKIPPED_RGB));
 }
 
 /* Each scene quad's vertex_count: its four corners plus unused padding the
@@ -724,21 +876,28 @@ assert_vertices_of_kept_clusters_only(const raster_cull_frame_t* frame) {
 
 static void
 test_cull_view_frame_counts_the_vertices_of_kept_clusters_only(void) {
+    struct {
+        raster_cull_frame_t camera_only;
+        raster_cull_frame_t from_top;
+    }* const work = malloc(sizeof *work);
+
+    TEST_ASSERT_NOT_NULL(work);
     scene_t* s = scene_open();
     int16_t positions[SCENE_QUADS][PADDED_VERTICES_MAX][3];
     pad_scene_vertices(s, positions);
     scene_draw(s);
-    raster_cull_frame_t camera_only;
-    raster_cull_frame(scene_state(s), &camera_only);
+
+    raster_cull_frame(scene_state(s), &work->camera_only);
     TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_CULLED, scene_state(s)->fate[SCENE_SIDE]);
-    assert_vertices_of_kept_clusters_only(&camera_only);
+    assert_vertices_of_kept_clusters_only(&work->camera_only);
 
     /* From the top the culled cluster is drawn too, yet the count is the camera's. */
     set_cull_from(RASTER_CULL_FROM_TOP);
     scene_draw(s);
-    raster_cull_frame_t from_top;
-    raster_cull_frame(scene_state(s), &from_top);
-    assert_vertices_of_kept_clusters_only(&from_top);
+
+    raster_cull_frame(scene_state(s), &work->from_top);
+    assert_vertices_of_kept_clusters_only(&work->from_top);
+    free(work);
 }
 
 static void
@@ -910,7 +1069,7 @@ lod_strip(lod_scene_t* l, int c, int x0, int x1, int t, int triangles) {
         l->triangles[t + k][1] = (uint16_t)(first + 1 + k);
         l->triangles[t + k][2] = (uint16_t)(first + 2 + k);
     }
-    l->clusters[c] = (r3d_lit_cluster_t){first, QUAD_CORNERS, (uint16_t)t, (uint16_t)triangles, bounds, true};
+    l->clusters[c] = (r3d_lit_cluster_t){first, QUAD_CORNERS, (uint16_t)t, (uint16_t)triangles, bounds, true, 0, 0};
 }
 
 /* The cull view open, and `count` instances of the levelled mesh, each drawing its finest level. */
@@ -964,7 +1123,8 @@ lod_open(int count) {
     l->coarse = calloc((size_t)count * R3D_LOD_STATE_WORDS(LOD_COARSE), sizeof *l->coarse);
     TEST_ASSERT_NOT_NULL(l->coarse);
     for (int i = 0; i < count; i++) {
-        l->instances[i] = (r3d_instance_t){&l->mesh, NULL, NULL, &l->coarse[i * R3D_LOD_STATE_WORDS(LOD_COARSE)]};
+        l->instances[i] =
+            (r3d_instance_t){&l->mesh, NULL, NULL, &l->coarse[i * R3D_LOD_STATE_WORDS(LOD_COARSE)], false};
     }
     return l;
 }
@@ -1178,6 +1338,17 @@ test_observer_at_a_spectator_pose_draws_that_spectator(void) {
     }
 }
 
+static void
+test_checkpoint_prepare_refuses_a_short_context_block(void) {
+    scene_t* s = scene_open();
+    checkpoint_t held = {0};
+    checkpoint_capture(&held, &s->context, offsetof(render_context_t, observing) - 1);
+    TEST_ASSERT_FALSE(held.failed);
+    const bool prepared = render_context_checkpoint_prepare(&held, &s->context);
+    checkpoint_clear(&held);
+    TEST_ASSERT_FALSE(prepared);
+}
+
 /* A checkpoint holds no observer, and restoring one keeps the observer set
  * since: it is the person's input, not the frame's state. Taken shaded: the
  * cull view's own state outgrows a device's largest PSRAM block. */
@@ -1349,8 +1520,13 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_triangle_sort_adds_to_the_counts_it_is_given);
     RUN_TEST(test_the_draw_fills_the_triangles_the_count_sets_up);
     RUN_TEST(test_per_triangle_writer_tags_the_triangle_that_won_each_pixel);
+    RUN_TEST(test_cull_view_writer_tags_follow_census_entry);
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
+    RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);
+    RUN_TEST(test_cull_view_reports_skips_in_a_later_batch);
+    RUN_TEST(test_cull_view_skip_setting_preserves_pixels);
+    RUN_TEST(test_cull_view_counts_a_cluster_drawn_in_one_slice_as_drawn);
     RUN_TEST(test_cull_view_frame_counts_the_vertices_of_kept_clusters_only);
     RUN_TEST(test_cull_view_frame_counts_the_walk_and_the_sort_of_every_instance);
     RUN_TEST(test_cull_view_triangles_covering_counts_only_triangles_owning_pixels);
@@ -1362,6 +1538,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_cull_view_has_room_for_the_levels_drawn_not_every_level);
     RUN_TEST(test_observer_off_draws_every_view_as_a_straight_run);
     RUN_TEST(test_observer_at_a_spectator_pose_draws_that_spectator);
+    RUN_TEST(test_checkpoint_prepare_refuses_a_short_context_block);
     RUN_TEST(test_a_checkpoint_neither_holds_nor_restores_the_observer);
     RUN_TEST(test_a_generated_frame_reports_no_observer_pose);
 #ifndef DEVICE_BUILD

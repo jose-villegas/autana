@@ -30,7 +30,7 @@ read for its lap lines, never against the perf scope's budgets.
 | release | `autana build rel`, `autana flash rel` | `build/` |
 | dev | `autana build dev`, `autana flash dev` | `build.dev/` |
 | diag | `autana build diag`, `autana flash diag`, `autana selftest` (with `--autorun`) | `build.diag/` |
-| QEMU | `launcher/test/run_qemu_tests.sh` | `build.qemu/`, `build.qemu.shell/`; `.perf` suffix for the perf scope |
+| QEMU | `launcher/test/run_qemu_tests.sh` | `build.qemu.shell/`; `.perf` suffix for the perf scope |
 
 Each image has its own directory, so one never reconfigures another.
 [Where builds live](Build-Environment.md#where-builds-live) gives the paths
@@ -167,8 +167,8 @@ ten times a float's cost.
 |---|---|---|
 | Firmware: `main` and each package | `-Werror=double-promotion -Werror=float-conversion` | a float widened to double, or a double constant in float maths, does not compile |
 | `diag` objects | `launcher/tools/build/check_no_soft_double.py` | fails a function that calls a soft-double routine unless it also logs or formats |
-| Host tests, render, camera-path sampler | `-ffp-contract=off` | a pinned pixel or sampled pose never depends on a fused multiply-add |
-| QEMU | `MATH_FPU_RECIP=n`, `MATH_FPU_FUSED_MADD=n` | QEMU lacks the reciprocal seeds and rounds the fused product |
+| Firmware, host tests, render, camera-path sampler | `-ffp-contract=off` | the compiler leaves separate multiplications and additions separate |
+| QEMU | `MATH_FPU_RECIP=n`, `MATH_FPU_FUSED_MADD=n` | Reciprocal helpers use division. QEMU's `madd.s` rounds the product and then the sum, so `fmaf` rounds twice. |
 
 - Code that needs a double on purpose casts it explicitly, in the function
   that logs it. A `%f` argument is a double by the language, hence the logging
@@ -177,8 +177,23 @@ ten times a float's cost.
 - The warnings live only in the firmware build, which compiles every portable
   source. The host builds also compile vendored code and tests that use
   `double` on purpose.
-- The firmware keeps fused operations, which are faster. So a host pixel and
-  a device pixel can differ by one at a truncation boundary.
+- Fused steps are spelled `fmaf`. The board runs them as `madd.s` or
+  `msub.s` and the host rounds the same way, so host and device pixels agree.
+
+## Hot-call link gate
+
+| Build | Check | Effect |
+|---|---|---|
+| Release ELF | [`check_hot_calls.py`](../../launcher/tools/build/check_hot_calls.py) | requires a reason for C-runtime calls in code-layout pins and active first-party IRAM functions, including inline instances |
+
+For a deliberate runtime call, put `Library call: <reason>` on the source line
+or in the comment directly above its statement or signature. The gate uses
+the innermost inline frame in the containing function's source file.
+
+The gate rejects empty or stale notes and calls without a source line.
+
+The hot-call gate cannot see indirect calls whose targets it cannot resolve.
+It only inspects callees that are themselves hot.
 
 ## Development-only instrumentation is its own flag, not SELFTEST
 

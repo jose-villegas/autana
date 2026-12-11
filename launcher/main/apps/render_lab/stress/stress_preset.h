@@ -7,8 +7,10 @@
 
 #include "math/linear/transformf.h"
 #include "math/linear/vec3f.h"
+#include "render/curve/r3d_curve.h"
 #include "render/dynamic/r3d_dynamic_mesh.h"
 #include "render/texture/r3d_texture.h"
+#include "scene/scene.h"
 
 typedef enum {
     STRESS_SHAPE_PLANE,    /* primitive_plane(): a square facing the camera */
@@ -35,6 +37,8 @@ typedef enum {
     STRESS_SURFACE_SKINNED_SH_BLOBS, /* animated pack skins with sampled irradiance and contact discs */
     STRESS_SURFACE_MASKED,           /* banded light, each foliage card cut by a generated MASK1 texture */
     STRESS_SURFACE_HINGED,           /* the butterfly pack's body and two wings per copy, hinges turned every frame */
+
+    STRESS_SURFACE_CURVES, /* banded, carrying thin curves the view draws (stress_curves()) */
 } stress_surface_t;
 
 typedef enum {
@@ -77,11 +81,20 @@ typedef struct {
     int coverage_percent; /* how much of the picture's short side the arrangement spans */
     stress_surface_t surface;
     const char* camera;
-    int perf_poses;    /* poses the stress perf suite replays along the swing */
+    int perf_poses;    /* poses the stress perf suite replays; a held camera repeats its pose */
     bool record;       /* the stress perf suite runs the frame recorder over it: its stage too */
     const char* scene; /* the pack shown: NULL is STRESS_SCENE's copy pool, another its own meshes as placed */
-    bool skip_hidden;  /* its camera skips clusters behind drawn depth, as a baked family's may */
+    scene_contact_shape_t contact_shape;
+    bool contact_warp;
+    bool hold_camera; /* a fixed pose in the scene and every perf sample */
+    bool skip_hidden; /* its camera skips clusters behind drawn depth, as a baked family's may */
     stress_setting_t settings[STRESS_SETTINGS_MAX]; /* set on entering, put back on leaving */
+    int curve_count, curve_knots;
+    float curve_width_px; /* at the default short side, before any extra wall distance */
+    float curve_z;        /* depth in mesh units relative to the plane */
+    int curve_hidden_count;
+    float curve_first_inner; /* fraction along the cable, zero for even spacing */
+    float wall_depth_factor; /* zero for a wall at the origin */
 } stress_params_t;
 
 /* X(ID, key, surface): each preset, its key the scene key's suffix and its
@@ -113,6 +126,10 @@ typedef struct {
     X(FOLIAGE_FAR, "foliage-far", MASKED)                                                                              \
     X(FOLIAGE_FAR_OPAQUE, "foliage-far-opaque", TEXTURED)                                                              \
     X(SKINNED_SH_BLOBS, "skinned-sh-blobs", SKINNED_SH_BLOBS)                                                          \
+    X(SKINNED_FEET_BLOBS, "skinned-feet-blobs", SKINNED_SH_BLOBS)                                                      \
+    X(SKINNED_SILHOUETTE_WARPED, "skinned-silhouette-warped", SKINNED_SH_BLOBS)                                        \
+    X(SKINNED_SILHOUETTE_BLOBS, "skinned-silhouette-blobs", SKINNED_SH_BLOBS)                                          \
+    X(SKINNED_BLOB_WARPED, "skinned-blob-warped", SKINNED_SH_BLOBS)                                                    \
     X(CONTACT_BLOBS, "contact-blobs", CONTACT_BLOBS)                                                                   \
     X(BUTTERFLIES, "butterflies", HINGED)                                                                              \
     X(FEW_BUTTERFLIES, "few-butterflies", HINGED)                                                                      \
@@ -123,7 +140,18 @@ typedef struct {
     X(SMALL_DITHER, "small-dither", NOISY)                                                                             \
     X(SMALL_OFF, "small-off", BANDED)                                                                                  \
     X(STACK_SKIP, "stack-skip", BANDED)                                                                                \
-    X(CARVED_BLEND, "carved-blend", CARVED)
+    X(SLIVER_SKIP, "sliver-skip", BANDED)                                                                              \
+    X(CARVED_BLEND, "carved-blend", CARVED)                                                                            \
+    X(SETTLE, "settle", TEXTURED)                                                                                      \
+    X(CURVES, "curves", CURVES)                                                                                        \
+    X(CURVE_CABLES, "curve-cables", CURVES)                                                                            \
+    X(CURVE_HAIRS, "curve-hairs", CURVES)                                                                              \
+    X(CURVE_FAR, "curve-far", CURVES)                                                                                  \
+    X(CURVE_INSTANCES, "curve-instances", CURVES)                                                                      \
+    X(CURVE_DEPTH_FIT, "curve-depth-fit", CURVES)                                                                      \
+    X(CURVE_OFFSCREEN, "curve-offscreen", CURVES)                                                                      \
+    X(CURVE_DISTANT, "curve-distant", CURVES)                                                                          \
+    X(CURVE_DENSE, "curve-dense", CURVES)
 
 #define STRESS_PRESET_ID(id_, ...) STRESS_##id_,
 
@@ -207,6 +235,9 @@ transformf_t stress_copy_place(const stress_params_t* p, int copy, stress_framin
  * triangles are drawn at. */
 float stress_cut_px(const stress_params_t* p, int short_px);
 
+/* The generated mesh used by a copy. Curve walls put their curves on the first copy alone. */
+int stress_copy_mesh(const stress_params_t* p, int copy);
+
 /* Mixed copies cycle through tessellations; half their triangles have equal corner colours. */
 #define STRESS_MIX_LEVELS         4
 #define STRESS_MIX_UNIFORM_PERIOD 2
@@ -226,3 +257,22 @@ stress_params_t stress_copy_params(const stress_params_t* p, int copy);
 /* The entry's bytes, and the entry written into `ltex`, that many long. */
 size_t stress_texture_bytes(stress_surface_t surface);
 void stress_texture_write(stress_surface_t surface, uint8_t* ltex);
+
+/* The curves preset's thin curves: STRESS_CURVE_COUNT cables of
+ * STRESS_CURVE_KNOTS knots sagging across its plane, half on it and half
+ * toward the camera, from a sub-pixel width that fades to an opaque one. */
+#define STRESS_CURVE_COUNT 256
+#define STRESS_CURVE_KNOTS 4
+
+static inline bool
+stress_draws_curves(const stress_params_t* p) {
+    return p->surface == STRESS_SURFACE_CURVES;
+}
+
+/* The bytes stress_curves() writes: the rows, their knots right after them, as an LCRV entry holds them. */
+size_t stress_curve_bytes(const stress_params_t* p);
+
+/* Writes the curves into `block`, stress_curve_bytes() long and aligned for
+ * r3d_curve_t, in the mesh's position ticks; returns them as
+ * r3d_curve_set_at() describes them. Equal calls give equal bytes. */
+r3d_curve_set_t stress_curves(const stress_params_t* p, void* block);

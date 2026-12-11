@@ -13,45 +13,61 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from .geometry import open_edges, weld_map
 from .lit_mesh import POSITION_SCALE
 
+
+POSITION_BINS_PER_TICK = 16
 
 def seal_tolerance(position_scale=POSITION_SCALE):
     return 1.0 / position_scale
 
 
-def _position_ids(pos, tolerance):
-    """One id per distinct position, and the position each id stands for."""
-    # A grid a sixteenth of the tolerance keeps only the copies of one point
-    # together; a coarser one would split near vertices by which cell they fall in.
-    key = np.round(pos / (tolerance / 16.0)).astype(np.int64)
-    _, first, ids = np.unique(key, axis=0, return_index=True, return_inverse=True)
-    return first, ids.reshape(-1)
-
-
-def _border_edges(ids, tris):
-    """Edges with one triangle on them, as sorted pairs of position ids."""
-    t = ids[tris]
-    edges = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
-    edges = edges[edges[:, 0] != edges[:, 1]]
-    unique, count = np.unique(edges, axis=0, return_counts=True)
-    return unique[count == 1]
-
-
-def _weld_borders(pos, tris, tolerance):
-    """Moves every border vertex to the lowest-numbered one within tolerance
-    of it, chains of them included."""
-    first, ids = _position_ids(pos, tolerance)
-    stand = pos[first]
-    border = np.unique(_border_edges(ids, tris))
-    pairs = cKDTree(stand[border]).query_pairs(tolerance, output_type="ndarray")
-    graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(border), len(border)))
-    count, label = connected_components(graph, directed=False)
-    lead = np.full(count, len(stand))
-    np.minimum.at(lead, label, border)
-    target = np.arange(len(stand))
-    target[border] = lead[label]
-    return stand[target[ids]]
+def weld_borders(points, triangles, pairs, held, *, collapse_edges=False):
+    """Snap whole position components, keeping vertex attributes and locking rejected moves."""
+    first, same = weld_map(points.astype(np.float32), tolerance=None)
+    pairs = same[np.asarray(pairs, dtype=int).reshape(-1, 2)]
+    apart = pairs[pairs[:, 0] != pairs[:, 1]]
+    if not len(apart):
+        return points, held, 0, 0
+    nodes, local = np.unique(apart, return_inverse=True)
+    a, b = local.reshape(-1, 2).T
+    graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(nodes),) * 2)
+    count, groups = connected_components(graph, directed=False)
+    held_positions = np.full(len(first), len(points), dtype=int)
+    np.minimum.at(held_positions, same[held], np.flatnonzero(held))
+    pinned = held_positions[nodes] < len(points)
+    leaders = np.full(count, len(points), dtype=int)
+    np.minimum.at(leaders, groups[pinned], held_positions[nodes[pinned]])
+    free = leaders == len(points)
+    np.minimum.at(leaders, groups[free[groups]], first[nodes[free[groups]]])
+    stuck = np.bincount(groups[pinned], minlength=count) > 1
+    position_groups = np.full(len(first), -1, dtype=int)
+    position_groups[nodes] = groups
+    vertex_groups = position_groups[same]
+    incident = triangles[np.any(vertex_groups[triangles] >= 0, axis=1)]
+    before = points[incident]
+    normals = np.cross(before[:, 1] - before[:, 0], before[:, 2] - before[:, 0])
+    valid = np.any(normals != 0, axis=1)
+    snapped = points.copy()
+    while True:
+        moving = (vertex_groups >= 0) & ~stuck[vertex_groups]
+        snapped[moving] = points[leaders[vertex_groups[moving]]]
+        after = snapped[incident].astype(np.float32).astype(np.float64)
+        new_normals = np.cross(after[:, 1] - after[:, 0], after[:, 2] - after[:, 0])
+        folded = np.sum(normals * new_normals, axis=1) <= 0
+        if collapse_edges:
+            # Seam repair can merge the ends of a short edge before simplification.
+            collapsed = np.any(np.all(after == np.roll(after, 1, axis=1), axis=2), axis=1)
+            folded &= ~collapsed
+        folded &= valid & moving[incident].any(axis=1)
+        if not folded.any():
+            break
+        rejected = incident[folded]
+        stuck[vertex_groups[rejected[moving[rejected]]]] = True
+        snapped[:] = points
+    locked = held | ((vertex_groups >= 0) & stuck[vertex_groups])
+    return snapped, locked, int(np.count_nonzero(~stuck[position_groups[apart[:, 0]]])), int(stuck.sum())
 
 
 def _t_junctions(stand, edges, tolerance):
@@ -92,17 +108,29 @@ def _split(piece, k, chain, pid, rgb, new_rgb):
     return pieces
 
 
-def repair(pos, rgb, tris, labels, tolerance):
+def repair(pos, rgb, tris, labels, tolerance, *, held=None):
     """Returns pos, rgb, tris, labels with touching border vertices welded
     (within `tolerance`, a distance in the units of `pos`) and the border
     edges that carry another piece's vertex split there. A triangle split
     keeps its label."""
-    pos = _weld_borders(np.asarray(pos, dtype=np.float64), np.asarray(tris), tolerance)
+    pos = np.asarray(pos, dtype=np.float64)
     rgb = np.asarray(rgb, dtype=np.float64)
     tris = np.asarray(tris)
-    first, ids = _position_ids(pos, tolerance)
+    # A grid finer than tolerance groups copies of a point before finding nearby open borders.
+    grid = tolerance / POSITION_BINS_PER_TICK
+    first, ids = weld_map(pos, tolerance=grid)
+    border = np.unique(open_edges(ids[tris])[0])
+    pairs = cKDTree(pos[first[border]]).query_pairs(tolerance, output_type="ndarray")
+    representatives = first[ids]
+    duplicates = np.flatnonzero(representatives != np.arange(len(pos)))
+    copies = np.column_stack((duplicates, representatives[duplicates]))
+    held = np.zeros(len(pos), dtype=bool) if held is None else held
+    pos, _, _, _ = weld_borders(pos, tris, np.concatenate((first[border[pairs]], copies)), held,
+                                collapse_edges=True)
+    first, ids = weld_map(pos, tolerance=None)
+    edges, _ = open_edges(ids[tris])
     stand = pos[first]
-    junctions = _t_junctions(stand, _border_edges(ids, tris), tolerance)
+    junctions = _t_junctions(stand, np.sort(edges, axis=1), tolerance)
     if not junctions:
         return pos, rgb, tris, np.asarray(labels)
 
@@ -123,5 +151,5 @@ def repair(pos, rgb, tris, labels, tolerance):
                 out_tris.append(piece)
                 out_labels.append(labels[i])
     added = np.array(pid[len(ids):], dtype=np.int64)
-    return (np.concatenate([pos, stand[added]]), np.concatenate([rgb, np.array(new_rgb).reshape(-1, 3)]),
+    return (np.concatenate([pos, stand[added]]), np.concatenate([rgb, np.array(new_rgb).reshape(-1, rgb.shape[1])]),
             np.array(out_tris, dtype=tris.dtype), np.array(out_labels, dtype=np.asarray(labels).dtype))

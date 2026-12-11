@@ -88,6 +88,8 @@ def condition(text, ctx):
             return token[1:-1]
         if token in ('true', 'false'):
             return token == 'true'
+        if token.isdigit():
+            return int(token)
         if token in ctx:
             return ctx[token]
         if token.startswith('steps.') and '.outputs.' in token:
@@ -148,10 +150,12 @@ def pr_jobs(root):
                 continue
             # A matrix job runs once per combination, here as on a runner.
             matrix = job.get('strategy', {}).get('matrix', {})
-            for values in itertools.product(*matrix.values()):
+            cells = list(itertools.product(*matrix.values()))
+            for values in cells:
                 yield dict(job, key=f'{workflow["stem"]}:{name}' + ''.join(f'-{value}' for value in values),
                            workflow=workflow, env={**workflow.get('env', {}), **job.get('env', {})},
-                           matrix={f'matrix.{axis}': value for axis, value in zip(matrix, values)})
+                           matrix={**{f'matrix.{axis}': value for axis, value in zip(matrix, values)},
+                                   'strategy.job-total': len(cells)})
 
 
 def expand(text, ctx):

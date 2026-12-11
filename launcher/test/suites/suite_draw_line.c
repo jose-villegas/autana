@@ -1,7 +1,6 @@
 #include "suites.h"
 #include "unity.h"
 
-#ifndef DEVICE_BUILD
 #include "draw/draw.h"
 #include "gfx/gfx.h"
 #include "gfx/present/gfx_present.h"
@@ -24,8 +23,13 @@ enum { LINE_START = 10, LINE_STEPS = 9, DASH_ON = 2, DASH_OFF = 2 };
 
 static void
 fixture(void) {
+#ifdef DEVICE_BUILD
+    TEST_ASSERT_NOT_NULL(gfx_framebuffer());
+    draw_clear_clip();
+#else
     TEST_ASSERT_TRUE(gfx_init());
     suite_set_test_cleanup(gfx_reset_for_test);
+#endif
     draw_clear(0);
 }
 
@@ -77,7 +81,9 @@ static void
 release_full_rows(void) {
     free(full_rows);
     full_rows = NULL;
+#ifndef DEVICE_BUILD
     gfx_reset_for_test();
+#endif
 }
 
 /* A band holds only some of a line's rows: those it holds get exactly the
@@ -131,4 +137,3 @@ suite_draw_line(void) {
 }
 
 SUITE_REGISTER(suite_draw_line);
-#endif

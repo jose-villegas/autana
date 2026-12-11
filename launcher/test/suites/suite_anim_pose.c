@@ -1,3 +1,4 @@
+#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 #include "anim/anim_skeleton_format.h"
@@ -86,7 +87,19 @@ test_transition_blend_endpoints_midpoint_and_hemisphere(void) {
 }
 
 static void
-test_pose_blend_preserves_original_trs_bits(void) {
+assert_blend_vec3_matches_reference(vec3f_t a, vec3f_t b, float to, vec3f_t actual) {
+    const float lhs[] = {a.x, a.y, a.z}, rhs[] = {b.x, b.y, b.z};
+    const float got[] = {actual.x, actual.y, actual.z};
+    for (unsigned i = 0; i < sizeof got / sizeof got[0]; i++) {
+        const float expected = lhs[i] * (1.0F - to) + rhs[i] * to;
+        /* Allow the separate product and sum in the reference to round differently from the fused step. */
+        const float slack = 2.0F * FLT_EPSILON * (fabsf(lhs[i]) + fabsf(rhs[i]));
+        TEST_ASSERT_FLOAT_WITHIN(slack, expected, got[i]);
+    }
+}
+
+static void
+test_pose_blend_matches_trs_reference(void) {
     fixture_t a = fixture(), b = fixture(), out = fixture();
     static const float weights[] = {-1.0F, 0.0F, 0.3F, 1.0F / 3.0F, 0.999F, 1.0F, 2.0F};
     const quatf_t first = quatf_normalize((quatf_t){1, -2, 3, 4});
@@ -104,13 +117,9 @@ test_pose_blend_preserves_original_trs_bits(void) {
         anim_pose_blend(&a.pose, &b.pose, weights[i], &out.pose);
         for (int j = 0; j < JOINTS; j++) {
             const float to = mathf_clamp(weights[i], 0.0F, 1.0F);
-            const float from = 1.0F - to;
-            const vec3f_t position =
-                vec3f_add(vec3f_scale(a.local[j].position, from), vec3f_scale(b.local[j].position, to));
-            const vec3f_t scale = vec3f_add(vec3f_scale(a.local[j].scale, from), vec3f_scale(b.local[j].scale, to));
             const quatf_t rotation = quatf_nlerp(a.local[j].rotation, b.local[j].rotation, to);
-            TEST_ASSERT_EQUAL_INT(0, memcmp(&position, &out.local[j].position, sizeof position));
-            TEST_ASSERT_EQUAL_INT(0, memcmp(&scale, &out.local[j].scale, sizeof scale));
+            assert_blend_vec3_matches_reference(a.local[j].position, b.local[j].position, to, out.local[j].position);
+            assert_blend_vec3_matches_reference(a.local[j].scale, b.local[j].scale, to, out.local[j].scale);
             TEST_ASSERT_EQUAL_INT(0, memcmp(&rotation, &out.local[j].rotation, sizeof rotation));
             TEST_ASSERT_FALSE(out.local[j].cached);
         }
@@ -209,7 +218,7 @@ test_joint_binding_distinguishes_hash_collisions(void) {
 void
 suite_anim_pose(void) {
     RUN_TEST(test_joint_binding_distinguishes_hash_collisions);
-    RUN_TEST(test_pose_blend_preserves_original_trs_bits);
+    RUN_TEST(test_pose_blend_matches_trs_reference);
     RUN_TEST(test_rest_and_multiple_roots);
     RUN_TEST(test_transition_blend_endpoints_midpoint_and_hemisphere);
     RUN_TEST(test_skeleton_binding_failure_index_and_sampling);

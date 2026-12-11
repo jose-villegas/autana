@@ -94,12 +94,12 @@ test_a_missing_name_an_image_of_another_format_or_no_pack_loads_nothing(void) {
 }
 #endif
 
+#ifndef DEVICE_BUILD
 void
 suite_ui_icons(void) {
-#ifndef DEVICE_BUILD
     RUN_TEST(test_a_set_of_one_bit_icons_loads_and_holds_its_pack_until_released);
     RUN_TEST(test_a_missing_name_an_image_of_another_format_or_no_pack_loads_nothing);
-#endif
 }
+#endif
 
-SUITE_REGISTER(suite_ui_icons);
+SUITE_HOST_ONLY(suite_ui_icons, "creates and loads temporary icon packs on the host");

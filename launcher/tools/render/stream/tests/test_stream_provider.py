@@ -19,6 +19,8 @@ import framerec  # noqa: E402
 sys.path.insert(0, str(ROOT / "launcher/tools/render"))
 import showcase  # noqa: E402
 from build.c_header import read_define  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from feed_probe_build import build_feed_probe  # noqa: E402
 
 FRAMES = 61
 SHORT_FRAMES = 10
@@ -39,6 +41,9 @@ NO_ENTRY = read_define(FORMAT_HEADER, "FRAME_RECORD_NO_ENTRY")
 MATRIX_ELEMENTS = read_define(FORMAT_HEADER, "FRAME_RECORD_MATRIX")
 GFX_HEADER = ROOT / "launcher/main/gfx/gfx.h"
 PANEL = tuple(read_define(GFX_HEADER, name) for name in ("GFX_WIDTH", "GFX_HEIGHT"))
+WATCH_HEADER = ROOT / "launcher/main/profile/frame_watch.h"
+WATCH_WARMUP = read_define(WATCH_HEADER, "FRAME_WATCH_WARMUP")
+WATCH_WINDOW = read_define(WATCH_HEADER, "FRAME_WATCH_WINDOW")
 VIEW_BASIS = struct.Struct("<" + "3f" * 4 + "5f")
 VIEWPORT = struct.Struct("<iii")
 
@@ -62,7 +67,8 @@ class StreamProvider(unittest.TestCase):
             raise RuntimeError((build.stdout + build.stderr)[-4000:])
         cls.binary = pathlib.Path(re.search(r"^built (.+)$", build.stdout, re.MULTILINE)[1].strip())
         pack = subprocess.run([sys.executable, str(ROOT / "launcher/tools/r3d/build_pack.py"),
-                               "-o", str(cls.out / "second-assets"), str(ROOT / "launcher/demo/capybara/herd.scene.toml")],
+                               "-o", str(cls.out / "second-assets"), str(ROOT / "launcher/demo/capybara/herd.scene.toml"),
+                               str(ROOT / "launcher/demo/bistro/bistro.scene.toml")],
                               capture_output=True, text=True, timeout=600)
         if pack.returncode:
             raise RuntimeError((pack.stdout + pack.stderr)[-4000:])
@@ -89,13 +95,7 @@ class StreamProvider(unittest.TestCase):
     def build_probe(cls):
         if hasattr(cls, "probe"):
             return cls.probe
-        project = ROOT / "launcher/tools/render/stream/tests"
-        build_dir = cls.out / "feed-build"
-        for command in (["cmake", "-S", str(project), "-B", str(build_dir)],
-                        ["cmake", "--build", str(build_dir), "--target", "stream_feed_probe", "--parallel"]):
-            run = subprocess.run(command, capture_output=True, text=True, timeout=900)
-            assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
-        cls.probe = build_dir / ("stream_feed_probe.exe" if os.name == "nt" else "stream_feed_probe")
+        cls.probe = build_feed_probe(cls.out / "feed-build")
         return cls.probe
 
     def test_piecewise_feed_and_pack_identity(self):
@@ -148,6 +148,23 @@ class StreamProvider(unittest.TestCase):
             args.append(str(target))
         return subprocess.run(args, capture_output=True, text=True, timeout=600,
                               env=dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets")))
+
+    def test_previous_version_is_refused(self):
+        previous_version = framerec.VERSION - 1
+        source = next(iter(self.streams))
+        data = bytearray((self.out / (source + ".frec")).read_bytes())
+        at = framerec.HEAD.size
+        _, *fields = framerec.HEADER.unpack_from(data, at)
+        framerec.HEADER.pack_into(data, at, previous_version, *fields)
+        path = self.out / "previous-version.frec"
+        path.write_bytes(data)
+
+        message = f"frame record version {previous_version}, expected {framerec.VERSION}"
+        run = self.replay_probe(path)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(message, run.stderr)
+        with self.assertRaisesRegex(framerec.StreamError, message):
+            framerec.parse(data)
 
     def test_seek_each_keyframe_from_fresh_decode(self):
         for name in ("herd", "sponza", "budget"):
@@ -215,9 +232,9 @@ class StreamProvider(unittest.TestCase):
     def test_invalid_dynamic_indices_are_refused(self):
         frame = self.stream("herd").frames[0]
         no_place = (NO_PACK, NO_ENTRY, 0)
-        mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, *no_place, *no_place, *no_place,
+        mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, 0, 0, *no_place, *no_place, *no_place,
                                  *([0.0] * MATRIX_ELEMENTS))
-        source = framerec.DYNMESH.pack(0, 1, 0, 1, 1, 1, 0)
+        source = framerec.DYNMESH.pack(0, 1, 0, 1, 1, 1, 0, 0, 0)
         source += struct.pack("<3f3B3H", 0, 0, 1, 255, 255, 255, 65535, 65535, 65535)
         rows = [(name, body) for name, body in frame.records if name not in ("MESH", "POSE", "LODSTATE")]
         rows += [("MESH", mesh), ("DYNMESH", source)]
@@ -248,10 +265,11 @@ class StreamProvider(unittest.TestCase):
                     self.assertIn(kind + " size", run.stderr)
 
     def test_presentation_recordings_check_same(self):
-        for present in ("scanline", "double"):
-            with self.subTest(present=present):
-                path = self.out / (present + ".frec")
-                run = subprocess.run([str(self.binary), *RECORDED["sponza"], "--frames", "1",
+        for scene, present in (("sponza", "scanline"), ("sponza", "double"), ("bistro", "nearest")):
+            with self.subTest(scene=scene, present=present):
+                path = self.out / f"{scene}-{present}.frec"
+                args = RECORDED.get(scene, ["--scene", scene])
+                run = subprocess.run([str(self.binary), *args, "--frames", "1",
                                       "--present", present, "--record", str(path),
                                       "-o", str(self.out / "present.bmp")],
                                      capture_output=True, text=True, timeout=600, cwd=self.out)
@@ -334,6 +352,24 @@ class StreamProvider(unittest.TestCase):
                     run = self.replay_probe(path, frame.index)
                     self.assertEqual(run.returncode, 0, run.stderr[-4000:])
                     self.assertIn(f"CHECK {frame.index} SAME", run.stderr)
+
+    def test_keyframe_every_frame_allocates_nothing_per_frame(self):
+        """A board that drops frames sends a keyframe after each drop; replayed, each keyframe starts the
+        meshes again in the buffers they had, so the frame watch past its warm-up sees no allocation repeat."""
+        frames = WATCH_WARMUP + WATCH_WINDOW
+        for name in ("herd", "sponza"):
+            with self.subTest(scene=name):
+                path = self.out / (name + "-every-keyframe.frec")
+                run = subprocess.run([str(self.binary), *RECORDED[name], "--frames", str(frames),
+                                      "--record-keyframe-every", "1", "--record", str(path),
+                                      "-o", str(self.out / "every-keyframe.bmp")],
+                                     capture_output=True, text=True, timeout=600, cwd=self.out)
+                self.assertEqual(run.returncode, 0, run.stderr[-4000:])
+                self.assertTrue(all(f.keyframe for f in framerec.parse(path.read_bytes()).frames))
+                run = self.replay_probe(path)
+                self.assertIn(f"RESULT {frames} 0 ", run.stdout, run.stderr[-4000:])
+                self.assertIn("warm-up: 0 sites repeating", run.stderr, run.stderr[-4000:])
+                self.assertEqual(run.returncode, 0, run.stderr[-4000:])
 
 if __name__ == "__main__":
     unittest.main()

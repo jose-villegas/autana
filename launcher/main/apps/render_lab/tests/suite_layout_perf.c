@@ -207,11 +207,11 @@ test_layout_frame_cost(void) {
 }
 #endif
 
+#ifdef DEVICE_BUILD
 void
 run_render_lab_layout_perf_suite(void) {
-#ifdef DEVICE_BUILD
     RUN_TEST(test_layout_frame_cost);
-#endif
 }
+#endif
 
-SUITE_REGISTER(run_render_lab_layout_perf_suite);
+SUITE_DEVICE_ONLY(run_render_lab_layout_perf_suite, "measures device framebuffer layouts");

@@ -32,13 +32,15 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from render.host_build import build_host as build_renderer
 from r3d import log  # noqa: E402
 from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.light import triangle_areas  # noqa: E402
 from r3d.build_pack import pack_bytes, write_packs  # noqa: E402
 from r3d.lit_mesh import write_lit_mesh  # noqa: E402
 from r3d.lod.bake_levels import bake_lit_mesh
-from r3d.mesh_import import REPO, bake_geometry, flat_colours  # noqa: E402
+from r3d.mesh_bundle import start_file
+from r3d.mesh_import import REPO, bake_geometry, finish_skirts, flat_colours  # noqa: E402
 
 LAUNCHER = REPO / "launcher"
 SCORE = re.compile(r"^frames mean: mean DeltaE76 ([\d.]+), p95 DeltaE76 ([\d.]+), luma SSIM ([\d.]+), edge DeltaE76 ([\d.]+), interior DeltaE76 ([\d.]+)",
@@ -81,10 +83,7 @@ def declared_samples(renderer, median):
 
 def build_host(script, out_dir, scene):
     """The scene's host renderer; returns its path."""
-    inputs = [scene.as_posix()]
-    done = subprocess.run(["sh", script.as_posix(), *inputs, "--build-only", "-o", out_dir.as_posix()], capture_output=True, text=True,
-                          check=True)
-    return pathlib.Path(done.stdout.split("built ", 1)[1].strip())
+    return build_renderer(script, out_dir, scene.as_posix())
 
 
 def write_assets(name, mesh_file, out, scene):
@@ -102,16 +101,18 @@ def write_variant(job, scene, geometry, spec, out):
     median = float(np.median(triangle_areas(geometry.positions, geometry.tris)))
     samples, knobs = parse_spec(spec, declared_samples(renderer, median), median)
     face_rgb = flat_colours(job, scene, geometry, samples, **knobs)
+    geometry, face_rgb = finish_skirts(geometry, face_rgb)
     out.mkdir(parents=True, exist_ok=True)
     write_lit_mesh(out, job.asset_name, geometry.positions, None, geometry.tris, geometry.tri_double,
                    face_rgb=face_rgb, mesh_builder=bake_lit_mesh, lod=job.settings.lod, **geometry.scale)
-    return out / f"{job.asset_name}.bundle"
+    return start_file(job, out)
 
 
 def score(args, host, assets, work):
     """(mean, p95, ssim, edge, interior) of the frames `host` renders from the packs in `assets`."""
     video = work / "frames.avi"
-    subprocess.run([host.as_posix(), *args.render_args.split(), "-o", (work / "last.bmp").as_posix(), "--video", video.as_posix()],
+    render_args = args.render_args.split() if isinstance(args.render_args, str) else args.render_args
+    subprocess.run([host.as_posix(), *render_args, "-o", (work / "last.bmp").as_posix(), "--video", video.as_posix()],
                    check=True, capture_output=True, env={**os.environ, "AUTANA_ASSET_DIR": assets.as_posix()})
     compare = LAUNCHER / "tools" / "render" / "render_compare.py"
     done = subprocess.run([sys.executable, compare.as_posix(), "--out", (work / "unused.png").as_posix(), "--reference-video",
