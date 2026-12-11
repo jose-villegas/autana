@@ -215,6 +215,8 @@ keys = [{ t = 0, v = 0.25 }, { t = 3, v = 0.75 }]
 | `track`, `path`, `field` | One channel per role, optional child path, component and field. A channel targets `track[/path]`. Use a bare field name when it identifies one component. When multiple components declare it, use `field = "CCCC.field"` with the component's four-character tag. |
 | `t`, `v` | Seconds start at zero and increase strictly per track. Values are finite and match the declared type. Rotations are unit xyzw quaternions aligned to the preceding key's sign. |
 | `interp` | `step`, `linear` or `cubic`. For cubic, supply both `in` and `out` tangents in units per second on every key, or let the tool derive time-scaled Catmull-Rom tangents. |
+| `ENTY.enabled` | Step float. Zero disables, nonzero enables. Enabled before its first key. See [Enabled state](../scene/Scene-Components.md#enabled-state). |
+| `HNGE.angle` | Float radians clamped to the [hinge](../scene/Scene-Components.md#hinge)'s bounds. |
 | `offset` on `position` | Rotate values and tangents by the offset rotation, then add the offset position to values. |
 | `offset` on `rotation` | Left-multiply values and tangents by the offset rotation. |
 

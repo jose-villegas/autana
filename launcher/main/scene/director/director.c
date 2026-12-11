@@ -162,11 +162,14 @@ scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_direct
     for (int i = 0; i < tracks->count; i++) {
         anim_binding_t binding;
         (void)anim_tracks_binding_at(tracks, i, &binding);
-        if (binding.component != ANIM_COMPONENT_ANIMATOR) {
+        const int component = scene_component_index(binding.component);
+        if (!scene_component_block(component)) {
             continue;
         }
+        const bool enabled = component == SCENE_COMPONENT_ENTY;
+        blocks->enabled_tracks += enabled;
         const bool is_clip = binding.type == ANIM_VALUE_NAME;
-        const bool is_blend = binding.field_hash == block_field_hash(ANIMATOR_FIELD_BLEND_MS);
+        const bool is_blend = !enabled && binding.field_hash == block_field_hash(ANIMATOR_FIELD_BLEND_MS);
         blocks->field_count++;
         blocks->time_keys += binding.curve.count;
         if (is_clip) {
@@ -177,7 +180,7 @@ scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_direct
             if (result.status != SCENE_OK) {
                 return result;
             }
-        } else {
+        } else if (!enabled) {
             anim_track_t starts;
             const int field = is_blend ? ANIMATOR_FIELD_BLEND_MS : ANIMATOR_FIELD_SPEED;
             if (!block_clip_track(tracks, &binding, &starts) || !block_controls_fit(&binding.curve, field)) {
@@ -198,8 +201,8 @@ scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_direct
             previous = ms;
         }
     }
-    return blocks->field_count == 0 ? scene_failure_make(SCENE_OK, ASSET_OK, director->clip)
-                                    : validate_block_blends(tracks, director->clip);
+    return blocks->field_count == blocks->enabled_tracks ? scene_failure_make(SCENE_OK, ASSET_OK, director->clip)
+                                                         : validate_block_blends(tracks, director->clip);
 }
 
 static void
@@ -211,9 +214,6 @@ director_bind_block(scene_t* scene, scene_director_t* director, scene_row_t enti
     }
     scene_director_driver_t* driver = &director->drivers[animator->director_driver - 1];
     driver->entity = entity;
-    for (int key = 0; key < binding->curve.count; key++) {
-        (*times_ms)[key] = (uint32_t)block_time_ms(binding->curve.times[key]);
-    }
     if (binding->type == ANIM_VALUE_NAME) {
         driver->blocks.starts_ms = *times_ms;
         driver->blocks.slots = *slots;
@@ -272,6 +272,13 @@ director_step(scene_t* scene, scene_director_t* director, uint32_t dt_ms) {
             anim_layer_set(&animator->layer, &sample);
             animator->director_pose_pending = true;
         }
+        for (int i = 0; i < director->enabled_count; i++) {
+            const scene_director_enabled_t* track = &director->enabled[i];
+            const bool enabled = anim_block_curve_step(&track->curve, now, ENTITY_ENABLED_BEFORE_FIRST_KEY) != 0.0F;
+            if (enabled != ((scene->flags[track->row] & SCENE_FLAG_ENABLED) != 0)) {
+                scene_row_set_enabled(scene->root, track->row, enabled);
+            }
+        }
         director->dirty = false;
         director->applied_ms = now;
     }
@@ -312,15 +319,24 @@ scene_director_bind(scene_t* scene) {
                 failure = scene_binding_failure(ASSET_ERR_FORMAT, &binding);
                 break;
             }
-            if (binding.component == ANIM_COMPONENT_ANIMATOR) {
-                if (binding.type == ANIM_VALUE_NAME) {
-                    const scene_failure_t resolved = resolve_block_slots(asset, entity, &binding, slots);
-                    if (resolved.status != SCENE_OK) {
-                        failure = resolved;
-                        break;
-                    }
+            const int component = scene_component_index(binding.component);
+            if (scene_component_block(component)) {
+                for (int key = 0; key < binding.curve.count; key++) {
+                    times_ms[key] = (uint32_t)block_time_ms(binding.curve.times[key]);
                 }
-                director_bind_block(scene, director, entity, &binding, &times_ms, &slots);
+                if (component == SCENE_COMPONENT_ENTY) {
+                    director->enabled[director->enabled_count++] = (scene_director_enabled_t){
+                        .curve = {times_ms, binding.curve.values, binding.curve.count}, .row = entity};
+                    times_ms += binding.curve.count;
+                } else {
+                    if (binding.type == ANIM_VALUE_NAME) {
+                        failure = resolve_block_slots(asset, entity, &binding, slots);
+                        if (failure.status != SCENE_OK) {
+                            break;
+                        }
+                    }
+                    director_bind_block(scene, director, entity, &binding, &times_ms, &slots);
+                }
                 continue;
             }
             const anim_target_t* target = &targets.targets[entity];
@@ -378,11 +394,11 @@ director_seek(entity_t entity, uint32_t t_ms) {
     director->dirty = true;
     const bool applied = director_step(scene, director, 0);
     director_camera_cut(scene, director);
+    scene_skins_settle(scene);
     scene_drivers_settle(scene, applied);
     for (int i = 0; i < director->driver_count; i++) {
         scene->animators[director->drivers[i].entity].dirty = true;
     }
-    scene_skins_settle(scene);
     scene_animation_repose(scene, 0);
 }
 

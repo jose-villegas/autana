@@ -30,6 +30,8 @@
 #include "scene/camera/camera.h"
 #include "scene/constraint/constraint.h"
 #include "scene/entity/entity.h"
+#include "scene/entity/entity_internal.h"
+#include "scene/hinge/hinge.h"
 #include "scene/light/light.h"
 #include "scene/scene.h"
 #include "scene/skin/skin.h"
@@ -151,30 +153,33 @@ extern const anim_component_fields_t ANIMATOR_FIELDS;
 #define SCENE_WRITER_DIRECTOR_ONLY true
 
 #define SCENE_COMPONENT_LIST(X)                                                                                        \
-    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, NULL)                  \
-    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, lens_value_fits)                                     \
-    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, NULL)                                      \
-    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY,                        \
+    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, FIELD, NULL)           \
+    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, FIELD, lens_value_fits)                              \
+    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, BLOCK, NULL)                               \
+    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY, FIELD,                 \
       scene_constraint_weight_fits)                                                                                    \
-    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, scene_constraint_weight_fits)
+    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, FIELD,                          \
+      scene_constraint_weight_fits)                                                                                    \
+    X(HNGE, HINGE_FIELDS, HINGE_FIELD_COUNT, CAIM, DIRECTOR_ONLY, FIELD, NULL)                                         \
+    X(ENTY, ENTITY_FIELDS, ENTITY_FIELD_COUNT, HNGE, DIRECTOR_ONLY, BLOCK, NULL)
 
-#define SCENE_COMPONENT_ID(name, table, count, prior, writer, fits) SCENE_COMPONENT_##name,
+#define SCENE_COMPONENT_ID(name, table, count, prior, writer, sample, fits) SCENE_COMPONENT_##name,
 
 enum { SCENE_COMPONENT_LIST(SCENE_COMPONENT_ID) SCENE_COMPONENT_COUNT };
 
-#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, fits)                                                 \
+#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, sample, fits)                                         \
     SCENE_FIELD_BASE_##name = SCENE_FIELD_END_##prior, SCENE_FIELD_END_##name = SCENE_FIELD_BASE_##name + count,
 
 enum { SCENE_FIELD_END_NONE = 0, SCENE_COMPONENT_LIST(SCENE_COMPONENT_RANGE) };
 
 typedef uint32_t scene_field_mask_t;
 
-_Static_assert(SCENE_FIELD_END_CAIM <= sizeof(scene_field_mask_t) * CHAR_BIT,
+_Static_assert(SCENE_FIELD_END_ENTY <= sizeof(scene_field_mask_t) * CHAR_BIT,
                "scene animation fields fit in the claim mask");
 
 static inline scene_field_mask_t
 scene_field_bit(int component, int field) {
-#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, fits)                                                   \
+#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, sample, fits)                                           \
     case SCENE_COMPONENT_##name: return (scene_field_mask_t)(1U << (SCENE_FIELD_BASE_##name + field));
     switch (component) {
         SCENE_COMPONENT_LIST(SCENE_COMPONENT_BIT)
@@ -182,7 +187,9 @@ scene_field_bit(int component, int field) {
     }
 }
 
+int scene_component_index(uint32_t tag);
 bool scene_component_director_only(int component);
+bool scene_component_block(int component);
 
 typedef struct {
     anim_blocks_t blocks;
@@ -191,8 +198,13 @@ typedef struct {
 
 typedef struct {
     size_t clip_keys, time_keys;
-    uint16_t drivers, field_count;
+    uint16_t drivers, enabled_tracks, field_count;
 } scene_director_blocks_t;
+
+typedef struct {
+    anim_block_curve_t curve;
+    scene_row_t row;
+} scene_director_enabled_t;
 
 typedef struct {
     entity_t entity;
@@ -200,8 +212,9 @@ typedef struct {
     anim_playhead_t clock;
     uint32_t applied_ms;
     bool dirty;
-    uint16_t field_first, field_count, driver_count;
+    uint16_t field_first, field_count, driver_count, enabled_count;
     scene_director_driver_t* drivers;
+    scene_director_enabled_t* enabled;
     uint32_t* times_ms;
     uint8_t* slots;
 } scene_director_t;
@@ -213,9 +226,10 @@ typedef struct {
     int count;
 } scene_anim_targets_t;
 
-enum { SCENE_CLAIM_DRIVEN = SCENE_FLAG_MASK + 1U };
+enum { SCENE_CLAIM_DRIVEN = SCENE_FLAG_MASK + 1U, SCENE_HINGE_TRANSFORM = SCENE_CLAIM_DRIVEN << 1 };
 
-_Static_assert((SCENE_CLAIM_DRIVEN & SCENE_FLAG_MASK) == 0, "claim-only bits are disjoint from scene flags");
+_Static_assert(((SCENE_CLAIM_DRIVEN | SCENE_HINGE_TRANSFORM) & SCENE_FLAG_MASK) == 0,
+               "claim-only bits are disjoint from scene flags");
 
 typedef struct {
     const scene_asset_t* asset;
@@ -345,6 +359,7 @@ struct scene {
     scene_animator_t* animators;
     scene_position_constraint_t* positions;
     scene_aim_constraint_t* aims;
+    scene_hinge_t* hinges;
     scene_director_t* directors;
     anim_bound_t* director_fields;
     size_t block_bytes;
@@ -463,6 +478,10 @@ void scene_constraint_open(scene_t* scene);
 void scene_constraint_step(scene_t* scene, bool applied);
 bool scene_constraint_cut(scene_t* scene, const scene_director_t* director);
 void scene_drivers_settle(scene_t* scene, bool applied);
+scene_failure_t scene_hinge_claim(scene_claims_t* claims);
+scene_failure_t scene_hinge_conflict(const scene_asset_t* asset, scene_row_t owner);
+void scene_hinge_open(scene_t* scene);
+void scene_hinge_step(scene_t* scene, bool applied);
 
 static inline bool
 scene_constraint_covers(const scene_claims_t* claims, scene_row_t row, int component) {
@@ -496,9 +515,9 @@ bool scene_director_step(scene_t* scene, uint32_t dt_ms);
 /* An animator or light now exists on `entity`: adds it to `staged` once. A
  * skin needs its entity's skeleton animator, so its entity is staged already. */
 void scene_stage_add(scene_t* scene, scene_row_t entity);
-/* Settles the skins' buffers, then advances and skins. */
+/* Advances the timeline, settles skins, and poses the scene. */
 void scene_animation_step(scene_t* scene, uint32_t dt_ms);
-/* The same without settling: a seek re-poses what is shown and takes no buffers. */
+/* Updates poses and lighting after the timeline and skin activation settle. */
 void scene_animation_repose(scene_t* scene, uint32_t dt_ms);
 
 /* Whether `a` picks its pose tier, and so needs its drawn size, at the next

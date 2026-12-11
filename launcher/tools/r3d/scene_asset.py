@@ -300,6 +300,7 @@ def constraint_claims(scene):
     parts = (("position_constraints", scene_fields.POSITION_CONSTRAINT, "position"),
              ("aim_constraints", scene_fields.AIM_CONSTRAINT, "rotation"))
     owners = {row["entity"] for part, _, _ in parts for row in scene[part]}
+    hinged = {row["entity"] for row in scene["hinges"]}
     constrained = set()
     source_counts = {}
     protected = set()
@@ -308,6 +309,8 @@ def constraint_claims(scene):
     for part, component, field in parts:
         for row in scene[part]:
             owner = row["entity"]
+            if owner in hinged:
+                raise SceneError(f"{entities[owner]['name']}: constraint owner has a hinge")
             source_counts[owner, component] = row["source_count"]
             first = row["source_first"]
             inputs = [entities[owner]["parent"]]
@@ -317,12 +320,14 @@ def constraint_claims(scene):
                 inputs.append(up)
             for target in inputs:
                 while target is not None and target not in protected:
+                    if target in hinged:
+                        raise SceneError(f"{entities[target]['name']}: constraint input has a hinge")
                     if target in owners:
                         raise SceneError(f"{entities[target]['name']}: constraint input is driven by a constraint")
                     protected.add(target)
                     target = entities[target]["parent"]
             constrained.add((owner, scene_fields.TRANSFORM, field))
-    return constrained, owners | protected, source_counts
+    return constrained, owners | protected, source_counts, hinged
 
 
 def key_stride(track):
@@ -344,33 +349,62 @@ def check_constraint_track(track, source_count, clip):
         raise SceneError(f"clip {clip}: {track['name']} has a weight key outside the allowed range")
 
 
-def check_writers(scene, clips):
+def scene_anim_targets(scene, component_parts):
+    """The animation components attached to each entity row."""
+    targets = [{scene_fields.TRANSFORM, scene_fields.ENTITY} for _ in scene["entities"]]
+    for component, parts in component_parts.items():
+        rows = set.intersection(*({row["entity"] for row in scene[part]} for part in parts))
+        for row in rows:
+            targets[row].add(component)
+    return targets
+
+
+def check_writers(scene, clips, durations):
     """Refuse competing writers and invalid constraint tracks."""
-    constrained, protected, source_counts = constraint_claims(scene)
+    constrained, protected, source_counts, hinged = constraint_claims(scene)
+    hinge_fields = {(row, scene_fields.TRANSFORM, field) for row in hinged for field in ("position", "rotation")}
     claimed = set()
-    skins = {row["entity"] for row in scene["skinned_renderers"]}
+    component_parts = {
+        scene_fields.CAMERA: ("cameras",),
+        scene_fields.ANIMATOR: ("skinned_renderers", "animators"),
+        scene_fields.POSITION_CONSTRAINT: ("position_constraints",),
+        scene_fields.AIM_CONSTRAINT: ("aim_constraints",),
+        scene_fields.HINGE: ("hinges",),
+    }
+    targets = scene_anim_targets(scene, component_parts)
+    fields = scene_fields.fields()
     animator_clips = {entity: {name_hash(name) for name in names}
-                      for entity, director, names in clip_owners(scene) if director is None and entity in skins}
+                      for entity, director, names in clip_owners(scene)
+                      if director is None and scene_fields.ANIMATOR in targets[entity]}
     for owner, director, names in clip_owners(scene):
-        if director is None and owner in skins:
+        if director is None and owner in animator_clips:
             continue
         owned = set()
+        block_curves = {}
         for clip, track, target in owned_tracks(scene, clips, owner, director, names):
             if target is None:
                 raise SceneError(f"clip {clip}: unresolved track {track['path']!r}")
             component = track["component"]
             if component in scene_fields.DIRECTOR_ONLY and director is None:
                 raise SceneError(f"clip {clip}: {track['name']} needs a director")
-            if component == scene_fields.ANIMATOR:
-                if target not in animator_clips:
-                    raise SceneError(f"clip {clip}: {track['name']} needs a target with skinned_renderer and animator")
-                if track["field"] == tracks_asset.CLIP_FIELD:
-                    for value in track["values"]:
-                        selected = scene_fields.decode_name(value)
-                        if selected not in animator_clips[target]:
-                            entity = scene["entities"][target]["name"]
-                            raise SceneError(f"clip {clip}: {track['name']} [{selected:08x}] is absent from {entity}'s clips")
-            field = (target, component, track["field"])
+            name = track["field"]
+            value_type, step_only = fields.get((component, name), (None, False))
+            if track["type"] != value_type:
+                raise SceneError(f"clip {clip}: {track['name']} has an invalid field or value type")
+            if step_only and track["interpolation"] != "STEP":
+                raise SceneError(f"clip {clip}: {track['name']} requires step interpolation")
+            if component not in targets[target]:
+                parts = " and ".join(part.removesuffix("s") for part in component_parts[component])
+                raise SceneError(f"clip {clip}: {track['name']} needs a target with {parts}")
+            if component == scene_fields.ANIMATOR and name == tracks_asset.CLIP_FIELD:
+                for value in track["values"]:
+                    selected = scene_fields.decode_name(value)
+                    if selected not in animator_clips[target]:
+                        entity = scene["entities"][target]["name"]
+                        raise SceneError(f"clip {clip}: {track['name']} [{selected:08x}] is absent from {entity}'s clips")
+            field = (target, component, name)
+            if field in hinge_fields:
+                raise SceneError(f"clip {clip}: {track['name']} is written by a hinge")
             if field in constrained:
                 raise SceneError(f"clip {clip}: {track['name']} is written by a constraint")
             if director is None and component == scene_fields.TRANSFORM and target in protected:
@@ -379,7 +413,15 @@ def check_writers(scene, clips):
                 check_constraint_track(track, source_counts[target, component], clip)
             if field in claimed or (director is not None and field in owned):
                 raise SceneError(f"clip {clip}: multiple writers for {scene['entities'][target]['name']}.{track['field']}")
+            if component in scene_fields.BLOCK_SAMPLED:
+                curves = block_curves.setdefault((clip, component), {})
+                curves[track["path"], name] = (track["name"], track["times"], track["values"])
             owned.add(field)
+        for (clip, _), curves in block_curves.items():
+            try:
+                tracks_asset.check_block_timing(curves, min(durations[clip], tracks_asset.DURATION_MAX - 1))
+            except tracks_asset.TracksError as error:
+                raise SceneError(f"clip {clip}: {error}") from error
         claimed.update(owned)
 
 

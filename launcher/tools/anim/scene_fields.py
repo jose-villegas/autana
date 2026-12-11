@@ -28,11 +28,15 @@ CAMERA = read_define(LENS_HEADER, "ANIM_COMPONENT_CAMERA")
 TRANSFORM = read_define(TRACK_FORMAT_HEADER, "ANIM_COMPONENT_TRANSFORM")
 POSITION_CONSTRAINT = read_define(CONSTRAINT_HEADER, "ANIM_COMPONENT_POSITION_CONSTRAINT")
 AIM_CONSTRAINT = read_define(CONSTRAINT_HEADER, "ANIM_COMPONENT_AIM_CONSTRAINT")
+HINGE = read_define(MAIN / "scene/hinge/hinge.h", "ANIM_COMPONENT_HINGE")
+ENTITY = read_define(MAIN / "scene/entity/entity_internal.h", "ANIM_COMPONENT_ENTITY")
 CONSTRAINT_FIRST_SOURCE_FIELD = read_define(CONSTRAINT_HEADER, "CONSTRAINT_FIRST_SOURCE_FIELD")
 
 COMPONENT_DEFINITION = r"\banim_component_fields_t\s+(\w+)\s*="
 COMPONENT_TABLE = re.compile(COMPONENT_DEFINITION + r"\s*\{\s*(\w+)\s*,\s*(\w+)\s*,")
-COMPONENT_WRITER = re.compile(r"\s*X\(\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*,\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*\)")
+COMPONENT_POLICY = re.compile(
+    r"\s*X\(\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*,\s*\w+\s*,"
+    r"\s*(ANY_WRITER|DIRECTOR_ONLY)\s*,\s*(FIELD|BLOCK)\s*,\s*\w+\s*\)")
 FIELD_TABLE = re.compile(r"\banim_field_t\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\}", re.DOTALL)
 FIELD_MACROS = {"ANIM_FIELD": False, "ANIM_FIELD_STEP": True}
 FIELD_CALL = r"\b(" + "|".join(FIELD_MACROS) + r")\s*\("
@@ -94,21 +98,25 @@ def _discover(root):
 
 
 @functools.cache
-def _director_only():
+def _component_policies():
     header = MAIN / "scene/scene_internal.h"
     source = blank_comments(header.read_text(encoding="utf-8")).replace("\\\n", " ")
     rows = re.search(r"^#define[ \t]+SCENE_COMPONENT_LIST\(X\)([^\n]+)$", source, re.M)
-    if rows is None or COMPONENT_WRITER.sub("", rows[1]).strip():
+    if rows is None or COMPONENT_POLICY.sub("", rows[1]).strip():
         raise ValueError(f"{header}: unsupported SCENE_COMPONENT_LIST")
     _, component_tags = _discover(MAIN)
-    return {component_tags[table] for table, writer in COMPONENT_WRITER.findall(rows[1])
-            if writer == "DIRECTOR_ONLY"}
+    policies = [(component_tags[table], writer, sample)
+                for table, writer, sample in COMPONENT_POLICY.findall(rows[1])]
+    return {
+        "DIRECTOR_ONLY": frozenset(tag for tag, writer, _ in policies if writer == "DIRECTOR_ONLY"),
+        "BLOCK_SAMPLED": frozenset(tag for tag, _, sample in policies if sample == "BLOCK"),
+    }
 
 
 def __getattr__(name):
-    """Discover the packer's writer policy on demand."""
-    if name == "DIRECTOR_ONLY":
-        return _director_only()
+    """Discover the packer's component policies on demand."""
+    if name in ("DIRECTOR_ONLY", "BLOCK_SAMPLED"):
+        return _component_policies()[name]
     raise AttributeError(name)
 
 

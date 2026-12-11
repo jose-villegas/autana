@@ -28,7 +28,7 @@ static uint64_t requests; /* scene_root_t.order of the latest request */
 static memory_take_fn kept_take;
 
 /* What one of the scene's arrays is counted in. */
-enum { PER_RENDERER, PER_CAMERA, PER_ENTITY, PER_BATCH, PER_POSITION, PER_AIM, PER_COUNT };
+enum { PER_RENDERER, PER_CAMERA, PER_ENTITY, PER_BATCH, PER_POSITION, PER_AIM, PER_HINGE, PER_COUNT };
 
 #define PART(member, per)                                                                                              \
     {offsetof(scene_t, member), sizeof *((scene_t*)0)->member, _Alignof(__typeof__(*((scene_t*)0)->member)), per}
@@ -50,7 +50,8 @@ static const struct {
              PART(active_renderers, PER_RENDERER),
              PART(batches, PER_BATCH),
              PART(positions, PER_POSITION),
-             PART(aims, PER_AIM)};
+             PART(aims, PER_AIM),
+             PART(hinges, PER_HINGE)};
 
 /* Carves the scene's arrays after its header, each on its own alignment, and
  * points them into `scene`'s block; a NULL scene only measures. Returns the
@@ -62,7 +63,8 @@ place(const scene_asset_t* asset, scene_t* scene) {
                                       [PER_ENTITY] = asset->entity_count,
                                       [PER_BATCH] = asset->batch_count,
                                       [PER_POSITION] = asset->position_constraint_count,
-                                      [PER_AIM] = asset->aim_constraint_count};
+                                      [PER_AIM] = asset->aim_constraint_count,
+                                      [PER_HINGE] = asset->hinge_count};
     size_t end = sizeof(scene_t);
     for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; i++) {
         const size_t at = mem_carve(&end, PARTS[i].size * counts[PARTS[i].per], PARTS[i].align);
@@ -130,7 +132,7 @@ typedef struct {
 
 typedef struct {
     director_clip_t* clips;
-    uint16_t unique_count, field_count, driver_count, block_fields;
+    uint16_t unique_count, field_count, driver_count, enabled_count, block_fields;
     size_t time_keys, clip_keys;
 } director_load_t;
 
@@ -144,6 +146,8 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
         mem_carve(&total, (load->field_count - load->block_fields) * sizeof(anim_bound_t), alignof(anim_bound_t));
     const size_t drivers_at =
         mem_carve(&total, load->driver_count * sizeof(scene_director_driver_t), alignof(scene_director_driver_t));
+    const size_t enabled_at =
+        mem_carve(&total, load->enabled_count * sizeof(scene_director_enabled_t), alignof(scene_director_enabled_t));
     if (load->clip_keys > SIZE_MAX - total
         || load->time_keys > (SIZE_MAX - total - load->clip_keys) / sizeof(uint32_t)) {
         return NULL;
@@ -165,6 +169,7 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
         scene->director_fields = (anim_bound_t*)(void*)(block + fields_at);
         anim_tracks_t* tracks = (anim_tracks_t*)(void*)(block + tracks_at);
         scene_director_driver_t* drivers = (scene_director_driver_t*)(void*)(block + drivers_at);
+        scene_director_enabled_t* enabled = (scene_director_enabled_t*)(void*)(block + enabled_at);
         uint32_t* times_ms = (uint32_t*)(void*)(block + times_at);
         uint8_t* slots = block + slots_at;
         uint16_t copied = 0, field_first = 0;
@@ -178,15 +183,15 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
             director->tracks = &tracks[source->shared];
             director->field_first = field_first;
             field_first += director->tracks->count - source->blocks.field_count;
-            if (source->blocks.drivers != 0) {
-                const scene_director_blocks_t* blocks = &source->blocks;
-                director->drivers = drivers;
-                director->times_ms = times_ms;
-                director->slots = slots;
-                drivers += blocks->drivers;
-                times_ms += blocks->time_keys;
-                slots += blocks->clip_keys;
-            }
+            const scene_director_blocks_t* blocks = &source->blocks;
+            director->drivers = drivers;
+            director->enabled = enabled;
+            director->times_ms = times_ms;
+            director->slots = slots;
+            drivers += blocks->drivers;
+            enabled += blocks->enabled_tracks;
+            times_ms += blocks->time_keys;
+            slots += blocks->clip_keys;
             anim_playhead_init(&director->clock, (anim_wrap_t)row->wrap);
             director->clock.paused = !(row->flags & SCENE_ASSET_DIRECTOR_PLAY);
         }
@@ -582,9 +587,6 @@ open_asset(const asset_pack_t* pack, const char* id, scene_asset_t* asset) {
     if (status == ASSET_OK) {
         status = scene_asset_open(entry, asset);
     }
-    if (status == ASSET_OK && asset->hinge_count != 0) {
-        return scene_failure_make(SCENE_ERR_UNSUPPORTED, ASSET_OK, "hinge");
-    }
     return scene_failure_make(status == ASSET_OK ? SCENE_OK : SCENE_ERR_ASSET, status, id);
 }
 
@@ -660,23 +662,27 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, director_loa
     *writes = NULL;
     *protected_rows = NULL;
     const int first = next_property_animator(asset, 0);
-    const bool constrained = asset->position_constraint_count != 0 || asset->aim_constraint_count != 0;
-    if (first == asset->animator_count && load->field_count == 0 && !constrained) {
+    const bool driven =
+        asset->position_constraint_count != 0 || asset->aim_constraint_count != 0 || asset->hinge_count != 0;
+    if (first == asset->animator_count && load->field_count == 0 && !driven) {
         return result;
     }
     const size_t bytes = asset->entity_count * sizeof **writes;
     scene_field_mask_t* scratch = memory_alloc(2 * bytes, MEMORY_APP);
     const size_t protected_bytes = asset->entity_count * sizeof **protected_rows;
-    uint16_t* protected = constrained ? memory_alloc(protected_bytes, MEMORY_APP) : NULL;
+    uint16_t* protected = driven ? memory_alloc(protected_bytes, MEMORY_APP) : NULL;
     const scene_anim_targets_t targets = scene_anim_targets(asset, NULL);
     scene_claims_t claims = {.asset = asset, .writes = scratch, .protected_rows = protected};
-    if (scratch == NULL || targets.block == NULL || (constrained && protected == NULL)) {
+    if (scratch == NULL || targets.block == NULL || (driven && protected == NULL)) {
         result = scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, id);
     } else {
         memset(scratch, 0, bytes);
-        if (constrained) {
+        if (driven) {
             memset(protected, 0, protected_bytes);
-            result = scene_constraint_claim(&claims);
+            result = scene_hinge_claim(&claims);
+            if (result.status == SCENE_OK) {
+                result = scene_constraint_claim(&claims);
+            }
         }
     }
     for (int d = 0; result.status == SCENE_OK && d < asset->director_count; d++) {
@@ -697,6 +703,7 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, director_loa
             break;
         }
         load->driver_count += blocks->drivers;
+        load->enabled_count += blocks->enabled_tracks;
         load->block_fields += blocks->field_count;
         load->time_keys += blocks->time_keys;
         load->clip_keys += blocks->clip_keys;
@@ -801,12 +808,13 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     }
     if (done.status == SCENE_OK) {
         scene_constraint_open(scene);
+        scene_hinge_open(scene);
         if (scene->asset.director_count != 0) {
             done = scene_director_bind(scene);
         }
     }
     if (done.status == SCENE_OK) {
-        scene_constraint_step(scene, true);
+        scene_drivers_settle(scene, true);
     }
     if (done.status != SCENE_OK) {
         record->scene = NULL;

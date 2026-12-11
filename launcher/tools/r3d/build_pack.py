@@ -347,10 +347,12 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
 def validate_scene_tracks(rows):
     """Validate writers and parent scale curves from the clips in the pack."""
     scenes = {name: scene_asset.decode(data) for name, kind, data in rows if kind == scene_asset.TYPE}
-    clips = {name: tracks_asset.decode(data)[0] for name, kind, data in rows if kind == tracks_asset.TYPE}
+    decoded = {name: tracks_asset.decode(data) for name, kind, data in rows if kind == tracks_asset.TYPE}
+    clips = {name: tracks for name, (tracks, _) in decoded.items()}
+    durations = {name: duration for name, (_, duration) in decoded.items()}
     for name, scene in scenes.items():
         try:
-            scene_asset.check_writers(scene, clips)
+            scene_asset.check_writers(scene, clips, durations)
             scene_asset.check_clip_scales(scene, clips)
         except scene_asset.SceneError as error:
             raise SettingsError(f"{name}: {error}") from error

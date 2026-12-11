@@ -10,6 +10,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ from asset.asset_pack import NAME_BYTES, parse_pack  # noqa: E402
 from r3d import build_pack, scene_asset  # noqa: E402
 from asset.engine_frame import to_engine  # noqa: E402
 from r3d.batch.copy_batches import f32  # noqa: E402
+from build.c_enum import tag_value  # noqa: E402
 from build.name_hash import NONE as HASH_NONE, name_hash  # noqa: E402
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
 from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
@@ -955,23 +957,137 @@ class ScenePackTests(SceneFiles):
         with self.assertRaisesRegex(SettingsError, "room: clip move: .*needs a director"):
             build_pack.validate_scene_tracks(rows)
 
+        with self.change_component_column("CPOS", "DIRECTOR_ONLY", "ANY_WRITER"):
+            build_pack.validate_scene_tracks(rows)
+
+    @contextmanager
+    def change_component_column(self, component, old, new):
         header = scene_fields.MAIN / "scene/scene_internal.h"
         read_text = pathlib.Path.read_text
 
-        def allow_constraint(path, *args, **kwargs):
+        def change_column(path, *args, **kwargs):
             source = read_text(path, *args, **kwargs)
             if path == header:
-                source, count = re.subn(r"(X\(CPOS,[^\n]*?, )DIRECTOR_ONLY, ", r"\1ANY_WRITER, ", source)
+                source, count = re.subn(rf"(X\({component},[^\n]*?, ){old}, ", rf"\g<1>{new}, ", source)
                 self.assertEqual(count, 1)
             return source
 
         spec = importlib.util.spec_from_file_location("unrestricted_scene_fields", scene_fields.__file__)
         fields = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(fields)
-        with patch.object(pathlib.Path, "read_text", allow_constraint), patch.object(scene_asset, "scene_fields", fields):
-            build_pack.validate_scene_tracks(rows)
+        with (patch.object(pathlib.Path, "read_text", change_column),
+              patch.object(scene_asset, "scene_fields", fields)):
+            yield
 
-    def test_pack_checks_clip_names_against_the_target_animator(self):
+    def hinge_enabled_pack(self, field, *, hinge=True, director=True, interpolation="STEP", times=(0.0,),
+                           wrong_type=False, duplicate=False, unknown=False):
+        objects = SceneParentTests.objects(("prop", "empty", None))
+        components = objects[0].components
+        clip = "move"
+        if hinge:
+            components["hinge"] = SimpleNamespace(axis=(0, 0, 1), min=-1, max=1, angle=0)
+        roles = {"prop": "prop"}
+        if duplicate:
+            roles["alias"] = "prop"
+        if director:
+            components["director"] = SimpleNamespace(clip=clip, bind=roles, wrap="loop", play=False)
+        else:
+            components["animator"] = SimpleNamespace(clips=[clip], default_clip=None, wrap="loop")
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        tag, name = field.split(".")
+        component = tag_value(tag)
+        fields = scene_fields.fields()
+        if unknown:
+            fields = fields | {(component, name): (scene_fields.VALUE_FLOAT, False)}
+        value_type, _ = fields[component, name]
+        if wrong_type:
+            value_type = scene_fields.VALUE_VEC3
+        value = (0, 0, 0, 1) if value_type == scene_fields.VALUE_QUAT else (2,) * scene_fields.WIDTHS[value_type]
+        track = dict(path="prop", component=component, field=name, type=value_type, name=field,
+                     quaternion=value_type == scene_fields.VALUE_QUAT, interpolation=interpolation, times=list(times),
+                     values=[value] * len(times))
+        tracks = [track, dict(track, path="alias")] if duplicate else [track]
+        with patch.object(scene_fields, "fields", return_value=fields):
+            entry = tracks_asset.encode(tracks, tracks_asset.MS_PER_S)
+        build_pack.validate_scene_tracks([("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
+                                          (clip, tracks_asset.TYPE, entry)])
+
+    def test_hinge_and_enabled_writer_policy_follows_the_column(self):
+        for field in ("HNGE.angle", "ENTY.enabled"):
+            with self.subTest(field=field):
+                self.hinge_enabled_pack(field)
+                with self.assertRaisesRegex(SettingsError, "needs a director"):
+                    self.hinge_enabled_pack(field, director=False)
+                with self.change_component_column(field.split(".")[0], "DIRECTOR_ONLY", "ANY_WRITER"):
+                    self.hinge_enabled_pack(field, director=False)
+
+    def test_pack_refuses_hinge_track_without_hinge(self):
+        with self.assertRaisesRegex(SettingsError, r"HNGE.angle.*hinge"):
+            self.hinge_enabled_pack("HNGE.angle", hinge=False)
+
+    def test_pack_refuses_writers_on_hinged_transform(self):
+        for director in (False, True):
+            for field in ("TRNS.position", "TRNS.rotation"):
+                with self.subTest(director=director, field=field), self.assertRaisesRegex(SettingsError, "hinge"):
+                    self.hinge_enabled_pack(field, director=director)
+
+    def test_pack_refuses_wrong_hinge_and_enabled_value_types(self):
+        for component, field in (("HNGE", "angle"), ("ENTY", "enabled")):
+            with self.subTest(component=component):
+                with self.assertRaisesRegex(SettingsError, "invalid field or value type"):
+                    self.hinge_enabled_pack(f"{component}.{field}", wrong_type=True)
+
+    def test_pack_refuses_wrong_transform_value_type(self):
+        with self.assertRaisesRegex(SettingsError, "invalid field or value type"):
+            self.hinge_enabled_pack("TRNS.rotation", hinge=False, wrong_type=True)
+
+    def test_pack_refuses_unknown_scene_field(self):
+        with self.assertRaisesRegex(SettingsError, "invalid field or value type"):
+            self.hinge_enabled_pack("TRNS.unknown", hinge=False, unknown=True)
+
+    def test_enabled_key_timing_follows_the_sample_column(self):
+        with self.change_component_column("ENTY", "BLOCK", "FIELD"):
+            self.hinge_enabled_pack("ENTY.enabled", times=(0.0, 0.0004))
+
+    def test_pack_refuses_lens_track_without_camera(self):
+        field = f"{tracks_asset.tag_text(scene_fields.CAMERA)}.{tracks_asset.YFOV_FIELD}"
+        with self.assertRaisesRegex(SettingsError, "needs a target with.*camera"):
+            self.hinge_enabled_pack(field, hinge=False)
+
+    def test_pack_refuses_duplicate_enabled_tracks(self):
+        with self.assertRaisesRegex(SettingsError, "multiple writers"):
+            self.hinge_enabled_pack("ENTY.enabled", duplicate=True)
+
+    def test_pack_refuses_enabled_linear_keys(self):
+        with self.assertRaisesRegex(SettingsError, "requires step"):
+            self.hinge_enabled_pack("ENTY.enabled", interpolation="LINEAR")
+
+    def test_pack_refuses_enabled_keys_sharing_a_millisecond(self):
+        with self.assertRaisesRegex(SettingsError, "share a millisecond"):
+            self.hinge_enabled_pack("ENTY.enabled", times=(0.0, 0.0004))
+
+    def test_pack_refuses_enabled_keys_outside_duration(self):
+        for time in (-0.0004, 1.001):
+            with self.subTest(time=time), self.assertRaisesRegex(SettingsError, "outside the duration"):
+                self.hinge_enabled_pack("ENTY.enabled", times=(time,))
+
+    def test_pack_refuses_hinge_on_constraint_owner_or_input(self):
+        for hinged in ("owner", "owner_parent", "source", "source_parent"):
+            with self.subTest(hinged=hinged):
+                objects = SceneParentTests.objects(("owner_parent", "empty", None),
+                                                   ("owner", "empty", "owner_parent"),
+                                                   ("source_parent", "empty", None),
+                                                   ("source", "empty", "source_parent"))
+                by_name = {obj.name: obj.components for obj in objects}
+                by_name["owner"]["position_constraint"] = SimpleNamespace(
+                    sources=[SimpleNamespace(target="source", weight=1)], binding_mode="world_space",
+                    translation_offset=[0, 0, 0], weight=1)
+                by_name[hinged]["hinge"] = SimpleNamespace(axis=(0, 0, 1), min=-1, max=1, angle=0)
+                scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+                with self.assertRaisesRegex(SettingsError, rf"{hinged}: constraint .* has a hinge"):
+                    build_pack.validate_scene_tracks([("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))])
+
+    def animator_scene_rows(self):
         source = write_import(self.root, "rig.import.toml", source='[source]\npath = "rig.glb"\ncredit = "test"\n',
                               body=NO_LEVELS)
         actor = (renderer("rig.import.toml", name="actor").replace("mesh_renderer", "skinned_renderer")
@@ -980,7 +1096,19 @@ class ScenePackTests(SceneFiles):
         document, binary = rig()
         with mock.patch("r3d.skin_pack.load_rig", return_value=(source, document, binary, 5)):
             scene = self.entry(actor + camera)
-        rows = [("hall", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))]
+        return [("hall", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))]
+
+    def test_pack_refuses_linear_animator_control(self):
+        rows = self.animator_scene_rows()
+        track = dict(path="performer", component=scene_fields.ANIMATOR, field=tracks_asset.SPEED_FIELD,
+                     type=scene_fields.VALUE_FLOAT, name="speed", quaternion=False, interpolation="LINEAR",
+                     times=[0.0, 0.5], values=[(1.0,), (2.0,)])
+        clip = tracks_asset.encode([track], tracks_asset.MS_PER_S)
+        with self.assertRaisesRegex(SettingsError, "requires step interpolation"):
+            build_pack.validate_scene_tracks(rows + [("fly", tracks_asset.TYPE, clip)])
+
+    def test_pack_checks_clip_names_against_the_target_animator(self):
+        rows = self.animator_scene_rows()
         for selected in ("move", "missing"):
             with self.subTest(selected=selected):
                 track = dict(track="performer", field="clip", blocks=[dict(t=0, clip=selected)])

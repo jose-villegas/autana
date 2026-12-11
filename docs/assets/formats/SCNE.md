@@ -438,12 +438,12 @@ title Content: hinges, 28 bytes each from hinges_off
 | Director | `clip` names a TRCK in the same pack with root `ANIM_ROOT_SCENE`. Wrap is `ANIM_CLAMP` or `ANIM_LOOP`. `SCENE_ASSET_DIRECTOR_PLAY` (1) in `flags` plays on start. All remaining flags and padding are zero. |
 | Director bindings | Director ranges partition the binding table in row order. Each range contains unique, nonzero role hashes and valid entity indices. Padding is zero. |
 | Binding fields | The first segment of each director track names a bound role. Remaining segments follow children of its entity. A missing target or a field claimed by another director or animator fails scene load. |
+| Enabled tracks | `ENTY.enabled` takes step floats with distinct rounded millisecond keys in the clip duration. Zero disables the entity. Any other value enables it. |
 | Constraints | Floats are finite and weights are in 0..1. Each `source_count` is 1 through `SCENE_CONSTRAINT_SOURCES_MAX` and `source_first + source_count` is at most the source table count. |
 | Position constraint | `binding_mode` is `world_space` (0), `lock_to_target` (1) or `lock_to_target_with_world_up` (2). Padding is zero. |
 | Aim constraint | `world_up_type` is `scene_up` (0), `object_up` (1), `object_rotation_up` (2), `vector` (3) or `none` (4). `world_up_object` is an entity row for types 1 and 2 and `SCENE_ASSET_WORLD_UP_OBJECT_NONE` (0xFFFF) otherwise. Aim and up vectors are nonzero. The tool bakes Euler degrees to an x, y, z, w quaternion. |
 | Constraint source | `target` is the hash of a named scene entity. `weight` is finite and in 0..1. |
-| Hinges | Floats are finite and angles are in radians with `min <= max`. The axis has unit length within the squared-length tolerance `SCENE_ASSET_HINGE_AXIS_TOLERANCE`. |
-| Unsupported rows | `scene_load()` reports hinge rows as unsupported and names `hinge`. |
+| Hinges | Floats are finite and angles are in radians with `min <= max`. The axis has unit length within the squared-length tolerance `SCENE_ASSET_HINGE_AXIS_TOLERANCE`. A hinge claims position and rotation. See [Hinge](../../render/scene/Scene-Components.md#hinge). |
 | Settings | ambient colour in 0..1; `ambient_intensity` and `tonemap_white` finite and at least 0; absent ambient has zero intensity. Applied before lights attach; `tonemap_white` 0 is `SCENE_TONEMAP_WHITE_NONE`, the identity tone map |
 | Batches | see [Batches](#batches) |
 | Order | header, then parts in header order; every reserved field and gap is zero |

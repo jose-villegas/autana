@@ -378,7 +378,8 @@ role path, field and clip hash if a clip name cannot resolve.
 
 Before the first block, the skin uses its rest pose. At each millisecond, seek
 matches the director's written values and playback layer state. Seek poses
-immediately. The skin palette matches play on frames when its pose tier poses.
+immediately. The skin palette matches play on frames when its pose tier
+poses and on the frame the skin is enabled.
 
 A clip may animate the scale of an entity with children only if its three axes
 stay equal (within the scale tolerance) at every key and every cubic tangent.
@@ -409,14 +410,27 @@ bind = { camera = "camera", lead = "subject" }
 | `wrap` | `hold` retains the final frame. `loop` returns to the start at the duration. Default `hold`. |
 | `play` | Start playing when loaded. Default `false`. |
 
-A timeline can drive transforms, camera lenses, skinned animators and constraint weights. Scene
-load rejects missing roles, missing child paths and competing field writers.
+A director can drive transforms, camera lenses, skinned animators, constraint
+weights, hinge angles and enabled flags. Scene load rejects missing roles,
+missing child paths and competing field writers.
 Animator roles require both `skinned_renderer` and `animator` on their target.
 Author role names in the [keys file](../animation/Animation-Tracks.md#keys-files).
 
 For a flight, bind the camera track to the camera object. The camera can
 carry its own director. Held-out scoring samples the first camera with a
 bound flight, and camera-region bakes use the first camera's lens and region.
+
+A step track on `ENTY.enabled` switches an object off (0) or on (nonzero).
+It is enabled before its first key. Keys must round to distinct milliseconds.
+See [Enabled state](Scene-Components.md#enabled-state).
+
+```toml
+[[tracks]]
+track = "prop"
+field = "ENTY.enabled"
+interp = "step"
+keys = [{ t = 0.0, v = 0.0 }, { t = 0.5, v = 1.0 }]
+```
 
 ### Editing components
 
@@ -450,9 +464,32 @@ A track naming a source index absent from its scene row fails load and reports t
 
 ### Hinge
 
-The scene parser and packer accept `[objects.hinge]` with a unit axis and
-ordered bounds in radians. The starting angle defaults to zero.
-`scene_load()` refuses scenes with hinge rows.
+Scene loading binds the hinge to the authored local pose. The driver turns
+the object about its unit axis. Bounds are in radians and the starting angle
+defaults to zero.
+
+```toml
+[objects.hinge]
+axis = [0, 0, 1]
+min = -1.2
+max = 1.2
+angle = 0.0
+```
+
+A director can drive the angle with a float curve. Bind the track role to
+the hinge object.
+
+```toml
+animation = "joint_motion"
+
+[[tracks]]
+track = "joint"
+field = "HNGE.angle"
+interp = "linear"
+keys = [{ t = 0.0, v = 0.0 }, { t = 0.5, v = 1.2 }, { t = 1.0, v = 0.0 }]
+```
+A hinge claims position and rotation. A constraint on the same object
+fails load naming `HNGE.angle`. Constraint input paths must be free of hinges.
 
 ### Light options
 
