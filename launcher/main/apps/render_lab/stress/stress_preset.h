@@ -42,9 +42,9 @@ typedef enum {
 } stress_surface_t;
 
 typedef enum {
-    STRESS_LAYOUT_WALL,  /* side by side in one plane, apart: nothing covers anything */
-    STRESS_LAYOUT_STACK, /* one behind another, each the arrangement's size: depth complexity = copies */
-    STRESS_LAYOUT_OCCLUDING_PAIR,
+    STRESS_LAYOUT_WALL,           /* side by side in one plane, apart: nothing covers anything */
+    STRESS_LAYOUT_STACK,          /* one behind another, each the arrangement's size: depth complexity = copies */
+    STRESS_LAYOUT_OCCLUDING_PAIR, /* a far mesh, then a wall nearer: both roots reach behind the eye */
 } stress_layout_t;
 
 enum { STRESS_OCCLUSION_FAR, STRESS_OCCLUSION_WALL, STRESS_OCCLUSION_COPIES };

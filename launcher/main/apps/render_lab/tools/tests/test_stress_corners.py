@@ -60,6 +60,8 @@ def preset_copies():
     """Each preset's copy count by its key, in the order STRESS_PRESETS lists them."""
     header, table = PRESETS.read_text(), TABLE.read_text()
     constants = dict(re.findall(r"^#define\s+(\w+)\s+(\d+)$", header + "\n" + table, re.MULTILINE))
+    for members in re.findall(r"^enum \{([^}]*)\};", header, re.MULTILINE):
+        constants.update((name.strip(), str(i)) for i, name in enumerate(members.split(",")))
     keys = re.findall(r'^\s*X\((\w+), "([^"]+)"', header, re.MULTILINE)
     rows = dict(re.findall(r'^\s*\[STRESS_(\w+)\] = \{\w+,\s*\w+,\s*(\w+),', table, re.MULTILINE))
     return {key: int(constants.get(rows[name], rows[name])) for name, key in keys}
