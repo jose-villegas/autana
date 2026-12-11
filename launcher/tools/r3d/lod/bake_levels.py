@@ -65,7 +65,7 @@ def border_vertices(ids):
     return np.unique(edges[uses != 2])
 
 
-def push_outward(fine_ids, fine_pos, coarse_ids, cap):
+def push_outward(fine_ids, fine_pos, coarse_ids, cap, locked=None):
     """Integer corner positions (Nc x 3 x 3) of the coarse triangles
     `coarse_ids` (welded ids) simplified from the fine ones (ids and drawn
     positions, Nf x 3 and Nf x 3 x 3). Every vertex starts where the fine
@@ -80,6 +80,8 @@ def push_outward(fine_ids, fine_pos, coarse_ids, cap):
     corner = np.searchsorted(vertices, coarse_ids)
     assert np.all(vertices[corner] == coarse_ids), "a coarse vertex is not a fine one"
     movable = ~np.isin(vertices, border_vertices(fine_ids))
+    if locked is not None:
+        movable &= ~locked[vertices]
     at, moved = fine.copy(), np.zeros(len(vertices))
     for _ in range(PUSH_ROUNDS):
         need = np.minimum(outside_need(fine, at, corner, movable), cap - moved)
@@ -155,13 +157,14 @@ class Level0:
         return self.face[self.nearest(points, normals)[0]]
 
 
-def quantised_groups(sphere, error, sources):
+def quantised_groups(sphere, error, sources, *, excluded=()):
     """(rows, kept): each group's (centre, radius, error) in ticks, rounded
     outward and up and grown to hold every group in `sources[g]` (all of a
     lower id) with LOD_ENCLOSE_MARGIN to spare, and whether it fits the
     format; a group over a dropped one is dropped."""
     rows = np.zeros((len(sphere), 5), dtype=np.int64)
     kept = np.ones(len(sphere), dtype=bool)
+    kept[list(excluded)] = False
     for g in range(len(sphere)):
         centre = np.rint(sphere[g, :3]).astype(np.int64)
         shift = np.linalg.norm(sphere[g, :3] - centre)
@@ -190,7 +193,7 @@ def within_format(rows, kept, cost, used):
     return kept
 
 
-def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
+def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, locked_ticks=None):
     """The levels of a welded bake (q ticks, col and face colours or None,
     tris rows into q, double per triangle), clusters of at most
     meshlet_triangles; triangles whose corners share a position draw nothing
@@ -206,23 +209,30 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
     for side in (0, 1):
         used[side, wt[keep & (double == side)].reshape(-1)] = True
     shared = used[0] & used[1]
+    locked = None
+    if locked_ticks is not None:
+        from r3d.cards.openings.rims import rim_locks
+
+        locked = rim_locks(welded, locked_ticks)
+        shared |= locked
     level0 = Level0(q, col, tris[keep], None if face is None else np.asarray(face)[keep])
-    entries, coarse, spheres, errors, sources = [], [], [], [], []
+    entries, coarse, spheres, errors, sources, excluded = [], [], [], [], [], []
     for side in (0, 1):
         member = np.flatnonzero(keep & (double == side))
         if len(member):
             levels = build_levels(welded, wt[member], meshlet_triangles, shared,
                                   np.unique(cluster[member], return_counts=True)[1])
             side_entries, side_coarse, side_groups = side_levels(levels, welded, wt, tris, face, member, side,
-                                                                 len(spheres))
+                                                                 len(spheres), locked)
             entries += side_entries
             coarse += side_coarse
             spheres += side_groups[0]
             errors += side_groups[1]
             sources += side_groups[2]
+            excluded += side_groups[3]
     # The plain bake's clusters in its order, both sidednesses together.
     entries = [{k: v for k, v in e.items() if k != "rows"} for e in sorted(entries, key=lambda e: int(e["rows"][0]))]
-    rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources)
+    rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources, excluded=excluded)
     cost = np.zeros((len(rows), 3), dtype=np.int64)
     for e in coarse:
         cost[e["own"]] += (len(np.unique(e["corners"].reshape(-1, 3), axis=0)), len(e["corners"]), 1)
@@ -231,7 +241,7 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
     return finish(q, col, level0, entries, coarse, rows, kept)
 
 
-def side_levels(levels, welded, wt, tris, face, member, side, group_base):
+def side_levels(levels, welded, wt, tris, face, member, side, group_base, locked=None):
     """One sidedness's level-0 entries, its coarse clusters (welded corner ids
     and drawn corner positions), and its groups that have simplified
     clusters: their spheres, errors and source groups, numbered from
@@ -260,14 +270,17 @@ def side_levels(levels, welded, wt, tris, face, member, side, group_base):
         entries.append({"double": side, "rows": rows, "tris": tris[rows],
                         "face": None if face is None else np.asarray(face)[rows],
                         "own": LOD_NONE, "parent": group_id(levels.cluster_group[c])})
-    spheres, errors, sources = [], [], []
+    spheres, errors, sources, excluded = [], [], [], []
     for g in np.flatnonzero(produced):
         inputs = np.flatnonzero(levels.cluster_group == g)
         outputs = np.flatnonzero(levels.cluster_refined == g)
         error = float(levels.own_error[outputs[0]])
-        moved = push_outward(np.concatenate([corner_ids[c] for c in inputs]),
-                             np.concatenate([drawn[c] for c in inputs]),
-                             np.concatenate([corner_ids[c] for c in outputs]), error)
+        fine_ids = np.concatenate([corner_ids[c] for c in inputs])
+        coarse_ids = np.concatenate([corner_ids[c] for c in outputs])
+        # A coincident collapse can discard the last face using a locked point.
+        if locked is not None and np.setdiff1d(fine_ids[locked[fine_ids]], coarse_ids).size:
+            excluded.append(group_id(g))
+        moved = push_outward(fine_ids, np.concatenate([drawn[c] for c in inputs]), coarse_ids, error, locked)
         at = 0
         for c in outputs:
             drawn[c] = moved[at:at + len(corner_ids[c])]
@@ -277,7 +290,7 @@ def side_levels(levels, welded, wt, tris, face, member, side, group_base):
         spheres.append(levels.own_sphere[outputs[0]])
         errors.append(error)
         sources.append(sorted({group_id(levels.cluster_refined[c]) for c in inputs} - {LOD_NONE}))
-    return entries, coarse, (spheres, errors, sources)
+    return entries, coarse, (spheres, errors, sources, excluded)
 
 
 def finish(q, col, level0, entries, coarse, rows, kept):
@@ -325,7 +338,7 @@ def finish(q, col, level0, entries, coarse, rows, kept):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triangles=None,
                   meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None, triangles_per_cluster=None):
+                  back_rgb=None, back_face_rgb=None, triangles_per_cluster=None, locked_ticks=None):
     """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles; back colours ride every
     level beside the front ones (lit_mesh.both_sides())."""
     position_scale = lit_mesh.POSITION_SCALE if position_scale is None else position_scale
@@ -345,7 +358,8 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     rows = np.concatenate([np.arange(starts[c], starts[c] + counts[c]) for c in by_cut])
     tris, double = tris[rows], double[rows]
     face = None if face is None else face[rows]
-    levels = bake_levels(q, col, tris, double, face, meshlet_triangles, np.repeat(np.arange(len(counts)), counts[by_cut]))
+    levels = bake_levels(q, col, tris, double, face, meshlet_triangles, np.repeat(np.arange(len(counts)), counts[by_cut]),
+                         locked_ticks)
     if not len(levels.groups):
         return plain
     sided = (plain.back_rgb if face is None else plain.back_face_colors) is not None

@@ -30,7 +30,9 @@ FAR = struct.Struct(f"<{NAME_BYTES}sfBBB")
 FAR_BYTES = FAR.size * FARS_MAX
 METADATA = struct.Struct("<4I")
 METADATA_FIELDS = ("owner", "first", "source", "match")
-EXTENDED_FIELDS = ("source_triangles", "stand_in_objects")
+SOURCE_ID_FIELDS = ("source_triangles", "stand_in_objects")
+OPENING_RIM = "opening_rim"
+EXTENDED_FIELDS = (*SOURCE_ID_FIELDS, OPENING_RIM)
 EXTENDED_METADATA = struct.Struct("<5I")
 HASH_HEX_DIGITS = 8
 PART_SUFFIX = "~p"
@@ -157,6 +159,13 @@ def encode_manifest(copies):
     return result
 
 
+def valid_points(points, dimensions):
+    """An opening rim loop or its supporting source vertices."""
+    return (isinstance(points, list) and len(points) >= TRANSFORM_AXES and
+            all(isinstance(point, list) and len(point) == dimensions and
+                all(type(value) in (int, float) and math.isfinite(value) for value in point) for point in points))
+
+
 def decode_manifest(data):
     if len(data) < HEADER.size:
         raise PackError("mesh bundle manifest header is truncated")
@@ -197,7 +206,15 @@ def decode_manifest(data):
             extra = json.loads(values.pop())
             if not isinstance(extra, dict) or set(extra) - set(EXTENDED_FIELDS):
                 raise PackError("mesh bundle extended metadata is invalid")
-            for ids in extra.values():
+            if OPENING_RIM in extra:
+                rim = extra[OPENING_RIM]
+                if (not isinstance(rim, dict) or set(rim) != {"points", "polygons"} or
+                        not valid_points(rim["points"], TRANSFORM_AXES) or
+                        not isinstance(rim["polygons"], list) or not rim["polygons"] or
+                        any(not valid_points(loop, TRANSFORM_AXES - 1) for loop in rim["polygons"])):
+                    raise PackError("mesh bundle opening rim is invalid")
+            for key in SOURCE_ID_FIELDS:
+                ids = extra.get(key, [])
                 if not isinstance(ids, list) or any(type(index) is not int or index < 0 for index in ids):
                     raise PackError("mesh bundle source ids must be nonnegative integers")
             row.update(extra)

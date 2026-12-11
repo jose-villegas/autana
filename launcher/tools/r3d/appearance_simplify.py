@@ -233,7 +233,7 @@ def _crossing_seam_snaps(mesh, candidates, source, point_scale):
     return crosses
 
 
-def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale=None) -> SeamHolds:
+def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale=None, fixed=()) -> SeamHolds:
     """Hold each border point that starts within `tolerance` (a per-point distance) of
     another part's triangle on that triangle's closest point. Nearest contacts win,
     and a point already held, or a corner of a held point's target, is never used
@@ -253,7 +253,7 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale
         triangle_radius = np.linalg.norm(triangles - centroids[:, None], axis=2).max(axis=1)
         radius = triangle_radius.max()
         tree = cKDTree(centroids)
-        for point in border:
+        for point in np.setdiff1d(border, fixed) if len(fixed) else border:
             nearby = np.array(sorted(tree.query_ball_point(mesh.points[point], radius + tolerance[point])), dtype=np.int64)
             nearby = nearby[labels[corners[nearby, 0]] != labels[point]]
             nearby = nearby[np.linalg.norm(mesh.points[point] - centroids[nearby], axis=1)
@@ -269,7 +269,7 @@ def seam_holds(mesh: FitMesh, tolerance: np.ndarray, source=None, *, point_scale
     crosses = (_crossing_seam_snaps(mesh, candidates, source, point_scale) if source is not None and candidates
                else np.zeros(len(candidates), dtype=bool))
     safe = [candidate for candidate, crossing in zip(candidates, crosses) if not crossing]
-    held, targets, weights, pinned = [], [], [], []
+    held, targets, weights, pinned = [], [], [], list(fixed)
     held_points, target_points = set(), set()
     for _ratio, point, triangle, barycentric in sorted(safe, key=lambda item: item[:2]):
         target = corners[triangle]
@@ -995,7 +995,7 @@ def surface_loss(samples, centres, normals, scale, margin):
 def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian, seed=1, device="cuda", report=100,
              clear=(0.0, 0.0, 0.0), cost=None, cost_weight=0.0, scale=1, normal_weight=0.0, surface_weight=0.0,
              surface_margin=0.0, source=None, seam_margin=SEAM_MARGIN, copies=None, carved=None, front_weight=0.0,
-             depth_weight=0.0, geometry_views=None, source_exclude=None):
+             depth_weight=0.0, geometry_views=None, source_exclude=None, pinned=()):
     """Return fitted rest positions and colours, colour error history, and trained copy colours or None.
     Position steps use bounding diagonals and each vertex's capped local start scale.
     Laplacian drift and the source envelope use capped local start edge scales,
@@ -1003,7 +1003,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     weighted penalties.
     Both learning rates decay tenfold over the run.
     Seam holds pin border points that start near another part to its moving
-    triangles by default; `seam_margin=0` turns them off.
+    triangles by default; `seam_margin=0` skips those contacts. Rim pins always keep their start positions.
     Each step draws one cut from `copies`. Geometry stays fixed, and the cut maps displayed colours to
     the shared parameters. Each cut also draws the curves with their baked colours.
     `source_exclude` flags source triangles absent from the surface envelope.
@@ -1044,8 +1044,11 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     holds = None
     if seam_margin > 0:
         local_scale = point_scale.detach().cpu().numpy()[:, 0]
-        holds = seam_holds(mesh, seam_margin * local_scale, source, point_scale=local_scale)
+        holds = seam_holds(mesh, seam_margin * local_scale, source, point_scale=local_scale, fixed=pinned)
         log(holds.line())
+    elif len(pinned):
+        holds = SeamHolds(np.empty(0, dtype=np.int64), np.empty((0, 3), dtype=np.int64),
+                          np.empty((0, 3)), np.asarray(pinned))
     step_scale = point_scale / point_scale.max()
     reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
 
@@ -1271,7 +1274,7 @@ def main(argv=None):
     parser.add_argument("--object", help="the scene object whose source the fit and seal use (default: first mesh renderer)")
     parser.add_argument("--surface-weight", type=float, default=0.0, help="weight of the source-surface envelope")
     parser.add_argument("--surface-margin", type=float, default=0.0, help="source envelope margin in local start edge scales")
-    parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
+    parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 skips seam contacts)")
     parser.add_argument("--exclude-source-triangles", type=json.loads, default=(),
                         help="source triangle IDs replaced by shapes and excluded from the fit surface envelope")
     parser.add_argument("--hidden-cards", type=json.loads,
@@ -1325,6 +1328,12 @@ def main(argv=None):
         source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_cards=hidden)
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
+    locked_ticks = None
+    if args.copies is not None:
+        from r3d.cards.openings.rims import rim_ticks
+
+        _, rows = mesh_bundle.decode(pathlib.Path(args.copies).read_bytes())
+        locked_ticks = rim_ticks(rows, mesh.scale)
     for index, shot in enumerate(shots):
         views, size = load_views(shot, args.scale)
         out = pathlib.Path(args.out) / (f"shot{index}" if args.per_shot else "")
@@ -1366,6 +1375,11 @@ def main(argv=None):
             camera = scene.camera.component
             geometry["geometry_views"] = select(source, carved, camera.region, camera.near_z,
                                                  job.settings.fit.probes.spacing)
+        pinned = ()
+        if locked_ticks is not None:
+            from r3d.cards.openings.rims import rim_locks
+
+            pinned = np.flatnonzero(rim_locks(np.rint(fitted.points * fitted.scale), locked_ticks))
         fit_start = fitted
         cost = None if args.cost_model is None else load_cost(args.cost_model)[0]
         points, rgb, history, trained = optimise(fitted, views, size, args.steps, args.batch, args.lr_position, args.lr_colour,
@@ -1374,7 +1388,7 @@ def main(argv=None):
                                         surface_weight=args.surface_weight, surface_margin=args.surface_margin,
                                         seam_margin=args.seam_margin, copies=placed, carved=carved,
                                         front_weight=args.front_weight, depth_weight=args.depth_weight,
-                                        source_exclude=source_exclude, **geometry)
+                                        source_exclude=source_exclude, pinned=pinned, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
         fitted_copies = copies
         if trained is not None:

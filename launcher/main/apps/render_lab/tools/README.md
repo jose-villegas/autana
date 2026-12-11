@@ -55,12 +55,15 @@ enters; repeat it for more settings. `--live-tune NAME=VALUE` applies it after
 entry, so the frame hook changes the next frame without reloading the scene.
 
 The [opening-card fixture](../../../../demo/stress_openings/stress_openings.scene.toml)
-pins two still views of the baked facade.
+pins the facade from the front and at grazing incidence, plus head-on views of each pocket.
 
 | Pin | View |
 | --- | --- |
 | `menu-openings-front` | ![Colourful room contents in the head-on opening card](baseline/menu-openings-front.png) |
 | `menu-openings-grazing` | ![Opening card partly occluded by the recessed window reveal](baseline/menu-openings-grazing.png) |
+| `menu-openings-pocket-1` | ![Head-on view of the frame in front of the glass plane](baseline/menu-openings-pocket-1.png) |
+| `menu-openings-pocket-2` | ![Head-on view of the room behind the rectangular rim](baseline/menu-openings-pocket-2.png) |
+| `menu-openings-pocket-3` | ![Head-on view of the room behind the arched rim](baseline/menu-openings-pocket-3.png) |
 
 ### Curve draw profile
 

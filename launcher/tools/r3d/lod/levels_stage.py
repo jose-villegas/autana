@@ -1,6 +1,7 @@
 """CPU levels stage: rebake a fit's rest mesh beside its start's copy entries."""
 from asset.asset_pack import PackError, parse_pack
 from r3d import lcol_asset, lod_asset, mesh_bundle, morph_asset
+from r3d.cards.openings.rims import rim_ticks
 from r3d.curves import curve_format
 from r3d.fit.copies import drawn_copies
 from r3d.import_settings import SettingsError
@@ -32,11 +33,12 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     morph = any(kind == morph_asset.TYPE and key in replaced for key, kind, _ in entries)
     q, rgb, tris, double, face = finest_triangles(mesh)
     build_morph = morph_blob if morph else None
+    locked_ticks = rim_ticks(copies, mesh.position_scale)
     rest, _ = rest_bundle_entries(name, q / mesh.position_scale, rgb, tris, double, position_scale=mesh.position_scale,
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
-                                  morph=build_morph if camera is None else None, **options)
+                                  morph=build_morph if camera is None else None, locked_ticks=locked_ticks, **options)
     if camera is not None:
-        rest = cull_rest(rest, camera, build_morph)
+        rest = cull_rest(rest, camera, build_morph, locked_ticks=locked_ticks)
     return mesh_bundle.encode([row for row in entries if row[0] not in replaced] + rest, copies)
 
 

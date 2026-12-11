@@ -294,10 +294,10 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
     return stand_ins
 
 
-def bake_openings(src, job, scene, unit, source_rows, hidden_cards):
+def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass):
     """Capture opening cards and return their shapes and source-local replacement mask."""
     from r3d.cards.openings.capture import capture, texel_size
-    from r3d.cards.openings.emit import SHAPE_NAME, opening_shape
+    from r3d.cards.openings.emit import SHAPE_NAME, opening_shape, room_bounds
     from r3d.cards.openings.holes import wall_holes
     from r3d.cards.openings.pockets import pockets
     from r3d.cards.openings.street import street_eyes, street_views
@@ -318,7 +318,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards):
     query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
     normals, _ = face_normals(src.p, src.tri_v)
     eyes = street_eyes(query, normals, holes, camera)
-    detected = pockets(src, holes, street_views(src, holes, eyes, query), query)
+    detected = pockets(src, holes, street_views(src, holes, eyes, query), query, glass)
     if not detected:
         return [], replaced
     source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
@@ -327,20 +327,24 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards):
     texels = 0
     for index, pocket in enumerate(detected):
         texel = texel_size(pocket, size, camera.half_fov_short_tan)
-        sampled = capture(pocket, source, job, scene, texel)
-        texels += sampled[0].size
         points = src.p[src.tri_v[pocket.tris]].reshape(-1, src.p.shape[-1])
-        shape, rgb = opening_shape([pocket], [sampled], [points], tonemap_white=scene.tonemap_white,
+        bounds = room_bounds(pocket, points)
+        sampled = capture(pocket, source, job, scene, texel, bounds)
+        texels += sampled[0].size
+        shape, rgb = opening_shape([pocket], [sampled], [bounds], tonemap_white=scene.tonemap_white,
                                    name=f"{SHAPE_NAME}-{index}")
         replaced[pocket.tris] = True
         shape["rule"]["match"] = None
+        shape[mesh_bundle.OPENING_RIM] = dict(polygons=[loop.tolist() for loop in pocket.rim.polygons],
+                                            points=pocket.rim.points.tolist())
         shape["source_triangles"] = source_rows[pocket.tris].tolist()
         shape["stand_in_objects"] = np.unique(src.tri_o[pocket.tris]).tolist()
         placement = Instance(shape["stand_in_objects"][0], np.eye(3), np.zeros(3), False, 0.)
         shape["copies"] = [(placement, (shape["positions"], rgb, shape["tris"], shape["materials"]))]
         shapes.append(shape)
-        log(f"openings pocket {index}: {len(shape['tris'])} furniture and room triangles, "
-            f"{len(pocket.tris)} source triangles freed")
+        plane = "glass" if pocket.has_glass else "rim"
+        log(f"openings pocket {index}: {plane} at {pocket.card_depth / unit:.3f} m, "
+            f"{len(shape['tris'])} furniture and room triangles, {len(pocket.tris)} source triangles freed")
     log(f"openings capture: {len(shapes)} cards, {texels} texels")
     triangles = sum(len(shape["tris"]) for shape in shapes)
     log(f"openings emit: {sum(len(shape['pages']) for shape in shapes)} cut pages, "
@@ -390,8 +394,17 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             rows = np.flatnonzero(~selected_cards)
             remainder = with_triangles(kept_src, tri_v[rows], tri_t[rows], tri_m[rows], tri_o=kept_src.tri_o[rows])
             source_rows = np.arange(len(src.tri_v))[keep][rows]
+            glass = ()
+            if settings.alpha_keep is not None:
+                from r3d.light import triangle_mask
+
+                dropped = np.flatnonzero(~keep & alpha_tested(src.textures)[src.tri_m])
+                _, opaque = triangle_mask(src.p, src.uv, src.tri_v[dropped], src.tri_t[dropped],
+                                          src.tri_m[dropped], src.textures, settings.alpha_keep)
+                glass = src.p[src.tri_v[dropped[~opaque]]]
             with recorder.step("openings", len(rows)) as step:
-                opening_shapes, replaced = bake_openings(remainder, job, scene, openings.metre, source_rows, matches)
+                opening_shapes, replaced = bake_openings(remainder, job, scene, openings.metre, source_rows, matches,
+                                                         glass)
                 selected_cards[rows[replaced]] = True
                 step["triangles_out"] = sum(len(shape["tris"]) for shape in opening_shapes)
         if selected_cards.any():
@@ -399,6 +412,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             drawn_elsewhere = np.setdiff1d(kept_src.tri_o[selected_cards], kept_src.tri_o[~selected_cards])
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
+    rim = None
+    if opening_shapes:
+        from r3d.cards.openings.rims import rim_ticks
+
+        rim = rim_ticks(opening_shapes, position_scale)
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
@@ -476,6 +494,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             double = np.array([src.names[material] in double_names for material in tri_m])
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
                                      visibility_unit)
+        if rim is not None:
+            from r3d.cards.openings.rims import rim_locks
+
+            rim_vertices = rim_locks(np.rint(src.p * position_scale), rim)
+            seen |= rim_vertices[tri_v].any(axis=1)
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum())) as step:
@@ -533,6 +556,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             dm, do, dh = ownership.T
         else:
             dp, dt, dm, do, dh = points, shown_v, shown_m, shown_o, shown_h
+        if rim is not None:
+            # At a half-tick boundary, the lighting weld must keep the rim's output tick.
+            ticks = np.rint(dp * position_scale)
+            pinned = rim_locks(ticks, rim)
+            dp = dp.copy()
+            dp[pinned] = ticks[pinned] / position_scale
         carved = np.isin(do, list(selected))
         parts = [(material, do[mask], hold, *compact(dp, dt[mask]))
                  for material in range(len(src.names)) for split in (carved, ~carved) for hold in (False, True)
@@ -588,14 +617,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 camera=seal_camera(scene) if steps.seal_seams else None)
             positions, rgb, tris, tri_mat = simplify(
                 positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
-                allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
+                allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams,
+                locked_ticks=rim, **scale)
             deferred_skirts = allocation.skirts
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
         step["triangles_out"] = len(tris)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
-                               mesh_report=mesh_report, curves=curves, skirts=deferred_skirts)
+                               mesh_report=mesh_report, curves=curves, skirts=deferred_skirts, rim=rim)
     far_stored = far_drawn = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
@@ -903,7 +933,8 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
             name, geometry.positions, None if renderer.face_samples else geometry.rgb, geometry.tris,
             geometry.tri_double, face_rgb=face_rgb, recorder=recorder, mesh_builder=bake_lit_mesh,
             meshlet_triangles=job.settings.meshlet_triangles, morph=morph_blob if job.settings.morph else None,
-            lod=job.settings.lod and getattr(renderer, "fit", None) is None, **geometry.scale)
+            lod=job.settings.lod and getattr(renderer, "fit", None) is None,
+            locked_ticks=getattr(geometry, "rim", None), **geometry.scale)
     copies = []
     curves = getattr(geometry, "curves", None)
     if curves:

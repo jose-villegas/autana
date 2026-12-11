@@ -1,8 +1,11 @@
 # What the render_lab scene's renders hash to, one per line.
 # Re-pinned deliberately, after looking at the images:
 #     ./launcher/main/apps/render_lab/tools/render_lab_render_host.sh --update-baseline
-menu-openings-front 90b0b0424435b3cb9e35d59b97cbdebce5bd7b98d12fdd4a770e0d0e1bb90a81
-menu-openings-grazing ebcb1c2784b48c9411cb215586cf4dbd2cc8873f0a15794ad81d44611ff167e1
+menu-openings-front 53e8d0b37111301b8eabaeef36c28ab471811b2c709b86b8e0c306e135f92a6b
+menu-openings-grazing 93965e419c68be198aa710de9e6bf380be37233c24b0b4d0dbfeb6491d219e4e
+menu-openings-pocket-1 53e8d0b37111301b8eabaeef36c28ab471811b2c709b86b8e0c306e135f92a6b
+menu-openings-pocket-2 b58e571f2cae8c9ebdf5a9b2537f3a335ccf6bda83b16732183314fa14ebcb7c
+menu-openings-pocket-3 436b622e78b5dc9dcb727759c19d7db6175d062a3169497e36332fdb7bc7f305
 menu-sponza-landscape afd1bb0202360456fc86cd33d8513e1c2f40a19cda7c56faeaae182509a40fa1
 menu-sponza-portrait 97d8ca4847bd555e44e6073d34d04d3b1a71a2cf8c1dd094ca4c5771a86c372f
 menu-capybara-landscape 6c28f378743e682c49c1ece0e737262e76aa5bc89cdefbcfc2c3ded935a684a8

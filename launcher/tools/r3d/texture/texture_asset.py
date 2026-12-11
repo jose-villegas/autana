@@ -93,10 +93,35 @@ def mask_texture(pages_bits, levels, *, keep_any=False):
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)
 
 
-def cut_texture(mask, linear_rgb, levels) -> Indexed:
-    """An INDEX4_CUT page quantized from the kept base texels, with coverage-filtered mips."""
+def cut_colours(linear):
+    """The display colours used by the cut texture quantizer."""
+    import numpy as np
+
+    return np.rint(np.clip(linear, 0, 1) ** (1 / GAMMA) * ONE).astype(np.uint8)
+
+
+def quantize_cut(linear):
+    """One palette and the corresponding opaque indices for a collection of cut texels."""
     import numpy as np
     from PIL import Image
+
+    kept = Image.fromarray(cut_colours(linear)[None, ...]).quantize(COLOURS - 1)
+    colours = np.asarray(kept.getpalette(), dtype=np.int32).reshape(-1, TINT_RGB)
+    indices = np.asarray(kept).ravel()
+    return colours[:COLOURS - 1], indices + 1
+
+
+def nearest_cut(linear, palette, used):
+    """Map opaque display colours to populated slots in an INDEX4_CUT palette."""
+    import numpy as np
+
+    delta = cut_colours(linear)[:, None, :] - palette[used]
+    return used[np.argmin((delta ** 2).sum(axis=2), axis=1)]
+
+
+def cut_texture(mask, linear_rgb, levels, *, colours=None) -> Indexed:
+    """An INDEX4_CUT page quantized from the kept base texels, with coverage-filtered mips."""
+    import numpy as np
 
     mask = np.asarray(mask, dtype=bool)
     rgb = np.asarray(linear_rgb, dtype=np.float64)
@@ -105,17 +130,18 @@ def cut_texture(mask, linear_rgb, levels) -> Indexed:
     if mask.shape != (side, side) or rgb.shape != (*mask.shape, TINT_RGB) or not 1 <= levels <= max_levels:
         raise ValueError("INDEX4_CUT page shape or mip count is invalid")
 
-    def display(linear):
-        return np.rint(np.clip(linear, 0, 1) ** (1 / GAMMA) * ONE).astype(np.uint8)
-
     palette = np.zeros((COLOURS, TINT_RGB), dtype=np.int32)
     indices = np.full(mask.shape, CUT, dtype=np.uint8)
-    if mask.any():
-        kept = Image.fromarray(display(rgb[mask])[None, ...]).quantize(COLOURS - 1)
-        colours = np.asarray(kept.getpalette(), dtype=np.int32).reshape(-1, TINT_RGB)[:COLOURS - 1]
+    if colours is None:
+        if mask.any():
+            quantized, indices[mask] = quantize_cut(rgb[mask])
+            palette[1:1 + len(quantized)] = quantized
+        used = np.unique(indices[mask])
+    else:
         palette[1:1 + len(colours)] = colours
-        indices[mask] = np.asarray(kept).ravel() + 1
-    used = np.unique(indices[mask])
+        used = np.arange(1, 1 + len(colours))
+        if mask.any():
+            indices[mask] = nearest_cut(rgb[mask], palette, used)
     chain = [indices.tolist()]
     for _ in range(1, levels):
         side //= 2
@@ -127,8 +153,7 @@ def cut_texture(mask, linear_rgb, levels) -> Indexed:
         mask = count >= MASK1_MIP_KEPT
         indices = np.full(mask.shape, CUT, dtype=np.uint8)
         if mask.any():
-            delta = display(rgb[mask])[:, None, :] - palette[used]
-            indices[mask] = used[np.argmin((delta ** 2).sum(axis=2), axis=1)]
+            indices[mask] = nearest_cut(rgb[mask], palette, used)
         chain.append(indices.tolist())
     return Indexed((BYTE_MAX,) * TINT_RGB, [tuple(colour) for colour in palette.tolist()], chain, INDEX4_CUT)
 

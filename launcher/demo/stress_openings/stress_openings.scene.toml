@@ -41,6 +41,33 @@ near_z = 0.05
 background = 0x9CC0E6
 
 [[objects]]
+name = "pocket_1"
+position = [-6.0, 1.85, 3.2]
+
+[objects.camera]
+half_fov_short_tan = 0.47
+near_z = 0.05
+background = 0x9CC0E6
+
+[[objects]]
+name = "pocket_2"
+position = [-2.0, 1.85, 3.2]
+
+[objects.camera]
+half_fov_short_tan = 0.47
+near_z = 0.05
+background = 0x9CC0E6
+
+[[objects]]
+name = "pocket_3"
+position = [2.0, 1.85, 3.2]
+
+[objects.camera]
+half_fov_short_tan = 0.47
+near_z = 0.05
+background = 0x9CC0E6
+
+[[objects]]
 name = "sun"
 rotation = [36.0, -20.0, 0.0]
 

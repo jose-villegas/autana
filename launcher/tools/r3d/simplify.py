@@ -131,14 +131,21 @@ def object_groups(pos, tris, tri_o, *, welded=None):
 
 
 def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=False,
-             position_scale=POSITION_SCALE, allocation):
+             position_scale=POSITION_SCALE, allocation, locked_ticks=None):
     """Collapse the rest together, and carve repeated shapes through their own stand-ins."""
     tri_o = np.zeros(len(tris), dtype=np.int64) if allocation.tri_o is None else np.asarray(allocation.tri_o)
     held = np.zeros(len(tris), dtype=bool) if allocation.held is None else np.asarray(allocation.held, dtype=bool)
     options = REGULARIZE | PERMISSIVE
+    caller_locks = None
+    if locked_ticks is not None:
+        from r3d.cards.openings.rims import rim_locks
+
+        caller_locks = rim_locks(np.rint(pos * position_scale), locked_ticks)
     if seal_seams:
         held_vertices = np.zeros(len(pos), dtype=bool)
         held_vertices[tris[held]] = True
+        if caller_locks is not None:
+            held_vertices |= caller_locks
         pos, rgb, tris, ownership = repair(pos, rgb, tris, np.column_stack([labels, tri_o, held]),
                                            seal_tolerance(position_scale), held=held_vertices)
         labels, tri_o, held = ownership.T
@@ -148,6 +155,8 @@ def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=
     # Held triangles (thinned pieces) pass the collapse whole: their corners are locked, so the rest pays the budget.
     locks = np.zeros(len(pos), dtype=bool)
     locks[tris[held]] = True
+    if locked_ticks is not None:
+        locks |= rim_locks(np.rint(pos * position_scale), locked_ticks)
     probes = None
     if seal_seams and allocation.camera is not None:
         from .leaks import LeakProbes

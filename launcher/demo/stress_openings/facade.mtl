@@ -19,3 +19,6 @@ Kd 0.11 0.71 0.47
 
 newmtl blue
 Kd 0.14 0.35 0.85
+
+newmtl glass
+map_Kd glass.png

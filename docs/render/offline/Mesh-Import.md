@@ -347,8 +347,14 @@ The [opening-card fixture](../../../launcher/demo/stress_openings/stress_opening
 exercises this with W1 through W3, three pocketed windows, E1, an open sky gap,
 and E2, a hole across the corner.
 
-The card draws room planes plus the furniture plane at the pocket's near depth.<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>
-The room planes span the pocket's source bounds and take their flat colours from the capture's edges.
+The furniture card sits at the median depth of alpha-dropped glass, or at the median rim depth
+when there is no glass, and replaces only parts wholly behind that plane.<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>
+
+The wall's frontal coverage defines the orthographic rim mask and the source vertices pinned
+through import simplification, the fit and every LOD level.
+
+The card's orthographic capture colours room-box faces from nearby hits inside the rim, and
+texels dominated by room hits or misses let the room show through.
 
 #### thin
 

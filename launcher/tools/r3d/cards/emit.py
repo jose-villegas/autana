@@ -276,18 +276,19 @@ def cut_shape(name, material, masks, colours, planes, first, *, side=None):
     return cut_batches(name, material, [(masks, colours, planes)], first, side=side)
 
 
-def cut_batches(name, material, batches, first, *, side=None):
+def cut_batches(name, material, batches, first, *, side=None, palettes=None):
     """Emit packed pages for each batch while keeping the quads in view order."""
     positions, planes, textures, rects = [], [], [], []
-    for masks, colours, cards in batches:
+    for index, (masks, colours, cards) in enumerate(batches):
         pages, packed = pack_pages(masks, side=side)
+        palette = None if palettes is None else palettes[index]
         offset = len(textures)
         for page_index, page in enumerate(pages):
             rgb = np.zeros((*page.shape, 3))
             for colour, (index, x, y, width, height) in zip(colours, packed, strict=True):
                 if index == page_index:
                     rgb[y:y + height, x:x + width] = colour
-            textures.append(cut_texture(page, rgb, CARD_MIP_LEVELS))
+            textures.append(cut_texture(page, rgb, CARD_MIP_LEVELS, colours=palette))
         rects.extend((offset + page, x, y, width, height) for page, x, y, width, height in packed)
         positions.extend(quad_positions(card) for card in cards)
         planes.extend(cards)

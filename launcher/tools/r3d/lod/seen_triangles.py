@@ -81,7 +81,7 @@ def cut_clusters(mesh, keep):
     lit_mesh.validate_levels(mesh.lod, mesh.groups, mesh.clusters)
 
 
-def cull_rest(entries, camera, morph):
+def cull_rest(entries, camera, morph, *, locked_ticks=None):
     """Trace all parts together, then trim and re-emit each part in its original order."""
     parts = mesh_bundle.rest_parts(entries, [])
     meshes = [lit_mesh.read_bundle_mesh(entries, name) for name in parts]
@@ -91,6 +91,11 @@ def cull_rest(entries, camera, morph):
     sides = np.repeat([c[-1] for c in joined.clusters], counts)
     points, faces = compact(joined.pos / joined.position_scale, joined.tris[fine])
     seen = seen_triangles(points, faces, sides[fine], camera)
+    if locked_ticks is not None:
+        from r3d.cards.openings.rims import rim_locks
+
+        locked = rim_locks(joined.pos, locked_ticks)
+        seen |= locked[joined.tris[fine]].any(axis=1)
     keep = ~fine
     keep[fine] = seen
 
