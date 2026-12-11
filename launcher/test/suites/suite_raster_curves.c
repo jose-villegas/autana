@@ -177,22 +177,28 @@ place(scene_t* s, int slot, const part_t* part, const mat4f_t* model) {
     s->instance[slot] = (r3d_instance_t){&part->quad.mesh, model, NULL, NULL, false};
 }
 
-/* The raster over the first `count` instances; `upscaled` for a same-size upscale into `destination`. */
+/* The raster over the first `count` instances, `width` by `height`; a destination size upscales into it. */
 static void
-scene_raster(scene_t* s, int count, bool upscaled) {
+scene_raster_shaped(scene_t* s, int count, int width, int height, int destination_width, int destination_height) {
     memory_free(s->raster.scratch);
     s->raster = (raster_t){.instances = s->instance,
                            .instance_count = count,
-                           .width = SIZE,
-                           .height = SIZE,
+                           .width = width,
+                           .height = height,
                            .clear = CLEAR,
-                           .upscaled = upscaled,
-                           .destination_width = upscaled ? SIZE : 0,
-                           .destination_height = upscaled ? SIZE : 0};
+                           .upscaled = destination_width > 0,
+                           .destination_width = destination_width,
+                           .destination_height = destination_height};
     s->raster.scratch = memory_alloc(raster_scratch_bytes(&s->raster), MEMORY_APP);
     TEST_ASSERT_NOT_NULL(s->raster.scratch);
     const raster_buffers_t buffers = raster_carve(&s->raster);
     raster_census_place(&s->raster, &buffers);
+}
+
+/* The raster over the first `count` instances; `upscaled` for a same-size upscale into `destination`. */
+static void
+scene_raster(scene_t* s, int count, bool upscaled) {
+    scene_raster_shaped(s, count, SIZE, SIZE, upscaled ? SIZE : 0, upscaled ? SIZE : 0);
 }
 
 static void
@@ -212,12 +218,17 @@ draw(scene_t* s) {
 }
 
 static int
-count_of(const gfx_color_t* picture, gfx_color_t color) {
+count_of_in(const gfx_color_t* picture, int pixels, gfx_color_t color) {
     int count = 0;
-    for (int i = 0; i < PIXELS; i++) {
+    for (int i = 0; i < pixels; i++) {
         count += picture[i] == color;
     }
     return count;
+}
+
+static int
+count_of(const gfx_color_t* picture, gfx_color_t color) {
+    return count_of_in(picture, PIXELS, color);
 }
 
 /* Every pixel is one of `allowed`'s two colours. */
@@ -1098,6 +1109,158 @@ test_segment_cap_keeps_cursor_order_inside_a_curve(void) {
     TEST_ASSERT_TRUE(matches_color);
     TEST_ASSERT_TRUE(matches_depth);
 }
+
+/* The picture (colour, then depth) of a draw from the scene's census, and the segments that draw set up. With
+ * `reach` off the census is of another picture, so the draw tests no curve against its rows and columns. */
+static size_t
+draw_reaching(scene_t* s, bool reach, uint16_t* picture, int pixels) {
+    const render_view_t drawn = render_view_fixture(&CAMERA, &s->raster, 0);
+    render_view_t censused = drawn;
+    if (!reach) {
+        censused.shift.x += 1.0F; /* named by render_view_same_picture() only: the cull and the lens ignore it */
+    }
+    const render_settings_t* original = s->raster.settings;
+    render_settings_t settings = raster_settings(&s->raster);
+    settings.curves = true;
+    settings.depth_fit = false;
+    s->raster.settings = &settings;
+    r3d_path_forget();
+    (void)raster_census(&s->raster, &censused);
+    (void)raster_draw_culled(&s->raster, &drawn);
+    s->raster.settings = original;
+    memcpy(picture, raster_color(&s->raster), (size_t)pixels * sizeof(*picture));
+    memcpy(picture + pixels, raster_depth(&s->raster), (size_t)pixels * sizeof(*picture));
+    return r3d_path_hits("curve.segments_setup");
+}
+
+/* Both draws, reach on and off, of one scene: their pictures equal, the reach one setting up fewer segments. */
+static void
+expect_reach_changes_only_the_work(scene_t* s, int pixels) {
+    uint16_t* pictures = malloc(4 * (size_t)pixels * sizeof(*pictures));
+    TEST_ASSERT_NOT_NULL(pictures);
+    test_block = pictures;
+    const size_t everything = draw_reaching(s, false, pictures, pixels);
+    const size_t reached = draw_reaching(s, true, pictures + (2 * pixels), pixels);
+    TEST_ASSERT_GREATER_THAN_UINT(0, everything);
+    TEST_ASSERT_LESS_THAN_UINT(everything, reached);
+    TEST_ASSERT_EQUAL_MEMORY(pictures, pictures + (2 * pixels), 2 * (size_t)pixels * sizeof(*pictures));
+}
+
+enum {
+    SWEEP_EDGE = 135, /* lines' boxes step across the picture and past its edges, in world units at the line's depth */
+    SWEEP_STEP = 2,   /* under a pixel, so each edge sees boxes at every fraction of a pixel */
+    SWEEP_FAMILY = (2 * SWEEP_EDGE / SWEEP_STEP) + 1,
+    SWEEP_LINES = 3 * SWEEP_FAMILY,
+    SWEEP_HALF = 20,
+    SWEEP_SLANT = 3,
+    DEEP_NEAR = -250, /* the deep lines start 50 from the eye and run to 550 */
+    DEEP_RUN = 500
+};
+
+/* Over the wall, one mesh of lines whose boxes step past every row and column of the picture and its edges: short
+ * horizontals and steep slants `radius` thick, and long thin lines running deep, whose boxes span many depths. */
+static scene_t*
+sweep_over_wall(int radius) {
+    scene_t* s = scene_open();
+    line_t* lines = malloc(SWEEP_LINES * sizeof(*lines));
+    TEST_ASSERT_NOT_NULL(lines);
+    for (int i = 0; i < SWEEP_FAMILY; i++) {
+        const int16_t at = (int16_t)(-SWEEP_EDGE + (i * SWEEP_STEP));
+        const gfx_color_t color = i % 2 == 0 ? RED : FADED;
+        const uint16_t r = (uint16_t)radius;
+        lines[i] = (line_t){-SWEEP_HALF, at, SWEEP_HALF, at, LINE_Z, r, color};
+        lines[SWEEP_FAMILY + i] = (line_t){
+            at, (int16_t)(at - SWEEP_HALF), (int16_t)(at + SWEEP_SLANT), (int16_t)(at + SWEEP_HALF), LINE_Z, r, color};
+        lines[(2 * SWEEP_FAMILY) + i] = (line_t){at, (int16_t)(at / 3), at, (int16_t)(at / 3), DEEP_NEAR, THIN, color};
+    }
+    part_lines(&s->curve[0], lines, SWEEP_LINES);
+    free(lines);
+    /* The third family's far ends are deeper: each of its curves, its box too, runs on from DEEP_NEAR. */
+    r3d_curve_t* curves = s->curve[0].curves;
+    r3d_curve_knot_t* knots = (r3d_curve_knot_t*)(void*)(curves + SWEEP_LINES);
+    for (int i = 2 * SWEEP_FAMILY; i < SWEEP_LINES; i++) {
+        knots[(2 * i) + 1].z = DEEP_NEAR + DEEP_RUN;
+        curves[i].hi[2] = (int16_t)(DEEP_NEAR + DEEP_RUN + THIN);
+    }
+    place(s, 0, &s->wall, NULL);
+    place(s, 1, &s->curve[0], NULL);
+    return s;
+}
+
+/* The radii the sweeps run at: under half a pixel wide (a line, or a ribbon drawn faded) and several pixels. */
+static const int SWEEP_RADII[] = {THIN, 2 * THICK};
+
+/* A band skips a curve only by what its box cannot reach: with several curves in and across the rows and the
+ * columns, the picture is the one drawn with no curve rejected, and fewer segments are set up. */
+static void
+test_curve_reach_rejection_changes_no_pixel_and_sets_up_fewer_segments(void) {
+    for (size_t i = 0; i < sizeof SWEEP_RADII / sizeof *SWEEP_RADII; i++) {
+        scene_t* s = sweep_over_wall(SWEEP_RADII[i]);
+        scene_raster(s, 2, false);
+        expect_reach_changes_only_the_work(s, PIXELS);
+        TEST_ASSERT_GREATER_THAN_INT(0, PIXELS - count_of(raster_color(&s->raster), WALL)); /* the curves show */
+        release();
+    }
+}
+
+/* A viewport whose picture-to-viewport ratio differs by axis scales a curve's reach by each axis's own ratio and
+ * widens it by the gap to the larger: a thick ribbon takes that larger scale for its width. */
+static void
+test_curve_reach_holds_on_a_picture_whose_axes_scale_unequally(void) {
+    enum { SHAPES = 2, LONG = SIZE, SHORT = SIZE / 2 };
+
+    static const int shapes[SHAPES][2] = {{LONG, SHORT}, {SHORT, LONG}};
+    for (size_t i = 0; i < sizeof SWEEP_RADII / sizeof *SWEEP_RADII; i++) {
+        for (int shape = 0; shape < SHAPES; shape++) {
+            const int width = shapes[shape][0];
+            const int height = shapes[shape][1];
+            scene_t* s = sweep_over_wall(SWEEP_RADII[i]);
+            scene_raster_shaped(s, 2, width, height, SIZE, SIZE);
+            expect_reach_changes_only_the_work(s, width * height);
+            TEST_ASSERT_GREATER_THAN_INT(
+                0,
+                (width * height) - count_of_in(raster_color(&s->raster), width * height, WALL)); /* the curves show */
+            release();
+        }
+    }
+}
+
+/* A box that reaches the near plane reaches the whole picture and has no nearest depth to test: it sets up in
+ * every band, is never hidden, and its ribbon draws as it does with no rejection. */
+static void
+test_a_curve_box_across_the_near_plane_draws_and_is_never_rejected_or_hidden(void) {
+    enum { BEHIND = -340, AHEAD = -250, HALF = 15, DOWN = 10, RADIUS = 5 };
+
+    scene_t* s = scene_open();
+    part_t* p = &s->curve[0];
+    p->curves = malloc(sizeof(r3d_curve_t) + (2 * sizeof(r3d_curve_knot_t)));
+    TEST_ASSERT_NOT_NULL(p->curves);
+    r3d_curve_knot_t* knots = (r3d_curve_knot_t*)(void*)(p->curves + 1);
+    knots[0] = (r3d_curve_knot_t){-HALF, DOWN, BEHIND, RADIUS, RED};
+    knots[1] = (r3d_curve_knot_t){HALF, DOWN, AHEAD, RADIUS, RED};
+    p->curves[0] = (r3d_curve_t){.first = 0,
+                                 .count = 2,
+                                 .lo = {-HALF - RADIUS, DOWN - RADIUS, BEHIND - RADIUS},
+                                 .hi = {HALF + RADIUS, DOWN + RADIUS, AHEAD + RADIUS}};
+    p->quad.mesh.curves = p->curves;
+    p->quad.mesh.curve_count = 1;
+    TEST_ASSERT_TRUE(BEHIND - RADIUS < -CAMERA_BACK + NEAR_Z && AHEAD + RADIUS > -CAMERA_BACK + NEAR_Z);
+    place(s, 0, &s->wall, NULL);
+    place(s, 1, &s->card, NULL);
+    place(s, 2, p, NULL);
+    scene_raster(s, 3, false);
+
+    uint16_t* pictures = malloc(4 * PIXELS * sizeof(*pictures));
+    TEST_ASSERT_NOT_NULL(pictures);
+    test_block = pictures;
+    const size_t everything = draw_reaching(s, false, pictures, PIXELS);
+    const size_t reached = draw_reaching(s, true, pictures + (2 * PIXELS), PIXELS);
+    TEST_ASSERT_GREATER_THAN_INT(0, count_of(raster_color(&s->raster), RED));
+    TEST_ASSERT_GREATER_THAN_UINT(0, reached);
+    TEST_ASSERT_EQUAL_UINT(everything, reached);
+    TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("curve.curves_hidden"));
+    TEST_ASSERT_EQUAL_MEMORY(pictures, pictures + (2 * PIXELS), 2 * PIXELS * sizeof(*pictures));
+}
 #endif
 
 void
@@ -1136,6 +1299,9 @@ suite_raster_curves(void) {
     RUN_TEST(test_an_inside_ribbon_skips_clip_and_fills_only_its_slice);
     RUN_TEST(test_curve_only_instances_balance_rows_inside_their_extent);
     RUN_TEST(test_segment_cap_keeps_cursor_order_inside_a_curve);
+    RUN_TEST(test_curve_reach_rejection_changes_no_pixel_and_sets_up_fewer_segments);
+    RUN_TEST(test_curve_reach_holds_on_a_picture_whose_axes_scale_unequally);
+    RUN_TEST(test_a_curve_box_across_the_near_plane_draws_and_is_never_rejected_or_hidden);
 #endif
 }
 
