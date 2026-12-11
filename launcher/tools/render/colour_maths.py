@@ -58,6 +58,11 @@ def lab(xp, rgb, floor=0.0):
     return xp.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
 
 
+def delta_e76(rgb_a, rgb_b):
+    """Per-sample CIE76 ΔE between gamma-encoded RGB arrays in [0, 1], channels last."""
+    return np.linalg.norm(lab(np, rgb_a) - lab(np, rgb_b), axis=-1)
+
+
 def srgb_decode(encoded):
     """Encoded sRGB in [0, 1] to linear light."""
     encoded = np.asarray(encoded, np.float64)

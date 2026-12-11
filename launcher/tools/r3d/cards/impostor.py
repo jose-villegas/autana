@@ -9,8 +9,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.ndimage import binary_erosion
 
-from render.colour_maths import GAMMA, SRGB_BYTE_MAX
-from render.render_compare import delta_e76
+from render.colour_maths import GAMMA, SRGB_BYTE_MAX, delta_e76
 from r3d.cards import IMPOSTOR_TEXELS
 from r3d.cards.bake import bake_card, lit_texels, prototype_samples
 from r3d.cards.choose import plane_axes
