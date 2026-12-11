@@ -283,26 +283,31 @@ line_ends(const int example[4], r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS
 }
 
 static void
-test_a_line_draws_one_pixel_per_row(void) {
+test_a_line_draws_one_pixel_per_major_axis_step(void) {
     const gfx_color_t paint = rgb565be_mix(BACKGROUND, RED, FADE_SHARE);
     for (int i = 0; i < LINE_CASES; i++) {
         const int* example = line_cases[i];
-        const r3d_span_target_t target = fixture();
-        r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
-        line_ends(example, ends);
-        r3d_span_line(&target, ends, RED, FADE_SHARE, false);
         const int lo = mathi_min(example[1], example[3]);
         const int hi = mathi_max(example[1], example[3]);
-        TEST_ASSERT_EQUAL_INT(hi - lo + 1, changed());
-        for (int y = 0; y < SIZE; y++) {
-            int drawn = 0;
-            for (int x = 0; x < SIZE; x++) {
-                drawn += color[(y * SIZE) + x] == paint;
+        for (int transpose = 0; transpose < 2; transpose++) {
+            const r3d_span_target_t target = fixture();
+            r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
+            const int coordinates[] = {example[transpose], example[!transpose], example[2 + transpose],
+                                       example[2 + !transpose]};
+            line_ends(coordinates, ends);
+            r3d_span_line(&target, ends, RED, FADE_SHARE, transpose);
+            TEST_ASSERT_EQUAL_INT(hi - lo + 1, changed());
+            for (int major = 0; major < SIZE; major++) {
+                int drawn = 0;
+                for (int minor = 0; minor < SIZE; minor++) {
+                    const int pixel = transpose ? minor * SIZE + major : major * SIZE + minor;
+                    drawn += color[pixel] == paint;
+                }
+                TEST_ASSERT_EQUAL_INT(major >= lo && major <= hi, drawn);
             }
-            TEST_ASSERT_EQUAL_INT(y >= lo && y <= hi, drawn);
+            TEST_ASSERT_EQUAL_HEX16(paint, color[coordinates[1] * SIZE + coordinates[0]]);
+            TEST_ASSERT_EQUAL_HEX16(paint, color[coordinates[3] * SIZE + coordinates[2]]);
         }
-        TEST_ASSERT_EQUAL_UINT16(paint, color[(example[1] * SIZE) + example[0]]);
-        TEST_ASSERT_EQUAL_UINT16(paint, color[(example[3] * SIZE) + example[2]]);
     }
 }
 
@@ -355,6 +360,203 @@ test_a_line_drawn_in_two_bands_equals_the_whole_line(void) {
         picture_expect(&whole);
     }
     picture_free(whole);
+}
+
+static const float column_cases[][4] = {
+    {4.5F, 4.0F, 20.5F, 12.0F},     {4.5F, 18.0F, 20.5F, 10.0F},    {4.5F, 8.0F, 20.5F, 16.0F},
+    {4.5F, 16.0F, 20.5F, 8.0F},     {2.25F, 6.5F, 29.75F, 19.25F},  {2.25F, 19.25F, 29.75F, 6.5F},
+    {0.5F, 15.0F, 31.5F, 16.0625F}, {0.5F, 16.0625F, 31.5F, 15.0F}, {4.0F, 0.0F, 20.0F, 0.0F},
+    {4.0F, 31.5F, 20.0F, 31.5F},    {5.5F, 8.125F, 12.5F, 8.75F},
+};
+
+static const unsigned line_coverages[] = {FADE_SHARE, R3D_SPAN_COVERAGE_OPAQUE};
+
+static void
+column_ends(const float example[4], bool transpose, r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS]) {
+    const int minor = transpose;
+    for (int i = 0; i < R3D_SPAN_LINE_ENDS; i++) {
+        ends[i] = (r3d_span_ribbon_vertex_t){(int16_t)r3d_span_snap(example[2 * i + minor]),
+                                             (int16_t)r3d_span_snap(example[2 * i + !minor]), (float)(i + 1) / 4.0F};
+    }
+}
+
+static r3d_span_target_t
+line_band(int first, int end) {
+    r3d_span_target_t band = r3d_span_target(color + first * SIZE, depth + first * SIZE, SIZE, first, end);
+    band.clear = BACKGROUND;
+    return band;
+}
+
+static void
+test_lines_in_bands_match_the_masked_picture(void) {
+    static const int bands[][2] = {{0, 1}, {4, 5}, {5, 6}, {8, 9}, {8, 16}, {15, 16}, {16, 23}, {31, SIZE}};
+    const picture_t whole = picture_new();
+    for (size_t i = 0; i < sizeof(column_cases) / sizeof(column_cases[0]); i++) {
+        for (int axis = 0; axis < 2; axis++) {
+            r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
+            column_ends(column_cases[i], axis, ends);
+            for (size_t c = 0; c < sizeof(line_coverages) / sizeof(line_coverages[0]); c++) {
+                const r3d_span_target_t target = fixture();
+                r3d_span_line(&target, ends, RED, line_coverages[c], !axis);
+                TEST_ASSERT_GREATER_THAN_INT(0, changed());
+                picture_keep(&whole);
+                for (size_t b = 0; b < sizeof(bands) / sizeof(bands[0]); b++) {
+                    const int first = bands[b][0];
+                    const int end = bands[b][1];
+                    (void)fixture();
+                    for (int p = 0; p < PIXELS; p++) {
+                        if (p / SIZE < first || p / SIZE >= end) {
+                            color[p] = BLUE;
+                        }
+                    }
+                    const r3d_span_target_t band = line_band(first, end);
+                    r3d_span_line(&band, ends, RED, line_coverages[c], !axis);
+                    for (int p = 0; p < PIXELS; p++) {
+                        const bool inside = p / SIZE >= first && p / SIZE < end;
+                        TEST_ASSERT_EQUAL_HEX16(inside ? whole.color[p] : BLUE, color[p]);
+                        TEST_ASSERT_EQUAL_HEX16(inside ? whole.depth[p] : R3D_DEPTH_EMPTY, depth[p]);
+                    }
+                }
+            }
+        }
+    }
+    picture_free(whole);
+}
+
+static void
+test_column_lines_match_across_two_bands(void) {
+    static const int cuts[] = {1, 5, 8, 16, 23, SIZE - 1};
+    const picture_t whole = picture_new();
+    for (size_t i = 0; i < sizeof(column_cases) / sizeof(column_cases[0]); i++) {
+        r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
+        column_ends(column_cases[i], false, ends);
+        for (size_t c = 0; c < sizeof(line_coverages) / sizeof(line_coverages[0]); c++) {
+            const r3d_span_target_t target = fixture();
+            r3d_span_line(&target, ends, RED, line_coverages[c], true);
+            picture_keep(&whole);
+            for (size_t b = 0; b < sizeof(cuts) / sizeof(cuts[0]); b++) {
+                (void)fixture();
+                const r3d_span_target_t top = line_band(0, cuts[b]);
+                const r3d_span_target_t bottom = line_band(cuts[b], SIZE);
+                r3d_span_line(&top, ends, RED, line_coverages[c], true);
+                r3d_span_line(&bottom, ends, RED, line_coverages[c], true);
+                picture_expect(&whole);
+            }
+        }
+    }
+    picture_free(whole);
+}
+
+static void
+test_reversing_line_ends_keeps_color_and_depth(void) {
+    const picture_t whole = picture_new();
+    for (size_t i = 0; i < sizeof(column_cases) / sizeof(column_cases[0]); i++) {
+        for (int axis = 0; axis < 2; axis++) {
+            r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
+            column_ends(column_cases[i], axis, ends);
+            const r3d_span_target_t target = fixture();
+            r3d_span_line(&target, ends, RED, FADE_SHARE, !axis);
+            TEST_ASSERT_GREATER_THAN_INT(0, changed());
+            picture_keep(&whole);
+            (void)fixture();
+            r3d_span_line(&target, (const r3d_span_ribbon_vertex_t[]){ends[1], ends[0]}, RED, FADE_SHARE, !axis);
+            picture_expect(&whole);
+        }
+    }
+    picture_free(whole);
+}
+
+static void
+test_column_line_coverage_threshold_respects_depth(void) {
+    enum { FARTHER, EQUAL, NEARER, EMPTY, SAMPLES };
+
+    const int example[] = {0, MID, SAMPLES - 1, MID};
+    r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
+    line_ends(example, ends);
+    const uint16_t incoming = (uint16_t)(ends[0].z * R3D_DEPTH_NEAREST);
+    const uint16_t initial[] = {incoming - 1, incoming, incoming + 1, R3D_DEPTH_EMPTY};
+    const unsigned coverages[] = {FADE_SHARE, R3D_SPAN_COVERAGE_FULL, R3D_SPAN_COVERAGE_OPAQUE};
+    for (size_t i = 0; i < sizeof(coverages) / sizeof(coverages[0]); i++) {
+        const r3d_span_target_t target = fixture();
+        for (int x = 0; x < SAMPLES; x++) {
+            depth[MID * SIZE + x] = initial[x];
+            color[MID * SIZE + x] = BLUE;
+        }
+        const unsigned coverage = coverages[i];
+        r3d_span_line(&target, ends, RED, coverage, true);
+        const bool solid = coverage > R3D_SPAN_COVERAGE_FULL;
+        TEST_ASSERT_EQUAL_HEX16(solid ? RED : rgb565be_mix(BLUE, RED, (uint8_t)coverage), color[MID * SIZE + FARTHER]);
+        TEST_ASSERT_EQUAL_HEX16(solid ? incoming : initial[FARTHER], depth[MID * SIZE + FARTHER]);
+        TEST_ASSERT_EQUAL_HEX16(solid ? RED : rgb565be_mix(BACKGROUND, RED, (uint8_t)coverage),
+                                color[MID * SIZE + EMPTY]);
+        TEST_ASSERT_EQUAL_HEX16(incoming, depth[MID * SIZE + EMPTY]);
+        for (int x = EQUAL; x <= NEARER; x++) {
+            TEST_ASSERT_EQUAL_HEX16(BLUE, color[MID * SIZE + x]);
+            TEST_ASSERT_EQUAL_HEX16(initial[x], depth[MID * SIZE + x]);
+        }
+    }
+}
+
+static void
+test_short_column_lines_cover_their_endpoint_pixels(void) {
+    enum { MAX_COLUMNS = 3 };
+
+    for (int n = 1; n <= MAX_COLUMNS; n++) {
+        for (int offset = 0; offset <= R3D_SPAN_HALF_PIXEL; offset += R3D_SPAN_HALF_PIXEL) {
+            const r3d_span_target_t target = fixture();
+            const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS] = {
+                {MID * R3D_SUBPIXEL + offset, MID * R3D_SUBPIXEL + offset, 0.5F},
+                {(MID + n - 1) * R3D_SUBPIXEL + offset, MID * R3D_SUBPIXEL + offset, 0.5F},
+            };
+            r3d_span_line(&target, ends, RED, R3D_SPAN_COVERAGE_OPAQUE, true);
+            TEST_ASSERT_EQUAL_INT(n, changed());
+            const int first = MID - (offset == 0);
+            for (int p = 0; p < PIXELS; p++) {
+                const bool on_line = p / SIZE == MID && p % SIZE >= first && p % SIZE < first + n;
+                TEST_ASSERT_EQUAL_HEX16(on_line ? RED : BACKGROUND, color[p]);
+                TEST_ASSERT_EQUAL_HEX16(on_line ? (uint16_t)(ends[0].z * R3D_DEPTH_NEAREST) : R3D_DEPTH_EMPTY,
+                                        depth[p]);
+            }
+        }
+    }
+}
+
+static void
+test_clipped_row_lines_match_a_wider_picture(void) {
+    enum { ROW_WIDTH = SIZE / 2, WIDE_SIZE = 3 * ROW_WIDTH, PAST = 4 };
+
+    static const float cases[][4] = {
+        {2.5F, -PAST, SIZE - 2.5F, PAST},
+        {2.5F, ROW_WIDTH - PAST, SIZE - 2.5F, ROW_WIDTH + PAST},
+        {2.5F, -PAST, SIZE - 2.5F, ROW_WIDTH + PAST},
+        {2.5F, ROW_WIDTH + PAST, SIZE - 2.5F, ROW_WIDTH - PAST},
+    };
+    uint16_t* buffers = calloc(2 * WIDE_SIZE * SIZE, sizeof(*buffers));
+    TEST_ASSERT_NOT_NULL(buffers);
+    uint16_t* wide_depth = buffers + WIDE_SIZE * SIZE;
+    r3d_span_target_t wide = r3d_span_target(buffers, wide_depth, WIDE_SIZE, 0, SIZE);
+    wide.clear = BACKGROUND;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        (void)fixture();
+        r3d_span_target_t target = r3d_span_target(color, depth, ROW_WIDTH, 0, SIZE);
+        target.clear = BACKGROUND;
+        r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
+        column_ends(cases[i], true, ends);
+        r3d_span_line(&target, ends, RED, FADE_SHARE, false);
+        for (int p = 0; p < WIDE_SIZE * SIZE; p++) {
+            buffers[p] = BACKGROUND;
+            wide_depth[p] = R3D_DEPTH_EMPTY;
+        }
+        for (int k = 0; k < R3D_SPAN_LINE_ENDS; k++) {
+            ends[k].x += ROW_WIDTH * R3D_SUBPIXEL;
+        }
+        r3d_span_line(&wide, ends, RED, FADE_SHARE, false);
+        for (int y = 0; y < SIZE; y++) {
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(buffers + y * WIDE_SIZE + ROW_WIDTH, color + y * ROW_WIDTH, ROW_WIDTH);
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(wide_depth + y * WIDE_SIZE + ROW_WIDTH, depth + y * ROW_WIDTH, ROW_WIDTH);
+        }
+    }
+    free(buffers);
 }
 
 static void
@@ -449,11 +651,11 @@ test_coarse_shallow_segment_draws_one_pixel_per_column(void) {
     const r3d_span_target_t target = fixture();
     r3d_curve_draw_segment(&segment, &target);
     for (int x = 0; x < SIZE; x++) {
-        int drawn = 0;
+        const float slope = (float)RISE / BEYOND;
+        const int expected = (int)(camera.project.cy + (x + 0.5F - camera.project.cx) * slope);
         for (int y = 0; y < SIZE; y++) {
-            drawn += color[y * SIZE + x] != BACKGROUND;
+            TEST_ASSERT_EQUAL_INT(y == expected, color[y * SIZE + x] != BACKGROUND);
         }
-        TEST_ASSERT_EQUAL_INT(1, drawn);
     }
     const picture_t whole = picture_new();
     picture_keep(&whole);
@@ -475,6 +677,94 @@ test_coarse_shallow_segment_draws_one_pixel_per_column(void) {
     for (int x = 0; x < SIZE; x++) {
         TEST_ASSERT_NOT_EQUAL(BACKGROUND, color[x]);
     }
+}
+
+enum { EXACT_Z = 8, EXACT_SCALE = 2, KNOTS_PER_PIXEL = EXACT_Z / EXACT_SCALE };
+
+static r3d_lens_t
+exact_segment_lens(void) {
+    r3d_lens_t camera = lens();
+    camera.m.m[0][0] = camera.m.m[1][1] = EXACT_SCALE;
+    camera.project.cx = MID + 0.5F;
+    return camera;
+}
+
+static void
+test_segment_chooses_lines_only_within_the_width_and_length_limits(void) {
+    enum {
+        AT_LEAST = KNOTS_PER_PIXEL / 2,
+        OVER_LEAST = AT_LEAST + 1,
+        WIDE = KNOTS_PER_PIXEL,
+        ABOVE_VIEW = -MID * KNOTS_PER_PIXEL - 3
+    };
+
+    static const struct {
+        int16_t ax, ay, bx, by;
+        uint16_t ar, br;
+        float tolerance;
+        bool line;
+    } cases[] = {
+        {0, 0, 16, 0, AT_LEAST, AT_LEAST, R3D_CURVE_MIN_WIDTH_PX, true},
+        {0, 0, 16, 0, AT_LEAST, AT_LEAST, R3D_CURVE_MIN_WIDTH_PX - 0x1p-24F, false},
+        {0, 0, 16, 0, AT_LEAST, AT_LEAST, 0.0F, false},
+        {0, 0, 16, 0, OVER_LEAST, AT_LEAST, R3D_CURVE_MIN_WIDTH_PX, false},
+        {0, 0, 16, 0, AT_LEAST, OVER_LEAST, R3D_CURVE_MIN_WIDTH_PX, false},
+        {0, 0, 16, 0, OVER_LEAST, OVER_LEAST, R3D_CURVE_MIN_WIDTH_PX, false},
+        {0, 0, KNOTS_PER_PIXEL - 1, 0, AT_LEAST, AT_LEAST, R3D_CURVE_MIN_WIDTH_PX, false},
+        {0, 0, KNOTS_PER_PIXEL, 0, AT_LEAST, AT_LEAST, R3D_CURVE_MIN_WIDTH_PX, true},
+        {0, 0, 0, 16, AT_LEAST, AT_LEAST, 0.0F, true},
+        {0, 0, 0, 16, OVER_LEAST, AT_LEAST, 0.0F, false},
+        {0, 0, 0, 16, AT_LEAST, OVER_LEAST, 0.0F, false},
+        {0, 0, 0, 16, OVER_LEAST, OVER_LEAST, 1.5F * R3D_CURVE_MIN_WIDTH_PX, true},
+        {0, ABOVE_VIEW, 16, ABOVE_VIEW, WIDE, WIDE, 2 * R3D_CURVE_MIN_WIDTH_PX, false},
+    };
+
+    const r3d_lens_t camera = exact_segment_lens();
+    const r3d_curve_t curve = {.count = R3D_SPAN_LINE_ENDS};
+    const r3d_span_target_t target = fixture();
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const r3d_curve_knot_t knots[] = {{cases[i].ax, cases[i].ay, EXACT_Z, cases[i].ar, RED},
+                                          {cases[i].bx, cases[i].by, EXACT_Z, cases[i].br, RED}};
+        const r3d_curve_prepare_t setup = {
+            .lens = &camera,
+            .radius_scale = EXACT_SCALE,
+            .tolerance_px = cases[i].tolerance,
+        };
+        r3d_curve_segment_t segment;
+        TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&curve, knots, 1}, 0, &setup, &segment, 1));
+        TEST_ASSERT_EQUAL_INT(cases[i].line, segment.count == R3D_SPAN_LINE_ENDS);
+        if (cases[i].ay == ABOVE_VIEW) {
+            r3d_curve_draw_segment(&segment, &target);
+            TEST_ASSERT_GREATER_THAN_INT(0, changed());
+            for (int p = SIZE; p < PIXELS; p++) {
+                TEST_ASSERT_EQUAL_HEX16(BACKGROUND, color[p]);
+            }
+        }
+    }
+}
+
+static void
+test_transposed_segments_have_the_same_coverage(void) {
+    enum { LONG = 4 * KNOTS_PER_PIXEL, SHORT = 3 * KNOTS_PER_PIXEL, RADIUS = 1 };
+
+    const r3d_lens_t camera = exact_segment_lens();
+    const r3d_curve_prepare_t setup = {
+        .lens = &camera,
+        .radius_scale = EXACT_SCALE,
+        .tolerance_px = R3D_CURVE_MIN_WIDTH_PX,
+    };
+    const r3d_curve_t curve = {.count = R3D_SPAN_LINE_ENDS};
+    static const r3d_curve_knot_t horizontal[] = {{0, 0, EXACT_Z, RADIUS, RED}, {LONG, SHORT, EXACT_Z, RADIUS, RED}};
+    static const r3d_curve_knot_t vertical[] = {{0, 0, EXACT_Z, RADIUS, RED}, {SHORT, LONG, EXACT_Z, RADIUS, RED}};
+    r3d_curve_segment_t a, b;
+    TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&curve, horizontal, 1}, 0, &setup, &a, 1));
+    TEST_ASSERT_EQUAL_INT(1, r3d_curve_prepare((r3d_curve_set_t){&curve, vertical, 1}, 0, &setup, &b, 1));
+    TEST_ASSERT_EQUAL_INT(R3D_SPAN_LINE_ENDS, a.count);
+    TEST_ASSERT_EQUAL_INT(R3D_SPAN_LINE_ENDS, b.count);
+    TEST_ASSERT_EQUAL_UINT(a.coverage, b.coverage);
+    const float ink = (2.0F * RADIUS * EXACT_SCALE / EXACT_Z) / R3D_CURVE_MIN_WIDTH_PX;
+    const float ratio = (float)(5 * KNOTS_PER_PIXEL) / LONG;
+    TEST_ASSERT_EQUAL_UINT((unsigned)lroundf(ink * ratio * R3D_SPAN_COVERAGE_FULL), a.coverage);
 }
 
 static void
@@ -1114,9 +1404,15 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_curve_end_on_taper_draws_the_near_square);
     RUN_TEST(test_curve_near_crossing);
     RUN_TEST(test_curve_cover_solid_parity);
-    RUN_TEST(test_a_line_draws_one_pixel_per_row);
+    RUN_TEST(test_a_line_draws_one_pixel_per_major_axis_step);
     RUN_TEST(test_a_faded_line_blends_over_clear_and_drawn_pixels);
     RUN_TEST(test_a_line_drawn_in_two_bands_equals_the_whole_line);
+    RUN_TEST(test_lines_in_bands_match_the_masked_picture);
+    RUN_TEST(test_column_lines_match_across_two_bands);
+    RUN_TEST(test_reversing_line_ends_keeps_color_and_depth);
+    RUN_TEST(test_column_line_coverage_threshold_respects_depth);
+    RUN_TEST(test_short_column_lines_cover_their_endpoint_pixels);
+    RUN_TEST(test_clipped_row_lines_match_a_wider_picture);
     RUN_TEST(test_a_line_behind_nearer_depth_leaves_those_pixels);
 #if R3D_PATHS
     RUN_TEST(test_a_segment_behind_everything_in_its_box_is_skipped);
@@ -1125,6 +1421,8 @@ run_r3d_curve_suite(void) {
     RUN_TEST(test_a_clipped_tilted_line_steps_its_depth);
 #if R3D_PATHS
     RUN_TEST(test_coarse_shallow_segment_draws_one_pixel_per_column);
+    RUN_TEST(test_segment_chooses_lines_only_within_the_width_and_length_limits);
+    RUN_TEST(test_transposed_segments_have_the_same_coverage);
     RUN_TEST(test_near_wide_segment_keeps_its_quad_and_pixels);
     RUN_TEST(test_ribbon_quads_match_triangle_coverage);
     RUN_TEST(test_a_steep_sub_pixel_segment_draws_as_a_line_and_a_shallow_one_as_a_ribbon);

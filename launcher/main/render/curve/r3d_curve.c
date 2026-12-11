@@ -320,7 +320,7 @@ line_segment(const knot_t* a, const knot_t* b, float az, float bz, float ink, co
     }
     const float dx = b->x - a->x;
     const float dy = b->y - a->y;
-    const float coverage = ink * vec2f_length((vec2f_t){dx, dy}) * mathf_recip(mathf_abs(columns ? dx : dy));
+    const float coverage = ink * vec2f_length((vec2f_t){dx, dy}) * mathf_recip(mathf_max(mathf_abs(dx), mathf_abs(dy)));
     const float ts[R3D_SPAN_LINE_ENDS] = {t0, t1};
     corner_t ends[R3D_SPAN_LINE_ENDS];
 
@@ -365,12 +365,13 @@ segment(const knot_t* from, const knot_t* to, float length_squared, const r3d_cu
     out->color = rgb565be_blend(a.color, b.color, RGB565_SCALE_UNIT / 2);
     out->depth = r3d_span_depth_limit(mathf_max(az, bz));
     const bool steep = mathf_abs(b.y - a.y) > mathf_abs(b.x - a.x);
-    const bool thin_steep = steep && ar <= least && br <= least;
     const float tolerance = setup->tolerance_px * CURVE_HALF;
-    const bool coarse = tolerance >= least && ar <= tolerance && br <= tolerance;
-    if ((thin_steep || coarse) && length_squared >= CURVE_SKIP_SQUARED) {
+    const bool coarse = tolerance >= least;
+    const float line_radius = coarse ? tolerance : least;
+    if (length_squared >= CURVE_SKIP_SQUARED && ar <= line_radius && br <= line_radius && (coarse || steep)) {
         const bool line = line_segment(&a, &b, az, bz, (ar + br) * mathf_recip(least + least), lens, !steep, out);
-        if (line || thin_steep) {
+        /* A coarse ribbon can reach the picture when its centreline misses. */
+        if (line || !coarse) {
             return line;
         }
     }
