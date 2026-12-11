@@ -809,8 +809,26 @@ small_visible(const r3d_span_edge_t edges[R3D_SPAN_CORNERS], const r3d_span_row_
            && depth > row->depth[x];
 }
 
-/* Pineda 1988 [32]: test pixel centres against three edge functions.
- * Keep small-triangle temporaries off the row-walk call chain. */
+/* Pineda 1988 [32]: test pixel centres against three edge functions. */
+static inline __attribute__((always_inline)) void
+fill_small_rows(const r3d_span_target_t* target, const r3d_span_edge_t edges[R3D_SPAN_CORNERS], recti_t box, uint16_t z,
+                uint16_t color, const rgb565_mix_toward_t* mix, uint16_t over_clear) {
+    R3D_PATH_ADD_IN_CURVES(curve_rows, box.h);
+    for (int y = box.y; y < recti_bottom(box); y++) {
+        const r3d_span_row_t row = r3d_span_row(target, y);
+        for (int x = box.x, end = recti_right(box); x < end; x++) {
+            if (small_visible(edges, &row, x, z)) {
+                if (mix != NULL) {
+                    mixed_pixel(&row.depth[x], &row.color[x], z, mix, over_clear);
+                } else {
+                    solid_pixel(&row.depth[x], &row.color[x], z, color);
+                }
+            }
+        }
+    }
+}
+
+/* Keep small-triangle temporaries off the row-walk call chain. */
 static inline __attribute__((always_inline)) void
 fill_small_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
               const r3d_span_vertex_t* c, bool positive, recti_t box, uint32_t face, unsigned coverage) {
@@ -829,23 +847,7 @@ fill_small_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const
     const rgb565_mix_toward_t mix =
         covered ? rgb565be_mix_toward(f.flat_color, (uint8_t)coverage) : (rgb565_mix_toward_t){0};
     const uint16_t over_clear = covered ? rgb565be_mix_onto(target->clear, &mix) : 0;
-    R3D_PATH_ADD_IN_CURVES(curve_rows, box.h);
-    for (int y = box.y; y < recti_bottom(box); y++) {
-        const r3d_span_row_t row = r3d_span_row(target, y);
-        for (int x = box.x, end = recti_right(box); x < end; x++) {
-            const int32_t cx = (x << R3D_SUBPIXEL_SHIFT) + R3D_SPAN_HALF_PIXEL;
-            if ((r3d_span_side(&e[0], cx, row.centre) | r3d_span_side(&e[1], cx, row.centre)
-                 | r3d_span_side(&e[2], cx, row.centre))
-                    >= 0
-                && f.flat_z > row.depth[x]) {
-                if (covered) {
-                    mixed_pixel(&row.depth[x], &row.color[x], f.flat_z, &mix, over_clear);
-                } else {
-                    solid_pixel(&row.depth[x], &row.color[x], f.flat_z, f.flat_color);
-                }
-            }
-        }
-    }
+    fill_small_rows(target, e, box, f.flat_z, f.flat_color, covered ? &mix : NULL, over_clear);
 }
 
 static __attribute__((noinline)) void
@@ -1355,14 +1357,24 @@ line_fill(const r3d_span_target_t* target, int first, int last, int32_t start, i
     line_pixel(&row, width, pitch, &y, base + slope * last_t, z0 + z_slope * last_t, color, mix, over_clear, columns);
 }
 
+static inline __attribute__((always_inline)) int32_t
+line_axis(const r3d_span_ribbon_vertex_t* vertex, bool x_axis) {
+    return x_axis ? vertex->x : vertex->y;
+}
+
+static inline __attribute__((always_inline)) int32_t
+line_depth_slope(const r3d_span_ribbon_vertex_t* end, int32_t z0, int32_t length) {
+    return length > 0 ? ((int32_t)(end->z * DEPTH_SCALE) - z0) / length : 0;
+}
+
 static inline __attribute__((always_inline)) void
 line_walk(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS], uint16_t color,
           unsigned coverage, bool columns) {
-    const bool forward = columns ? ends[0].x <= ends[1].x : ends[0].y <= ends[1].y;
+    const bool forward = line_axis(&ends[0], columns) <= line_axis(&ends[1], columns);
     const r3d_span_ribbon_vertex_t* a = &ends[forward ? 0 : 1];
     const r3d_span_ribbon_vertex_t* b = &ends[forward ? 1 : 0];
-    const int32_t start = columns ? a->x : a->y;
-    const int32_t stop = columns ? b->x : b->y;
+    const int32_t start = line_axis(a, columns);
+    const int32_t stop = line_axis(b, columns);
     const int top = target->rows.first_row;
     const int bottom = gfx_target_end_row(&target->rows);
     const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
@@ -1373,8 +1385,8 @@ line_walk(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R
     }
 
     const int32_t length = stop - start;
-    const int32_t minor_start = columns ? a->y : a->x;
-    const int32_t minor_stop = columns ? b->y : b->x;
+    const int32_t minor_start = line_axis(a, !columns);
+    const int32_t minor_stop = line_axis(b, !columns);
     const int32_t base = minor_start * (1 << LINE_FRACTION_BITS);
     const int32_t slope = length > 0 ? ((minor_stop - minor_start) * (1 << LINE_FRACTION_BITS)) / length : 0;
     if (columns) {
@@ -1388,7 +1400,7 @@ line_walk(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R
     }
 
     const int32_t z0 = (int32_t)(a->z * DEPTH_SCALE);
-    const int32_t z_slope = length > 0 ? ((int32_t)(b->z * DEPTH_SCALE) - z0) / length : 0;
+    const int32_t z_slope = line_depth_slope(b, z0, length);
     if (coverage <= R3D_SPAN_COVERAGE_FULL) {
         const rgb565_mix_toward_t mix = rgb565be_mix_toward(color, (uint8_t)coverage);
         line_fill(target, first, end - 1, start, length, base, slope, z0, z_slope, color, &mix, columns);

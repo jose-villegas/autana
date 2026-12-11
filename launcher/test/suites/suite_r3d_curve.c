@@ -388,35 +388,50 @@ line_band(int first, int end) {
 }
 
 static void
+check_masked_line_band(const picture_t* whole, const r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS],
+                       unsigned coverage, bool columns, int first, int end) {
+    (void)fixture();
+    for (int p = 0; p < PIXELS; p++) {
+        if (p / SIZE < first || p / SIZE >= end) {
+            color[p] = BLUE;
+        }
+    }
+    const r3d_span_target_t band = line_band(first, end);
+    r3d_span_line(&band, ends, RED, coverage, columns);
+    for (int p = 0; p < PIXELS; p++) {
+        const bool inside = p / SIZE >= first && p / SIZE < end;
+        TEST_ASSERT_EQUAL_HEX16(inside ? whole->color[p] : BLUE, color[p]);
+        TEST_ASSERT_EQUAL_HEX16(inside ? whole->depth[p] : R3D_DEPTH_EMPTY, depth[p]);
+    }
+}
+
+static void
 test_lines_in_bands_match_the_masked_picture(void) {
     static const int bands[][2] = {{0, 1}, {4, 5}, {5, 6}, {8, 9}, {8, 16}, {15, 16}, {16, 23}, {31, SIZE}};
+
+    static const struct {
+        unsigned coverage;
+        bool columns;
+    } variants[] = {
+        {FADE_SHARE, true},
+        {R3D_SPAN_COVERAGE_OPAQUE, true},
+        {FADE_SHARE, false},
+        {R3D_SPAN_COVERAGE_OPAQUE, false},
+    };
+
     const picture_t whole = picture_new();
     for (size_t i = 0; i < sizeof(column_cases) / sizeof(column_cases[0]); i++) {
-        for (int axis = 0; axis < 2; axis++) {
+        for (size_t v = 0; v < sizeof(variants) / sizeof(variants[0]); v++) {
+            const bool columns = variants[v].columns;
+            const unsigned coverage = variants[v].coverage;
             r3d_span_ribbon_vertex_t ends[R3D_SPAN_LINE_ENDS];
-            column_ends(column_cases[i], axis, ends);
-            for (size_t c = 0; c < sizeof(line_coverages) / sizeof(line_coverages[0]); c++) {
-                const r3d_span_target_t target = fixture();
-                r3d_span_line(&target, ends, RED, line_coverages[c], !axis);
-                TEST_ASSERT_GREATER_THAN_INT(0, changed());
-                picture_keep(&whole);
-                for (size_t b = 0; b < sizeof(bands) / sizeof(bands[0]); b++) {
-                    const int first = bands[b][0];
-                    const int end = bands[b][1];
-                    (void)fixture();
-                    for (int p = 0; p < PIXELS; p++) {
-                        if (p / SIZE < first || p / SIZE >= end) {
-                            color[p] = BLUE;
-                        }
-                    }
-                    const r3d_span_target_t band = line_band(first, end);
-                    r3d_span_line(&band, ends, RED, line_coverages[c], !axis);
-                    for (int p = 0; p < PIXELS; p++) {
-                        const bool inside = p / SIZE >= first && p / SIZE < end;
-                        TEST_ASSERT_EQUAL_HEX16(inside ? whole.color[p] : BLUE, color[p]);
-                        TEST_ASSERT_EQUAL_HEX16(inside ? whole.depth[p] : R3D_DEPTH_EMPTY, depth[p]);
-                    }
-                }
+            column_ends(column_cases[i], !columns, ends);
+            const r3d_span_target_t target = fixture();
+            r3d_span_line(&target, ends, RED, coverage, columns);
+            TEST_ASSERT_GREATER_THAN_INT(0, changed());
+            picture_keep(&whole);
+            for (size_t b = 0; b < sizeof(bands) / sizeof(bands[0]); b++) {
+                check_masked_line_band(&whole, ends, coverage, columns, bands[b][0], bands[b][1]);
             }
         }
     }
