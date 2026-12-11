@@ -54,7 +54,7 @@ from r3d.meshopt import PERMISSIVE
 from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import place, place_triangles
-from r3d.objects.carve import free_repeats, repeated_objects
+from r3d.objects.carve import free_repeats
 from r3d.objects import allocate, skirts
 from r3d.objects.layer_split import layer_gap, split_layers
 from r3d.objects.stacked_copies import stacked_copies
@@ -365,6 +365,14 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
+    def carved_objects(selected):
+        """`selected` and, in a carved scene import, the free repeats: the objects whose copies share one mesh."""
+        if not (carve and settings.simplify and scene is not None):
+            return selected
+        masked = np.flatnonzero(alpha_tested(src.textures))
+        return selected | free_repeats(src.p, src.tri_v, src.tri_m, src.tri_o, src.object_names, selected,
+                                       position_scale, masked)
+
     with recorder.step("stacked copies", len(tri_v)) as step:
         # The same surface placed twice ties with itself in depth: one copy stays and draws it.
         copies = stacked_copies(src.p, tri_v, src.tri_o, seal_tolerance(position_scale))
@@ -396,7 +404,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             opaque = ~alpha_tested(src.textures)[tri_m]
             inner = ~np.isin(tri_m, [i for i, name in enumerate(src.names) if name in settings.double_sided])
             # A cut copy no longer matches its siblings, and the import would stop sharing their mesh.
-            inner &= ~np.isin(src.tri_o, repeated_objects(src.p, tri_v, tri_m, src.tri_o, len(src.object_names)))
+            inner &= ~np.isin(src.tri_o, list(carved_objects(selected)))
             layers = split_layers(src.p, tri_v, src.tri_o, gap, inner_ok=inner, outer_ok=opaque)
             for obj, summary in layers.kept_whole.items():
                 coincident = " (coincident)" if summary.coincident else ""
@@ -417,9 +425,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     if selected:
         remaining = set(src.tri_o.tolist())
         selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
-    if carve and settings.simplify and scene is not None:
-        masked = np.flatnonzero(alpha_tested(src.textures))
-        selected |= free_repeats(src.p, tri_v, tri_m, src.tri_o, src.object_names, selected, position_scale, masked)
+    selected = carved_objects(selected)
     carved_keep = thin_meshes(src, selected, settings.thin, settings.seed) if selected else None
     with recorder.step("visibility", len(tri_v)) as step:
         intersector = None
