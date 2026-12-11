@@ -12,15 +12,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 SETTINGS_HEADER = pathlib.Path(__file__).resolve().parents[2] / "main/render/settings/render_settings.h"
 SWEEP_GATE_OFF = 64
-# A fidelity table's score columns after Variant, as r3d/bake_fidelity.py's table() writes them too; the doc
-# charts read them back by these names.
-SCORE_COLUMNS = ("Mean dE76", "p95 dE76", "Luma SSIM", "Edge dE76", "Interior dE76")
-# The indirect-look table's columns after Look; the doc charts read them back by these names.
-LOOK_COLUMNS = ("Mean dE76, physical", "Mean dE76, own", "p95, physical", "SSIM, physical")
+LOOK_REFERENCES = ("physical", "own")
 MICROSECONDS_PER_MILLISECOND = 1000
-
-SCORE = re.compile(r"^(.+): mean DeltaE76 ([\d.]+), p95 DeltaE76 ([\d.]+), luma SSIM (-?[\d.]+), "
-                   r"edge DeltaE76 ([\d.]+), interior DeltaE76 ([\d.]+)", re.M)
 
 
 def small_fill_styles():
@@ -83,8 +76,9 @@ def collapsed(summary, table):
 
 
 def scores(path):
-    found = {label: tuple(float(value) for value in values) for label, *values in
-             SCORE.findall(path.read_text(encoding="utf-8"))}
+    from render.reference_scores import parse_reference_lines
+
+    found = parse_reference_lines(path.read_text(encoding="utf-8"))
     if not found:
         raise ValueError(f"no fidelity scores in {path}")
     return found
@@ -169,13 +163,26 @@ def write_small_fill(work, out, scene_id, object_name, data):
 
 def score_table(rows):
     """A fidelity table of (label, scores) rows in the order given."""
-    lines = ["| Variant | " + " | ".join(SCORE_COLUMNS) + " |", "|---|" + "---:|" * len(SCORE_COLUMNS)]
-    lines += [f"| {label} | {v[0]:.3f} | {v[1]:.3f} | {v[2]:.4f} | {v[3]:.3f} | {v[4]:.3f} |" for label, v in rows]
-    return "\n".join(lines) + "\n"
+    from render.reference_scores import REFERENCE_SCORES
+
+    return markdown(["Variant", *(label for _, label, _ in REFERENCE_SCORES)],
+                    [(label, *stats.cells()) for label, stats in rows])
+
+
+def look_score_columns():
+    """Columns of the indirect-look table for the physical and own references."""
+    from render.reference_scores import REFERENCE_IMAGE_SCORES
+
+    return tuple((reference, field, f"{label}, {reference}", precision)
+                 for field, label, precision in REFERENCE_IMAGE_SCORES
+                 for reference in LOOK_REFERENCES
+                 if reference == "physical" or field != "p95_delta_e")
 
 
 def write_tables(work, out, scene_id, object_name):
     """The CPU fidelity tables of the scene's renderer `object_name`."""
+    from render.reference_scores import ReferenceStats
+
     out.mkdir(parents=True, exist_ok=True)
     indirect = scores(work / "indirect-compare.log")
     (out / f"{scene_id}-fidelity.md").write_text(score_table(
@@ -184,13 +191,18 @@ def write_tables(work, out, scene_id, object_name):
         [(f"{object_name}, {kind} light", indirect[label])
          for kind, label in (("direct", "direct light only"), ("indirect", "two bounces"))]), encoding="utf-8")
     look = scores(work / "indirect-look.log")
-    lines = ["| Look | " + " | ".join(LOOK_COLUMNS) + " |", "|---|" + "---:|" * len(LOOK_COLUMNS)]
-    direct = indirect["direct light only"]
-    lines.append(f"| Direct light only | {direct[0]:.3f} | | {direct[1]:.3f} | {direct[2]:.4f} |")
-    for label in ("intensity 1", "intensity 2", "intensity 3", "albedo boost 2"):
-        physical, own = look[label], look[label + " (own reference)"]
-        lines.append(f"| {label} | {physical[0]:.3f} | {own[0]:.3f} | {physical[1]:.3f} | {physical[2]:.4f} |")
-    (out / f"{scene_id}-indirect-look.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    columns = look_score_columns()
+    looks = [("Direct light only", (indirect["direct light only"], ReferenceStats()))] + [
+        (label, (look[label], look[label + " (own reference)"]))
+        for label in ("intensity 1", "intensity 2", "intensity 3", "albedo boost 2")
+    ]
+    rows = []
+    for label, pair in looks:
+        references = dict(zip(LOOK_REFERENCES, pair))
+        rows.append((label, *(references[reference].cells(((field, heading, precision),))[0]
+                              for reference, field, heading, precision in columns)))
+    (out / f"{scene_id}-indirect-look.md").write_text(markdown(
+        ["Look", *(heading for _, _, heading, _ in columns)], rows), encoding="utf-8")
 
 
 if __name__ == "__main__":

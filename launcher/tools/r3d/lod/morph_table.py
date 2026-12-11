@@ -49,7 +49,7 @@ from coverage_table import ROOT, scored  # noqa: E402
 from generated_blocks import replace_block  # noqa: E402
 from morph_packs import morph_packs  # noqa: E402
 from render.host_build import build_host  # noqa: E402
-from render_compare import _box_mean  # noqa: E402
+from render_temporal import box_mean  # noqa: E402
 from render_temporal import TEMPORAL_BLOCK_SIDE  # noqa: E402
 
 SETTINGS_HEADER = ROOT / "launcher/main/render/settings/render_settings.h"
@@ -82,7 +82,7 @@ RAW, AVERAGED = 1, TEMPORAL_BLOCK_SIDE  # luma per pixel, or over the screen doo
 
 def luma(frame, side):
     values = np.asarray(frame, dtype=float).mean(axis=2)
-    return values if side == 1 else _box_mean(values, side)
+    return values if side == 1 else box_mean(values, side)
 
 
 def square_changes(finest, arm, side):
@@ -93,7 +93,7 @@ def square_changes(finest, arm, side):
         la, lb = luma(a, side), luma(b, side)
         if previous is not None:
             extra = np.abs((lb - previous[1]) - (la - previous[0]))
-            yield float(np.abs(la - lb).mean()), _box_mean(extra, POP_SQUARE - side + 1)
+            yield float(np.abs(la - lb).mean()), box_mean(extra, POP_SQUARE - side + 1)
         previous = (la, lb)
 
 
