@@ -7,7 +7,8 @@ fit = [8_161_000_000, 4_907_000_000, 8_161_000_000]
 # The process that traces the reference poses: its trace on a 6 GiB GPU peaked at 2789 MiB, so on that GPU a fit
 # never runs beside a trace.
 prepare = [5_124_676_887, 2_924_478_464, 5_124_676_887]
-bake = [4_148_547_956, 0, 4_148_547_956]
+# Sponza's start bake on main peaked at 11_080_368 KiB.
+bake = [11_346_296_832, 0, 11_346_296_832]
 # A doc stage's start in the largest scene: with its headroom more than a 10.9 GB WSL holds beside its floor, so a
 # start there runs with no other worker beside it.
 start = [10_230_000_000, 0, 10_230_000_000]
