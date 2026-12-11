@@ -199,9 +199,9 @@ typedef struct __attribute__((packed)) {
 #define FRAME_RECORD_SETTINGS_WIRE_OK_bool(wire)  ((wire) <= 1U)
 #define FRAME_RECORD_SETTINGS_WIRE_OK_int(wire)   true
 #define FRAME_RECORD_SETTINGS_WIRE_OK_float(wire) true
-#define FRAME_RECORD_SETTINGS_ENTRY_BYTES(field, type, valid)                                                          \
+#define FRAME_RECORD_SETTINGS_ENTRY_LENGTH(field, type, valid)                                                         \
     +(2U + sizeof(#field) - 1U + sizeof(FRAME_RECORD_SETTINGS_WIRE_##type))
-#define FRAME_RECORD_SETTINGS_BYTES (0U RENDER_SETTINGS_FIELDS(FRAME_RECORD_SETTINGS_ENTRY_BYTES))
+#define FRAME_RECORD_SETTINGS_LENGTH (0U RENDER_SETTINGS_FIELDS(FRAME_RECORD_SETTINGS_ENTRY_LENGTH))
 
 /* The picture composed after frame `index` was drawn: the half picture or
  * the framebuffer, whichever the compose wrote, rows top to bottom. */

@@ -119,7 +119,7 @@ void frame_record_note_shown(const uint16_t* pixels, int width, int height);
 void frame_record_note_contacts(const contact_blob_t* blobs, int count);
 /* A SETTINGS body (frame_record_format.h): `settings` field by field, each
  * named as RENDER_SETTINGS_FIELDS names it. Writes at most
- * FRAME_RECORD_SETTINGS_BYTES and returns the count. */
+ * FRAME_RECORD_SETTINGS_LENGTH and returns the count. */
 size_t frame_record_settings_write(const render_settings_t* settings, uint8_t* out);
 /* Reads a SETTINGS body into `out`: a field it does not name keeps
  * RENDER_SETTINGS_DEFAULT's value, and a name it does not know is skipped.

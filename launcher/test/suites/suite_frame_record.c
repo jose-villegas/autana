@@ -1076,8 +1076,8 @@ test_settings_written_read_back_field_by_field(void) {
     own.lod.far = !own.lod.far;
     own.texture.far_level = 3;
     own.settle.hold_frames = 9;
-    uint8_t body[FRAME_RECORD_SETTINGS_BYTES];
-    TEST_ASSERT_EQUAL_size_t(FRAME_RECORD_SETTINGS_BYTES, frame_record_settings_write(&own, body));
+    uint8_t body[FRAME_RECORD_SETTINGS_LENGTH];
+    TEST_ASSERT_EQUAL_size_t(FRAME_RECORD_SETTINGS_LENGTH, frame_record_settings_write(&own, body));
     render_settings_t read;
     TEST_ASSERT_TRUE(frame_record_settings_read(body, sizeof body, &read));
     TEST_ASSERT_TRUE(render_settings_equal(&own, &read));

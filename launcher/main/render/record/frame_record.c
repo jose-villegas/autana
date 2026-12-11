@@ -105,8 +105,8 @@ typedef struct {
     bool check_due; /* the last frame was a keyframe the sink took: hash what composes from it */
     bool checked;   /* `check` holds a hash for the next frame's records */
     frame_record_check_t check;
-    render_settings_t settings;                         /* as last recorded */
-    uint8_t settings_body[FRAME_RECORD_SETTINGS_BYTES]; /* the SETTINGS record, written here off the frame's stack */
+    render_settings_t settings;                          /* as last recorded */
+    uint8_t settings_body[FRAME_RECORD_SETTINGS_LENGTH]; /* the SETTINGS record, written here off the frame's stack */
     frame_record_counts_t counts;
     uint32_t sent[SENT_IDS_MAX]; /* CURVES and TEXTURING ids since the last keyframe */
     int sent_count;
