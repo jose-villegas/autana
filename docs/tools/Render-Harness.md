@@ -154,8 +154,8 @@ verifies recorded content, while the render check detects stale measurements.
 The image script rewrites blocks by default; --check reports
 changed doc-path#block-name and exits 1. The refresh PR includes changed tables
 and images together.
-The writer refuses a table whose mean dE76 against a reference (the
-`MEAN_DE` columns) on a row of the same table it already holds passes both
+The writer refuses a table whose mean dE76 against a reference (its Mean dE76
+columns) on a row of the same table it already holds passes both
 `DE_JUMP_RATIO` times and `DE_JUMP_MIN` over the published value
 (`generated_blocks.py`): a figure drawn at the wrong pose scores several times
 worse, and the refresh fails instead of publishing it. A change meant to raise
@@ -283,13 +283,17 @@ the fingerprint need a dispatch with `force`.
 
 The stage-start guard checks WSL and Windows host available memory.
 [`process_budget.py`](../../launcher/tools/r3d/process_budget.py) owns the
-floors and worker estimates. Later admission projects each active worker's
+floors and reads each worker kind's estimate from
+[`admission_estimates.toml`](../../launcher/tools/r3d/admission_estimates.toml).
+Estimates decide scheduling, never a baked byte, so neither file is in any
+bake key's code: a new measurement never re-keys a bake. Later admission projects each active worker's
 not-yet-resident allocation onto live WSL, GPU and cgroup memory, bounded
 by CPU affinity. A task can run alone when the floors hold; additional
 workers need room for their reservations. Smaller eligible tasks can pass
-larger waiting tasks. A start reserves its own logged peak plus a tenth, so
-where WSL holds only one start, nothing runs beside it. Admission and
-worker peaks are logged.
+larger waiting tasks. A start, a fit and a reference trace each reserve
+their measured peak plus a tenth, GPU memory included. Where WSL holds only
+one start, nothing runs beside it, and on a 6 GiB GPU a fit waits for a
+trace to end. Admission and worker peaks are logged.
 
 [`task_executor.py`](../../launcher/tools/r3d/task_executor.py) samples NVML on a daemon thread.
 Failed or stale queries pause admission with rate-limited warnings.
@@ -704,8 +708,35 @@ set keeps its poses in `poses.txt`, and a scored frame whose `.poses.csv` row
 is missing or stands anywhere else is refused (`reference_poses.py`). It writes
 `<label>.mp4` (reference, render, error heatmap) at `--fps`
 30, 40, 60 or 80, and one reference line per frame in `summary.txt`. The
-header of `render_compare.sh` has the details.
-The tool needs Pillow and numpy (`launcher/tools/render/requirements.txt`).
+header of `render_compare.sh` has the details. For a direct
+`render_compare.py --reference-video` call, `--csv` writes one row per frame.
+
+| Reference score | What it measures |
+|---|---|
+| Mean dE76 | Average CIE76 colour distance between corresponding pixels. |
+| Blurred dE76 | The same distance after blurring both images with a Gaussian σ of 6 render pixels, reducing sensitivity to small shifts. |
+| Mean FLIP<sup>[[164]](../Citations.md#andersson-2020)</sup> | Average LDR-FLIP error on gamma-decoded images at flip-evaluator's default viewing condition of 67 pixels per degree. |
+| Luma SSIM<sup>[[9]](../Citations.md#wang-2004)</sup> | Wang et al. 2004 index on encoded Rec.709 luma with a data range of 1 and scikit-image's default 7×7 uniform window. The paper uses an 11×11 Gaussian window. |
+
+Zero is best for dE and FLIP. SSIM reaches 1 for identical luma. The p95 and
+edge/interior scores use unblurred dE76 and take their edge mask from the
+reference.
+
+Install both dependency files in the interpreter used for reference rendering
+and scoring. `--r3d-python` selects that interpreter. FLIP builds from source
+with a C++ compiler on Python versions without a matching wheel.
+
+```sh
+python -m pip install -r launcher/tools/render/requirements.txt -r launcher/tools/render/requirements-scoring.txt
+```
+
+On Windows, flip-evaluator builds with whichever C++ compiler CMake finds first.
+If that is MinGW, the build fails at the link step. Set `CMAKE_GENERATOR` to the
+installed Visual Studio for that one command, in the same PowerShell:
+
+```powershell
+$env:CMAKE_GENERATOR = 'Visual Studio 18 2026'; python -m pip install -r launcher/tools/render/requirements-scoring.txt
+```
 
 ---
 

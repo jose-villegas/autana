@@ -28,6 +28,8 @@ flowchart LR
 A pixel's colour is one load from the texture's colormap: a row per light
 level, a column per palette colour. The texture builds it at open, lit by
 its tint, from black at level 0 up to `R3D_TEXTURE_LIGHT_LEVELS - 1`.
+A pixel takes only the vertex light's brightness: where a texture draws, a
+vertex's own hue, such as the warm bounce on Sponza's floor, is lost.
 
 | | INDEX4 | MASK1 | INDEX4_CUT |
 |---|---|---|---|
@@ -85,8 +87,7 @@ of these hold on the triangle's unclipped box, so every row slice agrees:
 |---|---|
 | Dividing is on | `texture.divide_px` is not 0 |
 | It is wider than one segment | its box's longer side exceeds `texture.divide_px` |
-| It reads a fine level | its mip level is under `texture.affine_level` (0: every level); a coarser level's pattern shifts rather than bends |
-| Affine would bend it too far | its estimated bend exceeds `texture.affine_bend` texels |
+| Affine would bend it too far | its estimated bend, in texels of the level it reads, exceeds `texture.affine_bend` |
 
 A dividing triangle starts from segments of `texture.divide_px` pixels. It
 doubles them, up to `RENDER_TEXTURE_DIVIDE_PX_MAX`, while one segment would
@@ -102,7 +103,8 @@ CIE76 is the distance between two colours in CIELAB.
 ## Related
 
 - [LTEX](../../assets/formats/LTEX.md): the texture's bytes, its levels and
-  palette, and a textured frame against its source
+  palette, the scenes drawn textured, and each one's textured frame
+  against its source
 - [Mesh-Rendering.md](../Mesh-Rendering.md): the raster this fill is part of
 - [Render-Settings.md](../Render-Settings.md): `texture.divide_px`,
-  `texture.affine_bend`, `texture.affine_level` and `texture.far_level`
+  `texture.affine_bend` and `texture.far_level`

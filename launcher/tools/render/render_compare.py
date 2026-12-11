@@ -4,6 +4,7 @@
         [--summary summary.txt] [--clear RRGGBB] --row LABEL A.bmp B.bmp [--row ...]
     render_compare.py --out video.mp4 --video A.avi B.avi --label-a TEXT
         --label-b TEXT [--csv frames.csv] [--fps N] [--clear RRGGBB]
+    render_compare.py --out unused.png --reference-video VIDEO REFERENCE_DIR [--csv frames.csv]
     render_compare.py --out sheet.png --reference-bakes REFERENCE_DIR
         --bake LABEL A.avi [--bake LABEL B.avi ...] [--sheet-frames 2,4]
         [--reference-sheet PNG]
@@ -31,7 +32,7 @@ takes them from its two most different frames.
 
 --reference-bakes puts the ground truth in the comparison: per --sheet-frames
 frame one row of the reference then each bake, and under it each bake's CIE76 dE
-heatmap against the reference with its mean and p95; a --bake-reference adds the reference made with
+heatmap against the reference with its scores; a --bake-reference adds the reference made with
 that bake's own settings and the heatmap against it. With --crops N the crops
 sheet shows the places the first and last bake differ most, the reference above
 every bake. --reference-sheet writes the same frames one row each: the
@@ -55,7 +56,13 @@ labelled, plus with --csv one line of numbers per frame. The AVIs come from
 the renderer's own encoder; ffmpeg only packs the composed frames, as
 render_doc_images.sh does for its GIFs. --fps defaults to the AVIs' rate.
 
-Needs Pillow and numpy, and ffmpeg for --video.
+Reference scores report mean pixelwise CIE76 dE, mean dE after a 6 px Gaussian
+blur, mean LDR-FLIP perceptual error (Andersson et al. 2020), and mean Rec.709
+luma SSIM (Wang et al. 2004). The p95 and the edge/interior split use unblurred
+dE. See docs/Citations.md.
+
+Install requirements.txt and requirements-scoring.txt from launcher/tools/render/.
+Video output also needs ffmpeg.
 """
 
 import argparse
@@ -66,17 +73,19 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-
-from check_avi import read_video
-from colour_maths import GAMMA, expand_565
-from colour_maths import delta_e76 as colour_delta_e76
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "device"))
 from video_encode import VideoWriter
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import material_ids
 from render import reference_poses
+from render.check_avi import read_video
+from render.colour_maths import GAMMA, expand_565
+from render.colour_maths import delta_e76 as colour_delta_e76
+from render.reference_scores import (  # noqa: F401 (re-exported for scorers)
+    EDGE_SHARE, REFERENCE_IMAGE_SCORES, REFERENCE_MEAN_SCORES, REFERENCE_SCORES, ReferenceStats,
+    parse_reference_lines, reference_line)
 
 HOLE_RED = (255, 0, 0)
 LABEL_BAR = 22
@@ -88,18 +97,10 @@ CHANGED_MAGENTA = (255, 0, 255)
 DIFF_ZOOM = 3  # a diff panel enlarges the changed pixels' box this many times
 DIFF_DIM = 0.5  # the share of B's brightness a diff panel keeps under its changed pixels
 DIFF_MARGIN = 4  # pixels kept around the changed box
-@dataclass
-class ReferenceStats:
-    """Perceptual error of a host render against an offline reference."""
-
-    mean_delta_e: float
-    p95_delta_e: float
-    ssim_luma: float
-    edge_delta_e: float = 0.0
-    interior_delta_e: float = 0.0
-    edge_share: float = 0.0
-
-
+BLUR_SIGMA = 6
+RGB_CHANNEL_MAX = 255
+REC709_LUMA = (0.2126, 0.7152, 0.0722)
+SSIM_DEFAULT_WINDOW = 7
 @dataclass
 class Stats:
     changed: int
@@ -121,40 +122,36 @@ def _pixels(picture):
 
 
 def _linear_rgb(picture):
-    rgb = np.asarray(picture.convert("RGB"), dtype=float) / 255.0
+    rgb = np.asarray(picture.convert("RGB"), dtype=np.float32) / RGB_CHANNEL_MAX
     return rgb**GAMMA
 
 
 def delta_e76(a, b):
     """Per-pixel CIE76 ΔE for two equal-sized RGB pictures."""
     _same_size(a, b)
-    return colour_delta_e76(*(np.asarray(picture.convert("RGB"), dtype=float) / 255.0 for picture in (a, b)))
-
-
-SSIM_WINDOW = 8
-
-
-def _box_mean(values, size):
-    """The mean over every size x size window of a 2-D array, by cumulative sums."""
-    total = np.pad(values.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
-    window = total[size:, size:] - total[:-size, size:] - total[size:, :-size] + total[:-size, :-size]
-    return window / (size * size)
+    return colour_delta_e76(*(np.asarray(picture.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX for picture in (a, b)))
 
 
 def luma_ssim(a, b):
-    """Structural similarity of the luma of two pictures: the mean over every
-    8 x 8 window (the whole picture when it is smaller) of the usual SSIM
-    map, on Rec.709 luma of the 0..1 encoded colours."""
+    """Wang et al. 2004 on encoded Rec.709 luma with the default uniform window."""
+    from skimage.metrics import structural_similarity
+
     _same_size(a, b)
-    weights = np.array([0.2126, 0.7152, 0.0722])
-    la = np.asarray(a.convert("RGB"), dtype=float) / 255.0 @ weights
-    lb = np.asarray(b.convert("RGB"), dtype=float) / 255.0 @ weights
-    size = min(SSIM_WINDOW, *la.shape)
-    ma, mb = _box_mean(la, size), _box_mean(lb, size)
-    va, vb = _box_mean(la * la, size) - ma * ma, _box_mean(lb * lb, size) - mb * mb
-    cov = _box_mean(la * lb, size) - ma * mb
-    c1, c2 = 0.01**2, 0.03**2
-    return float(np.mean((2 * ma * mb + c1) * (2 * cov + c2) / ((ma * ma + mb * mb + c1) * (va + vb + c2))))
+    if min(a.size) < SSIM_DEFAULT_WINDOW:
+        raise ValueError(f"SSIM requires images at least {SSIM_DEFAULT_WINDOW}×{SSIM_DEFAULT_WINDOW} pixels")
+    la = np.asarray(a.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX @ REC709_LUMA
+    lb = np.asarray(b.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX @ REC709_LUMA
+    return float(structural_similarity(la, lb, data_range=1.0))
+
+
+def mean_flip(render, reference):
+    """Mean of the LDR-FLIP error map (Andersson et al. 2020)."""
+    from flip_evaluator import evaluate
+
+    _same_size(render, reference)
+    error, _, _ = evaluate(_linear_rgb(reference), _linear_rgb(render), "LDR",
+                           inputsRGB=False, applyMagma=False, computeMeanError=False)
+    return float(error.mean(dtype=np.float64))
 
 
 EDGE_GRADIENT = 0.06
@@ -165,7 +162,7 @@ def edge_mask(reference):
     """Pixels on or beside a sharp change of the reference's luma: a lit or
     shadowed boundary, or a silhouette. The step is in gamma-encoded luma per
     pixel, and the mask grows one pixel each way."""
-    luma = np.asarray(reference.convert("L"), dtype=float) / 255.0
+    luma = np.asarray(reference.convert("L"), dtype=float) / RGB_CHANNEL_MAX
     if min(luma.shape) < 2:
         return np.zeros(luma.shape, dtype=bool)
     gy, gx = np.gradient(luma)
@@ -177,16 +174,20 @@ def edge_mask(reference):
     return grown
 
 
-def reference_measure(render, reference):
-    """Mean and p95 CIE76 ΔE, luma SSIM, and the ΔE on edge and interior
-    pixels of the reference, for one reference pair."""
-    error = delta_e76(render, reference)
+def reference_measure(render, reference, *, error=None):
+    """Score one reference pair, reusing its CIE76 map when supplied."""
+    if error is None:
+        error = delta_e76(render, reference)
+    blur = ImageFilter.GaussianBlur(BLUR_SIGMA)
+    blurred = delta_e76(render.convert("RGB").filter(blur), reference.convert("RGB").filter(blur))
     edge = edge_mask(reference)
     on_edge = float(error[edge].mean()) if edge.any() else 0.0
     inside = float(error[~edge].mean()) if (~edge).any() else 0.0
     share = float(error[edge].sum() / error.sum()) if error.sum() > 0 else 0.0
-    return ReferenceStats(float(error.mean()), float(np.percentile(error, 95)), luma_ssim(render, reference), on_edge, inside,
-                          share)
+    return ReferenceStats(mean_delta_e=float(error.mean()), p95_delta_e=float(np.percentile(error, 95)),
+                          blurred_delta_e=float(blurred.mean()), mean_flip=mean_flip(render, reference),
+                          ssim_luma=luma_ssim(render, reference), edge_delta_e=on_edge,
+                          interior_delta_e=inside, edge_share=share)
 
 
 def edge_overlay(reference):
@@ -254,7 +255,7 @@ def reference_bake_sheet(frames, tile=0.8):
     """One sheet of every frame's reference beside each bake. `frames` is
     [(title, reference, [(label, render, own)])]: per frame a row of the
     reference then the bakes, and under it the reference's edge pixels then
-    each bake's dE heatmap, captioned with its mean and p95, over the heatmap's
+    each bake's dE heatmap, captioned with its scores, over the heatmap's
     colour scale. A bake with its own reference (`own`, rendered with the
     bake's own settings) gets two more rows: that reference, then the heatmap
     against it."""
@@ -267,10 +268,13 @@ def reference_bake_sheet(frames, tile=0.8):
 
         def caption(render, against):
             error = delta_e76(render, against)
-            return "dE mean %.2f  p95 %.1f" % (error.mean(), np.percentile(error, 95)), error
+            stats = reference_measure(render, against, error=error)
+            text = "\n".join(f"{label} {cell}" for (_, label, _), cell in
+                             zip(REFERENCE_IMAGE_SCORES, stats.cells(REFERENCE_IMAGE_SCORES)))
+            return text, error
 
         top = [captioned(shrink(reference), "reference  " + title)]
-        under = [captioned(shrink(edge_overlay(reference)), "reference edge pixels")]
+        under = [captioned(shrink(edge_overlay(reference)), "reference edge pixels" + "\n" * (len(REFERENCE_IMAGE_SCORES) - 1))]
         own_top = [None]
         own_under = [None]
         for label, render, own in bakes:
@@ -280,13 +284,13 @@ def reference_bake_sheet(frames, tile=0.8):
             if own is not None:
                 text, error = caption(render, own)
                 own_top.append(captioned(shrink(own), "own reference: " + label))
-                own_under.append(captioned(shrink(reference_heatmap_from_error(error)), "dE vs own: " + label))
+                own_under.append(captioned(shrink(reference_heatmap_from_error(error)), text))
             else:
                 own_top.append(None)
                 own_under.append(None)
         sections = [top, under] + ([own_top, own_under] if any(cell is not None for cell in own_top) else [])
         for cells in sections:
-            row = Image.new("RGB", (sum(cell.width for cell in top), top[0].height))
+            row = Image.new("RGB", (sum(cell.width for cell in top), max(cell.height for cell in cells if cell is not None)))
             for column, cell in enumerate(cells):
                 if cell is not None:
                     row.paste(cell, (column * top[0].width, 0))
@@ -508,10 +512,15 @@ def _components(mask):
     return roots[labels]
 
 
+def window_sums(values, width, height):
+    """Sum every width by height window of a 2-D array using an integral image."""
+    total = np.pad(values.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
+    return total[height:, width:] - total[:-height, width:] - total[height:, :-width] + total[:-height, :-width]
+
+
 def _busiest_window(weight, wide, high):
     """Top-left (x, y) of the wide x high window of weight with the largest sum."""
-    integral = np.pad(weight.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
-    sums = integral[high:, wide:] - integral[:-high, wide:] - integral[high:, :-wide] + integral[:-high, :-wide]
+    sums = window_sums(weight, wide, high)
     y, x = np.unravel_index(int(sums.argmax()), sums.shape)
     return int(x), int(y)
 
@@ -678,14 +687,18 @@ def outlined_text(draw, xy, text, fill, font):
 
 
 def captioned(picture, text, width=0):
-    """picture under a LABEL_BAR holding text, on a canvas at least width wide.
+    """Picture under one label bar per text line, on a canvas at least width wide.
 
     The default font has no Greek or multiplication sign, so labels are ASCII.
     """
     picture = picture.convert("RGB")
-    canvas = Image.new("RGB", (max(picture.width, width), picture.height + LABEL_BAR), (0, 0, 0))
-    canvas.paste(picture, (0, LABEL_BAR))
-    outlined_text(ImageDraw.Draw(canvas), (6, 3), text, (255, 255, 255), _font())
+    lines = text.split("\n")
+    bar = LABEL_BAR * len(lines)
+    canvas = Image.new("RGB", (max(picture.width, width), picture.height + bar), (0, 0, 0))
+    canvas.paste(picture, (0, bar))
+    draw, font = ImageDraw.Draw(canvas), _font()
+    for index, line in enumerate(lines):
+        outlined_text(draw, (6, 3 + LABEL_BAR * index), line, (255, 255, 255), font)
     return canvas
 
 
@@ -811,14 +824,6 @@ def summary_line(label, stats):
     )
 
 
-def reference_line(label, stats):
-    """One reference comparison line: CIE76 ΔE and windowed luma SSIM. In the
-    frames-mean line, p95 is the mean of the frames' own 95th percentiles."""
-    return "%s: mean DeltaE76 %.4f, p95 DeltaE76 %.4f, luma SSIM %.6f, edge DeltaE76 %.4f, interior DeltaE76 %.4f, edge share %.4f" % (
-        label, stats.mean_delta_e, stats.p95_delta_e, stats.ssim_luma, stats.edge_delta_e, stats.interior_delta_e, stats.edge_share
-    )
-
-
 def reference_video(path, reference_dir, scale=None, heatmaps=None, keep=None, sink=None, first=0):
     """Score every AVI frame against ordered reference PNGs and return their
     mean. `scale` is the render's pixels per reference pixel, found from the
@@ -856,14 +861,10 @@ def reference_video(path, reference_dir, scale=None, heatmaps=None, keep=None, s
             keep[index] = (render, reference)
     if len(values) != len(references):
         raise ValueError("more reference images than video frames")
-    return values, ReferenceStats(
-        sum(item.mean_delta_e for item in values) / len(values),
-        sum(item.p95_delta_e for item in values) / len(values),
-        sum(item.ssim_luma for item in values) / len(values),
-        sum(item.edge_delta_e for item in values) / len(values),
-        sum(item.interior_delta_e for item in values) / len(values),
-        sum(item.edge_share for item in values) / len(values),
-    )
+    return values, ReferenceStats(**{
+        field: sum(getattr(item, field) for item in values) / len(values)
+        for field, _, _ in (*REFERENCE_SCORES, EDGE_SHARE)
+    })
 
 
 def write_reference_bake_sheet(reference_dir, bakes, scale, frame_indices, out, crops=0, own=None, sheet=None):
@@ -1203,6 +1204,11 @@ def main():
         if keep is not None:
             sheet_rows = [("frame %d" % index, [pair[0]], pair[1]) for index, pair in keep.items() if pair]
             reference_sheet(sheet_rows, [args.label_a]).save(args.reference_sheet, optimize=True)
+        if args.csv:
+            with open(args.csv, "w", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(("frame", *(field for field, _, _ in REFERENCE_SCORES)))
+                writer.writerows((index, *stats.cells(missing="")) for index, stats in enumerate(frames))
         lines = [reference_line("frame %d" % index, stats) for index, stats in enumerate(frames)]
         lines.append(reference_line("frames mean", total))
         print("\n".join(lines))

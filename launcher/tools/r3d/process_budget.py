@@ -1,11 +1,14 @@
 """Process admission against available host, cgroup and device memory."""
 import concurrent.futures
 import functools
+import math
 import multiprocessing
 import os
 import pathlib
 import subprocess
 import time
+import tomllib
+from fractions import Fraction
 import threading
 import traceback
 import signal
@@ -19,19 +22,20 @@ from process_tree import end_with_parent  # noqa: E402
 GIB = 1024 ** 3
 WSL_MEMORY_REQUIRED_BYTES = 6 * GIB
 WINDOWS_MEMORY_REQUIRED_BYTES = 2 * GIB
-# Estimates are (WSL RSS, GPU reserved, cgroup bytes), re-derived from workers' logged peaks.
-# The prepare estimate covers the process that traces the reference poses.
+# Floors and estimates are bytes of WSL RSS, GPU memory and cgroup memory, in that order.
 FLOORS = (GIB, GIB // 2, GIB // 4)
-FIT_BYTES = (22 * GIB // 10, 7 * GIB // 10, 22 * GIB // 10)
-PREPARE_BYTES = (21 * GIB // 4, 0, 21 * GIB // 4)
-BAKE_BYTES = (17 * GIB // 4, 0, 17 * GIB // 4)
-# A doc stage's start peaked at 10.23e9 B in the largest scene; its reservation is that plus a tenth, more than a
-# 10.9 GB WSL holds beside its floor, so a start there runs with no other worker beside it.
-START_BYTES = (11_253_000_000, 0, 11_253_000_000)
-MEASURE_BYTES = (3 * GIB // 2, 128 * 1024 ** 2, 3 * GIB // 2)
-SMOKE_PREPARE_BYTES = (2 * GIB, 0, 2 * GIB)
-# The doc orbit loads the scene's whole source; its ray queries reserve what a measure's do.
-ORBIT_BYTES = (17 * GIB // 4, 128 * 1024 ** 2, 17 * GIB // 4)
+# Each worker kind's measured peak, read from data so a new measurement never moves a bake key.
+ESTIMATES_FILE = pathlib.Path(__file__).with_name("admission_estimates.toml")
+# A worker reserves its peak plus a tenth; exact, so a reservation rounds up to the byte.
+HEADROOM = Fraction(11, 10)
+_ESTIMATES = {name: tuple(math.ceil(peak * HEADROOM) for peak in value)
+              for name, value in tomllib.loads(ESTIMATES_FILE.read_text()).items()}
+FIT_BYTES = _ESTIMATES["fit"]
+PREPARE_BYTES = _ESTIMATES["prepare"]
+BAKE_BYTES = _ESTIMATES["bake"]
+START_BYTES = _ESTIMATES["start"]
+MEASURE_BYTES = _ESTIMATES["measure"]
+SMOKE_PREPARE_BYTES = _ESTIMATES["smoke_prepare"]
 GPU_QUERY_FAILURE_SECONDS = 300
 GPU_QUERY_LOG_SECONDS = 60
 _task_reservation = None
@@ -120,16 +124,6 @@ class QueryFailures:
         self.since = self.warned = None
 
 
-def pss_bytes(pid):
-    """Proportional resident bytes; zero when procfs PSS is unavailable."""
-    try:
-        return next(int(line.split()[1]) * 1024
-                    for line in pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
-                    if line.startswith("Pss:"))
-    except (OSError, StopIteration):
-        return 0
-
-
 def resident_bytes(pid, gpu):
     rss = status_bytes(pid, "VmRSS")
     return rss, gpu.get(pid, 0), rss
@@ -202,14 +196,6 @@ class PeakSampler:
         self.sample(self.probe)
 
 
-class NullRecorder:
-    def step(self, *args, **kwargs):
-        return contextlib.nullcontext({})
-
-
-NULL_RECORDER = NullRecorder()
-
-
 class StepRecorder:
     """Wall time and process RSS peaks; GPU boundaries also include torch's reserved peak. A name is
     recorded once, unless each entry passes `summed` (a step run once per part): its entries then add
@@ -279,20 +265,6 @@ def _task(connection, function, args, estimates=FIT_BYTES, parent_pid=None):
               f"peak_rss_bytes={peak_rss()} "
               f"peak_gpu_reserved_bytes={device}", flush=True)
         connection.close()
-
-
-def worker_pool(max_workers=None, initializer=None, initargs=(), context=None):
-    """A process pool whose workers end with this process (spawn unless `context` is given).
-
-    Every pool in the tools starts here, so none can miss the parent-death hook."""
-    return concurrent.futures.ProcessPoolExecutor(max_workers, mp_context=context or multiprocessing.get_context("spawn"),
-                                                  initializer=_pool_worker_init, initargs=(initializer, initargs))
-
-
-def _pool_worker_init(initializer, initargs):
-    end_with_parent()
-    if initializer is not None:
-        initializer(*initargs)
 
 
 class TaskExecutor:
