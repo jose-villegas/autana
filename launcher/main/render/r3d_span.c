@@ -1313,7 +1313,7 @@ line_column_cut(int first, int end, int32_t start, int32_t length, int32_t base,
     if (distance > step * length) {
         return end;
     }
-    const int32_t t = 1 + (distance - 1) / step;
+    const int32_t t = 1 + ((distance - 1) / step);
     return mathi_clamp(r3d_span_first_centre(start + t), first, end);
 }
 
@@ -1324,9 +1324,9 @@ line_fill(const r3d_span_target_t* target, int first, int last, int32_t start, i
     const ptrdiff_t advance = columns ? 1 : pitch;
     const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
     const uint16_t over_clear = mix != NULL ? rgb565be_mix_onto(target->clear, mix) : 0;
-    int32_t t = first * R3D_SUBPIXEL + R3D_SPAN_HALF_PIXEL - start;
-    const int32_t last_t = mathi_clamp(t + (last - first) * R3D_SUBPIXEL, 0, length);
-    int y = columns ? (base + slope * mathi_clamp(t, 0, length)) >> LINE_PIXEL_SHIFT : first;
+    int32_t t = (first * R3D_SUBPIXEL) + R3D_SPAN_HALF_PIXEL - start;
+    const int32_t last_t = mathi_clamp(t + ((last - first) * R3D_SUBPIXEL), 0, length);
+    int y = columns ? (base + (slope * mathi_clamp(t, 0, length))) >> LINE_PIXEL_SHIFT : first;
     r3d_span_row_t row = r3d_span_row(target, y);
     if (columns) {
         row.depth += first;
@@ -1342,8 +1342,8 @@ line_fill(const r3d_span_target_t* target, int first, int last, int32_t start, i
         t += R3D_SUBPIXEL;
     }
     if (first < last) {
-        uint32_t minor = (uint32_t)(base + slope * t);
-        uint32_t depth = (uint32_t)(z0 + z_slope * t);
+        uint32_t minor = (uint32_t)(base + (slope * t));
+        uint32_t depth = (uint32_t)(z0 + (z_slope * t));
         const uint32_t dminor = (uint32_t)slope * R3D_SUBPIXEL;
         const uint32_t dz = (uint32_t)z_slope * R3D_SUBPIXEL;
         for (int major = first; major < last; major++) {
@@ -1354,7 +1354,8 @@ line_fill(const r3d_span_target_t* target, int first, int last, int32_t start, i
             depth += dz;
         }
     }
-    line_pixel(&row, width, pitch, &y, base + slope * last_t, z0 + z_slope * last_t, color, mix, over_clear, columns);
+    line_pixel(&row, width, pitch, &y, base + (slope * last_t), z0 + (z_slope * last_t), color, mix, over_clear,
+               columns);
 }
 
 static inline __attribute__((always_inline)) int32_t
