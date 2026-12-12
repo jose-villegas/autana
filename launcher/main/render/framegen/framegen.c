@@ -190,17 +190,18 @@ crack_offset(const uint16_t* row, const uint16_t* below, size_t x, size_t width,
     return crossing && below[x + 1U] != R3D_DEPTH_EMPTY ? width + 1U : 0U;
 }
 
-/* Fills the hole at column `x` of row `y`, `before` whether the pixel before
- * it landed: a one-pixel crack takes the landed pixel crack_offset() finds,
+/* Fills the hole at column `x` of row `y`: a one-pixel crack takes the landed pixel crack_offset() finds,
  * its splat widened over the crack; any other hole the drawn frame's pixel.
  * True when it took the drawn frame's. */
-static bool
-fill_hole(const fill_rows_t* job, int y, size_t x, bool before, const uint16_t* below) {
+static __attribute__((noinline)) bool
+fill_hole(const fill_rows_t* job, int y, size_t x, const uint16_t* below) {
     uint16_t* colour = job->target->colour;
     uint16_t* depth = job->target->depth;
     const size_t width = (size_t)job->target->width;
     const size_t i = ((size_t)y * width) + x;
     const bool between = y > 0 && y + 1 < job->target->height;
+    /* The marks already hold this row up to `x`: the pixel before landed unless marked. */
+    const bool before = x > 0U && job->hole_row[x - 1U] != (uint16_t)(y + 1);
     const size_t offset =
         crack_offset(depth + i - x, below, x, width, before, job->hole_row[x] == (uint16_t)y, between);
     job->hole_row[x] = (uint16_t)(y + 1);
@@ -227,17 +228,12 @@ fill_rows(void* ctx) {
     for (int y = job->first; y < job->end; y++) {
         uint16_t* row = depth + ((size_t)y * width);
         const uint16_t* below = y + 1 == job->end ? job->below_end : row + width;
-        bool before = false; /* whether the pixel before on the row landed */
         for (size_t x = 0; x < width; x++) {
             if (row[x] == R3D_DEPTH_EMPTY) {
-                holes += fill_hole(job, y, x, before, below) ? 1 : 0;
-                before = false;
-                continue;
-            }
-            if (row[x] == DEPTH_SKY) {
+                holes += fill_hole(job, y, x, below) ? 1 : 0;
+            } else if (row[x] == DEPTH_SKY) {
                 row[x] = R3D_DEPTH_EMPTY;
             }
-            before = true;
         }
     }
     *job->holes = holes;
