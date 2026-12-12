@@ -1064,9 +1064,19 @@ order_instances(const raster_t* raster, draw_work_t* work) {
             r3d_lens_t lens;
             instance_lens(&work->picture, instance, NULL, &lens);
             const planef_t plane = r3d_lens_depth_plane(&lens);
+            float second = INFINITY;
             for (int c = 1; c <= culled[0]; c++) {
                 const box3f_t bounds = box3f_from_box3s(instance->mesh->clusters[culled[c]].bounds, 1.0F);
-                depth = mathf_min(depth, box3f_plane_distance_min(bounds, plane));
+                const float near = box3f_plane_distance_min(bounds, plane);
+                if (near < second) {
+                    second = mathf_max(depth, near);
+                    depth = mathf_min(depth, near);
+                }
+            }
+            /* One box can reach behind the eye while the rest sit behind an occluder. */
+            const int majority = 3;
+            if (culled[0] >= majority) {
+                depth = second;
             }
         }
         order[i] = (raster_instance_order_t){.culled = culled, .depth = depth, .entry = i};

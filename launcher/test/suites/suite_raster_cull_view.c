@@ -715,6 +715,33 @@ test_cull_view_skips_far_content_when_both_roots_contain_the_eye(void) {
 }
 
 static void
+test_cull_view_skips_far_bulk_despite_one_near_cluster(void) {
+    scene_t* s = scene_open();
+    s->view.skip_hidden = true;
+    static const int16_t positions[][3] = {
+        {-HALF, -HALF, -DEEPER_Z}, {HALF, -HALF, -DEEPER_Z}, {HALF, HALF, -DEEPER_Z},
+        {-HALF, -HALF, DEEPER_Z},  {HALF, -HALF, DEEPER_Z},  {HALF, HALF, DEEPER_Z},
+        {-HALF, -HALF, DEEPER_Z},  {HALF, HALF, DEEPER_Z},   {-HALF, HALF, DEEPER_Z},
+    };
+    r3d_lit_mesh_t mesh = tree_mesh();
+    r3d_lit_cluster_t clusters[sizeof tree_clusters / sizeof tree_clusters[0]];
+    memcpy(clusters, tree_clusters, sizeof clusters);
+    clusters[0].bounds.lo.z = clusters[0].bounds.hi.z = -DEEPER_Z;
+    clusters[2].bounds = clusters[1].bounds;
+    const r3d_lit_node_t root = {{{-HALF, -HALF, -DEEPER_Z}, {HALF, HALF, DEEPER_Z}}, 0, mesh.cluster_count, true};
+    mesh.positions = positions;
+    mesh.clusters = clusters;
+    mesh.nodes = &root;
+    mesh.node_count = 1;
+    const r3d_instance_t instances[] = {{.mesh = &mesh}, s->instance[SCENE_WALL]};
+    TEST_ASSERT_TRUE(render_context_draw(&s->context, instances, sizeof instances / sizeof instances[0], &s->view, 0));
+    raster_cull_frame_t frame;
+    raster_cull_frame(scene_state(s), &frame);
+    TEST_ASSERT_EQUAL_INT(2, frame.clusters[RASTER_FATE_SKIPPED]);
+    TEST_ASSERT_EQUAL_INT(2, frame.clusters[RASTER_FATE_DRAWN]);
+}
+
+static void
 test_cull_view_paints_and_counts_skipped_clusters(void) {
     scene_t* s = scene_open();
     s->view.skip_hidden = true;
@@ -1540,6 +1567,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
     RUN_TEST(test_cull_view_skips_far_content_when_both_roots_contain_the_eye);
+    RUN_TEST(test_cull_view_skips_far_bulk_despite_one_near_cluster);
     RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);
     RUN_TEST(test_cull_view_reports_skips_in_a_later_batch);
     RUN_TEST(test_cull_view_skip_setting_preserves_pixels);
