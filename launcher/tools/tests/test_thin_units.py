@@ -1,0 +1,175 @@
+"""Synthetic thin units from connected source parts through shared MASK1 pages."""
+
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from r3d.cards import decide, emit
+from r3d.light import triangle_mask
+from r3d.mesh_source import load_source
+from r3d.reference_render import camera_hidden
+from r3d.texture import texture_asset
+from r3d.views.probes import ProbeViews
+from tests import soup
+from tests.r3d_env import needs_llvm
+from tests.test_cards import card_settings, leaf_import
+
+
+BAR_COUNT = 12
+BAR_PITCH = 6.
+BAR_WIDTH = 2.4
+BAR_HEIGHT = 30.
+BAR_DEPTH = 0.15
+RAIL_GAP = 0.2
+STRIPE_TEXELS = 16
+STRIPE_KEPT = 6
+PROBE_DISTANCE = 112.
+DITHER_TOLERANCE = 1 / 16
+
+
+def railing():
+    parts = []
+    for i in range(BAR_COUNT):
+        part = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
+        part.apply_translation(((i + 0.5 - BAR_COUNT / 2) * BAR_PITCH, 0, 0))
+        parts.append(part)
+    for sign in (-1, 1):
+        rail = soup.box((BAR_COUNT * BAR_PITCH, BAR_WIDTH, BAR_DEPTH))
+        rail.apply_translation((0, sign * (BAR_HEIGHT / 2 + BAR_WIDTH / 2 + RAIL_GAP), 0))
+        parts.append(rail)
+    return soup.concatenate(parts)
+
+
+def find_parts(shape, *, dropped=False):
+    from r3d.cards.units import find_units
+
+    count = len(shape.faces)
+    return find_units(shape.vertices, shape.faces, np.zeros(count, int), np.full(count, dropped))
+
+
+class ThinUnitTests(unittest.TestCase):
+    def test_finds_railing_with_both_rails(self):
+        mesh = railing()
+        groups = find_parts(mesh)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0].bars, BAR_COUNT)
+        np.testing.assert_array_equal(groups[0].triangles, np.arange(len(mesh.faces)))
+        normal = groups[0].axes[:, 2]
+        self.assertAlmostEqual(abs(normal[2]), 1.)
+        np.testing.assert_allclose(groups[0].extents, np.ptp(mesh.vertices, axis=0) / 2, atol=1e-6)
+
+    def test_splits_corner_into_two_units(self):
+        first, second = railing(), railing()
+        side = BAR_COUNT * BAR_PITCH
+        first.apply_translation((-side / 2, 0, 0))
+        second.vertices = second.vertices[:, [2, 1, 0]]
+        second.apply_translation((0, 0, side / 2 + BAR_PITCH))
+        groups = find_parts(soup.concatenate([first, second]))
+        self.assertEqual([unit.bars for unit in groups], [BAR_COUNT, BAR_COUNT])
+        self.assertEqual({tuple(unit.triangles) for unit in groups},
+                         {tuple(range(len(first.faces))), tuple(range(len(first.faces), 2 * len(first.faces)))})
+
+    def test_solid_slab_has_no_unit(self):
+        self.assertEqual(find_parts(soup.box((BAR_COUNT * BAR_PITCH, BAR_HEIGHT, BAR_DEPTH))), [])
+
+    def test_fully_masked_quad_is_a_unit_without_bars(self):
+        shape = soup.Soup(np.column_stack([emit.QUAD_CORNERS, np.zeros(len(emit.QUAD_CORNERS))]), emit.QUAD_TRIANGLES)
+        groups = find_parts(shape, dropped=True)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0].bars, 0)
+        np.testing.assert_array_equal(groups[0].triangles, np.arange(len(shape.faces)))
+
+    def source_fixture(self, *, masked=False, wall=False):
+        if masked:
+            p = (emit.QUAD_CORNERS - 0.5) * [BAR_COUNT * BAR_PITCH, BAR_HEIGHT]
+            shape = soup.Soup(np.column_stack([p, np.zeros(len(p))]), emit.QUAD_TRIANGLES)
+        else:
+            shape = railing()
+        count = len(shape.faces)
+        if wall:
+            slab = soup.box((BAR_COUNT * BAR_PITCH, BAR_HEIGHT, BAR_DEPTH))
+            slab.apply_translation((0, 0, -BAR_HEIGHT))
+            shape = soup.concatenate([shape, slab])
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = pathlib.Path(directory.name)
+        uv = shape.vertices[:, :2] / [BAR_COUNT * BAR_PITCH, BAR_HEIGHT] + 0.5
+        path = leaf_import(root, shape.vertices, shape.faces, uv)
+        rgba = np.full((STRIPE_TEXELS, BAR_COUNT * STRIPE_TEXELS, 4), 255, np.uint8)
+        if masked:
+            stripe_start = (STRIPE_TEXELS - STRIPE_KEPT) // 2
+            phase = (np.arange(rgba.shape[1]) - stripe_start) % STRIPE_TEXELS
+            rgba[:, phase >= STRIPE_KEPT, 3] = 0
+        Image.fromarray(rgba).save(root / 'leaf.png')
+        return card_settings(path), count
+
+    def bake_masks(self, *, masked):
+        settings, count = self.source_fixture(masked=masked)
+        source = load_source(settings)
+        keep, _ = triangle_mask(source.p, source.uv, source.tri_v, source.tri_t, source.tri_m,
+                                source.textures, settings.alpha_keep)
+        self.assertEqual(int(keep[:count].sum()), 0 if masked else count)
+        settings.variants[0].triangles = len(source.tri_v) - 1
+        views = ProbeViews(np.array([[0., 0., PROBE_DISTANCE, 0., 0., -1.]]), [], {'spacing': PROBE_DISTANCE})
+        with patch.object(emit.probes, 'select', return_value=views):
+            accepted, _ = emit.carded(source, settings, None, {})
+        self.assertEqual(len(accepted), 1)
+        _, shape, report = accepted[0]
+        self.assertEqual(report['kind'], 'unit')
+        self.assertEqual(len(shape['tris']), len(emit.QUAD_TRIANGLES))
+        self.assertEqual(len(shape['pages']), 1)
+        page, = shape['pages']
+        uv = shape['vertex_uvs'] / emit.UV_SCALE
+        lo, hi = np.floor(uv.min(axis=0)).astype(int), np.floor(uv.max(axis=0)).astype(int) + 1
+        mask = np.asarray(page.levels[0], dtype=bool)
+        x, y = (lo + hi) // 2
+        for line in (mask[y, lo[0]:hi[0]], mask[lo[1]:hi[1], x]):
+            runs = np.count_nonzero(np.diff(np.r_[False, line].astype(int)) == 1)
+            if runs == BAR_COUNT:
+                break
+        self.assertEqual(runs, BAR_COUNT)
+        shares = []
+        for level, bits in enumerate(page.levels):
+            a = lo >> level
+            b = (hi + (1 << level) - 1) >> level
+            # Use the middle half horizontally and vertically so rails and page padding cannot hide lost bars.
+            inset = (b - a) // 4
+            (x0, y0), (x1, y1) = a + inset, b - inset
+            share = np.asarray(bits)[y0:y1, x0:x1].mean()
+            self.assertTrue(0 < share < 1)
+            shares.append(share)
+        for previous, current in zip(shares, shares[1:]):
+            self.assertAlmostEqual(current, previous, delta=DITHER_TOLERANCE)
+
+    @needs_llvm
+    def test_opaque_railing_bakes_twelve_runs_and_coverage_mips(self):
+        self.bake_masks(masked=False)
+
+    @needs_llvm
+    def test_alpha_quad_bakes_twelve_runs_under_reduced_budget(self):
+        self.bake_masks(masked=True)
+
+    def test_unit_match_resolves_only_its_triangles_on_fresh_load(self):
+        settings, count = self.source_fixture(wall=True)
+        source = load_source(settings)
+        unit, = [group for group in decide.candidates(source, settings, {}) if getattr(group, 'unit', None) is not None]
+        fresh = load_source(settings)
+        expected = np.arange(len(fresh.tri_v)) < count
+        match = {'unit': {source.object_names[int(source.tri_o[unit.triangles[0]])]: 0}}
+        np.testing.assert_array_equal(decide.replaced_triangles(fresh, [match]), expected)
+        np.testing.assert_array_equal(camera_hidden(fresh, settings, hidden_cards=[match]), expected)
+
+    def test_default_mask_texture_page_bytes(self):
+        bits = np.zeros((16, 16), bool)
+        bits[:4, :4] = np.eye(4, dtype=bool)
+        bits[4:6, 2:4] = True
+        bits[:, 6] = True
+        expected = bytes.fromhex('010002000403ffffff000000140000001c000000000000008080800041004200440048004c004c'
+                                 '004000400040004000400040004000400040004000090a0a08080808082322')
+        self.assertEqual(texture_asset.pack_ltex(texture_asset.mask_texture(bits, 3)), expected)

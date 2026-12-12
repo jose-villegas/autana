@@ -135,12 +135,9 @@ class ImportWiringTests(unittest.TestCase):
                 mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
             return mesh_import.bake_geometry(job, None)
 
-    def test_fully_masked_object_emits_zero_and_partial_mask_keeps_its_floor(self):
-        geometry = self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0])
-        totals = {row["name"]: row["triangles"] for row in geometry.mesh_report["object_triangles"]}
-        self.assertEqual(totals, {"0": 0, "1": 1})
-        self.assertEqual(geometry.mesh_report["masked_objects"], ["0"])
-        self.assertEqual(len(geometry.tris), 1)
+    def test_zero_check_rejects_an_uncarded_fully_masked_object(self):
+        with self.assertRaisesRegex(SettingsError, 'zero triangles: 0'):
+            self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0])
 
     def test_zero_check_rejects_a_seen_unmasked_object(self):
         simplify = mesh_import.simplify
