@@ -68,18 +68,20 @@ class HeavyTests(unittest.TestCase):
                         self.assertEqual(store.reclaim_reason(record, locks.DEFAULT_STALE_SECONDS),
                                          reason if expired else "")
 
-    def test_wsl_board_observer_reads_windows_temp_store(self):
+    def test_wsl_board_observer_reads_every_windows_account_store(self):
+        stores = [self.root / user / locks.WINDOWS_ACCOUNT_TEMP / "autana-device" for user in ("a", "b")]
+        for store in stores:
+            store.mkdir(parents=True)
+        (self.root / "Public").mkdir()
         with patch.dict(os.environ, {"_AUTANA_DEVICE_LOCK_ROOT": ""}), \
                 patch.object(locks, "is_wsl", return_value=True), \
-                patch.object(locks.subprocess, "check_output", side_effect=["C:\\Users\\runner\\Temp\r\n", str(self.root)]) as run:
-            self.assertEqual(locks.board_read_root(), self.root / "autana-device")
-        self.assertIn("GetTempPath", run.call_args_list[0].args[0][-1])
-        self.assertEqual(run.call_args_list[1].args[0], ["wslpath", "-u", "C:\\Users\\runner\\Temp"])
+                patch.object(locks, "WINDOWS_USERS", self.root):
+            self.assertEqual(locks.board_read_roots(), stores)
         with patch.dict(os.environ, {"_AUTANA_DEVICE_LOCK_ROOT": ""}), \
                 patch.object(locks, "is_wsl", return_value=True), \
-                patch.object(locks.subprocess, "check_output", side_effect=["missing", str(self.root / "missing")]):
+                patch.object(locks, "WINDOWS_USERS", self.root / "missing"):
             with self.assertRaisesRegex(OSError, "unreachable"):
-                locks.board_read_root()
+                locks.board_read_roots()
 
     def test_stale_foreign_and_legacy_dead_waiters_are_pruned(self):
         for foreign in (True, False):

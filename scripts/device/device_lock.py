@@ -67,6 +67,12 @@ WINDOWS_AUTANA_HOST = re.compile(
 PROTOCOL_CORE_FIELDS = ("owner", "pid", "host", "heartbeat_at", "ticket", "sequence", "board", "protocol")
 
 
+# Windows accounts as WSL mounts them, and an account's temp folder below its
+# own folder: tempfile.gettempdir() for that account on Windows.
+WINDOWS_USERS = Path("/mnt/c/Users")
+WINDOWS_ACCOUNT_TEMP = "AppData/Local/Temp"
+
+
 def default_root():
     """One directory per account and machine, shared by every checkout and
     session. Windows: the account's own temp folder. Elsewhere a fixed
@@ -114,20 +120,17 @@ def heavy_root():
     return Path("/tmp/autana-heavy")
 
 
-def board_read_root():
-    """The WSL systemd GPU runner resolves Windows temp through PowerShell.
-    The interactive Windows board runner uses that same Windows account,
-    so this read-only root exposes its live board locks.
+def board_read_roots():
+    """The roots a read-only observer of board locks reads. In WSL: every
+    Windows account's default_root(), its temp folder's autana-device, read
+    through the C: drive mount, because a WSL systemd service cannot start
+    Windows programs to ask where that folder is. Elsewhere: default_root().
     """
     if os.environ.get("_AUTANA_DEVICE_LOCK_ROOT") or not is_wsl():
-        return default_root()
-    windows_temp = subprocess.check_output(
-        ["powershell.exe", "-NoProfile", "-Command", "[System.IO.Path]::GetTempPath()"],
-        text=True, timeout=30).strip()
-    shared = Path(subprocess.check_output(["wslpath", "-u", windows_temp], text=True, timeout=30).strip())
-    if not shared.is_dir():
-        raise OSError("WSL board lock root is unreachable: " + str(shared))
-    return shared / "autana-device"
+        return [default_root()]
+    if not WINDOWS_USERS.is_dir():
+        raise OSError("WSL board lock root is unreachable: " + str(WINDOWS_USERS))
+    return sorted(WINDOWS_USERS.glob("*/" + WINDOWS_ACCOUNT_TEMP + "/autana-device"))
 
 
 def default_owner():
