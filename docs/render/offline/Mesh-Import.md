@@ -227,8 +227,12 @@ group becomes a double-sided shape with vertex colours,
 | Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
 | Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
 | Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
-| Ordinary geometry | Excluded or rejected objects keep their geometry and follow the applicable mesh and [thin](#thin) rules. |
-| Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. The acceptance gates still apply. |
+| Thin unit | A planar row of parallel slender parts and its nearby rails, or an object with visible texels whose faces all fail the triangle alpha test. Rigid copies share a shape. |
+| Unit cost | A unit gets its proportional share of the start triangle budget, with a one-quad minimum. Fully alpha-masked units are capped at their source count when it can hold a quad. |
+| Ordinary geometry | Rejected units stay in the rest geometry. Import reports an error when a fully masked object with visible texels has no accepted card. Fully transparent materials draw nothing. |
+| Overrides | For material candidates, `never` excludes and `always` skips the cut-out candidacy test. The acceptance gates still apply. |
+
+Material cards follow this fit.
 
 1. Select and bake planes by probe-weighted area. Resume selection by the
    combined shortfall in individual object coverage or if the silhouettes
@@ -285,7 +289,8 @@ The seen-area weights and coverage threshold apply to both card kinds.
 | Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
-| Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |
+| Mip coverage | Material cards keep a parent when at least `R3D_TEXTURE_MASK1_MIP_KEPT` children are kept. Unit cards dither the children's mean coverage on a page-aligned Bayer grid. |
+| Unit sampling | The nearest training eye sets the slab and texel sizes in panel pixels. Unit depth caps the slab. Bar width and page size bound the texel size. Any supersample hit keeps the texel. |
 
 Copies share a mesh and pages per handedness. Each prototype has its own
 `<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
@@ -296,6 +301,7 @@ chart. No `textures.toml` entry is needed.
 |---|---|
 | Triangle limits | Each copy draws its card and each prototype stores it; both totals are charged before allocating the remaining geometry. |
 | Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
+| Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. `exclude_units` reserves unit triangles when resolving a material match. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and

@@ -6,9 +6,10 @@ import numpy as np
 SUPERSAMPLES = 2
 MIN_TEXELS = 2
 KEEP_COVERAGE = 0.5
+KEEP_ANY_COVERAGE = 1 / SUPERSAMPLES ** 2
 
 
-def bake_pixels(card, query):
+def bake_pixels(card, query, *, keep=KEEP_COVERAGE, tints=None):
     size = card['hi'] - card['lo']
     texel_size = card["texel_size"]
     width, height = np.maximum(MIN_TEXELS, np.rint(size / texel_size).astype(int))
@@ -28,6 +29,8 @@ def bake_pixels(card, query):
         active[ids] = False
         ids, tri, points = ids[inside], tri[inside], points[inside]
         rgba = alpha_test.rgba(tri, points)
+        if tints is not None:
+            rgba[:, :3] *= tints[tri]
         coverage[ids] = 1
         alpha[ids] = rgba[:, 3]
         albedo[ids] = rgba[:, :3] * rgba[:, 3:4]
@@ -35,13 +38,13 @@ def bake_pixels(card, query):
     coverage = coverage.reshape(layout).mean(axis=(1, 3))
     alpha = alpha.reshape(layout).mean(axis=(1, 3))
     albedo = albedo.reshape(*layout, 3).mean(axis=(1, 3)) / np.maximum(alpha[..., None], np.finfo(float).eps)
-    return coverage >= KEEP_COVERAGE, albedo, alpha
+    return coverage >= keep, albedo, alpha
 
 
-def bake_card(card, query):
+def bake_card(card, query, **sampling):
     if not np.any(card['hi'] > card['lo']):
         return None  # no extent: nothing to cover, and no texel size to measure one
-    mask, _, _ = bake_pixels(card, query)
+    mask, _, _ = bake_pixels(card, query, **sampling)
     if not mask.any():
         return None
     y, x = np.nonzero(mask)
@@ -49,7 +52,7 @@ def bake_card(card, query):
     size = card['hi'] - card['lo']
     trimmed = dict(card, lo=card['lo'] + size * [x.min() / width, y.min() / height],
                    hi=card['lo'] + size * [(x.max() + 1) / width, (y.max() + 1) / height])
-    mask, albedo, coverage = bake_pixels(trimmed, query)
+    mask, albedo, coverage = bake_pixels(trimmed, query, **sampling)
     return (trimmed, mask, albedo, coverage) if mask.any() else None
 
 

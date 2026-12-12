@@ -98,17 +98,19 @@ def ring_views(points, area, copies, training, camera_floor):
     return np.column_stack([eyes, centre - eyes])
 
 
-def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens):
+def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None):
     """Mean silhouette overlap over faces where either mesh shows the group."""
-    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens)
+    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets)
     return None if report is None else report['iou']
 
 
-def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
+def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None):
     """Silhouette IoU by view, plus pooled hit counts, precision and recall."""
     if not len(faces):
         return None
-    other = ~decide.replaced_triangles(src, [shape['rule']['match']])
+    if targets is None:
+        targets = decide.replaced_triangles(src, [shape['rule']['match']], keep_alpha=keep_alpha)
+    other = ~targets
     candidate = replace_with_cards(src, shape, group.copies, other)
     predicted = RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
     intersection = union = expected_count = predicted_count = 0

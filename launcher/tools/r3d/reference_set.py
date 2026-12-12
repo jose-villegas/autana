@@ -67,12 +67,14 @@ class ReferenceInputs:
     samples: int                  # the fit recipe's rays per pixel side of a reference render
     denoise: bool                 # the fit recipe's: denoise each reference render
     probes: SimpleNamespace       # the import's geometry.probes
+    triangle_budget: int | None = None  # The start budget can change which units hide on camera rays.
 
     def sets(self):
         return fit_sets()
 
     def job(self):
-        return SimpleNamespace(settings=self.settings, bake=self.bake)
+        renderer = SimpleNamespace(variant=SimpleNamespace(triangles=self.triangle_budget))
+        return SimpleNamespace(settings=self.settings, bake=self.bake, renderer=renderer)
 
     def scene(self):
         return SimpleNamespace(lights=self.lights, indirect=self.indirect, tonemap_white=self.tonemap_white,
@@ -85,7 +87,8 @@ def reference_inputs(job, scene):
     return ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=scene.indirect,
                            tonemap_white=scene.tonemap_white, camera=scene.camera.component,
                            samples=renderer.fit.samples, denoise=renderer.fit.denoise,
-                           probes=job.settings.fit.probes)
+                           probes=job.settings.fit.probes,
+                           triangle_budget=renderer.variant.triangles if job.settings.cards is not None else None)
 
 
 def prepare_references(inputs, work, store=None, progress=None):

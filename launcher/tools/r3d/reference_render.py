@@ -275,7 +275,9 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     rules = {}
     if selecting_cards and settings.meshes:
         _, _, rules = card_emit.card_rules(source, settings, carve=True)
-    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards, rules=rules)
+    renderer_variant = getattr(getattr(job, 'renderer', None), 'variant', None)
+    budget = getattr(renderer_variant, 'triangles', None)
+    source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards, rules=rules, budget=budget)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     source.corner_normals = corner_normals(source.p, source.tri_v)
@@ -287,12 +289,12 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     return source
 
 
-def camera_hidden(source, settings, scene=None, hidden_cards=None, *, rules=None):
+def camera_hidden(source, settings, scene=None, hidden_cards=None, *, rules=None, budget=None):
     """Source triangles hidden on camera rays, from the fit's card matches or card selection."""
     if hidden_cards is None:
-        accepted, _ = card_emit.carded(source, settings, scene, rules or {})
+        accepted, _ = card_emit.carded(source, settings, scene, rules or {}, budget=budget)
         hidden_cards = (shape['rule']['match'] for _, shape, _ in accepted)
-    return card_decide.replaced_triangles(source, hidden_cards)
+    return card_decide.replaced_triangles(source, hidden_cards, keep_alpha=getattr(settings, 'alpha_keep', None))
 
 
 @functools.cache

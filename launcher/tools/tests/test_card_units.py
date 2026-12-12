@@ -378,8 +378,10 @@ class CardContractTests(unittest.TestCase):
                         self.assertAlmostEqual(found[0].share, cut, delta=.1)
 
     def test_candidate_exclusions_and_inclusive_thresholds(self):
-        source = NS(names=['leaf'], tri_m=np.array([0]), tri_o=np.array([0]), object_names=['leaf_object'],
-                    textures=[Texture.from_levels([np.zeros((1, 1, 4))])])
+        faces = np.array([[0, 1, 2]])
+        source = NS(names=['leaf'], p=np.eye(3), uv=np.full((3, 2), 0.75), tri_v=faces, tri_t=faces,
+                    tri_m=np.array([0]), tri_o=np.array([0]), object_names=['leaf_object'],
+                    textures=[Texture.from_levels([np.array([[[1., 1., 1., 0.], [1., 1., 1., 1.]]])])])
         settings = NS(cards=NS(never=[], always=[]), meshes=[], thin=None, alpha_keep=.5, seed=1)
         with patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN):
             group, = decide.candidates(source, settings, {})

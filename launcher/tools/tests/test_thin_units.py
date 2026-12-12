@@ -33,14 +33,14 @@ PROBE_DISTANCE = 112.
 DITHER_TOLERANCE = 1 / 16
 
 
-def railing():
+def railing(*, end_clearance=0.):
     parts = []
     for i in range(BAR_COUNT):
         part = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
-        part.apply_translation(((i + 0.5 - BAR_COUNT / 2) * BAR_PITCH, 0, 0))
+        part.apply_translation(((i + 0.5 - BAR_COUNT / 2) * BAR_PITCH - end_clearance / 2, 0, 0))
         parts.append(part)
     for sign in (-1, 1):
-        rail = soup.box((BAR_COUNT * BAR_PITCH, BAR_WIDTH, BAR_DEPTH))
+        rail = soup.box((BAR_COUNT * BAR_PITCH + end_clearance, BAR_WIDTH, BAR_DEPTH))
         rail.apply_translation((0, sign * (BAR_HEIGHT / 2 + BAR_WIDTH / 2 + RAIL_GAP), 0))
         parts.append(rail)
     return soup.concatenate(parts)
@@ -65,11 +65,12 @@ class ThinUnitTests(unittest.TestCase):
         np.testing.assert_allclose(groups[0].extents, np.ptp(mesh.vertices, axis=0) / 2, atol=1e-6)
 
     def test_splits_corner_into_two_units(self):
-        first, second = railing(), railing()
-        side = BAR_COUNT * BAR_PITCH
+        clearance = BAR_PITCH / 2
+        first, second = railing(end_clearance=clearance), railing(end_clearance=clearance)
+        side = BAR_COUNT * BAR_PITCH + clearance
         first.apply_translation((-side / 2, 0, 0))
-        second.vertices = second.vertices[:, [2, 1, 0]]
-        second.apply_translation((0, 0, side / 2 + BAR_PITCH))
+        second.vertices = second.vertices[:, [2, 1, 0]] * [1, 1, -1]
+        second.apply_translation((0, 0, side / 2))
         groups = find_parts(soup.concatenate([first, second]))
         self.assertEqual([unit.bars for unit in groups], [BAR_COUNT, BAR_COUNT])
         self.assertEqual({tuple(unit.triangles) for unit in groups},
@@ -132,6 +133,10 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(len(accepted), 1)
         _, shape, report = accepted[0]
         self.assertEqual(report['kind'], 'unit')
+        fresh = load_source(settings)
+        match = shape['rule']['match']
+        np.testing.assert_array_equal(camera_hidden(fresh, settings, hidden_cards=[match]),
+                                      np.arange(len(fresh.tri_v)) < count)
         self.assertEqual(len(shape['tris']), len(emit.QUAD_TRIANGLES))
         self.assertEqual(len(shape['pages']), 1)
         page, = shape['pages']

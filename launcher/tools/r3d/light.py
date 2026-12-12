@@ -33,6 +33,15 @@ def triangle_alpha(uv, tri_t, texture):
     return alpha / len(ALPHA_POINTS)
 
 
+def alpha_visible_materials(textures, keep_alpha):
+    """Materials with any level-zero texel that can survive the per-hit alpha test."""
+    tested = alpha_tested(textures)
+    if keep_alpha is None:
+        return np.ones(len(textures), dtype=bool)
+    return np.array([not cut or texture.levels[0][..., 3].max() >= keep_alpha
+                     for cut, texture in zip(tested, textures)], dtype=bool)
+
+
 def triangle_mask(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha):
     """Return the geometry keep mask and the alpha-only decision for each row."""
     opaque = np.ones(len(tri_v), dtype=bool)

@@ -45,3 +45,6 @@ IMPOSTOR_TEXELS = 32
 CARD_MIP_LEVELS = 3
 # Copy match metadata for the represented source object names of a partial material.
 CARD_MATCH_OBJECTS = "objects"
+# Pairs of source object name and unit ordinal, or a material match that excludes all unit rows.
+CARD_MATCH_UNIT = "unit"
+CARD_MATCH_EXCLUDE_UNITS = "exclude_units"

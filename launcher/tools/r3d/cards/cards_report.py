@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from r3d.cards import decide  # noqa: E402
+from r3d.cards import CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_UNIT, decide  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.mesh_import import bake_geometry, load_source  # noqa: E402
 from r3d.mesh_source import alpha_kept_source  # noqa: E402
@@ -30,10 +30,16 @@ def rows_for(job, scene):
     _, kept = alpha_kept_source(src, job.settings.alpha_keep)
     geometry = bake_geometry(job, scene, carve=True)
     rows = []
+    units = None
     for name, material in geometry.mesh_report.get('cards', {}).items():
         for report in material.get('groups', [material]):
             match = report['match']
-            group_faces = kept & decide.replaced_triangles(src, [match] if match is not None else ())
+            if units is None and match and (CARD_MATCH_UNIT in match or match.get(CARD_MATCH_EXCLUDE_UNITS)):
+                units = decide.source_units(src, job.settings.alpha_keep)
+            group_faces = decide.replaced_triangles(src, [match] if match is not None else (),
+                                                    keep_alpha=job.settings.alpha_keep, units=units)
+            if report.get('kind') != 'unit':
+                group_faces = group_faces[kept]
             objects_kept = len(report['objects_kept'])
             rows.append(dict(material=name, group=report.get('group', name), kind=report.get('kind'),
                              see_through='always' if report['forced'] else report['see_through'],

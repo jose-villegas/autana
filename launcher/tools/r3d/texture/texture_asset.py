@@ -73,7 +73,29 @@ def material_texture(linear_rgb, size, tint=None):
                    [level.astype(int).tolist() for level in levels])
 
 
-def mask_texture(pages_bits, levels, *, keep_any=False):
+# Priority of evenly spaced texels in a page-aligned ordered dither tile.
+MASK_BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+
+
+def dither_mask(coverage):
+    """Quantise each Bayer tile to its mean coverage, keeping empty and solid texels fixed."""
+    import numpy as np
+
+    side = len(coverage)
+    tile = len(MASK_BAYER)
+    cells = side // tile
+    levels = coverage.reshape(cells, tile, cells, tile).transpose(0, 2, 1, 3).reshape(cells, cells, tile ** 2)
+    thresholds = (np.asarray(MASK_BAYER).ravel() + 0.5) / tile ** 2
+    priority = levels - thresholds
+    priority = np.where(levels == 0, -np.inf, np.where(levels == 1, np.inf, priority))
+    order = np.argsort(-priority, axis=-1, kind='stable')
+    count = np.rint(levels.sum(axis=-1, keepdims=True)).astype(int)
+    bits = np.empty_like(levels, dtype=bool)
+    np.put_along_axis(bits, order, np.arange(tile ** 2) < count, axis=-1)
+    return bits.reshape(cells, cells, tile, tile).transpose(0, 2, 1, 3).reshape(side, side)
+
+
+def mask_texture(pages_bits, levels, *, keep_any=False, coverage=False):
     """A MASK1 page and its coverage mips; palette colour 1 preserves vertex light."""
     import numpy as np
 
@@ -85,7 +107,10 @@ def mask_texture(pages_bits, levels, *, keep_any=False):
     for _ in range(1, levels):
         side = len(bits) // 2
         children = bits.reshape(side, 2, side, 2)
-        bits = children.any(axis=(1, 3)) if keep_any else children.sum(axis=(1, 3)) >= MASK1_MIP_KEPT
+        if coverage:
+            bits = dither_mask(children.mean(axis=(1, 3)))
+        else:
+            bits = children.any(axis=(1, 3)) if keep_any else children.sum(axis=(1, 3)) >= MASK1_MIP_KEPT
         chain.append(bits.astype(int).tolist())
     palette = [(0,) * TINT_RGB, (ONE,) * TINT_RGB]
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)

@@ -3,18 +3,20 @@
 import numpy as np
 
 from r3d import log
-from r3d.cards.bake import bake_card, corner_colours
+from r3d.cards.bake import KEEP_ANY_COVERAGE, bake_card, corner_colours
 from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
 from r3d.cards import decide
+from r3d.cards.switch_inputs import bake_inputs
 from r3d.import_settings import active_mesh_rules
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
 from r3d.worker_pool import NULL_RECORDER
+from r3d.poses import focal_px
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
-from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,
-                       PROBE_WEIGHT_FLOOR)
-from r3d.cards.pages import PAGE_SIDE, pack_pages
+from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT,
+                       CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, SAMPLES_PER_TRIANGLE)
+from r3d.cards.pages import PAGE_MASK_SIDE, PAGE_SIDE, pack_pages
 from r3d.cards.volume import crossed_cards, crossed_planes, ring_views, score_views, silhouette_iou
 from r3d.texture.texture_asset import mask_texture, pack_ltex
 from r3d.texture.uv_transfer import UV_SHIFT
@@ -25,6 +27,10 @@ QUAD_TRIANGLES = np.array([[0, 1, 2], [2, 1, 3]])
 QUAD_CORNERS = np.array([[0, 0], [1, 0], [0, 1], [1, 1]])
 UV_SCALE = 1 << UV_SHIFT
 SIDE_PERCENTILES = dict(min=0, median=50, p90=90, max=100)
+# A two-face source still needs enough samples to measure its cut-out silhouette.
+UNIT_SAMPLE_MIN = 1024
+# A bar must retain a supersample even if its width is below one whole texel.
+UNIT_TEXEL_PER_BAR_WIDTH = 2
 
 
 def card_rules(src, settings, *, carve, recorder=NULL_RECORDER):
@@ -41,26 +47,85 @@ def share(weight, chosen):
     return float(weight[chosen].sum() / total) if total else 0.0
 
 
+def unit_pixel(unit, copies, views):
+    """One panel pixel in source units at the nearest training eye to any copy."""
+    if not len(views.training):
+        return np.inf
+    first = copies[0]
+    local = place(unit.centre[None] - first.position, first.linear.T, 0.)
+    centres = np.concatenate([place(local, copy.linear, copy.position) for copy in copies])
+    eyes = np.asarray(views.training)[:, :3]
+    distance = np.linalg.norm(eyes[:, None] - centres, axis=-1).min()
+    panel, _, _ = bake_inputs()
+    return distance / focal_px(*panel, views.face_lens)
+
+
+def unit_epsilon(unit, pixel):
+    """Half-depth per panel pixel, bounded by the unit's own half-depth and ray precision."""
+    from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
+
+    reach = min(unit.extents[2], IMPOSTOR_MAX_DEVIATION_PX * pixel)
+    outer = np.float32(np.abs(unit.centre).max() + np.linalg.norm(unit.extents))
+    return reach + float(np.spacing(outer))
+
+
+def unit_texel(unit, pixel):
+    """A pixel at the nearest probe, capped by bar width and floored by the usable page span."""
+    page_floor = 2 * np.linalg.norm(unit.extents) / PAGE_MASK_SIDE
+    bar_limit = np.inf if not unit.bar_width else UNIT_TEXEL_PER_BAR_WIDTH * unit.bar_width
+    return min(bar_limit, max(page_floor, pixel))
+
+
+def fit_match(src, group, objects):
+    """The persistent match and the exact source mask used to score it."""
+    if group.unit is not None:
+        targets = np.zeros(len(src.tri_v), bool)
+        named = []
+        for obj in objects:
+            copy = group.units[obj]
+            named.append([src.object_names[copy.owner], copy.ordinal])
+            targets[copy.unit.triangles] = True
+        return {CARD_MATCH_UNIT: named}, targets
+    match = dict(material=src.names[group.material])
+    targets = src.tri_m == group.material
+    material_objects = np.unique(src.tri_o[targets])
+    if len(objects) < len(material_objects):
+        match[CARD_MATCH_OBJECTS] = sorted(src.object_names[obj] for obj in objects)
+        targets &= np.isin(src.tri_o, objects)
+    if group.excluded is not None:
+        match[CARD_MATCH_EXCLUDE_UNITS] = True
+        targets &= ~group.excluded
+    return match, targets
+
+
 def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
     ids = group.triangles
-    sub, rng, (points, normals, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
+    unit = group.unit
+    density = {} if unit is None else dict(per_triangle=max(SAMPLES_PER_TRIANGLE, -(-UNIT_SAMPLE_MIN // len(ids))))
+    sub, rng, (points, normals, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed, **density)
     sampled = points[opaque], normals[opaque], area[opaque]
     triangle_owners = src.tri_o[ids]
-    owners = triangle_owners[hits[opaque]]
     first = group.copies[0]
+    first_id = int(first.object_name)
+    if unit is not None:
+        triangle_owners = np.full(len(ids), first_id)
+    owners = triangle_owners[hits[opaque]]
     repeated = len(group.copies) > 1
     near_floor = PROBE_WEIGHT_FLOOR * views.record['spacing']
     local_points = place(sampled[0] - first.position, first.linear.T, 0.0)
     weights = probe_weights(sampled[0], views.training, query, views.face_lens, near_floor=near_floor)
-    by_copy = {int(first.object_name): weights} if repeated else {}
+    by_copy = {first_id: weights} if repeated else {}
     for copy in group.copies[1:]:
         world = place(local_points, copy.linear, copy.position)
         by_copy[int(copy.object_name)] = probe_weights(world, views.training, query, views.face_lens,
                                                        near_floor=near_floor)
     group_objects = list(by_copy) if repeated else np.unique(triangle_owners).tolist()
-    material_objects = np.unique(src.tri_o[src.tri_m == group.material])
     name = src.names[group.material]
     state = rng.bit_generator.state
+    pixel = unit_pixel(unit, group.copies, views) if unit is not None else None
+    texel_size = unit_texel(unit, pixel) if unit is not None else None
+    bounds = src.p[src.tri_v[ids]].reshape(-1, 3) if unit is not None else None
+    radius = CARD_RADIUS if unit is None else max(CARD_RADIUS, 2 * np.linalg.norm(unit.extents))
 
     def fit(objects, epsilon, scale):
         kept = np.isin(owners, objects) if not repeated else np.ones(len(owners), bool)
@@ -75,9 +140,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
         active_source = sub if len(active_ids) == len(ids) else with_triangles(
             src, src.tri_v[active_ids], src.tri_t[active_ids], src.tri_m[active_ids])
         card_query = RayQuery(active_source.p, active_source.tri_v, hit_filter=AlphaTest(active_source, keep_alpha))
-        match = dict(material=name)
-        if len(objects) < len(material_objects):
-            match[CARD_MATCH_OBJECTS] = sorted(src.object_names[obj] for obj in objects)
+        match, targets = fit_match(src, active_group, objects)
         ring_points = active_samples[0]
         if active_copies[0] is not first:
             ring_first = active_copies[0]
@@ -87,7 +150,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
         def measure_silhouettes(shape):
             local = place(shape['positions'] - first.position, first.linear.T, 0.0)
             placed = shape | {'positions': local, 'rule': dict(match=match)}
-            return tuple(silhouette_iou(src, active_group, placed, query, faces, keep_alpha, views.face_lens)
+            return tuple(silhouette_iou(src, active_group, placed, query, faces, keep_alpha, views.face_lens, targets=targets)
                          for faces in (views.training, ring))
 
         def measure_spill(points, pixel_area):
@@ -95,7 +158,6 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
                 local = place(points - first.position, first.linear.T, 0.0)
                 points = np.concatenate([place(local, copy.linear, copy.position) for copy in active_copies])
                 pixel_area = np.tile(pixel_area, len(active_copies))
-            targets = decide.replaced_triangles(src, [match])
             visible, missing = probe_weights(points, views.training, query, views.face_lens,
                                              near_floor=near_floor, targets=targets)
             total = visible @ pixel_area
@@ -110,10 +172,12 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
             rng.bit_generator.state = state
             extra_planes = crossed_planes(active_samples[0], active_samples[2])
             batches = card_batches(active_samples, rng, weights=active_weights, epsilon=epsilon,
-                                   radius=CARD_RADIUS * scale, area_cost=settings.area_cost, extra_planes=extra_planes)
+                                   radius=radius * scale, area_cost=settings.area_cost, extra_planes=extra_planes,
+                                   unit=unit, bounds=bounds)
         shape, report = bake_shape(src, group.material, active_ids, active_samples, active_weights, batches,
                                    card_query, epsilon, owners=owners[kept], copy_weights=copy_weights,
-                                   measure_silhouettes=measure_silhouettes, measure_spill=measure_spill)
+                                   measure_silhouettes=measure_silhouettes, measure_spill=measure_spill,
+                                   texel_size=texel_size, unit=unit is not None)
         if shape is not None:
             shape['rule'] = dict(match=match)
         return shape, report
@@ -131,9 +195,11 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
             objects = covered
 
     best_rank = ()
-    for rung in range(CARD_SLAB_DOUBLINGS + 1):
-        scale = 2 ** rung
-        shape, report = fit_covered(settings.epsilon * scale, scale)
+    rungs = ((settings.epsilon * 2 ** rung, 2 ** rung) for rung in range(CARD_SLAB_DOUBLINGS + 1))
+    if unit is not None:
+        rungs = ((unit_epsilon(unit, pixel), 1),)
+    for epsilon, scale in rungs:
+        shape, report = fit_covered(epsilon, scale)
         if shape is not None and decide.fit_passes(report):
             best = shape, report
             break
@@ -142,7 +208,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
             best, best_rank = (shape, report), rank
     shape, report = best
     kind = 'fit' if shape is not None and decide.fit_passes(report) else None
-    if not decide.volume_passes(report['silhouette'], report['ring_iou']):
+    if unit is None and not decide.volume_passes(report['silhouette'], report['ring_iou']):
         crossed_shape, crossed_report = fit_covered(None, None)
         if crossed_shape is not None and decide.fit_passes(crossed_report):
             shape, report, kind = crossed_shape, crossed_report, 'crossed'
@@ -152,8 +218,14 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
         report['max_horizontal_normal'] = float(np.linalg.norm(shape['normals'][:, (0, 2)], axis=1).max())
     if kind is not None:
         active_group = group.keeping(report['objects_kept']) if repeated else group
-        report['held_out'] = score_views(src, active_group, shape, query, views.held_out, keep_alpha, views.face_lens)
-    label = src.object_names[int(first.object_name)] if len(group_objects) < len(material_objects) or repeated else name
+        _, targets = fit_match(src, active_group, report['objects_kept'])
+        report['held_out'] = score_views(src, active_group, shape, query, views.held_out, keep_alpha, views.face_lens,
+                                         targets=targets)
+    material_objects = np.unique(src.tri_o[src.tri_m == group.material])
+    label = src.object_names[group.owner(first)] if len(group_objects) < len(material_objects) or repeated else name
+    if unit is not None:
+        label = f"{src.object_names[group.owner(first)]}[{group.units[first_id].ordinal}]"
+        kind = 'unit'
     log(f"cards: {name} ({label}): kind={kind or 'rejected'}, training={report['silhouette']} "
         f"ring={report['ring_iou']}, held-out={(report.get('held_out') or {}).get('iou')}, cards={report['cards']}")
     report.update(kind=kind, group=label, object_count=len(group_objects), probes=views.record)
@@ -161,18 +233,25 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
 
 
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, measure_silhouettes,
-               measure_spill, copy_weights=None):
+               measure_spill, copy_weights=None, texel_size=None, unit=False):
     """Bake batches and measure per-object coverage, silhouette and spill."""
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
+    sampling = {}
+    if unit:
+        tints = []
+        for label, texture in zip(src.names, src.textures):
+            tint = src.materials.get(label, {}).get('Kd', (1.0, 1.0, 1.0))
+            tints.append(tint if texture is not None else albedo_from_uv(None, tint, [None], None)[0])
+        sampling = dict(keep=KEEP_ANY_COVERAGE, tints=np.asarray(tints)[src.tri_m[ids]])
     points, _, area = sampled
     weighted_area = area * weights
-    objects = list(copy_weights) if copy_weights else np.unique(src.tri_o[ids]).tolist()
+    objects = list(copy_weights) if copy_weights else np.unique(owners if unit else src.tri_o[ids]).tolist()
     if copy_weights:
         object_samples = np.stack([area * copy_weights[obj] for obj in objects])
         object_area = object_samples.sum(axis=1)
     else:
-        object_area = np.bincount(owners, weights=weighted_area, minlength=len(src.object_names))[objects]
+        object_area = np.bincount(owners, weights=weighted_area, minlength=max(objects, default=0) + 1)[objects]
     total_area = object_area.sum()
     represented = np.zeros(len(points), bool)
     target = CARD_COVERED_MIN
@@ -180,7 +259,6 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     long_sides = []
     positions, colours, masks, planes = [], [], [], []
     texel_points, texel_areas = [], []
-    texel_size = None
     splits = 0
     scored_count = 0
     shape, silhouette, ring_iou = None, None, None
@@ -191,7 +269,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
         if cards:
             texel_size = cards[0]['texel_size']
         for card in cards:
-            baked = bake_card(card, query)
+            baked = bake_card(card, query, **sampling)
             if baked is None:
                 continue
             card, mask, albedo, coverage = baked
@@ -205,7 +283,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             texels = ((projected[inside] - card['lo']) / (card['hi'] - card['lo']) * mask_size).astype(int)
             texels = np.minimum(texels, mask_size - 1)
             represented[inside] |= mask[texels[:, 1], texels[:, 0]]
-            quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material])
+            quad, rgb = card_corners(card, mask, albedo, coverage, kd, src.textures[material], tinted=unit)
             positions.append(quad)
             colours.append(rgb)
             masks.append(mask)
@@ -219,10 +297,10 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             represented_area = object_samples[:, represented].sum(axis=1)
         else:
             represented_area = np.bincount(owners[represented], weights=weighted_area[represented],
-                                           minlength=len(src.object_names))[objects]
+                                           minlength=max(objects, default=0) + 1)[objects]
         shortfall = np.maximum(0, CARD_COVERED_MIN * object_area - represented_area).sum()
         if total_area and shortfall == 0 and len(masks) != scored_count:
-            shape = masked_shape(name, material, positions, colours, masks, planes)
+            shape = masked_shape(name, material, positions, colours, masks, planes, coverage=unit)
             silhouette, ring_iou = measure_silhouettes(shape)
             scored_count = len(masks)
             if decide.volume_passes(silhouette, ring_iou):
@@ -233,7 +311,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
         except StopIteration:
             break
     if len(masks) != scored_count:
-        shape = masked_shape(name, material, positions, colours, masks, planes)
+        shape = masked_shape(name, material, positions, colours, masks, planes, coverage=unit)
         silhouette, ring_iou = measure_silhouettes(shape)
     distribution = (dict(zip(SIDE_PERCENTILES, np.percentile(long_sides, list(SIDE_PERCENTILES.values())).tolist()))
                     if long_sides else {})
@@ -260,18 +338,20 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     return shape, report
 
 
-def card_corners(card, mask, albedo, coverage, kd, texture):
+def card_corners(card, mask, albedo, coverage, kd, texture, *, tinted=False):
     """Card positions and linear albedo in quad vertex order."""
     xy = card['lo'] + QUAD_CORNERS * (card['hi'] - card['lo'])
     positions = card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b']
     rgb = corner_colours(mask, albedo, coverage)
+    if tinted:
+        return positions, rgb
     return positions, rgb * (np.asarray(kd) if texture is not None else albedo_from_uv(None, kd, rgb, None))
 
 
-def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE):
+def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, coverage=False):
     """Pack a snapshot of the baked quads for scoring and mesh emission."""
     pages, rects = pack_pages(masks, side=side)
-    textures = [mask_texture(page, CARD_MIP_LEVELS, keep_any=side is None) for page in pages]
+    textures = [mask_texture(page, CARD_MIP_LEVELS, keep_any=side is None, coverage=coverage) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])
@@ -285,7 +365,7 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
                 labels=labels)
 
 
-def carded(src, settings, scene, rules):
+def carded(src, settings, scene, rules, *, budget=None, units=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -299,7 +379,8 @@ def carded(src, settings, scene, rules):
         return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
                           views=material_probes[group.material], query=query)
 
-    return decide.carded(src, settings, rules, make)
+    options = {} if budget is None and units is None else dict(budget=budget, units=units)
+    return decide.carded(src, settings, rules, make, **options)
 
 
 def material_views(src, material, settings, scene, *, query=None):

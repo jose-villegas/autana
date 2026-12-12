@@ -35,6 +35,7 @@ from r3d.import_settings import (  # noqa: E402
 )
 from r3d.light import (  # noqa: E402
     AlphaTest,
+    alpha_visible_materials,
     encode_srgb8,
     face_colours,
     light,
@@ -312,23 +313,46 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     accepted_cards, card_report = [], None
     # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
+    unit_owned = np.zeros(len(tri_v), bool)
     if settings.cards is not None:
         # Card silhouette sampling needs the full source and its per-hit alpha test.
         with recorder.step("cards", len(src.tri_v)) as step:
-            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected)
+            units = card_decide.source_units(src, settings.alpha_keep)
+            if units:
+                claimed = np.zeros(len(src.tri_v), bool)
+                for unit in units:
+                    claimed[unit.triangles] = True
+                unit_owned = claimed[keep]
+            accepted_cards, card_report = card_emit.carded(src, settings, scene, selected,
+                                                          budget=renderer.variant.triangles, units=units)
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
         for name, report in card_report.items():
-            share = "always" if report['forced'] else f"{report['see_through']:.3f}"
+            see_through = report['see_through']
+            share = "always" if report['forced'] else "unit" if see_through is None else f"{see_through:.3f}"
             log(f"cards: {name}: see-through={share}, covered={report['covered']:.3f} "
                 f"(all area {report['covered_area']:.3f}), spill={report['spill']:.3f}, "
                 f"objects kept={len(report['objects_kept'])}, accepted={report['accepted']}")
-        carded = card_decide.replaced_triangles(src, (shape['rule']['match'] for _, shape, _ in accepted_cards))
+            for row in report.get('groups', [report]):
+                if row.get('rejection'):
+                    log(f"cards: {row['group']}: rejected by {row['rejection']} "
+                        f"({row['candidate_triangles']} triangles, cap {row['triangle_cap']})")
+        matches = (shape['rule']['match'] for _, shape, _ in accepted_cards)
+        carded = card_decide.replaced_triangles(src, matches, units=units)
         selected_cards = carded[keep]
+        drawn_elsewhere = np.setdiff1d(src.tri_o[carded], kept_src.tri_o[~selected_cards])
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
-            drawn_elsewhere = np.setdiff1d(kept_src.tri_o[selected_cards], kept_src.tri_o[~selected_cards])
+            unit_owned = unit_owned[~selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
+    transparent = np.empty(0, dtype=int)
+    if len(masked_objects):
+        visible_materials = alpha_visible_materials(src.textures, settings.alpha_keep)
+        transparent = np.setdiff1d(masked_objects, src.tri_o[visible_materials[src.tri_m]])
+    missing_masked = np.setdiff1d(masked_objects, np.union1d(drawn_elsewhere, transparent), assume_unique=True)
+    if len(missing_masked):
+        names = ', '.join(src.object_names[obj] for obj in missing_masked)
+        raise SettingsError(f"alpha-masked source objects emitted zero triangles: {names}")
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
@@ -360,6 +384,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 RayQuery(src.p, far_src.tri_v) if len(far_rows) else None, src.p[far_src.tri_v], piece[far_rows],
                 src.p[sheet.tri_v[sheet_rows]], piece[sheet_rows], sheet.thickness[sheet_rows]))
             keep = sheet.drawn
+            unit_owned = unit_owned[keep]
             tri_v, tri_t, tri_m = sheet.tri_v[keep], tri_t[keep], tri_m[keep]
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
@@ -373,13 +398,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 f"lies on {src.object_names[copies.kept_by[int(obj)]]}")
         if copies.drop.any():
             keep = ~copies.drop
+            unit_owned = unit_owned[keep]
             tri_v, tri_m = tri_v[keep], tri_m[keep]
             tri_t = None if tri_t is None else tri_t[keep]
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
         step["triangles_out"] = len(tri_v)
     thinned = thinned_triangles(settings.thin, tri_m, src.names)
-    curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
+    curve_parts = (thin_parts_at(src.p, tri_v, renderer.variant.triangles, owned=thinned | unit_owned)
+                   if settings.curves else [])
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
         excluded[part.triangles] = True
@@ -439,8 +466,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     boxes = []
     mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes,
                        copy_objects=[src.object_names[obj] for obj in copy_objects])
-    required_owners = np.setdiff1d(source_owners, np.union1d(np.union1d(masked_objects, drawn_elsewhere),
-                                                             copy_objects), assume_unique=True).astype(int)
+    drawn_or_empty = np.union1d(drawn_elsewhere, transparent)
+    required_owners = np.setdiff1d(source_owners, np.union1d(drawn_or_empty, copy_objects),
+                                   assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
@@ -548,7 +576,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             far_stored += stored
             far_drawn += drawn
     for group, card_shape, _ in accepted_cards:
-        shade_cards(src, job, scene, group, card_shape, occluder, bounce)
+        placed_group = group
+        if group.unit is not None:
+            copies = tuple(replace(copy, object_name=str(group.owner(copy))) for copy in group.copies)
+            placed_group = replace(group, copies=copies)
+        shade_cards(src, job, scene, placed_group, card_shape, occluder, bounce)
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
     if card_report is not None:
@@ -560,7 +592,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             raise SettingsError(f"source objects emitted zero triangles: {', '.join(missing_output)}")
         for group, shape, _ in accepted_cards:
             for copy in group.copies:
-                owner = int(copy.object_name)
+                owner = group.owner(copy)
                 counts[owner] = counts.get(owner, 0) + len(shape['tris'])
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]

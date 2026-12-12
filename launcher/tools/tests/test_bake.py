@@ -618,8 +618,9 @@ class StageTests(unittest.TestCase):
         self.assertNotEqual(keys["fit"], retool["fit"])
 
     def test_the_references_do_not_read_the_start(self):
-        """Fits that differ only in their start, its budget or its shading, share one reference set."""
+        """References share across start budgets when card selection is off."""
         job, scene = fitted_job()
+        job.settings.cards = None
         keys = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
         other = copy.deepcopy(job)
         other.renderer.variant.triangles += 1
@@ -630,6 +631,9 @@ class StageTests(unittest.TestCase):
         rebaked = bake.stage_keys(job, scene, {**TOOL_KEYS, "mesh": "changed"}, AnyStart())
         self.assertNotEqual(keys["start"], rebaked["start"])
         self.assertEqual((keys["reference"], keys["fit"]), (rebaked["reference"], rebaked["fit"]))
+        job.settings.cards = other.settings.cards = types.SimpleNamespace()
+        self.assertNotEqual(bake.stage_keys(job, scene, TOOL_KEYS)["reference"],
+                            bake.stage_keys(other, scene, TOOL_KEYS)["reference"])
 
     def test_the_fit_is_keyed_on_its_starts_bytes_and_unknown_without_them(self):
         job, scene = fitted_job()

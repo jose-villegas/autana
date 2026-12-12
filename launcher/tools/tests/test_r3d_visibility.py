@@ -115,20 +115,22 @@ class ImportWiringTests(unittest.TestCase):
         tri_o = np.repeat(owners, [len(t) for _, t in cards])
         object_names = [str(obj) for obj in range(max(owners) + 1)]
         materials, textures, uv, tri_t = np.zeros(len(tris), dtype=int), [None], None, None
+        names = ['m']
         if alpha is not None:
             pixels = np.ones((2, 2, 4))
             pixels[:, 0, 3] = 0
             textures = [Texture.from_levels([pixels])]
-            uv = np.array([[0.25, 0.25], [0.75, 0.25]])
+            repetitions = 5
+            uv = np.array([[0.25, 0.25], [0.75, 0.25], [repetitions + 0.25, 0.25]])
             tri_t = np.repeat(np.asarray(alpha)[:, None], tris.shape[1], axis=1)
+            first = tri_o == owners[0]
+            # UVs wrap so the triangle alpha probes mostly see holes while per-hit rays can see solid stripes.
+            xs = points[tris[first], 0]
+            tri_t[first] = np.where(xs == xs.max(), len(uv) - 1, 0)
             if transparent:
-                names = ['m', 'clear']
+                names.append('clear')
                 textures.append(Texture.from_levels([np.zeros_like(pixels)]))
-                materials[tri_o == owners[0]] = 1
-            else:
-                names = ['m']
-        else:
-            names = ['m']
+                materials[first] = 1
         source = SimpleNamespace(p=points, colors=None, uv=uv, tri_v=tris, tri_t=tri_t, tri_o=tri_o,
                                  tri_m=materials, names=names, textures=textures, object_names=object_names, two_sided=False)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=0.5 if alpha is not None else None,

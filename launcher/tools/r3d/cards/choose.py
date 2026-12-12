@@ -7,8 +7,8 @@ from scipy.spatial import cKDTree
 from r3d.cards import (CARD_AREA_COST, CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_LIMIT,
                       CARD_RADIUS, CANDIDATE_MIN_SAMPLES, CANDIDATE_PATCHES,
                       SAMPLES_PER_TRIANGLE, W_PENALTY)
-from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE, CARD_MIP_LEVELS
-from r3d.cards.pages import PAGE_SIDE
+from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE
+from r3d.cards.pages import PAGE_MASK_SIDE
 from r3d.poses import WORLD_UP, camera_basis
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
@@ -22,28 +22,28 @@ VISIBILITY_MARGIN = 1.0
 AXIS_ALIGNMENT_MIN = 0.1
 
 
-def alpha_samples(sub, rng, keep_alpha):
-    """SAMPLES_PER_TRIANGLE uniform samples on each triangle of `sub` with an area: points, normals, area, and
+def alpha_samples(sub, rng, keep_alpha, *, per_triangle=SAMPLES_PER_TRIANGLE):
+    """Uniform samples on each triangle of `sub` with an area: points, normals, area, and
     whether the alpha test keeps each, and its source triangle."""
     corners = sub.p[sub.tri_v]
     cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     lengths = np.linalg.norm(cross, axis=1)
     keep = lengths > NORMAL_MIN
     corners, cross, lengths = corners[keep], cross[keep], lengths[keep]
-    bary = uniform_barycentric(rng, (len(corners), SAMPLES_PER_TRIANGLE))
+    bary = uniform_barycentric(rng, (len(corners), per_triangle))
     points = (corners[:, None] * bary[..., None]).sum(axis=2).reshape(-1, 3)
-    normals = np.repeat(cross / lengths[:, None], SAMPLES_PER_TRIANGLE, axis=0)
-    area = np.repeat(lengths / (2 * SAMPLES_PER_TRIANGLE), SAMPLES_PER_TRIANGLE)
-    hits = np.repeat(np.flatnonzero(keep), SAMPLES_PER_TRIANGLE)
+    normals = np.repeat(cross / lengths[:, None], per_triangle, axis=0)
+    area = np.repeat(lengths / (2 * per_triangle), per_triangle)
+    hits = np.repeat(np.flatnonzero(keep), per_triangle)
     return points, normals, area, AlphaTest(sub, keep_alpha)(hits, points), hits
 
 
-def material_samples(src, ids, keep_alpha, seed):
+def material_samples(src, ids, keep_alpha, seed, *, per_triangle=SAMPLES_PER_TRIANGLE):
     """The triangles `ids` of `src` as a sub-source, a generator seeded by `seed`, and their `alpha_samples`
     drawn from it: the one surface both card candidacy and the card fit read, the fit drawing on from `rng`."""
     sub = with_triangles(src, src.tri_v[ids], src.tri_t[ids], src.tri_m[ids])
     rng = np.random.default_rng(seed)
-    return sub, rng, alpha_samples(sub, rng, keep_alpha)
+    return sub, rng, alpha_samples(sub, rng, keep_alpha, per_triangle=per_triangle)
 
 
 def samples(sub, rng, keep_alpha):
@@ -131,21 +131,23 @@ def score_of(points, normals, area, centre, normal, ids, epsilon, area_cost):
     return score, bool(sample_area[valid].any())
 
 
-def card_from(centre, normal, points, epsilon):
+def card_from(centre, normal, points, epsilon, *, axis=None):
     projected = points - np.outer((points - centre) @ normal, normal)
     c = projected.mean(axis=0)
-    _, _, axes = np.linalg.svd(projected - c, full_matrices=False)
-    a = axes[0] - (axes[0] @ normal) * normal
-    if np.linalg.norm(a) <= AXIS_ALIGNMENT_MIN:
-        a = plane_axes(normal)[0]  # samples in a line along the normal: no spread to follow
-    a /= np.linalg.norm(a)
+    if axis is None:
+        _, _, axes = np.linalg.svd(projected - c, full_matrices=False)
+        axis = axes[0] - (axes[0] @ normal) * normal
+        if np.linalg.norm(axis) <= AXIS_ALIGNMENT_MIN:
+            axis = plane_axes(normal)[0]
+        axis /= np.linalg.norm(axis)
+    a = axis
     b = np.cross(normal, a)
     xy = np.column_stack([(projected - c) @ a, (projected - c) @ b])
     return dict(c=c, a=a, b=b, n=normal, lo=xy.min(axis=0), hi=xy.max(axis=0), depth=(-epsilon, epsilon))
 
 
 def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST,
-                 extra_planes=()):
+                 extra_planes=(), unit=None, bounds=None):
     """Yield greedy plane batches by probe-weighted area. Use `send` to raise the coverage target.
     A refit plane is centred on the raw area."""
     points, normals, area = sampled
@@ -154,7 +156,10 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         return
     weighted_area = area * weights
     tree = cKDTree(points)
-    base = dict(enumerate([*candidates(points, normals, rng), *extra_planes]))
+    fixed = []
+    if unit is not None and unit.extents[2] < epsilon:
+        fixed.append((unit.centre, unit.axes[:, 2]))
+    base = dict(enumerate([*fixed, *candidates(points, normals, rng), *extra_planes]))
     near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64)
             for c in dict.fromkeys(tuple(centre) for centre, _ in base.values())}
     covered = np.zeros(len(points), bool)
@@ -188,6 +193,11 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         near = remaining
         ids = near[tuple(c0)]
         selected = ids[np.abs((points[ids] - c0) @ n0) < epsilon]
+        if best < len(fixed):
+            covered[selected] = True
+            covered_area += weighted_area[selected].sum()
+            chosen.append(card_from(c0, n0, bounds, epsilon, axis=unit.axes[:, 0]))
+            continue
         p = points[selected]
         weight = area[selected] / area[selected].sum()
         centre = (p * weight[:, None]).sum(axis=0)
@@ -213,7 +223,7 @@ def split_cards(cards, max_side=None, *, texel_size=None):
     if texel_size is None and sized:
         texel_size = float(np.median(sized)) / CARD_MASK_TEXELS
     if texel_size:
-        max_side = min(max_side, (PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))) * texel_size)
+        max_side = min(max_side, PAGE_MASK_SIDE * texel_size)
     pending = [dict(card, texel_size=texel_size) for card in cards]
     result = []
     while pending:

@@ -1048,7 +1048,7 @@ class CardTests(unittest.TestCase):
                     patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'reference_variant'):
                 carded.reset_mock()
                 reference_render.reference_source(inputs.job(), inputs.scene())
-                carded.assert_called_once_with(src, settings, inputs.scene(), expected)
+                carded.assert_called_once_with(src, settings, inputs.scene(), expected, budget=variant.triangles)
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
