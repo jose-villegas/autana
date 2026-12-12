@@ -226,10 +226,12 @@ group becomes a double-sided shape with vertex colours,
 |---|---|
 | Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
 | Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
-| Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
-| Thin unit | A planar row of parallel slender parts and nearby rails, or a connected part with visible texture whose faces all fail the triangle alpha test. Rigid copies share a shape and its pages. |
+| Acceptance | Each group must meet the coverage (`CARD_COVERED_MIN`), spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. Material cards also require coverage per object. |
+| Fit order | Fit planar rows of parallel slender parts and nearby rails first. Material cards can claim any remaining triangles. A connected, fully masked part with visible texture gets a fallback unit fit only if no material card claims any of its triangles. |
+| Unit copies | All matched copies contribute probe weights to one fit. An accepted unit places its shared shape and pages on every copy, including copies outside the training views. |
 | Unit cost | The proportional budget is capped at the source triangle count for fully masked parts. The floor for every unit is the grid of quads needed to fit both axes within `CARD_MAX_SIDE`. |
-| Ordinary geometry | Rejected bars stay in the rest geometry. A fully masked part with visible texture needs a unit card unless the camera region's free-space probes never see it. Fully transparent materials draw nothing. |
+| Required claims | Each visible barred unit and each visible fully masked object needs at least one source triangle claimed by a stand-in. The camera region's free-space probes determine visibility. Fully transparent materials draw nothing. |
+| Mixed objects | The importer logs visible, unclaimed masked parts without bars by material, with part and triangle counts. These parts emit no triangles. |
 | Overrides | For material candidates, `never` excludes and `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
 Material cards follow this fit.
@@ -305,7 +307,7 @@ chart. No `textures.toml` entry is needed.
 |---|---|
 | Triangle limits | Each copy draws its card and each prototype stores it; both totals are charged before allocating the remaining geometry. |
 | Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
-| Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. `exclude_units` reserves unit triangles when resolving a material match. Each source triangle belongs to at most one stand-in. |
+| Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. `exclude_units` reserves only barred units when resolving a material match. Each source triangle belongs to at most one stand-in. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
@@ -474,7 +476,7 @@ meshoptimizer's position precision.
 | Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
 | Source reduction | Each source part collapses to its error limit. | Lone flaps with a free edge |
 | Cluster levels | Cluster groups simplify to coarser levels. | Group borders and lone flaps with a free edge |
-| Fully masked object | The alpha mask rejects every source triangle. The object has no floor and emits zero triangles. | — |
+| Fully masked object | The alpha mask rejects every source triangle. The object has no rest geometry floor and needs a card if visible. | — |
 
 With flap locks, `simplify_sloppy` keeps the flap triangles even at a target
 of zero.

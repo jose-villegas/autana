@@ -1,5 +1,7 @@
 """Synthetic thin units from connected source parts through shared MASK1 pages."""
 
+import contextlib
+import io
 import pathlib
 import sys
 import tempfile
@@ -129,6 +131,7 @@ class ThinUnitTests(unittest.TestCase):
 
     def bake_masks(self, *, masked):
         settings, count = self.source_fixture(masked=masked)
+        settings.cards.never = ['leaf']
         source = load_source(settings)
         keep, _ = triangle_mask(source.p, source.uv, source.tri_v, source.tri_t, source.tri_m,
                                 source.textures, settings.alpha_keep)
@@ -181,6 +184,7 @@ class ThinUnitTests(unittest.TestCase):
     def test_subpixel_railing_keeps_off_centre_hits(self):
         # A pitch spans one panel pixel. Its stripe hits a quarter-pixel ray but misses the centre.
         settings, _ = self.source_fixture(masked=True, phase_shift=0.25, stripe_kept=STRIPE_TEXELS // 4)
+        settings.cards.never = ['leaf']
         source = load_source(settings)
         self.assertEqual(len(decide.source_units(source, settings.alpha_keep)), 1)
         panel, _, _ = emit.bake_inputs()
@@ -195,15 +199,59 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(report['covered'], report['held_out']['recall'])
         self.assertEqual(report['spill'], 1 - report['held_out']['precision'])
 
-    def test_masked_part_of_mixed_object_requires_its_own_card(self):
-        settings, count = self.source_fixture(masked=True, wall=True)
+    def mixed_leaves(self, *, material_passes, unit_passes):
+        span = BAR_COUNT * BAR_PITCH
+        settings, count = self.source_fixture(masked=True, wall=True, offsets=(0., 2 * span))
+        settings.cards.always = ['leaf']
         source = load_source(settings)
-        units = decide.source_units(source, settings.alpha_keep)
-        self.assertEqual(len(units), 1)
-        np.testing.assert_array_equal(units[0].triangles, np.arange(count))
+        source.tri_m[count:] = source.names.index('solid')
+        tried = []
+
+        def make(group):
+            unit = group.unit is not None
+            tried.append('unit' if unit else 'material')
+            objects = list(group.units) if unit else np.unique(source.tri_o[group.triangles]).tolist()
+            match, _ = emit.fit_match(source, group, objects)
+            faces = len(emit.QUAD_TRIANGLES)
+            shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.full(faces, group.material), rule=dict(match=match))
+            report = dict(covered=1., covered_area=1., seen_area=1., opaque_area=1., epsilon=settings.cards.epsilon,
+                          silhouette=1., spill=0., objects_kept=objects, triangles=faces, group='leaf')
+            passed = unit_passes if unit else material_passes
+            return (shape if passed else None), report
+
+        cards = decide.carded(source, settings, {}, make)
+        job, = albedo_jobs(settings)
+        with patch.object(mesh_import, 'load_source', return_value=source), patch.object(emit, 'carded', return_value=cards), \
+                patch.object(mesh_import, 'shade_cards'), contextlib.redirect_stderr(io.StringIO()) as capture:
+            mesh_import.bake_geometry(job, None)
+        matches = [shape['rule']['match'] for _, shape, _ in cards[0]]
+        claimed = decide.replaced_triangles(source, matches, keep_alpha=settings.alpha_keep)
+        dropped = [line for line in capture.getvalue().splitlines() if 'dropped visible masked parts' in line]
+        return tried, claimed[:count], dropped
+
+    def test_mixed_leaves_stay_in_accepted_material(self):
+        tried, claimed, dropped = self.mixed_leaves(material_passes=True, unit_passes=True)
+        self.assertEqual(tried, ['material'])
+        self.assertTrue(claimed.all())
+        self.assertEqual(dropped, [])
+
+    def test_rejected_mixed_leaves_are_logged_once(self):
+        tried, claimed, dropped = self.mixed_leaves(material_passes=False, unit_passes=False)
+        self.assertEqual(tried, ['material', 'unit'])
+        self.assertFalse(claimed.any())
+        self.assertEqual(dropped, [f'cards: leaf: dropped visible masked parts=2, triangles={len(claimed)}'])
+
+    def test_masked_part_of_mixed_object_gets_fallback_card(self):
+        tried, claimed, dropped = self.mixed_leaves(material_passes=False, unit_passes=True)
+        self.assertEqual(tried, ['material', 'unit'])
+        self.assertTrue(claimed.all())
+        self.assertEqual(dropped, [])
+
+    def test_visible_unclaimed_barred_unit_raises(self):
+        settings, _ = self.source_fixture(wall=True)
         job, = albedo_jobs(settings)
         with patch.object(emit, 'carded', return_value=([], {})):
-            with self.assertRaisesRegex(SettingsError, 'zero triangles: leaf_object'):
+            with self.assertRaisesRegex(SettingsError, r'zero triangles: leaf_object\[0\]'):
                 mesh_import.bake_geometry(job, None)
 
     def test_masked_part_floor_covers_both_split_axes(self):
@@ -213,9 +261,10 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(decide.unit_triangle_cap(unit, 1, len(unit.triangles)), 4 * len(emit.QUAD_TRIANGLES))
 
     @needs_llvm
-    def test_matched_parts_bake_once_when_one_is_out_of_view(self):
+    def test_matched_parts_place_both_when_second_is_out_of_view(self):
         span = BAR_COUNT * BAR_PITCH
-        settings, _ = self.source_fixture(masked=True, offsets=(-span - BAR_PITCH, 0., 4 * span))
+        settings, _ = self.source_fixture(masked=True, offsets=(0., 4 * span))
+        settings.cards.never = ['leaf']
         source = load_source(settings)
         views = ProbeViews([[0., 0., PROBE_DISTANCE, 0., 0., -1.]], [], {'spacing': PROBE_DISTANCE})
         with patch.object(emit.probes, 'select', return_value=views), patch.object(emit, 'pack_pages',
@@ -223,22 +272,55 @@ class ThinUnitTests(unittest.TestCase):
             accepted, _ = emit.carded(source, settings, None, {})
         self.assertEqual(pack.call_count, 1)
         self.assertEqual(len(accepted), 1)
-        group, shape, _ = accepted[0]
+        group, shape, report = accepted[0]
         self.assertEqual(len(group.copies), 2)
+        self.assertEqual(report['objects_kept'], [0, 1])
         self.assertEqual(shape['rule']['match']['unit'], [['leaf_object', 0], ['leaf_object', 1]])
 
     @needs_llvm
-    def test_only_never_seen_masked_parts_can_stay_dropped(self):
+    def test_only_visible_mixed_parts_are_logged(self):
         settings, _ = self.source_fixture(masked=True, wall=True)
         job, = albedo_jobs(settings)
         eye = np.array([0., 0., PROBE_DISTANCE])
         region = np.array([-eye - BAR_DEPTH, -eye + BAR_DEPTH])
         scene = SimpleNamespace(region=region, camera=SimpleNamespace(component=SimpleNamespace(near_z=BAR_DEPTH)))
-        with patch.object(emit, 'carded', return_value=([], {})):
+        with patch.object(emit, 'carded', return_value=([], {})), contextlib.redirect_stderr(io.StringIO()) as capture:
             mesh_import.bake_geometry(job, scene)
+            self.assertNotIn('dropped visible masked parts', capture.getvalue())
             scene.region = region + 2 * eye
-            with self.assertRaisesRegex(SettingsError, 'zero triangles: leaf_object'):
-                mesh_import.bake_geometry(job, scene)
+            mesh_import.bake_geometry(job, scene)
+            self.assertIn('dropped visible masked parts', capture.getvalue())
+
+    def test_one_claim_is_enough_for_a_fully_masked_object(self):
+        span = BAR_COUNT * BAR_PITCH
+        settings, count = self.source_fixture(masked=True, offsets=(0., 2 * span))
+        source = load_source(settings)
+        faces = len(emit.QUAD_TRIANGLES)
+        source.tri_m[faces:count] = len(source.names)
+        source.names.append('other_leaf')
+        source.textures.append(source.textures[source.names.index('leaf')])
+        settings.cards.always = ['leaf']
+        settings.cards.never = ['other_leaf']
+        material, = decide.candidates(source, settings, {}, units=[])
+        shape = dict(rule=dict(match={'material': 'leaf'}))
+        accepted = [(material, shape, dict(drawn=faces, triangles=faces))]
+        job, = albedo_jobs(settings)
+        with patch.object(mesh_import, 'load_source', return_value=source), \
+                patch.object(emit, 'carded', return_value=(accepted, {})), patch.object(mesh_import, 'shade_cards'):
+            mesh_import.bake_geometry(job, None)
+
+    def test_material_match_excludes_only_bars(self):
+        settings, count = self.source_fixture(wall=True)
+        source = load_source(settings)
+        settings.cards.always = ['leaf']
+        dropped = (np.arange(len(source.tri_v)) >= count) & (source.tri_m == source.names.index('leaf'))
+        units = decide.find_units(source.p, source.tri_v, source.tri_o, dropped)
+        barred, material = decide.candidates(source, settings, {}, units=units)
+        self.assertEqual(barred.unit.bars, BAR_COUNT)
+        self.assertIsNone(material.unit)
+        match, targets = emit.fit_match(source, material, [source.object_names.index('leaf_object')])
+        np.testing.assert_array_equal(targets, dropped)
+        np.testing.assert_array_equal(decide.replaced_triangles(source, [match], units=units), dropped)
 
     def test_unit_match_resolves_only_its_triangles_on_fresh_load(self):
         settings, count = self.source_fixture(wall=True)
@@ -253,7 +335,7 @@ class ThinUnitTests(unittest.TestCase):
     def test_bake_refuses_a_unit_and_material_card_claiming_one_triangle(self):
         settings, _ = self.source_fixture()
         source = load_source(settings)
-        unit, = decide.unit_candidates(source, settings, {})
+        unit, = decide.candidates(source, settings, {})
         owner = source.object_names[unit.owner(unit.copies[0])]
         unit_shape = dict(rule=dict(match={'unit': [[owner, 0]]}))
         material_shape = dict(rule=dict(match={'material': source.names[unit.material]}))

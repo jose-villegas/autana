@@ -126,16 +126,18 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
     bounds = src.p[src.tri_v[ids]].reshape(-1, 3) if unit is not None else None
     radius = CARD_RADIUS if unit is None else max(CARD_RADIUS, 2 * np.linalg.norm(unit.extents))
 
-    def fit(objects, epsilon, scale, *, baked=None):
+    def fit(objects, epsilon, scale):
         kept = np.isin(owners, objects) if not repeated else np.ones(len(owners), bool)
         active_ids = ids[np.isin(triangle_owners, objects)] if not repeated else ids
         active_samples = sampled if kept.all() else tuple(values[kept] for values in sampled)
-        active_group = group.keeping(objects) if repeated else group
+        active_group = group.keeping(objects) if repeated and unit is None else group
         active_copies = active_group.copies
         copy_weights = {obj: by_copy[obj] for obj in objects} if repeated else {}
         active_weights = weights if kept.all() else weights[kept]
         if repeated:
             active_weights = sum(copy_weights.values())
+            if unit is not None:
+                copy_weights = {}
         active_source = sub if len(active_ids) == len(ids) else with_triangles(
             src, src.tri_v[active_ids], src.tri_t[active_ids], src.tri_m[active_ids])
         match, targets = fit_match(src, active_group, objects)
@@ -159,7 +161,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
             training = score_views(*args, views.training, **options)
             ring_iou = silhouette_iou(*args, ring, **options)
             scores.update(covered=training['recall'] or 0., spill=1 - (training['precision'] or 0.),
-                          object_coverage=training['object_coverage'], seen_area=training['expected'])
+                          seen_area=training['expected'])
             if decide.slab_passes(scores) and decide.volume_passes(training['iou'], ring_iou):
                 scores['held_out'] = score_views(*args, views.held_out, **options)
             return training['iou'], ring_iou
@@ -173,12 +175,6 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
                                              near_floor=near_floor, targets=targets)
             total = visible @ pixel_area
             return float((missing @ pixel_area) / total) if total else 0.0
-
-        if baked is not None:
-            shape, report = baked
-            silhouette, ring_iou = measure_silhouettes(shape)
-            shape['rule'] = dict(match=match)
-            return shape, dict(report, silhouette=silhouette, ring_iou=ring_iou, **scores)
 
         card_query = RayQuery(active_source.p, active_source.tri_v, hit_filter=AlphaTest(active_source, keep_alpha))
         if epsilon is None:
@@ -203,17 +199,17 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
 
     def fit_covered(epsilon, scale):
         objects = group_objects
-        baked = None
         while True:
-            shape, report = fit(objects, epsilon, scale, baked=baked)
+            shape, report = fit(objects, epsilon, scale)
             if report is None:
                 return None, None
+            if unit is not None:
+                report['objects_kept'] = objects
+                return shape, report
             covered = decide.covered_objects(report['object_coverage'])
             report['objects_kept'] = covered
             if not covered or len(covered) == len(objects):
                 return (shape if covered else None), report
-            if unit is not None:
-                baked = shape, report
             objects = covered
 
     best_rank = ()

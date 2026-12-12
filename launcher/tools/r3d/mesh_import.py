@@ -343,10 +343,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         with recorder.step("cards", len(src.tri_v)) as step:
             units = card_decide.source_units(src, settings.alpha_keep)
             if units:
-                claimed = np.zeros(len(src.tri_v), bool)
-                for unit in units:
-                    claimed[unit.triangles] = True
-                unit_owned = claimed[keep]
+                unit_owned = card_decide.barred_triangles(src, units)[keep]
             accepted_cards, card_report = card_emit.carded(src, settings, scene, selected,
                                                           budget=renderer.variant.triangles, units=units)
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
@@ -377,7 +374,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
     elif settings.alpha_keep is not None:
         units = card_decide.source_units(src, settings.alpha_keep)
-    card_decide.check_masked_parts(src, settings, scene, units, accepted_cards)
+    card_decide.check_masked_parts(src, settings, scene, units, masked_objects, ownership.claimed)
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
