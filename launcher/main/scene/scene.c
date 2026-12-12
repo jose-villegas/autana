@@ -120,12 +120,14 @@ scene_set_take(memory_take_fn take) {
 
 typedef struct {
     anim_tracks_t tracks;
+    scene_director_blocks_t blocks;
     uint16_t shared;
 } director_clip_t;
 
 typedef struct {
     director_clip_t* clips;
-    uint16_t unique_count, field_count;
+    uint16_t unique_count, field_count, driver_count, block_fields;
+    size_t time_keys, clip_keys;
 } director_load_t;
 
 static scene_t*
@@ -134,7 +136,16 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
     const size_t directors_at =
         mem_carve(&total, asset->director_count * sizeof(scene_director_t), alignof(scene_director_t));
     const size_t tracks_at = mem_carve(&total, load->unique_count * sizeof(anim_tracks_t), alignof(anim_tracks_t));
-    const size_t fields_at = mem_carve(&total, load->field_count * sizeof(anim_bound_t), alignof(anim_bound_t));
+    const size_t fields_at =
+        mem_carve(&total, (load->field_count - load->block_fields) * sizeof(anim_bound_t), alignof(anim_bound_t));
+    const size_t drivers_at =
+        mem_carve(&total, load->driver_count * sizeof(scene_director_driver_t), alignof(scene_director_driver_t));
+    if (load->clip_keys > SIZE_MAX - total
+        || load->time_keys > (SIZE_MAX - total - load->clip_keys) / sizeof(uint32_t)) {
+        return NULL;
+    }
+    const size_t times_at = mem_carve(&total, load->time_keys * sizeof(uint32_t), alignof(uint32_t));
+    const size_t slots_at = mem_carve(&total, load->clip_keys, alignof(uint8_t));
     uint8_t* block = scene_allocate_kept(total);
     if (block == NULL) {
         return NULL;
@@ -149,6 +160,9 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
         scene->directors = (scene_director_t*)(void*)(block + directors_at);
         scene->director_fields = (anim_bound_t*)(void*)(block + fields_at);
         anim_tracks_t* tracks = (anim_tracks_t*)(void*)(block + tracks_at);
+        scene_director_driver_t* drivers = (scene_director_driver_t*)(void*)(block + drivers_at);
+        uint32_t* times_ms = (uint32_t*)(void*)(block + times_at);
+        uint8_t* slots = block + slots_at;
         uint16_t copied = 0, field_first = 0;
         for (int d = 0; d < asset->director_count; d++) {
             const scene_asset_director_t* row = &asset->directors[d];
@@ -159,8 +173,16 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
             scene_director_t* director = &scene->directors[d];
             director->tracks = &tracks[source->shared];
             director->field_first = field_first;
-            director->field_count = director->tracks->count;
-            field_first += director->field_count;
+            field_first += director->tracks->count - source->blocks.field_count;
+            if (source->blocks.drivers != 0) {
+                const scene_director_blocks_t* blocks = &source->blocks;
+                director->drivers = drivers;
+                director->times_ms = times_ms;
+                director->slots = slots;
+                drivers += blocks->drivers;
+                times_ms += blocks->time_keys;
+                slots += blocks->clip_keys;
+            }
             anim_playhead_init(&director->clock, (anim_wrap_t)row->wrap);
             director->clock.paused = !(row->flags & SCENE_ASSET_DIRECTOR_PLAY);
         }
@@ -203,12 +225,11 @@ request_pack_async(const char* id, asset_id_t parts, entity_t root) {
     return asset_store_load_async(pack, NULL, root);
 }
 
-static size_t
+static void
 copy_id(char* out, size_t capacity, const char* id) {
     const size_t length = mathi_clamp_u64(strlen(id), 0, capacity - 1U);
     (void)memcpy(out, id, length);
     out[length] = '\0';
-    return length;
 }
 
 scene_failure_t
@@ -219,14 +240,10 @@ scene_failure_make(scene_status_t status, asset_status_t asset, const char* what
 }
 
 scene_failure_t
-scene_failure_field(scene_status_t status, asset_status_t asset, const char* name, const char* field) {
-    scene_failure_t out = {status, asset, ""};
-    const size_t field_bytes = mathi_clamp_u64(strlen(field), 0, sizeof out.what - sizeof ".");
-    const size_t name_bytes = copy_id(out.what, sizeof out.what - field_bytes - 1U, name);
-    out.what[name_bytes] = '.';
-    const size_t field_start = name_bytes + 1U;
-    copy_id(out.what + field_start, sizeof out.what - field_start, field);
-    return out;
+scene_binding_failure(asset_status_t status, const anim_binding_t* binding) {
+    scene_failure_t failure = {SCENE_ERR_ASSET, status, ""};
+    (void)anim_binding_describe(binding, failure.what, sizeof failure.what);
+    return failure;
 }
 
 bool
@@ -604,6 +621,7 @@ read_directors(const scene_asset_t* asset, const asset_pack_t* pack, const char*
     if (load->clips == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, id);
     }
+    memset(load->clips, 0, asset->director_count * sizeof *load->clips);
     for (int d = 0; d < asset->director_count; d++) {
         const char* clip = asset->directors[d].clip;
         director_clip_t* row = &load->clips[d];
@@ -612,11 +630,15 @@ read_directors(const scene_asset_t* asset, const asset_pack_t* pack, const char*
             previous++;
         }
         if (previous != d) {
-            *row = load->clips[previous];
+            row->tracks = load->clips[previous].tracks;
+            row->shared = load->clips[previous].shared;
         } else {
-            const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &row->tracks);
+            anim_binding_t rejected;
+            const asset_status_t status =
+                scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &row->tracks, &rejected);
             if (status != ASSET_OK) {
-                return scene_failure_make(SCENE_ERR_ASSET, status, clip);
+                return rejected.path != NULL ? scene_binding_failure(status, &rejected)
+                                             : scene_failure_make(SCENE_ERR_ASSET, status, clip);
             }
             row->shared = load->unique_count++;
         }
@@ -630,7 +652,7 @@ read_directors(const scene_asset_t* asset, const asset_pack_t* pack, const char*
 
 /* A lender cannot reclaim refused scene blocks, so check writers with scratch rows first. */
 static scene_failure_t
-check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const director_load_t* load, const char* id,
+check_writers(const scene_asset_t* asset, const asset_pack_t* pack, director_load_t* load, const char* id,
               scene_field_mask_t** out) {
     scene_failure_t result = scene_failure_make(SCENE_OK, ASSET_OK, id);
     *out = NULL;
@@ -652,6 +674,23 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const direct
         const scene_asset_director_t* row = &asset->directors[d];
         result = scene_animation_claim_clip(&claims, &targets, &load->clips[d].tracks, row->clip, ANIM_BIND_NO_SELF,
                                             NULL, row);
+        if (result.status != SCENE_OK) {
+            break;
+        }
+        scene_director_blocks_t* blocks = &load->clips[d].blocks;
+        result = scene_director_check_blocks(asset, row, &load->clips[d].tracks, blocks);
+        if (result.status != SCENE_OK) {
+            break;
+        }
+        if (blocks->time_keys > SIZE_MAX / sizeof(uint32_t) - load->time_keys
+            || blocks->clip_keys > SIZE_MAX - load->clip_keys) {
+            result = scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, row->clip);
+            break;
+        }
+        load->driver_count += blocks->drivers;
+        load->block_fields += blocks->field_count;
+        load->time_keys += blocks->time_keys;
+        load->clip_keys += blocks->clip_keys;
     }
     scene_field_mask_t* owned = scratch + asset->entity_count;
     for (int a = first; result.status == SCENE_OK && a < asset->animator_count;
@@ -661,7 +700,7 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, const direct
         for (int c = 0; result.status == SCENE_OK && c < row->clip_count; c++) {
             const char* clip = asset->clips[row->first_clip + c];
             anim_tracks_t tracks;
-            const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &tracks);
+            const asset_status_t status = scene_animator_read_clip(pack, clip, ANIM_ROOT_SCENE, &tracks, NULL);
             result = status == ASSET_OK
                          ? scene_animation_claim_clip(&claims, &targets, &tracks, clip, row->entity, owned, NULL)
                          : scene_failure_make(SCENE_ERR_ASSET, status, clip);

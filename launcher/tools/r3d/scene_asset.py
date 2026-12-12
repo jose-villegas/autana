@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import NAME_BYTES
-from anim import tracks_asset
+from anim import scene_fields, tracks_asset
 from build.c_header import read_define
 from build.name_hash import NONE as HASH_NONE, name_hash
 from r3d.import_settings import (ANIM_WRAPS, BINDING_MODES, CONSTRAINT_SOURCES_MAX, DIRECTOR_WRAP_NAMES,
@@ -298,6 +298,8 @@ def check_writers(scene, clips):
     """Refuse competing writers. An animator's alternative clips share its claims."""
     claimed = set()
     skins = {row["entity"] for row in scene["skinned_renderers"]}
+    animator_clips = {entity: {name_hash(name) for name in names}
+                      for entity, director, names in clip_owners(scene) if director is None and entity in skins}
     for owner, director, names in clip_owners(scene):
         if director is None and owner in skins:
             continue
@@ -305,7 +307,19 @@ def check_writers(scene, clips):
         for clip, track, target in owned_tracks(scene, clips, owner, director, names):
             if target is None:
                 raise SceneError(f"clip {clip}: unresolved track {track['path']!r}")
-            field = (target, track["component"], track["field"])
+            component = track["component"]
+            if component in scene_fields.DIRECTOR_ONLY and director is None:
+                raise SceneError(f"clip {clip}: {track['name']} needs a director")
+            if component == scene_fields.ANIMATOR:
+                if target not in animator_clips:
+                    raise SceneError(f"clip {clip}: {track['name']} needs a target with skinned_renderer and animator")
+                if track["field"] == tracks_asset.CLIP_FIELD:
+                    for value in track["values"]:
+                        selected = scene_fields.decode_name(value)
+                        if selected not in animator_clips[target]:
+                            entity = scene["entities"][target]["name"]
+                            raise SceneError(f"clip {clip}: {track['name']} [{selected:08x}] is absent from {entity}'s clips")
+            field = (target, component, track["field"])
             if field in claimed or (director is not None and field in owned):
                 raise SceneError(f"clip {clip}: multiple writers for {scene['entities'][target]['name']}.{track['field']}")
             owned.add(field)

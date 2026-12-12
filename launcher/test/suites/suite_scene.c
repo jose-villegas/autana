@@ -257,9 +257,10 @@ typedef struct {
     vec3f_t ambient;
     float intensity;
     float tonemap_white;
+    bool timeline_clips;
 } skin_fixture_options_t;
 
-static const skin_fixture_options_t SKIN_OPTIONS = {R3D_SKIN_LIGHT_DIRECT, 0, {0.25F, 0.5F, 0.75F}, 0.3F, 0.4F};
+static const skin_fixture_options_t SKIN_OPTIONS = {R3D_SKIN_LIGHT_DIRECT, 0, {0.25F, 0.5F, 0.75F}, 0.3F, 0.4F, false};
 
 static const scene_spec_t SCENES[] = {
     /* a camera, a red quad at the origin and a green one 4 units right */
@@ -600,7 +601,8 @@ put_scene_header(uint8_t* entry, const uint16_t* counts, const size_t* sizes, ui
 static void
 make_scene_entry_with_skin(uint8_t* entry, const scene_spec_t* s, const skin_fixture_options_t* options) {
     const uint16_t skins = s->skinned;
-    const uint16_t clips = camera_clip_count(s) + 2 * skins;
+    const int skin_clips = options->timeline_clips ? 3 : 2;
+    const uint16_t clips = camera_clip_count(s) + skin_clips * skins;
     const uint16_t lights = s->lit;
     const uint16_t counts[SCENE_ASSET_PART_COUNT] = {s->entity_count,
                                                      s->entity_count,
@@ -637,14 +639,17 @@ make_scene_entry_with_skin(uint8_t* entry, const scene_spec_t* s, const skin_fix
     for (uint16_t i = 0; i < skins; i++) {
         const scene_asset_skinned_renderer_t skin = {.entity = i, .mesh = "red", .skin = "rig.quad", .skeleton = "rig"};
         const scene_asset_animator_t animator = {.entity = i,
-                                                 .clip_count = 2,
-                                                 .first_clip = 2 * i,
+                                                 .clip_count = skin_clips,
+                                                 .first_clip = skin_clips * i,
                                                  .default_clip = options->default_clip,
                                                  .wrap = ANIM_CLAMP};
         memcpy(entry + offsets[SCENE_ASSET_SKINS] + sizeof skin * i, &skin, sizeof skin);
         memcpy(entry + offsets[SCENE_ASSET_ANIMATORS] + sizeof animator * i, &animator, sizeof animator);
-        memcpy(entry + offsets[SCENE_ASSET_CLIPS] + ASSET_NAME_MAX * 2 * i, "rig.move", sizeof "rig.move");
-        memcpy(entry + offsets[SCENE_ASSET_CLIPS] + ASSET_NAME_MAX * (2 * i + 1), "rig.back", sizeof "rig.back");
+        static const char TIMELINE_CLIPS[][ASSET_NAME_MAX] = {"idle", "walk", "gallop"};
+        static const char RIG_CLIPS[][ASSET_NAME_MAX] = {"rig.move", "rig.back"};
+        const char (*names)[ASSET_NAME_MAX] = options->timeline_clips ? TIMELINE_CLIPS : RIG_CLIPS;
+        memcpy(entry + offsets[SCENE_ASSET_CLIPS] + ASSET_NAME_MAX * skin_clips * i, names,
+               ASSET_NAME_MAX * skin_clips);
     }
     int clip = 0;
     for (int i = 0; i < s->camera_count; i++) {
@@ -777,24 +782,30 @@ scene_test_director_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, co
                                .camera_count = 1,
                                .entities = {{"red", IDENTITY}, {"camera", CAMERA_AT(0)}, {"child", IDENTITY}},
                                .cameras = {{1, CLEAR_RGB, property ? "flight" : ""}}};
-    const skin_fixture_options_t options = {.default_clip = 0};
-    uint32_t end = scene_entry_size(&spec);
+    const skin_fixture_options_t options = {.default_clip = property ? 0 : 1, .timeline_clips = !property};
+    const uint32_t base_size = scene_entry_size(&spec) + (property ? 0 : ASSET_NAME_MAX);
+    uint32_t end = base_size;
     for (int part = SCENE_ASSET_DIRECTORS; part < SCENE_ASSET_PART_COUNT; part++) {
         end += (uint32_t)(counts[part] * sizes[part]);
     }
-    *pack = test_pack_begin(bytes, capacity, RIG_ENTRIES + 5);
+    *pack = test_pack_begin(bytes, capacity, RIG_ENTRIES + 5 + (property ? 0 : 3));
     make_rig_entries(pack, &options);
+    if (!property) {
+        make_rig_clip(pack, "idle", "root", ANIM_ROOT_SKELETON, RIG_AXIS_X, 0);
+        make_rig_clip(pack, "walk", "root", ANIM_ROOT_SKELETON, RIG_AXIS_X, RIG_TRAVEL);
+        make_rig_clip(pack, "gallop", "root", ANIM_ROOT_SKELETON, RIG_AXIS_X, 2 * RIG_TRAVEL);
+    }
     make_quad_entry(test_pack_add(pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES), 255, 0, 0, 1);
     make_clip_entry(test_pack_add(pack, "flight", ANIM_TRACKS_ASSET, FLIGHT_BYTES), ANIM_VALUE_VEC3, 2);
     uint8_t* entry = test_pack_add(pack, spec.id, SCENE_ASSET, end);
     make_scene_entry_with_skin(entry, &spec, &options);
-    uint32_t offset = scene_entry_size(&spec);
+    uint32_t offset = base_size;
     for (int part = SCENE_ASSET_DIRECTORS; part < SCENE_ASSET_PART_COUNT; part++) {
         test_pack_put16(entry + SCENE_ASSET_AT_COUNTS + part * sizeof(uint16_t), counts[part]);
         test_pack_put32(entry + SCENE_ASSET_AT_OFFSETS + part * sizeof(uint32_t), offset);
         offset += (uint32_t)(counts[part] * sizes[part]);
     }
-    const uint32_t static_bytes = scene_entry_size(&spec);
+    const uint32_t static_bytes = base_size;
     uint8_t* still = test_pack_add(pack, SCENE_TEST_STATIC_ID, SCENE_ASSET, static_bytes);
     make_scene_entry_with_skin(still, &spec, &options);
     return entry;
@@ -1607,7 +1618,7 @@ test_a_malformed_entry_a_missing_clip_or_track_and_a_mesh_id_fail_naming_the_ent
     fixture();
     expect_failure(BAD_SCENE, ASSET_ERR_FORMAT, BAD_SCENE);
     expect_failure("test_lost", ASSET_ERR_NOT_FOUND, "nowhere");
-    expect_failure("test_skewed", ASSET_ERR_FORMAT, "skewed");
+    expect_failure("test_skewed", ASSET_ERR_FORMAT, ANIM_TARGET_SELF ":TRNS.position");
     expect_failure("red", ASSET_ERR_TYPE, "red"); /* a mesh, not a scene */
     TEST_ASSERT_EQUAL_INT(0, loaded_count());
 }
@@ -5637,7 +5648,7 @@ test_clip_bind_failure_names_the_first_rejected_clip(void) {
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         anim_tracks_t tracks;
         anim_binding_t binding;
-        TEST_ASSERT_EQUAL_INT(ASSET_OK, anim_tracks_from_pack(&fx.pack, cases[i].clips[0], &tracks));
+        TEST_ASSERT_EQUAL_INT(ASSET_OK, anim_tracks_from_pack(&fx.pack, cases[i].clips[0], &tracks, NULL));
         TEST_ASSERT_EQUAL_INT(ASSET_OK, anim_tracks_binding_at(&tracks, 0, &binding));
         memcpy((char*)(uintptr_t)binding.path, cases[i].missing, strlen(cases[i].missing));
         TEST_ASSERT_TRUE(animator_set_clips(entity, cases[i].skeleton, &cases[i].clips[1], 1, NULL));

@@ -2,6 +2,7 @@
 scene file says, what it refuses to read, and the pack build_pack makes of a
 scene. The firmware's reader of the same bytes is suite_scene.c."""
 
+import importlib.util
 import pathlib
 import math
 import re
@@ -16,7 +17,8 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
-from anim import tracks_asset  # noqa: E402
+from anim import keys_file, scene_fields, tracks_asset  # noqa: E402
+from gltf import gltf_read  # noqa: E402
 from anim_probe import write_camera_clip  # noqa: E402
 from asset.asset_pack import NAME_BYTES, parse_pack  # noqa: E402
 from r3d import build_pack, scene_asset  # noqa: E402
@@ -852,6 +854,66 @@ class ClipScaleTests(unittest.TestCase):
 
 class ScenePackTests(SceneFiles):
     """build_pack: a scene's pack holds its entry, its meshes and its camera's clip."""
+
+    def test_pack_writer_policy_follows_the_column(self):
+        clip = "move"
+        objects = SceneParentTests.objects(("prop", "empty", None))
+        objects[0].components["animator"] = SimpleNamespace(clips=[clip], default_clip=None, wrap="loop")
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        track = dict(track="prop", field="position", interp="step", keys=[dict(t=0, v=[0, 0, 0])])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation=clip, duration=1, tracks=[track])))
+        entry = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+        rows = [("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
+                (clip, tracks_asset.TYPE, to_engine(tracks_asset.TYPE, entry))]
+        build_pack.validate_scene_tracks(rows)
+
+        header = scene_fields.MAIN / "scene/scene_internal.h"
+        read_text = pathlib.Path.read_text
+
+        def restrict_transform(path, *args, **kwargs):
+            source = read_text(path, *args, **kwargs)
+            if path == header:
+                source, count = re.subn(r"(X\(TRANSFORM,[^\n]*?, )ANY_WRITER\)", r"\1DIRECTOR_ONLY)", source)
+                self.assertEqual(count, 1)
+            return source
+
+        spec = importlib.util.spec_from_file_location("restricted_scene_fields", scene_fields.__file__)
+        fields = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fields)
+        with patch.object(pathlib.Path, "read_text", restrict_transform), patch.object(scene_asset, "scene_fields", fields):
+            with self.assertRaisesRegex(SettingsError, "room: clip move: .*needs a director"):
+                build_pack.validate_scene_tracks(rows)
+
+    def test_pack_checks_clip_names_against_the_target_animator(self):
+        source = write_import(self.root, "rig.import.toml", source='[source]\npath = "rig.glb"\ncredit = "test"\n',
+                              body=NO_LEVELS)
+        actor = (renderer("rig.import.toml", name="actor").replace("mesh_renderer", "skinned_renderer")
+                 + '[objects.animator]\nclips = ["move"]\n')
+        camera = lens("clips/fly.anim.toml", role="performer").replace('performer = "camera"', 'performer = "actor"')
+        document, binary = rig()
+        with mock.patch("r3d.skin_pack.load_rig", return_value=(source, document, binary, 5)):
+            scene = self.entry(actor + camera)
+        rows = [("hall", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))]
+        for selected in ("move", "missing"):
+            with self.subTest(selected=selected):
+                track = dict(track="performer", field="clip", blocks=[dict(t=0, clip=selected)])
+                doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="fly", duration=1, tracks=[track])))
+                clip = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+                entries = rows + [("fly", tracks_asset.TYPE, to_engine(tracks_asset.TYPE, clip))]
+                if selected == "move":
+                    build_pack.validate_scene_tracks(entries)
+                else:
+                    with self.assertRaisesRegex(SettingsError, r"hall.*fly.*performer:ANMR\.clip.*actor"):
+                        build_pack.validate_scene_tracks(entries)
+
+    def test_pack_refuses_animator_role_on_unskinned_entity(self):
+        self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml", role="performer"))
+        track = dict(track="performer", field="clip", blocks=[dict(t=0, clip="idle")])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="fly", duration=1, tracks=[track])))
+        clip = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+        with mock.patch.object(tracks_asset, "bake", return_value=clip):
+            with self.assertRaisesRegex(SettingsError, r"hall.*fly.*performer:ANMR\.clip.*skinned_renderer"):
+                build_pack.pack_bytes([self.root])
 
     def test_the_pack_holds_the_entry_every_mesh_and_the_clip_which_makes_no_pack_of_its_own(self):
         path = self.scene(renderer("a.import.toml") + renderer("b.import.toml") + lens("clips/fly.anim.toml"))

@@ -364,6 +364,22 @@ animator's clips. `default_clip` names one of those clips; absent, nothing plays
 `wrap` is `loop` (default) or `clamp`. Without an animator the skin uses its
 rest pose. Each component occurs once per entity.
 
+A director's [clip block track](../animation/Animation-Tracks.md#clip-blocks)
+owns clip selection and playback on its bound animator. Runtime animator
+setters return false while the director owns `clip`. Scene load reports the
+role path, field and clip hash if a clip name cannot resolve.
+
+| Sample | Rule |
+|---|---|
+| Local clip time | From block start `s` to time `t`, take $`\left\lfloor \frac{\sum(\mathrm{segment\_ms} \times \mathrm{speed\_q16})}{\texttt{ANIM\_PLAYHEAD\_SPEED\_ONE}} \right\rfloor`$ and apply the animator's wrap mode. Each segment has one step speed. |
+| Blend-in weight | Divide elapsed time since the block start by the blend length, up to 1. |
+| Preceding block during blend | Sample from its own start with the same speed integration. |
+| Interrupted blend | Use the immediately preceding block as the blend source. |
+
+Before the first block, the skin uses its rest pose. At each millisecond, seek
+matches the director's written values and playback layer state. Seek poses
+immediately. The skin palette matches play on frames when its pose tier poses.
+
 A clip may animate the scale of an entity with children only if its three axes
 stay equal (within the scale tolerance) at every key and every cubic tangent.
 
@@ -393,8 +409,9 @@ bind = { camera = "camera", lead = "subject" }
 | `wrap` | `hold` retains the final frame. `loop` returns to the start at the duration. Default `hold`. |
 | `play` | Start playing when loaded. Default `false`. |
 
-A timeline can drive transforms and camera lenses. Missing roles or child
-paths fail at load. A field claimed twice fails with the name `object.field`.
+A timeline can drive transforms, camera lenses and skinned animators. Scene
+load rejects missing roles, missing child paths and competing field writers.
+Animator roles require both `skinned_renderer` and `animator` on their target.
 Author role names in the [keys file](../animation/Animation-Tracks.md#keys-files).
 
 For a flight, bind the camera track to the camera object. The camera can
