@@ -4,6 +4,7 @@
     python launcher/tools/r3d/build_pack.py -o DIR [--image FILE] [PATH ...] [--replace NAME=FILE ...]
                                             [--skip-unlocked FILE]
     python launcher/tools/r3d/build_pack.py --pack-of ID [PATH ...]
+    python launcher/tools/r3d/build_pack.py --formats
 
 Each PATH is an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, an
 .icons.toml, a .curve.toml, a .sound.toml or a folder searched for these
@@ -40,7 +41,12 @@ it. What the cache lacks is downloaded, so a cold cache needs the network once;
 each; --skip-unlocked FILE instead leaves out a pack whose bakes only lack
 their lock rows, writing its name to FILE. The lock is this repository's: a
 mesh of a scene outside it is the file beside it.
---pack-of prints the pack that holds entry ID. Run from the repository
+--formats prints, as JSON, every versioned entry format this tool writes and
+its version: each writer it loads names them in its VERSIONS, read from the
+reader's header (build/c_header.py read_versions), so a reader can tell
+whether this checkout writes the packs it reads. An unversioned format (LMSH,
+whose VERSIONS is empty) is not covered. --pack-of prints the pack
+that holds entry ID. Run from the repository
 root; standard library only, and no mesh or sound is baked. Packs are build
 products, never committed.
 """
@@ -48,6 +54,7 @@ products, never committed.
 import argparse
 import functools
 import hashlib
+import json
 import math
 import os
 import pathlib
@@ -56,7 +63,8 @@ import sys
 import tempfile
 import tomllib
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+TOOLS = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
 
 from bake import bake  # noqa: E402
 from build.c_header import read_define  # noqa: E402
@@ -529,6 +537,18 @@ def list_reads(paths, folder):
         listing.write(f"packs: {names}" + chr(10))
 
 
+def written_formats():
+    """{define: version} of every versioned entry format this tool writes: each
+    loaded writer's VERSIONS (build/c_header.py read_versions). Exact in a fresh
+    run of this script, which loads every writer at the top."""
+    formats = {}
+    for module in list(sys.modules.values()):
+        where = getattr(module, "__file__", None)
+        if where and pathlib.Path(where).resolve().is_relative_to(TOOLS):
+            formats.update(getattr(module, "VERSIONS", {}))
+    return dict(sorted(formats.items()))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("paths", nargs="*", help="import, scene, clip or icon set files, or folders; launcher/main when omitted")
@@ -539,6 +559,8 @@ def main(argv=None):
                         help="take mesh NAME from FILE: a scratch bake beside the committed ones")
     parser.add_argument("--host-provenance", action="store_true", help="record input digests for host id captures")
     parser.add_argument("--pack-of", metavar="ID", help="print the pack that holds entry ID and write nothing")
+    parser.add_argument("--formats", action="store_true",
+                        help="print every versioned entry format written and its version, as JSON, and write nothing")
     parser.add_argument("--bake-cache", metavar="DIR", help="the bake cache; the user cache when omitted")
     parser.add_argument("--offline", action="store_true", help="never download a bake the cache lacks")
     parser.add_argument("--max-influences", type=int, choices=skin_asset.INFLUENCES, default=skin_asset.DEFAULT_INFLUENCES,
@@ -549,6 +571,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     paths = args.paths or [DEFAULT_SEARCH]
     try:
+        if args.formats:
+            print(json.dumps(written_formats(), indent=1))
+            return 0
         if args.pack_of:
             holder = [name for name, entries in pack_files(paths).items() if args.pack_of in entries]
             if not holder:

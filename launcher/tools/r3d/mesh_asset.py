@@ -14,6 +14,7 @@ from build.c_header import read_define
 MESH_HEADER = Path(__file__).resolve().parents[2] / "main" / "render" / "r3d_lit_mesh.h"
 
 TYPE = b"LMSH"
+VERSIONS = {}  # LMSH carries no version: build_pack.py --formats cannot vouch for it
 BLOB_HEADER = struct.Struct("<12I")
 POSITION_SCALE_INDEX = 4
 # Ranges, box, double_sided, a reserved byte and back_first (r3d_lit_cluster_t).

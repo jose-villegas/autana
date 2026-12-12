@@ -11,7 +11,7 @@ import tomllib
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from build.c_header import read_define, read_defines
+from build.c_header import read_define, read_defines, read_versions
 
 TYPE = b"SOND"
 SUFFIX = ".sound.toml"
@@ -19,8 +19,10 @@ SOUND_HEADER = TOOLS.parent / "main/sound/sound_format.h"
 ADPCM_HEADER = TOOLS.parent / "main/audio/audio_adpcm.h"
 
 
-VERSION, HEADER_SIZE, ALIGNMENT, CHANNELS, DEFAULT_BLOCK_FRAMES, PCM_BYTES = read_defines(
-    SOUND_HEADER, "SOUND_", ("VERSION", "HEADER_SIZE", "ALIGNMENT", "CHANNELS", "DEFAULT_BLOCK_FRAMES", "PCM_BYTES"))
+VERSIONS = read_versions(SOUND_HEADER, "SOUND_VERSION")
+VERSION, = VERSIONS.values()
+HEADER_SIZE, ALIGNMENT, CHANNELS, DEFAULT_BLOCK_FRAMES, PCM_BYTES = read_defines(
+    SOUND_HEADER, "SOUND_", ("HEADER_SIZE", "ALIGNMENT", "CHANNELS", "DEFAULT_BLOCK_FRAMES", "PCM_BYTES"))
 SAMPLE_RATE_HZ = read_define(TOOLS.parent / "main/audio/audio_out.h", "AUDIO_OUT_SAMPLE_RATE_HZ")
 AT_VERSION, AT_FORMAT, AT_CHANNELS, AT_SAMPLE_RATE, AT_FRAMES, AT_LOOP_START, AT_LOOP_END, AT_BLOCK_FRAMES, \
     AT_RESERVED16, AT_RESERVED32, AT_DATA = read_defines(SOUND_HEADER, "SOUND_AT_",
