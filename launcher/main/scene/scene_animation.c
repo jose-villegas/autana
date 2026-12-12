@@ -26,9 +26,9 @@ _Static_assert(ANIM_POSE_TRANSFORM_FIELD_COUNT + LENS_FIELD_COUNT <= sizeof(scen
                "scene animation fields fit in the claim mask");
 
 scene_anim_targets_t
-scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
+scene_anim_targets(const scene_asset_t* asset, const scene_t* scene, size_t prefix_bytes) {
     const int entities = asset->entity_count;
-    size_t end = 0;
+    size_t end = prefix_bytes;
     const size_t targets = mem_carve(&end, sizeof(anim_target_t) * (size_t)entities, alignof(anim_target_t));
     const size_t components = mem_carve(&end, sizeof(anim_component_ref_t) * (size_t)entities * SCENE_COMPONENT_COUNT,
                                         alignof(anim_component_ref_t));
@@ -48,7 +48,7 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
     }
     for (int c = 0; c < asset->camera_count; c++) {
         const int e = asset->cameras[c].entity;
-        refs[e * SCENE_COMPONENT_COUNT + SCENE_COMPONENT_LENS] =
+        refs[(e * SCENE_COMPONENT_COUNT) + SCENE_COMPONENT_LENS] =
             (anim_component_ref_t){SCENE_COMPONENTS[SCENE_COMPONENT_LENS], scene ? &scene->cameras[c].lens : NULL};
         out.targets[e].component_count = SCENE_COMPONENT_LENS + 1;
     }
@@ -188,6 +188,25 @@ lens_keys_fit(const anim_track_t* curve) {
     return true;
 }
 
+static bool
+claim_field(scene_claims_t* claims, const anim_binding_t* binding, anim_binding_location_t location,
+            scene_field_mask_t* owned) {
+    int field = location.field;
+    for (int c = 0; c < location.component; c++) {
+        field += SCENE_COMPONENTS[c]->field_count;
+    }
+    const scene_field_mask_t bit = 1U << field;
+    const scene_row_t entity = location.target;
+    if ((binding->component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding->curve))
+        || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
+        return false;
+    }
+    if (owned != NULL) {
+        owned[entity] |= bit;
+    }
+    return true;
+}
+
 scene_failure_t
 scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets, const anim_tracks_t* tracks,
                            const char* clip, int self, scene_field_mask_t* owned,
@@ -208,19 +227,9 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
         if (anim_bind_locate(&binding, targets->targets, targets->count, target, &location) != ANIM_BIND_OK) {
             return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, clip);
         }
-        int field = location.field;
-        for (int c = 0; c < location.component; c++) {
-            field += SCENE_COMPONENTS[c]->field_count;
-        }
-        const scene_field_mask_t bit = 1U << field;
-        const scene_row_t entity = location.target;
-        if ((binding.component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding.curve))
-            || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
-            return scene_failure_field(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, claims->asset->names[entity].name,
+        if (!claim_field(claims, &binding, location, owned)) {
+            return scene_failure_field(SCENE_ERR_ASSET, ASSET_ERR_FORMAT, claims->asset->names[location.target].name,
                                        binding.field);
-        }
-        if (owned != NULL) {
-            owned[entity] |= bit;
         }
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, clip);

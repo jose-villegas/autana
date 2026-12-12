@@ -101,7 +101,7 @@ fixture(test_pack_t* pack, int directors, int positions, int aims, int hinges, b
                                                      [SCENE_ASSET_AIM_CONSTRAINTS] = aims,
                                                      [SCENE_ASSET_CONSTRAINT_SOURCES] = positions || aims,
                                                      [SCENE_ASSET_HINGES] = hinges};
-    const size_t sizes[SCENE_ASSET_PART_COUNT] = {
+    static const size_t sizes[SCENE_ASSET_PART_COUNT] = {
         [SCENE_ASSET_DIRECTORS] = sizeof(scene_asset_director_t),
         [SCENE_ASSET_DIRECTOR_BINDINGS] = sizeof(scene_asset_director_binding_t),
         [SCENE_ASSET_POSITION_CONSTRAINTS] = sizeof(scene_asset_position_constraint_t),
@@ -120,9 +120,9 @@ fixture(test_pack_t* pack, int directors, int positions, int aims, int hinges, b
         {CAMERA_NAME, "rotation", ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_QUAT, TIMES, ROTATION_VALUES, KEYS, ANIM_LINEAR},
         {"red", "scale", ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES, SCALE_VALUES, KEYS, ANIM_LINEAR},
     };
-    const float times[] = {0.0F, 1.0F};
-    const float values[] = {3,    0, -10, 6, 0, -10, 1, 0, 0, 4, 0, 0, 0.5F, 0.75F, 0.25F,
-                            0.5F, 0, 0,   0, 1, 0,   0, 1, 0, 1, 1, 1, 2,    2,     2};
+    static const float times[] = {0.0F, 1.0F};
+    static const float values[] = {3,    0, -10, 6, 0, -10, 1, 0, 0, 4, 0, 0, 0.5F, 0.75F, 0.25F,
+                                   0.5F, 0, 0,   0, 1, 0,   0, 1, 0, 1, 1, 1, 2,    2,     2};
     for (int i = 0; i < TRACKS; i++) {
         test_track_row(clip, i, &tracks[i]);
     }
@@ -193,6 +193,34 @@ open_pack(test_pack_t* writer, asset_pack_t* pack) {
 }
 
 static void
+assert_same_pose(const scene_t* a, const scene_t* b) {
+    for (int e = 0; e < a->asset.entity_count; e++) {
+        TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].position, &b->locals[e].position, sizeof(vec3f_t));
+        TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].rotation, &b->locals[e].rotation, sizeof(quatf_t));
+        TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].scale, &b->locals[e].scale, sizeof(vec3f_t));
+    }
+    TEST_ASSERT_EQUAL_MEMORY(&a->cameras[0].lens, &b->cameras[0].lens, sizeof a->cameras[0].lens);
+    const scene_skinned_renderer_t* x = &a->skinned_renderers[SUBJECT];
+    const scene_skinned_renderer_t* y = &b->skinned_renderers[SUBJECT];
+    TEST_ASSERT_NOT_NULL(x->palette);
+    TEST_ASSERT_NOT_NULL(y->palette);
+    TEST_ASSERT_EQUAL_MEMORY(x->palette, y->palette, x->skin.joint_count * sizeof(*x->palette));
+}
+
+static void
+play_until(entity_t played, rng_t* random, uint32_t target) {
+    scene_t* a = columns(played);
+    director_play(director_owner(played));
+    for (uint32_t elapsed = 0; elapsed < target;) {
+        const uint32_t draw = (uint32_t)rng_below(random, STEP_MAX) + 1;
+        const uint32_t dt = draw < target - elapsed ? draw : target - elapsed;
+        a->animators[SUBJECT].drawn_radius_px = INFINITY;
+        scene_animation_step(a, dt);
+        elapsed += dt;
+    }
+}
+
+static void
 test_seek_matches_play_at_the_same_millisecond(void) {
     rng_t random;
     rng_seed(&random, RANDOM_SEED);
@@ -208,14 +236,7 @@ test_seek_matches_play_at_the_same_millisecond(void) {
             const entity_t played = load(&pack), sought = load(&pack);
             scene_t* a = columns(played);
             scene_t* b = columns(sought);
-            director_play(director_owner(played));
-            for (uint32_t elapsed = 0; elapsed < target;) {
-                const uint32_t draw = (uint32_t)rng_below(&random, STEP_MAX) + 1;
-                const uint32_t dt = draw < target - elapsed ? draw : target - elapsed;
-                a->animators[SUBJECT].drawn_radius_px = INFINITY;
-                scene_animation_step(a, dt);
-                elapsed += dt;
-            }
+            play_until(played, &random, target);
             scene_skins_settle(b);
             b->animators[SUBJECT].drawn_radius_px = INFINITY;
             TEST_ASSERT_TRUE(animator_seek(scene_row_entity(b, SUBJECT), ANIMATOR_CURRENT, target));
@@ -225,17 +246,7 @@ test_seek_matches_play_at_the_same_millisecond(void) {
             TEST_ASSERT_EQUAL_UINT32(expected, director_time_ms(director_owner(played)));
             TEST_ASSERT_EQUAL_UINT32(director_time_ms(director_owner(played)),
                                      director_time_ms(director_owner(sought)));
-            for (int e = 0; e < a->asset.entity_count; e++) {
-                TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].position, &b->locals[e].position, sizeof(vec3f_t));
-                TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].rotation, &b->locals[e].rotation, sizeof(quatf_t));
-                TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].scale, &b->locals[e].scale, sizeof(vec3f_t));
-            }
-            TEST_ASSERT_EQUAL_MEMORY(&a->cameras[0].lens, &b->cameras[0].lens, sizeof a->cameras[0].lens);
-            const scene_skinned_renderer_t* x = &a->skinned_renderers[SUBJECT];
-            const scene_skinned_renderer_t* y = &b->skinned_renderers[SUBJECT];
-            TEST_ASSERT_NOT_NULL(x->palette);
-            TEST_ASSERT_NOT_NULL(y->palette);
-            TEST_ASSERT_EQUAL_MEMORY(x->palette, y->palette, x->skin.joint_count * sizeof(*x->palette));
+            assert_same_pose(a, b);
             scene_release(sought);
             scene_release(played);
         }

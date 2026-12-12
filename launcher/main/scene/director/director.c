@@ -5,6 +5,18 @@
 
 #include "scene/scene_internal.h"
 
+static scene_row_t
+find_child(const scene_asset_t* asset, scene_row_t parent, const char* child, size_t length) {
+    const name_hash_t name = name_hash_n(child, length);
+    for (int e = parent + 1; e < asset->entity_count; e++) {
+        if (asset->parents[e] == parent && asset->names[e].hash == name && strlen(asset->names[e].name) == length
+            && memcmp(asset->names[e].name, child, length) == 0) {
+            return (scene_row_t)e;
+        }
+    }
+    return SCENE_ROW_NONE;
+}
+
 scene_row_t
 scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* director, const char* path) {
     const char* slash = strchr(path, '/');
@@ -24,16 +36,7 @@ scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* 
         if (length == 0) {
             return SCENE_ROW_NONE;
         }
-        const name_hash_t name = name_hash_n(child, length);
-        scene_row_t found = SCENE_ROW_NONE;
-        for (int e = parent + 1; e < asset->entity_count; e++) {
-            if (asset->parents[e] == parent && asset->names[e].hash == name && strlen(asset->names[e].name) == length
-                && memcmp(asset->names[e].name, child, length) == 0) {
-                found = (scene_row_t)e;
-                break;
-            }
-        }
-        parent = found;
+        parent = find_child(asset, parent, child, length);
     }
     return parent;
 }
@@ -90,7 +93,7 @@ scene_director_step(scene_t* scene, uint32_t dt_ms) {
 scene_failure_t
 scene_director_bind(scene_t* scene) {
     const scene_asset_t* asset = &scene->asset;
-    const scene_anim_targets_t targets = scene_anim_targets(asset, scene);
+    const scene_anim_targets_t targets = scene_anim_targets(asset, scene, 0);
     if (targets.block == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }

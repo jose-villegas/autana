@@ -373,7 +373,7 @@ void scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 void scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 #endif
 void scene_animation_release(scene_t* scene);
-scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_t* scene);
+scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_t* scene, size_t prefix_bytes);
 bool scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t field);
 scene_failure_t scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets,
                                            const anim_tracks_t* tracks, const char* clip, int self,
