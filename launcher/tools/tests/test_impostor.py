@@ -77,8 +77,8 @@ class OctahedralCliTests(unittest.TestCase):
         from r3d.cards.octahedral import compare
 
         job = SimpleNamespace(object=SimpleNamespace(name="mesh", components={"mesh_renderer": None}))
-        camera = SimpleNamespace(components={"camera": SimpleNamespace(region=None)})
-        scene = SimpleNamespace(renderers=[job], camera=camera)
+        camera = SimpleNamespace(components={"camera": SimpleNamespace()})
+        scene = SimpleNamespace(renderers=[job], camera=camera, region=None)
         with patch.object(compare, "load_scene", return_value=scene), redirect_stderr(StringIO()) as errors:
             with self.assertRaises(SystemExit) as raised:
                 compare.main(["scene.scene.toml", "--object", "mesh", "--match", "prototype", "--csv", "views.csv"])
