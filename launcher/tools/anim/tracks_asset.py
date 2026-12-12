@@ -17,6 +17,7 @@ import re
 import statistics
 import struct
 from build.c_enum import ASSET_TAG_WIDTH, read_define, tag_text, tag_value
+from build.c_header import read_versions
 from build.name_hash import name_hash, NONE
 import sys
 import tomllib
@@ -32,7 +33,8 @@ from anim.scene_fields import (CAMERA, TRANSFORM, VALUE_FLOAT, VALUE_VEC2, VALUE
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/anim/anim_tracks_format.h"
 TYPE = tag_text(read_define(OWNER, "ANIM_TRACKS_ASSET")).encode("ascii")
-VERSION = read_define(OWNER, "ANIM_TRACKS_VERSION")
+VERSIONS = read_versions(OWNER, "ANIM_TRACKS_VERSION")
+VERSION, = VERSIONS.values()
 HEADER = struct.Struct("<HHIIIBxH")
 ROW = struct.Struct("<HHIIIIIHBB")
 BINDING_OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/anim/anim_binding.h"

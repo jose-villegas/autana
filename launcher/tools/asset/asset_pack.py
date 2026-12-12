@@ -16,11 +16,16 @@ mean is the business of the module that owns its type.
 Standard library only.
 """
 
+import pathlib
 import struct
 import zlib
 
+from build.c_header import read_versions
+
+READER = pathlib.Path(__file__).resolve().parents[2] / "main/asset/asset_pack.h"
 MAGIC = b"APAK"
-VERSION = 1
+VERSIONS = read_versions(READER, "ASSET_PACK_VERSION")
+VERSION, = VERSIONS.values()
 HEADER = struct.Struct("<4sIIII12x")
 ENTRY = struct.Struct("<32s4sIII")
 NAME_BYTES = 32

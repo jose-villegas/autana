@@ -4,13 +4,14 @@ import math
 import pathlib
 import struct
 
-from build.c_header import read_define
+from build.c_header import read_define, read_versions
 from r3d.mesh_asset import checked_struct
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / 'main/render/probe/sh_probes.h'
 TYPE = b'SHPR'
 SUFFIX = read_define(OWNER, 'SH_PROBES_NAME_SUFFIX')
-VERSION = read_define(OWNER, 'SH_PROBES_VERSION')
+VERSIONS = read_versions(OWNER, 'SH_PROBES_VERSION')
+VERSION, = VERSIONS.values()
 SH_PROBES_FLAG_INSIDE_MASK = read_define(OWNER, 'SH_PROBES_FLAG_INSIDE_MASK')
 MASK_BITS_PER_BYTE = read_define(OWNER, 'SH_PROBES_MASK_BITS_PER_BYTE')
 SH1_OWNER = OWNER.parents[3] / 'packages/math/include/math/sh/sh1.h'
