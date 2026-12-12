@@ -1,12 +1,17 @@
-"""Cull fitted rest triangles using camera probes while preserving the cluster tree."""
+"""Cut fitted triangles no camera probe sees, from the rest and the copy shapes together, keeping the cluster tree."""
+
+from typing import NamedTuple
 
 import numpy as np
 
-from r3d import lit_mesh, log, mesh_bundle
+from r3d import lcol_asset, lit_mesh, log, mesh_bundle
 from r3d.cluster_tree import node_bounds
-from r3d.geometry import compact, face_normals
+from r3d.fit.copies import _cluster_rows, drawn_copies
+from r3d.geometry import face_normals
+from r3d.objects.instances import place
 from r3d.poses import camera_rays
 from r3d.ray_query import LAUNCH, STEP, STEP_RELATIVE, RayQuery, chunks
+from r3d.texture import uv_transfer
 from r3d.views import probes
 
 # Fewer jittered probe sets can miss visible triangles.
@@ -55,23 +60,33 @@ def seen_triangles(positions, tris, double, camera):
     return seen.reshape(2, -1).any(axis=0)
 
 
+def kept_rows(mesh, keep):
+    """`keep` over a mesh's triangles, plus the largest triangle of each finest cluster it empties, so every cluster,
+    and so every object, keeps a floor; coarser clusters stay whole."""
+    kept = np.array(keep, dtype=bool)
+    for (_, _, tb, tc, *_), fine in zip(mesh.clusters, lit_mesh.finest(mesh)):
+        rows = np.arange(tb, tb + tc)
+        if fine and not kept[rows].any():
+            _, areas = face_normals(mesh.pos, mesh.tris[rows])
+            kept[rows[np.argmax(areas)]] = True
+    return kept | ~np.repeat(lit_mesh.finest(mesh), [cluster[3] for cluster in mesh.clusters])
+
+
 def cut_clusters(mesh, keep):
-    """Compact a part in place, keeping at least one triangle per finest cluster."""
-    entries = []
+    """Compact a mesh in place to the finest triangles `keep` holds (kept_rows()); coarser clusters stay whole.
+    Returns (old vertex row of each new vertex, old triangle row of each new triangle)."""
+    entries, rows_kept = [], []
     rgb = lit_mesh.both_sides(mesh.rgb, mesh.back_rgb)
     face = lit_mesh.both_sides(mesh.face_colors, mesh.back_face_colors)
     for (_, _, tb, tc, lo, hi, double), fine in zip(mesh.clusters, lit_mesh.finest(mesh)):
         rows = np.arange(tb, tb + tc)
-        if fine:
-            kept = rows[keep[rows]]
-            if not len(kept):
-                _, areas = face_normals(mesh.pos, mesh.tris[rows])
-                kept = rows[[np.argmax(areas)]]
-            rows = kept
+        rows = rows[keep[rows]]
         tris = mesh.tris[rows]
+        rows_kept.append(rows)
         entries.append(dict(double=double, tris=tris, face=None if face is None else face[rows],
                             box=lit_mesh.box_of(mesh.pos, tris) if fine else (lo, hi)))
 
+    vertices = np.concatenate([lit_mesh.local_vertices(entry["tris"])[0] for entry in entries])
     mesh.pos, mesh.rgb, mesh.tris, mesh.clusters, mesh.face_colors = lit_mesh.lay_out(mesh.pos, rgb, entries)
     lit_mesh.split_back(mesh, mesh.back_rgb is not None or mesh.back_face_colors is not None)
     node_bounds(mesh.nodes, mesh.clusters)
@@ -79,26 +94,118 @@ def cut_clusters(mesh, keep):
         mesh.groups = lit_mesh.with_saves(mesh.lod, mesh.groups[:, :-1], mesh.clusters)
     lit_mesh.validate(mesh.pos, mesh.rgb, mesh.tris, mesh.clusters, mesh.nodes, mesh.face_colors)
     lit_mesh.validate_levels(mesh.lod, mesh.groups, mesh.clusters)
+    return vertices, np.concatenate(rows_kept)
 
 
-def cull_rest(entries, camera, morph):
-    """Trace all parts together, then trim and re-emit each part in its original order."""
-    parts = mesh_bundle.rest_parts(entries, [])
-    meshes = [lit_mesh.read_bundle_mesh(entries, name) for name in parts]
+def gather_colours(blob, old_clusters, new_clusters, rows):
+    """An LCOL entry with every set's front and back colours taken through `rows`, the old entry row (vertex for
+    RGB888, triangle for RGB565) of each new one, as cut_clusters returns them."""
+    encoding, count, back_count, sets = lcol_asset.decode(blob)
+    stride = lcol_asset.STRIDES[encoding]
+    per_vertex = encoding == lcol_asset.RGB888
+    gathered, back_total = [], 0
+    for colours in sets:
+        stored = np.frombuffer(colours, "u1").reshape(-1, stride)
+        front = stored[:count]
+        kept = front[rows]
+        back = b""
+        if back_count:
+            full = lit_mesh.filled_back(old_clusters, front, stored[count:], per_vertex)
+            back_part = lit_mesh.back_rows(new_clusters, full[rows], per_vertex)
+            back, back_total = back_part.tobytes(), len(back_part)
+        gathered.append(kept.tobytes() + back)
+    return lcol_asset.encode(encoding, len(rows), back_total, gathered)
+
+
+class Cut(NamedTuple):
+    """The cut a scene's levels take. `rest`: each rest part's mesh and the rows it keeps (kept_rows()); `shapes`:
+    each cut copy shape's name, mesh and kept rows. `corners` (world, (N, 3, 3)) holds the finest triangles traced:
+    the rest's, then each drawn copy's; `kept` whether each stays in the levels."""
+    rest: list
+    shapes: list
+    corners: np.ndarray
+    kept: np.ndarray
+
+
+def finest_faces(mesh):
+    """(finest triangle rows, their double-sided flags) of a mesh."""
+    _, faces, sided = _cluster_rows(mesh, lit_mesh.finest(mesh))
+    return faces, sided.astype(bool)
+
+
+def plan_cut(meshes, entries, copies, camera):
+    """Trace the rest parts `meshes` and every drawn copy placed in the scene as one solid. The rest keeps the
+    finest triangles a probe sees; a copy shape keeps those any of its copies shows. A textured shape (one with
+    a LUVS sibling) blocks rays but stays whole."""
     joined = lit_mesh.join_rest_meshes(meshes)
-    counts = [c[3] for c in joined.clusters]
-    fine = np.repeat(lit_mesh.finest(joined), counts)
-    sides = np.repeat([c[-1] for c in joined.clusters], counts)
-    points, faces = compact(joined.pos / joined.position_scale, joined.tris[fine])
-    seen = seen_triangles(points, faces, sides[fine], camera)
-    keep = ~fine
-    keep[fine] = seen
+    rest_rows, rest_double = finest_faces(joined)
+    corners, double = [joined.pos[joined.tris[rest_rows]] / joined.position_scale], [rest_double]
 
-    result = []
+    placements = {}
+    for row in drawn_copies(entries, copies):
+        placements.setdefault(row["mesh"], []).append(row)
+    shapes, start = [], len(rest_rows)
+    for name, rows in placements.items():
+        mesh = lit_mesh.read_bundle_mesh(entries, name)
+        fine, sides = finest_faces(mesh)
+        local = (mesh.pos[mesh.tris[fine]] / mesh.position_scale).reshape(-1, 3)
+        for row in rows:
+            corners.append(place(local, row["matrix"], row["position"]).reshape(-1, 3, 3))
+            double.append(sides)
+        shapes.append((name, mesh, fine, start, len(rows)))
+        start += len(rows) * len(fine)
+
+    corners = np.concatenate(corners)
+    seen = seen_triangles(corners.reshape(-1, 3), np.arange(corners.size // 3).reshape(-1, 3), np.concatenate(double),
+                          camera)
+    final = np.ones(len(corners), dtype=bool)
+
+    keep = np.ones(len(joined.tris), dtype=bool)
+    keep[rest_rows] = seen[:len(rest_rows)]
+    keep = kept_rows(joined, keep)
+    final[:len(rest_rows)] = keep[rest_rows]
     ends = np.cumsum([len(mesh.tris) for mesh in meshes[:-1]], dtype=np.intp)
-    for name, mesh, mask in zip(parts, meshes, np.split(keep, ends)):
-        cut_clusters(mesh, mask)
-        result.extend(lit_mesh.bundle_entries(name, mesh, morph))
-    cut = len(seen) - sum(lit_mesh.finest_count(mesh) for mesh in meshes)
-    log(f"camera probes cut {cut} of {len(seen)} finest triangles")
-    return result
+    rest = list(zip(meshes, np.split(keep, ends)))
+
+    keys = {key for key, _, _ in entries}
+    cut_shapes = []
+    for name, mesh, fine, first, count in shapes:
+        if uv_transfer.name_for_mesh(name) in keys:
+            continue
+        span = slice(first, first + count * len(fine))
+        keep = np.ones(len(mesh.tris), dtype=bool)
+        keep[fine] = seen[span].reshape(count, -1).any(axis=0)
+        keep = kept_rows(mesh, keep)
+        final[span] = np.tile(keep[fine], count)
+        if not keep.all():
+            cut_shapes.append((name, mesh, keep))
+    return Cut(rest, cut_shapes, corners, final)
+
+
+def cull_scene(rest_entries, entries, copies, camera, morph):
+    """Cut the levels as plan_cut() plans. Returns (rest entries in their original order, `entries` with each cut
+    shape's LMSH, LLOD and LCOL replaced)."""
+    parts = mesh_bundle.rest_parts(rest_entries, [])
+    cut = plan_cut([lit_mesh.read_bundle_mesh(rest_entries, name) for name in parts], entries, copies, camera)
+    rest_count = sum(lit_mesh.finest_count(mesh) for mesh, _ in cut.rest)
+    shape_count = sum(lit_mesh.finest_count(mesh) for _, mesh, _ in cut.shapes)
+    rest = []
+    for name, (mesh, keep) in zip(parts, cut.rest):
+        cut_clusters(mesh, keep)
+        rest.extend(lit_mesh.bundle_entries(name, mesh, morph))
+
+    replaced = {}
+    blobs = {key: blob for key, _, blob in entries}
+    for name, mesh, keep in cut.shapes:
+        old_clusters = list(mesh.clusters)
+        vertices, triangles = cut_clusters(mesh, keep)
+        replaced.update((key, (kind, blob)) for key, kind, blob in lit_mesh.bundle_entries(name, mesh))
+        colours = lcol_asset.name_for_mesh(name)
+        if colours in blobs:
+            per_vertex = lcol_asset.decode(blobs[colours])[0] == lcol_asset.RGB888
+            replaced[colours] = (lcol_asset.TYPE, gather_colours(blobs[colours], old_clusters, mesh.clusters,
+                                                                 vertices if per_vertex else triangles))
+    log(f"camera probes cut {np.count_nonzero(~cut.kept[:rest_count])} of {rest_count} finest rest triangles and "
+        f"{sum(np.count_nonzero(~keep) for _, _, keep in cut.shapes)} of {shape_count} finest triangles of "
+        f"{len(cut.shapes)} copy shapes")
+    return rest, [(key, *replaced.get(key, (kind, blob))) for key, kind, blob in entries]
