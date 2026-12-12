@@ -1329,11 +1329,10 @@ def main(argv=None):
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
     locked_ticks = None
-    if args.copies is not None:
+    if placed is not None and placed.openings:
         from r3d.cards.openings.rims import rim_ticks
 
-        _, rows = mesh_bundle.decode(pathlib.Path(args.copies).read_bytes())
-        locked_ticks = rim_ticks(rows, mesh.scale)
+        locked_ticks = rim_ticks(placed.openings, mesh.scale)
     for index, shot in enumerate(shots):
         views, size = load_views(shot, args.scale)
         out = pathlib.Path(args.out) / (f"shot{index}" if args.per_shot else "")

@@ -461,11 +461,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             far, near = far_skins(src.p, tri_v, fabric_piece, np.mean(region, axis=0))
             sheet = midsurface.collapse(src.p, tri_v, far, fabric_piece, RayQuery, near=near)
             far_rows = np.flatnonzero(sheet.far)
-            rim = int((~sheet.drawn & ~sheet.far).sum())
+            rim_count = int((~sheet.drawn & ~sheet.far).sum())
             shells = np.unique(piece[shell])
             kept = len(np.setdiff1d(shells, piece[sheet.sheet]))
             log(f"midsurface: {int(shell.sum())} triangles of the {len(shells)} closed shells of "
-                f"{', '.join(sorted({src.names[m] for m in tri_m[shell]}))}: {len(far_rows)} far skin and {rim} rim "
+                f"{', '.join(sorted({src.names[m] for m in tri_m[shell]}))}: {len(far_rows)} far skin and {rim_count} rim "
                 f"dropped, the rest moved halfway to the far skin; {kept} shells keep both skins")
             src = with_triangles(src, tri_v, tri_t, tri_m, p=sheet.points)
             # A glTF source colours its points: the moved ones take their source point's colour.

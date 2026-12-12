@@ -168,6 +168,7 @@ class PlacedCopies(NamedTuple):
     has_back: np.ndarray | None = None
     sources: tuple[CopyColourSource, ...] = ()
     occluders: "FitMesh | None" = None
+    openings: tuple[dict, ...] = ()
 
 
 def placed_copies(bundle, flat):
@@ -190,10 +191,11 @@ def placed_copy_cuts(bundle, flat):
             tube = placed_curves(curve_asset.read_curves(blob, scale), flat)
             curves = tube if curves is None else joined(curves, tube)
     occluders = _placed_occluders(entries, fixed_occluders(entries, rows), flat)
+    openings = tuple(row for row in rows if mesh_bundle.opening_records(row))
     rows = drawn_copies(entries, rows)
     if not rows:
         fine = None if curves is None else CopyCut(curves)
-        return PlacedCopies(fine, () if fine is None else (fine,), occluders=occluders)
+        return PlacedCopies(fine, () if fine is None else (fine,), occluders=occluders, openings=openings)
     data = {name: blob for name, _kind, blob in entries}
     shapes, rgb, has_back, sources = [], [], [], []
     colour_count = 0
@@ -227,7 +229,7 @@ def placed_copy_cuts(bundle, flat):
         else:
             placed.append(_place_clusters(shapes, masks, flat, curves))
     tied = np.concatenate(same_sides(*rgb))
-    return PlacedCopies(fine, tuple(placed), tied, np.concatenate(has_back), tuple(sources), occluders)
+    return PlacedCopies(fine, tuple(placed), tied, np.concatenate(has_back), tuple(sources), occluders, openings)
 
 
 def _stored_colours(mesh, flat, encoding, count, back_count, blob):
