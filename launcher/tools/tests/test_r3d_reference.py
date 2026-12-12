@@ -15,7 +15,7 @@ try:
     from r3d.import_settings import LIGHT_MODE_BAKED
     from r3d.geometry import corner_normals
     from r3d.light import coincident_faces
-    from r3d.reference_render import device_picture, primary_hits, render_linear, trace
+    from r3d.reference_render import covered_picture, device_picture, primary_hits, render_linear, trace
     from render_compare import expand_565
 except ImportError:
     np = None
@@ -120,7 +120,7 @@ class ReferenceRenderTest(unittest.TestCase):
         job, scene = sun_scene([0., 0., 1.])
         job.bake.ao = SimpleNamespace(distance=1., strength=1., rays=1, indirect=False)
         scene.tonemap_white = 2.
-        scene.camera = SimpleNamespace(component=SimpleNamespace(background=0))
+        scene.camera = SimpleNamespace(components={"camera": SimpleNamespace(background=0)})
         message = "invalid local occlusion setting"
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as stderr:
             with patch.object(reference_render, 'load_scene', return_value=scene), \
@@ -141,7 +141,7 @@ class ReferenceRenderTest(unittest.TestCase):
         from unittest.mock import patch
         from r3d import reference_render
 
-        scene = SimpleNamespace(camera=SimpleNamespace(component=None), tonemap_white=1.0)
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": None}), tonemap_white=1.0)
         for extra, denoise in (([], False), (['--denoise'], True)):
             with self.subTest(extra=extra), contextlib.redirect_stdout(io.StringIO()), \
                     patch.object(reference_render, 'load_scene', return_value=scene), \
@@ -239,7 +239,7 @@ class RenderPosesTests(unittest.TestCase):
         job.bake.ao = SimpleNamespace(distance=3., strength=.8, rays=8, indirect=True)
         scene.lights.append({"type": "ambient", "mode": LIGHT_MODE_BAKED, "color": [1., 1., 1.], "intensity": .5})
         scene.tonemap_white = 2.
-        scene.camera = SimpleNamespace(component=SimpleNamespace(background=0x123456))
+        scene.camera = SimpleNamespace(components={"camera": SimpleNamespace(background=0x123456)})
         poses = [LOOK_DOWN + np.array([i * .1, 0., 0., 0., 0., 0.]) for i in range(6)]
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -255,12 +255,10 @@ class RenderPosesTests(unittest.TestCase):
                 np.testing.assert_array_equal(np.load(serial / f'{index:04d}.linear.npy'), linear)
                 np.testing.assert_array_equal(np.load(serial / f'{index:04d}.normal.npy'), normal.astype(np.float32))
                 np.testing.assert_array_equal(np.load(serial / f'{index:04d}.occlusion.npy'), factor.astype(np.float32))
-                background = scene.camera.component.background
-                shade = np.round(255 * factor)[..., None] * np.ones(3)
-                colour = np.array([background >> 16, (background >> 8) & 255, background & 255], dtype=float)
-                shown = shade * share[..., None] + colour * (1.0 - share[..., None])
+                background = scene.camera.components["camera"].background
+                shade = np.rint(np.iinfo(np.uint8).max * factor)[..., None]
                 np.testing.assert_array_equal(np.asarray(Image.open(serial / f'{index:04d}.occlusion.png')),
-                                              np.round(shown).astype(np.uint8))
+                                              covered_picture(shade, share, background))
                 np.testing.assert_array_equal(np.asarray(Image.open(serial / f'{index:04d}.png')),
                                               device_picture(linear, covered, scene.tonemap_white, background))
                 job.bake.ao, ao = None, job.bake.ao
@@ -382,7 +380,7 @@ class ReferenceSetTests(unittest.TestCase):
         job, scene = sun_scene([0., 0., 1.])
         scene.tonemap_white = 2.
         background = SimpleNamespace(background=0x123456)
-        scene.camera = SimpleNamespace(component=background)
+        scene.camera = SimpleNamespace(components={"camera": background})
         inputs = ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=None,
                                  tonemap_white=scene.tonemap_white, camera=background, samples=4, denoise=False,
                                  probes=None)

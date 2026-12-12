@@ -75,7 +75,7 @@ class WiringTests(unittest.TestCase):
                     load_views=mock.DEFAULT, match_meshes=mock.DEFAULT, optimise=mock.DEFAULT) as patches, \
                     mock.patch("r3d.reference_render.source_for", return_value=(source, job)), \
                     mock.patch.object(geometry_views, "select", return_value=selected) as select:
-                patches["load_scene"].return_value = SimpleNamespace(camera=SimpleNamespace(component=camera))
+                patches["load_scene"].return_value = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}))
                 patches["start_mesh"].return_value = mesh
                 cut = CopyCut(mesh)
                 patches["placed_copy_cuts"].return_value = PlacedCopies(cut, (cut,))

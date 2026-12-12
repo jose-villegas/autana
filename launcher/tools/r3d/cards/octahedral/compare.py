@@ -72,7 +72,7 @@ def measure(src, carved, level, impostor, scene, view):
 
 def compare(src, scene, job, name, object_id, sides, view):
     carved, level = carved_object(src, object_id)
-    camera = scene.camera.component
+    camera = scene.camera.components["camera"]
     centre, _ = shape_sphere(carved)
     placement = view.placement
     world = centre if placement is None else place(centre[None], placement.matrix, placement.position)[0]
@@ -117,7 +117,7 @@ def main(argv=None):
         parser.error('--object must name a mesh renderer')
     if not args.match and not args.material:
         parser.error('give a --match or a --material')
-    if scene.camera is None or scene.camera.component.region is None:
+    if scene.camera is None or scene.camera.components["camera"].region is None:
         parser.error('the scene camera needs a region')
     sides = tuple(int(side) for side in args.sides.split(','))
     src = load_source(job.settings)

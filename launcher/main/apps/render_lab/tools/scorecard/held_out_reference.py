@@ -24,7 +24,7 @@ def fit_rasterizer_reason():
     return None
 
 
-def held_out_sets(fit, cache, work):
+def held_out_sets(fit, cache, work, *, camera_flight=None):
     """(name, poses, pictures) of each set the fit is scored on: the probe faces the fit stage holds out, from its
     reference set, and the camera path's held-out views, traced into the scoring cache, when the scene has a path."""
     from bake import bake, produce
@@ -38,13 +38,14 @@ def held_out_sets(fit, cache, work):
         unpack_references(bake.fetch(fit.reference, cache).read_bytes(), work)
     sets = [("probe", work / poses, work / pictures)
             for poses, pictures in reference_inputs(fit.job, fit.scene).sets().held_out]
-    if flight_camera(fit.scene) is not None:
-        path = produce.held_out_set(fit.job, fit.scene, cache)
+    camera_flight = flight_camera(fit.scene) if camera_flight is None else camera_flight
+    if camera_flight is not None:
+        path = produce.held_out_set(fit.job, fit.scene, cache, camera_flight=camera_flight)
         sets.append(("path", path / HELD_OUT[0], path / HELD_OUT[1]))
     return sets
 
 
-def measure_held_out(fit, cache, work, mesh):
+def measure_held_out(fit, cache, work, mesh, *, camera_flight=None):
     """The fit's mean dE76, view count and set names, or why it could not run."""
     reason = fit_rasterizer_reason()
     if reason:
@@ -52,13 +53,13 @@ def measure_held_out(fit, cache, work, mesh):
     from bake.bake import RowsUnavailable
 
     try:
-        sets = held_out_sets(fit, cache, work)
+        sets = held_out_sets(fit, cache, work, camera_flight=camera_flight)
     except RowsUnavailable as error:
         return {"reason": str(error)}
     if not sets:
         return {"reason": "the fit declares no held-out views"}
     views = [appearance.load_views([(poses, reference)], BOARD_SCALE) for _, poses, reference in sets]
-    clear = tuple(value / RGB8_MAX for value in fit.scene.camera.component.background.to_bytes(RGB_CHANNELS, "big"))
+    clear = tuple(value / RGB8_MAX for value in fit.scene.camera.components["camera"].background.to_bytes(RGB_CHANNELS, "big"))
     line = appearance.held_out_line(mesh, views, clear)
     score = SCORE.search(line)
     if score is None:

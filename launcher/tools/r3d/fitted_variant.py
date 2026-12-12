@@ -244,12 +244,14 @@ def sweep_main(argv):
     if args.board_ms is not None and len(args.board_ms) != len(points):
         parser.error("--board-ms needs one value per cost weight")
     from bake import bake, produce
+    from r3d.import_settings import flight_camera
 
     cache = bake.default_cache()
     tools, poses = bake.tool_digests(), bake.Poses()
-    score_work = produce.held_out_set(job, scene, cache, tools, poses)
+    camera_flight = flight_camera(scene)
+    score_work = produce.held_out_set(job, scene, cache, tools, poses, camera_flight)
     out = pathlib.Path(args.out).resolve()
-    score_dir = out / bake.held_out_key(job, scene, tools, poses)
+    score_dir = out / bake.held_out_key(job, scene, tools, poses, camera_flight=camera_flight)
     reference_work = out / "references"
     sweep_references(scene_path, scene, job, reference_work)
     host = None

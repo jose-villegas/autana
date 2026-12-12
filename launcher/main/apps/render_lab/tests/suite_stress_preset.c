@@ -38,8 +38,8 @@
 #include "render/r3d_span.h"
 #include "render/r3d_span_internal.h"
 #include "render/view/r3d_pipeline_count.h"
-#include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/scene_shell.h"
@@ -968,7 +968,8 @@ test_two_seeks_and_flap_renders_at_same_time_match_bytes(void) {
     TEST_ASSERT_NOT_NULL(held);
     const scene_target_t target = {pixels, TEST_WIDTH, TEST_HEIGHT, NULL, NULL};
     for (int render = 0; render < 2; render++) {
-        TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, TEST_CAMERA_TIME_MS));
+        TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+        director_seek(camera, TEST_CAMERA_TIME_MS);
         const float angle = TEST_ANGLE;
         pose_wing(wings[0], &rests[0], vec3f_up(), angle);
         pose_wing(wings[1], &rests[1], vec3f_down(), angle);

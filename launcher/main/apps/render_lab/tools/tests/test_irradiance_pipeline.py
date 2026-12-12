@@ -47,7 +47,7 @@ class IrradiancePipelineTests(unittest.TestCase):
             model.write_bytes(rig_glb())
             with patch("r3d.skin.skin_frame.program", return_value=None):
                 engine = EngineSkin(model, POSITION_SCALE, work)
-            subject = SimpleNamespace(name="subject", kind="mesh_renderer", position=(0, 0, 0),
+            subject = SimpleNamespace(name="subject", components={"mesh_renderer": {}}, position=(0, 0, 0),
                                       matrix=np.eye(3).tolist())
             expected = np.diag([POSE_SCALE] * 3 + [1.])
             expected[:3, 3] = POSE_AT
@@ -65,10 +65,10 @@ class IrradiancePipelineTests(unittest.TestCase):
             source_camera[:3, 3] = centre - forward * 4
             mirror = np.diag(AFFINE_SIGNS)
             engine_camera = mirror @ source_camera @ mirror
-            camera = SimpleNamespace(name="camera", kind="camera", position=source_camera[:3, 3].tolist(),
+            camera = SimpleNamespace(name="camera", position=source_camera[:3, 3].tolist(),
                                      matrix=source_camera[:3, :3].tolist(),
-                                     component=SimpleNamespace(half_fov_short_tan=0.5, near_z=0.05,
-                                                               background=0, path=None))
+                                     components={"camera": SimpleNamespace(half_fov_short_tan=0.5, near_z=0.05,
+                                                               background=0)})
             scene = SimpleNamespace(objects=[subject, camera], renderers=[SimpleNamespace(
                 object=subject, asset_name="mesh", renderer=None)],
                 lights=[{"type": "ambient", "color": (1, 1, 1), "intensity": 1}])

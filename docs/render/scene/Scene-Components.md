@@ -27,8 +27,11 @@ false for a non-camera entity or an invalid value.
 | `scene/animator/animator.h` | `animator_set_clips()` | attaches clips and a skeleton |
 | | `animator_play()`, `_set_speed()`, `_set_paused()`, `_seek()` | control its playback slots |
 | | `animator_clip_count()`, `_clip_name()`, `_clip_duration_ms()`, `_current_clip()`, `_paused()` | query them |
+| [`scene/director/director.h`](../../../launcher/main/scene/director/director.h) | `director_play()`, `director_pause()`, `director_playing()` | Control one entity's timeline clock. |
+| | `director_seek()`, `director_time_ms()`, `director_duration_ms()` | Apply an integer-millisecond pose immediately or query the clock and clip. |
 | `scene/animator/gait.h` | `gait_pick()`, `gait_apply()` | the clip and playback rate for a ground speed, so a walker's feet keep pace; a still clip only up to `stop_mps` |
 | `scene/camera/camera.h` | `camera_first(within)`, `camera_flight(within)`, `camera_lens()` | the first camera below `within`; its first on a path, else its first; a camera's lens |
+| | `camera_director()` | The first director that writes this camera. |
 | | `camera_activate()`, `camera_deactivate()`, `camera_active()` | the one active camera engine-wide |
 | | `camera_cut()` | after a jump of the active camera, the renderer drops what it carried from earlier frames |
 | | `camera_set_present()`, `_set_skip_hidden()` | per-camera settings |

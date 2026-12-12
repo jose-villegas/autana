@@ -146,16 +146,17 @@ class PixelSky(unittest.TestCase):
                 obj = SimpleNamespace(name=name, matrix=np.eye(3), position=np.array([x, 0, 0]), parent=None)
                 settings = SimpleNamespace(source={"path": source}, alpha_keep=None, double_sided=())
                 renderers.append(SimpleNamespace(object=obj, settings=settings, bake=None))
-            camera = SimpleNamespace(background=0x9CC0E6, path=SimpleNamespace(animation="camera", node="camera"),
+            camera = SimpleNamespace(background=0x9CC0E6,
                                      half_fov_short_tan=1.0, near_z=0.1)
-            scene = SimpleNamespace(camera=SimpleNamespace(component=camera), renderers=[],
+            camera = SimpleNamespace(components={"camera": camera})
+            scene = SimpleNamespace(camera=camera, renderers=[],
                                     objects=[job.object for job in renderers])
             sky = clear_colour(scene)
             side = 32
             frame = np.zeros((side, side, 3), dtype=np.uint8)
             frame[0] = frame[side // 2, side // 2] = sky
             video_frame = frame.repeat(VIDEO_SCALE, axis=0).repeat(VIDEO_SCALE, axis=1)
-            with (patch("sky_through_walls.flight_camera", return_value=camera),
+            with (patch("sky_through_walls.flight_camera", return_value=(camera, ("camera", "camera"))),
                   patch("sky_through_walls.sample_camera_rows", return_value=(side, side, 1.0, 0.1, [FORWARD])),
                   patch("sky_through_walls.flythrough_poses", return_value=(side, side, 1.0, 0.1, [FORWARD] * 2)),
                   patch("sky_through_walls.subprocess.run", return_value=SimpleNamespace(returncode=0)),

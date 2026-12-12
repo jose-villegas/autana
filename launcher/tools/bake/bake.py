@@ -131,7 +131,7 @@ GPU_QUERY_TIMEOUT_S = 10
 # submodules its files compile, and the requirements beside them. An entry named `file.py:function` keys only
 # the code that function and the closure's import-time statements reach (see stage_units).
 STAGES = {
-    "poses": ("anim/track_host.py", "anim/keys_file.py"),
+    "poses": ("anim/track_host.py", "anim/keys_file.py", "anim/tracks_asset.py"),
     "mesh": ("r3d/mesh_import.py:write_baked",),
     "reference": ("r3d/reference_set.py:prepare_references", "r3d/reference_set.py:pack_references",
                   "r3d/reference_set.py:reference_inputs", "r3d/reference_set.py:canonical",
@@ -619,22 +619,20 @@ class Poses:
         self.rows = {}
         self.missing = {}
 
-    def digest(self, camera, score, tools, unavailable):
+    def digest(self, flight, camera, score, tools, unavailable):
         """The digest of the sampled held-out rows, or None without a host sampler."""
         from anim import tracks_asset
         from anim.track_host import TrackHostError
         from r3d.reference_set import held_out_rows
 
-        path = camera.path
-        if not path.animation.is_file():
-            raise SettingsError(f"camera path animation is missing: {path.animation}")
-        clip = hashlib.sha256(tracks_asset.bake(path.animation)).hexdigest()
-        key = digest([clip, path.node, canonical(score), camera.half_fov_short_tan, camera.near_z, tools["poses"]])
+        animation, node = flight
+        clip = hashlib.sha256(tracks_asset.bake(animation)).hexdigest()
+        key = digest([clip, node, canonical(score), camera.half_fov_short_tan, camera.near_z, tools["poses"]])
         if key not in self.rows and key not in self.missing:
             try:
-                self.rows[key] = digest(held_out_rows(camera, score))
+                self.rows[key] = digest(held_out_rows(flight, camera, score))
             except TrackHostError:
-                self.missing[key] = (f"poses clip {relative(path.animation)}, node {path.node}, "
+                self.missing[key] = (f"poses clip {relative(animation)}, node {node}, "
                                      f"every_ms {score.every_ms}, size {score.size} is not available")
         if key in self.missing:
             unavailable.add(key)
@@ -646,8 +644,8 @@ class Poses:
 
 def camera_inputs(scene):
     """The camera lens recipe; sampled-poses digests are supplied by Poses."""
-    camera = scene.camera.component
-    return {"lens": {name: canonical(value) for name, value in vars(camera).items() if name != "path"}}
+    camera = scene.camera.components["camera"]
+    return {"lens": {name: canonical(value) for name, value in vars(camera).items()}}
 
 
 def is_blend(settings):
@@ -744,18 +742,19 @@ def stage_keys(job, scene, tools, starts=None):
     return keys
 
 
-def held_out_key(job, scene, tools, poses=None):
+def held_out_key(job, scene, tools, poses=None, *, camera_flight=None):
     """The scoring cache's key of the camera path views `job`'s fit is scored on; no locked stage reads it.
     `poses` (a Poses) memoizes the sampled rows. Raises SettingsError without a camera path, RowsUnavailable when
     its rows cannot be sampled on this host."""
     from r3d.reference_set import reference_inputs
 
-    camera = flight_camera(scene)
-    if job.renderer.fit is None or camera is None:
+    camera_flight = flight_camera(scene) if camera_flight is None else camera_flight
+    if job.renderer.fit is None or camera_flight is None:
         raise SettingsError("held-out scoring requires a fitted renderer and a camera path")
+    camera, flight = camera_flight
     missing = set()
     poses = Poses() if poses is None else poses
-    rows = poses.digest(camera, job.renderer.fit.score, tools, missing)
+    rows = poses.digest(flight, camera.components["camera"], job.renderer.fit.score, tools, missing)
     if missing:
         raise RowsUnavailable(poses.reason(missing))
     traced = pose_recipe(reference_recipe(reference_inputs(job, scene), tools))

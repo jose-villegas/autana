@@ -133,6 +133,29 @@ typedef struct {
     anim_bound_t* fields;
 } scene_animator_clip_t;
 
+typedef struct {
+    entity_t entity;
+    const anim_tracks_t* tracks;
+    anim_playhead_t clock;
+    uint32_t applied_ms;
+    bool dirty;
+    uint16_t field_first, field_count;
+} scene_director_t;
+
+/* Temporary component references let the binder address scene columns directly. */
+typedef struct {
+    anim_target_t* targets;
+    void* block; /* Owns targets and their component references. */
+    int count;
+} scene_anim_targets_t;
+
+typedef uint16_t scene_field_mask_t;
+
+typedef struct {
+    const scene_asset_t* asset;
+    scene_field_mask_t* writes;
+} scene_claims_t;
+
 enum { SCENE_ANIM_TIER_NEAR, SCENE_ANIM_TIER_MID, SCENE_ANIM_TIER_FAR };
 
 typedef struct {
@@ -233,12 +256,16 @@ struct scene {
     const sh_probes_t* probes;
     bool skins_pending; /* a bound skin may be ACTIVE without its buffers */
     int starved_count;  /* skins and renderers whose memory did not fit; root->failure says which */
-    uint8_t* flags;     /* one per entity: SCENE_FLAG_* */
+    scene_field_mask_t* writes;
+    uint8_t* flags; /* one per entity: SCENE_FLAG_* */
     scene_renderer_t* renderers;
     scene_camera_t* cameras;
     const asset_pack_t* pack;
     transformf_t* locals;
     scene_animator_t* animators;
+    scene_director_t* directors;
+    anim_bound_t* director_fields;
+    size_t block_bytes;
     scene_skinned_renderer_t* skinned_renderers;
     r3d_batch_t* batches;     /* one per SCNE batch, its renderer's */
     r3d_copy_chunk_t* chunks; /* every batch's chunks, internal RAM: what the cull reads first */
@@ -291,7 +318,7 @@ scene_t* scene_ready_at(int index);
 
 /* Only activation and a seek of the active camera count as cuts. Other discontinuities,
  * such as a camera transform teleport or a clip switch, converge within a few frames. */
-void scene_draw_camera_cut(const scene_t* scene, scene_row_t entity);
+bool scene_draw_camera_cut(const scene_t* scene, scene_row_t entity);
 
 /* The index of the camera on `entity`, or -1. */
 int scene_camera_index(const scene_t* scene, scene_row_t entity);
@@ -346,6 +373,19 @@ void scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 void scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 #endif
 void scene_animation_release(scene_t* scene);
+scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_t* scene);
+bool scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t field);
+scene_failure_t scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets,
+                                           const anim_tracks_t* tracks, const char* clip, int self,
+                                           scene_field_mask_t* owned, const scene_asset_director_t* director);
+void scene_animation_apply_fields(scene_t* scene, const anim_bound_t* fields, int count,
+                                  const anim_playhead_t* playhead, const anim_clip_t* clip);
+asset_status_t scene_animator_read_clip(const asset_pack_t* pack, const char* id, uint8_t root, anim_tracks_t* out);
+bool scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_id, const char* const* ids,
+                              int count, bool replace, scene_failure_t* why);
+scene_row_t scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* director, const char* path);
+scene_failure_t scene_director_bind(scene_t* scene);
+void scene_director_step(scene_t* scene, uint32_t dt_ms);
 /* An animator or light now exists on `entity`: adds it to `staged` once. A
  * skin needs its entity's skeleton animator, so its entity is staged already. */
 void scene_stage_add(scene_t* scene, scene_row_t entity);
@@ -396,6 +436,7 @@ void scene_skin_contacts_find(scene_t* scene, scene_row_t entity);
 void scene_skin_mask_refresh(scene_t* scene, const scene_renderer_t* renderer);
 
 scene_failure_t scene_failure_make(scene_status_t status, asset_status_t asset, const char* what);
+scene_failure_t scene_failure_field(scene_status_t status, asset_status_t asset, const char* name, const char* field);
 /* Entity `entity`'s memory for `doing` did not fit when it became ACTIVE: it
  * is not drawn, and scene_failure() names it, until scene_unstarve() as it
  * stops being ACTIVE. */

@@ -221,9 +221,10 @@ def fidelity_poses(scene, object_name, frames, dt):
     job = next((item for item in scene.renderers if item.object.name == object_name), None)
     if job is None or not job.renderer.fit:
         raise SettingsError(f"{scene.path}: {object_name} is not a fitted renderer")
-    camera = flight_camera(scene)
-    return track_host.poses(camera.path.animation, camera.path.node, dt, *job.renderer.fit.score.size,
-                            camera.half_fov_short_tan, camera.near_z, until_ms=(frames + 1) * dt,
+    camera, flight = flight_camera(scene)
+    lens = camera.components["camera"]
+    return track_host.poses(*flight, dt, *job.renderer.fit.score.size,
+                            lens.half_fov_short_tan, lens.near_z, until_ms=(frames + 1) * dt,
                             number_format=".9g")
 
 
@@ -528,8 +529,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     far_stored = far_drawn = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
-        camera = getattr(getattr(scene, 'camera', None), 'component', None)
-        region = getattr(camera, 'region', None)
+        region = getattr(scene, "region", None)
         full_query = (RayQuery(original_src.p, original_src.tri_v,
                                hit_filter=AlphaTest(original_src, settings.alpha_keep))
                       if shapes and region is not None else None)

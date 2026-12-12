@@ -125,15 +125,15 @@ def add_entry(entries, key, source, root):
 
 
 def scene_entries(path, scene):
-    """{entry id: its source} of a scene's pack: its entry, its meshes and every camera's clip."""
+    """{entry id: its source} of a scene's pack: its entry, meshes and animation clips."""
     entries = {}
     add_entry(entries, scene_name.scene_id(path), path, path)
     for item in scene.renderers:
         add_entry(entries, item.asset_name, item.asset_path, path)
-    for camera in (obj for obj in scene.objects if obj.kind == "camera"):
-        clip = camera.component.path
-        if clip:
-            add_entry(entries, clip.clip, clip.animation, path)
+    for obj in scene.objects:
+        if "director" in obj.components:
+            director = obj.components["director"]
+            add_entry(entries, director.clip, director.animation, path)
     return entries
 
 
@@ -296,15 +296,6 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         raise SettingsError("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
     result = {}
     for name, sources in sorted(packs.items()):
-        camera_nodes = {}
-        for source in sources.values():
-            if source.name.endswith(SCENE):
-                for obj in load_scene(source).objects:
-                    path = obj.component.path if obj.kind == "camera" else None
-                    if path:
-                        previous = camera_nodes.setdefault(path.animation, path.node)
-                        if previous != path.node:
-                            raise SettingsError(f"{source}: camera clip {path.clip!r} selects different nodes")
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
                          for found in wanted.get(name, []) if found.kind == "texture"}
         bundle_rows, bundle_copies, rest_parts, provenance = [], {}, {}, []
@@ -322,8 +313,8 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                     texture_hash = hashlib.sha256(texture).digest() if texture is not None else bytes(len(bundle_hash))
                     provenance.extend(mesh.encode("ascii").ljust(NAME_BYTES, b"\0") + bundle_hash + texture_hash
                                       for mesh, kind, _ in rows if kind == LIT_MESH)
-        entry_rows = [pack_entry(key, source, engine_frame=False, camera_node=camera_nodes.get(source.resolve()),
-                                 cache=cache, offline=offline, copies=bundle_copies, rest_parts=rest_parts)
+        entry_rows = [pack_entry(key, source, engine_frame=False, cache=cache, offline=offline,
+                                 copies=bundle_copies, rest_parts=rest_parts)
                       for key, source in sorted(sources.items())
                       if source.suffix != mesh_bundle.SUFFIX]
         entry_rows.extend(bundle_rows)
@@ -343,7 +334,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
             except ValueError as error:
                 raise SettingsError(f"entry {key!r}: {error}") from error
         validate_colour_sets(mirrored)
-        validate_clip_scales(mirrored)
+        validate_scene_tracks(mirrored)
         if provenance:
             header = REPO / "launcher/tools/render/render_host.h"
             entry = read_define(header, "RENDER_HOST_BAKE_PROVENANCE_NAME")
@@ -353,12 +344,13 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
     return result
 
 
-def validate_clip_scales(rows):
-    """Refuse a scene whose clips scale a parent unevenly; clips not in this pack are skipped."""
+def validate_scene_tracks(rows):
+    """Validate writers and parent scale curves from the clips in the pack."""
     scenes = {name: scene_asset.decode(data) for name, kind, data in rows if kind == scene_asset.TYPE}
     clips = {name: tracks_asset.decode(data)[0] for name, kind, data in rows if kind == tracks_asset.TYPE}
     for name, scene in scenes.items():
         try:
+            scene_asset.check_writers(scene, clips)
             scene_asset.check_clip_scales(scene, clips)
         except scene_asset.SceneError as error:
             raise SettingsError(f"{name}: {error}") from error
@@ -444,7 +436,7 @@ def expand_copies(scene, copies, rest_parts=None):
     for item in scene.renderers:
         for index, mesh in enumerate(rest_parts.get(item.asset_name, ()), 1):
             obj = SimpleNamespace(name=mesh_bundle.part_name(item.object.name, index), matrix=IDENTITY,
-                                  position=[0.0, 0.0, 0.0], parent=item.object.name, kind="mesh_renderer", animator=None)
+                                  position=[0.0, 0.0, 0.0], parent=item.object.name, components={"mesh_renderer": {}})
             objects.append(obj)
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
                                              renderer=SimpleNamespace(colour_set=getattr(item.renderer, "colour_set", None),
@@ -454,7 +446,7 @@ def expand_copies(scene, copies, rest_parts=None):
             shapes.setdefault(row["mesh"], []).append(row)
         for mesh, rows in shapes.items():
             obj = SimpleNamespace(name=batch_name(item.object.name, mesh), matrix=IDENTITY, position=[0.0, 0.0, 0.0],
-                                  parent=item.object.name, kind="mesh_renderer", animator=None)
+                                  parent=item.object.name, components={"mesh_renderer": {}})
             objects.append(obj)
             far, error = copy_far(mesh, rows)
             alternate = (SimpleNamespace(object=obj, asset_name=far,
@@ -468,7 +460,7 @@ def expand_copies(scene, copies, rest_parts=None):
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
 
 
-def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, offline=False, copies=None, rest_parts=None):
+def pack_entry(key, source, engine_frame=True, cache=None, offline=False, copies=None, rest_parts=None):
     """The pack entry `key`: a scene, clip, picture, icon, sound, curve or render settings
     baked from its recipe, or cached mesh or sound bytes. A scene, clip or mesh is in the
     engine frame unless `engine_frame` is false (the skin step matches the
@@ -490,7 +482,7 @@ def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, off
             scene = expand_copies(load_scene(source), copies or {}, rest_parts)
             kind, data = scene_asset.TYPE, scene_asset.encode(scene, cache, offline)
         elif source.name.endswith(CLIP):
-            kind, data = tracks_asset.TYPE, tracks_asset.bake(source, camera_node)
+            kind, data = tracks_asset.TYPE, tracks_asset.bake(source)
         else:
             raise SettingsError("unsupported asset source: " + str(source))
         return key, kind, to_engine(kind, data) if engine_frame else data

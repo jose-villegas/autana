@@ -45,19 +45,22 @@ import pathlib
 import sys
 sys.path.insert(0, "launcher/tools")
 from anim import track_host, tracks_asset
-from r3d.import_settings import load_scene
+from r3d.import_settings import flight_clip, load_scene
 
 scene_file, name, interval, directory = sys.argv[1:]
 scene = load_scene(scene_file)
-camera = next((obj.component for obj in scene.objects if obj.kind == "camera" and obj.name == name), None)
-if camera is None or camera.path is None:
+camera = next((obj for obj in scene.objects if "camera" in obj.components and obj.name == name), None)
+flight = flight_clip(scene, camera) if camera is not None else None
+if flight is None:
     raise SystemExit(f"camera {name!r} has no path")
-_, period = tracks_asset.decode(tracks_asset.bake(camera.path.animation))
+animation, node = flight
+lens = camera.components["camera"]
+_, period = tracks_asset.decode(tracks_asset.bake(animation))
 frames = (period + int(interval) - 1) // int(interval)
 root = pathlib.Path(directory)
 (root / "frames.txt").write_text(str(frames))
-poses = track_host.sample(camera.path.animation, ["--every", interval, "--until", str((frames + 1) * int(interval)),
-                         "--poses", camera.path.node, "368", "448", str(camera.half_fov_short_tan), str(camera.near_z)])
+poses = track_host.sample(animation, ["--every", interval, "--until", str((frames + 1) * int(interval)),
+                         "--poses", node, "368", "448", str(lens.half_fov_short_tan), str(lens.near_z)])
 (root / "poses.txt").write_text(poses)
 PY
 FRAMES=$(cat "$W/frames.txt")

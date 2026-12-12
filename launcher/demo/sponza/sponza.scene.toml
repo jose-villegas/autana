@@ -47,7 +47,11 @@ name = "camera"
 half_fov_short_tan = 0.62
 near_z = 6.0
 background = 0x9CC0E6
-path = { animation = "flythrough.anim.toml", node = "camera" }
+[objects.director]
+timeline = "flythrough"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 
 [[objects]]
 name = "tour"
@@ -56,7 +60,11 @@ name = "tour"
 half_fov_short_tan = 0.62
 near_z = 6.0
 background = 0x9CC0E6
-path = { animation = "tour.anim.toml", node = "camera" }
+[objects.director]
+timeline = "tour"
+wrap = "loop"
+play = true
+bind = { camera = "tour" }
 
 [[objects]]
 name = "lion"
@@ -65,7 +73,11 @@ name = "lion"
 half_fov_short_tan = 0.62
 near_z = 6.0
 background = 0x9CC0E6
-path = { animation = "lion.anim.toml", node = "camera" }
+[objects.director]
+timeline = "lion"
+wrap = "loop"
+play = true
+bind = { camera = "lion" }
 
 [[objects]]
 name = "atrium_fitted_full"

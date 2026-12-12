@@ -32,6 +32,7 @@
 #include "scene/animator/animator.h"
 #include "scene/animator/gait.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/entity/entity.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
@@ -251,8 +252,8 @@ load_sponza(void) {
         return false;
     }
     /* Posed once now, and paused: its flight no longer moves it. */
-    (void)animator_seek(camera, ANIMATOR_CURRENT, 0);
-    (void)animator_set_paused(camera, ANIMATOR_CURRENT, true);
+    director_seek(camera, 0);
+    director_pause(camera);
     (void)camera_set_skip_hidden(camera, family->skip_hidden);
     return true;
 }

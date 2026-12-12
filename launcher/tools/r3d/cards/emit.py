@@ -304,7 +304,7 @@ def carded(src, settings, scene, rules):
 
 def material_views(src, material, settings, scene, *, query=None):
     """Target one material through the unmasked alpha-tested source, using the shared probe selection."""
-    camera = getattr(getattr(scene, 'camera', None), 'component', None)
+    camera = None if scene is None or scene.camera is None else scene.camera.components['camera']
     region = None if camera is None else camera.region
     near = None if camera is None else camera.near_z
     options = settings.fit.probes

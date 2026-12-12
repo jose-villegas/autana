@@ -65,13 +65,13 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
                                scale={}, shapes=[dict(shape, rule={'match': {'object': f'prop_{k}'}}) for k in range(shapes)],
                                src=SimpleNamespace(names=['prop', 'leaf'], object_names=['a', 'b', 'c']), skirts=None)
     obj = SimpleNamespace(name='atrium', matrix=np.diag([2., 3, 4]).tolist(), position=[5., 6, 7],
-                          kind='mesh_renderer', animator=None)
+                          components={'mesh_renderer': None})
     renderer = SimpleNamespace(face_samples=(1, 1, 1, None) if flat else None, bake=True, fit=fit)
     job = SimpleNamespace(object=obj, renderer=renderer, asset_name='hall.atrium',
                           settings=SimpleNamespace(meshlet_triangles=MESHLET_TRIANGLES, double_sided=['leaf'], lod=lod,
                                                     morph=False, fit=SimpleNamespace(probes=None)))
     scene = SimpleNamespace(objects=[obj], renderers=[job], lights=[],
-                            camera=SimpleNamespace(component=SimpleNamespace(path='path')))
+                            camera=SimpleNamespace(name='camera', parent=None, components={'camera': SimpleNamespace()}))
     with mock.patch.object(mesh_import, 'flat_colours', side_effect=[np.full((len(t), 3), value) for value in (80, 80, 81, 82)]):
         mesh_import.write_baked(job, scene, pathlib.Path(directory), name or job.asset_name, geometry=geometry,
                                 recorder=recorder)
@@ -649,7 +649,12 @@ def run_fit(directory, fit_main, lod=None, path=True, fixture=None, triangles=No
     path or without one. Returns the start's bytes, the job and the fitted bundle."""
     work = pathlib.Path(directory)
     data, _, _, job, scene = bundle_fixture(directory) if fixture is None else fixture
-    scene.camera.component.path = 'path' if path else None
+    scene.objects = [*scene.objects, scene.camera]
+    if path:
+        from anim_probe import write_camera_clip
+
+        animation = write_camera_clip(work)
+        scene.camera.components["director"] = SimpleNamespace(animation=animation, bind={"camera": "camera"})
     if lod is not None:
         job.settings.lod = lod
     start_path(work, job).write_bytes(data)

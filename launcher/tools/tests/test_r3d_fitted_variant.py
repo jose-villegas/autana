@@ -378,7 +378,7 @@ class SweepTests(unittest.TestCase):
         job = SimpleNamespace(settings=SimpleNamespace(path="settings", fit=UNSHAPED, cards=None, meshes=[]), bake=SimpleNamespace(), renderer=renderer,
                               object=SimpleNamespace(name="tiny"), asset_name="scene.tiny")
         scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.0,
-                                camera=SimpleNamespace(component=SimpleNamespace(path="fly.anim.toml")))
+                                camera=SimpleNamespace(components={"camera": SimpleNamespace()}))
 
         def write_start(_job, _scene, work, name, **_kwargs):
             (work / f"{name}.bundle").write_bytes(b"start")
@@ -427,7 +427,7 @@ class SweepTests(unittest.TestCase):
             target = work / "target.bundle"
             (work / start_name).write_bytes(fitted_bytes)
             with unittest.mock.patch.dict(sys.modules, {"r3d.appearance_simplify": SimpleNamespace(main=fitter)}):
-                stage.fit("scene.toml", SimpleNamespace(camera=SimpleNamespace(component=SimpleNamespace(path="path"))),
+                stage.fit("scene.toml", SimpleNamespace(camera=SimpleNamespace(components={"camera": SimpleNamespace()})),
                           job, work, target=target, inputs=work, start=work / start_name)
             self.assertEqual(target.read_bytes(), fitted_bytes)
 

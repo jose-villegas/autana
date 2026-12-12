@@ -1031,7 +1031,7 @@ class CardTests(unittest.TestCase):
         expected = dict.fromkeys(range(1, len(transforms)), rule)
         job.renderer.fit = SimpleNamespace(samples=1, denoise=False)
         scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.,
-                                camera=SimpleNamespace(component=SimpleNamespace()))
+                                camera=SimpleNamespace(components={"camera": SimpleNamespace()}))
         inputs = reference_inputs(job, scene)
         with patch.object(emit, 'carded', return_value=([], {})) as carded:
             for options in (None, cards):
@@ -1346,7 +1346,8 @@ class CardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             settings = card_settings(leaf_import(pathlib.Path(directory), p, t))
             geometry, built, shaded = unlit_bake_geometry(
-                albedo_jobs(settings)[0], {}, lambda points, tris, *rest, **kw: mock.Mock(name=f"query of {len(tris)}"),
+                albedo_jobs(settings)[0], {"camera": None},
+                lambda points, tris, *rest, **kw: mock.Mock(name=f"query of {len(tris)}"),
                 path_light_for=lambda src, *rest: bounced.append(len(src.tri_v)), carve=True)
         from r3d.light import triangle_alpha
         from r3d.mesh_source import load_source

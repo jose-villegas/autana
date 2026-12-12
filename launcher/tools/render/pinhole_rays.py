@@ -139,17 +139,20 @@ def diagnose_frame(frame, sky, pose, lens, near, drawn, against, frame_index):
         print(f'  {name}: ' + '; '.join(f'{key} {value}' for key, value in counts.items()))
 
 
-def flythrough_poses(camera, dt_ms, size, frames):
+def flythrough_poses(camera_flight, dt_ms, size, frames):
     """(width, height, lens, near, poses) of a `--quarter 1` video's first `frames` frames at render `size`:
     frame i is drawn at (i + 1) * dt_ms, so it takes poses[i + 1]."""
-    return parse_poses(track_host.poses(camera.path.animation, camera.path.node, dt_ms, *size,
-                                        camera.half_fov_short_tan, camera.near_z, until_ms=(frames + 1) * dt_ms,
+    camera, flight = camera_flight
+    lens = camera.components["camera"]
+    return parse_poses(track_host.poses(*flight, dt_ms, *size,
+                                        lens.half_fov_short_tan, lens.near_z, until_ms=(frames + 1) * dt_ms,
                                         number_format='.9g'))
 
 
 def rays(args, scene):
-    camera = flight_camera(scene)
-    rgb = camera.background
+    camera_flight = flight_camera(scene)
+    camera, _ = camera_flight
+    rgb = camera.components["camera"].background
     sky = expand_565((rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff))
     drawn = mesh_query(args.mesh)
     against = [(str(path), mesh_query(path)) for path in args.against]
@@ -164,7 +167,7 @@ def rays(args, scene):
         if wanted is None and not enclosed_sky(frame, sky)[1].any():
             continue
         height, width = frame.shape[:2]
-        _, _, lens, near, poses = flythrough_poses(camera, args.dt, (width, height), index + 1)
+        _, _, lens, near, poses = flythrough_poses(camera_flight, args.dt, (width, height), index + 1)
         if len(poses) <= index + 1:
             raise ValueError(f'camera path has no pose for frame {index}')
         diagnose_frame(frame, sky, poses[index + 1], lens, near, drawn, against, index)
@@ -205,7 +208,7 @@ def shown(args, scene):
         raise ValueError('--object must select a fitted mesh renderer')
     from r3d.reference_set import probe_face, probe_views
 
-    settings, camera = job.settings, scene.camera.component
+    settings, camera = job.settings, scene.camera.components["camera"]
     face = probe_face(settings)
     views = probe_views(settings, camera)
     coverage = (face, face, views.face_lens, camera.near_z, views.training)

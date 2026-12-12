@@ -113,7 +113,8 @@ def lamp_object(kind, rotation="[0.0, 0.0, 0.0]"):
 
 def camera(path=False, region=True, name="camera", clip="fly.anim.toml"):
     """A camera object named `name`; with `path`, flying the clip `clip` (a .anim.toml beside the scene)."""
-    track = f'path = {{ animation = "{clip}", node = "camera" }}\n' if path else ''
+    track = (f'[objects.director]\ntimeline = "{clip.removesuffix(".anim.toml")}"\n'
+             f'wrap = "loop"\nplay = true\nbind = {{ camera = "{name}" }}\n') if path else ''
     bounds = 'region = { min = [0.0, 0.0, 0.0], max = [1.0, 1.0, 1.0] }\n' if region else ''
     return (f'[[objects]]\nname = "{name}"\n[objects.camera]\nhalf_fov_short_tan = 0.6\nnear_z = 1.0\n'
             + bounds + track)
@@ -359,10 +360,30 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(scene.objects[1].position, [1.0, 2.0, 3.0])
         self.assertEqual(scene.objects[1].scale, [2.0, 2.0, 2.0])
 
-    def test_an_object_has_exactly_one_component(self):
-        self.rejects("exactly one component", self.two_imports, '[[objects]]\nname = "empty"\n' + renderer("a.import.toml"))
-        both = renderer("a.import.toml") + '[objects.camera]\nhalf_fov_short_tan = 0.6\nnear_z = 1.0\n'
-        self.rejects("exactly one component", self.two_imports, both)
+    def test_empty_and_multi_component_objects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.plain_import(directory)
+            objects = '[[objects]]\nname = "empty"\n' + renderer()
+            objects += '[objects.camera]\nhalf_fov_short_tan = 0.6\nnear_z = 1.0\n'
+            scene = load_scene(write_scene(directory, objects))
+            self.assertEqual(list(scene.objects[0].components), [])
+            self.assertEqual(set(scene.objects[1].components), {"mesh_renderer", "camera"})
+
+    def test_renderer_components_conflict(self):
+        objects = renderer() + '[objects.skinned_renderer]\nmesh = "mesh.import.toml"\n'
+        self.rejects("cannot combine mesh_renderer and skinned_renderer", self.plain_import, objects)
+
+    def test_animator_requires_skinned_renderer(self):
+        self.rejects("animator requires a skinned_renderer$", self.plain_import,
+                     renderer() + '[objects.animator]\n')
+
+    def test_camera_light_and_skinned_renderer_cannot_be_parented(self):
+        objects = [camera(region=False), sun_object(),
+                   renderer(name="skin").replace("mesh_renderer", "skinned_renderer")]
+        for component in objects:
+            with self.subTest(component=component):
+                child = component.replace("[[objects]]\n", '[[objects]]\nparent = "mesh"\n', 1)
+                self.rejects("does not allow a parent", self.plain_import, renderer(name="mesh") + child)
 
     def test_a_renderer_naming_a_missing_import_file_is_rejected(self):
         self.rejects("not a file", self.two_imports, renderer("a.import.toml") + renderer("gone.import.toml"))
@@ -571,18 +592,24 @@ class SceneTests(unittest.TestCase):
 
     def test_the_first_camera_carries_the_bake_lens_and_region(self):
         scene = load_scene(self.lit(REGION, objects=camera()))
-        self.assertEqual(scene.camera.component.near_z, 1.0)
+        self.assertEqual(scene.camera.components["camera"].near_z, 1.0)
         self.assertEqual(scene.region[1], [1.0, 1.0, 1.0])
         self.rejects("first camera", self.two_imports, renderer("a.import.toml") + camera(region=False)
                      + camera().replace('"camera"', '"other"'))
         self.rejects("half_fov_short_tan", self.two_imports, renderer("a.import.toml")
-                     + '[[objects]]\nname = "c"\n[objects.camera]\nnear_z = 1.0\n')
+                     + '[[objects]]\nname = "c"\n[objects.camera]\nhalf_fov_short_tan = 0\n')
         self.rejects("letters, digits and _", self.two_imports, renderer("a.import.toml")
-                     + camera(path=True, region=False).replace('node = "camera"', 'node = "no-good"'))
+                     + camera(path=True, region=False).replace('camera = "camera"', '"no-good" = "camera"'))
 
     def test_an_unknown_key_is_rejected_in_a_light_and_in_the_sky(self):
         self.rejects("typo", self.two_imports, renderer("a.import.toml") + sun_object().replace("intensity = 1.0\n", "intensity = 1.0\ntypo = 1\n"))
         self.lit_rejects("typo", head=HEAD + "[sky]\ncolor = [1.0, 1.0, 1.0]\nintensity = 1.0\nrays = 1\ntypo = 1\n")
+
+    def test_light_component_defaults_load_without_fields(self):
+        scene = load_scene(self.lit(objects='[[objects]]\nname = "fill"\n[objects.light]\n'))
+        light = scene.objects[-1].components["light"]
+        self.assertEqual((light["type"], light["mode"], light["color"], light["intensity"]),
+                         ("directional", "realtime", [1.0, 1.0, 1.0], 1.0))
 
     def test_a_point_light_sits_at_its_object_and_a_spot_shines_down_its_rotation(self):
         lights = load_scene(self.lit(objects=lamp_object("point") + lamp_object("spot", "[90.0, 0.0, 0.0]"))).lights
@@ -602,7 +629,7 @@ class SceneTests(unittest.TestCase):
                 ("spot", ("outer_angle = 30.0", "outer_angle = 91.0"), "outer_angle <= 90"),
                 ("spot", ("outer_angle = 30.0\n", ""), "outer_angle is required"),
                 ("point", ("range = 4.0\n", "range = 4.0\ninner_angle = 1.0\n"), "not a known setting"),
-                ("point", ('name = "point"\n', 'name = "point"\nparent = "mesh"\n'), "no parent")):
+                ("point", ('name = "point"\n', 'name = "point"\nparent = "mesh"\n'), "does not allow a parent")):
             with self.subTest(kind=kind, pattern=pattern):
                 self.lit_rejects(pattern, objects=lamp_object(kind).replace(*change))
 
@@ -755,7 +782,8 @@ class SceneTests(unittest.TestCase):
                 directory, renderer(extra="bake = true\n") + sun_object("[90.0, 90.0, 0.0]")
                 + camera(path=True, region=False), TONEMAP + AMBIENT + BAKE))
         self.assertTrue(all(abs(a - b) < 1e-12 for a, b in zip(scene.lights[0]["direction"], [1.0, 0.0, 0.0])))
-        self.assertEqual((scene.camera.component.path.clip, scene.camera.component.path.node), ("fly", "camera"))
+        director = scene.camera.components["director"]
+        self.assertEqual((director.clip, director.bind), ("fly", {"camera": "camera"}))
 
     def test_variants_with_the_same_triangle_budget_are_rejected(self):
         copy = VARIANT.replace('name = "mesh"', 'name = "copy"')
@@ -1088,12 +1116,12 @@ class JobTests(unittest.TestCase):
 
 class SceneMeshRendererTests(unittest.TestCase):
     @staticmethod
-    def job(name, kind="mesh_renderer"):
-        return SimpleNamespace(object=SimpleNamespace(name=name, kind=kind))
+    def job(name, component="mesh_renderer"):
+        return SimpleNamespace(object=SimpleNamespace(name=name, components={component: None}))
 
     def test_the_named_mesh_renderer_is_found_and_another_kind_is_not(self):
         wall = self.job("wall")
-        scene = SimpleNamespace(renderers=[self.job("wall", kind="skinned_mesh_renderer"), wall, self.job("floor")])
+        scene = SimpleNamespace(renderers=[self.job("wall", component="skinned_renderer"), wall, self.job("floor")])
         self.assertIs(scene_mesh_renderer(scene, "wall"), wall)
         self.assertIsNone(scene_mesh_renderer(scene, "roof"))
 

@@ -8,7 +8,11 @@ name = "sweep"
 half_fov_short_tan = 0.5
 near_z = 0.05
 background = 0x0B0D12
-path = { animation = "sweep.anim.toml", node = "camera" }
+[objects.director]
+timeline = "sweep"
+wrap = "loop"
+play = true
+bind = { camera = "sweep" }
 
 [[objects]]
 name = "ring"

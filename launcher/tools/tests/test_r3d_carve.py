@@ -111,7 +111,7 @@ class DetailReportTest(unittest.TestCase):
 
         near, surface_error = 2.0, 0.05
         camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=near)
-        scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}))
         job = SimpleNamespace(object=SimpleNamespace(name="room"), bake=object())
         row = dict(objects=["a", "b"], surface_error=surface_error, budget=40,
                    output_triangles=48, stored_triangles=48, stand_in="original")

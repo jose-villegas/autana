@@ -60,6 +60,7 @@ test_a_flight_crosses_its_scene_in_the_same_time_whatever_its_units(void) {
 #include "math/scalar/units.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
 #include "testkit/cleanup.h"
@@ -131,7 +132,9 @@ camera_rotation(void) {
 
 static __attribute__((noinline)) bool
 clip_paused(void) {
-    return animator_paused(drawn_camera(), ANIMATOR_CURRENT);
+    const entity_t camera = drawn_camera();
+    const entity_t director = camera_director(camera);
+    return handle_is_none(director) ? animator_paused(camera, ANIMATOR_CURRENT) : !director_playing(director);
 }
 
 /* How far one fixture frame flies at the start speed. */

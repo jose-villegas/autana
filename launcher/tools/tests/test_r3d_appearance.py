@@ -807,7 +807,7 @@ class AppearanceMeshTests(unittest.TestCase):
 
 def fit_scene():
     """A scene with a camera and one renderer, as main() reads it."""
-    return SimpleNamespace(camera=SimpleNamespace(component=SimpleNamespace(background=0)),
+    return SimpleNamespace(camera=SimpleNamespace(components={"camera": SimpleNamespace(background=0)}),
                            renderers=[SimpleNamespace(object=SimpleNamespace(name="card"), renderer=None)])
 
 
