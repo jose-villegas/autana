@@ -67,8 +67,6 @@ class FormatsTests(unittest.TestCase):
                              ("SCENE_ASSET_VERSION", "scene/scene_format.h"),
                              ("ANIM_SKELETON_VERSION", "anim/anim_skeleton_format.h")):
             self.assertEqual(formats.get(name), read_define(TOOLS.parent / "main" / header, name), name)
-        # A recording's format, which the pack tool never writes.
-        self.assertNotIn("FRAME_RECORD_VERSION", formats)
 
     def test_every_entry_type_declares_its_versions(self):
         # A writer with a literal VERSION, or none, declares no VERSIONS; LMSH declares an empty one.

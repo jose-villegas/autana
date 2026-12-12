@@ -50,5 +50,5 @@ def read_defines(header, prefix, names):
 
 
 def read_versions(header, *names):
-    """{name: value} of each of `names` that `header` defines, in order."""
+    """{name: value} of each of `names`, read from `header` in order; a missing one raises."""
     return {name: read_define(header, name) for name in names}
