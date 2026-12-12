@@ -23,6 +23,8 @@ LENS = 0.6
 WALL = 400.0
 DEPTH_NEAR = 48.0
 STEP = 100.0
+# A step toward the wall of about 3% of its distance.
+APPROACH = 12.0
 
 
 @unittest.skipIf(np is None, "numpy is not installed")
@@ -49,6 +51,16 @@ class DumpDepthScaleTests(unittest.TestCase):
         centre = moved[SIZE[1] // 2, SIZE[0] // 2]
         self.assertTrue(written[SIZE[1] // 2, SIZE[0] // 2])
         self.assertAlmostEqual(WALL - STEP, depth_near * warp.R3D_DEPTH_NEAREST / centre, delta=0.1)
+
+    def test_a_step_toward_a_wall_leaves_no_crack(self):
+        lens = warp.Lens(*PANEL, LENS, *SIZE)
+        sx, _ = lens.rays()
+        stored = np.full(sx.shape, round(DEPTH_NEAR * warp.R3D_DEPTH_NEAREST / WALL), dtype=np.uint16)
+        colour = np.zeros(sx.shape, dtype=np.uint16)
+        # A few percent of the way: the wall grows by that much, its pixels a little over a pixel apart.
+        _, _, written = warp.warp(colour, stored, DEPTH_NEAR, lens, (0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+                                  (0.0, 0.0, APPROACH, 0.0, 0.0, 1.0))
+        self.assertTrue(written.all())
 
 
 if __name__ == "__main__":

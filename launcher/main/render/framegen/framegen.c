@@ -11,12 +11,17 @@
 #define DEPTH_SCALE (1.0F / (float)R3D_DEPTH_NEAREST)
 /* A warped sky pixel: farther than anything drawn, yet not a hole. */
 #define DEPTH_SKY   1U
+/* A source pixel that landed off the picture: no splat to widen toward. */
+#define LANDED_NONE INT16_MIN
+/* The cores a warp splits its source rows over, each with its own row of landings. */
+#define WARP_CORES  2
 
 bool
 framegen_target_alloc(framegen_target_t* out, int width, int height) {
     const size_t bytes = (size_t)width * (size_t)height * sizeof(uint16_t);
-    *out = (framegen_target_t){memory_alloc(bytes, MEMORY_APP), memory_alloc(bytes, MEMORY_APP), width, height};
-    if (out->colour == NULL || out->depth == NULL) {
+    *out = (framegen_target_t){memory_alloc(bytes, MEMORY_APP), memory_alloc(bytes, MEMORY_APP),
+                               memory_alloc(WARP_CORES * (size_t)width * sizeof(int16_t), MEMORY_APP), width, height};
+    if (out->colour == NULL || out->depth == NULL || out->landed == NULL) {
         framegen_target_free(out);
         return false;
     }
@@ -27,6 +32,7 @@ void
 framegen_target_free(framegen_target_t* target) {
     memory_free(target->colour);
     memory_free(target->depth);
+    memory_free(target->landed);
     *target = (framegen_target_t){0};
 }
 
@@ -39,6 +45,7 @@ typedef struct {
     const mat4f_t* map;
     projectf_t project;
     float depth_near; /* the drawn frame's depth scale (raster_depth_near()) */
+    int16_t* above;   /* this core's: the row each source column of the row before landed on */
 } warp_rows_t;
 
 /* The map along one row, each target axis as a value at the row's first
@@ -93,18 +100,65 @@ carry(const float at[3], const float per_depth[3], float d) {
     return (carried_t){(at[0] + (per_depth[0] * d)) * inv, (at[1] + (per_depth[1] * d)) * inv, inv};
 }
 
-/* Writes a carried pixel where it lands when it is in front, on the
- * picture, and nearer than what is there. */
+/* Whether a carried pixel lands in front and on the picture. */
+static inline bool
+lands(const framegen_target_t* out, carried_t c) {
+    return c.inv > 0.0F && c.px >= 0.0F && c.py >= 0.0F && c.px < (float)out->width && c.py < (float)out->height;
+}
+
 static inline void
-land(const framegen_target_t* out, carried_t c, uint16_t depth, uint16_t colour) {
-    if (!(c.inv > 0.0F && c.px >= 0.0F && c.py >= 0.0F && c.px < (float)out->width && c.py < (float)out->height)) {
-        return;
-    }
-    const size_t to = ((size_t)c.py * (size_t)out->width) + (size_t)c.px;
-    const uint32_t nd = moved_depth(depth, (float)depth * c.inv);
-    if (nd > out->depth[to]) {
-        out->depth[to] = (uint16_t)nd;
+splat(const framegen_target_t* out, size_t to, uint32_t depth, uint16_t colour) {
+    if (depth > out->depth[to]) {
+        out->depth[to] = (uint16_t)depth;
         out->colour[to] = colour;
+    }
+}
+
+/* Writes a carried pixel where it lands when it is in front, on the picture,
+ * and nearer than what is there. Where the warp stretches the picture, two
+ * neighbouring source pixels land two pixels apart and leave a crack: the
+ * splat widens over it toward its neighbour on the row (`left`, the column it
+ * landed on) and the one above (`*above`, the row), and records its own row
+ * there for the row below. Returns the column it landed on. */
+static inline int
+land(const framegen_target_t* out, carried_t c, uint16_t depth, uint16_t colour, int left, int16_t* above) {
+    if (!lands(out, c)) {
+        *above = LANDED_NONE;
+        return LANDED_NONE;
+    }
+    const int x = (int)c.px;
+    const int y = (int)c.py;
+    const size_t to = ((size_t)y * (size_t)out->width) + (size_t)x;
+    const uint32_t nd = moved_depth(depth, (float)depth * c.inv);
+    splat(out, to, nd, colour);
+    const bool wide = x - left == 2;
+    const bool tall = y - *above == 2;
+    if (wide) {
+        splat(out, to - 1U, nd, colour);
+    }
+    if (tall) {
+        splat(out, to - (size_t)out->width, nd, colour);
+    }
+    if (wide && tall) {
+        splat(out, to - (size_t)out->width - 1U, nd, colour);
+    }
+    *above = (int16_t)y;
+    return x;
+}
+
+/* Records where row `y` lands in `above`, for a core whose first row has its
+ * row before on the other core. */
+static void
+record_rows(const warp_rows_t* job, int y, float to_w) {
+    row_map_t r;
+    row_map(job, y, to_w, &r);
+    const uint16_t* depth = job->depth + ((size_t)y * (size_t)job->out->width);
+    for (int x = 0; x < job->out->width; x++) {
+        const carried_t c = carry(r.at, r.per_depth, (float)depth[x]);
+        job->above[x] = lands(job->out, c) ? (int16_t)c.py : LANDED_NONE;
+        for (int i = 0; i < 3; i++) {
+            r.at[i] += r.step[i];
+        }
     }
 }
 
@@ -113,25 +167,34 @@ warp_rows(void* ctx) {
     const warp_rows_t* job = ctx;
     const float to_w = DEPTH_SCALE / job->depth_near;
     const int width = job->out->width;
+    int16_t* above = job->above;
+    if (job->first > 0) {
+        record_rows(job, job->first - 1, to_w);
+    } else {
+        for (int x = 0; x < width; x++) {
+            above[x] = LANDED_NONE;
+        }
+    }
     for (int y = job->first; y < job->end; y++) {
         row_map_t r;
         row_map(job, y, to_w, &r);
         const uint16_t* depth = job->depth + ((size_t)y * (size_t)width);
         const uint16_t* colour = job->colour + ((size_t)y * (size_t)width);
         int x = 0;
+        int left = LANDED_NONE;
         /* Two pixels a step, so one's reciprocal overlaps the other's. */
         for (; x + 1 < width; x += 2) {
             const float next[3] = {r.at[0] + r.step[0], r.at[1] + r.step[1], r.at[2] + r.step[2]};
             const carried_t a = carry(r.at, r.per_depth, (float)depth[x]);
             const carried_t b = carry(next, r.per_depth, (float)depth[x + 1]);
-            land(job->out, a, depth[x], colour[x]);
-            land(job->out, b, depth[x + 1], colour[x + 1]);
+            left = land(job->out, a, depth[x], colour[x], left, &above[x]);
+            left = land(job->out, b, depth[x + 1], colour[x + 1], left, &above[x + 1]);
             r.at[0] = next[0] + r.step[0];
             r.at[1] = next[1] + r.step[1];
             r.at[2] = next[2] + r.step[2];
         }
         if (x < width) {
-            land(job->out, carry(r.at, r.per_depth, (float)depth[x]), depth[x], colour[x]);
+            (void)land(job->out, carry(r.at, r.per_depth, (float)depth[x]), depth[x], colour[x], left, &above[x]);
         }
     }
 }
@@ -145,11 +208,12 @@ framegen_warp(const raster_t* raster, const render_view_t* drawn, const render_v
     const mat4f_t map = mat4f_mul_affine(after.m, mat4f_invert_affine(before.m));
     memset(out->depth, 0, (size_t)out->width * (size_t)out->height * sizeof(uint16_t));
     /* Two rows may race for one target pixel; either splat is a fair pick. */
-    warp_rows_t first = {raster_color(raster), raster_depth(raster),     out, 0, out->height / 2, &map,
-                         before.project,       raster_depth_near(raster)};
+    warp_rows_t first = {raster_color(raster), raster_depth(raster),      out,        0, out->height / 2, &map,
+                         before.project,       raster_depth_near(raster), out->landed};
     warp_rows_t second = first;
     second.first = first.end;
     second.end = out->height;
+    second.above = out->landed + out->width;
     (void)job_run_split(warp_rows, &first, &second, sizeof second);
 }
 
