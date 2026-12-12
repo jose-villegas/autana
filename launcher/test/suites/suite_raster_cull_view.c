@@ -1053,6 +1053,7 @@ dash_pixels_of(const scene_t* s, uint32_t rgb, bool on) {
 static void
 test_shaded_cull_view_dashes_culled_borders(void) {
     scene_t* s = scene_open();
+    s->view.skip_hidden = true;
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(cullview, paint), RASTER_CULL_PAINT_SHADED));
     set_cull_from(RASTER_CULL_FROM_TOP);
     scene_draw(s);

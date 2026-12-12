@@ -523,6 +523,7 @@ spectator_view(raster_cull_t* s, const raster_t* raster, const transformf_t* obs
 static void
 list_clusters(const raster_cull_t* s, const raster_t* raster, bool culled) {
     const raster_buffers_t buffers = raster_carve(raster);
+    raster_census_head(raster)->order = NULL;
     *buffers.depth_near = s->spectator.lens.near_z;
     uint16_t* list = buffers.culled;
     drawn_at_t w = {0};

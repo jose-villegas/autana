@@ -1584,6 +1584,14 @@ draw_reading_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const u
                     blend);
 }
 
+void
+r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
+                  const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
+                  r3d_pipeline_work_t* work) {
+    work->clip.packed_offsets = NULL;
+    draw_clusters(mesh, lens, clusters, count, cs, rows, target, work);
+}
+
 /* The draw of an instance in a blend, kept out of the plain
  * draw's code and split as it is, so its stack chain is no deeper. */
 static __attribute__((noinline, cold)) void
@@ -1598,14 +1606,6 @@ draw_clusters_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
     } else {
         draw_reading_blended(mesh, lens, clusters, count, cs, rows, target, work, blend);
     }
-}
-
-void
-r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                  const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
-                  r3d_pipeline_work_t* work) {
-    work->clip.packed_offsets = NULL;
-    draw_clusters(mesh, lens, clusters, count, cs, rows, target, work);
 }
 
 void
