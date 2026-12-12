@@ -343,20 +343,23 @@ class CardContractTests(unittest.TestCase):
         source = NS(p=positions, tri_v=faces, tri_t=faces, tri_m=owners, tri_o=owners,
                     names=['slat'], textures=[None], materials={}, uv=np.zeros_like(positions[:, :2]))
         query = RayQuery(positions, faces, hit_filter=AlphaTest(source, .5))
-        card = card_from(np.zeros(3), y, edge_on, CARD_EPSILON)
         weights = np.ones(len(edge_on))
-        sampled = edge_on, np.tile(z, (len(edge_on), 1)), weights
         texel_size = CARD_EPSILON / CARD_MASK_TEXELS
-        batches = (batch for batch in ([card],))
+        for projection, points, span in (('line', edge_on, CARD_EPSILON), ('point', edge_on * y, texel_size)):
+            with self.subTest(projection=projection):
+                card = card_from(np.zeros(3), y, points, CARD_EPSILON)
+                sampled = points, np.tile(z, (len(points), 1)), weights
+                batches = (batch for batch in ([card],))
 
-        shape, report = emit.bake_shape(source, 0, np.arange(len(faces)), sampled, weights, batches,
-                                        query, CARD_EPSILON, owners=np.zeros(len(edge_on), int),
-                                        measure_spill=lambda *_: 0.,
-                                        measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None),
-                                        texel_size=texel_size, unit=True)
+                shape, report = emit.bake_shape(source, 0, np.arange(len(faces)), sampled, weights, batches,
+                                                query, CARD_EPSILON, owners=np.zeros(len(points), int),
+                                                measure_spill=lambda *_: 0.,
+                                                measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None),
+                                                texel_size=texel_size, unit=True)
 
-        self.assertAlmostEqual(report['covered'], 1.)
-        self.assertAlmostEqual(np.ptp(shape['positions'] @ z), texel_size)
+                self.assertAlmostEqual(report['covered'], 1.)
+                self.assertAlmostEqual(np.ptp(shape['positions'] @ x), span)
+                self.assertAlmostEqual(np.ptp(shape['positions'] @ z), texel_size)
 
     def test_card_batches_stop_at_empty_weight_or_plane_limit(self):
         sampled, planes = self.separated_planes()
