@@ -336,7 +336,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     accepted_cards, card_report = [], None
     # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
-    unit_owned = np.zeros(len(tri_v), bool)
     dropped = card_decide.alpha_dropped(src, settings.alpha_keep)
     units = []
     if settings.cards is not None or dropped.any():
@@ -344,8 +343,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     if settings.cards is not None:
         # Card silhouette sampling needs the full source and its per-hit alpha test.
         with recorder.step("cards", len(src.tri_v)) as step:
-            if units:
-                unit_owned = card_decide.barred_triangles(src, units)[keep]
             accepted_cards, card_report = card_emit.carded(src, settings, scene, selected,
                                                           budget=renderer.variant.triangles, units=units)
             step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted_cards)
@@ -370,11 +367,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         drawn_elsewhere = np.setdiff1d(src.tri_o[carded], kept_src.tri_o[~selected_cards])
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
-            unit_owned = unit_owned[~selected_cards]
             rest_rows = rest_rows[~selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
     card_decide.check_masked_parts(src, settings, scene, units, masked_objects, ownership.claimed, dropped=dropped)
+    rest_bars = None
+    if settings.curves and settings.cards is not None and units:
+        rest_bars = card_decide.barred_triangles(src, units)
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
@@ -406,7 +405,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 RayQuery(src.p, far_src.tri_v) if len(far_rows) else None, src.p[far_src.tri_v], piece[far_rows],
                 src.p[sheet.tri_v[sheet_rows]], piece[sheet_rows], sheet.thickness[sheet_rows]))
             keep = sheet.drawn
-            unit_owned = unit_owned[keep]
             rest_rows = rest_rows[keep]
             tri_v, tri_t, tri_m = sheet.tri_v[keep], tri_t[keep], tri_m[keep]
             src.tri_o = src.tri_o[keep]
@@ -421,16 +419,19 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 f"lies on {src.object_names[copies.kept_by[int(obj)]]}")
         if copies.drop.any():
             keep = ~copies.drop
-            unit_owned = unit_owned[keep]
             rest_rows = rest_rows[keep]
             tri_v, tri_m = tri_v[keep], tri_m[keep]
             tri_t = None if tri_t is None else tri_t[keep]
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
         step["triangles_out"] = len(tri_v)
-    thinned = thinned_triangles(settings.thin, tri_m, src.names)
-    curve_parts = (thin_parts_at(src.p, tri_v, renderer.variant.triangles, owned=thinned | unit_owned)
-                   if settings.curves else [])
+    curve_parts = []
+    if settings.curves:
+        skip_curves = thinned_triangles(settings.thin, tri_m, src.names)
+        if rest_bars is not None:
+            # Opaque bars left in the rest geometry stay together instead of becoming individual curves.
+            skip_curves |= rest_bars[rest_rows]
+        curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, owned=skip_curves)
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
         ownership.claim(rest_rows[part.triangles], 'curve')

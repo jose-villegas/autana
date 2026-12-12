@@ -84,21 +84,22 @@ def fit_match(src, group, objects):
     """The persistent match and the exact source mask used to score it."""
     if group.unit is not None:
         targets = np.zeros(len(src.tri_v), bool)
-        named = []
-        for obj in objects:
-            copy = group.units[obj]
-            named.append([src.object_names[copy.owner], copy.ordinal])
-            targets[copy.unit.triangles] = True
-        return {CARD_MATCH_UNIT: named}, targets
-    match = dict(material=src.names[group.material])
-    targets = src.tri_m == group.material
-    material_objects = np.unique(src.tri_o[targets])
-    if len(objects) < len(material_objects):
-        match[CARD_MATCH_OBJECTS] = sorted(src.object_names[obj] for obj in objects)
-        targets &= np.isin(src.tri_o, objects)
-    if group.excluded is not None:
-        match[CARD_MATCH_EXCLUDE_UNITS] = True
-        targets &= ~group.excluded
+        copies = [group.units[obj] for obj in objects]
+        match = {}
+    else:
+        match = dict(material=src.names[group.material])
+        targets = src.tri_m == group.material
+        material_objects = np.unique(src.tri_o[targets])
+        if len(objects) < len(material_objects):
+            match[CARD_MATCH_OBJECTS] = sorted(src.object_names[obj] for obj in objects)
+            targets &= np.isin(src.tri_o, objects)
+        copies = [copy for copy in group.excluded if copy.owner in objects]
+    if copies:
+        include = group.unit is not None
+        key = CARD_MATCH_UNIT if include else CARD_MATCH_EXCLUDE_UNITS
+        match[key] = [[src.object_names[copy.owner], copy.ordinal] for copy in copies]
+        for copy in copies:
+            targets[copy.unit.triangles] = include
     return match, targets
 
 

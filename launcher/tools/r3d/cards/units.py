@@ -47,10 +47,16 @@ def box_unit(rows, points, axes, bars, width=None, planar=0):
     return ThinUnit(np.sort(rows), origin + ((hi + lo) / 2) @ axes.T, axes, (hi - lo) / 2, bars, width, planar)
 
 
-def bar_rows(centres, directions, lengths):
+def bar_rows(centres, directions, lengths, normals, slender, *, depths=None):
     """Connected parallel bars with compatible nearest-neighbour row directions."""
     distances = cdist(centres, centres)
     parallel = np.abs(directions @ directions.T) > UNIT_PARALLEL_COS
+    # A corner picket can be closer to the next side than to its own neighbour.
+    parallel &= slender[:, None] | slender | (np.abs(normals @ normals.T) > UNIT_PARALLEL_COS)
+    if depths is not None:
+        offsets = normals @ centres.T - np.sum(normals * centres, axis=1, keepdims=True)
+        coplanar = slender[:, None] | (np.abs(offsets) <= depths[:, None] / 2 + WELD_TOLERANCE)
+        parallel &= coplanar & coplanar.T
     along = directions @ centres.T - np.sum(directions * centres, axis=1, keepdims=True)
     off_bar = np.sqrt(np.maximum(distances ** 2 - along ** 2, 0.))
     neighbour = np.where(parallel & (off_bar > np.finfo(float).eps), distances, np.inf).argmin(axis=1)
@@ -82,11 +88,10 @@ def planar_rows(part_rows, points):
     if len(candidates) < UNIT_BARS_MIN:
         return []
     centres, along, normals, depths, widths, lengths, slender = map(np.asarray, zip(*frames))
-    groups, across, spacings = bar_rows(centres, along, lengths)
+    groups, across, spacings = bar_rows(centres, along, lengths, normals, slender)
     cores = []
-    for members in groups:
-        if len(members) < UNIT_BARS_MIN:
-            continue
+
+    def add_row(members):
         bar = along[members[0]]
         row = across[members[0]]
         normal = np.cross(row, bar)
@@ -97,19 +102,30 @@ def planar_rows(part_rows, points):
             distance = np.abs(np.sum(offsets * normals[planar], axis=1))
             if (np.any(distance > depths[planar] / 2 + WELD_TOLERANCE)
                     or np.any(np.abs(normals[planar] @ normal) <= UNIT_PARALLEL_COS)):
-                continue
+                return False
         parts = [candidates[i] for i in members]
         vertices = np.concatenate([points[i] for i in parts])
         _, _, principal = principal_frame(vertices)
         normal_spread, in_plane_spread, _ = np.sort(principal.std(axis=0))
         if normal_spread > UNIT_PLANARITY_MAX * in_plane_spread:
-            continue
+            return False
         axes = np.column_stack((row, bar, normal))
         width = float(np.median(widths[members]))
         spacing = float(np.median(spacings[members]))
         bars = len(parts) - len(planar)
         core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, bars, width, len(planar))
         cores.append((parts, core, spacing))
+        return True
+
+    for members in groups:
+        if len(members) < UNIT_BARS_MIN or add_row(members) or slender[members].all():
+            continue
+        runs, directions, gaps = bar_rows(centres[members], along[members], lengths[members],
+                                          normals[members], slender[members], depths=depths[members])
+        across[members], spacings[members] = directions, gaps
+        for run in runs:
+            if len(run) >= UNIT_BARS_MIN:
+                add_row(members[run])
 
     used = {i for parts, _, _ in cores for i in parts}
     free = dict.fromkeys(i for i in range(len(points)) if i not in used)

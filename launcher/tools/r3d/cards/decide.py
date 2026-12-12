@@ -34,7 +34,7 @@ class CardGroup:
     triangles: np.ndarray
     unit: ThinUnit | None = None
     units: dict[int, UnitCopy] | None = None
-    excluded: np.ndarray | None = None
+    excluded: tuple[UnitCopy, ...] = ()
 
     def owner(self, copy):
         index = int(copy.object_name)
@@ -79,7 +79,7 @@ def unit_copies(src, units):
 
 
 def barred_triangles(src, units):
-    """Source rows reserved for barred units before any card passes."""
+    """Source rows belonging to the supplied barred units."""
     reserved = np.zeros(len(src.tri_m), bool)
     for unit in units:
         if unit.is_row:
@@ -88,16 +88,20 @@ def barred_triangles(src, units):
 
 
 def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, dropped=None):
-    """Require a claim for visible alpha losses in barred units and fully masked objects."""
+    """Require a claim for visible fully masked objects and report other alpha losses by material."""
     if not units:
         return
     if dropped is None:
         dropped = alpha_dropped(src, settings.alpha_keep)
     masked = set(masked_objects)
-    represented = masked.intersection(np.unique(src.tri_o[claimed])) if masked else set()
-    missing = [copy for copy in unit_copies(src, units)
-               if (copy.unit.is_row or copy.owner not in represented)
-               and dropped[copy.unit.triangles].any() and not claimed[copy.unit.triangles].any()]
+    if masked:
+        masked.difference_update(np.unique(src.tri_o[claimed]))
+    unclaimed = dropped & ~claimed
+    missing = []
+    for unit in units:
+        rows = unit.triangles[unclaimed[unit.triangles]]
+        if len(rows):
+            missing.append(rows)
     if not missing:
         return
     camera = seal_camera(scene)
@@ -106,19 +110,17 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
         from r3d.lod.seen_triangles import seen_triangles
 
         double = np.array([name in settings.double_sided for name in src.names])[src.tri_m]
-        for copy in missing:
-            double[copy.unit.triangles] = True
+        for rows in missing:
+            double[rows] = True
         seen = seen_triangles(src.p, src.tri_v, double, camera, hit_filter=AlphaTest(src, settings.alpha_keep))
-        missing = [copy for copy in missing if seen[copy.unit.triangles].any()]
+        missing = [rows for rows in missing if seen[rows].any()]
     required, losses = [], {}
-    for copy in missing:
-        name = src.object_names[copy.owner]
-        if copy.unit.is_row:
-            required.append(f"{name}[{copy.ordinal}]")
-        elif copy.owner in masked:
-            required.append(name)
+    for rows in missing:
+        owner = src.tri_o[rows[0]]
+        if owner in masked:
+            required.append(src.object_names[owner])
         else:
-            materials, counts = np.unique(src.tri_m[copy.unit.triangles], return_counts=True)
+            materials, counts = np.unique(src.tri_m[rows], return_counts=True)
             for material, count in zip(materials, counts):
                 parts, triangles = losses.get(material, (0, 0))
                 losses[material] = parts + 1, triangles + count
@@ -126,7 +128,7 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
         log(f"cards: {src.names[material]}: dropped visible masked parts={parts}, triangles={triangles}")
     if required:
         names = ', '.join(dict.fromkeys(required))
-        raise SettingsError(f"source objects or barred units emitted zero triangles: {names}")
+        raise SettingsError(f"source objects emitted zero triangles: {names}")
 
 
 def unit_candidates(src, indexed) -> list[CardGroup]:
@@ -145,20 +147,17 @@ def unit_candidates(src, indexed) -> list[CardGroup]:
     return groups
 
 
-def candidates(src, settings, rules, *, units=None) -> list[CardGroup]:
-    """Barred units first, then eligible materials with carved and uncarved objects matched separately."""
+def candidates(src, settings, rules, *, reserved=()) -> list[CardGroup]:
+    """Eligible materials after accepted rows, with carved and uncarved objects matched separately."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
         raise SettingsError(f"geometry.cards names materials the source lacks: {', '.join(unknown)}")
-    units = source_units(src, settings.alpha_keep) if units is None else units
-    barred = {i: copy for i, copy in enumerate(unit_copies(src, units)) if copy.unit.is_row}
-    owned = barred_triangles(src, units)
+    owned = barred_triangles(src, (copy.unit for copy in reserved))
     tested = alpha_tested(src.textures)
-    out = unit_candidates(src, barred)
+    out = []
     for material, name in enumerate(src.names):
         faces = src.tri_m == material
-        excluded = owned if (faces & owned).any() else None
         ids = np.flatnonzero(faces & ~owned)
         if name in cards.never or not len(ids):
             continue
@@ -169,6 +168,7 @@ def candidates(src, settings, rules, *, units=None) -> list[CardGroup]:
             share = see_through_share(src, ids, settings.alpha_keep, settings.seed)
             if share < CARD_SEE_THROUGH_MIN:
                 continue
+        excluded = tuple(copy for copy in reserved if faces[copy.unit.triangles].any())
         owners = src.tri_o[ids]
         carved = np.isin(owners, list(rules))
         if carved.any():
@@ -210,30 +210,32 @@ def matched_triangles(src, matches, *, keep_alpha=None, units=None):
 
     unit_rows = barred = None
     for match in matches:
-        if units is None and (CARD_MATCH_UNIT in match or match.get(CARD_MATCH_EXCLUDE_UNITS)):
-            units = source_units(src, keep_alpha)
-        if CARD_MATCH_UNIT in match:
-            if unit_rows is None:
-                unit_rows = {(src.object_names[copy.owner], copy.ordinal): copy.unit.triangles
-                             for copy in unit_copies(src, units)}
+        include = CARD_MATCH_UNIT in match
+        if include:
             rows = np.zeros(len(src.tri_m), bool)
-            for name, ordinal in match[CARD_MATCH_UNIT]:
-                if src.object_names.count(name) != 1 or (name, ordinal) not in unit_rows:
-                    raise SettingsError(f"card match names unknown or ambiguous unit {name}[{ordinal}]")
-                rows[unit_rows[name, ordinal]] = True
-            yield rows
-            continue
-        rows = (src.tri_m == index(src.names, match['material'], "material") if 'material' in match
-                else np.ones(len(src.tri_m), bool))
-        if CARD_MATCH_OBJECTS in match:
-            objects = [index(src.object_names, name, "object") for name in match[CARD_MATCH_OBJECTS]]
-            if any(src.object_names.count(name) != 1 for name in match[CARD_MATCH_OBJECTS]):
-                raise SettingsError(f"duplicate source object names in card match {match!r}")
-            rows &= np.isin(src.tri_o, objects)
-        if match.get(CARD_MATCH_EXCLUDE_UNITS):
+        else:
+            rows = (src.tri_m == index(src.names, match['material'], "material") if 'material' in match
+                    else np.ones(len(src.tri_m), bool))
+            if CARD_MATCH_OBJECTS in match:
+                objects = [index(src.object_names, name, "object") for name in match[CARD_MATCH_OBJECTS]]
+                if any(src.object_names.count(name) != 1 for name in match[CARD_MATCH_OBJECTS]):
+                    raise SettingsError(f"duplicate source object names in card match {match!r}")
+                rows &= np.isin(src.tri_o, objects)
+        named = match.get(CARD_MATCH_UNIT if include else CARD_MATCH_EXCLUDE_UNITS)
+        if named and units is None:
+            units = source_units(src, keep_alpha)
+        if named is True:
             if barred is None:
                 barred = barred_triangles(src, units)
             rows[barred] = False
+        elif named:
+            if unit_rows is None:
+                unit_rows = {(src.object_names[copy.owner], copy.ordinal): copy.unit.triangles
+                             for copy in unit_copies(src, units)}
+            for name, ordinal in named:
+                if src.object_names.count(name) != 1 or (name, ordinal) not in unit_rows:
+                    raise SettingsError(f"card match names unknown or ambiguous unit {name}[{ordinal}]")
+                rows[unit_rows[name, ordinal]] = include
         yield rows
 
 
@@ -306,15 +308,20 @@ def carded(src, settings, rules, make, *, budget=None, units=None):
             accepted.append((group, shape, report))
 
     units = source_units(src, settings.alpha_keep) if units is None else units
-    for copy in unit_copies(src, units):
+    copies = list(unit_copies(src, units))
+    for copy in copies:
         log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
             f"bars={copy.unit.bars} planar={copy.unit.planar}")
-    for group in candidates(src, settings, rules, units=units):
+    barred = {i: copy for i, copy in enumerate(copies) if copy.unit.is_row}
+    for group in unit_candidates(src, barred):
+        consider(group)
+    reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
+    for group in candidates(src, settings, rules, reserved=reserved):
         consider(group)
     if any(not unit.is_row for unit in units):
         matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)
         claimed = replaced_triangles(src, matches, units=units)
-        fallback = {i: copy for i, copy in enumerate(unit_copies(src, units))
+        fallback = {i: copy for i, copy in enumerate(copies)
                     if not copy.unit.is_row and not claimed[copy.unit.triangles].any()}
         for group in unit_candidates(src, fallback):
             consider(group)

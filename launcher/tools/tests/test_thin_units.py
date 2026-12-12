@@ -14,7 +14,7 @@ from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import mesh_import
-from r3d.cards import CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
+from r3d.cards import CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
 from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
@@ -138,6 +138,26 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual({tuple(unit.triangles) for unit in groups},
                          {tuple(range(len(first.faces))), tuple(range(len(first.faces), 2 * len(first.faces)))})
 
+    def test_splits_pickets_at_a_corner_or_plane_offset(self):
+        pitch = 2 * PICKET_SIZE[0]
+        parts = []
+        for i in range(PICKET_COUNT):
+            part = soup.box(PICKET_SIZE)
+            part.apply_translation(((i + 0.5) * pitch, 0, 0))
+            parts.append(part)
+        first = soup.concatenate(parts)
+        for corner in (True, False):
+            with self.subTest(corner=corner):
+                second = soup.concatenate(parts)
+                if corner:
+                    second.vertices = second.vertices[:, [2, 1, 0]] * [1, 1, -1]
+                else:
+                    second.apply_translation(((PICKET_COUNT + 2) * pitch, 0, PICKET_SIZE[0]))
+                groups = find_parts(soup.concatenate([first, second]))
+                self.assertEqual([unit.planar for unit in groups], [PICKET_COUNT, PICKET_COUNT])
+                for i, unit in enumerate(groups):
+                    np.testing.assert_array_equal(unit.triangles, np.arange(len(first.faces)) + i * len(first.faces))
+
     def test_nonplanar_bars_do_not_make_a_unit(self):
         parts = []
         branch_groups = (0., BAR_HEIGHT / 2, 0.)
@@ -256,12 +276,20 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(report['covered'], report['held_out']['recall'])
         self.assertEqual(report['spill'], 1 - report['held_out']['precision'])
 
-    def mixed_leaves(self, *, material_passes, unit_passes):
+    def mixed_leaves(self, *, material_passes, unit_passes, barred=False):
         span = BAR_COUNT * BAR_PITCH
-        settings, count = self.source_fixture(masked=True, wall=True, offsets=(0., 2 * span))
+        settings, count = self.source_fixture(masked=not barred, wall=True, offsets=(0., 2 * span),
+                                              phase_shift=0.5 if barred else 0.)
         settings.cards.always = ['leaf']
         source = load_source(settings)
         source.tri_m[count:] = source.names.index('solid')
+        if barred:
+            front = (source.p[source.tri_v, 2] > 0).all(axis=1)
+            source.tri_m[front] = source.names.index('solid')
+            unit, = decide.source_units(source, settings.alpha_keep)
+            self.assertEqual(unit.bars, BAR_COUNT)
+        cut = decide.alpha_dropped(source, settings.alpha_keep)
+        self.assertTrue(cut.any())
         tried = []
 
         def make(group):
@@ -284,7 +312,7 @@ class ThinUnitTests(unittest.TestCase):
         matches = [shape['rule']['match'] for _, shape, _ in cards[0]]
         claimed = decide.replaced_triangles(source, matches, keep_alpha=settings.alpha_keep)
         dropped = [line for line in capture.getvalue().splitlines() if 'dropped visible masked parts' in line]
-        return tried, claimed[:count], dropped
+        return tried, claimed[cut], dropped
 
     def test_mixed_leaves_stay_in_accepted_material(self):
         tried, claimed, dropped = self.mixed_leaves(material_passes=True, unit_passes=True)
@@ -354,27 +382,23 @@ class ThinUnitTests(unittest.TestCase):
             geometry = mesh_import.bake_geometry(job, None)
         self.assertEqual(len(geometry.tris), len(load_source(settings).tri_v))
 
-    def test_visible_unclaimed_barred_unit_raises(self):
-        settings, _ = self.source_fixture(wall=True, phase_shift=0.5)
-        source = load_source(settings)
-        # Fully cut parts are fallback candidates. Check the same barred geometry against both alpha masks.
-        unit, = decide.source_units(source, None)
-        claimed = np.zeros(len(source.tri_v), bool)
-        decide.check_masked_parts(source, SimpleNamespace(alpha_keep=None), None, [unit], [], claimed)
-        with self.assertRaisesRegex(SettingsError, r'zero triangles: leaf_object\[0\]'):
-            decide.check_masked_parts(source, settings, None, [unit], [], claimed)
+    def test_rejected_bars_return_to_material(self):
+        tried, claimed, dropped = self.mixed_leaves(material_passes=True, unit_passes=False, barred=True)
+        self.assertEqual(tried, ['unit', 'material'])
+        self.assertTrue(claimed.all())
+        self.assertEqual(dropped, [])
 
-    def test_partly_cut_bars_still_require_a_claim(self):
-        settings, _ = self.source_fixture(wall=True, phase_shift=0.5)
-        source = load_source(settings)
-        front = (source.p[source.tri_v, 2] > 0).all(axis=1)
-        source.tri_m[front] = source.names.index('solid')
-        unit, = decide.source_units(source, settings.alpha_keep)
-        self.assertEqual(unit.bars, BAR_COUNT)
+    def test_rejected_bars_log_only_unclaimed_alpha_losses(self):
+        tried, claimed, dropped = self.mixed_leaves(material_passes=False, unit_passes=False, barred=True)
+        self.assertEqual(tried, ['unit', 'material'])
+        self.assertFalse(claimed.any())
+        self.assertEqual(dropped, [f'cards: leaf: dropped visible masked parts=1, triangles={len(claimed)}'])
+
+    def test_fully_masked_object_emitting_nothing_raises(self):
+        settings, _ = self.source_fixture(masked=True)
         job, = albedo_jobs(settings)
-        with patch.object(mesh_import, 'load_source', return_value=source), \
-                patch.object(emit, 'carded', return_value=([], {})):
-            with self.assertRaisesRegex(SettingsError, r'zero triangles: leaf_object\[0\]'):
+        with patch.object(emit, 'carded', return_value=([], {})):
+            with self.assertRaisesRegex(SettingsError, '^source objects emitted zero triangles: leaf_object$'):
                 mesh_import.bake_geometry(job, None)
 
     def test_masked_part_floor_covers_both_split_axes(self):
@@ -424,7 +448,7 @@ class ThinUnitTests(unittest.TestCase):
         source.textures.append(source.textures[source.names.index('leaf')])
         settings.cards.always = ['leaf']
         settings.cards.never = ['other_leaf']
-        material, = decide.candidates(source, settings, {}, units=[])
+        material, = decide.candidates(source, settings, {})
         shape = dict(rule=dict(match={'material': 'leaf'}))
         accepted = [(material, shape, dict(drawn=faces, triangles=faces))]
         job, = albedo_jobs(settings)
@@ -432,13 +456,31 @@ class ThinUnitTests(unittest.TestCase):
                 patch.object(emit, 'carded', return_value=(accepted, {})), patch.object(mesh_import, 'shade_cards'):
             mesh_import.bake_geometry(job, None)
 
+    def test_material_match_excludes_only_the_accepted_row(self):
+        first, second = railing(), railing(count=PICKET_COUNT)
+        second.apply_translation((0, 0, BAR_HEIGHT))
+        mesh = soup.concatenate([first, second])
+        with tempfile.TemporaryDirectory() as directory:
+            settings = card_settings(leaf_import(pathlib.Path(directory), mesh.vertices, mesh.faces))
+            source = load_source(settings)
+            settings.cards.always = ['leaf']
+            _, accepted = decide.unit_copies(source, decide.source_units(source, None))
+            material, = decide.candidates(source, settings, {}, reserved=[accepted])
+            match, targets = emit.fit_match(source, material, [accepted.owner])
+            self.assertEqual(match[CARD_MATCH_EXCLUDE_UNITS], [['leaf_object', 1]])
+            selected = decide.replaced_triangles(load_source(settings), [match])
+            np.testing.assert_array_equal(targets, selected)
+            np.testing.assert_array_equal(material.triangles, np.flatnonzero(selected))
+            np.testing.assert_array_equal(np.flatnonzero(selected), np.arange(len(first.faces)))
+
     def test_material_match_excludes_only_bars(self):
         settings, count = self.source_fixture(wall=True)
         source = load_source(settings)
         settings.cards.always = ['leaf']
         dropped = (np.arange(len(source.tri_v)) >= count) & (source.tri_m == source.names.index('leaf'))
         units = decide.find_units(source.p, source.tri_v, source.tri_o, dropped)
-        barred, material = decide.candidates(source, settings, {}, units=units)
+        barred, = [copy for copy in decide.unit_copies(source, units) if copy.unit.is_row]
+        material, = decide.candidates(source, settings, {}, reserved=[barred])
         self.assertEqual(barred.unit.bars, BAR_COUNT)
         self.assertIsNone(material.unit)
         match, targets = emit.fit_match(source, material, [source.object_names.index('leaf_object')])
@@ -448,7 +490,7 @@ class ThinUnitTests(unittest.TestCase):
     def test_unit_match_resolves_only_its_triangles_on_fresh_load(self):
         settings, count = self.source_fixture(wall=True)
         source = load_source(settings)
-        unit, = [group for group in decide.candidates(source, settings, {}) if getattr(group, 'unit', None) is not None]
+        unit, = decide.source_units(source, None)
         fresh = load_source(settings)
         expected = np.arange(len(fresh.tri_v)) < count
         match = {'unit': [[source.object_names[int(source.tri_o[unit.triangles[0]])], 0]]}
@@ -458,7 +500,8 @@ class ThinUnitTests(unittest.TestCase):
     def test_bake_refuses_a_unit_and_material_card_claiming_one_triangle(self):
         settings, _ = self.source_fixture()
         source = load_source(settings)
-        unit, = decide.candidates(source, settings, {})
+        copies = decide.unit_copies(source, decide.source_units(source, None))
+        unit, = decide.unit_candidates(source, dict(enumerate(copies)))
         owner = source.object_names[unit.owner(unit.copies[0])]
         unit_shape = dict(rule=dict(match={'unit': [[owner, 0]]}))
         material_shape = dict(rule=dict(match={'material': source.names[unit.material]}))
