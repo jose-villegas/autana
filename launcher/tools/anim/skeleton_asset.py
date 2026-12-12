@@ -4,14 +4,13 @@ import math
 import pathlib
 import struct
 
-from build.c_header import read_define, read_versions
+from build.c_header import read_define, read_version
 from gltf import gltf_read
 from r3d import gltf_skin
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / 'main/anim/anim_skeleton_format.h'
 TYPE = b'SKEL'
-VERSIONS = read_versions(OWNER, 'ANIM_SKELETON_VERSION')
-VERSION, = VERSIONS.values()
+VERSION = read_version(OWNER, 'ANIM_SKELETON_VERSION')
 ROOT = read_define(OWNER, 'ANIM_SKELETON_ROOT')
 JOINT_MAX = read_define(OWNER, 'ANIM_SKELETON_JOINT_MAX')
 ALIGNMENT = 4

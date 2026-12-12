@@ -3,13 +3,12 @@
 import struct
 from pathlib import Path
 
-from build.c_header import read_define, read_versions
+from build.c_header import read_define, read_version
 
 TABLE_READER = Path(__file__).resolve().parents[2] / "main/asset/asset_table_format.h"
 
 TYPE = b"TABL"
-VERSIONS = read_versions(TABLE_READER, "ASSET_TABLE_VERSION")
-VERSION, = VERSIONS.values()
+VERSION = read_version(TABLE_READER, "ASSET_TABLE_VERSION")
 NAME_SIZE = read_define(TABLE_READER, "ASSET_TABLE_NAME_SIZE")
 HEADER_SIZE = read_define(TABLE_READER, "ASSET_TABLE_HEADER_SIZE")
 HEADER = struct.Struct(f"<HHHBB{HEADER_SIZE - struct.calcsize('<HHHBB')}x")

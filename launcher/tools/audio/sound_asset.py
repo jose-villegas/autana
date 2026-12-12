@@ -11,7 +11,7 @@ import tomllib
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from build.c_header import read_define, read_defines, read_versions
+from build.c_header import read_define, read_defines, read_version
 
 TYPE = b"SOND"
 SUFFIX = ".sound.toml"
@@ -19,8 +19,7 @@ SOUND_HEADER = TOOLS.parent / "main/sound/sound_format.h"
 ADPCM_HEADER = TOOLS.parent / "main/audio/audio_adpcm.h"
 
 
-VERSIONS = read_versions(SOUND_HEADER, "SOUND_VERSION")
-VERSION, = VERSIONS.values()
+VERSION = read_version(SOUND_HEADER, "SOUND_VERSION")
 HEADER_SIZE, ALIGNMENT, CHANNELS, DEFAULT_BLOCK_FRAMES, PCM_BYTES = read_defines(
     SOUND_HEADER, "SOUND_", ("HEADER_SIZE", "ALIGNMENT", "CHANNELS", "DEFAULT_BLOCK_FRAMES", "PCM_BYTES"))
 SAMPLE_RATE_HZ = read_define(TOOLS.parent / "main/audio/audio_out.h", "AUDIO_OUT_SAMPLE_RATE_HZ")

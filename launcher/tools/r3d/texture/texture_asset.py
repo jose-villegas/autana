@@ -3,14 +3,13 @@ The layout constants belong to render/texture/r3d_texture.h."""
 import dataclasses
 import pathlib
 
-from build.c_header import read_define, read_defines, read_versions
+from build.c_header import read_define, read_defines, read_version
 from r3d.mesh_asset import checked_struct
 
 OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_texture.h"
 TYPE = b"LTEX"
 UVS_TYPE = b"LUVS"  # a mesh's texturing, written by uv_transfer.py
-VERSIONS = read_versions(OWNER, "R3D_TEXTURE_VERSION")
-VERSION, = VERSIONS.values()
+VERSION = read_version(OWNER, "R3D_TEXTURE_VERSION")
 INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_MIP_KEPT, MASK1_COLOURS, INDEX4_PER_BYTE, \
     COLOURS, PALETTE_STRIDE, ONE, SIZE_LOG2_MIN, SIZE_LOG2_MAX, TINT_RGB = read_defines(OWNER, "R3D_TEXTURE_",
         ("INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_MIP_KEPT", "MASK1_COLOURS",

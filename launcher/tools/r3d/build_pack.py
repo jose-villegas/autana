@@ -42,11 +42,10 @@ each; --skip-unlocked FILE instead leaves out a pack whose bakes only lack
 their lock rows, writing its name to FILE. The lock is this repository's: a
 mesh of a scene outside it is the file beside it.
 --formats prints, as JSON, every versioned entry format this tool writes and
-its version: each writer it loads names them in its VERSIONS, read from the
-reader's header (build/c_header.py read_versions), so a reader can tell
-whether this checkout writes the packs it reads. An unversioned format (LMSH,
-whose VERSIONS is empty) is not covered. --pack-of prints the pack
-that holds entry ID. Run from the repository
+its version: each writer it loads reads its version from the reader's header
+(build/c_header.py read_version), so a reader can tell whether this checkout
+writes the packs it reads. An unversioned format (LMSH) is not covered.
+--pack-of prints the pack that holds entry ID. Run from the repository
 root; standard library only, and no mesh or sound is baked. Packs are build
 products, never committed.
 """
@@ -67,6 +66,7 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
 from bake import bake  # noqa: E402
+from build import c_header  # noqa: E402
 from build.c_header import read_define  # noqa: E402
 from docs.producer import DEPENDS_FOLDER  # noqa: E402
 from audio import sound_asset  # noqa: E402
@@ -539,14 +539,9 @@ def list_reads(paths, folder):
 
 def written_formats():
     """{define: version} of every versioned entry format this tool writes: each
-    loaded writer's VERSIONS (build/c_header.py read_versions). Exact in a fresh
-    run of this script, which loads every writer at the top."""
-    formats = {}
-    for module in list(sys.modules.values()):
-        where = getattr(module, "__file__", None)
-        if where and pathlib.Path(where).resolve().is_relative_to(TOOLS):
-            formats.update(getattr(module, "VERSIONS", {}))
-    return dict(sorted(formats.items()))
+    loaded writer's read_version (build/c_header.py). Exact in a fresh run of
+    this script, which loads every writer at the top."""
+    return dict(sorted(c_header.WRITTEN_VERSIONS.items()))
 
 
 def main(argv=None):

@@ -8,14 +8,13 @@ import pathlib
 import struct
 
 from asset.asset_pack import padded
-from build.c_header import read_define, read_versions
+from build.c_header import read_define, read_version
 from r3d.lcol_asset import sibling_name
 from r3d.mesh_asset import checked_struct, BLOB_HEADER
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/render/lmor_format.h"
 TYPE = b"LMOR"
-VERSIONS = read_versions(OWNER, "LMOR_VERSION")
-VERSION, = VERSIONS.values()
+VERSION = read_version(OWNER, "LMOR_VERSION")
 LANDING = read_define(OWNER, "LMOR_LANDING")
 LANDING_SIZE = read_define(OWNER, "LMOR_LANDING_SIZE")
 WEIGHT_WHOLE = read_define(OWNER, "LMOR_WEIGHT_WHOLE")

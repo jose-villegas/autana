@@ -24,15 +24,15 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / "device"))
 sys.path.insert(0, str(TOOLS / "render"))
 
-from build.c_header import read_define, read_versions  # noqa: E402
+from build.c_header import read_define, read_version  # noqa: E402
 import gfx_color  # noqa: E402
 from render_diff import read_png  # noqa: E402
 
 FORMAT_OWNER = TOOLS.parent / "main/draw/draw_image_format.h"
 TYPE = b"IMAG"
 SPRITE_TYPE = b"SPRT"
-VERSIONS = read_versions(FORMAT_OWNER, "DRAW_IMAGE_VERSION", "DRAW_SPRITE_VERSION")
-VERSION, SPRITE_VERSION = VERSIONS.values()
+VERSION = read_version(FORMAT_OWNER, "DRAW_IMAGE_VERSION")
+SPRITE_VERSION = read_version(FORMAT_OWNER, "DRAW_SPRITE_VERSION")
 SUFFIX = ".image.toml"
 # IMAG format codes are owned by draw_image_format.h.
 FORMAT_RGB565 = read_define(FORMAT_OWNER, "DRAW_IMAGE_FORMAT_RGB565")

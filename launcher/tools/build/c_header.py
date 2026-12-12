@@ -47,6 +47,12 @@ def read_defines(header, prefix, names):
     return [read_define(header, prefix + name) for name in names]
 
 
-def read_versions(header, *names):
-    """{name: value} of each of `names`, read from `header` in order; a missing one raises."""
-    return {name: read_define(header, name) for name in names}
+# Each entry format version a writer read through read_version, by its define:
+# the formats build_pack.py --formats says the loaded writers write.
+WRITTEN_VERSIONS = {}
+
+
+def read_version(header, name):
+    """`name` read from `header`: the version of an entry format a writer writes, kept in WRITTEN_VERSIONS."""
+    WRITTEN_VERSIONS[name] = read_define(header, name)
+    return WRITTEN_VERSIONS[name]

@@ -4,13 +4,12 @@ The layout constants belong to render/texture/r3d_texture.h."""
 import pathlib
 import struct
 
-from build.c_header import read_define, read_versions
+from build.c_header import read_define, read_version
 from r3d.lcol_asset import sibling_name
 from r3d.mesh_asset import checked_struct
 
 OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_texture.h"
-VERSIONS = read_versions(OWNER, "R3D_TEXTURE_UVS_VERSION")
-VERSION, = VERSIONS.values()
+VERSION = read_version(OWNER, "R3D_TEXTURE_UVS_VERSION")
 NAME_SUFFIX = read_define(OWNER, "R3D_TEXTURE_UVS_NAME_SUFFIX")
 NONE = read_define(OWNER, "R3D_TEXTURE_NONE")
 MATERIALS_MAX = NONE
