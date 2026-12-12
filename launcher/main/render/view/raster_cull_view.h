@@ -23,7 +23,6 @@
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
 #include "render/view/r3d_pipeline_count.h"
-#include "render/view/raster_meshlets.h"
 
 typedef enum {
     RASTER_CULL_FROM_CAMERA,

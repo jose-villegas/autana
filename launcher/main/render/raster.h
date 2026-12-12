@@ -13,6 +13,7 @@
 #include "gfx/target/gfx_target.h"
 #include "render/batch/r3d_batch.h"
 #include "render/r3d_instance.h"
+#include "render/r3d_span.h"
 #include "render/raster_attachment.h"
 #include "render/raster_split.h"
 #include "render/render_view.h"
@@ -174,6 +175,10 @@ size_t raster_culled_length(const raster_t* raster);
  * over, in order, then each copy of each batch its spheres kept, as an
  * instance of its own. Writers and views number instances in this list. */
 int raster_drawn_count(const raster_t* raster);
+#define RASTER_TAG_ENTRIES_MAX 8192
+
+uint64_t raster_meshlets_bases(const raster_t* raster, r3d_span_step_t step, uint32_t bases[RASTER_TAG_ENTRIES_MAX]);
+
 /* Entry `i` of that list. */
 const r3d_instance_t* raster_drawn_at(const raster_t* raster, int i);
 /* The kept copy entry `i` is, or NULL for an instance. */

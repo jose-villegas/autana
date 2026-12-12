@@ -1,14 +1,6 @@
-/*
- * r3d_pipeline: the stages raster_draw() runs to draw a r3d_lit_mesh_t
- * through a view: cluster culling, one transform per vertex, near-plane
- * clipping and r3d_span. Internal: render/ and any suite or host tool
- * include it.
- *
- * Split into stages so two cores can share a frame: r3d_pipeline_transform()
- * writes disjoint vertex ranges for disjoint cluster lists, and
- * r3d_pipeline_draw() only touches the rows of its own target. No
- * allocation and no file-scope state; every buffer is the caller's.
- */
+/* r3d_pipeline: cull, transform, clip and rasterize a lit mesh.
+ * Cores transform disjoint vertex ranges and draw disjoint target rows.
+ * The caller supplies every buffer. */
 #pragma once
 
 #include <stdbool.h>
@@ -94,23 +86,26 @@ typedef struct {
     uint32_t key;
     uint16_t entry;
     uint16_t cluster;
-} raster_cluster_order_t;
+} r3d_cluster_order_t;
 
 /* The depth scale a picture's kept clusters allow, folded over its meshes:
  * depth_near starts at INFINITY (nothing kept) and only falls. */
 typedef struct r3d_depth_fit {
     float near_z;     /* the clip plane, the least scale */
     float depth_near; /* inverse_depth_scale_fit(near_z, the nearest bound so far) */
-    raster_cluster_order_t* order;
-    uint16_t entry;
-    bool backdrop;
 } r3d_depth_fit_t;
 
+typedef struct {
+    r3d_cluster_order_t* order;
+    uint16_t entry;
+    bool backdrop;
+} r3d_cull_sink_t;
+
 static inline void
-r3d_pipeline_keep(r3d_depth_fit_t* fit, int count, uint16_t cluster, float depth) {
+r3d_pipeline_keep(const r3d_cull_sink_t* sink, int count, uint16_t cluster, float depth) {
     const uint32_t bits = mathf_bits(depth == 0 ? 0.0F : depth);
     const uint32_t key = bits ^ ((bits & MATHF_SIGN_BIT) ? UINT32_MAX : MATHF_SIGN_BIT);
-    fit->order[count] = (raster_cluster_order_t){fit->backdrop ? UINT32_MAX : key, fit->entry, cluster};
+    sink->order[count] = (r3d_cluster_order_t){sink->backdrop ? UINT32_MAX : key, sink->entry, cluster};
 }
 
 /* The coarse clusters of the cut `lod_coarse` picks, for a mesh whose levels
@@ -124,15 +119,12 @@ int r3d_pipeline_cull_cut(const r3d_lit_mesh_t* mesh, const uint32_t* lod_coarse
                           const planef_t* planes, planef_t depth, uint16_t* out, int count, r3d_depth_fit_t* fit,
                           int* tested);
 
-/* Walks the node tree and writes the clusters any part of which may be on
- * screen, roughly nearest first, returning how many. `out` holds
- * mesh->cluster_count entries. A `fit` not NULL is lowered to the scale of a
- * bound on the view depth of every kept cluster's box where the frustum keeps
- * it (box3f_plane_distance_min_inside() per plane the box crosses); a box
- * reaching the near plane gives near_z. Levels: what r3d_lod_drawn() draws
- * under `lod_coarse`, the finest when NULL. */
+/* Writes up to mesh->cluster_count visible IDs to out, roughly nearest first,
+ * and returns their count. NULL lod_coarse picks the finest level. Optional
+ * fit tracks the nearest kept box inside the frustum. Optional sink records
+ * the same IDs with depth keys for sorting. */
 int r3d_pipeline_cull(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse, uint16_t* out,
-                      r3d_pipeline_work_t* work, r3d_depth_fit_t* fit);
+                      r3d_pipeline_work_t* work, r3d_depth_fit_t* fit, const r3d_cull_sink_t* sink);
 
 typedef struct {
     uint16_t index;
@@ -150,8 +142,8 @@ void r3d_pipeline_mark_curve_runs(const r3d_lit_mesh_t* mesh, const r3d_lens_t* 
 /* r3d_pipeline_cull() keeping what r3d_lod_drawn_blending() draws: both
  * levels of each group blending in `blending`, for the dither. */
 int r3d_pipeline_cull_blending(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lod_coarse,
-                               const uint32_t* blending, uint16_t* out, r3d_pipeline_work_t* work,
-                               r3d_depth_fit_t* fit);
+                               const uint32_t* blending, uint16_t* out, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit,
+                               const r3d_cull_sink_t* sink);
 
 /* The screen box a cluster's vertices span and the nearest depth its fill
  * can write, for a caller drawing only some rows, or over depth already
@@ -181,30 +173,26 @@ struct r3d_hidden_slice {
  * attachments included. False for an unbounded cluster. */
 bool r3d_pipeline_cluster_hidden(const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target);
 
-/* `rows`, when not NULL, holds mesh->cluster_count entries and is filled for
- * each cluster transformed: its rows, and when `boxed` its columns and
- * depth, which only a target that skips hidden clusters reads. */
-void r3d_pipeline_transform(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                            r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed);
+/* For callers that keep vertices at their mesh indices. Rows always follow list order. */
+static inline void
+r3d_pipeline_mesh_offsets(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, int count, uint16_t* offsets) {
+    for (int i = 0; i < count; i++) {
+        offsets[i] = mesh->clusters[clusters[i]].vertex_first;
+    }
+}
 
-/* r3d_pipeline_transform() with each cluster blended toward its morph
- * targets by r3d_lod_morph_weight() (render/lod/r3d_lod.h); NULL blends none. */
+/* Each cluster starts at offsets[i] in cs. Optional rows[i] holds its row extent
+ * and, when boxed for hidden skips, its columns and depth. NULL morph blends none. */
 struct r3d_lod_morph;
-void r3d_pipeline_transform_morphed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens,
-                                    const struct r3d_lod_morph* morph, const uint16_t* clusters, int count,
-                                    r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed);
-
-/* Packed buffers store a run's rows in list order and its vertices at the
- * supplied offsets into cs. The cluster IDs still belong to mesh. */
 void r3d_pipeline_transform_packed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens,
                                    const struct r3d_lod_morph* morph, const uint16_t* clusters, int count,
                                    const uint16_t* offsets, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
                                    bool boxed);
 
-/* `rows` as r3d_pipeline_transform() filled it, boxed when
+/* `rows` as r3d_pipeline_transform_packed() filled it, boxed when
  * target->skip_hidden, or NULL to test every triangle. */
 void r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                       const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
+                       const uint16_t* offsets, const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
                        const r3d_span_target_t* target, r3d_pipeline_work_t* work);
 
 /* r3d_pipeline_draw() for an instance in a blend: the clusters whose `rows`
@@ -212,8 +200,9 @@ void r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const
  * targets are drawn so. A mesh's MASK1 charts draw textured, whole; its
  * INDEX4 ones plain. Kept apart, so the plain draw tests no blend. */
 void r3d_pipeline_draw_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
-                               const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
-                               const r3d_span_target_t* target, r3d_pipeline_work_t* work, bool dither);
+                               const uint16_t* offsets, const r3d_pipeline_vertex_t* cs,
+                               const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
+                               r3d_pipeline_work_t* work, bool dither);
 
 /* The ordered counterpart of the draw calls above, over packed buffers. */
 void r3d_pipeline_draw_packed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const struct r3d_lod_morph* morph,
@@ -229,7 +218,7 @@ typedef struct {
     const uint16_t* clusters;
     int count;
     const r3d_pipeline_rows_t* rows;
-    const uint16_t* offsets; /* NULL for mesh order, otherwise packed rows and offsets into cs */
+    const uint16_t* offsets; /* vertex starts in cs, one per listed cluster */
 } r3d_pipeline_part_t;
 
 /* Core-0 time each visible vertex saves when the transform splits: a fit of

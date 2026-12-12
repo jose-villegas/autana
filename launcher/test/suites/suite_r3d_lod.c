@@ -354,7 +354,7 @@ static void
 walk_keeps_the_drawn(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* coarse,
                      r3d_pipeline_work_t* w) {
     uint16_t kept[CLUSTERS];
-    const int count = r3d_pipeline_cull(mesh, lens, coarse, kept, w, NULL);
+    const int count = r3d_pipeline_cull(mesh, lens, coarse, kept, w, NULL, NULL);
     int drawn = 0;
     for (int c = 0; c < CLUSTERS; c++) {
         drawn += r3d_lod_drawn(mesh, c, coarse) ? 1 : 0;
@@ -609,7 +609,7 @@ test_without_bits_a_levelled_mesh_walks_only_its_finest_clusters(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const r3d_lens_t lens = lens_at(WHOLE_IN_VIEW, NULL);
     uint16_t kept[CLUSTERS];
-    const int count = r3d_pipeline_cull(mesh, &lens, NULL, kept, pipeline_work(), NULL);
+    const int count = r3d_pipeline_cull(mesh, &lens, NULL, kept, pipeline_work(), NULL, NULL);
     TEST_ASSERT_EQUAL_INT(FINEST_CLUSTERS, count);
     for (int i = 0; i < count; i++) {
         TEST_ASSERT_EQUAL_HEX16(R3D_LOD_NONE, mesh->cluster_lod[kept[i]].own);
@@ -629,9 +629,9 @@ test_a_mesh_without_levels_walks_every_cluster_whatever_its_bits(void) {
     uint32_t all_coarse[BITS32_WORDS(GROUPS)];
     memset(all_coarse, 0xFF, sizeof all_coarse);
     uint16_t none[CLUSTERS], with[CLUSTERS];
-    const int count = r3d_pipeline_cull(&plain, &lens, NULL, none, w, NULL);
+    const int count = r3d_pipeline_cull(&plain, &lens, NULL, none, w, NULL, NULL);
     TEST_ASSERT_EQUAL_INT(CLUSTERS, count);
-    TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull(&plain, &lens, all_coarse, with, w, NULL));
+    TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull(&plain, &lens, all_coarse, with, w, NULL, NULL));
     TEST_ASSERT_EQUAL_HEX16_ARRAY(none, with, count);
 }
 
@@ -686,8 +686,8 @@ test_the_finest_tree_walk_and_the_cut_keep_what_the_whole_walk_keeps(void) {
         const r3d_lens_t lens = lens_at(eye_at(p, steps), NULL);
         r3d_lod_pick(mesh, &lens, &LOD, coarse, false, NULL);
         uint16_t apart[CLUSTERS], together[CLUSTERS];
-        const int count = r3d_pipeline_cull(mesh, &lens, coarse, apart, w, NULL);
-        TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull(&whole, &lens, coarse, together, w, NULL));
+        const int count = r3d_pipeline_cull(mesh, &lens, coarse, apart, w, NULL, NULL);
+        TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull(&whole, &lens, coarse, together, w, NULL, NULL));
         qsort(apart, (size_t)count, sizeof apart[0], compare_cluster);
         qsort(together, (size_t)count, sizeof together[0], compare_cluster);
         TEST_ASSERT_EQUAL_HEX16_ARRAY(together, apart, count);
@@ -1616,7 +1616,7 @@ test_a_blending_group_keeps_both_its_fine_clusters_and_those_simplified_from_it(
 static int
 cull_sorted(const r3d_lit_mesh_t* mesh, const uint32_t* coarse, const uint32_t* blending, uint16_t* out) {
     const r3d_lens_t lens = lens_at(WHOLE_IN_VIEW, NULL);
-    const int count = r3d_pipeline_cull_blending(mesh, &lens, coarse, blending, out, pipeline_work(), NULL);
+    const int count = r3d_pipeline_cull_blending(mesh, &lens, coarse, blending, out, pipeline_work(), NULL, NULL);
     qsort(out, (size_t)count, sizeof out[0], compare_cluster);
     return count;
 }
@@ -1660,8 +1660,8 @@ test_the_whole_tree_walk_keeps_both_levels_of_a_blending_group(void) {
     uint16_t apart[CLUSTERS];
     uint16_t together[CLUSTERS];
     const int count = cull_sorted(mesh, none, blending, apart);
-    TEST_ASSERT_EQUAL_INT(count,
-                          r3d_pipeline_cull_blending(&whole, &lens, none, blending, together, pipeline_work(), NULL));
+    TEST_ASSERT_EQUAL_INT(
+        count, r3d_pipeline_cull_blending(&whole, &lens, none, blending, together, pipeline_work(), NULL, NULL));
     qsort(together, (size_t)count, sizeof together[0], compare_cluster);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(apart, together, count);
 }
@@ -1697,7 +1697,7 @@ test_the_pipeline_cull_without_blending_bits_is_the_plain_cull(void) {
         uint16_t via_blending[CLUSTERS];
         uint16_t plain[CLUSTERS];
         const int count = cull_sorted(mesh, cuts[k], NULL, via_blending);
-        TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull(mesh, &lens, cuts[k], plain, pipeline_work(), NULL));
+        TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull(mesh, &lens, cuts[k], plain, pipeline_work(), NULL, NULL));
         qsort(plain, (size_t)count, sizeof plain[0], compare_cluster);
         TEST_ASSERT_EQUAL_HEX16_ARRAY(plain, via_blending, count);
     }
@@ -1824,14 +1824,20 @@ transform_morphed_at(const morphing_t* m, float eye, bool boxed, transformed_t* 
     uint32_t state_morph[R3D_LOD_STATE_WORDS(GROUPS)];
     blend_state_from_bits(state_morph, &m->mesh, NULL, NULL);
     r3d_lod_morph_init(&morph, &m->mesh, &lens, &LOD, state_morph, RENDER_LOD_BLEND_ON);
-    r3d_pipeline_transform_morphed(&m->mesh, &lens, &morph, BOTH_CLUSTERS, MORPH_CLUSTERS, out->cs, out->rows, boxed);
+    uint16_t mesh_offsets[MORPH_CLUSTERS];
+    r3d_pipeline_mesh_offsets(&m->mesh, BOTH_CLUSTERS, MORPH_CLUSTERS, mesh_offsets);
+    r3d_pipeline_transform_packed(&m->mesh, &lens, &morph, BOTH_CLUSTERS, MORPH_CLUSTERS, mesh_offsets, out->cs,
+                                  out->rows, boxed);
     return r3d_lod_morph_weight(&morph, &m->mesh, 0);
 }
 
 static void
 transform_plain_at(const r3d_lit_mesh_t* mesh, float eye, bool boxed, transformed_t* out) {
     const r3d_lens_t lens = lens_at(eye, NULL);
-    r3d_pipeline_transform(mesh, &lens, BOTH_CLUSTERS, MORPH_CLUSTERS, out->cs, out->rows, boxed);
+    uint16_t mesh_offsets[MORPH_CLUSTERS];
+    r3d_pipeline_mesh_offsets(mesh, BOTH_CLUSTERS, MORPH_CLUSTERS, mesh_offsets);
+    r3d_pipeline_transform_packed(mesh, &lens, NULL, BOTH_CLUSTERS, MORPH_CLUSTERS, mesh_offsets, out->cs, out->rows,
+                                  boxed);
 }
 
 static void
@@ -1894,8 +1900,10 @@ test_a_null_morph_transforms_as_the_plain_transform_does(void) {
     transformed_t blended, plain;
     memset(&blended, 0, sizeof blended);
     memset(&plain, 0, sizeof plain);
-    r3d_pipeline_transform_morphed(&m->mesh, &lens, NULL, BOTH_CLUSTERS, MORPH_CLUSTERS, blended.cs, blended.rows,
-                                   false);
+    uint16_t mesh_offsets[MORPH_CLUSTERS];
+    r3d_pipeline_mesh_offsets(&m->mesh, BOTH_CLUSTERS, MORPH_CLUSTERS, mesh_offsets);
+    r3d_pipeline_transform_packed(&m->mesh, &lens, NULL, BOTH_CLUSTERS, MORPH_CLUSTERS, mesh_offsets, blended.cs,
+                                  blended.rows, false);
     transform_plain_at(&m->mesh, eye, false, &plain);
     TEST_ASSERT_EQUAL_MEMORY(plain.cs, blended.cs, sizeof plain.cs);
     TEST_ASSERT_EQUAL_MEMORY(plain.rows, blended.rows, sizeof plain.rows);
@@ -2030,20 +2038,10 @@ test_a_blending_instance_draws_the_same_pixels_with_its_plain_clusters_split_off
         static const uint16_t ORDER[DRAWN_CLUSTERS] = {0, DRAWN_PLAIN, 1};
 
         d->target = r3d_span_target(d->color[0], d->depth[0], W, 0, H);
-        r3d_pipeline_transform_morphed(mesh, &lens, morph, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, false);
-        r3d_pipeline_draw_blended(mesh, &lens, ORDER, DRAWN_CLUSTERS, d->cs, d->rows, &d->target, pipeline_work(),
-                                  morph->dither);
-
-        uint16_t list[DRAWN_CLUSTERS];
-        memcpy(list, ORDER, sizeof list);
-        const int plain = r3d_lod_morph_partition(morph, mesh, list, DRAWN_CLUSTERS);
-        TEST_ASSERT_EQUAL_INT(1, plain);
-        TEST_ASSERT_EQUAL_UINT16(DRAWN_PLAIN, list[0]);
-        d->target = r3d_span_target(d->color[1], d->depth[1], W, 0, H);
-        r3d_pipeline_transform(mesh, &lens, list, plain, d->cs, d->rows, false);
-        r3d_pipeline_transform_morphed(mesh, &lens, morph, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows, false);
-        r3d_pipeline_draw(mesh, &lens, list, plain, d->cs, d->rows, &d->target, pipeline_work());
-        r3d_pipeline_draw_blended(mesh, &lens, list + plain, DRAWN_CLUSTERS - plain, d->cs, d->rows, &d->target,
+        uint16_t mesh_offsets[DRAWN_CLUSTERS];
+        r3d_pipeline_mesh_offsets(mesh, ORDER, DRAWN_CLUSTERS, mesh_offsets);
+        r3d_pipeline_transform_packed(mesh, &lens, morph, ORDER, DRAWN_CLUSTERS, mesh_offsets, d->cs, d->rows, false);
+        r3d_pipeline_draw_blended(mesh, &lens, ORDER, DRAWN_CLUSTERS, mesh_offsets, d->cs, d->rows, &d->target,
                                   pipeline_work(), morph->dither);
 
         int covered = 0;
@@ -2051,14 +2049,9 @@ test_a_blending_instance_draws_the_same_pixels_with_its_plain_clusters_split_off
             covered += d->depth[0][i] != R3D_DEPTH_EMPTY;
         }
         TEST_ASSERT_GREATER_THAN_INT(0, covered);
-        TEST_ASSERT_EQUAL_HEX16_ARRAY(d->depth[0], d->depth[1], W * H);
-        TEST_ASSERT_EQUAL_HEX16_ARRAY(d->color[0], d->color[1], W * H);
         const uint16_t offsets[DRAWN_CLUSTERS] = {0, DRAWN_VERTICES / DRAWN_CLUSTERS,
                                                   2 * DRAWN_VERTICES / DRAWN_CLUSTERS};
-        memset(d->color[1], 0, sizeof d->color[1]);
-        for (int i = 0; i < W * H; i++) {
-            d->depth[1][i] = R3D_DEPTH_EMPTY;
-        }
+        d->target = r3d_span_target(d->color[1], d->depth[1], W, 0, H);
         r3d_pipeline_transform_packed(mesh, &lens, morph, ORDER, DRAWN_CLUSTERS, offsets, d->cs, d->rows, false);
         r3d_pipeline_draw_packed(mesh, &lens, morph, ORDER, DRAWN_CLUSTERS, offsets, d->cs, d->rows, &d->target,
                                  pipeline_work());

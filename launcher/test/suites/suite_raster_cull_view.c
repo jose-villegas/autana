@@ -149,7 +149,7 @@ test_counted_cull_returns_the_list_cull_returns(void) {
     uint16_t plain[3] = {0};
     uint16_t counted[3] = {0};
     r3d_pipeline_counts_t counts = {0};
-    const int expected = r3d_pipeline_cull(&mesh, &lens, NULL, plain, pipeline_work(), NULL);
+    const int expected = r3d_pipeline_cull(&mesh, &lens, NULL, plain, pipeline_work(), NULL, NULL);
     const int actual = r3d_pipeline_cull_counted(&mesh, &lens, NULL, NULL, counted, count_walk(), &counts);
     TEST_ASSERT_EQUAL_INT(2, expected);
     TEST_ASSERT_EQUAL_INT(expected, actual);
@@ -239,7 +239,9 @@ sort_sample(r3d_pipeline_counts_t* counts, uint16_t* set_up) {
     const r3d_lens_t lens = lens_for(&looking_at_origin);
     const uint16_t clusters[] = {0, 1};
     r3d_pipeline_vertex_t cs[SORT_VERTICES];
-    r3d_pipeline_transform(&mesh, &lens, clusters, 2, cs, NULL, false);
+    uint16_t mesh_offsets[2];
+    r3d_pipeline_mesh_offsets(&mesh, clusters, 2, mesh_offsets);
+    r3d_pipeline_transform_packed(&mesh, &lens, NULL, clusters, 2, mesh_offsets, cs, NULL, false);
     r3d_pipeline_count_triangles(&mesh, &lens, clusters, 2, cs, counts, set_up);
 }
 
@@ -337,7 +339,9 @@ test_size_modes_follow_face_and_corner_colours_in_both_windings(void) {
     mesh.clusters = &cluster;
     mesh.colors = (const uint8_t (*)[3])colors;
     r3d_pipeline_vertex_t cs[SORT_VERTICES];
-    r3d_pipeline_transform(&mesh, &lens, kept, 1, cs, NULL, false);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, kept, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&mesh, &lens, NULL, kept, 1, mesh_offsets, cs, NULL, false);
     for (int winding = 0; winding < 2; winding++) {
         for (int mode = 0; mode < R3D_SIZES_MODES; mode++) {
             colors[1][0] = mode == R3D_SIZES_UNIFORM ? 0 : UINT8_MAX;
@@ -369,7 +373,9 @@ test_set_up_per_cluster_counts_set_up_and_clipped_triangles(void) {
     const uint16_t second[] = {1};
     r3d_pipeline_vertex_t* const cs = malloc(sizeof(*cs) * SORT_VERTICES);
     TEST_ASSERT_NOT_NULL(cs);
-    r3d_pipeline_transform(&mesh, &lens, second, 1, cs, NULL, false);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, second, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&mesh, &lens, NULL, second, 1, mesh_offsets, cs, NULL, false);
     r3d_pipeline_counts_t only = {0};
     uint16_t alone[UNLISTED] = {SENTINEL, SENTINEL, SENTINEL};
     r3d_pipeline_count_triangles(&mesh, &lens, second, 1, cs, &only, alone);
@@ -413,7 +419,9 @@ test_the_draw_fills_the_triangles_the_count_sets_up(void) {
     const r3d_lens_t lens = lens_for(&looking_at_origin);
     const uint16_t in_front[] = {0}; /* cluster 0: no corner behind the eye */
     r3d_pipeline_vertex_t cs[SORT_VERTICES];
-    r3d_pipeline_transform(&mesh, &lens, in_front, 1, cs, NULL, false);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, in_front, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&mesh, &lens, NULL, in_front, 1, mesh_offsets, cs, NULL, false);
     r3d_pipeline_counts_t counts = {0};
     r3d_pipeline_count_triangles(&mesh, &lens, in_front, 1, cs, &counts, NULL);
 
@@ -427,7 +435,7 @@ test_the_draw_fills_the_triangles_the_count_sets_up(void) {
     r3d_span_target_t target = r3d_span_target(pixels, pixels + (size_t)W * H, W, 0, H);
     target.writers = &marker;
     target.writer_count = 1;
-    r3d_pipeline_draw(&mesh, &lens, in_front, 1, cs, NULL, &target, work);
+    r3d_pipeline_draw(&mesh, &lens, in_front, 1, mesh_offsets, cs, NULL, &target, work);
     int drawn = 0;
     for (int t = 0; t < mesh.triangle_count; t++) {
         drawn += filled[t];

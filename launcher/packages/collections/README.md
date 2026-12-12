@@ -18,6 +18,6 @@ headers and suites through `launcher/tools/build/packages.sh`.
 | [include/collections/bytes_write.h](include/collections/bytes_write.h) | bytes_write: little-endian fields written at any alignment for pack and wire formats. |
 | [include/collections/flat_map.h](include/collections/flat_map.h) | flat_map: rows found by a 32-bit key the rows carry, kept in ascending key order by whoever wrote them, so a find is a binary search where the rows already sit and nothing is built or copied. |
 | [include/collections/mem.h](include/collections/mem.h) | mem: aligned slices of caller-owned storage. |
-| [include/collections/sort.h](include/collections/sort.h) | sort: stable in-place insertion sort of small arrays. |
+| [include/collections/sort.h](include/collections/sort.h) | sort: stable insertion sort for small arrays and stable LSD radix sort for integer keys. |
 | [include/collections/strbuf.h](include/collections/strbuf.h) | strbuf: text built by appending pieces into a caller's fixed buffer. |
 <!-- /generated: package-collections-headers -->

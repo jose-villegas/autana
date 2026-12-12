@@ -166,7 +166,8 @@ clear_and_draw(const raster_t* raster, const r3d_lens_t* lens, int visible) {
     memset(gfx_target_depth(&b.picture, 0), 0, pixels * sizeof(uint16_t));
     r3d_span_target_t target = {.small_fill = &r3d_span_small_fill_default};
     gfx_target_window(&target.rows, &b.picture, b.picture.first_row, gfx_target_end_row(&b.picture));
-    r3d_pipeline_draw(raster->instances[0].mesh, lens, b.culled + 1, visible, b.cs, b.rows, &target, b.work[0]);
+    r3d_pipeline_draw(raster->instances[0].mesh, lens, b.culled + 1, visible, b.packed_vertices, b.cs, b.rows, &target,
+                      b.work[0]);
 }
 
 typedef struct {
@@ -187,7 +188,7 @@ draw_half(half_job_t* j) {
     gfx_target_window(&target.rows, &b.picture, j->row0, j->row1);
     memset(gfx_target_depth(&target.rows, j->row0), 0,
            (size_t)(j->row1 - j->row0) * (size_t)f->width * sizeof(uint16_t));
-    r3d_pipeline_draw(f->instances[0].mesh, j->lens, b.culled + 1, j->visible, b.cs, b.rows, &target,
+    r3d_pipeline_draw(f->instances[0].mesh, j->lens, b.culled + 1, j->visible, b.packed_vertices, b.cs, b.rows, &target,
                       b.work[j->row0 == 0 ? 0 : 1]);
     j->us = timing_now_us() - start;
 }
@@ -247,8 +248,8 @@ report_stage_split(void) {
     int poses = 0;
     for (uint32_t t_ms = 0; t_ms < period; t_ms += SPONZA_POSE_EVERY_MS) {
         view_at(&bake_mesh, t_ms, &b->lens);
-        const int visible = r3d_pipeline_cull(&bake_mesh, lens, NULL, parts->culled + 1, parts->work[0], NULL);
-        r3d_pipeline_transform(&bake_mesh, lens, parts->culled + 1, visible, parts->cs, parts->rows, false);
+        const int visible = r3d_pipeline_cull(&bake_mesh, lens, NULL, parts->culled + 1, parts->work[0], NULL, NULL);
+        one_core_transform(&bake_mesh, lens, parts, visible);
         for (int stop = 0; stop <= 3; stop++) {
             stopped[stop] += one_core_draw_us(&b->raster, parts, lens, visible, stop);
         }
@@ -290,9 +291,9 @@ test_sponza_draw_stage_breakdown(void) {
     view_at(atrium.mesh, 0, &b->lens);
     const r3d_lens_t* lens = &b->lens;
     const raster_buffers_t* parts = &b->buffers;
-    const int visible = r3d_pipeline_cull(atrium.mesh, lens, NULL, parts->culled + 1, parts->work[0], NULL);
+    const int visible = r3d_pipeline_cull(atrium.mesh, lens, NULL, parts->culled + 1, parts->work[0], NULL, NULL);
     int64_t start = timing_now_us();
-    r3d_pipeline_transform(atrium.mesh, lens, parts->culled + 1, visible, parts->cs, parts->rows, false);
+    one_core_transform(atrium.mesh, lens, parts, visible);
     ESP_LOGI(TAG, "stage, one core: %-22s %7lldus" LAB_PERF_QUARTER_FORMAT, "transform",
              (long long)(timing_now_us() - start), perf_quarter->name);
 

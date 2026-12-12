@@ -479,7 +479,7 @@ static void
 counted_fixture(const stress_params_t* p) {
     mesh_fixture(p);
     f.projected = memory_alloc(sizeof *f.projected * (size_t)f.mesh.mesh.vertex_count, MEMORY_PSRAM);
-    f.clusters = memory_alloc(sizeof *f.clusters * (size_t)f.mesh.mesh.cluster_count, MEMORY_PSRAM);
+    f.clusters = memory_alloc(sizeof *f.clusters * 2 * (size_t)f.mesh.mesh.cluster_count, MEMORY_PSRAM);
     TEST_ASSERT_NOT_NULL(f.projected);
     TEST_ASSERT_NOT_NULL(f.clusters);
     f.walk = memory_alloc(sizeof *f.walk, MEMORY_PSRAM);
@@ -496,7 +496,9 @@ count_copies(const stress_params_t* p, const render_view_t* view) {
         r3d_lens_init(&lens, view, STRESS_TICKS_PER_UNIT);
         r3d_lens_place(&lens, &model, STRESS_TICKS_PER_UNIT);
         const int kept = r3d_pipeline_cull_counted(&f.mesh.mesh, &lens, NULL, NULL, f.clusters, f.walk, &counts);
-        r3d_pipeline_transform(&f.mesh.mesh, &lens, f.clusters, kept, f.projected, NULL, false);
+        r3d_pipeline_mesh_offsets(&f.mesh.mesh, f.clusters, kept, f.clusters + f.mesh.mesh.cluster_count);
+        r3d_pipeline_transform_packed(&f.mesh.mesh, &lens, NULL, f.clusters, kept,
+                                      f.clusters + f.mesh.mesh.cluster_count, f.projected, NULL, false);
         r3d_pipeline_count_triangles(&f.mesh.mesh, &lens, f.clusters, kept, f.projected, &counts, NULL);
     }
     return counts;

@@ -214,9 +214,10 @@ mark_set_up(raster_cull_t* s, const drawn_at_t* w, const uint16_t* kept, int cou
 }
 
 static __attribute__((noinline)) void
-count_buffers(const raster_t* raster, uint16_t** culled, r3d_pipeline_vertex_t** vertices) {
+count_buffers(const raster_t* raster, uint16_t** culled, uint16_t** offsets, r3d_pipeline_vertex_t** vertices) {
     const raster_buffers_t buffers = raster_carve(raster);
     *culled = buffers.culled;
+    *offsets = buffers.packed_vertices;
     *vertices = buffers.cs;
 }
 
@@ -232,7 +233,8 @@ count_frame(raster_cull_t* s, const raster_t* raster) {
     memset(s->fate, RASTER_FATE_CULLED, (size_t)s->clusters);
     uint16_t* culled;
     r3d_pipeline_vertex_t* vertices;
-    count_buffers(raster, &culled, &vertices);
+    uint16_t* offsets;
+    count_buffers(raster, &culled, &offsets, &vertices);
     const bool culls = raster_settings(raster).cull; /* whether the frame culled at all */
     drawn_at_t w = {0};
     for (int i = 0; i < raster_drawn_count(raster); i++) {
@@ -259,7 +261,9 @@ count_frame(raster_cull_t* s, const raster_t* raster) {
             keep_drawn(mesh, kept, count, &s->frame.counts);
         }
         raster_lod_morph(raster, &s->camera, instance, &s->count_lens, &s->count_morph);
-        r3d_pipeline_transform_morphed(mesh, &s->count_lens, &s->count_morph, kept, count, vertices, NULL, false);
+        r3d_pipeline_mesh_offsets(mesh, kept, count, offsets);
+        r3d_pipeline_transform_packed(mesh, &s->count_lens, &s->count_morph, kept, count, offsets, vertices, NULL,
+                                      false);
         for (int k = 0; k < count; k++) {
             count_vertices(&s->frame.counts, &s->count_morph, mesh, kept[k]);
         }

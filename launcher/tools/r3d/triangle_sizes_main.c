@@ -159,9 +159,12 @@ static void
 render_pose(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int count, const buffers_t* b, frame_size_t size) {
     memset(b->color, 0, size.pixels * sizeof(*b->color));
     memset(b->depth, 0, size.pixels * sizeof(*b->depth));
-    r3d_pipeline_transform(mesh, lens, b->visible, count, b->cs, b->rows, false);
+    r3d_pipeline_mesh_offsets(mesh, b->visible, count, b->visible + mesh->cluster_count);
+    r3d_pipeline_transform_packed(mesh, lens, NULL, b->visible, count, b->visible + mesh->cluster_count, b->cs, b->rows,
+                                  false);
     const r3d_span_target_t target = r3d_span_target(b->color, b->depth, size.width, 0, size.height);
-    r3d_pipeline_draw(mesh, lens, b->visible, count, b->cs, b->rows, &target, b->work);
+    r3d_pipeline_draw(mesh, lens, b->visible, count, b->visible + mesh->cluster_count, b->cs, b->rows, &target,
+                      b->work);
 }
 
 int
@@ -196,7 +199,7 @@ main(int argc, char** argv) {
     const frame_size_t size = {poses->width, poses->height, (size_t)poses->width * (size_t)poses->height};
     const buffers_t b = {
         checked_malloc(r3d_pipeline_work_bytes()),
-        checked_malloc(sizeof(uint16_t) * (size_t)mesh->cluster_count),
+        checked_malloc(sizeof(uint16_t) * 2 * (size_t)mesh->cluster_count),
         checked_malloc(sizeof(r3d_pipeline_rows_t) * (size_t)mesh->cluster_count),
         checked_malloc(sizeof(r3d_pipeline_vertex_t) * (size_t)mesh->vertex_count),
         checked_malloc(size.pixels * sizeof(uint16_t)),
@@ -212,7 +215,7 @@ main(int argc, char** argv) {
         const render_view_t view =
             render_view_make(&camera_pose, poses->lens, poses->near_z, (viewport_t){size.width, size.height, 0});
         r3d_lens_init(&lens, &view, mesh->position_scale);
-        const int count = r3d_pipeline_cull(mesh, &lens, NULL, b.visible, b.work, NULL);
+        const int count = r3d_pipeline_cull(mesh, &lens, NULL, b.visible, b.work, NULL, NULL);
         r3d_sizes_t s = {0};
         r3d_sizes_count(mesh, &lens, b.visible, count, &s);
         print_sizes(pose, &s);

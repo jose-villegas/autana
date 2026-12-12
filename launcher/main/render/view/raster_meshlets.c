@@ -9,19 +9,6 @@
 #include "render/raster.h"
 #include "render/view/raster_show.h"
 
-uint64_t
-raster_meshlets_bases(const raster_t* raster, r3d_span_step_t step, uint32_t bases[RASTER_TAG_ENTRIES_MAX]) {
-    const int entries = raster_drawn_count(raster);
-    assert(entries <= RASTER_TAG_ENTRIES_MAX);
-    uint64_t next = 1;
-    for (int i = 0; i < entries; i++) {
-        const r3d_lit_mesh_t* mesh = raster_drawn_at(raster, i)->mesh;
-        bases[i] = (uint32_t)next;
-        next += (uint32_t)(step == R3D_SPAN_STEP_TRIANGLE ? mesh->triangle_count : mesh->cluster_count);
-    }
-    return next;
-}
-
 static void
 begin(const raster_attachment_t* self, const raster_t* raster, const render_view_t* view) {
     (void)view;

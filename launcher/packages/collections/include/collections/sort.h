@@ -1,10 +1,8 @@
-/* sort: stable in-place insertion sort of small arrays. SORT_DEFINE_INSERTION makes one per element type, moving
- * elements by value so a small one stays in registers; sort_insertion serves records whose size is known only at run
- * time. O(n^2) compares, so for the tens of elements a caller holds, where it beats qsort and keeps equal elements in
- * their order, which qsort does not promise. */
+/* sort: stable insertion sort for small arrays and stable LSD radix sort for integer keys. */
 #pragma once
 
 #include <assert.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -23,6 +21,42 @@
     static inline void NAME##_sort(T* items, size_t count) {                                                           \
         for (size_t i = 1; i < count; i++) {                                                                           \
             NAME##_insert(items, i, items[i]);                                                                         \
+        }                                                                                                              \
+    }
+
+/* NAME_radix sorts by the unsigned integer field KEY, using count scratch elements
+ * and UINT8_MAX + 1 buckets. Equal keys retain their input order. */
+#define SORT_DEFINE_RADIX(NAME, T, KEY)                                                                                \
+    static inline void NAME##_radix(T* items, size_t count, T* scratch, size_t* buckets) {                             \
+        if (count < 2) {                                                                                               \
+            return;                                                                                                    \
+        }                                                                                                              \
+        T* src = items;                                                                                                \
+        T* dst = scratch;                                                                                              \
+        for (size_t pass = 0; pass < sizeof(items->KEY); pass++) {                                                     \
+            const size_t shift = pass * CHAR_BIT;                                                                      \
+            memset(buckets, 0, (UINT8_MAX + 1) * sizeof(*buckets));                                                    \
+            for (size_t i = 0; i < count; i++) {                                                                       \
+                buckets[(src[i].KEY >> shift) & UINT8_MAX]++;                                                          \
+            }                                                                                                          \
+            if (buckets[(src[0].KEY >> shift) & UINT8_MAX] == count) {                                                 \
+                continue;                                                                                              \
+            }                                                                                                          \
+            size_t start = 0;                                                                                          \
+            for (size_t i = 0; i <= UINT8_MAX; i++) {                                                                  \
+                const size_t n = buckets[i];                                                                           \
+                buckets[i] = start;                                                                                    \
+                start += n;                                                                                            \
+            }                                                                                                          \
+            for (size_t i = 0; i < count; i++) {                                                                       \
+                dst[buckets[(src[i].KEY >> shift) & UINT8_MAX]++] = src[i];                                            \
+            }                                                                                                          \
+            T* swap = src;                                                                                             \
+            src = dst;                                                                                                 \
+            dst = swap;                                                                                                \
+        }                                                                                                              \
+        if (src != items) {                                                                                            \
+            memcpy(items, src, count * sizeof(*items));                                                                \
         }                                                                                                              \
     }
 

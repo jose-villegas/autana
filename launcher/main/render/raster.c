@@ -49,7 +49,7 @@ raster_batch_end(const raster_t* raster, int first) {
     int entry = -1;
     const r3d_lit_mesh_t* mesh = NULL;
     while (end < head->ordered_count && end - first < capacity.clusters) {
-        const raster_cluster_order_t* next = &head->order[end];
+        const r3d_cluster_order_t* next = &head->order[end];
         if (next->entry != entry) {
             if (runs == most) {
                 break;
@@ -120,7 +120,7 @@ typedef struct {
 typedef struct {
     raster_stats_t stats;
     r3d_depth_fit_t fit;
-    raster_cluster_order_t* first;
+    r3d_cluster_order_t* first;
     size_t curve_segments;
     bool levels_changed; /* a level pick changed an instance's cut */
 } cull_half_t;
@@ -171,7 +171,7 @@ struct curve_job {
 
 typedef struct {
     union {
-        int buckets[UINT8_MAX + 1];
+        size_t buckets[UINT8_MAX + 1];
         batch_t batch;
         cull_job_t cull;
         curve_job_t curve_job; /* prepares both halves between the cull and the first batch */
@@ -555,13 +555,14 @@ curve_slice(const slice_t* s) {
  * instances' loop a call each. */
 static inline __attribute__((always_inline)) int
 cull_instance(const r3d_lit_mesh_t* mesh, uint32_t* coarse, bool culls, const r3d_lens_t* lens, int blend,
-              uint16_t* out, raster_stats_t* stats, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit) {
+              uint16_t* out, raster_stats_t* stats, r3d_pipeline_work_t* work, r3d_depth_fit_t* fit,
+              const r3d_cull_sink_t* sink) {
     const uint32_t* blending = dither_blending(mesh, coarse, blend);
     int visible = 0;
     if (culls && blending == NULL) {
-        visible = r3d_pipeline_cull(mesh, lens, coarse, out, work, fit);
+        visible = r3d_pipeline_cull(mesh, lens, coarse, out, work, fit, sink);
     } else if (culls) {
-        visible = r3d_pipeline_cull_blending(mesh, lens, coarse, blending, out, work, fit);
+        visible = r3d_pipeline_cull_blending(mesh, lens, coarse, blending, out, work, fit, sink);
     } else {
         visible = r3d_lod_list_drawn(mesh, coarse, blending, out, mesh->cluster_count);
     }
@@ -570,7 +571,7 @@ cull_instance(const r3d_lit_mesh_t* mesh, uint32_t* coarse, bool culls, const r3
         const r3d_lit_cluster_t* cluster = &mesh->clusters[out[i]];
         if (!culls) {
             const box3f_t box = box3f_from_box3s(cluster->bounds, 1.0F);
-            r3d_pipeline_keep(fit, i, out[i], box3f_plane_distance_min(box, r3d_lens_depth_plane(lens)));
+            r3d_pipeline_keep(sink, i, out[i], box3f_plane_distance_min(box, r3d_lens_depth_plane(lens)));
         }
         stats->triangles += cluster->triangle_count;
     }
@@ -879,9 +880,7 @@ cull_admitted(cull_job_t* job, picture_lens_t* picture, const r3d_instance_t* in
               r3d_pipeline_curve_row_t* visible, bool curves) {
     const raster_t* raster = job->raster;
     r3d_depth_fit_t* fit = &mine->fit;
-    fit->entry = (uint16_t)i;
-    fit->backdrop = instance->backdrop;
-    fit->order = mine->first + mine->stats.clusters;
+    const r3d_cull_sink_t sink = {mine->first + mine->stats.clusters, (uint16_t)i, instance->backdrop};
     r3d_lens_t lens;
     instance_lens(picture, instance, copy, &lens);
     uint32_t* curve_state = curve_levels(instance, curves && raster_census_head(raster)->curve_levels);
@@ -896,7 +895,7 @@ cull_admitted(cull_job_t* job, picture_lens_t* picture, const r3d_instance_t* in
     FRAME_LAP("r3d.cull.walk");
     uint32_t* coarse = raster->finest_levels ? NULL : instance->lod_coarse;
     culled[0] = (uint16_t)cull_instance(instance->mesh, coarse, job->settings.cull, &lens, job->settings.lod.blend,
-                                        culled + 1, &mine->stats, block, fit);
+                                        culled + 1, &mine->stats, block, fit, &sink);
     if (curves && i == job->shared_curves) {
         job->shared_visible = visible;
     } else if (curves) {
@@ -1021,63 +1020,21 @@ cull_begin(draw_work_t* work, const raster_t* raster, const render_view_t* view)
 }
 
 static inline bool
-cluster_nearer(raster_cluster_order_t a, raster_cluster_order_t b) {
-    if (a.key != b.key) {
-        return a.key < b.key;
-    }
-    return a.entry != b.entry ? a.entry < b.entry : a.cluster < b.cluster;
+cluster_nearer(r3d_cluster_order_t a, r3d_cluster_order_t b) {
+    return a.key < b.key;
 }
 
-SORT_DEFINE_INSERTION(cluster_order, raster_cluster_order_t, cluster_nearer)
-
-/* The tree visits nearer children first, so equal depths need the mesh cluster
- * index as a tie breaker within each entry. Stable passes start at that index. */
-static inline unsigned
-order_digit(raster_cluster_order_t item, unsigned pass) {
-    if (pass < sizeof(item.cluster)) {
-        return (item.cluster >> (pass * CHAR_BIT)) & UINT8_MAX;
-    }
-    pass -= sizeof(item.cluster);
-    if (pass < sizeof(item.entry)) {
-        return (item.entry >> (pass * CHAR_BIT)) & UINT8_MAX;
-    }
-    return (item.key >> ((pass - sizeof(item.entry)) * CHAR_BIT)) & UINT8_MAX;
-}
+SORT_DEFINE_INSERTION(cluster_order, r3d_cluster_order_t, cluster_nearer)
+SORT_DEFINE_RADIX(cluster_order, r3d_cluster_order_t, key)
 
 static __attribute__((noinline)) void
 order_clusters(draw_work_t* work, int count) {
-    raster_cluster_order_t* order = work->buffers.order;
+    r3d_cluster_order_t* order = work->buffers.order;
     if (count <= RASTER_INSERTION_SORT_MAX) {
         cluster_order_sort(order, (size_t)count);
         return;
     }
-    raster_cluster_order_t* src = order;
-    raster_cluster_order_t* dst = (void*)work->buffers.cs;
-    int* buckets = work->buckets;
-    for (unsigned pass = 0; pass < sizeof(order->key) + sizeof(order->entry) + sizeof(order->cluster); pass++) {
-        memset(buckets, 0, sizeof work->buckets);
-        for (int i = 0; i < count; i++) {
-            buckets[order_digit(src[i], pass)]++;
-        }
-        if (buckets[order_digit(src[0], pass)] == count) {
-            continue;
-        }
-        int start = 0;
-        for (int b = 0; b <= UINT8_MAX; b++) {
-            const int size = buckets[b];
-            buckets[b] = start;
-            start += size;
-        }
-        for (int i = 0; i < count; i++) {
-            dst[buckets[order_digit(src[i], pass)]++] = src[i];
-        }
-        raster_cluster_order_t* swap = src;
-        src = dst;
-        dst = swap;
-    }
-    if (src != order) {
-        memcpy(order, src, (size_t)count * sizeof(*order));
-    }
+    cluster_order_radix(order, (size_t)count, (void*)work->buffers.cs, work->buckets);
 }
 
 static void
@@ -1089,7 +1046,7 @@ queue_lists(const raster_t* raster, const raster_buffers_t* buffers) {
     int count = 0;
     for (int i = 0; i < entries; i++) {
         for (int j = 0; j < list[0]; j++) {
-            buffers->order[count++] = (raster_cluster_order_t){0, (uint16_t)i, list[j + 1]};
+            buffers->order[count++] = (r3d_cluster_order_t){0, (uint16_t)i, list[j + 1]};
         }
         list += 1 + raster_census_entry(raster, i)->mesh->cluster_count;
     }
@@ -1511,7 +1468,7 @@ batch_item_init(const raster_t* raster, draw_work_t* work, int entry, const r3d_
 
 static __attribute__((noinline)) void
 ordered_batch_fill(const raster_t* raster, draw_work_t* work, int first, int end) {
-    const raster_cluster_order_t* order = work->buffers.order;
+    const r3d_cluster_order_t* order = work->buffers.order;
     uint16_t* clusters = work->buffers.packed_clusters;
     uint16_t* vertices = work->buffers.packed_vertices;
     int used = 0;
@@ -1692,6 +1649,19 @@ raster_culled_bytes(const raster_t* raster) {
 size_t
 raster_culled_length(const raster_t* raster) {
     return raster_lengths(raster).culled;
+}
+
+uint64_t
+raster_meshlets_bases(const raster_t* raster, r3d_span_step_t step, uint32_t bases[RASTER_TAG_ENTRIES_MAX]) {
+    const int entries = raster_drawn_count(raster);
+    assert(entries <= RASTER_TAG_ENTRIES_MAX);
+    uint64_t next = 1;
+    for (int i = 0; i < entries; i++) {
+        const r3d_lit_mesh_t* mesh = raster_drawn_at(raster, i)->mesh;
+        bases[i] = (uint32_t)next;
+        next += (uint32_t)(step == R3D_SPAN_STEP_TRIANGLE ? mesh->triangle_count : mesh->cluster_count);
+    }
+    return next;
 }
 
 int

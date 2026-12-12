@@ -5,11 +5,7 @@
 
 #include "gfx/target/gfx_color.h"
 #include "render/r3d_span.h"
-#include "render/raster_attachment.h"
-
-#define RASTER_TAG_ENTRIES_MAX 8192
-
-uint64_t raster_meshlets_bases(const raster_t* raster, r3d_span_step_t step, uint32_t bases[RASTER_TAG_ENTRIES_MAX]);
+#include "render/raster.h"
 
 typedef struct {
     r3d_span_step_t step;

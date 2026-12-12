@@ -8,7 +8,7 @@
 #include "collections/sort.h"
 
 typedef struct {
-    int key;
+    unsigned key;
     int arrival;
 } keyed_t;
 
@@ -21,7 +21,9 @@ compare_int(const void* a, const void* b) {
 
 static int
 by_key(const void* a, const void* b) {
-    return compare_int(&((const keyed_t*)a)->key, &((const keyed_t*)b)->key);
+    const unsigned x = ((const keyed_t*)a)->key;
+    const unsigned y = ((const keyed_t*)b)->key;
+    return (x > y) - (x < y);
 }
 
 typedef struct {
@@ -34,6 +36,30 @@ key_before(keyed_t a, keyed_t b) {
 }
 
 SORT_DEFINE_INSERTION(keyed, keyed_t, key_before)
+
+SORT_DEFINE_RADIX(keyed, keyed_t, key)
+
+static void
+test_radix_orders_unsigned_bytes_stably(void) {
+    keyed_t items[] = {{UINT16_MAX, 0}, {UINT8_MAX + 1, 1}, {UINT8_MAX, 2}, {UINT8_MAX + 1, 3}, {0, 4}};
+
+    enum { COUNT = sizeof items / sizeof items[0] };
+
+    keyed_t scratch[COUNT];
+    size_t* buckets = malloc((UINT8_MAX + 1) * sizeof(*buckets));
+    TEST_ASSERT_NOT_NULL(buckets);
+    keyed_radix(items, 0, scratch, buckets);
+    keyed_radix(items, COUNT, scratch, buckets);
+    const int expected[] = {4, 2, 1, 3, 0};
+    for (int i = 0; i < COUNT; i++) {
+        TEST_ASSERT_EQUAL_INT(expected[i], items[i].arrival);
+    }
+    items[0].key = UINT8_MAX;
+    items[1].key = 0;
+    keyed_radix(items, 2, scratch, buckets);
+    free(buckets);
+    TEST_ASSERT_EQUAL_INT(2, items[0].arrival);
+}
 
 static int
 by_first_byte(const void* a, const void* b) {
@@ -120,6 +146,7 @@ test_typed_insert_builds_the_same_order_one_item_at_a_time(void) {
 
 void
 run_sort_suite(void) {
+    RUN_TEST(test_radix_orders_unsigned_bytes_stably);
     RUN_TEST(test_typed_sort_keeps_equal_keys_in_arrival_order);
     RUN_TEST(test_typed_insert_builds_the_same_order_one_item_at_a_time);
     RUN_TEST(test_sort_insertion_orders_like_qsort);

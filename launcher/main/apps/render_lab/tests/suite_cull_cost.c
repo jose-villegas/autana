@@ -84,10 +84,10 @@ time_stages(cull_sample_t* sample, const r3d_lit_mesh_t* mesh, const r3d_lens_t*
     const raster_buffers_t* b = &sample->buffers;
     for (int run = 0; run < CULL_COST_RUNS; run++) {
         int64_t start = timing_now_us();
-        sample->visible = r3d_pipeline_cull(mesh, lens, NULL, b->culled + 1, b->work[0], NULL);
+        sample->visible = r3d_pipeline_cull(mesh, lens, NULL, b->culled + 1, b->work[0], NULL, NULL);
         sample->us.cull = best(sample->us.cull, timing_now_us() - start);
         start = timing_now_us();
-        r3d_pipeline_transform(mesh, lens, b->culled + 1, sample->visible, b->cs, b->rows, false);
+        one_core_transform(mesh, lens, b, sample->visible);
         sample->us.transform = best(sample->us.transform, timing_now_us() - start);
         sample->us.setup = best(sample->us.setup,
                                 one_core_draw_us(&sample->drawn, b, lens, sample->visible, R3D_SPAN_STOP_AFTER_SETUP));
@@ -107,7 +107,7 @@ report_pose(const char* scene, const char* bake, uint32_t t_ms, variant_t varian
     const raster_buffers_t* b = &sample->buffers;
     TEST_ASSERT_EQUAL_INT(
         visible, r3d_pipeline_cull_counted(mesh, lens, NULL, NULL, b->culled + 1, &sample->walk, &sample->counts));
-    r3d_pipeline_transform(mesh, lens, b->culled + 1, visible, b->cs, b->rows, false);
+    one_core_transform(mesh, lens, b, visible);
     r3d_pipeline_count_triangles(mesh, lens, b->culled + 1, visible, b->cs, &sample->counts, NULL);
     int vertices = 0;
     for (int i = 0; i < visible; i++) {

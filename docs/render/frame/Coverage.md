@@ -8,7 +8,7 @@ rule, decided in integers on positions snapped to 1/16 pixel. Two triangles
 sharing an edge therefore never both fill a pixel, nor both miss one, in any
 window of rows.
 
-`r3d_pipeline_transform()` snaps each vertex once, into an 8-byte
+`r3d_pipeline_transform_packed()` snaps each vertex once, into an 8-byte
 `r3d_pipeline_vertex_t`. Every position the rasterizer takes is within 1024
 pixels of the origin, which keeps its edge arithmetic in 32 bits:
 

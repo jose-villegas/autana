@@ -1444,12 +1444,14 @@ draw_screen_mesh(const r3d_lit_mesh_t* mesh, int split) {
     const uint16_t visible[1] = {0};
     r3d_pipeline_vertex_t cs[9];
     r3d_pipeline_rows_t rows[1];
-    r3d_pipeline_transform(mesh, &work->lens, visible, 1, cs, rows, false);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(mesh, &work->lens, NULL, visible, 1, mesh_offsets, cs, rows, false);
     (void)fixture();
     work->target = fixture_rows(0, split);
-    r3d_pipeline_draw(mesh, &work->lens, visible, 1, cs, rows, &work->target, pipeline_work());
+    r3d_pipeline_draw(mesh, &work->lens, visible, 1, mesh_offsets, cs, rows, &work->target, pipeline_work());
     work->target = fixture_rows(split, H);
-    r3d_pipeline_draw(mesh, &work->lens, visible, 1, cs, rows, &work->target, pipeline_work());
+    r3d_pipeline_draw(mesh, &work->lens, visible, 1, mesh_offsets, cs, rows, &work->target, pipeline_work());
     free(work);
 }
 
@@ -1531,10 +1533,12 @@ draw_around_one_centre(screen_mesh_t* m, int x, int y, int row0, int row1) {
     const uint16_t visible[1] = {0};
     r3d_pipeline_vertex_t cs[3];
     r3d_pipeline_rows_t rows[1];
-    r3d_pipeline_transform(&mesh, &lens, visible, 1, cs, rows, false);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&mesh, &lens, NULL, visible, 1, mesh_offsets, cs, rows, false);
     (void)fixture();
     const r3d_span_target_t window = fixture_rows(row0, row1);
-    r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, rows, &window, pipeline_work());
+    r3d_pipeline_draw(&mesh, &lens, visible, 1, mesh_offsets, cs, rows, &window, pipeline_work());
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, covered(), "a one-centre triangle at a window edge was dropped");
     TEST_ASSERT_NOT_EQUAL(0, depth[(y * W) + x]);
 }
@@ -1571,7 +1575,9 @@ slanted_quad(screen_mesh_t* m, r3d_pipeline_vertex_t cs[4], r3d_pipeline_rows_t*
     const r3d_lit_mesh_t mesh = screen_mesh(m, 4, 2);
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
     const uint16_t visible[1] = {0};
-    r3d_pipeline_transform(&mesh, &lens, visible, 1, cs, rows, true);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&mesh, &lens, NULL, visible, 1, mesh_offsets, cs, rows, true);
     return mesh;
 }
 
@@ -1586,7 +1592,9 @@ test_a_cluster_writes_no_depth_nearer_than_its_limit(void) {
     target.skip_hidden = true;
     const uint16_t visible[1] = {0};
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
-    r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, &rows, &target, pipeline_work());
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_draw(&mesh, &lens, visible, 1, mesh_offsets, cs, &rows, &target, pipeline_work());
     int nearest = R3D_DEPTH_EMPTY;
     for (int i = 0; i < W * H; i++) {
         nearest = depth[i] > nearest ? depth[i] : nearest;
@@ -1612,7 +1620,9 @@ test_a_cluster_behind_drawn_depth_is_hidden_and_draws_nothing(void) {
     TEST_ASSERT_TRUE(r3d_pipeline_cluster_hidden(&rows, &target));
     const uint16_t visible[1] = {0};
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
-    r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, &rows, &target, pipeline_work());
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_draw(&mesh, &lens, visible, 1, mesh_offsets, cs, &rows, &target, pipeline_work());
     for (int i = 0; i < W * H; i++) {
         TEST_ASSERT_EQUAL_MESSAGE(0, color[i], "a hidden cluster drew a pixel");
     }
@@ -1632,7 +1642,9 @@ test_an_unbounded_cluster_is_never_hidden(void) {
     m.positions[3][2] = -1; /* behind the near plane */
     const r3d_lens_t lens = r3d_pixel_lens(W, H);
     const uint16_t visible[1] = {0};
-    r3d_pipeline_transform(&mesh, &lens, visible, 1, cs, &rows, true);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&mesh, &lens, NULL, visible, 1, mesh_offsets, cs, &rows, true);
     TEST_ASSERT_TRUE(rows.unbounded);
     const r3d_span_target_t target = fixture();
     for (int i = 0; i < W * H; i++) {
@@ -1892,10 +1904,12 @@ quad_mesh(const uint16_t (*triangles)[3], bool double_sided, const uint16_t* fac
 static int
 draw_quad_mesh(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_span_target_t* target) {
     uint16_t visible[1];
-    const int count = r3d_pipeline_cull(mesh, lens, NULL, visible, pipeline_work(), NULL);
+    const int count = r3d_pipeline_cull(mesh, lens, NULL, visible, pipeline_work(), NULL, NULL);
     r3d_pipeline_vertex_t cs[4];
-    r3d_pipeline_transform(mesh, lens, visible, count, cs, NULL, false);
-    r3d_pipeline_draw(mesh, lens, visible, count, cs, NULL, target, pipeline_work());
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(mesh, visible, count, mesh_offsets);
+    r3d_pipeline_transform_packed(mesh, lens, NULL, visible, count, mesh_offsets, cs, NULL, false);
+    r3d_pipeline_draw(mesh, lens, visible, count, mesh_offsets, cs, NULL, target, pipeline_work());
     return count;
 }
 
@@ -1967,7 +1981,7 @@ test_a_cluster_behind_the_camera_is_culled(void) {
         render_view_fixture_at(&(fixture_camera_t){{0, 0, -400}, {0, 0, -1}, 0.5f, 1.0f}, (viewport_t){W, H, 0});
     r3d_lens_init(&lens, &frame_view, 1);
     uint16_t visible[1];
-    TEST_ASSERT_EQUAL_INT(0, r3d_pipeline_cull(&mesh, &lens, NULL, visible, pipeline_work(), NULL));
+    TEST_ASSERT_EQUAL_INT(0, r3d_pipeline_cull(&mesh, &lens, NULL, visible, pipeline_work(), NULL, NULL));
 }
 
 /* A floor running from behind the camera to far ahead, seen from above it
@@ -2171,9 +2185,12 @@ draw_parts(const parts_t* p, const r3d_lens_t* lens, const r3d_span_target_t* t,
     TEST_ASSERT_NOT_NULL(visible);
     TEST_ASSERT_NOT_NULL(cs);
     TEST_ASSERT_NOT_NULL(rows);
-    const int count = r3d_pipeline_cull(&p->mesh, lens, NULL, visible, pipeline_work(), NULL);
-    r3d_pipeline_transform(&p->mesh, lens, visible, count, cs, use_rows ? rows : NULL, false);
-    r3d_pipeline_draw(&p->mesh, lens, visible, count, cs, use_rows ? rows : NULL, t, pipeline_work());
+    const int count = r3d_pipeline_cull(&p->mesh, lens, NULL, visible, pipeline_work(), NULL, NULL);
+    uint16_t mesh_offsets[PARTS_MAX];
+    r3d_pipeline_mesh_offsets(&p->mesh, visible, count, mesh_offsets);
+    r3d_pipeline_transform_packed(&p->mesh, lens, NULL, visible, count, mesh_offsets, cs, use_rows ? rows : NULL,
+                                  false);
+    r3d_pipeline_draw(&p->mesh, lens, visible, count, mesh_offsets, cs, use_rows ? rows : NULL, t, pipeline_work());
     free(rows);
     free(cs);
     free(visible);
@@ -2681,6 +2698,72 @@ expect_near_part_hides_far_part(bool roots_behind_eye) {
 }
 
 static void
+test_depth_splits_preserve_pixels_and_cluster_fates(void) {
+    static const struct {
+        int radius, z;
+        uint8_t shade;
+    } planes[] = {
+        {40, 150, 100},
+        {50, 100, 150},
+        {300, 0, 200},
+        {25, -50, 250},
+    };
+
+    enum { PLANES = sizeof planes / sizeof planes[0] };
+
+    const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
+    parts_t* parts = malloc(PLANES * sizeof(*parts));
+    raster_cull_t* state = memory_alloc(sizeof(*state), MEMORY_PSRAM);
+    TEST_ASSERT_NOT_NULL(parts);
+    TEST_ASSERT_NOT_NULL(state);
+    memset(state, 0, sizeof(*state));
+    const raster_attachment_t cull = raster_cull_view(state);
+    const raster_attachment_t* attachments[] = {&cull};
+    r3d_instance_t instances[PLANES] = {0};
+    uint8_t fates[PLANES];
+    canvases_clear();
+    door_canvas_t* expected = &canvases[CANVAS_PLAIN];
+    for (int count = 1; count <= PLANES; count *= 2) {
+        const int span = PLANES / count;
+        for (int i = 0; i < count; i++) {
+            parts_begin(&parts[i]);
+            for (int j = i * span; j < (i + 1) * span; j++) {
+                const int r = planes[j].radius;
+                parts_add_rect(&parts[i], -r, -r, r, r, planes[j].z, planes[j].shade);
+            }
+            instances[i].mesh = &parts[i].mesh;
+        }
+        raster_t raster = {.instances = instances,
+                           .instance_count = count,
+                           .width = W,
+                           .height = H,
+                           .attachments = attachments,
+                           .attachment_count = 1};
+        raster.scratch = memory_alloc(raster_scratch_bytes(&raster), MEMORY_PSRAM);
+        TEST_ASSERT_NOT_NULL(raster.scratch);
+        render_view_t view = render_view_fixture(&camera, &raster, 0);
+        view.skip_hidden = true;
+        raster_draw(&raster, &view);
+        render_view_t second;
+        bool listed = false;
+        (void)raster_cull_second_view(state, &raster, NULL, &second, &listed);
+        if (count == 1) {
+            memcpy(expected->color, raster_color(&raster), sizeof expected->color);
+            memcpy(expected->depth, raster_depth(&raster), sizeof expected->depth);
+            memcpy(fates, state->fate, sizeof fates);
+        } else {
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(expected->color, raster_color(&raster), W * H);
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(expected->depth, raster_depth(&raster), W * H);
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(fates, state->fate, PLANES);
+        }
+        memory_free(raster.scratch);
+    }
+    TEST_ASSERT_EQUAL_INT(RASTER_FATE_SKIPPED, fates[0]);
+    memory_free(state);
+    free(parts);
+}
+
+static void
 test_a_near_part_hides_a_far_part_listed_first(void) {
     expect_near_part_hides_far_part(false);
 }
@@ -2708,7 +2791,7 @@ test_backdrop_surrounding_eye_sorts_after_foreground(void) {
     view.skip_hidden = true;
     const raster_stats_t stats = raster_census(&raster, &view);
     TEST_ASSERT_EQUAL_INT(2, stats.clusters);
-    const raster_cluster_order_t* order = raster_census_head(&raster)->order;
+    const r3d_cluster_order_t* order = raster_census_head(&raster)->order;
     TEST_ASSERT_EQUAL_INT(1, order[0].entry);
 }
 
@@ -2728,7 +2811,7 @@ expect_equal_depths_keep_census_order(int count) {
     view.skip_hidden = true;
     const raster_stats_t stats = raster_census(&raster, &view);
     TEST_ASSERT_EQUAL_INT(count, stats.clusters);
-    const raster_cluster_order_t* order = raster_census_head(&raster)->order;
+    const r3d_cluster_order_t* order = raster_census_head(&raster)->order;
     for (int i = 0; i < count; i++) {
         TEST_ASSERT_EQUAL_INT(i, order[i].entry);
     }
@@ -2745,7 +2828,7 @@ test_census_without_hidden_skip_queues_in_census_order(void) {
     const render_view_t view = render_view_fixture(&camera, &raster, 0);
     (void)raster_census(&raster, &view);
     TEST_ASSERT_EQUAL_INT(2, raster_draw_order_count(&raster));
-    const raster_cluster_order_t* order = raster_census_head(&raster)->order;
+    const r3d_cluster_order_t* order = raster_census_head(&raster)->order;
     TEST_ASSERT_NOT_NULL(order);
     TEST_ASSERT_EQUAL_INT(0, order[0].entry);
     TEST_ASSERT_EQUAL_INT(1, order[1].entry);
@@ -2956,7 +3039,7 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     memcpy(want, raster_color(&work->raster), sizeof(*want) * W * H);
     memcpy(want + (W * H), raster_depth(&work->raster), sizeof(*want) * W * H);
     work->raster.settings = NULL;
-    TEST_ASSERT_TRUE(raster_batch_count(&work->raster) < runs);
+    TEST_ASSERT_EQUAL_INT(2, raster_batch_count(&work->raster));
     raster_draw(&work->raster, &work->view);
     raster_cull_frame_compose(&work->frame, &work->raster, false);
     TEST_ASSERT_EQUAL_INT(raster_batch_count(&work->raster), work->frame.transform_batches);
@@ -3452,7 +3535,7 @@ test_parts_split_as_their_clusters_in_order(void) {
     const r3d_lit_mesh_t mesh = {.clusters = clusters};
     const uint16_t both[] = {0, 1};
     const r3d_pipeline_rows_t rows[] = {pixel_rows(0, 9), pixel_rows(40, 49)};
-    const r3d_pipeline_part_t halves[] = {{&mesh, &both[0], 1, rows, NULL}, {&mesh, &both[1], 1, rows, NULL}};
+    const r3d_pipeline_part_t halves[] = {{&mesh, &both[0], 1, rows, NULL}, {&mesh, &both[1], 1, rows + 1, NULL}};
     const int total = r3d_pipeline_vertex_count(halves, 2);
     for (int permille = 0; permille <= JOB_SHARE_PERMILLE; permille += JOB_SHARE_PERMILLE / 8) {
         TEST_ASSERT_EQUAL_INT(transform_split_of(&mesh, both, 2, permille),
@@ -3480,7 +3563,7 @@ test_draw_weight_sums_triangle_rows_across_parts(void) {
         pixel_rows(-TOP_ROWS, TOP_ROWS - 1),
         pixel_rows(HEIGHT - BOTTOM_ROWS, HEIGHT + BOTTOM_ROWS),
     };
-    const r3d_pipeline_part_t parts[] = {{&mesh, visible, 2, rows, NULL}, {&mesh, visible + 2, 2, rows, NULL}};
+    const r3d_pipeline_part_t parts[] = {{&mesh, visible, 2, rows, NULL}, {&mesh, visible + 2, 2, rows + 2, NULL}};
     int weight;
     (void)r3d_pipeline_draw_split(parts, 2, NULL, HEIGHT, JOB_SHARE_EVEN, &weight);
     TEST_ASSERT_EQUAL_INT(BOUNDED_TRIANGLES * BOUNDED_ROWS + UNBOUNDED_TRIANGLES * HEIGHT + TOP_TRIANGLES * TOP_ROWS
@@ -3644,6 +3727,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_the_frame_carves_its_scratch_without_overlap);
     RUN_TEST(test_the_two_core_frame_matches_one_full_draw);
     RUN_TEST(test_cull_off_keeps_every_cluster);
+    RUN_TEST(test_depth_splits_preserve_pixels_and_cluster_fates);
     RUN_TEST(test_a_near_part_hides_a_far_part_listed_first);
     RUN_TEST(test_overlapping_roots_behind_the_eye_still_sort_near_first);
     RUN_TEST(test_backdrop_surrounding_eye_sorts_after_foreground);

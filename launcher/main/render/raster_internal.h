@@ -37,7 +37,7 @@ typedef struct {
     uint16_t* culled;                         /* raster_culled_length() entries */
     r3d_pipeline_curve_row_t* visible_curves; /* one count and index list per mesh carrying curves */
     r3d_batch_draw_t* copies;
-    raster_cluster_order_t* order;
+    r3d_cluster_order_t* order;
     uint16_t* packed_clusters;
     uint16_t* packed_vertices;
     void* draw; /* raster-owned instance and slice state */
@@ -67,7 +67,7 @@ typedef struct {
     size_t curve_segments;
     bool curve_levels;
     r3d_batch_draw_t* copies;
-    const raster_cluster_order_t* order;
+    const r3d_cluster_order_t* order;
     int ordered_count;
 } raster_census_head_t;
 
@@ -85,13 +85,13 @@ raster_census_copies_at(raster_lengths_t lengths) {
 static inline size_t
 raster_census_order_at(raster_lengths_t lengths) {
     return mathi_size_ceil(raster_census_copies_at(lengths) + sizeof(r3d_batch_draw_t) * lengths.copies,
-                           _Alignof(raster_cluster_order_t));
+                           _Alignof(r3d_cluster_order_t));
 }
 
 /* The census's share of scratch, rounded up to whole cache ways. */
 static inline size_t
 raster_culled_bytes_of(raster_lengths_t lengths) {
-    return mathi_size_ceil(raster_census_order_at(lengths) + sizeof(raster_cluster_order_t) * lengths.ordered_clusters,
+    return mathi_size_ceil(raster_census_order_at(lengths) + sizeof(r3d_cluster_order_t) * lengths.ordered_clusters,
                            RASTER_CACHE_WAY);
 }
 
@@ -184,7 +184,7 @@ raster_carve(const raster_t* raster) {
     const raster_lengths_t lengths = raster_lengths(raster);
     b.visible_curves = (r3d_pipeline_curve_row_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
     b.copies = (r3d_batch_draw_t*)(p + raster_census_copies_at(lengths));
-    b.order = (raster_cluster_order_t*)(p + raster_census_order_at(lengths));
+    b.order = (r3d_cluster_order_t*)(p + raster_census_order_at(lengths));
     p += raster_culled_bytes_of(lengths);
     const raster_capacity_t capacity = raster_capacity(raster);
     b.cs = (r3d_pipeline_vertex_t*)p;

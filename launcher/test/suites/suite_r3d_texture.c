@@ -1307,9 +1307,11 @@ static void
 draw_scene_into(scene_t* s, const r3d_span_target_t* target, bool textured) {
     const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
     const uint16_t visible[1] = {0};
-    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, false);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&s->mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&s->mesh, &lens, NULL, visible, 1, mesh_offsets, s->cs, s->rows, false);
     s->mesh.texturing = textured ? &s->texturing : NULL;
-    r3d_pipeline_draw(&s->mesh, &lens, visible, 1, s->cs, s->rows, target, s->work);
+    r3d_pipeline_draw(&s->mesh, &lens, visible, 1, mesh_offsets, s->cs, s->rows, target, s->work);
 }
 
 static void
@@ -2778,10 +2780,12 @@ draw_blended_into(scene_t* s, int which, uint8_t blend, bool dither) {
     const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
     const uint16_t visible[1] = {0};
     const r3d_span_target_t target = target_at(which);
-    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, false);
+    uint16_t mesh_offsets[1];
+    r3d_pipeline_mesh_offsets(&s->mesh, visible, 1, mesh_offsets);
+    r3d_pipeline_transform_packed(&s->mesh, &lens, NULL, visible, 1, mesh_offsets, s->cs, s->rows, false);
     s->rows[0].blend = blend;
     s->mesh.texturing = &s->texturing;
-    r3d_pipeline_draw_blended(&s->mesh, &lens, visible, 1, s->cs, s->rows, &target, s->work, dither);
+    r3d_pipeline_draw_blended(&s->mesh, &lens, visible, 1, mesh_offsets, s->cs, s->rows, &target, s->work, dither);
 }
 
 /* A cut is coverage: in a morph a MASK1 chart draws textured and whole, never

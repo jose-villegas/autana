@@ -151,7 +151,7 @@ The stages are split so two cores can share them:
 
 - Transforming disjoint cluster lists writes disjoint vertex ranges.
 - Drawing touches only the rows of its own target.
-  `r3d_pipeline_transform()` records the screen rows each cluster spans, so a
+  `r3d_pipeline_transform_packed()` records row spans in draw order, so a
   core drawing half the rows skips a cluster wholly outside them. For a view
   that skips hidden clusters it also records the cluster's box and nearest
   depth, and the core skips one whose box already holds nearer depth.
