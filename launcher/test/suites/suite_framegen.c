@@ -138,6 +138,25 @@ test_a_warp_to_a_moved_camera_puts_the_card_where_a_draw_does(void) {
     TEST_ASSERT_EQUAL_INT(holes, framegen_fill(&r->raster, &target));
 }
 
+/* A step toward the rig, a few percent of the way to the wall: the wall and
+ * the card grow by that much, so their pixels land a little over a pixel
+ * apart. */
+#define APPROACH 9.0F
+
+/* A surface the camera nears grows under the warp; its pixels still cover it,
+ * with no crack line the fill would take from the frame before. */
+static void
+test_a_warp_toward_a_surface_leaves_no_crack(void) {
+    raster_rig_t* r = open_rig();
+    const render_view_t drawn = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+    fixture_camera_t moved = raster_rig_camera;
+    moved.eye.z += APPROACH;
+    const render_view_t now = render_view_fixture(&moved, &r->raster, 0);
+    (void)raster_draw(&r->raster, &drawn);
+    framegen_warp(&r->raster, &drawn, &now, &target);
+    TEST_ASSERT_EQUAL_INT(0, framegen_fill(&r->raster, &target));
+}
+
 /* The fill completes the target where nothing landed from the drawn frame,
  * which stays in the raster as it was drawn. */
 static void
@@ -343,6 +362,7 @@ run_framegen_suite(void) {
     RUN_TEST(test_a_warp_to_the_drawn_view_gives_the_frame_back);
     RUN_TEST(test_a_warp_to_a_moved_camera_puts_the_card_where_a_draw_does);
     RUN_TEST(test_the_fill_completes_the_target_and_keeps_the_drawn_frame);
+    RUN_TEST(test_a_warp_toward_a_surface_leaves_no_crack);
     RUN_TEST(test_a_generated_frame_composes_from_its_own_picture);
     RUN_TEST(test_a_frame_drawn_after_generation_is_turned_off_recomposes_every_row);
     RUN_TEST(test_dynamic_resolution_prices_a_drawn_frame_at_one_shown_frame);
